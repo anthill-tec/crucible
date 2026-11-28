@@ -2,14 +2,18 @@
 
 Every interpreter is a scratch venv built `--without-pip` from this suite's
 own interpreter, removed when the class (or test) that built it finishes, so
-none can import pytest:
+none but the last below can import pytest:
 
 * `gate_python(case, wheel)` -- the `crucible-gate` wheel installed into it
   by `uv pip install`, as an operator installs it: it imports `crucible_gate`
   (its `API_VERSION` the package's, its `__version__` the wheel's);
 * `no_gate_python(case)` -- a bare venv: no `crucible-gate`;
 * `stub_gate_python(case)` -- a bare venv whose site-packages hold a tiny
-  `crucible_gate` stating `API_VERSION = 2`.
+  `crucible_gate` stating `API_VERSION = 2`;
+* `gate_and_pytest_python(case, wheel)` -- as `gate_python`, and its
+  site-packages also hold a `.pth` naming this suite's own site-packages
+  (after its own), so it imports this suite's pytest beside the wheel's
+  `crucible_gate`: one interpreter for a project declaring both kinds of entry.
 
 The wheel is built from the checkout's gate source by the install's own
 builder (`crucible_axi.install.build_gate_wheel`) under `GATE_WHEEL_VERSION`,
@@ -115,11 +119,12 @@ def _probed(python, cwd):
     return probe.stdout.strip()
 
 
-def gate_python(case, wheel):
-    """A pytest-less venv with the gate `wheel` installed by `uv pip install`."""
+def _install_gate_wheel(python, root, wheel):
+    """Install the gate `wheel` into `python`'s venv by `uv pip install`, and
+    check that its `crucible_gate` states the package's API version and the
+    wheel's version."""
     if UV is None:
         raise RuntimeError("uv is not on PATH: the gate wheel is installed through it")
-    python, root = _bare_venv(case, "eda-gate-venv-")
     env = dict(os.environ)
     for name in ("VIRTUAL_ENV", "PYTHONPATH", "UV_CONFIG_FILE"):
         env.pop(name, None)
@@ -135,8 +140,44 @@ def gate_python(case, wheel):
     if stated != expected:
         raise RuntimeError(f"fixture broken: {python}'s crucible_gate states {stated!r}, "
                            f"not {expected!r}")
+
+
+def _purelib(python, cwd):
+    """`python`'s own site-packages."""
+    purelib = _run([python, "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+                   cwd=cwd)
+    if purelib.returncode != 0:
+        raise RuntimeError(f"{python} names no site-packages: {purelib.stderr[-1500:]!r}")
+    return Path(purelib.stdout.strip())
+
+
+def gate_python(case, wheel):
+    """A pytest-less venv with the gate `wheel` installed by `uv pip install`."""
+    python, root = _bare_venv(case, "eda-gate-venv-")
+    _install_gate_wheel(python, root, wheel)
     if _imports(python, "pytest", root):
         raise RuntimeError(f"fixture broken: {python} imports pytest")
+    return python
+
+
+def gate_and_pytest_python(case, wheel):
+    """A venv with the gate `wheel` installed by `uv pip install` that also
+    imports this suite's own pytest: a `.pth` in its site-packages names this
+    suite's site-packages, which `site` appends after the venv's own, so its
+    `crucible_gate` is still the wheel's."""
+    python, root = _bare_venv(case, "eda-gate-pytest-venv-")
+    _install_gate_wheel(python, root, wheel)
+    suite_purelib = _purelib(sys.executable, root)
+    _purelib(python, root).joinpath("suite-pytest.pth").write_text(
+        f"{suite_purelib}\n", encoding="utf-8")
+    if not _imports(python, "pytest", root):
+        raise RuntimeError(f"fixture broken: {python} cannot import pytest "
+                           f"through {suite_purelib}")
+    stated = _probed(python, root)
+    expected = f"{GATE_API_VERSION} {Path(wheel).name.split('-')[1]}"
+    if stated != expected:
+        raise RuntimeError(f"fixture broken: beside pytest, {python}'s crucible_gate "
+                           f"states {stated!r}, not {expected!r}")
     return python
 
 
