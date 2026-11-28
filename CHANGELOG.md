@@ -22,6 +22,22 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Added
 
+- **A gate script reports each check through the new `crucible-gate` package.** `crucible-gate` (import name
+  `crucible_gate`) is a stdlib-only package for Python 3.12 and later. It exports `API_VERSION` (`1`), `__version__`,
+  `check(name, ok, detail=None, *, suite=None, steps=None)` and `skip(name, reason)`; each `steps` item is
+  `(name, ok[, detail])`; a name, detail, reason, suite or step name that is not a string raises `TypeError`. Every
+  call prints `PASS <name>`, `FAIL <name>: <detail or name>` or `SKIP <name>: <reason>`, and with `CRUCIBLE_STREAM`
+  unset that is all it does (by hand). With it set, each check is also written to that file as a `crucible-events`
+  stream (`run-start`, one `test-end` per check, `run-end`). A failed check, or an exception that escapes the script,
+  exits 1 through `os._exit`, so exit handlers the script registered before importing `crucible_gate` do not run
+  (exit handlers run newest first). A check made from such a handler after the module's exit hook has run only
+  prints: it is not streamed, does not decide the exit, and is reported once on stderr.
+  `crucible-axi install`'s `fleet` stage builds the wheel as
+  `<target-dir>/wheels/crucible_gate-<version>-py3-none-any.whl` (one wheel; an upgrade replaces the old one), and
+  the manifest lists it under `gate_helper` as `{path, version}`. Install it into a project's venv with
+  `<interpreter> -m pip install --upgrade <wheel>`, or `uv pip install --python <interpreter> <wheel>` for a uv venv,
+  and do not pin the wheel by its path. Running a gate script through the eda client is coming. The README and the
+  RUNBOOK's "EDA tier verbs" section describe it.
 - **An electronics project runs its pytest gates through its own client.** The new `clients/eda-crucible.py`
   (stack `eda`) runs each `[targets."<tier>"]` or `[targets."<tier>/<label>"]` entry with
   `framework = "eda-pytest"` as its own pytest run, in the project's own interpreter (`--python`, then

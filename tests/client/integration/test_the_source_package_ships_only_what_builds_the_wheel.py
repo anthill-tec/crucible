@@ -15,7 +15,10 @@ Pinned:
 - The sdist is BOUNDED: each of its file members, top-level directory
   stripped and duplicates kept, is under `crucible_axi/` or `clients/`, or is
   one of `pyproject.toml`, `README.md`, `LICENSE`, `CHANGELOG.md`,
-  `.gitignore` and `PKG-INFO`.
+  `.gitignore` and `PKG-INFO`, or is one of the crucible-gate package source
+  files `packages/crucible-gate/pyproject.toml` and
+  `packages/crucible-gate/src/crucible_gate/__init__.py`, each a member
+  exactly once.
 - The sdist is COMPLETE: every file `git ls-files` lists under
   `crucible_axi/` or `clients/` that exists on disk is a member exactly
   once. Untracked files under
@@ -24,7 +27,8 @@ Pinned:
 - B1's wheel holds exactly the sdist's `crucible_axi/` files, its `clients/`
   files remapped by the wheel target's force-include
   (`"clients" = "crucible_axi/clients"`, so `clients/<p>` ships as
-  `crucible_axi/clients/<p>`), and its `crucible_axi-<v>.dist-info/`
+  `crucible_axi/clients/<p>`), the two gate source files at
+  `crucible_axi/packages/crucible-gate/...`, and its `crucible_axi-<v>.dist-info/`
   (`METADATA`, `WHEEL`, `RECORD`, `entry_points.txt`, `licenses/LICENSE`).
   Its `dist-info` directory name equals B2's.
 - B1's wheel `METADATA` declares `Description-Content-Type: text/markdown`,
@@ -51,6 +55,7 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 
+from tests.client.gate_wheel_contract import GATE_SOURCE_FILES, GATE_SOURCE_IN_WHEEL
 from tests.client.wheel_build_modules import build_modules_gap
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -64,6 +69,10 @@ SDIST_DIRECTORIES = ("crucible_axi/", "clients/")
 #: The root files the sdist carries besides the two directories.
 SDIST_ROOT_FILES = ("pyproject.toml", "README.md", "LICENSE", "CHANGELOG.md",
                     ".gitignore", "PKG-INFO")
+#: The crucible-gate package source the sdist carries, file by file, and the
+#: paths the wheel's force-include ships them at, under `crucible_axi/`.
+SDIST_GATE_SOURCE_FILES = GATE_SOURCE_FILES
+GATE_SOURCE_IN_THE_WHEEL = GATE_SOURCE_IN_WHEEL
 #: The wheel target's force-include: `clients` ships as `crucible_axi/clients`.
 CLIENTS_SOURCE = "clients/"
 CLIENTS_IN_WHEEL = "crucible_axi/clients/"
@@ -213,11 +222,23 @@ class TheSourcePackageShipsOnlyWhatBuildsTheWheelTest(unittest.TestCase):
         members, _ = self._require_sdist()
         outside = [member for member in members
                    if not member.startswith(SDIST_DIRECTORIES)
-                   and member not in SDIST_ROOT_FILES]
+                   and member not in SDIST_ROOT_FILES
+                   and member not in SDIST_GATE_SOURCE_FILES]
         self.assertEqual(
             outside, [],
-            "the sdist carries only `crucible_axi/`, `clients/` and "
+            "the sdist carries only `crucible_axi/`, `clients/`, "
+            f"{list(SDIST_GATE_SOURCE_FILES)} and "
             f"{list(SDIST_ROOT_FILES)}; outside that bound: {_summarise(outside)}")
+
+    def test_the_sdist_carries_the_gate_package_source_exactly_once_each(self):
+        members, _ = self._require_sdist()
+        counts = Counter(members)
+        not_once = {path: counts[path] for path in SDIST_GATE_SOURCE_FILES
+                    if counts[path] != 1}
+        self.assertEqual(
+            not_once, {},
+            "the sdist carries the crucible-gate package source, each file "
+            f"exactly once; path -> member count: {not_once}")
 
     def test_every_tracked_package_and_client_file_is_in_the_sdist_exactly_once(self):
         members, _ = self._require_sdist()
@@ -245,13 +266,15 @@ class TheSourcePackageShipsOnlyWhatBuildsTheWheelTest(unittest.TestCase):
             [member for member in members if member.startswith("crucible_axi/")]
             + [CLIENTS_IN_WHEEL + member[len(CLIENTS_SOURCE):]
                for member in members if member.startswith(CLIENTS_SOURCE)]
+            + list(GATE_SOURCE_IN_THE_WHEEL)
             + [f"{dist_info}/{name}" for name in DIST_INFO_FILES])
         actual = sorted(names)
         missing = sorted((Counter(expected) - Counter(actual)).elements())
         extra = sorted((Counter(actual) - Counter(expected)).elements())
         self.assertEqual(
             (missing, extra), ([], []),
-            f"B1's wheel holds exactly the sdist's package and clients and {dist_info}/; "
+            f"B1's wheel holds exactly the sdist's package, clients, the gate "
+            f"package source at {list(GATE_SOURCE_IN_THE_WHEEL)} and {dist_info}/; "
             f"missing from the wheel: {missing}; not expected in it: {extra}")
 
     def test_the_wheel_built_from_the_sdist_names_the_same_dist_info_as_the_checkout_wheel(self):

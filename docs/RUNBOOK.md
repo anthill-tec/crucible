@@ -748,6 +748,71 @@ the skipped tests with their reasons in `skipped[]`, at most 20, and counts the 
 The skip reasons are read from pytest's `-v` console. A `PYTEST_ADDOPTS=-q` in the environment takes those lines away,
 so every listed skip's `reason` is `null`.
 
+### The gate helper — `crucible-gate`
+
+An electronics project's gates are often standalone scripts rather than pytest. `crucible-gate` (import name
+`crucible_gate`) is the helper such a script calls to report each check it makes. It is stdlib-only and needs Python
+3.12 or later.
+
+**Where it is.** `crucible-axi install`'s `fleet` stage builds it as
+`<target-dir>/wheels/crucible_gate-<version>-py3-none-any.whl`, beside `clients/`. `<version>` is the install's own version. The directory keeps exactly one gate wheel: an upgrade
+removes the old one, and a re-install with nothing changed leaves the wheel alone. The manifest,
+`<target-dir>/crucible-clients.json`, lists it under `gate_helper` as `{path, version}`; its `version` is the
+manifest's own.
+
+**Installing it.** Install it into the project's own venv, reading the path from `gate_helper.path`:
+
+```sh
+<interpreter> -m pip install --upgrade <wheel>
+# a uv venv has no pip of its own:
+uv pip install --python <interpreter> <wheel>
+```
+
+Re-run that command after each Crucible upgrade. Do not pin the wheel by its path in `requirements.txt` or
+`pyproject.toml`: the path is one machine's install, and the file name changes with every version.
+
+**The API.**
+
+- `API_VERSION` — a positive integer, now `1`. It changes only when the API does; a different `__version__` is not a
+  different API.
+- `__version__` — the installed distribution's version, or `"0+unknown"` when the module runs uninstalled.
+- `check(name, ok, detail=None, *, suite=None, steps=None)` — one check: `ok` passes it; otherwise it fails with the
+  message `detail`, or `name` when there is no detail. `suite` defaults to the script's file name. Each item of
+  `steps` is `(name, ok[, detail])`; a failing step is recorded with its message, but does not by itself fail the
+  check — `ok` decides it.
+- `skip(name, reason)` — a check that did not run, recorded as `pending` with `reason` as its message.
+- A `name`, `detail`, `reason`, `suite` or step name that is not a string (where one is given) raises `TypeError`
+  before anything is written or printed.
+
+```python
+from crucible_gate import check, skip
+
+check("rowA", True)
+check("rowB", False, "U4 B3 unconnected")
+skip("bench", "not populated")
+```
+
+**By hand.** Every call prints one line on stdout: `PASS <name>`, `FAIL <name>: <detail or name>` or
+`SKIP <name>: <reason>`. With `CRUCIBLE_STREAM` unset that is all it does, so a script runs by hand exactly as before.
+With `CRUCIBLE_STREAM` naming a file, each call also writes and flushes one `crucible-events` line to it: a `run-start`
+before the first check, one `test-end` per check or skip, and a `run-end` with the counts at exit. A script that
+checks nothing writes nothing. The module removes `CRUCIBLE_STREAM` from its environment once it has opened the
+file, so a child process the script starts never writes into it. A stream that cannot be written is reported once on
+stderr; the checks still print and still decide the exit.
+
+**The exit.** When any check failed, or an exception escaped the script, the module flushes stdout, stderr and the
+stream and ends the process with `os._exit(1)`: the script exits 1, whatever status it would otherwise have had.
+Because `os._exit` ends the process at once, exit handlers the script registered before importing `crucible_gate` do
+not run: exit handlers run newest first, so those come after the module's. When every check passed and nothing
+escaped, the script's own exit status stands.
+
+When the module's exit hook does not end the process, those earlier handlers do run, after it. A `check` or `skip`
+one of them makes is too late for the run: it still prints its line, but it is not streamed, does not count, and does
+not decide the exit; the first such call is reported once on stderr. Make every check before the script ends, or
+import `crucible_gate` before registering a handler that checks.
+
+Running a gate script through the eda client, so its checks reach the board, is coming in a later release.
+
 ## Schema versions and migration
 
 The store carries its schema version in `PRAGMA user_version`, and the server

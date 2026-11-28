@@ -64,6 +64,43 @@ no-op; re-running after an upgrade re-provisions the server, because the
 the pinned version. `--force` re-runs every stage regardless.
 `uvx crucible-axi …` is the on-demand form.
 
+**The gate helper, `crucible-gate`.** The `fleet` stage also builds the
+`crucible-gate` wheel into `<target-dir>/wheels/`
+(`crucible_gate-<version>-py3-none-any.whl`, the install's own version; one
+wheel only — an upgrade replaces the old one), and the manifest lists it under
+`gate_helper` as `{path, version}`. It is a stdlib-only package for Python 3.12
+and later that a standalone gate script imports to report each check it makes:
+
+```python
+from crucible_gate import check, skip
+
+check("rowA", True)
+check("rowB", False, "U4 B3 unconnected")
+check("nets", False, "GND open", steps=[("VCC", True), ("GND", False, "open")])
+skip("bench", "not populated")
+```
+
+`check(name, ok, detail=None, *, suite=None, steps=None)` records a pass or a
+fail (each step is `(name, ok[, detail])`; `ok`, not the steps, decides the
+check), `skip(name, reason)` a pending check, and `API_VERSION` (an integer, now
+`1`) names the API. Each call prints `PASS <name>`, `FAIL <name>: <detail or name>`
+or `SKIP <name>: <reason>`; with `CRUCIBLE_STREAM` unset that is all it does (by
+hand), and with it set each check is also written to that file as a
+`crucible-events` stream. A failed check, or an exception that escapes the
+script, makes the script exit 1 through `os._exit`, so exit handlers the script
+registered before importing `crucible_gate` do not run (exit handlers run newest
+first). Install it into the project's own venv from the path the manifest names:
+
+```sh
+<interpreter> -m pip install --upgrade <wheel>
+uv pip install --python <interpreter> <wheel>   # for a uv venv
+```
+
+Re-run it after each upgrade; do not pin the wheel by its path in a project's
+requirements. Running a gate script through the `eda` client is coming in a
+later release.
+See `docs/RUNBOOK.md` for the details.
+
 Rather not pipe a remote script into a shell? Install Bun yourself first and
 pass `--no-bun-bootstrap` (or set `CRUCIBLE_NO_BUN_BOOTSTRAP=1`): an absent Bun
 then fails immediately with the remedy instead of fetching an installer.

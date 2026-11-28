@@ -61,6 +61,7 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 
+from tests.client.gate_wheel_contract import GATE_SOURCE_IN_WHEEL
 from tests.client.wheel_build_modules import build_modules_gap
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -86,6 +87,10 @@ EXPECTED_CLIENT_PAYLOAD = (
     "crucible_axi/clients/python-crucible.py",
     "crucible_axi/clients/rust-crucible.py",
 )
+
+# The crucible-gate package source the install builds its wheel from, carried
+# inside the package so an installed `crucible-axi` can build it.
+EXPECTED_GATE_SOURCE_PAYLOAD = GATE_SOURCE_IN_WHEEL
 
 BUILD_TIMEOUT_SECONDS = 600
 
@@ -152,6 +157,17 @@ class CrucibleAxiWheelPackagingTest(unittest.TestCase):
             missing, [],
             f"client fleet entries missing from the wheel: {missing}; "
             f"archive contained: {sorted(namelist)}")
+
+    def test_wheel_carries_the_gate_package_source_exactly_once_each(self):
+        namelist = self._require_wheel()
+        counts = Counter(namelist)
+        not_exactly_once = {path: counts[path] for path in EXPECTED_GATE_SOURCE_PAYLOAD
+                            if counts[path] != 1}
+        self.assertEqual(
+            not_exactly_once, {},
+            f"the wheel carries the gate package source at "
+            f"{list(EXPECTED_GATE_SOURCE_PAYLOAD)}, each exactly once; path -> "
+            f"count: {not_exactly_once}")
 
     def test_wheel_carries_no_skills_entry(self):
         """CR-CRU-042 retired the `[skills]` stage and deleted

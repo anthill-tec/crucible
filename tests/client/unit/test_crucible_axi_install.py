@@ -599,6 +599,18 @@ class DiscoveryManifestTest(unittest.TestCase):
         self.assertEqual(on_disk, manifest)
         self.assertEqual(set(on_disk.keys()), set(EXPECTED_MANIFEST_KEYS))
 
+    def test_build_manifest_lists_the_gate_wheel_under_wheels_with_its_own_version(self):
+        manifest_mod, = _import_fresh("crucible_axi.manifest")
+        manifest = manifest_mod.build_manifest(self.tmp)
+        version = manifest["version"]
+        self.assertEqual(
+            {"path": os.path.join(self.tmp, "wheels",
+                                  f"crucible_gate-{version}-py3-none-any.whl"),
+             "version": version},
+            manifest.get("gate_helper"),
+            f"`gate_helper` names the crucible-gate wheel under <install>/wheels/ "
+            f"with the manifest's own version; got {manifest.get('gate_helper')!r}")
+
 
 class InstallIdempotencyTest(unittest.TestCase):
     """AC -- re-running `crucible-axi install` converges: the manifest is

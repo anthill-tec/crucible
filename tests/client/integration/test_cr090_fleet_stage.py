@@ -84,6 +84,20 @@ from pathlib import Path
 from unittest import mock
 
 from tests.client import CLIENT_SOURCE_DIR
+from tests.client.gate_wheel_contract import (
+    GATE_HELPER_KEY,
+    GATE_MODULE_IN_WHEEL,
+    GATE_MODULE_SOURCE,
+    WHEELS_DIRNAME,
+    expected_wheel_members,
+    gate_wheel_name,
+    gate_wheel_path,
+    gate_wheels_in,
+    metadata_problems,
+    record_problems,
+    wheel_member_bytes,
+    wheel_members,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -1676,6 +1690,144 @@ class FleetStageConfinementAndModeTest(_FleetConvergenceCase):
                 f"0o644 in the repo checkout), so the landed copy must be "
                 f"0o{mode:o}: the mode is COPIED, never inferred from the "
                 f"filename or left to the umask")
+
+
+# --- the fleet stage builds the crucible-gate wheel ---------------------------
+
+# A gate wheel version no install of this checkout reports, planted in
+# `<target>/wheels/` to stand for the wheel an earlier release left there.
+STALE_GATE_VERSION = "0.0.1"
+STALE_GATE_BYTES = b"an earlier release's gate wheel\n"
+
+
+class FleetStageBuildsTheGateWheelTest(_ScratchInstallCase):
+    """A real `run_install` (only `[server]` and `[unit]` stubbed) builds
+    `crucible_gate-<version>-py3-none-any.whl` into `<target>/wheels/`, with
+    `<version>` the manifest's own `version`, and the manifest lists it as
+    `gate_helper: {path, version}`."""
+
+    def install_and_read_manifest(self):
+        """Install into the scratch target; answer the manifest it wrote."""
+        ok, stages, warnings = self.run_install_with_stubbed_server()
+        self.assertTrue(
+            ok, f"the install must succeed; stages={stages} warnings={warnings}")
+        return json.loads(Path(self.manifest_path()).read_text(encoding="utf-8"))
+
+    def require_gate_wheel(self, document):
+        """The gate wheel the install wrote for the manifest's version."""
+        version = document["version"]
+        wheel = gate_wheel_path(self.target, version)
+        self.assertTrue(
+            os.path.isfile(wheel),
+            f"the fleet stage must build {gate_wheel_name(version)} into "
+            f"{os.path.join(self.target, WHEELS_DIRNAME)}; the target holds "
+            f"{sorted(os.listdir(self.target))}")
+        return wheel
+
+    def test_the_install_writes_the_gate_wheel_named_with_the_manifest_version(self):
+        document = self.install_and_read_manifest()
+        self.require_gate_wheel(document)
+        self.assertEqual(
+            [gate_wheel_name(document["version"])], gate_wheels_in(self.target),
+            "`wheels/` holds exactly one gate wheel, named with the manifest's "
+            "version")
+
+    def test_the_gate_wheel_holds_the_module_and_a_dist_info_and_nothing_else(self):
+        document = self.install_and_read_manifest()
+        wheel = self.require_gate_wheel(document)
+        self.assertEqual(
+            expected_wheel_members(document["version"]), wheel_members(wheel),
+            "the gate wheel holds `crucible_gate/__init__.py` and a dist-info "
+            "with METADATA, WHEEL and RECORD")
+
+    def test_the_gate_wheel_carries_the_packaged_module_byte_for_byte(self):
+        document = self.install_and_read_manifest()
+        wheel = self.require_gate_wheel(document)
+        self.assertEqual(
+            GATE_MODULE_SOURCE.read_bytes(),
+            wheel_member_bytes(wheel, GATE_MODULE_IN_WHEEL),
+            f"the wheel's {GATE_MODULE_IN_WHEEL} is the packaged source "
+            f"{GATE_MODULE_SOURCE}, byte for byte")
+
+    def test_the_gate_wheel_record_states_every_members_sha256_and_size(self):
+        document = self.install_and_read_manifest()
+        wheel = self.require_gate_wheel(document)
+        self.assertEqual(
+            [], record_problems(wheel),
+            f"the RECORD of {wheel} must list every member with its sha256 "
+            f"(urlsafe base64, no padding) and size")
+
+    def test_the_gate_wheel_metadata_names_the_package_its_version_and_python_floor(self):
+        document = self.install_and_read_manifest()
+        wheel = self.require_gate_wheel(document)
+        self.assertEqual(
+            [], metadata_problems(wheel, document["version"]),
+            f"METADATA and WHEEL of {wheel} must describe a pure-Python "
+            f"crucible-gate {document['version']} wheel needing Python >=3.12")
+
+    def test_the_manifest_lists_the_gate_wheel_as_gate_helper(self):
+        document = self.install_and_read_manifest()
+        wheel = self.require_gate_wheel(document)
+        self.assertEqual(
+            {"path": wheel, "version": document["version"]},
+            document.get(GATE_HELPER_KEY),
+            f"the manifest lists the wheel it built as `{GATE_HELPER_KEY}`, "
+            f"its path absolute under <target>/{WHEELS_DIRNAME}/ and its "
+            f"version the manifest's; got {document.get(GATE_HELPER_KEY)!r}")
+        self.assertTrue(os.path.isabs(document[GATE_HELPER_KEY]["path"]))
+
+    def test_the_gate_wheel_lands_beside_the_clients_and_adds_nothing_to_them(self):
+        document = self.install_and_read_manifest()
+        self.require_gate_wheel(document)
+        landed = _landed_fleet_listing(self.clients_dir())
+        self.assertEqual(
+            EXPECTED_FLEET_FILES, landed,
+            f"the client fleet is unchanged by the gate wheel; "
+            f"unexpected under clients/: {sorted(landed - EXPECTED_FLEET_FILES)}")
+
+    def test_two_installs_of_the_same_source_write_byte_identical_wheels(self):
+        document = self.install_and_read_manifest()
+        first = Path(self.require_gate_wheel(document)).read_bytes()
+        second_target = tempfile.mkdtemp(prefix="cr090-fleet-second-target-")
+        self.addCleanup(shutil.rmtree, second_target, ignore_errors=True)
+        with mock.patch.dict(self.install.DEFAULT_STAGE_RUNNERS,
+                             {"server": _fast_provision_server_stage,
+                              UNIT_STAGE_NAME: _fast_unit_stage}):
+            ok, stages, warnings = self.install.run_install(second_target)
+        self.assertTrue(ok, f"stages={stages} warnings={warnings}")
+        second = gate_wheel_path(second_target, document["version"])
+        self.assertTrue(os.path.isfile(second), f"no gate wheel at {second}")
+        self.assertEqual(
+            first, Path(second).read_bytes(),
+            "the same source and version build the same wheel, byte for byte")
+
+    def test_a_second_unchanged_install_rewrites_not_the_gate_wheel(self):
+        document = self.install_and_read_manifest()
+        wheel = self.require_gate_wheel(document)
+        os.utime(wheel, ns=(PINNED_MTIME_NS, PINNED_MTIME_NS))
+        ok, stages, warnings = self.run_install_with_stubbed_server()
+        fleet = [stage for stage in stages if stage["name"] == FLEET_STAGE_NAME]
+        self.assertEqual(
+            PINNED_MTIME_NS, os.stat(wheel).st_mtime_ns,
+            f"a second install with nothing changed leaves the gate wheel "
+            f"alone; it was rewritten. stages={stages} warnings={warnings}")
+        self.assertEqual(
+            [True], [stage["converged"] for stage in fleet],
+            f"the second install's fleet stage converges; fleet={fleet}")
+
+    def test_an_install_over_another_versions_gate_wheel_leaves_only_the_new_one(self):
+        wheels = os.path.join(self.target, WHEELS_DIRNAME)
+        os.makedirs(wheels)
+        stale = os.path.join(wheels, gate_wheel_name(STALE_GATE_VERSION))
+        Path(stale).write_bytes(STALE_GATE_BYTES)
+        document = self.install_and_read_manifest()
+        self.assertNotEqual(STALE_GATE_VERSION, document["version"],
+                            "fixture invariant: the planted wheel is another version's")
+        self.require_gate_wheel(document)
+        self.assertEqual(
+            [gate_wheel_name(document["version"])], gate_wheels_in(self.target),
+            "an upgrade keeps exactly one gate wheel, the new one; "
+            f"{os.path.basename(stale)} must be gone")
 
 
 if __name__ == "__main__":

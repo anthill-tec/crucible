@@ -1,6 +1,6 @@
 # CR-CRU-244 — the crucible-gate package ships with the fleet
 
-**Status:** PENDING · revised after gap analysis and user rulings (2026-11-28); split, with CR-CRU-276
+**Status:** COMPLETED (shipped 2026-11-28 on develop); split, with CR-CRU-276
 **Type:** feature
 **Priority:** high. It is the helper that P1's CR-PFC-010 gate scripts use, and CR-CRU-276 runs them.
 **Depends on:** CR-CRU-243
@@ -44,6 +44,8 @@ The gap analysis re-scored the original CR at 16–17 points, so it was split at
     (the message only on a failing step, `detail or name`); a failing step does not by itself fail the check — `ok`
     decides it;
 - `skip(name, reason)`, which writes one `test-end` with `status: pending` and `failure: {message: reason}`.
+- A `name`, `detail`, `reason`, `suite` or step name that is not a string (where one is given) raises `TypeError`
+  before anything is written or printed.
 
 **Lifecycle.**
 
@@ -58,11 +60,13 @@ The gap analysis re-scored the original CR at 16–17 points, so it was split at
   starts never writes into it.
 - A write to the stream that fails (the file cannot be opened or written) is reported once on stderr, and the module
   goes on printing; the script's checks still decide its exit.
+- A `check` or `skip` made after the exit hook has run (from an exit handler the script registered before importing
+  `crucible_gate`) still prints, but is not streamed and does not decide the exit; it is reported once on stderr.
 
 **Output.**
 
 - Every line is written and flushed as it happens, to the file `CRUCIBLE_STREAM` names.
-- Every call also prints `PASS <name>`, `FAIL <name>: <detail>` or `SKIP <name>: <reason>` on stdout.
+- Every call also prints `PASS <name>`, `FAIL <name>: <detail or name>` or `SKIP <name>: <reason>` on stdout.
 - With `CRUCIBLE_STREAM` unset, it prints only. That is the by-hand mode.
 
 ### §S2 — the package's source, build and install
@@ -70,8 +74,13 @@ The gap analysis re-scored the original CR at 16–17 points, so it was split at
 - **The source:** `packages/crucible-gate/pyproject.toml` — minimal and static: name `crucible-gate`,
   `requires-python = ">=3.12"`, no dependencies, no build backend run by this repo; the install's wheel builder reads
   its name and `requires-python` — and `packages/crucible-gate/src/crucible_gate/__init__.py`.
-- **The crucible-axi wheel and sdist** carry the package source as package data at a named path inside `crucible_axi`;
-  the sdist's include rules and the CR-CRU-266 content pins gain it.
+- **The crucible-axi wheel and sdist** carry the package source:
+  - the sdist's `only-include` gains `/packages/crucible-gate`, so it carries `packages/crucible-gate/pyproject.toml`
+    and `packages/crucible-gate/src/crucible_gate/__init__.py`;
+  - the wheel force-includes `packages/crucible-gate` at `crucible_axi/packages/crucible-gate`, so it carries
+    `crucible_axi/packages/crucible-gate/pyproject.toml` and
+    `crucible_axi/packages/crucible-gate/src/crucible_gate/__init__.py`;
+  - the CR-CRU-266 content pins gain exactly those entries.
 - **`crucible-axi install`'s fleet stage** builds `crucible_gate-<version>-py3-none-any.whl` with the standard
   library's `zipfile`:
   - `<version>` is the install's own version, from the same source the manifest's `version` uses;
@@ -124,7 +133,8 @@ install (3).
 ## Risk
 
 - **A hand-built wheel** must satisfy pip's checks of `RECORD` and `WHEEL`. AC4 and AC5 install it, to prove that.
-- **`os._exit` skips other exit handlers** the script registered after importing `crucible_gate`. The RUNBOOK states
+- **`os._exit` skips other exit handlers** the script registered before importing `crucible_gate` (exit handlers run
+  newest first, so those run after the module's). The RUNBOOK states
   it; a failed gate is the case where that matters least.
 - **A project pinning the wheel by path** in `requirements.txt` ties itself to one machine's install. RUNBOOK
   recommends running the install command.
@@ -138,3 +148,29 @@ install (3).
 - A pytest-to-stream reporter.
 - Converting P1's scripts.
 - Measured values as fields.
+
+## Close-out (2026-11-28)
+
+Plan 283.
+
+- **Gap analysis:** a read-only fact pass found 20 spec defects and re-scored the original CR at 16–17 points. The
+  user ruled to split it here (this CR, the package; CR-CRU-276, the client). Model B agreed the split (#1712 →
+  #1713); P1's address was inactive, and it is owed the summary.
+- **Cycle 1055 (§S1):** RED 34 tests; GREEN wrote `crucible_gate` (stdlib only).
+- **Cycle 1056 (§S2):** the wheel's path inside the crucible-axi packaging was a spec gap, settled and written into
+  §S2 before RED. RED extended the install, packaging and manifest tests. GREEN made the install build the wheel
+  reproducibly into `<target>/wheels/`, and added the manifest's `gate_helper` and the docs.
+- **Cycle 1057, VERIFY:** FAIL on one doc must-fix: the `os._exit` caveat named the wrong exit handlers.
+- **Cycle 1058, FIX (the must-fix and user-chosen notes):**
+  - the corrected caveat;
+  - the `FAIL` line names its detail or name;
+  - a late check only prints;
+  - non-string arguments are refused;
+  - a self-contained version test;
+  - an interrupt pin.
+
+  The first FIX agent was cut off by a power outage. A second checked its commits and committed its docs.
+- **Pre-merge gate (cycle 1058):** 14,365 passed and 0 failed in 27m15s. By suite: bun 5,181, python unit 3,031,
+  python integration 6,153.
+- **Noted for later:** CI installs only Python 3.14, so the bare-3.12 wheel test (AC4) skips there and only the
+  local gate runs it.

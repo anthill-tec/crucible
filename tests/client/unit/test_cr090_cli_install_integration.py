@@ -68,6 +68,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 from tests.client import install_clients_candidates
+from tests.client.gate_wheel_contract import (
+    GATE_HELPER_KEY,
+    WHEELS_DIRNAME,
+    gate_wheel_name,
+    gate_wheel_path,
+    gate_wheels_in,
+    metadata_problems,
+    record_problems,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -610,6 +619,58 @@ class CliMainInstallSecondRunTest(_CliInstallCase):
             f"AC5/AC8 -- `--force` through the entry point must re-copy EVERY "
             f"fleet file unconditionally; these were left alone: "
             f"{unchanged}. envelope:\n{force_stdout}")
+
+
+class CliMainInstallBuildsTheGateWheelTest(_CliInstallCase):
+    """`crucible-axi install --target-dir` builds the crucible-gate wheel
+    into `<target>/wheels/` and the manifest it writes lists it."""
+
+    def install_and_read_manifest(self) -> dict:
+        code, stdout = self.run_cli_install()
+        self.assertCliOk(code, stdout)
+        return json.loads(Path(self.manifest_path()).read_text(encoding="utf-8"))
+
+    def test_the_install_writes_the_gate_wheel_the_manifest_lists(self):
+        document = self.install_and_read_manifest()
+        version = document["version"]
+        wheel = gate_wheel_path(self.target, version)
+        self.assertEqual(
+            [gate_wheel_name(version)], gate_wheels_in(self.target),
+            f"`crucible-axi install --target-dir {self.target}` writes exactly "
+            f"one gate wheel into {os.path.join(self.target, WHEELS_DIRNAME)}, "
+            f"named with the manifest's version {version!r}; the target holds "
+            f"{sorted(os.listdir(self.target))}")
+        self.assertEqual(
+            {"path": wheel, "version": version}, document.get(GATE_HELPER_KEY),
+            f"the manifest lists the gate wheel as `{GATE_HELPER_KEY}`; got "
+            f"{document.get(GATE_HELPER_KEY)!r}")
+
+    def test_the_gate_wheel_the_install_writes_has_a_record_pip_accepts(self):
+        document = self.install_and_read_manifest()
+        wheel = gate_wheel_path(self.target, document["version"])
+        self.assertTrue(os.path.isfile(wheel), f"no gate wheel at {wheel}")
+        self.assertEqual([], record_problems(wheel), f"the RECORD of {wheel}")
+        self.assertEqual([], metadata_problems(wheel, document["version"]),
+                         f"the METADATA and WHEEL of {wheel}")
+
+    def test_the_gate_wheel_adds_nothing_under_clients(self):
+        code, stdout = self.run_cli_install()
+        self.assertCliOk(code, stdout)
+        self.assertNotEqual([], gate_wheels_in(self.target),
+                            f"no gate wheel under {self.target}/{WHEELS_DIRNAME}")
+        self.assertFleetLanded(stdout)
+
+    def test_a_second_install_rewrites_not_the_gate_wheel(self):
+        document = self.install_and_read_manifest()
+        wheel = gate_wheel_path(self.target, document["version"])
+        self.assertTrue(os.path.isfile(wheel), f"no gate wheel at {wheel}")
+        os.utime(wheel, ns=(SENTINEL_MTIME_NS, SENTINEL_MTIME_NS))
+        code, stdout = self.run_cli_install()
+        self.assertCliOk(code, stdout, argv_note=" (2nd run)")
+        self.assertEqual(
+            SENTINEL_MTIME_NS, os.stat(wheel).st_mtime_ns,
+            f"a second install with nothing changed converges: the gate wheel "
+            f"is not rewritten. envelope:\n{stdout}")
 
 
 def tearDownModule():

@@ -85,14 +85,16 @@ source = "vcs"
 raw-options = { local_scheme = "no-local-version", version_scheme = "release-branch-semver" }
 
 # The source package carries only what builds the wheel: the package, the
-# client fleet the wheel force-includes, and the changelog. Hatchling adds
+# client fleet and the crucible-gate source the wheel force-includes, and the
+# changelog. Hatchling adds
 # by itself pyproject.toml, the root .gitignore, the declared readme, the
 # licence files its default globs match, and the generated PKG-INFO. It walks
 # the disk under these paths, honouring only the root .gitignore, so a
 # working checkout's untracked files there go in too; a clean one (CI) ships
 # exactly the tracked files.
 [tool.hatch.build.targets.sdist]
-only-include = ["/crucible_axi", "/clients", "/CHANGELOG.md"]
+only-include = ["/crucible_axi", "/clients", "/packages/crucible-gate",
+                "/CHANGELOG.md"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["crucible_axi"]
@@ -108,6 +110,9 @@ packages = ["crucible_axi"]
 # this to the `*.py` fleet would ship clients with no limits to fall back to.
 [tool.hatch.build.targets.wheel.force-include]
 "clients" = "crucible_axi/clients"
+# The crucible-gate package's source, which the install's fleet stage builds
+# the gate wheel from.
+"packages/crucible-gate" = "crucible_axi/packages/crucible-gate"
 
 # What this repo's own coverage gate measures: the orchestrator package and the
 # client fleet it ships. Declared here so the python client passes no --source.

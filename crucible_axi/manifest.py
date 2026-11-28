@@ -95,6 +95,43 @@ _CLIENTS_CANDIDATES = (
 )
 
 
+# The `crucible-gate` package's SOURCE, resolved through candidates of its own
+# (never through the client fleet's, which a caller may point elsewhere): the
+# repo checkout's `packages/crucible-gate`, then the wheel's force-included
+# `crucible_axi/packages/crucible-gate` package data.
+_GATE_SOURCE_CANDIDATES = (
+    os.path.join(os.path.dirname(_HERE), "packages", "crucible-gate"),
+    os.path.join(_HERE, "packages", "crucible-gate"),
+)
+
+# The directory under `<target-dir>` the install writes the gate wheel into,
+# beside `clients/`, and the wheel's distribution name as its file name and
+# dist-info spell it.
+WHEELS_DIRNAME = "wheels"
+GATE_WHEEL_DISTRIBUTION = "crucible_gate"
+
+
+def source_gate_dir() -> str:
+    """The SOURCE `crucible-gate` package directory: the first existing
+    candidate (source checkout first, installed package data second), falling
+    back to the source-checkout candidate so a failure names a real location.
+    Resolved at CALL time, as `source_clients_dir` is."""
+    for candidate in _GATE_SOURCE_CANDIDATES:
+        if os.path.isdir(candidate):
+            return candidate
+    return _GATE_SOURCE_CANDIDATES[0]
+
+
+def gate_wheel_name(version: str) -> str:
+    """The gate wheel's file name for `version`."""
+    return f"{GATE_WHEEL_DISTRIBUTION}-{version}-py3-none-any.whl"
+
+
+def gate_wheel_path(install_dir: str, version: str) -> str:
+    """Where the install writes the gate wheel for `version`."""
+    return os.path.join(install_dir, WHEELS_DIRNAME, gate_wheel_name(version))
+
+
 def source_clients_dir() -> str:
     """The SOURCE client-fleet directory — THE single locus (CR-CRU-090 §S2).
 
@@ -395,9 +432,12 @@ def record_configs(target_dir: str, authored: dict) -> str | None:
     return path
 
 
-def _package_version() -> str:
+def package_version() -> str:
     """The installed `crucible-axi` version, or a dev placeholder when the
-    package is not installed (running from the source checkout in C1)."""
+    package is not installed (running from the source checkout in C1).
+
+    The ONE version source: the manifest's `version` and the gate wheel the
+    fleet stage builds both read it here."""
     try:
         return importlib.metadata.version("crucible-axi")
     except importlib.metadata.PackageNotFoundError:
@@ -465,14 +505,19 @@ def build_manifest(install_dir: str, server_config: str | None = None) -> dict:
     `declaration_schema` lists the installed stack-declaration schema as
     `{path, version}`. The version is read from the PACKAGED copy, so building
     the manifest needs no installed fleet; a malformed packaged schema raises.
+
+    `gate_helper` lists the `crucible-gate` wheel the fleet stage writes into
+    `<install_dir>/wheels/` as `{path, version}`, its version the manifest's
+    own; like `declaration_schema` it is computed from the path alone.
     """
+    version = package_version()
     clients_dir = os.path.join(install_dir, "clients")
     clients = {
         stack: os.path.join(clients_dir, f"{stack}-crucible.py")
         for stack in CLIENT_STACKS
     }
     document = {
-        "version": _package_version(),
+        "version": version,
         "clients": clients,
         "status": os.path.join(clients_dir, "STATUS-CONTRACT.md"),
         "config": operator_config_path(install_dir),
@@ -480,6 +525,10 @@ def build_manifest(install_dir: str, server_config: str | None = None) -> dict:
         "declaration_schema": {
             "path": os.path.join(clients_dir, DECLARATION_SCHEMA_FILENAME),
             "version": _packaged_schema_version(),
+        },
+        "gate_helper": {
+            "path": gate_wheel_path(install_dir, version),
+            "version": version,
         },
     }
     if server_config:
