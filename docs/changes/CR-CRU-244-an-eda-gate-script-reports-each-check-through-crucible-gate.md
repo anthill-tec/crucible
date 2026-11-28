@@ -1,6 +1,6 @@
 # CR-CRU-244 — the crucible-gate package ships with the fleet
 
-**Status:** PENDING · revised after gap analysis and user rulings (2026-11-28); split, with CR-CRU-276
+**Status:** COMPLETED (shipped 2026-11-28 on develop); split, with CR-CRU-276
 **Type:** feature
 **Priority:** high. It is the helper that P1's CR-PFC-010 gate scripts use, and CR-CRU-276 runs them.
 **Depends on:** CR-CRU-243
@@ -148,3 +148,29 @@ install (3).
 - A pytest-to-stream reporter.
 - Converting P1's scripts.
 - Measured values as fields.
+
+## Close-out (2026-11-28)
+
+Plan 283.
+
+- **Gap analysis:** a read-only fact pass found 20 spec defects and re-scored the original CR at 16–17 points. The
+  user ruled to split it here (this CR, the package; CR-CRU-276, the client). Model B agreed the split (#1712 →
+  #1713); P1's address was inactive, and it is owed the summary.
+- **Cycle 1055 (§S1):** RED 34 tests; GREEN wrote `crucible_gate` (stdlib only).
+- **Cycle 1056 (§S2):** the wheel's path inside the crucible-axi packaging was a spec gap, settled and written into
+  §S2 before RED. RED extended the install, packaging and manifest tests. GREEN made the install build the wheel
+  reproducibly into `<target>/wheels/`, and added the manifest's `gate_helper` and the docs.
+- **Cycle 1057, VERIFY:** FAIL on one doc must-fix: the `os._exit` caveat named the wrong exit handlers.
+- **Cycle 1058, FIX (the must-fix and user-chosen notes):**
+  - the corrected caveat;
+  - the `FAIL` line names its detail or name;
+  - a late check only prints;
+  - non-string arguments are refused;
+  - a self-contained version test;
+  - an interrupt pin.
+
+  The first FIX agent was cut off by a power outage. A second checked its commits and committed its docs.
+- **Pre-merge gate (cycle 1058):** 14,365 passed and 0 failed in 27m15s. By suite: bun 5,181, python unit 3,031,
+  python integration 6,153.
+- **Noted for later:** CI installs only Python 3.14, so the bare-3.12 wheel test (AC4) skips there and only the
+  local gate runs it.
