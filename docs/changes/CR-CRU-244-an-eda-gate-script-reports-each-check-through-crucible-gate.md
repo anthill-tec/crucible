@@ -44,6 +44,8 @@ The gap analysis re-scored the original CR at 16–17 points, so it was split at
     (the message only on a failing step, `detail or name`); a failing step does not by itself fail the check — `ok`
     decides it;
 - `skip(name, reason)`, which writes one `test-end` with `status: pending` and `failure: {message: reason}`.
+- A `name`, `detail`, `reason`, `suite` or step name that is not a string (where one is given) raises `TypeError`
+  before anything is written or printed.
 
 **Lifecycle.**
 
@@ -58,11 +60,13 @@ The gap analysis re-scored the original CR at 16–17 points, so it was split at
   starts never writes into it.
 - A write to the stream that fails (the file cannot be opened or written) is reported once on stderr, and the module
   goes on printing; the script's checks still decide its exit.
+- A `check` or `skip` made after the exit hook has run (from an exit handler the script registered before importing
+  `crucible_gate`) still prints, but is not streamed and does not decide the exit; it is reported once on stderr.
 
 **Output.**
 
 - Every line is written and flushed as it happens, to the file `CRUCIBLE_STREAM` names.
-- Every call also prints `PASS <name>`, `FAIL <name>: <detail>` or `SKIP <name>: <reason>` on stdout.
+- Every call also prints `PASS <name>`, `FAIL <name>: <detail or name>` or `SKIP <name>: <reason>` on stdout.
 - With `CRUCIBLE_STREAM` unset, it prints only. That is the by-hand mode.
 
 ### §S2 — the package's source, build and install
@@ -129,7 +133,8 @@ install (3).
 ## Risk
 
 - **A hand-built wheel** must satisfy pip's checks of `RECORD` and `WHEEL`. AC4 and AC5 install it, to prove that.
-- **`os._exit` skips other exit handlers** the script registered after importing `crucible_gate`. The RUNBOOK states
+- **`os._exit` skips other exit handlers** the script registered before importing `crucible_gate` (exit handlers run
+  newest first, so those run after the module's). The RUNBOOK states
   it; a failed gate is the case where that matters least.
 - **A project pinning the wheel by path** in `requirements.txt` ties itself to one machine's install. RUNBOOK
   recommends running the install command.
