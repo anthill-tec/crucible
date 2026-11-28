@@ -18,7 +18,10 @@ runner's own environment reaches it. No board, no socket.
   `run-end`, and exit 1; a failed check turns any exit status into 1; with
   every check passing the script's own status stands; a script that checks
   nothing writes no file and keeps its status; a stream that cannot be
-  opened is said once on stderr while the checks still print and decide.
+  opened is said once on stderr while the checks still print and decide; an
+  interrupt after passing checks exits 1; a check made from an exit handler
+  the script registered before importing the module prints, but is neither
+  streamed nor decisive, and is said once on stderr.
 
 Invocation:
     .venv/bin/python clients/python-crucible.py test \
@@ -212,6 +215,66 @@ class AGateScriptReportsItsChecksThroughCrucibleGateTest(unittest.TestCase):
         self.assertIn("RuntimeError: probe lost", completed.stderr)
         self.assertEqual([event["name"] for event in self.of_kind("test-end")], ["rowA", "rowB"])
         self.assertRunEnd(total=2, passed=2, failed=0, pending=0)
+
+    def test_a_script_interrupted_after_a_passing_check_exits_one(self):
+        completed = self.run_script("""
+            from crucible_gate import check
+
+            check("rowA", True)
+            raise KeyboardInterrupt
+        """, stream=self.stream)
+        self.assertExit(completed, 1)
+        self.assertEqual(completed.stdout, "PASS rowA\n")
+        self.assertIn("KeyboardInterrupt", completed.stderr)
+        self.assertEqual([event["name"] for event in self.of_kind("test-end")], ["rowA"])
+        self.assertRunEnd(total=1, passed=1, failed=0, pending=0)
+
+    def test_a_check_made_from_an_exit_handler_registered_first_prints_but_is_neither_streamed_nor_decisive(self):
+        completed = self.run_script("""
+            import atexit, sys
+
+            def late():
+                from crucible_gate import check, skip
+
+                check("teardown", False, "fixture left powered")
+                sys.stderr.write("-- first late check done --\\n")
+                sys.stderr.flush()
+                skip("bench", "not populated")
+
+            atexit.register(late)
+
+            from crucible_gate import check
+
+            check("rowA", True)
+        """, stream=self.stream)
+        self.assertExit(completed, 0)
+        self.assertEqual(completed.stdout,
+                         "PASS rowA\nFAIL teardown: fixture left powered\nSKIP bench: not populated\n")
+        self.assertEqual([event["name"] for event in self.of_kind("test-end")], ["rowA"])
+        self.assertRunEnd(total=1, passed=1, failed=0, pending=0)
+        self.assertEqual(self.events()[-1]["event"], "run-end", "an event was written after run-end")
+        before, marker, after = completed.stderr.partition("-- first late check done --\n")
+        self.assertEqual(marker, "-- first late check done --\n", completed.stderr)
+        self.assertNotEqual(before.strip(), "", "the late check was not reported on stderr")
+        self.assertEqual(after, "", "the late checks were reported more than once")
+
+    def test_a_late_check_with_no_check_before_it_writes_no_file_and_keeps_the_exit_status(self):
+        completed = self.run_script("""
+            import atexit
+
+            def late():
+                from crucible_gate import check
+
+                check("teardown", False, "fixture left powered")
+
+            atexit.register(late)
+
+            import crucible_gate
+        """, stream=self.stream)
+        self.assertExit(completed, 0)
+        self.assertEqual(completed.stdout, "FAIL teardown: fixture left powered\n")
+        self.assertNotEqual(completed.stderr.strip(), "", "the late check was not reported on stderr")
+        self.assertFalse(self.stream.exists(), "a late check opened the stream")
 
     def test_a_script_exiting_two_after_a_failed_check_exits_one(self):
         completed = self.run_script("""

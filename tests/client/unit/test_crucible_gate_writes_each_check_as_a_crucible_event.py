@@ -28,6 +28,7 @@ Invocation:
 """
 
 import contextlib
+import importlib.metadata
 import importlib.util
 import io
 import json
@@ -108,8 +109,18 @@ class CrucibleGateWritesEachCheckAsACrucibleEventTest(unittest.TestCase):
         self.assertEqual(gate.API_VERSION, 1)
 
     def test_an_uninstalled_module_states_its_version_as_unknown(self):
-        gate = self.load_gate()
+        absent = mock.Mock(side_effect=importlib.metadata.PackageNotFoundError("crucible-gate"))
+        with mock.patch("importlib.metadata.version", absent):
+            gate = self.load_gate()
+        absent.assert_called_once_with("crucible-gate")
         self.assertEqual(gate.__version__, "0+unknown")
+
+    def test_an_installed_module_states_its_distributions_version(self):
+        installed = mock.Mock(return_value="4.5.6")
+        with mock.patch("importlib.metadata.version", installed):
+            gate = self.load_gate()
+        installed.assert_called_once_with("crucible-gate")
+        self.assertEqual(gate.__version__, "4.5.6")
 
     # -- one check, one test-end -------------------------------------------
 
@@ -245,6 +256,12 @@ class CrucibleGateWritesEachCheckAsACrucibleEventTest(unittest.TestCase):
         self.assertEqual(self.out.getvalue(),
                          "PASS rowA\nFAIL rowB: U4 B3 unconnected\nSKIP bench: not populated\n")
 
+    def test_a_failing_check_with_no_detail_prints_its_own_name_as_the_detail(self):
+        gate = self.load_gate()
+        gate.check("rowC", False)
+        gate.check("rowD", False, "")
+        self.assertEqual(self.out.getvalue(), "FAIL rowC: rowC\nFAIL rowD: rowD\n")
+
     def test_with_no_stream_named_the_calls_only_print(self):
         gate = self.load_gate()
         gate.check("rowA", True)
@@ -254,6 +271,35 @@ class CrucibleGateWritesEachCheckAsACrucibleEventTest(unittest.TestCase):
                          "PASS rowA\nFAIL rowB: U4 B3 unconnected\nSKIP bench: not populated\n")
         self.assertEqual(sorted(os.listdir(self.tmp)), [], "a file was written with no stream named")
         self.assertEqual(self.err.getvalue(), "")
+
+    # -- argument types -------------------------------------------------------
+
+    def test_an_argument_that_is_not_a_string_is_refused_before_anything_is_written_or_printed(self):
+        calls = {
+            "check name": lambda gate: gate.check(7, True),
+            "check detail": lambda gate: gate.check("rowB", False, 404),
+            "check suite": lambda gate: gate.check("rowA", True, suite=["nets"]),
+            "step name": lambda gate: gate.check("rails", True, steps=[("5V", True), (3.3, True)]),
+            "skip name": lambda gate: gate.skip(b"bench", "not populated"),
+            "skip reason": lambda gate: gate.skip("bench", None),
+        }
+        for index, (label, call) in enumerate(calls.items()):
+            with self.subTest(argument=label):
+                self.stream = self.tmp / f"stream-{index}.ndjson"
+                gate = self.streaming_gate()
+                with self.assertRaises(TypeError):
+                    call(gate)
+                self.assertFalse(self.stream.exists(), f"the refused {label} wrote the stream")
+                self.assertEqual(self.out.getvalue(), "", f"the refused {label} printed a line")
+
+    def test_a_refused_argument_after_a_check_adds_nothing_to_the_stream(self):
+        gate = self.streaming_gate()
+        gate.check("rowA", True, suite="nets")
+        with self.assertRaises(TypeError):
+            gate.check("rowB", False, detail=12, suite="nets")
+        self.assertEqual([(event["event"], event.get("name")) for event in self.events()],
+                         [("run-start", None), ("test-end", "rowA")])
+        self.assertEqual(self.out.getvalue(), "PASS rowA\n")
 
     # -- a stream that cannot be written -----------------------------------
 
