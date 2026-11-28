@@ -64,9 +64,11 @@ The key:
 The interpreter, in this order:
   --python > $EDA_CRUCIBLE_PYTHON > crucible.toml `[eda] python` (relative to
   the project dir) > <project-dir>/.venv/bin/python. With none it is refused,
-  naming every candidate: the client's own interpreter is never used. The
-  chosen interpreter must import pytest, probed headless
-  (QT_QPA_PLATFORM=offscreen, no DISPLAY, no WAYLAND_DISPLAY).
+  naming every candidate: the client's own interpreter is never used. When
+  an "eda-pytest" entry runs, the chosen interpreter must import pytest,
+  probed headless (QT_QPA_PLATFORM=offscreen, no DISPLAY, no
+  WAYLAND_DISPLAY); when an "eda-gate" entry runs, it must import
+  `crucible_gate` stating the client's GATE_API_VERSION, probed the same way.
 
 The declaration (<project-dir>/crucible.toml):
   An eda entry is a `[targets."<key>"]` table whose framework is
@@ -78,8 +80,12 @@ The declaration (<project-dir>/crucible.toml):
   same key; its `script` names an existing .py file, relative to the project
   dir or absolute, and its `stream` is { codec = "crucible-events", path =
   "env:CRUCIBLE_STREAM" }; it refuses `paths`, `junit`, `console` and
-  `coverage`. A gate entry is read, but no verb runs its script yet: a verb
-  that reaches one is refused before anything is posted. Any other field
+  `coverage`. A tier verb runs a gate entry's script as `<interpreter>
+  <script>` in the script's own directory, headless, with CRUCIBLE_STREAM
+  naming a fresh stream file it relays to the run it opened (framework
+  "eda-gate"); a board that decodes no `crucible-events` stream is refused
+  before the run opens. `regression` and `pre-merge-gate` refuse a gate
+  entry before anything is posted. Any other field
   is ignored. An entry naming another stack's framework, or no framework
   (rust's), is skipped; a framework no stack reserves is refused. An absent
   file declares nothing; one that does not parse is refused.
@@ -98,7 +104,10 @@ Examples:
 # pi-lens-ignore: I001 — pi-lens lints with its own ruff configuration, which sets no target version, so ruff files `tomllib` as third-party whatever the declared floor
 import argparse  # noqa: I001
 import collections
+import contextlib
+import glob
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -124,6 +133,29 @@ _GATE_REFUSED_FIELDS = (*_PYTEST_ONLY_FIELDS, "junit", "console", "coverage")
 _GATE_STREAM = {"codec": "crucible-events", "path": "env:CRUCIBLE_STREAM"}
 # The suffix of the script an `eda-gate` entry names.
 _GATE_SCRIPT_SUFFIX = ".py"
+#: The `crucible_gate` call surface this client speaks: an interpreter whose
+#: `crucible_gate` states another `API_VERSION` is refused.
+GATE_API_VERSION = 1
+# The codec and the environment variable a gate script's stream is declared
+# with, read off the declared stream, and the file the stream is written to
+# in the run's reports dir.
+_GATE_STREAM_CODEC = _GATE_STREAM["codec"]
+_GATE_STREAM_VAR = _GATE_STREAM["path"].split(":", 1)[1]
+_GATE_STREAM_FILE = "crucible-events.ndjson"
+# The probe of the interpreter's `crucible_gate`, and how long it may take.
+_GATE_PROBE = ("import crucible_gate; "
+               "print(crucible_gate.API_VERSION, crucible_gate.__version__)")
+_GATE_PROBE_TIMEOUT_S = 30
+# Where the install keeps the `crucible_gate` wheel: the path its manifest
+# lists under `gate_helper`, else the one wheel in its `wheels/`.
+_INSTALL_MANIFEST = "crucible-clients.json"
+_GATE_HELPER_KEY = "gate_helper"
+_GATE_WHEELS_DIR = "wheels"
+_GATE_WHEEL_GLOB = "crucible_gate-*.whl"
+# How long the relay's `finish` may take once a gate script exited, and once
+# a signal interrupted it.
+_STREAM_FINISH_SECONDS = 60.0
+_INTERRUPTED_FINISH_SECONDS = 5.0
 # The board codec that decodes a pytest JUnit report.
 JUNIT_CODEC = "junit"
 # The client's own steering variables: its project dir and its interpreter.
@@ -588,10 +620,11 @@ def _resolve_python(args, project_dir, declaration):
     return None
 
 
-def _interpreter_refusal(python, project_dir, declaration):
+def _interpreter_refusal(python, project_dir, declaration, needs_pytest=True):
     """`(error, help)` when `python` cannot run the project's pytest — none
     resolved, it cannot import pytest, or its probe did not answer in time —
-    else None. The probe runs headless, in the project dir."""
+    else None. The probe runs headless, in the project dir, and only when
+    `needs_pytest` (an `eda-pytest` entry runs)."""
     if python is None:
         venv = os.path.join(project_dir, _VENV_PYTHON)
         return ((f"no interpreter resolves for this project: no --python was "
@@ -602,6 +635,8 @@ def _interpreter_refusal(python, project_dir, declaration):
                 [f"name the project's interpreter with --python <path>, "
                  f"{_PYTHON_VAR}=<path> or [{_EDA_TABLE}] {_PYTHON_FIELD} = "
                  f"\"<path>\" in {declaration.path}, or create {venv}"])
+    if not needs_pytest:
+        return None
     importable = _axi().pytest_importable(python, project_dir, env=_headless_env())
     if importable is None:
         return ((f"the interpreter {python} did not answer whether it can "
@@ -627,8 +662,8 @@ def _refuse(verb, project_dir, agent, error, help_steps, warnings=()):
 def _refuse_gate_entries(verb, args, entries):
     """None when none of `entries` is an `eda-gate` entry; otherwise the
     exit of ONE ok:false envelope naming them, before anything is spawned or
-    posted: a gate entry's declaration is read, but this client does not
-    run its script yet."""
+    posted: a tier verb runs a gate entry's script, but `regression` and
+    `pre-merge-gate` do not run it yet."""
     gates = [e.key for e in entries if e.framework == EDA_GATE_FRAMEWORK]
     if not gates:
         return None
@@ -636,9 +671,10 @@ def _refuse_gate_entries(verb, args, entries):
     return _refuse(
         verb, _resolve_project_dir(args.project_dir), _agent_id(args),
         f"{verb} reaches {named}, framework = \"{EDA_GATE_FRAMEWORK}\", whose "
-        f"script this client does not run yet; nothing was run",
-        [f"run a tier verb whose entries are all \"{EDA_FRAMEWORK}\", or name "
-         f"one with --entry <key>"])
+        f"script {verb} does not run yet; nothing was run",
+        ["run each through its tier verb: "
+         + ", ".join(f"{e.tier} --entry {e.key}" for e in entries
+                     if e.framework == EDA_GATE_FRAMEWORK)])
 
 
 def _refuse_unattributed(args, project_dir, agent):
@@ -650,17 +686,18 @@ def _refuse_unattributed(args, project_dir, agent):
         release=getattr(args, "release", None), context=None)
 
 
-def _resolved_python(verb, args):
+def _resolved_python(verb, args, needs_pytest=True):
     """The steps every run verb takes once its declaration is read: the
-    unattributed-run refusal, then the interpreter and its pytest probe, each
-    refused before anything is posted. Returns `(python, None)`, or `(None,
-    exit)` once a refusal was written."""
+    unattributed-run refusal, then the interpreter and (when `needs_pytest`)
+    its pytest probe, each refused before anything is posted. Returns
+    `(python, None)`, or `(None, exit)` once a refusal was written."""
     agent = _agent_id(args)
     project_dir = _resolve_project_dir(args.project_dir)
     declaration = _declaration(args)
     _refuse_unattributed(args, project_dir, agent)
     python = _resolve_python(args, project_dir, declaration)
-    refused = _interpreter_refusal(python, project_dir, declaration)
+    refused = _interpreter_refusal(python, project_dir, declaration,
+                                   needs_pytest)
     if refused is not None:
         return None, _refuse(verb, project_dir, agent, *refused)
     return python, None
@@ -696,11 +733,12 @@ def _pytest_env():
     return env
 
 
-def _run_setting(verb, args):
-    """The `_RunSetting` of a run verb, once its interpreter resolved and its
-    pre-flight attribution was read; `(setting, preflight warnings, None)`,
-    or `(None, None, exit)` once a refusal was written."""
-    python, refused = _resolved_python(verb, args)
+def _run_setting(verb, args, needs_pytest=True):
+    """The `_RunSetting` of a run verb, once its interpreter resolved (its
+    pytest probed when `needs_pytest`) and its pre-flight attribution was
+    read; `(setting, preflight warnings, None)`, or `(None, None, exit)`
+    once a refusal was written."""
+    python, refused = _resolved_python(verb, args, needs_pytest)
     if refused is not None:
         return None, None, refused
     agent = _agent_id(args)
@@ -773,12 +811,14 @@ def _no_report_warning(verb, result):
         result.returncode, output, cause=_axi().pytest_error_line(output))
 
 
-def _file_compile(setting, run_id, result):
-    """File a pytest run that left no result as a compile record carrying
-    its captured output (pytest's error line among it), closing `run_id`."""
+def _file_compile(setting, run_id, result, silent=None):
+    """File a run that left no result as a compile record carrying its
+    captured output (pytest's error line among it), closing `run_id`;
+    `silent` is what the record says when the run printed nothing (pytest's
+    no-report text when not given)."""
     payload = {"projectKey": setting.project_key, "format": "python",
                "errors": ((result.stdout or "").strip()
-                          or _axi().PYTEST_NO_REPORT_TEXT),
+                          or silent or _axi().PYTEST_NO_REPORT_TEXT),
                "agentId": setting.agent}
     if setting.context:
         payload["context"] = setting.context
@@ -891,6 +931,272 @@ def _file_pytest_run(verb, setting, key, tier, run_id, result, narrator,
                       False)
 
 
+#: What a gate run carries beside the pytest runs' setting: the probed
+#: `crucible_gate` (`{apiVersion, version}`) and the board's health.
+_GateSetting = collections.namedtuple("_GateSetting", ("helper", "health"))
+
+
+def _gate_helper(python, project_dir):
+    """`({apiVersion, version}, None)` for the `crucible_gate` `python`
+    imports, probed headless in the project dir with a timeout; `(None,
+    why)` when it imports none, states another `API_VERSION` than
+    `GATE_API_VERSION`, or does not answer in time."""
+    try:
+        probe = subprocess.run([python, "-c", _GATE_PROBE], cwd=project_dir,
+                               env=_headless_env(), capture_output=True,
+                               text=True, check=False,
+                               timeout=_GATE_PROBE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return None, (f"the interpreter {python} did not answer whether it "
+                      f"can import crucible_gate within "
+                      f"{_GATE_PROBE_TIMEOUT_S}s")
+    except OSError as exc:
+        return None, (f"the interpreter {python} could not be run "
+                      f"({exc.strerror or type(exc).__name__})")
+    stated = probe.stdout.split()
+    if probe.returncode != 0 or len(stated) != 2:
+        return None, (f"the interpreter {python} cannot import crucible_gate, "
+                      f"the helper every \"{EDA_GATE_FRAMEWORK}\" script "
+                      f"reports through")
+    api_version, version = stated
+    if api_version != str(GATE_API_VERSION):
+        return None, (f"the interpreter {python} holds crucible_gate {version}, "
+                      f"whose API_VERSION is {api_version}; this client "
+                      f"speaks API_VERSION {GATE_API_VERSION}")
+    return {"apiVersion": GATE_API_VERSION, "version": version}, None
+
+
+def _gate_wheel():
+    """The `crucible_gate` wheel this client's install holds: the path its
+    manifest lists under `gate_helper`, else the one wheel in its `wheels/`,
+    else None."""
+    install = _axi()._INSTALL_DIR
+    manifest = os.path.join(install, _INSTALL_MANIFEST)
+    try:
+        with open(manifest, encoding="utf-8") as handle:
+            listed = json.load(handle)
+    except FileNotFoundError:
+        listed = None
+    except (OSError, ValueError) as exc:
+        print(f"[crucible] WARN: could not read {manifest} ({exc}); its "
+              f"{_GATE_HELPER_KEY} is not named", file=sys.stderr)
+        listed = None
+    helper = listed.get(_GATE_HELPER_KEY) if isinstance(listed, dict) else None
+    path = helper.get("path") if isinstance(helper, dict) else None
+    if isinstance(path, str) and path:
+        return os.path.join(install, path)
+    wheels = glob.glob(os.path.join(install, _GATE_WHEELS_DIR, _GATE_WHEEL_GLOB))
+    return wheels[0] if len(wheels) == 1 else None
+
+
+def _gate_install_help(python):
+    """How to install the install's `crucible_gate` wheel into `python`:
+    pip's and uv's commands, after `crucible-axi install` when the install
+    holds no wheel."""
+    wheel = _gate_wheel()
+    if wheel is None:
+        return ["run crucible-axi install, which lays the crucible_gate wheel "
+                "down beside this client, then re-run",
+                f"install that wheel: {python} -m pip install --upgrade <wheel>, "
+                f"or uv pip install --python {python} <wheel>"]
+    return [f"{python} -m pip install --upgrade {wheel}",
+            f"uv pip install --python {python} {wheel}"]
+
+
+def _gate_board_refusal(health):
+    """(PURE) Why the board whose health is `health` cannot take a gate
+    script's stream (no `crucible-events` under `codecs.stream`), or None. A
+    health that cannot be read is no refusal."""
+    if not isinstance(health, dict) or health.get("ok") is False:
+        return None
+    codecs = health.get("codecs")
+    streams = codecs.get("stream") if isinstance(codecs, dict) else None
+    if isinstance(streams, list) and _GATE_STREAM_CODEC in streams:
+        return None
+    version = health.get("version") or "an unstated version"
+    return (f"the board (version {version}) lists no `{_GATE_STREAM_CODEC}` "
+            f"under `codecs.stream`, so it takes no gate script's stream; "
+            f"nothing was run")
+
+
+def _gate_preflight(verb, setting):
+    """The steps before any gate run opens: the interpreter's
+    `crucible_gate` probed, then the board's health read. `(_GateSetting,
+    None)`, or `(None, exit)` once a refusal was written; nothing is posted
+    either way."""
+    helper, why = _gate_helper(setting.python, setting.project_dir)
+    if why is not None:
+        return None, _refuse(verb, setting.project_dir, setting.agent,
+                             f"{why}; nothing was run",
+                             _gate_install_help(setting.python))
+    health = _get(_axi().INGEST_HEALTH_PATH)
+    refusal = _gate_board_refusal(health)
+    if refusal is not None:
+        return None, _refuse(verb, setting.project_dir, setting.agent, refusal,
+                             ["status", f"re-run {verb} on a board that decodes "
+                              f"`{_GATE_STREAM_CODEC}` streams"])
+    return _GateSetting(helper, health if isinstance(health, dict) else {}), None
+
+
+def _stream_skipped(path):
+    """Every `{test, reason}` the stream at `path` reports as pending, in
+    stream order: the test is the `test-end`'s name, the reason its
+    `failure.message` (None when it carries none)."""
+    found = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if not (isinstance(event, dict)
+                        and event.get("event") == "test-end"
+                        and event.get("status") == "pending"):
+                    continue
+                failure = event.get("failure")
+                found.append({"test": event.get("name"),
+                              "reason": (failure.get("message")
+                                         if isinstance(failure, dict) else None)})
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        print(f"[crucible] WARN: could not read the stream {path} ({exc}); "
+              f"no skip is listed from it", file=sys.stderr)
+        return []
+    return found
+
+
+def _gate_subject(verb, entry):
+    """What a gate run's no-report warning says ran."""
+    return f"{verb} gate script {os.path.basename(entry.script)}"
+
+
+def _gate_ran_nothing(verb, entry):
+    """The shared close's zero-discovery reading for a gate script: one that
+    wrote no event and exited 0 ran nothing, answered `(warning, help
+    step)`; any other exit is None."""
+    def reading(result):
+        if result.returncode != 0:
+            return None
+        warning = _axi().no_report_warning(
+            _gate_subject(verb, entry), _GATE_STREAM_FILE, 0,
+            result.stdout or "")
+        return warning, (f"have {entry.script} report its checks through "
+                         f"crucible_gate's check() and skip()")
+    return reading
+
+
+def _file_gate_run(verb, setting, entry, tier, run_id, result, held,
+                   stream_path, narrator, timing, warnings):
+    """File the finished gate script `result` of run `run_id` through the
+    shared streamed-run close, its envelope kept rather than written (one
+    envelope states every entry). Returns its `_PytestRun`."""
+    print(f"[crucible] {os.path.basename(entry.script)} "
+          f"exit={result.returncode}", file=sys.stderr)
+    said = {}
+
+    def keep(ok, fields, found, _line):
+        said.update(ok=ok, fields=fields, warnings=found)
+
+    def keep_filed(resp, _help, found, ok):
+        said.update(ok=ok, resp=resp, warnings=found)
+
+    _axi().close_streamed_run(
+        verb, result, run_id=run_id, held=held, stream_path=stream_path,
+        stack=_STACK, framework=EDA_GATE_FRAMEWORK, post_fn=_post,
+        project_key=setting.project_key, agent_id=setting.agent, tier=tier,
+        context=setting.context, release=setting.release, warnings=warnings,
+        emit=keep, emit_ingest=keep_filed,
+        ingest_compile=lambda ran: _file_compile(
+            setting, run_id, ran,
+            f"{entry.script} exited {ran.returncode} having written no "
+            f"event and printed nothing"),
+        no_report_warning=lambda ran: _axi().no_report_warning(
+            _gate_subject(verb, entry), _GATE_STREAM_FILE, ran.returncode,
+            ran.stdout or ""),
+        zero_discovery=_gate_ran_nothing(verb, entry), narrator=narrator,
+        codec=_GATE_STREAM_CODEC,
+        close_warnings=_axi().unit_run_wall_vs_cpu_warnings(tier, _STACK,
+                                                             timing))
+    skipped = _stream_skipped(stream_path)
+    found = list(said.get("warnings") or [])
+    resp = said.get("resp")
+    if resp is None:
+        error = (said.get("fields") or {}).get("error")
+        return _PytestRun(entry.key, VERDICT_FAIL, None,
+                          {"ok": False, "error": error} if error else None,
+                          found, skipped, False)
+    filed = bool(resp.get("ok")) and said.get("ok") is not False
+    return _PytestRun(entry.key, _filed_verdict(resp) if filed else VERDICT_FAIL,
+                      _figures(resp), resp, found + _board_warnings(resp),
+                      skipped, filed)
+
+
+def _run_gate(verb, setting, gate, entry, tier):
+    """One gate script's run: opened under `tier` (framework `eda-gate`)
+    before `<interpreter> <script>` is spawned in the script's own
+    directory, headless, its stream relayed to the open run and the run
+    closed through the shared streamed-run close. A signal while it runs
+    aborts the run, which keeps what it streamed; a signal while it is
+    being closed is held until the close is done. Returns its `_PytestRun`."""
+    stream_path = os.path.join(setting.reports_dir, _GATE_STREAM_FILE)
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(stream_path)
+    run_id, warnings = _axi().open_run(
+        _post, setting.project_key, setting.agent, _STACK, tier=tier,
+        context=setting.context, release=setting.release,
+        framework=EDA_GATE_FRAMEWORK)
+    warnings = list(warnings)
+    env = _headless_env()
+    relay = narrator = None
+    if run_id:
+        env[_GATE_STREAM_VAR] = stream_path
+        relay, narrator = _axi().start_stream_relay(
+            _post, _axi().narration_poster(_post, setting.project_key,
+                                           setting.agent),
+            setting.project_key, setting.agent, run_id, stream_path,
+            _GATE_STREAM_CODEC, _axi()._ingest_body_limit(gate.health))
+    cmd = [setting.python, entry.script]
+    print(f"[crucible] running: {' '.join(cmd)}", file=sys.stderr)
+    filed = None
+    try:
+        with _axi().abandon_trap(run_id) as trap:
+            with (_axi().hermetic_wrap(cmd, env, enabled=setting.hermetic,
+                                       project_dir=setting.project_dir)
+                  as wrapped,
+                  _axi().ChildRunTiming() as timing):
+                result = _axi().run_streamed(
+                    wrapped.cmd, os.path.dirname(entry.script), wrapped.env,
+                    setting.log, None, capture=True)
+            with trap.held():
+                held = relay.finish(_STREAM_FINISH_SECONDS)[0] if relay else 0
+                relay = None
+                filed = _file_gate_run(verb, setting, entry, tier, run_id,
+                                       result, held, stream_path, narrator,
+                                       timing, warnings)
+    except _axi().RunAbandoned as abandoned:
+        if filed is not None:
+            return filed._replace(signum=abandoned.signum, run_id=run_id)
+        if relay is not None:
+            # What the script streamed before the signal reaches the board
+            # before the run is aborted.
+            relay.finish(_INTERRUPTED_FINISH_SECONDS)
+        closing = ([_axi().abort_run(_post, setting.project_key, setting.agent,
+                                     run_id,
+                                     _axi().SIGNAL_ABORT_REASON.format(
+                                         signame=_signal_name(abandoned.signum)))]
+                   if run_id is not None else [])
+        return _PytestRun(entry.key, VERDICT_FAIL, None, None,
+                          warnings + closing, _stream_skipped(stream_path),
+                          False, signum=abandoned.signum, run_id=run_id)
+    except BaseException:
+        if relay is not None:
+            relay.finish(0)
+        raise
+    return filed
+
+
 def _signal_name(signum):
     """The name of the signal `signum` (`SIGTERM`)."""
     return signal.Signals(signum).name
@@ -947,18 +1253,21 @@ def _runs_help(verb, signalled):
     return _axi().HELP_STEPS.get(verb, ["status"])
 
 
-def _emit_runs(verb, setting, preflight, runs, *, keyed):
+def _emit_runs(verb, setting, preflight, runs, *, keyed, gate=None):
     """The ONE envelope of a run verb over its pytest `runs`: the summed
     `run` block, its `verdict`, `entries[]` (when `keyed`: one per entry
     run), every filed run's event, and the skipped tests listed up to
     `SKIPPED_LIST_LIMIT`. A signal that ended a run names it, and the exit is
-    128+signal; otherwise the exit is 1 on `fail` and 0 otherwise."""
+    128+signal; otherwise the exit is 1 on `fail` and 0 otherwise. With a
+    `gate`, its probed `crucible_gate` is stated as `gateHelper`."""
     verdict = _verdict_of(runs)
     signalled = next((run for run in runs if run.signum is not None), None)
     skipped = [item for run in runs for item in run.skipped]
     fields = {"run": _summed_figures(runs),
               "help": _runs_help(verb, signalled),
               "verdict": verdict}
+    if gate is not None:
+        fields["gateHelper"] = gate.helper
     if keyed:
         fields["entries"] = [
             {"key": run.key, "verdict": run.verdict,
@@ -991,25 +1300,39 @@ def _emit_runs(verb, setting, preflight, runs, *, keyed):
 
 
 def _run_entries(verb, args, entries, tier):
-    """A tier verb's run: each of `entries` its own pytest run over its
-    paths, filed under `tier`, in key order. A signal stops the entries
-    still to run. One envelope states them all."""
-    setting, preflight, refused = _run_setting(verb, args)
+    """A tier verb's run: each of `entries` its own run (a pytest run over
+    its paths, or its gate script's run), filed under `tier`, in key order.
+    pytest is probed only when an `eda-pytest` entry runs; with a gate entry
+    its `crucible_gate` and the board are checked before any run opens. A
+    signal stops the entries still to run. One envelope states them all."""
+    gates = [e for e in entries if e.framework == EDA_GATE_FRAMEWORK]
+    setting, preflight, refused = _run_setting(
+        verb, args, needs_pytest=len(gates) < len(entries))
     if refused is not None:
         return refused
-    return _run_entries_in(verb, setting, preflight, entries, tier)
+    gate = None
+    if gates:
+        gate, refused = _gate_preflight(verb, setting)
+        if refused is not None:
+            return refused
+    return _run_entries_in(verb, setting, preflight, entries, tier, gate)
 
 
-def _run_entries_in(verb, setting, preflight, entries, tier):
-    """`_run_entries` once its setting resolved: each entry its own pytest
-    run, in order, a signal stopping the rest; one envelope states them."""
+def _run_entries_in(verb, setting, preflight, entries, tier, gate=None):
+    """`_run_entries` once its setting resolved: each entry its own run, in
+    order, a signal stopping the rest; one envelope states them. `gate` is
+    the checked gate setting when a gate entry is among them."""
     runs = []
     for entry in entries:
-        run = _run_pytest(verb, setting, entry.key, list(entry.paths), tier)
+        if entry.framework == EDA_GATE_FRAMEWORK:
+            run = _run_gate(verb, setting, gate, entry, tier)
+        else:
+            run = _run_pytest(verb, setting, entry.key, list(entry.paths),
+                              tier)
         runs.append(run)
         if run.signum is not None:
             break
-    return _emit_runs(verb, setting, preflight, runs, keyed=True)
+    return _emit_runs(verb, setting, preflight, runs, keyed=True, gate=gate)
 
 
 def _run_selection(verb, args, selection, tier):
@@ -1173,9 +1496,6 @@ def _run_declared_entries(args, tier, entries):
                 [f"name one of the {tier} entries: "
                  + ", ".join(e.key for e in entries)])
         entries = chosen
-    refused = _refuse_gate_entries(tier, args, entries)
-    if refused is not None:
-        return refused
     return _run_entries(tier, args, entries, tier)
 
 
