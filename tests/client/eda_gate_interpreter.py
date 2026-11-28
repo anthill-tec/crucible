@@ -1,0 +1,195 @@
+"""Interpreters and installs for the tests that run an eda gate script.
+
+Every interpreter is a scratch venv built `--without-pip` from this suite's
+own interpreter, removed when the class (or test) that built it finishes, so
+none can import pytest:
+
+* `gate_python(case, wheel)` -- the `crucible-gate` wheel installed into it
+  by `uv pip install`, as an operator installs it: it imports `crucible_gate`
+  (its `API_VERSION` the package's, its `__version__` the wheel's);
+* `no_gate_python(case)` -- a bare venv: no `crucible-gate`;
+* `stub_gate_python(case)` -- a bare venv whose site-packages hold a tiny
+  `crucible_gate` stating `API_VERSION = 2`.
+
+The wheel is built from the checkout's gate source by the install's own
+builder (`crucible_axi.install.build_gate_wheel`) under `GATE_WHEEL_VERSION`,
+a version of this module's own, so an envelope stating that version can only
+have read it from the installed package. Every `uv` child runs on a cache
+inside the venv's scratch dir and reads no uv configuration, so no operator
+cache or setting is read or written.
+
+`own_install(case, board_url)` lays down an eda client install of the test's
+own (`<install>/clients/` beside the install's `crucible.toml`), into which a
+test puts the gate wheel (`<install>/wheels/`) or a manifest
+(`<install>/crucible-clients.json`) the client reads.
+
+Not a test module: it holds no `TestCase`.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from unittest import mock
+
+from crucible_axi import install, manifest
+from tests.client import TEST_INSTALL_MARKER, establish_test_install, pid_alive
+from tests.client.client_fleet_envelope_census_helpers import declare_board
+from tests.client.eda_project_harness import (
+    VENV_BUILD_TIMEOUT,
+    pytestless_python,
+    raised_limits_table,
+    scratch,
+)
+from tests.client.gate_wheel_contract import (
+    GATE_HELPER_KEY,
+    WHEELS_DIRNAME,
+    gate_wheel_name,
+)
+
+#: The version the suite builds the gate wheel under: no release carries it.
+GATE_WHEEL_VERSION = "9.8.7"
+#: The call-surface version the gate package ships.
+GATE_API_VERSION = 1
+#: The call-surface version the stub states: one this client does not speak.
+STUB_API_VERSION = 2
+#: The install's manifest, beside its `clients/`.
+MANIFEST_FILENAME = "crucible-clients.json"
+#: What a probe of an interpreter's `crucible_gate` prints: its API version and
+#: its version, as the client's own probe asks them.
+GATE_PROBE = "import crucible_gate; print(crucible_gate.API_VERSION, crucible_gate.__version__)"
+
+UV = shutil.which("uv")
+
+_STUB_GATE = f'''"""A stand-in `crucible_gate` stating a call surface no client speaks."""
+
+API_VERSION = {STUB_API_VERSION}
+__version__ = "{STUB_API_VERSION}.0.0"
+
+
+def check(name, ok, detail=None):
+    raise RuntimeError("the stub gate helper is never meant to run a check")
+
+
+def skip(name, reason):
+    raise RuntimeError("the stub gate helper is never meant to run a skip")
+'''
+
+
+def build_gate_wheel(directory, version=GATE_WHEEL_VERSION):
+    """Write the gate wheel for `version`, as the install builds it, into
+    `directory`; answers its path."""
+    path = Path(directory, gate_wheel_name(version))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(install.build_gate_wheel(manifest.source_gate_dir(), version))
+    return str(path)
+
+
+def _run(argv, cwd, env=None):
+    return subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True,
+                          timeout=VENV_BUILD_TIMEOUT, check=False)
+
+
+def _bare_venv(case, prefix):
+    """`(python, root)`: a venv built `--without-pip` in a scratch root."""
+    root = scratch(case, prefix)
+    venv_dir = os.path.join(root, "venv")
+    built = _run([sys.executable, "-m", "venv", "--without-pip", venv_dir], cwd=root)
+    if built.returncode != 0:
+        raise RuntimeError(f"could not build the venv {venv_dir}: {built.stderr[-1500:]!r}")
+    return os.path.join(venv_dir, "bin", "python"), root
+
+
+def _imports(python, module, cwd):
+    return _run([python, "-c", f"import {module}"], cwd=cwd).returncode == 0
+
+
+def _probed(python, cwd):
+    """What the interpreter's `crucible_gate` states, as `GATE_PROBE` prints it."""
+    probe = _run([python, "-c", GATE_PROBE], cwd=cwd)
+    if probe.returncode != 0:
+        raise RuntimeError(f"{python} cannot import crucible_gate: {probe.stderr[-1500:]!r}")
+    return probe.stdout.strip()
+
+
+def gate_python(case, wheel):
+    """A pytest-less venv with the gate `wheel` installed by `uv pip install`."""
+    if UV is None:
+        raise RuntimeError("uv is not on PATH: the gate wheel is installed through it")
+    python, root = _bare_venv(case, "eda-gate-venv-")
+    env = dict(os.environ)
+    for name in ("VIRTUAL_ENV", "PYTHONPATH", "UV_CONFIG_FILE"):
+        env.pop(name, None)
+    env["UV_CACHE_DIR"] = os.path.join(root, "uv-cache")
+    env["UV_NO_CONFIG"] = "1"
+    installed = _run([UV, "pip", "install", "--offline", "--no-deps", "--python", python, wheel],
+                     cwd=root, env=env)
+    if installed.returncode != 0:
+        raise RuntimeError(f"uv could not install {wheel} into {python}: "
+                           f"{installed.stderr[-1500:]!r}")
+    stated = _probed(python, root)
+    expected = f"{GATE_API_VERSION} {Path(wheel).name.split('-')[1]}"
+    if stated != expected:
+        raise RuntimeError(f"fixture broken: {python}'s crucible_gate states {stated!r}, "
+                           f"not {expected!r}")
+    if _imports(python, "pytest", root):
+        raise RuntimeError(f"fixture broken: {python} imports pytest")
+    return python
+
+
+def no_gate_python(case):
+    """A bare venv: it imports neither `crucible_gate` nor pytest."""
+    python = pytestless_python(case)
+    if _imports(python, "crucible_gate", os.path.dirname(python)):
+        raise RuntimeError(f"fixture broken: {python} imports crucible_gate")
+    return python
+
+
+def stub_gate_python(case):
+    """A bare venv whose site-packages hold a stub `crucible_gate` stating
+    `API_VERSION = 2`."""
+    python, root = _bare_venv(case, "eda-stub-gate-venv-")
+    purelib = _run([python, "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+                   cwd=root)
+    if purelib.returncode != 0:
+        raise RuntimeError(f"{python} names no site-packages: {purelib.stderr[-1500:]!r}")
+    package = Path(purelib.stdout.strip(), "crucible_gate")
+    package.mkdir(parents=True, exist_ok=True)
+    package.joinpath("__init__.py").write_text(_STUB_GATE, encoding="utf-8")
+    stated = _probed(python, root)
+    if stated != f"{STUB_API_VERSION} {STUB_API_VERSION}.0.0":
+        raise RuntimeError(f"fixture broken: the stub states {stated!r}")
+    return python
+
+
+def own_install(case, board_url):
+    """An eda client install of `case`'s own, in a parent it owns, its
+    `crucible.toml` declaring `board_url`; answers the install dir."""
+    parent = scratch(case, "eda-gate-install-parent-")
+    cleanup = case.addClassCleanup if isinstance(case, type) else case.addCleanup
+    environ = {}
+    with mock.patch.object(tempfile, "tempdir", parent):
+        laid_down = Path(establish_test_install(
+            environ, pid=os.getpid(), pid_alive=pid_alive, at_exit=cleanup))
+    if environ != {TEST_INSTALL_MARKER: str(laid_down)}:
+        raise RuntimeError(f"the install was not laid down fresh: {environ!r}")
+    config = declare_board(laid_down / "crucible.toml", board_url)
+    with open(config, "a", encoding="utf-8") as handle:
+        handle.write(raised_limits_table())
+    return laid_down
+
+
+def install_wheel_dir(install_dir):
+    """Where the install keeps its gate wheel."""
+    return Path(install_dir, WHEELS_DIRNAME)
+
+
+def write_manifest(install_dir, wheel_path, version=GATE_WHEEL_VERSION):
+    """Write the install's manifest listing the gate wheel at `wheel_path`."""
+    path = Path(install_dir, MANIFEST_FILENAME)
+    path.write_text(json.dumps({GATE_HELPER_KEY: {"path": str(wheel_path), "version": version}},
+                               indent=2) + "\n", encoding="utf-8")
+    return path
