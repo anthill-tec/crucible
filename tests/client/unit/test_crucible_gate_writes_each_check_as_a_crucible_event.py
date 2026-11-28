@@ -80,6 +80,9 @@ class CrucibleGateWritesEachCheckAsACrucibleEventTest(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         sys.modules["crucible_gate"] = module
         spec.loader.exec_module(module)
+        # The exit hook that would close the stream is never registered here, so
+        # the test closes it: no open file outlives the test that opened it.
+        self.addCleanup(module._stream.close)
         return module
 
     def streaming_gate(self, path=None):
