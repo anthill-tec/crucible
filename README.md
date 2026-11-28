@@ -83,13 +83,13 @@ skip("bench", "not populated")
 `check(name, ok, detail=None, *, suite=None, steps=None)` records a pass or a
 fail (each step is `(name, ok[, detail])`; `ok`, not the steps, decides the
 check), `skip(name, reason)` a pending check, and `API_VERSION` (an integer, now
-`1`) names the API. Each call prints `PASS <name>`, `FAIL <name>: <detail>` or
-`SKIP <name>: <reason>`; with `CRUCIBLE_STREAM` unset that is all it does (by
+`1`) names the API. Each call prints `PASS <name>`, `FAIL <name>: <detail or name>`
+or `SKIP <name>: <reason>`; with `CRUCIBLE_STREAM` unset that is all it does (by
 hand), and with it set each check is also written to that file as a
 `crucible-events` stream. A failed check, or an exception that escapes the
-script, makes the script exit 1 through `os._exit`, so exit handlers registered
-after it do not run. Install it into the project's own venv from the path the
-manifest names:
+script, makes the script exit 1 through `os._exit`, so exit handlers the script
+registered before importing `crucible_gate` do not run (exit handlers run newest
+first). Install it into the project's own venv from the path the manifest names:
 
 ```sh
 <interpreter> -m pip install --upgrade <wheel>

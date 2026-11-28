@@ -781,6 +781,8 @@ Re-run that command after each Crucible upgrade. Do not pin the wheel by its pat
   `steps` is `(name, ok[, detail])`; a failing step is recorded with its message, but does not by itself fail the
   check — `ok` decides it.
 - `skip(name, reason)` — a check that did not run, recorded as `pending` with `reason` as its message.
+- A `name`, `detail`, `reason`, `suite` or step name that is not a string (where one is given) raises `TypeError`
+  before anything is written or printed.
 
 ```python
 from crucible_gate import check, skip
@@ -790,7 +792,7 @@ check("rowB", False, "U4 B3 unconnected")
 skip("bench", "not populated")
 ```
 
-**By hand.** Every call prints one line on stdout: `PASS <name>`, `FAIL <name>: <detail>` or
+**By hand.** Every call prints one line on stdout: `PASS <name>`, `FAIL <name>: <detail or name>` or
 `SKIP <name>: <reason>`. With `CRUCIBLE_STREAM` unset that is all it does, so a script runs by hand exactly as before.
 With `CRUCIBLE_STREAM` naming a file, each call also writes and flushes one `crucible-events` line to it: a `run-start`
 before the first check, one `test-end` per check or skip, and a `run-end` with the counts at exit. A script that
@@ -800,8 +802,14 @@ stderr; the checks still print and still decide the exit.
 
 **The exit.** When any check failed, or an exception escaped the script, the module flushes stdout, stderr and the
 stream and ends the process with `os._exit(1)`: the script exits 1, whatever status it would otherwise have had.
-Because `os._exit` ends the process at once, exit handlers the script registered after importing `crucible_gate` do
-not run. When every check passed and nothing escaped, the script's own exit status stands.
+Because `os._exit` ends the process at once, exit handlers the script registered before importing `crucible_gate` do
+not run: exit handlers run newest first, so those come after the module's. When every check passed and nothing
+escaped, the script's own exit status stands.
+
+When the module's exit hook does not end the process, those earlier handlers do run, after it. A `check` or `skip`
+one of them makes is too late for the run: it still prints its line, but it is not streamed, does not count, and does
+not decide the exit; the first such call is reported once on stderr. Make every check before the script ends, or
+import `crucible_gate` before registering a handler that checks.
 
 Running a gate script through the eda client, so its checks reach the board, is coming in a later release.
 
