@@ -73,7 +73,13 @@ The declaration (<project-dir>/crucible.toml):
   "eda-pytest"; its key is `<tier>` or `<tier>/<label>` (tier one of unit,
   module, integration, e2e, bdd; label non-empty), and its `paths` is a
   non-empty list of paths relative to the project dir, each optionally
-  followed by `::<node id>`, whose file or directory exists. Any other field
+  followed by `::<node id>`, whose file or directory exists; it refuses
+  `script` and `stream`. An entry whose framework is "eda-gate" has the
+  same key; its `script` names an existing .py file, relative to the project
+  dir or absolute, and its `stream` is { codec = "crucible-events", path =
+  "env:CRUCIBLE_STREAM" }; it refuses `paths`, `junit`, `console` and
+  `coverage`. A gate entry is read, but no verb runs its script yet: a verb
+  that reaches one is refused before anything is posted. Any other field
   is ignored. An entry naming another stack's framework, or no framework
   (rust's), is skipped; a framework no stack reserves is refused. An absent
   file declares nothing; one that does not parse is refused.
@@ -106,6 +112,18 @@ import tomllib
 _STACK = "eda"
 # The framework an eda entry declares, and every run this client files names.
 EDA_FRAMEWORK = "eda-pytest"
+# The framework an eda entry declares to run one gate script of its own.
+EDA_GATE_FRAMEWORK = "eda-gate"
+# The fields only one eda framework accepts: the other refuses them.
+_PYTEST_ONLY_FIELDS = ("paths",)
+_GATE_ONLY_FIELDS = ("script", "stream")
+# The fields an `eda-gate` entry refuses beside its own: a gate script
+# reports through its declared stream, never a report file.
+_GATE_REFUSED_FIELDS = (*_PYTEST_ONLY_FIELDS, "junit", "console", "coverage")
+# The stream an `eda-gate` entry declares, field by field.
+_GATE_STREAM = {"codec": "crucible-events", "path": "env:CRUCIBLE_STREAM"}
+# The suffix of the script an `eda-gate` entry names.
+_GATE_SCRIPT_SUFFIX = ".py"
 # The board codec that decodes a pytest JUnit report.
 JUNIT_CODEC = "junit"
 # The client's own steering variables: its project dir and its interpreter.
@@ -321,8 +339,12 @@ def _post_milestone(project_dir, agent_id, mtype, label=None, commit=None,
 # ── the declaration: the project's eda entries and its interpreter ──────────
 
 #: One declared eda entry: its `[targets.*]` key, the key's tier and label
-#: (None for a bare `<tier>` key) and its `paths`, as declared.
-EdaEntry = collections.namedtuple("EdaEntry", ("key", "tier", "label", "paths"))
+#: (None for a bare `<tier>` key), its `paths` as declared (empty for a gate
+#: entry), its framework and its gate `script` resolved against the project
+#: dir (None for a pytest entry).
+EdaEntry = collections.namedtuple(
+    "EdaEntry", ("key", "tier", "label", "paths", "framework", "script"),
+    defaults=(EDA_FRAMEWORK, None))
 
 #: What a project's `crucible.toml` declares for this client: the file read,
 #: its eda entries in key order, and its `[eda] python` resolved against the
@@ -382,11 +404,12 @@ def _eda_entry(key, entry, project_dir, path):
     framework = entry.get("framework") if isinstance(entry, dict) else None
     if framework is None or framework in _OTHER_STACKS_FRAMEWORKS:
         return None
-    if framework != EDA_FRAMEWORK:
+    if framework not in (EDA_FRAMEWORK, EDA_GATE_FRAMEWORK):
         raise _declaration_refused(
             table, "framework", path,
             f"declares framework = {framework!r}, which no stack reserves (an "
-            f"eda entry declares framework = \"{EDA_FRAMEWORK}\")")
+            f"eda entry declares framework = \"{EDA_FRAMEWORK}\" or "
+            f"\"{EDA_GATE_FRAMEWORK}\")")
     tier, slash, label = key.partition("/")
     tiers = _entry_tiers()
     if tier not in tiers:
@@ -399,6 +422,23 @@ def _eda_entry(key, entry, project_dir, path):
             table, None, path,
             "has an empty label: an eda entry's key is `<tier>` or "
             "`<tier>/<label>`, its label non-empty")
+    if framework == EDA_GATE_FRAMEWORK:
+        return _gate_entry(key, tier, label, entry, project_dir, path)
+    return _pytest_entry(key, tier, label, entry, project_dir, path)
+
+
+def _pytest_entry(key, tier, label, entry, project_dir, path):
+    """The `EdaEntry` of an `eda-pytest` entry, whose key is already read:
+    its `paths` is a non-empty list of paths that exist under the project
+    dir, and a field only a gate entry takes is refused."""
+    table = f'[targets."{key}"]'
+    for field in _GATE_ONLY_FIELDS:
+        if field in entry:
+            raise _declaration_refused(
+                table, field, path,
+                f"is declared beside framework = \"{EDA_FRAMEWORK}\", which "
+                f"runs its paths and takes no {field} (only an "
+                f"\"{EDA_GATE_FRAMEWORK}\" entry does)")
     paths = entry.get("paths")
     if (not isinstance(paths, list) or not paths
             or not all(isinstance(item, str) for item in paths)):
@@ -414,6 +454,44 @@ def _eda_entry(key, entry, project_dir, path):
                 f"names {item!r}, but {named!r} does not exist under the "
                 f"project dir {project_dir}")
     return EdaEntry(key, tier, label or None, tuple(paths))
+
+
+def _gate_entry(key, tier, label, entry, project_dir, path):
+    """The `EdaEntry` of an `eda-gate` entry, whose key is already read: its
+    `script` names an existing `.py` file, relative to the project dir or
+    absolute, and its `stream` is the declared crucible-events stream. A
+    field only a report-file run takes is refused."""
+    table = f'[targets."{key}"]'
+    for field in _GATE_REFUSED_FIELDS:
+        if field in entry:
+            raise _declaration_refused(
+                table, field, path,
+                f"is declared beside framework = \"{EDA_GATE_FRAMEWORK}\", "
+                f"which runs one script reporting through its stream and "
+                f"takes no {field}")
+    script = entry.get("script")
+    if not isinstance(script, str) or not script:
+        raise _declaration_refused(
+            table, "script", path,
+            f"is {script!r}: an \"{EDA_GATE_FRAMEWORK}\" entry names the "
+            f"{_GATE_SCRIPT_SUFFIX} file it runs, relative to the project dir "
+            f"or absolute")
+    resolved = os.path.join(project_dir, script)
+    if not (os.path.isfile(resolved) and script.endswith(_GATE_SCRIPT_SUFFIX)):
+        raise _declaration_refused(
+            table, "script", path,
+            f"names {script!r} ({resolved}), which is not an existing "
+            f"{_GATE_SCRIPT_SUFFIX} file")
+    stream = entry.get("stream")
+    expected = ", ".join(f'{name} = "{value}"'
+                         for name, value in _GATE_STREAM.items())
+    if not isinstance(stream, dict) or any(
+            stream.get(name) != value for name, value in _GATE_STREAM.items()):
+        raise _declaration_refused(
+            table, "stream", path,
+            f"is {stream!r}: an \"{EDA_GATE_FRAMEWORK}\" entry declares "
+            f"stream = {{ {expected} }}")
+    return EdaEntry(key, tier, label or None, (), EDA_GATE_FRAMEWORK, resolved)
 
 
 def _declared_python(parsed, project_dir, path):
@@ -544,6 +622,23 @@ def _refuse(verb, project_dir, agent, error, help_steps, warnings=()):
               _axi_context(project_dir, agent_id=agent), list(warnings),
               f"[crucible] ERROR: {error}")
     return 1
+
+
+def _refuse_gate_entries(verb, args, entries):
+    """None when none of `entries` is an `eda-gate` entry; otherwise the
+    exit of ONE ok:false envelope naming them, before anything is spawned or
+    posted: a gate entry's declaration is read, but this client does not
+    run its script yet."""
+    gates = [e.key for e in entries if e.framework == EDA_GATE_FRAMEWORK]
+    if not gates:
+        return None
+    named = ", ".join(f'[targets."{key}"]' for key in gates)
+    return _refuse(
+        verb, _resolve_project_dir(args.project_dir), _agent_id(args),
+        f"{verb} reaches {named}, framework = \"{EDA_GATE_FRAMEWORK}\", whose "
+        f"script this client does not run yet; nothing was run",
+        [f"run a tier verb whose entries are all \"{EDA_FRAMEWORK}\", or name "
+         f"one with --entry <key>"])
 
 
 def _refuse_unattributed(args, project_dir, agent):
@@ -967,6 +1062,9 @@ def cmd_regression(args):
     declaration = _declaration(args)
     if not declaration.entries:
         raise _NoEdaEntry(verb, declaration)
+    refused = _refuse_gate_entries(verb, args, declaration.entries)
+    if refused is not None:
+        return refused
     selection = []
     for entry in declaration.entries:
         selection += [path for path in entry.paths if path not in selection]
@@ -990,6 +1088,9 @@ def cmd_pre_merge_gate(args):
     declaration = _declaration(args)
     if not declaration.entries:
         raise _NoEdaEntry(verb, declaration)
+    refused = _refuse_gate_entries(verb, args, declaration.entries)
+    if refused is not None:
+        return refused
     setting, preflight, refused = _run_setting(verb, args)
     if refused is not None:
         return refused
@@ -1072,13 +1173,16 @@ def _run_declared_entries(args, tier, entries):
                 [f"name one of the {tier} entries: "
                  + ", ".join(e.key for e in entries)])
         entries = chosen
+    refused = _refuse_gate_entries(tier, args, entries)
+    if refused is not None:
+        return refused
     return _run_entries(tier, args, entries, tier)
 
 
 def _read_declared_suites(args, _surface):
-    """The gate's suites: one per eda entry, `(key, None, eda-pytest)`; the
+    """The gate's suites: one per eda entry, `(key, None, <framework>)`; the
     shared code reads each key's tier from its first segment."""
-    return tuple((e.key, None, EDA_FRAMEWORK) for e in _declaration(args).entries)
+    return tuple((e.key, None, e.framework) for e in _declaration(args).entries)
 
 
 def _runnable_tiers(args):
