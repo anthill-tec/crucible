@@ -12,7 +12,11 @@ would otherwise have had; otherwise its own exit status stands.
 
 With ``CRUCIBLE_STREAM`` unset the calls only print. A stream that cannot be
 opened or written is reported once on stderr; the calls go on printing and the
-checks still decide the exit. Standard library only.
+checks still decide the exit. A call made after the exit hook has run (from an
+exit handler registered before this module was imported) still prints, but is
+not streamed and does not decide the exit; that is reported once on stderr. A
+name, detail, reason, suite or step name that is not a string raises
+``TypeError`` before anything is written or printed. Standard library only.
 """
 
 import atexit
@@ -100,6 +104,8 @@ class _Run:
         self.failed = 0
         self.pending = 0
         self.escaped = False
+        self.ended = False
+        self.late_reported = False
 
     @property
     def total(self) -> int:
@@ -118,6 +124,26 @@ def _default_suite() -> str:
     return os.path.basename(path) or "gate"
 
 
+def _require_str(role: str, value: Any) -> None:
+    """Raise ``TypeError`` when ``value``, the call's ``role``, is not a string."""
+    if not isinstance(value, str):
+        raise TypeError(f"crucible_gate: the {role} must be a str, not {type(value).__name__}")
+
+
+def _late(line: str) -> bool:
+    """When the exit hook has already run, print ``line``, say once on stderr
+    that such calls are neither streamed nor counted, and return True."""
+    if not _run.ended:
+        return False
+    print(line)
+    if not _run.late_reported:
+        _run.late_reported = True
+        print("[crucible-gate] a check or skip was made after the exit hook ran, so it and any later "
+              "one are printed only: not streamed, and they do not decide the exit",
+              file=sys.stderr, flush=True)
+    return True
+
+
 def _write(event: dict) -> None:
     """Write ``event``, after ``run-start`` when it is the run's first."""
     if _run.total == 0:
@@ -130,6 +156,7 @@ def _steps(steps: Iterable[Sequence[Any]]) -> list[dict]:
     written = []
     for step in steps:
         name, ok = step[0], step[1]
+        _require_str("step name", name)
         detail = step[2] if len(step) > 2 else None
         if ok:
             written.append({"name": name, "status": "pass"})
@@ -143,27 +170,40 @@ def check(name: str, ok: bool, detail: str | None = None, *,
     """Report one check: ``ok`` passes it, otherwise it fails with ``detail``
     (or its name) as the message. ``suite`` defaults to the script's file name;
     ``steps`` are written with the check and never decide it."""
+    _require_str("name", name)
+    if detail is not None:
+        _require_str("detail", detail)
+    if suite is not None:
+        _require_str("suite", suite)
+    written_steps = _steps(steps) if steps is not None else None
+    line = f"PASS {name}" if ok else f"FAIL {name}: {detail or name}"
+    if _late(line):
+        return
     event: dict = {"event": "test-end", "name": name, "status": "pass" if ok else "fail",
                    "suite": suite or _default_suite()}
     if not ok:
         event["failure"] = {"message": detail or name}
-    if steps is not None:
-        event["steps"] = _steps(steps)
+    if written_steps is not None:
+        event["steps"] = written_steps
     _write(event)
     if ok:
         _run.passed += 1
-        print(f"PASS {name}")
     else:
         _run.failed += 1
-        print(f"FAIL {name}: {detail}")
+    print(line)
 
 
 def skip(name: str, reason: str) -> None:
     """Report one check the script could not make, with ``reason``."""
+    _require_str("name", name)
+    _require_str("reason", reason)
+    line = f"SKIP {name}: {reason}"
+    if _late(line):
+        return
     _write({"event": "test-end", "name": name, "status": "pending",
             "suite": _default_suite(), "failure": {"message": reason}})
     _run.pending += 1
-    print(f"SKIP {name}: {reason}")
+    print(line)
 
 
 def _chained_excepthook(previous: Any) -> Any:
@@ -176,7 +216,9 @@ def _chained_excepthook(previous: Any) -> Any:
 
 def _at_exit() -> None:
     """Write ``run-end`` when any call was made; exit 1 after a failed check or
-    an escaped exception, else leave the script's own exit status."""
+    an escaped exception, else leave the script's own exit status. A call made
+    after this is printed only."""
+    _run.ended = True
     if _run.total:
         _stream.write({"event": "run-end", "total": _run.total, "passed": _run.passed,
                        "failed": _run.failed, "pending": _run.pending})
