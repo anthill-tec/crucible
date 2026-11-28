@@ -31,7 +31,10 @@ every published path dangled.
 # pi-lens-ignore: I001 — pi-lens lints with its own ruff configuration, which sets no target version, so ruff files `tomllib` as third-party whatever the declared floor
 from __future__ import annotations  # noqa: I001
 
+import base64
+import hashlib
 import inspect
+import io
 import json
 import os
 import shlex
@@ -39,6 +42,7 @@ import shutil
 import socket
 import subprocess
 import tomllib
+import zipfile
 from pathlib import Path
 
 from crucible_axi import manifest
@@ -1326,6 +1330,10 @@ def run_fleet_stage(target_dir: str, force: bool = False) -> dict:
     would pass. A destination symlink is always replaced, so the run that
     replaces one reports `converged: False` and the next run — comparing a
     regular file — converges normally.
+
+    The stage also builds the `crucible-gate` wheel from the packaged gate
+    source into `<target-dir>/wheels/`, beside `clients/` (see
+    `_lay_down_gate_wheel`); it joins the same convergence verdict.
     """
     source_dir = manifest.source_clients_dir()
     clients_dir = os.path.join(target_dir, FLEET_DIRNAME)
@@ -1364,7 +1372,126 @@ def run_fleet_stage(target_dir: str, force: bool = False) -> dict:
         # mode that drifted out of band.
         shutil.copymode(source, destination)
         converged = False
+    if not _lay_down_gate_wheel(target_dir, force):
+        converged = False
     return {"path": clients_dir, "converged": converged}
+
+
+# The fixed archive attributes that make the gate wheel byte-reproducible: the
+# same source and version give the same bytes, whatever the source files'
+# timestamps, the clock or the umask.
+_WHEEL_DATE_TIME = (1980, 1, 1, 0, 0, 0)
+_WHEEL_FILE_MODE = 0o644
+_WHEEL_CREATE_SYSTEM_UNIX = 3
+
+
+def _gate_source_files(source_dir: str) -> tuple[str, str]:
+    """The packaged gate source's `pyproject.toml` and module, each checked to
+    exist; a missing one fails the stage, naming its absolute path."""
+    pyproject = os.path.join(source_dir, "pyproject.toml")
+    module = os.path.join(source_dir, "src", "crucible_gate", "__init__.py")
+    for path in (pyproject, module):
+        if not os.path.isfile(path):
+            raise FileNotFoundError(
+                f"packaged crucible-gate source missing: {os.path.abspath(path)}")
+    return pyproject, module
+
+
+def _gate_project(pyproject: str) -> tuple[str, str]:
+    """The `name` and `requires-python` the gate `pyproject.toml` declares."""
+    with open(pyproject, "rb") as handle:
+        project = tomllib.load(handle).get("project", {})
+    name = project.get("name")
+    requires_python = project.get("requires-python")
+    if not isinstance(name, str) or not isinstance(requires_python, str):
+        raise ValueError(
+            f"packaged crucible-gate pyproject at {pyproject} declares no "
+            f"string `name` and `requires-python`")
+    if name.replace("-", "_") != manifest.GATE_WHEEL_DISTRIBUTION:
+        raise ValueError(
+            f"packaged crucible-gate pyproject at {pyproject} names "
+            f"{name!r}, not the gate package")
+    return name, requires_python
+
+
+def _record_digest(data: bytes) -> str:
+    """`sha256=<urlsafe base64, no padding>` of `data`, as RECORD states it."""
+    digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+    return "sha256=" + digest.decode("ascii")
+
+
+def build_gate_wheel(source_dir: str, version: str) -> bytes:
+    """The bytes of `crucible_gate-<version>-py3-none-any.whl`, built with
+    `zipfile` from the gate source in `source_dir`.
+
+    It holds the module and a dist-info with `METADATA`, `WHEEL` and `RECORD`
+    (sha256 and size per file), in that fixed order, each with a fixed
+    timestamp and mode, so it is byte-reproducible.
+    """
+    pyproject, module = _gate_source_files(source_dir)
+    name, requires_python = _gate_project(pyproject)
+    dist_info = f"{manifest.GATE_WHEEL_DISTRIBUTION}-{version}.dist-info"
+    metadata = ("Metadata-Version: 2.1\n"
+                f"Name: {name}\n"
+                f"Version: {version}\n"
+                f"Requires-Python: {requires_python}\n")
+    wheel = ("Wheel-Version: 1.0\n"
+             "Generator: crucible-axi\n"
+             "Root-Is-Purelib: true\n"
+             "Tag: py3-none-any\n")
+    members = [
+        ("crucible_gate/__init__.py", Path(module).read_bytes()),
+        (f"{dist_info}/METADATA", metadata.encode("utf-8")),
+        (f"{dist_info}/WHEEL", wheel.encode("utf-8")),
+    ]
+    record_name = f"{dist_info}/RECORD"
+    record = "".join(f"{path},{_record_digest(data)},{len(data)}\n"
+                     for path, data in members) + f"{record_name},,\n"
+    members.append((record_name, record.encode("utf-8")))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for path, data in members:
+            info = zipfile.ZipInfo(path, date_time=_WHEEL_DATE_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = _WHEEL_CREATE_SYSTEM_UNIX
+            info.external_attr = (0o100000 | _WHEEL_FILE_MODE) << 16
+            archive.writestr(info, data)
+    return buffer.getvalue()
+
+
+def _lay_down_gate_wheel(target_dir: str, force: bool) -> bool:
+    """Write the gate wheel into `<target-dir>/wheels/`, keeping exactly one
+    `crucible_gate-*.whl` there. Returns True when nothing changed: the wheel
+    already held these bytes (left alone, so its mtime survives) and no other
+    gate wheel had to be removed. `force` rewrites it unconditionally.
+
+    Its version is the manifest's own, read from the one version source.
+    A symlink at the wheel's name is replaced, never followed.
+    """
+    version = manifest.package_version()
+    fresh = build_gate_wheel(manifest.source_gate_dir(), version)
+    destination = manifest.gate_wheel_path(target_dir, version)
+    wheels_dir = os.path.dirname(destination)
+    if os.path.islink(wheels_dir):
+        os.unlink(wheels_dir)
+    os.makedirs(wheels_dir, exist_ok=True)
+    unchanged = not force
+    prefix = f"{manifest.GATE_WHEEL_DISTRIBUTION}-"
+    for entry in sorted(os.listdir(wheels_dir)):
+        stale = os.path.join(wheels_dir, entry)
+        if (entry.startswith(prefix) and entry.endswith(".whl")
+                and stale != destination and not os.path.isdir(stale)):
+            os.remove(stale)
+            unchanged = False
+    if os.path.islink(destination):
+        os.unlink(destination)
+        unchanged = False
+    if (not force and os.path.isfile(destination)
+            and Path(destination).read_bytes() == fresh):
+        return unchanged
+    Path(destination).write_bytes(fresh)
+    os.chmod(destination, _WHEEL_FILE_MODE)
+    return False
 
 
 def _confined_parent_dirs(clients_dir: str, name: str) -> bool:
