@@ -21,8 +21,10 @@ Subcommands:
                         entries: `[targets."<tier>"]` or
                         `[targets."<tier>/<label>"]` with framework =
                         "eda-pytest". A tier with no entry is refused.
-  regression            Every eda entry's paths (`e2e` included), refused when
-                        the project declares no eda entry.
+  regression            Every eda entry (`e2e` included): the eda-pytest
+                        entries' paths as one run, each eda-gate entry's
+                        script as its own; refused when the project declares
+                        no eda entry.
   pre-merge-gate        The gate, through the shared composition: one suite
                         per eda entry, refused when the project declares no
                         eda entry.
@@ -34,9 +36,10 @@ Subcommands:
 What a run verb does:
   It resolves the project dir, its key, its declaration and its interpreter,
   and probes that the interpreter imports pytest. A tier verb then runs each
-  of its entries (or the one --entry names) as its own pytest run, in key
-  order; `regression` runs every entry's paths once, as one run; `test` runs
-  its --tests. Each run is opened on the board before pytest starts, headless
+  of its entries (or the one --entry names) as its own run, in key order;
+  `regression` runs every eda-pytest entry's paths once, as one run keyed
+  `regression`, and each eda-gate entry's script as a run of its own; `test`
+  runs its --tests. Each run is opened on the board before pytest starts, headless
   and EDA_PYTEST_COLUMNS wide, and is filed by how pytest exited: its JUnit
   report, a compile record when pytest failed as a runner or wrote no
   report, or aborted when it ran nothing. A signal while pytest runs aborts
@@ -84,9 +87,8 @@ The declaration (<project-dir>/crucible.toml):
   <script>` in the script's own directory, headless, with CRUCIBLE_STREAM
   naming a fresh stream file it relays to the run it opened (framework
   "eda-gate"); a board that decodes no `crucible-events` stream is refused
-  before the run opens. `regression` and `pre-merge-gate` refuse a gate
-  entry before anything is posted. Any other field
-  is ignored. An entry naming another stack's framework, or no framework
+  before the run opens. `regression` and `pre-merge-gate` run a gate
+  entry's script the same way. Any other field is ignored. An entry naming another stack's framework, or no framework
   (rust's), is skipped; a framework no stack reserves is refused. An absent
   file declares nothing; one that does not parse is refused.
 
@@ -657,24 +659,6 @@ def _refuse(verb, project_dir, agent, error, help_steps, warnings=()):
               _axi_context(project_dir, agent_id=agent), list(warnings),
               f"[crucible] ERROR: {error}")
     return 1
-
-
-def _refuse_gate_entries(verb, args, entries):
-    """None when none of `entries` is an `eda-gate` entry; otherwise the
-    exit of ONE ok:false envelope naming them, before anything is spawned or
-    posted: a tier verb runs a gate entry's script, but `regression` and
-    `pre-merge-gate` do not run it yet."""
-    gates = [e.key for e in entries if e.framework == EDA_GATE_FRAMEWORK]
-    if not gates:
-        return None
-    named = ", ".join(f'[targets."{key}"]' for key in gates)
-    return _refuse(
-        verb, _resolve_project_dir(args.project_dir), _agent_id(args),
-        f"{verb} reaches {named}, framework = \"{EDA_GATE_FRAMEWORK}\", whose "
-        f"script {verb} does not run yet; nothing was run",
-        ["run each through its tier verb: "
-         + ", ".join(f"{e.tier} --entry {e.key}" for e in entries
-                     if e.framework == EDA_GATE_FRAMEWORK)])
 
 
 def _refuse_unattributed(args, project_dir, agent):
@@ -1305,16 +1289,10 @@ def _run_entries(verb, args, entries, tier):
     pytest is probed only when an `eda-pytest` entry runs; with a gate entry
     its `crucible_gate` and the board are checked before any run opens. A
     signal stops the entries still to run. One envelope states them all."""
-    gates = [e for e in entries if e.framework == EDA_GATE_FRAMEWORK]
-    setting, preflight, refused = _run_setting(
-        verb, args, needs_pytest=len(gates) < len(entries))
+    setting, preflight, gate, refused = _gate_entries_setting(
+        verb, args, entries)
     if refused is not None:
         return refused
-    gate = None
-    if gates:
-        gate, refused = _gate_preflight(verb, setting)
-        if refused is not None:
-            return refused
     return _run_entries_in(verb, setting, preflight, entries, tier, gate)
 
 
@@ -1378,20 +1356,52 @@ def cmd_test(args):
     return _run_selection(verb, args, args.tests, None)
 
 
+def _gate_entries_setting(verb, args, entries):
+    """The run setting of a verb about to run `entries`: pytest probed only
+    when an `eda-pytest` entry is among them, and `crucible_gate` and the
+    board checked when a gate entry is. Returns `(setting, preflight, gate,
+    None)`, or `(None, None, None, exit)` once a refusal was written."""
+    gates = [e for e in entries if e.framework == EDA_GATE_FRAMEWORK]
+    setting, preflight, refused = _run_setting(
+        verb, args, needs_pytest=len(gates) < len(entries))
+    if refused is not None:
+        return None, None, None, refused
+    gate = None
+    if gates:
+        gate, refused = _gate_preflight(verb, setting)
+        if refused is not None:
+            return None, None, None, refused
+    return setting, preflight, gate, None
+
+
 def cmd_regression(args):
-    """Every eda entry's paths (`e2e` included) as one run filed under
-    `regression`; refused when the project declares no eda entry."""
+    """Every eda entry under `regression` (`e2e` included): the paths of
+    every `eda-pytest` entry as one run keyed `regression`, when there is
+    one, and each `eda-gate` entry's script as a run of its own, keyed by
+    its entry. A signal stops the runs still to come. One envelope states
+    them all; refused when the project declares no eda entry."""
     verb = "regression"
     declaration = _declaration(args)
     if not declaration.entries:
         raise _NoEdaEntry(verb, declaration)
-    refused = _refuse_gate_entries(verb, args, declaration.entries)
+    setting, preflight, gate, refused = _gate_entries_setting(
+        verb, args, declaration.entries)
     if refused is not None:
         return refused
     selection = []
     for entry in declaration.entries:
-        selection += [path for path in entry.paths if path not in selection]
-    return _run_selection(verb, args, selection, verb)
+        if entry.framework != EDA_GATE_FRAMEWORK:
+            selection += [path for path in entry.paths
+                          if path not in selection]
+    runs = []
+    if selection:
+        runs.append(_run_pytest(verb, setting, verb, selection, verb))
+    for entry in declaration.entries:
+        if runs and runs[-1].signum is not None:
+            break
+        if entry.framework == EDA_GATE_FRAMEWORK:
+            runs.append(_run_gate(verb, setting, gate, entry, verb))
+    return _emit_runs(verb, setting, preflight, runs, keyed=True, gate=gate)
 
 
 def cmd_pre_merge_gate(args):
@@ -1399,8 +1409,11 @@ def cmd_pre_merge_gate(args):
     milestone. After the shared refusal of a scoped gate that cannot run as
     asked, it composes the declared suites through the shared
     `gate_regression`: each eda entry is a suite of its own, run as its tier
-    verb runs it and filed under its tier; `e2e` is listed and excluded;
-    `--suites` scopes it to the entries named. There is no whole-suite run.
+    verb runs it and filed under its tier (a pytest run over its paths, or
+    its gate script's run); `e2e` is listed and excluded; `--suites` scopes
+    it to the entries named. pytest is probed only when a suite in scope is
+    an `eda-pytest` entry, and `crucible_gate` and the board are checked
+    when one is an `eda-gate` entry. There is no whole-suite run.
     A project that declares no eda entry is refused, recording nothing."""
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
@@ -1411,18 +1424,23 @@ def cmd_pre_merge_gate(args):
     declaration = _declaration(args)
     if not declaration.entries:
         raise _NoEdaEntry(verb, declaration)
-    refused = _refuse_gate_entries(verb, args, declaration.entries)
-    if refused is not None:
-        return refused
-    setting, preflight, refused = _run_setting(verb, args)
-    if refused is not None:
-        return refused
     entries = {entry.key: entry for entry in declaration.entries}
+    named = _axi().scoped_gate_targets(args)
+    in_scope = [
+        entries[suite.target]
+        for suite in _axi().declared_gate_suites(
+            args, _TIER_DECLARATION_SURFACE, _STACK)
+        if suite.gated and suite.target in entries
+        and (named is None or suite.target in named)]
+    setting, preflight, gate, refused = _gate_entries_setting(
+        verb, args, in_scope or declaration.entries)
+    if refused is not None:
+        return refused
 
     def run_suite(suite):
         entry = entries[suite.target]
         return _run_entries_in(entry.tier, setting, preflight, (entry,),
-                               entry.tier)
+                               entry.tier, gate)
 
     def whole_suite():
         raise RuntimeError("an eda gate has no whole-suite run: every eda "
