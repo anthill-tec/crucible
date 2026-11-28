@@ -70,8 +70,13 @@ The gap analysis re-scored the original CR at 16–17 points, so it was split at
 - **The source:** `packages/crucible-gate/pyproject.toml` — minimal and static: name `crucible-gate`,
   `requires-python = ">=3.12"`, no dependencies, no build backend run by this repo; the install's wheel builder reads
   its name and `requires-python` — and `packages/crucible-gate/src/crucible_gate/__init__.py`.
-- **The crucible-axi wheel and sdist** carry the package source as package data at a named path inside `crucible_axi`;
-  the sdist's include rules and the CR-CRU-266 content pins gain it.
+- **The crucible-axi wheel and sdist** carry the package source:
+  - the sdist's `only-include` gains `/packages/crucible-gate`, so it carries `packages/crucible-gate/pyproject.toml`
+    and `packages/crucible-gate/src/crucible_gate/__init__.py`;
+  - the wheel force-includes `packages/crucible-gate` at `crucible_axi/packages/crucible-gate`, so it carries
+    `crucible_axi/packages/crucible-gate/pyproject.toml` and
+    `crucible_axi/packages/crucible-gate/src/crucible_gate/__init__.py`;
+  - the CR-CRU-266 content pins gain exactly those entries.
 - **`crucible-axi install`'s fleet stage** builds `crucible_gate-<version>-py3-none-any.whl` with the standard
   library's `zipfile`:
   - `<version>` is the install's own version, from the same source the manifest's `version` uses;
