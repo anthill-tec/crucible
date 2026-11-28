@@ -37,6 +37,14 @@ VERSION_BEFORE_THE_MARKED_ENTRY_EXEMPTION = 2
 # file, a key's tiers and label, an entry-level `frameworkless`). A reader of
 # the earlier version meets forms it does not know, so it is one more.
 VERSION_BEFORE_THE_EDA_VOCABULARY = 3
+# The schema's `version` before it named eda's second framework, `eda-gate`,
+# in the vocabulary that states it (a `when` rule that `excludes` and
+# `refused` fields for one framework value, and a path naming an existing
+# file with a suffix). A reader of the earlier version meets forms it does not
+# know, so it is one more.
+VERSION_BEFORE_THE_EDA_GATE_VOCABULARY = 4
+EDA_FRAMEWORKS = ["eda-pytest", "eda-gate"]
+GATE_STREAM_FIELDS = {"codec": ["crucible-events"], "path": ["env:CRUCIBLE_STREAM"]}
 EDA_TIERS = ["unit", "module", "integration", "e2e", "bdd"]
 RESERVED = {
     "bun": BUN_FRAMEWORKS,
@@ -45,7 +53,7 @@ RESERVED = {
     "maven": ["surefire"],
     "arduino": ["arduino-native"],
     "go": ["go-test"],
-    "eda": ["eda-pytest"],
+    "eda": EDA_FRAMEWORKS,
 }
 
 
@@ -75,8 +83,21 @@ class TheSchemaIsAVersionedPlainDescriptorTest(_SchemaCase):
         self.assertIs(type(version), int, f"version is {version!r}, not an integer")
         self.assertGreater(int(str(version)), VERSION_BEFORE_THE_MARKED_ENTRY_EXEMPTION)
 
-    def test_the_version_is_one_more_since_the_schema_learned_the_eda_vocabulary(self):
-        self.assertEqual(self.schema.get("version"), VERSION_BEFORE_THE_EDA_VOCABULARY + 1)
+    def test_the_version_is_past_the_one_before_the_schema_learned_the_eda_vocabulary(self):
+        version = self.schema.get("version")
+        self.assertIs(type(version), int, f"version is {version!r}, not an integer")
+        self.assertGreater(int(str(version)), VERSION_BEFORE_THE_EDA_VOCABULARY)
+
+    def test_the_version_is_one_more_since_the_schema_learned_the_eda_gate_vocabulary(self):
+        self.assertEqual(self.schema.get("version"), VERSION_BEFORE_THE_EDA_GATE_VOCABULARY + 1)
+
+    def test_the_description_states_each_form_of_the_eda_gate_vocabulary(self):
+        description = str(self.schema.get("description", ""))
+        for word in ("when", "excludes", "refused", "suffix"):
+            with self.subTest(word=word):
+                self.assertTrue(f'"{word}"' in description or f"`{word}`" in description,
+                                f"the description does not name the form `{word}`")
+        self.assertIn('{"path": {"is": "file", "suffix": ".py"}}', description)
 
     def test_the_description_states_each_form_of_the_eda_vocabulary(self):
         description = str(self.schema.get("description", ""))
@@ -219,19 +240,47 @@ class EachStacksFieldsAreStatedExactlyTest(_SchemaCase):
         self.assertIs(fields["framework"]["required"], True)
         self.assertIs(fields["console"]["required"], True)
 
-    def test_eda_fields_are_framework_and_a_list_of_paths_both_required(self):
+    def test_eda_fields_are_framework_paths_script_and_stream(self):
         self.assertIn("eda", sorted(self.stacks))
         fields = self.entry("eda")["fields"]
-        self.assertEqual(set(fields), {"framework", "paths"})
-        self.assertEqual(fields["framework"]["values"], ["eda-pytest"])
+        self.assertEqual(set(fields), {"framework", "paths", "script", "stream"})
+        self.assertEqual(fields["framework"]["values"], EDA_FRAMEWORKS)
         self.assertIsNone(fields["framework"]["default"])
         self.assertIs(fields["framework"]["required"], True)
         self.assertEqual(fields["paths"]["values"],
                          {"list": {"min": 1, "items": {"path": {"exists": True,
                                                                   "node_id": "::"}}}})
-        self.assertIsNone(fields["paths"]["default"])
-        self.assertIs(fields["paths"]["required"], True)
-        self.assertIsInstance(fields["paths"].get("description"), str)
+        self.assertEqual(fields["script"]["values"],
+                         {"path": {"is": "file", "suffix": ".py"}})
+        stream = fields["stream"]["fields"]
+        self.assertEqual({name: sub["values"] for name, sub in stream.items()},
+                         GATE_STREAM_FIELDS)
+        for name, sub in stream.items():
+            with self.subTest(subfield=name):
+                self.assertIsNone(sub["default"])
+                self.assertIs(sub["required"], True)
+        # Each is required by its framework's rule, never by the field alone.
+        for name in ("paths", "script", "stream"):
+            with self.subTest(field=name):
+                self.assertIsNone(fields[name]["default"])
+                self.assertIs(fields[name]["required"], False)
+                self.assertIsInstance(fields[name].get("description"), str)
+
+    def test_eda_states_a_rule_for_each_of_its_frameworks(self):
+        when = self.field("eda", "framework").get("when") or {}
+        self.assertEqual(sorted(when), sorted(EDA_FRAMEWORKS))
+
+        def forbidden(rule):
+            return sorted([*rule.get("excludes", []), *rule.get("refused", [])])
+
+        self.assertEqual(when["eda-pytest"].get("requires"), {"paths": True})
+        self.assertEqual(forbidden(when["eda-pytest"]), ["script", "stream"])
+        self.assertEqual(when["eda-gate"].get("requires"), {"script": True, "stream": True})
+        self.assertEqual(forbidden(when["eda-gate"]),
+                         ["console", "coverage", "junit", "paths"])
+        for framework, rule in when.items():
+            with self.subTest(framework=framework):
+                self.assertEqual(set(rule) - {"requires", "excludes", "refused"}, set())
 
     def test_eda_skips_a_frameworkless_entry_and_refuses_no_field(self):
         self.assertIn("eda", sorted(self.stacks))
@@ -249,8 +298,10 @@ class EachStacksFieldsAreStatedExactlyTest(_SchemaCase):
                 self.assertIs(self.entry(stack)["open"], True)
 
     def test_every_stream_table_keeps_a_subfield_it_does_not_list(self):
-        for stack in ("bun", "rust", "arduino"):
+        for stack in ("bun", "rust", "arduino", "eda"):
             with self.subTest(stack=stack):
+                self.assertIn("stream", self.entry(stack)["fields"],
+                              f"{stack} lists no `stream` field")
                 stream = self.field(stack, "stream")
                 self.assertEqual(set(stream["fields"]), {"codec", "path"})
                 self.assertIs(stream.get("open"), True,
@@ -383,8 +434,8 @@ class TheReservedFrameworksAndTheSkipRuleAreStatedTest(_SchemaCase):
             with self.subTest(owner=owner):
                 self.assertEqual(sorted(reserved[owner]), sorted(frameworks))
 
-    def test_eda_reserves_eda_pytest(self):
-        self.assertEqual(self.schema["reserved_frameworks"].get("eda"), ["eda-pytest"])
+    def test_eda_reserves_eda_pytest_and_eda_gate(self):
+        self.assertEqual(self.schema["reserved_frameworks"].get("eda"), EDA_FRAMEWORKS)
 
     def test_each_targets_stacks_framework_values_are_its_reserved_frameworks(self):
         reserved = self.schema["reserved_frameworks"]

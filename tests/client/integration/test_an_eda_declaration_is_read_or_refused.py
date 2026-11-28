@@ -22,6 +22,16 @@ declaration:
   not parse;
 * an absent `crucible.toml` declares nothing.
 
+An eda entry may instead name the framework "eda-gate": its `script` names an
+existing `.py` file, relative to the project dir or absolute, and its
+`stream` is `{ codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }`.
+Such an entry is read beside the `eda-pytest` ones (a tier verb over another
+tier runs as before); refused, naming the table, the field and the file: a
+missing `script`, one that does not exist, is a directory or is not `.py`; a
+missing `stream`, or one with another codec or path; `paths`, `junit`,
+`console` or `coverage` beside `eda-gate`; and `script` or `stream` beside
+`eda-pytest`.
+
 The faults are driven through `regression`, which reads every eda entry, so
 the refusal cannot depend on which tier the fault sits in.
 
@@ -299,6 +309,127 @@ class AFaultyEdaDeclarationIsRefusedTest(_Declaration):
         result = self.drive("regression", client=client)
         self.assert_declaration_refused(result, self.project.toml,
                                         why="the project's crucible.toml does not parse")
+
+
+# The fixture's gate script, relative to the project dir, and the stream an
+# `eda-gate` entry declares.
+GATE_SCRIPT = "gates/net_gate.py"
+GATE_STREAM = '{ codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }'
+GATE_TABLE = '[targets."integration/gate"]'
+
+
+def gate_entry(script: str | None = f'"{GATE_SCRIPT}"', stream: str | None = GATE_STREAM,
+               key="integration/gate", **extra):
+    """An `eda-gate` entry's TOML under `key`; `script` or `stream` None
+    leaves it out, and each of `extra` is added as `name = <TOML value>`."""
+    lines = [f'[targets."{key}"]', 'framework = "eda-gate"']
+    if script is not None:
+        lines.append(f"script = {script}")
+    if stream is not None:
+        lines.append(f"stream = {stream}")
+    lines += [f"{name} = {value}" for name, value in extra.items()]
+    return "\n".join(lines) + "\n"
+
+
+class AnEdaGateEntryIsReadTest(_Declaration):
+    """A complete `eda-gate` entry in another tier is read with the rest of
+    the declaration: the `unit` tier verb runs its own entry as before."""
+
+    def assert_unit_runs_beside(self, entry, why):
+        self.project.declare(entry)
+        result = self.drive("unit")
+        where = f"{why}; {diagnostics(result)}"
+        self.assertNotIn(DECLARATION_REFUSED_CODE, result.stderr + result.stdout,
+                         f"the eda-gate entry is not refused; {where}")
+        axi = envelope(result.stdout)
+        self.assertIsNotNone(axi, f"one TOON envelope on stdout; {where}")
+        self.assertEqual((axi or {}).get("verb"), "unit", where)
+        self.assertTrue(self.project.run_route_posts(),
+                        f"the unit entry's run is opened; {where}")
+        self.assertEqual(len(self.python.pytest_calls()), 1,
+                         f"the unit entry's pytest runs once, the gate never; {where}")
+
+    def test_a_gate_entry_naming_its_script_relative_to_the_project_is_read(self):
+        self.assert_unit_runs_beside(gate_entry(key="module/gate"), "the script is relative")
+
+    def test_a_gate_entry_naming_its_script_by_an_absolute_path_is_read(self):
+        absolute = self.project.path(GATE_SCRIPT)
+        self.assertTrue(os.path.isabs(absolute))
+        self.assertTrue(os.path.isfile(absolute), f"the fixture holds {GATE_SCRIPT}")
+        self.assert_unit_runs_beside(gate_entry(script=f'"{absolute}"', key="module/gate"),
+                                     "the script is absolute")
+
+
+class AFaultyEdaGateDeclarationIsRefusedTest(_Declaration):
+    """Each fault in an `eda-gate` entry, or a gate field beside
+    `eda-pytest`, is refused through `regression` before any run, naming the
+    table, the field and the file -- never the framework."""
+
+    def refused(self, tables, table, field, why):
+        self.project.declare(tables)
+        result = self.drive("regression")
+        words = self.assert_declaration_refused(result, table, f"`{field}`",
+                                                self.project.toml, why=why)
+        self.assertIn(f"{table} `{field}`", words, diagnostics(result))
+        self.assertNotIn("`framework`", words,
+                         f"eda-gate is a framework eda reads; {diagnostics(result)}")
+
+    def test_a_missing_script_is_refused_naming_script(self):
+        self.refused(gate_entry(script=None), GATE_TABLE, "script",
+                     why="the gate entry names no script")
+
+    def test_a_script_that_does_not_exist_is_refused_naming_script(self):
+        self.refused(gate_entry(script='"gates/absent_gate.py"'), GATE_TABLE, "script",
+                     why="gates/absent_gate.py does not exist")
+
+    def test_a_script_that_is_a_directory_is_refused_naming_script(self):
+        self.refused(gate_entry(script='"gates"'), GATE_TABLE, "script",
+                     why="gates is a directory")
+
+    def test_a_script_that_is_not_a_py_file_is_refused_naming_script(self):
+        self.assertTrue(os.path.isfile(self.project.path("pytest.ini")))
+        self.refused(gate_entry(script='"pytest.ini"'), GATE_TABLE, "script",
+                     why="pytest.ini is a file but not .py")
+
+    def test_a_missing_stream_is_refused_naming_stream(self):
+        self.refused(gate_entry(stream=None), GATE_TABLE, "stream",
+                     why="the gate entry declares no stream")
+
+    def test_a_stream_with_another_codec_is_refused_naming_stream(self):
+        self.refused(gate_entry(stream='{ codec = "nextest", path = "env:CRUCIBLE_STREAM" }'),
+                     GATE_TABLE, "stream", why="the stream's codec is nextest")
+
+    def test_a_stream_with_another_path_is_refused_naming_stream(self):
+        self.refused(gate_entry(stream='{ codec = "crucible-events", path = "stdout" }'),
+                     GATE_TABLE, "stream", why="the stream's path is stdout")
+
+    def test_paths_beside_eda_gate_is_refused_naming_paths(self):
+        self.refused(gate_entry(paths='["tests/unit"]'), GATE_TABLE, "paths",
+                     why="an eda-gate entry carries paths")
+
+    def test_junit_beside_eda_gate_is_refused_naming_junit(self):
+        self.refused(gate_entry(junit='"flag"'), GATE_TABLE, "junit",
+                     why="an eda-gate entry carries junit")
+
+    def test_console_beside_eda_gate_is_refused_naming_console(self):
+        self.refused(gate_entry(console='"bun-console"'), GATE_TABLE, "console",
+                     why="an eda-gate entry carries console")
+
+    def test_coverage_beside_eda_gate_is_refused_naming_coverage(self):
+        self.refused(gate_entry(coverage='"lcov"'), GATE_TABLE, "coverage",
+                     why="an eda-gate entry carries coverage")
+
+    def test_script_beside_eda_pytest_is_refused_naming_script(self):
+        self.refused(f'[targets."unit/py"]\nframework = "{FRAMEWORK}"\n'
+                     f'paths = ["tests/unit"]\nscript = "{GATE_SCRIPT}"\n',
+                     '[targets."unit/py"]', "script",
+                     why="an eda-pytest entry carries script")
+
+    def test_stream_beside_eda_pytest_is_refused_naming_stream(self):
+        self.refused(f'[targets."unit/py"]\nframework = "{FRAMEWORK}"\n'
+                     f'paths = ["tests/unit"]\nstream = {GATE_STREAM}\n',
+                     '[targets."unit/py"]', "stream",
+                     why="an eda-pytest entry carries stream")
 
 
 if __name__ == "__main__":

@@ -28,7 +28,15 @@ check is driven with entries generated from
     a frameworkless entry and an entry that is not a table are skipped, every
     other stack's complete entry is skipped, `[eda] python` names an
     executable file; and rust, arduino and maven skip a complete eda entry
-    beside their own, refusing nothing in it.
+    beside their own, refusing nothing in it;
+  - eda's second framework, `eda-gate`, through the vocabulary that states
+    it (a `when` rule carrying `requires`, `excludes` and `refused` for one
+    framework value, and a path naming an existing `.py` file): a complete
+    entry (`script` and `stream`) is read, relative or absolute; a missing or
+    wrong `script`, a missing or wrong `stream`, and `paths`, `junit`,
+    `console` or `coverage` beside `eda-gate` are refused naming the field;
+    `script` or `stream` beside `eda-pytest` is refused; and rust, arduino and
+    maven skip a complete `eda-gate` entry beside their own.
 
 No board is touched. The seams are a temporary project dir holding
 `crucible.toml` or `package.json`, and the clients' own checks, loaded by file
@@ -73,6 +81,7 @@ from tests.client.declaration_schema_harness import (
     candidate_entries,
     client,
     complete_entries,
+    complete_value,
     declaration_refused,
     entry_verdict,
     load_schema,
@@ -85,6 +94,7 @@ from tests.client.declaration_schema_harness import (
     schema_verdict,
     toml_value,
     value_ok,
+    when_forbidden,
     write_package,
     write_path_fixture,
     write_targets_entries,
@@ -107,6 +117,14 @@ PER_KEY_READERS = ("rust", "arduino", "maven")
 
 # The key eda's entry sits under beside another reader's own entry.
 EDA_BESIDE_KEY = f"integration/{SAMPLE_LABEL}"
+
+# eda's two frameworks, in the order the schema reserves them.
+EDA_FRAMEWORKS = ["eda-pytest", "eda-gate"]
+# The one stream an `eda-gate` entry declares, as arduino's declared stream.
+GATE_STREAM = {"codec": "crucible-events", "path": "env:CRUCIBLE_STREAM"}
+# The complete `eda-gate` entry the schema generates: a `.py` script that
+# exists in the path fixture, and the stream.
+GATE_ENTRY = {"framework": "eda-gate", "script": FIXTURE_FILE, "stream": GATE_STREAM}
 
 _CLIENT_ENV = ("BUN_CRUCIBLE_PACKAGE_DIR", "BUN_CRUCIBLE_PROJECT_DIR",
                "MVN_CRUCIBLE_PROJECT_DIR", "PY_CRUCIBLE_PYTHON",
@@ -372,6 +390,23 @@ class TheTargetsReadersSkipEveryOtherStacksCompleteEntryTest(_AgreementCase):
                     self.assertEqual(reader_verdict(reader, project, READER_KEYS[reader]),
                                      ACCEPTED)
 
+    def test_rust_arduino_and_maven_skip_a_complete_eda_gate_entry_beside_their_own(self):
+        project = new_project(self)
+        self.entry_desc("eda")
+        gate_entries = complete_entries(self.schema, "eda", "eda-gate")
+        self.assertEqual(gate_entries, [GATE_ENTRY])
+        for reader in PER_KEY_READERS:
+            own = complete_entries(self.schema, reader)[0]
+            with self.subTest(reader=reader):
+                write_path_fixture(project)
+                write_targets_entries(project, {READER_KEYS[reader]: own,
+                                                EDA_BESIDE_KEY: GATE_ENTRY})
+                self.assertEqual(schema_verdict(self.schema, reader, GATE_ENTRY), SKIPPED)
+                self.assertEqual(reader_verdict(reader, project, EDA_BESIDE_KEY),
+                                 SKIP_OUTCOME[reader])
+                self.assertEqual(reader_verdict(reader, project, READER_KEYS[reader]),
+                                 ACCEPTED)
+
     def test_rust_skips_a_complete_maven_entry_carrying_console_rather_than_refusing_it(self):
         project = new_project(self)
         maven_entries = complete_entries(self.schema, "maven", "surefire")
@@ -432,7 +467,15 @@ class EachReadersSkipSetIsTheOtherStacksReservedFrameworksTest(_AgreementCase):
             with self.subTest(reader=reader):
                 self.assertIn("eda-pytest", client(reader)._OTHER_STACKS_FRAMEWORKS)
         self.assertEqual(self.schema.get("reserved_frameworks", {}).get("eda"),
-                         ["eda-pytest"])
+                         EDA_FRAMEWORKS)
+
+    def test_rust_arduino_and_maven_each_skip_eda_gate(self):
+        self.assertEqual(self.schema.get("reserved_frameworks", {}).get("eda"),
+                         EDA_FRAMEWORKS)
+        for reader in PER_KEY_READERS:
+            with self.subTest(reader=reader):
+                self.assertIn("eda-gate", client(reader)._OTHER_STACKS_FRAMEWORKS)
+        self.assertNotIn("eda-gate", client("eda")._OTHER_STACKS_FRAMEWORKS)
 
 
 class AFrameworklessEntryIsRustsTest(_AgreementCase):
@@ -984,6 +1027,136 @@ class TheEdaEntryAgreesWithTheSchemaTest(_AgreementCase):
         write_targets_entries(self.project, {"unit": "not-a-table", "e2e": self.eda_entry()})
         self.assertEqual(reader_verdict("eda", self.project, "unit"), UNDECLARED)
         self.assertEqual(reader_verdict("eda", self.project, "e2e"), ACCEPTED)
+
+
+class TheEdaGateEntryAgreesWithTheSchemaTest(_AgreementCase):
+    """eda's `eda-gate` entry: a `script` naming an existing `.py` file and the
+    `crucible-events` stream, driven through the framework's `when` rules and
+    the `.py` file path form, against the path fixture."""
+
+    KEY = "integration/net"
+
+    def setUp(self):
+        super().setUp()
+        self.eda = client("eda")
+        self.project = new_project(self)
+
+    def rule(self, framework):
+        """The `when` rule eda's `framework` field states for `framework`."""
+        when = self.entry_desc("eda")["fields"]["framework"].get("when") or {}
+        self.assertIn(framework, when, f"the framework field states no rule for {framework}")
+        return when[framework]
+
+    def script_desc(self):
+        fields = self.entry_desc("eda")["fields"]
+        self.assertIn("script", fields, "the eda entry lists no `script` field")
+        return fields["script"]
+
+    def stream_desc(self):
+        fields = self.entry_desc("eda")["fields"]
+        self.assertIn("stream", fields, "the eda entry lists no `stream` field")
+        return fields["stream"]
+
+    def declare(self, entry, key=None):
+        """eda's declaration of `entry` under `key`, beside the path fixture;
+        a refusal propagates."""
+        write_path_fixture(self.project)
+        write_targets_toml(self.project, key or self.KEY, entry)
+        return self.eda._read_declaration(self.project)
+
+    def read(self, entry, key=None):
+        """eda's declaration of `entry`, which it must accept: a refusal
+        fails the test, naming it."""
+        try:
+            return self.declare(entry, key)
+        except declaration_refused("eda") as refusal:
+            raise self.failureException(
+                f"eda refuses the entry {entry!r}: {refusal}") from refusal
+
+    def assert_refused_naming(self, entry, field):
+        """The schema refuses `entry`, and eda refuses it naming the table,
+        `field` and the file -- never the framework."""
+        self.assertEqual(schema_verdict(self.schema, "eda", entry), REFUSED)
+        with self.assertRaises(declaration_refused("eda")) as caught:
+            self.declare(entry)
+        message = str(caught.exception)
+        self.assertIn(f'[targets."{self.KEY}"] `{field}`', message)
+        self.assertIn(os.path.join(self.project, "crucible.toml"), message)
+        self.assertNotIn("`framework`", message)
+        return message
+
+    def test_the_complete_gate_entry_is_generated_and_read_under_its_key(self):
+        self.assertEqual(complete_entries(self.schema, "eda", "eda-gate"), [GATE_ENTRY])
+        self.assertEqual(schema_verdict(self.schema, "eda", GATE_ENTRY), ACCEPTED)
+        declared = self.read(GATE_ENTRY).entries
+        self.assertEqual(len(declared), 1, f"eda declares {declared!r}")
+        self.assertEqual((declared[0].key, declared[0].tier, declared[0].label),
+                         (self.KEY, "integration", "net"))
+
+    def test_a_script_named_by_its_absolute_path_is_read(self):
+        absolute = os.path.join(self.project, FIXTURE_FILE)
+        entry = {**GATE_ENTRY, "script": absolute}
+        declared = self.read(entry).entries
+        self.assertEqual([(e.key, e.tier, e.label) for e in declared],
+                         [(self.KEY, "integration", "net")])
+
+    def test_the_script_names_an_existing_py_file(self):
+        self.assertEqual(self.script_desc()["values"],
+                         {"path": {"is": "file", "suffix": ".py"}})
+        self.assertEqual(sample_values(self.script_desc()), [FIXTURE_FILE])
+        self.assertTrue(value_ok(self.script_desc(), FIXTURE_FILE))
+
+    def test_a_missing_script_is_refused_naming_script(self):
+        self.assertEqual(self.rule("eda-gate").get("requires"),
+                         {"script": True, "stream": True})
+        entry = {k: v for k, v in GATE_ENTRY.items() if k != "script"}
+        self.assert_refused_naming(entry, "script")
+
+    def test_a_script_that_is_missing_a_directory_or_not_py_is_refused_naming_script(self):
+        wrong = wrong_values(self.script_desc())
+        for value in (MISSING_PATH, FIXTURE_DIR, FIXTURE_EXECUTABLE):
+            self.assertIn(value, wrong)
+        for value in wrong:
+            with self.subTest(script=value):
+                self.assertFalse(value_ok(self.script_desc(), value))
+                self.assert_refused_naming({**GATE_ENTRY, "script": value}, "script")
+
+    def test_a_missing_stream_is_refused_naming_stream(self):
+        entry = {k: v for k, v in GATE_ENTRY.items() if k != "stream"}
+        self.assert_refused_naming(entry, "stream")
+
+    def test_a_stream_with_another_codec_or_path_is_refused_naming_stream(self):
+        self.assertEqual(complete_value(self.stream_desc()), GATE_STREAM)
+        for stream in ({**GATE_STREAM, "codec": "nextest"},
+                       {**GATE_STREAM, "codec": SAMPLE_CODEC},
+                       {**GATE_STREAM, "path": "env:OTHER_STREAM"},
+                       {**GATE_STREAM, "path": "stdout"},
+                       {"codec": "crucible-events"},
+                       "not-a-table"):
+            with self.subTest(stream=stream):
+                self.assert_refused_naming({**GATE_ENTRY, "stream": stream}, "stream")
+
+    def test_paths_junit_console_or_coverage_beside_eda_gate_is_refused_naming_it(self):
+        forbidden = when_forbidden(self.rule("eda-gate"))
+        self.assertEqual(sorted(forbidden), ["console", "coverage", "junit", "paths"])
+        values = {"paths": [FIXTURE_DIR], "junit": "flag", "console": SAMPLE_CODEC,
+                  "coverage": "lcov"}
+        for field in forbidden:
+            with self.subTest(field=field):
+                self.assert_refused_naming({**GATE_ENTRY, field: values[field]}, field)
+
+    def test_script_or_stream_beside_eda_pytest_is_refused_naming_it(self):
+        pytest_entry = complete_entries(self.schema, "eda", "eda-pytest")[0]
+        self.assertEqual(self.rule("eda-pytest").get("requires"), {"paths": True})
+        self.assertEqual(sorted(when_forbidden(self.rule("eda-pytest"))),
+                         ["script", "stream"])
+        for field, value in (("script", FIXTURE_FILE), ("stream", GATE_STREAM)):
+            with self.subTest(field=field):
+                self.assert_refused_naming({**pytest_entry, field: value}, field)
+
+    def test_an_eda_pytest_entry_still_needs_its_paths(self):
+        self.assertIs(self.entry_desc("eda")["fields"]["paths"]["required"], False)
+        self.assert_refused_naming({"framework": "eda-pytest"}, "paths")
 
 
 class TheEdaPythonTableAgreesWithTheSchemaTest(_AgreementCase):
