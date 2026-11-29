@@ -42,7 +42,10 @@ A field descriptor carries `default`, `required`, and either nested `fields`
                                       a boolean) greater than `above`
 
 A path value is judged against the path fixture (`write_path_fixture`): the
-files and directories it lays down are the ones that exist.
+files and directories it lays down are the ones that exist. An absolute path
+inside a project dir `new_project` made is judged by the project-relative
+path it names; an absolute path outside every one is judged by what exists
+there.
 
 and optionally the cross-field rules `requires` (`{field: true}` for "must be
 present", `{field: [v, ...]}` for "must hold one of"), `excludes` ([field,
@@ -159,7 +162,29 @@ def new_project(case):
     path = tempfile.mkdtemp(prefix="declaration-schema-")
     case.addCleanup(_remove_tree, path)
     case.addCleanup(_restore_bindings, _bindings())
+    _PROJECT_ROOTS.add(path)
+    case.addCleanup(_PROJECT_ROOTS.discard, path)
     return path
+
+
+# The project dirs `new_project` has made and not yet removed: an absolute
+# path inside one names the fixture path it is relative to.
+_PROJECT_ROOTS: set[str] = set()
+_OUTSIDE = object()
+
+
+def _fixture_name(value):
+    """The project-relative name a path value is judged by: a relative path as
+    given, an absolute path inside a live project dir as the path relative to
+    it, and `_OUTSIDE` for an absolute path outside every project dir."""
+    if not os.path.isabs(value):
+        return value
+    real = os.path.realpath(value)
+    for root in _PROJECT_ROOTS:
+        base = os.path.realpath(root)
+        if os.path.commonpath([base, real]) == base:
+            return Path(os.path.relpath(real, base)).as_posix()
+    return _OUTSIDE
 
 
 def _bindings():
@@ -351,10 +376,9 @@ def _path_ok(form, value):
     if form.get("is") == "executable":
         return isinstance(value, str) and value in _FIXTURE_EXECUTABLES
     if form.get("is") == "file":
-        return (isinstance(value, str) and value in _FIXTURE_FILES
-                and value.endswith(form.get("suffix", "")))
+        return _file_ok(form, value)
     if form.get("is") == "directory" and form.get("exists") == "optional":
-        return isinstance(value, str) and bool(value)
+        return _optional_directory_ok(value)
     if form.get("exists") is True:
         if not isinstance(value, str):
             return False
@@ -362,6 +386,28 @@ def _path_ok(form, value):
         named = value.split(separator, 1)[0] if separator else value
         return named in _FIXTURE_EXISTING
     raise AssertionError(f"no entry-level check for the path form {form!r}")
+
+
+def _file_ok(form, value):
+    """Whether `value` names an existing file ending in the form's suffix: a
+    fixture file, relative or absolute inside the project dir, or an existing
+    file outside it."""
+    if not (isinstance(value, str) and value):
+        return False
+    name = _fixture_name(value)
+    named = os.path.isfile(value) if name is _OUTSIDE else name in _FIXTURE_FILES
+    return named and value.endswith(form.get("suffix", ""))
+
+
+def _optional_directory_ok(value):
+    """Whether `value` names a directory that may not exist yet: any path
+    inside the project dir, relative or absolute, and outside it a path that
+    is a directory or does not exist."""
+    if not (isinstance(value, str) and value):
+        return False
+    if _fixture_name(value) is _OUTSIDE:
+        return os.path.isdir(value) or not os.path.exists(value)
+    return True
 
 
 def key_ok(key_desc, key):
