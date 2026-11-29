@@ -1,6 +1,6 @@
 # CR-CRU-276 — the eda client runs declared gate scripts
 
-**Status:** PENDING · split from CR-CRU-244 at its gap analysis (2026-11-28)
+**Status:** COMPLETED (shipped 2026-11-29 on develop) · split from CR-CRU-244 at its gap analysis (2026-11-28)
 **Type:** feature
 **Priority:** high. It is the path that P1's CR-PFC-010 gates use as written.
 **Depends on:** CR-CRU-244
@@ -123,3 +123,27 @@ check and the outcomes (3), tiers, `regression` and the gate (1), docs (1).
 - A new codec or event kind.
 - Converting P1's scripts.
 - Measured values as fields.
+
+## Close-out (2026-11-29)
+
+Plan 284.
+
+- **Spec:** it came out of CR-CRU-244's gap analysis and was locked with the user and Model B (#1712 → #1713). P1's
+  address was inactive; it is owed the summary. The working directory (the script's own) follows P1's CR-PFC-010
+  design.
+- **Cycle 1059 (§S1):** schema v5 (`when.excludes`, `when.refused`, a `.py` file path form), `eda-gate` in
+  `stacks.eda` and in the rust, arduino and maven skip sets; the eda client reads and refuses `eda-gate` entries.
+- **Cycle 1060 (§S2):** a tier verb runs a declared script: the `crucible_gate` API check, the stream-codec check,
+  headless in its own directory, relayed and closed through the shared stream path with the signal held.
+- **Cycle 1061 (§S3):** `regression` and the gate run gate entries beside pytest entries or alone; a gate-only
+  project needs no pytest; the README, RUNBOOK and CHANGELOG ("Stack declaration changes": v5) follow.
+- **Cycle 1062, VERIFY:** PASS, with no must-fix finding.
+- **Cycle 1063, FIX (user-chosen notes):**
+  - an opt-in hook in the shared `close_streamed_run` and `emit_ran_nothing`, so a hand-written ran-nothing stream
+    gives one envelope (every other client byte-identical);
+  - the wall-vs-CPU and `tier-skipped` warnings on gate runs pinned;
+  - stale wording in three places;
+  - the gate probes only entries that run;
+  - the `crucible_gate` probe tolerates startup output.
+- **Pre-merge gate (cycle 1063):** 14,472 passed and 0 failed in 25m48s. By suite: bun 5,181, python unit 3,084,
+  python integration 6,207.
