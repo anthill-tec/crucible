@@ -264,8 +264,8 @@ bun suite and both client tiers in one run.
   gates in the project's own interpreter and files each run's JUnit report
   under the `eda-pytest` framework. Its verbs are `test --tests <path or node
   id> …` (one run with no tier), the tier verbs `unit`, `module`,
-  `integration`, `e2e` and `bdd`, `regression`, `pre-merge-gate` and
-  `auto-ingest`, beside the fleet's lifecycle, plan, cycle and status verbs.
+  `integration`, `e2e` and `bdd`, `regression`, `check`, `pre-merge-gate`
+  and `auto-ingest`, beside the fleet's lifecycle, plan, cycle and status verbs.
   Its project dir is `--project-dir`, else `EDA_CRUCIBLE_PROJECT_DIR`, else
   the git repo of the working directory, else the working directory; a
   project whose eda work lives in a sub-project (`hardware/`) names that
@@ -273,12 +273,14 @@ bun suite and both client tiers in one run.
   `<project-dir>/.env` only, never a parent's. Its interpreter is `--python`,
   else `EDA_CRUCIBLE_PYTHON`, else `crucible.toml` `[eda] python` (relative
   to the project dir), else `<project-dir>/.venv/bin/python`; the client's
-  own interpreter is never used, and the chosen one must import pytest. A
+  own interpreter is never used, and for a pytest run the chosen one must
+  import pytest. A
   tier is declared by its eda entries, `[targets."<tier>"]` or
   `[targets."<tier>/<label>"]` with `framework = "eda-pytest"` and `paths`;
   each entry is its own pytest run, and `--entry` runs one. It refuses `test`
-  without `--tests`, a tier with no entry, `regression` and `pre-merge-gate`
-  in a project with no entry, a declaration it cannot read, and an
+  without `--tests`, a tier with no entry, `regression` in a project with no
+  entry, `pre-merge-gate` in a project with neither an entry nor
+  `[eda] erc`, a declaration it cannot read, and an
   interpreter it cannot find or that cannot import pytest. Each run's
   verdict is `fail`, `skip` (only skipped tests filed) or `pass`, and the
   envelope lists the skipped tests with their reasons (`skipped[]`, at most
@@ -286,6 +288,19 @@ bun suite and both client tiers in one run.
   its own suite; `e2e` is listed and excluded. A project's verification
   levels map onto the tiers: L1 → `unit`, L1b → `module`, L2 →
   `integration`, L3 → `e2e` (excluded from the gate); `bdd` is unused.
+  Its `check` is SKiDL ERC: it runs each script `[eda] erc` lists
+  (`erc = ["controller-board/board.py"]`, `.py` paths relative to the
+  project dir) as `<interpreter> <script>`, headless, in the script's own
+  directory and otherwise in the caller's environment, so a caller's
+  environment may carry `KICAD8_SYMBOL_DIR` (or the script sets it before it
+  imports `skidl`). SKiDL's `ERC()` exits 0 on errors, so `check` reads each
+  script's ERC summary line (`No errors or warnings found` reads as clean):
+  a script fails on a non-zero exit, on errors, or on no summary line. With
+  `--agent` each failing script is filed as a `skidl` compile run. With no
+  `[eda] erc` it passes, warning `check-compiled-nothing`. The gate runs
+  `check` first and stops at `stage: check` when it fails (`--skip-check`
+  skips it); a project that declares `[eda] erc` and no eda entry gates on
+  its check alone.
 - `clients/STATUS-CONTRACT.md` — the status/dashboard payload contract the
   orchestrators read.
 

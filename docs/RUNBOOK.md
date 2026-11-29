@@ -868,6 +868,42 @@ an interpreter with `crucible_gate`, not pytest, for its tier verbs, `regression
 - `pre-merge-gate` runs each `eda-gate` entry as its own suite, as its tier verb runs it, with a row of its own;
   `--suites` scopes it and `e2e` entries are excluded, as for `eda-pytest` entries.
 
+### SKiDL ERC — `check`
+
+**The declaration.** `[eda] erc` lists the project's SKiDL scripts: a non-empty list of `.py` paths, relative to the
+project dir or absolute, each of which must exist. A missing path, a path that is not `.py`, an empty list or a value
+that is not a list is refused, naming `[eda] erc` and the file.
+
+```toml
+[eda]
+erc = ["controller-board/board.py"]
+```
+
+**How it runs.** `check` runs each script as `<interpreter> <script>`, with the interpreter resolved as above but
+never probed for pytest:
+
+- **in the script's own directory**, so the netlist and the `.erc` log it writes land beside it;
+- **headless** (`QT_QPA_PLATFORM=offscreen`, `DISPLAY` and `WAYLAND_DISPLAY` unset), and otherwise in the caller's
+  environment: the client injects nothing from `.env`. A caller's environment may carry `KICAD8_SYMBOL_DIR` through
+  to the script, or the script sets it itself before it imports `skidl`;
+- **every script**, even after an earlier one fails.
+
+**The verdict.** SKiDL's `ERC()` exits 0 even when it finds errors, so `check` reads the ERC summary line each
+script prints on stderr. A script fails when it exits non-zero, when its `ERC INFO: <N> errors found while running
+ERC.` line states N > 0, or when it prints neither that line nor `ERC INFO: No errors or warnings found while
+running ERC.` (ERC did not run). The `No errors or warnings found` line reads as 0 errors and 0 warnings; warnings
+never fail a script. The envelope carries `erc: [{script, exit, errors, warnings}]`, `null` where no summary line
+was found, and is `ok: false`, exit 1, when any script failed.
+
+**Filing.** `--agent` is optional. With it, each failing script is filed as one compile run in the `skidl` format,
+carrying its stderr; the board never stores a `skidl` report as clean. A clean check files nothing. With no
+`[eda] erc`, `check` passes, files nothing and warns `check-compiled-nothing`, naming `[eda] erc`.
+
+**The gate.** `pre-merge-gate` runs `check` first, on every gate, scoped by `--suites` or not. A failing ERC stops it
+at `stage: check` with the shared step-abort help and a `gate-step-abort` warning: no suite runs. With no `[eda] erc`
+the gate goes on to its suites carrying `check-compiled-nothing`. `--skip-check` skips the stage. A project that
+declares `[eda] erc` and no eda entry gates on its check alone; one that declares neither is refused.
+
 ## Schema versions and migration
 
 The store carries its schema version in `PRAGMA user_version`, and the server
