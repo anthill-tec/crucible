@@ -1,6 +1,6 @@
 {
-  "version": 6,
-  "description": "Crucible's stack declaration: how each stack declares how its tests run. A plain JSON descriptor, readable with any runtime's standard library; it is not a JSON Schema and no JSON Schema validator reads it. Under each stack: `location` names the file and table its declaration lives in; `entry` describes one declared target (null where the stack reads no target entry); `fields` lists each field with the `values` it may take, its `default` and whether it is `required`. A `values` is a list of the exact values, a {\"pattern\": [...]} of templates in which <NAME> stands for any non-blank name, a {\"board-listed\": \"codecs.<kind>\"} codec name the board must list at run time, a {\"path\": {\"holds\": \"<file>\"}} directory that must hold that file, a {\"list\": {\"min\": <n>, \"items\": <values>}} list of at least `min` items each of the `items` form, a {\"path\": {\"exists\": true, \"node_id\": \"::\"}} path, relative to the project dir or absolute, that `exists`, optionally followed by the `node_id` separator and a node id, where the part before it must exist, a {\"path\": {\"is\": \"executable\"}} path, relative to the project dir or absolute, naming an `executable` file, or a {\"path\": {\"is\": \"file\", \"suffix\": \".py\"}} path, relative to the project dir or absolute, naming an existing file whose name ends with the `suffix`. A `key` may carry `tiers`, the allowed first segment, and `label`: \"non-empty\", meaning the /<label> part, when present, is non-empty. An entry's `frameworkless`: \"skipped\" means the reader skips an entry with no framework; an entry that omits it reads such an entry as rust's. `requires` names a field that must be present (true) or must hold one of the listed values; `excludes` names the fields that may not appear beside it; `when` is a rule for one value, and may carry `requires`, `excludes` (listed fields that may not appear when the field holds that value) and `refused` (unlisted fields that may not appear when it does). An `open` entry accepts fields it does not list; `refused` names the fields it never accepts.",
+  "version": 7,
+  "description": "Crucible's stack declaration: how each stack declares how its tests run. A plain JSON descriptor, readable with any runtime's standard library; it is not a JSON Schema and no JSON Schema validator reads it. Under each stack: `location` names the file and table its declaration lives in; `entry` describes one declared target (null where the stack reads no target entry); `fields` lists each field with the `values` it may take, its `default` and whether it is `required`. A `values` is a list of the exact values, a {\"pattern\": [...]} of templates in which <NAME> stands for any non-blank name, a {\"board-listed\": \"codecs.<kind>\"} codec name the board must list at run time, a {\"path\": {\"holds\": \"<file>\"}} directory that must hold that file, a {\"list\": {\"min\": <n>, \"items\": <values>}} list of at least `min` items each of the `items` form, a {\"path\": {\"exists\": true, \"node_id\": \"::\"}} path, relative to the project dir or absolute, that `exists`, optionally followed by the `node_id` separator and a node id, where the part before it must exist, a {\"path\": {\"is\": \"executable\"}} path, relative to the project dir or absolute, naming an `executable` file, a {\"path\": {\"is\": \"file\", \"suffix\": \".py\"}} path, relative to the project dir or absolute, naming an existing file whose name ends with the `suffix`, a {\"path\": {\"is\": \"directory\", \"exists\": \"optional\"}} path, relative to the project dir or absolute, naming a `directory` that may not exist yet (its existence is `optional`), or a {\"number\": {\"above\": 0}} `number`, an integer or a float and never a boolean, greater than `above`. A `key` may carry `tiers`, the allowed first segment, and `label`: \"non-empty\", meaning the /<label> part, when present, is non-empty. An entry's `frameworkless`: \"skipped\" means the reader skips an entry with no framework; an entry that omits it reads such an entry as rust's. `requires` names a field that must be present (true) or must hold one of the listed values; `excludes` names the fields that may not appear beside it; `when` is a rule for one value, and may carry `requires`, `excludes` (listed fields that may not appear when the field holds that value) and `refused` (unlisted fields that may not appear when it does). An `open` entry accepts fields it does not list; `refused` names the fields it never accepts.",
   "stacks": {
     "bun": {
       "description": "A bun project declares its targets in package.json under crucible.targets, one entry per script.",
@@ -248,15 +248,23 @@
         "refused": [],
         "fields": {
           "framework": {
-            "description": "the eda pytest runner, or one gate script run on its own",
-            "values": ["eda-pytest", "eda-gate"],
+            "description": "the eda pytest runner, one gate script run on its own, or one Perfboard Studio layout gated from its committed results",
+            "values": ["eda-pytest", "eda-gate", "eda-perfboard"],
             "default": null,
             "required": true,
             "when": {
-              "eda-pytest": {"requires": {"paths": true}, "excludes": ["script", "stream"]},
+              "eda-pytest": {
+                "requires": {"paths": true},
+                "excludes": ["script", "stream", "document", "results", "height_limit_mm"]
+              },
               "eda-gate": {
                 "requires": {"script": true, "stream": true},
-                "excludes": ["paths"],
+                "excludes": ["paths", "document", "results", "height_limit_mm"],
+                "refused": ["junit", "console", "coverage"]
+              },
+              "eda-perfboard": {
+                "requires": {"document": true, "results": true},
+                "excludes": ["paths", "script", "stream"],
                 "refused": ["junit", "console", "coverage"]
               }
             }
@@ -282,6 +290,24 @@
               "codec": {"values": ["crucible-events"], "default": null, "required": true},
               "path": {"values": ["env:CRUCIBLE_STREAM"], "default": null, "required": true}
             }
+          },
+          "document": {
+            "description": "the Perfboard Studio .perf document an eda-perfboard entry gates, relative to the project dir or absolute; an eda-perfboard entry requires it",
+            "values": {"path": {"is": "file", "suffix": ".perf"}},
+            "default": null,
+            "required": false
+          },
+          "results": {
+            "description": "the directory holding the document's captured results, relative to the project dir or absolute; it may not exist yet; an eda-perfboard entry requires it",
+            "values": {"path": {"is": "directory", "exists": "optional"}},
+            "default": null,
+            "required": false
+          },
+          "height_limit_mm": {
+            "description": "the height limit, in millimetres, that an eda-perfboard entry's captured heights must stay under",
+            "values": {"number": {"above": 0}},
+            "default": null,
+            "required": false
           }
         },
         "shape": {
@@ -319,7 +345,7 @@
     "maven": ["surefire"],
     "arduino": ["arduino-native"],
     "go": ["go-test"],
-    "eda": ["eda-pytest", "eda-gate"]
+    "eda": ["eda-pytest", "eda-gate", "eda-perfboard"]
   },
   "skip_rule": {
     "description": "crucible.toml [targets.<key>] is one flat namespace: a key holds one stack's entry. The rust, arduino, maven and eda clients skip an entry that names another stack's framework, and refuse nothing in it; the skip is decided on framework before any other field is checked. An entry with no framework is rust's, and eda skips it.",

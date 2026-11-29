@@ -94,7 +94,14 @@ The declaration (<project-dir>/crucible.toml):
   same key; its `script` names an existing .py file, relative to the project
   dir or absolute, and its `stream` is { codec = "crucible-events", path =
   "env:CRUCIBLE_STREAM" }; it refuses `paths`, `junit`, `console` and
-  `coverage`. A tier verb runs a gate entry's script as `<interpreter>
+  `coverage`. An entry whose framework is "eda-perfboard" has the same key;
+  its `document` names an existing .perf file and its `results` a directory
+  that may not exist yet, each relative to the project dir or absolute, and
+  its optional `height_limit_mm` is a number above 0; it refuses `paths`,
+  `script`, `stream`, `junit`, `console` and `coverage`, and an "eda-pytest"
+  or "eda-gate" entry refuses its three fields. A verb that would run an
+  "eda-perfboard" entry refuses before anything is probed or posted: this
+  client reads that entry but does not run it yet. A tier verb runs a gate entry's script as `<interpreter>
   <script>` in the script's own directory, headless, with CRUCIBLE_STREAM
   naming a fresh stream file it relays to the run it opened (framework
   "eda-gate"); a board that decodes no `crucible-events` stream is refused
@@ -136,12 +143,25 @@ _STACK = "eda"
 EDA_FRAMEWORK = "eda-pytest"
 # The framework an eda entry declares to run one gate script of its own.
 EDA_GATE_FRAMEWORK = "eda-gate"
-# The fields only one eda framework accepts: the other refuses them.
+# The framework an eda entry declares to gate one Perfboard Studio layout
+# from its committed results.
+EDA_PERFBOARD_FRAMEWORK = "eda-perfboard"
+# The fields only one eda framework accepts: the others refuse them.
 _PYTEST_ONLY_FIELDS = ("paths",)
 _GATE_ONLY_FIELDS = ("script", "stream")
-# The fields an `eda-gate` entry refuses beside its own: a gate script
-# reports through its declared stream, never a report file.
-_GATE_REFUSED_FIELDS = (*_PYTEST_ONLY_FIELDS, "junit", "console", "coverage")
+_PERFBOARD_ONLY_FIELDS = ("document", "results", "height_limit_mm")
+# The report-file fields an `eda-gate` or `eda-perfboard` entry refuses: a
+# gate script reports through its declared stream, and a layout through its
+# committed results, never a report file.
+_REPORT_FILE_FIELDS = ("junit", "console", "coverage")
+# The fields an `eda-gate` entry refuses beside its own.
+_GATE_REFUSED_FIELDS = (*_PYTEST_ONLY_FIELDS, *_PERFBOARD_ONLY_FIELDS,
+                        *_REPORT_FILE_FIELDS)
+# The fields an `eda-perfboard` entry refuses beside its own.
+_PERFBOARD_REFUSED_FIELDS = (*_PYTEST_ONLY_FIELDS, *_GATE_ONLY_FIELDS,
+                             *_REPORT_FILE_FIELDS)
+# The suffix of the document an `eda-perfboard` entry names.
+_PERFBOARD_DOCUMENT_SUFFIX = ".perf"
 # The stream an `eda-gate` entry declares, field by field.
 _GATE_STREAM = {"codec": "crucible-events", "path": "env:CRUCIBLE_STREAM"}
 # The suffix of the script an `eda-gate` entry names.
@@ -471,12 +491,13 @@ def _eda_entry(key, entry, project_dir, path):
     framework = entry.get("framework") if isinstance(entry, dict) else None
     if framework is None or framework in _OTHER_STACKS_FRAMEWORKS:
         return None
-    if framework not in (EDA_FRAMEWORK, EDA_GATE_FRAMEWORK):
+    if framework not in (EDA_FRAMEWORK, EDA_GATE_FRAMEWORK,
+                         EDA_PERFBOARD_FRAMEWORK):
         raise _declaration_refused(
             table, "framework", path,
             f"declares framework = {framework!r}, which no stack reserves (an "
-            f"eda entry declares framework = \"{EDA_FRAMEWORK}\" or "
-            f"\"{EDA_GATE_FRAMEWORK}\")")
+            f"eda entry declares framework = \"{EDA_FRAMEWORK}\", "
+            f"\"{EDA_GATE_FRAMEWORK}\" or \"{EDA_PERFBOARD_FRAMEWORK}\")")
     tier, slash, label = key.partition("/")
     tiers = _entry_tiers()
     if tier not in tiers:
@@ -491,21 +512,25 @@ def _eda_entry(key, entry, project_dir, path):
             "`<tier>/<label>`, its label non-empty")
     if framework == EDA_GATE_FRAMEWORK:
         return _gate_entry(key, tier, label, entry, project_dir, path)
+    if framework == EDA_PERFBOARD_FRAMEWORK:
+        return _perfboard_entry(key, tier, label, entry, project_dir, path)
     return _pytest_entry(key, tier, label, entry, project_dir, path)
 
 
 def _pytest_entry(key, tier, label, entry, project_dir, path):
     """The `EdaEntry` of an `eda-pytest` entry, whose key is already read:
     its `paths` is a non-empty list of paths that exist under the project
-    dir, and a field only a gate entry takes is refused."""
+    dir, and a field only a gate or a perfboard entry takes is refused."""
     table = f'[targets."{key}"]'
-    for field in _GATE_ONLY_FIELDS:
-        if field in entry:
-            raise _declaration_refused(
-                table, field, path,
-                f"is declared beside framework = \"{EDA_FRAMEWORK}\", which "
-                f"runs its paths and takes no {field} (only an "
-                f"\"{EDA_GATE_FRAMEWORK}\" entry does)")
+    for fields, owner in ((_GATE_ONLY_FIELDS, EDA_GATE_FRAMEWORK),
+                          (_PERFBOARD_ONLY_FIELDS, EDA_PERFBOARD_FRAMEWORK)):
+        for field in fields:
+            if field in entry:
+                raise _declaration_refused(
+                    table, field, path,
+                    f"is declared beside framework = \"{EDA_FRAMEWORK}\", "
+                    f"which runs its paths and takes no {field} (only an "
+                    f"\"{owner}\" entry does)")
     paths = entry.get("paths")
     if (not isinstance(paths, list) or not paths
             or not all(isinstance(item, str) for item in paths)):
@@ -559,6 +584,53 @@ def _gate_entry(key, tier, label, entry, project_dir, path):
             f"is {stream!r}: an \"{EDA_GATE_FRAMEWORK}\" entry declares "
             f"stream = {{ {expected} }}")
     return EdaEntry(key, tier, label or None, (), EDA_GATE_FRAMEWORK, resolved)
+
+
+def _perfboard_entry(key, tier, label, entry, project_dir, path):
+    """The `EdaEntry` of an `eda-perfboard` entry, whose key is already read:
+    its `document` names an existing `.perf` file and its `results` a
+    directory (which may not exist yet), each relative to the project dir or
+    absolute, and its optional `height_limit_mm` is a positive number. A
+    field another eda framework takes, or a report-file field, is refused.
+    Nothing is created."""
+    table = f'[targets."{key}"]'
+    for field in _PERFBOARD_REFUSED_FIELDS:
+        if field in entry:
+            raise _declaration_refused(
+                table, field, path,
+                f"is declared beside framework = "
+                f"\"{EDA_PERFBOARD_FRAMEWORK}\", which gates one layout from "
+                f"its committed results and takes no {field}")
+    document = entry.get("document")
+    if not isinstance(document, str) or not document:
+        raise _declaration_refused(
+            table, "document", path,
+            f"is {document!r}: an \"{EDA_PERFBOARD_FRAMEWORK}\" entry names "
+            f"the {_PERFBOARD_DOCUMENT_SUFFIX} document it gates, relative to "
+            f"the project dir or absolute")
+    resolved = os.path.join(project_dir, document)
+    if not (os.path.isfile(resolved)
+            and document.endswith(_PERFBOARD_DOCUMENT_SUFFIX)):
+        raise _declaration_refused(
+            table, "document", path,
+            f"names {document!r} ({resolved}), which is not an existing "
+            f"{_PERFBOARD_DOCUMENT_SUFFIX} file")
+    results = entry.get("results")
+    if not isinstance(results, str) or not results:
+        raise _declaration_refused(
+            table, "results", path,
+            f"is {results!r}: an \"{EDA_PERFBOARD_FRAMEWORK}\" entry names "
+            f"the directory its results are captured to, relative to the "
+            f"project dir or absolute")
+    if "height_limit_mm" in entry:
+        limit = entry["height_limit_mm"]
+        if (isinstance(limit, bool) or not isinstance(limit, (int, float))
+                or not limit > 0):
+            raise _declaration_refused(
+                table, "height_limit_mm", path,
+                f"is {limit!r}: an \"{EDA_PERFBOARD_FRAMEWORK}\" entry's "
+                f"height limit is a number of millimetres above 0")
+    return EdaEntry(key, tier, label or None, (), EDA_PERFBOARD_FRAMEWORK)
 
 
 def _declared_python(parsed, project_dir, path):
@@ -1437,11 +1509,33 @@ def cmd_test(args):
     return _run_selection(verb, args, args.tests, None)
 
 
+def _perfboard_refusal(verb, args, entries):
+    """The exit of a refusal written when an `eda-perfboard` entry is among
+    `entries` about to run, else None: such an entry is read and its
+    declaration checked, but this client does not run it yet. The refusal
+    comes before anything is probed or posted."""
+    layouts = [e.key for e in entries
+               if e.framework == EDA_PERFBOARD_FRAMEWORK]
+    if not layouts:
+        return None
+    return _refuse(
+        verb, _resolve_project_dir(args.project_dir), _agent_id(args),
+        f"the \"{EDA_PERFBOARD_FRAMEWORK}\" entries "
+        f"{', '.join(layouts)} are declared, but this client does not run an "
+        f"\"{EDA_PERFBOARD_FRAMEWORK}\" entry yet; nothing was run",
+        ["run a tier, or name an --entry or --suites, that holds no "
+         f"\"{EDA_PERFBOARD_FRAMEWORK}\" entry"])
+
+
 def _gate_entries_setting(verb, args, entries):
     """The run setting of a verb about to run `entries`: pytest probed only
     when an `eda-pytest` entry is among them, and `crucible_gate` and the
     board checked when a gate entry is. Returns `(setting, preflight, gate,
-    None)`, or `(None, None, None, exit)` once a refusal was written."""
+    None)`, or `(None, None, None, exit)` once a refusal was written. An
+    `eda-perfboard` entry among them is refused first (`_perfboard_refusal`)."""
+    refused = _perfboard_refusal(verb, args, entries)
+    if refused is not None:
+        return None, None, None, refused
     gates = [e for e in entries if e.framework == EDA_GATE_FRAMEWORK]
     setting, preflight, refused = _run_setting(
         verb, args, needs_pytest=len(gates) < len(entries))
@@ -1514,6 +1608,19 @@ def cmd_pre_merge_gate(args):
     if not declaration.entries and (skip_check or not declaration.erc):
         raise _NoEdaEntry(verb, declaration,
                           skipped_check=skip_check and bool(declaration.erc))
+    entries = {entry.key: entry for entry in declaration.entries}
+    named = _axi().scoped_gate_targets(args)
+    in_scope = [
+        entries[suite.target]
+        for suite in _axi().declared_gate_suites(
+            args, _TIER_DECLARATION_SURFACE, _STACK)
+        if suite.gated and suite.target in entries
+        and (named is None or suite.target in named)]
+    # An `eda-perfboard` suite in scope is refused before the check stage
+    # files anything.
+    refused = _perfboard_refusal(verb, args, in_scope)
+    if refused is not None:
+        return refused
     check_warnings = []
     if not skip_check:
         check_warnings, stopped = _check_stage(verb, args, project_dir, agent)
@@ -1529,14 +1636,6 @@ def cmd_pre_merge_gate(args):
                   list(check_warnings),
                   f"{verb}: ok=True — the check passed; no eda entry to run")
         return 0
-    entries = {entry.key: entry for entry in declaration.entries}
-    named = _axi().scoped_gate_targets(args)
-    in_scope = [
-        entries[suite.target]
-        for suite in _axi().declared_gate_suites(
-            args, _TIER_DECLARATION_SURFACE, _STACK)
-        if suite.gated and suite.target in entries
-        and (named is None or suite.target in named)]
     # Only the suites that will run are probed for: a gate whose every entry
     # is excluded probes nothing.
     setting, preflight, gate, refused = _gate_entries_setting(
