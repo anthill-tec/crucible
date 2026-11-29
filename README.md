@@ -97,8 +97,31 @@ uv pip install --python <interpreter> <wheel>   # for a uv venv
 ```
 
 Re-run it after each upgrade; do not pin the wheel by its path in a project's
-requirements. Running a gate script through the `eda` client is coming in a
-later release.
+requirements.
+
+**Running a gate script through the `eda` client.** A project declares each
+script as an eda entry with `framework = "eda-gate"`:
+
+```toml
+[targets."integration/net"]
+framework = "eda-gate"
+script = "boards/controller/check_nets.py"
+stream = { codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }
+```
+
+`script` names an existing `.py` file, relative to the project dir or absolute;
+`stream` is required exactly as shown. The tier verbs, `--entry`, `regression`
+and `pre-merge-gate` run it as `<interpreter> <script>` in the script's own
+directory (resolve the files it reads from `__file__`), headless, with
+`CRUCIBLE_STREAM` naming a fresh stream file whose checks reach the board as
+one run, framework `eda-gate`. Before any run opens, the client probes the
+interpreter's `crucible_gate`: one that is missing, or whose `API_VERSION` is
+not the client's own, is refused with `ok: false`, and the help names both
+install commands above with the wheel's path from the manifest's
+`gate_helper`. A project of only `eda-gate` entries needs no pytest.
+`regression` files one run per gate entry beside the pytest union run (filed
+only when an `eda-pytest` entry exists), all under `regression`, and the gate
+runs each gate entry as its own suite.
 See `docs/RUNBOOK.md` for the details.
 
 Rather not pipe a remote script into a shell? Install Bun yourself first and

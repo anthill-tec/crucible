@@ -1106,7 +1106,8 @@ def emit_leaked_run(result, *, post_fn, emit_ingest, warnings=(), no_report=None
 
 
 def emit_ran_nothing(verb, artifact, exit_code, output, run_id, warnings=(),
-                     *, post_fn, project_key, agent_id, subject=None):
+                     *, post_fn, project_key, agent_id, subject=None,
+                     emit=None):
     """The exit of a run `ran_nothing` describes \u2014 the no-report exit, never
     an ingest: the run this client opened is aborted
     (`no_report_left_open_warnings`: `run-aborted`, or `run-left-open` when
@@ -1116,16 +1117,24 @@ def emit_ran_nothing(verb, artifact, exit_code, output, run_id, warnings=(),
 
     `subject` is what the warning's detail says produced no report, when it
     is more than the verb (a client that runs one of several runners names
-    the one that ran); unset, it is the verb."""
+    the one that ran); unset, it is the verb.
+
+    `emit(ok, fields, warnings, legacy_line)`, when given, is handed the
+    envelope instead of it being written here: a caller that states several
+    runs in one envelope of its own keeps this run's part of it."""
     closing = no_report_left_open_warnings(
         run_id, artifact, post_fn=post_fn, project_key=project_key,
         agent_id=agent_id)
-    _core.emit_axi(verb, False, {"help": _core.no_report_help(verb, artifact)},
-             _core.axi_context(project_key, agent_id=agent_id),
-             list(warnings) + closing
-             + [_core.no_report_warning(subject or verb, artifact, exit_code, output)],
-             f"[crucible] ERROR: the {verb} runner exited {exit_code} and its "
-             f"{artifact} holds no results \u2014 nothing was filed")
+    fields = {"help": _core.no_report_help(verb, artifact)}
+    found = (list(warnings) + closing
+             + [_core.no_report_warning(subject or verb, artifact, exit_code, output)])
+    line = (f"[crucible] ERROR: the {verb} runner exited {exit_code} and its "
+            f"{artifact} holds no results \u2014 nothing was filed")
+    if emit is not None:
+        emit(False, fields, found, line)
+        return exit_code or 1
+    _core.emit_axi(verb, False, fields,
+             _core.axi_context(project_key, agent_id=agent_id), found, line)
     return exit_code or 1
 
 
@@ -2017,7 +2026,7 @@ def close_streamed_run(verb, result, *, run_id, held, stream_path, stack,
                        collect_coverage=None, narrator=None, unfiled=None,
                        gate=False, codec=STREAM_RECORD_CODEC,
                        coverage_codec=None, base_url=None, close_warnings=(),
-                       listed_total=None):
+                       listed_total=None, ran_nothing_through_emit=False):
     """Close a streamed run once its runner exited and its relay finished:
     `result` is the runner's `CompletedProcess`, `held` the bytes of the
     stream the board confirmed, `stream_path` the stream file. Returns the
@@ -2044,7 +2053,9 @@ def close_streamed_run(verb, result, *, run_id, held, stream_path, stack,
     derives its help from the run state (`run_help`, at `base_url`) and adds
     the whole-suite-unreported warning. The stream is counted through
     `codec`; `listed_total`, the board's answer to the run's test list, is
-    the closing narration's total when known."""
+    the closing narration's total when known. `ran_nothing_through_emit`
+    hands the ran-nothing envelope to `emit` too, rather than writing it
+    (a caller that states several runs in one envelope of its own)."""
     artifact = os.path.basename(stream_path)
     warnings = list(warnings)
     if run_id is None:
@@ -2073,7 +2084,8 @@ def close_streamed_run(verb, result, *, run_id, held, stream_path, stack,
         return emit_ran_nothing(
             verb, artifact, result.returncode, result.stdout or "", run_id,
             warnings, post_fn=post_fn, project_key=project_key,
-            agent_id=agent_id)
+            agent_id=agent_id,
+            emit=emit if ran_nothing_through_emit else None)
     # A failed runner that wrote no `test-end` is the no-report failure, and
     # its envelope says so whichever close follows. The compile path needs
     # nothing of the stream held by the board too; a stream the board holds

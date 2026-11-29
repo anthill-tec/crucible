@@ -232,6 +232,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-242](CR-CRU-242-an-eda-project-runs-a-pytest-tier-and-files-it.md) | an EDA project runs a pytest tier and files it | feature | COMPLETED | 241 | 9 (0.5.0) |
 | [CR-CRU-243](CR-CRU-243-the-fleet-installs-declares-and-counts-the-eda-client.md) | the fleet installs, declares and counts the eda client | feature | COMPLETED | 242 | 9 (0.5.0) |
 | [CR-CRU-244](CR-CRU-244-an-eda-gate-script-reports-each-check-through-crucible-gate.md) | the crucible-gate package ships with the fleet | feature | COMPLETED | 243 | 9 (0.5.0) |
+| [CR-CRU-276](CR-CRU-276-the-eda-client-runs-declared-gate-scripts.md) | the eda client runs declared gate scripts | feature | COMPLETED | 244 | 9 (0.5.0) |
 
 ## Deferred — post-0.2.0
 

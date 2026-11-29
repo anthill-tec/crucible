@@ -36,8 +36,24 @@ Releases before 0.3.0 are described only on GitHub Releases.
   `<target-dir>/wheels/crucible_gate-<version>-py3-none-any.whl` (one wheel; an upgrade replaces the old one), and
   the manifest lists it under `gate_helper` as `{path, version}`. Install it into a project's venv with
   `<interpreter> -m pip install --upgrade <wheel>`, or `uv pip install --python <interpreter> <wheel>` for a uv venv,
-  and do not pin the wheel by its path. Running a gate script through the eda client is coming. The README and the
-  RUNBOOK's "EDA tier verbs" section describe it.
+  and do not pin the wheel by its path. The eda client runs such a script as an `eda-gate` entry (below). The README
+  and the RUNBOOK's "EDA tier verbs" section describe it.
+- **The eda client runs declared gate scripts.** An eda entry with `framework = "eda-gate"` names a `script` (an
+  existing `.py` file, relative to the project dir or absolute) and `stream = { codec = "crucible-events", path =
+  "env:CRUCIBLE_STREAM" }`. The client runs `<interpreter> <script>` in the script's own directory (resolve paths
+  from `__file__`), headless, with `CRUCIBLE_STREAM` naming a fresh stream file it relays to one run opened under the
+  entry's tier, framework `eda-gate`. A script that streamed its checks is filed from the stream; one that wrote no
+  event is filed as a compile record when it exited non-zero, and aborted as having run nothing when it exited 0; a
+  SIGTERM aborts the run, keeping the checks it streamed. Before any run opens, an interpreter whose `crucible_gate`
+  is missing or states another `API_VERSION` than the client's is refused with `ok: false`, the help naming
+  `<interpreter> -m pip install --upgrade <wheel>` and `uv pip install --python <interpreter> <wheel>` with the
+  wheel's path from the manifest's `gate_helper`; a board that decodes no `crucible-events` stream is refused the same
+  way. The envelope states `gateHelper: {apiVersion, version}`, the `verdict` and `skipped[]` with each skip's reason.
+  pytest is probed only when an `eda-pytest` entry runs, so a project of only gate scripts needs no pytest. The tier
+  verbs and `--entry` run a gate entry as its own run; `regression` files one run per gate entry beside the pytest
+  union run (filed only when an `eda-pytest` entry exists, keyed `regression` in `entries[]`), all under
+  `regression`, and sums them; `pre-merge-gate` runs each gate entry as its own suite, with `--suites` scoping it and
+  `e2e` excluded.
 - **An electronics project runs its pytest gates through its own client.** The new `clients/eda-crucible.py`
   (stack `eda`) runs each `[targets."<tier>"]` or `[targets."<tier>/<label>"]` entry with
   `framework = "eda-pytest"` as its own pytest run, in the project's own interpreter (`--python`, then
@@ -164,13 +180,23 @@ The stack declaration schema:
   required to be an executable file (`{path: {is: "executable"}}`). An entry's `key` can name its `tiers` and its
   `label` rule (`"non-empty"`), for a key of the form `tier[/label]`. An entry's `frameworkless` says what its
   reader does with an entry that names no framework (`"skipped"` for eda, which leaves such an entry to rust).
+- **Version 5 adds the `eda-gate` framework.** `stacks.eda` gains `script` and `stream`, and its `framework` field
+  states each framework's rules; `reserved_frameworks.eda` is `["eda-pytest", "eda-gate"]`.
+- **Its vocabulary.** A field's `when` rule for one framework value may now carry `excludes` (fields that framework
+  refuses as belonging to the other one) and `refused` (fields it refuses outright) beside `requires`. A path can be
+  required to be a file with a given suffix (`{"path": {"is": "file", "suffix": ".py"}}`).
 
 For the rust, arduino and maven stacks (`crucible.toml`):
 
-- **`eda-pytest` joins the skip set.** An `eda-pytest` entry is another stack's entry to each of them: it is
-  skipped, and nothing in it is refused.
+- **`eda-pytest` and `eda-gate` join the skip set.** An `eda-pytest` or `eda-gate` entry is another stack's entry to
+  each of them: it is skipped, and nothing in it is refused.
 
 For the eda stack (`crucible.toml`):
+
+- **The `eda-gate` framework.** An entry `[targets."<tier>"]` or `[targets."<tier>/<label>"]` with
+  `framework = "eda-gate"` requires `script` (an existing `.py` file) and `stream = { codec = "crucible-events",
+  path = "env:CRUCIBLE_STREAM" }`, and refuses `paths`, `junit`, `console` and `coverage`. An `eda-pytest` entry
+  now refuses `script` and `stream`.
 
 - **No board field carries ERC, DRC or LVS counts.** A project's gates assert them, and a failing gate's message
   names them; the board files the gate as a test like any other.

@@ -727,9 +727,9 @@ directory. A project whose eda work lives in a sub-project (`hardware/`) names i
 key is then read from `hardware/.env` only.
 
 **The venv.** pytest runs in the project's interpreter, never the client's: `--python`, else `EDA_CRUCIBLE_PYTHON`,
-else `[eda] python` in `crucible.toml` (relative to the project dir), else `<project-dir>/.venv/bin/python`. The
-chosen interpreter must import pytest; with none found, or one that cannot, the verb is refused naming every
-candidate.
+else `[eda] python` in `crucible.toml` (relative to the project dir), else `<project-dir>/.venv/bin/python`. With none
+found, the verb is refused naming every candidate. When an `eda-pytest` entry runs, the chosen interpreter must import
+pytest, or the verb is refused; a project of only `eda-gate` entries (below) needs no pytest.
 
 ```toml
 [eda]
@@ -811,7 +811,62 @@ one of them makes is too late for the run: it still prints its line, but it is n
 not decide the exit; the first such call is reported once on stderr. Make every check before the script ends, or
 import `crucible_gate` before registering a handler that checks.
 
-Running a gate script through the eda client, so its checks reach the board, is coming in a later release.
+### Running a gate script — `eda-gate`
+
+**The declaration.** A gate script is an eda entry of its own, keyed like an `eda-pytest` one, with
+`framework = "eda-gate"`:
+
+```toml
+[targets."integration/net"]
+framework = "eda-gate"
+script = "boards/controller/check_nets.py"
+stream = { codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }
+```
+
+- `script` is required: an existing `.py` file, relative to the project dir or absolute.
+- `stream` is required, exactly `{ codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }`.
+- An `eda-gate` entry refuses `paths`, `junit`, `console` and `coverage`; an `eda-pytest` entry refuses `script` and
+  `stream`.
+
+**How it runs.** Each `eda-gate` entry is one run, opened under its tier with framework `eda-gate` before the script
+starts. The client runs `<interpreter> <script>`:
+
+- **in the script's own directory**, not the project dir. A script that reads files beside it resolves them from
+  `__file__` (`pathlib.Path(__file__).resolve().parent / "netlist.net"`), so it reads the same files by hand and
+  under the client;
+- **headless**: `QT_QPA_PLATFORM=offscreen`, with `DISPLAY` and `WAYLAND_DISPLAY` unset;
+- with **`CRUCIBLE_STREAM`** naming a fresh stream file in the run's reports dir, which the client relays to the run;
+- through `--hermetic` when asked.
+
+A script that streamed its checks is filed from the stream; one that wrote no event and exited non-zero is filed as a
+compile record carrying its output; one that wrote no event and exited 0 is aborted as having run nothing. A SIGTERM to
+the client while the script runs aborts the run, keeping the checks it streamed, and exits 143. The envelope states
+`gateHelper: {apiVersion, version}`, the `verdict`, and `skipped[]` with each skip's reason read from the stream.
+
+**The `API_VERSION` refusal.** Before any run opens, the client probes `crucible_gate` in the interpreter, headless
+and with a timeout. An interpreter that cannot import it, or whose `API_VERSION` is not the client's own, is refused
+with `ok: false` and nothing posted. The help names both install commands, with `<wheel>` read from the manifest's
+`gate_helper.path` (with no manifest, the one wheel in `<target-dir>/wheels/`; with neither, `crucible-axi install`
+first):
+
+```sh
+<interpreter> -m pip install --upgrade <wheel>
+uv pip install --python <interpreter> <wheel>
+```
+
+A board whose health lists no `crucible-events` under `codecs.stream` is refused the same way, naming the codec.
+
+**No pytest needed.** pytest is probed only when an `eda-pytest` entry runs. A project of only `eda-gate` entries needs
+an interpreter with `crucible_gate`, not pytest, for its tier verbs, `regression` and the gate.
+
+**Tiers, `regression` and the gate.**
+
+- A tier verb runs each of its entries, `eda-pytest` or `eda-gate`, as its own run, in key order; `--entry` runs one.
+- `regression` files the pytest union run over every `eda-pytest` entry's paths (only when one exists), keyed
+  `regression` in `entries[]`, plus one run per `eda-gate` entry, keyed by its entry. All are filed under
+  `regression`, and the envelope sums their counts.
+- `pre-merge-gate` runs each `eda-gate` entry as its own suite, as its tier verb runs it, with a row of its own;
+  `--suites` scopes it and `e2e` entries are excluded, as for `eda-pytest` entries.
 
 ## Schema versions and migration
 

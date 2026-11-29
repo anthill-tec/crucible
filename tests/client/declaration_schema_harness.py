@@ -32,13 +32,19 @@ A field descriptor carries `default`, `required`, and either nested `fields`
                                       (the part before :: must exist)
     {"path": {"is": "executable"}}    a path relative to the project dir naming
                                       an executable file
+    {"path": {"is": "file",           a path relative to the project dir (or
+              "suffix": ".py"}}       absolute) naming an existing file whose
+                                      name ends in the suffix
 
 A path value is judged against the path fixture (`write_path_fixture`): the
 files and directories it lays down are the ones that exist.
 
 and optionally the cross-field rules `requires` (`{field: true}` for "must be
 present", `{field: [v, ...]}` for "must hold one of"), `excludes` ([field,
-...]) and `when` (`{value: {"requires": {...}}}`, a rule for one value).
+...]) and `when` (`{value: {"requires": {...}, "excludes": [...],
+"refused": [...]}}`, a rule for one value: with the field at that value, the
+fields `requires` names must hold, and no field `excludes` or `refused` names
+may appear).
 
 An object field (`stream`) is open the way an entry is (`"open": true`): a
 subfield it does not list is kept, so the generated entries carry one.
@@ -79,6 +85,7 @@ NOT_A_PATH = 7
 _FIXTURE_EXISTING = frozenset({"tests", FIXTURE_DIR, FIXTURE_FILE, "tools",
                                FIXTURE_EXECUTABLE})
 _FIXTURE_EXECUTABLES = frozenset({FIXTURE_EXECUTABLE})
+_FIXTURE_FILES = frozenset({FIXTURE_FILE, FIXTURE_EXECUTABLE})
 
 # The key each `[targets]` reader is driven under.
 READER_KEYS = {"rust": "ci", "arduino": "tests/native/unit", "maven": "e2e",
@@ -308,6 +315,9 @@ def _path_ok(form, value):
     """Whether `value` names what the path form asks for, in the path fixture."""
     if form.get("is") == "executable":
         return isinstance(value, str) and value in _FIXTURE_EXECUTABLES
+    if form.get("is") == "file":
+        return (isinstance(value, str) and value in _FIXTURE_FILES
+                and value.endswith(form.get("suffix", "")))
     if form.get("exists") is True:
         if not isinstance(value, str):
             return False
@@ -355,6 +365,20 @@ def _holds(entry, fields, name, wanted):
     return value in wanted
 
 
+def when_forbidden(rule):
+    """The fields a `when` rule forbids beside its value: those it
+    `excludes` and those it `refused`."""
+    rule = rule or {}
+    return [*(rule.get("excludes") or []), *(rule.get("refused") or [])]
+
+
+def when_rules(desc):
+    """Every `when` rule of an entry descriptor's fields, as
+    `(field, value, rule)`."""
+    return [(name, value, rule) for name, fdesc in desc["fields"].items()
+            for value, rule in (fdesc.get("when") or {}).items()]
+
+
 def other_frameworks(schema, stack):
     return {fw for owner, fws in schema["reserved_frameworks"].items()
             if owner != stack for fw in fws}
@@ -392,6 +416,8 @@ def schema_verdict(schema, stack, entry, key=None):
         for other, wanted in ((rule or {}).get("requires") or {}).items():
             if not _holds(entry, fields, other, wanted):
                 return REFUSED
+        if any(other in entry for other in when_forbidden(rule)):
+            return REFUSED
     one_of = (desc.get("requires") or {}).get("one_of")
     if one_of and not any(f in entry for f in one_of):
         return REFUSED
@@ -428,6 +454,9 @@ def values_samples(values):
         return found
     if "path" in values and values["path"].get("is") == "executable":
         return [FIXTURE_EXECUTABLE]
+    if "path" in values and values["path"].get("is") == "file":
+        suffix = values["path"].get("suffix", "")
+        return [f for f in (FIXTURE_FILE, FIXTURE_EXECUTABLE) if f.endswith(suffix)]
     if "path" in values and values["path"].get("exists") is True:
         separator = values["path"].get("node_id")
         node = [f"{FIXTURE_FILE}{separator}{FIXTURE_NODE}"] if separator else []
@@ -475,6 +504,10 @@ def values_wrong(values):
         return [WRONG_VALUE] + short + [[w] for w in wrong_items] + mixed
     if "path" in values and values["path"].get("is") == "executable":
         return [FIXTURE_FILE, FIXTURE_DIR, MISSING_PATH, "", NOT_A_PATH]
+    if "path" in values and values["path"].get("is") == "file":
+        suffix = values["path"].get("suffix", "")
+        other = [f for f in (FIXTURE_FILE, FIXTURE_EXECUTABLE) if not f.endswith(suffix)]
+        return other + [FIXTURE_DIR, MISSING_PATH, "", NOT_A_PATH]
     if "path" in values and values["path"].get("exists") is True:
         separator = values["path"].get("node_id")
         node = [f"{MISSING_PATH}{separator}{FIXTURE_NODE}"] if separator else []
@@ -536,6 +569,10 @@ def candidate_entries(schema, stack):
         if other == stack or other_desc is None:
             continue
         for name in [*other_desc["fields"], *other_desc.get("refused", [])]:
+            if name not in desc["fields"] and name not in elsewhere:
+                elsewhere.append(name)
+    for _name, _value, rule in when_rules(desc):
+        for name in when_forbidden(rule):
             if name not in desc["fields"] and name not in elsewhere:
                 elsewhere.append(name)
     refused = list(desc.get("refused", []))
