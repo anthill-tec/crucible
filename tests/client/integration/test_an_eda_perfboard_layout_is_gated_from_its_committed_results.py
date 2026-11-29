@@ -17,12 +17,16 @@ The ingest reads the four check files and runs no MCP client. It emits, in this
 order: `lvs-matches-schematic`, `lvs-no-opens`, `lvs-no-shorts`,
 `lvs-no-floating-copper` (from `run_lvs`), `drc-no-errors` (`run_drc`),
 `erc-no-errors` (`run_erc`) and `heights-under-limit` (`check_heights`). Each
-fails on its own fault, its message naming the offender; a DRC warning is a
-passing step of `drc-no-errors`, named by its rule and message. Freshness is
-checked first: a document whose sha256 differs from the captured one fails
-every check as stale, naming both digests and the capture command; no results
-dir fails every check; a missing, unparseable, wrongly formatted or keyless
-file fails the checks that read it, naming the file (and the key). A declared
+fails on its own fault, its message naming the offender (an `unrouted-net`
+issue is one of the opens); a DRC warning is a passing step of
+`drc-no-errors`, named by its rule and message. Freshness is checked first: a
+document whose sha256 differs from the captured one fails every check as
+stale, naming both digests and the capture command; no results dir fails
+every check with "no captured results; run `python -m crucible_gate.perfboard
+capture <document> <results>`"; a missing, unparseable, wrongly formatted or
+keyless file fails the checks that read it, naming the file (and the key); a
+count that is not a number, or a height list that is not a list, fails the
+check reading it, naming the file and the key. A declared
 height limit must be the one the capture was made with. A declared entry never
 yields a pending check.
 
@@ -546,7 +550,7 @@ class AClearedLayoutPassesEverySevenChecksTest(_PerfboardRunOnARealBoard):
 
 
 class EachCheckFailsAloneOnItsOwnFaultTest(_PerfboardRunOnARealBoard):
-    """`module` over nine copies of the results, each edited to break exactly
+    """`module` over ten copies of the results, each edited to break exactly
     one check."""
 
     PREFIX = "eda-perfboard-fault"
@@ -572,6 +576,7 @@ class EachCheckFailsAloneOnItsOwnFaultTest(_PerfboardRunOnARealBoard):
         cls.drive("unmatched", edit=edit_result(
             "run_lvs", matches_schematic=False, matched_nets=2, issues=[dict(cls.UNROUTED)]))
         cls.drive("opens", edit=edit_result("run_lvs", opens=2, issues=[dict(i) for i in cls.OPENS]))
+        cls.drive("unrouted", edit=edit_result("run_lvs", opens=1, issues=[dict(cls.UNROUTED)]))
         cls.drive("shorts", edit=edit_result("run_lvs", shorts=1, issues=[dict(cls.SHORT)]))
         cls.drive("floating", edit=edit_result("run_lvs", issues=[dict(cls.FLOATING)]))
         cls.drive("drc-error", edit=edit_result("run_drc", errors=1,
@@ -590,6 +595,11 @@ class EachCheckFailsAloneOnItsOwnFaultTest(_PerfboardRunOnARealBoard):
     def test_two_opens_fail_lvs_no_opens_alone_naming_the_count_and_each_open(self):
         self.assert_fails_alone(self.drives["opens"], {"lvs-no-opens"}, number("2"),
                                 self.OPENS[0]["message"], self.OPENS[1]["message"])
+
+    def test_an_unrouted_net_counted_as_an_open_fails_lvs_no_opens_alone_naming_it(self):
+        # Perfboard Studio counts an `unrouted-net` issue among the opens.
+        self.assert_fails_alone(self.drives["unrouted"], {"lvs-no-opens"}, number("1"),
+                                self.UNROUTED["kind"], self.UNROUTED["message"])
 
     def test_a_short_fails_lvs_no_shorts_alone_naming_it(self):
         self.assert_fails_alone(self.drives["shorts"], {"lvs-no-shorts"}, self.SHORT["message"])
@@ -651,7 +661,8 @@ class StaleOrMissingResultsFailAndNeverSkipTest(_PerfboardRunOnARealBoard):
 
     def test_no_results_dir_fails_all_seven_naming_the_capture_command(self):
         self.assert_fails_alone(self.drives["no-results"], set(CHECKS),
-                                "no captured results", CAPTURE_COMMAND)
+                                "no captured results", CAPTURE_COMMAND,
+                                f"no captured results; run `python {CAPTURE_COMMAND} ")
 
     def test_a_missing_run_drc_file_fails_drc_no_errors_alone_naming_it_and_the_command(self):
         self.assert_fails_alone(self.drives["no-drc-file"], {"drc-no-errors"},
@@ -693,6 +704,50 @@ class StaleOrMissingResultsFailAndNeverSkipTest(_PerfboardRunOnARealBoard):
                 coded = [w for w in axi.get("warnings") or []
                          if isinstance(w, dict) and w.get("code") == TIER_SKIPPED]
                 self.assertEqual(coded, [], f"no {TIER_SKIPPED} warning; {drive.diag()}")
+
+
+class AResultValueOfTheWrongTypeFailsTheCheckReadingItTest(_PerfboardRunOnARealBoard):
+    """`module` over copies of the results whose counts are not numbers, or
+    whose height lists are not lists: the check reading the value fails alone,
+    naming the file and the key -- a string `"0"` or a `false` is never read
+    as zero."""
+
+    PREFIX = "eda-perfboard-type"
+
+    @classmethod
+    def drive_all(cls):
+        cls.drive("matched-nets", edit=edit_result("run_lvs", matched_nets="3"))
+        cls.drive("opens", edit=edit_result("run_lvs", opens="0"))
+        cls.drive("shorts", edit=edit_result("run_lvs", shorts=False))
+        cls.drive("drc-errors", edit=edit_result("run_drc", errors="0"))
+        cls.drive("erc-errors", edit=edit_result("run_erc", errors=None))
+        cls.drive("heights", edit=edit_result("check_heights", tallest_mm="8.6",
+                                              over_limit="D1", unknown_footprints={"U7": 1}))
+
+    def test_a_net_count_that_is_not_a_number_fails_lvs_matches_schematic_alone(self):
+        self.assert_fails_alone(self.drives["matched-nets"], {"lvs-matches-schematic"},
+                                "run_lvs.json", "`matched_nets`")
+
+    def test_an_opens_count_that_is_a_string_fails_lvs_no_opens_alone_naming_it(self):
+        self.assert_fails_alone(self.drives["opens"], {"lvs-no-opens"},
+                                "run_lvs.json", "`opens`")
+
+    def test_a_shorts_count_that_is_a_boolean_fails_lvs_no_shorts_alone_naming_it(self):
+        self.assert_fails_alone(self.drives["shorts"], {"lvs-no-shorts"},
+                                "run_lvs.json", "`shorts`")
+
+    def test_a_drc_error_count_that_is_a_string_fails_drc_no_errors_alone_naming_it(self):
+        self.assert_fails_alone(self.drives["drc-errors"], {"drc-no-errors"},
+                                "run_drc.json", "`errors`")
+
+    def test_an_erc_error_count_that_is_null_fails_erc_no_errors_alone_naming_it(self):
+        self.assert_fails_alone(self.drives["erc-errors"], {"erc-no-errors"},
+                                "run_erc.json", "`errors`")
+
+    def test_heights_of_the_wrong_type_fail_heights_under_limit_alone_naming_each_key(self):
+        self.assert_fails_alone(self.drives["heights"], {"heights-under-limit"},
+                                "check_heights.json", "`tallest_mm`", "`over_limit`",
+                                "`unknown_footprints`")
 
 
 class AnInterpreterWithoutThePerfboardModuleIsRefusedTest(unittest.TestCase):
