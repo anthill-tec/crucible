@@ -1,0 +1,28 @@
+/home/user/hardware/controller-board/board.py:31: SyntaxWarning: invalid escape sequence '\d'
+  REF_PATTERN = "R\d+"
+WARNING: KICAD8_SYMBOL_DIR environment variable is missing, so the default KiCad symbol libraries won't be searched. @ [/home/user/hardware/controller-board/board.py:12=>/home/user/hardware/controller-board/board.py:12]
+WARNING: Could not load KiCad schematic library "Regulator_Linear", falling back to backup library. @ [/home/user/hardware/controller-board/board.py:14=>/home/user/hardware/controller-board/board.py:14]
+INFO: 2 warnings found while generating netlist.
+INFO: 0 errors found while generating netlist.
+
+ERC ERROR: Pin conflict on net SHARED, POWER-OUT pin 2/VO of AMS1117-3.3/U1 <==> POWER-OUT pin 5/VOUT of AP2112K-3.3/U2 (POWER-OUT connected to POWER-OUT)
+ERC WARNING: Unconnected pin: INPUT pin 3/EN of AP2112K-3.3/U2.
+ERC WARNING: Unconnected pin: PASSIVE pin 1/~ of LED/D3.
+ERC WARNING: Unconnected pin: INPUT pin 19/ADC6 of ATmega328P-AU/U3.
+ERC WARNING: Unconnected pin: INPUT pin 22/ADC7 of ATmega328P-AU/U3.
+ERC WARNING: Unconnected pin: BIDIRECTIONAL pin 14/PB2 of ATmega328P-AU/U3.
+ERC WARNING: Unconnected pin: BIDIRECTIONAL pin 15/PB3 of ATmega328P-AU/U3.
+ERC WARNING: Unconnected pin: PASSIVE pin 2/~ of LED/D2.
+ERC WARNING: Only one pin (PASSIVE pin 1/~ of R/R7) attached to net N$12.
+ERC WARNING: Only one pin (PASSIVE pin 2/~ of C/C9) attached to net N$15.
+ERC WARNING: No drivers for net VBUS.
+ERC WARNING: No drivers for net I2C_SDA.
+ERC WARNING: No drivers for net I2C_SCL.
+ERC WARNING: Insufficient drive current on net VBUS for pin POWER-IN pin 3/VI of AMS1117-3.3/U1.
+ERC WARNING: Insufficient drive current on net VBUS for pin POWER-IN pin 1/VIN of AP2112K-3.3/U2.
+ERC WARNING: Pin conflict on net RESET, UNSPECIFIED pin 1/~ of SW_Push/SW1 <==> INPUT pin 29/~{RESET}/PC6 of ATmega328P-AU/U3 (UNSPECIFIED connected to INPUT)
+ERC WARNING: Pin conflict on net SDA_PULL, UNSPECIFIED pin 2/~ of TestPoint/TP1 <==> PASSIVE pin 2/~ of R/R3 (UNSPECIFIED connected to PASSIVE)
+ERC WARNING: Incorrectly connected pin: NO-CONNECT pin 8/NC of LM358/U4 should not be connected to a net (GND).
+ERC INFO: 17 warnings found while running ERC.
+ERC INFO: 1 errors found while running ERC.
+

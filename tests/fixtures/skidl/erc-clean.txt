@@ -1,0 +1,4 @@
+INFO: No errors or warnings found while generating netlist.
+
+ERC INFO: No errors or warnings found while running ERC.
+
