@@ -5,8 +5,8 @@
 // holding no error diagnostic, so a failed build is never shown as clean. A go report
 // holding no positioned diagnostic is one message-only error, for the same reason.
 // A skidl report (a SKiDL netlist script's stderr) reads its ERC ERROR / ERC WARNING lines,
-// decodes a crashed script's traceback as python does, and is never clean: with no error
-// diagnostic it is one message-only error.
+// decodes a crashed script's traceback as python does (beside those ERC lines), and is
+// never clean: with no error diagnostic it is one message-only error.
 
 export interface CompileDiagnostic {
   file?: string;
@@ -441,9 +441,9 @@ export function parseCompile(
         }
         break;
       case "skidl": {
-        // A crashed script's traceback decodes as python decodes it.
-        const traceback = parsePython(lines);
-        diagnostics = traceback.length > 0 ? traceback : parseSkidl(lines);
+        // A crashed script's traceback decodes as python decodes it, kept beside the
+        // ERC findings printed before the crash.
+        diagnostics = [...parseSkidl(lines), ...parsePython(lines)];
         // A skidl report is never shown as clean.
         if (!diagnostics.some((d) => d.level === "error")) {
           diagnostics.push(skidlMessageOnly(lines));

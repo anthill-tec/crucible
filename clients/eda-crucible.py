@@ -25,9 +25,13 @@ Subcommands:
                         entries' paths as one run, each eda-gate entry's
                         script as its own; refused when the project declares
                         no eda entry.
-  pre-merge-gate        The gate, through the shared composition: one suite
-                        per eda entry, refused when the project declares no
-                        eda entry.
+  pre-merge-gate        The gate: its check stage first (the ERC over every
+                        `[eda] erc` script; a failure stops the gate there,
+                        --skip-check bypasses it), then, through the shared
+                        composition, one suite per eda entry. A project that
+                        declares `[eda] erc` and no eda entry gates on its
+                        check alone; one that declares neither (or skips the
+                        check of an erc-only project) is refused.
   auto-ingest           Ingest only: an already-produced reports dir's JUnit
                         is sent to the board, framework eda-pytest.
   check                 Every `[eda] erc` SKiDL script run in its own
@@ -59,7 +63,9 @@ What a run verb does:
   fleet's wall-vs-CPU warning. The gate runs each eda entry as its own
   suite, exactly as that entry's tier verb runs it, and states every suite
   in one envelope; `e2e` is listed and excluded, and `--hermetic` carries to
-  every suite.
+  every suite and to the check stage's ERC scripts. A signal while an ERC
+  script runs takes the script down with the client, and the exit is
+  128+signal.
 
 The project dir, in this order:
   --project-dir > $EDA_CRUCIBLE_PROJECT_DIR > the git repo of the working
@@ -633,21 +639,33 @@ class _NoEdaEntry(_axi().TierRunUndeclared):
 
     The shared constructor builds words of its own and takes none, so it is
     not run: these words are built once, the exception is initialised with
-    its detail, and it carries every field the shared refusal carries."""
+    its detail, and it carries every field the shared refusal carries.
 
-    def __init__(self, verb, declaration):
-        detail = (f"{declaration.path} declares no eda entry, so "
-                  f"{verb} has nothing to run; nothing was run")
+    `skipped_check` is a gate whose `--skip-check` removed its only stage
+    (the project declares `[eda] erc` and no eda entry): its words say so."""
+
+    def __init__(self, verb, declaration, skipped_check=False):
+        declare = (f'declare one: [targets."<tier>"] (or '
+                   f'[targets."<tier>/<label>"]) with framework = '
+                   f'"{EDA_FRAMEWORK}" and paths = ["<path>", …], in '
+                   f"{declaration.path}")
+        if skipped_check:
+            detail = (f"{declaration.path} declares no eda entry, so the "
+                      f"ERC check over [{_EDA_TABLE}] {_ERC_FIELD} is "
+                      f"{verb}'s only stage, and --skip-check skipped it: "
+                      f"nothing is left to gate; nothing was run")
+            help_steps = [f"re-run {verb} without --skip-check to gate on "
+                          f"the ERC check", declare, "status"]
+        else:
+            detail = (f"{declaration.path} declares no eda entry, so "
+                      f"{verb} has nothing to run; nothing was run")
+            help_steps = [declare, "status"]
         Exception.__init__(self, detail)
         self.tier = verb
         self.declared = []
         self.surface = _TIER_DECLARATION_SURFACE.names
         self.detail = detail
-        self.help = [
-            (f'declare one: [targets."<tier>"] (or [targets."<tier>/<label>"]) '
-             f'with framework = "{EDA_FRAMEWORK}" and paths = ["<path>", …], '
-             f"in {declaration.path}"),
-            "status"]
+        self.help = help_steps
 
 
 # ── the interpreter: the project's, never this client's own ────────────────
@@ -1481,9 +1499,10 @@ def cmd_pre_merge_gate(args):
     Its check stage comes first, on every gate, scoped or not
     (`_check_stage`): a failing ERC stops the gate there, and a check with
     nothing to check rides its `check-compiled-nothing` into the gate's
-    envelope. A project that declares `[eda] erc` and no eda entry gates on
-    its check alone; one that declares neither is refused, recording
-    nothing."""
+    envelope; under `--hermetic` its ERC scripts run inside the hermetic
+    wrap. A project that declares `[eda] erc` and no eda entry gates on its
+    check alone; one that declares neither, or an erc-only one whose
+    `--skip-check` skipped its only stage, is refused, recording nothing."""
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)))
@@ -1493,16 +1512,19 @@ def cmd_pre_merge_gate(args):
     declaration = _declaration(args)
     skip_check = bool(getattr(args, "skip_check", False))
     if not declaration.entries and (skip_check or not declaration.erc):
-        raise _NoEdaEntry(verb, declaration)
+        raise _NoEdaEntry(verb, declaration,
+                          skipped_check=skip_check and bool(declaration.erc))
     check_warnings = []
     if not skip_check:
         check_warnings, stopped = _check_stage(verb, args, project_dir, agent)
         if stopped is not None:
             return stopped
     if not declaration.entries:
-        # An erc-only project: its passing check is the gate's verdict.
+        # An erc-only project: its passing check is the gate's verdict, and
+        # its next step is the one every passing gate names.
         _emit_axi(verb, True,
-                  {"stage": "check", "help": list(_CHECK_PASSED_HELP)},
+                  {"stage": "check",
+                   "help": _axi().run_help(verb, True, 0, _base_url())},
                   _axi_context(project_dir, agent_id=agent),
                   list(check_warnings),
                   f"{verb}: ok=True — the check passed; no eda entry to run")
@@ -1613,10 +1635,15 @@ _CHECK_FAILED_HELP = ["fix what each failing script's ERC reports, then re-run "
 
 def _erc_summary(stderr):
     """`(errors, warnings)` SKiDL's ERC summary in `stderr` states, each
-    None when its line is absent; the clean line states 0 of each."""
-    if _ERC_CLEAN_LINE.search(stderr):
+    None when its line is absent. A script that runs ERC more than once
+    prints one summary per run, so each count is the sum of its kind's count
+    lines (any one stating errors fails the script); the clean line states 0
+    of each only when no count line is present."""
+    counts = {}
+    for count, kind in _ERC_COUNT_LINE.findall(stderr):
+        counts[kind] = counts.get(kind, 0) + int(count)
+    if not counts and _ERC_CLEAN_LINE.search(stderr):
         return 0, 0
-    counts = {kind: int(count) for count, kind in _ERC_COUNT_LINE.findall(stderr)}
     return counts.get("error"), counts.get("warning")
 
 
@@ -1681,11 +1708,32 @@ def cmd_check(args):
     return 0 if ok else 1
 
 
+def _run_erc_script(interpreter, script, project_dir, hermetic):
+    """One ERC script's run: `<interpreter> <script>` in the script's own
+    directory, headless and otherwise in the caller's environment, inside
+    the shared hermetic wrap when `hermetic` (as every suite of a
+    `--hermetic` gate runs). Its stderr is relayed live and captured; its
+    stdout is discarded. SIGINT/SIGTERM are trapped while it runs
+    (`abandon_trap`, armed with the script, since no run is open on the
+    board), so a signal takes the script's whole process group down
+    (`run_streamed`) and then propagates as `RunAbandoned`, which
+    `run_verb` turns into the exit's one envelope. Returns its
+    `CompletedProcess`, whose `stdout` is the script's stderr."""
+    cmd = [interpreter, script.path]
+    with (_axi().abandon_trap(script.path),
+          _axi().hermetic_wrap(cmd, _headless_env(), enabled=hermetic,
+                               project_dir=project_dir) as wrapped):
+        return _axi().run_streamed(wrapped.cmd, os.path.dirname(script.path),
+                                   wrapped.env, None, capture=True,
+                                   stdout_path=os.devnull)
+
+
 def _check_step(args, agent):
     """The check itself, in the step form that never emits, so each verb that
     runs it (`check`, and the gate's first stage) owns its one envelope.
     Every `[eda] erc` script runs as `<interpreter> <script>` in its own
-    directory, headless and otherwise in the caller's environment, every
+    directory, headless and otherwise in the caller's environment (inside
+    the hermetic wrap under a `--hermetic` gate; `_run_erc_script`), every
     script run even after one fails; each verdict is read from its exit and
     its ERC summary (`_erc_failure`), and with `agent` each failing script is
     filed as a `skidl` compile run. Returns `{ok, erc, error, warnings,
@@ -1715,14 +1763,12 @@ def _check_step(args, agent):
         return state
     # An interpreter resolved: with none, `_interpreter_refusal` refused.
     interpreter = str(python)
+    hermetic = bool(getattr(args, "hermetic", False))
     erc, failures = [], []
     for script in declaration.erc:
         print(f"[crucible] running: ERC {script.declared}", file=sys.stderr)
-        result = subprocess.run([interpreter, script.path],
-                                cwd=os.path.dirname(script.path),
-                                env=_headless_env(), capture_output=True,
-                                text=True, check=False)
-        stderr = result.stderr or ""
+        result = _run_erc_script(interpreter, script, project_dir, hermetic)
+        stderr = result.stdout or ""
         errors, warnings = _erc_summary(stderr)
         why = _erc_failure(result.returncode, errors)
         print(f"[crucible] ERC {script.declared} exit={result.returncode} "
@@ -1731,7 +1777,6 @@ def _check_step(args, agent):
                     "errors": errors, "warnings": warnings})
         if why is None:
             continue
-        sys.stderr.write(stderr)
         failures.append(f"{script.declared}: {why}")
         if agent:
             _file_erc_failure(project_key, agent, context, stderr, why)
@@ -2165,12 +2210,16 @@ def _add_tier_verbs(sub):
 
 
 def _add_gate_verbs(sub):
-    """`pre-merge-gate`: one suite per eda entry, its outcome the gate's
-    milestone."""
+    """`pre-merge-gate`: its ERC check stage first, then one suite per eda
+    entry, its outcome the gate's milestone."""
     g = sub.add_parser("pre-merge-gate",
-                       help=("ORCHESTRATOR pre-merge gate: one suite per eda "
-                             "entry (e2e entries listed and excluded), its "
-                             "outcome posted as the pre-merge-gate milestone."))
+                       help=("ORCHESTRATOR pre-merge gate: the ERC check over "
+                             "every [eda] erc script first (a failure stops "
+                             "the gate), then one suite per eda entry (e2e "
+                             "entries listed and excluded); a project with "
+                             "[eda] erc and no eda entry gates on its check "
+                             "alone. Its outcome is posted as the "
+                             "pre-merge-gate milestone."))
     _add_run_args(g)
     _add_python_arg(g)
     _add_filing_cycle_arg(g)
