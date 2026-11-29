@@ -43,6 +43,14 @@ VERSION_BEFORE_THE_EDA_VOCABULARY = 3
 # file with a suffix). A reader of the earlier version meets forms it does not
 # know, so it is one more.
 VERSION_BEFORE_THE_EDA_GATE_VOCABULARY = 4
+# The schema's `version` before eda's own table stated `erc`, the SKiDL
+# scripts an eda project's `check` runs. The field is written in forms the
+# schema already had, but a reader of the earlier version would not know an
+# eda project may declare it, so it is one more.
+VERSION_BEFORE_THE_EDA_ERC_FIELD = 5
+# What `[eda] erc` allows: a non-empty list of paths, each naming an existing
+# `.py` file (relative to the project dir, or absolute).
+EDA_ERC_VALUES = {"list": {"min": 1, "items": {"path": {"is": "file", "suffix": ".py"}}}}
 EDA_FRAMEWORKS = ["eda-pytest", "eda-gate"]
 GATE_STREAM_FIELDS = {"codec": ["crucible-events"], "path": ["env:CRUCIBLE_STREAM"]}
 EDA_TIERS = ["unit", "module", "integration", "e2e", "bdd"]
@@ -88,8 +96,13 @@ class TheSchemaIsAVersionedPlainDescriptorTest(_SchemaCase):
         self.assertIs(type(version), int, f"version is {version!r}, not an integer")
         self.assertGreater(int(str(version)), VERSION_BEFORE_THE_EDA_VOCABULARY)
 
-    def test_the_version_is_one_more_since_the_schema_learned_the_eda_gate_vocabulary(self):
-        self.assertEqual(self.schema.get("version"), VERSION_BEFORE_THE_EDA_GATE_VOCABULARY + 1)
+    def test_the_version_is_past_the_one_before_the_schema_learned_the_eda_gate_vocabulary(self):
+        version = self.schema.get("version")
+        self.assertIs(type(version), int, f"version is {version!r}, not an integer")
+        self.assertGreater(int(str(version)), VERSION_BEFORE_THE_EDA_GATE_VOCABULARY)
+
+    def test_the_version_is_one_more_since_the_eda_table_stated_erc(self):
+        self.assertEqual(self.schema.get("version"), VERSION_BEFORE_THE_EDA_ERC_FIELD + 1)
 
     def test_the_description_states_each_form_of_the_eda_gate_vocabulary(self):
         description = str(self.schema.get("description", ""))
@@ -377,7 +390,7 @@ class EachStackTableIsStatedTest(_SchemaCase):
         self.assertIn("eda", sorted(self.stacks))
         table = self.stacks["eda"]["stack_table"]
         self.assertEqual((table["file"], table["table"]), ("crucible.toml", "eda"))
-        self.assertEqual(set(table["fields"]), {"python"})
+        self.assertEqual(set(table["fields"]), {"python", "erc"})
         python = table["fields"]["python"]
         self.assertEqual(python["values"], {"path": {"is": "executable"}})
         self.assertIsNone(python["default"])
@@ -386,6 +399,17 @@ class EachStackTableIsStatedTest(_SchemaCase):
         self.assertIsInstance(python.get("description"), str)
         self.assertEqual(table["shape"], {"table_not_a_table": "refused",
                                           "file_does_not_parse": "refused"})
+
+    def test_eda_erc_is_a_non_empty_list_of_py_files_with_no_default_and_not_required(self):
+        self.assertIn("eda", sorted(self.stacks))
+        fields = self.stacks["eda"]["stack_table"]["fields"]
+        self.assertIn("erc", fields, "the eda table states no `erc` field")
+        erc = fields["erc"]
+        self.assertEqual(erc["values"], EDA_ERC_VALUES)
+        self.assertIn("default", erc, "`erc` states its default")
+        self.assertIsNone(erc["default"])
+        self.assertIs(erc["required"], False)
+        self.assertIsInstance(erc.get("description"), str)
 
     def test_rust_arduino_and_maven_have_no_stack_table(self):
         for stack in ("rust", "arduino", "maven"):
