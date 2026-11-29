@@ -226,6 +226,7 @@ from unittest import mock
 
 from tests.client.eda_project_harness import EdaProject
 from tests.client.fake_nextest import held_results
+from tests.client.skidl_erc_interpreter import ONE_ERROR as SKIDL_ONE_ERROR
 from tests.client.live_run_harness import (
     START,
     STREAM_CODEC,
@@ -293,11 +294,13 @@ SENTINELS = (UNSTATED, COMPILE_STATEMENT, NOTHING_INGESTED)
 TIER_VERB_DRIVEN = {"bun": "regression", "python": "regression",
                     "mvn": "unit", "rust": "unit", "arduino": "unit",
                     "go": "integration", "eda": "unit"}
-# eda is excluded here: it has no compile verb, and a run whose pytest writes
-# no report is filed as a compile record from the tier verb itself, which
-# `test_an_eda_run_is_filed_by_how_pytest_exited` proves.
+# eda's compile ingest is its `check`'s: a SKiDL script whose ERC finds an
+# error is filed as a compile record. (A tier run whose pytest writes no report
+# is filed as one too, which `test_an_eda_run_is_filed_by_how_pytest_exited`
+# proves.)
 COMPILE_EXIT_VERB = {"bun": "test", "python": "regression", "mvn": "unit",
-                     "rust": "unit", "arduino": "compile", "go": "check"}
+                     "rust": "unit", "arduino": "compile", "go": "check",
+                     "eda": "check"}
 # go's one exit its build-tag tier verb cannot reach: a tier whose files declare
 # no test is refused before anything runs, so the runner finding no test is
 # driven on go's other tier verb.
@@ -1088,9 +1091,12 @@ class EdaIngestedTierEnvelopeTest(_EnvelopeTierProbe, unittest.TestCase):
       * success -- the probe holds one passing test;
       * failing suite -- the probe holds a passing test and a failing one;
       * nothing ingested -- `module`, which the project does not declare, is
-        refused before anything runs."""
+        refused before anything runs;
+      * compile -- `check`, over one `[eda] erc` script that replays a
+        committed SKiDL capture holding one ERC error."""
 
     PROBE = "tests/probe"
+    ERC_SCRIPT = "erc/board.py"
 
     def setUp(self):
         self.project = EdaProject(self)
@@ -1150,6 +1156,24 @@ class EdaIngestedTierEnvelopeTest(_EnvelopeTierProbe, unittest.TestCase):
         self.assertNotEqual(drive.code, 0, f"{where}: an undeclared tier is refused")
         self.assertIn("tier-run-undeclared", drive.err, f"{where}: {drive.err[-800:]!r}")
         self.assertClaimsNothingWasIngested(drive, where)
+
+    def test_the_compile_fallback_states_compile_and_not_a_test_tier(self):
+        where = f"eda {COMPILE_EXIT_VERB['eda']} / compile"
+        self.write_probe("pass")
+        self.project.write(self.ERC_SCRIPT, (
+            "import sys\n"
+            f"with open({str(SKIDL_ONE_ERROR)!r}, encoding='utf-8') as capture:\n"
+            "    sys.stderr.write(capture.read())\n"))
+        self.project.declare(f'[eda]\nerc = ["{self.ERC_SCRIPT}"]')
+        drive = self.drive([COMPILE_EXIT_VERB["eda"]])
+        self.assertEqual(drive.code, 1, f"{where}: an ERC error fails the check; "
+                                        f"stderr={drive.err[-800:]!r}")
+        self.assertReachedCompileIngest(drive, where)
+        self.assertEqual(
+            self._ingested_test_bodies(drive), [],
+            f"{where}: a compile is not a test run; posted "
+            f"{[p for p, _ in drive.calls]!r}")
+        self.assertStatesCompileAndNotATestTier(drive, where)
 
 
 # ── the honest tier-less envelope (ESCALATION 1) ───────────────────────────

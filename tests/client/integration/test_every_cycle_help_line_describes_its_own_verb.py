@@ -363,6 +363,25 @@ class CycleHelpMatchesTheVerbTest(unittest.TestCase):
             "rust docker-e2e-gate's --cycle help must be the shared filing "
             "wording (FILING_CYCLE_HELP), not the gated one")
 
+    def test_eda_check_is_measured_and_carries_the_filing_wording(self):
+        """eda `check`, driven over a declared `[eda] erc` script whose ERC
+        finds an error, files its compile run carrying the cycle, opens no
+        gated identity, and its `--cycle` help is the filing wording."""
+        row = self.census.get(("eda", "check"))
+        if row is None:
+            self.fail("eda check must take a run's --cycle and be driven")
+        self.assertTrue(
+            row["reached"],
+            f"eda check must post its compile run carrying cycle {CYCLE}; "
+            f"{row['transcript']}")
+        self.assertFalse(
+            row["opened"],
+            f"eda check must open no gated identity; {row['transcript']}")
+        self.assertEqual(
+            row["help"], FILING,
+            "eda check's --cycle help must be the shared filing wording "
+            "(FILING_CYCLE_HELP), not the gated one")
+
 class ReadFilterCycleIsItsOwnKindTest(unittest.TestCase):
     """A read verb's `--cycle` selects stored runs to read back: it is
     neither gated nor filing, and the census counts it as neither."""
@@ -397,7 +416,8 @@ class ReadFilterCycleIsItsOwnKindTest(unittest.TestCase):
                 sub = _read_filter_cycle_verbs(client_key).get("runs")
                 if sub is None:
                     self.fail(f"{client_key}: runs must declare --cycle")
-                help_text = _cycle_action(sub).help or ""
+                action = _cycle_action(sub)
+                help_text = (action.help if action is not None else None) or ""
                 self.assertIn("cycle", help_text.lower())
                 self.assertIn(
                     READ_FILTER_WORDING, help_text,

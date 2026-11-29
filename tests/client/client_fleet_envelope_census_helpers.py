@@ -28,6 +28,7 @@ from tests.client import (
     TEST_INSTALL_CLIENTS,
 )
 from tests.client.fake_nextest import private_fake_prelude
+from tests.client.skidl_erc_interpreter import ONE_ERROR as _SKIDL_ONE_ERROR_CAPTURE
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
@@ -394,13 +395,44 @@ def declare_eda_entries(directory, keys):
         f'paths = ["{EDA_PROBE_DIR}"]\n\n' for key in keys))
 
 
+#: The SKiDL script an eda `check` drive declares in `[eda] erc`, relative to
+#: the census project. Run by the project's interpreter, it writes a committed
+#: SKiDL capture holding one ERC error to stderr and exits 0, as SKiDL's
+#: `ERC()` does, so `check` fails on it and files it as a compile run.
+EDA_ERC_PROBE = "erc_probe/board.py"
+_EDA_ERC_PROBE_BODY = (
+    "import sys\n"
+    f"with open({str(_SKIDL_ONE_ERROR_CAPTURE)!r}, encoding='utf-8') as capture:\n"
+    "    sys.stderr.write(capture.read())\n")
+
+
+def declare_eda_erc(directory):
+    """Write the ERC probe script and name it in the census project's
+    `[eda]` table as its one `erc` script."""
+    directory = Path(directory)
+    script = directory / EDA_ERC_PROBE
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text(_EDA_ERC_PROBE_BODY, encoding="utf-8")
+    config = directory / "crucible.toml"
+    text = config.read_text(encoding="utf-8")
+    if "\n[eda]\n" not in text:
+        raise RuntimeError(f"{config} has no [eda] table to declare erc in")
+    config.write_text(
+        text.replace("\n[eda]\n", f'\n[eda]\nerc = ["{EDA_ERC_PROBE}"]\n', 1),
+        encoding="utf-8")
+
+
 def seed_eda_run(directory, verb):
     """What an eda run verb needs beyond the census project to run the probe:
     an entry for a tier verb's tier, a `unit` entry for `regression` and the
-    gate (each runs every entry), and, for `test`, the path it runs. Returns
-    the extra argv."""
+    gate (each runs every entry), for `test` the path it runs, and for
+    `check` an `[eda] erc` script whose ERC finds an error. Returns the extra
+    argv."""
     if verb == "test":
         return ["--tests", EDA_PROBE_DIR]
+    if verb == "check":
+        declare_eda_erc(directory)
+        return []
     if verb in EDA_TIERS:
         declare_eda_entries(directory, (verb,))
     elif verb in ("regression", "pre-merge-gate"):

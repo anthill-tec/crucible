@@ -76,9 +76,10 @@ STEP_VERBS = {
     # compile step of its own, and its `lint` is proved refused by the
     # refusal itself, as every client's is.
     "go": ("test", "regression", "pre-merge-gate"),
-    # eda files a pytest run from each of its three running verbs, and
-    # ingests the reports it finds; it has no compile or lint step.
-    "eda": ("test", "regression", "pre-merge-gate", "auto-ingest"),
+    # eda files a pytest run from each of its three running verbs, ingests
+    # the reports it finds, and its `check` files each failing SKiDL ERC
+    # script as a compile result; it has no lint step.
+    "eda": ("check", "test", "regression", "pre-merge-gate", "auto-ingest"),
 }
 
 

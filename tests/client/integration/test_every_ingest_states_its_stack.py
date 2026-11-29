@@ -45,6 +45,7 @@ from tests.client.client_fleet_envelope_census_helpers import (
     declare_eda_entries,
     fake_go_body,
     install_project_limits,
+    seed_eda_run,
     write_eda_project,
     write_go_module,
 )
@@ -950,7 +951,8 @@ class EdaStatesItsStackOnEveryIngestTest(_ClientIngestCase):
     its run and runs a real pytest over the project's one `unit` entry (this
     suite's interpreter, named by `[eda] python`), filing its JUnit report on
     the run it opened: the run start and the ingest each name the eda
-    stack."""
+    stack. Its `check` files a failing ERC script's compile ingest, naming
+    the eda stack too."""
 
     CLIENT = "eda"
 
@@ -1007,6 +1009,19 @@ class EdaStatesItsStackOnEveryIngestTest(_ClientIngestCase):
 
     def test_a_pre_merge_gate_run_states_the_eda_stack_on_its_start_and_its_ingest(self):
         self.assert_the_run_states_the_eda_stack("pre-merge-gate")
+
+    def test_a_check_compile_ingest_states_the_eda_stack_with_no_run_opened(self):
+        """eda `check` over one `[eda] erc` script whose ERC finds an error:
+        it opens no run and files one compile ingest, naming the eda stack
+        and carrying no runId."""
+        seed_eda_run(self.project_dir, "check")
+        recorder = self.drive_verb(START_ACCEPTED, "check")
+        where = f"posted to {recorder.paths()!r} stderr={self.stderr[-1200:]!r}"
+        self.assertEqual(recorder.bodies(RUN_START), [],
+                         f"eda check opens no run; {where}")
+        self.assert_ingest_states_the_stack(recorder, COMPILE, START_REFUSED)
+        self.assertEqual([path for path in recorder.paths() if path in (RUNS, PARSED)],
+                         [], f"eda check files no test run; {where}")
 
 
 if __name__ == "__main__":
