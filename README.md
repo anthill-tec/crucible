@@ -290,12 +290,14 @@ bun suite and both client tiers in one run.
   `integration`, L3 → `e2e` (excluded from the gate); `bdd` is unused.
   Its `check` is SKiDL ERC: it runs each script `[eda] erc` lists
   (`erc = ["controller-board/board.py"]`, `.py` paths relative to the
-  project dir) as `<interpreter> <script>`, headless, in the script's own
+  project dir or absolute) as `<interpreter> <script>`, headless, in the script's own
   directory and otherwise in the caller's environment, so a caller's
   environment may carry `KICAD8_SYMBOL_DIR` (or the script sets it before it
   imports `skidl`). SKiDL's `ERC()` exits 0 on errors, so `check` reads each
   script's ERC summary line (`No errors or warnings found` reads as clean):
-  a script fails on a non-zero exit, on errors, or on no summary line. With
+  a script fails on a non-zero exit, on errors, or on no summary line, and a
+  script that runs ERC more than once fails when any of its summaries states
+  errors. With
   `--agent` each failing script is filed as a `skidl` compile run. With no
   `[eda] erc` it passes, warning `check-compiled-nothing`. The gate runs
   `check` first and stops at `stage: check` when it fails (`--skip-check`
