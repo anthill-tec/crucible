@@ -58,19 +58,25 @@ Releases before 0.3.0 are described only on GitHub Releases.
   The README and the RUNBOOK's "EDA tier verbs" section describe it.
 - **The eda client gates a Perfboard Studio layout from its committed results.** An eda entry with
   `framework = "eda-perfboard"` names a `document` (an existing `.perf` file), a `results` directory (which may not
-  exist yet), each relative to the project dir or absolute, and an optional `height_limit_mm` above 0. The client
+  exist yet, but is never an existing file), each relative to the project dir or absolute, and an optional
+  `height_limit_mm`, a finite number above 0. The client
   runs `<interpreter> -m crucible_gate.perfboard ingest --document <document> --results <results>
   [--height-limit-mm N]` in the project dir with absolute arguments, headless, relaying its stream to one run
   opened under the entry's tier, framework `eda-perfboard`; before any run opens it also probes that
   `crucible_gate.perfboard` imports, refusing with the same install help when it does not. No MCP runs at gate
   time: the ingest reads the committed result files only. It files seven checks: `lvs-matches-schematic`,
   `lvs-no-opens`, `lvs-no-shorts`, `lvs-no-floating-copper`, `drc-no-errors`, `erc-no-errors` and
-  `heights-under-limit`, each failure naming its offenders. A DRC warning never fails: each is a passing step of
+  `heights-under-limit`, each failure naming its offenders (an `unrouted-net` issue is one of the opens
+  `lvs-no-opens` names, as Perfboard Studio counts it). A DRC warning never fails: each is a passing step of
   `drc-no-errors`, named by its rule and message. When the entry declares `height_limit_mm`, the results must have
   been captured with the same limit; a capture with none, or with another, fails `heights-under-limit`, naming
-  both. A declared entry whose results are missing, stale (captured for another sha256 of the `.perf`), of another
-  format, unparseable or short of a key fails every check that reads them, naming the capture command to re-run;
-  it is never SKIP. The tier verbs and `--entry` run it as its own run; `regression` files one run per
+  both. A declared entry whose results are missing or stale (captured for another sha256 of the `.perf`) fails
+  every check that reads them, naming the capture command to re-run: with no results dir, every check fails with
+  "no captured results; run `python -m crucible_gate.perfboard capture <document> <results>`". A result file of
+  another format also fails every check that reads it, naming the file and the command. A file that does not
+  parse fails the checks that need it, naming the file; one that lacks a key, or holds a count that is not a
+  number or a height list that is not a list, fails the checks that need that key, naming the file and the key.
+  A declared entry is never SKIP. The tier verbs and `--entry` run it as its own run; `regression` files one run per
   `eda-perfboard` entry under `regression`, keyed by its entry, beside the pytest union run (only when an
   `eda-pytest` entry exists) and the `eda-gate` runs; `pre-merge-gate` runs each as its own suite with a row of its
   own, `--suites` scoping it. A project of only `eda-perfboard` entries needs no pytest. The README and the
