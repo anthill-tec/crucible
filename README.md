@@ -137,13 +137,14 @@ needed. It opens the document, calls `run_lvs`, `run_drc`, `run_erc` and
 `check_heights`, and writes five files to `<results>` — `open_document.json`,
 `run_lvs.json`, `run_drc.json`, `run_erc.json` and `check_heights.json` — each
 in the format `crucible-perfboard-result/1`, holding the tool's answer verbatim
-with the document's sha256. A failed capture leaves an earlier results dir as it
-was. It exits 0 on success, 2 for a document it cannot read, 3 when
-`open_document` does not answer `ok`, and 5 when the server cannot be found or
-started, answers an incompatible protocol, or fails a call. Commit the results
-beside the `.perf`. The board designer and FIX run it after any layout change;
-VERIFY never re-captures, and no client verb captures. A later change gates the
-committed results.
+with the document's sha256. Every path in the files is relative to the project
+dir. A failed capture leaves an earlier results dir as it was. It exits 0 on
+success, 2 for a document it cannot read, 3 when `open_document` does not
+answer `ok`, and 5 when the server cannot be found or started, answers an
+incompatible protocol, fails a call or refuses the height limit, or when the
+results dir cannot be written. Commit the results beside the `.perf`. The board
+designer and FIX run it after any layout change; VERIFY never re-captures, and
+no client verb captures. CR-CRU-277 gates the committed results.
 See `docs/RUNBOOK.md` for the details.
 
 Rather not pipe a remote script into a shell? Install Bun yourself first and

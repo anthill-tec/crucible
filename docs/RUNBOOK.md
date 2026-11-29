@@ -886,25 +886,27 @@ python -m crucible_gate.perfboard capture <document> <results> [--height-limit-m
 - `--agent` names who captured; it defaults to `$CRUCIBLE_AGENT_ID`, else `null`.
 
 **How it runs.** It hashes the document, then starts `perfboard-studio-mcp` (beside the venv interpreter, then on
-`PATH`) over stdio, headless: `QT_QPA_PLATFORM=offscreen`, with `DISPLAY` and `WAYLAND_DISPLAY` removed. It speaks MCP
+`PATH`) in the project dir, over stdio, headless: `QT_QPA_PLATFORM=offscreen`, with `DISPLAY` and `WAYLAND_DISPLAY` removed. It speaks MCP
 through a small built-in stdio JSON-RPC client, standard library only, so no `mcp` SDK is needed and it runs on a bare
 Python 3.12. It runs MCP's `initialize` handshake, pinning the protocol version it asks for and refusing an answer it
-cannot accept, then calls `open_document`, `run_lvs`, `run_drc`, `run_erc` and `check_heights`, in that order. The
+cannot accept, then calls `open_document` with the document's project-relative path, `run_lvs`, `run_drc`, `run_erc`
+and `check_heights`, in that order. A `set_height_limit` that does not answer `ok: true` ends the capture. The
 server is shut down in every case. It prints one line per tool, then the results dir.
 
 **The result files.** Five files, `<results>/<tool>.json`: `open_document.json`, `run_lvs.json`, `run_drc.json`,
 `run_erc.json` and `check_heights.json`. Each is a JSON object with sorted keys and a trailing newline:
 
 - `format`: `"crucible-perfboard-result/1"`;
-- `tool`, and `arguments`, the call's arguments (`{"path": …}`, or the height limit);
+- `tool`, and `arguments`, the call's arguments (`{"path": …}`, relative to the project dir, or the height limit);
 - `perfboard_studio_version`: the server's `serverInfo.version` from `initialize`;
 - `document`, relative to the project dir, and `document_sha256`, the hex digest of its bytes;
 - `captured_at` (ISO-8601 UTC) and `captured_by`;
 - `result`: the tool's answer, verbatim.
 
-A re-capture of an unchanged board differs only in `captured_at` and `captured_by`. The five files are written to a
-temporary directory that then replaces `<results>`, so a failed capture never leaves a mixed set: an earlier results
-dir stays as it was.
+A re-capture of an unchanged board, from this checkout or another, differs only in `captured_at` and `captured_by`.
+The five files are written to a temporary directory beside `<results>`; the earlier results dir is moved aside, the
+new one renamed into its place and the earlier one then removed. A failed capture never leaves a mixed set: an
+earlier results dir stays as it was. The results dir takes the umask's usual directory mode.
 
 **The exit.**
 
@@ -913,10 +915,10 @@ dir stays as it was.
 | 0 | the five files are written |
 | 2 | the document is missing or unreadable, naming it; or a sub-command other than `capture` |
 | 3 | `open_document` does not answer `ok: true`, naming its message; no file is written |
-| 5 | the server cannot be found or started, answers an incompatible protocol version, errors on a tool call, or exits mid-call, naming the tool |
+| 5 | the server cannot be found or started, answers an incompatible protocol version, errors on a tool call, refuses the height limit (`set_height_limit` not `ok: true`), or exits or stops answering mid-call, naming the tool; or the results dir cannot be written, naming it |
 
 **Who runs it.** The board designer and FIX run it after any layout change and commit the results with the change.
-VERIFY never re-captures, and no client verb captures. A later change gates the committed results, reading them into
+VERIFY never re-captures, and no client verb captures. CR-CRU-277 gates the committed results, reading them into
 board-visible checks.
 
 ### SKiDL ERC — `check`
