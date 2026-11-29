@@ -105,8 +105,9 @@ The declaration (<project-dir>/crucible.toml):
   "eda-perfboard" entry as `<interpreter> -m crucible_gate.perfboard ingest
   --document <document> --results <results> [--height-limit-mm N]` in the
   project dir, headless, its stream relayed as a gate script's is (framework
-  "eda-perfboard"); `regression` and `pre-merge-gate` refuse such an entry
-  before anything is probed or posted, as they do not run it yet. A tier
+  "eda-perfboard"); `regression` files it as a run of its own under
+  `regression`, and `pre-merge-gate` runs it as a suite of its own under its
+  tier, no pytest probed for it. A tier
   verb runs a gate entry's script as `<interpreter>
   <script>` in the script's own directory, headless, with CRUCIBLE_STREAM
   naming a fresh stream file it relays to the run it opened (framework
@@ -1587,24 +1588,6 @@ def cmd_test(args):
     return _run_selection(verb, args, args.tests, None)
 
 
-def _perfboard_refusal(verb, args, entries):
-    """The exit of a refusal written when an `eda-perfboard` entry is among
-    `entries` about to run, else None: such an entry is read and its
-    declaration checked, but this client does not run it yet. The refusal
-    comes before anything is probed or posted."""
-    layouts = [e.key for e in entries
-               if e.framework == EDA_PERFBOARD_FRAMEWORK]
-    if not layouts:
-        return None
-    return _refuse(
-        verb, _resolve_project_dir(args.project_dir), _agent_id(args),
-        f"the \"{EDA_PERFBOARD_FRAMEWORK}\" entries "
-        f"{', '.join(layouts)} are declared, but this client does not run an "
-        f"\"{EDA_PERFBOARD_FRAMEWORK}\" entry yet; nothing was run",
-        ["run a tier, or name an --entry or --suites, that holds no "
-         f"\"{EDA_PERFBOARD_FRAMEWORK}\" entry"])
-
-
 def _gate_entries_setting(verb, args, entries):
     """The run setting of a verb about to run `entries`: pytest probed only
     when an `eda-pytest` entry is among them, and `crucible_gate` and the
@@ -1631,23 +1614,21 @@ def _gate_entries_setting(verb, args, entries):
 def cmd_regression(args):
     """Every eda entry under `regression` (`e2e` included): the paths of
     every `eda-pytest` entry as one run keyed `regression`, when there is
-    one, and each `eda-gate` entry's script as a run of its own, keyed by
-    its entry. A signal stops the runs still to come. One envelope states
-    them all; refused when the project declares no eda entry."""
+    one, and each `eda-gate` script and `eda-perfboard` layout as a run of
+    its own, keyed by its entry. pytest is probed only when an `eda-pytest`
+    entry is declared. A signal stops the runs still to come. One envelope
+    states them all; refused when the project declares no eda entry."""
     verb = "regression"
     declaration = _declaration(args)
     if not declaration.entries:
         raise _NoEdaEntry(verb, declaration)
-    refused = _perfboard_refusal(verb, args, declaration.entries)
-    if refused is not None:
-        return refused
     setting, preflight, gate, refused = _gate_entries_setting(
         verb, args, declaration.entries)
     if refused is not None:
         return refused
     selection = []
     for entry in declaration.entries:
-        if entry.framework != EDA_GATE_FRAMEWORK:
+        if entry.framework not in _STREAMED_FRAMEWORKS:
             selection += [path for path in entry.paths
                           if path not in selection]
     runs = []
@@ -1656,7 +1637,7 @@ def cmd_regression(args):
     for entry in declaration.entries:
         if runs and runs[-1].signum is not None:
             break
-        if entry.framework == EDA_GATE_FRAMEWORK:
+        if entry.framework in _STREAMED_FRAMEWORKS:
             runs.append(_run_gate(verb, setting, gate, entry, verb))
     return _emit_runs(verb, setting, preflight, runs, keyed=True, gate=gate)
 
@@ -1667,10 +1648,11 @@ def cmd_pre_merge_gate(args):
     asked, it composes the declared suites through the shared
     `gate_regression`: each eda entry is a suite of its own, run as its tier
     verb runs it and filed under its tier (a pytest run over its paths, or
-    its gate script's run); `e2e` is listed and excluded; `--suites` scopes
-    it to the entries named. pytest is probed only when a suite in scope is
-    an `eda-pytest` entry, and `crucible_gate` and the board are checked
-    when one is an `eda-gate` entry. There is no whole-suite run.
+    its gate script's or layout ingest's run); `e2e` is listed and
+    excluded; `--suites` scopes it to the entries named. pytest is probed
+    only when a suite in scope is an `eda-pytest` entry, and `crucible_gate`
+    and the board are checked when one is an `eda-gate` or `eda-perfboard`
+    entry. There is no whole-suite run.
 
     Its check stage comes first, on every gate, scoped or not
     (`_check_stage`): a failing ERC stops the gate there, and a check with
@@ -1698,11 +1680,6 @@ def cmd_pre_merge_gate(args):
             args, _TIER_DECLARATION_SURFACE, _STACK)
         if suite.gated and suite.target in entries
         and (named is None or suite.target in named)]
-    # An `eda-perfboard` suite in scope is refused before the check stage
-    # files anything.
-    refused = _perfboard_refusal(verb, args, in_scope)
-    if refused is not None:
-        return refused
     check_warnings = []
     if not skip_check:
         check_warnings, stopped = _check_stage(verb, args, project_dir, agent)
