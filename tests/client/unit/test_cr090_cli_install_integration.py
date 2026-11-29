@@ -70,12 +70,18 @@ from unittest import mock
 from tests.client import install_clients_candidates
 from tests.client.gate_wheel_contract import (
     GATE_HELPER_KEY,
+    GATE_PERFBOARD_IN_WHEEL,
+    GATE_PERFBOARD_SOURCE,
     WHEELS_DIRNAME,
+    expected_record_row,
+    expected_wheel_members,
     gate_wheel_name,
     gate_wheel_path,
     gate_wheels_in,
     metadata_problems,
     record_problems,
+    record_row,
+    wheel_members,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -652,6 +658,20 @@ class CliMainInstallBuildsTheGateWheelTest(_CliInstallCase):
         self.assertEqual([], record_problems(wheel), f"the RECORD of {wheel}")
         self.assertEqual([], metadata_problems(wheel, document["version"]),
                          f"the METADATA and WHEEL of {wheel}")
+
+    def test_the_gate_wheel_the_install_writes_carries_the_perfboard_capture_module(self):
+        document = self.install_and_read_manifest()
+        wheel = gate_wheel_path(self.target, document["version"])
+        self.assertTrue(os.path.isfile(wheel), f"no gate wheel at {wheel}")
+        self.assertEqual(
+            expected_wheel_members(document["version"]), wheel_members(wheel),
+            f"the gate wheel `crucible-axi install` writes packs "
+            f"{GATE_PERFBOARD_IN_WHEEL} beside crucible_gate/__init__.py")
+        self.assertEqual(
+            expected_record_row(GATE_PERFBOARD_SOURCE.read_bytes()),
+            record_row(wheel, GATE_PERFBOARD_IN_WHEEL),
+            f"the RECORD of {wheel} lists {GATE_PERFBOARD_IN_WHEEL} with its "
+            f"sha256 and size")
 
     def test_the_gate_wheel_adds_nothing_under_clients(self):
         code, stdout = self.run_cli_install()

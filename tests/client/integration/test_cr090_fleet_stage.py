@@ -88,13 +88,17 @@ from tests.client.gate_wheel_contract import (
     GATE_HELPER_KEY,
     GATE_MODULE_IN_WHEEL,
     GATE_MODULE_SOURCE,
+    GATE_PERFBOARD_IN_WHEEL,
+    GATE_PERFBOARD_SOURCE,
     WHEELS_DIRNAME,
+    expected_record_row,
     expected_wheel_members,
     gate_wheel_name,
     gate_wheel_path,
     gate_wheels_in,
     metadata_problems,
     record_problems,
+    record_row,
     wheel_member_bytes,
     wheel_members,
 )
@@ -1732,13 +1736,36 @@ class FleetStageBuildsTheGateWheelTest(_ScratchInstallCase):
             "`wheels/` holds exactly one gate wheel, named with the manifest's "
             "version")
 
-    def test_the_gate_wheel_holds_the_module_and_a_dist_info_and_nothing_else(self):
+    def test_the_gate_wheel_holds_its_modules_and_a_dist_info_and_nothing_else(self):
         document = self.install_and_read_manifest()
         wheel = self.require_gate_wheel(document)
         self.assertEqual(
             expected_wheel_members(document["version"]), wheel_members(wheel),
-            "the gate wheel holds `crucible_gate/__init__.py` and a dist-info "
-            "with METADATA, WHEEL and RECORD")
+            "the gate wheel holds `crucible_gate/__init__.py`, "
+            "`crucible_gate/perfboard.py` and a dist-info with METADATA, WHEEL "
+            "and RECORD")
+
+    def test_the_gate_wheel_carries_the_perfboard_capture_module_byte_for_byte(self):
+        document = self.install_and_read_manifest()
+        wheel = self.require_gate_wheel(document)
+        self.assertIn(
+            GATE_PERFBOARD_IN_WHEEL, wheel_members(wheel),
+            f"the gate wheel packs {GATE_PERFBOARD_IN_WHEEL} beside "
+            f"{GATE_MODULE_IN_WHEEL}")
+        self.assertEqual(
+            GATE_PERFBOARD_SOURCE.read_bytes(),
+            wheel_member_bytes(wheel, GATE_PERFBOARD_IN_WHEEL),
+            f"the wheel's {GATE_PERFBOARD_IN_WHEEL} is the packaged source "
+            f"{GATE_PERFBOARD_SOURCE}, byte for byte")
+
+    def test_the_gate_wheel_record_lists_the_perfboard_capture_module(self):
+        document = self.install_and_read_manifest()
+        wheel = self.require_gate_wheel(document)
+        self.assertEqual(
+            expected_record_row(GATE_PERFBOARD_SOURCE.read_bytes()),
+            record_row(wheel, GATE_PERFBOARD_IN_WHEEL),
+            f"the RECORD of {wheel} lists {GATE_PERFBOARD_IN_WHEEL} with the "
+            f"sha256 and size of {GATE_PERFBOARD_SOURCE}")
 
     def test_the_gate_wheel_carries_the_packaged_module_byte_for_byte(self):
         document = self.install_and_read_manifest()

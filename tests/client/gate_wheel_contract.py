@@ -38,12 +38,21 @@ GATE_SOURCE_DIR = REPO_ROOT / "packages" / "crucible-gate"
 GATE_SOURCE_FILES = (
     "packages/crucible-gate/pyproject.toml",
     "packages/crucible-gate/src/crucible_gate/__init__.py",
+    "packages/crucible-gate/src/crucible_gate/perfboard.py",
 )
 GATE_SOURCE_IN_WHEEL = tuple(f"crucible_axi/{path}" for path in GATE_SOURCE_FILES)
 
 #: The module the gate wheel installs, and its source in the checkout.
 GATE_MODULE_IN_WHEEL = "crucible_gate/__init__.py"
 GATE_MODULE_SOURCE = GATE_SOURCE_DIR / "src" / "crucible_gate" / "__init__.py"
+
+#: The Perfboard Studio capture module the gate wheel installs beside it, and
+#: its source in the checkout.
+GATE_PERFBOARD_IN_WHEEL = "crucible_gate/perfboard.py"
+GATE_PERFBOARD_SOURCE = GATE_SOURCE_DIR / "src" / "crucible_gate" / "perfboard.py"
+
+#: Every module the gate wheel installs.
+GATE_MODULES_IN_WHEEL = (GATE_MODULE_IN_WHEEL, GATE_PERFBOARD_IN_WHEEL)
 
 #: The dist-info files the gate wheel holds.
 GATE_DIST_INFO_FILES = ("METADATA", "WHEEL", "RECORD")
@@ -73,7 +82,7 @@ def gate_wheels_in(target_dir):
 def expected_wheel_members(version):
     """The archive members the gate wheel for `version` holds, sorted."""
     dist_info = f"crucible_gate-{version}.dist-info"
-    return sorted([GATE_MODULE_IN_WHEEL]
+    return sorted(list(GATE_MODULES_IN_WHEEL)
                   + [f"{dist_info}/{name}" for name in GATE_DIST_INFO_FILES])
 
 
@@ -81,6 +90,25 @@ def _record_digest(data):
     """`sha256=<urlsafe base64, no padding>` of `data`, as a wheel RECORD states it."""
     digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
     return "sha256=" + digest.decode("ascii")
+
+
+def record_row(wheel_path, member):
+    """The `(hash, size)` the wheel's one `RECORD` states for `member`, or None
+    when it lists no such member (or the wheel holds no single RECORD)."""
+    with zipfile.ZipFile(wheel_path) as archive:
+        records = [name for name in archive.namelist() if name.endswith(".dist-info/RECORD")]
+        if len(records) != 1:
+            return None
+        rows = list(csv.reader(io.StringIO(archive.read(records[0]).decode("utf-8"))))
+    for row in rows:
+        if len(row) == 3 and row[0] == member:
+            return row[1], row[2]
+    return None
+
+
+def expected_record_row(data):
+    """The `(hash, size)` a wheel `RECORD` states for a member holding `data`."""
+    return _record_digest(data), str(len(data))
 
 
 def record_problems(wheel_path):
