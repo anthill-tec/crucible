@@ -30,6 +30,11 @@ Subcommands:
                         eda entry.
   auto-ingest           Ingest only: an already-produced reports dir's JUnit
                         is sent to the board, framework eda-pytest.
+  check                 Every `[eda] erc` SKiDL script run in its own
+                        directory, headless; a script fails on a non-zero
+                        exit, an ERC summary stating errors, or no ERC
+                        summary at all. With --agent each failing script is
+                        filed as a `skidl` compile run.
   plan / cycle / status verbs, the roadmap verbs and `next`: the fleet's
                         shared implementations, one thin delegator each.
 
@@ -167,6 +172,19 @@ _PYTHON_VAR = "EDA_CRUCIBLE_PYTHON"
 _EDA_TABLE = "eda"
 _PYTHON_FIELD = "python"
 _ERC_FIELD = "erc"
+# The compile format a failing ERC script is filed in.
+_SKIDL_FORMAT = "skidl"
+# The fleet's warning for a check that had nothing to compile.
+_CHECK_COMPILED_NOTHING = "check-compiled-nothing"
+# SKiDL's ERC summary on stderr: a count line per kind, or the one line it
+# writes when ERC found neither. The netlist's own `INFO:` summary carries
+# no `ERC ` prefix and is never read.
+_ERC_COUNT_LINE = re.compile(
+    r"^ERC INFO: (?P<count>\d+) (?P<kind>error|warning)s? found while "
+    r"running ERC\.\s*$", re.MULTILINE)
+_ERC_CLEAN_LINE = re.compile(
+    r"^ERC INFO: No errors or warnings found while running ERC\.\s*$",
+    re.MULTILINE)
 # The project's own venv interpreter, relative to the project dir.
 _VENV_PYTHON = os.path.join(".venv", "bin", "python")
 # The frameworks other stacks reserve in the same `[targets.*]` table: an
@@ -384,11 +402,15 @@ EdaEntry = collections.namedtuple(
 #: What a project's `crucible.toml` declares for this client: the file read,
 #: its eda entries in key order, and its `[eda] python` resolved against the
 #: project dir (None when it declares none), and its `[eda] erc` scripts
-#: resolved against the project dir (empty when it declares none). A tier
-#: verb never runs the erc scripts.
+#: (`ErcScript`s, empty when it declares none). A tier verb never runs the
+#: erc scripts.
 EdaDeclaration = collections.namedtuple("EdaDeclaration",
                                         ("path", "entries", "python", "erc"),
                                         defaults=((),))
+
+#: One `[eda] erc` script: its path as `crucible.toml` declares it, and that
+#: path resolved against the project dir.
+ErcScript = collections.namedtuple("ErcScript", ("declared", "path"))
 
 
 def _entry_tiers():
@@ -557,8 +579,8 @@ def _declared_python(parsed, project_dir, path):
 
 
 def _declared_erc(parsed, project_dir, path):
-    """`[eda] erc` resolved against the project dir, as a tuple of script
-    paths, or () when the project declares none. A value that is not a
+    """`[eda] erc` as a tuple of `ErcScript`s, each declared path beside
+    its resolution against the project dir, or () when the project declares none. A value that is not a
     non-empty list of existing `.py` files is refused. `[eda]` itself is
     already known to be a table, when present (`_declared_python`)."""
     table = parsed.get(_EDA_TABLE)
@@ -585,7 +607,7 @@ def _declared_erc(parsed, project_dir, path):
                 named, _ERC_FIELD, path,
                 f"names {item!r} ({resolved}), which is not an existing "
                 f"{_GATE_SCRIPT_SUFFIX} file")
-        scripts.append(resolved)
+        scripts.append(ErcScript(item, resolved))
     return tuple(scripts)
 
 
@@ -1528,6 +1550,118 @@ def cmd_auto_ingest(args):
     return 0 if resp.get("ok") else 1
 
 
+#: The next steps after `check`: on a pass, and on a failure.
+_CHECK_PASSED_HELP = ["regression --agent <agentId>", "status"]
+_CHECK_FAILED_HELP = ["fix what each failing script's ERC reports, then re-run "
+                      "check --agent <agentId>", "status"]
+
+
+def _erc_summary(stderr):
+    """`(errors, warnings)` SKiDL's ERC summary in `stderr` states, each
+    None when its line is absent; the clean line states 0 of each."""
+    if _ERC_CLEAN_LINE.search(stderr):
+        return 0, 0
+    counts = {kind: int(count) for count, kind in _ERC_COUNT_LINE.findall(stderr)}
+    return counts.get("error"), counts.get("warning")
+
+
+def _erc_failure(exit_code, errors):
+    """Why one ERC script failed, or None when it passed: a non-zero exit,
+    an ERC summary stating errors, or no ERC summary at all (ERC did not
+    run). Warnings never fail it."""
+    if exit_code != 0:
+        return f"it exited {exit_code}"
+    if errors is None:
+        return "it printed no ERC summary line, so ERC did not run"
+    if errors > 0:
+        return f"ERC found {errors} error(s)"
+    return None
+
+
+def _file_erc_failure(project_key, agent, context, stderr, why):
+    """File one failing ERC script as a `skidl` compile run carrying its
+    stderr."""
+    payload = {"projectKey": project_key, "format": _SKIDL_FORMAT,
+               "errors": stderr.strip() or why, "agentId": agent}
+    if context:
+        payload["context"] = context
+    resp = _axi().post_ingest(_post, _axi().COMPILE_INGEST_PATH, payload,
+                              stack=_STACK)
+    print(f"ingest compile ({_STACK}): ok={resp.get('ok')}"
+          + (f" error={resp['error']}" if resp.get("error") else ""),
+          file=sys.stderr)
+
+
+def cmd_check(args):
+    """SKiDL ERC over every `[eda] erc` script: each run as `<interpreter>
+    <script>` in its own directory, headless and otherwise in the caller's
+    environment, every script run even after one fails. Each script's
+    verdict is read from its exit and its ERC summary (`_erc_failure`). With
+    `--agent`, each failing script is filed as a `skidl` compile run; a clean
+    check files nothing. With no `[eda] erc` it passes, carrying
+    `check-compiled-nothing`. The interpreter is never probed for pytest."""
+    verb = "check"
+    agent = getattr(args, "agent", None) or None
+    project_dir = _resolve_project_dir(args.project_dir)
+    declaration = _declaration(args)
+    project_key = _project_key(project_dir)
+    cycle_id = getattr(args, "cycle", None)
+    context = _axi().cycle_context(_axi().run_context(), cycle_id)
+    # A filing verb's attribution is settled first, as on every fleet
+    # `check`, whether or not there is anything to check.
+    if agent:
+        _refuse_unattributed(args, project_dir, agent)
+    preflight = _axi().preflight_cycle_warnings(
+        _get, project_key, agent, cycle_id=cycle_id, context=context)
+    if not declaration.erc:
+        detail = (f"nothing to check: {declaration.path} declares no "
+                  f"`[{_EDA_TABLE}] {_ERC_FIELD}`; name the SKiDL scripts to "
+                  f"run there")
+        print(f"[crucible] ERC skipped — {detail}", file=sys.stderr)
+        _emit_axi(verb, True, {"erc": [], "help": list(_CHECK_PASSED_HELP)},
+                  _axi_context(project_dir, agent_id=agent),
+                  [*preflight, {"code": _CHECK_COMPILED_NOTHING,
+                                "detail": detail}],
+                  f"{verb}: ok=True — nothing to check")
+        return 0
+    python = _resolve_python(args, project_dir, declaration)
+    refused = _interpreter_refusal(python, project_dir, declaration,
+                                   needs_pytest=False)
+    if refused is not None:
+        return _refuse(verb, project_dir, agent, *refused, warnings=preflight)
+    # An interpreter resolved: with none, `_interpreter_refusal` refused.
+    interpreter = str(python)
+    erc, failures = [], []
+    for script in declaration.erc:
+        print(f"[crucible] running: ERC {script.declared}", file=sys.stderr)
+        result = subprocess.run([interpreter, script.path],
+                                cwd=os.path.dirname(script.path),
+                                env=_headless_env(), capture_output=True,
+                                text=True, check=False)
+        stderr = result.stderr or ""
+        errors, warnings = _erc_summary(stderr)
+        why = _erc_failure(result.returncode, errors)
+        print(f"[crucible] ERC {script.declared} exit={result.returncode} "
+              f"errors={errors} warnings={warnings}", file=sys.stderr)
+        erc.append({"script": script.declared, "exit": result.returncode,
+                    "errors": errors, "warnings": warnings})
+        if why is None:
+            continue
+        sys.stderr.write(stderr)
+        failures.append(f"{script.declared}: {why}")
+        if agent:
+            _file_erc_failure(project_key, agent, context, stderr, why)
+    ok = not failures
+    fields = {"erc": erc,
+              "help": list(_CHECK_PASSED_HELP if ok else _CHECK_FAILED_HELP)}
+    if not ok:
+        fields["error"] = (f"{len(failures)} of {len(erc)} ERC script(s) "
+                           f"failed: " + "; ".join(failures))
+    _emit_axi(verb, ok, fields, _axi_context(project_dir, agent_id=agent),
+              list(preflight), f"{verb}: ok={ok}")
+    return 0 if ok else 1
+
+
 # ── the tier verbs' declaration surface ─────────────────────────────────────
 
 
@@ -1793,7 +1927,9 @@ _CLI_DESCRIPTION = (
     "path is parameterizable. Run `<verb> --help` for a verb's own flags.\n\n"
     "The interpreter is the project's: --python, else EDA_CRUCIBLE_PYTHON, else "
     "crucible.toml [eda] python, else <project-dir>/.venv/bin/python; with none "
-    "the run is refused. It must import pytest.\n\n"
+    "the run is refused. An eda-pytest entry's run needs it to import "
+    "pytest; check runs the [eda] erc scripts in it and never probes for "
+    "pytest.\n\n"
     + _axi().BOARD_CONFIGURATION_HELP
 )
 
@@ -1818,9 +1954,10 @@ def _add_run_args(p):
 
 def _add_python_arg(p):
     p.add_argument("--python",
-                   help="The project's interpreter, which must import pytest "
-                        "(default: $EDA_CRUCIBLE_PYTHON, else crucible.toml "
-                        "[eda] python, else <project-dir>/.venv/bin/python). "
+                   help="The project's interpreter (default: "
+                        "$EDA_CRUCIBLE_PYTHON, else crucible.toml [eda] "
+                        "python, else <project-dir>/.venv/bin/python). An "
+                        "eda-pytest entry's run needs it to import pytest. "
                         "The client's own interpreter is never used.")
 
 
@@ -1897,6 +2034,20 @@ def _add_lifecycle_verbs(sub):
     _add_filing_cycle_arg(a)
     _add_project_dir_arg(a)
     a.set_defaults(func=cmd_auto_ingest)
+
+    c = sub.add_parser(
+        "check",
+        help="SKiDL ERC: every [eda] erc script run in its own directory, "
+             "headless; a non-zero exit, an ERC summary stating errors or no "
+             "ERC summary fails it. Warnings never do.")
+    c.add_argument("--agent",
+                   help="Registered agent id — optional. With it, each failing "
+                        "script is filed as a skidl compile run; without it "
+                        "nothing is filed.")
+    _add_filing_cycle_arg(c)
+    _add_project_dir_arg(c)
+    _add_python_arg(c)
+    c.set_defaults(func=cmd_check)
 
 
 # The eda declaration surface: a tier is declared by its eda entries, each a
