@@ -440,6 +440,22 @@ INGEST_CHECKS = (
 #: The most LVS issues a failure of ``lvs-matches-schematic`` lists.
 ISSUE_LIMIT = 10
 
+#: The LVS issue kinds Perfboard Studio counts as ``opens``: a net split in
+#: two, and a net whose pins no copper joins.
+OPEN_KINDS = ("open", "unrouted-net")
+
+#: The ``result`` keys each check reads as a number (never a boolean), and
+#: those it reads as a list.
+_NUMBER_KEYS = {
+    "lvs-matches-schematic": ("matched_nets", "schematic_nets"),
+    "lvs-no-opens": ("opens",),
+    "lvs-no-shorts": ("shorts",),
+    "drc-no-errors": ("errors",),
+    "erc-no-errors": ("errors",),
+    "heights-under-limit": ("tallest_mm",),
+}
+_LIST_KEYS = {"heights-under-limit": ("over_limit", "unknown_footprints")}
+
 #: The top-level keys every result file the ingest reads must hold.
 _RECORD_KEYS = ("document_sha256", "result")
 
@@ -450,8 +466,9 @@ _Finding = tuple[bool, str | None, list[tuple[str, bool]] | None]
 def ingest(document: str, results: str, *, height_limit_mm: float | None = None) -> None:
     """Report the seven checks of ``INGEST_CHECKS`` for ``document`` from the
     result files in ``results``, each through ``crucible_gate.check``. A file
-    that is missing, unreadable, of another format, short of a key or stale
-    fails every check that reads it; nothing is skipped."""
+    that is missing, unreadable, of another format or stale fails every check
+    that reads it; one short of a key, or holding a value of the wrong type,
+    fails the checks that read that key; nothing is skipped."""
     command = _capture_command(document, results, height_limit_mm)
     suite = Path(document).name
     try:
@@ -461,7 +478,7 @@ def ingest(document: str, results: str, *, height_limit_mm: float | None = None)
         return
     results_path = Path(results)
     if not results_path.is_dir():
-        _fail_all(f"no captured results in {results}; run {command}", suite)
+        _fail_all(f"no captured results; run {command} ({results} is not a directory)", suite)
         return
     loaded: dict[str, tuple[dict | None, str | None]] = {}
     for name, tool, keys in INGEST_CHECKS:
@@ -469,7 +486,8 @@ def ingest(document: str, results: str, *, height_limit_mm: float | None = None)
             loaded[tool] = _load_record(results_path / f"{tool}.json", current, command)
         record, fault = loaded[tool]
         if record is not None:
-            fault = _missing_key(f"{tool}.json", record["result"], keys)
+            fault = (_missing_key(f"{tool}.json", record["result"], keys)
+                     or _wrong_type(f"{tool}.json", record["result"], name))
         if fault is not None or record is None:
             check(name, False, fault, suite=suite)
             continue
@@ -527,16 +545,30 @@ def _missing_key(file_name: str, result: dict, keys: tuple[str, ...]) -> str | N
     return None
 
 
+def _wrong_type(file_name: str, result: dict, name: str) -> str | None:
+    """Each ``result`` key check ``name`` reads whose value is not a number
+    or not a list, as it expects, named with the file; None when none is."""
+    problems = [f"{file_name}'s `{key}` is {result[key]!r}, not a number"
+                for key in _NUMBER_KEYS.get(name, ()) if not _is_number(result[key])]
+    problems += [f"{file_name}'s `{key}` is {result[key]!r}, not a list"
+                 for key in _LIST_KEYS.get(name, ()) if not isinstance(result[key], list)]
+    return "; ".join(problems) or None
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def _judge(name: str, record: dict, height_limit_mm: float | None, command: str) -> _Finding:
     result = record["result"]
     if name == "lvs-matches-schematic":
         return _lvs_matches(result)
     if name == "lvs-no-opens":
-        return _lvs_count(result, "opens", "open")
+        return _lvs_count(result, "opens", OPEN_KINDS)
     if name == "lvs-no-shorts":
-        return _lvs_count(result, "shorts", "short")
+        return _lvs_count(result, "shorts", ("short",))
     if name == "lvs-no-floating-copper":
-        floating = _issues(result, "floating-conductor")
+        floating = _issues(result, ("floating-conductor",))
         return (not floating, f"{len(floating)} floating conductor(s): {_issue_list(floating)}", None)
     if name == "drc-no-errors":
         return _drc(result)
@@ -551,8 +583,8 @@ def _objects(value: Any) -> list[dict]:
     return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
 
 
-def _issues(result: dict, kind: str | None = None) -> list[dict]:
-    return [issue for issue in _objects(result["issues"]) if kind is None or issue.get("kind") == kind]
+def _issues(result: dict, kinds: tuple[str, ...] | None = None) -> list[dict]:
+    return [issue for issue in _objects(result["issues"]) if kinds is None or issue.get("kind") in kinds]
 
 
 def _issue_list(issues: list[dict]) -> str:
@@ -570,9 +602,9 @@ def _lvs_matches(result: dict) -> _Finding:
     return (result["matches_schematic"] is True, detail, None)
 
 
-def _lvs_count(result: dict, key: str, kind: str) -> _Finding:
+def _lvs_count(result: dict, key: str, kinds: tuple[str, ...]) -> _Finding:
     detail = f"{result[key]} {key}"
-    issues = _issues(result, kind)
+    issues = _issues(result, kinds)
     if issues:
         detail += f": {_issue_list(issues)}"
     return (result[key] == 0, detail, None)
@@ -602,12 +634,12 @@ def _heights(record: dict, height_limit_mm: float | None, command: str) -> _Find
             problems.append(f"the entry declares a height limit of {_number(height_limit_mm)} mm, but the "
                             f"results were captured with {_number(captured)} mm; re-capture with {command}")
     heights = {part.get("ref"): part.get("height_mm") for part in _objects(result.get("parts"))}
-    for ref in result["over_limit"] or []:
+    for ref in result["over_limit"]:
         problems.append(f"{ref} ({_number(heights.get(ref))} mm) is over the height limit")
-    for ref in result["unknown_footprints"] or []:
+    for ref in result["unknown_footprints"]:
         problems.append(f"{ref} has a footprint of unknown height")
     tallest = result["tallest_mm"]
-    if height_limit_mm is not None and isinstance(tallest, (int, float)) and tallest > height_limit_mm:
+    if height_limit_mm is not None and tallest > height_limit_mm:
         problems.append(f"the tallest part ({result.get('tallest_ref')}) is {_number(tallest)} mm, above the "
                         f"declared limit of {_number(height_limit_mm)} mm")
     return (not problems, "; ".join(problems), None)
