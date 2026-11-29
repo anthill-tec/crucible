@@ -1,80 +1,83 @@
 # CR-CRU-245 — an EDA project's SKiDL ERC is its check, and a failing ERC reaches the board
 
-**Status:** PENDING · Pre-review: due — 8 points, user rulings, another project's surface
+**Status:** PENDING · revised after gap analysis and user rulings (2026-11-29)
 **Type:** feature
 **Priority:** high. P1's CR-PFC-010 gates its netlist's ERC through it.
 **Depends on:** CR-CRU-243
-**Labels:** clients, eda, codecs
+**Labels:** clients, eda, codecs, schema
 **Phase:** design
-**Design reference:** CR-CRU-239 §S1 (adding a compile format; a failure is never clean); `docs/research/PRD-crucible-v2.md` (compile ingest)
+**Design reference:** CR-CRU-239 §S1 (adding a compile format; a failure is never clean); CR-CRU-204 (a client's one narrow reading of its runner's output); `docs/research/PRD-crucible-v2.md` (compile ingest)
 
 ## Context
 
 An EDA project's L0 is SKiDL netlist generation with its ERC. The fleet's `check` is each stack's compile
-analogue: it runs before the tests, a failing one files a compile run, and a clean one files nothing.
+analogue: it runs before the tests, a failing one files a compile run, and a clean one files nothing. The eda client
+has no `check` today; the fleet's censuses record it as having no compile verb.
 
-**Measured on SKiDL 3.0.0, Python 3.13:**
+**SKiDL 3.0.0 (read from its source, `skidl/logger.py`, and the spec's earlier measurement on Python 3.13):**
 
-- **`ERC()` exits 0 even with ERC errors.** Only a Python exception (a bad pin name) exits 1, with a
-  traceback.
+- **`ERC()` exits 0 even with ERC errors.** Only a Python exception (a bad pin name) exits non-zero, with a traceback.
 - **ERC writes its findings line by line** to stderr and to `<script>.erc`:
   - `ERC ERROR: <text>`;
   - `ERC WARNING: <text>`;
   - `ERC INFO: <N> warnings found while running ERC.`;
-  - `ERC INFO: <N> errors found while running ERC.`
+  - `ERC INFO: <N> errors found while running ERC.`;
+  - when ERC finds nothing at all: `ERC INFO: No errors or warnings found while running ERC.`
 - **The ERC lines name the net, the pins and the parts.** They carry no file or line.
-- **The netlist step adds noise:** `INFO:` and `WARNING:` lines. So does every unset
-  `KICAD*_SYMBOL_DIR`.
+- **The netlist step adds noise:** `INFO:` and `WARNING:` lines. So does every unset `KICAD*_SYMBOL_DIR`.
 
-**The board has no SKiDL format.** In `raw`, `rawCounts` counts the word "error" case-insensitively. A
-traceback's `NameError:` does not match, so a crashed script could be stored as `COMPILE OK`.
+**The board has no SKiDL format.** In `raw`, `rawCounts` counts the word "error" case-insensitively. A traceback's
+`NameError:` does not match, so a crashed script could be stored as `COMPILE OK`; the `python` format, likewise, has no
+never-clean guard.
 
 ## Scope
 
 - **`check` is SKiDL ERC.**
-- **The verdict reads the output, not only the exit code.** A check fails when any of these holds:
-  - the script exits non-zero;
-  - the `ERC INFO: <N> errors found while running ERC.` line states N > 0;
-  - that line is absent. Then ERC did not run, and the check is never shown clean.
+- **The verdict reads the ERC summary, not only the exit code** (the client's one narrow reading of its runner's output,
+  as CR-CRU-204 allowed for its testcase count). A script fails when any of these holds:
+  - it exits non-zero;
+  - its `ERC INFO: <N> errors found while running ERC.` line states N > 0;
+  - it prints neither that line nor `ERC INFO: No errors or warnings found while running ERC.` Then ERC did not run,
+    and the check is never shown clean.
 
-  Warnings never fail it.
-- **The server decodes a new `skidl` compile format.** An exception exit is filed in the existing `python`
-  format, which decodes tracebacks.
+  Warnings never fail it. The `No errors or warnings` line is a summary of 0 errors and 0 warnings.
+- **The server decodes a new `skidl` compile format, which is never clean.** Every failing script is filed in it,
+  whether ERC found errors or the script crashed.
 - **No board field carries the counts.** The envelope states them.
 
 ### §S1 — the declaration
 
-- `[eda] erc` in the project's `crucible.toml` is a non-empty list of SKiDL script paths, relative to the
-  project dir. Each path must exist.
-- **Worked example:** P1's project dir is `hardware/`, and its one ERC entry is
-  `controller-board/board.py`, which writes `controller-board.net` and its ERC log:
+- `[eda] erc` in the project's `crucible.toml` is a non-empty list of SKiDL script paths (`.py` files, relative to the
+  project dir or absolute). Each path must exist.
+- **Worked example:** P1's project dir is `hardware/`, and its one ERC entry is `controller-board/board.py`, which
+  writes `controller-board.net` and its ERC log:
 
   ```toml
   [eda]
   erc = ["controller-board/board.py"]
   ```
 
-- The schema's `eda` stack table gains `erc` (values: paths that hold a file; default none; not
-  required), and the schema's `version` goes up by one.
+- The schema's `eda` stack table gains `erc`: `{"list": {"min": 1, "items": {"path": {"is": "file", "suffix":
+  ".py"}}}}`, default none, not required — existing v5 forms. The schema's `version` goes to **6**; the CHANGELOG lists
+  it under "Stack declaration changes". The agreement harness drives it.
+- A missing path, a non-`.py` path, an empty list or a non-list is refused, naming `[eda] erc` and the file.
 
 ### §S2 — the `check` verb
 
-- **It runs each declared script** as `<interpreter> <script>`, with the script's directory as the working
-  directory. The interpreter is CR-CRU-242's resolver. The environment is inherited, so the project's own
-  `.envrc` sets `KICAD8_SYMBOL_DIR`.
+- **It runs each declared script** as `<interpreter> <script>`, with the script's directory as the working directory.
+  The interpreter is CR-CRU-242's resolver, **without** the pytest probe. The child is headless (CR-CRU-242's rule) and
+  otherwise inherits the caller's environment, so a caller that sets `KICAD8_SYMBOL_DIR` passes it on; the client
+  injects nothing from `.env`.
 - **Every script runs,** even after an earlier one fails.
-- **It reads the two `ERC INFO` summary lines** from the captured stderr, and decides each script's
-  verdict as this Scope's opening states.
-- **The envelope** carries `erc: [{script, exit, errors, warnings}]`, with `null` where a summary line is
-  absent. It is `ok: false` when any script failed.
-- **`--agent` files one compile run per failing script:**
-  - format `python`, with the stderr, when the script exited non-zero;
-  - format `skidl`, with the stderr, otherwise.
-
-  A clean check files nothing.
-- **With no `[eda] erc` declared,** `check` passes, files nothing, and carries `check-compiled-nothing`,
-  naming `[eda] erc`.
-- **It takes** `--agent`, `--cycle`, `--project-dir` and `--python`.
+- **It reads the ERC summary lines** from the captured stderr and decides each script's verdict as this Scope states.
+- **The envelope** carries `erc: [{script, exit, errors, warnings}]`, with `null` where no summary line was found. It is
+  `ok: false`, exit 1, when any script failed.
+- **`--agent` is optional,** as on every fleet `check`. With it, `check` files one compile run per failing script, in
+  the `skidl` format, carrying the stderr. A clean check files nothing.
+- **With no `[eda] erc` declared,** `check` passes, files nothing, and carries `check-compiled-nothing`, naming
+  `[eda] erc`.
+- **It takes** `--agent`, `--cycle`, `--project-dir` and `--python`. Its help is eda's own (no `lint` step), and
+  `--python`'s help no longer says the interpreter must import pytest for every verb.
 
 ### §S3 — the `skidl` compile format
 
@@ -84,75 +87,85 @@ In `src/codecs/compile.ts`:
   - a line `ERC ERROR: <text>` is one `error` diagnostic, with message `<text>`;
   - a line `ERC WARNING: <text>` is one `warning` diagnostic;
   - neither has `file`, `line` or `code`;
-  - no other line is a diagnostic: not `ERC INFO:`, the netlist `INFO:` and `WARNING:` lines, the
-    symbol-dir warnings, or the `SyntaxWarning`s.
-- **A report with no `ERC ERROR:` line** is stored as one message-only error. Its message is the report's
-  `ERC INFO:` lines, or its first non-blank line, so its error count is at least 1.
-- **The hint `skidl`** joins `HINT_ALIASES`. `detectFormat` is unchanged, because the client always sends
-  the hint.
+  - no other line is a diagnostic: not `ERC INFO:`, the netlist `INFO:` and `WARNING:` lines, the symbol-dir warnings,
+    or the `SyntaxWarning`s.
+- **A report holding a Python traceback** (a script that crashed) is decoded as the `python` format decodes one.
+- **Never clean:** a report that yields no error diagnostic is stored as one message-only error. Its message is the
+  report's `ERC INFO:` lines, or its last non-blank line, so its error count is at least 1.
+- **The hint `skidl`** joins `HINT_ALIASES`. `detectFormat` is unchanged, because the client always sends the hint.
 
 ### §S4 — the gate
 
-`pre-merge-gate` runs `check` first, and stops there on a failure:
+`pre-merge-gate` runs `check` first, on every gate (scoped by `--suites` or not), and stops there on a failure:
 
 - `stage: check`;
 - the shared step-abort help and warning;
-- `--skip-check` bypasses it.
+- `--skip-check` bypasses it;
+- with no `[eda] erc`, the gate goes on carrying `check-compiled-nothing`.
 
-The tier suites then run as CR-CRU-242 composes them.
+The tier suites then run as CR-CRU-242 and CR-CRU-276 compose them. **A project with `[eda] erc` and no `[targets]`
+entry gates on its check alone** (no longer refused as having no eda entry).
 
 ## Acceptance criteria
 
-The fixtures are SKiDL 3.0.0 stderr captures, committed as text.
+The fixtures are SKiDL 3.0.0 stderr captures, committed as text — produced by running SKiDL in a sandbox where possible,
+otherwise written from the lines above — replayed by stub interpreters with their exit codes.
 
-- [ ] **AC1 — the three outcomes.** These run through stub interpreters that replay the captures with
-  their exit codes:
+- [ ] **AC1 — the outcomes.**
   - 1 error and 17 warnings, exit 0: `check` fails, with `erc[0].errors == 1` and `warnings == 17`;
   - 0 errors and 3 warnings, exit 0: it passes and files nothing;
-  - a bad pin name, exit 1: it fails.
-- [ ] **AC2 — never clean on the board.**
-  - With `--agent`, the ERC case files one compile run of format `skidl`, whose `errorCount` is 1 and
-    whose one error diagnostic carries the `Pin conflict on net SHARED …` text.
-  - The exception case files one run of format `python`, whose `errorCount` is at least 1.
-- [ ] **AC3 — the summary is absent.** A script that exits 0 and prints no `ERC INFO … errors found` line
-  fails, naming the missing summary. With `--agent` it is filed in the `skidl` format, with `errorCount`
-  1.
-- [ ] **AC4 — the codec.** On the committed capture:
+  - `No errors or warnings found`, exit 0: it passes, `errors == 0`, `warnings == 0`, files nothing;
+  - a bad pin name, exit 1: it fails;
+  - exit 0 with no summary line: it fails, naming the missing summary.
+- [ ] **AC2 — filing (client).** With `--agent`, each failing case of AC1 files one compile run, format `skidl`,
+  carrying its stderr; a passing case files nothing; without `--agent` nothing is filed and the envelope is the same.
+- [ ] **AC3 — the codec (server).** On the committed captures:
   - every `ERC ERROR:` line is one error diagnostic, and every `ERC WARNING:` line one warning;
-  - no `ERC INFO:`, netlist `INFO:` or `WARNING:` line, symbol-dir `WARNING`, or `SyntaxWarning` is a
-    diagnostic;
-  - the verdict is `COMPILE FAILED — 1 errors, 17 warnings`.
-- [ ] **AC5 — every script runs.** With two declared scripts, where the first fails, both run, the first
-  is filed, and the envelope lists both.
-- [ ] **AC6 — the gate fails fast.** `pre-merge-gate` with a failing ERC stops at `stage: check`, and no
-  tier run opens. `--skip-check` runs the tiers.
-- [ ] **AC7 — the declaration.**
-  - The schema's `version` is one more than at the branch's base, and it holds `[eda] erc`.
-  - The agreement test drives the check.
-  - A missing path is refused, naming `[eda] erc`.
-- [ ] **AC8 — docs and invariants.**
-  - The CHANGELOG states that SKiDL `ERC()` exits 0 on errors and that `check` reads the summary line, and
-    it names the `skidl` format.
-  - README and RUNBOOK name `check` and `[eda] erc`.
-  - The shared modules keep their pinned sizes.
-  - The code and tests this CR adds carry no CR id literal.
+  - no `ERC INFO:`, netlist `INFO:` or `WARNING:` line, symbol-dir `WARNING`, or `SyntaxWarning` is a diagnostic;
+  - the 1-error capture stores 1 error, 17 warnings;
+  - the traceback capture stores at least one error naming the exception;
+  - a report with no error line (no summary, or `sys.exit(1)` with no traceback) stores exactly one message-only error.
+- [ ] **AC4 — every script runs.** With two declared scripts, where the first fails, both run, the first is filed, and
+  the envelope lists both.
+- [ ] **AC5 — the gate.** A failing ERC stops `pre-merge-gate` at `stage: check`, and no tier run opens; `--skip-check`
+  runs the tiers; a `--suites`-scoped gate also runs check; a project with `[eda] erc` and no `[targets]` gates on its
+  check alone; no `[eda] erc` carries `check-compiled-nothing`.
+- [ ] **AC6 — the declaration.** The schema's `version` is 6 and holds `[eda] erc`; the agreement test drives it; each
+  refused shape is refused naming `[eda] erc`.
+- [ ] **AC7 — headless, own directory.** A script recording its working directory and `QT_QPA_PLATFORM`, `DISPLAY` and
+  `WAYLAND_DISPLAY` reads its own directory, `offscreen`, unset, unset; a variable the caller set (e.g.
+  `KICAD8_SYMBOL_DIR`) reaches it.
+- [ ] **AC8 — the census.** Each fleet list that recorded eda as having no compile verb counts `check` now (the
+  every-verb-that-runs-a-runner classification, the cycle-flag census, the help-text census), with counts moved.
+- [ ] **AC9 — docs** (reviewed): the CHANGELOG states that SKiDL `ERC()` exits 0 on errors, that `check` reads the
+  summary line (including the `No errors or warnings` form), names the `skidl` format and schema v6; README and RUNBOOK
+  name `check` and `[eda] erc`, and say a caller's environment may carry `KICAD8_SYMBOL_DIR` (or the script sets it
+  before importing `skidl`).
+
+### Reviewed, not tested
+
+- No CR id or AC label in any added line under `clients/`, `src/` or `tests/`.
 
 ## Estimated size
 
-8 points: the server format with its tests (3), the verb with its verdict and filing (3), and the gate
-step, the schema field and the docs (2).
+13 points (re-scored from 8 at the gap analysis): the server format with its never-clean rule and tests (3), the verb
+with its verdict, filing and headless run (3), the gate step and the check-only gate (2), the schema field and agreement
+(2), the census for a new verb (2), and the docs (1).
 
 ## Risk
 
-- **A board older than this format** stores a `skidl` report as `raw`. That is accepted, as in CR-CRU-239,
-  because the failing check still exits non-zero on the agent's side.
-- **A SKiDL release could change the summary wording.** Then AC3's missing-summary rule fails the check.
-  That is loud, never silent.
+- **A board older than this format** stores a `skidl` report as `raw`. That is accepted, as in CR-CRU-239, because the
+  failing check still exits non-zero on the agent's side.
+- **A SKiDL release could change the summary wording.** Then the missing-summary rule fails the check. That is loud,
+  never silent.
+- **The client reads its runner's output** (the summary lines), which the fleet otherwise avoids; the exception is named
+  here and is as narrow as CR-CRU-204's.
 
 ## Non-goals
 
 - Perfboard Studio's own `run_erc` (a gate in a tier).
 - KiCad's `sch erc` (CR-CRU-248).
-- The netlist content checks.
+- The netlist content checks, SKiDL's runtime `ERROR:` lines, and its `N errors found while generating netlist` line.
 - Storing the ERC counts on the board.
 - Listing compile formats in health.
+- Loading the project's `.env` into a child.
