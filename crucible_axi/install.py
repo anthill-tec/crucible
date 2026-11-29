@@ -1385,16 +1385,19 @@ _WHEEL_FILE_MODE = 0o644
 _WHEEL_CREATE_SYSTEM_UNIX = 3
 
 
-def _gate_source_files(source_dir: str) -> tuple[str, str]:
-    """The packaged gate source's `pyproject.toml` and module, each checked to
-    exist; a missing one fails the stage, naming its absolute path."""
+def _gate_source_files(source_dir: str) -> tuple[str, str, str]:
+    """The packaged gate source's `pyproject.toml`, package module and
+    Perfboard Studio capture module, each checked to exist; a missing one
+    fails the stage, naming its absolute path."""
     pyproject = os.path.join(source_dir, "pyproject.toml")
-    module = os.path.join(source_dir, "src", "crucible_gate", "__init__.py")
-    for path in (pyproject, module):
+    package = os.path.join(source_dir, "src", "crucible_gate")
+    module = os.path.join(package, "__init__.py")
+    perfboard = os.path.join(package, "perfboard.py")
+    for path in (pyproject, module, perfboard):
         if not os.path.isfile(path):
             raise FileNotFoundError(
                 f"packaged crucible-gate source missing: {os.path.abspath(path)}")
-    return pyproject, module
+    return pyproject, module, perfboard
 
 
 def _gate_project(pyproject: str) -> tuple[str, str]:
@@ -1424,11 +1427,12 @@ def build_gate_wheel(source_dir: str, version: str) -> bytes:
     """The bytes of `crucible_gate-<version>-py3-none-any.whl`, built with
     `zipfile` from the gate source in `source_dir`.
 
-    It holds the module and a dist-info with `METADATA`, `WHEEL` and `RECORD`
+    It holds the package module, the Perfboard Studio capture module and a
+    dist-info with `METADATA`, `WHEEL` and `RECORD`
     (sha256 and size per file), in that fixed order, each with a fixed
     timestamp and mode, so it is byte-reproducible.
     """
-    pyproject, module = _gate_source_files(source_dir)
+    pyproject, module, perfboard = _gate_source_files(source_dir)
     name, requires_python = _gate_project(pyproject)
     dist_info = f"{manifest.GATE_WHEEL_DISTRIBUTION}-{version}.dist-info"
     metadata = ("Metadata-Version: 2.1\n"
@@ -1441,6 +1445,7 @@ def build_gate_wheel(source_dir: str, version: str) -> bytes:
              "Tag: py3-none-any\n")
     members = [
         ("crucible_gate/__init__.py", Path(module).read_bytes()),
+        ("crucible_gate/perfboard.py", Path(perfboard).read_bytes()),
         (f"{dist_info}/METADATA", metadata.encode("utf-8")),
         (f"{dist_info}/WHEEL", wheel.encode("utf-8")),
     ]
