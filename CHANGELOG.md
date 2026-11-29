@@ -54,6 +54,25 @@ Releases before 0.3.0 are described only on GitHub Releases.
   union run (filed only when an `eda-pytest` entry exists, keyed `regression` in `entries[]`), all under
   `regression`, and sums them; `pre-merge-gate` runs each gate entry as its own suite, with `--suites` scoping it and
   `e2e` excluded.
+- **The eda client checks a project's SKiDL netlists with `check`.** A project lists its SKiDL scripts in
+  `[eda] erc` (see "Stack declaration changes"), and `check` runs each one as `<interpreter> <script>`, in the
+  script's own directory, headless and otherwise in the caller's environment, every script run even after one
+  fails. The interpreter is the eda client's own resolver, and it is not probed for pytest. SKiDL's `ERC()` exits 0
+  even when it finds errors, so `check` reads the ERC summary line each script prints: a script fails when it
+  exits non-zero, when its `ERC INFO: <N> errors found while running ERC.` line states N > 0, or when it prints
+  neither that line nor `ERC INFO: No errors or warnings found while running ERC.` (then ERC did not run). The
+  `No errors or warnings found` line reads as 0 errors and 0 warnings, and warnings never fail a script. The
+  envelope carries `erc: [{script, exit, errors, warnings}]`, with `null` where no summary line was found. With
+  `--agent`, every failing script is filed as one compile run in the new `skidl` format, carrying its stderr; a
+  clean check files nothing. The board decodes each `ERC ERROR:` line as an error and each `ERC WARNING:` line as a
+  warning, decodes a crashed script's traceback as the `python` format does, and never stores a `skidl` report as
+  clean: a report with no error line is stored as one error. With no `[eda] erc`, `check` passes, files nothing
+  and warns `check-compiled-nothing`. `pre-merge-gate` now runs `check` first, on every gate, scoped by
+  `--suites` or not: a failing ERC stops it at `stage: check` with the shared step-abort help and warning, and no
+  suite runs; with no `[eda] erc` the gate goes on carrying `check-compiled-nothing`; `--skip-check` skips the
+  stage. A project that declares `[eda] erc` and no eda entry now gates on its check alone; one that declares
+  neither is still refused. A caller's environment may carry `KICAD8_SYMBOL_DIR` into the script, or the script
+  may set it before it imports `skidl`.
 - **An electronics project runs its pytest gates through its own client.** The new `clients/eda-crucible.py`
   (stack `eda`) runs each `[targets."<tier>"]` or `[targets."<tier>/<label>"]` entry with
   `framework = "eda-pytest"` as its own pytest run, in the project's own interpreter (`--python`, then
@@ -185,6 +204,9 @@ The stack declaration schema:
 - **Its vocabulary.** A field's `when` rule for one framework value may now carry `excludes` (fields that framework
   refuses as belonging to the other one) and `refused` (fields it refuses outright) beside `requires`. A path can be
   required to be a file with a given suffix (`{"path": {"is": "file", "suffix": ".py"}}`).
+- **Version 6 adds `[eda] erc`.** `stacks.eda` gains `erc`, a list of at least one existing `.py` file
+  (`{"list": {"min": 1, "items": {"path": {"is": "file", "suffix": ".py"}}}}`), with no default and not
+  required, so every version 5 declaration still reads.
 
 For the rust, arduino and maven stacks (`crucible.toml`):
 
@@ -197,6 +219,9 @@ For the eda stack (`crucible.toml`):
   `framework = "eda-gate"` requires `script` (an existing `.py` file) and `stream = { codec = "crucible-events",
   path = "env:CRUCIBLE_STREAM" }`, and refuses `paths`, `junit`, `console` and `coverage`. An `eda-pytest` entry
   now refuses `script` and `stream`.
+- **`[eda] erc`.** The SKiDL scripts `check` runs: a non-empty list of `.py` paths, relative to the project dir or
+  absolute, each of which must exist. A missing path, a path that is not `.py`, an empty list or a value that is
+  not a list is refused, naming `[eda] erc` and the file.
 
 - **No board field carries ERC, DRC or LVS counts.** A project's gates assert them, and a failing gate's message
   names them; the board files the gate as a test like any other.

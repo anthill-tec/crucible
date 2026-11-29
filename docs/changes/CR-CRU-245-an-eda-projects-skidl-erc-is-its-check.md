@@ -1,6 +1,6 @@
 # CR-CRU-245 — an EDA project's SKiDL ERC is its check, and a failing ERC reaches the board
 
-**Status:** PENDING · revised after gap analysis and user rulings (2026-11-29)
+**Status:** COMPLETED (shipped 2026-11-29 on develop)
 **Type:** feature
 **Priority:** high. P1's CR-PFC-010 gates its netlist's ERC through it.
 **Depends on:** CR-CRU-243
@@ -40,7 +40,9 @@ never-clean guard.
   - it prints neither that line nor `ERC INFO: No errors or warnings found while running ERC.` Then ERC did not run,
     and the check is never shown clean.
 
-  Warnings never fail it. The `No errors or warnings` line is a summary of 0 errors and 0 warnings.
+  Warnings never fail it. The `No errors or warnings` line is a summary of 0 errors and 0 warnings. A script that runs
+  ERC more than once prints one summary per run: it fails when any count line states N > 0, its counts are the sums of
+  its count lines, and the `No errors or warnings` line counts as 0/0 only when no count line is present.
 - **The server decodes a new `skidl` compile format, which is never clean.** Every failing script is filed in it,
   whether ERC found errors or the script crashed.
 - **No board field carries the counts.** The envelope states them.
@@ -89,7 +91,8 @@ In `src/codecs/compile.ts`:
   - neither has `file`, `line` or `code`;
   - no other line is a diagnostic: not `ERC INFO:`, the netlist `INFO:` and `WARNING:` lines, the symbol-dir warnings,
     or the `SyntaxWarning`s.
-- **A report holding a Python traceback** (a script that crashed) is decoded as the `python` format decodes one.
+- **A report holding a Python traceback** (a script that crashed) has its traceback decoded as the `python` format
+  decodes one, beside any `ERC ERROR:`/`ERC WARNING:` diagnostics it also holds.
 - **Never clean:** a report that yields no error diagnostic is stored as one message-only error. Its message is the
   report's `ERC INFO:` lines, or its last non-blank line, so its error count is at least 1.
 - **The hint `skidl`** joins `HINT_ALIASES`. `detectFormat` is unchanged, because the client always sends the hint.
@@ -169,3 +172,28 @@ with its verdict, filing and headless run (3), the gate step and the check-only 
 - Storing the ERC counts on the board.
 - Listing compile formats in health.
 - Loading the project's `.env` into a child.
+
+## Close-out (2026-11-29)
+
+Plan 285.
+
+- **Gap analysis:** a read-only fact pass found two blocking defects. A clean SKiDL ERC prints `No errors or warnings
+  found`, which the spec read as a missing summary; and a crashed script filed as `python` could be stored clean. The
+  user ruled one never-clean `skidl` format for every failing script, optional `--agent`, a headless child that
+  inherits the caller's environment, a check-only gate, schema v6, and 13 points. The spec was locked while Model B and
+  P1 were offline; their findings are owed when they re-register.
+- **Cycle 1064 (§S3):** the board's `skidl` format (bun), on SKiDL 3.0.0 captures written from SKiDL's source.
+- **Cycle 1065 (§S1):** `[eda] erc` in schema v6; the eda client reads or refuses it.
+- **Cycle 1066 (§S2):** the eda `check` verb.
+- **Cycle 1067 (§S4):** the gate's check stage, `--skip-check`, the check-only gate; the census counts `eda check`;
+  the docs.
+- **Cycle 1068, VERIFY:** FAIL on one must-fix: a script running ERC twice could hide an earlier error behind a later
+  clean summary.
+- **Cycle 1069, FIX (the must-fix and user-chosen notes):**
+  - every ERC summary counts;
+  - the gate's check stage runs inside the hermetic wrap and dies with the client;
+  - the erc-only gate's milestone is pinned;
+  - ERC findings are kept beside a traceback;
+  - help text and README wording.
+- **Pre-merge gate (cycle 1069):** 14,577 passed and 0 failed in 25m40s. By suite: bun 5,198, python unit 3,102,
+  python integration 6,277.

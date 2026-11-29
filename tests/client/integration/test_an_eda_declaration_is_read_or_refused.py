@@ -32,6 +32,13 @@ missing `stream`, or one with another codec or path; `paths`, `junit`,
 `console` or `coverage` beside `eda-gate`; and `script` or `stream` beside
 `eda-pytest`.
 
+An eda project may declare `[eda] erc`, a non-empty list of SKiDL scripts,
+each naming an existing `.py` file relative to the project dir or absolute.
+A valid one is read beside the entries (a tier verb runs as before, and runs
+no script); an empty list, a non-list, a non-string item, a missing path, a
+directory or a file that is not `.py` is refused through the `unit` tier verb
+before any POST, naming `[eda] erc` and the file.
+
 The faults are driven through `regression`, which reads every eda entry, so
 the refusal cannot depend on which tier the fault sits in.
 
@@ -430,6 +437,94 @@ class AFaultyEdaGateDeclarationIsRefusedTest(_Declaration):
                      f'paths = ["tests/unit"]\nstream = {GATE_STREAM}\n',
                      '[targets."unit/py"]', "stream",
                      why="an eda-pytest entry carries stream")
+
+
+# The SKiDL script a test's `[eda] erc` names, relative to the project dir, and
+# the text it holds (never run by a tier verb).
+ERC_SCRIPT = "controller-board/board.py"
+ERC_SCRIPT_TEXT = "from skidl import ERC\nERC()\n"
+
+
+class _ErcDeclaration(_Declaration):
+    """A scratch copy holding the SKiDL script `[eda] erc` names."""
+
+    def setUp(self):
+        super().setUp()
+        self.script = self.project.write(ERC_SCRIPT, ERC_SCRIPT_TEXT)
+
+    def declare_erc(self, value):
+        """Declare `[eda] erc = <value>` (a TOML value) in the copy."""
+        self.project.declare(f"[eda]\nerc = {value}\n")
+
+
+class AValidEdaErcIsReadTest(_ErcDeclaration):
+    """A valid `[eda] erc` is read with the rest of the declaration: the
+    `unit` tier verb runs its own entry as before, and runs no ERC script."""
+
+    def assert_unit_runs_as_before(self, why):
+        result = self.drive("unit")
+        where = f"{why}; {diagnostics(result)}"
+        self.assertNotIn(DECLARATION_REFUSED_CODE, result.stderr + result.stdout,
+                         f"[eda] erc is not refused; {where}")
+        axi = envelope(result.stdout)
+        self.assertIsNotNone(axi, f"one TOON envelope on stdout; {where}")
+        self.assertEqual((axi or {}).get("verb"), "unit", where)
+        self.assertTrue(self.project.run_route_posts(),
+                        f"the unit entry's run is opened; {where}")
+        self.assertEqual(len(self.python.pytest_calls()), 1,
+                         f"the unit entry's pytest runs once; {where}")
+        erc_runs = [c["argv"] for c in self.python.calls()
+                    if any("board.py" in str(arg) for arg in c["argv"])]
+        self.assertEqual(erc_runs, [], f"a tier verb runs no ERC script; {where}")
+
+    def test_an_erc_naming_its_script_relative_to_the_project_is_read(self):
+        self.declare_erc(f'["{ERC_SCRIPT}"]')
+        self.assert_unit_runs_as_before("the ERC script is relative")
+
+    def test_an_erc_naming_a_relative_and_an_absolute_script_is_read(self):
+        second = self.project.write("power-board/board.py", ERC_SCRIPT_TEXT)
+        self.assertTrue(os.path.isabs(second))
+        self.declare_erc(f'["{ERC_SCRIPT}", "{second}"]')
+        self.assert_unit_runs_as_before("one ERC script relative, one absolute")
+
+
+class AFaultyEdaErcIsRefusedTest(_ErcDeclaration):
+    """Each refused shape of `[eda] erc` is refused through the `unit` tier
+    verb before any POST, naming `[eda]`, `erc` and the file."""
+
+    def refused(self, value, why):
+        self.declare_erc(value)
+        result = self.drive("unit")
+        words = self.assert_declaration_refused(result, "[eda] `erc`",
+                                                self.project.toml, verb="unit", why=why)
+        self.assertEqual(self.project.posts(), [],
+                         f"refused before any POST; {why}; {diagnostics(result)}")
+        self.assertNotIn("`python`", words, diagnostics(result))
+
+    def test_an_empty_erc_is_refused_naming_erc(self):
+        self.refused("[]", why="erc is an empty list")
+
+    def test_an_erc_that_is_not_a_list_is_refused_naming_erc(self):
+        self.refused(f'"{ERC_SCRIPT}"', why="erc is a string, not a list")
+
+    def test_an_erc_item_that_is_not_a_string_is_refused_naming_erc(self):
+        self.refused("[7]", why="erc holds an integer")
+
+    def test_an_erc_script_that_does_not_exist_is_refused_naming_erc(self):
+        self.refused('["controller-board/absent.py"]',
+                     why="controller-board/absent.py does not exist")
+
+    def test_an_erc_script_that_is_a_directory_is_refused_naming_erc(self):
+        self.assertTrue(os.path.isdir(self.project.path("gates")))
+        self.refused('["gates"]', why="gates is a directory")
+
+    def test_an_erc_script_that_is_not_a_py_file_is_refused_naming_erc(self):
+        self.assertTrue(os.path.isfile(self.project.path("pytest.ini")))
+        self.refused('["pytest.ini"]', why="pytest.ini is a file but not .py")
+
+    def test_a_faulty_script_beside_a_valid_one_is_refused_naming_erc(self):
+        self.refused(f'["{ERC_SCRIPT}", "pytest.ini"]',
+                     why="the second ERC script is not .py")
 
 
 if __name__ == "__main__":

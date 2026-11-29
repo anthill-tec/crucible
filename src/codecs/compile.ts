@@ -4,6 +4,9 @@
 // Never rejects: unrecognized input falls back to format "raw"; so does a gcc report
 // holding no error diagnostic, so a failed build is never shown as clean. A go report
 // holding no positioned diagnostic is one message-only error, for the same reason.
+// A skidl report (a SKiDL netlist script's stderr) reads its ERC ERROR / ERC WARNING lines,
+// decodes a crashed script's traceback as python does (beside those ERC lines), and is
+// never clean: with no error diagnostic it is one message-only error.
 
 export interface CompileDiagnostic {
   file?: string;
@@ -42,6 +45,7 @@ const HINT_ALIASES: Record<string, string> = {
   clippy: "clippy",
   "go vet": "go",
   "clang-tidy": "gcc",
+  skidl: "skidl",
 };
 
 const RUSTC_HEAD = /^(error|warning)(?:\[(E\d+)\])?:\s*(.*)$/;
@@ -87,6 +91,9 @@ const GO_TOOL_LINE = /^go: /;
 const GO_TOO_MANY = "too many errors";
 // Lines that are never a go diagnostic: package headers, `go:` lines, the test compile's status lines.
 const GO_NOT_DIAGNOSTIC = /^(?:# |go: |(?:ok|\?|FAIL)(?:\s|$))/;
+// SKiDL's ERC lines; every other line (ERC INFO, the netlist's INFO / WARNING) is not a diagnostic.
+const SKIDL_ERC = /^ERC (ERROR|WARNING): (.*)$/;
+const SKIDL_ERC_INFO = /^ERC INFO:/;
 
 export function detectFormat(errors: string, hint?: string): string {
   if (hint !== undefined) {
@@ -335,6 +342,30 @@ function goMessageOnly(lines: string[]): CompileDiagnostic {
   return { message, level: "error" };
 }
 
+function parseSkidl(lines: string[]): CompileDiagnostic[] {
+  const diagnostics: CompileDiagnostic[] = [];
+  for (const line of lines) {
+    const match = line.match(SKIDL_ERC);
+    if (!match) continue;
+    diagnostics.push({ message: match[2] ?? "", level: match[1] === "ERROR" ? "error" : "warning" });
+  }
+  return diagnostics;
+}
+
+/**
+ * A skidl report with no error diagnostic: one error whose message is the report's
+ * ERC INFO lines, or its last non-blank line when it holds none.
+ */
+function skidlMessageOnly(lines: string[]): CompileDiagnostic {
+  const info = lines.filter((line) => SKIDL_ERC_INFO.test(line));
+  if (info.length > 0) return { message: info.join("\n"), level: "error" };
+  let message = "";
+  for (const line of lines) {
+    if (line.trim() !== "") message = line;
+  }
+  return { message, level: "error" };
+}
+
 /** Counts from conventional markers for unstructured ("raw") input. */
 function rawCounts(errors: string): { errorCount: number; warningCount: number } {
   return {
@@ -409,6 +440,16 @@ export function parseCompile(
           diagnostics = [goMessageOnly(lines)];
         }
         break;
+      case "skidl": {
+        // A crashed script's traceback decodes as python decodes it, kept beside the
+        // ERC findings printed before the crash.
+        diagnostics = [...parseSkidl(lines), ...parsePython(lines)];
+        // A skidl report is never shown as clean.
+        if (!diagnostics.some((d) => d.level === "error")) {
+          diagnostics.push(skidlMessageOnly(lines));
+        }
+        break;
+      }
       default:
         return rawReport(errors);
     }

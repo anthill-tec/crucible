@@ -1,0 +1,10 @@
+WARNING: KICAD8_SYMBOL_DIR environment variable is missing, so the default KiCad symbol libraries won't be searched. @ [/home/user/hardware/controller-board/board.py:12=>/home/user/hardware/controller-board/board.py:12]
+INFO: 1 warnings found while generating netlist.
+INFO: 0 errors found while generating netlist.
+
+ERC WARNING: Unconnected pin: INPUT pin 3/EN of AP2112K-3.3/U2.
+ERC WARNING: Only one pin (PASSIVE pin 1/~ of R/R7) attached to net N$12.
+ERC WARNING: No drivers for net I2C_SDA.
+ERC INFO: 3 warnings found while running ERC.
+ERC INFO: 0 errors found while running ERC.
+

@@ -36,7 +36,13 @@ check is driven with entries generated from
     wrong `script`, a missing or wrong `stream`, and `paths`, `junit`,
     `console` or `coverage` beside `eda-gate` are refused naming the field;
     `script` or `stream` beside `eda-pytest` is refused; and rust, arduino and
-    maven skip a complete `eda-gate` entry beside their own.
+    maven skip a complete `eda-gate` entry beside their own;
+  - eda's `[eda] erc`, through the list form whose items name an existing
+    `.py` file: each generated list is accepted, and a list naming a
+    relative and an absolute script; a non-list, an empty list, a non-string
+    item, a missing path, a directory and a file that is not `.py` are
+    refused naming `[eda] erc` and the file; `[eda] python` and the eda
+    entries are read beside it as before.
 
 No board is touched. The seams are a temporary project dir holding
 `crucible.toml` or `package.json`, and the clients' own checks, loaded by file
@@ -69,6 +75,7 @@ from tests.client.declaration_schema_harness import (
     FIXTURE_FILE,
     FIXTURE_NODE,
     MISSING_PATH,
+    NOT_A_PATH,
     READER_KEYS,
     REFUSED,
     SAMPLE_CODEC,
@@ -78,6 +85,7 @@ from tests.client.declaration_schema_harness import (
     UNDECLARED,
     UNLISTED_FIELD,
     UNPARSEABLE_TOML,
+    WRONG_VALUE,
     candidate_entries,
     client,
     complete_entries,
@@ -1230,6 +1238,119 @@ class TheEdaPythonTableAgreesWithTheSchemaTest(_AgreementCase):
                          variable)
         self.assertEqual(resolve(SimpleNamespace(python=flag), self.project, declaration),
                          flag)
+
+
+class TheEdaErcTableAgreesWithTheSchemaTest(_AgreementCase):
+    """`[eda] erc`: a non-empty list of SKiDL scripts, each naming an existing
+    `.py` file relative to the project dir or absolute. Its values are
+    generated from the schema's eda table and judged by eda's own reader;
+    every other check of the declaration holds beside it as before."""
+
+    #: A second script the project holds beside the path fixture, named by
+    #: its absolute path.
+    SECOND_SCRIPT = os.path.join("boards", "controller", "board.py")
+
+    def setUp(self):
+        super().setUp()
+        self.eda = client("eda")
+        self.project = new_project(self)
+
+    def erc(self):
+        """The `erc` field the schema's eda table states."""
+        self.entry_desc("eda")
+        fields = self.schema["stacks"]["eda"]["stack_table"]["fields"]
+        self.assertIn("erc", fields, "the schema's eda table states no `erc` field")
+        return fields["erc"]
+
+    def toml_path(self):
+        return os.path.join(self.project, "crucible.toml")
+
+    def declaration(self, text):
+        """eda's declaration of `text` beside the path fixture; a refusal
+        propagates."""
+        write_path_fixture(self.project)
+        write_toml(self.project, text)
+        return self.eda._read_declaration(self.project)
+
+    def accepted(self, text):
+        """eda's declaration of `text`, which it must accept: a refusal fails
+        the test, naming it."""
+        try:
+            return self.declaration(text)
+        except declaration_refused("eda") as refusal:
+            raise self.failureException(
+                f"eda refuses {text!r}: {refusal}") from refusal
+
+    def refusal(self, text):
+        with self.assertRaises(declaration_refused("eda")) as caught:
+            self.declaration(text)
+        return str(caught.exception)
+
+    def assert_erc_refused(self, value):
+        """eda refuses `[eda] erc = <value>`, naming the table, the field and
+        the file -- never `python`."""
+        message = self.refusal(f"[eda]\nerc = {toml_value(value)}\n")
+        self.assertIn("[eda] `erc`", message)
+        self.assertIn(self.toml_path(), message)
+        self.assertNotIn("`python`", message)
+
+    def test_each_generated_erc_is_accepted(self):
+        erc = self.erc()
+        samples = sample_values(erc)
+        self.assertEqual(samples, [[FIXTURE_FILE]])
+        for value in samples:
+            with self.subTest(accepted=value):
+                self.assertTrue(value_ok(erc, value))
+                declared = self.accepted(f"[eda]\nerc = {toml_value(value)}\n")
+                self.assertEqual(declared.entries, ())
+                self.assertIsNone(declared.python)
+
+    def test_a_relative_and_an_absolute_py_script_together_are_accepted(self):
+        self.erc()
+        write_path_fixture(self.project)
+        absolute = os.path.join(self.project, self.SECOND_SCRIPT)
+        Path(absolute).parent.mkdir(parents=True)
+        Path(absolute).write_text("print('erc')\n", encoding="utf-8")
+        self.assertTrue(os.path.isabs(absolute))
+        declared = self.accepted(f"[eda]\nerc = {toml_value([FIXTURE_FILE, absolute])}\n")
+        self.assertEqual(declared.entries, ())
+        self.assertIsNone(declared.python)
+
+    def test_each_generated_wrong_erc_is_refused_naming_the_table_the_field_and_the_file(self):
+        erc = self.erc()
+        wrong = wrong_values(erc)
+        # A non-list, an empty list, a non-string item, a missing path, a
+        # directory and a file that is not `.py` are each generated.
+        for value in (WRONG_VALUE, [], [NOT_A_PATH], [MISSING_PATH], [FIXTURE_DIR],
+                      [FIXTURE_EXECUTABLE]):
+            self.assertIn(value, wrong)
+        for value in wrong:
+            with self.subTest(refused=value):
+                self.assertFalse(value_ok(erc, value))
+                self.assert_erc_refused(value)
+
+    def test_an_absolute_erc_path_that_is_missing_or_not_py_is_refused(self):
+        self.erc()
+        for rel in (MISSING_PATH, FIXTURE_EXECUTABLE, FIXTURE_DIR):
+            with self.subTest(absolute=rel):
+                self.assert_erc_refused([os.path.join(self.project, rel)])
+
+    def test_a_valid_erc_leaves_python_checked_as_before(self):
+        self.erc()
+        erc = f"erc = {toml_value([FIXTURE_FILE])}\n"
+        declared = self.accepted(f'[eda]\npython = "{FIXTURE_EXECUTABLE}"\n{erc}')
+        self.assertEqual(declared.python, os.path.join(self.project, FIXTURE_EXECUTABLE))
+        message = self.refusal(f'[eda]\npython = "{FIXTURE_FILE}"\n{erc}')
+        self.assertIn("[eda] `python`", message)
+        self.assertNotIn("`erc`", message)
+
+    def test_a_valid_erc_leaves_the_eda_entries_read_as_before(self):
+        self.erc()
+        declared = self.accepted(
+            f'[targets."unit"]\nframework = "eda-pytest"\npaths = ["{FIXTURE_DIR}"]\n\n'
+            f"[eda]\nerc = {toml_value([FIXTURE_FILE])}\n")
+        self.assertEqual([(e.key, e.tier, e.paths) for e in declared.entries],
+                         [("unit", "unit", (FIXTURE_DIR,))])
 
 
 if __name__ == "__main__":

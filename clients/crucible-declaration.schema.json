@@ -1,5 +1,5 @@
 {
-  "version": 5,
+  "version": 6,
   "description": "Crucible's stack declaration: how each stack declares how its tests run. A plain JSON descriptor, readable with any runtime's standard library; it is not a JSON Schema and no JSON Schema validator reads it. Under each stack: `location` names the file and table its declaration lives in; `entry` describes one declared target (null where the stack reads no target entry); `fields` lists each field with the `values` it may take, its `default` and whether it is `required`. A `values` is a list of the exact values, a {\"pattern\": [...]} of templates in which <NAME> stands for any non-blank name, a {\"board-listed\": \"codecs.<kind>\"} codec name the board must list at run time, a {\"path\": {\"holds\": \"<file>\"}} directory that must hold that file, a {\"list\": {\"min\": <n>, \"items\": <values>}} list of at least `min` items each of the `items` form, a {\"path\": {\"exists\": true, \"node_id\": \"::\"}} path, relative to the project dir or absolute, that `exists`, optionally followed by the `node_id` separator and a node id, where the part before it must exist, a {\"path\": {\"is\": \"executable\"}} path, relative to the project dir or absolute, naming an `executable` file, or a {\"path\": {\"is\": \"file\", \"suffix\": \".py\"}} path, relative to the project dir or absolute, naming an existing file whose name ends with the `suffix`. A `key` may carry `tiers`, the allowed first segment, and `label`: \"non-empty\", meaning the /<label> part, when present, is non-empty. An entry's `frameworkless`: \"skipped\" means the reader skips an entry with no framework; an entry that omits it reads such an entry as rust's. `requires` names a field that must be present (true) or must hold one of the listed values; `excludes` names the fields that may not appear beside it; `when` is a rule for one value, and may carry `requires`, `excludes` (listed fields that may not appear when the field holds that value) and `refused` (unlisted fields that may not appear when it does). An `open` entry accepts fields it does not list; `refused` names the fields it never accepts.",
   "stacks": {
     "bun": {
@@ -300,6 +300,12 @@
             "default": null,
             "required": false,
             "overridden_by": "--python, then $EDA_CRUCIBLE_PYTHON"
+          },
+          "erc": {
+            "description": "the SKiDL scripts whose electrical rules check is the project's check, each a .py file relative to the project dir or absolute; a tier verb never runs them",
+            "values": {"list": {"min": 1, "items": {"path": {"is": "file", "suffix": ".py"}}}},
+            "default": null,
+            "required": false
           }
         },
         "shape": {"table_not_a_table": "refused", "file_does_not_parse": "refused"}
