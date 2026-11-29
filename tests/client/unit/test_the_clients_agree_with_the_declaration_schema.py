@@ -42,7 +42,19 @@ check is driven with entries generated from
     relative and an absolute script; a non-list, an empty list, a non-string
     item, a missing path, a directory and a file that is not `.py` are
     refused naming `[eda] erc` and the file; `[eda] python` and the eda
-    entries are read beside it as before.
+    entries are read beside it as before;
+  - eda's third framework, `eda-perfboard`, through the vocabulary that
+    states it (a path naming a `.perf` file, a path naming a directory that
+    may not exist yet, a positive number): a complete entry (`document`,
+    `results`, `height_limit_mm`) is read, the document relative or
+    absolute, the results directory absent, the height limit present or not;
+    a missing `document` or `results`, a document that is missing, a
+    directory or not `.perf`, a zero, negative or non-numeric
+    `height_limit_mm`, and `paths`, `stream`, `script`, `junit`, `console`
+    or `coverage` beside `eda-perfboard` are refused naming the field;
+    `document`, `results` or `height_limit_mm` beside `eda-pytest` or
+    `eda-gate` is refused; and rust, arduino and maven skip a complete
+    `eda-perfboard` entry beside their own.
 
 No board is touched. The seams are a temporary project dir holding
 `crucible.toml` or `package.json`, and the clients' own checks, loaded by file
@@ -74,6 +86,8 @@ from tests.client.declaration_schema_harness import (
     FIXTURE_EXECUTABLE,
     FIXTURE_FILE,
     FIXTURE_NODE,
+    FIXTURE_PERF,
+    FIXTURE_RESULTS,
     MISSING_PATH,
     NOT_A_PATH,
     READER_KEYS,
@@ -85,6 +99,7 @@ from tests.client.declaration_schema_harness import (
     UNDECLARED,
     UNLISTED_FIELD,
     UNPARSEABLE_TOML,
+    WRONG_NUMBERS,
     WRONG_VALUE,
     candidate_entries,
     client,
@@ -126,13 +141,20 @@ PER_KEY_READERS = ("rust", "arduino", "maven")
 # The key eda's entry sits under beside another reader's own entry.
 EDA_BESIDE_KEY = f"integration/{SAMPLE_LABEL}"
 
-# eda's two frameworks, in the order the schema reserves them.
-EDA_FRAMEWORKS = ["eda-pytest", "eda-gate"]
+# eda's three frameworks, in the order the schema reserves them.
+EDA_FRAMEWORKS = ["eda-pytest", "eda-gate", "eda-perfboard"]
 # The one stream an `eda-gate` entry declares, as arduino's declared stream.
 GATE_STREAM = {"codec": "crucible-events", "path": "env:CRUCIBLE_STREAM"}
 # The complete `eda-gate` entry the schema generates: a `.py` script that
 # exists in the path fixture, and the stream.
 GATE_ENTRY = {"framework": "eda-gate", "script": FIXTURE_FILE, "stream": GATE_STREAM}
+# A complete `eda-perfboard` entry: the path fixture's `.perf` document, a
+# results directory the fixture never lays down, and a height limit.
+PERFBOARD_ENTRY = {"framework": "eda-perfboard", "document": FIXTURE_PERF,
+                   "results": FIXTURE_RESULTS, "height_limit_mm": 20}
+# The fields only an `eda-perfboard` entry takes, each at a valid value.
+PERFBOARD_FIELDS = {"document": FIXTURE_PERF, "results": FIXTURE_RESULTS,
+                    "height_limit_mm": 20}
 
 _CLIENT_ENV = ("BUN_CRUCIBLE_PACKAGE_DIR", "BUN_CRUCIBLE_PROJECT_DIR",
                "MVN_CRUCIBLE_PROJECT_DIR", "PY_CRUCIBLE_PYTHON",
@@ -415,6 +437,25 @@ class TheTargetsReadersSkipEveryOtherStacksCompleteEntryTest(_AgreementCase):
                 self.assertEqual(reader_verdict(reader, project, READER_KEYS[reader]),
                                  ACCEPTED)
 
+    def test_rust_arduino_and_maven_skip_a_complete_eda_perfboard_entry_beside_their_own(self):
+        project = new_project(self)
+        self.assertIn("eda-perfboard", self.schema["reserved_frameworks"].get("eda", []),
+                      "the schema reserves no eda-perfboard for eda")
+        perfboard_entries = complete_entries(self.schema, "eda", "eda-perfboard")
+        self.assertIn(PERFBOARD_ENTRY, perfboard_entries)
+        for reader in PER_KEY_READERS:
+            own = complete_entries(self.schema, reader)[0]
+            for entry in perfboard_entries:
+                with self.subTest(reader=reader, entry=_short(entry)):
+                    write_path_fixture(project)
+                    write_targets_entries(project, {READER_KEYS[reader]: own,
+                                                    EDA_BESIDE_KEY: entry})
+                    self.assertEqual(schema_verdict(self.schema, reader, entry), SKIPPED)
+                    self.assertEqual(reader_verdict(reader, project, EDA_BESIDE_KEY),
+                                     SKIP_OUTCOME[reader])
+                    self.assertEqual(reader_verdict(reader, project, READER_KEYS[reader]),
+                                     ACCEPTED)
+
     def test_rust_skips_a_complete_maven_entry_carrying_console_rather_than_refusing_it(self):
         project = new_project(self)
         maven_entries = complete_entries(self.schema, "maven", "surefire")
@@ -484,6 +525,14 @@ class EachReadersSkipSetIsTheOtherStacksReservedFrameworksTest(_AgreementCase):
             with self.subTest(reader=reader):
                 self.assertIn("eda-gate", client(reader)._OTHER_STACKS_FRAMEWORKS)
         self.assertNotIn("eda-gate", client("eda")._OTHER_STACKS_FRAMEWORKS)
+
+    def test_rust_arduino_and_maven_each_skip_eda_perfboard(self):
+        self.assertEqual(self.schema.get("reserved_frameworks", {}).get("eda"),
+                         EDA_FRAMEWORKS)
+        for reader in PER_KEY_READERS:
+            with self.subTest(reader=reader):
+                self.assertIn("eda-perfboard", client(reader)._OTHER_STACKS_FRAMEWORKS)
+        self.assertNotIn("eda-perfboard", client("eda")._OTHER_STACKS_FRAMEWORKS)
 
 
 class AFrameworklessEntryIsRustsTest(_AgreementCase):
@@ -1146,10 +1195,12 @@ class TheEdaGateEntryAgreesWithTheSchemaTest(_AgreementCase):
 
     def test_paths_junit_console_or_coverage_beside_eda_gate_is_refused_naming_it(self):
         forbidden = when_forbidden(self.rule("eda-gate"))
-        self.assertEqual(sorted(forbidden), ["console", "coverage", "junit", "paths"])
+        self.assertEqual(sorted(forbidden), ["console", "coverage", "document",
+                                             "height_limit_mm", "junit", "paths",
+                                             "results"])
         values = {"paths": [FIXTURE_DIR], "junit": "flag", "console": SAMPLE_CODEC,
                   "coverage": "lcov"}
-        for field in forbidden:
+        for field in values:
             with self.subTest(field=field):
                 self.assert_refused_naming({**GATE_ENTRY, field: values[field]}, field)
 
@@ -1157,7 +1208,7 @@ class TheEdaGateEntryAgreesWithTheSchemaTest(_AgreementCase):
         pytest_entry = complete_entries(self.schema, "eda", "eda-pytest")[0]
         self.assertEqual(self.rule("eda-pytest").get("requires"), {"paths": True})
         self.assertEqual(sorted(when_forbidden(self.rule("eda-pytest"))),
-                         ["script", "stream"])
+                         ["document", "height_limit_mm", "results", "script", "stream"])
         for field, value in (("script", FIXTURE_FILE), ("stream", GATE_STREAM)):
             with self.subTest(field=field):
                 self.assert_refused_naming({**pytest_entry, field: value}, field)
@@ -1165,6 +1216,188 @@ class TheEdaGateEntryAgreesWithTheSchemaTest(_AgreementCase):
     def test_an_eda_pytest_entry_still_needs_its_paths(self):
         self.assertIs(self.entry_desc("eda")["fields"]["paths"]["required"], False)
         self.assert_refused_naming({"framework": "eda-pytest"}, "paths")
+
+
+class TheEdaPerfboardEntryAgreesWithTheSchemaTest(_AgreementCase):
+    """eda's `eda-perfboard` entry: a `document` naming an existing `.perf`
+    file, a `results` directory that may not exist yet and an optional
+    positive `height_limit_mm`, driven through the framework's `when` rules,
+    the `.perf` file path form, the directory-that-may-not-exist form and the
+    positive-number form, against the path fixture."""
+
+    KEY = "module/layout"
+
+    def setUp(self):
+        super().setUp()
+        self.eda = client("eda")
+        self.project = new_project(self)
+
+    def rule(self, framework):
+        """The `when` rule eda's `framework` field states for `framework`."""
+        when = self.entry_desc("eda")["fields"]["framework"].get("when") or {}
+        self.assertIn(framework, when, f"the framework field states no rule for {framework}")
+        return when[framework]
+
+    def field_desc(self, name):
+        fields = self.entry_desc("eda")["fields"]
+        self.assertIn(name, fields, f"the eda entry lists no `{name}` field")
+        return fields[name]
+
+    def declare(self, entry, key=None):
+        """eda's declaration of `entry` under `key`, beside the path fixture;
+        a refusal propagates."""
+        write_path_fixture(self.project)
+        write_targets_toml(self.project, key or self.KEY, entry)
+        return self.eda._read_declaration(self.project)
+
+    def assert_read_as_perfboard(self, entry):
+        """The schema accepts `entry`, and eda reads it as the one
+        `eda-perfboard` entry under the key, creating no results directory."""
+        self.rule("eda-perfboard")
+        self.assertEqual(schema_verdict(self.schema, "eda", entry), ACCEPTED)
+        try:
+            declared = self.declare(entry).entries
+        except declaration_refused("eda") as refusal:
+            raise self.failureException(
+                f"eda refuses the entry {entry!r}: {refusal}") from refusal
+        self.assertEqual([(e.key, e.tier, e.label, e.framework) for e in declared],
+                         [(self.KEY, "module", "layout", "eda-perfboard")])
+        self.assertFalse(os.path.exists(os.path.join(self.project, FIXTURE_RESULTS)),
+                         "reading the declaration creates no results directory")
+
+    def assert_refused_naming(self, entry, field):
+        """The schema refuses `entry`, and eda refuses it naming the table,
+        `field` and the file -- never the framework."""
+        self.assertEqual(schema_verdict(self.schema, "eda", entry), REFUSED)
+        with self.assertRaises(declaration_refused("eda")) as caught:
+            self.declare(entry)
+        message = str(caught.exception)
+        self.assertIn(f'[targets."{self.KEY}"] `{field}`', message)
+        self.assertIn(os.path.join(self.project, "crucible.toml"), message)
+        self.assertNotIn("`framework`", message)
+        return message
+
+    def test_the_complete_perfboard_entries_are_generated_and_each_read_under_its_key(self):
+        self.rule("eda-perfboard")
+        entries = complete_entries(self.schema, "eda", "eda-perfboard")
+        expected = [{"framework": "eda-perfboard", "document": FIXTURE_PERF,
+                     "results": results, "height_limit_mm": height}
+                    for results in (FIXTURE_RESULTS, FIXTURE_DIR) for height in (20, 13.5)]
+        self.assertCountEqual(entries, expected)
+        for entry in entries:
+            with self.subTest(entry=_short(entry)):
+                self.assert_read_as_perfboard(entry)
+
+    def test_an_entry_without_a_height_limit_is_read(self):
+        self.assertIs(self.field_desc("height_limit_mm")["required"], False)
+        entry = {k: v for k, v in PERFBOARD_ENTRY.items() if k != "height_limit_mm"}
+        self.assert_read_as_perfboard(entry)
+
+    def test_a_document_and_results_named_by_absolute_paths_are_read(self):
+        document = os.path.join(self.project, FIXTURE_PERF)
+        results = os.path.join(self.project, "captures", "layout-results")
+        self.assertTrue(os.path.isabs(document) and os.path.isabs(results))
+        self.assert_read_as_perfboard({**PERFBOARD_ENTRY, "document": document,
+                                       "results": results})
+        self.assertFalse(os.path.exists(results), "an absolute results dir is never created")
+
+    def test_the_document_names_an_existing_perf_file(self):
+        document = self.field_desc("document")
+        self.assertEqual(document["values"], {"path": {"is": "file", "suffix": ".perf"}})
+        self.assertEqual(sample_values(document), [FIXTURE_PERF])
+        self.assertTrue(value_ok(document, FIXTURE_PERF))
+
+    def test_the_results_names_a_directory_that_may_not_exist(self):
+        results = self.field_desc("results")
+        self.assertEqual(results["values"],
+                         {"path": {"is": "directory", "exists": "optional"}})
+        self.assertEqual(sample_values(results), [FIXTURE_RESULTS, FIXTURE_DIR])
+        for value in sample_values(results):
+            with self.subTest(results=value):
+                self.assert_read_as_perfboard({**PERFBOARD_ENTRY, "results": value})
+
+    def test_a_positive_integer_or_float_height_limit_is_read(self):
+        height = self.field_desc("height_limit_mm")
+        self.assertEqual(height["values"], {"number": {"above": 0}})
+        self.assertEqual(sample_values(height), [20, 13.5])
+        for value in sample_values(height):
+            with self.subTest(height_limit_mm=value):
+                self.assert_read_as_perfboard({**PERFBOARD_ENTRY, "height_limit_mm": value})
+
+    def test_a_missing_document_or_results_is_refused_naming_it(self):
+        self.assertEqual(self.rule("eda-perfboard").get("requires"),
+                         {"document": True, "results": True})
+        for field in ("document", "results"):
+            with self.subTest(field=field):
+                entry = {k: v for k, v in PERFBOARD_ENTRY.items() if k != field}
+                self.assert_refused_naming(entry, field)
+
+    def test_a_document_that_is_missing_a_directory_or_not_perf_is_refused_naming_document(self):
+        document = self.field_desc("document")
+        wrong = wrong_values(document)
+        for value in (MISSING_PATH, FIXTURE_DIR, FIXTURE_FILE, FIXTURE_EXECUTABLE, "",
+                      NOT_A_PATH):
+            self.assertIn(value, wrong)
+        missing_perf = "layout/absent.perf"
+        for value in [*wrong, missing_perf, os.path.join(self.project, missing_perf)]:
+            with self.subTest(document=value):
+                self.assertFalse(value_ok(document, value))
+                self.assert_refused_naming({**PERFBOARD_ENTRY, "document": value}, "document")
+
+    def test_a_results_that_is_not_a_path_is_refused_naming_results(self):
+        results = self.field_desc("results")
+        self.assertEqual(wrong_values(results), [NOT_A_PATH])
+        self.assertFalse(value_ok(results, NOT_A_PATH))
+        self.assert_refused_naming({**PERFBOARD_ENTRY, "results": NOT_A_PATH}, "results")
+
+    def test_a_zero_negative_or_non_numeric_height_limit_is_refused_naming_it(self):
+        height = self.field_desc("height_limit_mm")
+        self.assertEqual(wrong_values(height), list(WRONG_NUMBERS))
+        for value in WRONG_NUMBERS:
+            with self.subTest(height_limit_mm=value):
+                self.assertFalse(value_ok(height, value))
+                self.assert_refused_naming({**PERFBOARD_ENTRY, "height_limit_mm": value},
+                                           "height_limit_mm")
+
+    def test_paths_stream_script_junit_console_or_coverage_beside_eda_perfboard_is_refused(self):
+        forbidden = when_forbidden(self.rule("eda-perfboard"))
+        self.assertEqual(sorted(forbidden),
+                         ["console", "coverage", "junit", "paths", "script", "stream"])
+        values = {"paths": [FIXTURE_DIR], "stream": GATE_STREAM, "script": FIXTURE_FILE,
+                  "junit": "flag", "console": SAMPLE_CODEC, "coverage": "lcov"}
+        for field in forbidden:
+            with self.subTest(field=field):
+                self.assert_refused_naming({**PERFBOARD_ENTRY, field: values[field]}, field)
+
+    def test_document_results_or_height_limit_beside_eda_pytest_is_refused_naming_it(self):
+        pytest_entry = complete_entries(self.schema, "eda", "eda-pytest")[0]
+        for field, value in PERFBOARD_FIELDS.items():
+            with self.subTest(field=field):
+                self.assertIn(field, when_forbidden(self.rule("eda-pytest")))
+                self.assert_refused_naming({**pytest_entry, field: value}, field)
+
+    def test_document_results_or_height_limit_beside_eda_gate_is_refused_naming_it(self):
+        for field, value in PERFBOARD_FIELDS.items():
+            with self.subTest(field=field):
+                self.assertIn(field, when_forbidden(self.rule("eda-gate")))
+                self.assert_refused_naming({**GATE_ENTRY, field: value}, field)
+
+    def test_a_perfboard_entry_leaves_the_pytest_and_gate_entries_read_as_before(self):
+        self.rule("eda-perfboard")
+        pytest_entry = complete_entries(self.schema, "eda", "eda-pytest")[0]
+        write_path_fixture(self.project)
+        write_targets_entries(self.project, {"unit": pytest_entry,
+                                             "integration/net": GATE_ENTRY,
+                                             self.KEY: PERFBOARD_ENTRY})
+        try:
+            declared = self.eda._read_declaration(self.project).entries
+        except declaration_refused("eda") as refusal:
+            raise self.failureException(f"eda refuses the declaration: {refusal}") from refusal
+        self.assertEqual([(e.key, e.framework) for e in declared],
+                         [("integration/net", "eda-gate"), (self.KEY, "eda-perfboard"),
+                          ("unit", "eda-pytest")])
+        self.assertEqual(declared[2].paths, tuple(pytest_entry["paths"]))
+        self.assertEqual(declared[0].script, os.path.join(self.project, FIXTURE_FILE))
 
 
 class TheEdaPythonTableAgreesWithTheSchemaTest(_AgreementCase):

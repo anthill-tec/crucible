@@ -39,6 +39,19 @@ no script); an empty list, a non-list, a non-string item, a missing path, a
 directory or a file that is not `.py` is refused through the `unit` tier verb
 before any POST, naming `[eda] erc` and the file.
 
+An eda entry may instead name the framework "eda-perfboard": its `document`
+names an existing `.perf` file and its `results` a directory that may not
+exist yet, each relative to the project dir or absolute, and it may carry a
+positive `height_limit_mm`. Such an entry is read beside the others (a tier
+verb over another tier runs as before, and no results directory is made);
+refused through `regression` before any POST, naming the table, the field
+and the file: a missing `document` or `results`; a `document` that does not
+exist, is a directory or is not `.perf`; a `results` that is not a path; a
+zero, negative or non-numeric `height_limit_mm`; `paths`, `stream`,
+`script`, `junit`, `console` or `coverage` beside `eda-perfboard`; and
+`document`, `results` or `height_limit_mm` beside `eda-pytest` or
+`eda-gate`.
+
 The faults are driven through `regression`, which reads every eda entry, so
 the refusal cannot depend on which tier the fault sits in.
 
@@ -53,6 +66,7 @@ Invocation:
 """
 
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -73,6 +87,7 @@ from tests.client.eda_project_harness import (
     said,
     scratch,
 )
+from tests.client.live_run_harness import REPO_ROOT
 
 
 class _Declaration(unittest.TestCase):
@@ -525,6 +540,196 @@ class AFaultyEdaErcIsRefusedTest(_ErcDeclaration):
     def test_a_faulty_script_beside_a_valid_one_is_refused_naming_erc(self):
         self.refused(f'["{ERC_SCRIPT}", "pytest.ini"]',
                      why="the second ERC script is not .py")
+
+
+# The Perfboard Studio document an `eda-perfboard` entry names, relative to the
+# project dir (each copy holds the committed perfboard fixture there), and the
+# results directory beside it, which no test lays down.
+PERF_DOCUMENT = "layout/led_board.perf"
+PERF_RESULTS = "layout/results"
+PERFBOARD_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "perfboard" / "led_board.perf"
+PERFBOARD_KEY = "module/layout"
+PERFBOARD_TABLE = f'[targets."{PERFBOARD_KEY}"]'
+
+
+def perfboard_entry(document: str | None = f'"{PERF_DOCUMENT}"',
+                    results: str | None = f'"{PERF_RESULTS}"', key=PERFBOARD_KEY, **extra):
+    """An `eda-perfboard` entry's TOML under `key`; `document` or `results`
+    None leaves it out, and each of `extra` is added as `name = <TOML
+    value>`."""
+    lines = [f'[targets."{key}"]', 'framework = "eda-perfboard"']
+    if document is not None:
+        lines.append(f"document = {document}")
+    if results is not None:
+        lines.append(f"results = {results}")
+    lines += [f"{name} = {value}" for name, value in extra.items()]
+    return "\n".join(lines) + "\n"
+
+
+class _PerfboardDeclaration(_Declaration):
+    """A scratch copy holding the perfboard fixture's `.perf` document."""
+
+    def setUp(self):
+        super().setUp()
+        self.document = self.project.path(PERF_DOCUMENT)
+        os.makedirs(os.path.dirname(self.document), exist_ok=True)
+        shutil.copyfile(PERFBOARD_FIXTURE, self.document)
+
+
+class AnEdaPerfboardEntryIsReadTest(_PerfboardDeclaration):
+    """A complete `eda-perfboard` entry in another tier is read with the rest
+    of the declaration: the `unit` tier verb runs its own entry as before,
+    and no results directory is made."""
+
+    def assert_unit_runs_beside(self, entry, results, why):
+        self.project.declare(entry)
+        result = self.drive("unit")
+        where = f"{why}; {diagnostics(result)}"
+        self.assertNotIn(DECLARATION_REFUSED_CODE, result.stderr + result.stdout,
+                         f"the eda-perfboard entry is not refused; {where}")
+        axi = envelope(result.stdout)
+        self.assertIsNotNone(axi, f"one TOON envelope on stdout; {where}")
+        self.assertEqual((axi or {}).get("verb"), "unit", where)
+        self.assertIs((axi or {}).get("ok"), True, where)
+        self.assertTrue(self.project.run_route_posts(),
+                        f"the unit entry's run is opened; {where}")
+        self.assertEqual(len(self.python.pytest_calls()), 1,
+                         f"the unit entry's pytest runs once; {where}")
+        self.assertFalse(os.path.exists(results),
+                         f"no results directory is made at {results}; {where}")
+
+    def test_a_perfboard_entry_with_a_relative_document_and_a_height_limit_is_read(self):
+        self.assert_unit_runs_beside(perfboard_entry(height_limit_mm="20"),
+                                     self.project.path(PERF_RESULTS),
+                                     "relative document, absent results, height limit 20")
+
+    def test_a_perfboard_entry_with_an_absolute_document_and_no_height_limit_is_read(self):
+        self.assertTrue(os.path.isabs(self.document))
+        self.assert_unit_runs_beside(perfboard_entry(document=f'"{self.document}"'),
+                                     self.project.path(PERF_RESULTS),
+                                     "absolute document, absent results, no height limit")
+
+    def test_a_perfboard_entry_with_an_absolute_results_dir_and_a_float_limit_is_read(self):
+        results = self.project.path("captures/layout-results")
+        self.assertTrue(os.path.isabs(results))
+        self.assert_unit_runs_beside(perfboard_entry(results=f'"{results}"',
+                                                     height_limit_mm="13.5"),
+                                     results,
+                                     "absolute absent results dir, height limit 13.5")
+
+
+class AFaultyEdaPerfboardDeclarationIsRefusedTest(_PerfboardDeclaration):
+    """Each fault in an `eda-perfboard` entry, or a perfboard field beside
+    `eda-pytest` or `eda-gate`, is refused through `regression` before any
+    POST, naming the table, the field and the file -- never the framework."""
+
+    def refused(self, tables, table, field, why):
+        self.project.declare(tables)
+        result = self.drive("regression")
+        words = self.assert_declaration_refused(result, table, f"`{field}`",
+                                                self.project.toml, why=why)
+        self.assertIn(f"{table} `{field}`", words, diagnostics(result))
+        self.assertNotIn("`framework`", words,
+                         f"eda-perfboard is a framework eda reads; {diagnostics(result)}")
+        self.assertEqual(self.project.posts(), [],
+                         f"refused before any POST; {why}; {diagnostics(result)}")
+
+    def test_a_missing_document_is_refused_naming_document(self):
+        self.refused(perfboard_entry(document=None), PERFBOARD_TABLE, "document",
+                     why="the perfboard entry names no document")
+
+    def test_a_missing_results_is_refused_naming_results(self):
+        self.refused(perfboard_entry(results=None), PERFBOARD_TABLE, "results",
+                     why="the perfboard entry names no results dir")
+
+    def test_a_document_that_does_not_exist_is_refused_naming_document(self):
+        self.refused(perfboard_entry(document='"layout/absent.perf"'), PERFBOARD_TABLE,
+                     "document", why="layout/absent.perf does not exist")
+
+    def test_a_document_that_is_a_directory_is_refused_naming_document(self):
+        self.assertTrue(os.path.isdir(self.project.path("layout")))
+        self.refused(perfboard_entry(document='"layout"'), PERFBOARD_TABLE, "document",
+                     why="layout is a directory")
+
+    def test_a_document_that_is_not_a_perf_file_is_refused_naming_document(self):
+        self.assertTrue(os.path.isfile(self.project.path("pytest.ini")))
+        self.refused(perfboard_entry(document='"pytest.ini"'), PERFBOARD_TABLE, "document",
+                     why="pytest.ini is a file but not .perf")
+
+    def test_a_results_that_is_not_a_path_is_refused_naming_results(self):
+        self.refused(perfboard_entry(results="7"), PERFBOARD_TABLE, "results",
+                     why="results is an integer")
+
+    def test_a_zero_height_limit_is_refused_naming_it(self):
+        self.refused(perfboard_entry(height_limit_mm="0"), PERFBOARD_TABLE,
+                     "height_limit_mm", why="the height limit is zero")
+
+    def test_a_negative_height_limit_is_refused_naming_it(self):
+        self.refused(perfboard_entry(height_limit_mm="-1.5"), PERFBOARD_TABLE,
+                     "height_limit_mm", why="the height limit is negative")
+
+    def test_a_string_height_limit_is_refused_naming_it(self):
+        self.refused(perfboard_entry(height_limit_mm='"20"'), PERFBOARD_TABLE,
+                     "height_limit_mm", why="the height limit is a string")
+
+    def test_a_boolean_height_limit_is_refused_naming_it(self):
+        self.refused(perfboard_entry(height_limit_mm="true"), PERFBOARD_TABLE,
+                     "height_limit_mm", why="the height limit is a boolean")
+
+    def test_paths_beside_eda_perfboard_is_refused_naming_paths(self):
+        self.refused(perfboard_entry(paths='["tests/unit"]'), PERFBOARD_TABLE, "paths",
+                     why="an eda-perfboard entry carries paths")
+
+    def test_stream_beside_eda_perfboard_is_refused_naming_stream(self):
+        self.refused(perfboard_entry(stream=GATE_STREAM), PERFBOARD_TABLE, "stream",
+                     why="an eda-perfboard entry carries stream")
+
+    def test_script_beside_eda_perfboard_is_refused_naming_script(self):
+        self.refused(perfboard_entry(script=f'"{GATE_SCRIPT}"'), PERFBOARD_TABLE, "script",
+                     why="an eda-perfboard entry carries script")
+
+    def test_junit_beside_eda_perfboard_is_refused_naming_junit(self):
+        self.refused(perfboard_entry(junit='"flag"'), PERFBOARD_TABLE, "junit",
+                     why="an eda-perfboard entry carries junit")
+
+    def test_console_beside_eda_perfboard_is_refused_naming_console(self):
+        self.refused(perfboard_entry(console='"bun-console"'), PERFBOARD_TABLE, "console",
+                     why="an eda-perfboard entry carries console")
+
+    def test_coverage_beside_eda_perfboard_is_refused_naming_coverage(self):
+        self.refused(perfboard_entry(coverage='"lcov"'), PERFBOARD_TABLE, "coverage",
+                     why="an eda-perfboard entry carries coverage")
+
+    def pytest_entry_with(self, field, value):
+        return (f'[targets."unit/py"]\nframework = "{FRAMEWORK}"\n'
+                f'paths = ["tests/unit"]\n{field} = {value}\n')
+
+    def test_document_beside_eda_pytest_is_refused_naming_document(self):
+        self.refused(self.pytest_entry_with("document", f'"{PERF_DOCUMENT}"'),
+                     '[targets."unit/py"]', "document",
+                     why="an eda-pytest entry carries document")
+
+    def test_results_beside_eda_pytest_is_refused_naming_results(self):
+        self.refused(self.pytest_entry_with("results", f'"{PERF_RESULTS}"'),
+                     '[targets."unit/py"]', "results",
+                     why="an eda-pytest entry carries results")
+
+    def test_height_limit_beside_eda_pytest_is_refused_naming_it(self):
+        self.refused(self.pytest_entry_with("height_limit_mm", "20"),
+                     '[targets."unit/py"]', "height_limit_mm",
+                     why="an eda-pytest entry carries height_limit_mm")
+
+    def test_document_beside_eda_gate_is_refused_naming_document(self):
+        self.refused(gate_entry(document=f'"{PERF_DOCUMENT}"'), GATE_TABLE, "document",
+                     why="an eda-gate entry carries document")
+
+    def test_results_beside_eda_gate_is_refused_naming_results(self):
+        self.refused(gate_entry(results=f'"{PERF_RESULTS}"'), GATE_TABLE, "results",
+                     why="an eda-gate entry carries results")
+
+    def test_height_limit_beside_eda_gate_is_refused_naming_it(self):
+        self.refused(gate_entry(height_limit_mm="20"), GATE_TABLE, "height_limit_mm",
+                     why="an eda-gate entry carries height_limit_mm")
 
 
 if __name__ == "__main__":

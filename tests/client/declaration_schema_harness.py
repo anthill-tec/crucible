@@ -35,6 +35,11 @@ A field descriptor carries `default`, `required`, and either nested `fields`
     {"path": {"is": "file",           a path relative to the project dir (or
               "suffix": ".py"}}       absolute) naming an existing file whose
                                       name ends in the suffix
+    {"path": {"is": "directory",      a path relative to the project dir (or
+              "exists": "optional"}}  absolute) naming a directory that may
+                                      not exist yet
+    {"number": {"above": 0}}          a number (an integer or a float, never
+                                      a boolean) greater than `above`
 
 A path value is judged against the path fixture (`write_path_fixture`): the
 files and directories it lays down are the ones that exist.
@@ -48,6 +53,11 @@ may appear).
 
 An object field (`stream`) is open the way an entry is (`"open": true`): a
 subfield it does not list is kept, so the generated entries carry one.
+
+Where an entry's `framework` field states a `when` rule for each of its
+values (eda), the generated entries cross each framework with the fields its
+rule leaves allowed, and add each field its rule forbids one at a time: a
+full cross of every field of every framework would run to millions.
 """
 
 import itertools
@@ -58,6 +68,7 @@ import shutil
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from tests.client import CLIENT_SOURCE_DIR, load_client
 
@@ -80,12 +91,25 @@ FIXTURE_DIR = "tests/unit"
 FIXTURE_FILE = "tests/unit/test_sample.py"
 FIXTURE_NODE = "test_sample"
 FIXTURE_EXECUTABLE = "tools/python"
+# A Perfboard Studio document (a copy of the committed perfboard fixture), and
+# a results directory beside it that the path fixture never lays down.
+FIXTURE_PERF = "layout/led_board.perf"
+FIXTURE_RESULTS = "layout/results"
+PERFBOARD_DOCUMENT = (CLIENT_SOURCE_DIR.parent / "tests" / "fixtures" / "perfboard"
+                      / "led_board.perf")
 MISSING_PATH = "tests/absent/test_absent.py"
 NOT_A_PATH = 7
+# The positive numbers a number form is sampled with (an integer and a
+# float), and the values it refuses: zero, a negative integer and float, a
+# numeric string and a boolean.
+SAMPLE_NUMBERS = (20, 13.5)
+WRONG_NUMBERS = (0, -5, -0.5, "20", True)
 _FIXTURE_EXISTING = frozenset({"tests", FIXTURE_DIR, FIXTURE_FILE, "tools",
-                               FIXTURE_EXECUTABLE})
+                               FIXTURE_EXECUTABLE, "layout", FIXTURE_PERF})
 _FIXTURE_EXECUTABLES = frozenset({FIXTURE_EXECUTABLE})
-_FIXTURE_FILES = frozenset({FIXTURE_FILE, FIXTURE_EXECUTABLE})
+_FIXTURE_FILES = frozenset({FIXTURE_FILE, FIXTURE_EXECUTABLE, FIXTURE_PERF})
+# The files a file form's samples and wrong values are drawn from.
+_FIXTURE_FILE_CANDIDATES = (FIXTURE_FILE, FIXTURE_EXECUTABLE, FIXTURE_PERF)
 
 # The key each `[targets]` reader is driven under.
 READER_KEYS = {"rust": "ci", "arduino": "tests/native/unit", "maven": "e2e",
@@ -210,7 +234,8 @@ def write_targets_entries(project_dir, entries):
 
 def write_path_fixture(project_dir):
     """Lay down the path fixture under `project_dir`: a test directory, a
-    test file in it (not executable) and an executable file."""
+    test file in it (not executable), an executable file and a `.perf`
+    document (never its results directory)."""
     Path(project_dir, FIXTURE_DIR).mkdir(parents=True, exist_ok=True)
     test_file = Path(project_dir, FIXTURE_FILE)
     test_file.write_text(f"def {FIXTURE_NODE}():\n    pass\n", encoding="utf-8")
@@ -219,6 +244,9 @@ def write_path_fixture(project_dir):
     executable.parent.mkdir(parents=True, exist_ok=True)
     executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     executable.chmod(0o755)
+    document = Path(project_dir, FIXTURE_PERF)
+    document.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(PERFBOARD_DOCUMENT, document)
 
 
 # --------------------------------------------------------------------------- #
@@ -308,7 +336,14 @@ def values_ok(values, value):
                 and all(values_ok(form["items"], item) for item in value))
     if "path" in values:
         return _path_ok(values["path"], value)
+    if "number" in values:
+        return _is_number(value) and value > values["number"]["above"]
     raise AssertionError(f"no entry-level check for values {values!r}")
+
+
+def _is_number(value):
+    """An integer or a float, never a boolean (which Python counts an int)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _path_ok(form, value):
@@ -318,6 +353,8 @@ def _path_ok(form, value):
     if form.get("is") == "file":
         return (isinstance(value, str) and value in _FIXTURE_FILES
                 and value.endswith(form.get("suffix", "")))
+    if form.get("is") == "directory" and form.get("exists") == "optional":
+        return isinstance(value, str) and bool(value)
     if form.get("exists") is True:
         if not isinstance(value, str):
             return False
@@ -424,7 +461,7 @@ def schema_verdict(schema, stack, entry, key=None):
     return ACCEPTED
 
 
-def sample_values(desc):
+def sample_values(desc) -> list[Any]:
     """Every value a field allows, a sample standing in for a pattern or an
     open codec name."""
     if "fields" in desc:
@@ -433,7 +470,7 @@ def sample_values(desc):
     return found + [v for v in (desc.get("when") or {}) if v not in found]
 
 
-def values_samples(values):
+def values_samples(values) -> list[Any]:
     """Every value a `values` form allows, a sample standing in for a pattern,
     an open codec name or a path (one from the path fixture); for a list form,
     each item sample alone and all of them together."""
@@ -456,11 +493,16 @@ def values_samples(values):
         return [FIXTURE_EXECUTABLE]
     if "path" in values and values["path"].get("is") == "file":
         suffix = values["path"].get("suffix", "")
-        return [f for f in (FIXTURE_FILE, FIXTURE_EXECUTABLE) if f.endswith(suffix)]
+        return [f for f in _FIXTURE_FILE_CANDIDATES if f.endswith(suffix)]
+    if "path" in values and values["path"].get("is") == "directory":
+        # One the path fixture never lays down, and one it does.
+        return [FIXTURE_RESULTS, FIXTURE_DIR]
     if "path" in values and values["path"].get("exists") is True:
         separator = values["path"].get("node_id")
         node = [f"{FIXTURE_FILE}{separator}{FIXTURE_NODE}"] if separator else []
         return [FIXTURE_FILE, FIXTURE_DIR] + node
+    if "number" in values:
+        return list(SAMPLE_NUMBERS)
     raise AssertionError(f"no sample for values {values!r}")
 
 
@@ -486,7 +528,9 @@ def values_wrong(values):
     sample item beside a wrong one. For a path that must exist: a missing
     path (with a node id, when the form allows one) and a non-string. For an
     executable file: a file that is not executable, a directory, a missing
-    path, an empty string and a non-string."""
+    path, an empty string and a non-string. For a directory that may not
+    exist: a non-string. For a number: zero, a negative integer and float, a
+    numeric string and a boolean."""
     if isinstance(values, list):
         return [WRONG_VALUE]
     if "pattern" in values:
@@ -506,8 +550,12 @@ def values_wrong(values):
         return [FIXTURE_FILE, FIXTURE_DIR, MISSING_PATH, "", NOT_A_PATH]
     if "path" in values and values["path"].get("is") == "file":
         suffix = values["path"].get("suffix", "")
-        other = [f for f in (FIXTURE_FILE, FIXTURE_EXECUTABLE) if not f.endswith(suffix)]
+        other = [f for f in _FIXTURE_FILE_CANDIDATES if not f.endswith(suffix)]
         return other + [FIXTURE_DIR, MISSING_PATH, "", NOT_A_PATH]
+    if "path" in values and values["path"].get("is") == "directory":
+        return [NOT_A_PATH]
+    if "number" in values:
+        return list(WRONG_NUMBERS)
     if "path" in values and values["path"].get("exists") is True:
         separator = values["path"].get("node_id")
         node = [f"{MISSING_PATH}{separator}{FIXTURE_NODE}"] if separator else []
@@ -548,21 +596,68 @@ def carries_unlisted(entry):
         isinstance(v, dict) and UNLISTED_FIELD in v for v in entry.values())
 
 
+_ABSENT = object()
+
+
+def _crossed(desc, names, fixed=()):
+    """Every entry holding `fixed` and each of `names` absent, at each allowed
+    value and at each wrong value, crossed."""
+    options = []
+    for name in names:
+        fdesc = desc["fields"][name]
+        opts = [_ABSENT] + sample_values(fdesc) + wrong_values(fdesc)
+        options.append([(name, o) for o in opts])
+    for combo in itertools.product(*options):
+        yield {**dict(fixed), **{n: v for n, v in combo if v is not _ABSENT}}
+
+
+def framework_groups(desc):
+    """For an entry whose `framework` field states `when` rules, one
+    `(value, allowed, forbidden)` per framework value: the listed fields its
+    rule leaves allowed beside it, and the listed fields its rule forbids (a
+    value with no rule allows every field). None for an entry whose
+    `framework` states no `when` rule."""
+    fields = desc["fields"]
+    framework = fields.get("framework") or {}
+    when = framework.get("when") or {}
+    if not when or not isinstance(framework.get("values"), list):
+        return None
+    groups = []
+    for value in framework["values"]:
+        forbidden = set(when_forbidden(when.get(value)))
+        groups.append((value,
+                       [n for n in fields if n != "framework" and n not in forbidden],
+                       [n for n in fields if n in forbidden]))
+    return groups
+
+
+def _base_entries(desc):
+    """The crossed entries, each with the listed fields to add to it one at a
+    time: for a framework with `when` rules, each framework value (and the
+    framework absent or wrong) crossed with the fields its rule allows, its
+    forbidden fields to add; otherwise every field crossed, none to add."""
+    groups = framework_groups(desc)
+    if groups is None:
+        return [(entry, []) for entry in _crossed(desc, list(desc["fields"]))]
+    out = []
+    others = [_ABSENT] + wrong_values(desc["fields"]["framework"])
+    for value, allowed, forbidden in groups:
+        for framework in [value, *others]:
+            fixed = () if framework is _ABSENT else (("framework", framework),)
+            out += [(entry, forbidden) for entry in _crossed(desc, allowed, fixed)]
+    return out
+
+
 def candidate_entries(schema, stack):
     """Entries generated from `stack`'s descriptor: every field absent, at each
-    allowed value and at each wrong value, crossed; then added to each, one at
-    a time: each field it refuses, each field another stack lists or refuses
-    (so a refusal the schema leaves out is caught), and one unlisted field."""
+    allowed value and at each wrong value, crossed (per framework value, where
+    its `framework` states `when` rules: `_base_entries`); then added to each,
+    one at a time: each listed field its framework's rule forbids (at its
+    first allowed value), each field it refuses, each field another stack
+    lists or refuses (so a refusal the schema leaves out is caught), and one
+    unlisted field. Each entry is generated once."""
     desc = schema["stacks"][stack]["entry"]
-    absent = object()
-    options = []
-    for name, fdesc in desc["fields"].items():
-        opts = [absent] + sample_values(fdesc) + wrong_values(fdesc)
-        options.append([(name, o) for o in opts])
-    base = []
-    for combo in itertools.product(*options):
-        base.append({name: value for name, value in combo if value is not absent})
-    out = list(base)
+    base = _base_entries(desc)
     elsewhere = []
     for other, other_stack in schema["stacks"].items():
         other_desc = other_stack.get("entry")
@@ -578,7 +673,18 @@ def candidate_entries(schema, stack):
     refused = list(desc.get("refused", []))
     extras = [(f, "flag") for f in refused + [n for n in elsewhere if n not in refused]]
     extras.append((UNLISTED_FIELD, "kept"))
-    for entry in base:
-        for field, value in extras:
-            out.append({**entry, field: value})
+    out, seen = [], set()
+
+    def add(entry):
+        token = json.dumps(entry, sort_keys=True)
+        if token not in seen:
+            seen.add(token)
+            out.append(entry)
+
+    for entry, _forbidden in base:
+        add(entry)
+    for entry, forbidden in base:
+        own = [(name, sample_values(desc["fields"][name])[0]) for name in forbidden]
+        for field, value in own + extras:
+            add({**entry, field: value})
     return out

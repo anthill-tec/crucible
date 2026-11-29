@@ -48,10 +48,27 @@ VERSION_BEFORE_THE_EDA_GATE_VOCABULARY = 4
 # schema already had, but a reader of the earlier version would not know an
 # eda project may declare it, so it is one more.
 VERSION_BEFORE_THE_EDA_ERC_FIELD = 5
+# The schema's `version` before it named eda's third framework,
+# `eda-perfboard`, in the vocabulary that states it (a path naming a
+# directory that may not exist yet, and a positive number). A reader of the
+# earlier version meets forms it does not know, so it is one more.
+VERSION_BEFORE_THE_EDA_PERFBOARD_VOCABULARY = 6
 # What `[eda] erc` allows: a non-empty list of paths, each naming an existing
 # `.py` file (relative to the project dir, or absolute).
 EDA_ERC_VALUES = {"list": {"min": 1, "items": {"path": {"is": "file", "suffix": ".py"}}}}
-EDA_FRAMEWORKS = ["eda-pytest", "eda-gate"]
+EDA_FRAMEWORKS = ["eda-pytest", "eda-gate", "eda-perfboard"]
+# The two forms the perfboard vocabulary adds: a path, relative to the project
+# dir or absolute, naming a directory that may not exist yet; and a number
+# greater than zero.
+OPTIONAL_DIRECTORY_FORM = {"path": {"is": "directory", "exists": "optional"}}
+POSITIVE_NUMBER_FORM = {"number": {"above": 0}}
+# An `eda-perfboard` entry's own fields and what each allows: the `.perf`
+# document, the results directory and the optional height limit.
+PERFBOARD_VALUES = {
+    "document": {"path": {"is": "file", "suffix": ".perf"}},
+    "results": OPTIONAL_DIRECTORY_FORM,
+    "height_limit_mm": POSITIVE_NUMBER_FORM,
+}
 GATE_STREAM_FIELDS = {"codec": ["crucible-events"], "path": ["env:CRUCIBLE_STREAM"]}
 EDA_TIERS = ["unit", "module", "integration", "e2e", "bdd"]
 RESERVED = {
@@ -101,8 +118,27 @@ class TheSchemaIsAVersionedPlainDescriptorTest(_SchemaCase):
         self.assertIs(type(version), int, f"version is {version!r}, not an integer")
         self.assertGreater(int(str(version)), VERSION_BEFORE_THE_EDA_GATE_VOCABULARY)
 
-    def test_the_version_is_one_more_since_the_eda_table_stated_erc(self):
-        self.assertEqual(self.schema.get("version"), VERSION_BEFORE_THE_EDA_ERC_FIELD + 1)
+    def test_the_version_is_past_the_one_before_the_eda_table_stated_erc(self):
+        version = self.schema.get("version")
+        self.assertIs(type(version), int, f"version is {version!r}, not an integer")
+        self.assertGreater(int(str(version)), VERSION_BEFORE_THE_EDA_ERC_FIELD)
+
+    def test_the_version_is_one_more_since_the_schema_learned_the_eda_perfboard_vocabulary(self):
+        self.assertEqual(self.schema.get("version"),
+                         VERSION_BEFORE_THE_EDA_PERFBOARD_VOCABULARY + 1)
+
+    def test_the_description_states_the_optional_directory_and_the_positive_number_forms(self):
+        description = str(self.schema.get("description", ""))
+        for form in ('{"path": {"is": "directory", "exists": "optional"}}',
+                     '{"number": {"above": 0}}'):
+            with self.subTest(form=form):
+                self.assertIn(form, description,
+                              f"the description does not state the form {form}")
+        self.assertIn("may not exist", description)
+        for word in ("directory", "optional", "number", "above"):
+            with self.subTest(word=word):
+                self.assertTrue(f'"{word}"' in description or f"`{word}`" in description,
+                                f"the description does not name the form `{word}`")
 
     def test_the_description_states_each_form_of_the_eda_gate_vocabulary(self):
         description = str(self.schema.get("description", ""))
@@ -253,10 +289,11 @@ class EachStacksFieldsAreStatedExactlyTest(_SchemaCase):
         self.assertIs(fields["framework"]["required"], True)
         self.assertIs(fields["console"]["required"], True)
 
-    def test_eda_fields_are_framework_paths_script_and_stream(self):
+    def test_eda_fields_are_framework_paths_script_stream_and_the_perfboard_fields(self):
         self.assertIn("eda", sorted(self.stacks))
         fields = self.entry("eda")["fields"]
-        self.assertEqual(set(fields), {"framework", "paths", "script", "stream"})
+        self.assertEqual(set(fields), {"framework", "paths", "script", "stream",
+                                       "document", "results", "height_limit_mm"})
         self.assertEqual(fields["framework"]["values"], EDA_FRAMEWORKS)
         self.assertIsNone(fields["framework"]["default"])
         self.assertIs(fields["framework"]["required"], True)
@@ -287,13 +324,47 @@ class EachStacksFieldsAreStatedExactlyTest(_SchemaCase):
             return sorted([*rule.get("excludes", []), *rule.get("refused", [])])
 
         self.assertEqual(when["eda-pytest"].get("requires"), {"paths": True})
-        self.assertEqual(forbidden(when["eda-pytest"]), ["script", "stream"])
+        self.assertEqual(forbidden(when["eda-pytest"]),
+                         ["document", "height_limit_mm", "results", "script", "stream"])
         self.assertEqual(when["eda-gate"].get("requires"), {"script": True, "stream": True})
         self.assertEqual(forbidden(when["eda-gate"]),
-                         ["console", "coverage", "junit", "paths"])
+                         ["console", "coverage", "document", "height_limit_mm", "junit",
+                          "paths", "results"])
+        self.assertEqual(when["eda-perfboard"].get("requires"),
+                         {"document": True, "results": True})
+        self.assertEqual(forbidden(when["eda-perfboard"]),
+                         ["console", "coverage", "junit", "paths", "script", "stream"])
         for framework, rule in when.items():
             with self.subTest(framework=framework):
                 self.assertEqual(set(rule) - {"requires", "excludes", "refused"}, set())
+
+    def test_eda_perfboards_fields_are_a_perf_document_a_results_directory_and_a_height_limit(self):
+        fields = self.entry("eda")["fields"]
+        for name, values in PERFBOARD_VALUES.items():
+            with self.subTest(field=name):
+                self.assertIn(name, fields, f"the eda entry lists no `{name}` field")
+                self.assertEqual(fields[name]["values"], values)
+                self.assertIn("default", fields[name], f"`{name}` states its default")
+                self.assertIsNone(fields[name]["default"])
+                # `document` and `results` are required by eda-perfboard's
+                # rule, never by the field alone; the height limit is optional.
+                self.assertIs(fields[name]["required"], False)
+                self.assertIsInstance(fields[name].get("description"), str)
+                self.assertNotIn("fields", fields[name])
+
+    def test_eda_perfboards_rule_excludes_the_listed_fields_and_refuses_the_unlisted(self):
+        when = self.field("eda", "framework").get("when") or {}
+        self.assertIn("eda-perfboard", when, "the framework field states no eda-perfboard rule")
+        rule = when["eda-perfboard"]
+        # `excludes` names listed fields, `refused` unlisted ones.
+        self.assertEqual(sorted(rule.get("excludes", [])), ["paths", "script", "stream"])
+        self.assertEqual(sorted(rule.get("refused", [])), ["console", "coverage", "junit"])
+        for framework in ("eda-pytest", "eda-gate"):
+            with self.subTest(framework=framework):
+                excludes = when[framework].get("excludes", [])
+                for name in PERFBOARD_VALUES:
+                    self.assertIn(name, excludes,
+                                  f"{framework}'s rule does not exclude `{name}`")
 
     def test_eda_skips_a_frameworkless_entry_and_refuses_no_field(self):
         self.assertIn("eda", sorted(self.stacks))
@@ -458,7 +529,7 @@ class TheReservedFrameworksAndTheSkipRuleAreStatedTest(_SchemaCase):
             with self.subTest(owner=owner):
                 self.assertEqual(sorted(reserved[owner]), sorted(frameworks))
 
-    def test_eda_reserves_eda_pytest_and_eda_gate(self):
+    def test_eda_reserves_eda_pytest_eda_gate_and_eda_perfboard(self):
         self.assertEqual(self.schema["reserved_frameworks"].get("eda"), EDA_FRAMEWORKS)
 
     def test_each_targets_stacks_framework_values_are_its_reserved_frameworks(self):
