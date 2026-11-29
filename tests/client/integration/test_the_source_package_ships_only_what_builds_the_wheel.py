@@ -16,8 +16,9 @@ Pinned:
   stripped and duplicates kept, is under `crucible_axi/` or `clients/`, or is
   one of `pyproject.toml`, `README.md`, `LICENSE`, `CHANGELOG.md`,
   `.gitignore` and `PKG-INFO`, or is one of the crucible-gate package source
-  files `packages/crucible-gate/pyproject.toml` and
-  `packages/crucible-gate/src/crucible_gate/__init__.py`, each a member
+  files `packages/crucible-gate/pyproject.toml`,
+  `packages/crucible-gate/src/crucible_gate/__init__.py` and
+  `packages/crucible-gate/src/crucible_gate/perfboard.py`, each a member
   exactly once.
 - The sdist is COMPLETE: every file `git ls-files` lists under
   `crucible_axi/` or `clients/` that exists on disk is a member exactly

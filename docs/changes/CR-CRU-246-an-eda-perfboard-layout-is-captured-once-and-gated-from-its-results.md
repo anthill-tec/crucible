@@ -1,6 +1,6 @@
 # CR-CRU-246 — an EDA project's Perfboard Studio layout is captured once into committed results
 
-**Status:** PENDING · revised after gap analysis and user rulings (2026-11-29); split, with CR-CRU-277
+**Status:** COMPLETED (shipped 2026-11-29 on develop); split, with CR-CRU-277
 **Type:** feature
 **Priority:** high. P1's CR-PFC-010 gates its layout through it (with CR-CRU-277).
 **Depends on:** CR-CRU-276
@@ -58,7 +58,8 @@ with the `mcp` SDK 1.30.0):
 - **Shape:** a JSON object with these keys:
   - `format`: `"crucible-perfboard-result/1"`;
   - `tool`;
-  - `arguments`: the call's arguments, for example `{"path": …}` or the height limit;
+  - `arguments`: the call's arguments, for example `{"path": …}` or the height limit, with any path recorded relative to
+    the project dir (never the capturer's absolute path);
   - `perfboard_studio_version`: from the server's `initialize` answer (its `serverInfo.version`), or `open_document`'s
     status when it states one;
   - `document`: the `.perf`, relative to the project dir;
@@ -81,13 +82,16 @@ with the `mcp` SDK 1.30.0):
 3. runs MCP's `initialize` handshake, then calls `open_document(path)`. A response with `ok` not true exits 3, naming
    its message, and writes no file;
 4. calls `run_lvs`, `run_drc` and `run_erc`, then `check_heights` with the height limit when one is given (through
-   `set_height_limit` first, if the server needs it set that way);
+   `set_height_limit` first, if the server needs it set that way; a `set_height_limit` answering `ok` not true exits 5,
+   naming it);
 5. writes all five files to a temporary directory, then replaces `<results dir>`, so a failed capture never leaves a
    mixed set;
 6. prints one line per tool, then the results dir, and exits 0. The server is shut down in every case.
 
 **What makes it exit non-zero:** a missing document (2); `open_document` not ok (3); a server that cannot be found or
-started, an incompatible protocol answer, a tool call that errors, or a server that exits mid-call (5, naming the tool).
+started, an incompatible protocol answer, a tool call that errors, a server that exits mid-call, or a results dir that
+cannot be written (5, naming the tool or the path). The replace of `<results dir>` moves the old set aside before the
+new one takes its place, so no moment leaves it missing.
 
 ### §S3 — the package and its wheel
 
@@ -143,3 +147,32 @@ write (2), the stub server and the real-server test (2), packaging and docs (1).
 - KiCad (CR-CRU-248).
 - Capturing from any client verb.
 - Rendering (`render_*` tools).
+
+## Close-out (2026-11-29)
+
+Plan 286.
+
+- **Gap analysis:** a read-only fact pass found 17 spec defects, four blocking, and re-scored the CR at about 16 points.
+  The orchestrator read Perfboard Studio 0.23.0's MCP server and P1's CR-PFC-010 itself, because the agent could not read
+  outside the repo. The user ruled:
+  - split here (this CR, the capture; CR-CRU-277, the gate);
+  - a stdlib MCP stdio client, so `crucible-gate` stays stdlib-only and portable;
+  - `API_VERSION` stays 1.
+  The specs were locked while Model B and P1 were offline; their findings are owed.
+- **Cycle 1070 (§S1, §S2):** RED wrote a stub server modelled on the installed MCP SDK 1.30.0; GREEN wrote
+  `crucible_gate.perfboard` with a reader thread and a per-call timeout.
+- **Cycle 1071 (§S3):** a fixture `.perf` made once with the real server, the real-server test (skipped by presence),
+  the gate wheel carrying the module, bare-3.12 portability, and the docs.
+- **Cycle 1072, VERIFY:** PASS, with no must-fix finding.
+- **Cycle 1073, FIX (user-chosen notes):**
+  - project-relative paths;
+  - a refused height limit and an unwritable results dir exit 5;
+  - the untested client paths tested;
+  - server pings answered;
+  - a replace that moves the old set aside;
+  - a `close()` that cannot hang;
+  - the docs naming CR-CRU-277.
+- **Pre-merge gate (cycle 1073):** 14,713 passed and 0 failed in 26m24s. By suite: bun 5,198, python unit 3,103,
+  python integration 6,412.
+- **Noted for CR-CRU-277:** `run_drc` runs before `set_height_limit`, so DRC judges heights against the document's own
+  limit.

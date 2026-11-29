@@ -1,0 +1,169 @@
+{
+  "formatVersion": 1,
+  "meta": {
+    "name": "led-board",
+    "created": "2026-11-29T12:09:05.151Z",
+    "modified": "2026-11-29T12:09:05.358Z"
+  },
+  "board": {
+    "type": "pad-per-hole",
+    "cols": 12,
+    "rows": 8,
+    "pitch": 2.54,
+    "thickness": 1.6,
+    "material": "FR4",
+    "padDiameter": 1.9,
+    "drillDiameter": 0.8
+  },
+  "components": [
+    {
+      "id": "part-1",
+      "ref": "J1",
+      "value": "DC IN",
+      "footprintId": "hdr-1x2",
+      "anchor": {
+        "col": 5,
+        "row": 7
+      },
+      "rotation": 270,
+      "mirrored": false,
+      "locked": false,
+      "pinNames": {
+        "1": "+",
+        "2": "-"
+      }
+    },
+    {
+      "id": "part-2",
+      "ref": "R1",
+      "value": "330",
+      "footprintId": "r-axial-4",
+      "anchor": {
+        "col": 8,
+        "row": 7
+      },
+      "rotation": 270,
+      "mirrored": false,
+      "locked": false
+    },
+    {
+      "id": "part-3",
+      "ref": "D1",
+      "value": "LED",
+      "footprintId": "led-5mm",
+      "anchor": {
+        "col": 5,
+        "row": 3
+      },
+      "rotation": 90,
+      "mirrored": false,
+      "locked": false,
+      "pinNames": {
+        "1": "A",
+        "2": "K"
+      },
+      "symbol": "led"
+    }
+  ],
+  "conductors": [
+    {
+      "id": "cond-1",
+      "kind": "bare-wire",
+      "path": [
+        {
+          "col": 5,
+          "row": 4
+        },
+        {
+          "col": 5,
+          "row": 6
+        }
+      ],
+      "side": "bottom",
+      "netId": "net-3",
+      "layerZ": 0
+    },
+    {
+      "id": "cond-2",
+      "kind": "bare-wire",
+      "path": [
+        {
+          "col": 5,
+          "row": 7
+        },
+        {
+          "col": 8,
+          "row": 7
+        }
+      ],
+      "side": "bottom",
+      "netId": "net-1",
+      "layerZ": 0
+    },
+    {
+      "id": "cond-3",
+      "kind": "bare-wire",
+      "path": [
+        {
+          "col": 5,
+          "row": 3
+        },
+        {
+          "col": 8,
+          "row": 3
+        }
+      ],
+      "side": "bottom",
+      "netId": "net-2",
+      "layerZ": 0
+    }
+  ],
+  "cuts": [],
+  "nets": [
+    {
+      "id": "net-1",
+      "name": "VCC",
+      "nodes": [
+        {
+          "componentRef": "J1",
+          "pin": "1"
+        },
+        {
+          "componentRef": "R1",
+          "pin": "1"
+        }
+      ],
+      "class": "power"
+    },
+    {
+      "id": "net-2",
+      "name": "LED_A",
+      "nodes": [
+        {
+          "componentRef": "R1",
+          "pin": "2"
+        },
+        {
+          "componentRef": "D1",
+          "pin": "1"
+        }
+      ],
+      "class": "signal"
+    },
+    {
+      "id": "net-3",
+      "name": "GND",
+      "nodes": [
+        {
+          "componentRef": "D1",
+          "pin": "2"
+        },
+        {
+          "componentRef": "J1",
+          "pin": "2"
+        }
+      ],
+      "class": "ground"
+    }
+  ]
+}

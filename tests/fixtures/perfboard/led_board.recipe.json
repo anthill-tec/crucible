@@ -1,0 +1,19 @@
+{
+  "server": "perfboard-studio-mcp 0.23.0",
+  "document": "led_board.perf",
+  "calls": [
+    ["new_document", {"cols": 12, "rows": 8, "material": "FR4", "name": "led-board"}],
+    ["add_part", {"ref": "J1", "footprint_id": "", "part": "power-header-2"}],
+    ["add_part", {"ref": "R1", "footprint_id": "r-axial-4", "value": "330"}],
+    ["add_part", {"ref": "D1", "footprint_id": "", "part": "led-5mm"}],
+    ["create_net", {"name": "VCC", "net_class": "power", "pins": ["J1.1", "R1.1"]}],
+    ["create_net", {"name": "LED_A", "net_class": "signal", "pins": ["R1.2", "D1.1"]}],
+    ["create_net", {"name": "GND", "net_class": "ground", "pins": ["D1.2", "J1.2"]}],
+    ["place_parts", {"placements": [{"ref": "J1", "at": "B3"},
+                                    {"ref": "R1", "at": "E3"},
+                                    {"ref": "D1", "at": "E6"}]}],
+    ["optimize_placement", {"seed": 0, "apply": true}],
+    ["autoroute", {}],
+    ["save_document", {"path": "led_board.perf"}]
+  ]
+}

@@ -38,6 +38,24 @@ Releases before 0.3.0 are described only on GitHub Releases.
   `<interpreter> -m pip install --upgrade <wheel>`, or `uv pip install --python <interpreter> <wheel>` for a uv venv,
   and do not pin the wheel by its path. The eda client runs such a script as an `eda-gate` entry (below). The README
   and the RUNBOOK's "EDA tier verbs" section describe it.
+- **A Perfboard Studio layout's checks are captured once into committed result files.** The `crucible-gate` wheel
+  now also carries `crucible_gate.perfboard`. `python -m crucible_gate.perfboard capture <document> <results>
+  [--height-limit-mm N] [--agent ID] [--project-dir DIR]`, run in the project venv, starts `perfboard-studio-mcp`
+  headless (`QT_QPA_PLATFORM=offscreen`, no `DISPLAY` or `WAYLAND_DISPLAY`) and drives it through a small built-in
+  stdio MCP client, standard library only, so no `mcp` SDK is needed. It opens the document, calls `run_lvs`,
+  `run_drc`, `run_erc` and `check_heights` (through `set_height_limit` when `--height-limit-mm` is given), and writes
+  five files to `<results>`: `open_document.json`, `run_lvs.json`, `run_drc.json`, `run_erc.json` and
+  `check_heights.json`. Each is in the format `crucible-perfboard-result/1`, with sorted keys: the tool, its
+  arguments, `perfboard_studio_version`, the document and its sha256, `captured_at`, `captured_by` (`--agent`, else
+  `$CRUCIBLE_AGENT_ID`) and the tool's answer verbatim. The server runs in the project dir and opens the document by
+  its project-relative path, so no file holds the capturer's absolute path. The files replace `<results>` all at
+  once (the earlier set is moved aside first), so a failed capture leaves an earlier set as it was. It exits 0 on
+  success, 2 for a missing or unreadable document or an unknown sub-command, 3 when `open_document` does not answer
+  `ok`, and 5 when the server cannot be found or started, answers an incompatible protocol version, errors on a
+  call, refuses the height limit or exits mid-call, or when the results dir cannot be written. The results are
+  committed beside the `.perf`; the board designer and FIX run the capture after any layout change, VERIFY never
+  re-captures, and no client verb captures. CR-CRU-277 gates the committed results. The README and the RUNBOOK's
+  "EDA tier verbs" section describe it.
 - **The eda client runs declared gate scripts.** An eda entry with `framework = "eda-gate"` names a `script` (an
   existing `.py` file, relative to the project dir or absolute) and `stream = { codec = "crucible-events", path =
   "env:CRUCIBLE_STREAM" }`. The client runs `<interpreter> <script>` in the script's own directory (resolve paths

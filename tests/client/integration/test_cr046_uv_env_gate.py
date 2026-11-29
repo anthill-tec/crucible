@@ -60,6 +60,7 @@ Fallback:
     .venv/bin/python -m unittest tests.client.integration.test_cr046_uv_env_gate
 """
 
+import hashlib
 import json
 import os
 import re
@@ -71,6 +72,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
+from tests.client import perfboard_studio_mcp_stub as perfboard_stub
 from tests.client.wheel_build_modules import build_modules_gap
 from tests.client.cr046_uv_env_gate_helpers import REPO_ROOT, _sanitized_env, _uv_env
 from tests.client.gate_wheel_contract import (
@@ -157,6 +159,16 @@ GATE_SCRIPT_CHECKS = [
 # The interpreter the gate package's floor names, found the way the suite
 # finds its other tools: through uv, never downloaded.
 GATE_FLOOR_PYTHON = "3.12"
+
+# The Perfboard Studio capture the gate wheel ships, run against the stub
+# `perfboard-studio-mcp`: a document of fixed bytes in a scratch project, its
+# results dir beside it, and the stub's `serverInfo.version` (no release's).
+PERFBOARD_CAPTURE_MODULE = "crucible_gate.perfboard"
+PERFBOARD_DOCUMENT = "boards/main.perf"
+PERFBOARD_RESULTS = "boards/main.perfboard-results"
+PERFBOARD_DOCUMENT_BYTES = b'{"format": "perfboard-studio/3", "parts": []}\n'
+PERFBOARD_STUB_VERSION = "0.23.4"
+PERFBOARD_AGENT = "bare-312-capturer"
 
 # A source mtime no build machine produces incidentally (2001-09-09).
 SOURCE_MTIME_NS = 1_000_000_000 * 1_000_000_000
@@ -621,9 +633,9 @@ class Cr046UvEnvironmentGateTest(unittest.TestCase):
             "the installed module reports API_VERSION 1 and, read from the "
             "installed distribution's metadata, the install's version")
 
-    def test_the_gate_wheel_runs_a_streaming_gate_script_in_a_bare_python_3_12_venv(self):
-        target, document = self._install_with_the_installed_package()
-        wheel = self._require_gate_wheel(target, document["version"])
+    def _floor_python(self):
+        """The Python the gate package's floor names, found through uv and
+        never downloaded; the test is skipped, naming why, without one."""
         found = subprocess.run(
             [self._uv(), "python", "find", GATE_FLOOR_PYTHON, "--no-python-downloads"],
             cwd=self._fresh_run_dir(), env=_uv_env(), capture_output=True,
@@ -633,9 +645,14 @@ class Cr046UvEnvironmentGateTest(unittest.TestCase):
                 f"no Python {GATE_FLOOR_PYTHON} interpreter on this machine: "
                 f"`uv python find {GATE_FLOOR_PYTHON} --no-python-downloads` "
                 f"exited {found.returncode}: {found.stderr.strip()}")
+        return found.stdout.strip()
+
+    def test_the_gate_wheel_runs_a_streaming_gate_script_in_a_bare_python_3_12_venv(self):
+        target, document = self._install_with_the_installed_package()
+        wheel = self._require_gate_wheel(target, document["version"])
+        floor_python = self._floor_python()
         home = self._scratch_dir("uv-env-gate-py312-venv-")
-        venv_python, venv_dir = self._venv_with_the_wheel(
-            found.stdout.strip(), wheel, home)
+        venv_python, venv_dir = self._venv_with_the_wheel(floor_python, wheel, home)
         script = os.path.join(home, "gate_script.py")
         Path(script).write_text(GATE_SCRIPT, encoding="utf-8")
         stream = os.path.join(home, "stream.ndjson")
@@ -678,6 +695,63 @@ class Cr046UvEnvironmentGateTest(unittest.TestCase):
              run_end.get("pending")),
             f"run-end counts one pass, one fail, one pending: {run_end}")
 
+    def test_the_gate_wheel_runs_a_perfboard_capture_in_a_bare_python_3_12_venv(self):
+        target, document = self._install_with_the_installed_package()
+        version = document["version"]
+        wheel = self._require_gate_wheel(target, version)
+        floor_python = self._floor_python()
+        home = self._scratch_dir("uv-env-gate-py312-perfboard-")
+        venv_python, _ = self._venv_with_the_wheel(floor_python, wheel, home)
+        project = Path(home, "project")
+        board = project / PERFBOARD_DOCUMENT
+        board.parent.mkdir(parents=True)
+        board.write_bytes(PERFBOARD_DOCUMENT_BYTES)
+        server_bin = Path(home, "server-bin")
+        server_log = Path(home, "server-log.ndjson")
+        perfboard_stub.install_stub(
+            server_bin, server_log,
+            perfboard_stub.default_config(server_version=PERFBOARD_STUB_VERSION),
+            config_path=Path(home, "stub-config.json"))
+        env = self._child_env(home)
+        env["PATH"] = str(server_bin)
+        result = subprocess.run(
+            [venv_python, "-I", "-m", PERFBOARD_CAPTURE_MODULE, "capture",
+             PERFBOARD_DOCUMENT, PERFBOARD_RESULTS, "--height-limit-mm", "21.6",
+             "--agent", PERFBOARD_AGENT],
+            cwd=project, env=env, capture_output=True, text=True,
+            timeout=UV_TIMEOUT_SECONDS)
+
+        self.assertEqual(
+            0, result.returncode,
+            f"`python -m {PERFBOARD_CAPTURE_MODULE} capture` in a bare Python "
+            f"{GATE_FLOOR_PYTHON} venv holding only the gate wheel must capture "
+            f"the board; stdout:\n{result.stdout}\nstderr:\n{result.stderr}")
+        results = project / PERFBOARD_RESULTS
+        self.assertEqual(
+            sorted(f"{tool}.json" for tool in perfboard_stub.CAPTURED_TOOLS),
+            sorted(os.listdir(results)), "one result file per tool")
+        digest = hashlib.sha256(PERFBOARD_DOCUMENT_BYTES).hexdigest()
+        for tool in perfboard_stub.CAPTURED_TOOLS:
+            with self.subTest(tool=tool):
+                written = json.loads(Path(results, f"{tool}.json").read_text(encoding="utf-8"))
+                self.assertEqual(perfboard_stub.DEFAULT_RESULTS[tool], written["result"])
+                self.assertEqual(
+                    (tool, PERFBOARD_STUB_VERSION, PERFBOARD_DOCUMENT, digest, PERFBOARD_AGENT),
+                    (written["tool"], written["perfboard_studio_version"], written["document"],
+                     written["document_sha256"], written["captured_by"]))
+        self.assertEqual(
+            list(perfboard_stub.CAPTURED_TOOLS),
+            [name for name, _ in perfboard_stub.tool_calls(server_log)
+             if name != "set_height_limit"],
+            "the capture asks the server for each tool once, in order")
+        initialize = [message for message in perfboard_stub.received(server_log)
+                      if message.get("method") == "initialize"]
+        self.assertEqual(1, len(initialize), initialize)
+        self.assertEqual(
+            version, initialize[0]["params"]["clientInfo"]["version"],
+            "the capture that ran is the installed wheel's: it names the "
+            "installed distribution's version")
+
     def test_the_installed_package_builds_the_same_wheel_bytes_whatever_the_source_mtime(self):
         root = self._copy_of_the_installed_package()
         sources = self._packaged_gate_source(root)
@@ -716,6 +790,28 @@ class Cr046UvEnvironmentGateTest(unittest.TestCase):
             module_source, result.stderr,
             f"the failure names the missing file {module_source}; stderr:\n"
             f"{result.stderr}")
+
+    def test_a_missing_packaged_perfboard_capture_module_fails_the_fleet_stage_naming_it(self):
+        root = self._copy_of_the_installed_package()
+        capture_source = self._packaged_gate_source(root)[2]
+        self.assertTrue(capture_source.endswith("perfboard.py"), capture_source)
+        os.remove(capture_source)
+        target = self._scratch_dir("uv-env-gate-missing-capture-")
+        result = self._run_copied_fleet_stage(root, target)
+        self.assertNotEqual(
+            WRONG_PACKAGE_EXIT, result.returncode,
+            f"the probe must run the copied package; stderr:\n{result.stderr}")
+        self.assertNotEqual(
+            0, result.returncode,
+            f"a missing packaged capture module fails the fleet stage; it exited 0. "
+            f"stderr:\n{result.stderr}")
+        self.assertIn(
+            capture_source, result.stderr,
+            f"the failure names the missing file {capture_source}; stderr:\n"
+            f"{result.stderr}")
+        self.assertEqual(
+            [], gate_wheels_in(target),
+            f"no gate wheel is laid down without its capture module: {target}")
 
 
 if __name__ == "__main__":
