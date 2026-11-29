@@ -1,6 +1,6 @@
 # CR-CRU-245 — an EDA project's SKiDL ERC is its check, and a failing ERC reaches the board
 
-**Status:** PENDING · revised after gap analysis and user rulings (2026-11-29)
+**Status:** COMPLETED (shipped 2026-11-29 on develop)
 **Type:** feature
 **Priority:** high. P1's CR-PFC-010 gates its netlist's ERC through it.
 **Depends on:** CR-CRU-243
@@ -172,3 +172,28 @@ with its verdict, filing and headless run (3), the gate step and the check-only 
 - Storing the ERC counts on the board.
 - Listing compile formats in health.
 - Loading the project's `.env` into a child.
+
+## Close-out (2026-11-29)
+
+Plan 285.
+
+- **Gap analysis:** a read-only fact pass found two blocking defects. A clean SKiDL ERC prints `No errors or warnings
+  found`, which the spec read as a missing summary; and a crashed script filed as `python` could be stored clean. The
+  user ruled one never-clean `skidl` format for every failing script, optional `--agent`, a headless child that
+  inherits the caller's environment, a check-only gate, schema v6, and 13 points. The spec was locked while Model B and
+  P1 were offline; their findings are owed when they re-register.
+- **Cycle 1064 (§S3):** the board's `skidl` format (bun), on SKiDL 3.0.0 captures written from SKiDL's source.
+- **Cycle 1065 (§S1):** `[eda] erc` in schema v6; the eda client reads or refuses it.
+- **Cycle 1066 (§S2):** the eda `check` verb.
+- **Cycle 1067 (§S4):** the gate's check stage, `--skip-check`, the check-only gate; the census counts `eda check`;
+  the docs.
+- **Cycle 1068, VERIFY:** FAIL on one must-fix: a script running ERC twice could hide an earlier error behind a later
+  clean summary.
+- **Cycle 1069, FIX (the must-fix and user-chosen notes):**
+  - every ERC summary counts;
+  - the gate's check stage runs inside the hermetic wrap and dies with the client;
+  - the erc-only gate's milestone is pinned;
+  - ERC findings are kept beside a traceback;
+  - help text and README wording.
+- **Pre-merge gate (cycle 1069):** 14,577 passed and 0 failed in 25m40s. By suite: bun 5,198, python unit 3,102,
+  python integration 6,277.

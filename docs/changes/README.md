@@ -233,6 +233,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-243](CR-CRU-243-the-fleet-installs-declares-and-counts-the-eda-client.md) | the fleet installs, declares and counts the eda client | feature | COMPLETED | 242 | 9 (0.5.0) |
 | [CR-CRU-244](CR-CRU-244-an-eda-gate-script-reports-each-check-through-crucible-gate.md) | the crucible-gate package ships with the fleet | feature | COMPLETED | 243 | 9 (0.5.0) |
 | [CR-CRU-276](CR-CRU-276-the-eda-client-runs-declared-gate-scripts.md) | the eda client runs declared gate scripts | feature | COMPLETED | 244 | 9 (0.5.0) |
+| [CR-CRU-245](CR-CRU-245-an-eda-projects-skidl-erc-is-its-check.md) | an EDA project's SKiDL ERC is its check, and a failing ERC reaches the board | feature | COMPLETED | 243 | 9 (0.5.0) |
 
 ## Deferred — post-0.2.0
 
