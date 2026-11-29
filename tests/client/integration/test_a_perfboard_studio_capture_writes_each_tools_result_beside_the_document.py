@@ -29,25 +29,45 @@ document is a temp file of fixed bytes; no board, no socket.
   errors, an incompatible protocol, a server that exits mid-call or none at
   all exits 5 naming it, leaving an earlier results dir as it was;
   `open_document` not ok exits 3 writing nothing; a missing document exits 2;
-  a sub-command the module does not know exits 2 naming `capture`.
+  a sub-command the module does not know exits 2 naming `capture`. A refused
+  height limit, a stalled call and a results dir that cannot be written exit 5
+  naming it, with no traceback; the server reads its stdin to the end and is
+  gone on every one of those paths.
+- Project-relative: the server starts in the project dir and opens the
+  document by its project-relative path, so captures of one board from two
+  checkouts differ only in who and when, and no file holds a temp path.
+- The wire: an answer given only as text content, notifications before an
+  answer, and a server `ping` reusing the call's id (answered `{}`, never
+  taken as the answer) all capture the same files.
+- The replace: the results dir takes the umask's directory mode and no
+  staging or earlier dir is left beside it.
+
+A test that needs a short timeout runs the capture through `DRIVER`, which
+sets the module's named constants before calling its `main` -- the same
+command line, waiting a second rather than two minutes.
 
 Invocation:
     .venv/bin/python clients/python-crucible.py test --tests \\
         tests.client.integration.test_a_perfboard_studio_capture_writes_each_tools_result_beside_the_document
 """
 
+import contextlib
 import hashlib
 import json
 import os
 import shutil
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from tests.client import perfboard_studio_mcp_stub as stub
+from tests.client import pid_alive
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -75,6 +95,19 @@ DOCUMENT = "boards/main.perf"
 RESULTS = "boards/main.perfboard-results"
 
 CHILD_TIMEOUT_SECONDS = 60
+
+#: How long a server may take to be gone once the capture has returned.
+SERVER_GONE_TIMEOUT_SECONDS = 5
+
+#: Runs the capture's `main` on `sys.argv[2:]` after setting the module's
+#: constants named in the JSON object `sys.argv[1]`.
+DRIVER = (
+    "import json, sys\n"
+    "from crucible_gate import perfboard\n"
+    "for name, value in json.loads(sys.argv[1]).items():\n"
+    "    setattr(perfboard, name, value)\n"
+    "sys.exit(perfboard.main(sys.argv[2:]))\n"
+)
 
 
 def _key_orders(text):
@@ -117,9 +150,11 @@ class APerfboardStudioCaptureWritesEachToolsResultBesideTheDocumentTest(unittest
         self.config["tools"][tool] = behaviour
         stub.write_config(self.config_path, self.config)
 
-    def capture(self, *args, path=None, cwd=None, extra_env=None):
+    def capture(self, *args, path=None, cwd=None, extra_env=None, constants=None, umask=-1,
+                timeout=CHILD_TIMEOUT_SECONDS):
         """Run `python -m crucible_gate.perfboard <args>` in `cwd` (the project
-        by default), the stub alone on `PATH` unless `path` says otherwise."""
+        by default), the stub alone on `PATH` unless `path` says otherwise;
+        through `DRIVER` when `constants` names module constants to set."""
         environ = {
             "PATH": str(self.server_bin) if path is None else str(path),
             "PYTHONPATH": str(PACKAGE_ROOT),
@@ -128,10 +163,14 @@ class APerfboardStudioCaptureWritesEachToolsResultBesideTheDocumentTest(unittest
             "HOME": str(self.tmp),
         }
         environ.update(extra_env or {})
-        return subprocess.run([str(self.interpreter), "-m", MODULE, *args],
+        if constants is None:
+            command = [str(self.interpreter), "-m", MODULE, *args]
+        else:
+            command = [str(self.interpreter), "-c", DRIVER, json.dumps(constants), *args]
+        return subprocess.run(command,
                               cwd=self.project if cwd is None else cwd, env=environ,
-                              capture_output=True, text=True, timeout=CHILD_TIMEOUT_SECONDS,
-                              check=False)
+                              capture_output=True, text=True, timeout=timeout,
+                              check=False, umask=umask)
 
     def capture_board(self, *extra, **kwargs):
         return self.capture("capture", DOCUMENT, RESULTS, "--height-limit-mm",
@@ -158,6 +197,34 @@ class APerfboardStudioCaptureWritesEachToolsResultBesideTheDocumentTest(unittest
 
     def project_tree(self):
         return sorted(str(path.relative_to(self.project)) for path in self.project.rglob("*"))
+
+    def assertNoTraceback(self, completed):
+        self.assertNotIn("Traceback", completed.stderr, completed.stderr)
+
+    def assertServerShutDown(self):
+        """The stub read its stdin to the end -- the capture closed it -- and
+        its process is gone."""
+        self.assertTrue(stub.saw_eof(self.server_log),
+                        f"the server never saw its stdin closed: {stub.read_log(self.server_log)}")
+        pid = stub.started_pid(self.server_log)
+        if pid is None:
+            self.fail("the server never started")
+        deadline = time.monotonic() + SERVER_GONE_TIMEOUT_SECONDS
+        while pid_alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(pid_alive(pid), f"the server (pid {pid}) outlived the capture")
+
+    def kill_grandchild(self):
+        pid = stub.grandchild_pid(self.server_log)
+        if pid is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+
+    def stamped(self, text):
+        """`text` with its `captured_at` and `captured_by` values masked."""
+        written = json.loads(text)
+        return (text.replace(json.dumps(written["captured_at"]), '"<at>"')
+                .replace(json.dumps(written["captured_by"]), '"<by>"'))
 
     # -- the files ------------------------------------------------------------
 
@@ -402,6 +469,193 @@ class APerfboardStudioCaptureWritesEachToolsResultBesideTheDocumentTest(unittest
         self.assertExit(completed, 5)
         self.assertNames(completed, "run_lvs")
         self.assertEqual(self.results_snapshot(), earlier)
+
+    def test_a_refused_height_limit_exits_five_naming_set_height_limit_and_writes_nothing(self):
+        before = self.project_tree()
+        self.configure("set_height_limit", {"result": {
+            "ok": False, "code": "bad-limit", "message": "A height limit must be positive."}})
+        completed = self.capture_board("--agent", "A")
+        self.assertExit(completed, 5)
+        self.assertNames(completed, "set_height_limit")
+        self.assertNoTraceback(completed)
+        self.assertFalse(self.results.exists())
+        self.assertEqual(self.project_tree(), before)
+        self.assertNotIn("check_heights", [name for name, _ in stub.tool_calls(self.server_log)])
+
+    def test_a_refused_height_limit_leaves_the_earlier_results(self):
+        self.assertExit(self.capture_board("--agent", "A"), 0)
+        earlier = self.results_snapshot()
+        self.configure("set_height_limit", {"result": {
+            "ok": False, "code": "bad-limit", "message": "A height limit must be positive."}})
+        completed = self.capture_board("--agent", "B")
+        self.assertExit(completed, 5)
+        self.assertNames(completed, "set_height_limit")
+        self.assertEqual(self.results_snapshot(), earlier)
+
+    def test_a_call_the_server_never_answers_exits_five_naming_it_once_the_timeout_passes(self):
+        self.configure("run_lvs", {"stall": True})
+        started = time.monotonic()
+        completed = self.capture_board("--agent", "A", constants={"CALL_TIMEOUT_S": 1.0})
+        elapsed = time.monotonic() - started
+        self.assertExit(completed, 5)
+        self.assertNames(completed, "run_lvs")
+        self.assertNames(completed, "within 1s")
+        self.assertNoTraceback(completed)
+        self.assertLess(elapsed, CHILD_TIMEOUT_SECONDS / 2, "the capture waited past its timeout")
+        self.assertFalse(self.results.exists())
+        self.assertServerShutDown()
+
+    # -- the server is shut down on every path --------------------------------
+
+    def test_the_server_is_shut_down_when_open_document_is_not_ok(self):
+        self.configure("open_document", {"result": {"ok": False, "code": "parse-error",
+                                                    "message": "Unreadable document: line 3."}})
+        self.assertExit(self.capture_board("--agent", "A"), 3)
+        self.assertServerShutDown()
+
+    def test_the_server_is_shut_down_when_a_tool_errors(self):
+        self.configure("run_drc", {"error": "the board has no outline"})
+        self.assertExit(self.capture_board("--agent", "A"), 5)
+        self.assertServerShutDown()
+
+    def test_the_server_is_shut_down_when_the_height_limit_is_refused(self):
+        self.configure("set_height_limit", {"result": {"ok": False, "message": "no"}})
+        self.assertExit(self.capture_board("--agent", "A"), 5)
+        self.assertServerShutDown()
+
+    def test_the_server_is_shut_down_after_a_capture_that_succeeds(self):
+        self.assertExit(self.capture_board("--agent", "A"), 0)
+        self.assertServerShutDown()
+
+    def test_a_grandchild_holding_the_servers_stdout_does_not_hang_the_capture(self):
+        self.config["grandchild_holds_stdout_s"] = 120
+        stub.write_config(self.config_path, self.config)
+        self.addCleanup(self.kill_grandchild)
+        completed = self.capture_board("--agent", "A", constants={"SHUTDOWN_TIMEOUT_S": 0.5},
+                                       timeout=CHILD_TIMEOUT_SECONDS / 2)
+        self.assertExit(completed, 0)
+        self.assertIsNotNone(stub.grandchild_pid(self.server_log), "no grandchild was started")
+        self.assertTrue(pid_alive(stub.grandchild_pid(self.server_log)),
+                        "the grandchild was gone before the capture returned")
+        self.assertEqual(sorted(os.listdir(self.results)),
+                         sorted(f"{tool}.json" for tool in stub.CAPTURED_TOOLS))
+
+    # -- project-relative paths ---------------------------------------------
+
+    def test_captures_of_one_board_from_two_checkouts_differ_only_in_who_and_when(self):
+        self.assertExit(self.capture_board("--agent", "agent-first"), 0)
+        other = self.tmp / "another-checkout" / "project"
+        (other / DOCUMENT).parent.mkdir(parents=True)
+        shutil.copyfile(self.document, other / DOCUMENT)
+        completed = self.capture_board("--agent", "agent-second", "--project-dir", str(other),
+                                       cwd=self.tmp)
+        self.assertExit(completed, 0)
+        first_texts = self.result_texts()
+        second_texts = self.result_texts(other / RESULTS)
+        self.assertEqual(sorted(first_texts), sorted(second_texts))
+        for name in first_texts:
+            with self.subTest(file=name):
+                self.assertEqual(self.stamped(first_texts[name]),
+                                 self.stamped(second_texts[name]))
+
+    def test_no_result_file_holds_the_capturers_absolute_path(self):
+        completed = self.capture("capture", str(self.document), str(self.results),
+                                 "--height-limit-mm", str(HEIGHT_LIMIT_MM), "--agent", "A")
+        self.assertExit(completed, 0)
+        for name, text in self.result_texts().items():
+            with self.subTest(file=name):
+                for absolute in {str(self.tmp), str(self.tmp.resolve())}:
+                    self.assertNotIn(absolute, text)
+        written = self.result_files()["open_document.json"]
+        self.assertEqual(written["arguments"], {"path": DOCUMENT})
+
+    def test_the_server_runs_in_the_project_dir_and_opens_the_document_from_there(self):
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir()
+        completed = self.capture_board("--project-dir", str(self.project), cwd=elsewhere)
+        self.assertExit(completed, 0)
+        server_cwd = stub.started_cwd(self.server_log)
+        if server_cwd is None:
+            self.fail("the server never started")
+        self.assertEqual(Path(server_cwd).resolve(), self.project.resolve())
+        path = dict(stub.tool_calls(self.server_log))["open_document"]["path"]
+        self.assertFalse(Path(path).is_absolute(), path)
+        self.assertEqual((Path(server_cwd) / path).resolve(), self.document.resolve())
+
+    # -- the wire -------------------------------------------------------------
+
+    def test_answers_given_only_as_text_content_are_captured_verbatim(self):
+        for tool in stub.DEFAULT_RESULTS:
+            self.configure(tool, {"result": stub.DEFAULT_RESULTS[tool], "structured": False})
+        completed = self.capture_board("--agent", "A")
+        self.assertExit(completed, 0)
+        files = self.result_files()
+        for tool in stub.CAPTURED_TOOLS:
+            with self.subTest(tool=tool):
+                self.assertEqual(files[f"{tool}.json"]["result"], stub.DEFAULT_RESULTS[tool])
+
+    def test_notifications_before_an_answer_are_skipped(self):
+        self.config["notifications_before_answers"] = 3
+        stub.write_config(self.config_path, self.config)
+        completed = self.capture_board("--agent", "A")
+        self.assertExit(completed, 0)
+        sent = stub.sent(self.server_log)
+        self.assertEqual(len(sent), 3 * len(stub.tool_calls(self.server_log)), sent)
+        for message in sent:
+            self.assertNotIn("id", message)
+        files = self.result_files()
+        for tool in stub.CAPTURED_TOOLS:
+            with self.subTest(tool=tool):
+                self.assertEqual(files[f"{tool}.json"]["result"], stub.DEFAULT_RESULTS[tool])
+
+    def test_a_server_ping_under_the_calls_id_is_answered_and_never_taken_as_the_answer(self):
+        self.config["ping_before_answers"] = True
+        stub.write_config(self.config_path, self.config)
+        completed = self.capture_board("--agent", "A")
+        self.assertExit(completed, 0)
+        pings = [message for message in stub.sent(self.server_log)
+                 if message.get("method") == "ping"]
+        self.assertEqual(len(pings), len(stub.tool_calls(self.server_log)), pings)
+        answers = [message for message in stub.received(self.server_log)
+                   if "method" not in message]
+        self.assertEqual(answers, [{"jsonrpc": "2.0", "id": ping["id"], "result": {}}
+                                   for ping in pings])
+        files = self.result_files()
+        for tool in stub.CAPTURED_TOOLS:
+            with self.subTest(tool=tool):
+                self.assertEqual(files[f"{tool}.json"]["result"], stub.DEFAULT_RESULTS[tool])
+
+    # -- the results dir ----------------------------------------------------
+
+    def test_the_results_dir_takes_the_umasks_directory_mode_and_nothing_is_left_beside_it(self):
+        for umask, mode in ((0o022, 0o755), (0o027, 0o750)):
+            with self.subTest(umask=oct(umask)):
+                self.assertExit(self.capture_board("--agent", "A", umask=umask), 0)
+                self.assertEqual(oct(stat.S_IMODE(self.results.stat().st_mode)), oct(mode))
+                self.assertEqual(sorted(os.listdir(self.results.parent)),
+                                 sorted([Path(DOCUMENT).name, Path(RESULTS).name]))
+
+    def test_a_results_path_that_is_a_file_exits_five_naming_it_without_a_traceback(self):
+        self.results.write_text("not a dir\n", encoding="utf-8")
+        completed = self.capture_board("--agent", "A")
+        self.assertExit(completed, 5)
+        self.assertNames(completed, RESULTS)
+        self.assertNoTraceback(completed)
+        self.assertEqual(self.results.read_text(encoding="utf-8"), "not a dir\n")
+        self.assertServerShutDown()
+
+    def test_a_read_only_results_parent_exits_five_naming_the_results_dir_without_a_traceback(self):
+        if os.geteuid() == 0:
+            self.skipTest("root writes through a read-only directory")
+        locked = self.project / "locked"
+        locked.mkdir()
+        locked.chmod(0o555)
+        self.addCleanup(locked.chmod, 0o755)
+        completed = self.capture("capture", DOCUMENT, "locked/results", "--agent", "A")
+        self.assertExit(completed, 5)
+        self.assertNames(completed, "locked/results")
+        self.assertNoTraceback(completed)
+        self.assertEqual(os.listdir(locked), [])
 
     # -- the command line -----------------------------------------------------
 

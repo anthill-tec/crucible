@@ -226,7 +226,17 @@ class APerfboardCaptureRunsAgainstTheRealPerfboardStudioServerTest(unittest.Test
     def test_open_document_opened_the_scratch_copy_and_answered_ok(self):
         written = self.written("open_document")
         self.assertIs(written["result"].get("ok"), True, written["result"])
-        self.assertEqual(Path(written["arguments"]["path"]).resolve(), self.document.resolve())
+        self.assertEqual(written["arguments"], {"path": DOCUMENT})
+        self.assertEqual((self.project / written["arguments"]["path"]).resolve(),
+                         self.document.resolve())
+
+    def test_no_result_file_holds_the_capturers_absolute_path(self):
+        self.require_capture()
+        for tool in CAPTURED_TOOLS:
+            with self.subTest(tool=tool):
+                text = (self.results / f"{tool}.json").read_text(encoding="utf-8")
+                for absolute in {str(self.tmp), str(self.tmp.resolve())}:
+                    self.assertNotIn(absolute, text)
 
     # -- each check's own answer ------------------------------------------------
 

@@ -791,6 +791,28 @@ class Cr046UvEnvironmentGateTest(unittest.TestCase):
             f"the failure names the missing file {module_source}; stderr:\n"
             f"{result.stderr}")
 
+    def test_a_missing_packaged_perfboard_capture_module_fails_the_fleet_stage_naming_it(self):
+        root = self._copy_of_the_installed_package()
+        capture_source = self._packaged_gate_source(root)[2]
+        self.assertTrue(capture_source.endswith("perfboard.py"), capture_source)
+        os.remove(capture_source)
+        target = self._scratch_dir("uv-env-gate-missing-capture-")
+        result = self._run_copied_fleet_stage(root, target)
+        self.assertNotEqual(
+            WRONG_PACKAGE_EXIT, result.returncode,
+            f"the probe must run the copied package; stderr:\n{result.stderr}")
+        self.assertNotEqual(
+            0, result.returncode,
+            f"a missing packaged capture module fails the fleet stage; it exited 0. "
+            f"stderr:\n{result.stderr}")
+        self.assertIn(
+            capture_source, result.stderr,
+            f"the failure names the missing file {capture_source}; stderr:\n"
+            f"{result.stderr}")
+        self.assertEqual(
+            [], gate_wheels_in(target),
+            f"no gate wheel is laid down without its capture module: {target}")
+
 
 if __name__ == "__main__":
     unittest.main()

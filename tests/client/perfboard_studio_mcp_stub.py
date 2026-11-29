@@ -38,17 +38,33 @@ The config (a JSON file, rewritten by a test between runs) holds:
 - `protocol_version`: when set, answered whatever the client asked for (an
   incompatible answer);
 - `tools`: per tool name, `{"result": {...}}` (answered as a dict return),
-  `{"error": "message"}` (answered as a raising tool), or `{"exit": 3}` (the
-  server exits with that status on the call, answering nothing).
+  `{"result": {...}, "structured": false}` (answered as text content only, the
+  way a server without structured output answers), `{"error": "message"}`
+  (answered as a raising tool), `{"exit": 3}` (the server exits with that
+  status on the call, answering nothing), or `{"stall": true}` (the server
+  answers nothing more, but keeps reading until its stdin closes);
+- `notifications_before_answers`: when set, that many
+  `notifications/message` notifications are sent before each `tools/call`
+  answer;
+- `ping_before_answers`: when true, a `ping` request is sent before each
+  `tools/call` answer, under the very id of the call it precedes, so a client
+  that takes any message carrying its id as the answer is caught;
+- `grandchild_holds_stdout_s`: when set, the server starts a grandchild that
+  holds the server's stdout open for that many seconds, so the client's end
+  of the pipe sees no end of file when the server itself exits.
 
 The log (newline-delimited JSON) holds one `{"event": "start", pid, cwd, env}`
-line when the server starts, then one `{"event": "message", "message": ...}`
-line per message received, then `{"event": "eof"}` when stdin closes.
+line when the server starts, a `{"event": "grandchild", "pid": ...}` line
+when it starts one, then one `{"event": "message", "message": ...}` line per
+message received and one `{"event": "sent", "message": ...}` line per
+notification or request it sends of its own accord, then `{"event": "eof"}`
+when stdin closes.
 """
 
 import json
 import os
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -188,6 +204,28 @@ def started_cwd(log_path):
     return starts[0]["cwd"] if starts else None
 
 
+def started_pid(log_path):
+    """The process id the stub started with, or None when it never started."""
+    starts = [entry for entry in read_log(log_path) if entry.get("event") == "start"]
+    return starts[0]["pid"] if starts else None
+
+
+def grandchild_pid(log_path):
+    """The process id of the grandchild holding the stub's stdout, or None."""
+    started = [entry for entry in read_log(log_path) if entry.get("event") == "grandchild"]
+    return started[0]["pid"] if started else None
+
+
+def sent(log_path):
+    """The notifications and requests the stub sent of its own accord, in order."""
+    return [entry["message"] for entry in read_log(log_path) if entry.get("event") == "sent"]
+
+
+def saw_eof(log_path):
+    """Whether the stub read its stdin to the end -- the client closed it."""
+    return any(entry.get("event") == "eof" for entry in read_log(log_path))
+
+
 # -- the server's side --------------------------------------------------------
 
 def _log(log_file, entry):
@@ -234,6 +272,7 @@ def _initialize(params, config):
 
 
 def _call_tool(params, config):
+    """The answer to one `tools/call`, or None for a tool set to stall."""
     name = (params or {}).get("name")
     behaviour = config["tools"].get(name)
     if behaviour is None:
@@ -241,30 +280,64 @@ def _call_tool(params, config):
     if "exit" in behaviour:
         sys.stdout.flush()
         os._exit(int(behaviour["exit"]))
+    if behaviour.get("stall"):
+        return None
     if "error" in behaviour:
         return _text_result(f"Error executing tool {name}: {behaviour['error']}", is_error=True)
     result = behaviour["result"]
+    if behaviour.get("structured", True) is False:
+        return _text_result(json.dumps(result, indent=2))
     return _text_result(json.dumps(result, indent=2), structured=result)
+
+
+def _send_unasked(log_file, message):
+    _log(log_file, {"event": "sent", "message": message})
+    _send(message)
+
+
+def _before_answer(log_file, config, request_id):
+    """What the server sends of its own accord before a `tools/call` answer."""
+    for index in range(int(config.get("notifications_before_answers") or 0)):
+        _send_unasked(log_file, {"jsonrpc": "2.0", "method": "notifications/message",
+                                 "params": {"level": "info", "data": f"working {index}"}})
+    if config.get("ping_before_answers"):
+        _send_unasked(log_file, {"jsonrpc": "2.0", "id": request_id, "method": "ping"})
+
+
+def _start_grandchild(log_file, seconds):
+    """A grandchild sharing only the server's stdout, alive for `seconds`."""
+    grandchild = subprocess.Popen(
+        [sys.executable, "-c", f"import time; time.sleep({float(seconds)!r})"],
+        stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _log(log_file, {"event": "grandchild", "pid": grandchild.pid})
 
 
 def main(config_path, log_path):
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
+    stalled = False
     with open(log_path, "a", encoding="utf-8") as log_file:
         _log(log_file, {"event": "start", "pid": os.getpid(), "cwd": os.getcwd(),
                         "env": dict(os.environ)})
+        if config.get("grandchild_holds_stdout_s"):
+            _start_grandchild(log_file, config["grandchild_holds_stdout_s"])
         for line in sys.stdin:
             if not line.strip():
                 continue
             message = json.loads(line)
             _log(log_file, {"event": "message", "message": message})
             method = message.get("method")
-            if "id" not in message:
+            # A notification, or the client's answer to a request of the server's.
+            if "id" not in message or method is None or stalled:
                 continue
             reply = {"jsonrpc": "2.0", "id": message["id"]}
             if method == "initialize":
                 result, error = _initialize(message.get("params"), config)
             elif method == "tools/call":
                 result, error = _call_tool(message.get("params"), config), None
+                if result is None:
+                    stalled = True
+                    continue
+                _before_answer(log_file, config, message["id"])
             elif method == "tools/list":
                 result, error = {"tools": [{"name": name, "inputSchema": schema}
                                            for name, schema in TOOL_INPUT_SCHEMAS.items()]}, None
