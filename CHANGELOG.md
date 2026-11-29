@@ -54,8 +54,33 @@ Releases before 0.3.0 are described only on GitHub Releases.
   `ok`, and 5 when the server cannot be found or started, answers an incompatible protocol version, errors on a
   call, refuses the height limit or exits mid-call, or when the results dir cannot be written. The results are
   committed beside the `.perf`; the board designer and FIX run the capture after any layout change, VERIFY never
-  re-captures, and no client verb captures. CR-CRU-277 gates the committed results. The README and the RUNBOOK's
-  "EDA tier verbs" section describe it.
+  re-captures, and no client verb captures. A declared `eda-perfboard` entry gates the committed results (below).
+  The README and the RUNBOOK's "EDA tier verbs" section describe it.
+- **The eda client gates a Perfboard Studio layout from its committed results.** An eda entry with
+  `framework = "eda-perfboard"` names a `document` (an existing `.perf` file), a `results` directory (which may not
+  exist yet, but is never an existing file), each relative to the project dir or absolute, and an optional
+  `height_limit_mm`, a finite number above 0. The client
+  runs `<interpreter> -m crucible_gate.perfboard ingest --document <document> --results <results>
+  [--height-limit-mm N]` in the project dir with absolute arguments, headless, relaying its stream to one run
+  opened under the entry's tier, framework `eda-perfboard`; before any run opens it also probes that
+  `crucible_gate.perfboard` imports, refusing with the same install help when it does not. No MCP runs at gate
+  time: the ingest reads the committed result files only. It files seven checks: `lvs-matches-schematic`,
+  `lvs-no-opens`, `lvs-no-shorts`, `lvs-no-floating-copper`, `drc-no-errors`, `erc-no-errors` and
+  `heights-under-limit`, each failure naming its offenders (an `unrouted-net` issue is one of the opens
+  `lvs-no-opens` names, as Perfboard Studio counts it). A DRC warning never fails: each is a passing step of
+  `drc-no-errors`, named by its rule and message. When the entry declares `height_limit_mm`, the results must have
+  been captured with the same limit; a capture with none, or with another, fails `heights-under-limit`, naming
+  both. A declared entry whose results are missing or stale (captured for another sha256 of the `.perf`) fails
+  every check that reads them, naming the capture command to re-run: with no results dir, every check fails with
+  "no captured results; run `python -m crucible_gate.perfboard capture <document> <results>`". A result file of
+  another format also fails every check that reads it, naming the file and the command. A file that does not
+  parse fails the checks that need it, naming the file; one that lacks a key, or holds a count that is not a
+  number or a height list that is not a list, fails the checks that need that key, naming the file and the key.
+  A declared entry is never SKIP. The tier verbs and `--entry` run it as its own run; `regression` files one run per
+  `eda-perfboard` entry under `regression`, keyed by its entry, beside the pytest union run (only when an
+  `eda-pytest` entry exists) and the `eda-gate` runs; `pre-merge-gate` runs each as its own suite with a row of its
+  own, `--suites` scoping it. A project of only `eda-perfboard` entries needs no pytest. The README and the
+  RUNBOOK's "Gating a Perfboard Studio layout" section describe it.
 - **The eda client runs declared gate scripts.** An eda entry with `framework = "eda-gate"` names a `script` (an
   existing `.py` file, relative to the project dir or absolute) and `stream = { codec = "crucible-events", path =
   "env:CRUCIBLE_STREAM" }`. The client runs `<interpreter> <script>` in the script's own directory (resolve paths
@@ -225,11 +250,16 @@ The stack declaration schema:
 - **Version 6 adds `[eda] erc`.** `stacks.eda` gains `erc`, a list of at least one existing `.py` file
   (`{"list": {"min": 1, "items": {"path": {"is": "file", "suffix": ".py"}}}}`), with no default and not
   required, so every version 5 declaration still reads.
+- **Version 7 adds the `eda-perfboard` framework.** `stacks.eda` gains `document` (`{"path": {"is": "file",
+  "suffix": ".perf"}}`), `results` and `height_limit_mm`, and its `framework` field states the new framework's rules;
+  `reserved_frameworks.eda` is `["eda-pytest", "eda-gate", "eda-perfboard"]`.
+- **Its vocabulary: two new forms.** A path can be a directory that may not exist yet (`{"path": {"is":
+  "directory", "exists": "optional"}}`), and a value can be a positive number (`{"number": {"above": 0}}`).
 
 For the rust, arduino and maven stacks (`crucible.toml`):
 
-- **`eda-pytest` and `eda-gate` join the skip set.** An `eda-pytest` or `eda-gate` entry is another stack's entry to
-  each of them: it is skipped, and nothing in it is refused.
+- **`eda-pytest`, `eda-gate` and `eda-perfboard` join the skip set.** An `eda-pytest`, `eda-gate` or
+  `eda-perfboard` entry is another stack's entry to each of them: it is skipped, and nothing in it is refused.
 
 For the eda stack (`crucible.toml`):
 
@@ -237,6 +267,11 @@ For the eda stack (`crucible.toml`):
   `framework = "eda-gate"` requires `script` (an existing `.py` file) and `stream = { codec = "crucible-events",
   path = "env:CRUCIBLE_STREAM" }`, and refuses `paths`, `junit`, `console` and `coverage`. An `eda-pytest` entry
   now refuses `script` and `stream`.
+- **The `eda-perfboard` framework.** An entry `[targets."<tier>"]` or `[targets."<tier>/<label>"]` with
+  `framework = "eda-perfboard"` requires `document` (an existing `.perf` file) and `results` (a directory, which may
+  not exist yet), takes an optional `height_limit_mm` (a number above 0), and refuses `paths`, `script`, `stream`,
+  `junit`, `console` and `coverage`. An `eda-pytest` or `eda-gate` entry now refuses `document`, `results` and
+  `height_limit_mm`. Each refusal names the table, the field and the file.
 - **`[eda] erc`.** The SKiDL scripts `check` runs: a non-empty list of `.py` paths, relative to the project dir or
   absolute, each of which must exist. A missing path, a path that is not `.py`, an empty list or a value that is
   not a list is refused, naming `[eda] erc` and the file.

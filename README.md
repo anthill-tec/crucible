@@ -144,8 +144,40 @@ answer `ok`, and 5 when the server cannot be found or started, answers an
 incompatible protocol, fails a call or refuses the height limit, or when the
 results dir cannot be written. Commit the results beside the `.perf`. The board
 designer and FIX run it after any layout change; VERIFY never re-captures, and
-no client verb captures. CR-CRU-277 gates the committed results.
+no client verb captures; an `eda-perfboard` entry gates the committed results.
 See `docs/RUNBOOK.md` for the details.
+
+**Gating a Perfboard Studio layout through the `eda` client.** A project
+declares each layout as an eda entry with `framework = "eda-perfboard"`:
+
+```toml
+[targets."module/layout"]
+framework = "eda-perfboard"
+document = "boards/controller/controller.perf"
+results = "boards/controller/results"
+height_limit_mm = 21.6
+```
+
+`document` names an existing `.perf` file and `results` a directory that may
+not exist yet, each relative to the project dir or absolute;
+`height_limit_mm` is optional and, when given, a number above 0. The tier
+verbs, `--entry`, `regression` and `pre-merge-gate` run it as `<interpreter>
+-m crucible_gate.perfboard ingest --document <document> --results <results>
+[--height-limit-mm N]` in the project dir, headless, its checks reaching the
+board as one run, framework `eda-perfboard`; the client also probes that the
+interpreter's `crucible_gate` carries `crucible_gate.perfboard`. The ingest
+reads the committed result files only: no MCP server runs at gate time. It
+files seven checks: `lvs-matches-schematic`, `lvs-no-opens`, `lvs-no-shorts`,
+`lvs-no-floating-copper`, `drc-no-errors`, `erc-no-errors` and
+`heights-under-limit`. A DRC warning never fails: it is a passing step of
+`drc-no-errors`, named by its rule and message. When the entry declares
+`height_limit_mm`, the results must have been captured with the same limit;
+a capture with none, or with another, fails `heights-under-limit`, naming
+both. A declared layout whose results are missing or stale (captured for
+another sha256 of the `.perf`) fails every check that reads them, naming the
+capture command to re-run; it is never SKIP. `regression` files one run per
+`eda-perfboard` entry under `regression`, and the gate runs each as its own
+suite; a project of only `eda-perfboard` entries needs no pytest.
 
 Rather not pipe a remote script into a shell? Install Bun yourself first and
 pass `--no-bun-bootstrap` (or set `CRUCIBLE_NO_BUN_BOOTSTRAP=1`): an absent Bun

@@ -10,6 +10,9 @@ none but the last below can import pytest:
 * `no_gate_python(case)` -- a bare venv: no `crucible-gate`;
 * `stub_gate_python(case)` -- a bare venv whose site-packages hold a tiny
   `crucible_gate` stating `API_VERSION = 2`;
+* `perfboardless_gate_python(case)` -- a bare venv whose site-packages hold a
+  tiny `crucible_gate` stating this client's `API_VERSION` (1) and shipping no
+  `crucible_gate.perfboard` module, as a wheel from before the capture did;
 * `startup_printing_gate_python(case, wheel)` -- as `gate_python`, and its
   site-packages also hold a `.pth` that prints `STARTUP_LINE` on stdout each
   time the interpreter starts, as a printing `sitecustomize` does;
@@ -72,6 +75,23 @@ STARTUP_LINE = "bench rig ready: probes calibrated at startup"
 GATE_PROBE = "import crucible_gate; print(crucible_gate.API_VERSION, crucible_gate.__version__)"
 
 UV = shutil.which("uv")
+
+#: The version the perfboard-less gate package states.
+PERFBOARDLESS_GATE_VERSION = "1.0.0"
+
+_PERFBOARDLESS_GATE = f'''"""A `crucible_gate` of this client's call surface that ships no `perfboard`."""
+
+API_VERSION = {GATE_API_VERSION}
+__version__ = "{PERFBOARDLESS_GATE_VERSION}"
+
+
+def check(name, ok, detail=None):
+    raise RuntimeError("the perfboard-less gate helper is never meant to run a check")
+
+
+def skip(name, reason):
+    raise RuntimeError("the perfboard-less gate helper is never meant to run a skip")
+'''
 
 _STUB_GATE = f'''"""A stand-in `crucible_gate` stating a call surface no client speaks."""
 
@@ -228,6 +248,22 @@ def stub_gate_python(case):
     stated = _probed(python, root)
     if stated != f"{STUB_API_VERSION} {STUB_API_VERSION}.0.0":
         raise RuntimeError(f"fixture broken: the stub states {stated!r}")
+    return python
+
+
+def perfboardless_gate_python(case):
+    """A bare venv whose site-packages hold a `crucible_gate` stating
+    `API_VERSION = 1` (the call surface this client speaks) and no
+    `crucible_gate.perfboard` module."""
+    python, root = _bare_venv(case, "eda-perfboardless-gate-venv-")
+    package = _purelib(python, root).joinpath("crucible_gate")
+    package.mkdir(parents=True, exist_ok=True)
+    package.joinpath("__init__.py").write_text(_PERFBOARDLESS_GATE, encoding="utf-8")
+    stated = _probed(python, root)
+    if stated != f"{GATE_API_VERSION} {PERFBOARDLESS_GATE_VERSION}":
+        raise RuntimeError(f"fixture broken: the perfboard-less gate states {stated!r}")
+    if _imports(python, "crucible_gate.perfboard", root):
+        raise RuntimeError(f"fixture broken: {python} imports crucible_gate.perfboard")
     return python
 
 

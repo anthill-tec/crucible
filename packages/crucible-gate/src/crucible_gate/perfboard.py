@@ -22,7 +22,22 @@ sub-command; 3 when ``open_document`` does not answer ``ok: true``; 5 when the
 server cannot be found or started, answers an incompatible protocol version,
 reports a tool error, refuses the height limit, or exits or stops answering
 mid-call, or when the results dir cannot be written. The server is shut down
-in every case. Standard library only.
+in every case.
+
+``python -m crucible_gate.perfboard ingest --document <document> --results
+<results dir> [--height-limit-mm N]`` reads those files back -- it starts no
+server -- and reports seven checks through ``crucible_gate.check``, in this
+order: ``lvs-matches-schematic``, ``lvs-no-opens``, ``lvs-no-shorts``,
+``lvs-no-floating-copper`` (``run_lvs``), ``drc-no-errors`` (``run_drc``),
+``erc-no-errors`` (``run_erc``) and ``heights-under-limit``
+(``check_heights``). Each file is checked before its checks are: a missing
+results dir fails all seven, and a missing file, one that does not parse,
+states another ``format``, lacks a key or was captured for another document
+digest fails the checks that read it, each naming the capture command. No
+check is ever skipped. DRC warnings are passing steps of ``drc-no-errors``.
+With ``--height-limit-mm`` the results must have been captured under the same
+limit, and the tallest part must not exceed it. The ingest exits 1 when a
+check fails, else 0. Standard library only.
 """
 
 import argparse
@@ -33,6 +48,7 @@ import json
 import os
 import queue
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -41,9 +57,9 @@ from pathlib import Path
 from types import TracebackType
 from typing import IO, Any
 
-from crucible_gate import __version__
+from crucible_gate import __version__, check
 
-__all__ = ["CaptureError", "McpStdioClient", "capture", "main"]
+__all__ = ["CaptureError", "McpStdioClient", "capture", "ingest", "main"]
 
 #: The ``format`` every result file states.
 RESULT_FORMAT = "crucible-perfboard-result/1"
@@ -409,6 +425,232 @@ def _swap_in_results(results: Path, records: dict[str, dict]) -> None:
     shutil.rmtree(earlier)
 
 
+#: The checks the ingest reports, in order: each check's name, the tool whose
+#: result file it reads, and the ``result`` keys it needs.
+INGEST_CHECKS = (
+    ("lvs-matches-schematic", "run_lvs", ("matches_schematic", "matched_nets", "schematic_nets", "issues")),
+    ("lvs-no-opens", "run_lvs", ("opens", "issues")),
+    ("lvs-no-shorts", "run_lvs", ("shorts", "issues")),
+    ("lvs-no-floating-copper", "run_lvs", ("issues",)),
+    ("drc-no-errors", "run_drc", ("errors", "violations")),
+    ("erc-no-errors", "run_erc", ("errors", "findings")),
+    ("heights-under-limit", "check_heights", ("over_limit", "unknown_footprints", "tallest_mm")),
+)
+
+#: The most LVS issues a failure of ``lvs-matches-schematic`` lists.
+ISSUE_LIMIT = 10
+
+#: The LVS issue kinds Perfboard Studio counts as ``opens``: a net split in
+#: two, and a net whose pins no copper joins.
+OPEN_KINDS = ("open", "unrouted-net")
+
+#: The ``result`` keys each check reads as a number (never a boolean), and
+#: those it reads as a list.
+_NUMBER_KEYS = {
+    "lvs-matches-schematic": ("matched_nets", "schematic_nets"),
+    "lvs-no-opens": ("opens",),
+    "lvs-no-shorts": ("shorts",),
+    "drc-no-errors": ("errors",),
+    "erc-no-errors": ("errors",),
+    "heights-under-limit": ("tallest_mm",),
+}
+_LIST_KEYS = {"heights-under-limit": ("over_limit", "unknown_footprints")}
+
+#: The top-level keys every result file the ingest reads must hold.
+_RECORD_KEYS = ("document_sha256", "result")
+
+#: What one check found: whether it passes, its failure message, its steps.
+_Finding = tuple[bool, str | None, list[tuple[str, bool]] | None]
+
+
+def ingest(document: str, results: str, *, height_limit_mm: float | None = None) -> None:
+    """Report the seven checks of ``INGEST_CHECKS`` for ``document`` from the
+    result files in ``results``, each through ``crucible_gate.check``. A file
+    that is missing, unreadable, of another format or stale fails every check
+    that reads it; one short of a key, or holding a value of the wrong type,
+    fails the checks that read that key; nothing is skipped."""
+    command = _capture_command(document, results, height_limit_mm)
+    suite = Path(document).name
+    try:
+        current = hashlib.sha256(Path(document).read_bytes()).hexdigest()
+    except OSError as error:
+        _fail_all(f"cannot read the document {document}: {error}", suite)
+        return
+    results_path = Path(results)
+    if not results_path.is_dir():
+        _fail_all(f"no captured results; run {command} ({results} is not a directory)", suite)
+        return
+    loaded: dict[str, tuple[dict | None, str | None]] = {}
+    for name, tool, keys in INGEST_CHECKS:
+        if tool not in loaded:
+            loaded[tool] = _load_record(results_path / f"{tool}.json", current, command)
+        record, fault = loaded[tool]
+        if record is not None:
+            fault = (_missing_key(f"{tool}.json", record["result"], keys)
+                     or _wrong_type(f"{tool}.json", record["result"], name))
+        if fault is not None or record is None:
+            check(name, False, fault, suite=suite)
+            continue
+        ok, detail, steps = _judge(name, record, height_limit_mm, command)
+        check(name, ok, None if ok else detail, suite=suite, steps=steps)
+
+
+def _capture_command(document: str, results: str, height_limit_mm: float | None) -> str:
+    argv = ["-m", "crucible_gate.perfboard", "capture", document, results]
+    if height_limit_mm is not None:
+        argv += ["--height-limit-mm", _number(height_limit_mm)]
+    return f"`python {shlex.join(argv)}`"
+
+
+def _fail_all(message: str, suite: str) -> None:
+    for name, _tool, _keys in INGEST_CHECKS:
+        check(name, False, message, suite=suite)
+
+
+def _load_record(path: Path, current: str, command: str) -> tuple[dict | None, str | None]:
+    """``(record, None)`` for a fresh result file at ``path``, else ``(None,
+    why)``: it is missing, does not parse, states another format, lacks a key
+    or was captured for another document digest than ``current``."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None, f"{path.name} is missing from {path.parent}; run {command}"
+    except (OSError, UnicodeDecodeError) as error:
+        return None, f"{path.name} cannot be read: {error}"
+    try:
+        record = json.loads(text)
+    except json.JSONDecodeError as error:
+        return None, f"{path.name} does not parse: {error}"
+    if not isinstance(record, dict):
+        return None, f"{path.name} does not parse: it is not a JSON object"
+    if record.get("format") != RESULT_FORMAT:
+        return None, (f"{path.name} states format {record.get('format')!r}, not {RESULT_FORMAT!r}; "
+                      f"re-capture with {command}")
+    for key in _RECORD_KEYS:
+        if key not in record:
+            return None, f"{path.name} has no `{key}`; re-capture with {command}"
+    if not isinstance(record["result"], dict):
+        return None, f"{path.name}'s `result` is not an object; re-capture with {command}"
+    captured = record["document_sha256"]
+    if captured != current:
+        return None, (f"{path.name} is stale: captured for sha256 `{captured}`, the document is "
+                      f"`{current}`; re-capture with {command}")
+    return record, None
+
+
+def _missing_key(file_name: str, result: dict, keys: tuple[str, ...]) -> str | None:
+    for key in keys:
+        if key not in result:
+            return f"{file_name} has no `{key}` in its result"
+    return None
+
+
+def _wrong_type(file_name: str, result: dict, name: str) -> str | None:
+    """Each ``result`` key check ``name`` reads whose value is not a number
+    or not a list, as it expects, named with the file; None when none is."""
+    problems = [f"{file_name}'s `{key}` is {result[key]!r}, not a number"
+                for key in _NUMBER_KEYS.get(name, ()) if not _is_number(result[key])]
+    problems += [f"{file_name}'s `{key}` is {result[key]!r}, not a list"
+                 for key in _LIST_KEYS.get(name, ()) if not isinstance(result[key], list)]
+    return "; ".join(problems) or None
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _judge(name: str, record: dict, height_limit_mm: float | None, command: str) -> _Finding:
+    result = record["result"]
+    if name == "lvs-matches-schematic":
+        return _lvs_matches(result)
+    if name == "lvs-no-opens":
+        return _lvs_count(result, "opens", OPEN_KINDS)
+    if name == "lvs-no-shorts":
+        return _lvs_count(result, "shorts", ("short",))
+    if name == "lvs-no-floating-copper":
+        floating = _issues(result, ("floating-conductor",))
+        return (not floating, f"{len(floating)} floating conductor(s): {_issue_list(floating)}", None)
+    if name == "drc-no-errors":
+        return _drc(result)
+    if name == "erc-no-errors":
+        errors = [f for f in _objects(result["findings"]) if f.get("severity") == "error"]
+        listed = "; ".join(f"{f.get('rule')}: {f.get('message')}" for f in errors)
+        return (result["errors"] == 0, f"{result['errors']} ERC error(s): {listed}", None)
+    return _heights(record, height_limit_mm, command)
+
+
+def _objects(value: Any) -> list[dict]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _issues(result: dict, kinds: tuple[str, ...] | None = None) -> list[dict]:
+    return [issue for issue in _objects(result["issues"]) if kinds is None or issue.get("kind") in kinds]
+
+
+def _issue_list(issues: list[dict]) -> str:
+    return "; ".join(f"{issue.get('kind')}: {issue.get('message')}" for issue in issues)
+
+
+def _lvs_matches(result: dict) -> _Finding:
+    issues = _issues(result)
+    detail = (f"the layout does not match its schematic: {result['matched_nets']} of "
+              f"{result['schematic_nets']} schematic nets matched")
+    if issues:
+        detail += f"; issues: {_issue_list(issues[:ISSUE_LIMIT])}"
+        if len(issues) > ISSUE_LIMIT:
+            detail += f"; and {len(issues) - ISSUE_LIMIT} more"
+    return (result["matches_schematic"] is True, detail, None)
+
+
+def _lvs_count(result: dict, key: str, kinds: tuple[str, ...]) -> _Finding:
+    detail = f"{result[key]} {key}"
+    issues = _issues(result, kinds)
+    if issues:
+        detail += f": {_issue_list(issues)}"
+    return (result[key] == 0, detail, None)
+
+
+def _drc(result: dict) -> _Finding:
+    violations = _objects(result["violations"])
+    errors = [v for v in violations if v.get("severity") == "error"]
+    listed = "; ".join(
+        f"{v.get('rule')}: {v.get('message')} (holes {', '.join(str(h) for h in v.get('holes') or [])})"
+        for v in errors)
+    steps = [(f"{v.get('rule')}: {v.get('message')}", True)
+             for v in violations if v.get("severity") == "warning"]
+    return (result["errors"] == 0, f"{result['errors']} DRC error(s): {listed}", steps or None)
+
+
+def _heights(record: dict, height_limit_mm: float | None, command: str) -> _Finding:
+    result = record["result"]
+    problems = []
+    if height_limit_mm is not None:
+        arguments = record.get("arguments")
+        captured = arguments.get("height_limit_mm") if isinstance(arguments, dict) else None
+        if captured is None:
+            problems.append(f"the entry declares a height limit of {_number(height_limit_mm)} mm, but the "
+                            f"results were captured with none; re-capture with {command}")
+        elif captured != height_limit_mm:
+            problems.append(f"the entry declares a height limit of {_number(height_limit_mm)} mm, but the "
+                            f"results were captured with {_number(captured)} mm; re-capture with {command}")
+    heights = {part.get("ref"): part.get("height_mm") for part in _objects(result.get("parts"))}
+    for ref in result["over_limit"]:
+        problems.append(f"{ref} ({_number(heights.get(ref))} mm) is over the height limit")
+    for ref in result["unknown_footprints"]:
+        problems.append(f"{ref} has a footprint of unknown height")
+    tallest = result["tallest_mm"]
+    if height_limit_mm is not None and tallest > height_limit_mm:
+        problems.append(f"the tallest part ({result.get('tallest_ref')}) is {_number(tallest)} mm, above the "
+                        f"declared limit of {_number(height_limit_mm)} mm")
+    return (not problems, "; ".join(problems), None)
+
+
+def _number(value: Any) -> str:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return f"{value:g}"
+    return str(value)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m crucible_gate.perfboard",
@@ -421,12 +663,19 @@ def _parser() -> argparse.ArgumentParser:
     capture_parser.add_argument("--height-limit-mm", type=float, help="the height limit check_heights uses")
     capture_parser.add_argument("--agent", help="who captured; defaults to $CRUCIBLE_AGENT_ID")
     capture_parser.add_argument("--project-dir", help="the dir paths are relative to; defaults to the working dir")
+    ingest_parser = commands.add_parser("ingest", help="report the seven checks from the captured results")
+    ingest_parser.add_argument("--document", required=True, help="the .perf document")
+    ingest_parser.add_argument("--results", required=True, help="the results dir the capture wrote")
+    ingest_parser.add_argument("--height-limit-mm", type=float, help="the height limit the entry declares")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run the command line and return its exit status."""
     arguments = _parser().parse_args(argv)
+    if arguments.command == "ingest":
+        ingest(arguments.document, arguments.results, height_limit_mm=arguments.height_limit_mm)
+        return 0
     try:
         capture(
             arguments.document,

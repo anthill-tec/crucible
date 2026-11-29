@@ -1,6 +1,6 @@
 # CR-CRU-277 — an EDA project's Perfboard Studio layout is gated from its committed results
 
-**Status:** PENDING · split from CR-CRU-246 at its gap analysis (2026-11-29)
+**Status:** COMPLETED (shipped 2026-11-30 on develop) · split from CR-CRU-246 at its gap analysis (2026-11-29)
 **Type:** feature
 **Priority:** high. P1's CR-PFC-010 gates its layout through it.
 **Depends on:** CR-CRU-246
@@ -139,3 +139,33 @@ harness (2), the client's dispatch, probe, `regression` and gate (2), docs (1).
 - A standard keep-out-zone check (P1 keeps its 14 mm zone as a project check).
 - KiCad (CR-CRU-248).
 - Any new board field.
+
+## Close-out (2026-11-30)
+
+Plan 287.
+
+- **Spec:** it came out of CR-CRU-246's gap analysis. The user ruled schema v7 with two new forms, DRC warnings as
+  passing steps, a strict height-limit rule, and a second probe instead of an `API_VERSION` bump. It was locked while
+  Model B and P1 were offline, so their findings are owed.
+- **Cycle 1074 (§S1):**
+  - schema v7 (`{"path": {"is": "directory", "exists": "optional"}}` and `{"number": {"above": 0}}`);
+  - `eda-perfboard` in `stacks.eda` and in the rust, arduino and maven skip sets;
+  - the reader.
+
+  A harness defect (absolute paths judged by relative names only) was fixed by a RED fix. The first GREEN agent stopped
+  before committing, and a fresh one reviewed and committed its work.
+- **Cycle 1075 (§S2):**
+  - the fixture's five result files were captured from the real Perfboard Studio 0.23.0 server with CR-CRU-246's
+    command, not hand-written;
+  - `crucible_gate.perfboard ingest` emits the 7 checks;
+  - the client runs it on a tier verb through CR-CRU-276's run path, generalised.
+- **Cycle 1076 (§S3):** `regression` and the gate run `eda-perfboard` entries; the docs.
+- **Cycle 1077, VERIFY:** PASS, with no must-fix finding.
+- **Cycle 1078, FIX (user-chosen notes):**
+  - `unrouted-net` issues counted among the opens;
+  - `results` must name a directory;
+  - the harness judges every path form by one rule;
+  - wrong value types and a non-finite limit refused;
+  - the CHANGELOG and message wording.
+- **Pre-merge gate (cycle 1078):** 14,924 passed and 0 failed in 27m32s. By suite: bun 5,198, python unit 3,216,
+  python integration 6,510.

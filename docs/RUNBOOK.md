@@ -918,8 +918,79 @@ earlier results dir stays as it was. The results dir takes the umask's usual dir
 | 5 | the server cannot be found or started, answers an incompatible protocol version, errors on a tool call, refuses the height limit (`set_height_limit` not `ok: true`), or exits or stops answering mid-call, naming the tool; or the results dir cannot be written, naming it |
 
 **Who runs it.** The board designer and FIX run it after any layout change and commit the results with the change.
-VERIFY never re-captures, and no client verb captures. CR-CRU-277 gates the committed results, reading them into
-board-visible checks.
+VERIFY never re-captures, and no client verb captures. A declared `eda-perfboard` entry gates the committed results,
+reading them into board-visible checks (below).
+
+### Gating a Perfboard Studio layout — `eda-perfboard`
+
+**The declaration.** A layout is an eda entry of its own, keyed like an `eda-pytest` one, with
+`framework = "eda-perfboard"`:
+
+```toml
+[targets."module/layout"]
+framework = "eda-perfboard"
+document = "boards/controller/controller.perf"
+results = "boards/controller/results"
+height_limit_mm = 21.6
+```
+
+- `document` is required: an existing `.perf` file, relative to the project dir or absolute.
+- `results` is required: a directory, relative to the project dir or absolute, which may not exist yet.
+- `height_limit_mm` is optional: a number above 0.
+- An `eda-perfboard` entry refuses `paths`, `script`, `stream`, `junit`, `console` and `coverage`; an `eda-pytest` or
+  `eda-gate` entry refuses `document`, `results` and `height_limit_mm`. Each refusal names the table, the field and
+  the file, before anything is posted.
+
+**How it runs.** Each `eda-perfboard` entry is one run, opened under its tier with framework `eda-perfboard`. The
+client runs, in the project dir with absolute arguments,
+
+```sh
+<interpreter> -m crucible_gate.perfboard ingest --document <document> --results <results> [--height-limit-mm N]
+```
+
+headless, with `CRUCIBLE_STREAM` set and relayed as a gate script's is. Before any run opens, the client probes
+`crucible_gate` as for an `eda-gate` entry and, second, that `crucible_gate.perfboard` imports; an interpreter whose
+`crucible-gate` lacks it is refused with the same install help, nothing posted. **No MCP runs at gate time:** the
+ingest reads the committed result files only and starts no `perfboard-studio-mcp`.
+
+**The checks.** The ingest files seven checks, in this order:
+
+| Check | Source | Passes when |
+|---|---|---|
+| `lvs-matches-schematic` | `run_lvs` | `matches_schematic` is true; the failure names the matched and schematic net counts and the first 10 issues |
+| `lvs-no-opens` | `run_lvs` | `opens` is 0 |
+| `lvs-no-shorts` | `run_lvs` | `shorts` is 0 |
+| `lvs-no-floating-copper` | `run_lvs` | no issue is a `floating-conductor` |
+| `drc-no-errors` | `run_drc` | `errors` is 0; the failure names each error's rule, message and holes |
+| `erc-no-errors` | `run_erc` | `errors` is 0 |
+| `heights-under-limit` | `check_heights` | nothing is over the limit, no footprint is of unknown height, and `tallest_mm` is at most the declared `height_limit_mm` |
+
+**DRC warnings never fail.** Each DRC warning is recorded as a passing step of `drc-no-errors`, named by its rule and
+message.
+
+**The height-limit rule.** When the entry declares `height_limit_mm`, the results must have been captured with the
+same limit (`check_heights.json`'s `arguments`). A capture made with none, or with another limit, fails
+`heights-under-limit`, naming both.
+
+**Missing or stale results fail; they are never SKIP.** Freshness is checked before any check. A declared layout that
+was never captured is undone, not unrunnable:
+
+- no results dir: all seven checks fail with "no captured results; run `python -m crucible_gate.perfboard capture
+  <document> <results>`";
+- a missing `<tool>.json`: the checks that read it fail, naming the file and the same capture command;
+- a `document_sha256` that differs from the committed `.perf`: that file's checks fail as stale, naming both digests
+  and the capture command to re-run;
+- a `format` other than `crucible-perfboard-result/1`, a file that does not parse, or a missing key: that file's
+  checks fail, naming the file (and the key).
+
+The exit and envelope are a gate script's: `verdict`, `skipped[]` and the `tier-skipped` warning.
+
+**Tiers, `regression` and the gate.** A tier verb and `--entry` run an `eda-perfboard` entry as its own run, beside
+`eda-pytest` and `eda-gate` entries. `regression` files one run per `eda-perfboard` entry under `regression`, keyed by
+its entry in `entries[]`, beside the pytest union run (only when an `eda-pytest` entry exists) and the `eda-gate`
+runs, and sums their counts. `pre-merge-gate` runs each `eda-perfboard` entry as its own suite under its tier, with a
+row of its own (`client: eda-crucible.py`); `--suites` scopes it. A stale result fails that layout's row only. A
+project of only `eda-perfboard` entries needs no pytest.
 
 ### SKiDL ERC — `check`
 
