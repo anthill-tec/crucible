@@ -38,14 +38,17 @@ A field descriptor carries `default`, `required`, and either nested `fields`
     {"path": {"is": "directory",      a path relative to the project dir (or
               "exists": "optional"}}  absolute) naming a directory that may
                                       not exist yet
-    {"number": {"above": 0}}          a number (an integer or a float, never
-                                      a boolean) greater than `above`
+    {"number": {"above": 0}}          a finite number (an integer or a float,
+                                      never a boolean) greater than `above`
 
 A path value is judged against the path fixture (`write_path_fixture`): the
-files and directories it lays down are the ones that exist. An absolute path
-inside a project dir `new_project` made is judged by the project-relative
-path it names; an absolute path outside every one is judged by what exists
-there.
+files and directories it lays down are the ones that exist. Every path form
+judges by one rule (`_judged`): a relative path, or an absolute path inside a
+project dir `new_project` made, by the project-relative path it names in the
+fixture; an absolute path outside every one by what exists there. A directory
+that may not exist is any path that does not name an existing file. Given the
+project dir, the executable and the must-exist forms are also sampled (and
+probed) with absolute paths inside it.
 
 and optionally the cross-field rules `requires` (`{field: true}` for "must be
 present", `{field: [v, ...]}` for "must hold one of"), `excludes` ([field,
@@ -65,6 +68,7 @@ full cross of every field of every framework would run to millions.
 
 import itertools
 import json
+import math
 import os
 import re
 import shutil
@@ -106,7 +110,7 @@ NOT_A_PATH = 7
 # float), and the values it refuses: zero, a negative integer and float, a
 # numeric string and a boolean.
 SAMPLE_NUMBERS = (20, 13.5)
-WRONG_NUMBERS = (0, -5, -0.5, "20", True)
+WRONG_NUMBERS = (0, -5, -0.5, "20", True, float("inf"), float("nan"))
 _FIXTURE_EXISTING = frozenset({"tests", FIXTURE_DIR, FIXTURE_FILE, "tools",
                                FIXTURE_EXECUTABLE, "layout", FIXTURE_PERF})
 _FIXTURE_EXECUTABLES = frozenset({FIXTURE_EXECUTABLE})
@@ -362,7 +366,8 @@ def values_ok(values, value):
     if "path" in values:
         return _path_ok(values["path"], value)
     if "number" in values:
-        return _is_number(value) and value > values["number"]["above"]
+        return (_is_number(value) and math.isfinite(value)
+                and value > values["number"]["above"])
     raise AssertionError(f"no entry-level check for values {values!r}")
 
 
@@ -373,41 +378,40 @@ def _is_number(value):
 
 def _path_ok(form, value):
     """Whether `value` names what the path form asks for, in the path fixture."""
+    if not (isinstance(value, str) and value):
+        return False
     if form.get("is") == "executable":
-        return isinstance(value, str) and value in _FIXTURE_EXECUTABLES
+        return _judged(value, _FIXTURE_EXECUTABLES.__contains__, _is_executable)
     if form.get("is") == "file":
-        return _file_ok(form, value)
+        return (_judged(value, _FIXTURE_FILES.__contains__, os.path.isfile)
+                and value.endswith(form.get("suffix", "")))
     if form.get("is") == "directory" and form.get("exists") == "optional":
-        return _optional_directory_ok(value)
+        return _judged(value, lambda name: name not in _FIXTURE_FILES,
+                       lambda path: os.path.isdir(path) or not os.path.exists(path))
     if form.get("exists") is True:
-        if not isinstance(value, str):
-            return False
         separator = form.get("node_id")
         named = value.split(separator, 1)[0] if separator else value
-        return named in _FIXTURE_EXISTING
+        return _judged(named, _FIXTURE_EXISTING.__contains__, os.path.exists)
     raise AssertionError(f"no entry-level check for the path form {form!r}")
 
 
-def _file_ok(form, value):
-    """Whether `value` names an existing file ending in the form's suffix: a
-    fixture file, relative or absolute inside the project dir, or an existing
-    file outside it."""
-    if not (isinstance(value, str) and value):
-        return False
+def _judged(value, in_fixture, outside):
+    """The one rule every path form judges by: `in_fixture(name)` for a
+    relative path, or an absolute path inside a live project dir, named by
+    its project-relative path; `outside(value)` for an absolute path outside
+    every project dir, judged by what exists there."""
     name = _fixture_name(value)
-    named = os.path.isfile(value) if name is _OUTSIDE else name in _FIXTURE_FILES
-    return named and value.endswith(form.get("suffix", ""))
+    return outside(value) if name is _OUTSIDE else in_fixture(name)
 
 
-def _optional_directory_ok(value):
-    """Whether `value` names a directory that may not exist yet: any path
-    inside the project dir, relative or absolute, and outside it a path that
-    is a directory or does not exist."""
-    if not (isinstance(value, str) and value):
-        return False
-    if _fixture_name(value) is _OUTSIDE:
-        return os.path.isdir(value) or not os.path.exists(value)
-    return True
+def _is_executable(path):
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def _inside(project_dir, *names):
+    """Each of `names` as an absolute path inside `project_dir`; none when
+    no project dir is given."""
+    return [os.path.join(project_dir, n) for n in names] if project_dir else []
 
 
 def key_ok(key_desc, key):
@@ -507,19 +511,22 @@ def schema_verdict(schema, stack, entry, key=None):
     return ACCEPTED
 
 
-def sample_values(desc) -> list[Any]:
+def sample_values(desc, project_dir=None) -> list[Any]:
     """Every value a field allows, a sample standing in for a pattern or an
-    open codec name."""
+    open codec name; given `project_dir`, the absolute path samples inside
+    it too (`values_samples`)."""
     if "fields" in desc:
         return [complete_value(desc)]
-    found = values_samples(desc["values"])
+    found = values_samples(desc["values"], project_dir)
     return found + [v for v in (desc.get("when") or {}) if v not in found]
 
 
-def values_samples(values) -> list[Any]:
+def values_samples(values, project_dir=None) -> list[Any]:
     """Every value a `values` form allows, a sample standing in for a pattern,
-    an open codec name or a path (one from the path fixture); for a list form,
-    each item sample alone and all of them together."""
+    an open codec name or a path (one from the path fixture, and given
+    `project_dir` for an executable or a must-exist path, the same named
+    absolutely inside it); for a list form, each item sample alone and the
+    relative ones together."""
     if isinstance(values, list):
         return list(values)
     if "pattern" in values:
@@ -531,12 +538,13 @@ def values_samples(values) -> list[Any]:
     if "list" in values:
         form = values["list"]
         items = values_samples(form["items"])
-        found = [[item] * max(form["min"], 1) for item in items]
+        alone = values_samples(form["items"], project_dir)
+        found = [[item] * max(form["min"], 1) for item in alone]
         if len(items) > 1 and len(items) >= form["min"]:
             found.append(list(items))
         return found
     if "path" in values and values["path"].get("is") == "executable":
-        return [FIXTURE_EXECUTABLE]
+        return [FIXTURE_EXECUTABLE, *_inside(project_dir, FIXTURE_EXECUTABLE)]
     if "path" in values and values["path"].get("is") == "file":
         suffix = values["path"].get("suffix", "")
         return [f for f in _FIXTURE_FILE_CANDIDATES if f.endswith(suffix)]
@@ -546,13 +554,14 @@ def values_samples(values) -> list[Any]:
     if "path" in values and values["path"].get("exists") is True:
         separator = values["path"].get("node_id")
         node = [f"{FIXTURE_FILE}{separator}{FIXTURE_NODE}"] if separator else []
-        return [FIXTURE_FILE, FIXTURE_DIR] + node
+        relative = [FIXTURE_FILE, FIXTURE_DIR] + node
+        return relative + _inside(project_dir, *relative)
     if "number" in values:
         return list(SAMPLE_NUMBERS)
     raise AssertionError(f"no sample for values {values!r}")
 
 
-def wrong_values(desc):
+def wrong_values(desc, project_dir=None):
     """Values generated from a field's form to probe its edges: values it
     refuses, and for an object field each subfield left out or wrong (which
     the descriptor may still allow, where a subfield has a default) and the
@@ -565,18 +574,21 @@ def wrong_values(desc):
             probes.append({k: v for k, v in base.items() if k != name})
             probes.extend({**base, name: w} for w in wrong_values(sub))
         return probes
-    return values_wrong(desc["values"])
+    return values_wrong(desc["values"], project_dir)
 
 
-def values_wrong(values):
+def values_wrong(values, project_dir=None):
     """Values a `values` form refuses. For a list form: a value that is not a
     list, a list shorter than its minimum, a list of each wrong item, and a
     sample item beside a wrong one. For a path that must exist: a missing
     path (with a node id, when the form allows one) and a non-string. For an
     executable file: a file that is not executable, a directory, a missing
-    path, an empty string and a non-string. For a directory that may not
-    exist: a non-string. For a number: zero, a negative integer and float, a
-    numeric string and a boolean."""
+    path, an empty string and a non-string. Given `project_dir`, each of
+    those two forms' wrong paths named absolutely inside it too. For a
+    directory that may not exist: an existing file, relative and (given
+    `project_dir`) absolute inside it, an existing file outside every project
+    dir, and a non-string. For a number: zero, a negative integer and float,
+    a numeric string, a boolean, infinity and NaN."""
     if isinstance(values, list):
         return [WRONG_VALUE]
     if "pattern" in values:
@@ -591,21 +603,24 @@ def values_wrong(values):
         wrong_items = values_wrong(form["items"])
         short = [[]] if form["min"] >= 1 else []
         mixed = [[values_samples(form["items"])[0], wrong_items[0]]]
-        return [WRONG_VALUE] + short + [[w] for w in wrong_items] + mixed
+        alone = values_wrong(form["items"], project_dir)
+        return [WRONG_VALUE] + short + [[w] for w in alone] + mixed
     if "path" in values and values["path"].get("is") == "executable":
-        return [FIXTURE_FILE, FIXTURE_DIR, MISSING_PATH, "", NOT_A_PATH]
+        return ([FIXTURE_FILE, FIXTURE_DIR, MISSING_PATH, "", NOT_A_PATH]
+                + _inside(project_dir, FIXTURE_FILE, MISSING_PATH))
     if "path" in values and values["path"].get("is") == "file":
         suffix = values["path"].get("suffix", "")
         other = [f for f in _FIXTURE_FILE_CANDIDATES if not f.endswith(suffix)]
         return other + [FIXTURE_DIR, MISSING_PATH, "", NOT_A_PATH]
     if "path" in values and values["path"].get("is") == "directory":
-        return [NOT_A_PATH]
+        return ([FIXTURE_FILE, *_inside(project_dir, FIXTURE_FILE), str(PERFBOARD_DOCUMENT),
+                 NOT_A_PATH])
     if "number" in values:
         return list(WRONG_NUMBERS)
     if "path" in values and values["path"].get("exists") is True:
         separator = values["path"].get("node_id")
         node = [f"{MISSING_PATH}{separator}{FIXTURE_NODE}"] if separator else []
-        return [MISSING_PATH] + node + [NOT_A_PATH]
+        return [MISSING_PATH] + node + [NOT_A_PATH] + _inside(project_dir, MISSING_PATH, *node)
     return [WRONG_VALUE]
 
 
@@ -645,13 +660,14 @@ def carries_unlisted(entry):
 _ABSENT = object()
 
 
-def _crossed(desc, names, fixed=()):
+def _crossed(desc, names, fixed=(), project_dir=None):
     """Every entry holding `fixed` and each of `names` absent, at each allowed
-    value and at each wrong value, crossed."""
+    value and at each wrong value (given `project_dir`, its absolute paths
+    too), crossed."""
     options = []
     for name in names:
         fdesc = desc["fields"][name]
-        opts = [_ABSENT] + sample_values(fdesc) + wrong_values(fdesc)
+        opts = [_ABSENT] + sample_values(fdesc, project_dir) + wrong_values(fdesc, project_dir)
         options.append([(name, o) for o in opts])
     for combo in itertools.product(*options):
         yield {**dict(fixed), **{n: v for n, v in combo if v is not _ABSENT}}
@@ -677,33 +693,34 @@ def framework_groups(desc):
     return groups
 
 
-def _base_entries(desc):
+def _base_entries(desc, project_dir=None):
     """The crossed entries, each with the listed fields to add to it one at a
     time: for a framework with `when` rules, each framework value (and the
     framework absent or wrong) crossed with the fields its rule allows, its
     forbidden fields to add; otherwise every field crossed, none to add."""
     groups = framework_groups(desc)
     if groups is None:
-        return [(entry, []) for entry in _crossed(desc, list(desc["fields"]))]
+        return [(entry, []) for entry in _crossed(desc, list(desc["fields"]), (), project_dir)]
     out = []
     others = [_ABSENT] + wrong_values(desc["fields"]["framework"])
     for value, allowed, forbidden in groups:
         for framework in [value, *others]:
             fixed = () if framework is _ABSENT else (("framework", framework),)
-            out += [(entry, forbidden) for entry in _crossed(desc, allowed, fixed)]
+            out += [(entry, forbidden) for entry in _crossed(desc, allowed, fixed, project_dir)]
     return out
 
 
-def candidate_entries(schema, stack):
+def candidate_entries(schema, stack, project_dir=None):
     """Entries generated from `stack`'s descriptor: every field absent, at each
-    allowed value and at each wrong value, crossed (per framework value, where
+    allowed value and at each wrong value (given `project_dir`, the path
+    values named absolutely inside it too), crossed (per framework value, where
     its `framework` states `when` rules: `_base_entries`); then added to each,
     one at a time: each listed field its framework's rule forbids (at its
     first allowed value), each field it refuses, each field another stack
     lists or refuses (so a refusal the schema leaves out is caught), and one
     unlisted field. Each entry is generated once."""
     desc = schema["stacks"][stack]["entry"]
-    base = _base_entries(desc)
+    base = _base_entries(desc, project_dir)
     elsewhere = []
     for other, other_stack in schema["stacks"].items():
         other_desc = other_stack.get("entry")

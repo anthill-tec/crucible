@@ -27,7 +27,9 @@ check is driven with entries generated from
     and every valid `paths` shape is accepted, every refused shape is refused,
     a frameworkless entry and an entry that is not a table are skipped, every
     other stack's complete entry is skipped, `[eda] python` names an
-    executable file; and rust, arduino and maven skip a complete eda entry
+    executable file, and an absolute path inside the project, generated for
+    `paths` and `python`, is judged by the fixture it names; and rust,
+    arduino and maven skip a complete eda entry
     beside their own, refusing nothing in it;
   - eda's second framework, `eda-gate`, through the vocabulary that states
     it (a `when` rule carrying `requires`, `excludes` and `refused` for one
@@ -47,10 +49,12 @@ check is driven with entries generated from
     states it (a path naming a `.perf` file, a path naming a directory that
     may not exist yet, a positive number): a complete entry (`document`,
     `results`, `height_limit_mm`) is read, the document relative or
-    absolute, the results directory absent, the height limit present or not;
-    a missing `document` or `results`, a document that is missing, a
-    directory or not `.perf`, a zero, negative or non-numeric
-    `height_limit_mm`, and `paths`, `stream`, `script`, `junit`, `console`
+    absolute, the results directory absent or an existing directory inside or
+    outside the project, the height limit present or not; a missing
+    `document` or `results`, a document that is missing, a directory or not
+    `.perf`, a results naming an existing file inside or outside the project,
+    a zero, negative, infinite, NaN or non-numeric `height_limit_mm`, and
+    `paths`, `stream`, `script`, `junit`, `console`
     or `coverage` beside `eda-perfboard` are refused naming the field;
     `document`, `results` or `height_limit_mm` beside `eda-pytest` or
     `eda-gate` is refused; and rust, arduino and maven skip a complete
@@ -90,6 +94,7 @@ from tests.client.declaration_schema_harness import (
     FIXTURE_RESULTS,
     MISSING_PATH,
     NOT_A_PATH,
+    PERFBOARD_DOCUMENT,
     READER_KEYS,
     REFUSED,
     SAMPLE_CODEC,
@@ -187,7 +192,7 @@ class _AgreementCase(unittest.TestCase):
         schema skip is the reader's skip outcome)."""
         project = new_project(self)
         skips = self.entry_desc(stack).get("frameworkless") == SKIPPED
-        candidates = candidate_entries(self.schema, stack)
+        candidates = candidate_entries(self.schema, stack, project)
         mismatches, verdicts = [], {ACCEPTED: 0, REFUSED: 0}
         for entry in candidates:
             expected = schema_verdict(self.schema, stack, entry)
@@ -1050,6 +1055,32 @@ class TheEdaEntryAgreesWithTheSchemaTest(_AgreementCase):
                 self.assertEqual(schema_verdict(self.schema, "eda", entry), REFUSED)
                 self.assertIn("`paths`", self.refusal(READER_KEYS["eda"], entry))
 
+    def test_absolute_paths_inside_the_project_are_generated_and_judged_like_relative_ones(self):
+        desc = self.paths_desc()
+        relative = (FIXTURE_FILE, FIXTURE_DIR, f"{FIXTURE_FILE}::{FIXTURE_NODE}")
+        absolute = [os.path.join(self.project, p) for p in relative]
+        samples = sample_values(desc, self.project)
+        for item in absolute:
+            self.assertIn([item], samples)
+        missing = os.path.join(self.project, MISSING_PATH)
+        self.assertIn([missing], wrong_values(desc, self.project))
+        carried = {item for c in candidate_entries(self.schema, "eda", self.project)
+                   if isinstance(c, dict) and isinstance(c.get("paths"), list)
+                   for item in c["paths"] if isinstance(item, str)}
+        self.assertLessEqual({*absolute, missing}, carried,
+                             "the generated entries carry the absolute paths")
+        for item in absolute:
+            entry = {**self.eda_entry(), "paths": [item]}
+            with self.subTest(accepted=item):
+                self.assertTrue(value_ok(desc, [item]))
+                self.assertEqual(schema_verdict(self.schema, "eda", entry), ACCEPTED)
+                self.assertEqual(self.read_entry(READER_KEYS["eda"], entry).paths, (item,))
+        with self.subTest(refused=missing):
+            self.assertFalse(value_ok(desc, [missing]))
+            message = self.refusal(READER_KEYS["eda"], {**self.eda_entry(), "paths": [missing]})
+            self.assertIn(repr(missing), message)
+            self.assertIn("does not exist", message)
+
     def test_a_path_that_does_not_exist_is_refused_naming_it(self):
         base = self.eda_entry()
         wrong = wrong_values(self.paths_desc())
@@ -1346,9 +1377,33 @@ class TheEdaPerfboardEntryAgreesWithTheSchemaTest(_AgreementCase):
 
     def test_a_results_that_is_not_a_path_is_refused_naming_results(self):
         results = self.field_desc("results")
-        self.assertEqual(wrong_values(results), [NOT_A_PATH])
+        self.assertEqual(wrong_values(results),
+                         [FIXTURE_FILE, str(PERFBOARD_DOCUMENT), NOT_A_PATH])
         self.assertFalse(value_ok(results, NOT_A_PATH))
         self.assert_refused_naming({**PERFBOARD_ENTRY, "results": NOT_A_PATH}, "results")
+
+    def test_a_results_naming_an_existing_file_is_refused_inside_and_outside_the_project(self):
+        results = self.field_desc("results")
+        inside = os.path.join(self.project, FIXTURE_FILE)
+        outside = str(PERFBOARD_DOCUMENT)
+        self.assertTrue(os.path.isabs(outside) and os.path.isfile(outside))
+        self.assertEqual(wrong_values(results, self.project),
+                         [FIXTURE_FILE, inside, outside, NOT_A_PATH])
+        for value in (FIXTURE_FILE, inside, outside):
+            with self.subTest(results=value):
+                self.assertFalse(value_ok(results, value))
+                message = self.assert_refused_naming({**PERFBOARD_ENTRY, "results": value},
+                                                     "results")
+                self.assertIn(repr(value), message)
+
+    def test_a_results_naming_an_existing_directory_is_read_inside_and_outside_the_project(self):
+        results = self.field_desc("results")
+        outside = str(PERFBOARD_DOCUMENT.parent)
+        self.assertTrue(os.path.isdir(outside))
+        for value in (FIXTURE_DIR, os.path.join(self.project, FIXTURE_DIR), outside):
+            with self.subTest(results=value):
+                self.assertTrue(value_ok(results, value))
+                self.assert_read_as_perfboard({**PERFBOARD_ENTRY, "results": value})
 
     def test_a_zero_negative_or_non_numeric_height_limit_is_refused_naming_it(self):
         height = self.field_desc("height_limit_mm")
@@ -1433,6 +1488,26 @@ class TheEdaPythonTableAgreesWithTheSchemaTest(_AgreementCase):
                 self.assertEqual(declared.python, os.path.join(self.project, str(value)))
         wrong = wrong_values(python)
         self.assertIn(FIXTURE_FILE, wrong)
+        for value in wrong:
+            with self.subTest(refused=value):
+                self.assertFalse(value_ok(python, value))
+                message = self.refusal(f"[eda]\npython = {toml_value(value)}\n")
+                self.assertIn("[eda] `python`", message)
+
+    def test_an_absolute_python_inside_the_project_is_judged_by_the_fixture_it_names(self):
+        python = self.table()["fields"]["python"]
+        executable = os.path.join(self.project, FIXTURE_EXECUTABLE)
+        samples = sample_values(python, self.project)
+        self.assertEqual(samples, [FIXTURE_EXECUTABLE, executable])
+        for value in samples:
+            with self.subTest(accepted=value):
+                self.assertTrue(value_ok(python, value))
+                declared = self.declaration(f"[eda]\npython = {toml_value(value)}\n")
+                self.assertEqual(declared.python, os.path.join(self.project, value))
+        wrong = wrong_values(python, self.project)
+        absolute = [os.path.join(self.project, p) for p in (FIXTURE_FILE, MISSING_PATH)]
+        for value in absolute:
+            self.assertIn(value, wrong)
         for value in wrong:
             with self.subTest(refused=value):
                 self.assertFalse(value_ok(python, value))
