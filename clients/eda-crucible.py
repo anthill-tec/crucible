@@ -647,7 +647,7 @@ def _interpreter_refusal(python, project_dir, declaration, needs_pytest=True):
                 ["check that interpreter, or name another with --python <path>"])
     if not importable:
         return ((f"the interpreter {python} cannot import pytest, which every "
-                 f"eda run needs; nothing was run"),
+                 f"\"{EDA_FRAMEWORK}\" run needs; nothing was run"),
                 [f"install pytest into {python}, or name another interpreter "
                  f"with --python <path>"])
     return None
@@ -924,7 +924,9 @@ def _gate_helper(python, project_dir):
     """`({apiVersion, version}, None)` for the `crucible_gate` `python`
     imports, probed headless in the project dir with a timeout; `(None,
     why)` when it imports none, states another `API_VERSION` than
-    `GATE_API_VERSION`, or does not answer in time."""
+    `GATE_API_VERSION`, or does not answer in time. The answer is the
+    probe's last stdout line, so what the interpreter prints as it starts (a
+    `sitecustomize` or a `.pth` that prints) is not read as its answer."""
     try:
         probe = subprocess.run([python, "-c", _GATE_PROBE], cwd=project_dir,
                                env=_headless_env(), capture_output=True,
@@ -937,7 +939,8 @@ def _gate_helper(python, project_dir):
     except OSError as exc:
         return None, (f"the interpreter {python} could not be run "
                       f"({exc.strerror or type(exc).__name__})")
-    stated = probe.stdout.split()
+    lines = probe.stdout.splitlines()
+    stated = lines[-1].split() if lines else []
     if probe.returncode != 0 or len(stated) != 2:
         return None, (f"the interpreter {python} cannot import crucible_gate, "
                       f"the helper every \"{EDA_GATE_FRAMEWORK}\" script "
@@ -1091,7 +1094,7 @@ def _file_gate_run(verb, setting, entry, tier, run_id, result, held,
         stack=_STACK, framework=EDA_GATE_FRAMEWORK, post_fn=_post,
         project_key=setting.project_key, agent_id=setting.agent, tier=tier,
         context=setting.context, release=setting.release, warnings=warnings,
-        emit=keep, emit_ingest=keep_filed,
+        emit=keep, emit_ingest=keep_filed, ran_nothing_through_emit=True,
         ingest_compile=lambda ran: _file_compile(
             setting, run_id, ran,
             f"{entry.script} exited {ran.returncode} having written no "
@@ -1432,8 +1435,10 @@ def cmd_pre_merge_gate(args):
             args, _TIER_DECLARATION_SURFACE, _STACK)
         if suite.gated and suite.target in entries
         and (named is None or suite.target in named)]
+    # Only the suites that will run are probed for: a gate whose every entry
+    # is excluded probes nothing.
     setting, preflight, gate, refused = _gate_entries_setting(
-        verb, args, in_scope or declaration.entries)
+        verb, args, in_scope)
     if refused is not None:
         return refused
 
@@ -1861,8 +1866,10 @@ def _add_lifecycle_verbs(sub):
 _TIER_DECLARATION_SURFACE = _axi().DeclaredTierSurface(
     target="<tier>",
     names=(f'[targets."<target>"] (or [targets."<target>/<label>"]) with '
-           f'framework = "{EDA_FRAMEWORK}" and paths = ["<path>", …] in the '
-           f"project dir's crucible.toml"),
+           f'framework = "{EDA_FRAMEWORK}" and paths = ["<path>", …], or '
+           f'framework = "{EDA_GATE_FRAMEWORK}", script = "<path>.py" and '
+           f'stream = {{ codec = "{_GATE_STREAM_CODEC}", path = '
+           f'"env:{_GATE_STREAM_VAR}" }}, in the project dir\'s crucible.toml'),
     read=_read_declared_entries,
     run=_run_declared_entries,
     add_args=(_add_declared_tier_args,),

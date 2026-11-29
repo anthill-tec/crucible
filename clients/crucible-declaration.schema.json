@@ -295,7 +295,7 @@
         "table": "eda",
         "fields": {
           "python": {
-            "description": "the interpreter that runs pytest, relative to the project dir",
+            "description": "the interpreter that runs eda-pytest entries and eda-gate scripts, relative to the project dir",
             "values": {"path": {"is": "executable"}},
             "default": null,
             "required": false,
