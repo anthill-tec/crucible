@@ -1,6 +1,6 @@
 # CR-CRU-246 — an EDA project's Perfboard Studio layout is captured once into committed results
 
-**Status:** PENDING · revised after gap analysis and user rulings (2026-11-29); split, with CR-CRU-277
+**Status:** COMPLETED (shipped 2026-11-29 on develop); split, with CR-CRU-277
 **Type:** feature
 **Priority:** high. P1's CR-PFC-010 gates its layout through it (with CR-CRU-277).
 **Depends on:** CR-CRU-276
@@ -147,3 +147,32 @@ write (2), the stub server and the real-server test (2), packaging and docs (1).
 - KiCad (CR-CRU-248).
 - Capturing from any client verb.
 - Rendering (`render_*` tools).
+
+## Close-out (2026-11-29)
+
+Plan 286.
+
+- **Gap analysis:** a read-only fact pass found 17 spec defects, four blocking, and re-scored the CR at about 16 points.
+  The orchestrator read Perfboard Studio 0.23.0's MCP server and P1's CR-PFC-010 itself, because the agent could not read
+  outside the repo. The user ruled:
+  - split here (this CR, the capture; CR-CRU-277, the gate);
+  - a stdlib MCP stdio client, so `crucible-gate` stays stdlib-only and portable;
+  - `API_VERSION` stays 1.
+  The specs were locked while Model B and P1 were offline; their findings are owed.
+- **Cycle 1070 (§S1, §S2):** RED wrote a stub server modelled on the installed MCP SDK 1.30.0; GREEN wrote
+  `crucible_gate.perfboard` with a reader thread and a per-call timeout.
+- **Cycle 1071 (§S3):** a fixture `.perf` made once with the real server, the real-server test (skipped by presence),
+  the gate wheel carrying the module, bare-3.12 portability, and the docs.
+- **Cycle 1072, VERIFY:** PASS, with no must-fix finding.
+- **Cycle 1073, FIX (user-chosen notes):**
+  - project-relative paths;
+  - a refused height limit and an unwritable results dir exit 5;
+  - the untested client paths tested;
+  - server pings answered;
+  - a replace that moves the old set aside;
+  - a `close()` that cannot hang;
+  - the docs naming CR-CRU-277.
+- **Pre-merge gate (cycle 1073):** 14,713 passed and 0 failed in 26m24s. By suite: bun 5,198, python unit 3,103,
+  python integration 6,412.
+- **Noted for CR-CRU-277:** `run_drc` runs before `set_height_limit`, so DRC judges heights against the document's own
+  limit.
