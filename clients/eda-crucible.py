@@ -82,7 +82,9 @@ The interpreter, in this order:
   an "eda-pytest" entry runs, the chosen interpreter must import pytest,
   probed headless (QT_QPA_PLATFORM=offscreen, no DISPLAY, no
   WAYLAND_DISPLAY); when an "eda-gate" entry runs, it must import
-  `crucible_gate` stating the client's GATE_API_VERSION, probed the same way.
+  `crucible_gate` stating the client's GATE_API_VERSION, probed the same way,
+  and when an "eda-perfboard" entry runs it must also import
+  `crucible_gate.perfboard`.
 
 The declaration (<project-dir>/crucible.toml):
   An eda entry is a `[targets."<key>"]` table whose framework is
@@ -99,9 +101,13 @@ The declaration (<project-dir>/crucible.toml):
   that may not exist yet, each relative to the project dir or absolute, and
   its optional `height_limit_mm` is a number above 0; it refuses `paths`,
   `script`, `stream`, `junit`, `console` and `coverage`, and an "eda-pytest"
-  or "eda-gate" entry refuses its three fields. A verb that would run an
-  "eda-perfboard" entry refuses before anything is probed or posted: this
-  client reads that entry but does not run it yet. A tier verb runs a gate entry's script as `<interpreter>
+  or "eda-gate" entry refuses its three fields. A tier verb runs an
+  "eda-perfboard" entry as `<interpreter> -m crucible_gate.perfboard ingest
+  --document <document> --results <results> [--height-limit-mm N]` in the
+  project dir, headless, its stream relayed as a gate script's is (framework
+  "eda-perfboard"); `regression` and `pre-merge-gate` refuse such an entry
+  before anything is probed or posted, as they do not run it yet. A tier
+  verb runs a gate entry's script as `<interpreter>
   <script>` in the script's own directory, headless, with CRUCIBLE_STREAM
   naming a fresh stream file it relays to the run it opened (framework
   "eda-gate"); a board that decodes no `crucible-events` stream is refused
@@ -146,6 +152,9 @@ EDA_GATE_FRAMEWORK = "eda-gate"
 # The framework an eda entry declares to gate one Perfboard Studio layout
 # from its committed results.
 EDA_PERFBOARD_FRAMEWORK = "eda-perfboard"
+# The frameworks whose run is one child reporting through a
+# `crucible-events` stream: a gate script, or a perfboard ingest.
+_STREAMED_FRAMEWORKS = (EDA_GATE_FRAMEWORK, EDA_PERFBOARD_FRAMEWORK)
 # The fields only one eda framework accepts: the others refuse them.
 _PYTEST_ONLY_FIELDS = ("paths",)
 _GATE_ONLY_FIELDS = ("script", "stream")
@@ -179,6 +188,9 @@ _GATE_STREAM_FILE = "crucible-events.ndjson"
 _GATE_PROBE = ("import crucible_gate; "
                "print(crucible_gate.API_VERSION, crucible_gate.__version__)")
 _GATE_PROBE_TIMEOUT_S = 30
+# The module a perfboard entry's ingest runs as, and its probe.
+_PERFBOARD_MODULE = "crucible_gate.perfboard"
+_PERFBOARD_PROBE = f"import {_PERFBOARD_MODULE}"
 # Where the install keeps the `crucible_gate` wheel: the path its manifest
 # lists under `gate_helper`, else the one wheel in its `wheels/`.
 _INSTALL_MANIFEST = "crucible-clients.json"
@@ -419,11 +431,18 @@ def _post_milestone(project_dir, agent_id, mtype, label=None, commit=None,
 
 #: One declared eda entry: its `[targets.*]` key, the key's tier and label
 #: (None for a bare `<tier>` key), its `paths` as declared (empty for a gate
-#: entry), its framework and its gate `script` resolved against the project
-#: dir (None for a pytest entry).
+#: entry), its framework, its gate `script` resolved against the project
+#: dir (None for a pytest entry), and its `PerfboardLayout` (None but for a
+#: perfboard entry).
 EdaEntry = collections.namedtuple(
-    "EdaEntry", ("key", "tier", "label", "paths", "framework", "script"),
-    defaults=(EDA_FRAMEWORK, None))
+    "EdaEntry", ("key", "tier", "label", "paths", "framework", "script",
+                 "layout"),
+    defaults=(EDA_FRAMEWORK, None, None))
+
+#: What an `eda-perfboard` entry gates: its document and its results dir,
+#: each absolute, and its height limit (None when it declares none).
+PerfboardLayout = collections.namedtuple(
+    "PerfboardLayout", ("document", "results", "height_limit_mm"))
 
 #: What a project's `crucible.toml` declares for this client: the file read,
 #: its eda entries in key order, and its `[eda] python` resolved against the
@@ -630,7 +649,12 @@ def _perfboard_entry(key, tier, label, entry, project_dir, path):
                 table, "height_limit_mm", path,
                 f"is {limit!r}: an \"{EDA_PERFBOARD_FRAMEWORK}\" entry's "
                 f"height limit is a number of millimetres above 0")
-    return EdaEntry(key, tier, label or None, (), EDA_PERFBOARD_FRAMEWORK)
+    layout = PerfboardLayout(
+        os.path.abspath(resolved),
+        os.path.abspath(os.path.join(project_dir, results)),
+        entry.get("height_limit_mm"))
+    return EdaEntry(key, tier, label or None, (), EDA_PERFBOARD_FRAMEWORK,
+                    None, layout)
 
 
 def _declared_python(parsed, project_dir, path):
@@ -1156,12 +1180,36 @@ def _gate_board_refusal(health):
             f"nothing was run")
 
 
-def _gate_preflight(verb, setting):
+def _perfboard_module_missing(python, project_dir):
+    """Why `python` cannot run the perfboard ingest (it cannot import
+    `crucible_gate.perfboard`, probed headless in the project dir with a
+    timeout), or None when it can."""
+    try:
+        probe = subprocess.run([python, "-c", _PERFBOARD_PROBE],
+                               cwd=project_dir, env=_headless_env(),
+                               capture_output=True, text=True, check=False,
+                               timeout=_GATE_PROBE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return (f"the interpreter {python} did not answer whether it can "
+                f"import {_PERFBOARD_MODULE} within {_GATE_PROBE_TIMEOUT_S}s")
+    except OSError as exc:
+        return (f"the interpreter {python} could not be run "
+                f"({exc.strerror or type(exc).__name__})")
+    if probe.returncode != 0:
+        return (f"the interpreter {python} cannot import {_PERFBOARD_MODULE}, "
+                f"the ingest every \"{EDA_PERFBOARD_FRAMEWORK}\" entry runs")
+    return None
+
+
+def _gate_preflight(verb, setting, perfboard=False):
     """The steps before any gate run opens: the interpreter's
-    `crucible_gate` probed, then the board's health read. `(_GateSetting,
-    None)`, or `(None, exit)` once a refusal was written; nothing is posted
-    either way."""
+    `crucible_gate` probed (and, with `perfboard`, its
+    `crucible_gate.perfboard`), then the board's health read.
+    `(_GateSetting, None)`, or `(None, exit)` once a refusal was written;
+    nothing is posted either way."""
     helper, why = _gate_helper(setting.python, setting.project_dir)
+    if why is None and perfboard:
+        why = _perfboard_module_missing(setting.python, setting.project_dir)
     if why is not None:
         return None, _refuse(verb, setting.project_dir, setting.agent,
                              f"{why}; nothing was run",
@@ -1204,12 +1252,40 @@ def _stream_skipped(path):
     return found
 
 
-def _gate_subject(verb, entry):
+#: How one streamed gate child is launched: its command, the directory it
+#: runs in, the framework its run is opened with, what it is called in
+#: warnings and logs, and what reports its checks (named in a help step).
+_GateLaunch = collections.namedtuple(
+    "_GateLaunch", ("cmd", "cwd", "framework", "name", "reporter"))
+
+
+def _gate_launch(setting, entry):
+    """The `_GateLaunch` of `entry`: a gate entry's script run as
+    `<interpreter> <script>` in the script's own directory, or a perfboard
+    entry's ingest run as `<interpreter> -m crucible_gate.perfboard ingest
+    --document <document> --results <results> [--height-limit-mm N]` in the
+    project dir."""
+    if entry.framework == EDA_PERFBOARD_FRAMEWORK:
+        layout = entry.layout
+        cmd = [setting.python, "-m", _PERFBOARD_MODULE, "ingest",
+               "--document", layout.document, "--results", layout.results]
+        if layout.height_limit_mm is not None:
+            cmd += ["--height-limit-mm", str(layout.height_limit_mm)]
+        return _GateLaunch(
+            cmd, setting.project_dir, EDA_PERFBOARD_FRAMEWORK,
+            f"perfboard ingest of {os.path.basename(layout.document)}",
+            f"the {_PERFBOARD_MODULE} ingest of {layout.document}")
+    return _GateLaunch([setting.python, entry.script],
+                       os.path.dirname(entry.script), EDA_GATE_FRAMEWORK,
+                       os.path.basename(entry.script), entry.script)
+
+
+def _gate_subject(verb, launch):
     """What a gate run's no-report warning says ran."""
-    return f"{verb} gate script {os.path.basename(entry.script)}"
+    return f"{verb} gate script {launch.name}"
 
 
-def _gate_ran_nothing(verb, entry):
+def _gate_ran_nothing(verb, launch):
     """The shared close's zero-discovery reading for a gate script: one that
     wrote no event and exited 0 ran nothing, answered `(warning, help
     step)`; any other exit is None."""
@@ -1217,20 +1293,20 @@ def _gate_ran_nothing(verb, entry):
         if result.returncode != 0:
             return None
         warning = _axi().no_report_warning(
-            _gate_subject(verb, entry), _GATE_STREAM_FILE, 0,
+            _gate_subject(verb, launch), _GATE_STREAM_FILE, 0,
             result.stdout or "")
-        return warning, (f"have {entry.script} report its checks through "
+        return warning, (f"have {launch.reporter} report its checks through "
                          f"crucible_gate's check() and skip()")
     return reading
 
 
-def _file_gate_run(verb, setting, entry, tier, run_id, result, held,
+def _file_gate_run(verb, setting, entry, launch, tier, run_id, result, held,
                    stream_path, narrator, timing, warnings):
-    """File the finished gate script `result` of run `run_id` through the
+    """File the finished gate child `result` of run `run_id` through the
     shared streamed-run close, its envelope kept rather than written (one
     envelope states every entry). Returns its `_PytestRun`."""
-    print(f"[crucible] {os.path.basename(entry.script)} "
-          f"exit={result.returncode}", file=sys.stderr)
+    print(f"[crucible] {launch.name} exit={result.returncode}",
+          file=sys.stderr)
     said = {}
 
     def keep(ok, fields, found, _line):
@@ -1241,18 +1317,18 @@ def _file_gate_run(verb, setting, entry, tier, run_id, result, held,
 
     _axi().close_streamed_run(
         verb, result, run_id=run_id, held=held, stream_path=stream_path,
-        stack=_STACK, framework=EDA_GATE_FRAMEWORK, post_fn=_post,
+        stack=_STACK, framework=launch.framework, post_fn=_post,
         project_key=setting.project_key, agent_id=setting.agent, tier=tier,
         context=setting.context, release=setting.release, warnings=warnings,
         emit=keep, emit_ingest=keep_filed, ran_nothing_through_emit=True,
         ingest_compile=lambda ran: _file_compile(
             setting, run_id, ran,
-            f"{entry.script} exited {ran.returncode} having written no "
+            f"{launch.reporter} exited {ran.returncode} having written no "
             f"event and printed nothing"),
         no_report_warning=lambda ran: _axi().no_report_warning(
-            _gate_subject(verb, entry), _GATE_STREAM_FILE, ran.returncode,
+            _gate_subject(verb, launch), _GATE_STREAM_FILE, ran.returncode,
             ran.stdout or ""),
-        zero_discovery=_gate_ran_nothing(verb, entry), narrator=narrator,
+        zero_discovery=_gate_ran_nothing(verb, launch), narrator=narrator,
         codec=_GATE_STREAM_CODEC,
         close_warnings=_axi().unit_run_wall_vs_cpu_warnings(tier, _STACK,
                                                              timing))
@@ -1271,19 +1347,21 @@ def _file_gate_run(verb, setting, entry, tier, run_id, result, held,
 
 
 def _run_gate(verb, setting, gate, entry, tier):
-    """One gate script's run: opened under `tier` (framework `eda-gate`)
-    before `<interpreter> <script>` is spawned in the script's own
-    directory, headless, its stream relayed to the open run and the run
-    closed through the shared streamed-run close. A signal while it runs
-    aborts the run, which keeps what it streamed; a signal while it is
-    being closed is held until the close is done. Returns its `_PytestRun`."""
+    """One streamed gate child's run (a gate entry's script, or a perfboard
+    entry's ingest, as `_gate_launch` states it): opened under `tier` with
+    the entry's framework before the child is spawned, headless, its stream
+    relayed to the open run and the run closed through the shared
+    streamed-run close. A signal while it runs aborts the run, which keeps
+    what it streamed; a signal while it is being closed is held until the
+    close is done. Returns its `_PytestRun`."""
+    launch = _gate_launch(setting, entry)
     stream_path = os.path.join(setting.reports_dir, _GATE_STREAM_FILE)
     with contextlib.suppress(FileNotFoundError):
         os.remove(stream_path)
     run_id, warnings = _axi().open_run(
         _post, setting.project_key, setting.agent, _STACK, tier=tier,
         context=setting.context, release=setting.release,
-        framework=EDA_GATE_FRAMEWORK)
+        framework=launch.framework)
     warnings = list(warnings)
     env = _headless_env()
     relay = narrator = None
@@ -1294,7 +1372,7 @@ def _run_gate(verb, setting, gate, entry, tier):
                                            setting.agent),
             setting.project_key, setting.agent, run_id, stream_path,
             _GATE_STREAM_CODEC, _axi()._ingest_body_limit(gate.health))
-    cmd = [setting.python, entry.script]
+    cmd = launch.cmd
     print(f"[crucible] running: {' '.join(cmd)}", file=sys.stderr)
     filed = None
     try:
@@ -1304,14 +1382,14 @@ def _run_gate(verb, setting, gate, entry, tier):
                   as wrapped,
                   _axi().ChildRunTiming() as timing):
                 result = _axi().run_streamed(
-                    wrapped.cmd, os.path.dirname(entry.script), wrapped.env,
+                    wrapped.cmd, launch.cwd, wrapped.env,
                     setting.log, None, capture=True)
             with trap.held():
                 held = relay.finish(_STREAM_FINISH_SECONDS)[0] if relay else 0
                 relay = None
-                filed = _file_gate_run(verb, setting, entry, tier, run_id,
-                                       result, held, stream_path, narrator,
-                                       timing, warnings)
+                filed = _file_gate_run(verb, setting, entry, launch, tier,
+                                       run_id, result, held, stream_path,
+                                       narrator, timing, warnings)
     except _axi().RunAbandoned as abandoned:
         if filed is not None:
             return filed._replace(signum=abandoned.signum, run_id=run_id)
@@ -1455,7 +1533,7 @@ def _run_entries_in(verb, setting, preflight, entries, tier, gate=None):
     the checked gate setting when a gate entry is among them."""
     runs = []
     for entry in entries:
-        if entry.framework == EDA_GATE_FRAMEWORK:
+        if entry.framework in _STREAMED_FRAMEWORKS:
             run = _run_gate(verb, setting, gate, entry, tier)
         else:
             run = _run_pytest(verb, setting, entry.key, list(entry.paths),
@@ -1532,18 +1610,19 @@ def _gate_entries_setting(verb, args, entries):
     when an `eda-pytest` entry is among them, and `crucible_gate` and the
     board checked when a gate entry is. Returns `(setting, preflight, gate,
     None)`, or `(None, None, None, exit)` once a refusal was written. An
-    `eda-perfboard` entry among them is refused first (`_perfboard_refusal`)."""
-    refused = _perfboard_refusal(verb, args, entries)
-    if refused is not None:
-        return None, None, None, refused
-    gates = [e for e in entries if e.framework == EDA_GATE_FRAMEWORK]
+    `eda-perfboard` entry among them also has `crucible_gate.perfboard`
+    probed."""
+    gates = [e for e in entries if e.framework in _STREAMED_FRAMEWORKS]
     setting, preflight, refused = _run_setting(
         verb, args, needs_pytest=len(gates) < len(entries))
     if refused is not None:
         return None, None, None, refused
     gate = None
     if gates:
-        gate, refused = _gate_preflight(verb, setting)
+        gate, refused = _gate_preflight(
+            verb, setting,
+            perfboard=any(e.framework == EDA_PERFBOARD_FRAMEWORK
+                          for e in gates))
         if refused is not None:
             return None, None, None, refused
     return setting, preflight, gate, None
@@ -1559,6 +1638,9 @@ def cmd_regression(args):
     declaration = _declaration(args)
     if not declaration.entries:
         raise _NoEdaEntry(verb, declaration)
+    refused = _perfboard_refusal(verb, args, declaration.entries)
+    if refused is not None:
+        return refused
     setting, preflight, gate, refused = _gate_entries_setting(
         verb, args, declaration.entries)
     if refused is not None:
