@@ -15,7 +15,12 @@ not -- and stops there when the check fails.
   way.
 - A project that declares `[eda] erc` and no `[targets]` entry gates on its
   check alone: it is not refused as declaring no eda entry, passes on a clean
-  ERC and stops at `stage: check` on a failing one.
+  ERC (its help the step after any passing gate) and stops at `stage: check`
+  on a failing one; with `--skip-check` it is refused, the refusal saying
+  that `--skip-check` left nothing to gate.
+- A script that runs ERC more than once stops the gate when any of its count
+  lines states errors, a later clean or zero-error summary notwithstanding;
+  its counts are the sums of its count lines.
 - With no `[eda] erc`, the gate goes on to its suites carrying one
   `check-compiled-nothing` warning naming `[eda] erc`.
 - `pre-merge-gate --help` names `--skip-check`.
@@ -49,7 +54,7 @@ from tests.client.eda_project_harness import (
     scratch,
 )
 from tests.client.live_run_harness import RecordingBoard
-from tests.client.skidl_erc_interpreter import CLEAN, ONE_ERROR
+from tests.client.skidl_erc_interpreter import CLEAN, ONE_ERROR, WARNINGS_ONLY
 
 AXI = load_client("_crucible_axi.py")
 
@@ -80,6 +85,18 @@ import sys
 
 with open({capture!r}, encoding="utf-8") as capture:
     sys.stderr.write(capture.read())
+'''
+
+_REPLAYING_IN_TURN = '''"""A SKiDL netlist script stand-in that runs ERC once per capture: it writes
+each committed SKiDL ERC capture to stderr in turn, as each ERC() call prints
+its own summary, and exits 0."""
+
+import sys
+
+for path in {captures!r}:
+    with open(path, encoding="utf-8") as capture:
+        text = capture.read()
+    sys.stderr.write(text if text.endswith("\\n") else text + "\\n")
 '''
 
 # The shared step-abort shapes, read off the shared helpers with markers in
@@ -333,8 +350,32 @@ class AnErcOnlyProjectGatesOnItsCheckAloneTest(_GateOnAProject):
     @classmethod
     def drive_all(cls):
         cls.result, cls.posts, cls.calls = cls.drive_gate()
+        cls.skipped = cls.drive_gate(SKIP_CHECK)
         cls.project.write(ERC_SCRIPT, _REPLAYING_SCRIPT.format(capture=str(ONE_ERROR)))
         cls.failing = cls.drive_gate()
+
+    def test_a_passing_erc_only_gate_names_the_step_after_a_passing_gate(self):
+        where = self.where()
+        help_steps = self.the_envelope().get("help")
+        self.assertEqual(help_steps, AXI.run_help(GATE, True, 0, "unused"),
+                         f"the help is what every passing gate's is; {where}")
+        self.assertEqual([s for s in help_steps or [] if "regression" in str(s)], [],
+                         f"a passed gate does not point back at regression; {where}")
+
+    def test_skip_check_is_refused_saying_it_left_nothing_to_gate(self):
+        result, posts, calls = self.skipped
+        where = self.where(result, posts, calls)
+        axi = self.the_envelope(result)
+        self.assertIs(axi.get("ok"), False, where)
+        self.assertNotEqual(result.returncode, 0, where)
+        error = str(axi.get("error") or "")
+        self.assertIn(SKIP_CHECK, error,
+                      f"the refusal names {SKIP_CHECK} as what removed the check; {where}")
+        self.assertIn("[eda] erc", error,
+                      f"the refusal names the check it skipped; {where}")
+        self.assertEqual(self.erc_calls(calls), [], f"no ERC script ran; {where}")
+        self.assertEqual([p for p, _b in posts if p.startswith("/api/v2/runs")], [],
+                         f"nothing is opened or filed; {where}")
 
     def test_a_clean_erc_passes_the_gate_and_is_not_refused(self):
         where = self.where()
@@ -358,6 +399,52 @@ class AnErcOnlyProjectGatesOnItsCheckAloneTest(_GateOnAProject):
         self.assert_stopped_at_check(result, posts, calls)
         self.assertEqual(len(self.posted(posts, RUN_COMPILE)), 1,
                          f"the failing script is filed; {self.where(result, posts, calls)}")
+
+
+class AGateReadsEveryErcSummaryOfAScriptTest(_GateOnAProject):
+    """`[eda] erc` and no `[targets]` entry, its one script running ERC more
+    than once: the full gate, once per sequence of summaries."""
+
+    CAPTURE = CLEAN
+    TARGETS = False
+
+    @classmethod
+    def drive_in_turn(cls, *captures):
+        cls.project.write(ERC_SCRIPT, _REPLAYING_IN_TURN.format(
+            captures=[str(capture) for capture in captures]))
+        return cls.drive_gate()
+
+    @classmethod
+    def drive_all(cls):
+        cls.then_clean = cls.drive_in_turn(ONE_ERROR, CLEAN)
+        cls.then_zero = cls.drive_in_turn(ONE_ERROR, WARNINGS_ONLY)
+        cls.both_zero = cls.drive_in_turn(WARNINGS_ONLY, WARNINGS_ONLY)
+
+    def assert_stopped_counting(self, drive, errors, warnings):
+        result, posts, calls = drive
+        where = self.where(result, posts, calls)
+        self.assert_stopped_at_check(result, posts, calls)
+        erc = self.the_envelope(result).get("erc") or []
+        self.assertEqual([(e.get("errors"), e.get("warnings")) for e in erc],
+                         [(errors, warnings)],
+                         f"the script's counts are the sums of its count lines; {where}")
+        self.assertEqual(len(self.posted(posts, RUN_COMPILE)), 1,
+                         f"the failing script is filed; {where}")
+
+    def test_an_error_summary_followed_by_a_clean_summary_stops_the_gate(self):
+        self.assert_stopped_counting(self.then_clean, 1, 17)
+
+    def test_an_error_summary_followed_by_a_zero_error_summary_stops_the_gate(self):
+        self.assert_stopped_counting(self.then_zero, 1, 20)
+
+    def test_two_zero_error_summaries_pass_the_gate(self):
+        result, posts, calls = self.both_zero
+        where = self.where(result, posts, calls)
+        axi = self.the_envelope(result)
+        self.assertIs(axi.get("ok"), True, f"no count line states errors; {where}")
+        self.assertEqual(result.returncode, 0, where)
+        self.assertEqual(len(self.erc_calls(calls)), 1, where)
+        self.assertEqual(self.posted(posts, RUN_COMPILE), [], f"a passing check files nothing; {where}")
 
 
 class AGateWithNoErcGoesOnCarryingCompiledNothingTest(_GateOnAProject):

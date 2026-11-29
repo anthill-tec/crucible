@@ -8,7 +8,10 @@ with the project's interpreter and no pytest probe. Every script runs, even
 after an earlier one failed. A script fails when it exits non-zero, when its
 `ERC INFO: <N> errors found while running ERC.` line states N > 0, or when it
 prints neither that line nor `ERC INFO: No errors or warnings found while
-running ERC.`; warnings never fail it.
+running ERC.`; warnings never fail it. A script that runs ERC more than once
+prints one summary per run: it fails when any count line states N > 0, its
+counts are the sums of its count lines, and the `No errors or warnings` line
+counts as 0 and 0 only when no count line is present.
 
 The envelope carries `erc: [{script, exit, errors, warnings}]`, `null` where
 no summary line was found, and is `ok: false`, exit 1, when any script failed.
@@ -243,6 +246,51 @@ class AnErcOutcomeIsReadFromItsSummaryTest(_CheckOnAProject):
         words = json.dumps(self.the_envelope(result)).replace("`", "").lower()
         self.assertIn("summary", words,
                       f"the envelope names the missing ERC summary; {diagnostics(result)}")
+
+
+class AScriptThatRunsErcMoreThanOnceTest(_CheckOnAProject):
+    """One declared script that runs ERC more than once, so its stderr holds
+    one ERC summary per run, in turn (each capture written after the one
+    before, exit 0): the script fails when any count line states errors, its
+    counts are the sums of its count lines, and the `No errors or warnings`
+    line counts as 0 and 0 only when no count line is present."""
+
+    def erc_in_turn(self, *captures):
+        """The copy declaring `BOARD_SCRIPT` and a stub replaying `captures`
+        one after the other, exit 0: `(stub, the replayed capture)`."""
+        texts = [capture_text(capture) for capture in captures]
+        joined = Path(self.tools, "erc-in-turn.txt")
+        joined.write_text("".join(t if t.endswith("\n") else t + "\n" for t in texts),
+                          encoding="utf-8")
+        stub, _script = self.one_script(joined, 0)
+        return stub, joined
+
+    def test_an_error_summary_followed_by_a_clean_summary_fails_the_check(self):
+        stub, joined = self.erc_in_turn(ONE_ERROR, CLEAN)
+        result, posts = self.check(stub)
+        self.assert_failed(result)
+        erc = self.the_erc(result)
+        self.assertEqual(len(erc), 1, f"one entry per declared script; {diagnostics(result)}")
+        self.assert_erc_entry(result, erc[0], BOARD_SCRIPT, 0, 1, 17)
+        self.assert_one_skidl_compile(result, posts, joined)
+
+    def test_an_error_summary_followed_by_a_zero_error_summary_fails_summing_both(self):
+        stub, joined = self.erc_in_turn(ONE_ERROR, WARNINGS_ONLY)
+        result, posts = self.check(stub)
+        self.assert_failed(result)
+        erc = self.the_erc(result)
+        self.assertEqual(len(erc), 1, f"one entry per declared script; {diagnostics(result)}")
+        self.assert_erc_entry(result, erc[0], BOARD_SCRIPT, 0, 1, 20)
+        self.assert_one_skidl_compile(result, posts, joined)
+
+    def test_two_zero_error_summaries_pass_summing_their_warnings_and_file_nothing(self):
+        stub, _joined = self.erc_in_turn(WARNINGS_ONLY, WARNINGS_ONLY)
+        result, posts = self.check(stub)
+        self.assert_passed(result)
+        erc = self.the_erc(result)
+        self.assertEqual(len(erc), 1, f"one entry per declared script; {diagnostics(result)}")
+        self.assert_erc_entry(result, erc[0], BOARD_SCRIPT, 0, 0, 6)
+        self.assert_filed_nothing(result, posts)
 
 
 class AFailingErcIsFiledAsASkidlCompileRunTest(_CheckOnAProject):

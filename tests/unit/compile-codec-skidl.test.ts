@@ -11,8 +11,8 @@
 //     or code;
 //   - no other line is a diagnostic: not `ERC INFO:`, the netlist's `INFO:` and
 //     `WARNING:` lines, the symbol-dir warning or a `SyntaxWarning`;
-//   - a report holding a Python traceback decodes as the `python` format
-//     decodes it;
+//   - a report holding a Python traceback decodes it as the `python` format
+//     decodes it, beside any ERC ERROR / ERC WARNING diagnostics it holds;
 //   - never clean: a report that yields no error diagnostic is one message-only
 //     error, its message the report's `ERC INFO:` lines, else its last
 //     non-blank line;
@@ -221,6 +221,19 @@ describe("the skidl format decodes a crashed script's traceback as the python fo
     ]);
     // The very records the python format decodes from the same report.
     expect(report.diagnostics).toEqual(parseCompile(text, "python").diagnostics);
+  });
+
+  test("a report whose ERC lines are followed by a traceback keeps every ERC diagnostic beside the traceback's error", () => {
+    const erc = fixture(ONE_ERROR);
+    const crash = fixture(CRASH);
+    const text = `${erc}${erc.endsWith("\n") ? "" : "\n"}${crash}`;
+
+    const report = parseCompile(text, "skidl");
+
+    expect(report.format).toBe("skidl");
+    expect(report.diagnostics).toEqual([...ercLines(erc), ...parseCompile(crash, "python").diagnostics]);
+    expect(report.errorCount).toBe(2);
+    expect(report.warningCount).toBe(17);
   });
 });
 
