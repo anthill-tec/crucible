@@ -135,6 +135,7 @@ import contextlib
 import glob
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -609,8 +610,9 @@ def _gate_entry(key, tier, label, entry, project_dir, path):
 def _perfboard_entry(key, tier, label, entry, project_dir, path):
     """The `EdaEntry` of an `eda-perfboard` entry, whose key is already read:
     its `document` names an existing `.perf` file and its `results` a
-    directory (which may not exist yet), each relative to the project dir or
-    absolute, and its optional `height_limit_mm` is a positive number. A
+    directory (which may not exist yet, but is no other kind of file), each
+    relative to the project dir or absolute, and its optional
+    `height_limit_mm` is a finite positive number. A
     field another eda framework takes, or a report-file field, is refused.
     Nothing is created."""
     table = f'[targets."{key}"]'
@@ -642,17 +644,24 @@ def _perfboard_entry(key, tier, label, entry, project_dir, path):
             f"is {results!r}: an \"{EDA_PERFBOARD_FRAMEWORK}\" entry names "
             f"the directory its results are captured to, relative to the "
             f"project dir or absolute")
+    results_dir = os.path.join(project_dir, results)
+    if os.path.exists(results_dir) and not os.path.isdir(results_dir):
+        raise _declaration_refused(
+            table, "results", path,
+            f"names {results!r} ({results_dir}), which exists and is not a "
+            f"directory: an \"{EDA_PERFBOARD_FRAMEWORK}\" entry's results is "
+            f"a directory, which may not exist yet")
     if "height_limit_mm" in entry:
         limit = entry["height_limit_mm"]
         if (isinstance(limit, bool) or not isinstance(limit, (int, float))
-                or not limit > 0):
+                or not math.isfinite(limit) or not limit > 0):
             raise _declaration_refused(
                 table, "height_limit_mm", path,
                 f"is {limit!r}: an \"{EDA_PERFBOARD_FRAMEWORK}\" entry's "
-                f"height limit is a number of millimetres above 0")
+                f"height limit is a finite number of millimetres above 0")
     layout = PerfboardLayout(
         os.path.abspath(resolved),
-        os.path.abspath(os.path.join(project_dir, results)),
+        os.path.abspath(results_dir),
         entry.get("height_limit_mm"))
     return EdaEntry(key, tier, label or None, (), EDA_PERFBOARD_FRAMEWORK,
                     None, layout)
