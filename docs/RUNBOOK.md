@@ -868,6 +868,57 @@ an interpreter with `crucible_gate`, not pytest, for its tier verbs, `regression
 - `pre-merge-gate` runs each `eda-gate` entry as its own suite, as its tier verb runs it, with a row of its own;
   `--suites` scopes it and `e2e` entries are excluded, as for `eda-pytest` entries.
 
+### Capturing a Perfboard Studio layout — `crucible_gate.perfboard`
+
+A Perfboard Studio layout's checks are the tools of its MCP server, `perfboard-studio-mcp`. An agent cannot copy a
+tool's JSON answer into a file exactly, and a gate cannot depend on a session open on a desk, so one command captures
+the answers into result files that are committed beside the `.perf`. The `crucible-gate` wheel carries it as the
+module `crucible_gate.perfboard`; install the wheel as above, then run it in the project venv:
+
+```sh
+python -m crucible_gate.perfboard capture <document> <results> [--height-limit-mm N] [--agent ID] [--project-dir DIR]
+```
+
+- `--project-dir` defaults to the working directory; `<document>` (the `.perf`) and `<results>` (the results dir) are
+  relative to it unless absolute.
+- `--height-limit-mm` is the limit `check_heights` uses, set through `set_height_limit` first; without it the
+  document's own limit stands.
+- `--agent` names who captured; it defaults to `$CRUCIBLE_AGENT_ID`, else `null`.
+
+**How it runs.** It hashes the document, then starts `perfboard-studio-mcp` (beside the venv interpreter, then on
+`PATH`) over stdio, headless: `QT_QPA_PLATFORM=offscreen`, with `DISPLAY` and `WAYLAND_DISPLAY` removed. It speaks MCP
+through a small built-in stdio JSON-RPC client, standard library only, so no `mcp` SDK is needed and it runs on a bare
+Python 3.12. It runs MCP's `initialize` handshake, pinning the protocol version it asks for and refusing an answer it
+cannot accept, then calls `open_document`, `run_lvs`, `run_drc`, `run_erc` and `check_heights`, in that order. The
+server is shut down in every case. It prints one line per tool, then the results dir.
+
+**The result files.** Five files, `<results>/<tool>.json`: `open_document.json`, `run_lvs.json`, `run_drc.json`,
+`run_erc.json` and `check_heights.json`. Each is a JSON object with sorted keys and a trailing newline:
+
+- `format`: `"crucible-perfboard-result/1"`;
+- `tool`, and `arguments`, the call's arguments (`{"path": …}`, or the height limit);
+- `perfboard_studio_version`: the server's `serverInfo.version` from `initialize`;
+- `document`, relative to the project dir, and `document_sha256`, the hex digest of its bytes;
+- `captured_at` (ISO-8601 UTC) and `captured_by`;
+- `result`: the tool's answer, verbatim.
+
+A re-capture of an unchanged board differs only in `captured_at` and `captured_by`. The five files are written to a
+temporary directory that then replaces `<results>`, so a failed capture never leaves a mixed set: an earlier results
+dir stays as it was.
+
+**The exit.**
+
+| Exit | When |
+|---|---|
+| 0 | the five files are written |
+| 2 | the document is missing or unreadable, naming it; or a sub-command other than `capture` |
+| 3 | `open_document` does not answer `ok: true`, naming its message; no file is written |
+| 5 | the server cannot be found or started, answers an incompatible protocol version, errors on a tool call, or exits mid-call, naming the tool |
+
+**Who runs it.** The board designer and FIX run it after any layout change and commit the results with the change.
+VERIFY never re-captures, and no client verb captures. A later change gates the committed results, reading them into
+board-visible checks.
+
 ### SKiDL ERC — `check`
 
 **The declaration.** `[eda] erc` lists the project's SKiDL scripts: a non-empty list of `.py` paths, relative to the
