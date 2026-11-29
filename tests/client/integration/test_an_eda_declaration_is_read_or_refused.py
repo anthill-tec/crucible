@@ -42,12 +42,14 @@ before any POST, naming `[eda] erc` and the file.
 An eda entry may instead name the framework "eda-perfboard": its `document`
 names an existing `.perf` file and its `results` a directory that may not
 exist yet, each relative to the project dir or absolute, and it may carry a
-positive `height_limit_mm`. Such an entry is read beside the others (a tier
-verb over another tier runs as before, and no results directory is made);
-refused through `regression` before any POST, naming the table, the field
-and the file: a missing `document` or `results`; a `document` that does not
-exist, is a directory or is not `.perf`; a `results` that is not a path; a
-zero, negative or non-numeric `height_limit_mm`; `paths`, `stream`,
+finite positive `height_limit_mm`. Such an entry is read beside the others (a
+tier verb over another tier runs as before, no results directory is made and
+an existing one is left as it was); refused through `regression` before any
+POST, naming the table, the field and the file: a missing `document` or
+`results`; a `document` that does not exist, is a directory or is not
+`.perf`; a `results` that is not a path, or names an existing file inside or
+outside the project; a zero, negative, infinite, NaN or non-numeric
+`height_limit_mm`; `paths`, `stream`,
 `script`, `junit`, `console` or `coverage` beside `eda-perfboard`; and
 `document`, `results` or `height_limit_mm` beside `eda-pytest` or
 `eda-gate`.
@@ -617,6 +619,14 @@ class AnEdaPerfboardEntryIsReadTest(_PerfboardDeclaration):
                                      results,
                                      "absolute absent results dir, height limit 13.5")
 
+    def test_a_perfboard_entry_whose_results_dir_exists_is_read_and_left_as_it_was(self):
+        results = self.project.path("captures/layout-results")
+        os.makedirs(results)
+        self.assertTrue(os.path.isdir(results))
+        self.assert_unit_runs_beside(perfboard_entry(results='"captures/layout-results"'),
+                                     os.path.join(results, "run_lvs.json"),
+                                     "an existing results dir, nothing captured into it")
+
 
 class AFaultyEdaPerfboardDeclarationIsRefusedTest(_PerfboardDeclaration):
     """Each fault in an `eda-perfboard` entry, or a perfboard field beside
@@ -660,6 +670,19 @@ class AFaultyEdaPerfboardDeclarationIsRefusedTest(_PerfboardDeclaration):
         self.refused(perfboard_entry(results="7"), PERFBOARD_TABLE, "results",
                      why="results is an integer")
 
+    def test_a_results_naming_an_existing_file_in_the_project_is_refused_naming_results(self):
+        self.assertTrue(os.path.isfile(self.project.path("pytest.ini")))
+        self.refused(perfboard_entry(results='"pytest.ini"'), PERFBOARD_TABLE, "results",
+                     why="results names pytest.ini, a file")
+
+    def test_a_results_naming_an_existing_file_outside_the_project_is_refused_naming_it(self):
+        outside = str(PERFBOARD_FIXTURE)
+        self.assertTrue(os.path.isabs(outside) and os.path.isfile(outside))
+        self.assertFalse(outside.startswith(self.project.path("")),
+                         "the file lies outside the project")
+        self.refused(perfboard_entry(results=f'"{outside}"'), PERFBOARD_TABLE, "results",
+                     why="results names an absolute file outside the project")
+
     def test_a_zero_height_limit_is_refused_naming_it(self):
         self.refused(perfboard_entry(height_limit_mm="0"), PERFBOARD_TABLE,
                      "height_limit_mm", why="the height limit is zero")
@@ -675,6 +698,14 @@ class AFaultyEdaPerfboardDeclarationIsRefusedTest(_PerfboardDeclaration):
     def test_a_boolean_height_limit_is_refused_naming_it(self):
         self.refused(perfboard_entry(height_limit_mm="true"), PERFBOARD_TABLE,
                      "height_limit_mm", why="the height limit is a boolean")
+
+    def test_an_infinite_height_limit_is_refused_naming_it(self):
+        self.refused(perfboard_entry(height_limit_mm="inf"), PERFBOARD_TABLE,
+                     "height_limit_mm", why="the height limit is infinite")
+
+    def test_a_nan_height_limit_is_refused_naming_it(self):
+        self.refused(perfboard_entry(height_limit_mm="nan"), PERFBOARD_TABLE,
+                     "height_limit_mm", why="the height limit is not a number")
 
     def test_paths_beside_eda_perfboard_is_refused_naming_paths(self):
         self.refused(perfboard_entry(paths='["tests/unit"]'), PERFBOARD_TABLE, "paths",
