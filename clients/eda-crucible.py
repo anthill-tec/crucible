@@ -166,6 +166,7 @@ _PYTHON_VAR = "EDA_CRUCIBLE_PYTHON"
 # The table and field a project declares its interpreter in.
 _EDA_TABLE = "eda"
 _PYTHON_FIELD = "python"
+_ERC_FIELD = "erc"
 # The project's own venv interpreter, relative to the project dir.
 _VENV_PYTHON = os.path.join(".venv", "bin", "python")
 # The frameworks other stacks reserve in the same `[targets.*]` table: an
@@ -382,9 +383,12 @@ EdaEntry = collections.namedtuple(
 
 #: What a project's `crucible.toml` declares for this client: the file read,
 #: its eda entries in key order, and its `[eda] python` resolved against the
-#: project dir (None when it declares none).
+#: project dir (None when it declares none), and its `[eda] erc` scripts
+#: resolved against the project dir (empty when it declares none). A tier
+#: verb never runs the erc scripts.
 EdaDeclaration = collections.namedtuple("EdaDeclaration",
-                                        ("path", "entries", "python"))
+                                        ("path", "entries", "python", "erc"),
+                                        defaults=((),))
 
 
 def _entry_tiers():
@@ -426,8 +430,9 @@ def _read_declaration(project_dir):
             entry = _eda_entry(key, targets[key], project_dir, path)
             if entry is not None:
                 entries.append(entry)
-    return EdaDeclaration(path, tuple(entries),
-                          _declared_python(parsed, project_dir, path))
+    python = _declared_python(parsed, project_dir, path)
+    return EdaDeclaration(path, tuple(entries), python,
+                          _declared_erc(parsed, project_dir, path))
 
 
 def _eda_entry(key, entry, project_dir, path):
@@ -549,6 +554,39 @@ def _declared_python(parsed, project_dir, path):
             named, _PYTHON_FIELD, path,
             f"names {value!r} ({python}), which is not an executable file")
     return python
+
+
+def _declared_erc(parsed, project_dir, path):
+    """`[eda] erc` resolved against the project dir, as a tuple of script
+    paths, or () when the project declares none. A value that is not a
+    non-empty list of existing `.py` files is refused. `[eda]` itself is
+    already known to be a table, when present (`_declared_python`)."""
+    table = parsed.get(_EDA_TABLE)
+    if not isinstance(table, dict) or _ERC_FIELD not in table:
+        return ()
+    named = f"[{_EDA_TABLE}]"
+    value = table[_ERC_FIELD]
+    if not isinstance(value, list) or not value:
+        raise _declaration_refused(
+            named, _ERC_FIELD, path,
+            f"is {value!r}: it is a non-empty list of SKiDL scripts, each a "
+            f"{_GATE_SCRIPT_SUFFIX} file relative to the project dir or "
+            f"absolute")
+    scripts = []
+    for item in value:
+        if not isinstance(item, str) or not item:
+            raise _declaration_refused(
+                named, _ERC_FIELD, path,
+                f"holds {item!r}, which is not a script's path")
+        resolved = os.path.join(project_dir, item)
+        if not (os.path.isfile(resolved)
+                and item.endswith(_GATE_SCRIPT_SUFFIX)):
+            raise _declaration_refused(
+                named, _ERC_FIELD, path,
+                f"names {item!r} ({resolved}), which is not an existing "
+                f"{_GATE_SCRIPT_SUFFIX} file")
+        scripts.append(resolved)
+    return tuple(scripts)
 
 
 def _declaration(args):
