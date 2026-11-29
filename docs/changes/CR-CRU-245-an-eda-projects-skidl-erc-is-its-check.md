@@ -40,7 +40,9 @@ never-clean guard.
   - it prints neither that line nor `ERC INFO: No errors or warnings found while running ERC.` Then ERC did not run,
     and the check is never shown clean.
 
-  Warnings never fail it. The `No errors or warnings` line is a summary of 0 errors and 0 warnings.
+  Warnings never fail it. The `No errors or warnings` line is a summary of 0 errors and 0 warnings. A script that runs
+  ERC more than once prints one summary per run: it fails when any count line states N > 0, its counts are the sums of
+  its count lines, and the `No errors or warnings` line counts as 0/0 only when no count line is present.
 - **The server decodes a new `skidl` compile format, which is never clean.** Every failing script is filed in it,
   whether ERC found errors or the script crashed.
 - **No board field carries the counts.** The envelope states them.
@@ -89,7 +91,8 @@ In `src/codecs/compile.ts`:
   - neither has `file`, `line` or `code`;
   - no other line is a diagnostic: not `ERC INFO:`, the netlist `INFO:` and `WARNING:` lines, the symbol-dir warnings,
     or the `SyntaxWarning`s.
-- **A report holding a Python traceback** (a script that crashed) is decoded as the `python` format decodes one.
+- **A report holding a Python traceback** (a script that crashed) has its traceback decoded as the `python` format
+  decodes one, beside any `ERC ERROR:`/`ERC WARNING:` diagnostics it also holds.
 - **Never clean:** a report that yields no error diagnostic is stored as one message-only error. Its message is the
   report's `ERC INFO:` lines, or its last non-blank line, so its error count is at least 1.
 - **The hint `skidl`** joins `HINT_ALIASES`. `detectFormat` is unchanged, because the client always sends the hint.
