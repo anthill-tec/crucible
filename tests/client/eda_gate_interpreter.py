@@ -10,6 +10,9 @@ none but the last below can import pytest:
 * `no_gate_python(case)` -- a bare venv: no `crucible-gate`;
 * `stub_gate_python(case)` -- a bare venv whose site-packages hold a tiny
   `crucible_gate` stating `API_VERSION = 2`;
+* `startup_printing_gate_python(case, wheel)` -- as `gate_python`, and its
+  site-packages also hold a `.pth` that prints `STARTUP_LINE` on stdout each
+  time the interpreter starts, as a printing `sitecustomize` does;
 * `gate_and_pytest_python(case, wheel)` -- as `gate_python`, and its
   site-packages also hold a `.pth` naming this suite's own site-packages
   (after its own), so it imports this suite's pytest beside the wheel's
@@ -62,6 +65,8 @@ GATE_API_VERSION = 1
 STUB_API_VERSION = 2
 #: The install's manifest, beside its `clients/`.
 MANIFEST_FILENAME = "crucible-clients.json"
+#: What a startup-printing interpreter prints on stdout before anything it runs.
+STARTUP_LINE = "bench rig ready: probes calibrated at startup"
 #: What a probe of an interpreter's `crucible_gate` prints: its API version and
 #: its version, as the client's own probe asks them.
 GATE_PROBE = "import crucible_gate; print(crucible_gate.API_VERSION, crucible_gate.__version__)"
@@ -180,6 +185,26 @@ def gate_and_pytest_python(case, wheel):
                            f"states {stated!r}, not {expected!r}")
     return python
 
+
+def startup_printing_gate_python(case, wheel):
+    """A pytest-less venv with the gate `wheel` installed by `uv pip install`,
+    whose site-packages hold a `.pth` printing `STARTUP_LINE` on stdout at
+    every start, before the code it was asked to run."""
+    python, root = _bare_venv(case, "eda-gate-startup-venv-")
+    _install_gate_wheel(python, root, wheel)
+    _purelib(python, root).joinpath("startup-banner.pth").write_text(
+        f"import sys; print({STARTUP_LINE!r}, flush=True)\n", encoding="utf-8")
+    probe = _run([python, "-c", GATE_PROBE], cwd=root)
+    lines = probe.stdout.splitlines()
+    answer = f"{GATE_API_VERSION} {Path(wheel).name.split('-')[1]}"
+    # `site` may read the one site-packages under two names (`lib` and its
+    # `lib64` link), so the line may be printed more than once.
+    if (probe.returncode != 0 or len(lines) < 2 or lines[-1] != answer
+            or set(lines[:-1]) != {STARTUP_LINE}):
+        raise RuntimeError(f"fixture broken: {python} answers the probe with "
+                           f"{probe.stdout!r} (exit {probe.returncode}), not "
+                           f"{STARTUP_LINE!r} line(s) then {answer!r}")
+    return python
 
 def no_gate_python(case):
     """A bare venv: it imports neither `crucible_gate` nor pytest."""

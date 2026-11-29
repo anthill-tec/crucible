@@ -20,9 +20,16 @@ is needed to run a gate script.
 How it ended decides the filing: checks streamed are filed from the stream
 (an exception after them fails the run); no event and a non-zero exit is
 filed through the compile ingest (`python` format) carrying the script's
-output; no event and exit 0 is aborted as having run nothing; a SIGTERM to
-the client while the script runs aborts the run, which keeps what it
-streamed, and the client exits 143 with one envelope.
+output; no event and exit 0 is aborted as having run nothing; a stream that
+ends with a `run-end` stating a total but holds no `test-end`, from a script
+that exits non-zero, is aborted as having run nothing, with one envelope; a
+SIGTERM to the client while the script runs aborts the run, which keeps what
+it streamed, and the client exits 143 with one envelope.
+
+A `unit` gate run whose wall time outruns its child's CPU time carries the
+fleet's `unit-run-wall-exceeds-cpu` warning; a gate run whose every call is a
+skip states `verdict: skip` and carries `tier-skipped` naming its entry. An
+interpreter that prints at startup still answers the `crucible_gate` probe.
 
 The envelope states `gateHelper: {apiVersion, version}` (the probed
 package's), the `verdict`, and `skipped[]` read from the stream's `pending`
@@ -61,6 +68,7 @@ from tests.client.eda_gate_interpreter import (
     install_wheel_dir,
     no_gate_python,
     own_install,
+    startup_printing_gate_python,
     stub_gate_python,
     write_manifest,
 )
@@ -186,6 +194,52 @@ from crucible_gate import check  # noqa: E402
 check("rowA", True)
 '''
 MARKED_SCRIPT = "gates/marked_gate.py"
+
+# A stream that starts and ends, stating a total, with no `test-end` between,
+# written by hand, and a non-zero exit.
+ENDED_EMPTY_GATE = '''"""Writes `run-start` and a `run-end` stating a total, no test, and exits 4."""
+
+import json
+import os
+import sys
+
+with open(os.environ["CRUCIBLE_STREAM"], "a", encoding="utf-8") as stream:
+    stream.write(json.dumps({"event": "run-start"}) + "\\n")
+    stream.write(json.dumps({"event": "run-end", "total": 0, "passed": 0,
+                             "failed": 0, "pending": 0}) + "\\n")
+print("the bench answered nothing", flush=True)
+sys.exit(4)
+'''
+ENDED_EMPTY_SCRIPT = "gates/ended_empty_gate.py"
+
+#: How long the waiting script waits before its one check.
+WAIT_SECONDS = 3.0
+WAITING_GATE = f'''"""Waits on the bench, then makes one passing check."""
+
+import time
+
+from crucible_gate import check
+
+time.sleep({WAIT_SECONDS!r})
+check("the bench settled", True)
+'''
+WAITING_SCRIPT = "gates/waiting_gate.py"
+WALL_VS_CPU = "unit-run-wall-exceeds-cpu"
+#: The factor the fleet's one definition warns at, as its warning prints it.
+WALL_VS_CPU_FACTOR = "2x"
+_WALL_AND_CPU = re.compile(r"(\d+(?:\.\d+)?)s of wall time against (\d+(?:\.\d+)?)s of child CPU")
+
+# Every call a skip: nothing passed or failed.
+SKIPPING_GATE = '''"""Two checks that cannot be made."""
+
+from crucible_gate import skip
+
+skip("bench", "not populated")
+skip("scope", "no probe attached")
+'''
+SKIPPING_SCRIPT = "gates/skipping_gate.py"
+TIER_SKIPPED = "tier-skipped"
+RUN_ABORTED = "run-aborted"
 
 
 def gate_entry(key, script):
@@ -600,6 +654,134 @@ class AGateScriptIsFiledByHowItEndedTest(_GateRunOnARealBoard):
         self.assertEqual(sorted((name, status) for name, status, _m in leaves(event.get("tree"))),
                          [("rowA", "pass"), ("rowB", "pass")],
                          f"the aborted run keeps the checks it streamed; {event!r}")
+
+
+class AGateRunStatesWhatItsStreamAndItsTimeSayTest(_GateRunOnARealBoard):
+    """Three entries, each a tier of its own: `bdd/ended-empty` (a hand-written
+    stream holding `run-start` and a `run-end` stating a total, no
+    `test-end`, then exit 4), `unit/wait` (waits, then one passing check) and
+    `module/skips` (two skips, nothing else)."""
+
+    ENDED_EMPTY = "eda-gate-ended-empty"
+    WAITS = "eda-gate-waits"
+    SKIPS = "eda-gate-skips"
+
+    @classmethod
+    def prepare(cls):
+        for script, text in ((ENDED_EMPTY_SCRIPT, ENDED_EMPTY_GATE),
+                             (WAITING_SCRIPT, WAITING_GATE),
+                             (SKIPPING_SCRIPT, SKIPPING_GATE)):
+            cls.project.write(script, text)
+        cls.project.declare(gate_entry("bdd/ended-empty", ENDED_EMPTY_SCRIPT))
+        cls.project.declare(gate_entry("unit/wait", WAITING_SCRIPT))
+        cls.project.declare(gate_entry("module/skips", SKIPPING_SCRIPT))
+
+    @classmethod
+    def drive_all(cls):
+        cls.drive("ended-empty", "bdd", agent=cls.ENDED_EMPTY)
+        started = time.monotonic()
+        cls.drive("waits", "unit", agent=cls.WAITS)
+        cls.waited_for = time.monotonic() - started
+        cls.drive("skips", "module", agent=cls.SKIPS)
+
+    def coded(self, drive, code):
+        axi = self.the_envelope(drive)
+        return [w for w in axi.get("warnings") or []
+                if isinstance(w, dict) and w.get("code") == code]
+
+    def test_a_run_end_with_no_test_and_a_failed_exit_writes_one_envelope(self):
+        drive = self.drives["ended-empty"]
+        self.assertEqual(len(drive.envelope_lines()), 1, f"one envelope; {drive.diag()}")
+        axi = self.the_envelope(drive)
+        self.assertIs(axi.get("ok"), False, drive.diag())
+        self.assertEqual(axi.get("verdict"), "fail", drive.diag())
+        self.assertEqual([(row.get("key"), row.get("verdict")) for row in axi.get("entries") or []],
+                         [("bdd/ended-empty", "fail")], f"the one entry, failed; {drive.diag()}")
+        self.assertNotEqual(drive.returncode, 0, drive.diag())
+
+    def test_a_run_end_with_no_test_and_a_failed_exit_is_aborted_as_having_run_nothing(self):
+        drive = self.drives["ended-empty"]
+        run_id = self.the_one_opened_run(drive)
+        self.assertEqual(drive.aborts(), [f"/api/v2/runs/{run_id}/abort"],
+                         f"the opened run is aborted, once; {drive.diag()}")
+        self.assertEqual(drive.posted(RUN_CLOSE), [], f"nothing is closed; {drive.diag()}")
+        self.assertEqual(drive.posted(RUN_COMPILE), [], f"nothing is filed; {drive.diag()}")
+        aborted = self.coded(drive, RUN_ABORTED)
+        self.assertEqual(len(aborted), 1, f"the envelope carries the abort, once; {drive.diag()}")
+        self.assertIn(str(run_id), str(aborted[0].get("detail")),
+                      f"the abort names the opened run; {aborted!r}")
+        event = self.board.event(self.stored(self.ENDED_EMPTY, drive)["id"])
+        self.assertEqual(event.get("status"), "aborted", f"the run is aborted; {event!r}")
+
+    def test_a_unit_gate_run_that_waits_carries_the_wall_vs_cpu_warning(self):
+        drive = self.drives["waits"]
+        warnings = self.coded(drive, WALL_VS_CPU)
+        self.assertEqual(len(warnings), 1, f"exactly one {WALL_VS_CPU} warning; {drive.diag()}")
+        detail = str((warnings[0] if warnings else {}).get("detail"))
+        self.assertIn("eda unit", detail, f"the warning names the stack and tier; {detail!r}")
+        self.assertIn(WALL_VS_CPU_FACTOR, detail, f"the warning names the factor; {detail!r}")
+        figures = _WALL_AND_CPU.search(detail)
+        if figures is None:
+            self.fail(f"the warning names its wall and CPU figures; {drive.diag()}")
+        wall, cpu = float(figures.group(1)), float(figures.group(2))
+        self.assertGreaterEqual(wall, WAIT_SECONDS, f"the wall time covers the wait; {detail!r}")
+        self.assertLessEqual(wall, self.waited_for,
+                             f"the wall time is no longer than the whole drive's; {detail!r}")
+        self.assertLess(cpu * 2, wall, f"the CPU figure is under half the wall; {detail!r}")
+
+    def test_the_wall_vs_cpu_warning_leaves_the_filed_run_and_its_verdict_unchanged(self):
+        drive = self.drives["waits"]
+        self.assert_closed_by_its_stream(drive, self.the_one_opened_run(drive))
+        axi = self.the_envelope(drive)
+        self.assertEqual((axi.get("ok"), axi.get("verdict"), drive.returncode), (True, "pass", 0),
+                         drive.diag())
+
+    def test_a_gate_run_of_only_skips_states_a_skip_verdict_and_tier_skipped_naming_its_entry(self):
+        drive = self.drives["skips"]
+        self.assert_closed_by_its_stream(drive, self.the_one_opened_run(drive))
+        axi = self.the_envelope(drive)
+        self.assertEqual(axi.get("verdict"), "skip", f"every call a skip; {drive.diag()}")
+        skipped = self.coded(drive, TIER_SKIPPED)
+        self.assertEqual(len(skipped), 1, f"exactly one {TIER_SKIPPED} warning; {drive.diag()}")
+        self.assertTrue(str(skipped[0].get("detail")).startswith("module/skips:"),
+                        f"the warning names the entry; {skipped!r}")
+        self.assertEqual(axi.get("skipped"),
+                         [{"test": "bench", "reason": "not populated"},
+                          {"test": "scope", "reason": "no probe attached"}],
+                         f"both skips, with their reasons; {drive.diag()}")
+        self.assertEqual(drive.returncode, 0, drive.diag())
+
+
+class AnInterpreterThatPrintsAtStartupIsProbedTest(_GateRunOnARealBoard):
+    """`integration` over `integration/net`, a script with one passing check,
+    run by an interpreter with the gate wheel installed whose startup prints
+    a line on stdout ahead of anything it runs."""
+
+    AGENT = "eda-gate-startup-printing"
+
+    @classmethod
+    def prepare(cls):
+        cls.python = startup_printing_gate_python(
+            cls, build_gate_wheel(scratch(cls, "eda-gate-startup-wheel-")))
+        cls.project.write(MARKED_SCRIPT, MARKED_GATE)
+        cls.project.declare(gate_entry("integration/net", MARKED_SCRIPT))
+
+    @classmethod
+    def drive_all(cls):
+        cls.drive("startup", "integration", agent=cls.AGENT)
+
+    def test_its_startup_line_is_not_read_as_a_missing_crucible_gate(self):
+        drive = self.drives["startup"]
+        self.assertTrue(Path(self.project.path(MARKED_SCRIPT)).parent.joinpath(RAN_MARKER).exists(),
+                        f"the script ran; {drive.diag()}")
+        self.assert_closed_by_its_stream(drive, self.the_one_opened_run(drive))
+        axi = self.the_envelope(drive)
+        self.assertEqual((axi.get("ok"), axi.get("verdict"), drive.returncode), (True, "pass", 0),
+                         drive.diag())
+        self.assertEqual(axi.get("gateHelper"),
+                         {"apiVersion": GATE_API_VERSION, "version": GATE_WHEEL_VERSION},
+                         f"the probe read the installed package past the startup line; "
+                         f"{drive.diag()}")
 
 
 class AGateScriptIsRefusedBeforeItRunsTest(unittest.TestCase):

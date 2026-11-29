@@ -13,7 +13,9 @@ the entries it names, whatever else the project declares.
 A project that declares only gate entries needs no pytest: `regression` and
 the gate run with an interpreter that cannot import it, and `regression` opens
 no pytest run. A gate script run by `regression` or by a gate suite runs in its
-own directory, headless, whatever display the client had.
+own directory, headless, whatever display the client had. A gate whose every
+entry is an excluded `e2e` one probes nothing: neither pytest nor
+`crucible_gate` is asked for, so no interpreter is spawned.
 
 Every run drives the REAL `clients/eda-crucible.py` as an OS subprocess on a
 scratch copy of `tests/fixtures/eda-project`, filing to a REAL throwaway board
@@ -43,6 +45,7 @@ from tests.client.eda_gate_interpreter import (
 from tests.client.eda_project_harness import (
     FRAMEWORK,
     EdaProject,
+    RecordingInterpreter,
     diagnostics,
     envelope,
     scratch,
@@ -50,6 +53,7 @@ from tests.client.eda_project_harness import (
 from tests.client.integration.test_an_eda_gate_runs_each_entry_as_its_own_suite import (
     finished_cycle,
 )
+from tests.client.live_run_harness import RecordingBoard
 from tests.client.real_board import RealBoard
 
 _MODULE = {}
@@ -486,6 +490,33 @@ class AGateEntryBesideAPytestEntryTest(_GateEntriesOnARealBoard):
                           row.get("outcome")),
                          ({"passed": 1, "failed": 1, "pending": 0}, "fail"),
                          f"the named suite's row; {drive.diag()}")
+
+
+class AGateOfOnlyExcludedE2eEntriesProbesNothingTest(unittest.TestCase):
+    """`e2e` (an `eda-pytest` entry) and `e2e/net` (an `eda-gate` entry), and
+    nothing else, gated once with a recording interpreter, against a
+    `RecordingBoard`."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.python = RecordingInterpreter(
+            os.path.join(scratch(cls, "eda-gate-e2e-only-python-"), "bin", "python"))
+        board = RecordingBoard()
+        cls.addClassCleanup(board.close)
+        cls.project = EdaProject(cls, board=board)
+        cls.project.declare_only_the_board()
+        cls.project.write(ROWS_SCRIPT, PASSING_ROWS_GATE)
+        cls.project.declare(pytest_entry("e2e", PYTEST_PATHS))
+        cls.project.declare(gate_entry("e2e/net", ROWS_SCRIPT))
+        cls.result = cls.project.drive(GATE, python=cls.python.path)
+
+    def test_no_interpreter_is_spawned_not_even_a_probe(self):
+        where = diagnostics(self.result)
+        axi = envelope(self.result.stdout) or {}
+        self.assertEqual(axi.get("verb"), GATE, f"the gate answers with its envelope; {where}")
+        self.assertEqual(self.python.calls(), [],
+                         f"no pytest probe and no crucible_gate probe: nothing runs; {where}")
+        self.assertEqual(self.project.run_route_posts(), [], f"no run is opened; {where}")
 
 
 # The shared base drives nothing of its own: out of the module's namespace, so
