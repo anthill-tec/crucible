@@ -58,7 +58,8 @@ with the `mcp` SDK 1.30.0):
 - **Shape:** a JSON object with these keys:
   - `format`: `"crucible-perfboard-result/1"`;
   - `tool`;
-  - `arguments`: the call's arguments, for example `{"path": …}` or the height limit;
+  - `arguments`: the call's arguments, for example `{"path": …}` or the height limit, with any path recorded relative to
+    the project dir (never the capturer's absolute path);
   - `perfboard_studio_version`: from the server's `initialize` answer (its `serverInfo.version`), or `open_document`'s
     status when it states one;
   - `document`: the `.perf`, relative to the project dir;
@@ -81,13 +82,16 @@ with the `mcp` SDK 1.30.0):
 3. runs MCP's `initialize` handshake, then calls `open_document(path)`. A response with `ok` not true exits 3, naming
    its message, and writes no file;
 4. calls `run_lvs`, `run_drc` and `run_erc`, then `check_heights` with the height limit when one is given (through
-   `set_height_limit` first, if the server needs it set that way);
+   `set_height_limit` first, if the server needs it set that way; a `set_height_limit` answering `ok` not true exits 5,
+   naming it);
 5. writes all five files to a temporary directory, then replaces `<results dir>`, so a failed capture never leaves a
    mixed set;
 6. prints one line per tool, then the results dir, and exits 0. The server is shut down in every case.
 
 **What makes it exit non-zero:** a missing document (2); `open_document` not ok (3); a server that cannot be found or
-started, an incompatible protocol answer, a tool call that errors, or a server that exits mid-call (5, naming the tool).
+started, an incompatible protocol answer, a tool call that errors, a server that exits mid-call, or a results dir that
+cannot be written (5, naming the tool or the path). The replace of `<results dir>` moves the old set aside before the
+new one takes its place, so no moment leaves it missing.
 
 ### §S3 — the package and its wheel
 
