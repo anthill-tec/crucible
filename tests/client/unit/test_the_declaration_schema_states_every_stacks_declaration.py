@@ -67,6 +67,11 @@ VERSION_BEFORE_THE_DRC_CAPABILITY = 8
 # a form the schema did not have (a mapping of names to strings). A reader of
 # the earlier version meets a form it does not know, so it is one more.
 VERSION_BEFORE_THE_TOOL_ENV = 9
+# The schema's `version` before `[eda.skidl]` took `netlists`, the `.net`
+# files its scripts write. The field is written in a form the schema already
+# had, but a reader of the earlier version would not know an eda project may
+# declare it, so it is one more.
+VERSION_BEFORE_THE_SKIDL_NETLISTS = 10
 # What a tool table's `env` allows: a table of names to strings, each name
 # matching the pattern and none of the protected names or patterns (a `*`
 # ends a prefix), each value a string.
@@ -82,6 +87,10 @@ EDA_TOOL_ENV_VALUES = {"mapping": {
 # existing `.py` file (relative to the project dir, or absolute).
 EDA_SKIDL_SCRIPTS_VALUES = {"list": {"min": 1,
                                      "items": {"path": {"is": "file", "suffix": ".py"}}}}
+# What `[eda.skidl] netlists` allows: a non-empty list of paths, each naming
+# an existing `.net` file (relative to the project dir, or absolute).
+EDA_SKIDL_NETLISTS_VALUES = {"list": {"min": 1,
+                                      "items": {"path": {"is": "file", "suffix": ".net"}}}}
 # The capability map: `netlist` names SKiDL and `layout` Perfboard Studio,
 # each with its own table.
 EDA_CAPABILITIES = {"netlist", "layout", "drc"}
@@ -176,8 +185,13 @@ class TheSchemaIsAVersionedPlainDescriptorTest(_SchemaCase):
         self.assertIs(type(version), int, f"version is {version!r}, not an integer")
         self.assertGreater(int(str(version)), VERSION_BEFORE_THE_DRC_CAPABILITY)
 
-    def test_the_version_is_one_more_since_the_skidl_and_kicad_tables_took_env(self):
-        self.assertEqual(self.schema.get("version"), VERSION_BEFORE_THE_TOOL_ENV + 1)
+    def test_the_version_is_past_the_one_before_the_skidl_and_kicad_tables_took_env(self):
+        version = self.schema.get("version")
+        self.assertIs(type(version), int, f"version is {version!r}, not an integer")
+        self.assertGreater(int(str(version)), VERSION_BEFORE_THE_TOOL_ENV)
+
+    def test_the_version_is_one_more_since_the_skidl_table_took_its_netlists(self):
+        self.assertEqual(self.schema.get("version"), VERSION_BEFORE_THE_SKIDL_NETLISTS + 1)
 
     def test_the_description_states_the_mapping_of_names_to_strings(self):
         description = str(self.schema.get("description", ""))
@@ -636,13 +650,21 @@ class EachStackTableIsStatedTest(_SchemaCase):
         self.assertEqual(skidl.get("named_by"), {"netlist": "skidl"}, f"skidl={skidl!r}")
         self.assertIs(skidl.get("closed"), True, f"skidl={skidl!r}")
         fields = skidl.get("fields") or {}
-        self.assertEqual(set(fields), {"scripts", "env"})
+        self.assertEqual(set(fields), {"scripts", "env", "netlists"})
         scripts = fields.get("scripts") or {}
         self.assertEqual(scripts.get("values"), EDA_SKIDL_SCRIPTS_VALUES)
         self.assertIn("default", scripts, "`scripts` states its default")
         self.assertIsNone(scripts.get("default"))
         self.assertIs(scripts.get("required"), True)
         self.assertIsInstance(scripts.get("description"), str)
+        # `netlists` names the `.net` files the scripts write; a project may
+        # leave it out, so it is not required and defaults to null.
+        netlists = fields.get("netlists") or {}
+        self.assertEqual(netlists.get("values"), EDA_SKIDL_NETLISTS_VALUES, f"{netlists!r}")
+        self.assertIn("default", netlists, "`netlists` states its default")
+        self.assertIsNone(netlists.get("default"))
+        self.assertIs(netlists.get("required"), False, f"{netlists!r}")
+        self.assertIsInstance(netlists.get("description"), str)
         self.assertIsInstance(skidl.get("description"), str)
 
     def test_eda_erc_is_retired_naming_skidl_scripts_and_the_netlist_trait(self):
