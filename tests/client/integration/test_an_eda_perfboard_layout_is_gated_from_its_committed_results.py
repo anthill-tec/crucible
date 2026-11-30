@@ -667,7 +667,7 @@ class StaleOrMissingResultsFailAndNeverSkipTest(_PerfboardRunOnARealBoard):
         cls.drive("no-results", results=False)
         cls.drive("no-drc-file", edit=remove_file("run_drc"))
         cls.drive("wrong-format", edit=edit_record(
-            "run_erc", lambda record: record.update(format="crucible-perfboard-result/2")))
+            "run_erc", lambda record: record.update(format="crucible-perfboard-result/1")))
         cls.drive("unparseable", edit=overwrite_file("check_heights", "{ this is not json\n"))
         cls.drive("missing-result-key", edit=edit_record(
             "check_heights", lambda record: record["result"].pop("unknown_footprints")))
