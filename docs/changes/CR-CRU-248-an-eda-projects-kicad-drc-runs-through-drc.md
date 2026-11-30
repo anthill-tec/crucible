@@ -1,6 +1,6 @@
 # CR-CRU-248 — an EDA project's KiCad DRC and ERC run through drc and reach the board
 
-**Status:** PENDING · revised after gap analysis and user rulings (2026-11-30) · re-cut on CR-CRU-278's capability
+**Status:** COMPLETED (shipped 2026-11-30 on develop) · revised after gap analysis and user rulings (2026-11-30) · re-cut on CR-CRU-278's capability
 declaration (2026-11-30): `[eda] kicad = false` and `drc-checked-nothing` withdrawn
 **Type:** feature
 **Priority:** low. There is no current consumer: P1 is a perfboard project with no `.kicad_pcb`.
@@ -243,3 +243,27 @@ gate step, the schema fields, the censuses and the docs (2).
 - Exporting Gerbers or a BOM.
 - Storing counts on the board.
 - Tagging `drc`'s filings with a release.
+
+## Close-out (2026-11-30)
+
+Plan 288. Three-way: the first spec had no objection from Model B (#1748) or P1 (#1747); the re-cut had none from
+Model B (#1798). P1 was offline at the re-cut and is sent it when it re-registers.
+
+- **Cycle 1079 (§S3, the `kicad` format and the compile post's `source`, bun):** the fixtures were captured with the real
+  kicad-cli 10.0.8 on template copies (RED `eaf7b2d`). The spec's first-line rule gave a JSON report the message `{`; the
+  user ruled fixed messages for a JSON report with no error item or a shape fault (spec `a1cbd007`, RED fix `ccecf6fb`).
+  kicad-cli wrote no `exclusion` item for the template, so the test derives one. GREEN `db11e0aa`.
+- **Mid-flight.** The user's ruling that an EDA project's tools are capabilities made the flat `[eda] kicad_pcb`/
+  `kicad_sch`/`kicad = false` declaration wrong. The orchestrator then opened CR-CRU-278 while this CR was still in
+  flight, against the one-CR-per-lane rule; the user allowed it as a one-time exception, and CR-CRU-282 makes the board
+  refuse a second open plan on a lane. After CR-CRU-278 merged, develop was merged into this branch (`9caeabd9`) and
+  the spec was re-cut on the capability map (`f3e54618`): `drc = "kicad"` and `[eda.kicad] pcb`/`sch`;
+  `drc-checked-nothing` and `kicad = false` withdrawn.
+- **Cycle 1080 (§S1, §S2):** RED `d6ceb311`, GREEN `43ff70f2`: the capability, `[eda.kicad]` and the `drc` verb; schema v9.
+- **Cycle 1081 (§S4, the censuses, the docs):** RED `80561e0a`, GREEN `f70db3c9`, docs `4f07ee91`.
+- **Cycle 1082, VERIFY:** PASS, no must-fix. It re-captured with the real kicad-cli: the fixtures differ only on `date`.
+- **Cycle 1089, FIX (all findings, user-chosen):** a stale report is never filed, the client's Debug filter matches the
+  board's, `check` and `drc` share one helper, and the schema states the "at least one of `pcb`/`sch`" rule as
+  `requires: {one_of: [pcb, sch]}` (`2146d079`..`6041de8d`).
+- **Pre-merge gate (cycle 1089):** 15,243 passed, 0 failed, in 28m08s (bun 5,235, python unit 3,375, python
+  integration 6,633).
