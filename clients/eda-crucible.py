@@ -165,6 +165,7 @@ import argparse  # noqa: I001
 import collections
 import contextlib
 import glob
+import hashlib
 import importlib.util
 import json
 import math
@@ -245,6 +246,10 @@ _PYTHON_FIELD = "python"
 _TRAITS_TABLE = "traits"
 _SKIDL_TABLE = "skidl"
 _SCRIPTS_FIELD = "scripts"
+# The SKiDL table's optional list of the netlists its scripts write, and the
+# suffix each bears.
+_NETLISTS_FIELD = "netlists"
+_NETLIST_SUFFIX = ".net"
 _PERFBOARD_TABLE = "perfboard"
 _BOARDS_FIELD = "boards"
 # The capability that maps the netlist to its tool, and SKiDL, its one tool;
@@ -303,7 +308,7 @@ CAPABILITIES = {_NETLIST_CAPABILITY: (_SKIDL_TOOL,),
 # board accept; each refuses any other.
 _EDA_KEYS = (_PYTHON_FIELD, _TRAITS_TABLE, _SKIDL_TABLE, _PERFBOARD_TABLE,
              _KICAD_TABLE)
-_SKIDL_KEYS = (_SCRIPTS_FIELD, _ENV_FIELD)
+_SKIDL_KEYS = (_SCRIPTS_FIELD, _NETLISTS_FIELD, _ENV_FIELD)
 _PERFBOARD_KEYS = (_BOARDS_FIELD,)
 # `[eda.kicad]`'s file lists, at least one a non-empty list; `env` names no
 # file.
@@ -568,12 +573,14 @@ PerfboardLayout = collections.namedtuple(
 #: no netlist), and the `[eda.kicad]` files its `drc = "kicad"` trait names
 #: (`KicadFile`s, pcbs then schs, empty when it maps no drc), and the
 #: `[eda.skidl] env` and `[eda.kicad] env` each tool runs with, as
-#: `(name, value)` pairs in declared order (empty when it declares none). A
-#: tier verb never runs the SKiDL scripts or the KiCad checks.
+#: `(name, value)` pairs in declared order (empty when it declares none), and
+#: the `[eda.skidl] netlists` its scripts write (`SkidlNetlist`s, empty when
+#: it declares none). A tier verb never runs the SKiDL scripts or the KiCad
+#: checks.
 EdaDeclaration = collections.namedtuple(
     "EdaDeclaration", ("path", "entries", "python", "skidl", "kicad",
-                       "skidl_env", "kicad_env"),
-    defaults=((), (), (), ()))
+                       "skidl_env", "kicad_env", "skidl_netlists"),
+    defaults=((), (), (), (), ()))
 
 #: One `[eda.kicad]` file: its path as `crucible.toml` declares it, that path
 #: resolved against the project dir, the kicad-cli command that checks it
@@ -585,6 +592,116 @@ KicadFile = collections.namedtuple(
 #: One `[eda.skidl] scripts` script: its path as `crucible.toml` declares
 #: it, and that path resolved against the project dir.
 SkidlScript = collections.namedtuple("SkidlScript", ("declared", "path"))
+
+#: One `[eda.skidl] netlists` netlist: its path as `crucible.toml` declares
+#: it, and that path resolved against the project dir.
+SkidlNetlist = collections.namedtuple("SkidlNetlist", ("declared", "path"))
+
+
+class NetlistUnreadable(ValueError):
+    """A text `canonical_netlist` cannot reduce to a KiCad netlist; its
+    message names the file the text came from."""
+
+
+# One s-expression token: a quoted string (with its escapes), a parenthesis,
+# or a bare atom.
+_SEXP_TOKEN = re.compile(r'\s*(?:(")((?:[^"\\]|\\.)*)"|([()])|([^\s()"]+))',
+                         re.DOTALL)
+
+# What is left of a text once its last token is read: whitespace only.
+_SEXP_END = re.compile(r"\s*\Z")
+
+
+def _sexp(text, source):
+    """The one top-level list `text` holds, as nested lists of strings; a
+    text that is not exactly one balanced list raises `NetlistUnreadable`."""
+    stack, top, at = [], None, 0
+    while not _SEXP_END.match(text, at):
+        match = _SEXP_TOKEN.match(text, at)
+        if match is None or top is not None:
+            raise NetlistUnreadable(
+                f"{source} is not a KiCad netlist: it does not parse as one "
+                f"s-expression (at character {at})")
+        at = match.end()
+        quoted, paren, atom = match.group(1), match.group(3), match.group(4)
+        if paren == "(":
+            stack.append([])
+        elif paren == ")":
+            if not stack:
+                raise NetlistUnreadable(
+                    f"{source} is not a KiCad netlist: it closes a list it "
+                    f"never opened (at character {at})")
+            done = stack.pop()
+            if stack:
+                stack[-1].append(done)
+            else:
+                top = done
+        elif not stack:
+            raise NetlistUnreadable(
+                f"{source} is not a KiCad netlist: it holds text outside any "
+                f"list (at character {at})")
+        else:
+            stack[-1].append(re.sub(r"\\(.)", r"\1", match.group(2))
+                             if quoted else atom)
+    if stack or top is None:
+        raise NetlistUnreadable(
+            f"{source} is not a KiCad netlist: it ends inside an unclosed list "
+            f"or holds no list at all")
+    return top
+
+
+def _sexp_children(node, head):
+    """Each list in `node` whose first item is `head`."""
+    return [child for child in node[1:]
+            if isinstance(child, list) and child and child[0] == head]
+
+
+def _sexp_value(node, head):
+    """The first atom of `node`'s first `head` list ("" when it has none)."""
+    for child in _sexp_children(node, head):
+        if len(child) > 1 and isinstance(child[1], str):
+            return child[1]
+    return ""
+
+
+def canonical_netlist(text, source):
+    """The canonical form of the KiCad netlist `text`, read from `source`
+    (used only to name it): `{"components": {ref: {"value", "footprint",
+    "lib", "part"}}, "nets": {name: sorted "REF.PIN" list}}`. Its date,
+    source, tool, fields, tstamps and sheet are ignored. A text that is not
+    an s-expression `export` raises `NetlistUnreadable` naming `source`."""
+    root = _sexp(text, source)
+    if not root or root[0] != "export":
+        raise NetlistUnreadable(
+            f"{source} is not a KiCad netlist: its top-level form is not an "
+            f"export")
+    components = {}
+    for table in _sexp_children(root, "components"):
+        for comp in _sexp_children(table, "comp"):
+            libsource = (_sexp_children(comp, "libsource") or [["libsource"]])[0]
+            components[_sexp_value(comp, "ref")] = {
+                "value": _sexp_value(comp, "value"),
+                "footprint": _sexp_value(comp, "footprint"),
+                "lib": _sexp_value(libsource, "lib"),
+                "part": _sexp_value(libsource, "part")}
+    nets = {}
+    for table in _sexp_children(root, "nets"):
+        for net in _sexp_children(table, "net"):
+            pins = nets.setdefault(_sexp_value(net, "name"), set())
+            for node in _sexp_children(net, "node"):
+                pins.add(f"{_sexp_value(node, 'ref')}.{_sexp_value(node, 'pin')}")
+    return {"components": components,
+            "nets": {name: sorted(pins) for name, pins in nets.items()}}
+
+
+def netlist_digest(canonical):
+    """The sha256 of `canonical`, serialised in a fixed order: 64 lowercase
+    hex characters."""
+    fixed = {"components": canonical["components"],
+             "nets": {name: sorted(pins)
+                      for name, pins in canonical["nets"].items()}}
+    text = json.dumps(fixed, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _entry_tiers():
@@ -627,12 +744,12 @@ def _read_declaration(project_dir):
             if entry is not None:
                 entries.append(entry)
     python = _declared_python(parsed, project_dir, path)
-    skidl, boards, kicad, skidl_env, kicad_env = _declared_tools(
-        parsed, project_dir, path)
+    (skidl, boards, kicad, skidl_env, kicad_env,
+     skidl_netlists) = _declared_tools(parsed, project_dir, path)
     _refuse_colliding_keys(targets, boards, path)
     entries = sorted([*entries, *boards], key=lambda entry: entry.key)
     return EdaDeclaration(path, tuple(entries), python, skidl, kicad,
-                          skidl_env, kicad_env)
+                          skidl_env, kicad_env, skidl_netlists)
 
 
 def _declared_env(tool_table, name, path):
@@ -925,26 +1042,29 @@ def _declared_traits(table, path):
 
 
 def _declared_tools(parsed, project_dir, path):
-    """`(skidl, boards, kicad, skidl_env, kicad_env)`: the `[eda.skidl]
-    scripts` a `netlist = "skidl"` trait names, as a tuple of
+    """`(skidl, boards, kicad, skidl_env, kicad_env, skidl_netlists)`: the
+    `[eda.skidl] scripts` a `netlist = "skidl"` trait names, as a tuple of
     `SkidlScript`s, each declared path beside its resolution against the
     project dir (() when the project maps no netlist), the `EdaEntry` of
     each `[[eda.perfboard.boards]]` board a `layout = "perfboard"` trait
     names (() when it maps no layout), and the `KicadFile` of each
     `[eda.kicad]` file a `drc = "kicad"` trait names (() when it maps no
     drc), then the `[eda.skidl] env` and `[eda.kicad]
-    env` of the tables read (`_declared_env`; () for a table not read).
+    env` of the tables read (`_declared_env`; () for a table not read), and
+    the `[eda.skidl] netlists` as `SkidlNetlist`s (() when it declares
+    none).
 
     `[eda]`, `[eda.skidl]`, `[eda.perfboard]` and each board are closed, a
     retired `[eda]` field is refused naming its new home, `[eda.traits]` is
     read against the vocabulary, and a trait and its tool table agree: each
     is refused without the other. A `scripts` that is not a non-empty list
-    of existing `.py` files, a board at fault, and two boards whose
+    of existing `.py` files, a `netlists` that is not one of existing `.net`
+    files, a board at fault, and two boards whose
     documents share a file name are refused. `[eda]` itself is already known
     to be a table, when present (`_declared_python`)."""
     table = parsed.get(_EDA_TABLE)
     if not isinstance(table, dict):
-        return (), (), (), (), ()
+        return (), (), (), (), (), ()
     named_eda = f"[{_EDA_TABLE}]"
     for field, (home, home_field, trait) in _RETIRED_FIELDS.items():
         if field in table:
@@ -957,10 +1077,13 @@ def _declared_tools(parsed, project_dir, path):
     traits = _declared_traits(table, path)
     for pair, (name, field, keys) in _NAMED_TABLES.items():
         _refuse_disagreement(table, traits, pair, (name, field, keys), path)
-    skidl, skidl_env = (), ()
+    skidl, skidl_env, skidl_netlists = (), (), ()
     if traits.get(_NETLIST_CAPABILITY) == _SKIDL_TOOL:
         skidl = _skidl_scripts(table[_SKIDL_TABLE][_SCRIPTS_FIELD],
                                project_dir, path)
+        if _NETLISTS_FIELD in table[_SKIDL_TABLE]:
+            skidl_netlists = _skidl_netlists(
+                table[_SKIDL_TABLE][_NETLISTS_FIELD], project_dir, path)
         skidl_env = _declared_env(table[_SKIDL_TABLE], _SKIDL_TABLE, path)
     boards = ()
     if traits.get(_LAYOUT_CAPABILITY) == _PERFBOARD_TOOL:
@@ -970,7 +1093,7 @@ def _declared_tools(parsed, project_dir, path):
     if traits.get(_DRC_CAPABILITY) == _KICAD_TOOL:
         kicad = _kicad_files(table[_KICAD_TABLE], project_dir, path)
         kicad_env = _declared_env(table[_KICAD_TABLE], _KICAD_TABLE, path)
-    return skidl, boards, kicad, skidl_env, kicad_env
+    return skidl, boards, kicad, skidl_env, kicad_env, skidl_netlists
 
 
 def _refuse_disagreement(table, traits, pair, named_table, path):
@@ -1084,6 +1207,34 @@ def _skidl_scripts(value, project_dir, path):
                 f"{_GATE_SCRIPT_SUFFIX} file")
         scripts.append(SkidlScript(item, resolved))
     return tuple(scripts)
+
+
+def _skidl_netlists(value, project_dir, path):
+    """`[eda.skidl] netlists` as a tuple of `SkidlNetlist`s; a value that is
+    not a non-empty list of existing `.net` files, each relative to the
+    project dir or absolute, is refused."""
+    named = f"[{_EDA_TABLE}.{_SKIDL_TABLE}]"
+    takes = (f"it is a non-empty list of the netlists the scripts write, "
+             f"each a {_NETLIST_SUFFIX} file relative to the project dir or "
+             f"absolute")
+    if not isinstance(value, list) or not value:
+        raise _declaration_refused(named, _NETLISTS_FIELD, path,
+                                   f"is {value!r}: {takes}")
+    netlists = []
+    for item in value:
+        if not isinstance(item, str) or not item:
+            raise _declaration_refused(
+                named, _NETLISTS_FIELD, path,
+                f"holds {item!r}, which is not a netlist's path: {takes}")
+        resolved = os.path.join(project_dir, item)
+        if not (os.path.isfile(resolved)
+                and item.endswith(_NETLIST_SUFFIX)):
+            raise _declaration_refused(
+                named, _NETLISTS_FIELD, path,
+                f"names {item!r} ({resolved}), which is not an existing "
+                f"{_NETLIST_SUFFIX} file: {takes}")
+        netlists.append(SkidlNetlist(item, resolved))
+    return tuple(netlists)
 
 
 def _kicad_files(table, project_dir, path):
@@ -2439,7 +2590,10 @@ def _check_step(args, agent):
     `_run_erc_script`), every
     script run even after one fails; each verdict is read from its exit and
     its ERC summary (`_erc_failure`), and with `agent` each failing script is
-    filed as a `skidl` compile run. Returns `{ok, erc, error, warnings}`.
+    filed as a `skidl` compile run. Each `[eda.skidl] netlists` netlist is
+    read before the scripts run and judged after (`_netlist_failure`): an
+    unchanged circuit has its read bytes written back, and a failing one is
+    filed the same way. Returns `{ok, erc, error, warnings}`.
     With no interpreter it raises the `_NoInterpreter` hard stop before any
     script runs; the interpreter is never probed for pytest. Each caller
     runs it only on a project that maps `netlist = "skidl"`, so there is
@@ -2456,6 +2610,8 @@ def _check_step(args, agent):
     interpreter = str(python)
     hermetic = bool(getattr(args, "hermetic", False))
     erc, failures = [], []
+    before = [(netlist, _netlist_snapshot(netlist))
+              for netlist in declaration.skidl_netlists]
     for script in declaration.skidl:
         print(f"[crucible] running: ERC {script.declared}", file=sys.stderr)
         result = _run_erc_script(interpreter, script, project_dir, hermetic,
@@ -2472,11 +2628,88 @@ def _check_step(args, agent):
         failures.append(f"{script.declared}: {why}")
         if agent:
             _file_erc_failure(project_key, agent, context, stderr, why)
-    state.update(ok=not failures, erc=erc)
+    stale = []
+    for netlist, snapshot in before:
+        why = _netlist_failure(netlist, snapshot)
+        if why is None:
+            continue
+        stale.append(why)
+        if agent:
+            _file_compile_failure(project_key, agent, context, _SKIDL_FORMAT,
+                                  why)
+    state.update(ok=not failures and not stale, erc=erc)
+    reasons = []
     if failures:
-        state["error"] = (f"{len(failures)} of {len(erc)} ERC script(s) "
-                          f"failed: " + "; ".join(failures))
+        reasons.append(f"{len(failures)} of {len(erc)} ERC script(s) "
+                       f"failed: " + "; ".join(failures))
+    if stale:
+        reasons.append(f"{len(stale)} of {len(before)} netlist(s) in "
+                       f"[{_EDA_TABLE}.{_SKIDL_TABLE}] {_NETLISTS_FIELD} "
+                       f"failed: " + "; ".join(stale))
+    if reasons:
+        state["error"] = "; ".join(reasons)
     return state
+
+
+def _netlist_snapshot(netlist):
+    """One declared netlist as read before the scripts run: `(bytes,
+    (mtime_ns, inode), canonical form)`, the form None with the reason it
+    could not be read beside it as `(bytes, stamp, None, why)`."""
+    with open(netlist.path, "rb") as handle:
+        data = handle.read()
+    stat = os.stat(netlist.path)
+    try:
+        return data, (stat.st_mtime_ns, stat.st_ino), _canonical_bytes(
+            data, netlist.declared), None
+    except NetlistUnreadable as error:
+        return data, (stat.st_mtime_ns, stat.st_ino), None, str(error)
+
+
+def _canonical_bytes(data, source):
+    """`canonical_netlist` of `data`, decoded as UTF-8; bytes that do not
+    decode raise `NetlistUnreadable` naming `source`."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise NetlistUnreadable(
+            f"{source} is not a KiCad netlist: it is not UTF-8 text "
+            f"({error})") from error
+    return canonical_netlist(text, source)
+
+
+def _netlist_failure(netlist, snapshot):
+    """Why one declared netlist fails the check now every script has run,
+    or None when it passes: a netlist no script rewrote (its modification
+    time and inode unchanged), one gone or unreadable, and one whose circuit
+    differs from the one read before fail, the file left as the scripts
+    left it; an unchanged circuit passes and has its read bytes written
+    back, so the check leaves no date-only change."""
+    data, stamp, canonical, unreadable = snapshot
+    try:
+        stat = os.stat(netlist.path)
+        if (stat.st_mtime_ns, stat.st_ino) == stamp:
+            return (f"{netlist.declared} was not rewritten by any script in "
+                    f"[{_EDA_TABLE}.{_SKIDL_TABLE}] {_SCRIPTS_FIELD}: name "
+                    f"the script that writes it there, or drop it from "
+                    f"[{_EDA_TABLE}.{_SKIDL_TABLE}] {_NETLISTS_FIELD}")
+        with open(netlist.path, "rb") as handle:
+            written = handle.read()
+    except OSError as error:
+        return (f"{netlist.declared} cannot be read after the scripts ran "
+                f"({error})")
+    if unreadable is not None:
+        return f"{unreadable}; the regenerated file stays, to commit"
+    try:
+        regenerated = _canonical_bytes(written, netlist.declared)
+    except NetlistUnreadable as error:
+        return str(error)
+    if regenerated != canonical:
+        return (f"{netlist.declared}: the script now produces a different "
+                f"circuit than the one committed; the regenerated file "
+                f"stays, as the change to commit")
+    with open(netlist.path, "wb") as handle:
+        handle.write(data)
+    return None
 
 
 # ── drc: kicad-cli over each declared KiCad file ────────────────────────────

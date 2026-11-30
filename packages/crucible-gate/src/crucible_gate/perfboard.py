@@ -47,6 +47,7 @@ import hashlib
 import json
 import os
 import queue
+import re
 import secrets
 import shlex
 import shutil
@@ -59,7 +60,16 @@ from typing import IO, Any
 
 from crucible_gate import __version__, check
 
-__all__ = ["CaptureError", "McpStdioClient", "capture", "ingest", "main"]
+__all__ = [
+    "CaptureError",
+    "McpStdioClient",
+    "NetlistUnreadable",
+    "canonical_netlist",
+    "capture",
+    "ingest",
+    "main",
+    "netlist_digest",
+]
 
 #: The ``format`` every result file states.
 RESULT_FORMAT = "crucible-perfboard-result/1"
@@ -97,6 +107,112 @@ class CaptureError(Exception):
     def __init__(self, code: int, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+class NetlistUnreadable(ValueError):
+    """A text ``canonical_netlist`` cannot reduce to a KiCad netlist; its
+    message names the file the text came from."""
+
+
+# One s-expression token: a quoted string (with its escapes), a parenthesis,
+# or a bare atom.
+_SEXP_TOKEN = re.compile(r'\s*(?:(")((?:[^"\\]|\\.)*)"|([()])|([^\s()"]+))', re.DOTALL)
+
+# What is left of a text once its last token is read: whitespace only.
+_SEXP_END = re.compile(r"\s*\Z")
+
+
+def _sexp(text: str, source: str) -> list:
+    """The one top-level list ``text`` holds, as nested lists of strings; a
+    text that is not exactly one balanced list raises ``NetlistUnreadable``."""
+    stack: list[list] = []
+    top: list | None = None
+    at = 0
+    while not _SEXP_END.match(text, at):
+        match = _SEXP_TOKEN.match(text, at)
+        if match is None or top is not None:
+            raise NetlistUnreadable(
+                f"{source} is not a KiCad netlist: it does not parse as one "
+                f"s-expression (at character {at})"
+            )
+        at = match.end()
+        quoted, paren, atom = match.group(1), match.group(3), match.group(4)
+        if paren == "(":
+            stack.append([])
+        elif paren == ")":
+            if not stack:
+                raise NetlistUnreadable(
+                    f"{source} is not a KiCad netlist: it closes a list it "
+                    f"never opened (at character {at})"
+                )
+            done = stack.pop()
+            if stack:
+                stack[-1].append(done)
+            else:
+                top = done
+        elif not stack:
+            raise NetlistUnreadable(
+                f"{source} is not a KiCad netlist: it holds text outside any list (at character {at})"
+            )
+        else:
+            stack[-1].append(re.sub(r"\\(.)", r"\1", match.group(2)) if quoted else atom)
+    if stack or top is None:
+        raise NetlistUnreadable(
+            f"{source} is not a KiCad netlist: it ends inside an unclosed list or holds no list at all"
+        )
+    return top
+
+
+def _sexp_children(node: list, head: str) -> list[list]:
+    """Each list in ``node`` whose first item is ``head``."""
+    return [child for child in node[1:] if isinstance(child, list) and child and child[0] == head]
+
+
+def _sexp_value(node: list, head: str) -> str:
+    """The first atom of ``node``'s first ``head`` list ("" when it has none)."""
+    for child in _sexp_children(node, head):
+        if len(child) > 1 and isinstance(child[1], str):
+            return child[1]
+    return ""
+
+
+def canonical_netlist(text: str, source: str) -> dict:
+    """The canonical form of the KiCad netlist ``text``, read from ``source``
+    (used only to name it): ``{"components": {ref: {"value", "footprint",
+    "lib", "part"}}, "nets": {name: sorted "REF.PIN" list}}``. Its date,
+    source, tool, fields, tstamps and sheet are ignored. A text that is not
+    an s-expression ``export`` raises ``NetlistUnreadable`` naming ``source``."""
+    root = _sexp(text, source)
+    if not root or root[0] != "export":
+        raise NetlistUnreadable(f"{source} is not a KiCad netlist: its top-level form is not an export")
+    components = {}
+    for table in _sexp_children(root, "components"):
+        for comp in _sexp_children(table, "comp"):
+            libsource = (_sexp_children(comp, "libsource") or [["libsource"]])[0]
+            components[_sexp_value(comp, "ref")] = {
+                "value": _sexp_value(comp, "value"),
+                "footprint": _sexp_value(comp, "footprint"),
+                "lib": _sexp_value(libsource, "lib"),
+                "part": _sexp_value(libsource, "part"),
+            }
+    nets: dict[str, set[str]] = {}
+    for table in _sexp_children(root, "nets"):
+        for net in _sexp_children(table, "net"):
+            pins = nets.setdefault(_sexp_value(net, "name"), set())
+            for node in _sexp_children(net, "node"):
+                pins.add(f"{_sexp_value(node, 'ref')}.{_sexp_value(node, 'pin')}")
+    return {"components": components, "nets": {name: sorted(pins) for name, pins in nets.items()}}
+
+
+def netlist_digest(canonical: dict) -> str:
+    """The sha256 of ``canonical``, serialised in a fixed order: 64 lowercase
+    hex characters."""
+    fixed = {
+        "components": canonical["components"],
+        "nets": {name: sorted(pins) for name, pins in canonical["nets"].items()},
+    }
+    text = json.dumps(fixed, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 class McpStdioClient:
