@@ -69,6 +69,7 @@ from tests.client.kicad_cli_stub import (
     EUROCARD_SCH_ERC,
     KicadCliStub,
     capture_text,
+    debug_lines,
     reported,
     unreported,
 )
@@ -96,6 +97,11 @@ CLIENT_TOOLS = ("git",)
 PCB_SUMMARY = "Found 0 violations\nFound 8 unconnected items\n"
 SCH_SUMMARY = "Found 4 violations\n"
 EMPTY_SUMMARY = "Found 0 violations\nFound 0 unconnected items\n"
+#: A line of kicad-cli's own output holding `Debug:` past its start: not a
+#: wx debug line, so it is filed.
+MID_LINE_DEBUG = "Failed to load the footprint library nicknamed Debug: it is not in the table"
+#: Where the first declared board's report is written, in the agent's reports.
+PCB_REPORT = "1-controller.drc.json"
 #: A KiCad file's body: the stub never reads it.
 _KICAD_TEXT = '(kicad_pcb (version 20241229) (generator "pcbnew"))\n'
 
@@ -405,6 +411,42 @@ class KicadCliItselfFailingIsFiledTest(_DrcOnAProject):
         self.assert_failed(result)
         self.assert_failure_line_filed(result, posts, PCB_DRC, 5, PCB,
                                        kept=("Found 8 unconnected items",))
+
+    def test_an_exit_5_that_leaves_no_report_never_files_an_earlier_runs_report(self):
+        self.declare_kicad(pcb=[PCB])
+        earlier = os.path.join(self.reports_dir(), PCB_REPORT)
+        os.makedirs(os.path.dirname(earlier), exist_ok=True)
+        Path(earlier).write_text(capture_text(ARDUINO_PCB_DRC), encoding="utf-8")
+        kicad = self.stub({PCB: unreported(5, PCB_SUMMARY)})
+        result, posts = self.drc(stub=kicad)
+        where = diagnostics(result)
+        calls = kicad.calls()
+        self.assertEqual(len(calls), 1, f"kicad-cli ran once; {where}")
+        self.assertEqual(kicad.report_path(calls[0]), os.path.realpath(earlier),
+                         f"fixture broken: the earlier report sits where this run writes; {where}")
+        self.assert_failed(result)
+        self.assert_failure_line_filed(result, posts, PCB_DRC, 5, PCB,
+                                       kept=("Found 8 unconnected items",))
+
+    def test_a_line_holding_debug_past_its_start_is_filed_and_the_wx_debug_lines_are_not(self):
+        self.declare_kicad(pcb=[PCB])
+        kicad = self.stub({PCB: unreported(3, MID_LINE_DEBUG + "\n")})
+        result, posts = self.drc(stub=kicad)
+        self.assert_failed(result)
+        (body,) = self.assert_filed_only_compiles(result, posts, 1)
+        self.assert_kicad_filing(body, PCB)
+        lines = str(body.get("errors") or "").splitlines()
+        self.assertTrue(lines, f"the filed text is not empty; {body!r}")
+        self.assertTrue(lines[0].startswith(f"kicad-cli {PCB_DRC} exited 3 on "),
+                        f"the filed text starts with the failure line; {lines!r}")
+        self.assertIn(MID_LINE_DEBUG, lines,
+                      f"a line holding Debug: past its start is kept; {lines!r}")
+        wx = [line for line in debug_lines().splitlines() if line.strip()]
+        self.assertTrue(wx, "fixture broken: the capture holds no wx Debug line")
+        self.assertEqual([line for line in lines if line in wx], [],
+                         f"no wx Debug line is filed; {lines!r}")
+        self.assertEqual(lines[1:], [MID_LINE_DEBUG],
+                         f"the output past the wx Debug lines is all that is filed; {lines!r}")
 
     def test_a_schematic_exit_3_names_sch_erc(self):
         self.declare_kicad(sch=[SCH])
