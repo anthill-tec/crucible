@@ -124,11 +124,15 @@ In `src/codecs/compile.ts`, the `kicad` format reads the report as JSON.
     than `/`, the sheet's `path` follows, after a colon (`board/main.kicad_sch:/power/`).
   - `message`: the item's `description`, then a semicolon and a space, then each `items[].description` with
     `@ (<x>, <y>) <coordinate_units>`, the items joined by `; `.
-- **Never clean.** A text that is not JSON, that holds none of these arrays, or that yields no error diagnostic, is one
-  message-only error. Its message is the text's first non-blank line that is not a wx `Debug:` line, cut to the compile
-  codec's message limit of 1000 characters; when there is none, `kicad report holds no error item`.
-- **Never throws.** A shape fault (an item that is not an object, a non-array `items`, a missing `pos`) degrades to the
-  message-only error, never to the codec's raw fallback.
+- **Never clean.** A kicad text always stores at least one error:
+  - a text that is not JSON is one message-only error whose message is its first non-blank line that is not a wx
+    `Debug:` line, cut to the compile codec's message limit of 1000 characters; when there is none,
+    `kicad report holds no error item`;
+  - a JSON report that yields no error diagnostic is one message-only error, `kicad report holds no error item`;
+  - a JSON text with a shape fault (not an object, none of the arrays, a non-array report array, an item that is not
+    an object, a non-array `items`, a missing `pos`) is one message-only error, `kicad report is not in the expected
+    shape`.
+- **Never throws.** Every shape fault degrades to the message-only error, never to the codec's raw fallback.
 - **The hint `kicad`** joins `HINT_ALIASES`. `detectFormat` is unchanged.
 - **The compile route** (`POST /api/v2/runs/compile`) takes an optional `source`. Any value other than a non-empty string
   is refused with 400, and nothing is stored. Formats other than `kicad` ignore it.
@@ -155,7 +159,7 @@ Two sets of fixtures:
 - the kicad-cli 10.0.8 reports and exit codes, committed as text and captured with the real kicad-cli on copies of the
   KiCad templates:
   - `Arduino_Mega`: `pcb drc` and `sch erc` under `--severity-error --exit-code-violations` (both exit 5), and `pcb drc`
-    under `--severity-all` (warnings and exclusions);
+    under `--severity-all` (warnings);
   - `EuroCard160mmX100mm`: `pcb drc` and `sch erc` (both exit 0);
   - an exit-3 run's captured output;
 - a stub `kicad-cli` placed on PATH for the client's tests, which replays them and records its argv.
@@ -169,9 +173,10 @@ Two sets of fixtures:
   item across `sheets[].violations[]`, each with the declared path as `file`; a non-root sheet's path follows a colon.
 - [ ] **AC4 — the codec.** On the captured reports:
   - each diagnostic's `code`, `level`, `file` and `message` follow §S3, and the message carries `@ (x, y) mm`;
-  - an `exclusion` item (from the `--severity-all` capture) is no diagnostic;
-  - a non-JSON text, a JSON text with none of the arrays, a report with no error item, and a shape fault are each one
-    message-only error, never raw and never thrown; a Debug-only text's message is `kicad report holds no error item`;
+  - an `exclusion` item is no diagnostic (the `--severity-all` capture holds none: kicad-cli 10.0.8 wrote none for
+    the template, so the test derives one from a captured warning);
+  - a non-JSON text, a JSON report with no error item, and a shape fault are each one message-only error, never raw and
+    never thrown, with the messages of §S3; a Debug-only text's message is `kicad report holds no error item`;
   - without `source`, `file` is the report's `source`;
   - a compile post whose `source` is not a non-empty string is refused with 400.
 - [ ] **AC5 — kicad-cli's failures.**
