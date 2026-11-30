@@ -79,8 +79,12 @@ The key:
 
 The interpreter, in this order:
   --python > $EDA_CRUCIBLE_PYTHON > crucible.toml `[eda] python` (relative to
-  the project dir) > <project-dir>/.venv/bin/python. With none it is refused,
-  naming every candidate: the client's own interpreter is never used. When
+  the project dir). With none it is refused, naming the three: no
+  interpreter is ever substituted, neither the project's .venv nor the
+  client's own. When the interpreter sits in a venv (the parent of its
+  unresolved directory holds pyvenv.cfg), every eda child runs with that
+  directory first on PATH; an interpreter in no venv leaves PATH as it is,
+  and --hermetic keeps it. When
   an "eda-pytest" entry runs, the chosen interpreter must import pytest,
   probed headless (QT_QPA_PLATFORM=offscreen, no DISPLAY, no
   WAYLAND_DISPLAY); when an "eda-gate" entry runs, it must import
@@ -278,8 +282,9 @@ _ERC_COUNT_LINE = re.compile(
 _ERC_CLEAN_LINE = re.compile(
     r"^ERC INFO: No errors or warnings found while running ERC\.\s*$",
     re.MULTILINE)
-# The project's own venv interpreter, relative to the project dir.
-_VENV_PYTHON = os.path.join(".venv", "bin", "python")
+# The file a venv's root holds: an interpreter whose directory's parent holds
+# it sits in a venv, and that directory comes first on every child's PATH.
+_VENV_MARKER = "pyvenv.cfg"
 # The frameworks other stacks reserve in the same `[targets.*]` table: an
 # entry naming one is another stack's, skipped rather than refused.
 _OTHER_STACKS_FRAMEWORKS = ("nextest", "surefire", "unittest", "pytest",
@@ -1012,21 +1017,28 @@ class _NoEdaEntry(_axi().TierRunUndeclared):
 # ── the interpreter: the project's, never this client's own ────────────────
 
 
-def _headless_env():
-    """This process's environment made headless for a child that runs
-    project code: `QT_QPA_PLATFORM=offscreen`, no `DISPLAY`, no
-    `WAYLAND_DISPLAY`."""
+def _headless_env(python):
+    """The environment of every eda child run by `python`: this process's,
+    made headless (`QT_QPA_PLATFORM=offscreen`, no `DISPLAY`, no
+    `WAYLAND_DISPLAY`) and, when `python` sits in a venv (the parent of its
+    unresolved directory holds `pyvenv.cfg`), with that directory first on
+    `PATH`. An interpreter in no venv leaves `PATH` as it is."""
     env = dict(os.environ)
     env.update(_HEADLESS_SET)
     for name in _HEADLESS_UNSET:
         env.pop(name, None)
+    bin_dir = os.path.dirname(os.path.abspath(str(python)))
+    if os.path.isfile(os.path.join(os.path.dirname(bin_dir), _VENV_MARKER)):
+        path = env.get("PATH")
+        env["PATH"] = bin_dir + os.pathsep + path if path else bin_dir
     return env
 
 
-def _resolve_python(args, project_dir, declaration):
-    """--python > $EDA_CRUCIBLE_PYTHON > `[eda] python` > the project's
-    `.venv/bin/python`, or None when none of them names an interpreter. The
-    client's own interpreter is never a candidate."""
+def _resolve_python(args, _project_dir, declaration):
+    """--python > $EDA_CRUCIBLE_PYTHON > `[eda] python`, or None when none
+    of them names an interpreter. No interpreter is ever substituted: not
+    the project's venv, not the client's own, so the project dir names no
+    candidate (`[eda] python` was resolved against it already)."""
     flag = getattr(args, "python", None)
     if flag:
         return os.path.abspath(flag)
@@ -1035,30 +1047,39 @@ def _resolve_python(args, project_dir, declaration):
         return os.path.abspath(from_env)
     if declaration.python:
         return declaration.python
-    venv = os.path.join(project_dir, _VENV_PYTHON)
-    if os.path.exists(venv):
-        return venv
     return None
 
 
+class _NoInterpreter(_axi().DeclarationRefused):
+    """The shared declaration-refused hard stop, for a project that names no
+    interpreter by any of the three sources: raised before anything is
+    spawned or posted, so `run_verb` writes the refusal and a gate refused
+    this way records nothing. Its words name the three sources."""
+
+    def __init__(self, declaration):
+        super().__init__(
+            f"no interpreter resolves for this project: no --python was "
+            f"given, {_PYTHON_VAR} is unset, and {declaration.path} "
+            f"declares no [{_EDA_TABLE}] {_PYTHON_FIELD}; no interpreter "
+            f"is ever substituted, and this client never runs a "
+            f"project's tests in its own interpreter; nothing was run",
+            [f"name the project's interpreter with --python <path>, "
+             f"{_PYTHON_VAR}=<path> or [{_EDA_TABLE}] {_PYTHON_FIELD} = "
+             f"\"<path>\" in {declaration.path}"])
+
+
 def _interpreter_refusal(python, project_dir, declaration, needs_pytest=True):
-    """`(error, help)` when `python` cannot run the project's pytest — none
-    resolved, it cannot import pytest, or its probe did not answer in time —
-    else None. The probe runs headless, in the project dir, and only when
-    `needs_pytest` (an `eda-pytest` entry runs)."""
+    """`(error, help)` when `python` cannot run the project's pytest — it
+    cannot import pytest, or its probe did not answer in time — else None.
+    With no interpreter resolved it raises the `_NoInterpreter` hard stop
+    instead, so nothing is posted. The probe runs headless, in the project
+    dir, and only when `needs_pytest` (an `eda-pytest` entry runs)."""
     if python is None:
-        venv = os.path.join(project_dir, _VENV_PYTHON)
-        return ((f"no interpreter resolves for this project: no --python was "
-                 f"given, {_PYTHON_VAR} is unset, {declaration.path} declares "
-                 f"no [{_EDA_TABLE}] {_PYTHON_FIELD}, and {venv} does not "
-                 f"exist; this client never runs a project's tests in its own "
-                 f"interpreter; nothing was run"),
-                [f"name the project's interpreter with --python <path>, "
-                 f"{_PYTHON_VAR}=<path> or [{_EDA_TABLE}] {_PYTHON_FIELD} = "
-                 f"\"<path>\" in {declaration.path}, or create {venv}"])
+        raise _NoInterpreter(declaration)
     if not needs_pytest:
         return None
-    importable = _axi().pytest_importable(python, project_dir, env=_headless_env())
+    importable = _axi().pytest_importable(python, project_dir,
+                                          env=_headless_env(python))
     if importable is None:
         return ((f"the interpreter {python} did not answer whether it can "
                  f"import pytest within {_axi().pytest_probe_timeout()}s; "
@@ -1128,10 +1149,10 @@ _PytestRun = collections.namedtuple(
     defaults=(None, None))
 
 
-def _pytest_env():
-    """The environment of a pytest child: headless, and told its terminal is
-    `EDA_PYTEST_COLUMNS` wide."""
-    env = _headless_env()
+def _pytest_env(python):
+    """The environment of a pytest child run by `python`: `_headless_env`'s,
+    and told its terminal is `EDA_PYTEST_COLUMNS` wide."""
+    env = _headless_env(python)
     env["COLUMNS"] = str(EDA_PYTEST_COLUMNS)
     return env
 
@@ -1157,7 +1178,7 @@ def _run_setting(verb, args, needs_pytest=True):
     os.makedirs(reports_dir, exist_ok=True)
     setting = _RunSetting(
         project_dir=project_dir, project_key=project_key, agent=agent,
-        python=python, env=_pytest_env(), reports_dir=reports_dir,
+        python=python, env=_pytest_env(python), reports_dir=reports_dir,
         context=context, release=release, log=getattr(args, "log", None),
         hermetic=bool(getattr(args, "hermetic", False)))
     return setting, list(preflight), None
@@ -1348,7 +1369,7 @@ def _gate_helper(python, project_dir):
     `sitecustomize` or a `.pth` that prints) is not read as its answer."""
     try:
         probe = subprocess.run([python, "-c", _GATE_PROBE], cwd=project_dir,
-                               env=_headless_env(), capture_output=True,
+                               env=_headless_env(python), capture_output=True,
                                text=True, check=False,
                                timeout=_GATE_PROBE_TIMEOUT_S)
     except subprocess.TimeoutExpired:
@@ -1431,7 +1452,7 @@ def _perfboard_module_missing(python, project_dir):
     timeout), or None when it can."""
     try:
         probe = subprocess.run([python, "-c", _PERFBOARD_PROBE],
-                               cwd=project_dir, env=_headless_env(),
+                               cwd=project_dir, env=_headless_env(python),
                                capture_output=True, text=True, check=False,
                                timeout=_GATE_PROBE_TIMEOUT_S)
     except subprocess.TimeoutExpired:
@@ -1608,7 +1629,7 @@ def _run_gate(verb, setting, gate, entry, tier):
         context=setting.context, release=setting.release,
         framework=launch.framework)
     warnings = list(warnings)
-    env = _headless_env()
+    env = _headless_env(setting.python)
     relay = narrator = None
     if run_id:
         env[_GATE_STREAM_VAR] = stream_path
@@ -2133,7 +2154,8 @@ def _run_erc_script(interpreter, script, project_dir, hermetic):
     `CompletedProcess`, whose `stdout` is the script's stderr."""
     cmd = [interpreter, script.path]
     with (_axi().abandon_trap(script.path),
-          _axi().hermetic_wrap(cmd, _headless_env(), enabled=hermetic,
+          _axi().hermetic_wrap(cmd, _headless_env(interpreter),
+                               enabled=hermetic,
                                project_dir=project_dir) as wrapped):
         return _axi().run_streamed(wrapped.cmd, os.path.dirname(script.path),
                                    wrapped.env, None, capture=True,
@@ -2165,7 +2187,7 @@ def _check_step(args, agent):
     if refused is not None:
         state.update(ok=False, refused=refused)
         return state
-    # An interpreter resolved: with none, `_interpreter_refusal` refused.
+    # An interpreter resolved: with none, `_interpreter_refusal` raised.
     interpreter = str(python)
     hermetic = bool(getattr(args, "hermetic", False))
     erc, failures = [], []
@@ -2455,8 +2477,9 @@ _CLI_DESCRIPTION = (
     "Tool-specific (pytest over EDA gates), never project-specific: the project "
     "path is parameterizable. Run `<verb> --help` for a verb's own flags.\n\n"
     "The interpreter is the project's: --python, else EDA_CRUCIBLE_PYTHON, else "
-    "crucible.toml [eda] python, else <project-dir>/.venv/bin/python; with none "
-    "the run is refused. An eda-pytest entry's run needs it to import "
+    "crucible.toml [eda] python; with none the run is refused, and no "
+    "interpreter is ever substituted. When it sits in a venv, its bin/ comes "
+    "first on every eda child's PATH. An eda-pytest entry's run needs it to import "
     "pytest; check runs the [eda.skidl] scripts in it and never probes for "
     "pytest.\n\n"
     + _axi().BOARD_CONFIGURATION_HELP
@@ -2485,7 +2508,7 @@ def _add_python_arg(p):
     p.add_argument("--python",
                    help="The project's interpreter (default: "
                         "$EDA_CRUCIBLE_PYTHON, else crucible.toml [eda] "
-                        "python, else <project-dir>/.venv/bin/python). An "
+                        "python; never substituted). An "
                         "eda-pytest entry's run needs it to import pytest. "
                         "The client's own interpreter is never used.")
 
