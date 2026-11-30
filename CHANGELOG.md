@@ -117,8 +117,30 @@ Releases before 0.3.0 are described only on GitHub Releases.
   `check` first, on every gate, scoped by `--suites` or not: a failing ERC stops it at `stage: check` with the
   shared step-abort help and warning, and no suite runs; `--skip-check` skips the stage. Without it the gate has no
   check stage and gives no warning. A project that maps `netlist = "skidl"` and declares no eda entry gates on its
-  check alone; one with neither is refused, naming the eda entries, `[eda.traits]` and `--skip-check`. A caller's environment may carry `KICAD8_SYMBOL_DIR` into the script, or the script
+  check alone; one with no stage and no entry is refused, naming the eda entries, `[eda.traits]`, `--skip-check` and
+  `--skip-drc`. A caller's environment may carry `KICAD8_SYMBOL_DIR` into the script, or the script
   may set it before it imports `skidl`.
+- **The eda client runs KiCad's DRC and ERC with `drc`.** A project that maps `drc = "kicad"` in `[eda.traits]` names
+  its KiCad files in `[eda.kicad]`: `pcb` (`.kicad_pcb` files) and `sch` (`.kicad_sch` files), at least one a
+  non-empty list (see "Stack declaration changes"). `drc` runs `kicad-cli pcb drc` on each `pcb` file, then
+  `kicad-cli sch erc` on each `sch` file, with `--format json --severity-error --exit-code-violations`, in the
+  project dir, headless, every file run even after one fails. Each report is numbered,
+  `<reports>/<i>-<stem>.drc.json` or `.erc.json`, so two files of the same stem keep both. kicad-cli is found on the
+  PATH every eda child gets, the declared interpreter's venv `bin/` first; with none there, `drc` is refused naming
+  it, before anything is posted. `drc` needs no interpreter. Exit 0 passes a file and anything else fails it; exit 5
+  means kicad-cli found errors. The envelope carries `drc: [{file, command, exit}]`. With `--agent`, each failing
+  file is filed as one compile run in the new `kicad` format: an exit 5's report as written, otherwise the line
+  `kicad-cli <command> exited <n> on <path> (error)` and kicad-cli's output without its wx Debug lines. The compile
+  post takes an optional `source`, the checked file's declared path, under which the board files each `kicad`
+  diagnostic; any value but a non-empty string is refused, nothing stored. The board decodes a kicad-cli JSON
+  report's violations, unconnected items and schematic-parity items (a sub-sheet's under `<file>:<sheet path>`), and never stores a `kicad`
+  report as clean. The project's `.kicad_pro` is the policy: what it ignores never fails `drc`. Without
+  `drc = "kicad"`, an explicit `drc` is refused naming `[eda.traits] drc`, before anything is posted. With it,
+  `pre-merge-gate` runs its drc stage after its check stage and before any suite, scoped by `--suites` or not: a
+  failing file, or no kicad-cli, stops it at `stage: drc` with the shared step-abort help and warning, and no suite
+  runs; `--skip-drc` skips the stage. Without the capability the gate has no drc stage and gives no warning. A
+  project that declares no eda entry gates on its stages alone (a drc-only gate needs no interpreter); one left with
+  no stage and no entry is refused, naming the eda entries, `[eda.traits]`, `--skip-check` and `--skip-drc`.
 - **An electronics project runs its pytest gates through its own client.** The new `clients/eda-crucible.py`
   (stack `eda`) runs each `[targets."<tier>"]` or `[targets."<tier>/<label>"]` entry with
   `framework = "eda-pytest"` as its own pytest run, in the project's own interpreter: `--python`, then
@@ -140,14 +162,15 @@ Releases before 0.3.0 are described only on GitHub Releases.
   declares its `eda` stack (see "Stack declaration changes").
 - **The eda declaration: an eda project declares its capabilities and each tool's settings.** `[eda.traits]` maps
   each capability the project uses to the tool that provides it, and each tool's settings live in its own table:
-  `netlist = "skidl"` with `[eda.skidl] scripts` (`check` and the gate's check stage), and `layout = "perfboard"`
-  with `[[eda.perfboard.boards]]` (one `module/layout/<stem>` entry per board). A capability the project does not
+  `netlist = "skidl"` with `[eda.skidl] scripts` (`check` and the gate's check stage), `layout = "perfboard"`
+  with `[[eda.perfboard.boards]]` (one `module/layout/<stem>` entry per board), and `drc = "kicad"` with
+  `[eda.kicad]` `pcb` and `sch` (`drc` and the gate's drc stage). A capability the project does not
   map adds no step, no gate stage and no warning, and a project with no traits runs its `[targets]` entries and
   nothing else; pytest entries and gate scripts need no capability. An unknown capability or tool is refused naming
-  the vocabulary (`netlist (skidl), layout (perfboard)`). A trait whose table is missing or empty is refused naming
+  the vocabulary (`netlist (skidl), layout (perfboard), drc (kicad)`). A trait whose table is missing or empty is refused naming
   the key to declare, and a tool table no trait names is refused naming the trait to add. Two boards whose
   documents share a file name, or a board whose key equals a `[targets]` key, are refused naming both. `[eda]`,
-  `[eda.traits]`, `[eda.skidl]`, `[eda.perfboard]` and each board are closed: an unknown key is refused naming the
+  `[eda.traits]`, `[eda.skidl]`, `[eda.perfboard]`, `[eda.kicad]` and each board are closed: an unknown key is refused naming the
   keys they accept. `[eda] erc` and a `[targets]` entry of framework `eda-perfboard` are retired names, refused
   naming their new homes (`[eda.skidl] scripts` with `netlist = "skidl"`; a `[[eda.perfboard.boards]]` table with
   `layout = "perfboard"`). Every refusal is made when the declaration is read, before anything is posted. The
@@ -287,6 +310,10 @@ The stack declaration schema:
   frameworks, each naming its new home. A `closed` table or element refuses a key it does not list, naming the keys
   it accepts. A path can be a directory that may not exist yet (`{"path": {"is": "directory", "exists":
   "optional"}}`), and a value can be a positive number (`{"number": {"above": 0}}`).
+- **Version 9 adds `drc` → `kicad` and `[eda.kicad]`.** The `traits` map gains `"drc": ["kicad"]`, and the eda
+  `[eda]` table gains the `kicad` table, `closed`, `named_by` `{"drc": "kicad"}`, with `pcb` (a list of existing
+  `.kicad_pcb` files) and `sch` (a list of existing `.kicad_sch` files), neither required, at least one a non-empty
+  list.
 
 For the rust, arduino and maven stacks (`crucible.toml`):
 
@@ -299,8 +326,8 @@ For the eda stack (`crucible.toml`):
   `framework = "eda-gate"` requires `script` (an existing `.py` file) and `stream = { codec = "crucible-events",
   path = "env:CRUCIBLE_STREAM" }`, and refuses `paths`, `junit`, `console` and `coverage`. An `eda-pytest` entry
   now refuses `script` and `stream`.
-- **`[eda.traits]`.** The capability map: `netlist = "skidl"` and `layout = "perfboard"`. An unknown capability or
-  tool is refused naming the vocabulary. It is optional; a capability not mapped adds no step and no warning.
+- **`[eda.traits]`.** The capability map: `netlist = "skidl"`, `layout = "perfboard"` and `drc = "kicad"`. An
+  unknown capability or tool (`drc = "perfboard"`) is refused naming the vocabulary. It is optional; a capability not mapped adds no step and no warning.
 - **`[eda.skidl] scripts`.** The SKiDL scripts `check` runs, declared exactly when `netlist = "skidl"` is mapped: a
   non-empty list of `.py` paths, relative to the project dir or absolute, each of which must exist. A missing path, a
   path that is not `.py`, an empty list or a value that is not a list is refused, naming `[eda.skidl] scripts` and
@@ -309,9 +336,14 @@ For the eda stack (`crucible.toml`):
   `layout = "perfboard"` is mapped: `document` (an existing `.perf` file) and `results` (a directory, which may not
   exist yet) are required, `height_limit_mm` (a number above 0) is optional. Each board runs as the eda entry
   `module/layout/<stem>`. An `eda-pytest` or `eda-gate` entry refuses `document`, `results` and `height_limit_mm`.
+- **`[eda.kicad]`.** The KiCad files `drc` checks, declared exactly when `drc = "kicad"` is mapped: `pcb`, a list of
+  `.kicad_pcb` files, and `sch`, a list of root `.kicad_sch` files, each relative to the project dir or absolute and
+  each of which must exist; at least one of the two is a non-empty list. A missing file, a wrong suffix or a value
+  that is not a list is refused, naming the field; an unknown key is refused naming `pcb` and `sch`.
 - **The agreement and the closed tables.** A trait whose tool table is missing or empty is refused naming the key to
   declare; a tool table no trait names is refused naming the trait to add. `[eda]` (`python`, `traits`, `skidl`,
-  `perfboard`), `[eda.traits]`, `[eda.skidl]`, `[eda.perfboard]` and each board refuse a key they do not list.
+  `perfboard`, `kicad`), `[eda.traits]`, `[eda.skidl]`, `[eda.perfboard]`, `[eda.kicad]` and each board refuse a key
+  they do not list.
 - **Retired names.** `[eda] erc` is refused at any value, naming `[eda.skidl] scripts` and `netlist = "skidl"`; a
   `[targets]` entry of framework `eda-perfboard` is refused, naming `[[eda.perfboard.boards]]` and
   `layout = "perfboard"`. Each refusal names the table, the field and the file.

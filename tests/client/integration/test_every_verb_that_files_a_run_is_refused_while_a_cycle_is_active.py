@@ -77,9 +77,10 @@ STEP_VERBS = {
     # refusal itself, as every client's is.
     "go": ("test", "regression", "pre-merge-gate"),
     # eda files a pytest run from each of its three running verbs, ingests
-    # the reports it finds, and its `check` files each failing SKiDL ERC
-    # script as a compile result; it has no lint step.
-    "eda": ("check", "test", "regression", "pre-merge-gate", "auto-ingest"),
+    # the reports it finds, its `check` files each failing SKiDL ERC script
+    # and its `drc` each failing KiCad file as a compile result; it has no
+    # lint step.
+    "eda": ("check", "drc", "test", "regression", "pre-merge-gate", "auto-ingest"),
 }
 
 

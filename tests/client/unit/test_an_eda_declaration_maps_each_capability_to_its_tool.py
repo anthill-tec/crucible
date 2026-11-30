@@ -2,10 +2,10 @@
 settings in its own table, and eda's reader refuses what it does not honour.
 
 - `[eda.traits]` maps a capability to its tool; `netlist = "skidl"` and
-  `layout = "perfboard"` are read. An unknown capability (`sim`, `drc`,
-  `foo`, and a key such as `headless`) and an unknown tool
-  (`netlist = "kicad"`, `layout = "kicad"`) are refused naming the
-  vocabulary, `netlist (skidl), layout (perfboard)`.
+  `layout = "perfboard"` are read. An unknown capability (`sim`, `foo`,
+  and a key such as `headless`) and an unknown tool (`netlist = "kicad"`,
+  `layout = "kicad"`) are refused naming the vocabulary,
+  `netlist (skidl), layout (perfboard), drc (kicad)`.
 - `layout = "perfboard"` names `[[eda.perfboard.boards]]`: each board is
   one `module/layout/<document stem>` entry of framework `eda-perfboard`.
   The trait with no board (no table, an empty one, an empty `boards`) is
@@ -23,7 +23,8 @@ settings in its own table, and eda's reader refuses what it does not honour.
   `[eda.skidl]` with no trait naming it is refused naming `[eda.traits]` and
   `netlist = "skidl"`.
 - Closed tables: an unknown key in `[eda]` (`headless`, `env`) is refused
-  naming the keys it accepts (`python`, `traits`, `skidl`, `perfboard`); an
+  naming the keys it accepts (`python`, `traits`, `skidl`, `perfboard`,
+  `kicad`); an
   unknown key in
   `[eda.skidl]` (`netlists`, `env`) is refused naming `scripts`; an unknown
   key in `[eda.perfboard]` itself (`foo`) is refused naming `boards`.
@@ -65,7 +66,7 @@ NETLIST_SKIDL = '[eda.traits]\nnetlist = "skidl"\n'
 SKIDL_SCRIPTS = f'[eda.skidl]\nscripts = ["{FIXTURE_FILE}"]\n'
 #: How a refusal names the vocabulary, the key a `netlist` trait needs, and
 #: the trait a SKiDL table needs.
-NETLIST_VOCABULARY = "netlist (skidl), layout (perfboard)"
+NETLIST_VOCABULARY = "netlist (skidl), layout (perfboard), drc (kicad)"
 SKIDL_KEY = "[eda.skidl] scripts"
 NETLIST_TRAIT = 'netlist = "skidl"'
 #: The trait that maps the layout to Perfboard Studio, how crucible.toml
@@ -120,8 +121,8 @@ class AnUnknownCapabilityOrToolIsRefusedTest(_EdaDeclarationRead):
     not list is refused naming it; a tool its capability does not list is
     refused naming the tool. Each names the vocabulary."""
 
-    def test_sim_drc_and_foo_are_each_refused_naming_the_capability_and_the_vocabulary(self):
-        for capability, tool in (("sim", "ngspice"), ("drc", "kicad"), ("foo", "skidl")):
+    def test_sim_and_foo_are_each_refused_naming_the_capability_and_the_vocabulary(self):
+        for capability, tool in (("sim", "ngspice"), ("foo", "skidl")):
             text = f'{NETLIST_SKIDL}{capability} = "{tool}"\n\n{SKIDL_SCRIPTS}'
             with self.subTest(capability=capability):
                 detail, words = self.refused(text)
@@ -187,7 +188,7 @@ class AClosedTableRefusesAKeyItDoesNotListTest(_EdaDeclarationRead):
             with self.subTest(key=key):
                 detail, words = self.refused(text)
                 self.assertIn(f"[eda] {key}", detail)
-                for accepted in ("python", "traits", "skidl", "perfboard"):
+                for accepted in ("python", "traits", "skidl", "perfboard", "kicad"):
                     self.assertIn(accepted, words,
                                   f"the refusal names the accepted key {accepted!r}")
 

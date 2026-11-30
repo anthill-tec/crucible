@@ -426,7 +426,17 @@ registry** translating each tool's native output into one **canonical RunSchema*
 - Structured parsers per format: `rustc` (`error[EXXXX]` + `--> file:line:col`), java/
   maven (`[ERROR] /File.java:[line,col] msg`), `python` (traceback / SyntaxError),
   `typescript` (`file.ts(line,col): error TSxxxx`), `gcc` (`file:line:col: error|warning: msg`
-  and `undefined reference to …` link errors; a report with no error falls back to raw).
+  and `undefined reference to …` link errors; a report with no error falls back to raw),
+  `go` (`file:line[:col]: msg`, a tab-indented line continuing the one before; a report with
+  no positioned diagnostic is one message-only error), `skidl` (each `ERC ERROR:` line an
+  error and each `ERC WARNING:` line a warning, a crashed script's traceback decoded as
+  `python` decodes it; a report with no error is one error) and `kicad` (a kicad-cli
+  `pcb drc` or `sch erc` JSON report: its violations, unconnected items and schematic-parity
+  items, a sub-sheet's filed under `<file>:<sheet path>`; text that is not JSON, or a report
+  not in that shape, is one message-only error, and a report with no error gains one, so it
+  is never clean). A compile post may name the checked file in `source`, a non-empty string
+  (anything else is refused with a 400, nothing stored); a `kicad` report files each
+  diagnostic under it.
   Unknown/absent format → best-effort detect → raw fallback (never reject).
 - Two lint decoders: `ruff` (`file:line:col: CODE message`, the fixable `[*]` mark dropped, the summary lines never a
   finding) and `clippy` (rustc's shape, each lint coded `clippy::<name>` from its help URL, rustc lints coded by

@@ -1,0 +1,378 @@
+{
+    "$schema": "https://schemas.kicad.org/drc.v1.json",
+    "coordinate_units": "mm",
+    "date": "2026-11-30T09:18:07",
+    "ignored_checks": [
+        {
+            "description": "Footprint has no courtyard defined",
+            "key": "missing_courtyard"
+        },
+        {
+            "description": "Track endpoint not centered on via",
+            "key": "track_not_centered_on_via"
+        },
+        {
+            "description": "Tuning profile track geometries",
+            "key": "tuning_profile_track_geometries"
+        },
+        {
+            "description": "Footprint doesn't match symbol's footprint filters",
+            "key": "footprint_filters_mismatch"
+        },
+        {
+            "description": "PTH inside courtyard",
+            "key": "pth_inside_courtyard"
+        },
+        {
+            "description": "NPTH inside courtyard",
+            "key": "npth_inside_courtyard"
+        }
+    ],
+    "included_severities": [
+        "error",
+        "warning",
+        "exclusion"
+    ],
+    "kicad_version": "10.0.8",
+    "schematic_parity": [],
+    "source": "Arduino_Mega.kicad_pcb",
+    "unconnected_items": [
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "PTH pad 4 [GND] of J2",
+                    "pos": {
+                        "x": 126.416,
+                        "y": 49.2
+                    },
+                    "uuid": "db229185-0b89-4d86-b740-3fcaf81450db"
+                },
+                {
+                    "description": "PTH pad 6 [GND] of J1",
+                    "pos": {
+                        "x": 140.64,
+                        "y": 97.46
+                    },
+                    "uuid": "3de012a7-4bd2-4521-936c-b40f0900ee92"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "PTH pad 6 [GND] of J1",
+                    "pos": {
+                        "x": 140.64,
+                        "y": 97.46
+                    },
+                    "uuid": "3de012a7-4bd2-4521-936c-b40f0900ee92"
+                },
+                {
+                    "description": "PTH pad 7 [GND] of J1",
+                    "pos": {
+                        "x": 143.18,
+                        "y": 97.46
+                    },
+                    "uuid": "24ae196f-ba9f-42b7-9d8e-0e6ec4681149"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "PTH pad 7 [GND] of J1",
+                    "pos": {
+                        "x": 143.18,
+                        "y": 97.46
+                    },
+                    "uuid": "24ae196f-ba9f-42b7-9d8e-0e6ec4681149"
+                },
+                {
+                    "description": "PTH pad 1 [GND] of J7",
+                    "pos": {
+                        "x": 193.98,
+                        "y": 92.38
+                    },
+                    "uuid": "a74519b7-3dd9-41ad-8f6e-c935f5c3e021"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "PTH pad 2 [GND] of J7",
+                    "pos": {
+                        "x": 196.52,
+                        "y": 92.38
+                    },
+                    "uuid": "2eb0ac26-68f2-411b-88f0-0303cf42afe0"
+                },
+                {
+                    "description": "PTH pad 1 [GND] of J7",
+                    "pos": {
+                        "x": 193.98,
+                        "y": 92.38
+                    },
+                    "uuid": "a74519b7-3dd9-41ad-8f6e-c935f5c3e021"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "PTH pad 35 [+5V] of J7",
+                    "pos": {
+                        "x": 193.98,
+                        "y": 49.2
+                    },
+                    "uuid": "987c05d5-3b70-46fa-b482-12167feae7ad"
+                },
+                {
+                    "description": "PTH pad 5 [+5V] of J1",
+                    "pos": {
+                        "x": 138.1,
+                        "y": 97.46
+                    },
+                    "uuid": "6bc3d243-99b3-402e-a1fb-4a37cb7b78f6"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "PTH pad 36 [+5V] of J7",
+                    "pos": {
+                        "x": 196.52,
+                        "y": 49.2
+                    },
+                    "uuid": "f24e9fd5-e347-4cd8-9ded-6ee61e0cab45"
+                },
+                {
+                    "description": "PTH pad 35 [+5V] of J7",
+                    "pos": {
+                        "x": 193.98,
+                        "y": 49.2
+                    },
+                    "uuid": "987c05d5-3b70-46fa-b482-12167feae7ad"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "PTH pad 2 [/SDA/20] of J2",
+                    "pos": {
+                        "x": 121.336,
+                        "y": 49.2
+                    },
+                    "uuid": "8ebd19d1-ad20-4c31-98d6-6a594fc18fcf"
+                },
+                {
+                    "description": "PTH pad 7 [/SDA/20] of J6",
+                    "pos": {
+                        "x": 183.82,
+                        "y": 49.2
+                    },
+                    "uuid": "01304f6d-0987-4405-bf5e-dff5d75414b2"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        },
+        {
+            "description": "Missing connection between items",
+            "items": [
+                {
+                    "description": "PTH pad 1 [/SCL/21] of J2",
+                    "pos": {
+                        "x": 118.796,
+                        "y": 49.2
+                    },
+                    "uuid": "b0dc7dda-00e9-4e1a-adfc-3951cbc4c107"
+                },
+                {
+                    "description": "PTH pad 8 [/SCL/21] of J6",
+                    "pos": {
+                        "x": 186.36,
+                        "y": 49.2
+                    },
+                    "uuid": "a17830c4-1a80-49f4-bdc7-f1d8b2fd8bf0"
+                }
+            ],
+            "severity": "error",
+            "type": "unconnected_items"
+        }
+    ],
+    "violations": [
+        {
+            "description": "Footprint 'PinSocket_2x18_P2.54mm_Vertical' does not match copy in library 'Connector_PinSocket_2.54mm'",
+            "items": [
+                {
+                    "description": "Footprint J7",
+                    "pos": {
+                        "x": 193.98,
+                        "y": 92.38
+                    },
+                    "uuid": "00000000-0000-0000-0000-0000551afce5"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_mismatch"
+        },
+        {
+            "description": "Footprint 'PinSocket_1x08_P2.54mm_Vertical' does not match copy in library 'Connector_PinSocket_2.54mm'",
+            "items": [
+                {
+                    "description": "Footprint J1",
+                    "pos": {
+                        "x": 127.94,
+                        "y": 97.46
+                    },
+                    "uuid": "00000000-0000-0000-0000-0000551afcfc"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_mismatch"
+        },
+        {
+            "description": "Footprint 'PinSocket_1x08_P2.54mm_Vertical' does not match copy in library 'Connector_PinSocket_2.54mm'",
+            "items": [
+                {
+                    "description": "Footprint J3",
+                    "pos": {
+                        "x": 150.8,
+                        "y": 97.46
+                    },
+                    "uuid": "00000000-0000-0000-0000-0000551afd13"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_mismatch"
+        },
+        {
+            "description": "Footprint 'PinSocket_1x08_P2.54mm_Vertical' does not match copy in library 'Connector_PinSocket_2.54mm'",
+            "items": [
+                {
+                    "description": "Footprint J5",
+                    "pos": {
+                        "x": 173.66,
+                        "y": 97.46
+                    },
+                    "uuid": "00000000-0000-0000-0000-0000551afd2a"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_mismatch"
+        },
+        {
+            "description": "Footprint 'PinSocket_1x10_P2.54mm_Vertical' does not match copy in library 'Connector_PinSocket_2.54mm'",
+            "items": [
+                {
+                    "description": "Footprint J2",
+                    "pos": {
+                        "x": 118.796,
+                        "y": 49.2
+                    },
+                    "uuid": "00000000-0000-0000-0000-0000551afd43"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_mismatch"
+        },
+        {
+            "description": "Footprint 'PinSocket_1x08_P2.54mm_Vertical' does not match copy in library 'Connector_PinSocket_2.54mm'",
+            "items": [
+                {
+                    "description": "Footprint J4",
+                    "pos": {
+                        "x": 145.72,
+                        "y": 49.2
+                    },
+                    "uuid": "00000000-0000-0000-0000-0000551afd5a"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_mismatch"
+        },
+        {
+            "description": "Footprint 'PinSocket_1x08_P2.54mm_Vertical' does not match copy in library 'Connector_PinSocket_2.54mm'",
+            "items": [
+                {
+                    "description": "Footprint J6",
+                    "pos": {
+                        "x": 168.58,
+                        "y": 49.2
+                    },
+                    "uuid": "00000000-0000-0000-0000-0000551afd71"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_mismatch"
+        },
+        {
+            "description": "Silkscreen clipped by board edge",
+            "items": [
+                {
+                    "description": "Segment on Edge.Cuts",
+                    "pos": {
+                        "x": 196.52,
+                        "y": 46.66
+                    },
+                    "uuid": "a1531b39-8dae-4637-9a8d-49791182f594"
+                },
+                {
+                    "description": "Segment of J7 on F.Silkscreen",
+                    "pos": {
+                        "x": 197.85,
+                        "y": 47.87
+                    },
+                    "uuid": "e87f49d0-d70c-4c63-8795-c15d3bdfcbf6"
+                }
+            ],
+            "severity": "warning",
+            "type": "silk_edge_clearance"
+        },
+        {
+            "description": "Silkscreen clipped by board edge",
+            "items": [
+                {
+                    "description": "Segment on Edge.Cuts",
+                    "pos": {
+                        "x": 196.52,
+                        "y": 46.66
+                    },
+                    "uuid": "a1531b39-8dae-4637-9a8d-49791182f594"
+                },
+                {
+                    "description": "Segment of J7 on F.Silkscreen",
+                    "pos": {
+                        "x": 197.85,
+                        "y": 93.71
+                    },
+                    "uuid": "99b66332-380e-4d06-aa2d-f53d9fbc7bd3"
+                }
+            ],
+            "severity": "warning",
+            "type": "silk_edge_clearance"
+        }
+    ]
+}

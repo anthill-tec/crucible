@@ -28,6 +28,7 @@ from tests.client import (
     TEST_INSTALL_CLIENTS,
 )
 from tests.client.fake_nextest import private_fake_prelude
+from tests.client.kicad_cli_stub import ARDUINO_PCB_DRC as _KICAD_FAILING_PCB_CAPTURE
 from tests.client.skidl_erc_interpreter import ONE_ERROR as _SKIDL_ONE_ERROR_CAPTURE
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -417,16 +418,38 @@ def declare_eda_skidl(directory):
                                  f'[eda.skidl]\nscripts = ["{EDA_ERC_PROBE}"]\n')
 
 
+#: The KiCad board an eda `drc` drive names in `[eda.kicad] pcb`, with
+#: `[eda.traits] drc = "kicad"`, relative to the census project. The census's
+#: fake `kicad-cli` (`_FAKE_KICAD_CLI_BODY`) fails every board it is given, so
+#: `drc` fails on it and files it as a `kicad` compile run.
+EDA_KICAD_PROBE = "kicad_probe/board.kicad_pcb"
+
+
+def declare_eda_kicad(directory):
+    """Write the probe board, map the census project's drc to KiCad and name
+    the probe as its one `[eda.kicad]` board."""
+    directory = Path(directory)
+    board = directory / EDA_KICAD_PROBE
+    board.parent.mkdir(parents=True, exist_ok=True)
+    board.write_text('(kicad_pcb (version 20241229) (generator "pcbnew"))\n',
+                     encoding="utf-8")
+    _append_to_config(directory, f'[eda.traits]\ndrc = "kicad"\n\n'
+                                 f'[eda.kicad]\npcb = ["{EDA_KICAD_PROBE}"]\n')
+
+
 def seed_eda_run(directory, verb):
     """What an eda run verb needs beyond the census project to run the probe:
     an entry for a tier verb's tier, a `unit` entry for `regression` and the
-    gate (each runs every entry), for `test` the path it runs, and for
-    `check` an `[eda.skidl]` script whose ERC finds an error. Returns the extra
-    argv."""
+    gate (each runs every entry), for `test` the path it runs, for `check`
+    an `[eda.skidl]` script whose ERC finds an error, and for `drc` an
+    `[eda.kicad]` board the fake kicad-cli fails. Returns the extra argv."""
     if verb == "test":
         return ["--tests", EDA_PROBE_DIR]
     if verb == "check":
         declare_eda_skidl(directory)
+        return []
+    if verb == "drc":
+        declare_eda_kicad(directory)
         return []
     if verb in EDA_TIERS:
         declare_eda_entries(directory, (verb,))
@@ -434,6 +457,25 @@ def seed_eda_run(directory, verb):
         declare_eda_entries(directory, ("unit",))
     return []
 
+
+# kicad-cli as an eda `drc` runs it (`kicad-cli pcb drc … -o <report> <pcb>`):
+# it writes the committed `Arduino_Mega` pcb drc capture (8 error unconnected
+# items) to the `-o` report and exits 5, as the real kicad-cli does under
+# `--exit-code-violations`, so every board it is given fails. Only a `drc` drive
+# runs it, and only on a project the `drc` seed declares.
+_FAKE_KICAD_CLI_BODY = f'''#!/usr/bin/env python3
+import sys
+
+argv = sys.argv[1:]
+if len(argv) >= 2 and "-o" in argv[:-1]:
+    with open({str(_KICAD_FAILING_PCB_CAPTURE)!r}, encoding="utf-8") as capture, \\
+            open(argv[argv.index("-o") + 1], "w", encoding="utf-8") as report:
+        report.write(capture.read())
+    sys.stderr.write("Found 0 violations\\nFound 8 unconnected items\\n")
+    sys.exit(5)
+sys.stderr.write("fake kicad-cli: unsupported invocation: " + repr(argv) + "\\n")
+sys.exit(1)
+'''
 
 _FAKE_TOOLS = {
     "go": _FAKE_GO_BODY,
@@ -444,6 +486,7 @@ _FAKE_TOOLS = {
     "arduino-cli": _FAKE_ARDUINO_CLI_BODY,
     "make": _FAKE_MAKE_BODY,
     "no-mistakes": _FAKE_NO_MISTAKES_BODY,
+    "kicad-cli": _FAKE_KICAD_CLI_BODY,
 }
 
 
