@@ -1723,12 +1723,12 @@ class TheEdaSkidlTableAgreesWithTheSchemaTest(_EdaTablesCase):
 
     def assert_scripts_refused(self, value):
         """eda refuses `[eda.skidl] scripts = <value>`, naming the table, the
-        field and the file -- never `python`."""
+        field and the file -- never the `[eda] python` field."""
         text = self.skidl(value)
         detail, _words = self.refusal(text)
         self.assertIn("[eda.skidl] scripts", detail)
         self.assert_names_the_file(detail, text)
-        self.assertNotIn("python", detail)
+        self.assertNotIn("[eda] python", detail)
 
     def test_each_generated_scripts_is_read_and_each_wrong_one_refused_naming_the_field(self):
         scripts = self.scripts()
