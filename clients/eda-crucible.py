@@ -2257,25 +2257,19 @@ def _file_compile_failure(project_key, agent, context, fmt, errors,
           file=sys.stderr)
 
 
-def cmd_check(args):
-    """SKiDL ERC over every `[eda.skidl] scripts` script (`_check_step`),
-    stated in one envelope. With `--agent`, each failing script is filed as
-    a `skidl` compile run; a clean check files nothing. A project that maps
-    no `netlist = "skidl"` in `[eda.traits]` is refused at the declaration,
-    before anything is posted. The interpreter is never probed for
-    pytest."""
-    verb = "check"
+def _run_filing_verb(args, verb, refuse_unmapped, step, listed, passed_help,
+                     failed_help):
+    """The shape `check` and `drc` share, in one envelope: the declaration
+    read, and `refuse_unmapped(declaration, verb)` raising for a project
+    that maps no capability `verb` serves, before anything is posted; then
+    `--agent`'s attribution settled, the cycle preflight, and `step(args,
+    agent)` run. The envelope carries the step's `listed` entries, its
+    `error` when it has one, and `passed_help` or `failed_help`; the exit is
+    0 exactly when the step passed."""
     agent = getattr(args, "agent", None) or None
     project_dir = _resolve_project_dir(args.project_dir)
     project_key = _project_key(project_dir)
-    declaration = _declaration(args)
-    if not declaration.skidl:
-        raise _declaration_refused(
-            f"[{_EDA_TABLE}.{_TRAITS_TABLE}]", _NETLIST_CAPABILITY,
-            declaration.path,
-            f"is not mapped, so {verb} has no SKiDL script to run: map "
-            f"{_trait(_NETLIST_CAPABILITY, _SKIDL_TOOL)} there and name the "
-            f"scripts in [{_EDA_TABLE}.{_SKIDL_TABLE}] {_SCRIPTS_FIELD}")
+    refuse_unmapped(_declaration(args), verb)
     cycle_id = getattr(args, "cycle", None)
     context = _axi().cycle_context(_axi().run_context(), cycle_id)
     # A filing verb's attribution is settled first, as on every fleet
@@ -2284,15 +2278,39 @@ def cmd_check(args):
         _refuse_unattributed(args, project_dir, agent)
     preflight = _axi().preflight_cycle_warnings(
         _get, project_key, agent, cycle_id=cycle_id, context=context)
-    state = _check_step(args, agent)
+    state = step(args, agent)
     ok = state["ok"]
-    fields = {"erc": state["erc"],
-              "help": list(_CHECK_PASSED_HELP if ok else _CHECK_FAILED_HELP)}
+    fields = {listed: state[listed],
+              "help": list(passed_help if ok else failed_help)}
     if state["error"]:
         fields["error"] = state["error"]
     _emit_axi(verb, ok, fields, _axi_context(project_dir, agent_id=agent),
               [*preflight, *state["warnings"]], f"{verb}: ok={ok}")
     return 0 if ok else 1
+
+
+def _refuse_without_skidl(declaration, verb):
+    """Refuse `verb` at the declaration when `[eda.traits]` maps no
+    `netlist = "skidl"`, naming the trait to map and the scripts to name."""
+    if not declaration.skidl:
+        raise _declaration_refused(
+            f"[{_EDA_TABLE}.{_TRAITS_TABLE}]", _NETLIST_CAPABILITY,
+            declaration.path,
+            f"is not mapped, so {verb} has no SKiDL script to run: map "
+            f"{_trait(_NETLIST_CAPABILITY, _SKIDL_TOOL)} there and name the "
+            f"scripts in [{_EDA_TABLE}.{_SKIDL_TABLE}] {_SCRIPTS_FIELD}")
+
+
+def cmd_check(args):
+    """SKiDL ERC over every `[eda.skidl] scripts` script (`_check_step`),
+    stated in one envelope carrying `erc[]` (`_run_filing_verb`). With
+    `--agent`, each failing script is filed as a `skidl` compile run; a
+    clean check files nothing. A project that maps no `netlist = "skidl"`
+    in `[eda.traits]` is refused at the declaration, before anything is
+    posted. The interpreter is never probed for pytest."""
+    return _run_filing_verb(args, "check", _refuse_without_skidl,
+                            _check_step, "erc", _CHECK_PASSED_HELP,
+                            _CHECK_FAILED_HELP)
 
 
 def _run_erc_script(interpreter, script, project_dir, hermetic):
@@ -2494,17 +2512,9 @@ def _drc_step(args, agent):
     return state
 
 
-def cmd_drc(args):
-    """kicad-cli over every `[eda.kicad]` file (`_drc_step`), stated in one
-    envelope carrying `drc[]`. With `--agent`, each failing file is filed as
-    a `kicad` compile run; a clean drc files nothing. A project that maps no
-    `drc = "kicad"` in `[eda.traits]` is refused at the declaration, before
-    anything is posted."""
-    verb = "drc"
-    agent = getattr(args, "agent", None) or None
-    project_dir = _resolve_project_dir(args.project_dir)
-    project_key = _project_key(project_dir)
-    declaration = _declaration(args)
+def _refuse_without_kicad(declaration, verb):
+    """Refuse `verb` at the declaration when `[eda.traits]` maps no
+    `drc = "kicad"`, naming the trait to map and the lists to name."""
     if not declaration.kicad:
         raise _declaration_refused(
             f"[{_EDA_TABLE}.{_TRAITS_TABLE}]", _DRC_CAPABILITY,
@@ -2513,21 +2523,16 @@ def cmd_drc(args):
             f"{_trait(_DRC_CAPABILITY, _KICAD_TOOL)} there and name the "
             f"files in [{_EDA_TABLE}.{_KICAD_TABLE}] "
             f"{' and '.join(_KICAD_KEYS)}")
-    cycle_id = getattr(args, "cycle", None)
-    context = _axi().cycle_context(_axi().run_context(), cycle_id)
-    if agent:
-        _refuse_unattributed(args, project_dir, agent)
-    preflight = _axi().preflight_cycle_warnings(
-        _get, project_key, agent, cycle_id=cycle_id, context=context)
-    state = _drc_step(args, agent)
-    ok = state["ok"]
-    fields = {"drc": state["drc"],
-              "help": list(_DRC_PASSED_HELP if ok else _DRC_FAILED_HELP)}
-    if state["error"]:
-        fields["error"] = state["error"]
-    _emit_axi(verb, ok, fields, _axi_context(project_dir, agent_id=agent),
-              [*preflight, *state["warnings"]], f"{verb}: ok={ok}")
-    return 0 if ok else 1
+
+
+def cmd_drc(args):
+    """kicad-cli over every `[eda.kicad]` file (`_drc_step`), stated in one
+    envelope carrying `drc[]` (`_run_filing_verb`). With `--agent`, each
+    failing file is filed as a `kicad` compile run; a clean drc files
+    nothing. A project that maps no `drc = "kicad"` in `[eda.traits]` is
+    refused at the declaration, before anything is posted."""
+    return _run_filing_verb(args, "drc", _refuse_without_kicad, _drc_step,
+                            "drc", _DRC_PASSED_HELP, _DRC_FAILED_HELP)
 
 
 # ── the tier verbs' declaration surface ─────────────────────────────────────
