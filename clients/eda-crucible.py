@@ -98,13 +98,17 @@ The declaration (<project-dir>/crucible.toml):
   same key; its `script` names an existing .py file, relative to the project
   dir or absolute, and its `stream` is { codec = "crucible-events", path =
   "env:CRUCIBLE_STREAM" }; it refuses `paths`, `junit`, `console` and
-  `coverage`. An entry whose framework is "eda-perfboard" has the same key;
-  its `document` names an existing .perf file and its `results` a directory
-  that may not exist yet, each relative to the project dir or absolute, and
-  its optional `height_limit_mm` is a number above 0; it refuses `paths`,
-  `script`, `stream`, `junit`, `console` and `coverage`, and an "eda-pytest"
-  or "eda-gate" entry refuses its three fields. A tier verb runs an
-  "eda-perfboard" entry as `<interpreter> -m crucible_gate.perfboard ingest
+  `coverage`. Each `[[eda.perfboard.boards]]` board (named by
+  `layout = "perfboard"`) is one "eda-perfboard" entry keyed
+  `module/layout/<document stem>`; its `document` names an existing .perf
+  file and its `results` a directory that may not exist yet, each relative
+  to the project dir or absolute, and its optional `height_limit_mm` is a
+  number above 0; it refuses any other key, and an "eda-pytest" or
+  "eda-gate" entry refuses its three fields. Two boards whose documents
+  share a file name, or a board whose key is a `[targets]` key, are
+  refused naming both. A `[targets]` entry of framework "eda-perfboard" is
+  retired, refused naming `[[eda.perfboard.boards]]` and
+  `layout = "perfboard"`. A tier verb runs an "eda-perfboard" entry as `<interpreter> -m crucible_gate.perfboard ingest
   --document <document> --results <results> [--height-limit-mm N]` in the
   project dir, headless, its stream relayed as a gate script's is (framework
   "eda-perfboard"); `regression` files it as a run of its own under
@@ -120,12 +124,16 @@ The declaration (<project-dir>/crucible.toml):
   file declares nothing; one that does not parse is refused.
 
   `[eda.traits]` maps a capability to its tool, from the vocabulary
-  `netlist (skidl)`; an unknown capability or tool is refused naming it.
+  `netlist (skidl), layout (perfboard)`; an unknown capability or tool is
+  refused naming it. `layout = "perfboard"` names `[[eda.perfboard.boards]]`,
+  at least one board: the trait without a board, or a board without the
+  trait, is refused naming the other.
   `netlist = "skidl"` names `[eda.skidl] scripts`, a non-empty list of
   existing .py files, relative to the project dir or absolute: the trait
   without the table, or the table without the trait, is refused naming the
-  other. `[eda]` accepts `python`, `traits` and `skidl`, and `[eda.skidl]`
-  accepts `scripts`; any other key is refused. The retired `[eda] erc` is
+  other. `[eda]` accepts `python`, `traits`, `skidl` and `perfboard`,
+  `[eda.skidl]` accepts `scripts` and `[eda.perfboard]` accepts `boards`;
+  any other key is refused. The retired `[eda] erc` is
   refused naming its new home.
 
 Project + Crucible endpoint:
@@ -179,9 +187,6 @@ _REPORT_FILE_FIELDS = ("junit", "console", "coverage")
 # The fields an `eda-gate` entry refuses beside its own.
 _GATE_REFUSED_FIELDS = (*_PYTEST_ONLY_FIELDS, *_PERFBOARD_ONLY_FIELDS,
                         *_REPORT_FILE_FIELDS)
-# The fields an `eda-perfboard` entry refuses beside its own.
-_PERFBOARD_REFUSED_FIELDS = (*_PYTEST_ONLY_FIELDS, *_GATE_ONLY_FIELDS,
-                             *_REPORT_FILE_FIELDS)
 # The suffix of the document an `eda-perfboard` entry names.
 _PERFBOARD_DOCUMENT_SUFFIX = ".perf"
 # The stream an `eda-gate` entry declares, field by field.
@@ -222,23 +227,42 @@ _PYTHON_VAR = "EDA_CRUCIBLE_PYTHON"
 # The table and field a project declares its interpreter in.
 _EDA_TABLE = "eda"
 _PYTHON_FIELD = "python"
-# The capability map's sub-table, the SKiDL tool table and its one field.
+# The capability map's sub-table, the SKiDL tool table and its one field,
+# and the Perfboard Studio tool table and its array of boards.
 _TRAITS_TABLE = "traits"
 _SKIDL_TABLE = "skidl"
 _SCRIPTS_FIELD = "scripts"
-# The capability that maps the netlist to its tool, and SKiDL, its one tool.
+_PERFBOARD_TABLE = "perfboard"
+_BOARDS_FIELD = "boards"
+# The capability that maps the netlist to its tool, and SKiDL, its one tool;
+# the capability that maps the layout to its tool, and Perfboard Studio.
 _NETLIST_CAPABILITY = "netlist"
 _SKIDL_TOOL = "skidl"
+_LAYOUT_CAPABILITY = "layout"
+_PERFBOARD_TOOL = "perfboard"
 #: The capability map's vocabulary: each capability this client honours and
 #: the tools it lists for it, in the order a refusal names them.
-CAPABILITIES = {_NETLIST_CAPABILITY: (_SKIDL_TOOL,)}
-#: The tool table each capability -> tool pair names, and the field it
-#: requires.
-_NAMED_TABLES = {(_NETLIST_CAPABILITY, _SKIDL_TOOL): (_SKIDL_TABLE,
-                                                      _SCRIPTS_FIELD)}
-# The keys `[eda]` and `[eda.skidl]` accept; each refuses any other.
-_EDA_KEYS = (_PYTHON_FIELD, _TRAITS_TABLE, _SKIDL_TABLE)
+CAPABILITIES = {_NETLIST_CAPABILITY: (_SKIDL_TOOL,),
+                _LAYOUT_CAPABILITY: (_PERFBOARD_TOOL,)}
+# The keys `[eda]`, `[eda.skidl]`, `[eda.perfboard]` and each board accept;
+# each refuses any other.
+_EDA_KEYS = (_PYTHON_FIELD, _TRAITS_TABLE, _SKIDL_TABLE, _PERFBOARD_TABLE)
 _SKIDL_KEYS = (_SCRIPTS_FIELD,)
+_PERFBOARD_KEYS = (_BOARDS_FIELD,)
+_BOARD_KEYS = _PERFBOARD_ONLY_FIELDS
+#: The tool table each capability -> tool pair names, the field it requires,
+#: and the keys it accepts.
+_NAMED_TABLES = {
+    (_NETLIST_CAPABILITY, _SKIDL_TOOL): (_SKIDL_TABLE, _SCRIPTS_FIELD,
+                                         _SKIDL_KEYS),
+    (_LAYOUT_CAPABILITY, _PERFBOARD_TOOL): (_PERFBOARD_TABLE, _BOARDS_FIELD,
+                                            _PERFBOARD_KEYS),
+}
+# How crucible.toml writes one board, and the tier and label prefix of the
+# entry each board runs as (`module/layout/<document stem>`).
+_BOARDS_ARRAY = f"[[{_EDA_TABLE}.{_PERFBOARD_TABLE}.{_BOARDS_FIELD}]]"
+_BOARD_TIER = "module"
+_BOARD_LABEL_PREFIX = "layout/"
 # `[eda]` fields this client no longer reads, each with its new home: the
 # tool table and field, and the trait that names that table.
 _RETIRED_FIELDS = {"erc": (_SKIDL_TABLE, _SCRIPTS_FIELD,
@@ -529,8 +553,10 @@ def _read_declaration(project_dir):
             if entry is not None:
                 entries.append(entry)
     python = _declared_python(parsed, project_dir, path)
-    return EdaDeclaration(path, tuple(entries), python,
-                          _declared_skidl(parsed, project_dir, path))
+    skidl, boards = _declared_tools(parsed, project_dir, path)
+    _refuse_colliding_keys(targets, boards, path)
+    entries = sorted([*entries, *boards], key=lambda entry: entry.key)
+    return EdaDeclaration(path, tuple(entries), python, skidl)
 
 
 def _eda_entry(key, entry, project_dir, path):
@@ -541,13 +567,19 @@ def _eda_entry(key, entry, project_dir, path):
     framework = entry.get("framework") if isinstance(entry, dict) else None
     if framework is None or framework in _OTHER_STACKS_FRAMEWORKS:
         return None
-    if framework not in (EDA_FRAMEWORK, EDA_GATE_FRAMEWORK,
-                         EDA_PERFBOARD_FRAMEWORK):
+    if framework == EDA_PERFBOARD_FRAMEWORK:
+        raise _declaration_refused(
+            table, "framework", path,
+            f"declares framework = \"{EDA_PERFBOARD_FRAMEWORK}\", which is "
+            f"retired: declare the layout as a {_BOARDS_ARRAY} table, with "
+            f"{_trait(_LAYOUT_CAPABILITY, _PERFBOARD_TOOL)} in "
+            f"[{_EDA_TABLE}.{_TRAITS_TABLE}]")
+    if framework not in (EDA_FRAMEWORK, EDA_GATE_FRAMEWORK):
         raise _declaration_refused(
             table, "framework", path,
             f"declares framework = {framework!r}, which no stack reserves (an "
-            f"eda entry declares framework = \"{EDA_FRAMEWORK}\", "
-            f"\"{EDA_GATE_FRAMEWORK}\" or \"{EDA_PERFBOARD_FRAMEWORK}\")")
+            f"eda entry declares framework = \"{EDA_FRAMEWORK}\" or "
+            f"\"{EDA_GATE_FRAMEWORK}\")")
     tier, slash, label = key.partition("/")
     tiers = _entry_tiers()
     if tier not in tiers:
@@ -562,25 +594,24 @@ def _eda_entry(key, entry, project_dir, path):
             "`<tier>/<label>`, its label non-empty")
     if framework == EDA_GATE_FRAMEWORK:
         return _gate_entry(key, tier, label, entry, project_dir, path)
-    if framework == EDA_PERFBOARD_FRAMEWORK:
-        return _perfboard_entry(key, tier, label, entry, project_dir, path)
     return _pytest_entry(key, tier, label, entry, project_dir, path)
 
 
 def _pytest_entry(key, tier, label, entry, project_dir, path):
     """The `EdaEntry` of an `eda-pytest` entry, whose key is already read:
     its `paths` is a non-empty list of paths that exist under the project
-    dir, and a field only a gate or a perfboard entry takes is refused."""
+    dir, and a field only a gate entry or a board takes is refused."""
     table = f'[targets."{key}"]'
-    for fields, owner in ((_GATE_ONLY_FIELDS, EDA_GATE_FRAMEWORK),
-                          (_PERFBOARD_ONLY_FIELDS, EDA_PERFBOARD_FRAMEWORK)):
+    for fields, owner in ((_GATE_ONLY_FIELDS,
+                           f"an \"{EDA_GATE_FRAMEWORK}\" entry"),
+                          (_PERFBOARD_ONLY_FIELDS, f"a {_BOARDS_ARRAY} board")):
         for field in fields:
             if field in entry:
                 raise _declaration_refused(
                     table, field, path,
                     f"is declared beside framework = \"{EDA_FRAMEWORK}\", "
-                    f"which runs its paths and takes no {field} (only an "
-                    f"\"{owner}\" entry does)")
+                    f"which runs its paths and takes no {field} (only "
+                    f"{owner} does)")
     paths = entry.get("paths")
     if (not isinstance(paths, list) or not paths
             or not all(isinstance(item, str) for item in paths)):
@@ -636,27 +667,26 @@ def _gate_entry(key, tier, label, entry, project_dir, path):
     return EdaEntry(key, tier, label or None, (), EDA_GATE_FRAMEWORK, resolved)
 
 
-def _perfboard_entry(key, tier, label, entry, project_dir, path):
-    """The `EdaEntry` of an `eda-perfboard` entry, whose key is already read:
-    its `document` names an existing `.perf` file and its `results` a
-    directory (which may not exist yet, but is no other kind of file), each
-    relative to the project dir or absolute, and its optional
-    `height_limit_mm` is a finite positive number. A
-    field another eda framework takes, or a report-file field, is refused.
-    Nothing is created."""
-    table = f'[targets."{key}"]'
-    for field in _PERFBOARD_REFUSED_FIELDS:
-        if field in entry:
-            raise _declaration_refused(
-                table, field, path,
-                f"is declared beside framework = "
-                f"\"{EDA_PERFBOARD_FRAMEWORK}\", which gates one layout from "
-                f"its committed results and takes no {field}")
+def _board_entry(entry, project_dir, path):
+    """The `EdaEntry` of one `[[eda.perfboard.boards]]` board: an
+    `eda-perfboard` entry keyed `module/layout/<document stem>`. Its
+    `document` names an existing `.perf` file and its `results` a directory
+    (which may not exist yet, but is no other kind of file), each relative
+    to the project dir or absolute, and its optional `height_limit_mm` is a
+    finite positive number. A board is closed: a key it does not list is
+    refused. Nothing is created."""
+    table = _BOARDS_ARRAY
+    if not isinstance(entry, dict):
+        raise _declaration_refused(
+            table, None, path,
+            f"holds {entry!r}, which is not a table: each board is a "
+            f"{_BOARDS_ARRAY} table")
+    _refuse_unlisted_keys(entry, table, _BOARD_KEYS, path)
     document = entry.get("document")
     if not isinstance(document, str) or not document:
         raise _declaration_refused(
             table, "document", path,
-            f"is {document!r}: an \"{EDA_PERFBOARD_FRAMEWORK}\" entry names "
+            f"is {document!r}: a board names "
             f"the {_PERFBOARD_DOCUMENT_SUFFIX} document it gates, relative to "
             f"the project dir or absolute")
     resolved = os.path.join(project_dir, document)
@@ -670,7 +700,7 @@ def _perfboard_entry(key, tier, label, entry, project_dir, path):
     if not isinstance(results, str) or not results:
         raise _declaration_refused(
             table, "results", path,
-            f"is {results!r}: an \"{EDA_PERFBOARD_FRAMEWORK}\" entry names "
+            f"is {results!r}: a board names "
             f"the directory its results are captured to, relative to the "
             f"project dir or absolute")
     results_dir = os.path.join(project_dir, results)
@@ -678,7 +708,7 @@ def _perfboard_entry(key, tier, label, entry, project_dir, path):
         raise _declaration_refused(
             table, "results", path,
             f"names {results!r} ({results_dir}), which exists and is not a "
-            f"directory: an \"{EDA_PERFBOARD_FRAMEWORK}\" entry's results is "
+            f"directory: a board's results is "
             f"a directory, which may not exist yet")
     if "height_limit_mm" in entry:
         limit = entry["height_limit_mm"]
@@ -686,14 +716,16 @@ def _perfboard_entry(key, tier, label, entry, project_dir, path):
                 or not math.isfinite(limit) or not limit > 0):
             raise _declaration_refused(
                 table, "height_limit_mm", path,
-                f"is {limit!r}: an \"{EDA_PERFBOARD_FRAMEWORK}\" entry's "
+                f"is {limit!r}: a board's "
                 f"height limit is a finite number of millimetres above 0")
     layout = PerfboardLayout(
         os.path.abspath(resolved),
         os.path.abspath(results_dir),
         entry.get("height_limit_mm"))
-    return EdaEntry(key, tier, label or None, (), EDA_PERFBOARD_FRAMEWORK,
-                    None, layout)
+    label = _BOARD_LABEL_PREFIX + os.path.basename(document)[
+        :-len(_PERFBOARD_DOCUMENT_SUFFIX)]
+    return EdaEntry(f"{_BOARD_TIER}/{label}", _BOARD_TIER, label, (),
+                    EDA_PERFBOARD_FRAMEWORK, None, layout)
 
 
 def _declared_python(parsed, project_dir, path):
@@ -768,20 +800,23 @@ def _declared_traits(table, path):
     return traits
 
 
-def _declared_skidl(parsed, project_dir, path):
-    """The `[eda.skidl] scripts` a `netlist = "skidl"` trait names, as a
-    tuple of `SkidlScript`s, each declared path beside its resolution
-    against the project dir, or () when the project maps no netlist.
+def _declared_tools(parsed, project_dir, path):
+    """`(skidl, boards)`: the `[eda.skidl] scripts` a `netlist = "skidl"`
+    trait names, as a tuple of `SkidlScript`s, each declared path beside its
+    resolution against the project dir (() when the project maps no
+    netlist), and the `EdaEntry` of each `[[eda.perfboard.boards]]` board a
+    `layout = "perfboard"` trait names (() when it maps no layout).
 
-    `[eda]` and `[eda.skidl]` are closed, a retired `[eda]` field is refused
-    naming its new home, `[eda.traits]` is read against the vocabulary, and a
-    trait and its tool table agree: each is refused without the other. A
-    `scripts` that is not a non-empty list of existing `.py` files is
-    refused. `[eda]` itself is already known to be a table, when present
-    (`_declared_python`)."""
+    `[eda]`, `[eda.skidl]`, `[eda.perfboard]` and each board are closed, a
+    retired `[eda]` field is refused naming its new home, `[eda.traits]` is
+    read against the vocabulary, and a trait and its tool table agree: each
+    is refused without the other. A `scripts` that is not a non-empty list
+    of existing `.py` files, a board at fault, and two boards whose
+    documents share a file name are refused. `[eda]` itself is already known
+    to be a table, when present (`_declared_python`)."""
     table = parsed.get(_EDA_TABLE)
     if not isinstance(table, dict):
-        return ()
+        return (), ()
     named_eda = f"[{_EDA_TABLE}]"
     for field, (home, home_field, trait) in _RETIRED_FIELDS.items():
         if field in table:
@@ -792,26 +827,34 @@ def _declared_skidl(parsed, project_dir, path):
                 f"in [{_EDA_TABLE}.{_TRAITS_TABLE}]")
     _refuse_unlisted_keys(table, named_eda, _EDA_KEYS, path)
     traits = _declared_traits(table, path)
-    for pair, (name, field) in _NAMED_TABLES.items():
-        _refuse_disagreement(table, traits, pair, name, field, path)
-    if traits.get(_NETLIST_CAPABILITY) != _SKIDL_TOOL:
-        return ()
-    return _skidl_scripts(table[_SKIDL_TABLE][_SCRIPTS_FIELD], project_dir,
-                          path)
+    for pair, (name, field, keys) in _NAMED_TABLES.items():
+        _refuse_disagreement(table, traits, pair, (name, field, keys), path)
+    skidl = ()
+    if traits.get(_NETLIST_CAPABILITY) == _SKIDL_TOOL:
+        skidl = _skidl_scripts(table[_SKIDL_TABLE][_SCRIPTS_FIELD],
+                               project_dir, path)
+    boards = ()
+    if traits.get(_LAYOUT_CAPABILITY) == _PERFBOARD_TOOL:
+        boards = _boards(table[_PERFBOARD_TABLE][_BOARDS_FIELD], project_dir,
+                         path)
+    return skidl, boards
 
 
-def _refuse_disagreement(table, traits, pair, name, field, path):
+def _refuse_disagreement(table, traits, pair, named_table, path):
     """Refuse the tool table `[eda.<name>]` and the trait `pair` (`(capability,
     tool)`) that names it when they disagree: a trait whose table is
-    missing, empty or without its required `field`, naming that key; a
-    table no trait names, naming the trait to add. The table is closed."""
+    missing, empty or without its required `field` (an array of boards
+    without a board), naming that key; a table no trait names, naming the
+    trait to add. `named_table` is `(name, field, keys)`: the table is
+    closed to any key `keys` does not list."""
     capability, tool = pair
+    name, field, keys = named_table
     named = f"[{_EDA_TABLE}.{name}]"
     tool_table = table.get(name)
     if tool_table is not None and not isinstance(tool_table, dict):
         raise _declaration_refused(named, None, path, "is not a table")
     if tool_table is not None:
-        _refuse_unlisted_keys(tool_table, named, _SKIDL_KEYS, path)
+        _refuse_unlisted_keys(tool_table, named, keys, path)
     if traits.get(capability) != tool:
         if tool_table is not None:
             raise _declaration_refused(
@@ -820,11 +863,54 @@ def _refuse_disagreement(table, traits, pair, name, field, path):
                 f"{_trait(capability, tool)} to "
                 f"[{_EDA_TABLE}.{_TRAITS_TABLE}]")
         return
+    if name == _PERFBOARD_TABLE:
+        if not tool_table or tool_table.get(field) == []:
+            raise _declaration_refused(
+                _BOARDS_ARRAY, None, path,
+                f"is not declared, but [{_EDA_TABLE}.{_TRAITS_TABLE}] maps "
+                f"{_trait(capability, tool)}, which needs at least one "
+                f"board: declare each board as a {_BOARDS_ARRAY} table")
+        return
     if not tool_table or field not in tool_table:
         raise _declaration_refused(
             named, field, path,
             f"is not declared, but [{_EDA_TABLE}.{_TRAITS_TABLE}] maps "
             f"{_trait(capability, tool)}, which needs it: declare it there")
+
+
+def _boards(value, project_dir, path):
+    """The `EdaEntry` of each `[[eda.perfboard.boards]]` board; a value
+    that is not a list of tables, a board at fault, and two boards whose
+    documents share a file name (and so a key) are refused."""
+    if not isinstance(value, list) or not value:
+        raise _declaration_refused(
+            _BOARDS_ARRAY, None, path,
+            f"is {value!r}: declare each board as a {_BOARDS_ARRAY} table")
+    boards = {}
+    for board in value:
+        entry = _board_entry(board, project_dir, path)
+        if entry.key in boards:
+            raise _declaration_refused(
+                _BOARDS_ARRAY, None, path,
+                f"holds two boards whose documents share a file name, "
+                f"{boards[entry.key][0]!r} and {board['document']!r}: "
+                f"each board's key is {_BOARD_TIER}/{_BOARD_LABEL_PREFIX}"
+                f"<document stem>, so rename one")
+        boards[entry.key] = (board["document"], entry)
+    return tuple(entry for _document, entry in boards.values())
+
+
+def _refuse_colliding_keys(targets, boards, path):
+    """Refuse a board whose key equals a `[targets]` key, naming both."""
+    if not isinstance(targets, dict):
+        return
+    for entry in boards:
+        if entry.key in targets:
+            raise _declaration_refused(
+                f'[targets."{entry.key}"]', None, path,
+                f"has the key of the {_BOARDS_ARRAY} board whose document "
+                f"is {entry.layout.document}, which runs as {entry.key}: "
+                f"rename the [targets] entry or the board's document")
 
 
 def _skidl_scripts(value, project_dir, path):
