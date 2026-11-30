@@ -2434,8 +2434,8 @@ def _drc_step(args, agent):
     """The drc itself, in the step form that never emits. Every
     `[eda.kicad]` file runs, pcbs then schs, even after one fails:
     `kicad-cli pcb drc` or `kicad-cli sch erc` with `KICAD_CLI_FLAGS`,
-    writing `<reports>/<i>-<stem>.<drc|erc>.json`, in the project dir,
-    headless, inside the hermetic wrap under `--hermetic` (`_run_eda_child`).
+    writing `<reports>/<i>-<stem>.<drc|erc>.json` (any report already there
+    is removed first), in the project dir, headless, inside the hermetic wrap under `--hermetic` (`_run_eda_child`).
     kicad-cli is found on the PATH every eda child gets (`_headless_env`);
     with none there it raises `_NoKicadCli` before anything runs. No
     interpreter is spawned. Exit 0 passes; anything else fails, and with
@@ -2458,6 +2458,9 @@ def _drc_step(args, agent):
     for kicad_file in declaration.kicad:
         command = " ".join(kicad_file.command)
         report = os.path.join(reports_dir, kicad_file.report)
+        # An earlier run's report is never read as this run's.
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(report)
         cmd = [binary, *kicad_file.command, *KICAD_CLI_FLAGS, "-o", report,
                kicad_file.path]
         print(f"[crucible] running: {KICAD_CLI} {command} "
