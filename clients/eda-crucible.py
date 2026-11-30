@@ -28,12 +28,14 @@ Subcommands:
   pre-merge-gate        The gate: its check stage first when the project
                         maps `netlist = "skidl"` (the ERC over every
                         `[eda.skidl] scripts` script; a failure stops the
-                        gate there, --skip-check bypasses it), then, through
-                        the shared composition, one suite per eda entry. A
-                        project that maps the netlist and declares no eda
-                        entry gates on its check alone; one that declares
-                        neither (or skips the check of a netlist-only
-                        project) is refused.
+                        gate there, --skip-check bypasses it), then its drc
+                        stage when it maps `drc = "kicad"` (kicad-cli over
+                        every `[eda.kicad]` file; a failure stops the gate
+                        there, --skip-drc bypasses it), then, through the
+                        shared composition, one suite per eda entry. A
+                        project that declares no eda entry gates on its
+                        stages alone; one left with no stage and no entry
+                        is refused.
   auto-ingest           Ingest only: an already-produced reports dir's JUnit
                         is sent to the board, framework eda-pytest.
   check                 Every `[eda.skidl] scripts` SKiDL script run in its own
@@ -252,6 +254,20 @@ _KICAD_TOOL = "kicad"
 _KICAD_TABLE = "kicad"
 _PCB_FIELD = "pcb"
 _SCH_FIELD = "sch"
+# The gate's stages, in the order they run: each one's name in the gate's
+# `stage`, the flag that skips it, and how a refusal names it.
+_CHECK_STAGE = "check"
+_DRC_STAGE = "drc"
+_SKIP_CHECK_FLAG = "--skip-check"
+_SKIP_DRC_FLAG = "--skip-drc"
+_GATE_STAGES = {
+    _CHECK_STAGE: (_SKIP_CHECK_FLAG,
+                   f"the ERC check over [{_EDA_TABLE}.{_SKIDL_TABLE}] "
+                   f"{_SCRIPTS_FIELD}"),
+    _DRC_STAGE: (_SKIP_DRC_FLAG,
+                 f"the drc over [{_EDA_TABLE}.{_KICAD_TABLE}] "
+                 f"{_PCB_FIELD} and {_SCH_FIELD}"),
+}
 #: Each `[eda.kicad]` list, in the order `drc` runs them: its field, the
 #: suffix its files bear, the kicad-cli command that checks one, and the
 #: suffix of the report that check writes.
@@ -1049,42 +1065,47 @@ class _NoEdaEntry(_axi().TierRunUndeclared):
     not run: these words are built once, the exception is initialised with
     its detail, and it carries every field the shared refusal carries.
 
-    `skipped_check` is a gate whose `--skip-check` removed its only stage
-    (the project maps `netlist = "skidl"` and declares no eda entry): its
-    words say so. `gate` is a gate on a project with neither: its words also
-    name the capability that would give it a check stage, and
-    `--skip-check`."""
+    `skipped` names the stages its flags removed from a gate with no eda
+    entry, as `(flag, stage)` pairs (`_GATE_STAGES`): its words say those
+    were its only stages. `gate` is a gate left with no stage at all: its
+    words name the `[eda.traits]` capabilities that give it one, and the
+    flag that skips each."""
 
-    def __init__(self, verb, declaration, skipped_check=False, gate=False):
+    def __init__(self, verb, declaration, skipped=(), gate=False):
         declare = (f'declare one: [targets."<tier>"] (or '
                    f'[targets."<tier>/<label>"]) with framework = '
                    f'"{EDA_FRAMEWORK}" and paths = ["<path>", …], in '
                    f"{declaration.path}")
-        if skipped_check:
-            detail = (f"{declaration.path} declares no eda entry, so the "
-                      f"ERC check over [{_EDA_TABLE}.{_SKIDL_TABLE}] "
-                      f"{_SCRIPTS_FIELD} is "
-                      f"{verb}'s only stage, and --skip-check skipped it: "
-                      f"nothing is left to gate; nothing was run")
-            help_steps = [f"re-run {verb} without --skip-check to gate on "
-                          f"the ERC check", declare, "status"]
+        traits = f"[{_EDA_TABLE}.{_TRAITS_TABLE}]"
+        stages = (f"or map {_trait(_NETLIST_CAPABILITY, _SKIDL_TOOL)} in "
+                  f"{traits} with [{_EDA_TABLE}.{_SKIDL_TABLE}] "
+                  f"{_SCRIPTS_FIELD} to gate on the ERC check (the stage "
+                  f"{_SKIP_CHECK_FLAG} skips), or "
+                  f"{_trait(_DRC_CAPABILITY, _KICAD_TOOL)} with "
+                  f"[{_EDA_TABLE}.{_KICAD_TABLE}] {' and '.join(_KICAD_KEYS)} "
+                  f"to gate on the drc (the stage {_SKIP_DRC_FLAG} skips)")
+        if skipped:
+            one = len(skipped) == 1
+            flags = " and ".join(flag for flag, _stage in skipped)
+            only = " and ".join(stage for _flag, stage in skipped)
+            detail = (f"{declaration.path} declares no eda entry, so {only} "
+                      f"{'is' if one else 'are'} {verb}'s only "
+                      f"{'stage' if one else 'stages'}, and {flags} skipped "
+                      f"{'it' if one else 'them'}: nothing is left to gate; "
+                      f"nothing was run")
+            help_steps = [f"re-run {verb} without {flags} to gate on {only}",
+                          declare, stages, "status"]
+        elif gate:
+            detail = (f"{declaration.path} declares no eda entry and maps "
+                      f"neither {_NETLIST_CAPABILITY} nor {_DRC_CAPABILITY} "
+                      f"in {traits}, so {verb} has no suite and no stage "
+                      f"(the stages {_SKIP_CHECK_FLAG} and {_SKIP_DRC_FLAG} "
+                      f"skip); nothing was run")
+            help_steps = [declare, stages, "status"]
         else:
             detail = (f"{declaration.path} declares no eda entry, so "
                       f"{verb} has nothing to run; nothing was run")
             help_steps = [declare, "status"]
-            if gate:
-                trait = _trait(_NETLIST_CAPABILITY, _SKIDL_TOOL)
-                detail = (f"{declaration.path} declares no eda entry and maps "
-                          f"no {_NETLIST_CAPABILITY} in "
-                          f"[{_EDA_TABLE}.{_TRAITS_TABLE}], so {verb} has "
-                          f"no suite and no check stage (the stage "
-                          f"--skip-check skips); nothing was run")
-                help_steps = [
-                    declare,
-                    f"or map {trait} in [{_EDA_TABLE}.{_TRAITS_TABLE}] with "
-                    f"[{_EDA_TABLE}.{_SKIDL_TABLE}] {_SCRIPTS_FIELD} to gate "
-                    f"on the ERC check (run without --skip-check)",
-                    "status"]
         Exception.__init__(self, detail)
         self.tier = verb
         self.declared = []
@@ -2001,14 +2022,15 @@ def cmd_pre_merge_gate(args):
     and the board are checked when one is an `eda-gate` or `eda-perfboard`
     entry. There is no whole-suite run.
 
-    Its check stage comes first, on every gate, scoped or not, when the
-    project maps `netlist = "skidl"` (`_check_stage`): a failing ERC stops
-    the gate there; under `--hermetic` its ERC scripts run inside the
-    hermetic wrap. A project that maps no netlist has no check stage, and
-    nothing is said of it. A project that maps the netlist and declares no
-    eda entry gates on its check alone; one that declares neither, or a
-    netlist-only one whose `--skip-check` skipped its only stage, is
-    refused, recording nothing."""
+    Its stages come first, on every gate, scoped or not: its check stage
+    when the project maps `netlist = "skidl"` (`_check_stage`), then its
+    drc stage when it maps `drc = "kicad"` (`_drc_stage`). A failing stage
+    stops the gate there; under `--hermetic` each stage's children run
+    inside the hermetic wrap. `--skip-check` and `--skip-drc` skip them. A
+    capability the project does not map gives no stage, and nothing is said
+    of it. A project that declares no eda entry gates on its stages alone,
+    with no interpreter needed when it runs no check; one left with no
+    stage and no entry is refused, recording nothing."""
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)))
@@ -2016,12 +2038,16 @@ def cmd_pre_merge_gate(args):
     agent = _agent_id(args)
     project_dir = _resolve_project_dir(args.project_dir)
     declaration = _declaration(args)
-    skip_check = bool(getattr(args, "skip_check", False))
-    checks = bool(declaration.skidl)
-    if not declaration.entries and (skip_check or not checks):
-        raise _NoEdaEntry(verb, declaration,
-                          skipped_check=skip_check and checks,
-                          gate=not checks)
+    mapped = {_CHECK_STAGE: bool(declaration.skidl),
+              _DRC_STAGE: bool(declaration.kicad)}
+    skips = {_CHECK_STAGE: bool(getattr(args, "skip_check", False)),
+             _DRC_STAGE: bool(getattr(args, "skip_drc", False))}
+    stages = [s for s in _GATE_STAGES if mapped[s] and not skips[s]]
+    if not declaration.entries and not stages:
+        raise _NoEdaEntry(
+            verb, declaration,
+            skipped=[_GATE_STAGES[s] for s in _GATE_STAGES if mapped[s]],
+            gate=True)
     entries = {entry.key: entry for entry in declaration.entries}
     named = _axi().scoped_gate_targets(args)
     in_scope = [
@@ -2031,19 +2057,28 @@ def cmd_pre_merge_gate(args):
         if suite.gated and suite.target in entries
         and (named is None or suite.target in named)]
     check_warnings = []
-    if checks and not skip_check:
-        check_warnings, stopped = _check_stage(verb, args, project_dir, agent)
+    if stages:
+        # Each stage files from its first failure, so an unattributed gate is
+        # refused before any stage runs.
+        _refuse_unattributed(args, project_dir, agent)
+    for stage in stages:
+        run_stage = _check_stage if stage == _CHECK_STAGE else _drc_stage
+        warnings, stopped = run_stage(verb, args, project_dir, agent,
+                                      check_warnings)
         if stopped is not None:
             return stopped
+        check_warnings = warnings
     if not declaration.entries:
-        # A netlist-only project: its passing check is the gate's verdict, and
-        # its next step is the one every passing gate names.
+        # A project with stages and no entry: its last passing stage is the
+        # gate's verdict, and its next step is the one every passing gate
+        # names.
         _emit_axi(verb, True,
-                  {"stage": "check",
+                  {"stage": stages[-1],
                    "help": _axi().run_help(verb, True, 0, _base_url())},
                   _axi_context(project_dir, agent_id=agent),
                   list(check_warnings),
-                  f"{verb}: ok=True — the check passed; no eda entry to run")
+                  f"{verb}: ok=True — the {stages[-1]} stage passed; no eda "
+                  f"entry to run")
         return 0
     # Only the suites that will run are probed for: a gate whose every entry
     # is excluded probes nothing.
@@ -2073,33 +2108,65 @@ def cmd_pre_merge_gate(args):
         crucible_url=_base_url)
 
 
-def _check_stage(verb, args, project_dir, agent):
+def _check_stage(verb, args, project_dir, agent, warnings):
     """The gate's check stage: `_check_step` under the gate's attribution,
     before any suite. Returns `(warnings, None)` when the gate goes on, the
-    warnings to ride its envelope; or `([], exit)` once the stop was
-    written: a failing ERC stops the gate at `stage: check` with the shared
-    step-abort help and warning, no tier run opened and no pytest run. With
-    no interpreter, `_check_step` raises the hard stop, recording nothing."""
-    # The check files from its first failing script, so an unattributed
-    # gate is refused before any script runs.
-    _refuse_unattributed(args, project_dir, agent)
+    warnings so far (`warnings`, then its own) to ride its envelope; or
+    `([], exit)` once the stop was written: a failing ERC stops the gate at
+    `stage: check` (`_stage_stop`). With no interpreter, `_check_step`
+    raises the hard stop, recording nothing."""
     state = _check_step(args, agent)
     if state["ok"]:
-        return state["warnings"], None
-    print("[crucible] pre-merge gate FAILED at the ERC check stage — "
-          "skipped every suite. Fix the ERC errors first (or --skip-check "
-          "to bypass).", file=sys.stderr)
+        return [*warnings, *state["warnings"]], None
+    return [], _stage_stop(
+        verb, project_dir, agent, _CHECK_STAGE, {"erc": state["erc"]},
+        state["error"], [*warnings, *state["warnings"]],
+        step="ERC check", why="an ERC script failed",
+        remedy="fix what each failing script's ERC reports")
+
+
+def _drc_stage(verb, args, project_dir, agent, warnings):
+    """The gate's drc stage: `_drc_step` under the gate's attribution, after
+    its check and before any suite, `--hermetic` carried through. Returns
+    as `_check_stage` does: a failing file, or no kicad-cli on the PATH its
+    children get, stops the gate at `stage: drc` (`_stage_stop`). It
+    resolves no interpreter of its own: a drc spawns none."""
+    try:
+        state = _drc_step(args, agent)
+    except _NoKicadCli as missing:
+        return [], _stage_stop(
+            verb, project_dir, agent, _DRC_STAGE, {"drc": []},
+            missing.detail, warnings, step="drc",
+            why=f"{KICAD_CLI} is not on the PATH",
+            remedy=f"install KiCad so {KICAD_CLI} is on the PATH")
+    if state["ok"]:
+        return [*warnings, *state["warnings"]], None
+    return [], _stage_stop(
+        verb, project_dir, agent, _DRC_STAGE, {"drc": state["drc"]},
+        state["error"], [*warnings, *state["warnings"]], step="drc",
+        why="a KiCad file failed its check",
+        remedy="fix what each failing file's kicad-cli report states")
+
+
+def _stage_stop(verb, project_dir, agent, stage, fields, error, warnings, *,
+                step, why, remedy):
+    """Write the stop of a gate whose `stage` failed, and return its exit:
+    `stage`, the stage's own `fields` and `error`, the shared step-abort
+    help (`remedy`, or the stage's skip flag to bypass) and the shared
+    step-abort warning after `warnings`. No tier run is opened and no
+    pytest runs."""
+    flag, _named = _GATE_STAGES[stage]
+    print(f"[crucible] pre-merge gate FAILED at the {step} stage — skipped "
+          f"every suite. Fix it first (or {flag} to bypass).",
+          file=sys.stderr)
     _emit_axi(verb, False,
-              {"stage": "check", "erc": state["erc"], "error": state["error"],
+              {"stage": stage, **fields, "error": error,
                "help": _axi().gate_step_abort_help(
-                   verb, "fix what each failing script's ERC reports (or "
-                         "--skip-check to bypass)")},
+                   verb, f"{remedy} (or {flag} to bypass)")},
               _axi_context(project_dir, agent_id=agent),
-              [*state["warnings"],
-               _axi().gate_step_abort_warning(
-                   verb, "ERC check", "an ERC script failed")],
-              f"{verb}: ok=False exit=1 — aborted at the ERC check stage")
-    return [], 1
+              [*warnings, _axi().gate_step_abort_warning(verb, step, why)],
+              f"{verb}: ok=False exit=1 — aborted at the {step} stage")
+    return 1
 
 
 def cmd_auto_ingest(args):
@@ -2900,16 +2967,17 @@ def _add_tier_verbs(sub):
 
 
 def _add_gate_verbs(sub):
-    """`pre-merge-gate`: its ERC check stage first, then one suite per eda
-    entry, its outcome the gate's milestone."""
+    """`pre-merge-gate`: its ERC check stage first, then its drc stage, then
+    one suite per eda entry, its outcome the gate's milestone."""
     g = sub.add_parser("pre-merge-gate",
                        help=("ORCHESTRATOR pre-merge gate: the ERC check over "
                              "every [eda.skidl] scripts script first, when "
-                             "[eda.traits] maps netlist = \"skidl\" (a "
-                             "failure stops the gate), then one suite per eda "
+                             "[eda.traits] maps netlist = \"skidl\", then the "
+                             "drc over every [eda.kicad] file, when it maps "
+                             "drc = \"kicad\" (a failing stage stops the "
+                             "gate), then one suite per eda "
                              "entry (e2e entries listed and excluded); a "
-                             "project mapping the netlist with no eda entry "
-                             "gates on its check "
+                             "project with no eda entry gates on its stages "
                              "alone. Its outcome is posted as the "
                              "pre-merge-gate milestone."))
     _add_run_args(g)
@@ -2917,9 +2985,12 @@ def _add_gate_verbs(sub):
     _add_filing_cycle_arg(g)
     _axi().add_run_release_arg(g)
     _axi().add_gate_suites_arg(g)
-    g.add_argument("--skip-check", action="store_true",
+    g.add_argument(_SKIP_CHECK_FLAG, action="store_true",
                    help=("--skip-check: skip the gate's first stage, the ERC "
                          "check over every [eda.skidl] scripts script"))
+    g.add_argument(_SKIP_DRC_FLAG, action="store_true",
+                   help=("--skip-drc: skip the gate's drc stage, kicad-cli "
+                         "over every [eda.kicad] pcb and sch file"))
     _add_project_dir_arg(g)
     _axi().add_hermetic_arg(g)
     g.set_defaults(func=cmd_pre_merge_gate)
