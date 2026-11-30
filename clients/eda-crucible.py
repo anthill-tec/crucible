@@ -137,10 +137,17 @@ The declaration (<project-dir>/crucible.toml):
   `netlist = "skidl"` names `[eda.skidl] scripts`, a non-empty list of
   existing .py files, relative to the project dir or absolute: the trait
   without the table, or the table without the trait, is refused naming the
-  other. `[eda]` accepts `python`, `traits`, `skidl` and `perfboard`,
-  `[eda.skidl]` accepts `scripts` and `[eda.perfboard]` accepts `boards`;
+  other. `[eda]` accepts `python`, `traits`, `skidl`, `perfboard` and
+  `kicad`, `[eda.skidl]` accepts `scripts` and `env`, `[eda.kicad]`
+  accepts `pcb`, `sch` and `env`, and `[eda.perfboard]` accepts `boards`;
   any other key is refused. The retired `[eda] erc` is
   refused naming its new home.
+  A tool table's `env` maps names to literal string values, set over the
+  client's child environment on that tool's runs only (the ERC scripts for
+  `[eda.skidl]`, kicad-cli for `[eda.kicad]`), before the hermetic wrap,
+  which keeps the caller's environment and so keeps them; a declared value
+  wins over the caller's. A protected name (PATH, HOME, XDG_*, …) is
+  refused.
 
 Project + Crucible endpoint:
   Posts to the first `[client] url` declared by the project's crucible.toml,
@@ -973,7 +980,7 @@ def _refuse_disagreement(table, traits, pair, named_table, path):
     trait to add. `named_table` is `(name, field, keys)`: the table is
     closed to any key `keys` does not list. A table that requires no one
     field (`field` None) is refused only when missing or empty, naming
-    each of its keys; that at least one of them names a file is its
+    each of its keys but `env`, which names no file; that at least one of them names a file is its
     reader's to refuse (`_kicad_files`)."""
     capability, tool = pair
     name, field, keys = named_table
@@ -1006,9 +1013,7 @@ def _refuse_disagreement(table, traits, pair, named_table, path):
                 f"is not declared, but [{_EDA_TABLE}.{_TRAITS_TABLE}] maps "
                 f"{_trait(capability, tool)}, which needs it: declare "
                 f"{' or '.join(key for key in keys if key != _ENV_FIELD)} "
-                f"there, at least one a non-empty list"
-                + (f" ({_ENV_FIELD} names no file)" if _ENV_FIELD in keys
-                   else ""))
+                f"there, at least one a non-empty list")
         return
     if not tool_table or field not in tool_table:
         raise _declaration_refused(

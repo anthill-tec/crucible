@@ -98,8 +98,10 @@ REQUIRED_HERMETIC_TOOLS = ("unshare", "setpriv", "ip")
 
 _HERMETIC_FLAG_HELP = (
     "Run tests inside an unprivileged Linux user and network namespace "
-    "(loopback only, all capabilities dropped, empty HOME, scrubbed env) "
-    "behind the loopback tripwire."
+    "(loopback only, all capabilities dropped) behind the loopback "
+    "tripwire; the caller's environment is kept, less XDG_* and the "
+    "operator-registry names, with an empty HOME and an unreachable "
+    "DOCKER_HOST."
 )
 
 # Per-invocation tripwire leaks recorded by `HermeticWrap`; reset at the start
