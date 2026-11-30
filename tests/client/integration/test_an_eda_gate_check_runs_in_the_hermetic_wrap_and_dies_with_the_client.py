@@ -12,8 +12,8 @@ taken down with the client when the client is signalled.
   with one envelope naming the signal.
 
 Every drive spawns the REAL `clients/eda-crucible.py` as an OS subprocess on
-a scratch copy of `tests/fixtures/eda-project` that declares `[eda] erc` and
-no `[targets]` entry, against a `RecordingBoard`, with a recording
+a scratch copy of `tests/fixtures/eda-project` that maps `netlist = "skidl"`,
+names its script in `[eda.skidl] scripts` and declares no `[targets]` entry, against a `RecordingBoard`, with a recording
 interpreter (this suite's own). The project declares `[hermetic]
 default_board_port` as its board's own port.
 
@@ -39,6 +39,7 @@ from tests.client.eda_project_harness import (
     diagnostics,
     envelope,
     scratch,
+    skidl_tables,
 )
 
 GATE = "pre-merge-gate"
@@ -88,7 +89,7 @@ sys.stderr.write("ERC INFO: No errors or warnings found while running ERC.\\n")
 
 
 class _ErcOnlyGate(unittest.TestCase):
-    """One scratch copy declaring `[eda] erc`, its board's port as the
+    """One scratch copy declaring its SKiDL scripts, its board's port as the
     hermetic board port, and a recording interpreter, per test."""
 
     maxDiff = 8000
@@ -98,7 +99,7 @@ class _ErcOnlyGate(unittest.TestCase):
         self.project = EdaProject(self)
         self.project.declare_only_the_board()
         self.script = Path(self.project.write(ERC_SCRIPT, self.SCRIPT))
-        self.project.declare(f'[eda]\nerc = ["{ERC_SCRIPT}"]')
+        self.project.declare(skidl_tables(ERC_SCRIPT))
         port = urlparse(self.project.board.url).port
         self.project.declare(f"[hermetic]\ndefault_board_port = {port}")
         root = scratch(self, "eda-gate-check-wrap-")

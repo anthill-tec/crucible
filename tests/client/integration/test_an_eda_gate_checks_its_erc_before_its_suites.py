@@ -1,6 +1,7 @@
-"""An eda `pre-merge-gate` runs its `check` (SKiDL ERC over every `[eda] erc`
-script) first, before any tier suite, on every gate -- scoped by `--suites` or
-not -- and stops there when the check fails.
+"""An eda `pre-merge-gate` of a project that maps `netlist = "skidl"` runs its
+`check` (SKiDL ERC over every `[eda.skidl] scripts` script) first, before any
+tier suite, on every gate -- scoped by `--suites` or not -- and stops there
+when the check fails.
 
 - A failing ERC stops the gate at `stage: check`, `ok: false`, with the shared
   step-abort help (`gate_step_abort_help`) and warning
@@ -13,16 +14,17 @@ not -- and stops there when the check fails.
   run.
 - A gate scoped with `--suites` runs the check too, and stops on it the same
   way.
-- A project that declares `[eda] erc` and no `[targets]` entry gates on its
-  check alone: it is not refused as declaring no eda entry, passes on a clean
-  ERC (its help the step after any passing gate) and stops at `stage: check`
-  on a failing one; with `--skip-check` it is refused, the refusal saying
-  that `--skip-check` left nothing to gate.
+- A project that maps `netlist = "skidl"` and declares no `[targets]` entry
+  gates on its check alone: it is not refused as declaring no eda entry,
+  passes on a clean ERC (its help the step after any passing gate) and stops
+  at `stage: check` on a failing one; with `--skip-check` it is refused, the
+  refusal saying that `--skip-check` left nothing to gate and naming the
+  check it skipped, `[eda.skidl] scripts`.
 - A script that runs ERC more than once stops the gate when any of its count
   lines states errors, a later clean or zero-error summary notwithstanding;
   its counts are the sums of its count lines.
-- With no `[eda] erc`, the gate goes on to its suites carrying one
-  `check-compiled-nothing` warning naming `[eda] erc`.
+- With no `netlist` trait, the gate runs no check stage and emits no warning
+  for it (no `check-compiled-nothing`): it goes on to its suites.
 - `pre-merge-gate --help` names `--skip-check`.
 
 Every drive spawns the REAL `clients/eda-crucible.py` as an OS subprocess on a
@@ -52,6 +54,7 @@ from tests.client.eda_project_harness import (
     is_pytest_argv,
     real_dir,
     scratch,
+    skidl_tables,
 )
 from tests.client.live_run_harness import RecordingBoard
 from tests.client.skidl_erc_interpreter import CLEAN, ONE_ERROR, WARNINGS_ONLY
@@ -116,7 +119,7 @@ class _GateOnAProject(unittest.TestCase):
     `drive_all` drives its gates once, in `setUpClass`."""
 
     maxDiff = 8000
-    #: The capture the ERC script replays, or None for no `[eda] erc`.
+    #: The capture the ERC script replays, or None for no `netlist` trait.
     CAPTURE = ONE_ERROR
     #: Whether the copy declares the `unit` entry.
     TARGETS = True
@@ -131,7 +134,7 @@ class _GateOnAProject(unittest.TestCase):
         if cls.CAPTURE is not None:
             cls.script = real_dir(cls.project.write(
                 ERC_SCRIPT, _REPLAYING_SCRIPT.format(capture=str(cls.CAPTURE))))
-            cls.project.declare(f'[eda]\nerc = ["{ERC_SCRIPT}"]')
+            cls.project.declare(skidl_tables(ERC_SCRIPT))
         if cls.TARGETS:
             cls.project.declare(UNIT_ENTRY)
         cls.python = RecordingInterpreter(
@@ -341,8 +344,8 @@ class AScopedGateRunsTheCheckTooTest(_GateOnAProject):
 
 
 class AnErcOnlyProjectGatesOnItsCheckAloneTest(_GateOnAProject):
-    """`[eda] erc` and no `[targets]` entry: the full gate, once over a clean
-    ERC and once over a failing one."""
+    """`netlist = "skidl"` and no `[targets]` entry: the full gate, once over
+    a clean ERC and once over a failing one."""
 
     CAPTURE = CLEAN
     TARGETS = False
@@ -371,7 +374,7 @@ class AnErcOnlyProjectGatesOnItsCheckAloneTest(_GateOnAProject):
         error = str(axi.get("error") or "")
         self.assertIn(SKIP_CHECK, error,
                       f"the refusal names {SKIP_CHECK} as what removed the check; {where}")
-        self.assertIn("[eda] erc", error,
+        self.assertIn("[eda.skidl] scripts", error.replace("`", ""),
                       f"the refusal names the check it skipped; {where}")
         self.assertEqual(self.erc_calls(calls), [], f"no ERC script ran; {where}")
         self.assertEqual([p for p, _b in posts if p.startswith("/api/v2/runs")], [],
@@ -380,7 +383,7 @@ class AnErcOnlyProjectGatesOnItsCheckAloneTest(_GateOnAProject):
     def test_a_clean_erc_passes_the_gate_and_is_not_refused(self):
         where = self.where()
         self.assertNotIn(TIER_RUN_UNDECLARED, self.result.stderr,
-                         f"a project declaring [eda] erc is not refused as declaring "
+                         f"a project mapping netlist = skidl is not refused as declaring "
                          f"no eda entry; {where}")
         axi = self.the_envelope()
         self.assertIs(axi.get("ok"), True, f"the clean check is the gate's verdict; {where}")
@@ -402,8 +405,8 @@ class AnErcOnlyProjectGatesOnItsCheckAloneTest(_GateOnAProject):
 
 
 class AGateReadsEveryErcSummaryOfAScriptTest(_GateOnAProject):
-    """`[eda] erc` and no `[targets]` entry, its one script running ERC more
-    than once: the full gate, once per sequence of summaries."""
+    """`netlist = "skidl"` and no `[targets]` entry, its one script running
+    ERC more than once: the full gate, once per sequence of summaries."""
 
     CAPTURE = CLEAN
     TARGETS = False
@@ -447,18 +450,21 @@ class AGateReadsEveryErcSummaryOfAScriptTest(_GateOnAProject):
         self.assertEqual(self.posted(posts, RUN_COMPILE), [], f"a passing check files nothing; {where}")
 
 
-class AGateWithNoErcGoesOnCarryingCompiledNothingTest(_GateOnAProject):
-    """A `unit` entry and no `[eda] erc`: the full gate."""
+class AGateWithNoNetlistRunsNoCheckStageTest(_GateOnAProject):
+    """A `unit` entry and no `netlist` trait: the full gate."""
 
     CAPTURE = None
 
-    def test_the_gate_goes_on_to_its_suites_carrying_check_compiled_nothing(self):
+    def test_the_gate_runs_no_check_stage_and_emits_no_warning_for_it(self):
         where = self.where()
         axi = self.the_envelope()
-        nothing = self.warnings_coded(axi, COMPILED_NOTHING)
-        self.assertEqual(len(nothing), 1, f"one {COMPILED_NOTHING} warning; {where}")
-        self.assertIn("[eda] erc", str((nothing[0] if nothing else {}).get("detail")),
-                      f"the warning names [eda] erc; {nothing!r}")
+        self.assertEqual(self.warnings_coded(axi, COMPILED_NOTHING), [],
+                         f"no {COMPILED_NOTHING} warning; {where}")
+        about_the_check = [w for w in axi.get("warnings") or []
+                           if any(word in str(w) for word in
+                                  ("ERC", "netlist", "skidl", "[eda.traits]"))]
+        self.assertEqual(about_the_check, [],
+                         f"the skipped check stage emits no warning; {where}")
         self.assertNotEqual(axi.get("stage"), "check", where)
         self.assertEqual([s.get("tier") for s in self.posted(self.posts, RUN_START)], ["unit"],
                          f"the unit suite's one run opens; {where}")

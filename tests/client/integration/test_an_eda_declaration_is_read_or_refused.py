@@ -32,12 +32,20 @@ missing `stream`, or one with another codec or path; `paths`, `junit`,
 `console` or `coverage` beside `eda-gate`; and `script` or `stream` beside
 `eda-pytest`.
 
-An eda project may declare `[eda] erc`, a non-empty list of SKiDL scripts,
-each naming an existing `.py` file relative to the project dir or absolute.
-A valid one is read beside the entries (a tier verb runs as before, and runs
-no script); an empty list, a non-list, a non-string item, a missing path, a
-directory or a file that is not `.py` is refused through the `unit` tier verb
-before any POST, naming `[eda] erc` and the file.
+An eda project may map `netlist = "skidl"` in `[eda.traits]` and name its
+SKiDL scripts in `[eda.skidl] scripts`, a non-empty list, each naming an
+existing `.py` file relative to the project dir or absolute. A valid pair is
+read beside the entries (a tier verb runs as before, and runs no script); a
+`scripts` that is an empty list, a non-list, holds a non-string item, a
+missing path, a directory or a file that is not `.py` is refused through the
+`unit` tier verb before any POST, naming `[eda.skidl] scripts` and the file.
+So is, naming the file and the field: an unknown capability (naming the
+vocabulary), `netlist = "skidl"` with no `[eda.skidl]` (naming its
+`scripts`), `[eda.skidl]` with no trait (naming `netlist = "skidl"`), a key
+`[eda]` does not list (naming the keys it accepts), and the retired
+`[eda] erc` (naming `[eda.skidl] scripts` and `netlist = "skidl"`). The gate
+on a project with no traits and no entries is refused naming the eda
+entries, `[eda.traits]` and `--skip-check`.
 
 An eda entry may instead name the framework "eda-perfboard": its `document`
 names an existing `.perf` file and its `results` a directory that may not
@@ -196,6 +204,10 @@ class ATierWithNoEdaEntryIsRefusedTest(_Declaration):
         words = said(axi)
         self.assertIn("[targets.", words, diagnostics(result))
         self.assertIn(FRAMEWORK, words, diagnostics(result))
+        self.assertIn("[eda.traits]", words,
+                      f"the refusal names where a capability goes; {diagnostics(result)}")
+        self.assertIn("--skip-check", words,
+                      f"the refusal names --skip-check; {diagnostics(result)}")
 
     def test_an_absent_crucible_toml_declares_nothing(self):
         # With no project file the board comes from an install of this test's
@@ -456,33 +468,37 @@ class AFaultyEdaGateDeclarationIsRefusedTest(_Declaration):
                      why="an eda-pytest entry carries stream")
 
 
-# The SKiDL script a test's `[eda] erc` names, relative to the project dir, and
-# the text it holds (never run by a tier verb).
+# The SKiDL script a test's `[eda.skidl] scripts` names, relative to the
+# project dir, and the text it holds (never run by a tier verb).
 ERC_SCRIPT = "controller-board/board.py"
 ERC_SCRIPT_TEXT = "from skidl import ERC\nERC()\n"
+#: The trait that maps the netlist to SKiDL.
+NETLIST_SKIDL = '[eda.traits]\nnetlist = "skidl"\n'
 
 
 class _ErcDeclaration(_Declaration):
-    """A scratch copy holding the SKiDL script `[eda] erc` names."""
+    """A scratch copy holding the SKiDL script `[eda.skidl] scripts` names."""
 
     def setUp(self):
         super().setUp()
         self.script = self.project.write(ERC_SCRIPT, ERC_SCRIPT_TEXT)
 
-    def declare_erc(self, value):
-        """Declare `[eda] erc = <value>` (a TOML value) in the copy."""
-        self.project.declare(f"[eda]\nerc = {value}\n")
+    def declare_scripts(self, value):
+        """Map `netlist = "skidl"` and declare `[eda.skidl] scripts = <value>`
+        (a TOML value) in the copy."""
+        self.project.declare(f"{NETLIST_SKIDL}\n[eda.skidl]\nscripts = {value}\n")
 
 
 class AValidEdaErcIsReadTest(_ErcDeclaration):
-    """A valid `[eda] erc` is read with the rest of the declaration: the
-    `unit` tier verb runs its own entry as before, and runs no ERC script."""
+    """A valid `netlist = "skidl"` and `[eda.skidl] scripts` are read with
+    the rest of the declaration: the `unit` tier verb runs its own entry as
+    before, and runs no ERC script."""
 
     def assert_unit_runs_as_before(self, why):
         result = self.drive("unit")
         where = f"{why}; {diagnostics(result)}"
         self.assertNotIn(DECLARATION_REFUSED_CODE, result.stderr + result.stdout,
-                         f"[eda] erc is not refused; {where}")
+                         f"the skidl declaration is not refused; {where}")
         axi = envelope(result.stdout)
         self.assertIsNotNone(axi, f"one TOON envelope on stdout; {where}")
         self.assertEqual((axi or {}).get("verb"), "unit", where)
@@ -494,54 +510,94 @@ class AValidEdaErcIsReadTest(_ErcDeclaration):
                     if any("board.py" in str(arg) for arg in c["argv"])]
         self.assertEqual(erc_runs, [], f"a tier verb runs no ERC script; {where}")
 
-    def test_an_erc_naming_its_script_relative_to_the_project_is_read(self):
-        self.declare_erc(f'["{ERC_SCRIPT}"]')
+    def test_scripts_naming_a_script_relative_to_the_project_are_read(self):
+        self.declare_scripts(f'["{ERC_SCRIPT}"]')
         self.assert_unit_runs_as_before("the ERC script is relative")
 
-    def test_an_erc_naming_a_relative_and_an_absolute_script_is_read(self):
+    def test_scripts_naming_a_relative_and_an_absolute_script_are_read(self):
         second = self.project.write("power-board/board.py", ERC_SCRIPT_TEXT)
         self.assertTrue(os.path.isabs(second))
-        self.declare_erc(f'["{ERC_SCRIPT}", "{second}"]')
+        self.declare_scripts(f'["{ERC_SCRIPT}", "{second}"]')
         self.assert_unit_runs_as_before("one ERC script relative, one absolute")
 
 
 class AFaultyEdaErcIsRefusedTest(_ErcDeclaration):
-    """Each refused shape of `[eda] erc` is refused through the `unit` tier
-    verb before any POST, naming `[eda]`, `erc` and the file."""
+    """Each refused shape of `[eda.skidl] scripts` is refused through the
+    `unit` tier verb before any POST, naming `[eda.skidl]`, `scripts` and the
+    file."""
 
     def refused(self, value, why):
-        self.declare_erc(value)
+        self.declare_scripts(value)
         result = self.drive("unit")
-        words = self.assert_declaration_refused(result, "[eda] `erc`",
-                                                self.project.toml, verb="unit", why=why)
+        words = self.assert_declaration_refused(result, self.project.toml,
+                                                verb="unit", why=why)
+        self.assertIn("[eda.skidl] scripts", words.replace("`", ""), diagnostics(result))
         self.assertEqual(self.project.posts(), [],
                          f"refused before any POST; {why}; {diagnostics(result)}")
         self.assertNotIn("`python`", words, diagnostics(result))
 
-    def test_an_empty_erc_is_refused_naming_erc(self):
-        self.refused("[]", why="erc is an empty list")
+    def test_empty_scripts_are_refused_naming_scripts(self):
+        self.refused("[]", why="scripts is an empty list")
 
-    def test_an_erc_that_is_not_a_list_is_refused_naming_erc(self):
-        self.refused(f'"{ERC_SCRIPT}"', why="erc is a string, not a list")
+    def test_scripts_that_are_not_a_list_are_refused_naming_scripts(self):
+        self.refused(f'"{ERC_SCRIPT}"', why="scripts is a string, not a list")
 
-    def test_an_erc_item_that_is_not_a_string_is_refused_naming_erc(self):
-        self.refused("[7]", why="erc holds an integer")
+    def test_a_script_that_is_not_a_string_is_refused_naming_scripts(self):
+        self.refused("[7]", why="scripts holds an integer")
 
-    def test_an_erc_script_that_does_not_exist_is_refused_naming_erc(self):
+    def test_a_script_that_does_not_exist_is_refused_naming_scripts(self):
         self.refused('["controller-board/absent.py"]',
                      why="controller-board/absent.py does not exist")
 
-    def test_an_erc_script_that_is_a_directory_is_refused_naming_erc(self):
+    def test_a_script_that_is_a_directory_is_refused_naming_scripts(self):
         self.assertTrue(os.path.isdir(self.project.path("gates")))
         self.refused('["gates"]', why="gates is a directory")
 
-    def test_an_erc_script_that_is_not_a_py_file_is_refused_naming_erc(self):
+    def test_a_script_that_is_not_a_py_file_is_refused_naming_scripts(self):
         self.assertTrue(os.path.isfile(self.project.path("pytest.ini")))
         self.refused('["pytest.ini"]', why="pytest.ini is a file but not .py")
 
-    def test_a_faulty_script_beside_a_valid_one_is_refused_naming_erc(self):
+    def test_a_faulty_script_beside_a_valid_one_is_refused_naming_scripts(self):
         self.refused(f'["{ERC_SCRIPT}", "pytest.ini"]',
                      why="the second ERC script is not .py")
+
+
+class AnEdaTableTheClientDoesNotHonourIsRefusedTest(_ErcDeclaration):
+    """An unknown capability, a trait and a tool table that do not agree, a
+    key `[eda]` does not list and the retired `[eda] erc` are each refused
+    through the `unit` tier verb before any POST, with the shared
+    declaration stop naming the file and the field."""
+
+    def refused(self, text, field, *named, why):
+        self.project.declare(text)
+        result = self.drive("unit")
+        words = self.assert_declaration_refused(result, self.project.toml,
+                                                verb="unit", why=why)
+        words = words.replace("`", "")
+        for name in (field, *named):
+            self.assertIn(name, words, f"the refusal names {name!r}; {diagnostics(result)}")
+        self.assertEqual(self.project.posts(), [],
+                         f"refused before any POST; {why}; {diagnostics(result)}")
+
+    def test_an_unknown_capability_is_refused_naming_the_vocabulary(self):
+        self.refused(f'{NETLIST_SKIDL}sim = "ngspice"\n\n[eda.skidl]\nscripts = ["{ERC_SCRIPT}"]\n',
+                     "[eda.traits] sim", "netlist (skidl)", why="sim is no capability")
+
+    def test_netlist_skidl_without_a_skidl_table_is_refused_naming_its_scripts(self):
+        self.refused(NETLIST_SKIDL, "[eda.skidl] scripts",
+                     why="netlist = skidl names no scripts")
+
+    def test_a_skidl_table_without_its_trait_is_refused_naming_the_trait(self):
+        self.refused(f'[eda.skidl]\nscripts = ["{ERC_SCRIPT}"]\n', "[eda.skidl]",
+                     "[eda.traits]", 'netlist = "skidl"', why="no trait names [eda.skidl]")
+
+    def test_a_key_eda_does_not_list_is_refused_naming_the_keys_it_accepts(self):
+        self.refused("[eda]\nheadless = true\n", "[eda] headless", "python", "traits",
+                     "skidl", why="[eda] lists no headless")
+
+    def test_the_retired_erc_is_refused_naming_its_new_home_and_the_trait(self):
+        self.refused(f'[eda]\nerc = ["{ERC_SCRIPT}"]\n', "[eda] erc", "[eda.skidl] scripts",
+                     'netlist = "skidl"', why="[eda] erc is retired")
 
 
 # The Perfboard Studio document an `eda-perfboard` entry names, relative to the

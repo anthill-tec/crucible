@@ -39,12 +39,19 @@ check is driven with entries generated from
     `console` or `coverage` beside `eda-gate` are refused naming the field;
     `script` or `stream` beside `eda-pytest` is refused; and rust, arduino and
     maven skip a complete `eda-gate` entry beside their own;
-  - eda's `[eda] erc`, through the list form whose items name an existing
-    `.py` file: each generated list is accepted, and a list naming a
-    relative and an absolute script; a non-list, an empty list, a non-string
-    item, a missing path, a directory and a file that is not `.py` are
-    refused naming `[eda] erc` and the file; `[eda] python` and the eda
-    entries are read beside it as before;
+  - eda's own tables, through the forms that state them (a sub-table under
+    `tables`, a capability `map`, the agreement `named_by`, a `retired`
+    field and a `closed` table): each trait the map lists is read beside the
+    tool table it names, and an unlisted capability or tool is refused
+    naming the vocabulary; `[eda.skidl] scripts` takes each generated list,
+    relative or absolute, and refuses a non-list, an empty list, a
+    non-string item, a missing path, a directory and a file that is not
+    `.py`, naming `[eda.skidl] scripts` and the file; a trait with no tool
+    table, and a tool table with no trait, are refused naming the key or the
+    trait to add; `[eda] erc` is refused naming `[eda.skidl] scripts` and
+    `netlist = "skidl"`; `[eda]`, `[eda.traits]` and `[eda.skidl]` refuse a
+    key they do not list, naming the keys they accept; `[eda] python` and
+    the eda entries are read beside them as before;
   - eda's third framework, `eda-perfboard`, through the vocabulary that
     states it (a path naming a `.perf` file, a path naming a directory that
     may not exist yet, a positive number): a complete entry (`document`,
@@ -103,25 +110,39 @@ from tests.client.declaration_schema_harness import (
     TARGETS_READERS,
     UNDECLARED,
     UNLISTED_FIELD,
+    UNLISTED_KEY,
     UNPARSEABLE_TOML,
     WRONG_NUMBERS,
     WRONG_VALUE,
+    accepted_keys,
     candidate_entries,
+    capability_map,
     client,
     complete_entries,
+    complete_table,
     complete_value,
     declaration_refused,
     entry_verdict,
     load_schema,
+    map_samples,
+    map_wrong,
+    named_tables,
     new_project,
     no_python_args,
     other_frameworks,
     reader_verdict,
+    required_fields,
+    retired_fields,
     sample_keys,
     sample_values,
     schema_verdict,
+    stack_table_toml,
+    sub_tables,
+    table_words,
     toml_value,
+    trait_words,
     value_ok,
+    vocabulary_words,
     when_forbidden,
     write_package,
     write_path_fixture,
@@ -1548,28 +1569,55 @@ class TheEdaPythonTableAgreesWithTheSchemaTest(_AgreementCase):
                          flag)
 
 
-class TheEdaErcTableAgreesWithTheSchemaTest(_AgreementCase):
-    """`[eda] erc`: a non-empty list of SKiDL scripts, each naming an existing
-    `.py` file relative to the project dir or absolute. Its values are
-    generated from the schema's eda table and judged by eda's own reader;
-    every other check of the declaration holds beside it as before."""
-
-    #: A second script the project holds beside the path fixture, named by
-    #: its absolute path.
-    SECOND_SCRIPT = os.path.join("boards", "controller", "board.py")
+class _EdaTablesCase(_AgreementCase):
+    """eda's own table and its sub-tables, generated from the schema's eda
+    stack table and judged by eda's own reader in a temporary project
+    holding the path fixture."""
 
     def setUp(self):
         super().setUp()
         self.eda = client("eda")
         self.project = new_project(self)
 
-    def erc(self):
-        """The `erc` field the schema's eda table states."""
+    # ── the schema ─────────────────────────────────────────────────────────
+    def table(self):
         self.entry_desc("eda")
-        fields = self.schema["stacks"]["eda"]["stack_table"]["fields"]
-        self.assertIn("erc", fields, "the schema's eda table states no `erc` field")
-        return fields["erc"]
+        return self.schema["stacks"]["eda"]["stack_table"]
 
+    def sub_table(self, name):
+        tables = sub_tables(self.table())
+        self.assertIn(name, tables, f"the schema's eda table states no `{name}` table")
+        return tables[name]
+
+    def capabilities(self):
+        """The capability map the schema's eda table states under `traits`."""
+        name, capabilities = capability_map(self.table())
+        self.assertEqual(name, "traits",
+                         "the schema's eda table states no capability map under `traits`")
+        self.assertTrue(capabilities, "the schema's capability map lists no capability")
+        return capabilities
+
+    def named(self):
+        """`{tool table: (capability, tool)}`: every table a trait names."""
+        named = named_tables(self.table())
+        self.assertTrue(named, "the schema's eda table states no table a trait names")
+        return named
+
+    def completing(self, capability, tool):
+        """The tool tables the trait `capability = tool` names, each
+        complete."""
+        return {name: complete_table(self.sub_table(name))
+                for name, pair in named_tables(self.table()).items()
+                if pair == (capability, tool)}
+
+    def toml(self, traits=None, tables=None, own=None):
+        """crucible.toml text: `own` in `[eda]`, `traits` (when not None) in
+        `[eda.traits]`, then each of `tables`."""
+        declared = {} if traits is None else {"traits": traits}
+        declared.update(tables or {})
+        return stack_table_toml(self.table(), own, declared)
+
+    # ── the reader ─────────────────────────────────────────────────────────
     def toml_path(self):
         return os.path.join(self.project, "crucible.toml")
 
@@ -1590,43 +1638,109 @@ class TheEdaErcTableAgreesWithTheSchemaTest(_AgreementCase):
                 f"eda refuses {text!r}: {refusal}") from refusal
 
     def refusal(self, text):
-        with self.assertRaises(declaration_refused("eda")) as caught:
+        """eda's refusal of `text`: `(its detail, its detail and help)`,
+        each with its backticks dropped, so `[eda] `erc`` reads `[eda]
+        erc`."""
+        with self.assertRaises(declaration_refused("eda"),
+                               msg=f"eda accepts {text!r}") as caught:
             self.declaration(text)
-        return str(caught.exception)
+        refusal = caught.exception
+        detail = str(refusal).replace("`", "")
+        words = " ".join([str(refusal), *map(str, getattr(refusal, "help", []))])
+        return detail, words.replace("`", "")
 
-    def assert_erc_refused(self, value):
-        """eda refuses `[eda] erc = <value>`, naming the table, the field and
-        the file -- never `python`."""
-        message = self.refusal(f"[eda]\nerc = {toml_value(value)}\n")
-        self.assertIn("[eda] `erc`", message)
-        self.assertIn(self.toml_path(), message)
-        self.assertNotIn("`python`", message)
+    def assert_names_the_file(self, detail, text):
+        self.assertIn(self.toml_path(), detail,
+                      f"the refusal of {text!r} names the file; {detail!r}")
 
-    def test_each_generated_erc_is_accepted(self):
-        erc = self.erc()
-        samples = sample_values(erc)
+
+class TheEdaCapabilityMapAgreesWithTheSchemaTest(_EdaTablesCase):
+    """`[eda.traits]`: each capability the schema's map lists, at each of its
+    tools, is read beside the tool table it names; no traits at all, or an
+    empty `[eda.traits]`, declares none; an unlisted capability, and a
+    capability at a value it does not list, is refused naming `[eda.traits]`,
+    the key, the file and the map's vocabulary."""
+
+    def test_each_generated_trait_is_read_and_each_wrong_one_refused_naming_the_vocabulary(self):
+        capabilities = self.capabilities()
+        for text in ("", "[eda]\n", self.toml(traits={})):
+            with self.subTest(no_trait=text):
+                declared = self.accepted(text)
+                self.assertEqual(declared.entries, ())
+        for pair in map_samples(capabilities):
+            ((capability, tool),) = pair.items()
+            text = self.toml(traits=pair, tables=self.completing(capability, tool))
+            with self.subTest(accepted=pair):
+                declared = self.accepted(text)
+                self.assertEqual(declared.entries, ())
+                self.assertIsNone(declared.python)
+        vocabulary = vocabulary_words(capabilities)
+        wrong = map_wrong(capabilities)
+        self.assertIn({"netlist": WRONG_VALUE}, wrong)
+        for pair in wrong:
+            ((capability, _value),) = pair.items()
+            text = self.toml(traits=pair)
+            with self.subTest(refused=pair):
+                detail, words = self.refusal(text)
+                self.assertIn("[eda.traits]", detail)
+                self.assertIn(capability, detail)
+                self.assert_names_the_file(detail, text)
+                self.assertIn(vocabulary, words,
+                              f"the refusal of {pair!r} names the vocabulary")
+
+    def test_traits_that_is_not_a_table_is_refused_naming_eda_traits(self):
+        self.capabilities()
+        text = '[eda]\ntraits = "skidl"\n'
+        detail, _words = self.refusal(text)
+        self.assertIn("[eda.traits]", detail)
+        self.assert_names_the_file(detail, text)
+
+
+class TheEdaSkidlTableAgreesWithTheSchemaTest(_EdaTablesCase):
+    """`[eda.skidl] scripts`: a non-empty list of SKiDL scripts, each naming
+    an existing `.py` file relative to the project dir or absolute, declared
+    beside the trait that names `[eda.skidl]`. Its values are generated from
+    the schema's `skidl` table and judged by eda's own reader."""
+
+    #: A second script the project holds beside the path fixture, named by
+    #: its absolute path.
+    SECOND_SCRIPT = os.path.join("boards", "controller", "board.py")
+
+    def scripts(self):
+        """The `scripts` field the schema's `skidl` table states."""
+        fields = self.sub_table("skidl").get("fields") or {}
+        self.assertIn("scripts", fields, "the schema's skidl table states no `scripts` field")
+        return fields["scripts"]
+
+    def trait(self):
+        """The trait that names `[eda.skidl]`, as `{capability: tool}`."""
+        self.assertIn("skidl", self.named(), "no trait names the skidl table")
+        capability, tool = self.named()["skidl"]
+        return {capability: tool}
+
+    def skidl(self, scripts):
+        return self.toml(traits=self.trait(), tables={"skidl": {"scripts": scripts}})
+
+    def assert_scripts_refused(self, value):
+        """eda refuses `[eda.skidl] scripts = <value>`, naming the table, the
+        field and the file -- never `python`."""
+        text = self.skidl(value)
+        detail, _words = self.refusal(text)
+        self.assertIn("[eda.skidl] scripts", detail)
+        self.assert_names_the_file(detail, text)
+        self.assertNotIn("python", detail)
+
+    def test_each_generated_scripts_is_read_and_each_wrong_one_refused_naming_the_field(self):
+        scripts = self.scripts()
+        samples = sample_values(scripts)
         self.assertEqual(samples, [[FIXTURE_FILE]])
         for value in samples:
             with self.subTest(accepted=value):
-                self.assertTrue(value_ok(erc, value))
-                declared = self.accepted(f"[eda]\nerc = {toml_value(value)}\n")
+                self.assertTrue(value_ok(scripts, value))
+                declared = self.accepted(self.skidl(value))
                 self.assertEqual(declared.entries, ())
                 self.assertIsNone(declared.python)
-
-    def test_a_relative_and_an_absolute_py_script_together_are_accepted(self):
-        self.erc()
-        write_path_fixture(self.project)
-        absolute = os.path.join(self.project, self.SECOND_SCRIPT)
-        Path(absolute).parent.mkdir(parents=True)
-        Path(absolute).write_text("print('erc')\n", encoding="utf-8")
-        self.assertTrue(os.path.isabs(absolute))
-        declared = self.accepted(f"[eda]\nerc = {toml_value([FIXTURE_FILE, absolute])}\n")
-        self.assertEqual(declared.entries, ())
-        self.assertIsNone(declared.python)
-
-    def test_each_generated_wrong_erc_is_refused_naming_the_table_the_field_and_the_file(self):
-        erc = self.erc()
-        wrong = wrong_values(erc)
+        wrong = wrong_values(scripts)
         # A non-list, an empty list, a non-string item, a missing path, a
         # directory and a file that is not `.py` are each generated.
         for value in (WRONG_VALUE, [], [NOT_A_PATH], [MISSING_PATH], [FIXTURE_DIR],
@@ -1634,31 +1748,136 @@ class TheEdaErcTableAgreesWithTheSchemaTest(_AgreementCase):
             self.assertIn(value, wrong)
         for value in wrong:
             with self.subTest(refused=value):
-                self.assertFalse(value_ok(erc, value))
-                self.assert_erc_refused(value)
+                self.assertFalse(value_ok(scripts, value))
+                self.assert_scripts_refused(value)
 
-    def test_an_absolute_erc_path_that_is_missing_or_not_py_is_refused(self):
-        self.erc()
+    def test_an_absolute_script_is_read_and_one_missing_or_not_py_is_refused(self):
+        self.scripts()
+        write_path_fixture(self.project)
+        absolute = os.path.join(self.project, self.SECOND_SCRIPT)
+        Path(absolute).parent.mkdir(parents=True)
+        Path(absolute).write_text("print('erc')\n", encoding="utf-8")
+        declared = self.accepted(self.skidl([FIXTURE_FILE, absolute]))
+        self.assertEqual(declared.entries, ())
         for rel in (MISSING_PATH, FIXTURE_EXECUTABLE, FIXTURE_DIR):
             with self.subTest(absolute=rel):
-                self.assert_erc_refused([os.path.join(self.project, rel)])
+                self.assert_scripts_refused([os.path.join(self.project, rel)])
 
-    def test_a_valid_erc_leaves_python_checked_as_before(self):
-        self.erc()
-        erc = f"erc = {toml_value([FIXTURE_FILE])}\n"
-        declared = self.accepted(f'[eda]\npython = "{FIXTURE_EXECUTABLE}"\n{erc}')
+    def test_a_valid_skidl_leaves_python_checked_as_before(self):
+        self.scripts()
+        tables = {"skidl": {"scripts": [FIXTURE_FILE]}}
+        declared = self.accepted(self.toml(traits=self.trait(), tables=tables,
+                                           own={"python": FIXTURE_EXECUTABLE}))
         self.assertEqual(declared.python, os.path.join(self.project, FIXTURE_EXECUTABLE))
-        message = self.refusal(f'[eda]\npython = "{FIXTURE_FILE}"\n{erc}')
-        self.assertIn("[eda] `python`", message)
-        self.assertNotIn("`erc`", message)
+        detail, _words = self.refusal(self.toml(traits=self.trait(), tables=tables,
+                                                own={"python": FIXTURE_FILE}))
+        self.assertIn("[eda] python", detail)
+        self.assertNotIn("scripts", detail)
 
-    def test_a_valid_erc_leaves_the_eda_entries_read_as_before(self):
-        self.erc()
+    def test_a_valid_skidl_leaves_the_eda_entries_read_as_before(self):
+        self.scripts()
         declared = self.accepted(
             f'[targets."unit"]\nframework = "eda-pytest"\npaths = ["{FIXTURE_DIR}"]\n\n'
-            f"[eda]\nerc = {toml_value([FIXTURE_FILE])}\n")
+            + self.skidl([FIXTURE_FILE]))
         self.assertEqual([(e.key, e.tier, e.paths) for e in declared.entries],
                          [("unit", "unit", (FIXTURE_DIR,))])
+
+
+class TheEdaAgreementHoldsTest(_EdaTablesCase):
+    """The agreement the schema states with `named_by`: a trait whose tool
+    table is missing or empty is refused naming the key to declare; a tool
+    table no trait names is refused naming `[eda.traits]` and the trait to
+    add."""
+
+    def test_a_trait_whose_tool_table_is_missing_or_empty_is_refused_naming_the_key(self):
+        for name, (capability, tool) in self.named().items():
+            desc = self.sub_table(name)
+            required = required_fields(desc)
+            self.assertTrue(required, f"the `{name}` table requires no field")
+            key = f"{table_words(self.table(), name)} {required[0]}"
+            for tables in ({}, {name: {}}):
+                text = self.toml(traits={capability: tool}, tables=tables)
+                with self.subTest(trait=(capability, tool), tables=tables):
+                    detail, words = self.refusal(text)
+                    self.assert_names_the_file(detail, text)
+                    self.assertIn(key, words, f"the refusal names {key!r}")
+
+    def test_a_tool_table_no_trait_names_is_refused_naming_the_trait_to_add(self):
+        for name, (capability, tool) in self.named().items():
+            complete = {name: complete_table(self.sub_table(name))}
+            for traits in (None, {}):
+                text = self.toml(traits=traits, tables=complete)
+                with self.subTest(table=name, traits=traits):
+                    detail, words = self.refusal(text)
+                    self.assert_names_the_file(detail, text)
+                    self.assertIn(table_words(self.table(), name), detail)
+                    self.assertIn("[eda.traits]", words)
+                    self.assertIn(trait_words(capability, tool), words)
+
+
+class TheEdaRetiredFieldsAgreeWithTheSchemaTest(_EdaTablesCase):
+    """Each field the schema's eda table states as `retired` is refused at
+    any value, beside a complete declaration or alone, naming the field, the
+    file, its new home and the trait to add."""
+
+    def test_each_retired_field_is_refused_naming_its_new_home_and_the_trait_to_add(self):
+        retired = retired_fields(self.table())
+        self.assertIn("erc", retired, "the schema's eda table states no retired `erc`")
+        for field, home in retired.items():
+            (trait,) = home["trait"].items()
+            new_home = f"{table_words(self.table(), home['table'])} {home['field']}"
+            complete = self.completing(*trait)
+            self.assertIn(home["table"], complete,
+                          f"the trait {trait!r} does not name {home['table']!r}")
+            for value in ([FIXTURE_FILE], []):
+                for traits, tables in ((None, None), (dict([trait]), complete)):
+                    text = self.toml(traits=traits, tables=tables, own={field: value})
+                    with self.subTest(field=field, value=value, beside=tables):
+                        detail, words = self.refusal(text)
+                        self.assertIn(f"[eda] {field}", detail)
+                        self.assert_names_the_file(detail, text)
+                        self.assertIn(new_home, words)
+                        self.assertIn(trait_words(*trait), words)
+
+
+class TheEdaClosedTablesAgreeWithTheSchemaTest(_EdaTablesCase):
+    """`[eda]` and each of its sub-tables the schema states `closed` refuses
+    a key it does not list, naming the table, the key, the file and every key
+    it accepts."""
+
+    def assert_refused_naming_the_accepted_keys(self, text, table, desc):
+        detail, words = self.refusal(text)
+        self.assertIn(table, detail)
+        self.assertIn(UNLISTED_KEY, detail)
+        self.assert_names_the_file(detail, text)
+        for key in accepted_keys(desc):
+            self.assertIn(key, words, f"the refusal names the accepted key {key!r}")
+
+    def test_the_eda_table_refuses_an_unlisted_key_naming_the_keys_it_accepts(self):
+        table = self.table()
+        self.assertIs(table.get("closed"), True, "the schema's eda table is not closed")
+        self.assertEqual(set(accepted_keys(table)) >= {"python", "traits", "skidl"}, True,
+                         f"the eda table accepts {accepted_keys(table)!r}")
+        self.assert_refused_naming_the_accepted_keys(
+            self.toml(own={UNLISTED_KEY: "kept"}), "[eda]", table)
+
+    def test_each_closed_sub_table_refuses_an_unlisted_key_naming_the_keys_it_accepts(self):
+        named = self.named()
+        closed = {name: desc for name, desc in sub_tables(self.table()).items()
+                  if desc.get("closed") is True}
+        self.assertEqual(set(closed) >= {"traits", "skidl"}, True,
+                         f"the closed sub-tables are {sorted(closed)!r}")
+        for name, desc in closed.items():
+            if "map" in desc:
+                text = self.toml(traits={UNLISTED_KEY: "kept"})
+            else:
+                capability, tool = named[name]
+                body = {**complete_table(desc), UNLISTED_KEY: "kept"}
+                tables = {**self.completing(capability, tool), name: body}
+                text = self.toml(traits={capability: tool}, tables=tables)
+            with self.subTest(table=name):
+                self.assert_refused_naming_the_accepted_keys(
+                    text, table_words(self.table(), name), desc)
 
 
 if __name__ == "__main__":

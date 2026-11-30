@@ -64,6 +64,24 @@ Where an entry's `framework` field states a `when` rule for each of its
 values (eda), the generated entries cross each framework with the fields its
 rule leaves allowed, and add each field its rule forbids one at a time: a
 full cross of every field of every framework would run to millions.
+
+A `stack_table` (eda's) may also carry:
+
+    closed              true: the table refuses a key it does not list,
+                        naming the keys it accepts (its fields and tables)
+    tables              {<name>: table descriptor}, each a sub-table written
+                        `[<table>.<name>]` in crucible.toml
+    retired             {<field>: {table, field, trait}}, a field the table
+                        no longer reads, refused naming its new home (the
+                        sub-table `table`'s `field`, written
+                        `[<stack table>.<table>] <field>`) and the trait
+                        (`{<capability>: <tool>}`) to add
+
+A sub-table descriptor carries `closed`, and either `map` (a capability map:
+`{<capability>: [<tool>, ...]}`, its keys the capabilities and each value one
+of its tools) or `fields` (as a stack table's), and optionally `named_by`
+(`{<capability>: <tool>}`, the agreement: the table is declared exactly when
+the map names that pair).
 """
 
 import itertools
@@ -751,3 +769,118 @@ def candidate_entries(schema, stack, project_dir=None):
         for field, value in own + extras:
             add({**entry, field: value})
     return out
+
+
+# --------------------------------------------------------------------------- #
+# A stack table's own tables: the capability map, the tool tables it names,
+# the retired fields and the closed tables
+# --------------------------------------------------------------------------- #
+# A capability no stack's map lists, and a key no closed table lists.
+UNLISTED_CAPABILITY = "x_unlisted_capability"
+UNLISTED_KEY = "x_unlisted_key"
+
+
+def sub_tables(stack_table):
+    """The sub-tables a stack table states under `tables`, by name ({} when it
+    states none)."""
+    return dict(stack_table.get("tables") or {})
+
+
+def table_words(stack_table, *names):
+    """How crucible.toml writes the stack table or one of its sub-tables:
+    `[eda]`, `[eda.skidl]`."""
+    return "[" + ".".join((stack_table["table"], *names)) + "]"
+
+
+def capability_map(stack_table):
+    """`(name, {capability: [tool, ...]})` of the sub-table that is a
+    capability map, or `(None, {})` when the stack table states none."""
+    for name, desc in sub_tables(stack_table).items():
+        if "map" in desc:
+            return name, dict(desc["map"])
+    return None, {}
+
+
+def vocabulary_words(capabilities):
+    """How a refusal names a capability map's vocabulary: each capability
+    followed by its tools in brackets, in the map's order, joined by `, `
+    (`netlist (skidl), layout (perfboard)`)."""
+    return ", ".join(f"{capability} ({', '.join(tools)})"
+                     for capability, tools in capabilities.items())
+
+
+def trait_words(capability, tool):
+    """How a refusal names a trait to add: `<capability> = "<tool>"`."""
+    return f'{capability} = "{tool}"'
+
+
+def map_samples(capabilities):
+    """Every `{capability: tool}` pair a capability map allows, one pair
+    each."""
+    return [{capability: tool} for capability, tools in capabilities.items()
+            for tool in tools]
+
+
+def map_wrong(capabilities):
+    """`{capability: value}` pairs a capability map refuses: an unlisted
+    capability at each listed tool, and each capability at a value it does
+    not list -- a wrong value, a non-string, and every other capability's
+    tool."""
+    every_tool = list(dict.fromkeys(t for tools in capabilities.values() for t in tools))
+    wrong = [{UNLISTED_CAPABILITY: tool} for tool in every_tool]
+    for capability, tools in capabilities.items():
+        wrong += [{capability: value} for value in (WRONG_VALUE, NOT_A_PATH)]
+        wrong += [{capability: tool} for tool in every_tool if tool not in tools]
+    return wrong
+
+
+def named_tables(stack_table):
+    """`{sub-table name: (capability, tool)}` for every sub-table a
+    capability -> tool pair names (`named_by`)."""
+    named = {}
+    for name, desc in sub_tables(stack_table).items():
+        for capability, tool in (desc.get("named_by") or {}).items():
+            named[name] = (capability, tool)
+    return named
+
+
+def required_fields(desc):
+    """The fields a table descriptor requires, in its order."""
+    return [name for name, sub in desc.get("fields", {}).items() if sub.get("required")]
+
+
+def complete_table(desc, project_dir=None):
+    """A sub-table holding every field it requires at its first allowed
+    value."""
+    return {name: sample_values(desc["fields"][name], project_dir)[0]
+            for name in required_fields(desc)}
+
+
+def accepted_keys(desc):
+    """The keys a closed table accepts: a capability map's capabilities, or
+    a table's fields then its sub-tables."""
+    if "map" in desc:
+        return list(desc["map"])
+    return [*desc.get("fields", {}), *desc.get("tables", {})]
+
+
+def retired_fields(stack_table):
+    """`{field: {table, field, trait}}`: the fields a stack table no longer
+    reads, each with its new home and the trait that names it."""
+    return dict(stack_table.get("retired") or {})
+
+
+def stack_table_toml(stack_table, own=None, tables=None):
+    """crucible.toml text declaring the stack table's own `own` ({key:
+    value}) and each of `tables` ({sub-table name: {key: value}}) as
+    `[<table>.<name>]`; a sub-table at {} is declared empty."""
+    lines = []
+    if own:
+        lines.append(table_words(stack_table))
+        lines += [f"{toml_key(k)} = {toml_value(v)}" for k, v in own.items()]
+        lines.append("")
+    for name, body in (tables or {}).items():
+        lines.append(table_words(stack_table, name))
+        lines += [f"{toml_key(k)} = {toml_value(v)}" for k, v in body.items()]
+        lines.append("")
+    return "\n".join(lines)

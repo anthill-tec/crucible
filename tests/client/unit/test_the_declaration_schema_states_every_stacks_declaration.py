@@ -53,9 +53,19 @@ VERSION_BEFORE_THE_EDA_ERC_FIELD = 5
 # directory that may not exist yet, and a positive number). A reader of the
 # earlier version meets forms it does not know, so it is one more.
 VERSION_BEFORE_THE_EDA_PERFBOARD_VOCABULARY = 6
-# What `[eda] erc` allows: a non-empty list of paths, each naming an existing
-# `.py` file (relative to the project dir, or absolute).
-EDA_ERC_VALUES = {"list": {"min": 1, "items": {"path": {"is": "file", "suffix": ".py"}}}}
+# The schema's `version` before eda's table became a capability map and its
+# tools' tables, in the forms that state them (a sub-table under `tables`, a
+# capability `map`, the agreement `named_by`, a `retired` field naming its new
+# home, and a `closed` table). A reader of the earlier version meets forms it
+# does not know, and `[eda] erc` is retired, so it is one more.
+VERSION_BEFORE_THE_EDA_CAPABILITY_MAP = 7
+# What `[eda.skidl] scripts` allows: a non-empty list of paths, each naming an
+# existing `.py` file (relative to the project dir, or absolute).
+EDA_SKIDL_SCRIPTS_VALUES = {"list": {"min": 1,
+                                     "items": {"path": {"is": "file", "suffix": ".py"}}}}
+# The capabilities the eda map may list: `netlist` names SKiDL; `layout`
+# (Perfboard Studio) joins it with its own table.
+EDA_CAPABILITIES = {"netlist", "layout"}
 EDA_FRAMEWORKS = ["eda-pytest", "eda-gate", "eda-perfboard"]
 # The two forms the perfboard vocabulary adds: a path, relative to the project
 # dir or absolute, naming a directory that may not exist yet; and a number
@@ -123,9 +133,21 @@ class TheSchemaIsAVersionedPlainDescriptorTest(_SchemaCase):
         self.assertIs(type(version), int, f"version is {version!r}, not an integer")
         self.assertGreater(int(str(version)), VERSION_BEFORE_THE_EDA_ERC_FIELD)
 
-    def test_the_version_is_one_more_since_the_schema_learned_the_eda_perfboard_vocabulary(self):
+    def test_the_version_is_past_the_one_before_the_schema_learned_the_eda_perfboard_vocabulary(self):
+        version = self.schema.get("version")
+        self.assertIs(type(version), int, f"version is {version!r}, not an integer")
+        self.assertGreater(int(str(version)), VERSION_BEFORE_THE_EDA_PERFBOARD_VOCABULARY)
+
+    def test_the_version_is_one_more_since_the_eda_table_became_a_capability_map(self):
         self.assertEqual(self.schema.get("version"),
-                         VERSION_BEFORE_THE_EDA_PERFBOARD_VOCABULARY + 1)
+                         VERSION_BEFORE_THE_EDA_CAPABILITY_MAP + 1)
+
+    def test_the_description_states_each_form_of_the_capability_map_and_its_tables(self):
+        description = str(self.schema.get("description", ""))
+        for word in ("tables", "map", "named_by", "retired", "closed"):
+            with self.subTest(word=word):
+                self.assertTrue(f'"{word}"' in description or f"`{word}`" in description,
+                                f"the description does not name the form `{word}`")
 
     def test_the_description_states_the_optional_directory_and_the_positive_number_forms(self):
         description = str(self.schema.get("description", ""))
@@ -242,6 +264,8 @@ class EachStacksFieldsAreStatedExactlyTest(_SchemaCase):
             table = self.stacks[stack].get("stack_table")
             if table is not None:
                 walk(f"{stack}.table", table["fields"])
+                for name, sub in (table.get("tables") or {}).items():
+                    walk(f"{stack}.table.{name}", sub.get("fields") or {})
 
     def test_bun_fields_and_their_values(self):
         fields = self.entry("bun")["fields"]
@@ -461,7 +485,7 @@ class EachStackTableIsStatedTest(_SchemaCase):
         self.assertIn("eda", sorted(self.stacks))
         table = self.stacks["eda"]["stack_table"]
         self.assertEqual((table["file"], table["table"]), ("crucible.toml", "eda"))
-        self.assertEqual(set(table["fields"]), {"python", "erc"})
+        self.assertEqual(set(table["fields"]), {"python"})
         python = table["fields"]["python"]
         self.assertEqual(python["values"], {"path": {"is": "executable"}})
         self.assertIsNone(python["default"])
@@ -471,15 +495,54 @@ class EachStackTableIsStatedTest(_SchemaCase):
         self.assertEqual(table["shape"], {"table_not_a_table": "refused",
                                           "file_does_not_parse": "refused"})
 
-    def test_eda_erc_is_a_non_empty_list_of_py_files_with_no_default_and_not_required(self):
+    def eda_tables(self):
         self.assertIn("eda", sorted(self.stacks))
-        fields = self.stacks["eda"]["stack_table"]["fields"]
-        self.assertIn("erc", fields, "the eda table states no `erc` field")
-        erc = fields["erc"]
-        self.assertEqual(erc["values"], EDA_ERC_VALUES)
-        self.assertIn("default", erc, "`erc` states its default")
-        self.assertIsNone(erc["default"])
-        self.assertIs(erc["required"], False)
+        tables = self.stacks["eda"]["stack_table"].get("tables")
+        self.assertIsInstance(tables, dict, "the eda table states no `tables`")
+        return tables or {}
+
+    def test_eda_is_a_closed_table_holding_the_traits_and_skidl_tables(self):
+        table = self.stacks["eda"]["stack_table"]
+        self.assertIs(table.get("closed"), True, "the eda table is not closed")
+        tables = self.eda_tables()
+        self.assertLessEqual({"traits", "skidl"}, set(tables),
+                             f"the eda table's own tables are {sorted(tables)!r}")
+
+    def test_eda_traits_is_a_closed_capability_map_naming_skidl_for_netlist(self):
+        traits = self.eda_tables().get("traits") or {}
+        self.assertIs(traits.get("closed"), True, f"traits={traits!r}")
+        capabilities = traits.get("map")
+        self.assertIsInstance(capabilities, dict, f"traits states no map; {traits!r}")
+        capabilities = capabilities or {}
+        self.assertEqual(capabilities.get("netlist"), ["skidl"])
+        self.assertLessEqual(set(capabilities), EDA_CAPABILITIES,
+                             f"the map lists a capability the client does not honour; "
+                             f"{capabilities!r}")
+        self.assertNotIn("fields", traits)
+        self.assertIsInstance(traits.get("description"), str)
+
+    def test_eda_skidl_is_named_by_netlist_skidl_and_holds_its_scripts(self):
+        skidl = self.eda_tables().get("skidl") or {}
+        self.assertEqual(skidl.get("named_by"), {"netlist": "skidl"}, f"skidl={skidl!r}")
+        self.assertIs(skidl.get("closed"), True, f"skidl={skidl!r}")
+        fields = skidl.get("fields") or {}
+        self.assertEqual(set(fields), {"scripts"})
+        scripts = fields.get("scripts") or {}
+        self.assertEqual(scripts.get("values"), EDA_SKIDL_SCRIPTS_VALUES)
+        self.assertIn("default", scripts, "`scripts` states its default")
+        self.assertIsNone(scripts.get("default"))
+        self.assertIs(scripts.get("required"), True)
+        self.assertIsInstance(scripts.get("description"), str)
+        self.assertIsInstance(skidl.get("description"), str)
+
+    def test_eda_erc_is_retired_naming_skidl_scripts_and_the_netlist_trait(self):
+        table = self.stacks["eda"]["stack_table"]
+        self.assertNotIn("erc", table["fields"])
+        erc = (table.get("retired") or {}).get("erc") or {}
+        self.assertEqual(
+            {k: erc.get(k) for k in ("table", "field", "trait")},
+            {"table": "skidl", "field": "scripts", "trait": {"netlist": "skidl"}},
+            f"retired={table.get('retired')!r}")
         self.assertIsInstance(erc.get("description"), str)
 
     def test_rust_arduino_and_maven_have_no_stack_table(self):
