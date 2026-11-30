@@ -25,7 +25,8 @@ settings in its own table, and eda's reader refuses what it does not honour.
 - Closed tables: an unknown key in `[eda]` (`headless`, `env`) is refused
   naming the keys it accepts (`python`, `traits`, `skidl`, `perfboard`); an
   unknown key in
-  `[eda.skidl]` (`netlists`, `env`) is refused naming `scripts`.
+  `[eda.skidl]` (`netlists`, `env`) is refused naming `scripts`; an unknown
+  key in `[eda.perfboard]` itself (`foo`) is refused naming `boards`.
 - `[eda] erc` is retired: at any value, alone or beside a complete
   declaration, it is refused naming `[eda.skidl] scripts` and
   `netlist = "skidl"`.
@@ -303,6 +304,26 @@ class ALayoutTraitAndItsBoardsAgreeTest(_BoardDeclarationRead):
                 self.assertIn("eda.perfboard", detail)
                 self.assertIn("[eda.traits]", words)
                 self.assertIn(LAYOUT_TRAIT, words)
+
+
+class ThePerfboardTableRefusesAKeyItDoesNotListTest(_BoardDeclarationRead):
+    """`[eda.perfboard]` itself accepts `boards` and nothing else: any other
+    key is refused naming the table, the key and `boards`, whether or not a
+    board or the trait that names the table is declared beside it. The
+    reader refuses it, so nothing runs and nothing is posted."""
+
+    def test_a_key_other_than_boards_is_refused_naming_it_and_boards(self):
+        stray = "[eda.perfboard]\nfoo = 1\n\n"
+        for text in (f"{LAYOUT_PERFBOARD}\n{stray}{board()}",
+                     f"{LAYOUT_PERFBOARD}\n{stray}",
+                     f"{stray}{board()}"):
+            with self.subTest(text=text):
+                detail, words = self.refused(text)
+                self.assertIn("[eda.perfboard] foo", detail)
+                # Neither the faulty key nor the file counts as naming
+                # `boards`.
+                rest = words.replace("[eda.perfboard] foo", "").replace(self.toml_path, "")
+                self.assertIn("boards", rest, "the refusal names the key it accepts, boards")
 
 
 class TwoBoardsMayNotCollideTest(_BoardDeclarationRead):

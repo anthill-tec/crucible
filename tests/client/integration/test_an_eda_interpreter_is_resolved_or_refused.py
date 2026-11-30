@@ -201,33 +201,48 @@ class AProjectVenvIsNeverSubstitutedTest(_Interpreter):
              ("pre-merge-gate", ()),
              ("check", ()))
 
-    def project_with_a_venv(self, verb):
-        """A fresh copy holding `.venv/bin/python`; for `check`, it also maps
-        the netlist to one clean SKiDL script, so `check` reaches the
-        interpreter."""
+    def project_with_a_venv(self, verb, netlist=False):
+        """A fresh copy holding `.venv/bin/python`; for `check`, or when
+        `netlist`, it also maps the netlist to one clean SKiDL script, so
+        `check` (and a gate's check stage) reaches the interpreter."""
         project = EdaProject(self)
-        if verb == "check":
+        if verb == "check" or netlist:
             project.write(SKIDL_SCRIPT, CLEAN_SKIDL_SCRIPT)
             project.declare(skidl_tables(SKIDL_SCRIPT))
         venv = RecordingInterpreter(project.path(PROJECT_VENV_PYTHON))
         return project, venv
+
+    def assert_refused_never_spawning_the_venv(self, why, project, venv, result):
+        """The venv never spawned, exit 1, one `ok: false` envelope naming
+        the three sources, and nothing posted -- no run and no outcome
+        milestone."""
+        where = f"{why}; calls={venv.calls()!r} {diagnostics(result)}"
+        self.assertEqual(venv.calls(), [],
+                         f"the project's .venv/bin/python is never spawned; {where}")
+        self.assertEqual(result.returncode, 1, f"the verb is refused with exit 1; {where}")
+        axi = envelope(result.stdout)
+        self.assertIsNotNone(axi, f"one TOON envelope on stdout; {where}")
+        self.assertIs((axi or {}).get("ok"), False, where)
+        self.assertEqual(project.posts(), [], f"nothing is posted to the board; {where}")
+        words = said(axi)
+        for source in THE_THREE_SOURCES:
+            self.assertIn(source, words, f"the refusal names {source}; {where}")
 
     def test_every_verb_that_runs_the_interpreter_is_refused_and_never_spawns_the_venv(self):
         for verb, argv in self.VERBS:
             with self.subTest(verb=verb):
                 project, venv = self.project_with_a_venv(verb)
                 result = project.drive(verb, *argv)
-                where = f"{verb}; calls={venv.calls()!r} {diagnostics(result)}"
-                self.assertEqual(venv.calls(), [],
-                                 f"the project's .venv/bin/python is never spawned; {where}")
-                self.assertEqual(result.returncode, 1, f"the verb is refused with exit 1; {where}")
-                axi = envelope(result.stdout)
-                self.assertIsNotNone(axi, f"one TOON envelope on stdout; {where}")
-                self.assertIs((axi or {}).get("ok"), False, where)
-                self.assertEqual(project.posts(), [], f"nothing is posted to the board; {where}")
-                words = said(axi)
-                for source in THE_THREE_SOURCES:
-                    self.assertIn(source, words, f"the refusal names {source}; {where}")
+                self.assert_refused_never_spawning_the_venv(verb, project, venv, result)
+
+    def test_a_gate_whose_check_stage_comes_first_is_refused_and_never_spawns_the_venv(self):
+        """A gate on a project that maps `netlist = "skidl"` reaches the
+        interpreter at its check stage, before any suite: it is refused
+        there the same way, recording no outcome milestone."""
+        project, venv = self.project_with_a_venv("pre-merge-gate", netlist=True)
+        result = project.drive("pre-merge-gate")
+        self.assert_refused_never_spawning_the_venv(
+            "pre-merge-gate, netlist mapped", project, venv, result)
 
 
 class AnInterpreterThatCannotRunPytestIsRefusedTest(_Interpreter):
