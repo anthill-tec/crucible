@@ -1,8 +1,11 @@
 """A declared Perfboard Studio layout is gated from its committed results: seven
 checks, each failing on its own fault, and the results' freshness.
 
-An `eda-perfboard` entry names a `.perf` document, the results directory its
-capture wrote, and optionally a `height_limit_mm`. A tier verb that reaches it
+A project maps `layout = "perfboard"` in `[eda.traits]` and declares each
+board as a `[[eda.perfboard.boards]]` table naming a `.perf` document, the
+results directory its capture wrote, and optionally a `height_limit_mm`. Each
+board is one entry keyed `module/layout/<document stem>`, of framework
+`eda-perfboard` on the board. A tier verb that reaches it
 probes the interpreter's `crucible_gate` and then that `crucible_gate.perfboard`
 imports (absent: refused before any POST, the help naming
 `<interpreter> -m pip install --upgrade <wheel>` and
@@ -84,7 +87,8 @@ FIXTURE_RESULTS = FIXTURE_DIR / "led_board-results"
 #: Where each scratch project holds the document and its results.
 DOCUMENT = "layout/led_board.perf"
 RESULTS = "layout/led_board-results"
-KEY = "module/layout"
+#: The entry the board declares: `module/layout/<document stem>`.
+KEY = "module/layout/led_board"
 TIER = "module"
 FRAMEWORK = "eda-perfboard"
 STREAM_CODEC = "crucible-events"
@@ -157,14 +161,26 @@ class RecordingGateInterpreter:
         return [c for c in self.calls() if c["argv"][:len(INGEST_ARGV)] == INGEST_ARGV]
 
 
-def perfboard_entry(height_limit_mm: str | None = CAPTURED_LIMIT):
-    """The `module/layout` entry over the scratch project's document and
-    results; `height_limit_mm` None declares no limit."""
-    lines = [f'[targets."{KEY}"]', f'framework = "{FRAMEWORK}"',
-             f'document = "{DOCUMENT}"', f'results = "{RESULTS}"']
+#: The trait that maps the layout to Perfboard Studio.
+LAYOUT_TRAIT = '[eda.traits]\nlayout = "perfboard"\n'
+
+
+def board_table(document=DOCUMENT, results=RESULTS,
+                height_limit_mm: str | None = CAPTURED_LIMIT):
+    """One `[[eda.perfboard.boards]]` table over `document` and `results`;
+    `height_limit_mm` None declares no limit."""
+    lines = ["[[eda.perfboard.boards]]", f'document = "{document}"',
+             f'results = "{results}"']
     if height_limit_mm is not None:
         lines.append(f"height_limit_mm = {height_limit_mm}")
     return "\n".join(lines) + "\n"
+
+
+def perfboard_entry(height_limit_mm: str | None = CAPTURED_LIMIT):
+    """`layout = "perfboard"` and one board over the scratch project's
+    document and results, which declare the `module/layout/led_board`
+    entry; `height_limit_mm` None declares no limit."""
+    return f"{LAYOUT_TRAIT}\n{board_table(height_limit_mm=height_limit_mm)}"
 
 
 def lay_down(project, results=True, edit=None, perf_edit=None):
@@ -307,7 +323,8 @@ class Drive:
 class _PerfboardRunOnARealBoard(unittest.TestCase):
     """One interpreter with the gate wheel installed per class, on the
     module's real board; each case is a scratch project of its own declaring
-    only `module/layout`, driven once with `module` in `drive_all`."""
+    only its one board (`module/layout/led_board`), driven once with `module`
+    in `drive_all`."""
 
     maxDiff = 8000
     PREFIX = "eda-perfboard"
@@ -751,7 +768,7 @@ class AResultValueOfTheWrongTypeFailsTheCheckReadingItTest(_PerfboardRunOnARealB
 
 
 class AnInterpreterWithoutThePerfboardModuleIsRefusedTest(unittest.TestCase):
-    """`module` over `module/layout` with an interpreter whose `crucible_gate`
+    """`module` over the one board with an interpreter whose `crucible_gate`
     speaks this client's API version but ships no `crucible_gate.perfboard`,
     on a `RecordingBoard` of its own, through an install holding the gate
     wheel in `wheels/`."""

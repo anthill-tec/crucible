@@ -63,17 +63,22 @@ VERSION_BEFORE_THE_EDA_CAPABILITY_MAP = 7
 # existing `.py` file (relative to the project dir, or absolute).
 EDA_SKIDL_SCRIPTS_VALUES = {"list": {"min": 1,
                                      "items": {"path": {"is": "file", "suffix": ".py"}}}}
-# The capabilities the eda map may list: `netlist` names SKiDL; `layout`
-# (Perfboard Studio) joins it with its own table.
+# The capability map: `netlist` names SKiDL and `layout` Perfboard Studio,
+# each with its own table.
 EDA_CAPABILITIES = {"netlist", "layout"}
+EDA_MAP = {"netlist": ["skidl"], "layout": ["perfboard"]}
+# eda's reserved frameworks: the two a `[targets]` entry may name, and the
+# retired `eda-perfboard`, kept reserved so every other reader skips it.
 EDA_FRAMEWORKS = ["eda-pytest", "eda-gate", "eda-perfboard"]
+EDA_TARGET_FRAMEWORKS = ["eda-pytest", "eda-gate"]
+RETIRED_PERFBOARD = "eda-perfboard"
 # The two forms the perfboard vocabulary adds: a path, relative to the project
 # dir or absolute, naming a directory that may not exist yet; and a number
 # greater than zero.
 OPTIONAL_DIRECTORY_FORM = {"path": {"is": "directory", "exists": "optional"}}
 POSITIVE_NUMBER_FORM = {"number": {"above": 0}}
-# An `eda-perfboard` entry's own fields and what each allows: the `.perf`
-# document, the results directory and the optional height limit.
+# A board's fields (`[[eda.perfboard.boards]]`) and what each allows: the
+# `.perf` document, the results directory and the optional height limit.
 PERFBOARD_VALUES = {
     "document": {"path": {"is": "file", "suffix": ".perf"}},
     "results": OPTIONAL_DIRECTORY_FORM,
@@ -144,7 +149,7 @@ class TheSchemaIsAVersionedPlainDescriptorTest(_SchemaCase):
 
     def test_the_description_states_each_form_of_the_capability_map_and_its_tables(self):
         description = str(self.schema.get("description", ""))
-        for word in ("tables", "map", "named_by", "retired", "closed"):
+        for word in ("tables", "map", "named_by", "retired", "closed", "array"):
             with self.subTest(word=word):
                 self.assertTrue(f'"{word}"' in description or f"`{word}`" in description,
                                 f"the description does not name the form `{word}`")
@@ -313,12 +318,11 @@ class EachStacksFieldsAreStatedExactlyTest(_SchemaCase):
         self.assertIs(fields["framework"]["required"], True)
         self.assertIs(fields["console"]["required"], True)
 
-    def test_eda_fields_are_framework_paths_script_stream_and_the_perfboard_fields(self):
+    def test_eda_fields_are_framework_paths_script_and_stream(self):
         self.assertIn("eda", sorted(self.stacks))
         fields = self.entry("eda")["fields"]
-        self.assertEqual(set(fields), {"framework", "paths", "script", "stream",
-                                       "document", "results", "height_limit_mm"})
-        self.assertEqual(fields["framework"]["values"], EDA_FRAMEWORKS)
+        self.assertEqual(set(fields), {"framework", "paths", "script", "stream"})
+        self.assertEqual(fields["framework"]["values"], EDA_TARGET_FRAMEWORKS)
         self.assertIsNone(fields["framework"]["default"])
         self.assertIs(fields["framework"]["required"], True)
         self.assertEqual(fields["paths"]["values"],
@@ -342,7 +346,7 @@ class EachStacksFieldsAreStatedExactlyTest(_SchemaCase):
 
     def test_eda_states_a_rule_for_each_of_its_frameworks(self):
         when = self.field("eda", "framework").get("when") or {}
-        self.assertEqual(sorted(when), sorted(EDA_FRAMEWORKS))
+        self.assertEqual(sorted(when), sorted(EDA_TARGET_FRAMEWORKS))
 
         def forbidden(rule):
             return sorted([*rule.get("excludes", []), *rule.get("refused", [])])
@@ -354,41 +358,30 @@ class EachStacksFieldsAreStatedExactlyTest(_SchemaCase):
         self.assertEqual(forbidden(when["eda-gate"]),
                          ["console", "coverage", "document", "height_limit_mm", "junit",
                           "paths", "results"])
-        self.assertEqual(when["eda-perfboard"].get("requires"),
-                         {"document": True, "results": True})
-        self.assertEqual(forbidden(when["eda-perfboard"]),
-                         ["console", "coverage", "junit", "paths", "script", "stream"])
         for framework, rule in when.items():
             with self.subTest(framework=framework):
                 self.assertEqual(set(rule) - {"requires", "excludes", "refused"}, set())
 
-    def test_eda_perfboards_fields_are_a_perf_document_a_results_directory_and_a_height_limit(self):
-        fields = self.entry("eda")["fields"]
-        for name, values in PERFBOARD_VALUES.items():
-            with self.subTest(field=name):
-                self.assertIn(name, fields, f"the eda entry lists no `{name}` field")
-                self.assertEqual(fields[name]["values"], values)
-                self.assertIn("default", fields[name], f"`{name}` states its default")
-                self.assertIsNone(fields[name]["default"])
-                # `document` and `results` are required by eda-perfboard's
-                # rule, never by the field alone; the height limit is optional.
-                self.assertIs(fields[name]["required"], False)
-                self.assertIsInstance(fields[name].get("description"), str)
-                self.assertNotIn("fields", fields[name])
-
-    def test_eda_perfboards_rule_excludes_the_listed_fields_and_refuses_the_unlisted(self):
+    def test_a_board_field_beside_eda_pytest_or_eda_gate_is_refused_as_unlisted(self):
         when = self.field("eda", "framework").get("when") or {}
-        self.assertIn("eda-perfboard", when, "the framework field states no eda-perfboard rule")
-        rule = when["eda-perfboard"]
-        # `excludes` names listed fields, `refused` unlisted ones.
-        self.assertEqual(sorted(rule.get("excludes", [])), ["paths", "script", "stream"])
-        self.assertEqual(sorted(rule.get("refused", [])), ["console", "coverage", "junit"])
+        # The board's fields are no longer the entry's: each pytest and gate
+        # rule `refused` them, as fields the entry does not list.
         for framework in ("eda-pytest", "eda-gate"):
             with self.subTest(framework=framework):
-                excludes = when[framework].get("excludes", [])
+                refused = when.get(framework, {}).get("refused", [])
                 for name in PERFBOARD_VALUES:
-                    self.assertIn(name, excludes,
-                                  f"{framework}'s rule does not exclude `{name}`")
+                    self.assertIn(name, refused,
+                                  f"{framework}'s rule does not refuse `{name}`")
+
+    def test_the_eda_perfboard_framework_is_retired_naming_the_boards_and_the_layout_trait(self):
+        framework = self.field("eda", "framework")
+        self.assertNotIn(RETIRED_PERFBOARD, framework["values"])
+        retired = (framework.get("retired") or {}).get(RETIRED_PERFBOARD) or {}
+        self.assertEqual({k: retired.get(k) for k in ("table", "trait")},
+                         {"table": "perfboard", "trait": {"layout": "perfboard"}},
+                         f"retired={framework.get('retired')!r}")
+        self.assertIsInstance(retired.get("description"), str)
+        self.assertIn("[[eda.perfboard.boards]]", str(retired.get("description")))
 
     def test_eda_skips_a_frameworkless_entry_and_refuses_no_field(self):
         self.assertIn("eda", sorted(self.stacks))
@@ -501,12 +494,43 @@ class EachStackTableIsStatedTest(_SchemaCase):
         self.assertIsInstance(tables, dict, "the eda table states no `tables`")
         return tables or {}
 
-    def test_eda_is_a_closed_table_holding_the_traits_and_skidl_tables(self):
+    def test_eda_is_a_closed_table_holding_the_traits_skidl_and_perfboard_tables(self):
         table = self.stacks["eda"]["stack_table"]
         self.assertIs(table.get("closed"), True, "the eda table is not closed")
         tables = self.eda_tables()
-        self.assertLessEqual({"traits", "skidl"}, set(tables),
-                             f"the eda table's own tables are {sorted(tables)!r}")
+        self.assertEqual(set(tables), {"traits", "skidl", "perfboard"},
+                         f"the eda table's own tables are {sorted(tables)!r}")
+
+    def test_eda_traits_maps_netlist_to_skidl_and_layout_to_perfboard(self):
+        traits = self.eda_tables().get("traits") or {}
+        self.assertEqual(traits.get("map"), EDA_MAP, f"traits={traits!r}")
+        self.assertEqual(list(traits.get("map") or {}), ["netlist", "layout"],
+                         "the vocabulary is stated netlist first, then layout")
+
+    def test_eda_perfboard_is_an_array_of_boards_named_by_layout_perfboard(self):
+        perfboard = self.eda_tables().get("perfboard") or {}
+        self.assertEqual(perfboard.get("named_by"), {"layout": "perfboard"},
+                         f"perfboard={perfboard!r}")
+        self.assertEqual(perfboard.get("array"), "boards", f"perfboard={perfboard!r}")
+        self.assertIs(perfboard.get("closed"), True, f"perfboard={perfboard!r}")
+        self.assertIsInstance(perfboard.get("description"), str)
+        fields = perfboard.get("fields") or {}
+        self.assertEqual(list(fields), list(PERFBOARD_VALUES))
+        for name, values in PERFBOARD_VALUES.items():
+            with self.subTest(field=name):
+                desc = fields.get(name) or {}
+                self.assertEqual(desc.get("values"), values)
+                self.assertIn("default", desc, f"`{name}` states its default")
+                self.assertIsNone(desc.get("default"))
+                # A board needs its document and its results; the height
+                # limit is optional.
+                self.assertIs(desc.get("required"), name != "height_limit_mm")
+                self.assertIsInstance(desc.get("description"), str)
+
+    def test_the_description_states_how_an_array_of_tables_is_written(self):
+        description = str(self.schema.get("description", ""))
+        self.assertIn("[[", description,
+                      "the description does not say an array of tables is written [[...]]")
 
     def test_eda_traits_is_a_closed_capability_map_naming_skidl_for_netlist(self):
         traits = self.eda_tables().get("traits") or {}
@@ -595,13 +619,16 @@ class TheReservedFrameworksAndTheSkipRuleAreStatedTest(_SchemaCase):
     def test_eda_reserves_eda_pytest_eda_gate_and_eda_perfboard(self):
         self.assertEqual(self.schema["reserved_frameworks"].get("eda"), EDA_FRAMEWORKS)
 
-    def test_each_targets_stacks_framework_values_are_its_reserved_frameworks(self):
+    def test_each_targets_stacks_framework_values_and_retired_values_are_its_reserved(self):
         reserved = self.schema["reserved_frameworks"]
         for stack in ("bun", "rust", "arduino", "maven", "eda"):
             with self.subTest(stack=stack):
                 self.assertIn(stack, sorted(self.stacks))
-                self.assertEqual(sorted(self.field(stack, "framework")["values"]),
+                framework = self.field(stack, "framework")
+                self.assertEqual(sorted([*framework["values"], *(framework.get("retired") or {})]),
                                  sorted(reserved[stack]))
+        self.assertEqual(sorted(self.field("eda", "framework").get("retired") or {}),
+                         [RETIRED_PERFBOARD])
 
     def test_the_targets_readers_skip_and_bun_refuses_another_stacks_framework(self):
         skip = self.schema["skip_rule"]

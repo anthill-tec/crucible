@@ -81,7 +81,15 @@ A sub-table descriptor carries `closed`, and either `map` (a capability map:
 `{<capability>: [<tool>, ...]}`, its keys the capabilities and each value one
 of its tools) or `fields` (as a stack table's), and optionally `named_by`
 (`{<capability>: <tool>}`, the agreement: the table is declared exactly when
-the map names that pair).
+the map names that pair). A sub-table with `array` (`"boards"`) is an array
+of tables: written `[[<table>.<name>.<array>]]` once per element, each
+element holding the sub-table's `fields`; `closed` closes each element, and
+the table is declared empty when it holds no element.
+
+An entry's `framework` field may carry `retired` (`{<value>: {table,
+trait}}`): a framework the stack no longer reads from `[targets]`, still
+reserved so every other reader skips it, refused naming its new home (the
+sub-table `table`) and the trait (`{<capability>: <tool>}`) to add.
 """
 
 import itertools
@@ -849,16 +857,41 @@ def required_fields(desc):
     return [name for name, sub in desc.get("fields", {}).items() if sub.get("required")]
 
 
-def complete_table(desc, project_dir=None):
-    """A sub-table holding every field it requires at its first allowed
-    value."""
+def complete_element(desc, project_dir=None):
+    """One table (or one element of an array of tables) holding every field
+    it requires at its first allowed value."""
     return {name: sample_values(desc["fields"][name], project_dir)[0]
             for name in required_fields(desc)}
 
 
+def complete_table(desc, project_dir=None):
+    """A sub-table holding every field it requires at its first allowed
+    value; an array of tables holds one such element."""
+    element = complete_element(desc, project_dir)
+    if desc.get("array"):
+        return {desc["array"]: [element]}
+    return element
+
+
+def array_words(stack_table, name, desc):
+    """How crucible.toml writes one element of an array of tables:
+    `[[eda.perfboard.boards]]`."""
+    return "[" + table_words(stack_table, name, desc["array"]) + "]"
+
+
+def declare_words(stack_table, name, desc):
+    """What a refusal names for a trait whose table is missing or empty: the
+    array of tables to declare (`[[eda.perfboard.boards]]`), or the table's
+    first required field (`[eda.skidl] scripts`)."""
+    if desc.get("array"):
+        return array_words(stack_table, name, desc)
+    return f"{table_words(stack_table, name)} {required_fields(desc)[0]}"
+
+
 def accepted_keys(desc):
     """The keys a closed table accepts: a capability map's capabilities, or
-    a table's fields then its sub-tables."""
+    a table's fields then its sub-tables (an array of tables: each element's
+    fields)."""
     if "map" in desc:
         return list(desc["map"])
     return [*desc.get("fields", {}), *desc.get("tables", {})]
@@ -870,17 +903,40 @@ def retired_fields(stack_table):
     return dict(stack_table.get("retired") or {})
 
 
+def retired_frameworks(entry_desc):
+    """`{framework: {table, trait}}`: the frameworks an entry's `framework`
+    field no longer reads, each with its new home and the trait that names
+    it ({} when it states none)."""
+    framework = (entry_desc or {}).get("fields", {}).get("framework") or {}
+    return dict(framework.get("retired") or {})
+
+
+def _is_table_array(value):
+    return (isinstance(value, list) and bool(value)
+            and all(isinstance(item, dict) for item in value))
+
+
 def stack_table_toml(stack_table, own=None, tables=None):
     """crucible.toml text declaring the stack table's own `own` ({key:
     value}) and each of `tables` ({sub-table name: {key: value}}) as
-    `[<table>.<name>]`; a sub-table at {} is declared empty."""
+    `[<table>.<name>]`; a sub-table at {} is declared empty. A value that is
+    a non-empty list of tables is written as an array of tables, one
+    `[[<table>.<name>.<key>]]` per element."""
     lines = []
     if own:
         lines.append(table_words(stack_table))
         lines += [f"{toml_key(k)} = {toml_value(v)}" for k, v in own.items()]
         lines.append("")
     for name, body in (tables or {}).items():
-        lines.append(table_words(stack_table, name))
-        lines += [f"{toml_key(k)} = {toml_value(v)}" for k, v in body.items()]
-        lines.append("")
+        plain = {k: v for k, v in body.items() if not _is_table_array(v)}
+        arrays = {k: v for k, v in body.items() if _is_table_array(v)}
+        if plain or not arrays:
+            lines.append(table_words(stack_table, name))
+            lines += [f"{toml_key(k)} = {toml_value(v)}" for k, v in plain.items()]
+            lines.append("")
+        for key, elements in arrays.items():
+            for element in elements:
+                lines.append("[" + table_words(stack_table, name, key) + "]")
+                lines += [f"{toml_key(k)} = {toml_value(v)}" for k, v in element.items()]
+                lines.append("")
     return "\n".join(lines)
