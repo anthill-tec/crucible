@@ -2387,8 +2387,10 @@ _KICAD_CLEAN_EXIT = 0
 _KICAD_VIOLATIONS_EXIT = 5
 # The compile format a failing kicad-cli check is filed in.
 _KICAD_FORMAT = "kicad"
-# What marks a wx debug line in kicad-cli's output, never filed.
-_WX_DEBUG_MARK = "Debug:"
+# A wx debug line in kicad-cli's output, never filed: `Debug: ` at the start
+# of the line, after wx's optional timestamp (`09:18:05 AM IST: `). The
+# board's kicad codec drops the same lines by the same rule.
+_WX_DEBUG_LINE = re.compile(r"^(?:\d{1,2}:\d{2}:\d{2}[^:]*: )?Debug: ")
 
 #: The next steps after `drc`: on a pass, and on a failure.
 _DRC_PASSED_HELP = ["regression --agent <agentId>", "status"]
@@ -2415,7 +2417,7 @@ def _kicad_failure_text(command, exit_code, declared, output):
     line naming the command, its exit and the file, then its captured
     output with every wx debug line dropped."""
     kept = [line for line in output.splitlines()
-            if _WX_DEBUG_MARK not in line]
+            if not _WX_DEBUG_LINE.match(line)]
     return "\n".join([f"{KICAD_CLI} {command} exited {exit_code} on "
                       f"{declared} (error)", *kept])
 
