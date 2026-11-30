@@ -17,6 +17,7 @@ cathode on `GND`). Every part carries `tag=`, so its `tstamps` are stable from r
 | `led_board-a-minute-later.net` | the same script, run again 65 s later (04:14) | only the header's `(date "…")` line |
 | `led_board-comment-edit.net` | the script with one comment line added at its top, which moves every part's line | the `(date "…")` line and each part's `(field (name "SKiDL Line") "led_board.py:N")` (`D1` 7 → 8, `R1` 6 → 7) |
 | `led_board-changed-circuit.net` | the script with `R1`'s value `1k` → `2k2` and a second resistor `R2` (470, connected to nothing) | the `(date "…")` line, `R1`'s value, and a third component `R2`; the nets are the same |
+| `led_board-rewired.net` | the rewiring script below (04:57) | `R2` (470) in series between `R1` and the LED: `MID` is `R1.2`, `R2.1`, and a new net `LED_A` is `R2.2` and the LED's anode; the nets differ |
 
 So the first three hold one circuit (the same components, values, footprints, library parts and nets) and differ
 only in what SKiDL writes about the run; the fourth holds another circuit.
@@ -69,4 +70,34 @@ diff "$O/led_board.net" "$O/led_board-comment-edit.net" | head -20 || true
 ```
 
 The script's last comment says "in series", but `R2` and `GND2` are never connected, so SKiDL writes `R2` as a
-component on no net and leaves the empty `GND2` out of `nets`.
+component on no net and leaves the empty `GND2` out of `nets`. So `led_board-changed-circuit.net` changes the
+component set, never the nets.
+
+## The rewired netlist
+
+`led_board-rewired.net` is the one whose **nets** differ from `led_board.net`: `R2` really sits in series between
+`R1` and the LED. It was captured by the orchestrator, by hand, the same way (SKiDL 3.0.0 in `$M/venv`, KiCad 8 tool,
+`KICAD8_SYMBOL_DIR=/usr/share/kicad/symbols`), and copied here byte for byte. The script, run as
+`python led_board.py <out>/led_board-rewired.net` in a scratch dir:
+
+```python
+import sys
+from skidl import Part, Net, generate_netlist, set_default_tool, KICAD8
+
+set_default_tool(KICAD8)
+vcc, gnd, mid = Net("VCC"), Net("GND"), Net("MID")
+r1 = Part("Device", "R", value="1k", footprint="Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal", tag="r1")
+d1 = Part("Device", "LED", value="red", footprint="LED_THT:LED_D5.0mm", tag="d1")
+r2 = Part("Device", "R", value="470", footprint="Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal", tag="r2")
+led_a = Net("LED_A")
+vcc += r1[1]
+mid += r1[2], r2[1]
+led_a += r2[2], d1["A"]
+gnd += d1["K"]
+generate_netlist(file_=sys.argv[1])
+```
+
+Imported by the real Perfboard Studio 0.23.0 into `tests/fixtures/perfboard/led_board_from_netlist.perf` (made from
+`led_board.net`), it changes the document's nets from `GND` {D1.2}, `MID` {D1.1, R1.2}, `VCC` {R1.1} to `GND` {D1.2},
+`LED_A` {D1.1, R2.2}, `MID` {R1.2, R2.1}, `VCC` {R1.1} (Perfboard Studio numbers the LED's pins its own way: anode 1,
+cathode 2), and answers `missing_components: ["R2"]`.

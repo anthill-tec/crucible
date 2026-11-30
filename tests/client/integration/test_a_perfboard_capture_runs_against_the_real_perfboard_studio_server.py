@@ -57,7 +57,7 @@ PERFBOARD_STUDIO_VERSION = "0.23.0"
 
 FIXTURE = REPO_ROOT / "tests" / "fixtures" / "perfboard" / "led_board.perf"
 
-RESULT_FORMAT = "crucible-perfboard-result/1"
+RESULT_FORMAT = "crucible-perfboard-result/2"
 
 CAPTURED_TOOLS = ("open_document", "run_lvs", "run_drc", "run_erc", "check_heights")
 
@@ -222,6 +222,10 @@ class APerfboardCaptureRunsAgainstTheRealPerfboardStudioServerTest(unittest.Test
                 self.assertEqual(written["document"], DOCUMENT)
                 self.assertEqual(written["document_sha256"], digest)
                 self.assertEqual(written["captured_by"], AGENT)
+                self.assertIn("netlist", written)
+                self.assertIsNone(written["netlist"])
+                self.assertIn("netlist_digest", written)
+                self.assertIsNone(written["netlist_digest"])
 
     def test_open_document_opened_the_scratch_copy_and_answered_ok(self):
         written = self.written("open_document")
@@ -292,6 +296,180 @@ class APerfboardCaptureRunsAgainstTheRealPerfboardStudioServerTest(unittest.Test
         tree = sorted(str(path.relative_to(self.project)) for path in self.project.rglob("*"))
         self.assertEqual(tree, sorted(["boards", DOCUMENT, RESULTS]
                                       + [f"{RESULTS}/{tool}.json" for tool in CAPTURED_TOOLS]))
+
+
+#: The board whose nets came from the real `import_netlist` of `led_board.net`
+#: (see `tests/fixtures/perfboard/README.md`).
+NETLIST_BOARD_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "perfboard" / "led_board_from_netlist.perf"
+
+NETLIST_FIXTURES = REPO_ROOT / "tests" / "fixtures" / "skidl-netlists"
+
+NETLIST_DOCUMENT = "layout/led_board_from_netlist.perf"
+
+#: Each capture's netlist, by what it is to the board: the one it was made
+#: from; one with the same nets but another component set (R1's value and a
+#: second resistor on no net); and one rewired (R2 in series, so `MID` has
+#: other pins and `LED_A` is new).
+NETLIST_CAPTURES = {
+    "matching": "netlists/led_board.net",
+    "changed components": "netlists/led_board-changed-circuit.net",
+    "rewired": "netlists/led_board-rewired.net",
+}
+
+IMPORT_FILE = "netlist_import.json"
+
+
+class ACaptureWithANetlistComparesTheRealServersNetsBeforeAndAfterTheImportTest(
+        unittest.TestCase):
+    """Three captures of the board made from `led_board.net`, each with
+    `--netlist`, against the real server: each writes `netlist_import.json`
+    from Perfboard Studio's own nets before and after the import, and none
+    saves the document."""
+
+    maxDiff = 8000
+
+    @classmethod
+    def setUpClass(cls):
+        server = _find_real_server()
+        if server is None:
+            raise unittest.SkipTest(
+                f"no real {SERVER_NAME} installed: looked for an executable at "
+                f"{[str(path) for path in _server_candidates()]}; the real-server capture "
+                f"needs Perfboard Studio {PERFBOARD_STUDIO_VERSION} installed as a uv tool")
+        cls.real_server = server
+        cls.fixture_digest_before = _sha256(NETLIST_BOARD_FIXTURE)
+        cls.tmp = Path(tempfile.mkdtemp(prefix="perfboard-real-netlist-capture-"))
+        try:
+            cls._capture_each()
+        except BaseException:
+            shutil.rmtree(cls.tmp, ignore_errors=True)
+            raise
+
+    @classmethod
+    def _capture_each(cls):
+        cls.project = cls.tmp / "project"
+        cls.document = cls.project / NETLIST_DOCUMENT
+        cls.document.parent.mkdir(parents=True)
+        shutil.copyfile(NETLIST_BOARD_FIXTURE, cls.document)
+        cls.document_bytes = cls.document.read_bytes()
+        (cls.project / "netlists").mkdir()
+        for netlist in NETLIST_CAPTURES.values():
+            shutil.copyfile(NETLIST_FIXTURES / Path(netlist).name, cls.project / netlist)
+
+        interpreter_dir = cls.tmp / "interpreter"
+        interpreter_dir.mkdir()
+        interpreter = interpreter_dir / "python"
+        interpreter.symlink_to(sys.executable)
+        launcher_dir = cls.tmp / "launcher-bin"
+        launcher_dir.mkdir()
+        launcher = launcher_dir / SERVER_NAME
+        launcher.write_text(f"#!/bin/sh\nexec {shlex.quote(str(cls.real_server))} \"$@\"\n",
+                            encoding="utf-8")
+        launcher.chmod(0o755)
+        home = cls.tmp / "home"
+        child_tmp = cls.tmp / "child-tmp"
+        for directory in (home, child_tmp):
+            directory.mkdir()
+        environ = {
+            "PATH": str(launcher_dir),
+            "PYTHONPATH": str(PACKAGE_ROOT),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "HOME": str(home),
+            "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_CACHE_HOME": str(home / ".cache"),
+            "XDG_DATA_HOME": str(home / ".local" / "share"),
+            "MPLCONFIGDIR": str(home / ".config" / "matplotlib"),
+            "TMPDIR": str(child_tmp),
+        }
+        cls.completed = {}
+        cls.results = {}
+        for case, netlist in NETLIST_CAPTURES.items():
+            results = f"layout/{Path(netlist).stem}-results"
+            cls.results[case] = cls.project / results
+            cls.completed[case] = subprocess.run(
+                [str(interpreter), "-m", MODULE, "capture", NETLIST_DOCUMENT, results,
+                 "--netlist", netlist, "--agent", AGENT],
+                cwd=cls.project, env=environ, capture_output=True, text=True,
+                timeout=CHILD_TIMEOUT_SECONDS, check=False)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    # -- helpers ------------------------------------------------------------
+
+    def require_capture(self, case):
+        completed = self.completed[case]
+        self.assertEqual(
+            completed.returncode, 0,
+            f"the {case} capture against the real server exited {completed.returncode}\n"
+            f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}")
+
+    def written(self, case, name):
+        self.require_capture(case)
+        path = self.results[case] / name
+        self.assertTrue(path.is_file(), f"no {name} in {self.results[case]}")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def comparison(self, case):
+        written = self.written(case, IMPORT_FILE)
+        result = written["result"]
+        self.assertEqual(set(result), {"matches", "missing", "extra", "changed"}, result)
+        return result
+
+    @staticmethod
+    def names(entries):
+        return sorted(str(entry.get("name")) if isinstance(entry, dict) else str(entry)
+                      for entry in entries)
+
+    # -- the comparison --------------------------------------------------------
+
+    def test_the_netlist_the_board_was_made_from_records_a_match(self):
+        self.assertEqual(self.comparison("matching"),
+                         {"matches": True, "missing": [], "extra": [], "changed": []})
+
+    def test_a_rewired_netlist_records_no_match_naming_the_nets_it_rewires(self):
+        result = self.comparison("rewired")
+        self.assertIs(result["matches"], False, result)
+        # The board's MID is D1.1 and R1.2; the rewired netlist's MID is R1.2
+        # and R2.1, and its LED_A (D1.1, R2.2) the board does not have.
+        self.assertEqual(self.names(result["changed"]), ["MID"], result)
+        self.assertEqual(self.names(result["missing"] + result["extra"]), ["LED_A"], result)
+
+    def test_a_netlist_with_other_components_but_the_same_nets_matches_under_another_digest(self):
+        self.assertEqual(self.comparison("changed components"),
+                         {"matches": True, "missing": [], "extra": [], "changed": []})
+        matching = self.written("matching", IMPORT_FILE)
+        changed = self.written("changed components", IMPORT_FILE)
+        self.assertRegex(matching["netlist_digest"], r"^[0-9a-f]{64}$")
+        self.assertRegex(changed["netlist_digest"], r"^[0-9a-f]{64}$")
+        self.assertNotEqual(changed["netlist_digest"], matching["netlist_digest"])
+
+    # -- the provenance -------------------------------------------------------
+
+    def test_every_file_of_each_capture_names_its_netlist_under_format_two(self):
+        for case, netlist in NETLIST_CAPTURES.items():
+            self.require_capture(case)
+            names = sorted(os.listdir(self.results[case]))
+            self.assertEqual(names, sorted([*(f"{tool}.json" for tool in CAPTURED_TOOLS),
+                                            IMPORT_FILE]))
+            digests = set()
+            for name in names:
+                with self.subTest(case=case, file=name):
+                    written = self.written(case, name)
+                    self.assertEqual(written["format"], RESULT_FORMAT)
+                    self.assertEqual(written["document"], NETLIST_DOCUMENT)
+                    self.assertEqual(written["netlist"], netlist)
+                    digests.add(written["netlist_digest"])
+            self.assertEqual(len(digests), 1, f"the {case} capture's files disagree: {digests}")
+
+    # -- never saved -----------------------------------------------------------
+
+    def test_the_board_and_the_committed_fixture_are_unchanged_after_every_capture(self):
+        for case in NETLIST_CAPTURES:
+            self.require_capture(case)
+        self.assertEqual(self.document.read_bytes(), self.document_bytes)
+        self.assertEqual(_sha256(NETLIST_BOARD_FIXTURE), self.fixture_digest_before)
 
 
 if __name__ == "__main__":

@@ -38,6 +38,8 @@ The config (a JSON file, rewritten by a test between runs) holds:
 - `protocol_version`: when set, answered whatever the client asked for (an
   incompatible answer);
 - `tools`: per tool name, `{"result": {...}}` (answered as a dict return),
+  `{"results": [{...}, {...}]}` (the first call answered with the first,
+  the next with the next, the last repeated once they run out),
   `{"result": {...}, "structured": false}` (answered as text content only, the
   way a server without structured output answers), `{"error": "message"}`
   (answered as a raising tool), `{"exit": 3}` (the server exits with that
@@ -52,6 +54,16 @@ The config (a JSON file, rewritten by a test between runs) holds:
 - `grandchild_holds_stdout_s`: when set, the server starts a grandchild that
   holds the server's stdout open for that many seconds, so the client's end
   of the pipe sees no end of file when the server itself exits.
+
+The netlist tools answer in Perfboard Studio 0.23.0's shapes too: `get_nets`
+returns a list, which the SDK answers wrapped as `{"result": [<net>, ...]}`,
+each net `{id, name, net_class, pins: ["REF.PIN", ...], current_a,
+voltage_v}`; `import_netlist(path)` answers `{ok, description, nets, ...}`.
+`save_document` behaves as the real one does: it writes the open document
+back (here, `SAVED_DOCUMENT_BYTES` to the path it is given, else the path
+`open_document` opened, relative to the server's working dir) and logs a
+`{"event": "saved", "path": ...}` line, so a test sees both that it was
+called and what it did to the file.
 
 The log (newline-delimited JSON) holds one `{"event": "start", pid, cwd, env}`
 line when the server starts, a `{"event": "grandchild", "pid": ...}` line
@@ -125,7 +137,23 @@ DEFAULT_RESULTS = {
         "unknown_footprints": [],
     },
     "set_height_limit": {"ok": True, "height_limit_mm": 21.6},
+    "get_nets": {"result": [
+        {"id": "net-1", "name": "GND", "net_class": "ground", "pins": ["D1.2"],
+         "current_a": None, "voltage_v": None},
+        {"id": "net-2", "name": "MID", "net_class": "signal", "pins": ["D1.1", "R1.2"],
+         "current_a": None, "voltage_v": None},
+        {"id": "net-3", "name": "VCC", "net_class": "power", "pins": ["R1.1"],
+         "current_a": None, "voltage_v": None},
+    ]},
+    "import_netlist": {
+        "ok": True, "description": "Import netlist (3 nets)", "undo_depth": 1, "nets": 3,
+        "warnings": [], "notes": {}, "suggested_parts": [], "missing_components": [],
+    },
+    "save_document": {"ok": True, "saved": "boards/main.perf", "bytes": 19},
 }
+
+#: What the stub's `save_document` writes over the document it saves.
+SAVED_DOCUMENT_BYTES = b"saved by the stub\n"
 
 #: What `tools/list` lists: the tools above with Perfboard Studio 0.23.0's arguments.
 TOOL_INPUT_SCHEMAS = {
@@ -138,6 +166,14 @@ TOOL_INPUT_SCHEMAS = {
     "set_height_limit": {"type": "object",
                          "properties": {"height_limit_mm": {"anyOf": [{"type": "number"},
                                                                       {"type": "null"}]}}},
+    "get_nets": {"type": "object", "properties": {}},
+    "import_netlist": {"type": "object",
+                       "properties": {"path": {"type": "string"},
+                                      "place_missing": {"type": "boolean", "default": False}},
+                       "required": ["path"]},
+    "save_document": {"type": "object",
+                      "properties": {"path": {"anyOf": [{"type": "string"}, {"type": "null"}],
+                                               "default": None}}},
 }
 
 
@@ -226,6 +262,11 @@ def saw_eof(log_path):
     return any(entry.get("event") == "eof" for entry in read_log(log_path))
 
 
+def saved_paths(log_path):
+    """The path of each document the stub's `save_document` wrote, in order."""
+    return [entry["path"] for entry in read_log(log_path) if entry.get("event") == "saved"]
+
+
 # -- the server's side --------------------------------------------------------
 
 def _log(log_file, entry):
@@ -271,9 +312,25 @@ def _initialize(params, config):
     }, None
 
 
-def _call_tool(params, config):
+#: How many times each tool has been called in this server process.
+_CALL_COUNTS = {}
+
+#: The path `open_document` last opened, as it was given.
+_OPENED = {}
+
+
+def _save(log_file, arguments):
+    """Write over the document `save_document` names, as the real one does."""
+    path = (arguments or {}).get("path") or _OPENED.get("path")
+    if path:
+        Path(path).write_bytes(SAVED_DOCUMENT_BYTES)
+    _log(log_file, {"event": "saved", "path": path})
+
+
+def _call_tool(params, config, log_file=None):
     """The answer to one `tools/call`, or None for a tool set to stall."""
     name = (params or {}).get("name")
+    arguments = (params or {}).get("arguments")
     behaviour = config["tools"].get(name)
     if behaviour is None:
         return _text_result(f"Unknown tool: {name}", is_error=True)
@@ -284,7 +341,17 @@ def _call_tool(params, config):
         return None
     if "error" in behaviour:
         return _text_result(f"Error executing tool {name}: {behaviour['error']}", is_error=True)
-    result = behaviour["result"]
+    if name == "open_document":
+        _OPENED["path"] = (arguments or {}).get("path")
+    if name == "save_document" and log_file is not None:
+        _save(log_file, arguments)
+    calls_before = _CALL_COUNTS.get(name, 0)
+    _CALL_COUNTS[name] = calls_before + 1
+    if "results" in behaviour:
+        answers = behaviour["results"]
+        result = answers[min(calls_before, len(answers) - 1)]
+    else:
+        result = behaviour["result"]
     if behaviour.get("structured", True) is False:
         return _text_result(json.dumps(result, indent=2))
     return _text_result(json.dumps(result, indent=2), structured=result)
@@ -333,7 +400,7 @@ def main(config_path, log_path):
             if method == "initialize":
                 result, error = _initialize(message.get("params"), config)
             elif method == "tools/call":
-                result, error = _call_tool(message.get("params"), config), None
+                result, error = _call_tool(message.get("params"), config, log_file), None
                 if result is None:
                     stalled = True
                     continue

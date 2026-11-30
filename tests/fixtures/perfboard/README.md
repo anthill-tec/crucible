@@ -81,3 +81,45 @@ An entry over this board passes every check when it declares `height_limit_mm = 
 no limit at all. Tests never edit these files: a fault case edits a copy in a temp dir.
 If `led_board.perf` is ever re-made, re-capture these too, or every check reads them as
 stale.
+
+## The board made from a netlist
+
+`led_board_from_netlist.perf` is a board whose nets came from the real `import_netlist` of
+`tests/fixtures/skidl-netlists/led_board.net` (a 1k resistor `R1` and a red LED `D1`). The
+file is the server's own output, saved by its `save_document` and copied here byte for
+byte; nobody edited it.
+
+It was made once with the real Perfboard Studio **0.23.0** MCP server
+(`perfboard-studio-mcp` from the uv tool, `serverInfo` `{"name": "perfboard-studio",
+"version": "0.23.0"}`), headless (`QT_QPA_PLATFORM=offscreen`, no `DISPLAY` or
+`WAYLAND_DISPLAY`). It ran over stdio in a scratch dir that held a copy of `led_board.net`.
+After the `initialize` handshake and `notifications/initialized`, these calls were sent, in
+this order:
+
+1. `new_document` `{"name": "led-board-from-netlist"}`. This is the stock board, which the
+   server answered as `30x20 FR4`.
+2. `import_netlist` `{"path": "led_board.net", "place_missing": true}`. The server answered:
+   - `ok: true`, 3 nets;
+   - `D1` placed at C2 (rotation 90), `R1` placed at G2;
+   - the note that `D1`'s pins are renumbered to the part's own (KiCad's pin 1, K, is its
+     pin 2; pin 2, A, is its pin 1).
+3. `get_nets` `{}`, answered `GND` {D1.2}, `MID` {D1.1, R1.2}, `VCC` {R1.1}.
+4. `autoroute` `{}`, which wired `MID` with one conductor.
+5. `run_lvs` `{}`: `matches_schematic: true`, 3 of 3 nets matched, no opens, no shorts, no
+   issues.
+6. `run_drc` `{}`: 0 errors and 2 warnings (`pin-not-connected` on `D1` pin 2 and `R1` pin 1:
+   `GND` and `VCC` each reach one pin only).
+7. `run_erc` `{}`: 0 errors and 2 warnings (`single-pin-net` on `GND` and `VCC`).
+8. `check_heights` `{}`: tallest `D1` at 8.6 mm, then `R1` at 2.5 mm.
+9. `save_document` `{"path": "led_board_from_netlist.perf"}`, which saved 1906 bytes.
+
+The real server then answers, with the board opened:
+- `import_netlist` of `led_board.net`: the same three nets, so a capture with
+  `--netlist led_board.net` records a match.
+- `import_netlist` of `led_board-changed-circuit.net`: the same three nets too. Only the
+  components differ.
+- `import_netlist` of `led_board-rewired.net`: changes the nets. `MID` becomes
+  {R1.2, R2.1}, and a new `LED_A` is {D1.1, R2.2}.
+
+None of these imports touches the file on disk. The real-server capture test opens a scratch
+copy of it, and nothing writes to it.

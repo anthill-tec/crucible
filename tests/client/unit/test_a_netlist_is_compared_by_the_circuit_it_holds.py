@@ -61,9 +61,13 @@ from tests.client.skidl_erc_interpreter import (
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GATE_PACKAGE = REPO_ROOT / "packages" / "crucible-gate" / "src" / "crucible_gate"
 
+#: The LED board rewired: R2 in series between R1 and the LED, so its nets differ.
+REWIRED_NET = REPO_ROOT / "tests" / "fixtures" / "skidl-netlists" / "led_board-rewired.net"
+
 #: Every committed netlist, by the name a sub-test reports it under.
 FIXTURES = {"led_board": LED_BOARD_NET, "a minute later": A_MINUTE_LATER_NET,
-            "comment-only edit": COMMENT_EDIT_NET, "changed circuit": CHANGED_CIRCUIT_NET}
+            "comment-only edit": COMMENT_EDIT_NET, "changed circuit": CHANGED_CIRCUIT_NET,
+            "rewired": REWIRED_NET}
 #: The three captures of one circuit.
 SAME_CIRCUIT = (LED_BOARD_NET, A_MINUTE_LATER_NET, COMMENT_EDIT_NET)
 
