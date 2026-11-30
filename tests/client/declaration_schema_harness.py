@@ -81,7 +81,9 @@ A sub-table descriptor carries `closed`, and either `map` (a capability map:
 `{<capability>: [<tool>, ...]}`, its keys the capabilities and each value one
 of its tools) or `fields` (as a stack table's), and optionally `named_by`
 (`{<capability>: <tool>}`, the agreement: the table is declared exactly when
-the map names that pair). A sub-table with `array` (`"boards"`) is an array
+the map names that pair) and `requires` (`{"one_of": [field, ...]}`: at least
+one of the listed fields is declared, a list only when non-empty, so a table
+declaring none of them is refused naming each). A sub-table with `array` (`"boards"`) is an array
 of tables: written `[[<table>.<name>.<array>]]` once per element, each
 element holding the sub-table's `fields`; `closed` closes each element, and
 the table is declared empty when it holds no element.
@@ -867,6 +869,12 @@ def named_tables(stack_table):
 def required_fields(desc):
     """The fields a table descriptor requires, in its order."""
     return [name for name, sub in desc.get("fields", {}).items() if sub.get("required")]
+
+
+def one_of_fields(desc):
+    """The fields a table descriptor's `requires` names in `one_of`, at
+    least one of which it declares (`[]` when it states none)."""
+    return list((desc.get("requires") or {}).get("one_of") or [])
 
 
 def complete_element(desc, project_dir=None):

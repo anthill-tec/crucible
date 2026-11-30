@@ -139,6 +139,7 @@ from tests.client.declaration_schema_harness import (
     named_tables,
     new_project,
     no_python_args,
+    one_of_fields,
     other_frameworks,
     reader_verdict,
     required_fields,
@@ -1787,6 +1788,44 @@ class TheEdaAgreementHoldsTest(_EdaTablesCase):
                     self.assertIn(f"{self.table()['table']}.{name}", detail)
                     self.assertIn("[eda.traits]", words)
                     self.assertIn(trait_words(capability, tool), words)
+
+    def one_of_tables(self):
+        """`{name: (its one_of fields, its trait)}` for every table a trait
+        names whose `requires` states `one_of`."""
+        tables = {name: (one_of_fields(self.sub_table(name)), pair)
+                  for name, pair in self.named().items()
+                  if one_of_fields(self.sub_table(name))}
+        self.assertIn("kicad", tables, "the kicad table states no `requires: {one_of}`")
+        return tables
+
+    def test_a_table_declaring_none_of_its_one_of_lists_is_refused_naming_each(self):
+        for name, (one_of, (capability, tool)) in self.one_of_tables().items():
+            table = table_words(self.table(), name)
+            nones = [{}, *({field: []} for field in one_of), {field: [] for field in one_of}]
+            for body in nones:
+                text = self.toml(traits={capability: tool}, tables={name: body})
+                with self.subTest(table=name, declared=body):
+                    detail, words = self.refusal(text)
+                    self.assert_names_the_file(detail, text)
+                    self.assertIn(table, words, f"the refusal names {table!r}")
+                    said = words.replace(table, "").replace(self.toml_path(), "")
+                    for field in one_of:
+                        self.assertRegex(said, rf"\b{re.escape(field)}\b",
+                                         f"the refusal names the field {field!r}")
+
+    def test_a_table_declaring_any_one_of_its_one_of_lists_non_empty_is_read(self):
+        for name, (one_of, (capability, tool)) in self.one_of_tables().items():
+            fields = self.sub_table(name).get("fields") or {}
+            for field in one_of:
+                self.assertIn(field, fields, f"`{name}` lists no field {field!r}")
+                value = next((v for v in sample_values(fields[field]) if v), None)
+                self.assertIsNotNone(value, f"`{field}` has no non-empty sample")
+                others = {other: [] for other in one_of if other != field}
+                for body in ({field: value}, {field: value, **others}):
+                    with self.subTest(table=name, declared=body):
+                        declared = self.accepted(
+                            self.toml(traits={capability: tool}, tables={name: body}))
+                        self.assertEqual(declared.entries, ())
 
 
 class TheEdaRetiredFieldsAgreeWithTheSchemaTest(_EdaTablesCase):

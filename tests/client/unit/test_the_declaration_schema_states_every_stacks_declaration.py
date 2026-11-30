@@ -188,6 +188,12 @@ class TheSchemaIsAVersionedPlainDescriptorTest(_SchemaCase):
                                 f"the description does not name the form `{word}`")
         self.assertIn('{"path": {"is": "file", "suffix": ".py"}}', description)
 
+    def test_the_description_states_a_sub_tables_at_least_one_of_form(self):
+        description = str(self.schema.get("description", ""))
+        self.assertIn('{"one_of": [<field>, ...]}', description,
+                      "the description does not state a sub-table's one_of form")
+        self.assertIn("at least one of", description)
+
     def test_the_description_states_each_form_of_the_eda_vocabulary(self):
         description = str(self.schema.get("description", ""))
         for word in ("list", "min", "items", "exists", "node_id", "executable",
@@ -541,6 +547,11 @@ class EachStackTableIsStatedTest(_SchemaCase):
                 # its own.
                 self.assertIs(desc.get("required"), False, f"{desc!r}")
                 self.assertIsInstance(desc.get("description"), str)
+
+    def test_eda_kicad_requires_at_least_one_of_pcb_and_sch(self):
+        kicad = self.eda_tables().get("kicad") or {}
+        self.assertEqual(kicad.get("requires"), {"one_of": ["pcb", "sch"]},
+                         f"kicad={kicad!r}")
 
     def test_eda_perfboard_is_an_array_of_boards_named_by_layout_perfboard(self):
         perfboard = self.eda_tables().get("perfboard") or {}
