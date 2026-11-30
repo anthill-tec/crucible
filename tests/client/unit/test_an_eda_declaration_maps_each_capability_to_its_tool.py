@@ -26,7 +26,7 @@ settings in its own table, and eda's reader refuses what it does not honour.
   naming the keys it accepts (`python`, `traits`, `skidl`, `perfboard`,
   `kicad`); an
   unknown key in
-  `[eda.skidl]` (`netlists`, `headless`) is refused naming `scripts`; an unknown
+  `[eda.skidl]` (`headless`) is refused naming `scripts`; an unknown
   key in `[eda.perfboard]` itself (`foo`) is refused naming `boards`.
 - `[eda] erc` is retired: at any value, alone or beside a complete
   declaration, it is refused naming `[eda.skidl] scripts` and
@@ -178,8 +178,8 @@ class ATraitAndItsToolTableAgreeTest(_EdaDeclarationRead):
 
 class AClosedTableRefusesAKeyItDoesNotListTest(_EdaDeclarationRead):
     """`[eda]` accepts `python`, `traits` and `skidl`; `[eda.skidl]` accepts
-    `scripts` and `env`. Anything else is refused naming the table, the key and what
-    the table accepts."""
+    `scripts`, `env` and `netlists`. Anything else is refused naming the table, the
+    key and what the table accepts."""
 
     def test_an_unknown_key_in_eda_is_refused_naming_the_keys_it_accepts(self):
         for line in ("headless = true", 'env = { KICAD8_SYMBOL_DIR = "/opt/symbols" }'):
@@ -193,7 +193,7 @@ class AClosedTableRefusesAKeyItDoesNotListTest(_EdaDeclarationRead):
                                   f"the refusal names the accepted key {accepted!r}")
 
     def test_an_unknown_key_in_eda_skidl_is_refused_naming_scripts(self):
-        for line in (f'netlists = ["{FIXTURE_FILE}"]', "headless = true"):
+        for line in ("headless = true",):
             key = line.split(" ", 1)[0]
             text = f"{NETLIST_SKIDL}\n{SKIDL_SCRIPTS}{line}\n"
             with self.subTest(key=key):
