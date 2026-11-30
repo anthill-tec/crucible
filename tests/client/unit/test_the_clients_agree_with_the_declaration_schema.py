@@ -1834,8 +1834,10 @@ class TheEdaAgreementHoldsTest(_EdaTablesCase):
         for name, (capability, tool) in self.named().items():
             desc = self.sub_table(name)
             # A table that requires no field on its own is refused naming
-            # the table and every field it lists.
-            names = [] if required_fields(desc) else list(desc.get("fields") or {})
+            # the table and the fields its `requires.one_of` lists (every
+            # field it lists when it states no `one_of`).
+            names = ([] if required_fields(desc)
+                     else one_of_fields(desc) or list(desc.get("fields") or {}))
             self.assertTrue(required_fields(desc) or names,
                             f"the `{name}` table states no field")
             key = declare_words(self.table(), name, desc)
@@ -1852,6 +1854,9 @@ class TheEdaAgreementHoldsTest(_EdaTablesCase):
                     for field in names:
                         self.assertRegex(said, rf"\b{re.escape(field)}\b",
                                          f"the refusal names the field {field!r}")
+                    self.assertNotIn("env names no file", words,
+                                     "the refusal says nothing of env, which no "
+                                     "one_of lists")
 
     def test_a_tool_table_no_trait_names_is_refused_naming_the_trait_to_add(self):
         for name, (capability, tool) in self.named().items():
