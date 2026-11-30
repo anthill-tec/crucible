@@ -1,14 +1,15 @@
 # CR-CRU-248 — an EDA project's KiCad DRC and ERC run through drc and reach the board
 
-**Status:** PENDING · revised after gap analysis and user rulings (2026-11-30) · three-way: Model B (#1748) and P1
-(#1747) no objection; P1's no-KiCad noise answered by `[eda] kicad = false` (user ruling)
+**Status:** PENDING · revised after gap analysis and user rulings (2026-11-30) · re-cut on CR-CRU-278's capability
+declaration (2026-11-30): `[eda] kicad = false` and `drc-checked-nothing` withdrawn
 **Type:** feature
 **Priority:** low. There is no current consumer: P1 is a perfboard project with no `.kicad_pcb`.
-**Depends on:** CR-CRU-245
+**Depends on:** CR-CRU-245, CR-CRU-278
 **Labels:** clients, eda, codecs, schema
 **Phase:** design
 **Design reference:** CR-CRU-239 §S1 (adding a compile format; a failure is never clean); CR-CRU-245 (eda's `check` verb
-and the gate's check stage, which `drc` follows); `docs/research/PRD-crucible-v2.md` §4.5 (compile ingest)
+and the gate's check stage, which `drc` follows); CR-CRU-278 (the capability map and the tool tables: no capability, no
+step and no warning; `drc` maps only to `kicad`); `docs/research/PRD-crucible-v2.md` §4.5 (compile ingest)
 
 ## Context
 
@@ -60,41 +61,44 @@ the `.kicad_pro` that shares the checked file's stem; a file with no sibling `.k
   the `kicad` format uses as each diagnostic's `file`.
 - **The project's policy decides what can fail.** kicad-cli applies `.kicad_pro`. Warnings are not
   requested, and they are not filed.
-- **`drc` is a fail-fast gate step after `check`.** It runs when the project declares KiCad files, on every gate,
-  scoped or not.
+- **`drc` is the `drc` capability's step.** A project maps `drc = "kicad"` in `[eda.traits]` and lists its KiCad files
+  in `[eda.kicad]`. Without the capability there is no `drc` step, no gate stage and no warning (CR-CRU-278).
+- **`drc` is a fail-fast gate step after `check`,** on every gate, scoped or not.
 - **No shared-module change.** `drc` is eda's own, like `check`: this CR adds no line to `clients/_crucible_*.py`.
 
 ### §S1 — the declaration
 
-- `[eda] kicad_pcb` is a list of `.kicad_pcb` paths, and `[eda] kicad_sch` a list of `.kicad_sch` paths.
-  - Each is relative to the project dir or absolute, as `[eda] erc`'s are.
-  - Each path must exist as a file with that suffix.
-  - The client refuses a value that is not a non-empty list, a non-string item, a path that is not a file, or the wrong
-    suffix, naming the field. Like `erc`, the refusal applies on every verb that reads the declaration.
-- `[eda] kicad = false` states that the project has no KiCad files. Its only value is `false`. It may not appear beside
-  `kicad_pcb` or `kicad_sch`, and the client refuses either case, naming `kicad`.
-- The schema's `eda` stack table gains the three fields: `kicad_pcb` and `kicad_sch` as
-  `{"path":{"is":"file","suffix":".kicad_pcb"}}` and `{"path":{"is":"file","suffix":".kicad_sch"}}` lists, and `kicad`
-  as the exact values `[false]`, excluding the other two. Its `version` goes up by one.
-- No other stack's reader skip set changes: these are `[eda]` table fields, not frameworks.
+- **The capability.** CR-CRU-278's vocabulary gains `drc` → `kicad`: `[eda.traits] drc = "kicad"`. Any other `drc` tool
+  is refused naming the vocabulary, as every capability's is.
+- **The tool table `[eda.kicad]`,** named by `drc = "kicad"`:
+  - `pcb`, a list of `.kicad_pcb` paths, and `sch`, a list of `.kicad_sch` paths, each relative to the project dir or
+    absolute, each an existing file with that suffix;
+  - at least one of the two is a non-empty list (an empty table is the agreement's refusal, naming the keys);
+  - closed: any other key is refused, naming `pcb` and `sch`.
+  - Every refusal is CR-CRU-278's: raised at the declaration read, before any post, naming the file and the field.
+- **The agreement** holds as for the other tools: `drc = "kicad"` with no or an empty `[eda.kicad]`, and `[eda.kicad]`
+  with no `drc` trait, are refused, naming what to add.
+- **The schema** describes the capability and the table through CR-CRU-278's forms (`map`, `tables`, `named_by`,
+  `closed`); its `version` goes up by one. No other stack's reader skip set changes.
 
 ### §S2 — the `drc` verb
 
 - **What it runs**, in declared order:
-  - for each `kicad_pcb`: `kicad-cli pcb drc --format json --severity-error --exit-code-violations -o
+  - for each `[eda.kicad] pcb` file: `kicad-cli pcb drc --format json --severity-error --exit-code-violations -o
     <reports>/<i>-<stem>.drc.json <pcb>`;
-  - for each `kicad_sch`: `kicad-cli sch erc --format json --severity-error --exit-code-violations -o
+  - for each `[eda.kicad] sch` file: `kicad-cli sch erc --format json --severity-error --exit-code-violations -o
     <reports>/<i>-<stem>.erc.json <sch>`.
 
   `<i>` is the file's 1-based place in its list, so two files with the same stem never share a report. `<reports>` is
   the fleet's reports dir: `test-reports/<agent>`, or `test-reports` without `--agent`.
 - **Each run** captures stdout and stderr together, runs in the project dir, and runs inside the hermetic wrap under
   `--hermetic`, as `check`'s scripts do.
-- **With neither field declared,** `drc` passes and files nothing, before it looks for kicad-cli. Its envelope carries
-  the warning `drc-checked-nothing`, naming `[eda] kicad_pcb`, `[eda] kicad_sch` and `[eda] kicad = false`.
-- **With `kicad = false`,** `drc` passes and files nothing, before it looks for kicad-cli, with no warning.
-- **The `kicad-cli` binary** is the one on PATH. When files are declared, a missing binary is refused before anything
-  is posted, naming `kicad-cli`.
+- **Without the `drc` capability,** an explicit `drc` is refused (ok:false, before any post), naming
+  `[eda.traits] drc`, as `check` without `netlist` is (CR-CRU-278).
+- **No interpreter.** `drc` spawns no Python: it needs no `--python`, `$EDA_CRUCIBLE_PYTHON` or `[eda] python`.
+- **The `kicad-cli` binary** is found on the `PATH` every eda child gets (CR-CRU-278 §S4): when an interpreter is
+  declared and sits in a venv, its `bin/` comes first; otherwise the client's `PATH`. A missing binary is refused before
+  anything is posted, naming `kicad-cli`.
 - **Every declared file runs,** even after an earlier one fails.
 - **Each file's outcome:**
   - exit 0 passes;
@@ -144,13 +148,12 @@ In `src/codecs/compile.ts`, the `kicad` format reads the report as JSON.
 - **On a failure** it stops there: `stage: drc`, the shared step-abort help naming `--skip-drc`, and the shared
   step-abort warning. A missing `kicad-cli` and kicad-cli's own failures stop it the same way.
 - **`--skip-drc`** bypasses it.
-- **With no KiCad file declared,** the step passes, and the gate's envelope carries `drc-checked-nothing` once. With
-  `kicad = false` it passes with no warning.
+- **Without the `drc` capability,** the gate runs no drc stage and emits no warning.
 - **A project with no eda entry:**
-  - declaring KiCad files and no `erc`, the gate runs `drc` alone and its passing envelope names `stage: drc`;
-  - declaring both `erc` and KiCad files, it runs `check` then `drc`, and its passing envelope names `stage: drc`;
-  - when `--skip-check` and `--skip-drc` leave no stage to run, the gate is refused before anything is posted. The
-    refusal names the eda entries, `[eda] erc`, `[eda] kicad_pcb`, `[eda] kicad_sch` and both skip flags.
+  - mapping `drc` and not `netlist`, the gate runs `drc` alone and its passing envelope names `stage: drc`;
+  - mapping both, it runs `check` then `drc`, and its passing envelope names `stage: drc`;
+  - when the capabilities and `--skip-check`/`--skip-drc` leave no stage to run, the gate is refused before anything is
+    posted, naming the eda entries, `[eda.traits]` and both skip flags.
 
 ## Acceptance criteria
 
@@ -180,7 +183,9 @@ Two sets of fixtures:
   - without `source`, `file` is the report's `source`;
   - a compile post whose `source` is not a non-empty string is refused with 400.
 - [ ] **AC5 — kicad-cli's failures.**
-  - With files declared and no `kicad-cli` on PATH, `drc` is refused before any POST, naming it.
+  - With `drc = "kicad"` and no `kicad-cli` on the child `PATH`, `drc` is refused before any POST, naming it; a stub
+    in the declared interpreter's venv `bin/` is found ahead of one elsewhere on `PATH`.
+  - With no interpreter declared, `drc` still runs (it needs none).
   - A stub that exits 3 printing only the captured Debug lines fails, and is filed as one message-only error whose message
     is `kicad-cli pcb drc exited 3 on <path> (error)`.
   - An exit 5 that leaves no report is filed the same way.
@@ -192,21 +197,24 @@ Two sets of fixtures:
   - With a failing `drc`, `pre-merge-gate` stops at `stage: drc`, after a passing `check`, and no tier
     run opens; a missing `kicad-cli` stops it the same way.
   - `--skip-drc` runs the tiers.
-  - With nothing declared, the step passes and the envelope carries `drc-checked-nothing` once; with `kicad = false`,
-    `drc` and the gate's step pass with no warning.
-  - A drc-only project gates on `drc` alone; an erc-and-drc project runs both; with both skipped the gate is refused,
-    naming the fields and the flags.
+  - Without the `drc` capability, an explicit `drc` is refused naming `[eda.traits] drc`, and the gate runs no drc stage
+    and emits no warning.
+  - A drc-only project gates on `drc` alone; a netlist-and-drc project runs both; with both skipped the gate is refused,
+    naming `[eda.traits]` and the flags.
   - A scoped gate (`--suites`) still runs `drc`.
 - [ ] **AC9 — the declaration.**
-  - The schema's `version` is one more than at the branch's base, with `kicad_pcb`, `kicad_sch` and `kicad`.
-  - `kicad = true`, and `kicad = false` beside either path field, are refused, naming `kicad`.
+  - The schema's `version` is one more than at the branch's base, its map listing `drc` → `kicad` and its tables
+    `[eda.kicad]` (`pcb`, `sch`), named by `drc = "kicad"`, closed.
+  - `drc = "perfboard"` (or any tool but `kicad`) is refused naming the vocabulary; `drc = "kicad"` with no or an empty
+    `[eda.kicad]`, and `[eda.kicad]` with no `drc` trait, are refused naming what to add; an unknown `[eda.kicad]` key is
+    refused naming `pcb` and `sch`.
   - The agreement test drives them, with `.kicad_pcb` and `.kicad_sch` fixture candidates.
   - A missing path, a wrong suffix and a non-list are refused, naming the field.
 - [ ] **AC10 — the fleet's censuses.** The cycle-help census drives `drc` red and green, and eda's step-verb list names
   it.
 - [ ] **AC11 — docs and invariants (reviewed).**
-  - README, RUNBOOK and CHANGELOG name `drc`, the three fields, the `kicad` format, the compile post's `source`, exit 5,
-    `drc-checked-nothing` and `--skip-drc`.
+  - README, RUNBOOK and CHANGELOG name `drc`, `drc = "kicad"` and `[eda.kicad]` (`pcb`, `sch`), the `kicad` format, the
+    compile post's `source`, exit 5 and `--skip-drc`.
   - RUNBOOK notes: under `--hermetic` the user's global KiCad library tables are absent; `sch erc` on a root sheet
     covers its sub-sheets, so declare root files only; a file with no sibling `.kicad_pro` gets KiCad's defaults.
   - PRD §4.5 lists the `kicad` format (and the missing `go` and `skidl`).
@@ -224,6 +232,8 @@ gate step, the schema fields, the censuses and the docs (2).
 - **A board older than this format** stores a `kicad` post as `raw` and ignores `source`. Raw counts the word `error`:
   an exit-5 report's `"severity": "error"` strings and a failure post's `(error)` line both count, so the run still fails.
 - **CR-CRU-249 also bumps the schema version.** Whichever merges second rebases its version number.
+- **This CR's branch carries cycle 1079 from before CR-CRU-278** (the codec and the compile post's `source`); develop was
+  merged into it before the declaration cycles.
 
 ## Non-goals
 
