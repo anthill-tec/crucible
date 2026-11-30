@@ -21,7 +21,7 @@ TIERS = ("unit", "module", "integration", "e2e", "bdd")
 # Every verb, fleet-wide, that files a run or a compile/lint result. A client
 # covers the ones its own argparse registers.
 FILING_VERBS = (("test", "regression") + TIERS
-                + ("check", "compile", "auto-ingest", "pre-merge-gate",
+                + ("check", "drc", "compile", "auto-ingest", "pre-merge-gate",
                    "smoke-test", "docker-e2e-gate", "clippy", "workspace-clippy",
                    "workspace-regression", "regression-ingest", "lint"))
 

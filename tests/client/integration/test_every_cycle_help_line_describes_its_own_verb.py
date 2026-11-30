@@ -382,6 +382,36 @@ class CycleHelpMatchesTheVerbTest(unittest.TestCase):
             "eda check's --cycle help must be the shared filing wording "
             "(FILING_CYCLE_HELP), not the gated one")
 
+    def test_eda_drc_is_measured_red_and_green_and_carries_the_filing_wording(self):
+        """eda `drc`, driven on both drives over a declared `[eda.kicad]` board
+        the census's kicad-cli fails, files its kicad compile run carrying the
+        cycle, opens no gated identity, and its `--cycle` help is the filing
+        wording."""
+        row = self.census.get(("eda", "drc"))
+        if row is None:
+            self.fail("eda drc must take a run's --cycle and be driven")
+        transcripts = row["transcript"].split(" | ")
+        self.assertEqual(
+            [t.split("]")[0] + "]" for t in transcripts],
+            ["[green drive]", "[red drive]"],
+            f"eda drc is driven green and red; {row['transcript']}")
+        for transcript in transcripts:
+            self.assertIn(
+                "/api/v2/runs/compile", transcript,
+                f"each eda drc drive files its failing board as a compile run; "
+                f"{transcript}")
+        self.assertTrue(
+            row["reached"],
+            f"eda drc must post its compile run carrying cycle {CYCLE}; "
+            f"{row['transcript']}")
+        self.assertFalse(
+            row["opened"],
+            f"eda drc must open no gated identity; {row['transcript']}")
+        self.assertEqual(
+            row["help"], FILING,
+            "eda drc's --cycle help must be the shared filing wording "
+            "(FILING_CYCLE_HELP), not the gated one")
+
 class ReadFilterCycleIsItsOwnKindTest(unittest.TestCase):
     """A read verb's `--cycle` selects stored runs to read back: it is
     neither gated nor filing, and the census counts it as neither."""
