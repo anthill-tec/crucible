@@ -236,6 +236,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-245](CR-CRU-245-an-eda-projects-skidl-erc-is-its-check.md) | an EDA project's SKiDL ERC is its check, and a failing ERC reaches the board | feature | COMPLETED | 243 | 9 (0.5.0) |
 | [CR-CRU-246](CR-CRU-246-an-eda-perfboard-layout-is-captured-once-and-gated-from-its-results.md) | an EDA project's Perfboard Studio layout is captured once into committed results | feature | COMPLETED | 276 | 9 (0.5.0) |
 | [CR-CRU-277](CR-CRU-277-an-eda-perfboard-layout-is-gated-from-its-committed-results.md) | an EDA project's Perfboard Studio layout is gated from its committed results | feature | COMPLETED | 246 | 9 (0.5.0) |
+| [CR-CRU-278](CR-CRU-278-an-eda-project-declares-its-capabilities-and-each-tools-settings.md) | an EDA project declares its capabilities and each tool's settings | feature | COMPLETED | 245, 277 | 9 (0.5.0) |
 
 ## Deferred — post-0.2.0
 
