@@ -224,7 +224,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from tests.client.eda_project_harness import EdaProject
+from tests.client.eda_project_harness import EdaProject, skidl_tables
 from tests.client.fake_nextest import held_results
 from tests.client.skidl_erc_interpreter import ONE_ERROR as SKIDL_ONE_ERROR
 from tests.client.live_run_harness import (
@@ -1092,7 +1092,7 @@ class EdaIngestedTierEnvelopeTest(_EnvelopeTierProbe, unittest.TestCase):
       * failing suite -- the probe holds a passing test and a failing one;
       * nothing ingested -- `module`, which the project does not declare, is
         refused before anything runs;
-      * compile -- `check`, over one `[eda] erc` script that replays a
+      * compile -- `check`, over one `[eda.skidl] scripts` script that replays a
         committed SKiDL capture holding one ERC error."""
 
     PROBE = "tests/probe"
@@ -1164,7 +1164,7 @@ class EdaIngestedTierEnvelopeTest(_EnvelopeTierProbe, unittest.TestCase):
             "import sys\n"
             f"with open({str(SKIDL_ONE_ERROR)!r}, encoding='utf-8') as capture:\n"
             "    sys.stderr.write(capture.read())\n"))
-        self.project.declare(f'[eda]\nerc = ["{self.ERC_SCRIPT}"]')
+        self.project.declare(skidl_tables(self.ERC_SCRIPT))
         drive = self.drive([COMPILE_EXIT_VERB["eda"]])
         self.assertEqual(drive.code, 1, f"{where}: an ERC error fails the check; "
                                         f"stderr={drive.err[-800:]!r}")

@@ -144,15 +144,18 @@ answer `ok`, and 5 when the server cannot be found or started, answers an
 incompatible protocol, fails a call or refuses the height limit, or when the
 results dir cannot be written. Commit the results beside the `.perf`. The board
 designer and FIX run it after any layout change; VERIFY never re-captures, and
-no client verb captures; an `eda-perfboard` entry gates the committed results.
+no client verb captures; a `[[eda.perfboard.boards]]` board gates the committed results.
 See `docs/RUNBOOK.md` for the details.
 
 **Gating a Perfboard Studio layout through the `eda` client.** A project
-declares each layout as an eda entry with `framework = "eda-perfboard"`:
+maps `layout = "perfboard"` in `[eda.traits]` and declares each board as one
+`[[eda.perfboard.boards]]` table (see "The eda declaration" below):
 
 ```toml
-[targets."module/layout"]
-framework = "eda-perfboard"
+[eda.traits]
+layout = "perfboard"
+
+[[eda.perfboard.boards]]
 document = "boards/controller/controller.perf"
 results = "boards/controller/results"
 height_limit_mm = 21.6
@@ -160,8 +163,12 @@ height_limit_mm = 21.6
 
 `document` names an existing `.perf` file and `results` a directory that may
 not exist yet, each relative to the project dir or absolute;
-`height_limit_mm` is optional and, when given, a number above 0. The tier
-verbs, `--entry`, `regression` and `pre-merge-gate` run it as `<interpreter>
+`height_limit_mm` is optional and, when given, a number above 0. Each board
+is its own eda entry, keyed `module/layout/<stem>` (`<stem>` is the
+document's file name without `.perf`, so the board above is
+`module/layout/controller`), filed under the tier `module` with framework
+`eda-perfboard`. The tier verbs, `--entry`, `regression` and
+`pre-merge-gate` run it as `<interpreter>
 -m crucible_gate.perfboard ingest --document <document> --results <results>
 [--height-limit-mm N]` in the project dir, headless, its checks reaching the
 board as one run, framework `eda-perfboard`; the client also probes that the
@@ -170,14 +177,78 @@ reads the committed result files only: no MCP server runs at gate time. It
 files seven checks: `lvs-matches-schematic`, `lvs-no-opens`, `lvs-no-shorts`,
 `lvs-no-floating-copper`, `drc-no-errors`, `erc-no-errors` and
 `heights-under-limit`. A DRC warning never fails: it is a passing step of
-`drc-no-errors`, named by its rule and message. When the entry declares
+`drc-no-errors`, named by its rule and message. When the board declares
 `height_limit_mm`, the results must have been captured with the same limit;
 a capture with none, or with another, fails `heights-under-limit`, naming
 both. A declared layout whose results are missing or stale (captured for
 another sha256 of the `.perf`) fails every check that reads them, naming the
-capture command to re-run; it is never SKIP. `regression` files one run per
-`eda-perfboard` entry under `regression`, and the gate runs each as its own
-suite; a project of only `eda-perfboard` entries needs no pytest.
+capture command to re-run; it is never SKIP; a stale result fails only its own
+board's row. `regression` files one run per board under `regression`, and the
+gate runs each as its own suite (`--suites` selects one by key); a project of only boards needs no pytest.
+
+**The eda declaration.** An eda project's `crucible.toml` maps each capability
+it uses to the tool that provides it in `[eda.traits]`, and declares each
+tool's settings in that tool's own table. The vocabulary is `netlist`
+(`skidl`) and `layout` (`perfboard`):
+
+| Capability → tool | Tool table | What the client runs |
+|---|---|---|
+| `netlist = "skidl"` | `[eda.skidl] scripts` | `check`, and the gate's check stage |
+| `layout = "perfboard"` | `[[eda.perfboard.boards]]` | one `module/layout/<stem>` entry per board |
+| no capability | — | no step, no gate stage, no warning |
+
+A full declaration for a perfboard project:
+
+```toml
+[eda]
+python = ".venv/bin/python"
+
+[eda.traits]
+netlist = "skidl"
+layout = "perfboard"
+
+[eda.skidl]
+scripts = ["boards/controller/board.py"]
+
+[[eda.perfboard.boards]]
+document = "boards/controller/controller.perf"
+results = "boards/controller/results"
+height_limit_mm = 21.6
+
+[targets."unit"]
+framework = "eda-pytest"
+paths = ["tests/unit"]
+
+[targets."integration/net"]
+framework = "eda-gate"
+script = "boards/controller/check_nets.py"
+stream = { codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }
+```
+
+- **The vocabulary.** An unknown capability, or a tool its capability does
+  not list, is refused naming the vocabulary (`netlist (skidl), layout
+  (perfboard)`). `[eda.traits]` is optional: a project with no traits runs its
+  `[targets]` entries and nothing else. pytest entries and gate scripts need
+  no capability.
+- **The agreement.** A trait and its tool table are declared together: a
+  trait whose table is missing or empty (`layout = "perfboard"` with no
+  board) is refused naming the key to declare, and a tool table no trait
+  names is refused naming the trait to add.
+- **The boards.** Two boards whose documents share a file name, and a board
+  whose key equals a `[targets]` key, are refused naming both.
+- **Closed tables.** `[eda]` (`python`, `traits`, `skidl`, `perfboard`),
+  `[eda.traits]`, `[eda.skidl]` (`scripts`), `[eda.perfboard]` (`boards`) and
+  each board (`document`, `results`, `height_limit_mm`) refuse a key they do
+  not list, naming the keys they accept.
+- **Retired.** `[eda] erc` is refused at any value, naming its new home,
+  `[eda.skidl] scripts` with `netlist = "skidl"` in `[eda.traits]`. A
+  `[targets]` entry of framework `eda-perfboard` is refused, naming its new
+  home, a `[[eda.perfboard.boards]]` table with `layout = "perfboard"` in
+  `[eda.traits]`. The rust, arduino and maven readers still skip an
+  `eda-perfboard` entry.
+
+Every refusal is made when the declaration is read, before anything is
+posted, and names the file and the field.
 
 Rather not pipe a remote script into a shell? Install Bun yourself first and
 pass `--no-bun-bootstrap` (or set `CRUCIBLE_NO_BUN_BOOTSTRAP=1`): an absent Bun
@@ -327,24 +398,33 @@ bun suite and both client tiers in one run.
   directory explicitly. Its key is `CRUCIBLE_PROJECT_KEY` from
   `<project-dir>/.env` only, never a parent's. Its interpreter is `--python`,
   else `EDA_CRUCIBLE_PYTHON`, else `crucible.toml` `[eda] python` (relative
-  to the project dir), else `<project-dir>/.venv/bin/python`; the client's
-  own interpreter is never used, and for a pytest run the chosen one must
-  import pytest. A
+  to the project dir); with none of the three, every verb that runs the
+  interpreter is refused naming them and posts nothing (on `pre-merge-gate`,
+  no outcome milestone). No interpreter is ever substituted: not a
+  `<project-dir>/.venv/bin/python`, not the client's own. For a pytest run
+  the chosen one must import pytest. When the interpreter sits in a venv
+  (the parent of its directory holds `pyvenv.cfg`), every eda child runs with
+  that venv's `bin/` first on `PATH`, `--hermetic` included, so a tool in the
+  venv wins over one elsewhere on `PATH`; an interpreter in no venv leaves
+  `PATH` as it is. A
   tier is declared by its eda entries, `[targets."<tier>"]` or
   `[targets."<tier>/<label>"]` with `framework = "eda-pytest"` and `paths`;
   each entry is its own pytest run, and `--entry` runs one. It refuses `test`
   without `--tests`, a tier with no entry, `regression` in a project with no
   entry, `pre-merge-gate` in a project with neither an entry nor
-  `[eda] erc`, a declaration it cannot read, and an
-  interpreter it cannot find or that cannot import pytest. Each run's
+  `netlist = "skidl"` (naming the eda entries, `[eda.traits]` and
+  `--skip-check`), a declaration it cannot read, and an
+  interpreter it cannot find or that cannot import pytest. Its declaration
+  is "The eda declaration" above. Each run's
   verdict is `fail`, `skip` (only skipped tests filed) or `pass`, and the
   envelope lists the skipped tests with their reasons (`skipped[]`, at most
   20, the rest counted in `skippedNotListed`). The gate runs each entry as
   its own suite; `e2e` is listed and excluded. A project's verification
   levels map onto the tiers: L1 → `unit`, L1b → `module`, L2 →
   `integration`, L3 → `e2e` (excluded from the gate); `bdd` is unused.
-  Its `check` is SKiDL ERC: it runs each script `[eda] erc` lists
-  (`erc = ["controller-board/board.py"]`, `.py` paths relative to the
+  Its `check` is SKiDL ERC, configured by `netlist = "skidl"` in
+  `[eda.traits]`: it runs each script `[eda.skidl] scripts` lists
+  (`scripts = ["controller-board/board.py"]`, `.py` paths relative to the
   project dir or absolute) as `<interpreter> <script>`, headless, in the script's own
   directory and otherwise in the caller's environment, so a caller's
   environment may carry `KICAD8_SYMBOL_DIR` (or the script sets it before it
@@ -353,11 +433,13 @@ bun suite and both client tiers in one run.
   a script fails on a non-zero exit, on errors, or on no summary line, and a
   script that runs ERC more than once fails when any of its summaries states
   errors. With
-  `--agent` each failing script is filed as a `skidl` compile run. With no
-  `[eda] erc` it passes, warning `check-compiled-nothing`. The gate runs
-  `check` first and stops at `stage: check` when it fails (`--skip-check`
-  skips it); a project that declares `[eda] erc` and no eda entry gates on
-  its check alone.
+  `--agent` each failing script is filed as a `skidl` compile run. Without
+  `netlist = "skidl"`, an explicit `check` is refused naming
+  `[eda.traits] netlist`, before anything is posted. The gate runs `check`
+  first when `netlist = "skidl"` is mapped and stops at `stage: check` when
+  it fails (`--skip-check` skips it); without it the gate has no check stage
+  and gives no warning. A project that maps `netlist = "skidl"` and declares
+  no eda entry gates on its check alone.
 - `clients/STATUS-CONTRACT.md` — the status/dashboard payload contract the
   orchestrators read.
 

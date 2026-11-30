@@ -395,8 +395,8 @@ def declare_eda_entries(directory, keys):
         f'paths = ["{EDA_PROBE_DIR}"]\n\n' for key in keys))
 
 
-#: The SKiDL script an eda `check` drive declares in `[eda] erc`, relative to
-#: the census project. Run by the project's interpreter, it writes a committed
+#: The SKiDL script an eda `check` drive names in `[eda.skidl] scripts`, with
+#: `[eda.traits] netlist = "skidl"`, relative to the census project. Run by the project's interpreter, it writes a committed
 #: SKiDL capture holding one ERC error to stderr and exits 0, as SKiDL's
 #: `ERC()` does, so `check` fails on it and files it as a compile run.
 EDA_ERC_PROBE = "erc_probe/board.py"
@@ -406,32 +406,27 @@ _EDA_ERC_PROBE_BODY = (
     "    sys.stderr.write(capture.read())\n")
 
 
-def declare_eda_erc(directory):
-    """Write the ERC probe script and name it in the census project's
-    `[eda]` table as its one `erc` script."""
+def declare_eda_skidl(directory):
+    """Write the ERC probe script, map the census project's netlist to SKiDL
+    and name the probe as its one `[eda.skidl]` script."""
     directory = Path(directory)
     script = directory / EDA_ERC_PROBE
     script.parent.mkdir(parents=True, exist_ok=True)
     script.write_text(_EDA_ERC_PROBE_BODY, encoding="utf-8")
-    config = directory / "crucible.toml"
-    text = config.read_text(encoding="utf-8")
-    if "\n[eda]\n" not in text:
-        raise RuntimeError(f"{config} has no [eda] table to declare erc in")
-    config.write_text(
-        text.replace("\n[eda]\n", f'\n[eda]\nerc = ["{EDA_ERC_PROBE}"]\n', 1),
-        encoding="utf-8")
+    _append_to_config(directory, f'[eda.traits]\nnetlist = "skidl"\n\n'
+                                 f'[eda.skidl]\nscripts = ["{EDA_ERC_PROBE}"]\n')
 
 
 def seed_eda_run(directory, verb):
     """What an eda run verb needs beyond the census project to run the probe:
     an entry for a tier verb's tier, a `unit` entry for `regression` and the
     gate (each runs every entry), for `test` the path it runs, and for
-    `check` an `[eda] erc` script whose ERC finds an error. Returns the extra
+    `check` an `[eda.skidl]` script whose ERC finds an error. Returns the extra
     argv."""
     if verb == "test":
         return ["--tests", EDA_PROBE_DIR]
     if verb == "check":
-        declare_eda_erc(directory)
+        declare_eda_skidl(directory)
         return []
     if verb in EDA_TIERS:
         declare_eda_entries(directory, (verb,))

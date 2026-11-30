@@ -1,19 +1,24 @@
 """A declared Perfboard Studio layout runs under the tier verbs, `regression`
 and the pre-merge gate beside the other eda entries.
 
-An `eda-perfboard` entry is one run and one gate row, as an `eda-gate` entry
-is. With `module/layout` (the layout) and `module/board-check` (a gate script)
-declared, `module` opens two runs, one per entry. `regression` files one run
-per `eda-perfboard` and `eda-gate` entry under `regression`, plus -- only when
+A board declared under `layout = "perfboard"` (`[[eda.perfboard.boards]]`) is
+one entry keyed `module/layout/<document stem>`, framework `eda-perfboard` on
+the board: one run and one gate row, as an `eda-gate` entry is. With
+`module/layout/led_board` (the layout) and `module/board-check` (a gate
+script) declared, `module` opens two runs, one per entry. Two boards are two
+entries: `module` opens a run per board, `regression` files one per board,
+the gate has a row per board, `--entry` and `--suites` select one board by
+its key, and a stale result fails only its own board's row. `regression`
+files one run per board and `eda-gate` entry under `regression`, plus -- only when
 an `eda-pytest` entry is declared -- the one pytest run over every
 `eda-pytest` entry's paths (the union run, keyed `regression`); its one
 envelope lists every run in `entries[]`, each keyed by its entry, and its
 `run` block sums their counts. `pre-merge-gate` runs each entry as a suite of
 its own: a `suites[]` row of the eda client's, a run of its own under the
 entry's tier, and its own outcome; a stale result fails only the layout's row;
-`--suites module/layout` runs only that suite.
+`--suites module/layout/led_board` runs only that suite.
 
-A project whose only entries are `eda-perfboard` needs no pytest: `regression`
+A project whose only entries are boards needs no pytest: `regression`
 and the gate run its layout with an interpreter that cannot import it, and
 never probe for it. Under `regression` and the gate, as under a tier verb, the
 ingest runs as `<interpreter> -m crucible_gate.perfboard ingest --document
@@ -70,10 +75,13 @@ from tests.client.integration.test_an_eda_perfboard_layout_is_gated_from_its_com
     CHECKS,
     DOCUMENT,
     FIXTURE_PERF,
+    FIXTURE_RESULTS,
     INGEST_ARGV,
     KEY,
+    LAYOUT_TRAIT,
     RESULTS,
     RecordingGateInterpreter,
+    board_table,
     flip_last_byte,
     lay_down,
     leaves,
@@ -87,8 +95,13 @@ _MODULE = {}
 PERFBOARD_FRAMEWORK = "eda-perfboard"
 #: The pytest entries' framework.
 PYTEST_FRAMEWORK = FRAMEWORK
-#: The layout entry's key.
+#: The layout entry's key: `module/layout/<document stem>`.
 LAYOUT = KEY
+#: A second board: a copy of the fixture document under another file name,
+#: with a copy of its results, and the entry it declares.
+SPARE_DOCUMENT = "layout/spare_board.perf"
+SPARE_RESULTS = "layout/spare_board-results"
+SPARE = "module/layout/spare_board"
 RUN_START = "/api/v2/runs/start"
 GATE = "pre-merge-gate"
 REGRESSION = "regression"
@@ -277,11 +290,11 @@ class _PerfboardEntriesOnARealBoard(unittest.TestCase):
 
 
 class APerfboardLayoutBesideAGateScriptTest(_PerfboardEntriesOnARealBoard):
-    """`module/layout` (the fixture's layout under its captured 21.6 mm limit:
+    """`module/layout/led_board` (the fixture's board under its captured 21.6 mm limit:
     seven passing checks) beside `module/board-check` (a gate script: two
     passing checks and a skip), and an interpreter that cannot import pytest:
     the `module` tier verb, `regression`, the full gate, the gate scoped to
-    `module/layout`, and -- the document then changed by one byte -- the full
+    `module/layout/led_board`, and -- the document then changed by one byte -- the full
     gate over a stale result."""
 
     @classmethod
@@ -427,7 +440,7 @@ class APerfboardLayoutBesideAGateScriptTest(_PerfboardEntriesOnARealBoard):
 
 
 class AProjectOfOnlyPerfboardLayoutsNeedsNoPytestTest(_PerfboardEntriesOnARealBoard):
-    """Only `module/layout` (seven passing checks) and an interpreter that
+    """Only `module/layout/led_board` (seven passing checks) and an interpreter that
     cannot import pytest: `regression` and the full gate."""
 
     @classmethod
@@ -483,7 +496,7 @@ class AProjectOfOnlyPerfboardLayoutsNeedsNoPytestTest(_PerfboardEntriesOnARealBo
 
 
 class APerfboardLayoutBesideAPytestEntryTest(_PerfboardEntriesOnARealBoard):
-    """`module/layout` (seven passing checks) beside `integration/py`
+    """`module/layout/led_board` (seven passing checks) beside `integration/py`
     (`eda-pytest` over `tests/integ`: one passes, one fails), and an
     interpreter with pytest and the gate wheel: `regression`."""
 
@@ -536,6 +549,154 @@ class APerfboardLayoutBesideAPytestEntryTest(_PerfboardEntriesOnARealBoard):
 
     def test_regression_runs_the_ingest_in_the_project_dir_headless(self):
         self.assert_ingest_ran_in_the_project_dir_headless("regression")
+
+
+class TwoBoardsAreTwoEntriesTest(_PerfboardEntriesOnARealBoard):
+    """Two boards under `layout = "perfboard"` -- `led_board.perf` and
+    `spare_board.perf`, byte-for-byte copies with their captured results, each
+    under the captured 21.6 mm limit -- and an interpreter that cannot import
+    pytest: the `module` tier verb, `regression`, the full gate, `module
+    --entry` and the gate `--suites` naming the spare board, and -- the spare
+    document then changed by one byte -- the full gate over its stale
+    result."""
+
+    @classmethod
+    def interpreter(cls, wheel):
+        return gate_python(cls, wheel)
+
+    @classmethod
+    def prepare(cls):
+        spare = Path(cls.project.path(SPARE_DOCUMENT))
+        shutil.copyfile(FIXTURE_PERF, spare)
+        shutil.copytree(FIXTURE_RESULTS, cls.project.path(SPARE_RESULTS))
+        cls.project.declare(f"{LAYOUT_TRAIT}\n{board_table()}\n"
+                            f"{board_table(SPARE_DOCUMENT, SPARE_RESULTS)}")
+        _plan, cls.cycle_id = finished_cycle(cls.board, "eda-perfboard-two-boards-scoped")
+
+    @classmethod
+    def drive_all(cls):
+        cls.drive("module", MODULE)
+        cls.drive("regression", REGRESSION)
+        cls.drive("gate", GATE)
+        cls.drive("entry", MODULE, "--entry", SPARE)
+        cls.drive("scoped", GATE, "--suites", SPARE, "--cycle", str(cls.cycle_id))
+        flip_last_byte(Path(cls.project.path(SPARE_DOCUMENT)))
+        cls.drive("stale", GATE)
+
+    def stored_counts(self, name):
+        """`(tier, framework, counts)` of every run `name`'s agent filed,
+        sorted."""
+        return sorted((e.get("tier"), e.get("framework"), tuple(counts(e).items()))
+                      for e in self.stored(name))
+
+    def documents(self, name):
+        """The `--document` of each ingest `name` spawned, sorted."""
+        calls = self.drives[name].ingest_calls()
+        return sorted(c["argv"][c["argv"].index("--document") + 1] for c in calls)
+
+    def test_module_opens_one_run_per_board_each_ingesting_its_own_document(self):
+        drive = self.drives["module"]
+        self.assertEqual([(s.get("tier"), s.get("stack"), s.get("framework"))
+                          for s in drive.starts()],
+                         [(MODULE, "eda", PERFBOARD_FRAMEWORK)] * 2,
+                         f"two runs open under module, one per board; {drive.diag()}")
+        self.assertEqual(self.documents("module"),
+                         sorted([self.project.path(DOCUMENT), self.project.path(SPARE_DOCUMENT)]),
+                         f"each board's ingest names its own document; {drive.calls!r}")
+        axi = self.the_envelope("module")
+        self.assertEqual(sorted((e.get("key"), e.get("verdict")) for e in axi.get("entries") or []),
+                         [(LAYOUT, "pass"), (SPARE, "pass")],
+                         f"one entry per board, keyed module/layout/<stem>; {drive.diag()}")
+        self.assertEqual(self.stored_counts("module"),
+                         [(MODULE, PERFBOARD_FRAMEWORK, tuple(LAYOUT_PASSES.items()))] * 2,
+                         f"each board's run is stored with its seven checks; {drive.diag()}")
+
+    def test_regression_files_one_run_per_board_and_lists_each_by_its_key(self):
+        drive = self.drives["regression"]
+        axi = self.the_envelope("regression")
+        self.assertEqual([(s.get("tier"), s.get("framework")) for s in drive.starts()],
+                         [(REGRESSION, PERFBOARD_FRAMEWORK)] * 2,
+                         f"one run per board under regression, no pytest run; {drive.diag()}")
+        self.assertEqual(self.stored_counts("regression"),
+                         [(REGRESSION, PERFBOARD_FRAMEWORK, tuple(LAYOUT_PASSES.items()))] * 2,
+                         drive.diag())
+        entries = sorted(axi.get("entries") or [], key=lambda e: str(e.get("key")))
+        self.assertEqual([(e.get("key"), e.get("verdict"), e.get("passed")) for e in entries],
+                         [(LAYOUT, "pass", 7), (SPARE, "pass", 7)],
+                         f"one entry per board, keyed by its entry; {drive.diag()}")
+        self.assertEqual(sorted(str(e.get("event")) for e in entries),
+                         sorted(str(e.get("id")) for e in self.stored("regression")),
+                         f"each entry names its own stored run; {drive.diag()}")
+        self.assertEqual(counts(axi.get("run")),
+                         {"total": 14, "passed": 14, "failed": 0, "pending": 0},
+                         f"the run block sums the two boards; {drive.diag()}")
+        self.assertEqual((axi.get("verdict"), drive.returncode), ("pass", 0), drive.diag())
+
+    def test_the_gate_has_one_row_per_board_each_the_eda_clients_own(self):
+        drive = self.drives["gate"]
+        rows = rows_by_suite(self.the_envelope("gate"))
+        self.assertEqual(sorted(rows), [LAYOUT, SPARE], f"one row per board; {drive.diag()}")
+        for suite in (LAYOUT, SPARE):
+            with self.subTest(suite=suite):
+                row = rows.get(suite) or {}
+                self.assertEqual((row.get("client"), row.get("stack"), row.get("gated")),
+                                 ("eda-crucible.py", "eda", True), f"row={row!r}")
+                self.assertEqual((row_figures(row), row.get("outcome")),
+                                 ({"passed": 7, "failed": 0, "pending": 0}, "pass"),
+                                 f"row={row!r}")
+        self.assertEqual(self.stored_counts("gate"),
+                         [(MODULE, PERFBOARD_FRAMEWORK, tuple(LAYOUT_PASSES.items()))] * 2,
+                         f"each row is a run of its own, under module; {drive.diag()}")
+        self.assertEqual(drive.pytest_probes(), [], f"pytest is never probed; {drive.calls!r}")
+
+    def test_module_entry_selects_one_board_by_its_key(self):
+        drive = self.drives["entry"]
+        axi = self.the_envelope("entry")
+        self.assertEqual([(s.get("tier"), s.get("framework")) for s in drive.starts()],
+                         [(MODULE, PERFBOARD_FRAMEWORK)],
+                         f"one run opens, the named board's; {drive.diag()}")
+        self.assertEqual(self.documents("entry"), [self.project.path(SPARE_DOCUMENT)],
+                         f"only the spare board's document is ingested; {drive.calls!r}")
+        self.assertEqual([(e.get("key"), e.get("verdict")) for e in axi.get("entries") or []],
+                         [(SPARE, "pass")], f"one entry, the named board's; {drive.diag()}")
+        self.assertEqual(drive.returncode, 0, drive.diag())
+
+    def test_a_gate_scoped_to_one_board_runs_only_that_suite(self):
+        drive = self.drives["scoped"]
+        rows = rows_by_suite(self.the_envelope("scoped"))
+        self.assertEqual(sorted(rows), [SPARE], f"only the named board's row; {drive.diag()}")
+        self.assertEqual((row_figures(rows[SPARE]), rows[SPARE].get("outcome")),
+                         ({"passed": 7, "failed": 0, "pending": 0}, "pass"), drive.diag())
+        self.assertEqual(self.documents("scoped"), [self.project.path(SPARE_DOCUMENT)],
+                         f"only the named board is ingested; {drive.calls!r}")
+
+    def test_a_stale_result_fails_only_its_own_boards_row(self):
+        drive = self.drives["stale"]
+        self.assertNotEqual(sha256(self.project.path(SPARE_DOCUMENT)), sha256(FIXTURE_PERF),
+                            "the spare document was changed after its capture")
+        rows = rows_by_suite(self.the_envelope("stale"))
+        self.assertEqual(sorted(rows), [LAYOUT, SPARE], f"one row per board; {drive.diag()}")
+        self.assertEqual((row_figures(rows[LAYOUT]), rows[LAYOUT].get("outcome")),
+                         ({"passed": 7, "failed": 0, "pending": 0}, "pass"),
+                         f"the untouched board's row passes; row={rows[LAYOUT]!r}")
+        self.assertEqual((row_figures(rows[SPARE]), rows[SPARE].get("outcome")),
+                         ({"passed": 0, "failed": 7, "pending": 0}, "fail"),
+                         f"every check of the stale board fails; row={rows[SPARE]!r}")
+        self.assertEqual(self.stored_counts("stale"),
+                         sorted([(MODULE, PERFBOARD_FRAMEWORK, tuple(LAYOUT_PASSES.items())),
+                                 (MODULE, PERFBOARD_FRAMEWORK, tuple(LAYOUT_STALE.items()))]),
+                         f"each board's own stored run; {drive.diag()}")
+        failed = [e for e in self.stored("stale") if counts(e)["failed"]]
+        self.assertEqual(len(failed), 1, f"exactly one stored run fails; {drive.diag()}")
+        event = self.board.event(failed[0]["id"])
+        found = {name: (status, message or "") for name, status, message, _s
+                 in leaves(event.get("tree"))}
+        self.assertEqual(sorted(found), sorted(CHECKS), f"the seven checks; {found!r}")
+        for name, (status, message) in found.items():
+            with self.subTest(check=name):
+                self.assertEqual(status, "fail", f"{name}; {found!r}")
+                self.assertIn("stale", message, f"{name} fails as stale; {message!r}")
+        self.assertNotEqual(drive.returncode, 0, f"a failing row fails the gate; {drive.diag()}")
 
 
 # The shared base drives nothing of its own: out of the module's namespace, so

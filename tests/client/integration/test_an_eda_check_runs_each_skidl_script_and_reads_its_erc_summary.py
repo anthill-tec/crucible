@@ -1,7 +1,9 @@
 """An eda project's `check` runs each SKiDL script it declares and decides each
 script's verdict from its ERC summary, not only from its exit.
 
-`check` runs every script `[eda] erc` declares as `<interpreter> <script>`, in
+A project whose `[eda.traits]` maps `netlist = "skidl"` names its SKiDL
+scripts in `[eda.skidl] scripts`. `check` runs every one of them as
+`<interpreter> <script>`, in
 the script's own directory, headless (`QT_QPA_PLATFORM=offscreen`, no
 `DISPLAY`, no `WAYLAND_DISPLAY`) and otherwise in the caller's environment,
 with the project's interpreter and no pytest probe. Every script runs, even
@@ -17,8 +19,10 @@ The envelope carries `erc: [{script, exit, errors, warnings}]`, `null` where
 no summary line was found, and is `ok: false`, exit 1, when any script failed.
 With `--agent`, each failing script files one compile run in the `skidl`
 format carrying its stderr; a passing script files nothing; without `--agent`
-nothing is filed. With no `[eda] erc` declared, `check` passes, files nothing
-and carries `check-compiled-nothing` naming `[eda] erc`. `check` takes
+nothing is filed. A project that declares no `netlist` trait has nothing for
+`check` to run, so an explicit `check` is refused -- `ok: false`, a non-zero
+exit, naming `[eda.traits] netlist` -- before anything is posted or run, and
+with no `check-compiled-nothing`. `check` takes
 `--agent`, `--cycle`, `--project-dir` and `--python`, and its help is eda's
 own (no `lint` step, no "must import pytest").
 
@@ -46,7 +50,9 @@ from tests.client.eda_project_harness import (
     diagnostics,
     envelope,
     real_dir,
+    said,
     scratch,
+    skidl_tables,
 )
 from tests.client.skidl_erc_interpreter import (
     BAD_PIN,
@@ -102,8 +108,9 @@ class _CheckOnAProject(unittest.TestCase):
         """Write the SKiDL script at `rel` and answer its real path."""
         return real_dir(self.project.write(rel, _SCRIPT_TEXT))
 
-    def declare_erc(self, *rels):
-        self.project.declare("[eda]\nerc = [" + ", ".join(f'"{r}"' for r in rels) + "]\n")
+    def declare_skidl(self, *rels):
+        """Map the netlist to SKiDL and name `rels` as its scripts."""
+        self.project.declare(skidl_tables(*rels))
 
     def stub(self, plans, path=None):
         """A stub interpreter outside the copy (or at `path`) replaying
@@ -114,7 +121,7 @@ class _CheckOnAProject(unittest.TestCase):
         """The copy declaring `BOARD_SCRIPT` and a stub replaying `capture`
         with `code` for it: `(stub, script real path)`."""
         script = self.script(BOARD_SCRIPT)
-        self.declare_erc(BOARD_SCRIPT)
+        self.declare_skidl(BOARD_SCRIPT)
         return self.stub({script: (capture, code)}), script
 
     # ── the drive ──────────────────────────────────────────────────────────
@@ -343,7 +350,7 @@ class EveryDeclaredScriptRunsTest(_CheckOnAProject):
         super().setUp()
         self.first = self.script(BOARD_SCRIPT)
         self.second = self.script(SECOND_SCRIPT)
-        self.declare_erc(BOARD_SCRIPT, SECOND_SCRIPT)
+        self.declare_skidl(BOARD_SCRIPT, SECOND_SCRIPT)
         self.interpreter = self.stub({self.first: (ONE_ERROR, 0), self.second: (CLEAN, 0)})
         self.result, self.posts = self.check(self.interpreter)
 
@@ -410,21 +417,39 @@ class TheScriptRunsHeadlessInItsOwnDirectoryTest(_CheckOnAProject):
                          f"the caller's KICAD8_SYMBOL_DIR reaches the script; {call!r}")
 
 
-class ACheckWithNoErcDeclaredTest(_CheckOnAProject):
-    """A copy that declares no `[eda] erc`: there is nothing to check."""
+class ACheckWithoutTheNetlistTraitIsRefusedTest(_CheckOnAProject):
+    """A copy that maps no `netlist`: an explicit `check` has nothing to run
+    and is refused, naming `[eda.traits] netlist`, before any POST."""
 
-    def test_it_passes_files_nothing_and_says_it_compiled_nothing_naming_eda_erc(self):
+    def assert_refused_naming_the_netlist_trait(self, result, posts, stub):
+        where = diagnostics(result)
+        axi = self.the_envelope(result)
+        self.assertEqual(axi.get("verb"), VERB, where)
+        self.assertIs(axi.get("ok"), False, f"a check with no netlist is refused; {where}")
+        self.assertNotEqual(result.returncode, 0, where)
+        self.assertIn("[eda.traits] netlist", said(axi).replace("`", ""),
+                      f"the refusal names [eda.traits] netlist; {where}")
+        self.assertEqual(posts, [], f"refused before any POST; {where}")
+        self.assertEqual(stub.script_calls(), [], f"no script is run; {where}")
+        coded = [w for w in axi.get("warnings") or []
+                 if isinstance(w, dict) and w.get("code") == COMPILED_NOTHING]
+        self.assertEqual(coded, [], f"eda no longer says it compiled nothing; {where}")
+
+    def test_a_project_with_no_eda_table_is_refused_naming_the_netlist_trait(self):
         stub = self.stub({})
         result, posts = self.check(stub)
-        self.assert_passed(result)
-        self.assert_filed_nothing(result, posts)
-        self.assertEqual(stub.script_calls(), [], f"no script is run; {diagnostics(result)}")
-        coded = [w for w in self.the_envelope(result).get("warnings") or []
-                 if isinstance(w, dict) and w.get("code") == COMPILED_NOTHING]
-        self.assertEqual(len(coded), 1,
-                         f"one {COMPILED_NOTHING} warning; {diagnostics(result)}")
-        self.assertIn("[eda] erc", str(coded[0].get("detail") or "").replace("`", ""),
-                      f"the warning names [eda] erc; {coded[0]!r}")
+        self.assert_refused_naming_the_netlist_trait(result, posts, stub)
+
+    def test_a_project_declaring_only_its_interpreter_is_refused_naming_the_netlist_trait(self):
+        stub = self.stub({}, path=self.project.path(DECLARED_PYTHON))
+        self.project.declare(f'[eda]\npython = "{DECLARED_PYTHON}"\n')
+        result, posts = self.check()
+        self.assert_refused_naming_the_netlist_trait(result, posts, stub)
+
+    def test_without_agent_it_is_refused_the_same_way(self):
+        stub = self.stub({})
+        result, posts = self.check(stub, agent="")
+        self.assert_refused_naming_the_netlist_trait(result, posts, stub)
 
 
 class TheCheckNeedsNoPytestTest(_CheckOnAProject):
@@ -442,7 +467,8 @@ class TheCheckNeedsNoPytestTest(_CheckOnAProject):
     def test_the_declared_eda_python_without_pytest_runs_the_check(self):
         script = self.script(BOARD_SCRIPT)
         stub = self.stub({script: (WARNINGS_ONLY, 0)}, path=self.project.path(DECLARED_PYTHON))
-        self.project.declare(f'[eda]\npython = "{DECLARED_PYTHON}"\nerc = ["{BOARD_SCRIPT}"]\n')
+        self.project.declare(f'[eda]\npython = "{DECLARED_PYTHON}"\n\n'
+                             + skidl_tables(BOARD_SCRIPT))
         result, _posts = self.check()
         self.assert_passed(result)
         self.assertEqual(stub.probe_calls(), [], f"pytest is never probed; {diagnostics(result)}")

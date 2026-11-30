@@ -39,26 +39,37 @@ check is driven with entries generated from
     `console` or `coverage` beside `eda-gate` are refused naming the field;
     `script` or `stream` beside `eda-pytest` is refused; and rust, arduino and
     maven skip a complete `eda-gate` entry beside their own;
-  - eda's `[eda] erc`, through the list form whose items name an existing
-    `.py` file: each generated list is accepted, and a list naming a
-    relative and an absolute script; a non-list, an empty list, a non-string
-    item, a missing path, a directory and a file that is not `.py` are
-    refused naming `[eda] erc` and the file; `[eda] python` and the eda
-    entries are read beside it as before;
-  - eda's third framework, `eda-perfboard`, through the vocabulary that
-    states it (a path naming a `.perf` file, a path naming a directory that
-    may not exist yet, a positive number): a complete entry (`document`,
-    `results`, `height_limit_mm`) is read, the document relative or
-    absolute, the results directory absent or an existing directory inside or
-    outside the project, the height limit present or not; a missing
-    `document` or `results`, a document that is missing, a directory or not
-    `.perf`, a results naming an existing file inside or outside the project,
-    a zero, negative, infinite, NaN or non-numeric `height_limit_mm`, and
-    `paths`, `stream`, `script`, `junit`, `console`
-    or `coverage` beside `eda-perfboard` are refused naming the field;
-    `document`, `results` or `height_limit_mm` beside `eda-pytest` or
-    `eda-gate` is refused; and rust, arduino and maven skip a complete
-    `eda-perfboard` entry beside their own.
+  - eda's own tables, through the forms that state them (a sub-table under
+    `tables`, a capability `map`, the agreement `named_by`, a `retired`
+    field and a `closed` table): each trait the map lists is read beside the
+    tool table it names, and an unlisted capability or tool is refused
+    naming the vocabulary; `[eda.skidl] scripts` takes each generated list,
+    relative or absolute, and refuses a non-list, an empty list, a
+    non-string item, a missing path, a directory and a file that is not
+    `.py`, naming `[eda.skidl] scripts` and the file; a trait with no tool
+    table, and a tool table with no trait, are refused naming the key or the
+    trait to add; `[eda] erc` is refused naming `[eda.skidl] scripts` and
+    `netlist = "skidl"`; `[eda]`, `[eda.traits]` and `[eda.skidl]` refuse a
+    key they do not list, naming the keys they accept; `[eda] python` and
+    the eda entries are read beside them as before;
+  - eda's Perfboard Studio boards, `[[eda.perfboard.boards]]`, an array of
+    tables named by `layout = "perfboard"`, through the vocabulary that
+    states it (an `array` sub-table, a path naming a `.perf` file, a path
+    naming a directory that may not exist yet, a positive number): a
+    complete board (`document`, `results`, `height_limit_mm`) is read as one
+    `module/layout/<document stem>` entry of framework `eda-perfboard`, the
+    document relative or absolute, the results directory absent or an
+    existing directory inside or outside the project, the height limit
+    present or not; a board missing `document` or `results`, a document that
+    is missing, a directory or not `.perf`, a results naming an existing file
+    inside or outside the project, and a zero, negative, infinite, NaN or
+    non-numeric `height_limit_mm` are refused naming
+    `[[eda.perfboard.boards]]` and the field; `document`, `results` or
+    `height_limit_mm` beside `eda-pytest` or `eda-gate` is refused;
+  - the retired framework `eda-perfboard`: a `[targets.*]` entry naming it
+    is refused naming `[[eda.perfboard.boards]]` and `layout = "perfboard"`,
+    and rust, arduino and maven still skip it beside their own, as it stays
+    reserved for eda.
 
 No board is touched. The seams are a temporary project dir holding
 `crucible.toml` or `package.json`, and the clients' own checks, loaded by file
@@ -103,25 +114,43 @@ from tests.client.declaration_schema_harness import (
     TARGETS_READERS,
     UNDECLARED,
     UNLISTED_FIELD,
+    UNLISTED_KEY,
     UNPARSEABLE_TOML,
     WRONG_NUMBERS,
     WRONG_VALUE,
+    accepted_keys,
+    array_words,
     candidate_entries,
+    capability_map,
     client,
+    complete_element,
     complete_entries,
+    complete_table,
     complete_value,
     declaration_refused,
+    declare_words,
     entry_verdict,
     load_schema,
+    map_samples,
+    map_wrong,
+    named_tables,
     new_project,
     no_python_args,
     other_frameworks,
     reader_verdict,
+    required_fields,
+    retired_fields,
+    retired_frameworks,
     sample_keys,
     sample_values,
     schema_verdict,
+    stack_table_toml,
+    sub_tables,
+    table_words,
     toml_value,
+    trait_words,
     value_ok,
+    vocabulary_words,
     when_forbidden,
     write_package,
     write_path_fixture,
@@ -146,20 +175,29 @@ PER_KEY_READERS = ("rust", "arduino", "maven")
 # The key eda's entry sits under beside another reader's own entry.
 EDA_BESIDE_KEY = f"integration/{SAMPLE_LABEL}"
 
-# eda's three frameworks, in the order the schema reserves them.
+# eda's three frameworks, in the order the schema reserves them: the two a
+# `[targets]` entry may name, and the retired `eda-perfboard`, which stays
+# reserved so every other reader skips it.
 EDA_FRAMEWORKS = ["eda-pytest", "eda-gate", "eda-perfboard"]
+EDA_TARGET_FRAMEWORKS = ["eda-pytest", "eda-gate"]
+RETIRED_PERFBOARD = "eda-perfboard"
 # The one stream an `eda-gate` entry declares, as arduino's declared stream.
 GATE_STREAM = {"codec": "crucible-events", "path": "env:CRUCIBLE_STREAM"}
 # The complete `eda-gate` entry the schema generates: a `.py` script that
 # exists in the path fixture, and the stream.
 GATE_ENTRY = {"framework": "eda-gate", "script": FIXTURE_FILE, "stream": GATE_STREAM}
-# A complete `eda-perfboard` entry: the path fixture's `.perf` document, a
-# results directory the fixture never lays down, and a height limit.
-PERFBOARD_ENTRY = {"framework": "eda-perfboard", "document": FIXTURE_PERF,
+# The retired `eda-perfboard` `[targets]` entry as it was declared: the path
+# fixture's `.perf` document, a results directory the fixture never lays
+# down, and a height limit.
+PERFBOARD_ENTRY = {"framework": RETIRED_PERFBOARD, "document": FIXTURE_PERF,
                    "results": FIXTURE_RESULTS, "height_limit_mm": 20}
-# The fields only an `eda-perfboard` entry takes, each at a valid value.
+# The fields a board takes, each at a valid value: a complete board.
 PERFBOARD_FIELDS = {"document": FIXTURE_PERF, "results": FIXTURE_RESULTS,
                     "height_limit_mm": 20}
+# How crucible.toml writes one board, and the entry key a board over the
+# path fixture's `layout/led_board.perf` declares.
+BOARDS = "[[eda.perfboard.boards]]"
+BOARD_KEY = "module/layout/led_board"
 
 _CLIENT_ENV = ("BUN_CRUCIBLE_PACKAGE_DIR", "BUN_CRUCIBLE_PROJECT_DIR",
                "MVN_CRUCIBLE_PROJECT_DIR", "PY_CRUCIBLE_PYTHON",
@@ -368,14 +406,20 @@ class TheTargetsReadersSkipEveryOtherStacksCompleteEntryTest(_AgreementCase):
         """Each other stack's complete valid entries, by framework: generated
         from that stack's descriptor where it has a `[targets]` entry; for a
         framework with none (python's, `go-test`), the bare framework and the
-        framework beside every field the reader refuses."""
+        framework beside every field the reader refuses. A framework its
+        owner has retired (eda's `eda-perfboard`) is no longer generated, so
+        it is the bare framework and the retired entry as it was declared."""
         refused = dict.fromkeys(self.entry_desc(reader)["refused"], "flag")
         for owner, frameworks in self.schema["reserved_frameworks"].items():
             if owner == reader:
                 continue
             owner_desc = self.schema["stacks"].get(owner, {}).get("entry")
+            retired = retired_frameworks(owner_desc)
             for framework in frameworks:
-                if owner_desc is not None:
+                if framework in retired:
+                    old = PERFBOARD_ENTRY if framework == RETIRED_PERFBOARD else {}
+                    entries = [{"framework": framework}, {**old, "framework": framework}]
+                elif owner_desc is not None:
                     entries = complete_entries(self.schema, owner, framework)
                 else:
                     entries = [{"framework": framework}, {"framework": framework, **refused}]
@@ -442,12 +486,11 @@ class TheTargetsReadersSkipEveryOtherStacksCompleteEntryTest(_AgreementCase):
                 self.assertEqual(reader_verdict(reader, project, READER_KEYS[reader]),
                                  ACCEPTED)
 
-    def test_rust_arduino_and_maven_skip_a_complete_eda_perfboard_entry_beside_their_own(self):
+    def test_rust_arduino_and_maven_skip_a_retired_eda_perfboard_entry_beside_their_own(self):
         project = new_project(self)
-        self.assertIn("eda-perfboard", self.schema["reserved_frameworks"].get("eda", []),
-                      "the schema reserves no eda-perfboard for eda")
-        perfboard_entries = complete_entries(self.schema, "eda", "eda-perfboard")
-        self.assertIn(PERFBOARD_ENTRY, perfboard_entries)
+        self.assertIn(RETIRED_PERFBOARD, self.schema["reserved_frameworks"].get("eda", []),
+                      "the schema no longer reserves eda-perfboard for eda")
+        perfboard_entries = [{"framework": RETIRED_PERFBOARD}, PERFBOARD_ENTRY]
         for reader in PER_KEY_READERS:
             own = complete_entries(self.schema, reader)[0]
             for entry in perfboard_entries:
@@ -1249,12 +1292,10 @@ class TheEdaGateEntryAgreesWithTheSchemaTest(_AgreementCase):
         self.assert_refused_naming({"framework": "eda-pytest"}, "paths")
 
 
-class TheEdaPerfboardEntryAgreesWithTheSchemaTest(_AgreementCase):
-    """eda's `eda-perfboard` entry: a `document` naming an existing `.perf`
-    file, a `results` directory that may not exist yet and an optional
-    positive `height_limit_mm`, driven through the framework's `when` rules,
-    the `.perf` file path form, the directory-that-may-not-exist form and the
-    positive-number form, against the path fixture."""
+class ThePytestAndGateEntriesRefuseTheBoardFieldsTest(_AgreementCase):
+    """A board's fields (`document`, `results`, `height_limit_mm`) belong to
+    `[[eda.perfboard.boards]]`: beside an `eda-pytest` or `eda-gate` entry
+    each is still refused, naming the entry's table and the field."""
 
     KEY = "module/layout"
 
@@ -1269,160 +1310,19 @@ class TheEdaPerfboardEntryAgreesWithTheSchemaTest(_AgreementCase):
         self.assertIn(framework, when, f"the framework field states no rule for {framework}")
         return when[framework]
 
-    def field_desc(self, name):
-        fields = self.entry_desc("eda")["fields"]
-        self.assertIn(name, fields, f"the eda entry lists no `{name}` field")
-        return fields[name]
-
-    def declare(self, entry, key=None):
-        """eda's declaration of `entry` under `key`, beside the path fixture;
-        a refusal propagates."""
-        write_path_fixture(self.project)
-        write_targets_toml(self.project, key or self.KEY, entry)
-        return self.eda._read_declaration(self.project)
-
-    def assert_read_as_perfboard(self, entry):
-        """The schema accepts `entry`, and eda reads it as the one
-        `eda-perfboard` entry under the key, creating no results directory."""
-        self.rule("eda-perfboard")
-        self.assertEqual(schema_verdict(self.schema, "eda", entry), ACCEPTED)
-        try:
-            declared = self.declare(entry).entries
-        except declaration_refused("eda") as refusal:
-            raise self.failureException(
-                f"eda refuses the entry {entry!r}: {refusal}") from refusal
-        self.assertEqual([(e.key, e.tier, e.label, e.framework) for e in declared],
-                         [(self.KEY, "module", "layout", "eda-perfboard")])
-        self.assertFalse(os.path.exists(os.path.join(self.project, FIXTURE_RESULTS)),
-                         "reading the declaration creates no results directory")
-
     def assert_refused_naming(self, entry, field):
         """The schema refuses `entry`, and eda refuses it naming the table,
         `field` and the file -- never the framework."""
         self.assertEqual(schema_verdict(self.schema, "eda", entry), REFUSED)
+        write_path_fixture(self.project)
+        write_targets_toml(self.project, self.KEY, entry)
         with self.assertRaises(declaration_refused("eda")) as caught:
-            self.declare(entry)
+            self.eda._read_declaration(self.project)
         message = str(caught.exception)
         self.assertIn(f'[targets."{self.KEY}"] `{field}`', message)
         self.assertIn(os.path.join(self.project, "crucible.toml"), message)
         self.assertNotIn("`framework`", message)
         return message
-
-    def test_the_complete_perfboard_entries_are_generated_and_each_read_under_its_key(self):
-        self.rule("eda-perfboard")
-        entries = complete_entries(self.schema, "eda", "eda-perfboard")
-        expected = [{"framework": "eda-perfboard", "document": FIXTURE_PERF,
-                     "results": results, "height_limit_mm": height}
-                    for results in (FIXTURE_RESULTS, FIXTURE_DIR) for height in (20, 13.5)]
-        self.assertCountEqual(entries, expected)
-        for entry in entries:
-            with self.subTest(entry=_short(entry)):
-                self.assert_read_as_perfboard(entry)
-
-    def test_an_entry_without_a_height_limit_is_read(self):
-        self.assertIs(self.field_desc("height_limit_mm")["required"], False)
-        entry = {k: v for k, v in PERFBOARD_ENTRY.items() if k != "height_limit_mm"}
-        self.assert_read_as_perfboard(entry)
-
-    def test_a_document_and_results_named_by_absolute_paths_are_read(self):
-        document = os.path.join(self.project, FIXTURE_PERF)
-        results = os.path.join(self.project, "captures", "layout-results")
-        self.assertTrue(os.path.isabs(document) and os.path.isabs(results))
-        self.assert_read_as_perfboard({**PERFBOARD_ENTRY, "document": document,
-                                       "results": results})
-        self.assertFalse(os.path.exists(results), "an absolute results dir is never created")
-
-    def test_the_document_names_an_existing_perf_file(self):
-        document = self.field_desc("document")
-        self.assertEqual(document["values"], {"path": {"is": "file", "suffix": ".perf"}})
-        self.assertEqual(sample_values(document), [FIXTURE_PERF])
-        self.assertTrue(value_ok(document, FIXTURE_PERF))
-
-    def test_the_results_names_a_directory_that_may_not_exist(self):
-        results = self.field_desc("results")
-        self.assertEqual(results["values"],
-                         {"path": {"is": "directory", "exists": "optional"}})
-        self.assertEqual(sample_values(results), [FIXTURE_RESULTS, FIXTURE_DIR])
-        for value in sample_values(results):
-            with self.subTest(results=value):
-                self.assert_read_as_perfboard({**PERFBOARD_ENTRY, "results": value})
-
-    def test_a_positive_integer_or_float_height_limit_is_read(self):
-        height = self.field_desc("height_limit_mm")
-        self.assertEqual(height["values"], {"number": {"above": 0}})
-        self.assertEqual(sample_values(height), [20, 13.5])
-        for value in sample_values(height):
-            with self.subTest(height_limit_mm=value):
-                self.assert_read_as_perfboard({**PERFBOARD_ENTRY, "height_limit_mm": value})
-
-    def test_a_missing_document_or_results_is_refused_naming_it(self):
-        self.assertEqual(self.rule("eda-perfboard").get("requires"),
-                         {"document": True, "results": True})
-        for field in ("document", "results"):
-            with self.subTest(field=field):
-                entry = {k: v for k, v in PERFBOARD_ENTRY.items() if k != field}
-                self.assert_refused_naming(entry, field)
-
-    def test_a_document_that_is_missing_a_directory_or_not_perf_is_refused_naming_document(self):
-        document = self.field_desc("document")
-        wrong = wrong_values(document)
-        for value in (MISSING_PATH, FIXTURE_DIR, FIXTURE_FILE, FIXTURE_EXECUTABLE, "",
-                      NOT_A_PATH):
-            self.assertIn(value, wrong)
-        missing_perf = "layout/absent.perf"
-        for value in [*wrong, missing_perf, os.path.join(self.project, missing_perf)]:
-            with self.subTest(document=value):
-                self.assertFalse(value_ok(document, value))
-                self.assert_refused_naming({**PERFBOARD_ENTRY, "document": value}, "document")
-
-    def test_a_results_that_is_not_a_path_is_refused_naming_results(self):
-        results = self.field_desc("results")
-        self.assertEqual(wrong_values(results),
-                         [FIXTURE_FILE, str(PERFBOARD_DOCUMENT), NOT_A_PATH])
-        self.assertFalse(value_ok(results, NOT_A_PATH))
-        self.assert_refused_naming({**PERFBOARD_ENTRY, "results": NOT_A_PATH}, "results")
-
-    def test_a_results_naming_an_existing_file_is_refused_inside_and_outside_the_project(self):
-        results = self.field_desc("results")
-        inside = os.path.join(self.project, FIXTURE_FILE)
-        outside = str(PERFBOARD_DOCUMENT)
-        self.assertTrue(os.path.isabs(outside) and os.path.isfile(outside))
-        self.assertEqual(wrong_values(results, self.project),
-                         [FIXTURE_FILE, inside, outside, NOT_A_PATH])
-        for value in (FIXTURE_FILE, inside, outside):
-            with self.subTest(results=value):
-                self.assertFalse(value_ok(results, value))
-                message = self.assert_refused_naming({**PERFBOARD_ENTRY, "results": value},
-                                                     "results")
-                self.assertIn(repr(value), message)
-
-    def test_a_results_naming_an_existing_directory_is_read_inside_and_outside_the_project(self):
-        results = self.field_desc("results")
-        outside = str(PERFBOARD_DOCUMENT.parent)
-        self.assertTrue(os.path.isdir(outside))
-        for value in (FIXTURE_DIR, os.path.join(self.project, FIXTURE_DIR), outside):
-            with self.subTest(results=value):
-                self.assertTrue(value_ok(results, value))
-                self.assert_read_as_perfboard({**PERFBOARD_ENTRY, "results": value})
-
-    def test_a_zero_negative_or_non_numeric_height_limit_is_refused_naming_it(self):
-        height = self.field_desc("height_limit_mm")
-        self.assertEqual(wrong_values(height), list(WRONG_NUMBERS))
-        for value in WRONG_NUMBERS:
-            with self.subTest(height_limit_mm=value):
-                self.assertFalse(value_ok(height, value))
-                self.assert_refused_naming({**PERFBOARD_ENTRY, "height_limit_mm": value},
-                                           "height_limit_mm")
-
-    def test_paths_stream_script_junit_console_or_coverage_beside_eda_perfboard_is_refused(self):
-        forbidden = when_forbidden(self.rule("eda-perfboard"))
-        self.assertEqual(sorted(forbidden),
-                         ["console", "coverage", "junit", "paths", "script", "stream"])
-        values = {"paths": [FIXTURE_DIR], "stream": GATE_STREAM, "script": FIXTURE_FILE,
-                  "junit": "flag", "console": SAMPLE_CODEC, "coverage": "lcov"}
-        for field in forbidden:
-            with self.subTest(field=field):
-                self.assert_refused_naming({**PERFBOARD_ENTRY, field: values[field]}, field)
 
     def test_document_results_or_height_limit_beside_eda_pytest_is_refused_naming_it(self):
         pytest_entry = complete_entries(self.schema, "eda", "eda-pytest")[0]
@@ -1437,23 +1337,14 @@ class TheEdaPerfboardEntryAgreesWithTheSchemaTest(_AgreementCase):
                 self.assertIn(field, when_forbidden(self.rule("eda-gate")))
                 self.assert_refused_naming({**GATE_ENTRY, field: value}, field)
 
-    def test_a_perfboard_entry_leaves_the_pytest_and_gate_entries_read_as_before(self):
-        self.rule("eda-perfboard")
-        pytest_entry = complete_entries(self.schema, "eda", "eda-pytest")[0]
-        write_path_fixture(self.project)
-        write_targets_entries(self.project, {"unit": pytest_entry,
-                                             "integration/net": GATE_ENTRY,
-                                             self.KEY: PERFBOARD_ENTRY})
-        try:
-            declared = self.eda._read_declaration(self.project).entries
-        except declaration_refused("eda") as refusal:
-            raise self.failureException(f"eda refuses the declaration: {refusal}") from refusal
-        self.assertEqual([(e.key, e.framework) for e in declared],
-                         [("integration/net", "eda-gate"), (self.KEY, "eda-perfboard"),
-                          ("unit", "eda-pytest")])
-        self.assertEqual(declared[2].paths, tuple(pytest_entry["paths"]))
-        self.assertEqual(declared[0].script, os.path.join(self.project, FIXTURE_FILE))
-
+    def test_the_entry_lists_no_board_field_and_no_rule_for_the_retired_framework(self):
+        fields = self.entry_desc("eda")["fields"]
+        for field in PERFBOARD_FIELDS:
+            with self.subTest(field=field):
+                self.assertNotIn(field, fields,
+                                 f"`{field}` is a board's, not a [targets] entry's")
+        self.assertEqual(fields["framework"]["values"], EDA_TARGET_FRAMEWORKS)
+        self.assertNotIn(RETIRED_PERFBOARD, fields["framework"].get("when") or {})
 
 class TheEdaPythonTableAgreesWithTheSchemaTest(_AgreementCase):
     """`[eda] python`: a path relative to the project dir naming an executable
@@ -1539,37 +1430,61 @@ class TheEdaPythonTableAgreesWithTheSchemaTest(_AgreementCase):
         flag = os.path.join(self.project, "flag", "python")
         variable = os.path.join(self.project, "variable", "python")
         resolve = self.eda._resolve_python
-        self.assertEqual(resolve(SimpleNamespace(python=None), self.project, declaration),
-                         declared)
+        self.assertEqual(resolve(SimpleNamespace(python=None), declaration), declared)
         os.environ["EDA_CRUCIBLE_PYTHON"] = variable
-        self.assertEqual(resolve(SimpleNamespace(python=None), self.project, declaration),
-                         variable)
-        self.assertEqual(resolve(SimpleNamespace(python=flag), self.project, declaration),
-                         flag)
+        self.assertEqual(resolve(SimpleNamespace(python=None), declaration), variable)
+        self.assertEqual(resolve(SimpleNamespace(python=flag), declaration), flag)
 
 
-class TheEdaErcTableAgreesWithTheSchemaTest(_AgreementCase):
-    """`[eda] erc`: a non-empty list of SKiDL scripts, each naming an existing
-    `.py` file relative to the project dir or absolute. Its values are
-    generated from the schema's eda table and judged by eda's own reader;
-    every other check of the declaration holds beside it as before."""
-
-    #: A second script the project holds beside the path fixture, named by
-    #: its absolute path.
-    SECOND_SCRIPT = os.path.join("boards", "controller", "board.py")
+class _EdaTablesCase(_AgreementCase):
+    """eda's own table and its sub-tables, generated from the schema's eda
+    stack table and judged by eda's own reader in a temporary project
+    holding the path fixture."""
 
     def setUp(self):
         super().setUp()
         self.eda = client("eda")
         self.project = new_project(self)
 
-    def erc(self):
-        """The `erc` field the schema's eda table states."""
+    # ── the schema ─────────────────────────────────────────────────────────
+    def table(self):
         self.entry_desc("eda")
-        fields = self.schema["stacks"]["eda"]["stack_table"]["fields"]
-        self.assertIn("erc", fields, "the schema's eda table states no `erc` field")
-        return fields["erc"]
+        return self.schema["stacks"]["eda"]["stack_table"]
 
+    def sub_table(self, name):
+        tables = sub_tables(self.table())
+        self.assertIn(name, tables, f"the schema's eda table states no `{name}` table")
+        return tables[name]
+
+    def capabilities(self):
+        """The capability map the schema's eda table states under `traits`."""
+        name, capabilities = capability_map(self.table())
+        self.assertEqual(name, "traits",
+                         "the schema's eda table states no capability map under `traits`")
+        self.assertTrue(capabilities, "the schema's capability map lists no capability")
+        return capabilities
+
+    def named(self):
+        """`{tool table: (capability, tool)}`: every table a trait names."""
+        named = named_tables(self.table())
+        self.assertTrue(named, "the schema's eda table states no table a trait names")
+        return named
+
+    def completing(self, capability, tool):
+        """The tool tables the trait `capability = tool` names, each
+        complete."""
+        return {name: complete_table(self.sub_table(name))
+                for name, pair in named_tables(self.table()).items()
+                if pair == (capability, tool)}
+
+    def toml(self, traits=None, tables=None, own=None):
+        """crucible.toml text: `own` in `[eda]`, `traits` (when not None) in
+        `[eda.traits]`, then each of `tables`."""
+        declared = {} if traits is None else {"traits": traits}
+        declared.update(tables or {})
+        return stack_table_toml(self.table(), own, declared)
+
+    # ── the reader ─────────────────────────────────────────────────────────
     def toml_path(self):
         return os.path.join(self.project, "crucible.toml")
 
@@ -1590,43 +1505,125 @@ class TheEdaErcTableAgreesWithTheSchemaTest(_AgreementCase):
                 f"eda refuses {text!r}: {refusal}") from refusal
 
     def refusal(self, text):
-        with self.assertRaises(declaration_refused("eda")) as caught:
+        """eda's refusal of `text`: `(its detail, its detail and help)`,
+        each with its backticks dropped, so `[eda] `erc`` reads `[eda]
+        erc`."""
+        with self.assertRaises(declaration_refused("eda"),
+                               msg=f"eda accepts {text!r}") as caught:
             self.declaration(text)
-        return str(caught.exception)
+        refusal = caught.exception
+        detail = str(refusal).replace("`", "")
+        words = " ".join([str(refusal), *map(str, getattr(refusal, "help", []))])
+        return detail, words.replace("`", "")
 
-    def assert_erc_refused(self, value):
-        """eda refuses `[eda] erc = <value>`, naming the table, the field and
-        the file -- never `python`."""
-        message = self.refusal(f"[eda]\nerc = {toml_value(value)}\n")
-        self.assertIn("[eda] `erc`", message)
-        self.assertIn(self.toml_path(), message)
-        self.assertNotIn("`python`", message)
+    def assert_names_the_file(self, detail, text):
+        self.assertIn(self.toml_path(), detail,
+                      f"the refusal of {text!r} names the file; {detail!r}")
 
-    def test_each_generated_erc_is_accepted(self):
-        erc = self.erc()
-        samples = sample_values(erc)
+    def board_entries(self, capability, tool):
+        """`[(key, framework)]` of the entries the complete tables the trait
+        `capability = tool` names declare: one `module/layout/<document
+        stem>` entry of framework `eda-perfboard` per element of an array
+        of tables, none for any other table."""
+        entries = []
+        for name, body in self.completing(capability, tool).items():
+            desc = self.sub_table(name)
+            if desc.get("array"):
+                for element in body[desc["array"]]:
+                    stem = Path(element["document"]).stem
+                    entries.append((f"module/layout/{stem}", RETIRED_PERFBOARD))
+        return entries
+
+
+class TheEdaCapabilityMapAgreesWithTheSchemaTest(_EdaTablesCase):
+    """`[eda.traits]`: each capability the schema's map lists, at each of its
+    tools, is read beside the tool table it names; no traits at all, or an
+    empty `[eda.traits]`, declares none; an unlisted capability, and a
+    capability at a value it does not list, is refused naming `[eda.traits]`,
+    the key, the file and the map's vocabulary."""
+
+    def test_each_generated_trait_is_read_and_each_wrong_one_refused_naming_the_vocabulary(self):
+        capabilities = self.capabilities()
+        for text in ("", "[eda]\n", self.toml(traits={})):
+            with self.subTest(no_trait=text):
+                declared = self.accepted(text)
+                self.assertEqual(declared.entries, ())
+        for pair in map_samples(capabilities):
+            ((capability, tool),) = pair.items()
+            text = self.toml(traits=pair, tables=self.completing(capability, tool))
+            with self.subTest(accepted=pair):
+                declared = self.accepted(text)
+                self.assertEqual([(e.key, e.framework) for e in declared.entries],
+                                 self.board_entries(capability, tool),
+                                 f"the entries {pair!r}'s tables declare")
+                self.assertIsNone(declared.python)
+        vocabulary = vocabulary_words(capabilities)
+        wrong = map_wrong(capabilities)
+        self.assertIn({"netlist": WRONG_VALUE}, wrong)
+        for pair in wrong:
+            ((capability, _value),) = pair.items()
+            text = self.toml(traits=pair)
+            with self.subTest(refused=pair):
+                detail, words = self.refusal(text)
+                self.assertIn("[eda.traits]", detail)
+                self.assertIn(capability, detail)
+                self.assert_names_the_file(detail, text)
+                self.assertIn(vocabulary, words,
+                              f"the refusal of {pair!r} names the vocabulary")
+
+    def test_traits_that_is_not_a_table_is_refused_naming_eda_traits(self):
+        self.capabilities()
+        text = '[eda]\ntraits = "skidl"\n'
+        detail, _words = self.refusal(text)
+        self.assertIn("[eda.traits]", detail)
+        self.assert_names_the_file(detail, text)
+
+
+class TheEdaSkidlTableAgreesWithTheSchemaTest(_EdaTablesCase):
+    """`[eda.skidl] scripts`: a non-empty list of SKiDL scripts, each naming
+    an existing `.py` file relative to the project dir or absolute, declared
+    beside the trait that names `[eda.skidl]`. Its values are generated from
+    the schema's `skidl` table and judged by eda's own reader."""
+
+    #: A second script the project holds beside the path fixture, named by
+    #: its absolute path.
+    SECOND_SCRIPT = os.path.join("boards", "controller", "board.py")
+
+    def scripts(self):
+        """The `scripts` field the schema's `skidl` table states."""
+        fields = self.sub_table("skidl").get("fields") or {}
+        self.assertIn("scripts", fields, "the schema's skidl table states no `scripts` field")
+        return fields["scripts"]
+
+    def trait(self):
+        """The trait that names `[eda.skidl]`, as `{capability: tool}`."""
+        self.assertIn("skidl", self.named(), "no trait names the skidl table")
+        capability, tool = self.named()["skidl"]
+        return {capability: tool}
+
+    def skidl(self, scripts):
+        return self.toml(traits=self.trait(), tables={"skidl": {"scripts": scripts}})
+
+    def assert_scripts_refused(self, value):
+        """eda refuses `[eda.skidl] scripts = <value>`, naming the table, the
+        field and the file -- never the `[eda] python` field."""
+        text = self.skidl(value)
+        detail, _words = self.refusal(text)
+        self.assertIn("[eda.skidl] scripts", detail)
+        self.assert_names_the_file(detail, text)
+        self.assertNotIn("[eda] python", detail)
+
+    def test_each_generated_scripts_is_read_and_each_wrong_one_refused_naming_the_field(self):
+        scripts = self.scripts()
+        samples = sample_values(scripts)
         self.assertEqual(samples, [[FIXTURE_FILE]])
         for value in samples:
             with self.subTest(accepted=value):
-                self.assertTrue(value_ok(erc, value))
-                declared = self.accepted(f"[eda]\nerc = {toml_value(value)}\n")
+                self.assertTrue(value_ok(scripts, value))
+                declared = self.accepted(self.skidl(value))
                 self.assertEqual(declared.entries, ())
                 self.assertIsNone(declared.python)
-
-    def test_a_relative_and_an_absolute_py_script_together_are_accepted(self):
-        self.erc()
-        write_path_fixture(self.project)
-        absolute = os.path.join(self.project, self.SECOND_SCRIPT)
-        Path(absolute).parent.mkdir(parents=True)
-        Path(absolute).write_text("print('erc')\n", encoding="utf-8")
-        self.assertTrue(os.path.isabs(absolute))
-        declared = self.accepted(f"[eda]\nerc = {toml_value([FIXTURE_FILE, absolute])}\n")
-        self.assertEqual(declared.entries, ())
-        self.assertIsNone(declared.python)
-
-    def test_each_generated_wrong_erc_is_refused_naming_the_table_the_field_and_the_file(self):
-        erc = self.erc()
-        wrong = wrong_values(erc)
+        wrong = wrong_values(scripts)
         # A non-list, an empty list, a non-string item, a missing path, a
         # directory and a file that is not `.py` are each generated.
         for value in (WRONG_VALUE, [], [NOT_A_PATH], [MISSING_PATH], [FIXTURE_DIR],
@@ -1634,31 +1631,355 @@ class TheEdaErcTableAgreesWithTheSchemaTest(_AgreementCase):
             self.assertIn(value, wrong)
         for value in wrong:
             with self.subTest(refused=value):
-                self.assertFalse(value_ok(erc, value))
-                self.assert_erc_refused(value)
+                self.assertFalse(value_ok(scripts, value))
+                self.assert_scripts_refused(value)
 
-    def test_an_absolute_erc_path_that_is_missing_or_not_py_is_refused(self):
-        self.erc()
+    def test_an_absolute_script_is_read_and_one_missing_or_not_py_is_refused(self):
+        self.scripts()
+        write_path_fixture(self.project)
+        absolute = os.path.join(self.project, self.SECOND_SCRIPT)
+        Path(absolute).parent.mkdir(parents=True)
+        Path(absolute).write_text("print('erc')\n", encoding="utf-8")
+        declared = self.accepted(self.skidl([FIXTURE_FILE, absolute]))
+        self.assertEqual(declared.entries, ())
         for rel in (MISSING_PATH, FIXTURE_EXECUTABLE, FIXTURE_DIR):
             with self.subTest(absolute=rel):
-                self.assert_erc_refused([os.path.join(self.project, rel)])
+                self.assert_scripts_refused([os.path.join(self.project, rel)])
 
-    def test_a_valid_erc_leaves_python_checked_as_before(self):
-        self.erc()
-        erc = f"erc = {toml_value([FIXTURE_FILE])}\n"
-        declared = self.accepted(f'[eda]\npython = "{FIXTURE_EXECUTABLE}"\n{erc}')
+    def test_a_valid_skidl_leaves_python_checked_as_before(self):
+        self.scripts()
+        tables = {"skidl": {"scripts": [FIXTURE_FILE]}}
+        declared = self.accepted(self.toml(traits=self.trait(), tables=tables,
+                                           own={"python": FIXTURE_EXECUTABLE}))
         self.assertEqual(declared.python, os.path.join(self.project, FIXTURE_EXECUTABLE))
-        message = self.refusal(f'[eda]\npython = "{FIXTURE_FILE}"\n{erc}')
-        self.assertIn("[eda] `python`", message)
-        self.assertNotIn("`erc`", message)
+        detail, _words = self.refusal(self.toml(traits=self.trait(), tables=tables,
+                                                own={"python": FIXTURE_FILE}))
+        self.assertIn("[eda] python", detail)
+        self.assertNotIn("scripts", detail)
 
-    def test_a_valid_erc_leaves_the_eda_entries_read_as_before(self):
-        self.erc()
+    def test_a_valid_skidl_leaves_the_eda_entries_read_as_before(self):
+        self.scripts()
         declared = self.accepted(
             f'[targets."unit"]\nframework = "eda-pytest"\npaths = ["{FIXTURE_DIR}"]\n\n'
-            f"[eda]\nerc = {toml_value([FIXTURE_FILE])}\n")
+            + self.skidl([FIXTURE_FILE]))
         self.assertEqual([(e.key, e.tier, e.paths) for e in declared.entries],
                          [("unit", "unit", (FIXTURE_DIR,))])
+
+
+class TheEdaAgreementHoldsTest(_EdaTablesCase):
+    """The agreement the schema states with `named_by`: a trait whose tool
+    table is missing or empty is refused naming the key to declare; a tool
+    table no trait names is refused naming `[eda.traits]` and the trait to
+    add."""
+
+    def test_a_trait_whose_tool_table_is_missing_or_empty_is_refused_naming_the_key(self):
+        self.assertIn("perfboard", self.named(), "no trait names the perfboard table")
+        for name, (capability, tool) in self.named().items():
+            desc = self.sub_table(name)
+            required = required_fields(desc)
+            self.assertTrue(required, f"the `{name}` table requires no field")
+            key = declare_words(self.table(), name, desc)
+            empties = [{}, {name: {}}]
+            if desc.get("array"):
+                empties.append({name: {desc["array"]: []}})
+            for tables in empties:
+                text = self.toml(traits={capability: tool}, tables=tables)
+                with self.subTest(trait=(capability, tool), tables=tables):
+                    detail, words = self.refusal(text)
+                    self.assert_names_the_file(detail, text)
+                    self.assertIn(key, words, f"the refusal names {key!r}")
+
+    def test_a_tool_table_no_trait_names_is_refused_naming_the_trait_to_add(self):
+        for name, (capability, tool) in self.named().items():
+            complete = {name: complete_table(self.sub_table(name))}
+            for traits in (None, {}):
+                text = self.toml(traits=traits, tables=complete)
+                with self.subTest(table=name, traits=traits):
+                    detail, words = self.refusal(text)
+                    self.assert_names_the_file(detail, text)
+                    self.assertIn(f"{self.table()['table']}.{name}", detail)
+                    self.assertIn("[eda.traits]", words)
+                    self.assertIn(trait_words(capability, tool), words)
+
+
+class TheEdaRetiredFieldsAgreeWithTheSchemaTest(_EdaTablesCase):
+    """Each field the schema's eda table states as `retired` is refused at
+    any value, beside a complete declaration or alone, naming the field, the
+    file, its new home and the trait to add."""
+
+    def test_each_retired_field_is_refused_naming_its_new_home_and_the_trait_to_add(self):
+        retired = retired_fields(self.table())
+        self.assertIn("erc", retired, "the schema's eda table states no retired `erc`")
+        for field, home in retired.items():
+            (trait,) = home["trait"].items()
+            new_home = f"{table_words(self.table(), home['table'])} {home['field']}"
+            complete = self.completing(*trait)
+            self.assertIn(home["table"], complete,
+                          f"the trait {trait!r} does not name {home['table']!r}")
+            for value in ([FIXTURE_FILE], []):
+                for traits, tables in ((None, None), (dict([trait]), complete)):
+                    text = self.toml(traits=traits, tables=tables, own={field: value})
+                    with self.subTest(field=field, value=value, beside=tables):
+                        detail, words = self.refusal(text)
+                        self.assertIn(f"[eda] {field}", detail)
+                        self.assert_names_the_file(detail, text)
+                        self.assertIn(new_home, words)
+                        self.assertIn(trait_words(*trait), words)
+
+
+class TheEdaClosedTablesAgreeWithTheSchemaTest(_EdaTablesCase):
+    """`[eda]` and each of its sub-tables the schema states `closed` refuses
+    a key it does not list, naming the table, the key, the file and every key
+    it accepts."""
+
+    def assert_refused_naming_the_accepted_keys(self, text, table, desc):
+        detail, words = self.refusal(text)
+        self.assertIn(table, detail)
+        self.assertIn(UNLISTED_KEY, detail)
+        self.assert_names_the_file(detail, text)
+        for key in accepted_keys(desc):
+            self.assertIn(key, words, f"the refusal names the accepted key {key!r}")
+
+    def test_the_eda_table_refuses_an_unlisted_key_naming_the_keys_it_accepts(self):
+        table = self.table()
+        self.assertIs(table.get("closed"), True, "the schema's eda table is not closed")
+        self.assertEqual(set(accepted_keys(table)) >= {"python", "traits", "skidl",
+                                                       "perfboard"}, True,
+                         f"the eda table accepts {accepted_keys(table)!r}")
+        self.assert_refused_naming_the_accepted_keys(
+            self.toml(own={UNLISTED_KEY: "kept"}), "[eda]", table)
+
+    def test_each_closed_sub_table_refuses_an_unlisted_key_naming_the_keys_it_accepts(self):
+        named = self.named()
+        closed = {name: desc for name, desc in sub_tables(self.table()).items()
+                  if desc.get("closed") is True}
+        self.assertEqual(set(closed) >= {"traits", "skidl"}, True,
+                         f"the closed sub-tables are {sorted(closed)!r}")
+        self.assertIn("perfboard", closed, f"the closed sub-tables are {sorted(closed)!r}")
+        for name, desc in closed.items():
+            where = table_words(self.table(), name)
+            if "map" in desc:
+                text = self.toml(traits={UNLISTED_KEY: "kept"})
+            elif desc.get("array"):
+                # A closed array of tables closes each element: the board.
+                capability, tool = named[name]
+                body = {desc["array"]: [{**complete_element(desc), UNLISTED_KEY: "kept"}]}
+                tables = {**self.completing(capability, tool), name: body}
+                text = self.toml(traits={capability: tool}, tables=tables)
+                where = array_words(self.table(), name, desc)
+            else:
+                capability, tool = named[name]
+                body = {**complete_table(desc), UNLISTED_KEY: "kept"}
+                tables = {**self.completing(capability, tool), name: body}
+                text = self.toml(traits={capability: tool}, tables=tables)
+            with self.subTest(table=name):
+                self.assert_refused_naming_the_accepted_keys(text, where, desc)
+
+
+class TheEdaPerfboardBoardsAgreeWithTheSchemaTest(_EdaTablesCase):
+    """`[[eda.perfboard.boards]]`: the array of tables `layout = "perfboard"`
+    names, each board a `document` naming an existing `.perf` file, a
+    `results` directory that may not exist yet and an optional positive
+    `height_limit_mm`. Each board is read as one `module/layout/<document
+    stem>` entry of framework `eda-perfboard`; a fault in a board is refused
+    naming `[[eda.perfboard.boards]]`, the field and the file. Its values are
+    generated from the schema's `perfboard` table."""
+
+    def boards_desc(self):
+        desc = self.sub_table("perfboard")
+        self.assertEqual(desc.get("array"), "boards",
+                         f"the perfboard table is no array of boards; {desc!r}")
+        return desc
+
+    def field_desc(self, name):
+        fields = self.boards_desc().get("fields") or {}
+        self.assertIn(name, fields, f"a board lists no `{name}` field")
+        return fields[name]
+
+    def trait(self):
+        """The trait that names the perfboard table, as `{capability: tool}`."""
+        self.assertIn("perfboard", self.named(), "no trait names the perfboard table")
+        capability, tool = self.named()["perfboard"]
+        return {capability: tool}
+
+    def boards(self, *boards):
+        return self.toml(traits=self.trait(), tables={"perfboard": {"boards": list(boards)}})
+
+    def assert_read_as_a_board(self, board, key=BOARD_KEY):
+        """eda reads `board` as the one `eda-perfboard` entry under `key`,
+        its document and results resolved against the project dir, its
+        height limit as declared, and creates no results directory."""
+        self.boards_desc()
+        declared = self.accepted(self.boards(board)).entries
+        self.assertEqual([(e.key, e.tier, e.framework) for e in declared],
+                         [(key, "module", RETIRED_PERFBOARD)])
+        layout = declared[0].layout
+        self.assertEqual(
+            (layout.document, layout.results, layout.height_limit_mm),
+            (os.path.join(self.project, board["document"]),
+             os.path.join(self.project, board["results"]), board.get("height_limit_mm")))
+        self.assertFalse(os.path.exists(os.path.join(self.project, FIXTURE_RESULTS)),
+                         "reading the declaration creates no results directory")
+
+    def assert_board_refused_naming(self, board, field):
+        """eda refuses `board`, naming `[[eda.perfboard.boards]]`, `field`
+        and the file -- never a framework."""
+        text = self.boards(board)
+        with self.assertRaises(declaration_refused("eda"), msg=f"eda accepts {text!r}") as caught:
+            self.declaration(text)
+        message = str(caught.exception)
+        self.assertIn(BOARDS, message)
+        self.assertIn(f"`{field}`", message)
+        self.assertIn(self.toml_path(), message)
+        self.assertNotIn("`framework`", message)
+        return message
+
+    def test_the_board_fields_are_a_perf_document_a_results_directory_and_a_height_limit(self):
+        desc = self.boards_desc()
+        self.assertEqual(desc.get("named_by"), {"layout": "perfboard"})
+        self.assertIs(desc.get("closed"), True)
+        self.assertEqual(set(desc.get("fields") or {}), set(PERFBOARD_FIELDS))
+        self.assertEqual(required_fields(desc), ["document", "results"])
+
+    def test_every_generated_board_is_read_as_one_module_layout_entry(self):
+        document, results, height = (self.field_desc(name) for name in PERFBOARD_FIELDS)
+        self.assertEqual(sample_values(document), [FIXTURE_PERF])
+        self.assertEqual(sample_values(results), [FIXTURE_RESULTS, FIXTURE_DIR])
+        self.assertEqual(sample_values(height), [20, 13.5])
+        for value in sample_values(results):
+            for limit in sample_values(height):
+                board = {"document": FIXTURE_PERF, "results": value, "height_limit_mm": limit}
+                with self.subTest(board=board):
+                    self.assert_read_as_a_board(board)
+
+    def test_a_board_without_a_height_limit_is_read_with_none(self):
+        self.assertIs(self.field_desc("height_limit_mm")["required"], False)
+        self.assert_read_as_a_board({"document": FIXTURE_PERF, "results": FIXTURE_RESULTS})
+
+    def test_a_document_and_results_named_by_absolute_paths_are_read(self):
+        document = os.path.join(self.project, FIXTURE_PERF)
+        results = os.path.join(self.project, "captures", "layout-results")
+        self.assert_read_as_a_board({"document": document, "results": results})
+        self.assertFalse(os.path.exists(results), "an absolute results dir is never created")
+
+    def test_a_results_naming_an_existing_directory_is_read_inside_and_outside_the_project(self):
+        results = self.field_desc("results")
+        outside = str(PERFBOARD_DOCUMENT.parent)
+        for value in (FIXTURE_DIR, os.path.join(self.project, FIXTURE_DIR), outside):
+            with self.subTest(results=value):
+                self.assertTrue(value_ok(results, value))
+                self.assert_read_as_a_board({**PERFBOARD_FIELDS, "results": value})
+
+    def test_a_board_missing_its_document_or_results_is_refused_naming_it(self):
+        for field in ("document", "results"):
+            with self.subTest(field=field):
+                self.assertIs(self.field_desc(field)["required"], True)
+                board = {k: v for k, v in PERFBOARD_FIELDS.items() if k != field}
+                self.assert_board_refused_naming(board, field)
+
+    def test_a_document_that_is_missing_a_directory_or_not_perf_is_refused_naming_document(self):
+        document = self.field_desc("document")
+        self.assertEqual(document["values"], {"path": {"is": "file", "suffix": ".perf"}})
+        wrong = wrong_values(document)
+        for value in (MISSING_PATH, FIXTURE_DIR, FIXTURE_FILE, FIXTURE_EXECUTABLE, "",
+                      NOT_A_PATH):
+            self.assertIn(value, wrong)
+        missing_perf = "layout/absent.perf"
+        for value in [*wrong, missing_perf, os.path.join(self.project, missing_perf)]:
+            with self.subTest(document=value):
+                self.assertFalse(value_ok(document, value))
+                self.assert_board_refused_naming({**PERFBOARD_FIELDS, "document": value},
+                                                 "document")
+
+    def test_a_results_that_is_not_a_path_or_names_an_existing_file_is_refused(self):
+        results = self.field_desc("results")
+        self.assertEqual(results["values"], {"path": {"is": "directory", "exists": "optional"}})
+        inside = os.path.join(self.project, FIXTURE_FILE)
+        outside = str(PERFBOARD_DOCUMENT)
+        self.assertEqual(wrong_values(results, self.project),
+                         [FIXTURE_FILE, inside, outside, NOT_A_PATH])
+        for value in (FIXTURE_FILE, inside, outside, NOT_A_PATH):
+            with self.subTest(results=value):
+                self.assertFalse(value_ok(results, value))
+                self.assert_board_refused_naming({**PERFBOARD_FIELDS, "results": value},
+                                                 "results")
+
+    def test_a_zero_negative_or_non_numeric_height_limit_is_refused_naming_it(self):
+        height = self.field_desc("height_limit_mm")
+        self.assertEqual(height["values"], {"number": {"above": 0}})
+        self.assertEqual(wrong_values(height), list(WRONG_NUMBERS))
+        for value in WRONG_NUMBERS:
+            with self.subTest(height_limit_mm=value):
+                self.assertFalse(value_ok(height, value))
+                self.assert_board_refused_naming({**PERFBOARD_FIELDS, "height_limit_mm": value},
+                                                 "height_limit_mm")
+
+    def test_boards_leave_the_pytest_and_gate_entries_read_as_before(self):
+        self.boards_desc()
+        pytest_entry = complete_entries(self.schema, "eda", "eda-pytest")[0]
+        targets = (f'[targets."unit"]\nframework = "eda-pytest"\n'
+                   f'paths = {toml_value(pytest_entry["paths"])}\n\n'
+                   f'[targets."integration/net"]\nframework = "eda-gate"\n'
+                   f'script = "{FIXTURE_FILE}"\nstream = {toml_value(GATE_STREAM)}\n\n')
+        declared = self.accepted(targets + self.boards(PERFBOARD_FIELDS)).entries
+        self.assertEqual(sorted((e.key, e.framework) for e in declared),
+                         [("integration/net", "eda-gate"), (BOARD_KEY, RETIRED_PERFBOARD),
+                          ("unit", "eda-pytest")])
+        by_key = {e.key: e for e in declared}
+        self.assertEqual(by_key["unit"].paths, tuple(pytest_entry["paths"]))
+        self.assertEqual(by_key["integration/net"].script,
+                         os.path.join(self.project, FIXTURE_FILE))
+
+
+class TheEdaRetiredFrameworksAgreeWithTheSchemaTest(_EdaTablesCase):
+    """Each framework the schema's eda entry states as `retired` stays
+    reserved for eda, is no value a `[targets]` entry may name, and a
+    `[targets.*]` entry naming it -- bare, as it was declared, or beside a
+    complete new declaration -- is refused naming its new home and the trait
+    to add."""
+
+    OLD_KEY = "module/layout"
+
+    def test_the_retired_perfboard_framework_stays_reserved_and_is_no_entry_value(self):
+        retired = retired_frameworks(self.entry_desc("eda"))
+        self.assertIn(RETIRED_PERFBOARD, retired,
+                      "the schema's eda entry states no retired eda-perfboard")
+        self.assertIn(RETIRED_PERFBOARD, self.schema["reserved_frameworks"]["eda"])
+        values = self.entry_desc("eda")["fields"]["framework"]["values"]
+        self.assertNotIn(RETIRED_PERFBOARD, values)
+        self.assertEqual(schema_verdict(self.schema, "eda", {"framework": RETIRED_PERFBOARD}),
+                         REFUSED)
+
+    def test_each_retired_framework_is_refused_naming_its_new_home_and_the_trait_to_add(self):
+        retired = retired_frameworks(self.entry_desc("eda"))
+        self.assertIn(RETIRED_PERFBOARD, retired,
+                      "the schema's eda entry states no retired eda-perfboard")
+        for framework, home in retired.items():
+            (trait,) = home["trait"].items()
+            desc = self.sub_table(home["table"])
+            new_home = declare_words(self.table(), home["table"], desc)
+            complete = self.completing(*trait)
+            self.assertIn(home["table"], complete,
+                          f"the trait {trait!r} does not name {home['table']!r}")
+            old = {"framework": framework}
+            for body in (old, {**PERFBOARD_ENTRY, **old}):
+                entry = (f"[targets.{toml_key_words(self.OLD_KEY)}]\n"
+                         + "".join(f"{k} = {toml_value(v)}\n" for k, v in body.items()))
+                for beside in ("", self.toml(traits=dict([trait]), tables=complete)):
+                    text = f"{entry}\n{beside}"
+                    with self.subTest(framework=framework, entry=_short(body),
+                                      beside=bool(beside)):
+                        detail, words = self.refusal(text)
+                        self.assertIn(self.OLD_KEY, detail)
+                        self.assertIn(framework, detail)
+                        self.assert_names_the_file(detail, text)
+                        self.assertIn(new_home, words)
+                        self.assertIn(trait_words(*trait), words)
+
+
+def toml_key_words(key):
+    """A `[targets]` key as crucible.toml writes it: quoted."""
+    return f'"{key}"'
 
 
 if __name__ == "__main__":

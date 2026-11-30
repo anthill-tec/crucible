@@ -410,6 +410,17 @@ registry** translating each tool's native output into one **canonical RunSchema*
     stored record against that total.
   - **The rust client streams on every verb** (CR-CRU-233): the stream rides stdout, the list is posted once cargo has
     built, and the JUnit path goes once the stored record is shown equal to JUnit's.
+- **Capability-based stack declarations: the eda stack (CR-CRU-278).** An electronics project belongs to one of two
+  families: a **perfboard** project uses SKiDL for its netlist and its ERC and Perfboard Studio for its layout, and a
+  **custom manufactured PCB** project uses the KiCad tool set; simulation is ngspice in both. So the eda declaration
+  is built on capabilities, not on a field per tool. `[eda.traits]` maps each capability the project uses to the tool
+  that provides it (`netlist = "skidl"`, `layout = "perfboard"`; KiCad and ngspice join the vocabulary in their own
+  CRs), and each tool's settings live in its own table (`[eda.skidl] scripts`, one `[[eda.perfboard.boards]]` table
+  per board). A trait and its table are declared together, the tables are closed, and a capability the project does
+  not map adds no step, no gate stage and no warning. The installed declaration schema (version 8) states these
+  forms. Model B's `init` and `migrate` are the writer: they choose the project's EDA family and write its capability
+  map and tool tables from the installed schema. The eda client is the reader: it reads the map and the tables and
+  configures itself from them, deciding which verbs and gate stages run, with which tool and which settings.
 
 ### 4.5 Compile ingest
 - Structured parsers per format: `rustc` (`error[EXXXX]` + `--> file:line:col`), java/
