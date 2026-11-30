@@ -307,7 +307,7 @@
         "closed": true,
         "fields": {
           "python": {
-            "description": "the interpreter that runs eda-pytest entries and eda-gate scripts, relative to the project dir",
+            "description": "the interpreter, relative to the project dir, that runs the eda-pytest entries, the eda-gate scripts, the [eda.skidl] scripts, each [[eda.perfboard.boards]] board's ingest and the probes (whether it imports pytest, crucible_gate and crucible_gate.perfboard); no interpreter is ever substituted, so a verb that spawns it is refused, before anything is posted, when no --python, $EDA_CRUCIBLE_PYTHON or [eda] python names one; when it sits in a venv (the parent of its directory holds pyvenv.cfg), that venv's bin/ comes first on the PATH of every child it runs",
             "values": {"path": {"is": "executable"}},
             "default": null,
             "required": false,
@@ -334,7 +334,7 @@
             }
           },
           "perfboard": {
-            "description": "Perfboard Studio's boards, declared exactly when [eda.traits] maps layout = \"perfboard\"; each [[eda.perfboard.boards]] table is one module/layout/<document stem> entry of framework eda-perfboard, gated from its committed results",
+            "description": "Perfboard Studio's boards, declared exactly when [eda.traits] maps layout = \"perfboard\"; each [[eda.perfboard.boards]] table is one module/layout/<document stem> entry of framework eda-perfboard, gated from its committed results; [eda.perfboard] itself accepts only boards, and any other key in it is refused; two boards whose documents share a file name (and so a key) are refused naming both, as is a board whose key equals a [targets] key",
             "closed": true,
             "named_by": {"layout": "perfboard"},
             "array": "boards",

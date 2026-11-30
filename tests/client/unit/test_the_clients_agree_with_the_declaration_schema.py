@@ -1430,13 +1430,10 @@ class TheEdaPythonTableAgreesWithTheSchemaTest(_AgreementCase):
         flag = os.path.join(self.project, "flag", "python")
         variable = os.path.join(self.project, "variable", "python")
         resolve = self.eda._resolve_python
-        self.assertEqual(resolve(SimpleNamespace(python=None), self.project, declaration),
-                         declared)
+        self.assertEqual(resolve(SimpleNamespace(python=None), declaration), declared)
         os.environ["EDA_CRUCIBLE_PYTHON"] = variable
-        self.assertEqual(resolve(SimpleNamespace(python=None), self.project, declaration),
-                         variable)
-        self.assertEqual(resolve(SimpleNamespace(python=flag), self.project, declaration),
-                         flag)
+        self.assertEqual(resolve(SimpleNamespace(python=None), declaration), variable)
+        self.assertEqual(resolve(SimpleNamespace(python=flag), declaration), flag)
 
 
 class _EdaTablesCase(_AgreementCase):

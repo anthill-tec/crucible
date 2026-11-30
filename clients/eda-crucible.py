@@ -1034,11 +1034,11 @@ def _headless_env(python):
     return env
 
 
-def _resolve_python(args, _project_dir, declaration):
+def _resolve_python(args, declaration):
     """--python > $EDA_CRUCIBLE_PYTHON > `[eda] python`, or None when none
     of them names an interpreter. No interpreter is ever substituted: not
-    the project's venv, not the client's own, so the project dir names no
-    candidate (`[eda] python` was resolved against it already)."""
+    the project's venv, not the client's own (`[eda] python` was resolved
+    against the project dir already)."""
     flag = getattr(args, "python", None)
     if flag:
         return os.path.abspath(flag)
@@ -1093,10 +1093,10 @@ def _interpreter_refusal(python, project_dir, declaration, needs_pytest=True):
     return None
 
 
-def _refuse(verb, project_dir, agent, error, help_steps, warnings=()):
+def _refuse(verb, project_dir, agent, error, help_steps):
     """ONE ok:false envelope for a run refused before anything ran; exit 1."""
     _emit_axi(verb, False, {"error": error, "help": list(help_steps)},
-              _axi_context(project_dir, agent_id=agent), list(warnings),
+              _axi_context(project_dir, agent_id=agent), [],
               f"[crucible] ERROR: {error}")
     return 1
 
@@ -1119,7 +1119,7 @@ def _resolved_python(verb, args, needs_pytest=True):
     project_dir = _resolve_project_dir(args.project_dir)
     declaration = _declaration(args)
     _refuse_unattributed(args, project_dir, agent)
-    python = _resolve_python(args, project_dir, declaration)
+    python = _resolve_python(args, declaration)
     refused = _interpreter_refusal(python, project_dir, declaration,
                                    needs_pytest)
     if refused is not None:
@@ -1995,15 +1995,13 @@ def _check_stage(verb, args, project_dir, agent):
     """The gate's check stage: `_check_step` under the gate's attribution,
     before any suite. Returns `(warnings, None)` when the gate goes on, the
     warnings to ride its envelope; or `([], exit)` once the stop was
-    written: an interpreter that cannot run the scripts is refused, and a
-    failing ERC stops the gate at `stage: check` with the shared step-abort
-    help and warning, no tier run opened and no pytest run."""
+    written: a failing ERC stops the gate at `stage: check` with the shared
+    step-abort help and warning, no tier run opened and no pytest run. With
+    no interpreter, `_check_step` raises the hard stop, recording nothing."""
     # The check files from its first failing script, so an unattributed
     # gate is refused before any script runs.
     _refuse_unattributed(args, project_dir, agent)
     state = _check_step(args, agent)
-    if state["refused"] is not None:
-        return [], _refuse(verb, project_dir, agent, *state["refused"])
     if state["ok"]:
         return state["warnings"], None
     print("[crucible] pre-merge gate FAILED at the ERC check stage — "
@@ -2128,9 +2126,6 @@ def cmd_check(args):
     preflight = _axi().preflight_cycle_warnings(
         _get, project_key, agent, cycle_id=cycle_id, context=context)
     state = _check_step(args, agent)
-    if state["refused"] is not None:
-        return _refuse(verb, project_dir, agent, *state["refused"],
-                       warnings=preflight)
     ok = state["ok"]
     fields = {"erc": state["erc"],
               "help": list(_CHECK_PASSED_HELP if ok else _CHECK_FAILED_HELP)}
@@ -2170,24 +2165,20 @@ def _check_step(args, agent):
     the hermetic wrap under a `--hermetic` gate; `_run_erc_script`), every
     script run even after one fails; each verdict is read from its exit and
     its ERC summary (`_erc_failure`), and with `agent` each failing script is
-    filed as a `skidl` compile run. Returns `{ok, erc, error, warnings,
-    refused}`: `refused` is the `(error, help)` of an interpreter that cannot
-    run the scripts, else None. Each caller runs it only on a project that
-    maps `netlist = "skidl"`, so there is always a script to run."""
+    filed as a `skidl` compile run. Returns `{ok, erc, error, warnings}`.
+    With no interpreter it raises the `_NoInterpreter` hard stop before any
+    script runs; the interpreter is never probed for pytest. Each caller
+    runs it only on a project that maps `netlist = "skidl"`, so there is
+    always a script to run."""
     project_dir = _resolve_project_dir(args.project_dir)
     declaration = _declaration(args)
     project_key = _project_key(project_dir)
     context = _axi().cycle_context(_axi().run_context(),
                                    getattr(args, "cycle", None))
-    state = {"ok": True, "erc": [], "error": None, "warnings": [],
-             "refused": None}
-    python = _resolve_python(args, project_dir, declaration)
-    refused = _interpreter_refusal(python, project_dir, declaration,
-                                   needs_pytest=False)
-    if refused is not None:
-        state.update(ok=False, refused=refused)
-        return state
-    # An interpreter resolved: with none, `_interpreter_refusal` raised.
+    state = {"ok": True, "erc": [], "error": None, "warnings": []}
+    python = _resolve_python(args, declaration)
+    if python is None:
+        raise _NoInterpreter(declaration)
     interpreter = str(python)
     hermetic = bool(getattr(args, "hermetic", False))
     erc, failures = [], []
