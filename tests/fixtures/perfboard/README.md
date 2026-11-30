@@ -57,13 +57,18 @@ check the answers above again before committing it.
 
 `led_board-results/` holds the five result files the capture wrote for this board
 (`open_document.json`, `run_lvs.json`, `run_drc.json`, `run_erc.json` and
-`check_heights.json`), each carrying the board's `document_sha256`. They were made once
-with the capture command against the same real 0.23.0 server, under a **21.6 mm height
-limit**, with the board laid out as `layout/led_board.perf` in a scratch project dir:
+`check_heights.json`), each carrying the board's `document_sha256`. They are in result
+format **`crucible-perfboard-result/2`**: every file records `netlist` and
+`netlist_digest`, both `null`, because this board's nets were drawn by hand and it was
+captured without `--netlist` (so there is no sixth file, `netlist_import.json`). They were
+re-captured on **2026-11-30** (`captured_at` `2026-11-30T23:40:33Z`), replacing the
+format `/1` capture of 2026-11-29, with the capture command against the same real 0.23.0
+server, under a **21.6 mm height limit**, with the board laid out as
+`layout/led_board.perf` in a scratch project dir; the files were copied back verbatim:
 
 ```sh
 cd <scratch project>   # holding layout/led_board.perf, a copy of led_board.perf
-env -u DISPLAY -u WAYLAND_DISPLAY \
+env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen \
     PATH=~/.local/share/uv/tools/perfboard-studio/bin:/usr/bin:/bin \
     PYTHONPATH=<checkout>/packages/crucible-gate/src \
     python -m crucible_gate.perfboard capture layout/led_board.perf \
