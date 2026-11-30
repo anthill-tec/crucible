@@ -131,6 +131,8 @@ interface V2Body {
   leaks?: unknown;
   // the linter a compile post names, which makes it a lint record
   lint?: unknown;
+  // the project-relative path a compile post's report was checked from
+  source?: unknown;
   // CR-CRU-011 §S0 — cycle-plan routes
   cr?: unknown;
   // CR-CRU-021 §S6.11 — optional CR title captured at plan filing
@@ -2159,8 +2161,16 @@ async function handleRunsCompile(store: Store, req: Request): Promise<Response> 
     return fail(400, "errors must be a non-empty string");
   }
 
+  // A post naming the checked file in `source` files its diagnostics under it;
+  // any other value than a non-empty string is refused before anything is stored.
+  const source = body.source;
+  if (source !== undefined && (typeof source !== "string" || source.length === 0)) {
+    return fail(400, "source must be a non-empty string when present — compile NOT stored");
+  }
+
   const format = typeof body.format === "string" ? body.format : undefined;
-  const report = fileLinterExit(parseCompile(body.errors, format, lintGuards(lintExit)), lintExit);
+  const guards = { ...lintGuards(lintExit), ...(source !== undefined ? { source } : {}) };
+  const report = fileLinterExit(parseCompile(body.errors, format, guards), lintExit);
   // CR-CRU-056 §S3b — ingest ONLY from a live registered caller (refused
   // BEFORE recordCompileEvent's touchAgent — no row created or resurrected).
   const caller = requireRegisteredCaller(store, pk.key, body);
