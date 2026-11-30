@@ -207,7 +207,7 @@ describe("a kicad report posted to the compile route is stored as format kicad u
     expect(stored.compile.raw).toBe(errors);
   });
 
-  test("the clean pcb drc capture is stored as a failed compile with one error, never COMPILE OK", async () => {
+  test("the clean pcb drc capture is stored as a failed compile with one error, the no-error-item line, never COMPILE OK", async () => {
     const { handle, key } = await subject();
 
     const { answer, stored } = await postCompile(handle, key, {
@@ -220,7 +220,7 @@ describe("a kicad report posted to the compile route is stored as format kicad u
     expect(answer.verdict).not.toContain("COMPILE OK");
     expect(stored.compile.format).toBe("kicad");
     expect(stored.compile.errorCount).toBe(1);
-    expect(stored.compile.diagnostics).toHaveLength(1);
+    expect(stored.compile.diagnostics).toEqual([{ message: "kicad report holds no error item", level: "error" }]);
   });
 });
 

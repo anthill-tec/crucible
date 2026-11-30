@@ -15,11 +15,15 @@
 //     report's own `source`, with a non-root sheet's `path` after a colon;
 //   - `message` is the item's description, then `; `, then each sub-item's
 //     description with `@ (<x>, <y>) <coordinate_units>`, joined by `; `;
-//   - never clean, never raw, never thrown: a text that is not JSON, holds none
-//     of the arrays, yields no error diagnostic, or has a shape fault is one
-//     message-only error, its message the first non-blank line that is not a wx
-//     `Debug:` line, cut at 1000 characters, else
-//     `kicad report holds no error item`;
+//   - never clean, never raw, never thrown: a kicad text always stores at least
+//     one error. A text that is not JSON is one message-only error, its message
+//     the first non-blank line that is not a wx `Debug:` line, cut at 1000
+//     characters, else `kicad report holds no error item`. A JSON report that
+//     yields no error diagnostic is one message-only error,
+//     `kicad report holds no error item`. A JSON text with a shape fault (not
+//     an object, none of the arrays, a non-array report array, an item that is
+//     not an object, a non-array `items`, a missing `pos`) is one message-only
+//     error, `kicad report is not in the expected shape`;
 //   - the hint `kicad` (any case) selects the format; unhinted detection does
 //     not move.
 //
@@ -41,7 +45,7 @@ function fixtureJson(name: string): any {
   return JSON.parse(fixture(name));
 }
 
-/** A derived report, printed as kicad-cli prints its own (4-space indent): its first line is `{`. */
+/** A derived report, printed as kicad-cli prints its own (4-space indent). */
 function printed(report: unknown): string {
   return JSON.stringify(report, null, 4);
 }
@@ -56,6 +60,7 @@ const EXIT_3 = "missing-pcb-exit-3.txt";
 const PCB_SOURCE = "Arduino_Mega.kicad_pcb";
 const SCH_SOURCE = "Arduino_Mega.kicad_sch";
 const NO_ERROR_ITEM = "kicad report holds no error item";
+const NOT_IN_SHAPE = "kicad report is not in the expected shape";
 
 const MISSING = "Missing connection between items";
 const pcbMessage = (a: string, b: string): string => `${MISSING}; ${a} mm; ${b} mm`;
@@ -256,15 +261,15 @@ describe("the kicad format reads the severity of each item", () => {
 });
 
 describe("a kicad text is never clean, never raw and never thrown", () => {
-  test("the clean pcb drc capture (no error item) is one message-only error naming its first line", () => {
-    expectMessageOnly(fixture(CLEAN_PCB), "{");
+  test("the clean pcb drc capture (no error item) is one message-only error, the no-error-item line", () => {
+    expectMessageOnly(fixture(CLEAN_PCB), NO_ERROR_ITEM);
   });
 
-  test("the clean sch erc capture (an empty root sheet) is one message-only error, even with a source guard", () => {
-    expectMessageOnly(fixture(CLEAN_SCH), "{", { source: "boards/main.kicad_sch" });
+  test("the clean sch erc capture (an empty root sheet) is one message-only error, the no-error-item line, even with a source guard", () => {
+    expectMessageOnly(fixture(CLEAN_SCH), NO_ERROR_ITEM, { source: "boards/main.kicad_sch" });
   });
 
-  test("a report holding warnings and no error item still yields exactly one error, a message-only one", () => {
+  test("a report holding warnings and no error item still yields exactly one error, the no-error-item line", () => {
     const report = fixtureJson(PCB_ALL);
     report.unconnected_items = [];
 
@@ -272,7 +277,7 @@ describe("a kicad text is never clean, never raw and never thrown", () => {
 
     expect(decoded.format).toBe("kicad");
     expect(decoded.errorCount).toBe(1);
-    expect(decoded.diagnostics.filter((d) => d.level === "error")).toEqual([{ message: "{", level: "error" }]);
+    expect(decoded.diagnostics.filter((d) => d.level === "error")).toEqual([{ message: NO_ERROR_ITEM, level: "error" }]);
   });
 
   test("the exit-3 capture (wx Debug lines only) is one error whose message is the no-error-item line", () => {
@@ -304,38 +309,40 @@ describe("a kicad text is never clean, never raw and never thrown", () => {
     expect(report.diagnostics[0]?.message).toHaveLength(1000);
   });
 
-  test("a JSON text holding none of the report arrays is one message-only error", () => {
+  test("a JSON text holding none of the report arrays is one message-only error, the not-in-shape line", () => {
     const text = '{"kicad_version": "10.0.8", "source": "Arduino_Mega.kicad_pcb", "coordinate_units": "mm"}';
-    expectMessageOnly(text, text);
+    expectMessageOnly(text, NOT_IN_SHAPE);
   });
 
-  test("a JSON text that is not an object is one message-only error", () => {
-    expectMessageOnly("[]", "[]");
-    expectMessageOnly("null", "null");
+  test("a JSON text that is not an object is one message-only error, the not-in-shape line", () => {
+    expectMessageOnly("[]", NOT_IN_SHAPE);
+    expectMessageOnly("null", NOT_IN_SHAPE);
+    expectMessageOnly("42", NOT_IN_SHAPE);
+    expectMessageOnly('"Missing connection between items"', NOT_IN_SHAPE);
   });
 
-  test("a shape fault — an item that is not an object — degrades to one message-only error", () => {
+  test("a shape fault — an item that is not an object — degrades to one message-only error, the not-in-shape line", () => {
     const report = fixtureJson(PCB);
     report.unconnected_items[3] = "Missing connection between items";
-    expectMessageOnly(printed(report), "{", { source: "boards/main.kicad_pcb" });
+    expectMessageOnly(printed(report), NOT_IN_SHAPE, { source: "boards/main.kicad_pcb" });
   });
 
-  test("a shape fault — a sub-item list that is not an array — degrades to one message-only error", () => {
+  test("a shape fault — a sub-item list that is not an array — degrades to one message-only error, the not-in-shape line", () => {
     const report = fixtureJson(PCB);
     report.unconnected_items[2].items = "PTH pad 7 [GND] of J1";
-    expectMessageOnly(printed(report), "{");
+    expectMessageOnly(printed(report), NOT_IN_SHAPE);
   });
 
-  test("a shape fault — a sub-item with no pos — degrades to one message-only error", () => {
+  test("a shape fault — a sub-item with no pos — degrades to one message-only error, the not-in-shape line", () => {
     const report = fixtureJson(SCH);
     delete report.sheets[0].violations[1].items[0].pos;
-    expectMessageOnly(printed(report), "{");
+    expectMessageOnly(printed(report), NOT_IN_SHAPE);
   });
 
-  test("a shape fault — a report array that is not an array — degrades to one message-only error", () => {
+  test("a shape fault — a report array that is not an array — degrades to one message-only error, the not-in-shape line", () => {
     const report = fixtureJson(PCB);
     report.unconnected_items = { count: 8 };
-    expectMessageOnly(printed(report), "{");
+    expectMessageOnly(printed(report), NOT_IN_SHAPE);
   });
 });
 
