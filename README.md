@@ -249,12 +249,41 @@ stream = { codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }
   list of `.kicad_pcb` files) and `sch` (a list of `.kicad_sch` files), each
   relative to the project dir or absolute; at least one of them is a
   non-empty list. A missing file, a wrong suffix or a value that is not a
-  list is refused naming the field.
+  list is refused naming the field. `env` names no file, so an
+  `[eda.kicad]` holding only `env` is still refused naming `pcb` and `sch`.
+- **A tool's environment.** `[eda.skidl]` and `[eda.kicad]` each accept an
+  optional `env`, a table of names to string values. A name matches
+  `[A-Za-z_][A-Za-z0-9_]*`; a value is read literally (no `~`, no `$VAR`, no
+  resolution against the project dir), and an empty string is allowed. Each
+  name is set over the client's own child environment on that tool's runs
+  only: `[eda.skidl] env` on every script `check` and the gate's check stage
+  run, `[eda.kicad] env` on every kicad-cli run of `drc` and the gate's drc
+  stage. A declared value wins over the same name in the caller's
+  environment, and it is set before the hermetic wrap, which keeps it, so a
+  run sees the same value with and without `--hermetic`. No other child gets
+  it: an `eda-pytest` run, an `eda-gate` script and the perfboard ingest run
+  as before, and a gate script or test that needs the variable sets it
+  itself. `env` that is not a table, a name off the pattern, a value that is
+  not a string, and a protected name are refused naming the file, the table,
+  `env` and the name. The protected names are `PATH`, `HOME`, `DOCKER_HOST`,
+  `XDG_*`, `LD_*`, `PYTHON*`, `CRUCIBLE_*`, `HERMETIC_*`, `EDA_CRUCIBLE_*`,
+  `QT_QPA_PLATFORM`, `DISPLAY`, `WAYLAND_DISPLAY`, `SANDESH_PROJECT`,
+  `SANDESH_ADDRESS`, `WORKFLOW_ORCHESTRATOR`, `PROJECT_TOKEN`,
+  `PROJECT_STACKS` and `KNOWLEDGE_CATEGORY` (a `*` is a prefix). An absolute
+  path in a value is host-specific: a project shared across hosts declares
+  the path every host has, or leaves the variable to each host.
+  SKiDL finds KiCad's standard symbols through `KICAD8_SYMBOL_DIR`:
+
+  ```toml
+  [eda.skidl]
+  scripts = ["boards/controller/board.py"]
+  env = { KICAD8_SYMBOL_DIR = "/usr/share/kicad/symbols" }
+  ```
 - **The boards.** Two boards whose documents share a file name, and a board
   whose key equals a `[targets]` key, are refused naming both.
 - **Closed tables.** `[eda]` (`python`, `traits`, `skidl`, `perfboard`,
-  `kicad`), `[eda.traits]`, `[eda.skidl]` (`scripts`), `[eda.perfboard]`
-  (`boards`), `[eda.kicad]` (`pcb`, `sch`) and each board (`document`, `results`, `height_limit_mm`) refuse a key they do
+  `kicad`), `[eda.traits]`, `[eda.skidl]` (`scripts`, `env`), `[eda.perfboard]`
+  (`boards`), `[eda.kicad]` (`pcb`, `sch`, `env`) and each board (`document`, `results`, `height_limit_mm`) refuse a key they do
   not list, naming the keys they accept.
 - **Retired.** `[eda] erc` is refused at any value, naming its new home,
   `[eda.skidl] scripts` with `netlist = "skidl"` in `[eda.traits]`. A
@@ -442,9 +471,9 @@ bun suite and both client tiers in one run.
   `[eda.traits]`: it runs each script `[eda.skidl] scripts` lists
   (`scripts = ["controller-board/board.py"]`, `.py` paths relative to the
   project dir or absolute) as `<interpreter> <script>`, headless, in the script's own
-  directory and otherwise in the caller's environment, so a caller's
-  environment may carry `KICAD8_SYMBOL_DIR` (or the script sets it before it
-  imports `skidl`). SKiDL's `ERC()` exits 0 on errors, so `check` reads each
+  directory, in the client's child environment with `[eda.skidl] env` set
+  over it, so the project declares `KICAD8_SYMBOL_DIR` there (or the script
+  sets it before it imports `skidl`). SKiDL's `ERC()` exits 0 on errors, so `check` reads each
   script's ERC summary line (`No errors or warnings found` reads as clean):
   a script fails on a non-zero exit, on errors, or on no summary line, and a
   script that runs ERC more than once fails when any of its summaries states
@@ -459,7 +488,8 @@ bun suite and both client tiers in one run.
   `[eda.traits]`: it runs `kicad-cli pcb drc` on each `[eda.kicad] pcb` file,
   then `kicad-cli sch erc` on each `sch` file, every file even after one
   fails, each with `--format json --severity-error --exit-code-violations`,
-  headless, in the project dir. Each writes its JSON report to
+  headless, in the project dir, with `[eda.kicad] env` set over the child
+  environment. Each writes its JSON report to
   `<reports>/<i>-<stem>.drc.json` (or `.erc.json`), `<i>` its place in its
   list, so two files of the same stem keep both reports. kicad-cli is found on
   the PATH every eda child gets, the declared interpreter's venv `bin/`

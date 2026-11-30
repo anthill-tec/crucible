@@ -489,6 +489,18 @@ inside it, in the project's working tree:
   - `GOROOT` comes from `go env GOROOT` when `go` is on `PATH`;
   - `GOPATH`, `GOMODCACHE` and `GOCACHE` sit under the working tree's `.cache/test-suite`.
 - The names in `[hermetic] allow_env` are passed through.
+- Every other variable of the caller's environment is kept as it is. The wrap does not scrub the environment: it
+  removes only the `XDG_*` and operator-registry names above and sets `HOME` and `DOCKER_HOST`, so a variable the
+  caller sets reaches the runner.
+
+**An eda tool's declared environment.** The eda client sets a tool table's `env` (`[eda.skidl] env` on the SKiDL
+ERC scripts, `[eda.kicad] env` on kicad-cli; see "The eda declaration") over its child environment *before* the wrap,
+which keeps it: a declared value reaches the run the same with and without `--hermetic`. Its protected names, the ones
+the wrap sets or removes (`HOME`, `DOCKER_HOST`, `XDG_*`, the operator-registry names) among them, are refused at the
+declaration. Under `--hermetic` the empty `HOME` hides KiCad's global library tables
+(`~/.config/kicad/<version>/sym-lib-table` and `fp-lib-table`): a project's library tables belong beside its
+`.kicad_pro`, where KiCad reads them as project-local tables. A declared symbol directory (`KICAD8_SYMBOL_DIR`) covers
+SKiDL's own symbol search, not those tables.
 
 **Tripwire ports.** The tripwire listens before the runner starts. It guards the union of these ports, with
 duplicates removed:
@@ -801,18 +813,42 @@ Every refusal below is made when the declaration is read, before anything is pos
   `[eda.kicad]` that no trait names is refused, naming the trait to add to `[eda.traits]`.
 - **The KiCad files.** `[eda.kicad] pcb` is a list of `.kicad_pcb` files and `sch` a list of `.kicad_sch` files, each
   relative to the project dir or absolute; at least one of the two is a non-empty list. A missing file, a wrong
-  suffix or a value that is not a list is refused naming the field.
+  suffix or a value that is not a list is refused naming the field. `env` (below) names no file, so an `[eda.kicad]`
+  holding only `env` is still refused naming `pcb` and `sch`.
+- **A tool's environment.** `[eda.skidl]` and `[eda.kicad]` each accept an optional `env`, a table of names to string
+  values. A name matches `[A-Za-z_][A-Za-z0-9_]*`. A value is read literally: no `~`, no `$VAR` and no resolution
+  against the project dir, since a value is not always a path; an empty string is allowed and reaches the run empty.
+  Each name is set over the client's own child environment on that tool's runs only: `[eda.skidl] env` on every
+  script `check` and the gate's check stage run, `[eda.kicad] env` on every kicad-cli run of `drc` and the gate's drc
+  stage. A declared value wins over the same name in the caller's environment, and it is set before the hermetic
+  wrap, which keeps it ("Hermetic runs" above). No other child gets it: an `eda-pytest` run, an `eda-gate` script and
+  the perfboard ingest run as before, so a gate script or test that needs the variable sets it itself. Refused,
+  naming the file, the table, `env` and the name: `env` that is not a table, a name off the pattern (empty, holding
+  `=`, starting with a digit), a value that is not a string (a number, a boolean, a table), and a protected name. The
+  protected names would behave differently with and without `--hermetic`, or break the client: `PATH`, `HOME`,
+  `DOCKER_HOST`, `XDG_*`, `LD_*`, `PYTHON*`, `CRUCIBLE_*`, `HERMETIC_*`, `EDA_CRUCIBLE_*`, `QT_QPA_PLATFORM`,
+  `DISPLAY`, `WAYLAND_DISPLAY`, `SANDESH_PROJECT`, `SANDESH_ADDRESS`, `WORKFLOW_ORCHESTRATOR`, `PROJECT_TOKEN`,
+  `PROJECT_STACKS` and `KNOWLEDGE_CATEGORY` (an entry ending in `*` is a prefix). An absolute path in a value is
+  host-specific: a project shared across hosts declares a path every host has, or leaves the variable to each host's
+  caller. SKiDL resolves KiCad's standard symbols through `KICAD8_SYMBOL_DIR`:
+
+  ```toml
+  [eda.skidl]
+  scripts = ["boards/controller/board.py"]
+  env = { KICAD8_SYMBOL_DIR = "/usr/share/kicad/symbols" }
+  ```
+
 - **Closed tables.** Each table refuses a key it does not list, naming the keys it accepts: `[eda]` accepts `python`,
-  `traits`, `skidl`, `perfboard` and `kicad`; `[eda.traits]` its capabilities; `[eda.skidl]` `scripts`;
-  `[eda.perfboard]` `boards`; `[eda.kicad]` `pcb` and `sch`; and each board `document`, `results` and
+  `traits`, `skidl`, `perfboard` and `kicad`; `[eda.traits]` its capabilities; `[eda.skidl]` `scripts` and `env`;
+  `[eda.perfboard]` `boards`; `[eda.kicad]` `pcb`, `sch` and `env`; and each board `document`, `results` and
   `height_limit_mm`.
 - **Retired.** `[eda] erc` is refused at any value, naming its new home: `[eda.skidl] scripts`, with
   `netlist = "skidl"` in `[eda.traits]`. A `[targets]` entry of framework `eda-perfboard` is refused at any content,
   naming its new home: a `[[eda.perfboard.boards]]` table, with `layout = "perfboard"` in `[eda.traits]`.
   `eda-perfboard` stays reserved to eda, so the rust, arduino and maven readers still skip such an entry.
-- **The schema.** `crucible-declaration.schema.json` version 9 states this declaration: the `[eda]` stack table and
-  its `tables` (the `traits` capability `map`, `skidl`, `perfboard` with its `boards` array of tables, and `kicad`
-  with `pcb` and `sch`), each tool
+- **The schema.** `crucible-declaration.schema.json` version 10 states this declaration: the `[eda]` stack table and
+  its `tables` (the `traits` capability `map`, `skidl` with `scripts` and `env`, `perfboard` with its `boards` array
+  of tables, and `kicad` with `pcb`, `sch` and `env`, each `env` in the `mapping` form), each tool
   table's `named_by` agreement, the `retired` fields and framework, and which tables are `closed`.
 
 **SKIP.** A test that cannot run yet calls `pytest.skip`. The board files it as `pending`. A run whose filed tests
@@ -1088,8 +1124,8 @@ only boards needs no pytest.
 **The declaration.** A project maps `netlist = "skidl"` in `[eda.traits]` and lists its SKiDL scripts in
 `[eda.skidl] scripts`: a non-empty list of `.py` paths, relative to the project dir or absolute, each of which must
 exist. A missing path, a path that is not `.py`, an empty list or a value that is not a list is refused, naming
-`[eda.skidl] scripts` and the file. `[eda.skidl]` is closed: any key beside `scripts` is refused. A tier verb never
-runs the scripts.
+`[eda.skidl] scripts` and the file. `[eda.skidl]` is closed: any key beside `scripts` and `env` is refused. `env`
+is the scripts' declared environment ("A tool's environment" above). A tier verb never runs the scripts.
 
 ```toml
 [eda.traits]
@@ -1103,9 +1139,10 @@ scripts = ["controller-board/board.py"]
 never probed for pytest:
 
 - **in the script's own directory**, so the netlist and the `.erc` log it writes land beside it;
-- **headless** (`QT_QPA_PLATFORM=offscreen`, `DISPLAY` and `WAYLAND_DISPLAY` unset), and otherwise in the caller's
-  environment: the client injects nothing from `.env`. A caller's environment may carry `KICAD8_SYMBOL_DIR` through
-  to the script, or the script sets it itself before it imports `skidl`;
+- **headless** (`QT_QPA_PLATFORM=offscreen`, `DISPLAY` and `WAYLAND_DISPLAY` unset), in the client's child
+  environment with `[eda.skidl] env` set over it: the client injects nothing from `.env`. The project declares
+  `KICAD8_SYMBOL_DIR` in `[eda.skidl] env`, or the script sets it itself before it imports `skidl`; under
+  `--hermetic` the declared value is set before the wrap, which keeps it;
 - **every script**, even after an earlier one fails.
 
 **The verdict.** SKiDL's `ERC()` exits 0 even when it finds errors, so `check` reads the ERC summary line each
@@ -1133,8 +1170,10 @@ no eda entry is refused, naming the eda entries, `[eda.traits]`, `--skip-check` 
 **The declaration.** A project maps `drc = "kicad"` in `[eda.traits]` and names its KiCad files in `[eda.kicad]`:
 `pcb`, a list of `.kicad_pcb` files, and `sch`, a list of `.kicad_sch` files, each relative to the project dir or
 absolute. At least one of the two is a non-empty list. A missing file, a wrong suffix or a value that is not a list is
-refused, naming the field; `[eda.kicad]` is closed, and any key beside `pcb` and `sch` is refused naming them. A tier
-verb never runs kicad-cli.
+refused, naming the field; `[eda.kicad]` is closed, and any key beside `pcb`, `sch` and `env` is refused naming them.
+`env` is kicad-cli's declared environment ("A tool's environment" above), set over the child environment of every
+kicad-cli run; it names no file, so a table holding only `env` is refused naming `pcb` and `sch`. A tier verb never
+runs kicad-cli.
 
 ```toml
 [eda.traits]
