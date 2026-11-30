@@ -63,6 +63,21 @@ VERSION_BEFORE_THE_EDA_CAPABILITY_MAP = 7
 # and its tool table `[eda.kicad]` (`pcb`, `sch`). A reader of the earlier
 # version does not know an eda project may declare them, so it is one more.
 VERSION_BEFORE_THE_DRC_CAPABILITY = 8
+# The schema's `version` before `[eda.skidl]` and `[eda.kicad]` took `env`, in
+# a form the schema did not have (a mapping of names to strings). A reader of
+# the earlier version meets a form it does not know, so it is one more.
+VERSION_BEFORE_THE_TOOL_ENV = 9
+# What a tool table's `env` allows: a table of names to strings, each name
+# matching the pattern and none of the protected names or patterns (a `*`
+# ends a prefix), each value a string.
+EDA_TOOL_ENV_VALUES = {"mapping": {
+    "names": "[A-Za-z_][A-Za-z0-9_]*",
+    "protected": ["PATH", "HOME", "DOCKER_HOST", "XDG_*", "LD_*", "PYTHON*",
+                  "CRUCIBLE_*", "HERMETIC_*", "EDA_CRUCIBLE_*", "QT_QPA_PLATFORM",
+                  "DISPLAY", "WAYLAND_DISPLAY", "SANDESH_PROJECT", "SANDESH_ADDRESS",
+                  "WORKFLOW_ORCHESTRATOR", "PROJECT_TOKEN", "PROJECT_STACKS",
+                  "KNOWLEDGE_CATEGORY"],
+    "values": "string"}}
 # What `[eda.skidl] scripts` allows: a non-empty list of paths, each naming an
 # existing `.py` file (relative to the project dir, or absolute).
 EDA_SKIDL_SCRIPTS_VALUES = {"list": {"min": 1,
@@ -156,9 +171,22 @@ class TheSchemaIsAVersionedPlainDescriptorTest(_SchemaCase):
         self.assertIs(type(version), int, f"version is {version!r}, not an integer")
         self.assertGreater(int(str(version)), VERSION_BEFORE_THE_EDA_CAPABILITY_MAP)
 
-    def test_the_version_is_one_more_since_the_map_named_drc_and_its_kicad_table(self):
-        self.assertEqual(self.schema.get("version"),
-                         VERSION_BEFORE_THE_DRC_CAPABILITY + 1)
+    def test_the_version_is_past_the_one_before_the_map_named_drc_and_its_kicad_table(self):
+        version = self.schema.get("version")
+        self.assertIs(type(version), int, f"version is {version!r}, not an integer")
+        self.assertGreater(int(str(version)), VERSION_BEFORE_THE_DRC_CAPABILITY)
+
+    def test_the_version_is_one_more_since_the_skidl_and_kicad_tables_took_env(self):
+        self.assertEqual(self.schema.get("version"), VERSION_BEFORE_THE_TOOL_ENV + 1)
+
+    def test_the_description_states_the_mapping_of_names_to_strings(self):
+        description = str(self.schema.get("description", ""))
+        self.assertIn('{"mapping": {"names": ', description,
+                      "the description does not state the mapping form")
+        for word in ("mapping", "names", "protected", "string"):
+            with self.subTest(word=word):
+                self.assertTrue(f'"{word}"' in description or f"`{word}`" in description,
+                                f"the description does not name the form `{word}`")
 
     def test_the_description_states_each_form_of_the_capability_map_and_its_tables(self):
         description = str(self.schema.get("description", ""))
@@ -533,7 +561,7 @@ class EachStackTableIsStatedTest(_SchemaCase):
         self.assertNotIn("array", kicad, f"[eda.kicad] is one table; {kicad!r}")
         self.assertIsInstance(kicad.get("description"), str)
         fields = kicad.get("fields") or {}
-        self.assertEqual(list(fields), ["pcb", "sch"])
+        self.assertEqual(set(fields), {"pcb", "sch", "env"})
         for name, items in EDA_KICAD_ITEMS.items():
             with self.subTest(field=name):
                 desc = fields.get(name) or {}
@@ -547,6 +575,18 @@ class EachStackTableIsStatedTest(_SchemaCase):
                 # its own.
                 self.assertIs(desc.get("required"), False, f"{desc!r}")
                 self.assertIsInstance(desc.get("description"), str)
+
+    def test_eda_skidl_and_kicad_each_state_env_as_an_optional_mapping(self):
+        for name in ("skidl", "kicad"):
+            with self.subTest(table=name):
+                fields = (self.eda_tables().get(name) or {}).get("fields") or {}
+                self.assertIn("env", fields, f"[eda.{name}] lists no `env`")
+                env = fields.get("env") or {}
+                self.assertEqual(env.get("values"), EDA_TOOL_ENV_VALUES, f"{env!r}")
+                self.assertIn("default", env, "`env` states its default")
+                self.assertIsNone(env.get("default"))
+                self.assertIs(env.get("required"), False, f"{env!r}")
+                self.assertIsInstance(env.get("description"), str)
 
     def test_eda_kicad_requires_at_least_one_of_pcb_and_sch(self):
         kicad = self.eda_tables().get("kicad") or {}
@@ -596,7 +636,7 @@ class EachStackTableIsStatedTest(_SchemaCase):
         self.assertEqual(skidl.get("named_by"), {"netlist": "skidl"}, f"skidl={skidl!r}")
         self.assertIs(skidl.get("closed"), True, f"skidl={skidl!r}")
         fields = skidl.get("fields") or {}
-        self.assertEqual(set(fields), {"scripts"})
+        self.assertEqual(set(fields), {"scripts", "env"})
         scripts = fields.get("scripts") or {}
         self.assertEqual(scripts.get("values"), EDA_SKIDL_SCRIPTS_VALUES)
         self.assertIn("default", scripts, "`scripts` states its default")

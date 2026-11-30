@@ -116,9 +116,11 @@ sys.exit(code)
 class KicadCliStub:
     """A stub `kicad-cli` in `directory` (created), its log beside it.
 
-    `plans` maps each KiCad file's path (absolute) to its `Replay`."""
+    `plans` maps each KiCad file's path (absolute) to its `Replay`;
+    `recorded` names the variables each call records from its own
+    environment (`RECORDED_ENV` unless a test watches others)."""
 
-    def __init__(self, directory, plans):
+    def __init__(self, directory, plans, recorded=RECORDED_ENV):
         self.dir = str(directory)
         self.path = os.path.join(self.dir, BINARY)
         self.log = os.path.join(self.dir, f"{BINARY}.calls.jsonl")
@@ -126,7 +128,7 @@ class KicadCliStub:
                     for path, replay in plans.items()}
         Path(self.dir).mkdir(parents=True, exist_ok=True)
         Path(self.path).write_text(_STUB.format(
-            real=sys.executable, plans=resolved, log=self.log, recorded=RECORDED_ENV,
+            real=sys.executable, plans=resolved, log=self.log, recorded=tuple(recorded),
             unplanned=UNPLANNED_EXIT, failed=FAILED_EXIT), encoding="utf-8")
         os.chmod(self.path, 0o700)
 
