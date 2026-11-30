@@ -1,26 +1,41 @@
 """Capture a Perfboard Studio layout's check results into committed files.
 
 ``python -m crucible_gate.perfboard capture <document> <results dir>
-[--height-limit-mm N] [--agent ID] [--project-dir DIR]`` starts the Perfboard
-Studio MCP server (``perfboard-studio-mcp``) headless over stdio, opens the
-document, asks it for ``run_lvs``, ``run_drc``, ``run_erc`` and
-``check_heights``, and writes each tool's answer, verbatim, as
+[--height-limit-mm N] [--agent ID] [--project-dir DIR] [--netlist NET]``
+starts the Perfboard Studio MCP server (``perfboard-studio-mcp``) headless
+over stdio, opens the document, asks it for ``run_lvs``, ``run_drc``,
+``run_erc`` and ``check_heights``, and writes each tool's answer, verbatim, as
 ``<results dir>/<tool>.json``.
 
-Each file is a JSON object with sorted keys and a trailing newline: ``format``,
-``tool``, ``arguments``, ``perfboard_studio_version``, ``document`` (relative to
-the project dir), ``document_sha256``, ``captured_at`` (ISO-8601 UTC),
-``captured_by`` and ``result``. Every path in ``arguments`` is relative to the
-project dir too: the server is started in the project dir and handed the
-document's project-relative path, so the files hold no capturer's absolute
-path. The five files are written to a temporary directory; the earlier results
-dir is moved aside, the new one renamed into its place and the earlier one
-then removed, so a failed capture leaves an earlier results dir as it was.
+With ``--netlist``, once those five answers are in, the capture asks the open
+document for its nets (``get_nets``), imports the netlist into it
+(``import_netlist``), asks for its nets again, and never saves the document.
+The two answers are compared as net name -> set of ``REF.PIN`` and written as
+a sixth file, ``netlist_import.json``, whose ``result`` is ``{"matches",
+"missing", "extra", "changed"}``: ``missing`` names the nets only the netlist
+holds, ``extra`` those only the document held, ``changed`` those both hold with
+other pins. Because DRC, ERC and the heights are captured first, the import
+cannot change what they read.
 
-Exit status: 0 on success; 2 for a document that cannot be read or an unknown
-sub-command; 3 when ``open_document`` does not answer ``ok: true``; 5 when the
-server cannot be found or started, answers an incompatible protocol version,
-reports a tool error, refuses the height limit, or exits or stops answering
+Each file is a JSON object with sorted keys and a trailing newline: ``format``
+(``crucible-perfboard-result/2``), ``tool``, ``arguments``,
+``perfboard_studio_version``, ``document`` (relative to the project dir),
+``document_sha256``, ``netlist`` (relative to the project dir) and
+``netlist_digest`` (the digest of its canonical form) -- both null without
+``--netlist`` -- ``captured_at`` (ISO-8601 UTC), ``captured_by`` and
+``result``. Every path in ``arguments`` is relative to the project dir too: the
+server is started in the project dir and handed project-relative paths, so the
+files hold no capturer's absolute path. The files are written to a temporary
+directory; the earlier results dir is moved aside, the new one renamed into its
+place and the earlier one then removed, so a failed capture leaves an earlier
+results dir as it was.
+
+Exit status: 0 on success; 2 for a document or netlist that cannot be read, a
+netlist that is not a KiCad netlist, or an unknown sub-command; 3 when
+``open_document`` does not answer ``ok: true``; 5 when the server cannot be
+found or started, answers an incompatible protocol version, reports a tool
+error (``import_netlist``'s among them), answers ``get_nets`` with something
+other than nets, refuses the height limit, or exits or stops answering
 mid-call, or when the results dir cannot be written. The server is shut down
 in every case.
 
@@ -72,7 +87,7 @@ __all__ = [
 ]
 
 #: The ``format`` every result file states.
-RESULT_FORMAT = "crucible-perfboard-result/1"
+RESULT_FORMAT = "crucible-perfboard-result/2"
 
 #: The executable name of Perfboard Studio's MCP server.
 SERVER_NAME = "perfboard-studio-mcp"
@@ -91,6 +106,9 @@ SHUTDOWN_TIMEOUT_S = 5.0
 
 #: The check tools, in the order they are called after ``open_document``.
 CHECK_TOOLS = ("run_lvs", "run_drc", "run_erc")
+
+#: The result file (without ``.json``) holding the netlist import's comparison.
+NETLIST_IMPORT = "netlist_import"
 
 EXIT_DOCUMENT = 2
 EXIT_NOT_OPENED = 3
@@ -405,9 +423,14 @@ def capture(
     height_limit_mm: float | None = None,
     agent: str | None = None,
     project_dir: str | None = None,
+    netlist: str | None = None,
 ) -> Path:
     """Capture every tool's answer for ``document`` into ``results`` and
-    return the results dir. Prints one line per tool, then the results dir."""
+    return the results dir. Prints one line per tool, then the results dir.
+
+    With ``netlist``, the netlist is then imported into the open, unsaved
+    document and the document's nets before and after are compared into a
+    sixth record, ``netlist_import``."""
     project = Path(project_dir) if project_dir else Path.cwd()
     project = project.resolve()
     document_path = _within(project, document)
@@ -418,7 +441,21 @@ def capture(
     except OSError as error:
         raise CaptureError(EXIT_DOCUMENT, f"cannot read the document {document}: {error}") from error
 
-    answers = _ask_server(project, document_path, height_limit_mm)
+    netlist_relative: str | None = None
+    netlist_sha: str | None = None
+    if netlist is not None:
+        netlist_path = _within(project, netlist).resolve()
+        netlist_relative = os.path.relpath(netlist_path, project)
+        try:
+            text = netlist_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            raise CaptureError(EXIT_DOCUMENT, f"cannot read the netlist {netlist}: {error}") from error
+        try:
+            netlist_sha = netlist_digest(canonical_netlist(text, netlist_relative))
+        except NetlistUnreadable as error:
+            raise CaptureError(EXIT_DOCUMENT, str(error)) from error
+
+    answers = _ask_server(project, document_path, height_limit_mm, netlist_relative)
 
     captured_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
     captured_by = agent or os.environ.get("CRUCIBLE_AGENT_ID") or None
@@ -427,6 +464,8 @@ def capture(
         "perfboard_studio_version": answers.version,
         "document": os.path.relpath(document_path, project),
         "document_sha256": digest,
+        "netlist": netlist_relative,
+        "netlist_digest": netlist_sha,
         "captured_at": captured_at,
         "captured_by": captured_by,
     }
@@ -434,6 +473,9 @@ def capture(
         tool: {**common, "tool": tool, "arguments": arguments, "result": result}
         for tool, (arguments, result) in answers.tools.items()
     }
+    if answers.netlist_import is not None:
+        arguments, result = answers.netlist_import
+        records[NETLIST_IMPORT] = {**common, "tool": "import_netlist", "arguments": arguments, "result": result}
     _replace_results(results_path, records)
     for tool in records:
         print(f"{tool}: captured")
@@ -447,9 +489,12 @@ class _Answers:
     def __init__(self, version: str | None) -> None:
         self.version = version
         self.tools: dict[str, tuple[dict, Any]] = {}
+        self.netlist_import: tuple[dict, dict] | None = None
 
 
-def _ask_server(project: Path, document: Path, height_limit_mm: float | None) -> _Answers:
+def _ask_server(
+    project: Path, document: Path, height_limit_mm: float | None, netlist: str | None
+) -> _Answers:
     # The server runs in the project dir and opens the document by its
     # project-relative path, so neither the recorded arguments nor the
     # server's answer hold the capturer's absolute path.
@@ -477,7 +522,43 @@ def _ask_server(project: Path, document: Path, height_limit_mm: float | None) ->
                 message = limited.get("message") if isinstance(limited, dict) else limited
                 raise CaptureError(EXIT_SERVER, f"set_height_limit: {message}")
         answers.tools["check_heights"] = (height_arguments, client.call_tool("check_heights", {}))
+
+        # Only after DRC, ERC and the heights are captured: the import replaces
+        # the document's nets, and the document is never saved.
+        if netlist is not None:
+            before = _nets(client.call_tool("get_nets", {}))
+            import_arguments = {"path": netlist}
+            client.call_tool("import_netlist", import_arguments)
+            after = _nets(client.call_tool("get_nets", {}))
+            answers.netlist_import = (import_arguments, _compare_nets(before, after))
     return answers
+
+
+def _nets(answer: Any) -> dict[str, frozenset[str]]:
+    """``get_nets``' answer -- a list of nets, or one the SDK wraps under
+    ``result`` -- as net name -> set of ``REF.PIN``; anything else exits 5."""
+    nets = answer.get("result") if isinstance(answer, dict) else answer
+    if not isinstance(nets, list) or not all(
+        isinstance(net, dict) and isinstance(net.get("name"), str) and isinstance(net.get("pins"), list)
+        for net in nets
+    ):
+        raise CaptureError(EXIT_SERVER, f"get_nets: the answer is not a list of nets: {answer!r}")
+    return {net["name"]: frozenset(net["pins"]) for net in nets}
+
+
+def _compare_nets(before: dict[str, frozenset[str]], after: dict[str, frozenset[str]]) -> dict:
+    """The document's nets before the import against the netlist's after it:
+    ``missing`` names the nets only the netlist holds, ``extra`` those only the
+    document held, and ``changed`` those both hold with other pins."""
+    missing = sorted(set(after) - set(before))
+    extra = sorted(set(before) - set(after))
+    changed = sorted(name for name in set(before) & set(after) if before[name] != after[name])
+    return {
+        "matches": not (missing or extra or changed),
+        "missing": missing,
+        "extra": extra,
+        "changed": changed,
+    }
 
 
 def _within(project: Path, path: str) -> Path:
@@ -779,6 +860,7 @@ def _parser() -> argparse.ArgumentParser:
     capture_parser.add_argument("--height-limit-mm", type=float, help="the height limit check_heights uses")
     capture_parser.add_argument("--agent", help="who captured; defaults to $CRUCIBLE_AGENT_ID")
     capture_parser.add_argument("--project-dir", help="the dir paths are relative to; defaults to the working dir")
+    capture_parser.add_argument("--netlist", help="the .net file to import into the unsaved document and compare")
     ingest_parser = commands.add_parser("ingest", help="report the seven checks from the captured results")
     ingest_parser.add_argument("--document", required=True, help="the .perf document")
     ingest_parser.add_argument("--results", required=True, help="the results dir the capture wrote")
@@ -799,6 +881,7 @@ def main(argv: list[str] | None = None) -> int:
             height_limit_mm=arguments.height_limit_mm,
             agent=arguments.agent,
             project_dir=arguments.project_dir,
+            netlist=arguments.netlist,
         )
     except CaptureError as error:
         print(f"capture: {error}", file=sys.stderr)
