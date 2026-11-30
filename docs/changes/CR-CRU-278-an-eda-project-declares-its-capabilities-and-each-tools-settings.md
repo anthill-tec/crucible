@@ -94,7 +94,8 @@ skipping the stage silently; the gate stays fail-fast, as every stack's is.
 
 - **"Required" is the verb's.** A verb that spawns the project's interpreter (`test`, the tier verbs, `regression`,
   `pre-merge-gate`, `check`) resolves `--python`, then `$EDA_CRUCIBLE_PYTHON`, then `[eda] python`, and is refused when
-  none is given, naming the three. The `<project>/.venv/bin/python` fallback is removed: an interpreter is never
+  none is given, naming the three. The refusal posts nothing: no run, and on `pre-merge-gate` no outcome milestone (a
+  hard stop, user ruling 2026-11-30). The `<project>/.venv/bin/python` fallback is removed: an interpreter is never
   substituted.
 - **Venv-first:** when the interpreter sits in a venv (its unresolved directory's parent holds `pyvenv.cfg`), every eda
   child (pytest, gate scripts, SKiDL scripts, the perfboard ingest, the probes) runs with that `bin/` first on `PATH`. A
@@ -144,8 +145,8 @@ Every refusal is raised at the declaration read, before any post, and names the 
 - [ ] **AC6 — retired fields.** `[eda] erc`, and a `[targets.*]` entry of framework `eda-perfboard`, are refused naming
   their new home and the trait to add; the rust, arduino and maven readers still skip an `eda-perfboard` entry.
 - [ ] **AC7 — the interpreter.** With no `--python`, no `$EDA_CRUCIBLE_PYTHON` and no `[eda] python`, a verb that runs the
-  interpreter is refused naming the three, even when `<project>/.venv/bin/python` exists; `--python` and the variable
-  keep their precedence.
+  interpreter is refused naming the three, posting nothing (on `pre-merge-gate`, no outcome milestone), even when
+  `<project>/.venv/bin/python` exists; `--python` and the variable keep their precedence.
 - [ ] **AC8 — venv-first children.** A gate script that resolves a tool present both in the interpreter's venv `bin/` and
   elsewhere on `PATH` gets the venv's; with a non-venv interpreter, `PATH` is unchanged; both hold under `--hermetic`.
 - [ ] **AC9 — the schema.** Version 8 describes every form of §S5; the agreement test drives `[eda.traits]`, both tool
