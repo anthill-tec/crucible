@@ -290,9 +290,12 @@ max = 500
 # ── Hermetic runs (`--hermetic`) ────────────────────────────────────────────
 #
 # A hermetic run executes tests inside an unprivileged Linux user and network
-# namespace (loopback only, all capabilities dropped, empty HOME, scrubbed
-# operator environment, DOCKER_HOST neutralized) behind a loopback tripwire
-# that listens on every configured board port and extra endpoint.
+# namespace (loopback only, all capabilities dropped) behind a loopback
+# tripwire that listens on every configured board port and extra endpoint.
+# The caller's environment is kept except the four XDG base-directory
+# variables and the operator-registry names; HOME is an empty directory,
+# DOCKER_HOST points nowhere and the toolchain defaults are filled in (see
+# the RUNBOOK's "Hermetic runs").
 #
 # `default_board_port` is the default board port always guarded by the
 # tripwire alongside the project's and install's declared `[client] url` ports

@@ -925,13 +925,14 @@ def _declared_traits(table, path):
 
 
 def _declared_tools(parsed, project_dir, path):
-    """`(skidl, boards, kicad, skidl_env, kicad_env)`: the `[eda.skidl] scripts` a `netlist =
-    "skidl"` trait names, as a tuple of `SkidlScript`s, each declared path
-    beside its resolution against the project dir (() when the project maps
-    no netlist), the `EdaEntry` of each `[[eda.perfboard.boards]]` board a
-    `layout = "perfboard"` trait names (() when it maps no layout), and the
-    `KicadFile` of each `[eda.kicad]` file a `drc = "kicad"` trait names
-    (() when it maps no drc), then the `[eda.skidl] env` and `[eda.kicad]
+    """`(skidl, boards, kicad, skidl_env, kicad_env)`: the `[eda.skidl]
+    scripts` a `netlist = "skidl"` trait names, as a tuple of
+    `SkidlScript`s, each declared path beside its resolution against the
+    project dir (() when the project maps no netlist), the `EdaEntry` of
+    each `[[eda.perfboard.boards]]` board a `layout = "perfboard"` trait
+    names (() when it maps no layout), and the `KicadFile` of each
+    `[eda.kicad]` file a `drc = "kicad"` trait names (() when it maps no
+    drc), then the `[eda.skidl] env` and `[eda.kicad]
     env` of the tables read (`_declared_env`; () for a table not read).
 
     `[eda]`, `[eda.skidl]`, `[eda.perfboard]` and each board are closed, a
@@ -980,8 +981,8 @@ def _refuse_disagreement(table, traits, pair, named_table, path):
     trait to add. `named_table` is `(name, field, keys)`: the table is
     closed to any key `keys` does not list. A table that requires no one
     field (`field` None) is refused only when missing or empty, naming
-    each of its keys but `env`, which names no file; that at least one of them names a file is its
-    reader's to refuse (`_kicad_files`)."""
+    each of its keys but `env`, which names no file; that at least one of
+    them names a file is its reader's to refuse (`_kicad_files`)."""
     capability, tool = pair
     name, field, keys = named_table
     named = f"[{_EDA_TABLE}.{name}]"
