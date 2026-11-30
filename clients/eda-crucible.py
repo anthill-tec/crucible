@@ -254,6 +254,20 @@ _KICAD_TOOL = "kicad"
 _KICAD_TABLE = "kicad"
 _PCB_FIELD = "pcb"
 _SCH_FIELD = "sch"
+# The field a tool table declares its tool's environment in: a table of
+# names to string values, each name matching `_ENV_NAME`, none protected.
+_ENV_FIELD = "env"
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+#: The names a tool table's `env` never sets, each exact or, ending in `*`,
+#: a prefix: each would behave differently with and without `--hermetic`
+#: (the hermetic wrap sets or removes it) or would break the client.
+PROTECTED_ENV_NAMES = ("PATH", "HOME", "DOCKER_HOST", "XDG_*", "LD_*",
+                       "PYTHON*", "CRUCIBLE_*", "HERMETIC_*",
+                       "EDA_CRUCIBLE_*", "QT_QPA_PLATFORM", "DISPLAY",
+                       "WAYLAND_DISPLAY", "SANDESH_PROJECT",
+                       "SANDESH_ADDRESS", "WORKFLOW_ORCHESTRATOR",
+                       "PROJECT_TOKEN", "PROJECT_STACKS",
+                       "KNOWLEDGE_CATEGORY")
 # The gate's stages, in the order they run: each one's name in the gate's
 # `stage`, the flag that skips it, and how a refusal names it.
 _CHECK_STAGE = "check"
@@ -282,9 +296,12 @@ CAPABILITIES = {_NETLIST_CAPABILITY: (_SKIDL_TOOL,),
 # board accept; each refuses any other.
 _EDA_KEYS = (_PYTHON_FIELD, _TRAITS_TABLE, _SKIDL_TABLE, _PERFBOARD_TABLE,
              _KICAD_TABLE)
-_SKIDL_KEYS = (_SCRIPTS_FIELD,)
+_SKIDL_KEYS = (_SCRIPTS_FIELD, _ENV_FIELD)
 _PERFBOARD_KEYS = (_BOARDS_FIELD,)
-_KICAD_KEYS = (_PCB_FIELD, _SCH_FIELD)
+# `[eda.kicad]`'s file lists, at least one a non-empty list; `env` names no
+# file.
+_KICAD_FILE_KEYS = (_PCB_FIELD, _SCH_FIELD)
+_KICAD_KEYS = (*_KICAD_FILE_KEYS, _ENV_FIELD)
 _BOARD_KEYS = _PERFBOARD_ONLY_FIELDS
 #: The tool table each capability -> tool pair names, the field it requires,
 #: and the keys it accepts.
@@ -542,11 +559,14 @@ PerfboardLayout = collections.namedtuple(
 #: project dir (None when it declares none), and the `[eda.skidl] scripts`
 #: its `netlist = "skidl"` trait names (`SkidlScript`s, empty when it maps
 #: no netlist), and the `[eda.kicad]` files its `drc = "kicad"` trait names
-#: (`KicadFile`s, pcbs then schs, empty when it maps no drc). A tier verb
-#: never runs the SKiDL scripts or the KiCad checks.
+#: (`KicadFile`s, pcbs then schs, empty when it maps no drc), and the
+#: `[eda.skidl] env` and `[eda.kicad] env` each tool runs with, as
+#: `(name, value)` pairs in declared order (empty when it declares none). A
+#: tier verb never runs the SKiDL scripts or the KiCad checks.
 EdaDeclaration = collections.namedtuple(
-    "EdaDeclaration", ("path", "entries", "python", "skidl", "kicad"),
-    defaults=((), ()))
+    "EdaDeclaration", ("path", "entries", "python", "skidl", "kicad",
+                       "skidl_env", "kicad_env"),
+    defaults=((), (), (), ()))
 
 #: One `[eda.kicad]` file: its path as `crucible.toml` declares it, that path
 #: resolved against the project dir, the kicad-cli command that checks it
@@ -600,10 +620,60 @@ def _read_declaration(project_dir):
             if entry is not None:
                 entries.append(entry)
     python = _declared_python(parsed, project_dir, path)
-    skidl, boards, kicad = _declared_tools(parsed, project_dir, path)
+    skidl, boards, kicad, skidl_env, kicad_env = _declared_tools(
+        parsed, project_dir, path)
     _refuse_colliding_keys(targets, boards, path)
     entries = sorted([*entries, *boards], key=lambda entry: entry.key)
-    return EdaDeclaration(path, tuple(entries), python, skidl, kicad)
+    return EdaDeclaration(path, tuple(entries), python, skidl, kicad,
+                          skidl_env, kicad_env)
+
+
+def _declared_env(tool_table, name, path):
+    """`[eda.<name>] env` as `(name, value)` pairs in declared order (()
+    when the table declares none). An `env` that is not a table, a name
+    that does not match `_ENV_NAME` in full, a name `PROTECTED_ENV_NAMES`
+    lists (exactly, or by a prefix ending in `*`), and a value that is not
+    a string are refused, naming the table, `env` and the name. Values are
+    literal: nothing is expanded or resolved."""
+    named = f"[{_EDA_TABLE}.{name}]"
+    env = tool_table.get(_ENV_FIELD, {})
+    if not isinstance(env, dict):
+        raise _declaration_refused(
+            named, _ENV_FIELD, path,
+            f"is {env!r}, not a table: it maps each name the tool runs with "
+            f"to its string value")
+    for key, value in env.items():
+        if not _ENV_NAME.fullmatch(key):
+            raise _declaration_refused(
+                named, _ENV_FIELD, path,
+                f"names {key!r}, which is not a variable name: a name "
+                f"matches {_ENV_NAME.pattern}")
+        protected = _protected_env_name(key)
+        if protected is not None:
+            raise _declaration_refused(
+                named, _ENV_FIELD, path,
+                f"names {key!r}, which is protected ({protected}): it would "
+                f"behave differently with and without --hermetic, or break "
+                f"the client; the protected names are "
+                f"{', '.join(PROTECTED_ENV_NAMES)}")
+        if not isinstance(value, str):
+            raise _declaration_refused(
+                named, _ENV_FIELD, path,
+                f"gives {key!r} the value {value!r}, which is not a string: "
+                f"each value is a string, read literally")
+    return tuple(env.items())
+
+
+def _protected_env_name(name):
+    """The `PROTECTED_ENV_NAMES` entry `name` matches (exactly, or by the
+    prefix of an entry ending in `*`), or None when it matches none."""
+    for protected in PROTECTED_ENV_NAMES:
+        if protected.endswith("*"):
+            if name.startswith(protected[:-1]):
+                return protected
+        elif name == protected:
+            return protected
+    return None
 
 
 def _eda_entry(key, entry, project_dir, path):
@@ -848,13 +918,14 @@ def _declared_traits(table, path):
 
 
 def _declared_tools(parsed, project_dir, path):
-    """`(skidl, boards, kicad)`: the `[eda.skidl] scripts` a `netlist =
+    """`(skidl, boards, kicad, skidl_env, kicad_env)`: the `[eda.skidl] scripts` a `netlist =
     "skidl"` trait names, as a tuple of `SkidlScript`s, each declared path
     beside its resolution against the project dir (() when the project maps
     no netlist), the `EdaEntry` of each `[[eda.perfboard.boards]]` board a
     `layout = "perfboard"` trait names (() when it maps no layout), and the
     `KicadFile` of each `[eda.kicad]` file a `drc = "kicad"` trait names
-    (() when it maps no drc).
+    (() when it maps no drc), then the `[eda.skidl] env` and `[eda.kicad]
+    env` of the tables read (`_declared_env`; () for a table not read).
 
     `[eda]`, `[eda.skidl]`, `[eda.perfboard]` and each board are closed, a
     retired `[eda]` field is refused naming its new home, `[eda.traits]` is
@@ -865,7 +936,7 @@ def _declared_tools(parsed, project_dir, path):
     to be a table, when present (`_declared_python`)."""
     table = parsed.get(_EDA_TABLE)
     if not isinstance(table, dict):
-        return (), (), ()
+        return (), (), (), (), ()
     named_eda = f"[{_EDA_TABLE}]"
     for field, (home, home_field, trait) in _RETIRED_FIELDS.items():
         if field in table:
@@ -878,18 +949,20 @@ def _declared_tools(parsed, project_dir, path):
     traits = _declared_traits(table, path)
     for pair, (name, field, keys) in _NAMED_TABLES.items():
         _refuse_disagreement(table, traits, pair, (name, field, keys), path)
-    skidl = ()
+    skidl, skidl_env = (), ()
     if traits.get(_NETLIST_CAPABILITY) == _SKIDL_TOOL:
         skidl = _skidl_scripts(table[_SKIDL_TABLE][_SCRIPTS_FIELD],
                                project_dir, path)
+        skidl_env = _declared_env(table[_SKIDL_TABLE], _SKIDL_TABLE, path)
     boards = ()
     if traits.get(_LAYOUT_CAPABILITY) == _PERFBOARD_TOOL:
         boards = _boards(table[_PERFBOARD_TABLE][_BOARDS_FIELD], project_dir,
                          path)
-    kicad = ()
+    kicad, kicad_env = (), ()
     if traits.get(_DRC_CAPABILITY) == _KICAD_TOOL:
         kicad = _kicad_files(table[_KICAD_TABLE], project_dir, path)
-    return skidl, boards, kicad
+        kicad_env = _declared_env(table[_KICAD_TABLE], _KICAD_TABLE, path)
+    return skidl, boards, kicad, skidl_env, kicad_env
 
 
 def _refuse_disagreement(table, traits, pair, named_table, path):
@@ -932,7 +1005,10 @@ def _refuse_disagreement(table, traits, pair, named_table, path):
                 named, None, path,
                 f"is not declared, but [{_EDA_TABLE}.{_TRAITS_TABLE}] maps "
                 f"{_trait(capability, tool)}, which needs it: declare "
-                f"{' or '.join(keys)} there, at least one a non-empty list")
+                f"{' or '.join(key for key in keys if key != _ENV_FIELD)} "
+                f"there, at least one a non-empty list"
+                + (f" ({_ENV_FIELD} names no file)" if _ENV_FIELD in keys
+                   else ""))
         return
     if not tool_table or field not in tool_table:
         raise _declaration_refused(
@@ -1036,7 +1112,7 @@ def _kicad_files(table, project_dir, path):
     if not files:
         raise _declaration_refused(
             named, None, path,
-            f"names no file: at least one of {' and '.join(_KICAD_KEYS)} is "
+            f"names no file: at least one of {' and '.join(_KICAD_FILE_KEYS)} is "
             f"a non-empty list")
     return tuple(files)
 
@@ -1082,7 +1158,7 @@ class _NoEdaEntry(_axi().TierRunUndeclared):
                   f"{_SCRIPTS_FIELD} to gate on the ERC check (the stage "
                   f"{_SKIP_CHECK_FLAG} skips), or "
                   f"{_trait(_DRC_CAPABILITY, _KICAD_TOOL)} with "
-                  f"[{_EDA_TABLE}.{_KICAD_TABLE}] {' and '.join(_KICAD_KEYS)} "
+                  f"[{_EDA_TABLE}.{_KICAD_TABLE}] {' and '.join(_KICAD_FILE_KEYS)} "
                   f"to gate on the drc (the stage {_SKIP_DRC_FLAG} skips)")
         if skipped:
             one = len(skipped) == 1
@@ -2313,9 +2389,11 @@ def cmd_check(args):
                             _CHECK_FAILED_HELP)
 
 
-def _run_erc_script(interpreter, script, project_dir, hermetic):
+def _run_erc_script(interpreter, script, project_dir, hermetic,
+                    declared_env=()):
     """One ERC script's run: `<interpreter> <script>` in the script's own
-    directory, headless and otherwise in the caller's environment, inside
+    directory, in the client's child environment (`_headless_env`) with
+    `declared_env` (`[eda.skidl] env`'s pairs) set over it, inside
     the shared hermetic wrap when `hermetic` (as every suite of a
     `--hermetic` gate runs). Its stderr is relayed live and captured; its
     stdout is discarded. SIGINT/SIGTERM are trapped while it runs
@@ -2324,8 +2402,9 @@ def _run_erc_script(interpreter, script, project_dir, hermetic):
     (`run_streamed`) and then propagates as `RunAbandoned`, which
     `run_verb` turns into the exit's one envelope. Returns its
     `CompletedProcess`, whose `stdout` is the script's stderr."""
-    return _run_eda_child([interpreter, script.path],
-                          _headless_env(interpreter),
+    env = _headless_env(interpreter)
+    env.update(declared_env)
+    return _run_eda_child([interpreter, script.path], env,
                           os.path.dirname(script.path), project_dir,
                           hermetic, script.path, stdout_path=os.devnull)
 
@@ -2349,8 +2428,9 @@ def _check_step(args, agent):
     """The check itself, in the step form that never emits, so each verb that
     runs it (`check`, and the gate's first stage) owns its one envelope.
     Every `[eda.skidl] scripts` script runs as `<interpreter> <script>` in its own
-    directory, headless and otherwise in the caller's environment (inside
-    the hermetic wrap under a `--hermetic` gate; `_run_erc_script`), every
+    directory, headless, with `[eda.skidl] env` set over the child
+    environment (inside the hermetic wrap under a `--hermetic` gate;
+    `_run_erc_script`), every
     script run even after one fails; each verdict is read from its exit and
     its ERC summary (`_erc_failure`), and with `agent` each failing script is
     filed as a `skidl` compile run. Returns `{ok, erc, error, warnings}`.
@@ -2372,7 +2452,8 @@ def _check_step(args, agent):
     erc, failures = [], []
     for script in declaration.skidl:
         print(f"[crucible] running: ERC {script.declared}", file=sys.stderr)
-        result = _run_erc_script(interpreter, script, project_dir, hermetic)
+        result = _run_erc_script(interpreter, script, project_dir, hermetic,
+                                 declaration.skidl_env)
         stderr = result.stdout or ""
         errors, warnings = _erc_summary(stderr)
         why = _erc_failure(result.returncode, errors)
@@ -2455,7 +2536,9 @@ def _drc_step(args, agent):
     `[eda.kicad]` file runs, pcbs then schs, even after one fails:
     `kicad-cli pcb drc` or `kicad-cli sch erc` with `KICAD_CLI_FLAGS`,
     writing `<reports>/<i>-<stem>.<drc|erc>.json` (any report already there
-    is removed first), in the project dir, headless, inside the hermetic wrap under `--hermetic` (`_run_eda_child`).
+    is removed first), in the project dir, headless, with `[eda.kicad] env`
+    set over the child environment, inside the hermetic wrap under
+    `--hermetic` (`_run_eda_child`).
     kicad-cli is found on the PATH every eda child gets (`_headless_env`);
     with none there it raises `_NoKicadCli` before anything runs. No
     interpreter is spawned. Exit 0 passes; anything else fails, and with
@@ -2465,6 +2548,9 @@ def _drc_step(args, agent):
     project_dir = _resolve_project_dir(args.project_dir)
     declaration = _declaration(args)
     env = _headless_env(_resolve_python(args, declaration))
+    # `[eda.kicad] env` is set over the child environment before the
+    # hermetic wrap, which keeps it; it never names PATH.
+    env.update(declaration.kicad_env)
     binary = shutil.which(KICAD_CLI, path=env.get("PATH", ""))
     if binary is None:
         raise _NoKicadCli(env.get("PATH", ""))
@@ -2522,7 +2608,7 @@ def _refuse_without_kicad(declaration, verb):
             f"is not mapped, so {verb} has no KiCad file to check: map "
             f"{_trait(_DRC_CAPABILITY, _KICAD_TOOL)} there and name the "
             f"files in [{_EDA_TABLE}.{_KICAD_TABLE}] "
-            f"{' and '.join(_KICAD_KEYS)}")
+            f"{' and '.join(_KICAD_FILE_KEYS)}")
 
 
 def cmd_drc(args):
