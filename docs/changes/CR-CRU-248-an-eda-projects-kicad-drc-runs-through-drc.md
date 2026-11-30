@@ -1,6 +1,7 @@
 # CR-CRU-248 — an EDA project's KiCad DRC and ERC run through drc and reach the board
 
-**Status:** PENDING · revised after gap analysis and user rulings (2026-11-30)
+**Status:** PENDING · revised after gap analysis and user rulings (2026-11-30) · three-way: Model B (#1748) and P1
+(#1747) no objection; P1's no-KiCad noise answered by `[eda] kicad = false` (user ruling)
 **Type:** feature
 **Priority:** low. There is no current consumer: P1 is a perfboard project with no `.kicad_pcb`.
 **Depends on:** CR-CRU-245
@@ -70,8 +71,11 @@ the `.kicad_pro` that shares the checked file's stem; a file with no sibling `.k
   - Each path must exist as a file with that suffix.
   - The client refuses a value that is not a non-empty list, a non-string item, a path that is not a file, or the wrong
     suffix, naming the field. Like `erc`, the refusal applies on every verb that reads the declaration.
-- The schema's `eda` stack table gains both fields, as `{"path":{"is":"file","suffix":".kicad_pcb"}}` and
-  `{"path":{"is":"file","suffix":".kicad_sch"}}` lists, and its `version` goes up by one.
+- `[eda] kicad = false` states that the project has no KiCad files. Its only value is `false`. It may not appear beside
+  `kicad_pcb` or `kicad_sch`, and the client refuses either case, naming `kicad`.
+- The schema's `eda` stack table gains the three fields: `kicad_pcb` and `kicad_sch` as
+  `{"path":{"is":"file","suffix":".kicad_pcb"}}` and `{"path":{"is":"file","suffix":".kicad_sch"}}` lists, and `kicad`
+  as the exact values `[false]`, excluding the other two. Its `version` goes up by one.
 - No other stack's reader skip set changes: these are `[eda]` table fields, not frameworks.
 
 ### §S2 — the `drc` verb
@@ -87,7 +91,8 @@ the `.kicad_pro` that shares the checked file's stem; a file with no sibling `.k
 - **Each run** captures stdout and stderr together, runs in the project dir, and runs inside the hermetic wrap under
   `--hermetic`, as `check`'s scripts do.
 - **With neither field declared,** `drc` passes and files nothing, before it looks for kicad-cli. Its envelope carries
-  the warning `drc-checked-nothing`, naming `[eda] kicad_pcb` and `[eda] kicad_sch`.
+  the warning `drc-checked-nothing`, naming `[eda] kicad_pcb`, `[eda] kicad_sch` and `[eda] kicad = false`.
+- **With `kicad = false`,** `drc` passes and files nothing, before it looks for kicad-cli, with no warning.
 - **The `kicad-cli` binary** is the one on PATH. When files are declared, a missing binary is refused before anything
   is posted, naming `kicad-cli`.
 - **Every declared file runs,** even after an earlier one fails.
@@ -135,7 +140,8 @@ In `src/codecs/compile.ts`, the `kicad` format reads the report as JSON.
 - **On a failure** it stops there: `stage: drc`, the shared step-abort help naming `--skip-drc`, and the shared
   step-abort warning. A missing `kicad-cli` and kicad-cli's own failures stop it the same way.
 - **`--skip-drc`** bypasses it.
-- **With no KiCad file declared,** the step passes, and the gate's envelope carries `drc-checked-nothing` once.
+- **With no KiCad file declared,** the step passes, and the gate's envelope carries `drc-checked-nothing` once. With
+  `kicad = false` it passes with no warning.
 - **A project with no eda entry:**
   - declaring KiCad files and no `erc`, the gate runs `drc` alone and its passing envelope names `stage: drc`;
   - declaring both `erc` and KiCad files, it runs `check` then `drc`, and its passing envelope names `stage: drc`;
@@ -181,18 +187,20 @@ Two sets of fixtures:
   - With a failing `drc`, `pre-merge-gate` stops at `stage: drc`, after a passing `check`, and no tier
     run opens; a missing `kicad-cli` stops it the same way.
   - `--skip-drc` runs the tiers.
-  - With nothing declared, the step passes and the envelope carries `drc-checked-nothing` once.
+  - With nothing declared, the step passes and the envelope carries `drc-checked-nothing` once; with `kicad = false`,
+    `drc` and the gate's step pass with no warning.
   - A drc-only project gates on `drc` alone; an erc-and-drc project runs both; with both skipped the gate is refused,
     naming the fields and the flags.
   - A scoped gate (`--suites`) still runs `drc`.
 - [ ] **AC9 — the declaration.**
-  - The schema's `version` is one more than at the branch's base, with `kicad_pcb` and `kicad_sch`.
+  - The schema's `version` is one more than at the branch's base, with `kicad_pcb`, `kicad_sch` and `kicad`.
+  - `kicad = true`, and `kicad = false` beside either path field, are refused, naming `kicad`.
   - The agreement test drives them, with `.kicad_pcb` and `.kicad_sch` fixture candidates.
   - A missing path, a wrong suffix and a non-list are refused, naming the field.
 - [ ] **AC10 — the fleet's censuses.** The cycle-help census drives `drc` red and green, and eda's step-verb list names
   it.
 - [ ] **AC11 — docs and invariants (reviewed).**
-  - README, RUNBOOK and CHANGELOG name `drc`, the two fields, the `kicad` format, the compile post's `source`, exit 5,
+  - README, RUNBOOK and CHANGELOG name `drc`, the three fields, the `kicad` format, the compile post's `source`, exit 5,
     `drc-checked-nothing` and `--skip-drc`.
   - RUNBOOK notes: under `--hermetic` the user's global KiCad library tables are absent; `sch erc` on a root sheet
     covers its sub-sheets, so declare root files only; a file with no sibling `.kicad_pro` gets KiCad's defaults.
