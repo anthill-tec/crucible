@@ -1,9 +1,10 @@
 """Shared hermetic runner and configuration for Crucible clients.
 
 Runs a test command inside an unprivileged Linux user and network namespace
-(loopback `lo` only, no external route, all capabilities dropped), with an
-empty `$HOME`, scrubbed operator environment (`XDG_*` and operator registry
-variables unset), `DOCKER_HOST=unix:///nonexistent`, and the loopback tripwire
+(loopback `lo` only, no external route, all capabilities dropped), with the
+caller's environment kept except the four XDG base-directory variables and
+the operator registry variables (unset), an empty `$HOME`, the toolchain
+defaults filled in, `DOCKER_HOST=unix:///nonexistent`, and the loopback tripwire
 (`_crucible_tripwire.py`) listening on every configured board port and extra
 tripwire endpoint.
 
@@ -98,8 +99,11 @@ REQUIRED_HERMETIC_TOOLS = ("unshare", "setpriv", "ip")
 
 _HERMETIC_FLAG_HELP = (
     "Run tests inside an unprivileged Linux user and network namespace "
-    "(loopback only, all capabilities dropped, empty HOME, scrubbed env) "
-    "behind the loopback tripwire."
+    "(loopback only, all capabilities dropped) behind the loopback "
+    "tripwire; the caller's environment is kept except the four XDG "
+    "base-directory variables and the operator-registry names, with an "
+    "empty HOME, a DOCKER_HOST that points nowhere and the toolchain "
+    "defaults filled in (see the RUNBOOK's \"Hermetic runs\")."
 )
 
 # Per-invocation tripwire leaks recorded by `HermeticWrap`; reset at the start

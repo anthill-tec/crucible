@@ -102,8 +102,8 @@ Releases before 0.3.0 are described only on GitHub Releases.
 - **The eda client checks a project's SKiDL netlists with `check`.** A project that maps `netlist = "skidl"` in
   `[eda.traits]` lists its SKiDL scripts in `[eda.skidl] scripts` (see "The eda declaration" below and "Stack
   declaration changes"), and `check` runs each one as `<interpreter> <script>`, in the
-  script's own directory, headless and otherwise in the caller's environment, every script run even after one
-  fails. The interpreter is the eda client's own resolver, and it is not probed for pytest. SKiDL's `ERC()` exits 0
+  script's own directory, headless, in the client's child environment with `[eda.skidl] env` set over it (below),
+  every script run even after one fails. The interpreter is the eda client's own resolver, and it is not probed for pytest. SKiDL's `ERC()` exits 0
   even when it finds errors, so `check` reads the ERC summary line each script prints: a script fails when it
   exits non-zero, when its `ERC INFO: <N> errors found while running ERC.` line states N > 0, or when it prints
   neither that line nor `ERC INFO: No errors or warnings found while running ERC.` (then ERC did not run). The
@@ -118,8 +118,26 @@ Releases before 0.3.0 are described only on GitHub Releases.
   shared step-abort help and warning, and no suite runs; `--skip-check` skips the stage. Without it the gate has no
   check stage and gives no warning. A project that maps `netlist = "skidl"` and declares no eda entry gates on its
   check alone; one with no stage and no entry is refused, naming the eda entries, `[eda.traits]`, `--skip-check` and
-  `--skip-drc`. A caller's environment may carry `KICAD8_SYMBOL_DIR` into the script, or the script
-  may set it before it imports `skidl`.
+  `--skip-drc`. The project declares `KICAD8_SYMBOL_DIR` in `[eda.skidl] env`, or the script sets it before it
+  imports `skidl`.
+- **An eda tool's runs get the environment its tool table declares.** `[eda.skidl]` and `[eda.kicad]` each accept an
+  optional `env`, a table of names to string values: `[eda.skidl] env = { KICAD8_SYMBOL_DIR =
+  "/usr/share/kicad/symbols" }`. A name matches `[A-Za-z_][A-Za-z0-9_]*`; a value is read literally (no `~`, no
+  `$VAR`, no resolution against the project dir), and an empty string is allowed. `[eda.skidl] env` is set over the
+  client's child environment on every script `check` and the gate's check stage run, and `[eda.kicad] env` on every
+  kicad-cli run of `drc` and the gate's drc stage. A declared value wins over the same name in the caller's
+  environment, and it is set before the hermetic wrap, which keeps it, so a run sees it with and without
+  `--hermetic`. No other child gets it: `eda-pytest` runs, `eda-gate` scripts and the perfboard ingest run as before.
+  `env` that is not a table, a name off the pattern, a value that is not a string and a protected name (`PATH`,
+  `HOME`, `DOCKER_HOST`, `XDG_*`, `LD_*`, `PYTHON*`, `CRUCIBLE_*`, `HERMETIC_*`, `EDA_CRUCIBLE_*`,
+  `QT_QPA_PLATFORM`, `DISPLAY`, `WAYLAND_DISPLAY` and the operator-registry names the hermetic wrap removes) are
+  refused when the declaration is read, before anything is posted, naming the file, the table, `env` and the name.
+  `env` names no file, so an `[eda.kicad]` holding only `env` is still refused naming `pcb` and `sch`. An absolute
+  path in a value is host-specific. The `--hermetic` help now says what the wrap does: it keeps the caller's
+  environment less `XDG_*` and the operator-registry names, with an empty `HOME` and an unreachable `DOCKER_HOST`.
+  The README's "The eda declaration" and the RUNBOOK's "The eda declaration" and "Hermetic runs" sections describe
+  it; under `--hermetic` KiCad's global library tables are hidden, and a project's tables belong beside its
+  `.kicad_pro`. See "Stack declaration changes".
 - **The eda client runs KiCad's DRC and ERC with `drc`.** A project that maps `drc = "kicad"` in `[eda.traits]` names
   its KiCad files in `[eda.kicad]`: `pcb` (`.kicad_pcb` files) and `sch` (`.kicad_sch` files), at least one a
   non-empty list (see "Stack declaration changes"). `drc` runs `kicad-cli pcb drc` on each `pcb` file, then
@@ -314,6 +332,10 @@ The stack declaration schema:
   `[eda]` table gains the `kicad` table, `closed`, `named_by` `{"drc": "kicad"}`, with `pcb` (a list of existing
   `.kicad_pcb` files) and `sch` (a list of existing `.kicad_sch` files), neither required, at least one a non-empty
   list.
+- **Version 10 adds `env` on `skidl` and `kicad`.** Both tables gain `env`, not required, in the new `mapping` form:
+  `{"mapping": {"names": "[A-Za-z_][A-Za-z0-9_]*", "protected": [...], "values": "string"}}`, a table of names to
+  literal string values, each name matching `names` and none matching a `protected` entry (an entry ending in `*`
+  is a prefix). `kicad`'s `requires.one_of` is still `["pcb", "sch"]`.
 
 For the rust, arduino and maven stacks (`crucible.toml`):
 
@@ -339,7 +361,11 @@ For the eda stack (`crucible.toml`):
 - **`[eda.kicad]`.** The KiCad files `drc` checks, declared exactly when `drc = "kicad"` is mapped: `pcb`, a list of
   `.kicad_pcb` files, and `sch`, a list of root `.kicad_sch` files, each relative to the project dir or absolute and
   each of which must exist; at least one of the two is a non-empty list. A missing file, a wrong suffix or a value
-  that is not a list is refused, naming the field; an unknown key is refused naming `pcb` and `sch`.
+  that is not a list is refused, naming the field; an unknown key is refused naming `pcb`, `sch` and `env`.
+- **`[eda.skidl] env` and `[eda.kicad] env`.** Optional: the environment that tool's runs get, a table of names to
+  literal string values, set over the client's child environment before any hermetic wrap. A bad name, a value that
+  is not a string and a protected name are refused, naming the file, the table, `env` and the name. `env` never
+  counts toward `[eda.kicad]`'s `pcb` or `sch`.
 - **The agreement and the closed tables.** A trait whose tool table is missing or empty is refused naming the key to
   declare; a tool table no trait names is refused naming the trait to add. `[eda]` (`python`, `traits`, `skidl`,
   `perfboard`, `kicad`), `[eda.traits]`, `[eda.skidl]`, `[eda.perfboard]`, `[eda.kicad]` and each board refuse a key

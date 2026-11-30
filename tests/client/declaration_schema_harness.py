@@ -40,6 +40,11 @@ A field descriptor carries `default`, `required`, and either nested `fields`
                                       not exist yet
     {"number": {"above": 0}}          a finite number (an integer or a float,
                                       never a boolean) greater than `above`
+    {"mapping": {"names": "<regex>",  a table mapping names to strings: each
+                 "protected": [p, ...], name matches the regex whole and is no
+                 "values": "string"}}  `protected` entry (an exact name, or a
+                                      prefix followed by `*`); each value is a
+                                      string, read literally (empty allowed)
 
 A path value is judged against the path fixture (`write_path_fixture`): the
 files and directories it lays down are the ones that exist. Every path form
@@ -143,6 +148,19 @@ NOT_A_PATH = 7
 # numeric string and a boolean.
 SAMPLE_NUMBERS = (20, 13.5)
 WRONG_NUMBERS = (0, -5, -0.5, "20", True, float("inf"), float("nan"))
+# The name a mapping form is sampled under (one no form protects), the value
+# it is given, and the literal values a mapping must keep as declared.
+SAMPLE_ENV_NAME = "KICAD8_SYMBOL_DIR"
+SAMPLE_ENV_VALUE = "/usr/share/kicad/symbols"
+LITERAL_ENV_VALUES = {"SYMBOLS_UNDER_TILDE": "~/kicad/symbols",
+                      "SYMBOLS_UNDER_HOME_VAR": "$HOME/kicad/symbols",
+                      "symbols_relative": "kicad/symbols",
+                      "_SYMBOLS_EMPTY": ""}
+# Names off a mapping's name pattern: empty, holding `=`, starting with a
+# digit, holding `-`.
+WRONG_ENV_NAMES = ("", "KICAD=DIR", "8KICAD_DIR", "KICAD-DIR")
+# Values that are not a string: a number, a boolean, a table and a list.
+WRONG_ENV_VALUES = (8, True, {"dir": SAMPLE_ENV_VALUE}, [SAMPLE_ENV_VALUE])
 _FIXTURE_EXISTING = frozenset({"tests", FIXTURE_DIR, FIXTURE_FILE, "tools",
                                FIXTURE_EXECUTABLE, "layout", FIXTURE_PERF,
                                "kicad", FIXTURE_KICAD_PCB, FIXTURE_KICAD_SCH})
@@ -408,7 +426,43 @@ def values_ok(values, value):
     if "number" in values:
         return (_is_number(value) and math.isfinite(value)
                 and value > values["number"]["above"])
+    if "mapping" in values:
+        return _mapping_ok(values["mapping"], value)
     raise AssertionError(f"no entry-level check for values {values!r}")
+
+
+def protected_name(pattern, name):
+    """Whether `name` is the mapping's protected `pattern`: the exact name,
+    or, for a pattern ending in `*`, any name starting with what precedes
+    it."""
+    if pattern.endswith("*"):
+        return name.startswith(pattern[:-1])
+    return name == pattern
+
+
+def protected_sample(pattern):
+    """A name the protected `pattern` covers: the name itself, or its prefix
+    followed by `SAMPLE`."""
+    return pattern[:-1] + "SAMPLE" if pattern.endswith("*") else pattern
+
+
+def _mapping_ok(form, value):
+    """Whether `value` is a table of names to strings the mapping form
+    allows: each name matches `names` whole and no `protected` pattern, and
+    each value is a string."""
+    if form.get("values") != "string":
+        raise AssertionError(f"no check for the mapping's values {form.get('values')!r}")
+    if not isinstance(value, dict):
+        return False
+    names = re.compile(form["names"])
+    for name, item in value.items():
+        if not (isinstance(name, str) and names.fullmatch(name)):
+            return False
+        if any(protected_name(p, name) for p in form.get("protected") or ()):
+            return False
+        if not isinstance(item, str):
+            return False
+    return True
 
 
 def _is_number(value):
@@ -598,6 +652,9 @@ def values_samples(values, project_dir=None) -> list[Any]:
         return relative + _inside(project_dir, *relative)
     if "number" in values:
         return list(SAMPLE_NUMBERS)
+    if "mapping" in values:
+        return [{SAMPLE_ENV_NAME: SAMPLE_ENV_VALUE}, {SAMPLE_ENV_NAME: ""},
+                dict(LITERAL_ENV_VALUES), {}]
     raise AssertionError(f"no sample for values {values!r}")
 
 
@@ -657,6 +714,13 @@ def values_wrong(values, project_dir=None):
                  NOT_A_PATH])
     if "number" in values:
         return list(WRONG_NUMBERS)
+    if "mapping" in values:
+        form = values["mapping"]
+        return ([WRONG_VALUE, [SAMPLE_ENV_NAME], 7]
+                + [{name: SAMPLE_ENV_VALUE} for name in WRONG_ENV_NAMES]
+                + [{SAMPLE_ENV_NAME: item} for item in WRONG_ENV_VALUES]
+                + [{protected_sample(p): SAMPLE_ENV_VALUE}
+                   for p in form.get("protected") or ()])
     if "path" in values and values["path"].get("exists") is True:
         separator = values["path"].get("node_id")
         node = [f"{MISSING_PATH}{separator}{FIXTURE_NODE}"] if separator else []

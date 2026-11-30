@@ -106,12 +106,15 @@ from tests.client.declaration_schema_harness import (
     FIXTURE_NODE,
     FIXTURE_PERF,
     FIXTURE_RESULTS,
+    LITERAL_ENV_VALUES,
     MISSING_PATH,
     NOT_A_PATH,
     PERFBOARD_DOCUMENT,
     READER_KEYS,
     REFUSED,
     SAMPLE_CODEC,
+    SAMPLE_ENV_NAME,
+    SAMPLE_ENV_VALUE,
     SAMPLE_LABEL,
     SKIPPED,
     TARGETS_READERS,
@@ -119,6 +122,8 @@ from tests.client.declaration_schema_harness import (
     UNLISTED_FIELD,
     UNLISTED_KEY,
     UNPARSEABLE_TOML,
+    WRONG_ENV_NAMES,
+    WRONG_ENV_VALUES,
     WRONG_NUMBERS,
     WRONG_VALUE,
     accepted_keys,
@@ -141,6 +146,8 @@ from tests.client.declaration_schema_harness import (
     no_python_args,
     one_of_fields,
     other_frameworks,
+    protected_name,
+    protected_sample,
     reader_verdict,
     required_fields,
     retired_fields,
@@ -1746,6 +1753,113 @@ class TheEdaKicadTableAgreesWithTheSchemaTest(_EdaTablesCase):
                 self.assert_field_refused(name, [os.path.join(self.project, MISSING_PATH)])
 
 
+class TheEdaToolTablesEnvAgreesWithTheSchemaTest(_EdaTablesCase):
+    """`[eda.skidl] env` and `[eda.kicad] env`: a table of names to string
+    values, each name matching the schema's name pattern and none of its
+    protected names or patterns, declared beside the table's complete
+    fields. Each table's values are generated from the schema's `env` field
+    (its mapping form) and judged by eda's own reader."""
+
+    #: The spec's protected names and patterns, in its order.
+    PROTECTED = ("PATH", "HOME", "DOCKER_HOST", "XDG_*", "LD_*", "PYTHON*",
+                 "CRUCIBLE_*", "HERMETIC_*", "EDA_CRUCIBLE_*", "QT_QPA_PLATFORM",
+                 "DISPLAY", "WAYLAND_DISPLAY", "SANDESH_PROJECT", "SANDESH_ADDRESS",
+                 "WORKFLOW_ORCHESTRATOR", "PROJECT_TOKEN", "PROJECT_STACKS",
+                 "KNOWLEDGE_CATEGORY")
+
+    def env(self, name):
+        """The `env` field the schema's `name` table states."""
+        fields = self.sub_table(name).get("fields") or {}
+        self.assertIn("env", fields, f"the schema's {name} table states no `env` field")
+        return fields["env"]
+
+    def declared_with(self, name, env):
+        """The table `name`, complete, with `env`, beside the trait naming it."""
+        capability, tool = self.named()[name]
+        body = {k: v for k, v in complete_table(self.sub_table(name)).items() if k != "env"}
+        return self.toml(traits={capability: tool}, tables={name: {**body, "env": env}})
+
+    def test_each_generated_env_is_read_and_each_wrong_one_refused_naming_it(self):
+        for name in ("skidl", "kicad"):
+            desc = self.env(name)
+            samples = sample_values(desc)
+            for value in ({SAMPLE_ENV_NAME: SAMPLE_ENV_VALUE}, {SAMPLE_ENV_NAME: ""},
+                          LITERAL_ENV_VALUES, {}):
+                self.assertIn(value, samples, f"`{name} env` is sampled with {value!r}")
+            for value in samples:
+                with self.subTest(table=name, accepted=value):
+                    self.assertTrue(value_ok(desc, value))
+                    declared = self.accepted(self.declared_with(name, value))
+                    self.assertEqual(declared.entries, ())
+                    self.assertIsNone(declared.python)
+            wrong = wrong_values(desc)
+            expected = ([WRONG_VALUE, [SAMPLE_ENV_NAME], 7]
+                        + [{n: SAMPLE_ENV_VALUE} for n in WRONG_ENV_NAMES]
+                        + [{SAMPLE_ENV_NAME: v} for v in WRONG_ENV_VALUES]
+                        + [{protected_sample(p): SAMPLE_ENV_VALUE} for p in self.PROTECTED])
+            for value in expected:
+                self.assertIn(value, wrong, f"`{name} env`'s wrong values hold {value!r}")
+            for value in wrong:
+                with self.subTest(table=name, refused=value):
+                    self.assertFalse(value_ok(desc, value))
+                    text = self.declared_with(name, value)
+                    detail, _words = self.refusal(text)
+                    self.assertIn(f"[eda.{name}] env", detail)
+                    self.assert_names_the_file(detail, text)
+                    self.assertNotRegex(detail, r"is not a key .* accepts",
+                                        "env is a key the table accepts")
+
+    def near_misses(self, protected):
+        """Valid names just beside each `protected` entry, none of them
+        protected: every non-empty proper prefix of a prefix entry's prefix
+        (`P` … `PYTHO` beside `PYTHON*`, `L` and `LD` beside `LD_*`), and an
+        exact entry less its last letter and with one letter more (`PAT` and
+        `PATHX` beside `PATH`)."""
+        names = []
+        for entry in protected:
+            if entry.endswith("*"):
+                prefix = entry[:-1]
+                names += [prefix[:end] for end in range(1, len(prefix))]
+            else:
+                names += [entry[:-1], entry + "X"]
+        return [name for name in dict.fromkeys(names)
+                if not any(protected_name(p, name) for p in protected)]
+
+    def test_each_table_protects_exactly_the_spec_s_names(self):
+        for name in ("skidl", "kicad"):
+            with self.subTest(table=name):
+                form = self.env(name)["values"]["mapping"]
+                self.assertEqual(tuple(form.get("protected") or ()), self.PROTECTED)
+
+    def test_a_name_beside_each_protected_entry_is_read(self):
+        """eda protects no name the schema leaves open: every near miss of
+        every protected entry, declared together, is read as declared."""
+        for name in ("skidl", "kicad"):
+            form = self.env(name)["values"]["mapping"]
+            near = self.near_misses(form.get("protected") or ())
+            for expected in ("PYTHO", "LD", "XD", "XDG", "CRUCIBL", "CRUCIBLE",
+                             "HERMETI", "EDA_CRUCIBL", "PAT", "PATHX", "DISPLAYX"):
+                self.assertIn(expected, near, f"`{name} env`'s near misses hold {expected!r}")
+            env = dict.fromkeys(near, SAMPLE_ENV_VALUE)
+            with self.subTest(table=name):
+                self.assertTrue(value_ok(self.env(name), env))
+                declared = self.accepted(self.declared_with(name, env))
+                self.assertEqual(dict(getattr(declared, f"{name}_env")), env)
+
+    def test_env_alone_does_not_satisfy_the_kicad_tables_one_of(self):
+        desc = self.sub_table("kicad")
+        self.env("kicad")
+        self.assertNotIn("env", one_of_fields(desc))
+        capability, tool = self.named()["kicad"]
+        text = self.toml(traits={capability: tool},
+                         tables={"kicad": {"env": {SAMPLE_ENV_NAME: SAMPLE_ENV_VALUE}}})
+        detail, words = self.refusal(text)
+        self.assertNotIn("[eda.kicad] env", detail)
+        said = words.replace(self.toml_path(), "")
+        for field in one_of_fields(desc):
+            self.assertRegex(said, rf"\b{re.escape(field)}\b")
+
+
 class TheEdaAgreementHoldsTest(_EdaTablesCase):
     """The agreement the schema states with `named_by`: a trait whose tool
     table is missing or empty is refused naming the key to declare; a tool
@@ -1758,8 +1872,10 @@ class TheEdaAgreementHoldsTest(_EdaTablesCase):
         for name, (capability, tool) in self.named().items():
             desc = self.sub_table(name)
             # A table that requires no field on its own is refused naming
-            # the table and every field it lists.
-            names = [] if required_fields(desc) else list(desc.get("fields") or {})
+            # the table and the fields its `requires.one_of` lists (every
+            # field it lists when it states no `one_of`).
+            names = ([] if required_fields(desc)
+                     else one_of_fields(desc) or list(desc.get("fields") or {}))
             self.assertTrue(required_fields(desc) or names,
                             f"the `{name}` table states no field")
             key = declare_words(self.table(), name, desc)
