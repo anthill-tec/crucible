@@ -203,6 +203,11 @@ class TheSkidlScriptSeesItsDeclaredEnvTest(_SkidlProject):
         seen, result = self.seen(CHECK, env=self.client_env(**{SYMBOL_DIR: CALLER_SYMBOLS}))
         self.assert_declared(seen, result)
 
+    def test_the_declared_value_wins_over_the_callers_own_under_the_gates_check_stage(self):
+        seen, result = self.seen(GATE, env=self.client_env(**{SYMBOL_DIR: CALLER_SYMBOLS}))
+        self.assertIsNone(seen.get("DOCKER_HOST"), f"no wrap without --hermetic; {seen!r}")
+        self.assert_declared(seen, result)
+
     def test_the_declared_value_wins_over_the_callers_own_under_the_hermetic_gate(self):
         seen, result = self.seen(GATE, HERMETIC,
                                  env=self.client_env(**{SYMBOL_DIR: CALLER_SYMBOLS}))
@@ -290,6 +295,11 @@ class KicadCliSeesItsDeclaredEnvTest(_KicadProject):
         seen, result = self.seen(DRC, **{SYMBOL_DIR: CALLER_SYMBOLS})
         self.assert_declared(seen, result)
 
+    def test_the_declared_value_wins_over_the_callers_own_under_the_gates_drc_stage(self):
+        seen, result = self.seen(GATE, **{SYMBOL_DIR: CALLER_SYMBOLS})
+        self.assertIsNone(seen.get("DOCKER_HOST"), f"no wrap without --hermetic; {seen!r}")
+        self.assert_declared(seen, result)
+
     def test_the_declared_value_wins_over_the_callers_own_under_a_hermetic_drc(self):
         seen, result = self.seen(DRC, HERMETIC, **{SYMBOL_DIR: CALLER_SYMBOLS})
         self.assert_declared(seen, result)
@@ -300,13 +310,20 @@ class KicadCliSeesLiteralValuesTest(_KicadProject):
 
     ENV = dict(LITERAL_VALUES)
 
-    def test_drc_hands_each_value_over_unchanged(self):
-        seen, result = self.seen(DRC)
+    def assert_literal(self, seen, result):
         for name, value in LITERAL_VALUES.items():
             with self.subTest(name=name):
                 self.assertEqual(seen.get(name), value,
                                  f"{name} arrives exactly as declared; seen={seen!r}; "
                                  f"{diagnostics(result)}")
+
+    def test_drc_hands_each_value_over_unchanged(self):
+        self.assert_literal(*self.seen(DRC))
+
+    def test_a_hermetic_drc_hands_each_value_over_unchanged(self):
+        seen, result = self.seen(DRC, HERMETIC)
+        self.assertEqual(seen.get("DOCKER_HOST"), HERMETIC_DOCKER_HOST, f"{seen!r}")
+        self.assert_literal(seen, result)
 
 
 class AProtectedNameIsRefusedBeforeAnythingRunsTest(_DeclaredEnvProject):

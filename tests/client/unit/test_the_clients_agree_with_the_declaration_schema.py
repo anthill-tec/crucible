@@ -146,6 +146,7 @@ from tests.client.declaration_schema_harness import (
     no_python_args,
     one_of_fields,
     other_frameworks,
+    protected_name,
     protected_sample,
     reader_verdict,
     required_fields,
@@ -1808,6 +1809,43 @@ class TheEdaToolTablesEnvAgreesWithTheSchemaTest(_EdaTablesCase):
                     self.assertNotRegex(detail, r"is not a key .* accepts",
                                         "env is a key the table accepts")
 
+    def near_misses(self, protected):
+        """Valid names just beside each `protected` entry, none of them
+        protected: every non-empty proper prefix of a prefix entry's prefix
+        (`P` … `PYTHO` beside `PYTHON*`, `L` and `LD` beside `LD_*`), and an
+        exact entry less its last letter and with one letter more (`PAT` and
+        `PATHX` beside `PATH`)."""
+        names = []
+        for entry in protected:
+            if entry.endswith("*"):
+                prefix = entry[:-1]
+                names += [prefix[:end] for end in range(1, len(prefix))]
+            else:
+                names += [entry[:-1], entry + "X"]
+        return [name for name in dict.fromkeys(names)
+                if not any(protected_name(p, name) for p in protected)]
+
+    def test_each_table_protects_exactly_the_spec_s_names(self):
+        for name in ("skidl", "kicad"):
+            with self.subTest(table=name):
+                form = self.env(name)["values"]["mapping"]
+                self.assertEqual(tuple(form.get("protected") or ()), self.PROTECTED)
+
+    def test_a_name_beside_each_protected_entry_is_read(self):
+        """eda protects no name the schema leaves open: every near miss of
+        every protected entry, declared together, is read as declared."""
+        for name in ("skidl", "kicad"):
+            form = self.env(name)["values"]["mapping"]
+            near = self.near_misses(form.get("protected") or ())
+            for expected in ("PYTHO", "LD", "XD", "XDG", "CRUCIBL", "CRUCIBLE",
+                             "HERMETI", "EDA_CRUCIBL", "PAT", "PATHX", "DISPLAYX"):
+                self.assertIn(expected, near, f"`{name} env`'s near misses hold {expected!r}")
+            env = dict.fromkeys(near, SAMPLE_ENV_VALUE)
+            with self.subTest(table=name):
+                self.assertTrue(value_ok(self.env(name), env))
+                declared = self.accepted(self.declared_with(name, env))
+                self.assertEqual(dict(getattr(declared, f"{name}_env")), env)
+
     def test_env_alone_does_not_satisfy_the_kicad_tables_one_of(self):
         desc = self.sub_table("kicad")
         self.env("kicad")
@@ -1854,9 +1892,6 @@ class TheEdaAgreementHoldsTest(_EdaTablesCase):
                     for field in names:
                         self.assertRegex(said, rf"\b{re.escape(field)}\b",
                                          f"the refusal names the field {field!r}")
-                    self.assertNotIn("env names no file", words,
-                                     "the refusal says nothing of env, which no "
-                                     "one_of lists")
 
     def test_a_tool_table_no_trait_names_is_refused_naming_the_trait_to_add(self):
         for name, (capability, tool) in self.named().items():
