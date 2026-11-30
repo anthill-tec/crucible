@@ -244,15 +244,31 @@ _NETLIST_CAPABILITY = "netlist"
 _SKIDL_TOOL = "skidl"
 _LAYOUT_CAPABILITY = "layout"
 _PERFBOARD_TOOL = "perfboard"
+# The capability that maps the design rules check to its tool, KiCad; its
+# tool table and that table's two lists, each with the suffix its files bear
+# and the kicad-cli command that checks them.
+_DRC_CAPABILITY = "drc"
+_KICAD_TOOL = "kicad"
+_KICAD_TABLE = "kicad"
+_PCB_FIELD = "pcb"
+_SCH_FIELD = "sch"
+#: Each `[eda.kicad]` list, in the order `drc` runs them: its field, the
+#: suffix its files bear, the kicad-cli command that checks one, and the
+#: suffix of the report that check writes.
+KICAD_LISTS = ((_PCB_FIELD, ".kicad_pcb", ("pcb", "drc"), ".drc.json"),
+               (_SCH_FIELD, ".kicad_sch", ("sch", "erc"), ".erc.json"))
 #: The capability map's vocabulary: each capability this client honours and
 #: the tools it lists for it, in the order a refusal names them.
 CAPABILITIES = {_NETLIST_CAPABILITY: (_SKIDL_TOOL,),
-                _LAYOUT_CAPABILITY: (_PERFBOARD_TOOL,)}
-# The keys `[eda]`, `[eda.skidl]`, `[eda.perfboard]` and each board accept;
-# each refuses any other.
-_EDA_KEYS = (_PYTHON_FIELD, _TRAITS_TABLE, _SKIDL_TABLE, _PERFBOARD_TABLE)
+                _LAYOUT_CAPABILITY: (_PERFBOARD_TOOL,),
+                _DRC_CAPABILITY: (_KICAD_TOOL,)}
+# The keys `[eda]`, `[eda.skidl]`, `[eda.perfboard]`, `[eda.kicad]` and each
+# board accept; each refuses any other.
+_EDA_KEYS = (_PYTHON_FIELD, _TRAITS_TABLE, _SKIDL_TABLE, _PERFBOARD_TABLE,
+             _KICAD_TABLE)
 _SKIDL_KEYS = (_SCRIPTS_FIELD,)
 _PERFBOARD_KEYS = (_BOARDS_FIELD,)
+_KICAD_KEYS = (_PCB_FIELD, _SCH_FIELD)
 _BOARD_KEYS = _PERFBOARD_ONLY_FIELDS
 #: The tool table each capability -> tool pair names, the field it requires,
 #: and the keys it accepts.
@@ -261,6 +277,7 @@ _NAMED_TABLES = {
                                          _SKIDL_KEYS),
     (_LAYOUT_CAPABILITY, _PERFBOARD_TOOL): (_PERFBOARD_TABLE, _BOARDS_FIELD,
                                             _PERFBOARD_KEYS),
+    (_DRC_CAPABILITY, _KICAD_TOOL): (_KICAD_TABLE, None, _KICAD_KEYS),
 }
 # How crucible.toml writes one board, and the tier and label prefix of the
 # entry each board runs as (`module/layout/<document stem>`).
@@ -508,10 +525,19 @@ PerfboardLayout = collections.namedtuple(
 #: its eda entries in key order, and its `[eda] python` resolved against the
 #: project dir (None when it declares none), and the `[eda.skidl] scripts`
 #: its `netlist = "skidl"` trait names (`SkidlScript`s, empty when it maps
-#: no netlist). A tier verb never runs the SKiDL scripts.
+#: no netlist), and the `[eda.kicad]` files its `drc = "kicad"` trait names
+#: (`KicadFile`s, pcbs then schs, empty when it maps no drc). A tier verb
+#: never runs the SKiDL scripts or the KiCad checks.
 EdaDeclaration = collections.namedtuple(
-    "EdaDeclaration", ("path", "entries", "python", "skidl"),
-    defaults=((),))
+    "EdaDeclaration", ("path", "entries", "python", "skidl", "kicad"),
+    defaults=((), ()))
+
+#: One `[eda.kicad]` file: its path as `crucible.toml` declares it, that path
+#: resolved against the project dir, the kicad-cli command that checks it
+#: (`("pcb", "drc")` or `("sch", "erc")`), and the name of the report that
+#: check writes (`<i>-<stem>.drc.json`, `<i>` its 1-based place in its list).
+KicadFile = collections.namedtuple(
+    "KicadFile", ("declared", "path", "command", "report"))
 
 #: One `[eda.skidl] scripts` script: its path as `crucible.toml` declares
 #: it, and that path resolved against the project dir.
@@ -558,10 +584,10 @@ def _read_declaration(project_dir):
             if entry is not None:
                 entries.append(entry)
     python = _declared_python(parsed, project_dir, path)
-    skidl, boards = _declared_tools(parsed, project_dir, path)
+    skidl, boards, kicad = _declared_tools(parsed, project_dir, path)
     _refuse_colliding_keys(targets, boards, path)
     entries = sorted([*entries, *boards], key=lambda entry: entry.key)
-    return EdaDeclaration(path, tuple(entries), python, skidl)
+    return EdaDeclaration(path, tuple(entries), python, skidl, kicad)
 
 
 def _eda_entry(key, entry, project_dir, path):
@@ -806,11 +832,13 @@ def _declared_traits(table, path):
 
 
 def _declared_tools(parsed, project_dir, path):
-    """`(skidl, boards)`: the `[eda.skidl] scripts` a `netlist = "skidl"`
-    trait names, as a tuple of `SkidlScript`s, each declared path beside its
-    resolution against the project dir (() when the project maps no
-    netlist), and the `EdaEntry` of each `[[eda.perfboard.boards]]` board a
-    `layout = "perfboard"` trait names (() when it maps no layout).
+    """`(skidl, boards, kicad)`: the `[eda.skidl] scripts` a `netlist =
+    "skidl"` trait names, as a tuple of `SkidlScript`s, each declared path
+    beside its resolution against the project dir (() when the project maps
+    no netlist), the `EdaEntry` of each `[[eda.perfboard.boards]]` board a
+    `layout = "perfboard"` trait names (() when it maps no layout), and the
+    `KicadFile` of each `[eda.kicad]` file a `drc = "kicad"` trait names
+    (() when it maps no drc).
 
     `[eda]`, `[eda.skidl]`, `[eda.perfboard]` and each board are closed, a
     retired `[eda]` field is refused naming its new home, `[eda.traits]` is
@@ -821,7 +849,7 @@ def _declared_tools(parsed, project_dir, path):
     to be a table, when present (`_declared_python`)."""
     table = parsed.get(_EDA_TABLE)
     if not isinstance(table, dict):
-        return (), ()
+        return (), (), ()
     named_eda = f"[{_EDA_TABLE}]"
     for field, (home, home_field, trait) in _RETIRED_FIELDS.items():
         if field in table:
@@ -842,7 +870,10 @@ def _declared_tools(parsed, project_dir, path):
     if traits.get(_LAYOUT_CAPABILITY) == _PERFBOARD_TOOL:
         boards = _boards(table[_PERFBOARD_TABLE][_BOARDS_FIELD], project_dir,
                          path)
-    return skidl, boards
+    kicad = ()
+    if traits.get(_DRC_CAPABILITY) == _KICAD_TOOL:
+        kicad = _kicad_files(table[_KICAD_TABLE], project_dir, path)
+    return skidl, boards, kicad
 
 
 def _refuse_disagreement(table, traits, pair, named_table, path):
@@ -851,7 +882,10 @@ def _refuse_disagreement(table, traits, pair, named_table, path):
     missing, empty or without its required `field` (an array of boards
     without a board), naming that key; a table no trait names, naming the
     trait to add. `named_table` is `(name, field, keys)`: the table is
-    closed to any key `keys` does not list."""
+    closed to any key `keys` does not list. A table that requires no one
+    field (`field` None) is refused only when missing or empty, naming
+    each of its keys; that at least one of them names a file is its
+    reader's to refuse (`_kicad_files`)."""
     capability, tool = pair
     name, field, keys = named_table
     named = f"[{_EDA_TABLE}.{name}]"
@@ -875,6 +909,14 @@ def _refuse_disagreement(table, traits, pair, named_table, path):
                 f"is not declared, but [{_EDA_TABLE}.{_TRAITS_TABLE}] maps "
                 f"{_trait(capability, tool)}, which needs at least one "
                 f"board: declare each board as a {_BOARDS_ARRAY} table")
+        return
+    if field is None:
+        if not tool_table:
+            raise _declaration_refused(
+                named, None, path,
+                f"is not declared, but [{_EDA_TABLE}.{_TRAITS_TABLE}] maps "
+                f"{_trait(capability, tool)}, which needs it: declare "
+                f"{' or '.join(keys)} there, at least one a non-empty list")
         return
     if not tool_table or field not in tool_table:
         raise _declaration_refused(
@@ -944,6 +986,43 @@ def _skidl_scripts(value, project_dir, path):
                 f"{_GATE_SCRIPT_SUFFIX} file")
         scripts.append(SkidlScript(item, resolved))
     return tuple(scripts)
+
+
+def _kicad_files(table, project_dir, path):
+    """`[eda.kicad]` as a tuple of `KicadFile`s, its `pcb` files then its
+    `sch` files, each list in declared order. A list that is not a list of
+    existing files bearing its suffix, each relative to the project dir or
+    absolute, is refused naming its field; a table whose lists name no file
+    at all is refused naming both."""
+    named = f"[{_EDA_TABLE}.{_KICAD_TABLE}]"
+    files = []
+    for field, suffix, command, report in KICAD_LISTS:
+        value = table.get(field, [])
+        if not isinstance(value, list):
+            raise _declaration_refused(
+                named, field, path,
+                f"is {value!r}: it is a list of KiCad files, each a {suffix} "
+                f"file relative to the project dir or absolute")
+        for place, item in enumerate(value, start=1):
+            if not isinstance(item, str) or not item:
+                raise _declaration_refused(
+                    named, field, path,
+                    f"holds {item!r}, which is not a {suffix} file's path")
+            resolved = os.path.join(project_dir, item)
+            if not (os.path.isfile(resolved) and item.endswith(suffix)):
+                raise _declaration_refused(
+                    named, field, path,
+                    f"names {item!r} ({resolved}), which is not an existing "
+                    f"{suffix} file")
+            stem = os.path.basename(item)[:-len(suffix)]
+            files.append(KicadFile(item, resolved, command,
+                                   f"{place}-{stem}{report}"))
+    if not files:
+        raise _declaration_refused(
+            named, None, path,
+            f"names no file: at least one of {' and '.join(_KICAD_KEYS)} is "
+            f"a non-empty list")
+    return tuple(files)
 
 
 def _declaration(args):
@@ -1022,11 +1101,14 @@ def _headless_env(python):
     made headless (`QT_QPA_PLATFORM=offscreen`, no `DISPLAY`, no
     `WAYLAND_DISPLAY`) and, when `python` sits in a venv (the parent of its
     unresolved directory holds `pyvenv.cfg`), with that directory first on
-    `PATH`. An interpreter in no venv leaves `PATH` as it is."""
+    `PATH`. An interpreter in no venv, or none at all (`python` None: a
+    child that needs no interpreter), leaves `PATH` as it is."""
     env = dict(os.environ)
     env.update(_HEADLESS_SET)
     for name in _HEADLESS_UNSET:
         env.pop(name, None)
+    if python is None:
+        return env
     bin_dir = os.path.dirname(os.path.abspath(str(python)))
     if os.path.isfile(os.path.join(os.path.dirname(bin_dir), _VENV_MARKER)):
         path = env.get("PATH")
@@ -2087,8 +2169,18 @@ def _erc_failure(exit_code, errors):
 def _file_erc_failure(project_key, agent, context, stderr, why):
     """File one failing ERC script as a `skidl` compile run carrying its
     stderr."""
-    payload = {"projectKey": project_key, "format": _SKIDL_FORMAT,
-               "errors": stderr.strip() or why, "agentId": agent}
+    _file_compile_failure(project_key, agent, context, _SKIDL_FORMAT,
+                          stderr.strip() or why)
+
+
+def _file_compile_failure(project_key, agent, context, fmt, errors,
+                          source=None):
+    """File one failing check as a compile run of format `fmt` carrying
+    `errors`, with `source` the declared file it checked when given."""
+    payload = {"projectKey": project_key, "format": fmt, "errors": errors,
+               "agentId": agent}
+    if source is not None:
+        payload["source"] = source
     if context:
         payload["context"] = context
     resp = _axi().post_ingest(_post, _axi().COMPILE_INGEST_PATH, payload,
@@ -2147,14 +2239,25 @@ def _run_erc_script(interpreter, script, project_dir, hermetic):
     (`run_streamed`) and then propagates as `RunAbandoned`, which
     `run_verb` turns into the exit's one envelope. Returns its
     `CompletedProcess`, whose `stdout` is the script's stderr."""
-    cmd = [interpreter, script.path]
-    with (_axi().abandon_trap(script.path),
-          _axi().hermetic_wrap(cmd, _headless_env(interpreter),
-                               enabled=hermetic,
+    return _run_eda_child([interpreter, script.path],
+                          _headless_env(interpreter),
+                          os.path.dirname(script.path), project_dir,
+                          hermetic, script.path, stdout_path=os.devnull)
+
+
+def _run_eda_child(cmd, env, cwd, project_dir, hermetic, subject,
+                   stdout_path=None):
+    """One eda child's run: `cmd` in `cwd` with `env`, inside the shared
+    hermetic wrap when `hermetic`, its output relayed live and captured
+    (its stdout discarded to `stdout_path` when given, else captured with
+    its stderr). SIGINT/SIGTERM are trapped while it runs, naming
+    `subject`, so a signal takes its process group down and propagates as
+    `RunAbandoned`. Returns its `CompletedProcess`."""
+    with (_axi().abandon_trap(subject),
+          _axi().hermetic_wrap(cmd, env, enabled=hermetic,
                                project_dir=project_dir) as wrapped):
-        return _axi().run_streamed(wrapped.cmd, os.path.dirname(script.path),
-                                   wrapped.env, None, capture=True,
-                                   stdout_path=os.devnull)
+        return _axi().run_streamed(wrapped.cmd, cwd, wrapped.env, None,
+                                   capture=True, stdout_path=stdout_path)
 
 
 def _check_step(args, agent):
@@ -2202,6 +2305,157 @@ def _check_step(args, agent):
         state["error"] = (f"{len(failures)} of {len(erc)} ERC script(s) "
                           f"failed: " + "; ".join(failures))
     return state
+
+
+# ── drc: kicad-cli over each declared KiCad file ────────────────────────────
+
+#: The kicad-cli binary `drc` runs, found on the PATH every eda child gets.
+KICAD_CLI = "kicad-cli"
+#: The flags every kicad-cli check runs with: a JSON report of the errors the
+#: project's own policy leaves, and exit 5 when any is left.
+KICAD_CLI_FLAGS = ("--format", "json", "--severity-error",
+                   "--exit-code-violations")
+# kicad-cli's exit codes: a clean check, and one that found violations.
+_KICAD_CLEAN_EXIT = 0
+_KICAD_VIOLATIONS_EXIT = 5
+# The compile format a failing kicad-cli check is filed in.
+_KICAD_FORMAT = "kicad"
+# What marks a wx debug line in kicad-cli's output, never filed.
+_WX_DEBUG_MARK = "Debug:"
+
+#: The next steps after `drc`: on a pass, and on a failure.
+_DRC_PASSED_HELP = ["regression --agent <agentId>", "status"]
+_DRC_FAILED_HELP = ["fix what each failing file's kicad-cli report states, "
+                    "then re-run drc --agent <agentId>", "status"]
+
+
+class _NoKicadCli(_axi().DeclarationRefused):
+    """The shared declaration-refused hard stop, for a project that maps
+    `drc = "kicad"` while no kicad-cli is on the PATH its children get:
+    raised before anything is spawned or posted."""
+
+    def __init__(self, path):
+        super().__init__(
+            f"{KICAD_CLI} is not on the PATH every eda child gets ({path}), "
+            f"so drc cannot check the [{_EDA_TABLE}.{_KICAD_TABLE}] files; "
+            f"nothing was run",
+            [f"install KiCad so {KICAD_CLI} is on the PATH, or into the "
+             f"declared interpreter's venv bin/, then re-run", "status"])
+
+
+def _kicad_failure_text(command, exit_code, declared, output):
+    """What a kicad-cli check that left no report to file is filed as: the
+    line naming the command, its exit and the file, then its captured
+    output with every wx debug line dropped."""
+    kept = [line for line in output.splitlines()
+            if _WX_DEBUG_MARK not in line]
+    return "\n".join([f"{KICAD_CLI} {command} exited {exit_code} on "
+                      f"{declared} (error)", *kept])
+
+
+def _kicad_report_text(report):
+    """The text of the report at `report`, or None when it is missing or
+    unreadable."""
+    try:
+        with open(report, encoding="utf-8") as handle:
+            return handle.read()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _drc_step(args, agent):
+    """The drc itself, in the step form that never emits. Every
+    `[eda.kicad]` file runs, pcbs then schs, even after one fails:
+    `kicad-cli pcb drc` or `kicad-cli sch erc` with `KICAD_CLI_FLAGS`,
+    writing `<reports>/<i>-<stem>.<drc|erc>.json`, in the project dir,
+    headless, inside the hermetic wrap under `--hermetic` (`_run_eda_child`).
+    kicad-cli is found on the PATH every eda child gets (`_headless_env`);
+    with none there it raises `_NoKicadCli` before anything runs. No
+    interpreter is spawned. Exit 0 passes; anything else fails, and with
+    `agent` is filed as one `kicad` compile run under the declared path: the
+    report untouched on an exit 5 that left one, else the failure line
+    (`_kicad_failure_text`). Returns `{ok, drc, error, warnings}`."""
+    project_dir = _resolve_project_dir(args.project_dir)
+    declaration = _declaration(args)
+    env = _headless_env(_resolve_python(args, declaration))
+    binary = shutil.which(KICAD_CLI, path=env.get("PATH", ""))
+    if binary is None:
+        raise _NoKicadCli(env.get("PATH", ""))
+    project_key = _project_key(project_dir)
+    context = _axi().cycle_context(_axi().run_context(),
+                                   getattr(args, "cycle", None))
+    reports_dir = _axi().run_reports_dir(project_dir, None, agent)
+    os.makedirs(reports_dir, exist_ok=True)
+    hermetic = bool(getattr(args, "hermetic", False))
+    drc, failures = [], []
+    for kicad_file in declaration.kicad:
+        command = " ".join(kicad_file.command)
+        report = os.path.join(reports_dir, kicad_file.report)
+        cmd = [binary, *kicad_file.command, *KICAD_CLI_FLAGS, "-o", report,
+               kicad_file.path]
+        print(f"[crucible] running: {KICAD_CLI} {command} "
+              f"{kicad_file.declared}", file=sys.stderr)
+        result = _run_eda_child(cmd, env, project_dir, project_dir, hermetic,
+                                kicad_file.path)
+        exit_code = result.returncode
+        print(f"[crucible] {KICAD_CLI} {command} {kicad_file.declared} "
+              f"exit={exit_code}", file=sys.stderr)
+        drc.append({"file": kicad_file.declared, "command": command,
+                    "exit": exit_code})
+        if exit_code == _KICAD_CLEAN_EXIT:
+            continue
+        failures.append(f"{kicad_file.declared}: {KICAD_CLI} {command} "
+                        f"exited {exit_code}")
+        if not agent:
+            continue
+        text = (_kicad_report_text(report)
+                if exit_code == _KICAD_VIOLATIONS_EXIT else None)
+        if text is None:
+            text = _kicad_failure_text(command, exit_code,
+                                       kicad_file.declared, result.stdout or "")
+        _file_compile_failure(project_key, agent, context, _KICAD_FORMAT,
+                              text, source=kicad_file.declared)
+    state = {"ok": not failures, "drc": drc, "error": None, "warnings": []}
+    if failures:
+        state["error"] = (f"{len(failures)} of {len(drc)} KiCad file(s) "
+                          f"failed: " + "; ".join(failures))
+    return state
+
+
+def cmd_drc(args):
+    """kicad-cli over every `[eda.kicad]` file (`_drc_step`), stated in one
+    envelope carrying `drc[]`. With `--agent`, each failing file is filed as
+    a `kicad` compile run; a clean drc files nothing. A project that maps no
+    `drc = "kicad"` in `[eda.traits]` is refused at the declaration, before
+    anything is posted."""
+    verb = "drc"
+    agent = getattr(args, "agent", None) or None
+    project_dir = _resolve_project_dir(args.project_dir)
+    project_key = _project_key(project_dir)
+    declaration = _declaration(args)
+    if not declaration.kicad:
+        raise _declaration_refused(
+            f"[{_EDA_TABLE}.{_TRAITS_TABLE}]", _DRC_CAPABILITY,
+            declaration.path,
+            f"is not mapped, so {verb} has no KiCad file to check: map "
+            f"{_trait(_DRC_CAPABILITY, _KICAD_TOOL)} there and name the "
+            f"files in [{_EDA_TABLE}.{_KICAD_TABLE}] "
+            f"{' and '.join(_KICAD_KEYS)}")
+    cycle_id = getattr(args, "cycle", None)
+    context = _axi().cycle_context(_axi().run_context(), cycle_id)
+    if agent:
+        _refuse_unattributed(args, project_dir, agent)
+    preflight = _axi().preflight_cycle_warnings(
+        _get, project_key, agent, cycle_id=cycle_id, context=context)
+    state = _drc_step(args, agent)
+    ok = state["ok"]
+    fields = {"drc": state["drc"],
+              "help": list(_DRC_PASSED_HELP if ok else _DRC_FAILED_HELP)}
+    if state["error"]:
+        fields["error"] = state["error"]
+    _emit_axi(verb, ok, fields, _axi_context(project_dir, agent_id=agent),
+              [*preflight, *state["warnings"]], f"{verb}: ok={ok}")
+    return 0 if ok else 1
 
 
 # ── the tier verbs' declaration surface ─────────────────────────────────────
@@ -2593,6 +2847,22 @@ def _add_lifecycle_verbs(sub):
     _add_project_dir_arg(c)
     _add_python_arg(c)
     c.set_defaults(func=cmd_check)
+
+    d = sub.add_parser(
+        "drc",
+        help="KiCad DRC and ERC: kicad-cli pcb drc on every [eda.kicad] pcb "
+             "file, then kicad-cli sch erc on every sch file, in the project "
+             "dir (refused unless [eda.traits] maps drc = \"kicad\"); "
+             "kicad-cli's own exit decides: 0 passes, any other fails. "
+             "Warnings are never requested.")
+    d.add_argument("--agent",
+                   help="Registered agent id — optional. With it, each failing "
+                        "file is filed as a kicad compile run; without it "
+                        "nothing is filed.")
+    _add_filing_cycle_arg(d)
+    _add_project_dir_arg(d)
+    _axi().add_hermetic_arg(d)
+    d.set_defaults(func=cmd_drc)
 
 
 # The eda declaration surface: a tier is declared by its eda entries, each a
