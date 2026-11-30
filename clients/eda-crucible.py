@@ -25,16 +25,18 @@ Subcommands:
                         entries' paths as one run, each eda-gate entry's
                         script as its own; refused when the project declares
                         no eda entry.
-  pre-merge-gate        The gate: its check stage first (the ERC over every
-                        `[eda] erc` script; a failure stops the gate there,
-                        --skip-check bypasses it), then, through the shared
-                        composition, one suite per eda entry. A project that
-                        declares `[eda] erc` and no eda entry gates on its
-                        check alone; one that declares neither (or skips the
-                        check of an erc-only project) is refused.
+  pre-merge-gate        The gate: its check stage first when the project
+                        maps `netlist = "skidl"` (the ERC over every
+                        `[eda.skidl] scripts` script; a failure stops the
+                        gate there, --skip-check bypasses it), then, through
+                        the shared composition, one suite per eda entry. A
+                        project that maps the netlist and declares no eda
+                        entry gates on its check alone; one that declares
+                        neither (or skips the check of a netlist-only
+                        project) is refused.
   auto-ingest           Ingest only: an already-produced reports dir's JUnit
                         is sent to the board, framework eda-pytest.
-  check                 Every `[eda] erc` SKiDL script run in its own
+  check                 Every `[eda.skidl] scripts` SKiDL script run in its own
                         directory, headless; a script fails on a non-zero
                         exit, an ERC summary stating errors, or no ERC
                         summary at all. With --agent each failing script is
@@ -116,6 +118,15 @@ The declaration (<project-dir>/crucible.toml):
   entry's script the same way. Any other field is ignored. An entry naming another stack's framework, or no framework
   (rust's), is skipped; a framework no stack reserves is refused. An absent
   file declares nothing; one that does not parse is refused.
+
+  `[eda.traits]` maps a capability to its tool, from the vocabulary
+  `netlist (skidl)`; an unknown capability or tool is refused naming it.
+  `netlist = "skidl"` names `[eda.skidl] scripts`, a non-empty list of
+  existing .py files, relative to the project dir or absolute: the trait
+  without the table, or the table without the trait, is refused naming the
+  other. `[eda]` accepts `python`, `traits` and `skidl`, and `[eda.skidl]`
+  accepts `scripts`; any other key is refused. The retired `[eda] erc` is
+  refused naming its new home.
 
 Project + Crucible endpoint:
   Posts to the first `[client] url` declared by the project's crucible.toml,
@@ -211,11 +222,29 @@ _PYTHON_VAR = "EDA_CRUCIBLE_PYTHON"
 # The table and field a project declares its interpreter in.
 _EDA_TABLE = "eda"
 _PYTHON_FIELD = "python"
-_ERC_FIELD = "erc"
+# The capability map's sub-table, the SKiDL tool table and its one field.
+_TRAITS_TABLE = "traits"
+_SKIDL_TABLE = "skidl"
+_SCRIPTS_FIELD = "scripts"
+# The capability that maps the netlist to its tool, and SKiDL, its one tool.
+_NETLIST_CAPABILITY = "netlist"
+_SKIDL_TOOL = "skidl"
+#: The capability map's vocabulary: each capability this client honours and
+#: the tools it lists for it, in the order a refusal names them.
+CAPABILITIES = {_NETLIST_CAPABILITY: (_SKIDL_TOOL,)}
+#: The tool table each capability -> tool pair names, and the field it
+#: requires.
+_NAMED_TABLES = {(_NETLIST_CAPABILITY, _SKIDL_TOOL): (_SKIDL_TABLE,
+                                                      _SCRIPTS_FIELD)}
+# The keys `[eda]` and `[eda.skidl]` accept; each refuses any other.
+_EDA_KEYS = (_PYTHON_FIELD, _TRAITS_TABLE, _SKIDL_TABLE)
+_SKIDL_KEYS = (_SCRIPTS_FIELD,)
+# `[eda]` fields this client no longer reads, each with its new home: the
+# tool table and field, and the trait that names that table.
+_RETIRED_FIELDS = {"erc": (_SKIDL_TABLE, _SCRIPTS_FIELD,
+                           (_NETLIST_CAPABILITY, _SKIDL_TOOL))}
 # The compile format a failing ERC script is filed in.
 _SKIDL_FORMAT = "skidl"
-# The fleet's warning for a check that had nothing to compile.
-_CHECK_COMPILED_NOTHING = "check-compiled-nothing"
 # SKiDL's ERC summary on stderr: a count line per kind, or the one line it
 # writes when ERC found neither. The netlist's own `INFO:` summary carries
 # no `ERC ` prefix and is never read.
@@ -448,16 +477,16 @@ PerfboardLayout = collections.namedtuple(
 
 #: What a project's `crucible.toml` declares for this client: the file read,
 #: its eda entries in key order, and its `[eda] python` resolved against the
-#: project dir (None when it declares none), and its `[eda] erc` scripts
-#: (`ErcScript`s, empty when it declares none). A tier verb never runs the
-#: erc scripts.
-EdaDeclaration = collections.namedtuple("EdaDeclaration",
-                                        ("path", "entries", "python", "erc"),
-                                        defaults=((),))
+#: project dir (None when it declares none), and the `[eda.skidl] scripts`
+#: its `netlist = "skidl"` trait names (`SkidlScript`s, empty when it maps
+#: no netlist). A tier verb never runs the SKiDL scripts.
+EdaDeclaration = collections.namedtuple(
+    "EdaDeclaration", ("path", "entries", "python", "skidl"),
+    defaults=((),))
 
-#: One `[eda] erc` script: its path as `crucible.toml` declares it, and that
-#: path resolved against the project dir.
-ErcScript = collections.namedtuple("ErcScript", ("declared", "path"))
+#: One `[eda.skidl] scripts` script: its path as `crucible.toml` declares
+#: it, and that path resolved against the project dir.
+SkidlScript = collections.namedtuple("SkidlScript", ("declared", "path"))
 
 
 def _entry_tiers():
@@ -501,7 +530,7 @@ def _read_declaration(project_dir):
                 entries.append(entry)
     python = _declared_python(parsed, project_dir, path)
     return EdaDeclaration(path, tuple(entries), python,
-                          _declared_erc(parsed, project_dir, path))
+                          _declared_skidl(parsed, project_dir, path))
 
 
 def _eda_entry(key, entry, project_dir, path):
@@ -690,19 +719,122 @@ def _declared_python(parsed, project_dir, path):
     return python
 
 
-def _declared_erc(parsed, project_dir, path):
-    """`[eda] erc` as a tuple of `ErcScript`s, each declared path beside
-    its resolution against the project dir, or () when the project declares none. A value that is not a
-    non-empty list of existing `.py` files is refused. `[eda]` itself is
-    already known to be a table, when present (`_declared_python`)."""
+def _vocabulary():
+    """How a refusal names the capability map's vocabulary: each capability
+    followed by its tools in brackets, joined by `, `."""
+    return ", ".join(f"{capability} ({', '.join(tools)})"
+                     for capability, tools in CAPABILITIES.items())
+
+
+def _trait(capability, tool):
+    """How a refusal names a trait to add: `<capability> = "<tool>"`."""
+    return f'{capability} = "{tool}"'
+
+
+def _refuse_unlisted_keys(table, named, accepted, path):
+    """Refuse the first key of the closed `table` (written `named`) that
+    `accepted` does not list, naming the keys it accepts."""
+    for key in table:
+        if key not in accepted:
+            raise _declaration_refused(
+                named, key, path,
+                f"is not a key {named} accepts: it accepts "
+                f"{', '.join(accepted)}")
+
+
+def _declared_traits(table, path):
+    """`[eda.traits]` as `{capability: tool}` ({} when the project declares
+    none). A traits value that is not a table, a capability the vocabulary
+    does not list, and a tool its capability does not list are refused,
+    naming the vocabulary."""
+    named = f"[{_EDA_TABLE}.{_TRAITS_TABLE}]"
+    traits = table.get(_TRAITS_TABLE, {})
+    if not isinstance(traits, dict):
+        raise _declaration_refused(
+            named, None, path,
+            f"is {traits!r}, not a table: it maps a capability to its tool "
+            f"(the vocabulary is {_vocabulary()})")
+    for capability, tool in traits.items():
+        if capability not in CAPABILITIES:
+            raise _declaration_refused(
+                named, capability, path,
+                f"is not a capability this client honours: the vocabulary is "
+                f"{_vocabulary()}")
+        if not isinstance(tool, str) or tool not in CAPABILITIES[capability]:
+            raise _declaration_refused(
+                named, capability, path,
+                f"names {tool!r}, which is not one of its tools: the "
+                f"vocabulary is {_vocabulary()}")
+    return traits
+
+
+def _declared_skidl(parsed, project_dir, path):
+    """The `[eda.skidl] scripts` a `netlist = "skidl"` trait names, as a
+    tuple of `SkidlScript`s, each declared path beside its resolution
+    against the project dir, or () when the project maps no netlist.
+
+    `[eda]` and `[eda.skidl]` are closed, a retired `[eda]` field is refused
+    naming its new home, `[eda.traits]` is read against the vocabulary, and a
+    trait and its tool table agree: each is refused without the other. A
+    `scripts` that is not a non-empty list of existing `.py` files is
+    refused. `[eda]` itself is already known to be a table, when present
+    (`_declared_python`)."""
     table = parsed.get(_EDA_TABLE)
-    if not isinstance(table, dict) or _ERC_FIELD not in table:
+    if not isinstance(table, dict):
         return ()
-    named = f"[{_EDA_TABLE}]"
-    value = table[_ERC_FIELD]
+    named_eda = f"[{_EDA_TABLE}]"
+    for field, (home, home_field, trait) in _RETIRED_FIELDS.items():
+        if field in table:
+            raise _declaration_refused(
+                named_eda, field, path,
+                f"is retired: declare its scripts in "
+                f"[{_EDA_TABLE}.{home}] {home_field}, with {_trait(*trait)} "
+                f"in [{_EDA_TABLE}.{_TRAITS_TABLE}]")
+    _refuse_unlisted_keys(table, named_eda, _EDA_KEYS, path)
+    traits = _declared_traits(table, path)
+    for pair, (name, field) in _NAMED_TABLES.items():
+        _refuse_disagreement(table, traits, pair, name, field, path)
+    if traits.get(_NETLIST_CAPABILITY) != _SKIDL_TOOL:
+        return ()
+    return _skidl_scripts(table[_SKIDL_TABLE][_SCRIPTS_FIELD], project_dir,
+                          path)
+
+
+def _refuse_disagreement(table, traits, pair, name, field, path):
+    """Refuse the tool table `[eda.<name>]` and the trait `pair` (`(capability,
+    tool)`) that names it when they disagree: a trait whose table is
+    missing, empty or without its required `field`, naming that key; a
+    table no trait names, naming the trait to add. The table is closed."""
+    capability, tool = pair
+    named = f"[{_EDA_TABLE}.{name}]"
+    tool_table = table.get(name)
+    if tool_table is not None and not isinstance(tool_table, dict):
+        raise _declaration_refused(named, None, path, "is not a table")
+    if tool_table is not None:
+        _refuse_unlisted_keys(tool_table, named, _SKIDL_KEYS, path)
+    if traits.get(capability) != tool:
+        if tool_table is not None:
+            raise _declaration_refused(
+                named, None, path,
+                f"is declared, but no trait names it: add "
+                f"{_trait(capability, tool)} to "
+                f"[{_EDA_TABLE}.{_TRAITS_TABLE}]")
+        return
+    if not tool_table or field not in tool_table:
+        raise _declaration_refused(
+            named, field, path,
+            f"is not declared, but [{_EDA_TABLE}.{_TRAITS_TABLE}] maps "
+            f"{_trait(capability, tool)}, which needs it: declare it there")
+
+
+def _skidl_scripts(value, project_dir, path):
+    """`[eda.skidl] scripts` as a tuple of `SkidlScript`s; a value that is
+    not a non-empty list of existing `.py` files, each relative to the
+    project dir or absolute, is refused."""
+    named = f"[{_EDA_TABLE}.{_SKIDL_TABLE}]"
     if not isinstance(value, list) or not value:
         raise _declaration_refused(
-            named, _ERC_FIELD, path,
+            named, _SCRIPTS_FIELD, path,
             f"is {value!r}: it is a non-empty list of SKiDL scripts, each a "
             f"{_GATE_SCRIPT_SUFFIX} file relative to the project dir or "
             f"absolute")
@@ -710,16 +842,16 @@ def _declared_erc(parsed, project_dir, path):
     for item in value:
         if not isinstance(item, str) or not item:
             raise _declaration_refused(
-                named, _ERC_FIELD, path,
+                named, _SCRIPTS_FIELD, path,
                 f"holds {item!r}, which is not a script's path")
         resolved = os.path.join(project_dir, item)
         if not (os.path.isfile(resolved)
                 and item.endswith(_GATE_SCRIPT_SUFFIX)):
             raise _declaration_refused(
-                named, _ERC_FIELD, path,
+                named, _SCRIPTS_FIELD, path,
                 f"names {item!r} ({resolved}), which is not an existing "
                 f"{_GATE_SCRIPT_SUFFIX} file")
-        scripts.append(ErcScript(item, resolved))
+        scripts.append(SkidlScript(item, resolved))
     return tuple(scripts)
 
 
@@ -748,16 +880,20 @@ class _NoEdaEntry(_axi().TierRunUndeclared):
     its detail, and it carries every field the shared refusal carries.
 
     `skipped_check` is a gate whose `--skip-check` removed its only stage
-    (the project declares `[eda] erc` and no eda entry): its words say so."""
+    (the project maps `netlist = "skidl"` and declares no eda entry): its
+    words say so. `gate` is a gate on a project with neither: its words also
+    name the capability that would give it a check stage, and
+    `--skip-check`."""
 
-    def __init__(self, verb, declaration, skipped_check=False):
+    def __init__(self, verb, declaration, skipped_check=False, gate=False):
         declare = (f'declare one: [targets."<tier>"] (or '
                    f'[targets."<tier>/<label>"]) with framework = '
                    f'"{EDA_FRAMEWORK}" and paths = ["<path>", …], in '
                    f"{declaration.path}")
         if skipped_check:
             detail = (f"{declaration.path} declares no eda entry, so the "
-                      f"ERC check over [{_EDA_TABLE}] {_ERC_FIELD} is "
+                      f"ERC check over [{_EDA_TABLE}.{_SKIDL_TABLE}] "
+                      f"{_SCRIPTS_FIELD} is "
                       f"{verb}'s only stage, and --skip-check skipped it: "
                       f"nothing is left to gate; nothing was run")
             help_steps = [f"re-run {verb} without --skip-check to gate on "
@@ -766,6 +902,19 @@ class _NoEdaEntry(_axi().TierRunUndeclared):
             detail = (f"{declaration.path} declares no eda entry, so "
                       f"{verb} has nothing to run; nothing was run")
             help_steps = [declare, "status"]
+            if gate:
+                trait = _trait(_NETLIST_CAPABILITY, _SKIDL_TOOL)
+                detail = (f"{declaration.path} declares no eda entry and maps "
+                          f"no {_NETLIST_CAPABILITY} in "
+                          f"[{_EDA_TABLE}.{_TRAITS_TABLE}], so {verb} has "
+                          f"no suite and no check stage (the stage "
+                          f"--skip-check skips); nothing was run")
+                help_steps = [
+                    declare,
+                    f"or map {trait} in [{_EDA_TABLE}.{_TRAITS_TABLE}] with "
+                    f"[{_EDA_TABLE}.{_SKIDL_TABLE}] {_SCRIPTS_FIELD} to gate "
+                    f"on the ERC check (run without --skip-check)",
+                    "status"]
         Exception.__init__(self, detail)
         self.tier = verb
         self.declared = []
@@ -1663,13 +1812,14 @@ def cmd_pre_merge_gate(args):
     and the board are checked when one is an `eda-gate` or `eda-perfboard`
     entry. There is no whole-suite run.
 
-    Its check stage comes first, on every gate, scoped or not
-    (`_check_stage`): a failing ERC stops the gate there, and a check with
-    nothing to check rides its `check-compiled-nothing` into the gate's
-    envelope; under `--hermetic` its ERC scripts run inside the hermetic
-    wrap. A project that declares `[eda] erc` and no eda entry gates on its
-    check alone; one that declares neither, or an erc-only one whose
-    `--skip-check` skipped its only stage, is refused, recording nothing."""
+    Its check stage comes first, on every gate, scoped or not, when the
+    project maps `netlist = "skidl"` (`_check_stage`): a failing ERC stops
+    the gate there; under `--hermetic` its ERC scripts run inside the
+    hermetic wrap. A project that maps no netlist has no check stage, and
+    nothing is said of it. A project that maps the netlist and declares no
+    eda entry gates on its check alone; one that declares neither, or a
+    netlist-only one whose `--skip-check` skipped its only stage, is
+    refused, recording nothing."""
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)))
@@ -1678,9 +1828,11 @@ def cmd_pre_merge_gate(args):
     project_dir = _resolve_project_dir(args.project_dir)
     declaration = _declaration(args)
     skip_check = bool(getattr(args, "skip_check", False))
-    if not declaration.entries and (skip_check or not declaration.erc):
+    checks = bool(declaration.skidl)
+    if not declaration.entries and (skip_check or not checks):
         raise _NoEdaEntry(verb, declaration,
-                          skipped_check=skip_check and bool(declaration.erc))
+                          skipped_check=skip_check and checks,
+                          gate=not checks)
     entries = {entry.key: entry for entry in declaration.entries}
     named = _axi().scoped_gate_targets(args)
     in_scope = [
@@ -1690,12 +1842,12 @@ def cmd_pre_merge_gate(args):
         if suite.gated and suite.target in entries
         and (named is None or suite.target in named)]
     check_warnings = []
-    if not skip_check:
+    if checks and not skip_check:
         check_warnings, stopped = _check_stage(verb, args, project_dir, agent)
         if stopped is not None:
             return stopped
     if not declaration.entries:
-        # An erc-only project: its passing check is the gate's verdict, and
+        # A netlist-only project: its passing check is the gate's verdict, and
         # its next step is the one every passing gate names.
         _emit_axi(verb, True,
                   {"stage": "check",
@@ -1842,15 +1994,24 @@ def _file_erc_failure(project_key, agent, context, stderr, why):
 
 
 def cmd_check(args):
-    """SKiDL ERC over every `[eda] erc` script (`_check_step`), stated in
-    one envelope. With `--agent`, each failing script is filed as a `skidl`
-    compile run; a clean check files nothing. With no `[eda] erc` it passes,
-    carrying `check-compiled-nothing`. The interpreter is never probed for
+    """SKiDL ERC over every `[eda.skidl] scripts` script (`_check_step`),
+    stated in one envelope. With `--agent`, each failing script is filed as
+    a `skidl` compile run; a clean check files nothing. A project that maps
+    no `netlist = "skidl"` in `[eda.traits]` is refused at the declaration,
+    before anything is posted. The interpreter is never probed for
     pytest."""
     verb = "check"
     agent = getattr(args, "agent", None) or None
     project_dir = _resolve_project_dir(args.project_dir)
     project_key = _project_key(project_dir)
+    declaration = _declaration(args)
+    if not declaration.skidl:
+        raise _declaration_refused(
+            f"[{_EDA_TABLE}.{_TRAITS_TABLE}]", _NETLIST_CAPABILITY,
+            declaration.path,
+            f"is not mapped, so {verb} has no SKiDL script to run: map "
+            f"{_trait(_NETLIST_CAPABILITY, _SKIDL_TOOL)} there and name the "
+            f"scripts in [{_EDA_TABLE}.{_SKIDL_TABLE}] {_SCRIPTS_FIELD}")
     cycle_id = getattr(args, "cycle", None)
     context = _axi().cycle_context(_axi().run_context(), cycle_id)
     # A filing verb's attribution is settled first, as on every fleet
@@ -1868,10 +2029,8 @@ def cmd_check(args):
               "help": list(_CHECK_PASSED_HELP if ok else _CHECK_FAILED_HELP)}
     if state["error"]:
         fields["error"] = state["error"]
-    legacy = (f"{verb}: ok=True — nothing to check" if not state["erc"]
-              else f"{verb}: ok={ok}")
     _emit_axi(verb, ok, fields, _axi_context(project_dir, agent_id=agent),
-              [*preflight, *state["warnings"]], legacy)
+              [*preflight, *state["warnings"]], f"{verb}: ok={ok}")
     return 0 if ok else 1
 
 
@@ -1898,15 +2057,15 @@ def _run_erc_script(interpreter, script, project_dir, hermetic):
 def _check_step(args, agent):
     """The check itself, in the step form that never emits, so each verb that
     runs it (`check`, and the gate's first stage) owns its one envelope.
-    Every `[eda] erc` script runs as `<interpreter> <script>` in its own
+    Every `[eda.skidl] scripts` script runs as `<interpreter> <script>` in its own
     directory, headless and otherwise in the caller's environment (inside
     the hermetic wrap under a `--hermetic` gate; `_run_erc_script`), every
     script run even after one fails; each verdict is read from its exit and
     its ERC summary (`_erc_failure`), and with `agent` each failing script is
     filed as a `skidl` compile run. Returns `{ok, erc, error, warnings,
     refused}`: `refused` is the `(error, help)` of an interpreter that cannot
-    run the scripts, else None; with no `[eda] erc` nothing runs, the check
-    passes and `warnings` carries `check-compiled-nothing`."""
+    run the scripts, else None. Each caller runs it only on a project that
+    maps `netlist = "skidl"`, so there is always a script to run."""
     project_dir = _resolve_project_dir(args.project_dir)
     declaration = _declaration(args)
     project_key = _project_key(project_dir)
@@ -1914,14 +2073,6 @@ def _check_step(args, agent):
                                    getattr(args, "cycle", None))
     state = {"ok": True, "erc": [], "error": None, "warnings": [],
              "refused": None}
-    if not declaration.erc:
-        detail = (f"nothing to check: {declaration.path} declares no "
-                  f"`[{_EDA_TABLE}] {_ERC_FIELD}`; name the SKiDL scripts to "
-                  f"run there")
-        print(f"[crucible] ERC skipped — {detail}", file=sys.stderr)
-        state["warnings"].append({"code": _CHECK_COMPILED_NOTHING,
-                                  "detail": detail})
-        return state
     python = _resolve_python(args, project_dir, declaration)
     refused = _interpreter_refusal(python, project_dir, declaration,
                                    needs_pytest=False)
@@ -1932,7 +2083,7 @@ def _check_step(args, agent):
     interpreter = str(python)
     hermetic = bool(getattr(args, "hermetic", False))
     erc, failures = [], []
-    for script in declaration.erc:
+    for script in declaration.skidl:
         print(f"[crucible] running: ERC {script.declared}", file=sys.stderr)
         result = _run_erc_script(interpreter, script, project_dir, hermetic)
         stderr = result.stdout or ""
@@ -2220,7 +2371,7 @@ _CLI_DESCRIPTION = (
     "The interpreter is the project's: --python, else EDA_CRUCIBLE_PYTHON, else "
     "crucible.toml [eda] python, else <project-dir>/.venv/bin/python; with none "
     "the run is refused. An eda-pytest entry's run needs it to import "
-    "pytest; check runs the [eda] erc scripts in it and never probes for "
+    "pytest; check runs the [eda.skidl] scripts in it and never probes for "
     "pytest.\n\n"
     + _axi().BOARD_CONFIGURATION_HELP
 )
@@ -2329,7 +2480,9 @@ def _add_lifecycle_verbs(sub):
 
     c = sub.add_parser(
         "check",
-        help="SKiDL ERC: every [eda] erc script run in its own directory, "
+        help="SKiDL ERC: every [eda.skidl] scripts script run in its own "
+             "directory (refused unless [eda.traits] maps netlist = "
+             "\"skidl\"), "
              "headless; a non-zero exit, an ERC summary stating errors or no "
              "ERC summary fails it. Warnings never do.")
     c.add_argument("--agent",
@@ -2381,10 +2534,12 @@ def _add_gate_verbs(sub):
     entry, its outcome the gate's milestone."""
     g = sub.add_parser("pre-merge-gate",
                        help=("ORCHESTRATOR pre-merge gate: the ERC check over "
-                             "every [eda] erc script first (a failure stops "
-                             "the gate), then one suite per eda entry (e2e "
-                             "entries listed and excluded); a project with "
-                             "[eda] erc and no eda entry gates on its check "
+                             "every [eda.skidl] scripts script first, when "
+                             "[eda.traits] maps netlist = \"skidl\" (a "
+                             "failure stops the gate), then one suite per eda "
+                             "entry (e2e entries listed and excluded); a "
+                             "project mapping the netlist with no eda entry "
+                             "gates on its check "
                              "alone. Its outcome is posted as the "
                              "pre-merge-gate milestone."))
     _add_run_args(g)
@@ -2394,7 +2549,7 @@ def _add_gate_verbs(sub):
     _axi().add_gate_suites_arg(g)
     g.add_argument("--skip-check", action="store_true",
                    help=("--skip-check: skip the gate's first stage, the ERC "
-                         "check over every [eda] erc script"))
+                         "check over every [eda.skidl] scripts script"))
     _add_project_dir_arg(g)
     _axi().add_hermetic_arg(g)
     g.set_defaults(func=cmd_pre_merge_gate)
