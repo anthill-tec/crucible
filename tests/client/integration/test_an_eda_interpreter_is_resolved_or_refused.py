@@ -2,9 +2,12 @@
 that cannot run pytest is refused before anything reaches the board.
 
 The interpreter is, in this order: `--python` > `$EDA_CRUCIBLE_PYTHON` >
-`[eda] python` in the project's `crucible.toml` (relative to the project dir)
-> `<project-dir>/.venv/bin/python`. With none of them it is refused, naming
-every candidate; the client's own `sys.executable` is never used. The chosen
+`[eda] python` in the project's `crucible.toml` (relative to the project dir).
+With none of the three, every verb that runs the interpreter (`test`, the
+tier verbs, `regression`, `pre-merge-gate`, `check`) is refused before
+anything is posted, naming the three, even when the project holds a
+`.venv/bin/python`: an interpreter is never substituted, and the client's own
+`sys.executable` is never used. The chosen
 interpreter must import pytest (the shared probe, `-c "import pytest"`, run
 in a headless environment: `QT_QPA_PLATFORM=offscreen`, no `DISPLAY`, no
 `WAYLAND_DISPLAY`). An interpreter that cannot is refused naming it and that
@@ -55,10 +58,21 @@ from tests.client.eda_project_harness import (
     real_dir,
     said,
     scratch,
+    skidl_tables,
 )
 
 #: The `[eda] python` a test declares, relative to the project dir.
 DECLARED_PYTHON = "tools/eda-python"
+#: Where a project keeps its own venv's interpreter, relative to the project
+#: dir: never a candidate unless it is named.
+PROJECT_VENV_PYTHON = ".venv/bin/python"
+#: The three sources an interpreter is named by, as a refusal names them.
+THE_THREE_SOURCES = ("--python", PYTHON_VAR, "[eda] python")
+#: One SKiDL script whose ERC is clean, relative to the project dir.
+SKIDL_SCRIPT = "erc/board.py"
+CLEAN_SKIDL_SCRIPT = ('import sys\n'
+                      'sys.stderr.write("ERC INFO: No errors or warnings found '
+                      'while running ERC.\\n")\n')
 #: The probe timeout the run module is patched to (a value no scratch path
 #: can contain, since a temp name holds no `.`), and how long the slow stub
 #: interpreter sleeps: long enough to outlast it, short enough that a probe
@@ -114,7 +128,7 @@ class EachInterpreterSourceWinsInTurnTest(_Interpreter):
         self.assertIn("pytest", words, where)
 
     def venv(self):
-        return self.candidate(self.project.path(".venv/bin/python"))
+        return self.candidate(self.project.path(PROJECT_VENV_PYTHON))
 
     def declared(self):
         self.project.declare(f'[eda]\npython = "{DECLARED_PYTHON}"\n')
@@ -125,11 +139,6 @@ class EachInterpreterSourceWinsInTurnTest(_Interpreter):
 
     def from_flag(self):
         return self.candidate(os.path.join(self.outside, "flag-python"))
-
-    def test_the_project_venv_is_used_when_nothing_else_is_named(self):
-        venv = self.venv()
-        result = self.project.drive("unit")
-        self.assert_won(result, venv, [], "only .venv/bin/python exists")
 
     def test_the_declared_eda_python_wins_over_the_venv(self):
         venv, declared = self.venv(), self.declared()
@@ -154,16 +163,17 @@ class EachInterpreterSourceWinsInTurnTest(_Interpreter):
 
 class TheClientsOwnInterpreterIsNeverUsedTest(_Interpreter):
 
-    def test_nothing_resolving_is_refused_naming_every_candidate(self):
+    def test_nothing_resolving_is_refused_naming_the_three_sources(self):
         result = self.project.drive("unit")
         words = self.assert_refused_before_any_post(
-            result, "no --python, no EDA_CRUCIBLE_PYTHON, no [eda] python, no .venv")
-        for candidate in ("--python", PYTHON_VAR, "[eda] python", ".venv/bin/python"):
-            self.assertIn(candidate, words,
-                          f"the refusal names {candidate}; {diagnostics(result)}")
+            result, "no --python, no EDA_CRUCIBLE_PYTHON, no [eda] python")
+        for source in THE_THREE_SOURCES:
+            self.assertIn(source, words,
+                          f"the refusal names {source}; {diagnostics(result)}")
 
     def test_every_argv_the_client_spawns_starts_with_the_projects_interpreter(self):
-        venv = self.candidate(self.project.path(".venv/bin/python"), answer_probe=None)
+        self.project.declare(f'[eda]\npython = "{PROJECT_VENV_PYTHON}"\n')
+        venv = self.candidate(self.project.path(PROJECT_VENV_PYTHON), answer_probe=None)
         result = self.project.drive("unit")
         where = diagnostics(result)
         calls = venv.calls()
@@ -174,6 +184,50 @@ class TheClientsOwnInterpreterIsNeverUsedTest(_Interpreter):
             self.assertNotIn(sys.executable, call["argv"],
                              f"the client's own interpreter is in no argv; {where}")
             self.assertNotIn(real_dir(sys.executable), call["argv"], where)
+
+
+class AProjectVenvIsNeverSubstitutedTest(_Interpreter):
+    """Each verb that runs the interpreter, on a project holding a
+    `.venv/bin/python` (a recording interpreter that would run the whole
+    verb were it spawned) and naming no interpreter at all."""
+
+    #: Each verb that runs the interpreter, with the arguments it needs to
+    #: reach it on the fixture's entries.
+    VERBS = (("test", ("--tests", "tests/unit")),
+             ("unit", ()),
+             ("integration", ()),
+             ("e2e", ()),
+             ("regression", ()),
+             ("pre-merge-gate", ()),
+             ("check", ()))
+
+    def project_with_a_venv(self, verb):
+        """A fresh copy holding `.venv/bin/python`; for `check`, it also maps
+        the netlist to one clean SKiDL script, so `check` reaches the
+        interpreter."""
+        project = EdaProject(self)
+        if verb == "check":
+            project.write(SKIDL_SCRIPT, CLEAN_SKIDL_SCRIPT)
+            project.declare(skidl_tables(SKIDL_SCRIPT))
+        venv = RecordingInterpreter(project.path(PROJECT_VENV_PYTHON))
+        return project, venv
+
+    def test_every_verb_that_runs_the_interpreter_is_refused_and_never_spawns_the_venv(self):
+        for verb, argv in self.VERBS:
+            with self.subTest(verb=verb):
+                project, venv = self.project_with_a_venv(verb)
+                result = project.drive(verb, *argv)
+                where = f"{verb}; calls={venv.calls()!r} {diagnostics(result)}"
+                self.assertEqual(venv.calls(), [],
+                                 f"the project's .venv/bin/python is never spawned; {where}")
+                self.assertEqual(result.returncode, 1, f"the verb is refused with exit 1; {where}")
+                axi = envelope(result.stdout)
+                self.assertIsNotNone(axi, f"one TOON envelope on stdout; {where}")
+                self.assertIs((axi or {}).get("ok"), False, where)
+                self.assertEqual(project.posts(), [], f"nothing is posted to the board; {where}")
+                words = said(axi)
+                for source in THE_THREE_SOURCES:
+                    self.assertIn(source, words, f"the refusal names {source}; {where}")
 
 
 class AnInterpreterThatCannotRunPytestIsRefusedTest(_Interpreter):

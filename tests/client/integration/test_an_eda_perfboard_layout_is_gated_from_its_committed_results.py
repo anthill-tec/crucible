@@ -345,17 +345,21 @@ class _PerfboardRunOnARealBoard(unittest.TestCase):
 
     @classmethod
     def drive(cls, name, *, height_limit_mm: str | None = CAPTURED_LIMIT, results=True, edit=None,
-              perf_edit=None, path=None):
+              perf_edit=None, path=None, in_venv=False):
         """Lay a project down for case `name`, register its agent and drive
         `module` once with a recording interpreter; `path`, when given, is the
-        client's whole `PATH`."""
+        client's whole `PATH`. With `in_venv`, the recording interpreter's
+        `bin/` sits in a venv: its parent holds a `pyvenv.cfg`."""
         agent = f"{cls.PREFIX}-{name}"
         project = EdaProject(cls, board=cls.board, project_key=cls.board.key)
         project.declare_only_the_board()
         lay_down(project, results=results, edit=edit, perf_edit=perf_edit)
         project.declare(perfboard_entry(height_limit_mm))
-        interpreter = RecordingGateInterpreter(
-            Path(scratch(cls, "eda-perfboard-python-"), "bin", "python"), cls.gate)
+        interpreter_root = scratch(cls, "eda-perfboard-python-")
+        interpreter = RecordingGateInterpreter(Path(interpreter_root, "bin", "python"), cls.gate)
+        if in_venv:
+            Path(interpreter_root, "pyvenv.cfg").write_text(
+                f"home = {os.path.dirname(cls.gate)}\n", encoding="utf-8")
         registered = project.drive("register", "--role", "report", agent=agent)
         if registered.returncode != 0:
             raise RuntimeError(f"register {agent}: {diagnostics(registered)}")
@@ -460,7 +464,8 @@ class AClearedLayoutPassesEverySevenChecksTest(_PerfboardRunOnARealBoard):
             raise RuntimeError(f"fixture broken: {SERVER_NAME} is on {cls.no_server_path}")
         if Path(cls.gate).parent.joinpath(SERVER_NAME).exists():
             raise RuntimeError(f"fixture broken: {SERVER_NAME} sits beside {cls.gate}")
-        cls.drive("unreachable-server", height_limit_mm=None, path=cls.no_server_path)
+        cls.drive("unreachable-server", height_limit_mm=None, path=cls.no_server_path,
+                  in_venv=True)
 
     def test_module_opens_one_run_under_module_on_stack_eda_with_framework_eda_perfboard(self):
         drive = self.drives["clean"]
@@ -557,8 +562,12 @@ class AClearedLayoutPassesEverySevenChecksTest(_PerfboardRunOnARealBoard):
     def test_with_no_perfboard_studio_server_reachable_every_check_still_passes(self):
         drive = self.drives["unreachable-server"]
         call = self.the_ingest_call(drive)
-        self.assertEqual(call["env"]["PATH"], self.no_server_path,
-                         f"the ingest ran with no server on its PATH; {call!r}")
+        venv_bin = os.path.dirname(drive.interpreter.path)
+        self.assertEqual(call["env"]["PATH"], os.pathsep.join([venv_bin, self.no_server_path]),
+                         f"the ingest ran with its interpreter's venv bin/ first, then the "
+                         f"client's PATH; {call!r}")
+        self.assertIsNone(shutil.which(SERVER_NAME, path=call["env"]["PATH"]),
+                          f"the ingest ran with no server on its PATH; {call!r}")
         stored = self.stored(drive)
         self.assertEqual({k: stored.get(k) for k in ("total", "passed", "failed", "pending")},
                          {"total": 7, "passed": 7, "failed": 0, "pending": 0},
