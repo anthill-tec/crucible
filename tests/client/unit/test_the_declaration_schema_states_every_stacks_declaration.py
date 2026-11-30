@@ -59,14 +59,22 @@ VERSION_BEFORE_THE_EDA_PERFBOARD_VOCABULARY = 6
 # home, and a `closed` table). A reader of the earlier version meets forms it
 # does not know, and `[eda] erc` is retired, so it is one more.
 VERSION_BEFORE_THE_EDA_CAPABILITY_MAP = 7
+# The schema's `version` before the capability map named `drc` -> `kicad`
+# and its tool table `[eda.kicad]` (`pcb`, `sch`). A reader of the earlier
+# version does not know an eda project may declare them, so it is one more.
+VERSION_BEFORE_THE_DRC_CAPABILITY = 8
 # What `[eda.skidl] scripts` allows: a non-empty list of paths, each naming an
 # existing `.py` file (relative to the project dir, or absolute).
 EDA_SKIDL_SCRIPTS_VALUES = {"list": {"min": 1,
                                      "items": {"path": {"is": "file", "suffix": ".py"}}}}
 # The capability map: `netlist` names SKiDL and `layout` Perfboard Studio,
 # each with its own table.
-EDA_CAPABILITIES = {"netlist", "layout"}
-EDA_MAP = {"netlist": ["skidl"], "layout": ["perfboard"]}
+EDA_CAPABILITIES = {"netlist", "layout", "drc"}
+EDA_MAP = {"netlist": ["skidl"], "layout": ["perfboard"], "drc": ["kicad"]}
+# What each `[eda.kicad]` list's items are: a path naming an existing file
+# with the field's KiCad suffix (relative to the project dir, or absolute).
+EDA_KICAD_ITEMS = {"pcb": {"path": {"is": "file", "suffix": ".kicad_pcb"}},
+                   "sch": {"path": {"is": "file", "suffix": ".kicad_sch"}}}
 # eda's reserved frameworks: the two a `[targets]` entry may name, and the
 # retired `eda-perfboard`, kept reserved so every other reader skips it.
 EDA_FRAMEWORKS = ["eda-pytest", "eda-gate", "eda-perfboard"]
@@ -143,9 +151,14 @@ class TheSchemaIsAVersionedPlainDescriptorTest(_SchemaCase):
         self.assertIs(type(version), int, f"version is {version!r}, not an integer")
         self.assertGreater(int(str(version)), VERSION_BEFORE_THE_EDA_PERFBOARD_VOCABULARY)
 
-    def test_the_version_is_one_more_since_the_eda_table_became_a_capability_map(self):
+    def test_the_version_is_past_the_one_before_the_eda_table_became_a_capability_map(self):
+        version = self.schema.get("version")
+        self.assertIs(type(version), int, f"version is {version!r}, not an integer")
+        self.assertGreater(int(str(version)), VERSION_BEFORE_THE_EDA_CAPABILITY_MAP)
+
+    def test_the_version_is_one_more_since_the_map_named_drc_and_its_kicad_table(self):
         self.assertEqual(self.schema.get("version"),
-                         VERSION_BEFORE_THE_EDA_CAPABILITY_MAP + 1)
+                         VERSION_BEFORE_THE_DRC_CAPABILITY + 1)
 
     def test_the_description_states_each_form_of_the_capability_map_and_its_tables(self):
         description = str(self.schema.get("description", ""))
@@ -494,18 +507,40 @@ class EachStackTableIsStatedTest(_SchemaCase):
         self.assertIsInstance(tables, dict, "the eda table states no `tables`")
         return tables or {}
 
-    def test_eda_is_a_closed_table_holding_the_traits_skidl_and_perfboard_tables(self):
+    def test_eda_is_a_closed_table_holding_the_traits_skidl_perfboard_and_kicad_tables(self):
         table = self.stacks["eda"]["stack_table"]
         self.assertIs(table.get("closed"), True, "the eda table is not closed")
         tables = self.eda_tables()
-        self.assertEqual(set(tables), {"traits", "skidl", "perfboard"},
+        self.assertEqual(set(tables), {"traits", "skidl", "perfboard", "kicad"},
                          f"the eda table's own tables are {sorted(tables)!r}")
 
-    def test_eda_traits_maps_netlist_to_skidl_and_layout_to_perfboard(self):
+    def test_eda_traits_maps_netlist_to_skidl_layout_to_perfboard_and_drc_to_kicad(self):
         traits = self.eda_tables().get("traits") or {}
         self.assertEqual(traits.get("map"), EDA_MAP, f"traits={traits!r}")
-        self.assertEqual(list(traits.get("map") or {}), ["netlist", "layout"],
-                         "the vocabulary is stated netlist first, then layout")
+        self.assertEqual(list(traits.get("map") or {}), ["netlist", "layout", "drc"],
+                         "the vocabulary is stated netlist first, then layout, then drc")
+
+    def test_eda_kicad_is_named_by_drc_kicad_closed_and_holds_pcb_and_sch(self):
+        kicad = self.eda_tables().get("kicad") or {}
+        self.assertEqual(kicad.get("named_by"), {"drc": "kicad"}, f"kicad={kicad!r}")
+        self.assertIs(kicad.get("closed"), True, f"kicad={kicad!r}")
+        self.assertNotIn("array", kicad, f"[eda.kicad] is one table; {kicad!r}")
+        self.assertIsInstance(kicad.get("description"), str)
+        fields = kicad.get("fields") or {}
+        self.assertEqual(list(fields), ["pcb", "sch"])
+        for name, items in EDA_KICAD_ITEMS.items():
+            with self.subTest(field=name):
+                desc = fields.get(name) or {}
+                values = desc.get("values") or {}
+                self.assertIn("list", values, f"`{name}` is a list; {desc!r}")
+                self.assertEqual((values.get("list") or {}).get("items"), items,
+                                 f"`{name}`'s items; {desc!r}")
+                self.assertIn("default", desc, f"`{name}` states its default")
+                self.assertIsNone(desc.get("default"))
+                # Either list may be declared alone: neither is required on
+                # its own.
+                self.assertIs(desc.get("required"), False, f"{desc!r}")
+                self.assertIsInstance(desc.get("description"), str)
 
     def test_eda_perfboard_is_an_array_of_boards_named_by_layout_perfboard(self):
         perfboard = self.eda_tables().get("perfboard") or {}

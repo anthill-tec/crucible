@@ -130,6 +130,10 @@ FIXTURE_PERF = "layout/led_board.perf"
 FIXTURE_RESULTS = "layout/results"
 PERFBOARD_DOCUMENT = (CLIENT_SOURCE_DIR.parent / "tests" / "fixtures" / "perfboard"
                       / "led_board.perf")
+# A KiCad board and its schematic (placeholder bodies: a reader judges only
+# that each exists and its suffix).
+FIXTURE_KICAD_PCB = "kicad/main.kicad_pcb"
+FIXTURE_KICAD_SCH = "kicad/main.kicad_sch"
 MISSING_PATH = "tests/absent/test_absent.py"
 NOT_A_PATH = 7
 # The positive numbers a number form is sampled with (an integer and a
@@ -138,11 +142,14 @@ NOT_A_PATH = 7
 SAMPLE_NUMBERS = (20, 13.5)
 WRONG_NUMBERS = (0, -5, -0.5, "20", True, float("inf"), float("nan"))
 _FIXTURE_EXISTING = frozenset({"tests", FIXTURE_DIR, FIXTURE_FILE, "tools",
-                               FIXTURE_EXECUTABLE, "layout", FIXTURE_PERF})
+                               FIXTURE_EXECUTABLE, "layout", FIXTURE_PERF,
+                               "kicad", FIXTURE_KICAD_PCB, FIXTURE_KICAD_SCH})
 _FIXTURE_EXECUTABLES = frozenset({FIXTURE_EXECUTABLE})
-_FIXTURE_FILES = frozenset({FIXTURE_FILE, FIXTURE_EXECUTABLE, FIXTURE_PERF})
+_FIXTURE_FILES = frozenset({FIXTURE_FILE, FIXTURE_EXECUTABLE, FIXTURE_PERF,
+                            FIXTURE_KICAD_PCB, FIXTURE_KICAD_SCH})
 # The files a file form's samples and wrong values are drawn from.
-_FIXTURE_FILE_CANDIDATES = (FIXTURE_FILE, FIXTURE_EXECUTABLE, FIXTURE_PERF)
+_FIXTURE_FILE_CANDIDATES = (FIXTURE_FILE, FIXTURE_EXECUTABLE, FIXTURE_PERF,
+                            FIXTURE_KICAD_PCB, FIXTURE_KICAD_SCH)
 
 # The key each `[targets]` reader is driven under.
 READER_KEYS = {"rust": "ci", "arduino": "tests/native/unit", "maven": "e2e",
@@ -289,8 +296,9 @@ def write_targets_entries(project_dir, entries):
 
 def write_path_fixture(project_dir):
     """Lay down the path fixture under `project_dir`: a test directory, a
-    test file in it (not executable), an executable file and a `.perf`
-    document (never its results directory)."""
+    test file in it (not executable), an executable file, a `.perf`
+    document (never its results directory), and a KiCad `.kicad_pcb` and
+    `.kicad_sch`."""
     Path(project_dir, FIXTURE_DIR).mkdir(parents=True, exist_ok=True)
     test_file = Path(project_dir, FIXTURE_FILE)
     test_file.write_text(f"def {FIXTURE_NODE}():\n    pass\n", encoding="utf-8")
@@ -302,6 +310,10 @@ def write_path_fixture(project_dir):
     document = Path(project_dir, FIXTURE_PERF)
     document.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(PERFBOARD_DOCUMENT, document)
+    for kicad_file in (FIXTURE_KICAD_PCB, FIXTURE_KICAD_SCH):
+        placeholder = Path(project_dir, kicad_file)
+        placeholder.parent.mkdir(parents=True, exist_ok=True)
+        placeholder.write_text("(kicad placeholder)\n", encoding="utf-8")
 
 
 # --------------------------------------------------------------------------- #
@@ -859,9 +871,12 @@ def required_fields(desc):
 
 def complete_element(desc, project_dir=None):
     """One table (or one element of an array of tables) holding every field
-    it requires at its first allowed value."""
+    it requires at its first allowed value; a table that requires no field
+    on its own (`[eda.kicad]`: at least one of its lists) holds every field
+    it lists."""
+    names = required_fields(desc) or list(desc.get("fields", {}))
     return {name: sample_values(desc["fields"][name], project_dir)[0]
-            for name in required_fields(desc)}
+            for name in names}
 
 
 def complete_table(desc, project_dir=None):
@@ -882,9 +897,13 @@ def array_words(stack_table, name, desc):
 def declare_words(stack_table, name, desc):
     """What a refusal names for a trait whose table is missing or empty: the
     array of tables to declare (`[[eda.perfboard.boards]]`), or the table's
-    first required field (`[eda.skidl] scripts`)."""
+    first required field (`[eda.skidl] scripts`), or, for a table that
+    requires no field on its own, the table (`[eda.kicad]`), whose fields a
+    refusal also names."""
     if desc.get("array"):
         return array_words(stack_table, name, desc)
+    if not required_fields(desc):
+        return table_words(stack_table, name)
     return f"{table_words(stack_table, name)} {required_fields(desc)[0]}"
 
 

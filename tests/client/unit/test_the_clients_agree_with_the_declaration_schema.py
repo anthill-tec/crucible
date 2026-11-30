@@ -86,6 +86,7 @@ Invocation:
 """
 
 import os
+import re
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -100,6 +101,8 @@ from tests.client.declaration_schema_harness import (
     FIXTURE_DIR,
     FIXTURE_EXECUTABLE,
     FIXTURE_FILE,
+    FIXTURE_KICAD_PCB,
+    FIXTURE_KICAD_SCH,
     FIXTURE_NODE,
     FIXTURE_PERF,
     FIXTURE_RESULTS,
@@ -1666,6 +1669,82 @@ class TheEdaSkidlTableAgreesWithTheSchemaTest(_EdaTablesCase):
                          [("unit", "unit", (FIXTURE_DIR,))])
 
 
+class TheEdaKicadTableAgreesWithTheSchemaTest(_EdaTablesCase):
+    """`[eda.kicad]`: `pcb`, a list of existing `.kicad_pcb` files, and
+    `sch`, a list of existing `.kicad_sch` files, each relative to the
+    project dir or absolute, declared beside the trait that names
+    `[eda.kicad]`. Each field's values are generated from the schema's
+    `kicad` table, against the path fixture's `.kicad_pcb` and `.kicad_sch`
+    candidates, and judged by eda's own reader, each field declared alone."""
+
+    #: Each field and the fixture candidate its samples are drawn from.
+    CANDIDATES = {"pcb": FIXTURE_KICAD_PCB, "sch": FIXTURE_KICAD_SCH}
+
+    def field(self, name):
+        """The field `name` the schema's `kicad` table states."""
+        fields = self.sub_table("kicad").get("fields") or {}
+        self.assertIn(name, fields, f"the schema's kicad table states no `{name}` field")
+        return fields[name]
+
+    def trait(self):
+        """The trait that names `[eda.kicad]`, as `{capability: tool}`."""
+        self.assertIn("kicad", self.named(), "no trait names the kicad table")
+        capability, tool = self.named()["kicad"]
+        return {capability: tool}
+
+    def kicad(self, **fields):
+        return self.toml(traits=self.trait(), tables={"kicad": fields})
+
+    def assert_field_refused(self, name, value):
+        """eda refuses `[eda.kicad] <name> = <value>`, naming the table, the
+        field and the file."""
+        text = self.kicad(**{name: value})
+        detail, _words = self.refusal(text)
+        self.assertIn(f"[eda.kicad] {name}", detail)
+        self.assert_names_the_file(detail, text)
+
+    def test_the_trait_that_names_the_kicad_table_is_drc_kicad(self):
+        self.assertEqual(self.trait(), {"drc": "kicad"})
+
+    def test_each_generated_value_is_read_and_each_wrong_one_refused_naming_the_field(self):
+        for name, candidate in self.CANDIDATES.items():
+            desc = self.field(name)
+            samples = sample_values(desc)
+            self.assertIn([candidate], samples, f"`{name}` is sampled with {candidate!r}")
+            for value in samples:
+                with self.subTest(field=name, accepted=value):
+                    self.assertTrue(value_ok(desc, value))
+                    declared = self.accepted(self.kicad(**{name: value}))
+                    self.assertEqual(declared.entries, ())
+                    self.assertIsNone(declared.python)
+            wrong = wrong_values(desc)
+            # A non-list, a non-string item, a missing path, a directory, a
+            # `.py` file and the other KiCad suffix are each generated.
+            other = FIXTURE_KICAD_SCH if name == "pcb" else FIXTURE_KICAD_PCB
+            for value in (WRONG_VALUE, [NOT_A_PATH], [MISSING_PATH], [FIXTURE_DIR],
+                          [FIXTURE_FILE], [other]):
+                self.assertIn(value, wrong, f"`{name}`'s wrong values hold {value!r}")
+            for value in wrong:
+                if value == []:
+                    continue  # a lone empty list is the agreement's refusal
+                with self.subTest(field=name, refused=value):
+                    self.assertFalse(value_ok(desc, value))
+                    self.assert_field_refused(name, value)
+
+    def test_both_fields_together_are_read(self):
+        declared = self.accepted(self.kicad(pcb=[FIXTURE_KICAD_PCB], sch=[FIXTURE_KICAD_SCH]))
+        self.assertEqual(declared.entries, ())
+
+    def test_an_absolute_kicad_file_is_read_and_one_missing_is_refused(self):
+        write_path_fixture(self.project)
+        for name, candidate in self.CANDIDATES.items():
+            with self.subTest(field=name):
+                declared = self.accepted(self.kicad(**{name: [os.path.join(self.project,
+                                                                            candidate)]}))
+                self.assertEqual(declared.entries, ())
+                self.assert_field_refused(name, [os.path.join(self.project, MISSING_PATH)])
+
+
 class TheEdaAgreementHoldsTest(_EdaTablesCase):
     """The agreement the schema states with `named_by`: a trait whose tool
     table is missing or empty is refused naming the key to declare; a tool
@@ -1674,10 +1753,14 @@ class TheEdaAgreementHoldsTest(_EdaTablesCase):
 
     def test_a_trait_whose_tool_table_is_missing_or_empty_is_refused_naming_the_key(self):
         self.assertIn("perfboard", self.named(), "no trait names the perfboard table")
+        self.assertIn("kicad", self.named(), "no trait names the kicad table")
         for name, (capability, tool) in self.named().items():
             desc = self.sub_table(name)
-            required = required_fields(desc)
-            self.assertTrue(required, f"the `{name}` table requires no field")
+            # A table that requires no field on its own is refused naming
+            # the table and every field it lists.
+            names = [] if required_fields(desc) else list(desc.get("fields") or {})
+            self.assertTrue(required_fields(desc) or names,
+                            f"the `{name}` table states no field")
             key = declare_words(self.table(), name, desc)
             empties = [{}, {name: {}}]
             if desc.get("array"):
@@ -1688,6 +1771,10 @@ class TheEdaAgreementHoldsTest(_EdaTablesCase):
                     detail, words = self.refusal(text)
                     self.assert_names_the_file(detail, text)
                     self.assertIn(key, words, f"the refusal names {key!r}")
+                    said = words.replace(key, "").replace(self.toml_path(), "")
+                    for field in names:
+                        self.assertRegex(said, rf"\b{re.escape(field)}\b",
+                                         f"the refusal names the field {field!r}")
 
     def test_a_tool_table_no_trait_names_is_refused_naming_the_trait_to_add(self):
         for name, (capability, tool) in self.named().items():
@@ -1744,7 +1831,7 @@ class TheEdaClosedTablesAgreeWithTheSchemaTest(_EdaTablesCase):
         table = self.table()
         self.assertIs(table.get("closed"), True, "the schema's eda table is not closed")
         self.assertEqual(set(accepted_keys(table)) >= {"python", "traits", "skidl",
-                                                       "perfboard"}, True,
+                                                       "perfboard", "kicad"}, True,
                          f"the eda table accepts {accepted_keys(table)!r}")
         self.assert_refused_naming_the_accepted_keys(
             self.toml(own={UNLISTED_KEY: "kept"}), "[eda]", table)
