@@ -189,13 +189,25 @@ gate runs each as its own suite (`--suites` selects one by key); a project of on
 **The eda declaration.** An eda project's `crucible.toml` maps each capability
 it uses to the tool that provides it in `[eda.traits]`, and declares each
 tool's settings in that tool's own table. The vocabulary is `netlist`
-(`skidl`) and `layout` (`perfboard`):
+(`skidl`), `layout` (`perfboard`) and `drc` (`kicad`):
 
 | Capability → tool | Tool table | What the client runs |
 |---|---|---|
 | `netlist = "skidl"` | `[eda.skidl] scripts` | `check`, and the gate's check stage |
 | `layout = "perfboard"` | `[[eda.perfboard.boards]]` | one `module/layout/<stem>` entry per board |
+| `drc = "kicad"` | `[eda.kicad] pcb`, `sch` | `drc`, and the gate's drc stage |
 | no capability | — | no step, no gate stage, no warning |
+
+A project with a KiCad board and schematic adds:
+
+```toml
+[eda.traits]
+drc = "kicad"
+
+[eda.kicad]
+pcb = ["pcb/controller.kicad_pcb"]
+sch = ["pcb/controller.kicad_sch"]
+```
 
 A full declaration for a perfboard project:
 
@@ -227,18 +239,22 @@ stream = { codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }
 
 - **The vocabulary.** An unknown capability, or a tool its capability does
   not list, is refused naming the vocabulary (`netlist (skidl), layout
-  (perfboard)`). `[eda.traits]` is optional: a project with no traits runs its
+  (perfboard), drc (kicad)`). `[eda.traits]` is optional: a project with no traits runs its
   `[targets]` entries and nothing else. pytest entries and gate scripts need
   no capability.
 - **The agreement.** A trait and its tool table are declared together: a
   trait whose table is missing or empty (`layout = "perfboard"` with no
   board) is refused naming the key to declare, and a tool table no trait
-  names is refused naming the trait to add.
+  names is refused naming the trait to add. `[eda.kicad]` holds `pcb` (a
+  list of `.kicad_pcb` files) and `sch` (a list of `.kicad_sch` files), each
+  relative to the project dir or absolute; at least one of them is a
+  non-empty list. A missing file, a wrong suffix or a value that is not a
+  list is refused naming the field.
 - **The boards.** Two boards whose documents share a file name, and a board
   whose key equals a `[targets]` key, are refused naming both.
-- **Closed tables.** `[eda]` (`python`, `traits`, `skidl`, `perfboard`),
-  `[eda.traits]`, `[eda.skidl]` (`scripts`), `[eda.perfboard]` (`boards`) and
-  each board (`document`, `results`, `height_limit_mm`) refuse a key they do
+- **Closed tables.** `[eda]` (`python`, `traits`, `skidl`, `perfboard`,
+  `kicad`), `[eda.traits]`, `[eda.skidl]` (`scripts`), `[eda.perfboard]`
+  (`boards`), `[eda.kicad]` (`pcb`, `sch`) and each board (`document`, `results`, `height_limit_mm`) refuse a key they do
   not list, naming the keys they accept.
 - **Retired.** `[eda] erc` is refused at any value, naming its new home,
   `[eda.skidl] scripts` with `netlist = "skidl"` in `[eda.traits]`. A
@@ -390,8 +406,8 @@ bun suite and both client tiers in one run.
   gates in the project's own interpreter and files each run's JUnit report
   under the `eda-pytest` framework. Its verbs are `test --tests <path or node
   id> …` (one run with no tier), the tier verbs `unit`, `module`,
-  `integration`, `e2e` and `bdd`, `regression`, `check`, `pre-merge-gate`
-  and `auto-ingest`, beside the fleet's lifecycle, plan, cycle and status verbs.
+  `integration`, `e2e` and `bdd`, `regression`, `check`, `drc`,
+  `pre-merge-gate` and `auto-ingest`, beside the fleet's lifecycle, plan, cycle and status verbs.
   Its project dir is `--project-dir`, else `EDA_CRUCIBLE_PROJECT_DIR`, else
   the git repo of the working directory, else the working directory; a
   project whose eda work lives in a sub-project (`hardware/`) names that
@@ -411,9 +427,9 @@ bun suite and both client tiers in one run.
   `[targets."<tier>/<label>"]` with `framework = "eda-pytest"` and `paths`;
   each entry is its own pytest run, and `--entry` runs one. It refuses `test`
   without `--tests`, a tier with no entry, `regression` in a project with no
-  entry, `pre-merge-gate` in a project with neither an entry nor
-  `netlist = "skidl"` (naming the eda entries, `[eda.traits]` and
-  `--skip-check`), a declaration it cannot read, and an
+  entry, `pre-merge-gate` in a project left with no entry and no stage
+  (naming the eda entries, `[eda.traits]`, `--skip-check` and
+  `--skip-drc`), a declaration it cannot read, and an
   interpreter it cannot find or that cannot import pytest. Its declaration
   is "The eda declaration" above. Each run's
   verdict is `fail`, `skip` (only skipped tests filed) or `pass`, and the
@@ -438,8 +454,32 @@ bun suite and both client tiers in one run.
   `[eda.traits] netlist`, before anything is posted. The gate runs `check`
   first when `netlist = "skidl"` is mapped and stops at `stage: check` when
   it fails (`--skip-check` skips it); without it the gate has no check stage
-  and gives no warning. A project that maps `netlist = "skidl"` and declares
-  no eda entry gates on its check alone.
+  and gives no warning.
+  Its `drc` is KiCad's own checks, configured by `drc = "kicad"` in
+  `[eda.traits]`: it runs `kicad-cli pcb drc` on each `[eda.kicad] pcb` file,
+  then `kicad-cli sch erc` on each `sch` file, every file even after one
+  fails, each with `--format json --severity-error --exit-code-violations`,
+  headless, in the project dir. Each writes its JSON report to
+  `<reports>/<i>-<stem>.drc.json` (or `.erc.json`), `<i>` its place in its
+  list, so two files of the same stem keep both reports. kicad-cli is found on
+  the PATH every eda child gets, the declared interpreter's venv `bin/`
+  first; with none there, `drc` is refused naming it, before anything is
+  posted. `drc` needs no interpreter. A file passes on exit 0 and fails on
+  anything else: exit 5 means kicad-cli found errors. With `--agent` each
+  failing file is filed as one compile run in the `kicad` format, its
+  `source` the file's declared path: an exit 5's report as it was written,
+  otherwise the line `kicad-cli <command> exited <n> on <path> (error)` and
+  kicad-cli's output without its wx Debug lines. The envelope lists every
+  file in `drc[]`. Without `drc = "kicad"`, an explicit `drc` is refused
+  naming `[eda.traits] drc`, before anything is posted.
+  The gate runs its check stage, then its drc stage when `drc = "kicad"` is
+  mapped, then its suites, scoped or not. A failing file, or no kicad-cli,
+  stops it at `stage: drc` with the shared step-abort help and warning, and
+  no suite runs; `--skip-drc` skips the stage. Without the capability the
+  gate has no drc stage and gives no warning. A project that declares no eda
+  entry gates on its stages alone, and its passing envelope names the last
+  (`stage: drc` when it maps `drc`); a drc-only gate needs no interpreter. A
+  project left with no stage and no entry is refused.
 - `clients/STATUS-CONTRACT.md` — the status/dashboard payload contract the
   orchestrators read.
 
