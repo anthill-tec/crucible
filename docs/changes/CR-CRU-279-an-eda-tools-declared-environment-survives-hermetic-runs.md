@@ -1,6 +1,6 @@
 # CR-CRU-279 — an EDA tool's runs get the environment its tool table declares
 
-**Status:** PENDING · revised after gap analysis and user rulings (2026-11-30)
+**Status:** COMPLETED (shipped 2026-12-01 on develop) · revised after gap analysis and user rulings (2026-11-30)
 **Type:** feature
 **Priority:** high. P1's SKiDL ERC needs `KICAD8_SYMBOL_DIR`, which it sets per command and never in its shell.
 **Depends on:** CR-CRU-278, CR-CRU-248
@@ -97,3 +97,23 @@ docs (1).
 - A command-line override of a declared value.
 - Model B's writer: a family specialization does not write `env` (its values are host-specific); a project adds it by
   hand.
+
+## Close-out (2026-12-01)
+
+Plan 290. Three-way: Model B no objection (#1819); P1 was offline at the lock and is sent the revision when it
+re-registers. The gap analysis found the first spec's premise wrong (the hermetic wrap keeps the caller's environment;
+P1 sets the variable per command), so the spec was rewritten around declared values.
+
+- **Cycle 1090 (§S1, §S2):** RED `b11a4b45`; GREEN `83fa0d54`: one validator for `env` on both tables, the values set
+  at the SKiDL and kicad-cli calls only, schema version 10 with the `mapping` form. AC1's hermetic leg runs through the
+  gate's check stage (`check` takes no `--hermetic`).
+- **Cycle 1091 (docs, and a ruled test change):** GREEN 1090 had made `[eda.kicad]`'s empty refusal say `env names no
+  file` to satisfy an agreement test that required every listed field; the user ruled the test requires a table's
+  `requires.one_of` fields instead. RED `836b19a3`, GREEN `72367e2a` (the text dropped, the `--hermetic` help corrected),
+  docs `c259be81`.
+- **Cycle 1092, VERIFY:** PASS, no must-fix.
+- **Cycle 1093, FIX (all findings, user-chosen):** the `--hermetic` help states what the wrap keeps; a test that the
+  client's protected names and the schema's agree (proven against a mutation); the old-wording assertion replaced;
+  declared-wins on the plain gate stages and kicad literals under `--hermetic`; wording (`7b3634d1`, `4f556090`).
+- **Pre-merge gate (cycle 1093):** 15,435 passed, 0 failed, in 27m38s (bun 5,235, python unit 3,530, python
+  integration 6,670).

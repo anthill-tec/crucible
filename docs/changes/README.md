@@ -238,6 +238,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-277](CR-CRU-277-an-eda-perfboard-layout-is-gated-from-its-committed-results.md) | an EDA project's Perfboard Studio layout is gated from its committed results | feature | COMPLETED | 246 | 9 (0.5.0) |
 | [CR-CRU-278](CR-CRU-278-an-eda-project-declares-its-capabilities-and-each-tools-settings.md) | an EDA project declares its capabilities and each tool's settings | feature | COMPLETED | 245, 277 | 9 (0.5.0) |
 | [CR-CRU-248](CR-CRU-248-an-eda-projects-kicad-drc-runs-through-drc.md) | an EDA project's KiCad DRC and ERC run through drc and reach the board | feature | COMPLETED | 245, 278 | 9 (0.5.0) |
+| [CR-CRU-279](CR-CRU-279-an-eda-tools-declared-environment-survives-hermetic-runs.md) | an EDA tool's runs get the environment its tool table declares | feature | COMPLETED | 278, 248 | 9 (0.5.0) |
 
 ## Deferred — post-0.2.0
 
