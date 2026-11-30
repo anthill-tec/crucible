@@ -1011,7 +1011,7 @@ class EdaStatesItsStackOnEveryIngestTest(_ClientIngestCase):
         self.assert_the_run_states_the_eda_stack("pre-merge-gate")
 
     def test_a_check_compile_ingest_states_the_eda_stack_with_no_run_opened(self):
-        """eda `check` over one `[eda] erc` script whose ERC finds an error:
+        """eda `check` over one `[eda.skidl] scripts` script whose ERC finds an error:
         it opens no run and files one compile ingest, naming the eda stack
         and carrying no runId."""
         seed_eda_run(self.project_dir, "check")

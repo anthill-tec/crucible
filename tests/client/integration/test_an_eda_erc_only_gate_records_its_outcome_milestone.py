@@ -1,5 +1,6 @@
-"""An eda project that declares `[eda] erc` and no `[targets]` entry gates on
-its check alone, and that gate, run with `--agent`, records its outcome as
+"""An eda project that maps `netlist = "skidl"`, names its SKiDL scripts in
+`[eda.skidl] scripts` and declares no `[targets]` entry gates on its check
+alone, and that gate, run with `--agent`, records its outcome as
 the CR's `pre-merge-gate` milestone, as every gate that ran does.
 
 - A passing erc-only gate posts one `pre-merge-gate` milestone: outcome
@@ -36,6 +37,7 @@ from tests.client.eda_project_harness import (
     RecordingInterpreter,
     diagnostics,
     scratch,
+    skidl_tables,
 )
 from tests.client.real_board import RealBoard
 from tests.client.skidl_erc_interpreter import CLEAN, ONE_ERROR
@@ -128,7 +130,7 @@ class AnErcOnlyGateRecordsItsOutcomeMilestoneTest(unittest.TestCase):
         cls.project = EdaProject(cls, board=cls.board, project_key=cls.board.key)
         cls.project.declare_only_the_board()
         cls.project.write(ERC_SCRIPT, _REPLAYING_SCRIPT.format(capture=str(CLEAN)))
-        cls.project.declare(f'[eda]\nerc = ["{ERC_SCRIPT}"]')
+        cls.project.declare(skidl_tables(ERC_SCRIPT))
         cls.python = RecordingInterpreter(
             Path(scratch(cls, "eda-erc-only-gate-python-"), "bin", "python"))
         cls.cycle = finished_cycle(cls.board)

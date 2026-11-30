@@ -25,16 +25,18 @@ Subcommands:
                         entries' paths as one run, each eda-gate entry's
                         script as its own; refused when the project declares
                         no eda entry.
-  pre-merge-gate        The gate: its check stage first (the ERC over every
-                        `[eda] erc` script; a failure stops the gate there,
-                        --skip-check bypasses it), then, through the shared
-                        composition, one suite per eda entry. A project that
-                        declares `[eda] erc` and no eda entry gates on its
-                        check alone; one that declares neither (or skips the
-                        check of an erc-only project) is refused.
+  pre-merge-gate        The gate: its check stage first when the project
+                        maps `netlist = "skidl"` (the ERC over every
+                        `[eda.skidl] scripts` script; a failure stops the
+                        gate there, --skip-check bypasses it), then, through
+                        the shared composition, one suite per eda entry. A
+                        project that maps the netlist and declares no eda
+                        entry gates on its check alone; one that declares
+                        neither (or skips the check of a netlist-only
+                        project) is refused.
   auto-ingest           Ingest only: an already-produced reports dir's JUnit
                         is sent to the board, framework eda-pytest.
-  check                 Every `[eda] erc` SKiDL script run in its own
+  check                 Every `[eda.skidl] scripts` SKiDL script run in its own
                         directory, headless; a script fails on a non-zero
                         exit, an ERC summary stating errors, or no ERC
                         summary at all. With --agent each failing script is
@@ -77,8 +79,12 @@ The key:
 
 The interpreter, in this order:
   --python > $EDA_CRUCIBLE_PYTHON > crucible.toml `[eda] python` (relative to
-  the project dir) > <project-dir>/.venv/bin/python. With none it is refused,
-  naming every candidate: the client's own interpreter is never used. When
+  the project dir). With none it is refused, naming the three: no
+  interpreter is ever substituted, neither the project's .venv nor the
+  client's own. When the interpreter sits in a venv (the parent of its
+  unresolved directory holds pyvenv.cfg), every eda child runs with that
+  directory first on PATH; an interpreter in no venv leaves PATH as it is,
+  and --hermetic keeps it. When
   an "eda-pytest" entry runs, the chosen interpreter must import pytest,
   probed headless (QT_QPA_PLATFORM=offscreen, no DISPLAY, no
   WAYLAND_DISPLAY); when an "eda-gate" entry runs, it must import
@@ -96,13 +102,17 @@ The declaration (<project-dir>/crucible.toml):
   same key; its `script` names an existing .py file, relative to the project
   dir or absolute, and its `stream` is { codec = "crucible-events", path =
   "env:CRUCIBLE_STREAM" }; it refuses `paths`, `junit`, `console` and
-  `coverage`. An entry whose framework is "eda-perfboard" has the same key;
-  its `document` names an existing .perf file and its `results` a directory
-  that may not exist yet, each relative to the project dir or absolute, and
-  its optional `height_limit_mm` is a number above 0; it refuses `paths`,
-  `script`, `stream`, `junit`, `console` and `coverage`, and an "eda-pytest"
-  or "eda-gate" entry refuses its three fields. A tier verb runs an
-  "eda-perfboard" entry as `<interpreter> -m crucible_gate.perfboard ingest
+  `coverage`. Each `[[eda.perfboard.boards]]` board (named by
+  `layout = "perfboard"`) is one "eda-perfboard" entry keyed
+  `module/layout/<document stem>`; its `document` names an existing .perf
+  file and its `results` a directory that may not exist yet, each relative
+  to the project dir or absolute, and its optional `height_limit_mm` is a
+  number above 0; it refuses any other key, and an "eda-pytest" or
+  "eda-gate" entry refuses its three fields. Two boards whose documents
+  share a file name, or a board whose key is a `[targets]` key, are
+  refused naming both. A `[targets]` entry of framework "eda-perfboard" is
+  retired, refused naming `[[eda.perfboard.boards]]` and
+  `layout = "perfboard"`. A tier verb runs an "eda-perfboard" entry as `<interpreter> -m crucible_gate.perfboard ingest
   --document <document> --results <results> [--height-limit-mm N]` in the
   project dir, headless, its stream relayed as a gate script's is (framework
   "eda-perfboard"); `regression` files it as a run of its own under
@@ -116,6 +126,19 @@ The declaration (<project-dir>/crucible.toml):
   entry's script the same way. Any other field is ignored. An entry naming another stack's framework, or no framework
   (rust's), is skipped; a framework no stack reserves is refused. An absent
   file declares nothing; one that does not parse is refused.
+
+  `[eda.traits]` maps a capability to its tool, from the vocabulary
+  `netlist (skidl), layout (perfboard)`; an unknown capability or tool is
+  refused naming it. `layout = "perfboard"` names `[[eda.perfboard.boards]]`,
+  at least one board: the trait without a board, or a board without the
+  trait, is refused naming the other.
+  `netlist = "skidl"` names `[eda.skidl] scripts`, a non-empty list of
+  existing .py files, relative to the project dir or absolute: the trait
+  without the table, or the table without the trait, is refused naming the
+  other. `[eda]` accepts `python`, `traits`, `skidl` and `perfboard`,
+  `[eda.skidl]` accepts `scripts` and `[eda.perfboard]` accepts `boards`;
+  any other key is refused. The retired `[eda] erc` is
+  refused naming its new home.
 
 Project + Crucible endpoint:
   Posts to the first `[client] url` declared by the project's crucible.toml,
@@ -168,9 +191,6 @@ _REPORT_FILE_FIELDS = ("junit", "console", "coverage")
 # The fields an `eda-gate` entry refuses beside its own.
 _GATE_REFUSED_FIELDS = (*_PYTEST_ONLY_FIELDS, *_PERFBOARD_ONLY_FIELDS,
                         *_REPORT_FILE_FIELDS)
-# The fields an `eda-perfboard` entry refuses beside its own.
-_PERFBOARD_REFUSED_FIELDS = (*_PYTEST_ONLY_FIELDS, *_GATE_ONLY_FIELDS,
-                             *_REPORT_FILE_FIELDS)
 # The suffix of the document an `eda-perfboard` entry names.
 _PERFBOARD_DOCUMENT_SUFFIX = ".perf"
 # The stream an `eda-gate` entry declares, field by field.
@@ -211,11 +231,48 @@ _PYTHON_VAR = "EDA_CRUCIBLE_PYTHON"
 # The table and field a project declares its interpreter in.
 _EDA_TABLE = "eda"
 _PYTHON_FIELD = "python"
-_ERC_FIELD = "erc"
+# The capability map's sub-table, the SKiDL tool table and its one field,
+# and the Perfboard Studio tool table and its array of boards.
+_TRAITS_TABLE = "traits"
+_SKIDL_TABLE = "skidl"
+_SCRIPTS_FIELD = "scripts"
+_PERFBOARD_TABLE = "perfboard"
+_BOARDS_FIELD = "boards"
+# The capability that maps the netlist to its tool, and SKiDL, its one tool;
+# the capability that maps the layout to its tool, and Perfboard Studio.
+_NETLIST_CAPABILITY = "netlist"
+_SKIDL_TOOL = "skidl"
+_LAYOUT_CAPABILITY = "layout"
+_PERFBOARD_TOOL = "perfboard"
+#: The capability map's vocabulary: each capability this client honours and
+#: the tools it lists for it, in the order a refusal names them.
+CAPABILITIES = {_NETLIST_CAPABILITY: (_SKIDL_TOOL,),
+                _LAYOUT_CAPABILITY: (_PERFBOARD_TOOL,)}
+# The keys `[eda]`, `[eda.skidl]`, `[eda.perfboard]` and each board accept;
+# each refuses any other.
+_EDA_KEYS = (_PYTHON_FIELD, _TRAITS_TABLE, _SKIDL_TABLE, _PERFBOARD_TABLE)
+_SKIDL_KEYS = (_SCRIPTS_FIELD,)
+_PERFBOARD_KEYS = (_BOARDS_FIELD,)
+_BOARD_KEYS = _PERFBOARD_ONLY_FIELDS
+#: The tool table each capability -> tool pair names, the field it requires,
+#: and the keys it accepts.
+_NAMED_TABLES = {
+    (_NETLIST_CAPABILITY, _SKIDL_TOOL): (_SKIDL_TABLE, _SCRIPTS_FIELD,
+                                         _SKIDL_KEYS),
+    (_LAYOUT_CAPABILITY, _PERFBOARD_TOOL): (_PERFBOARD_TABLE, _BOARDS_FIELD,
+                                            _PERFBOARD_KEYS),
+}
+# How crucible.toml writes one board, and the tier and label prefix of the
+# entry each board runs as (`module/layout/<document stem>`).
+_BOARDS_ARRAY = f"[[{_EDA_TABLE}.{_PERFBOARD_TABLE}.{_BOARDS_FIELD}]]"
+_BOARD_TIER = "module"
+_BOARD_LABEL_PREFIX = "layout/"
+# `[eda]` fields this client no longer reads, each with its new home: the
+# tool table and field, and the trait that names that table.
+_RETIRED_FIELDS = {"erc": (_SKIDL_TABLE, _SCRIPTS_FIELD,
+                           (_NETLIST_CAPABILITY, _SKIDL_TOOL))}
 # The compile format a failing ERC script is filed in.
 _SKIDL_FORMAT = "skidl"
-# The fleet's warning for a check that had nothing to compile.
-_CHECK_COMPILED_NOTHING = "check-compiled-nothing"
 # SKiDL's ERC summary on stderr: a count line per kind, or the one line it
 # writes when ERC found neither. The netlist's own `INFO:` summary carries
 # no `ERC ` prefix and is never read.
@@ -225,8 +282,9 @@ _ERC_COUNT_LINE = re.compile(
 _ERC_CLEAN_LINE = re.compile(
     r"^ERC INFO: No errors or warnings found while running ERC\.\s*$",
     re.MULTILINE)
-# The project's own venv interpreter, relative to the project dir.
-_VENV_PYTHON = os.path.join(".venv", "bin", "python")
+# The file a venv's root holds: an interpreter whose directory's parent holds
+# it sits in a venv, and that directory comes first on every child's PATH.
+_VENV_MARKER = "pyvenv.cfg"
 # The frameworks other stacks reserve in the same `[targets.*]` table: an
 # entry naming one is another stack's, skipped rather than refused.
 _OTHER_STACKS_FRAMEWORKS = ("nextest", "surefire", "unittest", "pytest",
@@ -448,16 +506,16 @@ PerfboardLayout = collections.namedtuple(
 
 #: What a project's `crucible.toml` declares for this client: the file read,
 #: its eda entries in key order, and its `[eda] python` resolved against the
-#: project dir (None when it declares none), and its `[eda] erc` scripts
-#: (`ErcScript`s, empty when it declares none). A tier verb never runs the
-#: erc scripts.
-EdaDeclaration = collections.namedtuple("EdaDeclaration",
-                                        ("path", "entries", "python", "erc"),
-                                        defaults=((),))
+#: project dir (None when it declares none), and the `[eda.skidl] scripts`
+#: its `netlist = "skidl"` trait names (`SkidlScript`s, empty when it maps
+#: no netlist). A tier verb never runs the SKiDL scripts.
+EdaDeclaration = collections.namedtuple(
+    "EdaDeclaration", ("path", "entries", "python", "skidl"),
+    defaults=((),))
 
-#: One `[eda] erc` script: its path as `crucible.toml` declares it, and that
-#: path resolved against the project dir.
-ErcScript = collections.namedtuple("ErcScript", ("declared", "path"))
+#: One `[eda.skidl] scripts` script: its path as `crucible.toml` declares
+#: it, and that path resolved against the project dir.
+SkidlScript = collections.namedtuple("SkidlScript", ("declared", "path"))
 
 
 def _entry_tiers():
@@ -500,8 +558,10 @@ def _read_declaration(project_dir):
             if entry is not None:
                 entries.append(entry)
     python = _declared_python(parsed, project_dir, path)
-    return EdaDeclaration(path, tuple(entries), python,
-                          _declared_erc(parsed, project_dir, path))
+    skidl, boards = _declared_tools(parsed, project_dir, path)
+    _refuse_colliding_keys(targets, boards, path)
+    entries = sorted([*entries, *boards], key=lambda entry: entry.key)
+    return EdaDeclaration(path, tuple(entries), python, skidl)
 
 
 def _eda_entry(key, entry, project_dir, path):
@@ -512,13 +572,19 @@ def _eda_entry(key, entry, project_dir, path):
     framework = entry.get("framework") if isinstance(entry, dict) else None
     if framework is None or framework in _OTHER_STACKS_FRAMEWORKS:
         return None
-    if framework not in (EDA_FRAMEWORK, EDA_GATE_FRAMEWORK,
-                         EDA_PERFBOARD_FRAMEWORK):
+    if framework == EDA_PERFBOARD_FRAMEWORK:
+        raise _declaration_refused(
+            table, "framework", path,
+            f"declares framework = \"{EDA_PERFBOARD_FRAMEWORK}\", which is "
+            f"retired: declare the layout as a {_BOARDS_ARRAY} table, with "
+            f"{_trait(_LAYOUT_CAPABILITY, _PERFBOARD_TOOL)} in "
+            f"[{_EDA_TABLE}.{_TRAITS_TABLE}]")
+    if framework not in (EDA_FRAMEWORK, EDA_GATE_FRAMEWORK):
         raise _declaration_refused(
             table, "framework", path,
             f"declares framework = {framework!r}, which no stack reserves (an "
-            f"eda entry declares framework = \"{EDA_FRAMEWORK}\", "
-            f"\"{EDA_GATE_FRAMEWORK}\" or \"{EDA_PERFBOARD_FRAMEWORK}\")")
+            f"eda entry declares framework = \"{EDA_FRAMEWORK}\" or "
+            f"\"{EDA_GATE_FRAMEWORK}\")")
     tier, slash, label = key.partition("/")
     tiers = _entry_tiers()
     if tier not in tiers:
@@ -533,25 +599,24 @@ def _eda_entry(key, entry, project_dir, path):
             "`<tier>/<label>`, its label non-empty")
     if framework == EDA_GATE_FRAMEWORK:
         return _gate_entry(key, tier, label, entry, project_dir, path)
-    if framework == EDA_PERFBOARD_FRAMEWORK:
-        return _perfboard_entry(key, tier, label, entry, project_dir, path)
     return _pytest_entry(key, tier, label, entry, project_dir, path)
 
 
 def _pytest_entry(key, tier, label, entry, project_dir, path):
     """The `EdaEntry` of an `eda-pytest` entry, whose key is already read:
     its `paths` is a non-empty list of paths that exist under the project
-    dir, and a field only a gate or a perfboard entry takes is refused."""
+    dir, and a field only a gate entry or a board takes is refused."""
     table = f'[targets."{key}"]'
-    for fields, owner in ((_GATE_ONLY_FIELDS, EDA_GATE_FRAMEWORK),
-                          (_PERFBOARD_ONLY_FIELDS, EDA_PERFBOARD_FRAMEWORK)):
+    for fields, owner in ((_GATE_ONLY_FIELDS,
+                           f"an \"{EDA_GATE_FRAMEWORK}\" entry"),
+                          (_PERFBOARD_ONLY_FIELDS, f"a {_BOARDS_ARRAY} board")):
         for field in fields:
             if field in entry:
                 raise _declaration_refused(
                     table, field, path,
                     f"is declared beside framework = \"{EDA_FRAMEWORK}\", "
-                    f"which runs its paths and takes no {field} (only an "
-                    f"\"{owner}\" entry does)")
+                    f"which runs its paths and takes no {field} (only "
+                    f"{owner} does)")
     paths = entry.get("paths")
     if (not isinstance(paths, list) or not paths
             or not all(isinstance(item, str) for item in paths)):
@@ -607,27 +672,26 @@ def _gate_entry(key, tier, label, entry, project_dir, path):
     return EdaEntry(key, tier, label or None, (), EDA_GATE_FRAMEWORK, resolved)
 
 
-def _perfboard_entry(key, tier, label, entry, project_dir, path):
-    """The `EdaEntry` of an `eda-perfboard` entry, whose key is already read:
-    its `document` names an existing `.perf` file and its `results` a
-    directory (which may not exist yet, but is no other kind of file), each
-    relative to the project dir or absolute, and its optional
-    `height_limit_mm` is a finite positive number. A
-    field another eda framework takes, or a report-file field, is refused.
-    Nothing is created."""
-    table = f'[targets."{key}"]'
-    for field in _PERFBOARD_REFUSED_FIELDS:
-        if field in entry:
-            raise _declaration_refused(
-                table, field, path,
-                f"is declared beside framework = "
-                f"\"{EDA_PERFBOARD_FRAMEWORK}\", which gates one layout from "
-                f"its committed results and takes no {field}")
+def _board_entry(entry, project_dir, path):
+    """The `EdaEntry` of one `[[eda.perfboard.boards]]` board: an
+    `eda-perfboard` entry keyed `module/layout/<document stem>`. Its
+    `document` names an existing `.perf` file and its `results` a directory
+    (which may not exist yet, but is no other kind of file), each relative
+    to the project dir or absolute, and its optional `height_limit_mm` is a
+    finite positive number. A board is closed: a key it does not list is
+    refused. Nothing is created."""
+    table = _BOARDS_ARRAY
+    if not isinstance(entry, dict):
+        raise _declaration_refused(
+            table, None, path,
+            f"holds {entry!r}, which is not a table: each board is a "
+            f"{_BOARDS_ARRAY} table")
+    _refuse_unlisted_keys(entry, table, _BOARD_KEYS, path)
     document = entry.get("document")
     if not isinstance(document, str) or not document:
         raise _declaration_refused(
             table, "document", path,
-            f"is {document!r}: an \"{EDA_PERFBOARD_FRAMEWORK}\" entry names "
+            f"is {document!r}: a board names "
             f"the {_PERFBOARD_DOCUMENT_SUFFIX} document it gates, relative to "
             f"the project dir or absolute")
     resolved = os.path.join(project_dir, document)
@@ -641,7 +705,7 @@ def _perfboard_entry(key, tier, label, entry, project_dir, path):
     if not isinstance(results, str) or not results:
         raise _declaration_refused(
             table, "results", path,
-            f"is {results!r}: an \"{EDA_PERFBOARD_FRAMEWORK}\" entry names "
+            f"is {results!r}: a board names "
             f"the directory its results are captured to, relative to the "
             f"project dir or absolute")
     results_dir = os.path.join(project_dir, results)
@@ -649,7 +713,7 @@ def _perfboard_entry(key, tier, label, entry, project_dir, path):
         raise _declaration_refused(
             table, "results", path,
             f"names {results!r} ({results_dir}), which exists and is not a "
-            f"directory: an \"{EDA_PERFBOARD_FRAMEWORK}\" entry's results is "
+            f"directory: a board's results is "
             f"a directory, which may not exist yet")
     if "height_limit_mm" in entry:
         limit = entry["height_limit_mm"]
@@ -657,14 +721,16 @@ def _perfboard_entry(key, tier, label, entry, project_dir, path):
                 or not math.isfinite(limit) or not limit > 0):
             raise _declaration_refused(
                 table, "height_limit_mm", path,
-                f"is {limit!r}: an \"{EDA_PERFBOARD_FRAMEWORK}\" entry's "
+                f"is {limit!r}: a board's "
                 f"height limit is a finite number of millimetres above 0")
     layout = PerfboardLayout(
         os.path.abspath(resolved),
         os.path.abspath(results_dir),
         entry.get("height_limit_mm"))
-    return EdaEntry(key, tier, label or None, (), EDA_PERFBOARD_FRAMEWORK,
-                    None, layout)
+    label = _BOARD_LABEL_PREFIX + os.path.basename(document)[
+        :-len(_PERFBOARD_DOCUMENT_SUFFIX)]
+    return EdaEntry(f"{_BOARD_TIER}/{label}", _BOARD_TIER, label, (),
+                    EDA_PERFBOARD_FRAMEWORK, None, layout)
 
 
 def _declared_python(parsed, project_dir, path):
@@ -690,19 +756,176 @@ def _declared_python(parsed, project_dir, path):
     return python
 
 
-def _declared_erc(parsed, project_dir, path):
-    """`[eda] erc` as a tuple of `ErcScript`s, each declared path beside
-    its resolution against the project dir, or () when the project declares none. A value that is not a
-    non-empty list of existing `.py` files is refused. `[eda]` itself is
-    already known to be a table, when present (`_declared_python`)."""
+def _vocabulary():
+    """How a refusal names the capability map's vocabulary: each capability
+    followed by its tools in brackets, joined by `, `."""
+    return ", ".join(f"{capability} ({', '.join(tools)})"
+                     for capability, tools in CAPABILITIES.items())
+
+
+def _trait(capability, tool):
+    """How a refusal names a trait to add: `<capability> = "<tool>"`."""
+    return f'{capability} = "{tool}"'
+
+
+def _refuse_unlisted_keys(table, named, accepted, path):
+    """Refuse the first key of the closed `table` (written `named`) that
+    `accepted` does not list, naming the keys it accepts."""
+    for key in table:
+        if key not in accepted:
+            raise _declaration_refused(
+                named, key, path,
+                f"is not a key {named} accepts: it accepts "
+                f"{', '.join(accepted)}")
+
+
+def _declared_traits(table, path):
+    """`[eda.traits]` as `{capability: tool}` ({} when the project declares
+    none). A traits value that is not a table, a capability the vocabulary
+    does not list, and a tool its capability does not list are refused,
+    naming the vocabulary."""
+    named = f"[{_EDA_TABLE}.{_TRAITS_TABLE}]"
+    traits = table.get(_TRAITS_TABLE, {})
+    if not isinstance(traits, dict):
+        raise _declaration_refused(
+            named, None, path,
+            f"is {traits!r}, not a table: it maps a capability to its tool "
+            f"(the vocabulary is {_vocabulary()})")
+    for capability, tool in traits.items():
+        if capability not in CAPABILITIES:
+            raise _declaration_refused(
+                named, capability, path,
+                f"is not a capability this client honours: the vocabulary is "
+                f"{_vocabulary()}")
+        if not isinstance(tool, str) or tool not in CAPABILITIES[capability]:
+            raise _declaration_refused(
+                named, capability, path,
+                f"names {tool!r}, which is not one of its tools: the "
+                f"vocabulary is {_vocabulary()}")
+    return traits
+
+
+def _declared_tools(parsed, project_dir, path):
+    """`(skidl, boards)`: the `[eda.skidl] scripts` a `netlist = "skidl"`
+    trait names, as a tuple of `SkidlScript`s, each declared path beside its
+    resolution against the project dir (() when the project maps no
+    netlist), and the `EdaEntry` of each `[[eda.perfboard.boards]]` board a
+    `layout = "perfboard"` trait names (() when it maps no layout).
+
+    `[eda]`, `[eda.skidl]`, `[eda.perfboard]` and each board are closed, a
+    retired `[eda]` field is refused naming its new home, `[eda.traits]` is
+    read against the vocabulary, and a trait and its tool table agree: each
+    is refused without the other. A `scripts` that is not a non-empty list
+    of existing `.py` files, a board at fault, and two boards whose
+    documents share a file name are refused. `[eda]` itself is already known
+    to be a table, when present (`_declared_python`)."""
     table = parsed.get(_EDA_TABLE)
-    if not isinstance(table, dict) or _ERC_FIELD not in table:
-        return ()
-    named = f"[{_EDA_TABLE}]"
-    value = table[_ERC_FIELD]
+    if not isinstance(table, dict):
+        return (), ()
+    named_eda = f"[{_EDA_TABLE}]"
+    for field, (home, home_field, trait) in _RETIRED_FIELDS.items():
+        if field in table:
+            raise _declaration_refused(
+                named_eda, field, path,
+                f"is retired: declare its scripts in "
+                f"[{_EDA_TABLE}.{home}] {home_field}, with {_trait(*trait)} "
+                f"in [{_EDA_TABLE}.{_TRAITS_TABLE}]")
+    _refuse_unlisted_keys(table, named_eda, _EDA_KEYS, path)
+    traits = _declared_traits(table, path)
+    for pair, (name, field, keys) in _NAMED_TABLES.items():
+        _refuse_disagreement(table, traits, pair, (name, field, keys), path)
+    skidl = ()
+    if traits.get(_NETLIST_CAPABILITY) == _SKIDL_TOOL:
+        skidl = _skidl_scripts(table[_SKIDL_TABLE][_SCRIPTS_FIELD],
+                               project_dir, path)
+    boards = ()
+    if traits.get(_LAYOUT_CAPABILITY) == _PERFBOARD_TOOL:
+        boards = _boards(table[_PERFBOARD_TABLE][_BOARDS_FIELD], project_dir,
+                         path)
+    return skidl, boards
+
+
+def _refuse_disagreement(table, traits, pair, named_table, path):
+    """Refuse the tool table `[eda.<name>]` and the trait `pair` (`(capability,
+    tool)`) that names it when they disagree: a trait whose table is
+    missing, empty or without its required `field` (an array of boards
+    without a board), naming that key; a table no trait names, naming the
+    trait to add. `named_table` is `(name, field, keys)`: the table is
+    closed to any key `keys` does not list."""
+    capability, tool = pair
+    name, field, keys = named_table
+    named = f"[{_EDA_TABLE}.{name}]"
+    tool_table = table.get(name)
+    if tool_table is not None and not isinstance(tool_table, dict):
+        raise _declaration_refused(named, None, path, "is not a table")
+    if tool_table is not None:
+        _refuse_unlisted_keys(tool_table, named, keys, path)
+    if traits.get(capability) != tool:
+        if tool_table is not None:
+            raise _declaration_refused(
+                named, None, path,
+                f"is declared, but no trait names it: add "
+                f"{_trait(capability, tool)} to "
+                f"[{_EDA_TABLE}.{_TRAITS_TABLE}]")
+        return
+    if name == _PERFBOARD_TABLE:
+        if not tool_table or tool_table.get(field) == []:
+            raise _declaration_refused(
+                _BOARDS_ARRAY, None, path,
+                f"is not declared, but [{_EDA_TABLE}.{_TRAITS_TABLE}] maps "
+                f"{_trait(capability, tool)}, which needs at least one "
+                f"board: declare each board as a {_BOARDS_ARRAY} table")
+        return
+    if not tool_table or field not in tool_table:
+        raise _declaration_refused(
+            named, field, path,
+            f"is not declared, but [{_EDA_TABLE}.{_TRAITS_TABLE}] maps "
+            f"{_trait(capability, tool)}, which needs it: declare it there")
+
+
+def _boards(value, project_dir, path):
+    """The `EdaEntry` of each `[[eda.perfboard.boards]]` board; a value
+    that is not a list of tables, a board at fault, and two boards whose
+    documents share a file name (and so a key) are refused."""
     if not isinstance(value, list) or not value:
         raise _declaration_refused(
-            named, _ERC_FIELD, path,
+            _BOARDS_ARRAY, None, path,
+            f"is {value!r}: declare each board as a {_BOARDS_ARRAY} table")
+    boards = {}
+    for board in value:
+        entry = _board_entry(board, project_dir, path)
+        if entry.key in boards:
+            raise _declaration_refused(
+                _BOARDS_ARRAY, None, path,
+                f"holds two boards whose documents share a file name, "
+                f"{boards[entry.key][0]!r} and {board['document']!r}: "
+                f"each board's key is {_BOARD_TIER}/{_BOARD_LABEL_PREFIX}"
+                f"<document stem>, so rename one")
+        boards[entry.key] = (board["document"], entry)
+    return tuple(entry for _document, entry in boards.values())
+
+
+def _refuse_colliding_keys(targets, boards, path):
+    """Refuse a board whose key equals a `[targets]` key, naming both."""
+    if not isinstance(targets, dict):
+        return
+    for entry in boards:
+        if entry.key in targets:
+            raise _declaration_refused(
+                f'[targets."{entry.key}"]', None, path,
+                f"has the key of the {_BOARDS_ARRAY} board whose document "
+                f"is {entry.layout.document}, which runs as {entry.key}: "
+                f"rename the [targets] entry or the board's document")
+
+
+def _skidl_scripts(value, project_dir, path):
+    """`[eda.skidl] scripts` as a tuple of `SkidlScript`s; a value that is
+    not a non-empty list of existing `.py` files, each relative to the
+    project dir or absolute, is refused."""
+    named = f"[{_EDA_TABLE}.{_SKIDL_TABLE}]"
+    if not isinstance(value, list) or not value:
+        raise _declaration_refused(
+            named, _SCRIPTS_FIELD, path,
             f"is {value!r}: it is a non-empty list of SKiDL scripts, each a "
             f"{_GATE_SCRIPT_SUFFIX} file relative to the project dir or "
             f"absolute")
@@ -710,16 +933,16 @@ def _declared_erc(parsed, project_dir, path):
     for item in value:
         if not isinstance(item, str) or not item:
             raise _declaration_refused(
-                named, _ERC_FIELD, path,
+                named, _SCRIPTS_FIELD, path,
                 f"holds {item!r}, which is not a script's path")
         resolved = os.path.join(project_dir, item)
         if not (os.path.isfile(resolved)
                 and item.endswith(_GATE_SCRIPT_SUFFIX)):
             raise _declaration_refused(
-                named, _ERC_FIELD, path,
+                named, _SCRIPTS_FIELD, path,
                 f"names {item!r} ({resolved}), which is not an existing "
                 f"{_GATE_SCRIPT_SUFFIX} file")
-        scripts.append(ErcScript(item, resolved))
+        scripts.append(SkidlScript(item, resolved))
     return tuple(scripts)
 
 
@@ -748,16 +971,20 @@ class _NoEdaEntry(_axi().TierRunUndeclared):
     its detail, and it carries every field the shared refusal carries.
 
     `skipped_check` is a gate whose `--skip-check` removed its only stage
-    (the project declares `[eda] erc` and no eda entry): its words say so."""
+    (the project maps `netlist = "skidl"` and declares no eda entry): its
+    words say so. `gate` is a gate on a project with neither: its words also
+    name the capability that would give it a check stage, and
+    `--skip-check`."""
 
-    def __init__(self, verb, declaration, skipped_check=False):
+    def __init__(self, verb, declaration, skipped_check=False, gate=False):
         declare = (f'declare one: [targets."<tier>"] (or '
                    f'[targets."<tier>/<label>"]) with framework = '
                    f'"{EDA_FRAMEWORK}" and paths = ["<path>", …], in '
                    f"{declaration.path}")
         if skipped_check:
             detail = (f"{declaration.path} declares no eda entry, so the "
-                      f"ERC check over [{_EDA_TABLE}] {_ERC_FIELD} is "
+                      f"ERC check over [{_EDA_TABLE}.{_SKIDL_TABLE}] "
+                      f"{_SCRIPTS_FIELD} is "
                       f"{verb}'s only stage, and --skip-check skipped it: "
                       f"nothing is left to gate; nothing was run")
             help_steps = [f"re-run {verb} without --skip-check to gate on "
@@ -766,6 +993,19 @@ class _NoEdaEntry(_axi().TierRunUndeclared):
             detail = (f"{declaration.path} declares no eda entry, so "
                       f"{verb} has nothing to run; nothing was run")
             help_steps = [declare, "status"]
+            if gate:
+                trait = _trait(_NETLIST_CAPABILITY, _SKIDL_TOOL)
+                detail = (f"{declaration.path} declares no eda entry and maps "
+                          f"no {_NETLIST_CAPABILITY} in "
+                          f"[{_EDA_TABLE}.{_TRAITS_TABLE}], so {verb} has "
+                          f"no suite and no check stage (the stage "
+                          f"--skip-check skips); nothing was run")
+                help_steps = [
+                    declare,
+                    f"or map {trait} in [{_EDA_TABLE}.{_TRAITS_TABLE}] with "
+                    f"[{_EDA_TABLE}.{_SKIDL_TABLE}] {_SCRIPTS_FIELD} to gate "
+                    f"on the ERC check (run without --skip-check)",
+                    "status"]
         Exception.__init__(self, detail)
         self.tier = verb
         self.declared = []
@@ -777,21 +1017,28 @@ class _NoEdaEntry(_axi().TierRunUndeclared):
 # ── the interpreter: the project's, never this client's own ────────────────
 
 
-def _headless_env():
-    """This process's environment made headless for a child that runs
-    project code: `QT_QPA_PLATFORM=offscreen`, no `DISPLAY`, no
-    `WAYLAND_DISPLAY`."""
+def _headless_env(python):
+    """The environment of every eda child run by `python`: this process's,
+    made headless (`QT_QPA_PLATFORM=offscreen`, no `DISPLAY`, no
+    `WAYLAND_DISPLAY`) and, when `python` sits in a venv (the parent of its
+    unresolved directory holds `pyvenv.cfg`), with that directory first on
+    `PATH`. An interpreter in no venv leaves `PATH` as it is."""
     env = dict(os.environ)
     env.update(_HEADLESS_SET)
     for name in _HEADLESS_UNSET:
         env.pop(name, None)
+    bin_dir = os.path.dirname(os.path.abspath(str(python)))
+    if os.path.isfile(os.path.join(os.path.dirname(bin_dir), _VENV_MARKER)):
+        path = env.get("PATH")
+        env["PATH"] = bin_dir + os.pathsep + path if path else bin_dir
     return env
 
 
-def _resolve_python(args, project_dir, declaration):
-    """--python > $EDA_CRUCIBLE_PYTHON > `[eda] python` > the project's
-    `.venv/bin/python`, or None when none of them names an interpreter. The
-    client's own interpreter is never a candidate."""
+def _resolve_python(args, declaration):
+    """--python > $EDA_CRUCIBLE_PYTHON > `[eda] python`, or None when none
+    of them names an interpreter. No interpreter is ever substituted: not
+    the project's venv, not the client's own (`[eda] python` was resolved
+    against the project dir already)."""
     flag = getattr(args, "python", None)
     if flag:
         return os.path.abspath(flag)
@@ -800,30 +1047,39 @@ def _resolve_python(args, project_dir, declaration):
         return os.path.abspath(from_env)
     if declaration.python:
         return declaration.python
-    venv = os.path.join(project_dir, _VENV_PYTHON)
-    if os.path.exists(venv):
-        return venv
     return None
 
 
+class _NoInterpreter(_axi().DeclarationRefused):
+    """The shared declaration-refused hard stop, for a project that names no
+    interpreter by any of the three sources: raised before anything is
+    spawned or posted, so `run_verb` writes the refusal and a gate refused
+    this way records nothing. Its words name the three sources."""
+
+    def __init__(self, declaration):
+        super().__init__(
+            f"no interpreter resolves for this project: no --python was "
+            f"given, {_PYTHON_VAR} is unset, and {declaration.path} "
+            f"declares no [{_EDA_TABLE}] {_PYTHON_FIELD}; no interpreter "
+            f"is ever substituted, and this client never runs a "
+            f"project's tests in its own interpreter; nothing was run",
+            [f"name the project's interpreter with --python <path>, "
+             f"{_PYTHON_VAR}=<path> or [{_EDA_TABLE}] {_PYTHON_FIELD} = "
+             f"\"<path>\" in {declaration.path}"])
+
+
 def _interpreter_refusal(python, project_dir, declaration, needs_pytest=True):
-    """`(error, help)` when `python` cannot run the project's pytest — none
-    resolved, it cannot import pytest, or its probe did not answer in time —
-    else None. The probe runs headless, in the project dir, and only when
-    `needs_pytest` (an `eda-pytest` entry runs)."""
+    """`(error, help)` when `python` cannot run the project's pytest — it
+    cannot import pytest, or its probe did not answer in time — else None.
+    With no interpreter resolved it raises the `_NoInterpreter` hard stop
+    instead, so nothing is posted. The probe runs headless, in the project
+    dir, and only when `needs_pytest` (an `eda-pytest` entry runs)."""
     if python is None:
-        venv = os.path.join(project_dir, _VENV_PYTHON)
-        return ((f"no interpreter resolves for this project: no --python was "
-                 f"given, {_PYTHON_VAR} is unset, {declaration.path} declares "
-                 f"no [{_EDA_TABLE}] {_PYTHON_FIELD}, and {venv} does not "
-                 f"exist; this client never runs a project's tests in its own "
-                 f"interpreter; nothing was run"),
-                [f"name the project's interpreter with --python <path>, "
-                 f"{_PYTHON_VAR}=<path> or [{_EDA_TABLE}] {_PYTHON_FIELD} = "
-                 f"\"<path>\" in {declaration.path}, or create {venv}"])
+        raise _NoInterpreter(declaration)
     if not needs_pytest:
         return None
-    importable = _axi().pytest_importable(python, project_dir, env=_headless_env())
+    importable = _axi().pytest_importable(python, project_dir,
+                                          env=_headless_env(python))
     if importable is None:
         return ((f"the interpreter {python} did not answer whether it can "
                  f"import pytest within {_axi().pytest_probe_timeout()}s; "
@@ -837,10 +1093,10 @@ def _interpreter_refusal(python, project_dir, declaration, needs_pytest=True):
     return None
 
 
-def _refuse(verb, project_dir, agent, error, help_steps, warnings=()):
+def _refuse(verb, project_dir, agent, error, help_steps):
     """ONE ok:false envelope for a run refused before anything ran; exit 1."""
     _emit_axi(verb, False, {"error": error, "help": list(help_steps)},
-              _axi_context(project_dir, agent_id=agent), list(warnings),
+              _axi_context(project_dir, agent_id=agent), [],
               f"[crucible] ERROR: {error}")
     return 1
 
@@ -863,7 +1119,7 @@ def _resolved_python(verb, args, needs_pytest=True):
     project_dir = _resolve_project_dir(args.project_dir)
     declaration = _declaration(args)
     _refuse_unattributed(args, project_dir, agent)
-    python = _resolve_python(args, project_dir, declaration)
+    python = _resolve_python(args, declaration)
     refused = _interpreter_refusal(python, project_dir, declaration,
                                    needs_pytest)
     if refused is not None:
@@ -893,10 +1149,10 @@ _PytestRun = collections.namedtuple(
     defaults=(None, None))
 
 
-def _pytest_env():
-    """The environment of a pytest child: headless, and told its terminal is
-    `EDA_PYTEST_COLUMNS` wide."""
-    env = _headless_env()
+def _pytest_env(python):
+    """The environment of a pytest child run by `python`: `_headless_env`'s,
+    and told its terminal is `EDA_PYTEST_COLUMNS` wide."""
+    env = _headless_env(python)
     env["COLUMNS"] = str(EDA_PYTEST_COLUMNS)
     return env
 
@@ -922,7 +1178,7 @@ def _run_setting(verb, args, needs_pytest=True):
     os.makedirs(reports_dir, exist_ok=True)
     setting = _RunSetting(
         project_dir=project_dir, project_key=project_key, agent=agent,
-        python=python, env=_pytest_env(), reports_dir=reports_dir,
+        python=python, env=_pytest_env(python), reports_dir=reports_dir,
         context=context, release=release, log=getattr(args, "log", None),
         hermetic=bool(getattr(args, "hermetic", False)))
     return setting, list(preflight), None
@@ -1113,7 +1369,7 @@ def _gate_helper(python, project_dir):
     `sitecustomize` or a `.pth` that prints) is not read as its answer."""
     try:
         probe = subprocess.run([python, "-c", _GATE_PROBE], cwd=project_dir,
-                               env=_headless_env(), capture_output=True,
+                               env=_headless_env(python), capture_output=True,
                                text=True, check=False,
                                timeout=_GATE_PROBE_TIMEOUT_S)
     except subprocess.TimeoutExpired:
@@ -1196,7 +1452,7 @@ def _perfboard_module_missing(python, project_dir):
     timeout), or None when it can."""
     try:
         probe = subprocess.run([python, "-c", _PERFBOARD_PROBE],
-                               cwd=project_dir, env=_headless_env(),
+                               cwd=project_dir, env=_headless_env(python),
                                capture_output=True, text=True, check=False,
                                timeout=_GATE_PROBE_TIMEOUT_S)
     except subprocess.TimeoutExpired:
@@ -1373,7 +1629,7 @@ def _run_gate(verb, setting, gate, entry, tier):
         context=setting.context, release=setting.release,
         framework=launch.framework)
     warnings = list(warnings)
-    env = _headless_env()
+    env = _headless_env(setting.python)
     relay = narrator = None
     if run_id:
         env[_GATE_STREAM_VAR] = stream_path
@@ -1663,13 +1919,14 @@ def cmd_pre_merge_gate(args):
     and the board are checked when one is an `eda-gate` or `eda-perfboard`
     entry. There is no whole-suite run.
 
-    Its check stage comes first, on every gate, scoped or not
-    (`_check_stage`): a failing ERC stops the gate there, and a check with
-    nothing to check rides its `check-compiled-nothing` into the gate's
-    envelope; under `--hermetic` its ERC scripts run inside the hermetic
-    wrap. A project that declares `[eda] erc` and no eda entry gates on its
-    check alone; one that declares neither, or an erc-only one whose
-    `--skip-check` skipped its only stage, is refused, recording nothing."""
+    Its check stage comes first, on every gate, scoped or not, when the
+    project maps `netlist = "skidl"` (`_check_stage`): a failing ERC stops
+    the gate there; under `--hermetic` its ERC scripts run inside the
+    hermetic wrap. A project that maps no netlist has no check stage, and
+    nothing is said of it. A project that maps the netlist and declares no
+    eda entry gates on its check alone; one that declares neither, or a
+    netlist-only one whose `--skip-check` skipped its only stage, is
+    refused, recording nothing."""
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)))
@@ -1678,9 +1935,11 @@ def cmd_pre_merge_gate(args):
     project_dir = _resolve_project_dir(args.project_dir)
     declaration = _declaration(args)
     skip_check = bool(getattr(args, "skip_check", False))
-    if not declaration.entries and (skip_check or not declaration.erc):
+    checks = bool(declaration.skidl)
+    if not declaration.entries and (skip_check or not checks):
         raise _NoEdaEntry(verb, declaration,
-                          skipped_check=skip_check and bool(declaration.erc))
+                          skipped_check=skip_check and checks,
+                          gate=not checks)
     entries = {entry.key: entry for entry in declaration.entries}
     named = _axi().scoped_gate_targets(args)
     in_scope = [
@@ -1690,12 +1949,12 @@ def cmd_pre_merge_gate(args):
         if suite.gated and suite.target in entries
         and (named is None or suite.target in named)]
     check_warnings = []
-    if not skip_check:
+    if checks and not skip_check:
         check_warnings, stopped = _check_stage(verb, args, project_dir, agent)
         if stopped is not None:
             return stopped
     if not declaration.entries:
-        # An erc-only project: its passing check is the gate's verdict, and
+        # A netlist-only project: its passing check is the gate's verdict, and
         # its next step is the one every passing gate names.
         _emit_axi(verb, True,
                   {"stage": "check",
@@ -1736,15 +1995,13 @@ def _check_stage(verb, args, project_dir, agent):
     """The gate's check stage: `_check_step` under the gate's attribution,
     before any suite. Returns `(warnings, None)` when the gate goes on, the
     warnings to ride its envelope; or `([], exit)` once the stop was
-    written: an interpreter that cannot run the scripts is refused, and a
-    failing ERC stops the gate at `stage: check` with the shared step-abort
-    help and warning, no tier run opened and no pytest run."""
+    written: a failing ERC stops the gate at `stage: check` with the shared
+    step-abort help and warning, no tier run opened and no pytest run. With
+    no interpreter, `_check_step` raises the hard stop, recording nothing."""
     # The check files from its first failing script, so an unattributed
     # gate is refused before any script runs.
     _refuse_unattributed(args, project_dir, agent)
     state = _check_step(args, agent)
-    if state["refused"] is not None:
-        return [], _refuse(verb, project_dir, agent, *state["refused"])
     if state["ok"]:
         return state["warnings"], None
     print("[crucible] pre-merge gate FAILED at the ERC check stage — "
@@ -1842,15 +2099,24 @@ def _file_erc_failure(project_key, agent, context, stderr, why):
 
 
 def cmd_check(args):
-    """SKiDL ERC over every `[eda] erc` script (`_check_step`), stated in
-    one envelope. With `--agent`, each failing script is filed as a `skidl`
-    compile run; a clean check files nothing. With no `[eda] erc` it passes,
-    carrying `check-compiled-nothing`. The interpreter is never probed for
+    """SKiDL ERC over every `[eda.skidl] scripts` script (`_check_step`),
+    stated in one envelope. With `--agent`, each failing script is filed as
+    a `skidl` compile run; a clean check files nothing. A project that maps
+    no `netlist = "skidl"` in `[eda.traits]` is refused at the declaration,
+    before anything is posted. The interpreter is never probed for
     pytest."""
     verb = "check"
     agent = getattr(args, "agent", None) or None
     project_dir = _resolve_project_dir(args.project_dir)
     project_key = _project_key(project_dir)
+    declaration = _declaration(args)
+    if not declaration.skidl:
+        raise _declaration_refused(
+            f"[{_EDA_TABLE}.{_TRAITS_TABLE}]", _NETLIST_CAPABILITY,
+            declaration.path,
+            f"is not mapped, so {verb} has no SKiDL script to run: map "
+            f"{_trait(_NETLIST_CAPABILITY, _SKIDL_TOOL)} there and name the "
+            f"scripts in [{_EDA_TABLE}.{_SKIDL_TABLE}] {_SCRIPTS_FIELD}")
     cycle_id = getattr(args, "cycle", None)
     context = _axi().cycle_context(_axi().run_context(), cycle_id)
     # A filing verb's attribution is settled first, as on every fleet
@@ -1860,18 +2126,13 @@ def cmd_check(args):
     preflight = _axi().preflight_cycle_warnings(
         _get, project_key, agent, cycle_id=cycle_id, context=context)
     state = _check_step(args, agent)
-    if state["refused"] is not None:
-        return _refuse(verb, project_dir, agent, *state["refused"],
-                       warnings=preflight)
     ok = state["ok"]
     fields = {"erc": state["erc"],
               "help": list(_CHECK_PASSED_HELP if ok else _CHECK_FAILED_HELP)}
     if state["error"]:
         fields["error"] = state["error"]
-    legacy = (f"{verb}: ok=True — nothing to check" if not state["erc"]
-              else f"{verb}: ok={ok}")
     _emit_axi(verb, ok, fields, _axi_context(project_dir, agent_id=agent),
-              [*preflight, *state["warnings"]], legacy)
+              [*preflight, *state["warnings"]], f"{verb}: ok={ok}")
     return 0 if ok else 1
 
 
@@ -1888,7 +2149,8 @@ def _run_erc_script(interpreter, script, project_dir, hermetic):
     `CompletedProcess`, whose `stdout` is the script's stderr."""
     cmd = [interpreter, script.path]
     with (_axi().abandon_trap(script.path),
-          _axi().hermetic_wrap(cmd, _headless_env(), enabled=hermetic,
+          _axi().hermetic_wrap(cmd, _headless_env(interpreter),
+                               enabled=hermetic,
                                project_dir=project_dir) as wrapped):
         return _axi().run_streamed(wrapped.cmd, os.path.dirname(script.path),
                                    wrapped.env, None, capture=True,
@@ -1898,41 +2160,29 @@ def _run_erc_script(interpreter, script, project_dir, hermetic):
 def _check_step(args, agent):
     """The check itself, in the step form that never emits, so each verb that
     runs it (`check`, and the gate's first stage) owns its one envelope.
-    Every `[eda] erc` script runs as `<interpreter> <script>` in its own
+    Every `[eda.skidl] scripts` script runs as `<interpreter> <script>` in its own
     directory, headless and otherwise in the caller's environment (inside
     the hermetic wrap under a `--hermetic` gate; `_run_erc_script`), every
     script run even after one fails; each verdict is read from its exit and
     its ERC summary (`_erc_failure`), and with `agent` each failing script is
-    filed as a `skidl` compile run. Returns `{ok, erc, error, warnings,
-    refused}`: `refused` is the `(error, help)` of an interpreter that cannot
-    run the scripts, else None; with no `[eda] erc` nothing runs, the check
-    passes and `warnings` carries `check-compiled-nothing`."""
+    filed as a `skidl` compile run. Returns `{ok, erc, error, warnings}`.
+    With no interpreter it raises the `_NoInterpreter` hard stop before any
+    script runs; the interpreter is never probed for pytest. Each caller
+    runs it only on a project that maps `netlist = "skidl"`, so there is
+    always a script to run."""
     project_dir = _resolve_project_dir(args.project_dir)
     declaration = _declaration(args)
     project_key = _project_key(project_dir)
     context = _axi().cycle_context(_axi().run_context(),
                                    getattr(args, "cycle", None))
-    state = {"ok": True, "erc": [], "error": None, "warnings": [],
-             "refused": None}
-    if not declaration.erc:
-        detail = (f"nothing to check: {declaration.path} declares no "
-                  f"`[{_EDA_TABLE}] {_ERC_FIELD}`; name the SKiDL scripts to "
-                  f"run there")
-        print(f"[crucible] ERC skipped — {detail}", file=sys.stderr)
-        state["warnings"].append({"code": _CHECK_COMPILED_NOTHING,
-                                  "detail": detail})
-        return state
-    python = _resolve_python(args, project_dir, declaration)
-    refused = _interpreter_refusal(python, project_dir, declaration,
-                                   needs_pytest=False)
-    if refused is not None:
-        state.update(ok=False, refused=refused)
-        return state
-    # An interpreter resolved: with none, `_interpreter_refusal` refused.
+    state = {"ok": True, "erc": [], "error": None, "warnings": []}
+    python = _resolve_python(args, declaration)
+    if python is None:
+        raise _NoInterpreter(declaration)
     interpreter = str(python)
     hermetic = bool(getattr(args, "hermetic", False))
     erc, failures = [], []
-    for script in declaration.erc:
+    for script in declaration.skidl:
         print(f"[crucible] running: ERC {script.declared}", file=sys.stderr)
         result = _run_erc_script(interpreter, script, project_dir, hermetic)
         stderr = result.stdout or ""
@@ -2218,9 +2468,10 @@ _CLI_DESCRIPTION = (
     "Tool-specific (pytest over EDA gates), never project-specific: the project "
     "path is parameterizable. Run `<verb> --help` for a verb's own flags.\n\n"
     "The interpreter is the project's: --python, else EDA_CRUCIBLE_PYTHON, else "
-    "crucible.toml [eda] python, else <project-dir>/.venv/bin/python; with none "
-    "the run is refused. An eda-pytest entry's run needs it to import "
-    "pytest; check runs the [eda] erc scripts in it and never probes for "
+    "crucible.toml [eda] python; with none the run is refused, and no "
+    "interpreter is ever substituted. When it sits in a venv, its bin/ comes "
+    "first on every eda child's PATH. An eda-pytest entry's run needs it to import "
+    "pytest; check runs the [eda.skidl] scripts in it and never probes for "
     "pytest.\n\n"
     + _axi().BOARD_CONFIGURATION_HELP
 )
@@ -2248,7 +2499,7 @@ def _add_python_arg(p):
     p.add_argument("--python",
                    help="The project's interpreter (default: "
                         "$EDA_CRUCIBLE_PYTHON, else crucible.toml [eda] "
-                        "python, else <project-dir>/.venv/bin/python). An "
+                        "python; never substituted). An "
                         "eda-pytest entry's run needs it to import pytest. "
                         "The client's own interpreter is never used.")
 
@@ -2329,7 +2580,9 @@ def _add_lifecycle_verbs(sub):
 
     c = sub.add_parser(
         "check",
-        help="SKiDL ERC: every [eda] erc script run in its own directory, "
+        help="SKiDL ERC: every [eda.skidl] scripts script run in its own "
+             "directory (refused unless [eda.traits] maps netlist = "
+             "\"skidl\"), "
              "headless; a non-zero exit, an ERC summary stating errors or no "
              "ERC summary fails it. Warnings never do.")
     c.add_argument("--agent",
@@ -2381,10 +2634,12 @@ def _add_gate_verbs(sub):
     entry, its outcome the gate's milestone."""
     g = sub.add_parser("pre-merge-gate",
                        help=("ORCHESTRATOR pre-merge gate: the ERC check over "
-                             "every [eda] erc script first (a failure stops "
-                             "the gate), then one suite per eda entry (e2e "
-                             "entries listed and excluded); a project with "
-                             "[eda] erc and no eda entry gates on its check "
+                             "every [eda.skidl] scripts script first, when "
+                             "[eda.traits] maps netlist = \"skidl\" (a "
+                             "failure stops the gate), then one suite per eda "
+                             "entry (e2e entries listed and excluded); a "
+                             "project mapping the netlist with no eda entry "
+                             "gates on its check "
                              "alone. Its outcome is posted as the "
                              "pre-merge-gate milestone."))
     _add_run_args(g)
@@ -2394,7 +2649,7 @@ def _add_gate_verbs(sub):
     _axi().add_gate_suites_arg(g)
     g.add_argument("--skip-check", action="store_true",
                    help=("--skip-check: skip the gate's first stage, the ERC "
-                         "check over every [eda] erc script"))
+                         "check over every [eda.skidl] scripts script"))
     _add_project_dir_arg(g)
     _axi().add_hermetic_arg(g)
     g.set_defaults(func=cmd_pre_merge_gate)

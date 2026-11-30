@@ -32,27 +32,41 @@ missing `stream`, or one with another codec or path; `paths`, `junit`,
 `console` or `coverage` beside `eda-gate`; and `script` or `stream` beside
 `eda-pytest`.
 
-An eda project may declare `[eda] erc`, a non-empty list of SKiDL scripts,
-each naming an existing `.py` file relative to the project dir or absolute.
-A valid one is read beside the entries (a tier verb runs as before, and runs
-no script); an empty list, a non-list, a non-string item, a missing path, a
-directory or a file that is not `.py` is refused through the `unit` tier verb
-before any POST, naming `[eda] erc` and the file.
+An eda project may map `netlist = "skidl"` in `[eda.traits]` and name its
+SKiDL scripts in `[eda.skidl] scripts`, a non-empty list, each naming an
+existing `.py` file relative to the project dir or absolute. A valid pair is
+read beside the entries (a tier verb runs as before, and runs no script); a
+`scripts` that is an empty list, a non-list, holds a non-string item, a
+missing path, a directory or a file that is not `.py` is refused through the
+`unit` tier verb before any POST, naming `[eda.skidl] scripts` and the file.
+So is, naming the file and the field: an unknown capability (naming the
+vocabulary), `netlist = "skidl"` with no `[eda.skidl]` (naming its
+`scripts`), `[eda.skidl]` with no trait (naming `netlist = "skidl"`), a key
+`[eda]` does not list (naming the keys it accepts), and the retired
+`[eda] erc` (naming `[eda.skidl] scripts` and `netlist = "skidl"`). The gate
+on a project with no traits and no entries is refused naming the eda
+entries, `[eda.traits]` and `--skip-check`.
 
-An eda entry may instead name the framework "eda-perfboard": its `document`
-names an existing `.perf` file and its `results` a directory that may not
-exist yet, each relative to the project dir or absolute, and it may carry a
-finite positive `height_limit_mm`. Such an entry is read beside the others (a
-tier verb over another tier runs as before, no results directory is made and
-an existing one is left as it was); refused through `regression` before any
-POST, naming the table, the field and the file: a missing `document` or
+A Perfboard Studio layout is declared as a board: `layout = "perfboard"` in
+`[eda.traits]` and a `[[eda.perfboard.boards]]` table whose `document` names
+an existing `.perf` file and whose `results` names a directory that may not
+exist yet, each relative to the project dir or absolute, with an optional
+finite positive `height_limit_mm`; it declares the `module/layout/<document
+stem>` entry. Such a board is read beside the entries (a tier verb over
+another tier runs as before, no results directory is made and an existing one
+is left as it was); refused through `regression` before any POST, naming
+`[[eda.perfboard.boards]]`, the field and the file: a missing `document` or
 `results`; a `document` that does not exist, is a directory or is not
 `.perf`; a `results` that is not a path, or names an existing file inside or
 outside the project; a zero, negative, infinite, NaN or non-numeric
-`height_limit_mm`; `paths`, `stream`,
-`script`, `junit`, `console` or `coverage` beside `eda-perfboard`; and
-`document`, `results` or `height_limit_mm` beside `eda-pytest` or
-`eda-gate`.
+`height_limit_mm`; a key a board does not list (`paths`, `stream`, `script`,
+`junit`, `console`, `coverage`, `headless`, `env`, `netlists`), naming the
+keys it accepts; and `document`, `results` or `height_limit_mm` beside
+`eda-pytest` or `eda-gate`. Through `unit`, before any POST: an unknown
+layout tool, the trait with no board, a board with no trait, two documents
+sharing a file name, a board key equal to a `[targets]` key, and the retired
+`[targets.*]` framework `eda-perfboard` (naming `[[eda.perfboard.boards]]`
+and `layout = "perfboard"`).
 
 The faults are driven through `regression`, which reads every eda entry, so
 the refusal cannot depend on which tier the fault sits in.
@@ -67,6 +81,7 @@ Invocation:
         --tests tests.client.integration.test_an_eda_declaration_is_read_or_refused
 """
 
+import json
 import os
 import shutil
 import tempfile
@@ -196,6 +211,10 @@ class ATierWithNoEdaEntryIsRefusedTest(_Declaration):
         words = said(axi)
         self.assertIn("[targets.", words, diagnostics(result))
         self.assertIn(FRAMEWORK, words, diagnostics(result))
+        self.assertIn("[eda.traits]", words,
+                      f"the refusal names where a capability goes; {diagnostics(result)}")
+        self.assertIn("--skip-check", words,
+                      f"the refusal names --skip-check; {diagnostics(result)}")
 
     def test_an_absent_crucible_toml_declares_nothing(self):
         # With no project file the board comes from an install of this test's
@@ -456,33 +475,37 @@ class AFaultyEdaGateDeclarationIsRefusedTest(_Declaration):
                      why="an eda-pytest entry carries stream")
 
 
-# The SKiDL script a test's `[eda] erc` names, relative to the project dir, and
-# the text it holds (never run by a tier verb).
+# The SKiDL script a test's `[eda.skidl] scripts` names, relative to the
+# project dir, and the text it holds (never run by a tier verb).
 ERC_SCRIPT = "controller-board/board.py"
 ERC_SCRIPT_TEXT = "from skidl import ERC\nERC()\n"
+#: The trait that maps the netlist to SKiDL.
+NETLIST_SKIDL = '[eda.traits]\nnetlist = "skidl"\n'
 
 
 class _ErcDeclaration(_Declaration):
-    """A scratch copy holding the SKiDL script `[eda] erc` names."""
+    """A scratch copy holding the SKiDL script `[eda.skidl] scripts` names."""
 
     def setUp(self):
         super().setUp()
         self.script = self.project.write(ERC_SCRIPT, ERC_SCRIPT_TEXT)
 
-    def declare_erc(self, value):
-        """Declare `[eda] erc = <value>` (a TOML value) in the copy."""
-        self.project.declare(f"[eda]\nerc = {value}\n")
+    def declare_scripts(self, value):
+        """Map `netlist = "skidl"` and declare `[eda.skidl] scripts = <value>`
+        (a TOML value) in the copy."""
+        self.project.declare(f"{NETLIST_SKIDL}\n[eda.skidl]\nscripts = {value}\n")
 
 
 class AValidEdaErcIsReadTest(_ErcDeclaration):
-    """A valid `[eda] erc` is read with the rest of the declaration: the
-    `unit` tier verb runs its own entry as before, and runs no ERC script."""
+    """A valid `netlist = "skidl"` and `[eda.skidl] scripts` are read with
+    the rest of the declaration: the `unit` tier verb runs its own entry as
+    before, and runs no ERC script."""
 
     def assert_unit_runs_as_before(self, why):
         result = self.drive("unit")
         where = f"{why}; {diagnostics(result)}"
         self.assertNotIn(DECLARATION_REFUSED_CODE, result.stderr + result.stdout,
-                         f"[eda] erc is not refused; {where}")
+                         f"the skidl declaration is not refused; {where}")
         axi = envelope(result.stdout)
         self.assertIsNotNone(axi, f"one TOON envelope on stdout; {where}")
         self.assertEqual((axi or {}).get("verb"), "unit", where)
@@ -494,78 +517,132 @@ class AValidEdaErcIsReadTest(_ErcDeclaration):
                     if any("board.py" in str(arg) for arg in c["argv"])]
         self.assertEqual(erc_runs, [], f"a tier verb runs no ERC script; {where}")
 
-    def test_an_erc_naming_its_script_relative_to_the_project_is_read(self):
-        self.declare_erc(f'["{ERC_SCRIPT}"]')
+    def test_scripts_naming_a_script_relative_to_the_project_are_read(self):
+        self.declare_scripts(f'["{ERC_SCRIPT}"]')
         self.assert_unit_runs_as_before("the ERC script is relative")
 
-    def test_an_erc_naming_a_relative_and_an_absolute_script_is_read(self):
+    def test_scripts_naming_a_relative_and_an_absolute_script_are_read(self):
         second = self.project.write("power-board/board.py", ERC_SCRIPT_TEXT)
         self.assertTrue(os.path.isabs(second))
-        self.declare_erc(f'["{ERC_SCRIPT}", "{second}"]')
+        self.declare_scripts(f'["{ERC_SCRIPT}", "{second}"]')
         self.assert_unit_runs_as_before("one ERC script relative, one absolute")
 
 
 class AFaultyEdaErcIsRefusedTest(_ErcDeclaration):
-    """Each refused shape of `[eda] erc` is refused through the `unit` tier
-    verb before any POST, naming `[eda]`, `erc` and the file."""
+    """Each refused shape of `[eda.skidl] scripts` is refused through the
+    `unit` tier verb before any POST, naming `[eda.skidl]`, `scripts` and the
+    file."""
 
     def refused(self, value, why):
-        self.declare_erc(value)
+        self.declare_scripts(value)
         result = self.drive("unit")
-        words = self.assert_declaration_refused(result, "[eda] `erc`",
-                                                self.project.toml, verb="unit", why=why)
+        words = self.assert_declaration_refused(result, self.project.toml,
+                                                verb="unit", why=why)
+        self.assertIn("[eda.skidl] scripts", words.replace("`", ""), diagnostics(result))
         self.assertEqual(self.project.posts(), [],
                          f"refused before any POST; {why}; {diagnostics(result)}")
         self.assertNotIn("`python`", words, diagnostics(result))
 
-    def test_an_empty_erc_is_refused_naming_erc(self):
-        self.refused("[]", why="erc is an empty list")
+    def test_empty_scripts_are_refused_naming_scripts(self):
+        self.refused("[]", why="scripts is an empty list")
 
-    def test_an_erc_that_is_not_a_list_is_refused_naming_erc(self):
-        self.refused(f'"{ERC_SCRIPT}"', why="erc is a string, not a list")
+    def test_scripts_that_are_not_a_list_are_refused_naming_scripts(self):
+        self.refused(f'"{ERC_SCRIPT}"', why="scripts is a string, not a list")
 
-    def test_an_erc_item_that_is_not_a_string_is_refused_naming_erc(self):
-        self.refused("[7]", why="erc holds an integer")
+    def test_a_script_that_is_not_a_string_is_refused_naming_scripts(self):
+        self.refused("[7]", why="scripts holds an integer")
 
-    def test_an_erc_script_that_does_not_exist_is_refused_naming_erc(self):
+    def test_a_script_that_does_not_exist_is_refused_naming_scripts(self):
         self.refused('["controller-board/absent.py"]',
                      why="controller-board/absent.py does not exist")
 
-    def test_an_erc_script_that_is_a_directory_is_refused_naming_erc(self):
+    def test_a_script_that_is_a_directory_is_refused_naming_scripts(self):
         self.assertTrue(os.path.isdir(self.project.path("gates")))
         self.refused('["gates"]', why="gates is a directory")
 
-    def test_an_erc_script_that_is_not_a_py_file_is_refused_naming_erc(self):
+    def test_a_script_that_is_not_a_py_file_is_refused_naming_scripts(self):
         self.assertTrue(os.path.isfile(self.project.path("pytest.ini")))
         self.refused('["pytest.ini"]', why="pytest.ini is a file but not .py")
 
-    def test_a_faulty_script_beside_a_valid_one_is_refused_naming_erc(self):
+    def test_a_faulty_script_beside_a_valid_one_is_refused_naming_scripts(self):
         self.refused(f'["{ERC_SCRIPT}", "pytest.ini"]',
                      why="the second ERC script is not .py")
 
 
-# The Perfboard Studio document an `eda-perfboard` entry names, relative to the
-# project dir (each copy holds the committed perfboard fixture there), and the
-# results directory beside it, which no test lays down.
+class AnEdaTableTheClientDoesNotHonourIsRefusedTest(_ErcDeclaration):
+    """An unknown capability, a trait and a tool table that do not agree, a
+    key `[eda]` does not list and the retired `[eda] erc` are each refused
+    through the `unit` tier verb before any POST, with the shared
+    declaration stop naming the file and the field."""
+
+    def refused(self, text, field, *named, why):
+        self.project.declare(text)
+        result = self.drive("unit")
+        words = self.assert_declaration_refused(result, self.project.toml,
+                                                verb="unit", why=why)
+        words = words.replace("`", "")
+        for name in (field, *named):
+            self.assertIn(name, words, f"the refusal names {name!r}; {diagnostics(result)}")
+        self.assertEqual(self.project.posts(), [],
+                         f"refused before any POST; {why}; {diagnostics(result)}")
+
+    def test_an_unknown_capability_is_refused_naming_the_vocabulary(self):
+        self.refused(f'{NETLIST_SKIDL}sim = "ngspice"\n\n[eda.skidl]\nscripts = ["{ERC_SCRIPT}"]\n',
+                     "[eda.traits] sim", "netlist (skidl)", why="sim is no capability")
+
+    def test_netlist_skidl_without_a_skidl_table_is_refused_naming_its_scripts(self):
+        self.refused(NETLIST_SKIDL, "[eda.skidl] scripts",
+                     why="netlist = skidl names no scripts")
+
+    def test_a_skidl_table_without_its_trait_is_refused_naming_the_trait(self):
+        self.refused(f'[eda.skidl]\nscripts = ["{ERC_SCRIPT}"]\n', "[eda.skidl]",
+                     "[eda.traits]", 'netlist = "skidl"', why="no trait names [eda.skidl]")
+
+    def test_a_key_eda_does_not_list_is_refused_naming_the_keys_it_accepts(self):
+        self.refused("[eda]\nheadless = true\n", "[eda] headless", "python", "traits",
+                     "skidl", why="[eda] lists no headless")
+
+    def test_the_retired_erc_is_refused_naming_its_new_home_and_the_trait(self):
+        self.refused(f'[eda]\nerc = ["{ERC_SCRIPT}"]\n', "[eda] erc", "[eda.skidl] scripts",
+                     'netlist = "skidl"', why="[eda] erc is retired")
+
+
+# The Perfboard Studio document a board names, relative to the project dir
+# (each copy holds the committed perfboard fixture there), and the results
+# directory beside it, which no test lays down.
 PERF_DOCUMENT = "layout/led_board.perf"
 PERF_RESULTS = "layout/results"
 PERFBOARD_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "perfboard" / "led_board.perf"
-PERFBOARD_KEY = "module/layout"
-PERFBOARD_TABLE = f'[targets."{PERFBOARD_KEY}"]'
+#: The entry a board over `layout/led_board.perf` declares, and how
+#: crucible.toml writes a board.
+PERFBOARD_KEY = "module/layout/led_board"
+PERFBOARD_TABLE = "[[eda.perfboard.boards]]"
+#: The trait that maps the layout to Perfboard Studio, and how a refusal
+#: names it.
+LAYOUT_PERFBOARD = '[eda.traits]\nlayout = "perfboard"\n'
+LAYOUT_TRAIT = 'layout = "perfboard"'
+#: The keys a board accepts.
+BOARD_FIELDS = ("document", "results", "height_limit_mm")
 
 
-def perfboard_entry(document: str | None = f'"{PERF_DOCUMENT}"',
-                    results: str | None = f'"{PERF_RESULTS}"', key=PERFBOARD_KEY, **extra):
-    """An `eda-perfboard` entry's TOML under `key`; `document` or `results`
-    None leaves it out, and each of `extra` is added as `name = <TOML
-    value>`."""
-    lines = [f'[targets."{key}"]', 'framework = "eda-perfboard"']
+def board(document: str | None = f'"{PERF_DOCUMENT}"',
+          results: str | None = f'"{PERF_RESULTS}"', **extra):
+    """One `[[eda.perfboard.boards]]` table; `document` or `results` None
+    leaves it out, and each of `extra` is added as `name = <TOML value>`."""
+    lines = [PERFBOARD_TABLE]
     if document is not None:
         lines.append(f"document = {document}")
     if results is not None:
         lines.append(f"results = {results}")
     lines += [f"{name} = {value}" for name, value in extra.items()]
     return "\n".join(lines) + "\n"
+
+
+def perfboard_entry(document: str | None = f'"{PERF_DOCUMENT}"',
+                    results: str | None = f'"{PERF_RESULTS}"', **extra):
+    """`layout = "perfboard"` and one board (see `board`), which declare the
+    `module/layout/led_board` entry."""
+    return f"{LAYOUT_PERFBOARD}\n{board(document, results, **extra)}"
 
 
 class _PerfboardDeclaration(_Declaration):
@@ -579,9 +656,9 @@ class _PerfboardDeclaration(_Declaration):
 
 
 class AnEdaPerfboardEntryIsReadTest(_PerfboardDeclaration):
-    """A complete `eda-perfboard` entry in another tier is read with the rest
-    of the declaration: the `unit` tier verb runs its own entry as before,
-    and no results directory is made."""
+    """A complete board under `layout = "perfboard"` (a `module` entry) is
+    read with the rest of the declaration: the `unit` tier verb runs its own
+    entry as before, and no results directory is made."""
 
     def assert_unit_runs_beside(self, entry, results, why):
         self.project.declare(entry)
@@ -629,18 +706,20 @@ class AnEdaPerfboardEntryIsReadTest(_PerfboardDeclaration):
 
 
 class AFaultyEdaPerfboardDeclarationIsRefusedTest(_PerfboardDeclaration):
-    """Each fault in an `eda-perfboard` entry, or a perfboard field beside
-    `eda-pytest` or `eda-gate`, is refused through `regression` before any
-    POST, naming the table, the field and the file -- never the framework."""
+    """Each fault in a board, a key a board does not list, or a board field
+    beside `eda-pytest` or `eda-gate`, is refused through `regression` before
+    any POST, naming the table, the field and the file -- never the
+    framework."""
 
     def refused(self, tables, table, field, why):
         self.project.declare(tables)
         result = self.drive("regression")
         words = self.assert_declaration_refused(result, table, f"`{field}`",
                                                 self.project.toml, why=why)
-        self.assertIn(f"{table} `{field}`", words, diagnostics(result))
+        if table != PERFBOARD_TABLE:
+            self.assertIn(f"{table} `{field}`", words, diagnostics(result))
         self.assertNotIn("`framework`", words,
-                         f"eda-perfboard is a framework eda reads; {diagnostics(result)}")
+                         f"the fault is the field's, never a framework's; {diagnostics(result)}")
         self.assertEqual(self.project.posts(), [],
                          f"refused before any POST; {why}; {diagnostics(result)}")
 
@@ -707,29 +786,56 @@ class AFaultyEdaPerfboardDeclarationIsRefusedTest(_PerfboardDeclaration):
         self.refused(perfboard_entry(height_limit_mm="nan"), PERFBOARD_TABLE,
                      "height_limit_mm", why="the height limit is not a number")
 
+    def refused_as_unlisted(self, tables, field, why):
+        """A board's key it does not list: refused naming the board, the key
+        and every key a board accepts."""
+        self.refused(tables, PERFBOARD_TABLE, field, why=why)
+        result_words = said(envelope(self.last.stdout) or {}).replace(PERF_DOCUMENT, "")
+        result_words = result_words.replace(PERF_RESULTS, "").replace(f"`{field}`", "")
+        for accepted in BOARD_FIELDS:
+            self.assertIn(accepted, result_words,
+                          f"the refusal names the accepted key {accepted!r}; "
+                          f"{diagnostics(self.last)}")
+
+    def drive(self, verb, *argv, **kwargs):
+        self.last = super().drive(verb, *argv, **kwargs)
+        return self.last
+
     def test_paths_beside_eda_perfboard_is_refused_naming_paths(self):
-        self.refused(perfboard_entry(paths='["tests/unit"]'), PERFBOARD_TABLE, "paths",
-                     why="an eda-perfboard entry carries paths")
+        self.refused_as_unlisted(perfboard_entry(paths='["tests/unit"]'), "paths",
+                                 why="a board carries paths")
 
     def test_stream_beside_eda_perfboard_is_refused_naming_stream(self):
-        self.refused(perfboard_entry(stream=GATE_STREAM), PERFBOARD_TABLE, "stream",
-                     why="an eda-perfboard entry carries stream")
+        self.refused_as_unlisted(perfboard_entry(stream=GATE_STREAM), "stream",
+                                 why="a board carries stream")
 
     def test_script_beside_eda_perfboard_is_refused_naming_script(self):
-        self.refused(perfboard_entry(script=f'"{GATE_SCRIPT}"'), PERFBOARD_TABLE, "script",
-                     why="an eda-perfboard entry carries script")
+        self.refused_as_unlisted(perfboard_entry(script=f'"{GATE_SCRIPT}"'), "script",
+                                 why="a board carries script")
 
     def test_junit_beside_eda_perfboard_is_refused_naming_junit(self):
-        self.refused(perfboard_entry(junit='"flag"'), PERFBOARD_TABLE, "junit",
-                     why="an eda-perfboard entry carries junit")
+        self.refused_as_unlisted(perfboard_entry(junit='"flag"'), "junit",
+                                 why="a board carries junit")
 
     def test_console_beside_eda_perfboard_is_refused_naming_console(self):
-        self.refused(perfboard_entry(console='"bun-console"'), PERFBOARD_TABLE, "console",
-                     why="an eda-perfboard entry carries console")
+        self.refused_as_unlisted(perfboard_entry(console='"bun-console"'), "console",
+                                 why="a board carries console")
 
     def test_coverage_beside_eda_perfboard_is_refused_naming_coverage(self):
-        self.refused(perfboard_entry(coverage='"lcov"'), PERFBOARD_TABLE, "coverage",
-                     why="an eda-perfboard entry carries coverage")
+        self.refused_as_unlisted(perfboard_entry(coverage='"lcov"'), "coverage",
+                                 why="a board carries coverage")
+
+    def test_headless_in_a_board_is_refused_naming_the_keys_it_accepts(self):
+        self.refused_as_unlisted(perfboard_entry(headless="true"), "headless",
+                                 why="a board carries headless")
+
+    def test_env_in_a_board_is_refused_naming_the_keys_it_accepts(self):
+        self.refused_as_unlisted(perfboard_entry(env='{ KICAD8_SYMBOL_DIR = "/opt" }'), "env",
+                                 why="a board carries env")
+
+    def test_netlists_in_a_board_is_refused_naming_the_keys_it_accepts(self):
+        self.refused_as_unlisted(perfboard_entry(netlists='["layout/led_board.net"]'),
+                                 "netlists", why="a board carries netlists")
 
     def pytest_entry_with(self, field, value):
         return (f'[targets."unit/py"]\nframework = "{FRAMEWORK}"\n'
@@ -761,6 +867,61 @@ class AFaultyEdaPerfboardDeclarationIsRefusedTest(_PerfboardDeclaration):
     def test_height_limit_beside_eda_gate_is_refused_naming_it(self):
         self.refused(gate_entry(height_limit_mm="20"), GATE_TABLE, "height_limit_mm",
                      why="an eda-gate entry carries height_limit_mm")
+
+
+class ALayoutDeclarationTheClientDoesNotHonourIsRefusedTest(_PerfboardDeclaration):
+    """An unknown layout tool, a layout trait and boards that do not agree,
+    two boards that collide, and the retired `eda-perfboard` framework are
+    each refused through the `unit` tier verb before any POST, with the
+    shared declaration stop naming the file and what to declare."""
+
+    def refused(self, text, *named, why):
+        self.project.declare(text)
+        result = self.drive("unit")
+        words = self.assert_declaration_refused(result, self.project.toml,
+                                                verb="unit", why=why)
+        words = words.replace("`", "")
+        for name in named:
+            self.assertIn(name, words, f"the refusal names {name!r}; {diagnostics(result)}")
+        self.assertEqual(self.project.posts(), [],
+                         f"refused before any POST; {why}; {diagnostics(result)}")
+
+    def copy_document(self, rel):
+        target = self.project.path(rel)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copyfile(PERFBOARD_FIXTURE, target)
+
+    def test_an_unknown_layout_tool_is_refused_naming_the_vocabulary(self):
+        self.refused('[eda.traits]\nlayout = "kicad"\n', "[eda.traits] layout",
+                     "netlist (skidl), layout (perfboard)", why="kicad is no layout tool")
+
+    def test_layout_perfboard_with_no_board_is_refused_naming_the_boards_table(self):
+        self.refused(LAYOUT_PERFBOARD, PERFBOARD_TABLE, why="layout = perfboard names no board")
+
+    def test_a_board_with_no_trait_is_refused_naming_the_trait_to_add(self):
+        self.refused(board(), "eda.perfboard", "[eda.traits]", LAYOUT_TRAIT,
+                     why="no trait names the boards")
+
+    def test_two_documents_sharing_a_file_name_are_refused_naming_both(self):
+        first, second = "layout/top/led_board.perf", "layout/bottom/led_board.perf"
+        self.copy_document(first)
+        self.copy_document(second)
+        boards = (board(json.dumps(first), json.dumps("layout/top/results"))
+                  + "\n" + board(json.dumps(second), json.dumps("layout/bottom/results")))
+        self.refused(f"{LAYOUT_PERFBOARD}\n{boards}", PERFBOARD_TABLE, first, second,
+                     why="two boards share led_board.perf")
+
+    def test_a_board_key_equal_to_a_targets_key_is_refused_naming_both(self):
+        self.refused(f'[targets."{PERFBOARD_KEY}"]\nframework = "{FRAMEWORK}"\n'
+                     f'paths = ["tests/unit"]\n\n{perfboard_entry()}',
+                     "[targets.", PERFBOARD_KEY, PERFBOARD_TABLE, PERF_DOCUMENT,
+                     why="the board's key is a [targets] key")
+
+    def test_the_retired_perfboard_target_is_refused_naming_its_new_home_and_the_trait(self):
+        self.refused(f'[targets."module/layout"]\nframework = "eda-perfboard"\n'
+                     f'document = "{PERF_DOCUMENT}"\nresults = "{PERF_RESULTS}"\n',
+                     "module/layout", "eda-perfboard", PERFBOARD_TABLE, LAYOUT_TRAIT,
+                     why="an eda-perfboard target is retired")
 
 
 if __name__ == "__main__":

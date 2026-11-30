@@ -364,7 +364,7 @@ class CycleHelpMatchesTheVerbTest(unittest.TestCase):
             "wording (FILING_CYCLE_HELP), not the gated one")
 
     def test_eda_check_is_measured_and_carries_the_filing_wording(self):
-        """eda `check`, driven over a declared `[eda] erc` script whose ERC
+        """eda `check`, driven over a declared `[eda.skidl] scripts` script whose ERC
         finds an error, files its compile run carrying the cycle, opens no
         gated identity, and its `--cycle` help is the filing wording."""
         row = self.census.get(("eda", "check"))

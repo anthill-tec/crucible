@@ -1,6 +1,6 @@
 # CR-CRU-278 — an EDA project declares its capabilities and each tool's settings
 
-**Status:** PENDING · revised after gap analysis and user rulings (2026-11-30)
+**Status:** COMPLETED (shipped 2026-11-30 on develop) · revised after gap analysis and user rulings (2026-11-30)
 **Type:** feature
 **Priority:** high. It reshapes the `[eda]` declaration before 0.5.0 ships, so no project has to migrate from the
 interim shape. CR-CRU-248 (KiCad), CR-CRU-279/280/281 and CR-CRU-249 (ngspice) build on it.
@@ -94,7 +94,8 @@ skipping the stage silently; the gate stays fail-fast, as every stack's is.
 
 - **"Required" is the verb's.** A verb that spawns the project's interpreter (`test`, the tier verbs, `regression`,
   `pre-merge-gate`, `check`) resolves `--python`, then `$EDA_CRUCIBLE_PYTHON`, then `[eda] python`, and is refused when
-  none is given, naming the three. The `<project>/.venv/bin/python` fallback is removed: an interpreter is never
+  none is given, naming the three. The refusal posts nothing: no run, and on `pre-merge-gate` no outcome milestone (a
+  hard stop, user ruling 2026-11-30). The `<project>/.venv/bin/python` fallback is removed: an interpreter is never
   substituted.
 - **Venv-first:** when the interpreter sits in a venv (its unresolved directory's parent holds `pyvenv.cfg`), every eda
   child (pytest, gate scripts, SKiDL scripts, the perfboard ingest, the probes) runs with that `bin/` first on `PATH`. A
@@ -144,8 +145,8 @@ Every refusal is raised at the declaration read, before any post, and names the 
 - [ ] **AC6 — retired fields.** `[eda] erc`, and a `[targets.*]` entry of framework `eda-perfboard`, are refused naming
   their new home and the trait to add; the rust, arduino and maven readers still skip an `eda-perfboard` entry.
 - [ ] **AC7 — the interpreter.** With no `--python`, no `$EDA_CRUCIBLE_PYTHON` and no `[eda] python`, a verb that runs the
-  interpreter is refused naming the three, even when `<project>/.venv/bin/python` exists; `--python` and the variable
-  keep their precedence.
+  interpreter is refused naming the three, posting nothing (on `pre-merge-gate`, no outcome milestone), even when
+  `<project>/.venv/bin/python` exists; `--python` and the variable keep their precedence.
 - [ ] **AC8 — venv-first children.** A gate script that resolves a tool present both in the interpreter's venv `bin/` and
   elsewhere on `PATH` gets the venv's; with a non-venv interpreter, `PATH` is unchanged; both hold under `--hermetic`.
 - [ ] **AC9 — the schema.** Version 8 describes every form of §S5; the agreement test drives `[eda.traits]`, both tool
@@ -181,3 +182,28 @@ eda verb and the gate (5), the interpreter and the venv `PATH` (2), the schema f
 - Running every gate step before failing (the fleet's gate stays fail-fast).
 - Model B's writer (`modelb-axi init`/`migrate`) and each family's defaults, which are Model B's.
 - A capability for pytest or gate scripts.
+
+## Close-out (2026-11-30)
+
+Plan 289. Three-way: Model B (#1758) and P1 (#1759) no objection.
+
+- **Process note.** The orchestrator opened this CR while CR-CRU-248's plan 288 was still in flight, against the
+  one-CR-per-lane rule and the board's `HOLD`. The first RED 1083 was stopped and its edits discarded, the branch was
+  deleted and recreated, and the user allowed the CR to restart as a one-time exception. CR-CRU-282 makes the board
+  refuse a second open plan on a lane; Model B's CR-MDB-109 carries the rules into its orchestrator definition.
+- **Cycle 1083 (the map, `[eda.skidl]`, `check` under `netlist`, schema v8):** RED `2d554932`; a RED fix `89b80897`
+  changed one assertion that matched the word `python` inside a faulty value; GREEN `eeab3d76`, committed by a fresh
+  agent after the first escalated.
+- **Cycle 1084 (Perfboard boards under `layout`):** RED `54d55623`, GREEN `dbf2ff40`.
+- **Cycle 1085 (the interpreter and venv-first `PATH`):** RED `f0fa251a`; the first GREEN escalated that the gate still
+  posted its outcome milestone on a missing interpreter; the user ruled the refusal a hard stop that posts nothing
+  (spec `681ce632`); GREEN `57f7463a`.
+- **Cycle 1086 (censuses and docs):** the RED audit found AC10 already met (no commit); docs `1064d057`.
+- **Cycle 1087, VERIFY:** PASS, no must-fix.
+- **Cycle 1088, FIX (all findings, user-chosen):** `[eda.perfboard]`'s closure test, a gate-with-`netlist` interpreter
+  test, the unreachable refusal branches and `_resolve_python`'s unused parameter removed, the schema's wording for
+  `[eda] python`, the board collisions and `[eda.perfboard]`'s closure (`f6629cc2`, `a87754e5`).
+- **Pre-merge gate (cycle 1088):** 15,032 passed, 0 failed, in 27m28s (bun 5,198, python unit 3,279, python
+  integration 6,555).
+- **Not taken:** the gate's other refusals (cannot import pytest) still record their outcome milestone; no census drives a
+  perfboard board (beyond AC10).

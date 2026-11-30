@@ -1,6 +1,6 @@
 {
-  "version": 7,
-  "description": "Crucible's stack declaration: how each stack declares how its tests run. A plain JSON descriptor, readable with any runtime's standard library; it is not a JSON Schema and no JSON Schema validator reads it. Under each stack: `location` names the file and table its declaration lives in; `entry` describes one declared target (null where the stack reads no target entry); `fields` lists each field with the `values` it may take, its `default` and whether it is `required`. A `values` is a list of the exact values, a {\"pattern\": [...]} of templates in which <NAME> stands for any non-blank name, a {\"board-listed\": \"codecs.<kind>\"} codec name the board must list at run time, a {\"path\": {\"holds\": \"<file>\"}} directory that must hold that file, a {\"list\": {\"min\": <n>, \"items\": <values>}} list of at least `min` items each of the `items` form, a {\"path\": {\"exists\": true, \"node_id\": \"::\"}} path, relative to the project dir or absolute, that `exists`, optionally followed by the `node_id` separator and a node id, where the part before it must exist, a {\"path\": {\"is\": \"executable\"}} path, relative to the project dir or absolute, naming an `executable` file, a {\"path\": {\"is\": \"file\", \"suffix\": \".py\"}} path, relative to the project dir or absolute, naming an existing file whose name ends with the `suffix`, a {\"path\": {\"is\": \"directory\", \"exists\": \"optional\"}} path, relative to the project dir or absolute, naming a `directory` that may not exist yet (its existence is `optional`), or a {\"number\": {\"above\": 0}} `number`, an integer or a float and never a boolean, greater than `above`. A `key` may carry `tiers`, the allowed first segment, and `label`: \"non-empty\", meaning the /<label> part, when present, is non-empty. An entry's `frameworkless`: \"skipped\" means the reader skips an entry with no framework; an entry that omits it reads such an entry as rust's. `requires` names a field that must be present (true) or must hold one of the listed values; `excludes` names the fields that may not appear beside it; `when` is a rule for one value, and may carry `requires`, `excludes` (listed fields that may not appear when the field holds that value) and `refused` (unlisted fields that may not appear when it does). An `open` entry accepts fields it does not list; `refused` names the fields it never accepts.",
+  "version": 8,
+  "description": "Crucible's stack declaration: how each stack declares how its tests run. A plain JSON descriptor, readable with any runtime's standard library; it is not a JSON Schema and no JSON Schema validator reads it. Under each stack: `location` names the file and table its declaration lives in; `entry` describes one declared target (null where the stack reads no target entry); `fields` lists each field with the `values` it may take, its `default` and whether it is `required`. A `values` is a list of the exact values, a {\"pattern\": [...]} of templates in which <NAME> stands for any non-blank name, a {\"board-listed\": \"codecs.<kind>\"} codec name the board must list at run time, a {\"path\": {\"holds\": \"<file>\"}} directory that must hold that file, a {\"list\": {\"min\": <n>, \"items\": <values>}} list of at least `min` items each of the `items` form, a {\"path\": {\"exists\": true, \"node_id\": \"::\"}} path, relative to the project dir or absolute, that `exists`, optionally followed by the `node_id` separator and a node id, where the part before it must exist, a {\"path\": {\"is\": \"executable\"}} path, relative to the project dir or absolute, naming an `executable` file, a {\"path\": {\"is\": \"file\", \"suffix\": \".py\"}} path, relative to the project dir or absolute, naming an existing file whose name ends with the `suffix`, a {\"path\": {\"is\": \"directory\", \"exists\": \"optional\"}} path, relative to the project dir or absolute, naming a `directory` that may not exist yet (its existence is `optional`), or a {\"number\": {\"above\": 0}} `number`, an integer or a float and never a boolean, greater than `above`. A `key` may carry `tiers`, the allowed first segment, and `label`: \"non-empty\", meaning the /<label> part, when present, is non-empty. An entry's `frameworkless`: \"skipped\" means the reader skips an entry with no framework; an entry that omits it reads such an entry as rust's. `requires` names a field that must be present (true) or must hold one of the listed values; `excludes` names the fields that may not appear beside it; `when` is a rule for one value, and may carry `requires`, `excludes` (listed fields that may not appear when the field holds that value) and `refused` (unlisted fields that may not appear when it does). An `open` entry accepts fields it does not list; `refused` names the fields it never accepts. A `stack_table` may be `closed`: it refuses a key it does not list, naming the keys it accepts (its fields, then its tables). Its `tables` are its sub-tables, each written [<table>.<name>] in the file, and each either a capability `map` ({<capability>: [<tool>, ...]}: its keys are the only capabilities, and each value one of that capability's tools; an unknown capability or tool is refused naming the vocabulary, each capability followed by its tools in brackets) or a table with its own `fields`. A sub-table with `array` (\"boards\") is an array of tables: written [[<table>.<name>.<array>]] once per element, each element holding the sub-table's `fields`; `closed` closes each element, and the table is declared empty when it holds no element. A sub-table's `named_by` ({<capability>: <tool>}) is the agreement: the table is declared exactly when the map names that pair, so the pair without the table, or the table without the pair, is refused naming what to add. `retired` lists the fields the table no longer reads, each refused at any value naming its new home: the sub-table `table`'s `field`, and the `trait` ({<capability>: <tool>}) that names it. An entry's `framework` field may carry `retired` ({<value>: {table, trait}}): a framework the stack no longer reads from [targets], kept in `reserved_frameworks` so every other reader skips it, and refused naming its new home (the sub-table `table`) and the `trait` ({<capability>: <tool>}) to add.",
   "stacks": {
     "bun": {
       "description": "A bun project declares its targets in package.json under crucible.targets, one entry per script.",
@@ -233,7 +233,7 @@
       }
     },
     "eda": {
-      "description": "An eda project declares its pytest targets and its gate scripts in crucible.toml, one [targets.\"<tier>[/<label>]\"] entry per run, and may name its interpreter in [eda].",
+      "description": "An eda project declares its pytest targets and its gate scripts in crucible.toml, one [targets.\"<tier>[/<label>]\"] entry per run, may name its interpreter in [eda], and maps its capabilities to their tools in [eda.traits], each tool's settings in its own table; each Perfboard Studio board in [[eda.perfboard.boards]] runs as its own module/layout/<document stem> entry.",
       "location": {"file": "crucible.toml", "table": "targets.<key>"},
       "entry": {
         "key": {
@@ -248,24 +248,27 @@
         "refused": [],
         "fields": {
           "framework": {
-            "description": "the eda pytest runner, one gate script run on its own, or one Perfboard Studio layout gated from its committed results",
-            "values": ["eda-pytest", "eda-gate", "eda-perfboard"],
+            "description": "the eda pytest runner, or one gate script run on its own",
+            "values": ["eda-pytest", "eda-gate"],
             "default": null,
             "required": true,
             "when": {
               "eda-pytest": {
                 "requires": {"paths": true},
-                "excludes": ["script", "stream", "document", "results", "height_limit_mm"]
+                "excludes": ["script", "stream"],
+                "refused": ["document", "results", "height_limit_mm"]
               },
               "eda-gate": {
                 "requires": {"script": true, "stream": true},
-                "excludes": ["paths", "document", "results", "height_limit_mm"],
-                "refused": ["junit", "console", "coverage"]
-              },
+                "excludes": ["paths"],
+                "refused": ["junit", "console", "coverage", "document", "results", "height_limit_mm"]
+              }
+            },
+            "retired": {
               "eda-perfboard": {
-                "requires": {"document": true, "results": true},
-                "excludes": ["paths", "script", "stream"],
-                "refused": ["junit", "console", "coverage"]
+                "description": "a Perfboard Studio layout once declared as an eda-perfboard [targets] entry is now one [[eda.perfboard.boards]] table, with layout = \"perfboard\" in [eda.traits]",
+                "table": "perfboard",
+                "trait": {"layout": "perfboard"}
               }
             }
           },
@@ -290,24 +293,6 @@
               "codec": {"values": ["crucible-events"], "default": null, "required": true},
               "path": {"values": ["env:CRUCIBLE_STREAM"], "default": null, "required": true}
             }
-          },
-          "document": {
-            "description": "the Perfboard Studio .perf document an eda-perfboard entry gates, relative to the project dir or absolute; an eda-perfboard entry requires it",
-            "values": {"path": {"is": "file", "suffix": ".perf"}},
-            "default": null,
-            "required": false
-          },
-          "results": {
-            "description": "the directory holding the document's captured results, relative to the project dir or absolute; it may not exist yet; an eda-perfboard entry requires it",
-            "values": {"path": {"is": "directory", "exists": "optional"}},
-            "default": null,
-            "required": false
-          },
-          "height_limit_mm": {
-            "description": "the height limit, in millimetres, that an eda-perfboard entry's captured heights must stay under",
-            "values": {"number": {"above": 0}},
-            "default": null,
-            "required": false
           }
         },
         "shape": {
@@ -319,19 +304,68 @@
       "stack_table": {
         "file": "crucible.toml",
         "table": "eda",
+        "closed": true,
         "fields": {
           "python": {
-            "description": "the interpreter that runs eda-pytest entries and eda-gate scripts, relative to the project dir",
+            "description": "the interpreter, relative to the project dir, that runs the eda-pytest entries, the eda-gate scripts, the [eda.skidl] scripts, each [[eda.perfboard.boards]] board's ingest and the probes (whether it imports pytest, crucible_gate and crucible_gate.perfboard); no interpreter is ever substituted, so a verb that spawns it is refused, before anything is posted, when no --python, $EDA_CRUCIBLE_PYTHON or [eda] python names one; when it sits in a venv (the parent of its directory holds pyvenv.cfg), that venv's bin/ comes first on the PATH of every child it runs",
             "values": {"path": {"is": "executable"}},
             "default": null,
             "required": false,
             "overridden_by": "--python, then $EDA_CRUCIBLE_PYTHON"
+          }
+        },
+        "tables": {
+          "traits": {
+            "description": "the capability map: each capability the project uses, mapped to the tool that provides it; a project with no traits runs its [targets] entries and nothing else",
+            "closed": true,
+            "map": {"netlist": ["skidl"], "layout": ["perfboard"]}
           },
+          "skidl": {
+            "description": "SKiDL's settings, declared exactly when [eda.traits] maps netlist = \"skidl\"; check and the gate's check stage run its scripts",
+            "closed": true,
+            "named_by": {"netlist": "skidl"},
+            "fields": {
+              "scripts": {
+                "description": "the SKiDL scripts whose electrical rules check is the project's check, each a .py file relative to the project dir or absolute; a tier verb never runs them",
+                "values": {"list": {"min": 1, "items": {"path": {"is": "file", "suffix": ".py"}}}},
+                "default": null,
+                "required": true
+              }
+            }
+          },
+          "perfboard": {
+            "description": "Perfboard Studio's boards, declared exactly when [eda.traits] maps layout = \"perfboard\"; each [[eda.perfboard.boards]] table is one module/layout/<document stem> entry of framework eda-perfboard, gated from its committed results; [eda.perfboard] itself accepts only boards, and any other key in it is refused; two boards whose documents share a file name (and so a key) are refused naming both, as is a board whose key equals a [targets] key",
+            "closed": true,
+            "named_by": {"layout": "perfboard"},
+            "array": "boards",
+            "fields": {
+              "document": {
+                "description": "the Perfboard Studio .perf document the board gates, relative to the project dir or absolute; its file name without .perf is the entry's stem",
+                "values": {"path": {"is": "file", "suffix": ".perf"}},
+                "default": null,
+                "required": true
+              },
+              "results": {
+                "description": "the directory holding the document's captured results, relative to the project dir or absolute; it may not exist yet",
+                "values": {"path": {"is": "directory", "exists": "optional"}},
+                "default": null,
+                "required": true
+              },
+              "height_limit_mm": {
+                "description": "the height limit, in millimetres, that the board's captured heights must stay under",
+                "values": {"number": {"above": 0}},
+                "default": null,
+                "required": false
+              }
+            }
+          }
+        },
+        "retired": {
           "erc": {
-            "description": "the SKiDL scripts whose electrical rules check is the project's check, each a .py file relative to the project dir or absolute; a tier verb never runs them",
-            "values": {"list": {"min": 1, "items": {"path": {"is": "file", "suffix": ".py"}}}},
-            "default": null,
-            "required": false
+            "description": "the SKiDL scripts once named in [eda] erc now live in [eda.skidl] scripts, with netlist = \"skidl\" in [eda.traits]",
+            "table": "skidl",
+            "field": "scripts",
+            "trait": {"netlist": "skidl"}
           }
         },
         "shape": {"table_not_a_table": "refused", "file_does_not_parse": "refused"}

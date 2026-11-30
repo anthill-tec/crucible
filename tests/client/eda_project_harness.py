@@ -168,6 +168,13 @@ def pytestless_python(case):
     return python
 
 
+def skidl_tables(*scripts):
+    """The TOML that maps the netlist to SKiDL (`[eda.traits] netlist =
+    "skidl"`) and names `scripts`, each as declared, in `[eda.skidl]`."""
+    listed = ", ".join(json.dumps(str(script)) for script in scripts)
+    return f'[eda.traits]\nnetlist = "skidl"\n\n[eda.skidl]\nscripts = [{listed}]\n'
+
+
 def raised_limits_table():
     """The `crucible.toml` lines a scratch project adds beside its board: a
     raised display limit, so a refusal naming a long scratch path is not cut
