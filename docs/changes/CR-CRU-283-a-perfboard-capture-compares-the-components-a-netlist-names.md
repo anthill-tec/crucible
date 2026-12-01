@@ -55,15 +55,28 @@ can hold a stale wheel or a `/1` capture. That cuts the cost of N4's fix to noth
   advice back for every board.
 - **R7 — one CR.** 3 points; nothing forces a split.
 
-## Prerequisite, before RED
+## Prerequisite, before RED — DONE
 
-A real fixture must be captured by the orchestrator — fixtures are never hand-written and never edited, and no
-committed capture covers "re-captured against changed components, document not fixed":
-`tests/fixtures/perfboard/led_board_from_netlist-results-changed-components/` (6 files), captured from
-`led_board_from_netlist.perf` with `--netlist led_board-changed-circuit.net`, by the same command the fixtures README
-states. It covers a part missing on NO net (R2 in that netlist) and a value difference (R1). R3's extra-part case
-needs a second real `.perf` carrying a part the netlist does not name. Perfboard Studio 0.23.0 is on `PATH` as a uv
-tool; the venv has none installed, so CR-281's split notice stays silent during the capture.
+A real fixture was required, because fixtures are never hand-written or edited and no committed capture covered
+"re-captured against changed components, document not fixed". The orchestrator captured it on 2026-12-01 against the
+PATH-installed Perfboard Studio 0.23.0:
+`tests/fixtures/perfboard/led_board_from_netlist-results-changed-components/` (6 files), from
+`led_board_from_netlist.perf` with `--netlist led_board-changed-circuit.net`, by the command the fixtures README
+states. It exited 0, its `netlist_digest` is `80d27946…7905e` (so it is FRESH, not stale), and **all seven checks pass
+over it today** with `netlist_import.json` reporting `{"matches": true, "missing": [], "extra": [], "changed": []}` —
+the N3 defect, captured. The netlist names `D1` red, `R1` `2k2`, `R2` `470`; the document holds `D1` red and `R1` `1k`,
+so it carries BOTH a value difference and a part missing on no net.
+
+**No second capture is needed.** The extra-part case (AC4) and the unplaced-part case (AC5) are exercised as UNIT
+tests over the comparator, which is a pure function of (the document's `components` list, `canonical_netlist`'s
+`components`): synthetic inputs to a pure function are not fixtures, so the "real captures only" rule is not bent.
+The end-to-end proof of N3 uses the real capture above.
+
+One correction the capture produced: the gap analysis said the document's parts could be read from `open_document`'s
+status. They cannot — `status.components` is a COUNT. The parts are read from the `.perf` document itself, whose
+bytes the ingest already loads for `document_sha256`. Its shape is `{"formatVersion": 1, "components": [{"ref",
+"value", "anchor", "footprintId", "id", "locked", "mirrored", "rotation"}, …], "nets", "board", "conductors",
+"cuts", "meta"}`.
 
 ## Acceptance criteria
 
@@ -78,7 +91,8 @@ tool; the venv has none installed, so CR-281's split notice stays silent during 
    caps its issues. No unbounded list reaches a message.
 7. **A `.perf` whose shape cannot be read fails `lvs-matches-schematic`, naming the document** — never skipped. The
    reader checks the SHAPE (a `components` list of objects with a string `ref`), never `formatVersion ==` a number, so
-   a Perfboard Studio upgrade that adds fields does not fail healthy boards.
+   a Perfboard Studio upgrade that adds fields does not fail healthy boards. The parts are read from the `.perf`
+   document, NOT from `open_document.json`, whose `status.components` is a count.
 8. **A component fault fails `lvs-matches-schematic` alone.** The other six verdicts are unchanged, the run still
    reports seven checks, and the fault replaces CR-281's version step exactly as a net fault already does.
 9. **A board declaring no netlist gets no component check** and gates exactly as it does today.

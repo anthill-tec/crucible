@@ -184,12 +184,48 @@ An entry over the first, declaring `netlist = "layout/led_board.net"` (that netl
 same circuit with only a comment moved) and no height limit, passes every check. Tests never
 edit these files: a fault case edits a copy in a temp dir.
 
+## `led_board_from_netlist-results-changed-components/` — re-captured, never fixed
+
+The case CR-CRU-283 (N3) is about: the board was re-captured against a netlist whose
+components changed, and the document was never corrected. Captured 2026-12-01 against the
+same real 0.23.0 server, from the same scratch project:
+
+```sh
+cd <scratch project>   # holding layout/led_board_from_netlist.perf and the netlist
+env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=offscreen \
+    PATH=~/.local/share/uv/tools/perfboard-studio/bin:/usr/bin:/bin \
+    PYTHONPATH=<checkout>/packages/crucible-gate/src \
+    python -m crucible_gate.perfboard capture layout/led_board_from_netlist.perf \
+    layout/led_board_from_netlist-results-changed-components \
+    --netlist layout/led_board-changed-circuit.net --agent led-board-fixture
+```
+
+It exited 0 and wrote six files. `netlist_digest` is `80d27946…7905e`, the changed circuit's,
+so the capture is FRESH against that netlist and no check is stale. The server answered:
+
+- `run_lvs`: `matches_schematic: true`, no opens, no shorts, no issues;
+- `run_drc`: 0 errors and 2 `pin-not-connected` warnings; `run_erc`: 0 errors, 2 warnings;
+- `check_heights`: `height_limit_mm: null`, nothing over a limit, no unknown footprint;
+- `netlist_import.json`: `{"matches": true, "missing": [], "extra": [], "changed": []}` — the
+  NET comparison, which sees nothing wrong.
+
+**Every one of the seven checks passes over it today, and that is the defect.** The netlist
+names `D1` red, `R1` `2k2` and `R2` `470`; the document holds `D1` red and `R1` `1k` only. So
+a part's value differs, and a part the design names is absent from the board — absent on no
+net, which is why the net comparison stays silent. It is the only committed capture where the
+document and its netlist disagree about COMPONENTS while the digest matches.
+
+Unlike `-not-reimported/`, this one is not a stale-digest case: there the netlist changed
+under the board, here the board was brought up to date with the netlist's digest without
+being brought up to date with its parts.
+
 ## The tool versions these captures record
 
 Every committed capture records `perfboard_studio_version` `"0.23.0"`, the server's
-`serverInfo.version`. None records `netlist_tool`: they were made before the capture
-recorded the netlist header's tool string. `netlist_tool` is an optional key of format
-`/2`, so they stay `crucible-perfboard-result/2`. The key is absent from them, and the
+`serverInfo.version`. The three made before the capture recorded the netlist header's tool
+string hold no `netlist_tool`; `led_board_from_netlist-results-changed-components/`, captured
+after it, records `"SKiDL (3.0.0)"`. `netlist_tool` is an optional key of format
+`/2`, so all of them stay `crucible-perfboard-result/2`. Where the key is absent, the
 ingest does not read `netlist_tool` at all, so it gates them exactly as before, and none
 needs re-capturing. A capture made now
 with `--netlist` records the header's string verbatim (`"SKiDL (3.0.0)"` for the netlists
