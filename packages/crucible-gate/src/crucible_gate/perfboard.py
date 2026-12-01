@@ -534,7 +534,16 @@ def _ask_server(
         if netlist is not None:
             before = _nets(client.call_tool("get_nets", {}))
             import_arguments = {"path": netlist}
-            client.call_tool("import_netlist", import_arguments)
+            imported = client.call_tool("import_netlist", import_arguments)
+            # A refused import leaves the nets as they were, so the two
+            # answers would agree: the refusal is the capture's failure.
+            if not isinstance(imported, dict) or imported.get("ok") is not True:
+                why = None
+                if isinstance(imported, dict):
+                    why = imported.get("description") or imported.get("message")
+                raise CaptureError(
+                    EXIT_SERVER, f"import_netlist: {netlist} was not imported: {why or imported!r}"
+                )
             after = _nets(client.call_tool("get_nets", {}))
             answers.netlist_import = (import_arguments, _compare_nets(before, after))
     return answers

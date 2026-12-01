@@ -2698,10 +2698,17 @@ def _check_step(args, agent):
 def _netlist_snapshot(netlist):
     """One declared netlist as read before the scripts run: `(bytes,
     (mtime_ns, inode), canonical form)`, the form None with the reason it
-    could not be read beside it as `(bytes, stamp, None, why)`."""
-    with open(netlist.path, "rb") as handle:
-        data = handle.read()
-    stat = os.stat(netlist.path)
+    could not be read beside it as `(bytes, stamp, None, why)`. A file that
+    cannot be read at all -- gone since the declaration named it -- is
+    `(None, None, None, why)`, a failure `_netlist_failure` returns as is."""
+    try:
+        with open(netlist.path, "rb") as handle:
+            data = handle.read()
+            stat = os.fstat(handle.fileno())
+    except OSError as error:
+        return None, None, None, (
+            f"{netlist.declared} cannot be read before the scripts ran "
+            f"({error})")
     try:
         return data, (stat.st_mtime_ns, stat.st_ino), _canonical_bytes(
             data, netlist.declared), None
@@ -2729,6 +2736,8 @@ def _netlist_failure(netlist, snapshot):
     left it; an unchanged circuit passes and has its read bytes written
     back, so the check leaves no date-only change."""
     data, stamp, canonical, unreadable = snapshot
+    if data is None:
+        return unreadable
     try:
         stat = os.stat(netlist.path)
         if (stat.st_mtime_ns, stat.st_ino) == stamp:
