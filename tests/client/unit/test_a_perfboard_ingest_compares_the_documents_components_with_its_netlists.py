@@ -309,7 +309,10 @@ class _ProjectIngest(unittest.TestCase):
         for offender in offenders:
             self.assertRegex(message, offender, f"{LVS}'s failure names {offender.pattern}")
         self.assert_other_six_pass_as_before()
-        self.assertEqual(self.exit_status, 1)
+        at_exit = self.gate.atexit.register.call_args.args[0]
+        with mock.patch.object(self.gate.os, "_exit") as process_exit:
+            at_exit()
+        process_exit.assert_called_once_with(1)
         self.assertEqual((self.gate._run.passed, self.gate._run.failed, self.gate._run.pending),
                          (6, 1, 0))
         self.assertEqual(self.err.getvalue(), "", "the ingest says nothing on stderr")

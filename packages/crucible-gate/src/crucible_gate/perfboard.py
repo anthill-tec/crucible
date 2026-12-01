@@ -761,13 +761,15 @@ def ingest(
     command = _capture_command(document, results, height_limit_mm, netlist)
     suite = Path(document).name
     try:
-        current = hashlib.sha256(Path(document).read_bytes()).hexdigest()
+        data = Path(document).read_bytes()
     except OSError as error:
         _fail_all(f"cannot read the document {document}: {error}", suite)
         return
+    current = hashlib.sha256(data).hexdigest()
     declared: tuple[str, str] | None = None
+    netlist_components: dict = {}
     if netlist is not None:
-        declared, unreadable = _declared_netlist(netlist)
+        declared, netlist_components, unreadable = _declared_netlist(netlist)
         if unreadable is not None:
             _fail_all(unreadable, suite)
             return
@@ -785,12 +787,14 @@ def ingest(
         record, fault = loaded[tool]
         if record is not None:
             fault = (_missing_key(f"{tool}.json", record["result"], keys)
-                     or _wrong_type(f"{tool}.json", record["result"], name)
-                     or imported.get(name))
+                     or _wrong_type(f"{tool}.json", record["result"], name))
         if fault is not None or record is None:
             check(name, False, fault, suite=suite)
             continue
         ok, detail, steps = _judge(name, record, height_limit_mm, command)
+        if declared is not None and name in imported:
+            parts = _document_parts(data, document, netlist_components, declared[0], command)
+            ok, detail, steps = _with_parts((ok, detail, steps), imported[name], parts)
         check(name, ok, None if ok else detail, suite=suite, steps=steps)
 
 
@@ -805,21 +809,23 @@ def _capture_command(
     return f"`python {shlex.join(argv)}`"
 
 
-def _declared_netlist(netlist: str) -> tuple[tuple[str, str] | None, str | None]:
-    """``((path, digest), None)`` for the declared ``netlist``: its path
-    relative to the working dir (the project dir), as the capture records it,
-    and the digest of its canonical form; else ``(None, why)`` when it cannot
-    be read as a KiCad netlist."""
+def _declared_netlist(netlist: str) -> tuple[tuple[str, str] | None, dict, str | None]:
+    """``((path, digest), components, None)`` for the declared ``netlist``:
+    its path relative to the working dir (the project dir), as the capture
+    records it, the digest of its canonical form and that form's
+    ``components``; else ``(None, {}, why)`` when it cannot be read as a KiCad
+    netlist."""
     project = Path.cwd().resolve()
     relative = os.path.relpath(_within(project, netlist).resolve(), project)
     try:
         text = _within(project, netlist).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
-        return None, f"cannot read the netlist {relative}: {error}"
+        return None, {}, f"cannot read the netlist {relative}: {error}"
     try:
-        return (relative, netlist_digest(canonical_netlist(text, relative))), None
+        canonical = canonical_netlist(text, relative)
     except NetlistUnreadable as error:
-        return None, str(error)
+        return None, {}, str(error)
+    return (relative, netlist_digest(canonical)), canonical["components"], None
 
 
 def _reimport_fix(netlist: str, command: str) -> str:
@@ -871,6 +877,42 @@ def _import_mismatch(path: Path, current: str, command: str, declared: tuple[str
     listed = "; ".join(differing) or "no net named"
     return (f"the document's nets do not match the netlist {netlist} ({listed}); "
             f"{_reimport_fix(netlist, command)}")
+
+
+def _document_parts(
+    data: bytes, document: str, netlist_components: dict, netlist: str, command: str
+) -> _Finding:
+    """``_compare_components`` over the parts of the ``.perf`` document whose
+    bytes are ``data`` and the declared ``netlist``'s components, its failure
+    naming how to fix it; a document whose shape cannot be read (no
+    ``components`` list of objects with a string ``ref``) fails naming
+    ``document``. Its ``formatVersion`` is never read."""
+    try:
+        parsed = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        return False, f"the document {document} cannot be read for its parts: {error}", None
+    components = parsed.get("components") if isinstance(parsed, dict) else None
+    if not isinstance(components, list) or not all(
+            isinstance(part, dict) and isinstance(part.get("ref"), str) for part in components):
+        return False, (f"the document {document} cannot be read for its parts: it holds no "
+                       f"`components` list of objects each with a string `ref`"), None
+    ok, detail, steps = _compare_components(components, netlist_components)
+    if not ok:
+        return False, f"{detail}; {_reimport_fix(netlist, command)}", None
+    return ok, detail, steps
+
+
+def _with_parts(judged: _Finding, imported: str | None, parts: _Finding) -> _Finding:
+    """``lvs-matches-schematic``'s finding once the document's parts are
+    compared: the net import's fault (else the judged failure) and the parts'
+    fault in ONE failure, carrying no step; with no fault of either, the
+    judged finding with a passing step for each extra part."""
+    ok, detail, steps = judged
+    parts_ok, parts_detail, extras = parts
+    if imported is None and parts_ok:
+        return ok, detail, (steps or []) + (extras or []) or None
+    faults = [imported or (None if ok else detail), None if parts_ok else parts_detail]
+    return False, "; ".join(fault for fault in faults if fault), None
 
 
 def _fail_all(message: str, suite: str) -> None:
@@ -973,6 +1015,37 @@ def _lvs_matches(result: dict) -> _Finding:
         if len(issues) > ISSUE_LIMIT:
             detail += f"; and {len(issues) - ISSUE_LIMIT} more"
     return (result["matches_schematic"] is True, detail, None)
+
+
+def _compare_components(document_components: list, netlist_components: dict) -> _Finding:
+    """Compare the ``.perf`` document's ``components`` with a netlist's
+    canonical ``components``: it fails when a part the netlist names is
+    missing from the document, is there but not placed (no ``anchor``, or a
+    null one), or holds another value -- compared as plain strings -- its
+    detail naming the parts (capped at ``ISSUE_LIMIT``). A part the netlist
+    does not name never fails: each is a passing step naming it, and no step
+    is reported beside a failure."""
+    held: dict[str, dict] = {}
+    for part in document_components:
+        held.setdefault(part["ref"], part)
+    issues = []
+    for ref, wanted in netlist_components.items():
+        part = held.get(ref)
+        if part is None:
+            issues.append(f"{ref} is missing from the document")
+        elif part.get("anchor") is None:
+            issues.append(f"{ref} is in the document but not placed")
+        elif part.get("value") != wanted["value"]:
+            issues.append(f"{ref} has the value `{part.get('value')}` in the document and "
+                          f"`{wanted['value']}` in the netlist")
+    if issues:
+        detail = f"the document's parts do not match the netlist: {'; '.join(issues[:ISSUE_LIMIT])}"
+        if len(issues) > ISSUE_LIMIT:
+            detail += f"; and {len(issues) - ISSUE_LIMIT} more"
+        return False, detail, None
+    steps = [(f"{ref} is on the board but not in the netlist", True)
+             for ref in held if ref not in netlist_components]
+    return True, None, steps or None
 
 
 def _version_step(record: dict, command: str) -> list[tuple[str, bool]] | None:
