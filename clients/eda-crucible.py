@@ -108,15 +108,16 @@ The declaration (<project-dir>/crucible.toml):
   `layout = "perfboard"`) is one "eda-perfboard" entry keyed
   `module/layout/<document stem>`; its `document` names an existing .perf
   file and its `results` a directory that may not exist yet, each relative
-  to the project dir or absolute, and its optional `height_limit_mm` is a
-  number above 0; it refuses any other key, and an "eda-pytest" or
-  "eda-gate" entry refuses its three fields. Two boards whose documents
+  to the project dir or absolute, its optional `height_limit_mm` is a
+  number above 0, and its optional `netlist` names an existing .net file it
+  was imported from; it refuses any other key, and an "eda-pytest" or
+  "eda-gate" entry refuses its four fields. Two boards whose documents
   share a file name, or a board whose key is a `[targets]` key, are
   refused naming both. A `[targets]` entry of framework "eda-perfboard" is
   retired, refused naming `[[eda.perfboard.boards]]` and
   `layout = "perfboard"`. A tier verb runs an "eda-perfboard" entry as `<interpreter> -m crucible_gate.perfboard ingest
-  --document <document> --results <results> [--height-limit-mm N]` in the
-  project dir, headless, its stream relayed as a gate script's is (framework
+  --document <document> --results <results> [--height-limit-mm N]
+  [--netlist <netlist>]` in the project dir, headless, its stream relayed as a gate script's is (framework
   "eda-perfboard"); `regression` files it as a run of its own under
   `regression`, and `pre-merge-gate` runs it as a suite of its own under its
   tier, no pytest probed for it. A tier
@@ -193,7 +194,8 @@ _STREAMED_FRAMEWORKS = (EDA_GATE_FRAMEWORK, EDA_PERFBOARD_FRAMEWORK)
 # The fields only one eda framework accepts: the others refuse them.
 _PYTEST_ONLY_FIELDS = ("paths",)
 _GATE_ONLY_FIELDS = ("script", "stream")
-_PERFBOARD_ONLY_FIELDS = ("document", "results", "height_limit_mm")
+_PERFBOARD_ONLY_FIELDS = ("document", "results", "height_limit_mm",
+                          "netlist")
 # The report-file fields an `eda-gate` or `eda-perfboard` entry refuses: a
 # gate script reports through its declared stream, and a layout through its
 # committed results, never a report file.
@@ -222,7 +224,11 @@ _GATE_PROBE = ("import crucible_gate; "
 _GATE_PROBE_TIMEOUT_S = 30
 # The module a perfboard entry's ingest runs as, and its probe.
 _PERFBOARD_MODULE = "crucible_gate.perfboard"
-_PERFBOARD_PROBE = f"import {_PERFBOARD_MODULE}"
+_PERFBOARD_PROBE = (f"import {_PERFBOARD_MODULE}; "
+                    f"print(getattr({_PERFBOARD_MODULE}, 'RESULT_FORMAT', ''))")
+# The result format a `crucible_gate.perfboard` must read for a board that
+# declares its netlist: the one whose records state the netlist captured.
+_PERFBOARD_RESULT_FORMAT = "crucible-perfboard-result/2"
 # Where the install keeps the `crucible_gate` wheel: the path its manifest
 # lists under `gate_helper`, else the one wheel in its `wheels/`.
 _INSTALL_MANIFEST = "crucible-clients.json"
@@ -562,9 +568,12 @@ EdaEntry = collections.namedtuple(
     defaults=(EDA_FRAMEWORK, None, None))
 
 #: What an `eda-perfboard` entry gates: its document and its results dir,
-#: each absolute, and its height limit (None when it declares none).
+#: each absolute, its height limit (None when it declares none), and the
+#: netlist its layout was imported from, resolved against the project dir
+#: (None when it declares none).
 PerfboardLayout = collections.namedtuple(
-    "PerfboardLayout", ("document", "results", "height_limit_mm"))
+    "PerfboardLayout", ("document", "results", "height_limit_mm", "netlist"),
+    defaults=(None,))
 
 #: What a project's `crucible.toml` declares for this client: the file read,
 #: its eda entries in key order, and its `[eda] python` resolved against the
@@ -913,9 +922,10 @@ def _board_entry(entry, project_dir, path):
     `eda-perfboard` entry keyed `module/layout/<document stem>`. Its
     `document` names an existing `.perf` file and its `results` a directory
     (which may not exist yet, but is no other kind of file), each relative
-    to the project dir or absolute, and its optional `height_limit_mm` is a
-    finite positive number. A board is closed: a key it does not list is
-    refused. Nothing is created."""
+    to the project dir or absolute, its optional `height_limit_mm` is a
+    finite positive number, and its optional `netlist` names an existing
+    `.net` file, relative to the project dir or absolute. A board is closed:
+    a key it does not list is refused. Nothing is created."""
     table = _BOARDS_ARRAY
     if not isinstance(entry, dict):
         raise _declaration_refused(
@@ -962,11 +972,33 @@ def _board_entry(entry, project_dir, path):
     layout = PerfboardLayout(
         os.path.abspath(resolved),
         os.path.abspath(results_dir),
-        entry.get("height_limit_mm"))
+        entry.get("height_limit_mm"),
+        _board_netlist(entry, project_dir, path))
     label = _BOARD_LABEL_PREFIX + os.path.basename(document)[
         :-len(_PERFBOARD_DOCUMENT_SUFFIX)]
     return EdaEntry(f"{_BOARD_TIER}/{label}", _BOARD_TIER, label, (),
                     EDA_PERFBOARD_FRAMEWORK, None, layout)
+
+
+def _board_netlist(entry, project_dir, path):
+    """A board's `netlist` resolved against the project dir, or None when it
+    declares none; a value that is not an existing `.net` file, relative to
+    the project dir or absolute, is refused."""
+    if "netlist" not in entry:
+        return None
+    netlist = entry["netlist"]
+    takes = (f"a board's netlist is the {_NETLIST_SUFFIX} file its layout was "
+             f"imported from, relative to the project dir or absolute")
+    if not isinstance(netlist, str) or not netlist:
+        raise _declaration_refused(_BOARDS_ARRAY, "netlist", path,
+                                   f"is {netlist!r}: {takes}")
+    resolved = os.path.join(project_dir, netlist)
+    if not (os.path.isfile(resolved) and netlist.endswith(_NETLIST_SUFFIX)):
+        raise _declaration_refused(
+            _BOARDS_ARRAY, "netlist", path,
+            f"names {netlist!r} ({resolved}), which is not an existing "
+            f"{_NETLIST_SUFFIX} file: {takes}")
+    return os.path.abspath(resolved)
 
 
 def _declared_python(parsed, project_dir, path):
@@ -1782,10 +1814,11 @@ def _gate_board_refusal(health):
             f"nothing was run")
 
 
-def _perfboard_module_missing(python, project_dir):
+def _perfboard_module_missing(python, project_dir, netlist=False):
     """Why `python` cannot run the perfboard ingest (it cannot import
     `crucible_gate.perfboard`, probed headless in the project dir with a
-    timeout), or None when it can."""
+    timeout, or, with `netlist`, its module reads another result format than
+    the one that records a board's netlist), or None when it can."""
     try:
         probe = subprocess.run([python, "-c", _PERFBOARD_PROBE],
                                cwd=project_dir, env=_headless_env(python),
@@ -1800,18 +1833,25 @@ def _perfboard_module_missing(python, project_dir):
     if probe.returncode != 0:
         return (f"the interpreter {python} cannot import {_PERFBOARD_MODULE}, "
                 f"the ingest every \"{EDA_PERFBOARD_FRAMEWORK}\" entry runs")
+    if netlist and probe.stdout.strip() != _PERFBOARD_RESULT_FORMAT:
+        read = probe.stdout.strip() or "an unstated format"
+        return (f"the interpreter's {_PERFBOARD_MODULE} reads result format "
+                f"{read}, not {_PERFBOARD_RESULT_FORMAT}, so it cannot check a "
+                f"board's netlist; upgrade its crucible_gate wheel")
     return None
 
 
-def _gate_preflight(verb, setting, perfboard=False):
+def _gate_preflight(verb, setting, perfboard=False, netlist=False):
     """The steps before any gate run opens: the interpreter's
     `crucible_gate` probed (and, with `perfboard`, its
-    `crucible_gate.perfboard`), then the board's health read.
+    `crucible_gate.perfboard`, which with `netlist` must read the result
+    format that records a board's netlist), then the board's health read.
     `(_GateSetting, None)`, or `(None, exit)` once a refusal was written;
     nothing is posted either way."""
     helper, why = _gate_helper(setting.python, setting.project_dir)
     if why is None and perfboard:
-        why = _perfboard_module_missing(setting.python, setting.project_dir)
+        why = _perfboard_module_missing(setting.python, setting.project_dir,
+                                        netlist)
     if why is not None:
         return None, _refuse(verb, setting.project_dir, setting.agent,
                              f"{why}; nothing was run",
@@ -1865,14 +1905,16 @@ def _gate_launch(setting, entry):
     """The `_GateLaunch` of `entry`: a gate entry's script run as
     `<interpreter> <script>` in the script's own directory, or a perfboard
     entry's ingest run as `<interpreter> -m crucible_gate.perfboard ingest
-    --document <document> --results <results> [--height-limit-mm N]` in the
-    project dir."""
+    --document <document> --results <results> [--height-limit-mm N]
+    [--netlist <netlist>]` in the project dir."""
     if entry.framework == EDA_PERFBOARD_FRAMEWORK:
         layout = entry.layout
         cmd = [setting.python, "-m", _PERFBOARD_MODULE, "ingest",
                "--document", layout.document, "--results", layout.results]
         if layout.height_limit_mm is not None:
             cmd += ["--height-limit-mm", str(layout.height_limit_mm)]
+        if layout.netlist is not None:
+            cmd += ["--netlist", layout.netlist]
         return _GateLaunch(
             cmd, setting.project_dir, EDA_PERFBOARD_FRAMEWORK,
             f"perfboard ingest of {os.path.basename(layout.document)}",
@@ -2206,7 +2248,9 @@ def _gate_entries_setting(verb, args, entries):
         gate, refused = _gate_preflight(
             verb, setting,
             perfboard=any(e.framework == EDA_PERFBOARD_FRAMEWORK
-                          for e in gates))
+                          for e in gates),
+            netlist=any(e.layout is not None and e.layout.netlist is not None
+                        for e in gates))
         if refused is not None:
             return None, None, None, refused
     return setting, preflight, gate, None

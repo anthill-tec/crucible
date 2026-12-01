@@ -256,12 +256,12 @@
               "eda-pytest": {
                 "requires": {"paths": true},
                 "excludes": ["script", "stream"],
-                "refused": ["document", "results", "height_limit_mm"]
+                "refused": ["document", "results", "height_limit_mm", "netlist"]
               },
               "eda-gate": {
                 "requires": {"script": true, "stream": true},
                 "excludes": ["paths"],
-                "refused": ["junit", "console", "coverage", "document", "results", "height_limit_mm"]
+                "refused": ["junit", "console", "coverage", "document", "results", "height_limit_mm", "netlist"]
               }
             },
             "retired": {
@@ -368,6 +368,12 @@
               "height_limit_mm": {
                 "description": "the height limit, in millimetres, that the board's captured heights must stay under",
                 "values": {"number": {"above": 0}},
+                "default": null,
+                "required": false
+              },
+              "netlist": {
+                "description": "the KiCad netlist the layout was imported from, a .net file relative to the project dir or absolute, which need not be listed in [eda.skidl] netlists; the ingest fails all seven checks when the capture recorded another netlist path or circuit, and lvs-matches-schematic when the capture's import of it did not match the document",
+                "values": {"path": {"is": "file", "suffix": ".net"}},
                 "default": null,
                 "required": false
               }

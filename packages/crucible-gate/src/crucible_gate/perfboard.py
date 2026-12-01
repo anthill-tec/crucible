@@ -40,7 +40,7 @@ mid-call, or when the results dir cannot be written. The server is shut down
 in every case.
 
 ``python -m crucible_gate.perfboard ingest --document <document> --results
-<results dir> [--height-limit-mm N]`` reads those files back -- it starts no
+<results dir> [--height-limit-mm N] [--netlist NET]`` reads those files back -- it starts no
 server -- and reports seven checks through ``crucible_gate.check``, in this
 order: ``lvs-matches-schematic``, ``lvs-no-opens``, ``lvs-no-shorts``,
 ``lvs-no-floating-copper`` (``run_lvs``), ``drc-no-errors`` (``run_drc``),
@@ -51,7 +51,13 @@ states another ``format``, lacks a key or was captured for another document
 digest fails the checks that read it, each naming the capture command. No
 check is ever skipped. DRC warnings are passing steps of ``drc-no-errors``.
 With ``--height-limit-mm`` the results must have been captured under the same
-limit, and the tallest part must not exceed it. The ingest exits 1 when a
+limit, and the tallest part must not exceed it. With ``--netlist NET`` (the
+netlist the board declares) every file must have been captured from NET at the
+same project-relative path and with the same circuit digest, else it is stale
+and fails its checks, each naming the re-import through Perfboard Studio and
+the capture command with ``--netlist``; and ``lvs-matches-schematic`` also
+fails when ``netlist_import.json`` records an import that did not match the
+document, naming the differing nets. The ingest exits 1 when a
 check fails, else 0. Standard library only.
 """
 
@@ -660,31 +666,53 @@ _RECORD_KEYS = ("document_sha256", "result")
 _Finding = tuple[bool, str | None, list[tuple[str, bool]] | None]
 
 
-def ingest(document: str, results: str, *, height_limit_mm: float | None = None) -> None:
+def ingest(
+    document: str,
+    results: str,
+    *,
+    height_limit_mm: float | None = None,
+    netlist: str | None = None,
+) -> None:
     """Report the seven checks of ``INGEST_CHECKS`` for ``document`` from the
     result files in ``results``, each through ``crucible_gate.check``. A file
     that is missing, unreadable, of another format or stale fails every check
     that reads it; one short of a key, or holding a value of the wrong type,
-    fails the checks that read that key; nothing is skipped."""
-    command = _capture_command(document, results, height_limit_mm)
+    fails the checks that read that key; nothing is skipped.
+
+    With ``netlist``, a file captured from another netlist path (relative to
+    the working dir, the project dir) or another circuit than ``netlist``'s,
+    or from none, is stale too; and ``lvs-matches-schematic`` also reads
+    ``netlist_import.json``, failing when the import did not match the
+    document."""
+    command = _capture_command(document, results, height_limit_mm, netlist)
     suite = Path(document).name
     try:
         current = hashlib.sha256(Path(document).read_bytes()).hexdigest()
     except OSError as error:
         _fail_all(f"cannot read the document {document}: {error}", suite)
         return
+    declared: tuple[str, str] | None = None
+    if netlist is not None:
+        declared, unreadable = _declared_netlist(netlist)
+        if unreadable is not None:
+            _fail_all(unreadable, suite)
+            return
     results_path = Path(results)
     if not results_path.is_dir():
         _fail_all(f"no captured results; run {command} ({results} is not a directory)", suite)
         return
+    # Only `lvs-matches-schematic` reads the netlist import.
+    imported = {INGEST_CHECKS[0][0]: _import_mismatch(
+        results_path / f"{NETLIST_IMPORT}.json", current, command, declared)} if declared else {}
     loaded: dict[str, tuple[dict | None, str | None]] = {}
     for name, tool, keys in INGEST_CHECKS:
         if tool not in loaded:
-            loaded[tool] = _load_record(results_path / f"{tool}.json", current, command)
+            loaded[tool] = _load_fresh(results_path / f"{tool}.json", current, command, declared)
         record, fault = loaded[tool]
         if record is not None:
             fault = (_missing_key(f"{tool}.json", record["result"], keys)
-                     or _wrong_type(f"{tool}.json", record["result"], name))
+                     or _wrong_type(f"{tool}.json", record["result"], name)
+                     or imported.get(name))
         if fault is not None or record is None:
             check(name, False, fault, suite=suite)
             continue
@@ -692,11 +720,83 @@ def ingest(document: str, results: str, *, height_limit_mm: float | None = None)
         check(name, ok, None if ok else detail, suite=suite, steps=steps)
 
 
-def _capture_command(document: str, results: str, height_limit_mm: float | None) -> str:
+def _capture_command(
+    document: str, results: str, height_limit_mm: float | None, netlist: str | None = None
+) -> str:
     argv = ["-m", "crucible_gate.perfboard", "capture", document, results]
     if height_limit_mm is not None:
         argv += ["--height-limit-mm", _number(height_limit_mm)]
+    if netlist is not None:
+        argv += ["--netlist", netlist]
     return f"`python {shlex.join(argv)}`"
+
+
+def _declared_netlist(netlist: str) -> tuple[tuple[str, str] | None, str | None]:
+    """``((path, digest), None)`` for the declared ``netlist``: its path
+    relative to the working dir (the project dir), as the capture records it,
+    and the digest of its canonical form; else ``(None, why)`` when it cannot
+    be read as a KiCad netlist."""
+    project = Path.cwd().resolve()
+    relative = os.path.relpath(_within(project, netlist).resolve(), project)
+    try:
+        text = _within(project, netlist).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        return None, f"cannot read the netlist {relative}: {error}"
+    try:
+        return (relative, netlist_digest(canonical_netlist(text, relative))), None
+    except NetlistUnreadable as error:
+        return None, str(error)
+
+
+def _reimport_fix(netlist: str, command: str) -> str:
+    return (f"re-import {netlist} into the document through Perfboard Studio and save it, "
+            f"then re-capture with {command}")
+
+
+def _load_fresh(
+    path: Path, current: str, command: str, declared: tuple[str, str] | None
+) -> tuple[dict | None, str | None]:
+    """``_load_record``, and with a ``declared`` netlist ``(path, digest)``
+    a record captured from another netlist path or circuit, or from none,
+    is ``(None, why)`` too."""
+    record, fault = _load_record(path, current, command)
+    if record is None or declared is None:
+        return record, fault
+    netlist, digest = declared
+    captured, captured_digest = record.get("netlist"), record.get("netlist_digest")
+    if captured is None:
+        return None, (f"{path.name} was captured without a netlist, but the board declares {netlist}; "
+                      f"{_reimport_fix(netlist, command)}")
+    if captured != netlist:
+        return None, (f"{path.name} was captured from the netlist {captured}, but the board declares "
+                      f"{netlist}; {_reimport_fix(netlist, command)}")
+    if captured_digest != digest:
+        return None, (f"{path.name} was captured from another circuit than the netlist {netlist} now "
+                      f"holds (digest `{captured_digest}`, now `{digest}`); "
+                      f"{_reimport_fix(netlist, command)}")
+    return record, None
+
+
+def _import_mismatch(path: Path, current: str, command: str, declared: tuple[str, str]) -> str | None:
+    """Why the capture's netlist import at ``path`` fails
+    ``lvs-matches-schematic`` (it is missing, stale, malformed, or did not
+    match the document, naming the differing nets), or None when it
+    matched."""
+    record, fault = _load_fresh(path, current, command, declared)
+    if record is None:
+        return fault
+    result = record["result"]
+    netlist = declared[0]
+    if result.get("matches") is True:
+        return None
+    differing = [
+        f"{key}: {', '.join(str(net) for net in result.get(key) or [])}"
+        for key in ("missing", "extra", "changed")
+        if isinstance(result.get(key), list) and result.get(key)
+    ]
+    listed = "; ".join(differing) or "no net named"
+    return (f"the document's nets do not match the netlist {netlist} ({listed}); "
+            f"{_reimport_fix(netlist, command)}")
 
 
 def _fail_all(message: str, suite: str) -> None:
@@ -865,6 +965,7 @@ def _parser() -> argparse.ArgumentParser:
     ingest_parser.add_argument("--document", required=True, help="the .perf document")
     ingest_parser.add_argument("--results", required=True, help="the results dir the capture wrote")
     ingest_parser.add_argument("--height-limit-mm", type=float, help="the height limit the entry declares")
+    ingest_parser.add_argument("--netlist", help="the .net file the board declares its layout was imported from")
     return parser
 
 
@@ -872,7 +973,12 @@ def main(argv: list[str] | None = None) -> int:
     """Run the command line and return its exit status."""
     arguments = _parser().parse_args(argv)
     if arguments.command == "ingest":
-        ingest(arguments.document, arguments.results, height_limit_mm=arguments.height_limit_mm)
+        ingest(
+            arguments.document,
+            arguments.results,
+            height_limit_mm=arguments.height_limit_mm,
+            netlist=arguments.netlist,
+        )
         return 0
     try:
         capture(
