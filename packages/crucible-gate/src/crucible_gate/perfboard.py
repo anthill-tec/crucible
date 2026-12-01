@@ -1022,14 +1022,21 @@ def _compare_components(document_components: list, netlist_components: dict) -> 
     canonical ``components``: it fails when a part the netlist names is
     missing from the document, is there but not placed (no ``anchor``, or a
     null one), or holds another value -- compared as plain strings -- its
-    detail naming the parts (capped at ``ISSUE_LIMIT``). A part the netlist
-    does not name never fails: each is a passing step naming it, and no step
-    is reported beside a failure."""
+    detail naming the parts (capped at ``ISSUE_LIMIT``). A ``ref`` the
+    document holds more than once fails too, named, whether or not the
+    netlist names it: no copy is picked to compare. A part the netlist does
+    not name never fails: each is a passing step naming it, and no step is
+    reported beside a failure."""
     held: dict[str, dict] = {}
+    duplicated: dict[str, None] = {}
     for part in document_components:
-        held.setdefault(part["ref"], part)
-    issues = []
+        if part["ref"] in held:
+            duplicated[part["ref"]] = None
+        held[part["ref"]] = part
+    issues = [f"{ref} is in the document more than once" for ref in duplicated]
     for ref, wanted in netlist_components.items():
+        if ref in duplicated:
+            continue
         part = held.get(ref)
         if part is None:
             issues.append(f"{ref} is missing from the document")

@@ -704,6 +704,41 @@ class TheComponentComparatorTest(unittest.TestCase):
         del document[0]["anchor"]
         self.assert_fails_naming(document, {"R1": self.wanted("2k2")}, "R1")
 
+    # -- a ref the document holds twice --------------------------------------
+
+    def test_a_ref_held_twice_fails_naming_it_even_when_both_copies_match(self):
+        document = committed_components() + [self.placed("R1", "1k", col=12)]
+        ok, detail, steps = self.compare(document, self.netlist("led_board.net"))
+        self.assertIs(ok, False, f"a duplicated ref fails: {detail!r}")
+        self.assertRegex(detail, word("R1"))
+        self.assertNotRegex(detail, word("D1"))
+        self.assertEqual(steps, [], "a fault carries no step")
+
+    def test_a_good_copy_never_hides_a_bad_one_whichever_comes_first(self):
+        good = self.placed("R1", "2k2")
+        for how, bad in (("wrong value", self.placed("R1", "1k", col=5)),
+                         ("unplaced", {**self.placed("R1", "2k2", col=5), "anchor": None})):
+            for order, document in (("good first", [good, bad]), ("bad first", [bad, good])):
+                with self.subTest(copy=how, order=order):
+                    self.assert_fails_naming(document, {"R1": self.wanted("2k2")}, "R1")
+
+    def test_a_ref_the_netlist_does_not_name_held_twice_fails_naming_it(self):
+        document = committed_components() + [self.placed("TP1", "", col=12),
+                                             self.placed("TP1", "", col=14)]
+        ok, detail, steps = self.compare(document, self.netlist("led_board.net"))
+        self.assertIs(ok, False, f"a duplicated extra part fails too: {detail!r}")
+        self.assertRegex(detail, word("TP1"))
+        self.assertNotRegex(detail, word("R1"))
+        self.assertNotRegex(detail, word("D1"))
+        self.assertEqual(steps, [], "a fault carries no step")
+
+    def test_a_ref_held_once_beside_a_duplicated_one_is_not_reported(self):
+        document = [self.placed("R1", "2k2"), self.placed("D1", "red", col=3),
+                    self.placed("D1", "red", col=5)]
+        detail = self.assert_fails_naming(document, {"R1": self.wanted("2k2"),
+                                                     "D1": self.wanted("red")}, "D1")
+        self.assertNotRegex(detail, word("R1"))
+
     # -- AC6: the cap ------------------------------------------------------
 
     def refs(self, count):
