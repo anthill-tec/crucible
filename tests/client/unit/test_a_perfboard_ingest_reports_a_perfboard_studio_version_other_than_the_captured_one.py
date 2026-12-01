@@ -379,6 +379,35 @@ class ACaptureThatRecordsNoVersionIsReportedNotFailedTest(_VersionedIngest):
                     self.assertNotIn("steps", checks[name], f"{name} carries no step: {checks[name]}")
         self.assert_nothing_fails()
 
+    def test_a_null_captured_version_with_no_distribution_installed_is_still_one_passing_step_naming_no_installed_version(self):
+        # The user's ruling on the AC5/AC6 overlap: AC6 governs. AC5's silence
+        # is about a comparison that cannot be made; a capture recording no
+        # version is a fact about the committed artifact, whatever is installed.
+        self.record_version(None)
+        self.ingest(installed_version=None)
+        step = self.the_version_step()
+        command = self.capture_command()
+        self.assertEqual(step.count(command), 1, f"the step names the re-capture command once: {step!r}")
+        self.assertIsNone(re.search(r"\bNone\b", step), f"the null is not rendered as a version: {step!r}")
+        # Nothing is installed, so no installed version can be named: outside
+        # the re-capture command (which carries the 21.6 mm limit) the step
+        # holds no version-shaped token at all -- not the captured 0.23.0 the
+        # fixture was written with, not any other.
+        rest = step.replace(command, "")
+        self.assertIsNone(re.search(r"\d+(?:\.\d+)+", rest),
+                          f"the step names no installed version -- none is installed: {step!r}")
+        self.assertNotIn(CAPTURED, rest)
+        checks = self.checks()
+        for name in CHECKS:
+            with self.subTest(check=name):
+                self.assertEqual(checks[name]["status"], "pass", f"{name}: {checks[name]}")
+                self.assertNotIn("failure", checks[name])
+                if name != VERSION_CHECK:
+                    self.assertNotIn("steps", checks[name], f"{name} carries no step: {checks[name]}")
+        self.assertEqual(self.out.getvalue().splitlines(), [f"PASS {name}" for name in CHECKS])
+        self.assert_silent()
+        self.assert_nothing_fails()
+
 
 if __name__ == "__main__":
     unittest.main()
