@@ -223,9 +223,25 @@ the document through Perfboard Studio and save it, then re-capture with
 but never re-imported), `lvs-matches-schematic` fails, naming the `missing`,
 `extra` and `changed` nets and the re-import; the count stays at seven. A
 board without a netlist (nets drawn by hand) keeps today's checks and gets no
-netlist check. A board declaring `netlist` needs a gate wheel that reads
-format `/2`: the client's probe refuses an older `crucible_gate.perfboard`
-before anything is posted, naming the format it reads and the wheel upgrade.
+netlist check.
+
+`lvs-matches-schematic` also compares the committed `.perf` document's parts
+with the components the board's netlist names. A part the netlist names that
+the document lacks, holds unplaced, or holds at another value fails it, naming
+the part (and both values) and the edit to make in Perfboard Studio — add and
+place the part, set its value to the netlist's — then the re-capture; a `ref`
+the document holds more than once fails it too. A part the netlist does not
+name is a passing step naming it. Values compare as plain strings (`1k` is not
+`1000`), and footprints, `lib` and `part` are not compared. The parts are read
+from the `.perf`, not from a result file, so the result format stays `/2` and
+no capture needs re-making.
+
+Every perfboard board, with or without `netlist`, needs a gate wheel whose
+`crucible_gate.perfboard` reads result format `crucible-perfboard-result/2`,
+compared by equality. The client's probe refuses a module reading any other
+format, one stating none, and one whose answer cannot be read, before anything
+is posted, naming what it found, with the install help's pip and uv lines for
+the `crucible_gate` wheel this client ships.
 
 **The eda declaration.** An eda project's `crucible.toml` maps each capability
 it uses to the tool that provides it in `[eda.traits]`, and declares each
