@@ -1,6 +1,42 @@
 # CR-CRU-249 — an EDA project's ngspice decks run through sim against declared bounds
 
-**Status:** PENDING · Pre-review: due — 8 points, user rulings, another project's surface
+**Status:** DEFERRED (user, 2026-12-01) · not built; see `## Deferred` below · Pre-review: done — gap analysis `test-reports/work/cr249-gap-report.md`
+
+## Deferred — 2026-12-01
+
+Gap analysis on `develop` @ `684d030e` recommended deferring, and the user ruled it. Nothing in the code does what
+this CR asks, but it should not be built in this form:
+
+- **The declaration form was RETIRED by CR-CRU-278.** This CR declares a deck as a `[targets]` entry with
+  `framework = "eda-sim"`. That is the per-tool shape CR-278 replaced: the schema now states, in its own words, that
+  "a Perfboard Studio layout once declared as an `eda-perfboard` `[targets]` entry is now one
+  `[[eda.perfboard.boards]]` table, with `layout = "perfboard"` in `[eda.traits]`". The PRD (line 417) and CR-278's
+  ruling put ngspice in as `[eda.traits] sim = "ngspice"` with its own tool table, and CR-CRU-279 promised this CR an
+  `[eda.ngspice] env` table the spec never mentions. Building it as written would ship a framework that must then be
+  retired again.
+- **The capability is already reachable.** An `eda-gate` script can run `ngspice -b`, read the `.meas` lines and call
+  `crucible_gate.check` per bound; the tier verbs, `regression`, the gate and SIGTERM all already work for such a
+  script. What this CR adds over that is bounds written in TOML and a stated `run-start` total.
+- **No consumer.** The CR's own Priority says so: P1 has no sims yet.
+- **It breaks the preflight either way.** Left out of `_STREAMED_FRAMEWORKS`, a deck is treated as a pytest entry —
+  refused when pytest is missing, and silently never run by `regression`. Put in, `_gate_preflight` probes for
+  `crucible_gate` and refuses a deck-only project that has no gate script. Every run verb also demands a Python
+  interpreter, which contradicts CR-278's rule and CR-248's `drc` precedent.
+- **The spec contradicts itself and one invariant.** Its reading pattern matches only a line whose value is a number,
+  so AC3's "is not a number" failure can never fire; and the client posts the whole console as `raw`
+  (`clients/eda-crucible.py:1719`), which the board stores, so every PASSING measured value would reach the board —
+  against this CR's own "values appear only in failure messages".
+- **Cost.** ~13 points as written once those are fixed, not the 8 estimated. Re-cut on CR-278's traits form without a
+  `sim` verb: ~8. A small `crucible_gate.ngspice` helper for gate scripts: ~3.
+
+**ngspice is NOT the obstacle:** ngspice-47 is installed here (`/usr/bin/ngspice`, pacman `47-1`), the exact version
+the spec's facts were measured on, so the measured-version risk is nil and real captures can be taken when wanted.
+
+**If it is revived:** re-cut it onto `[eda.traits] sim = "ngspice"` with an `[eda.ngspice]` table, answer the 13
+rulings at the end of the gap report, and take captures C1-C8 first — in particular a failed measurement and the
+`trig`/`targ` form, which the spec admits were never measured and which decide the reading rule and AC3's wording.
+0.5.0 is unreleased, so deferring costs no migration.
+
 **Type:** feature
 **Priority:** low. There is no current consumer: P1 has no sims yet.
 **Depends on:** CR-CRU-243
