@@ -1182,8 +1182,10 @@ digest ("SKiDL ERC" below), and checks every result file against it:
   `netlist_import.json` fails it too. The count stays at seven checks;
 - **the parts:** `lvs-matches-schematic` also compares the committed `.perf` document's parts with the netlist's
   components. A part the netlist names that the document lacks, holds but leaves unplaced, or holds at another value
-  fails it, naming the part (and both values) and the re-import; a part missing and on a differing net is reported
-  in the same one failure. A part the netlist does not name is a passing step naming it. Values compare as plain
+  fails it, naming the part (and both values) and the edit that fixes it in Perfboard Studio — add and place the part,
+  set its value to the netlist's — then the re-capture; a re-import is not offered for it, since nothing shows a
+  re-import adds a part on no net or sets a value. A `ref` the document holds more than once fails it too, naming
+  it. A part missing and on a differing net is reported in the same one failure, the re-capture named once. A part the netlist does not name is a passing step naming it. Values compare as plain
   strings (`1k` is not `1000`), and footprints, `lib` and `part` are not compared. It reads the `.perf`, not a
   result file, so the result format stays `/2` and no capture needs re-making;
 - a netlist the ingest cannot read, or one that is not a KiCad netlist, fails all seven checks, naming it.

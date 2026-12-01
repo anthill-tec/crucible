@@ -793,7 +793,7 @@ def ingest(
             continue
         ok, detail, steps = _judge(name, record, height_limit_mm, command)
         if declared is not None and name in imported:
-            parts = _document_parts(data, document, netlist_components, declared[0], command)
+            parts = _document_parts(data, document, netlist_components, command, imported[name])
             ok, detail, steps = _with_parts((ok, detail, steps), imported[name], parts)
         check(name, ok, None if ok else detail, suite=suite, steps=steps)
 
@@ -879,14 +879,32 @@ def _import_mismatch(path: Path, current: str, command: str, declared: tuple[str
             f"{_reimport_fix(netlist, command)}")
 
 
+def _parts_fix(command: str | None) -> str:
+    """How to fix a document whose parts do not match the netlist: the edit
+    to make in Perfboard Studio, then the re-capture with ``command``; with
+    ``command`` None -- the fault reported beside it already names that
+    re-capture -- the edit alone, made before it. A re-import of the netlist
+    is never offered: nothing shows it adds a part on no net or sets a
+    value."""
+    edit = ("in Perfboard Studio, add and place each part named missing or not placed, set "
+            "each value named to the netlist's, delete the extra copies of each part held more "
+            "than once, and save the document")
+    if command is None:
+        return f"{edit}, before that re-capture"
+    return f"{edit}, then re-capture with {command}"
+
+
 def _document_parts(
-    data: bytes, document: str, netlist_components: dict, netlist: str, command: str
+    data: bytes, document: str, netlist_components: dict, command: str, net_fault: str | None
 ) -> _Finding:
     """``_compare_components`` over the parts of the ``.perf`` document whose
-    bytes are ``data`` and the declared ``netlist``'s components, its failure
-    naming how to fix it; a document whose shape cannot be read (no
-    ``components`` list of objects with a string ``ref``) fails naming
-    ``document``. Its ``formatVersion`` is never read."""
+    bytes are ``data`` and the declared netlist's components, its failure
+    naming the edit that fixes it and the re-capture ``command`` -- unless
+    ``net_fault``, the net import's fault reported in the same failure,
+    already names that command: each piece of advice is stated once. A
+    document whose shape cannot be read (no ``components`` list of objects
+    with a string ``ref``) fails naming ``document``. Its ``formatVersion``
+    is never read."""
     try:
         parsed = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -898,7 +916,8 @@ def _document_parts(
                        f"`components` list of objects each with a string `ref`"), None
     ok, detail, steps = _compare_components(components, netlist_components)
     if not ok:
-        return False, f"{detail}; {_reimport_fix(netlist, command)}", None
+        named = net_fault is not None and command in net_fault
+        return False, f"{detail}; {_parts_fix(None if named else command)}", None
     return ok, detail, steps
 
 
