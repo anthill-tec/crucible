@@ -65,6 +65,7 @@ import argparse
 import contextlib
 import datetime
 import hashlib
+import importlib.metadata
 import json
 import os
 import queue
@@ -668,6 +669,10 @@ _NUMBER_KEYS = {
 }
 _LIST_KEYS = {"heights-under-limit": ("over_limit", "unknown_footprints")}
 
+#: The distribution whose installed version the ingest compares with the
+#: capture's ``perfboard_studio_version``.
+PERFBOARD_STUDIO_DISTRIBUTION = "perfboard-studio"
+
 #: The top-level keys every result file the ingest reads must hold.
 _RECORD_KEYS = ("document_sha256", "result")
 
@@ -868,7 +873,8 @@ def _is_number(value: Any) -> bool:
 def _judge(name: str, record: dict, height_limit_mm: float | None, command: str) -> _Finding:
     result = record["result"]
     if name == "lvs-matches-schematic":
-        return _lvs_matches(result)
+        ok, detail, _steps = _lvs_matches(result)
+        return ok, detail, _version_step(record, command)
     if name == "lvs-no-opens":
         return _lvs_count(result, "opens", OPEN_KINDS)
     if name == "lvs-no-shorts":
@@ -906,6 +912,24 @@ def _lvs_matches(result: dict) -> _Finding:
         if len(issues) > ISSUE_LIMIT:
             detail += f"; and {len(issues) - ISSUE_LIMIT} more"
     return (result["matches_schematic"] is True, detail, None)
+
+
+def _version_step(record: dict, command: str) -> list[tuple[str, bool]] | None:
+    """The one passing step ``lvs-matches-schematic`` carries when the
+    capture's ``perfboard_studio_version`` is null, or differs -- as a plain
+    string, never ordered -- from the installed ``perfboard-studio``
+    distribution's; None when they are equal or none is installed."""
+    captured = record.get("perfboard_studio_version")
+    if captured is None:
+        return [(f"the capture recorded no Perfboard Studio version; re-capture with {command}", True)]
+    try:
+        installed = importlib.metadata.version(PERFBOARD_STUDIO_DISTRIBUTION)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+    if installed == captured:
+        return None
+    return [(f"the results were captured with Perfboard Studio {captured}, and {installed} is "
+             f"installed; re-capture with {command}", True)]
 
 
 def _lvs_count(result: dict, key: str, kinds: tuple[str, ...]) -> _Finding:
