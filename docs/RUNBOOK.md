@@ -1036,14 +1036,27 @@ with sorted keys and a trailing newline:
 
 - `format`: `"crucible-perfboard-result/2"`;
 - `tool`, and `arguments`, the call's arguments (`{"path": …}`, relative to the project dir, or the height limit);
-- `perfboard_studio_version`: the server's `serverInfo.version` from `initialize`;
+- `perfboard_studio_version`: the server's `serverInfo.version` from `initialize`, else, when `serverInfo` states
+  none, the `status.version` of `open_document`'s answer; `null` when the server states neither;
 - `document`, relative to the project dir, and `document_sha256`, the hex digest of its bytes;
 - `netlist`, relative to the project dir, and `netlist_digest`, the digest of its canonical form; both are always
   present, `null` without `--netlist`;
+- `netlist_tool`: the tool string the netlist's header states (`(design (tool "…"))`), verbatim — `"SKiDL (3.0.0)"`,
+  or `"Eeschema 8.0.4"` for a KiCad netlist; `null` without `--netlist`. It is a record only: it is read apart from
+  the canonical form, so it never moves `netlist_digest`, and neither the capture nor the ingest ever warns on it;
 - `captured_at` (ISO-8601 UTC) and `captured_by`;
 - `result`: the tool's answer, verbatim (the comparison, for `netlist_import.json`).
 
 A re-capture of an unchanged board, from this checkout or another, differs only in `captured_at` and `captured_by`.
+`netlist_tool` is an optional key of format `/2`: a `/2` capture made before it was recorded holds no `netlist_tool`,
+is read as `null`, and gates exactly as before, so the format stays `/2`.
+
+**A server that is not the interpreter's own.** When the running server's `serverInfo.version` differs from the
+capture interpreter's own installed `perfboard-studio` (compared as plain strings), the capture says so on stderr,
+naming both versions — the split that lets a `perfboard-studio-mcp` on `PATH` capture what the venv's install would
+judge. It is a notice: the files still record the server's version, every file is still written and the capture
+still exits 0. Equal versions, and an interpreter with no `perfboard-studio` installed, are silent.
+
 **Format `/2` replaces `/1`:** the ingest fails a `/1` file as any other format, so every board is re-captured once
 after the upgrade, with `--netlist` when it declares one. The files are written to a temporary directory beside `<results>`; the earlier results dir is moved aside, the
 new one renamed into its place and the earlier one then removed. A failed capture never leaves a mixed set: an
@@ -1129,6 +1142,15 @@ ingest reads the committed result files only and starts no `perfboard-studio-mcp
 **DRC warnings never fail.** Each DRC warning is recorded as a passing step of `drc-no-errors`, named by its rule and
 message.
 
+**The Perfboard Studio version.** The ingest compares each `run_lvs.json`'s `perfboard_studio_version` with the
+installed `perfboard-studio` distribution's version, as plain strings: it never calls one newer or older. When they
+differ, `lvs-matches-schematic` carries one passing step naming the captured version, the installed version and the
+re-capture command; when the capture recorded no version (`null`), the step says so and names the re-capture, whatever
+is installed. The step never changes a verdict, never attaches to `drc-no-errors`, and the run still reports seven
+checks. Equal versions are silent, and so is an interpreter with no `perfboard-studio` installed (the usual CI
+case): there is nothing to compare. SKiDL is never compared: `netlist_tool` is recorded only, never a step or a
+warning, since the circuit digest already proves the circuit.
+
 **The height-limit rule.** When the board declares `height_limit_mm`, the results must have been captured with the
 same limit (`check_heights.json`'s `arguments`). A capture made with none, or with another limit, fails
 `heights-under-limit`, naming both.
@@ -1162,7 +1184,10 @@ A board without a netlist runs the ingest without `--netlist`, and its checks ar
 check even over results captured with one: their `netlist_import.json` is not read, even one that records
 `matches: false`, so dropping a board's `netlist` drops its netlist check.
 
-The exit and envelope are a gate script's: `verdict`, `skipped[]` and the `tier-skipped` warning.
+The exit and envelope are a gate script's: `verdict`, `skipped[]` and the `tier-skipped` warning. A perfboard run's
+envelope also states `tools: {perfboardStudio, skidl}`, the versions of `perfboard-studio` and `skidl` installed in the
+interpreter (each `null` when absent), read by the same probe of `crucible_gate.perfboard`, beside `gateHelper:
+{apiVersion, version}`. They are the envelope's alone: the board is sent no tool versions.
 
 **Tiers, `regression` and the gate.** `module` and `--entry module/layout/<stem>` run a board as its own run, beside
 the `eda-pytest` and `eda-gate` entries. `regression` files one run per board under `regression`, keyed by its entry

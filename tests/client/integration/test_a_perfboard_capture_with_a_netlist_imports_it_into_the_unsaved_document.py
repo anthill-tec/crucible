@@ -53,10 +53,11 @@ MODULE = "crucible_gate.perfboard"
 
 RESULT_FORMAT = "crucible-perfboard-result/2"
 
-#: Every result file's keys, the sixth file's among them.
+#: Every result file's keys, the sixth file's among them; `netlist_tool` is
+#: the netlist header's tool string.
 RESULT_KEYS = {"format", "tool", "arguments", "perfboard_studio_version", "document",
-               "document_sha256", "netlist", "netlist_digest", "captured_at", "captured_by",
-               "result"}
+               "document_sha256", "netlist", "netlist_digest", "netlist_tool", "captured_at",
+               "captured_by", "result"}
 
 #: The comparison's keys, exactly.
 COMPARISON_KEYS = {"matches", "missing", "extra", "changed"}

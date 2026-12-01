@@ -1,6 +1,6 @@
 # CR-CRU-281 — an EDA capture and run record their tool versions
 
-**Status:** PENDING · rulings taken from the user, 2026-12-01 (gap analysis `test-reports/work/cr281-gap-report.md`, read-only on `develop` @ `fd3044e0`)
+**Status:** COMPLETED (shipped 2026-12-01 on develop) · rulings taken from the user, 2026-12-01 (gap analysis `test-reports/work/cr281-gap-report.md`, read-only on `develop` @ `fd3044e0`)
 **Type:** feature
 **Priority:** medium. A newer Perfboard Studio may judge LVS differently from the one that captured the results.
 **Depends on:** CR-CRU-278, CR-CRU-280
@@ -64,10 +64,13 @@ Gap analysis settled what is already built and what is left (F1–F10):
    ordering appears in the message or the code.
 4. **`drc-no-errors` is untouched** — the version step never attaches there, and the one-step-per-DRC-warning
    assertion keeps passing.
-5. **An absent distribution is silent.** With no `perfboard-studio` installed (the CI gate venv, every scratch venv),
-   the ingest attaches no step, emits no warning and fails nothing; the gate is runnable without the app.
+5. **An absent distribution is silent about the COMPARISON.** With no `perfboard-studio` installed (the CI gate
+   venv, every scratch venv), the ingest attaches no comparison step, emits no warning and fails nothing; the gate is
+   runnable without the app. This silence is about a comparison that cannot be made — it does not suppress AC6.
 6. **A capture that records no version is reported, not failed.** When `perfboard_studio_version` is `null`, a passing
-   step on `lvs-matches-schematic` says so and names the re-capture; no check fails.
+   step on `lvs-matches-schematic` says so and names the re-capture; no check fails. **User ruling, 2026-12-01:** this
+   holds EVEN WHEN no distribution is installed — a capture recording no version is a fact about the committed
+   artifact, true whatever is installed, so AC6 governs the overlap and the step names no installed version.
 7. **N1 — the fallback reads the right key.** When `initialize()` states no `serverInfo.version`, the capture records
    `open_document`'s `result.status.version`; a server stating neither records `null` (AC6's case). Covered by a stub
    that omits `serverInfo.version`.
@@ -88,6 +91,23 @@ Gap analysis settled what is already built and what is left (F1–F10):
     `[Unreleased]` and the result-format docstring in `perfboard.py` describe the comparison, the step, `netlist_tool`
     and the unchanged `/2`; no `/3` upgrade note is added, and no CR id enters `packages/crucible-gate`.
 
+## Decided in implementation
+
+Records of what the code does where the criteria were silent; no new requirement, no behaviour change.
+
+- A result file with no `perfboard_studio_version` key is treated the same as `null`.
+- A `""` or non-string captured version is compared as given, never as `null`, so `23` always differs.
+- Only `run_lvs.json`'s version is compared; the other five files' versions are not read.
+- The version step is attached only when `run_lvs.json` loads cleanly: a check failing for a missing or stale file
+  carries no version step.
+- The AC8 split check uses `serverInfo.version` only; a server stating only `status.version` is never compared with
+  the venv.
+- A netlist header stating no tool records `netlist_tool: null`, indistinguishable from a capture made without
+  `--netlist`.
+- "Verbatim" means after `_sexp` unescaping.
+- The version step appears in the event stream only, never in the stdout `PASS` lines.
+- The AC8 notice goes to stderr.
+
 ## Estimated size
 
 3 points (gap analysis F9: ~2 points for the comparison, step, `netlist_tool`, N1 and docs, plus the envelope `tools`
@@ -99,6 +119,39 @@ field).
 - Recording tool versions on the board as structured run data (`src/` change — its own CR, F5).
 - Bumping the result format to `/3` (F6).
 - Running SKiDL at capture time, or warning on SKiDL at all (F3).
+
+## Close-out (2026-12-01)
+
+Plan 292, four cycles. The gap analysis found the spec's first scope bullet ALREADY BUILT (CR-CRU-246's capture
+writes `perfboard_studio_version`, and all 17 committed `/2` fixtures carry `"0.23.0"`) and nothing reading it back,
+so the CR became the comparison, the SKiDL record, the envelope and one defect. The spec's assumed format bump was
+withdrawn: `/2` already carries the version field and `_load_record` ignores extra keys.
+
+- **User rulings (2026-12-01):** the installed version from `importlib.metadata`, silent when absent, plus a
+  capture-side server/venv check; a difference as a passing step of `lvs-matches-schematic`; `netlist_tool` optional
+  and record-only with the format staying `/2`; the versions in the ENVELOPE, not the board, so no `src/` change.
+  Mid-cycle, the user ruled the AC5/AC6 overlap (`4e0306c0`): a null captured version is reported WHATEVER is
+  installed, and AC5's silence is about a comparison that cannot be made.
+- **Cycle 1100 (AC1-AC6, the ingest):** RED `c52f9c78`; RED2 `4a3d86a6` (the ruled overlap case); GREEN `47b538bb`.
+  The RED pin `test_the_perfboard_module_names_no_direction_and_no_version_parser` passes from the start and goes red
+  the day the comparison is written as an ordering.
+- **Cycle 1101 (AC7-AC14, the capture and the envelope):** RED `9bd0f7b2` (four files, 1,128 lines; the five netlist
+  digests pinned as LITERALS in both readers); GREEN `35444a1c`. N1 is fixed here: the fallback reads
+  `result.status.version`, not the top-level `version` that never existed.
+- **Cycle 1102, VERIFY:** PASS, no blockers. It recomputed the digest literals from the pre-CR code at `41d84119`
+  and diffed normalised event streams over all three fixture dirs × 6 flag combinations: with 0.24.0 installed the
+  only difference anywhere is the one passing step.
+- **Cycle 1103, FIX (user-chosen):** the CHANGELOG restated to match the AC5/AC6 ruling, the fixtures README
+  corrected (the ingest never reads `netlist_tool`), `tools` scoped to perfboard runs, `_judge` keeping
+  `_lvs_matches`'s steps slot, two cosmetics, and this spec's `Decided in implementation` section
+  (`ee3cbe39`, `0d36a476`, `4d05b132`, `8b7668c9`, `afa7b67b`).
+- **Pre-merge gate (cycle 1103):** 15,818 passed, 0 failed, 5 suites, in 27m08s.
+- **Carried to CR-CRU-283:** this CR renamed `_perfboard_module_missing` to `_perfboard_probe` and made the probe's
+  output JSON, and its AC3 source pin rejects the word "newer" anywhere in `perfboard.py` — which CR-283's N4 option
+  would trip. CR-283's gap analysis is refreshed against `35444a1c` before its RED.
+- **Known gaps, accepted at sign-off:** the `tools` scoping (FIX item 3) carries no test, since test files were
+  off-limits to the FIX agent; and the server/venv split notice is proven against the stub only, the venv having no
+  `perfboard-studio` installed.
 
 ## Sequencing
 

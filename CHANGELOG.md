@@ -254,6 +254,22 @@ Releases before 0.3.0 are described only on GitHub Releases.
   The wrapper ships with the client fleet as `clients/_crucible_hermetic.py`, with `clients/_crucible_tripwire.py`.
   It also runs board-free, which is how CI now runs its hermetic steps. It replaces `scripts/hermetic/run.sh` and
   `scripts/hermetic/tripwire.py`, which are removed. The RUNBOOK has a new "Hermetic runs" section.
+- **A Perfboard capture and run record the tool versions they ran with.** The ingest compares each capture's
+  `perfboard_studio_version` with the installed `perfboard-studio` distribution's, as plain strings, never ordered.
+  A difference adds one passing step to `lvs-matches-schematic` naming the captured version, the installed one and
+  the re-capture command; a capture that recorded no version (`null`) adds one passing step saying so and naming the
+  re-capture, whatever is installed. No verdict changes, the run still reports seven checks, and `drc-no-errors` is
+  untouched. Equal versions, and no installed `perfboard-studio` beside a recorded version (the usual CI case), add
+  no step: there is nothing to compare. The capture now falls back to `open_document`'s `status.version` when the server's
+  `serverInfo` states no version; before, such a server recorded `null`. When the running server's version is not
+  the capture interpreter's own `perfboard-studio`, the capture says so on stderr, naming both, and still writes
+  every file and exits 0. With `--netlist` every result file records the netlist header's tool string verbatim as
+  `netlist_tool` (`"SKiDL (3.0.0)"`, `"Eeschema 8.0.4"`); without it, `null`. `netlist_tool` is a record only. It
+  never enters the canonical form, so no `netlist_digest` moves, and a SKiDL difference is never a step or a warning.
+  It is an optional key, so the result format stays `crucible-perfboard-result/2`: a capture made before it ingests
+  unchanged, and nothing needs re-capturing. A perfboard run's envelope states `tools: {perfboardStudio, skidl}`, the
+  installed versions (each `null` when absent), beside `gateHelper`, read by the existing perfboard probe. The board
+  is sent no tool versions. The RUNBOOK's perfboard sections describe it.
 
 ### Changed
 
