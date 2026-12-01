@@ -30,12 +30,12 @@ without ``--netlist`` -- ``captured_at`` (ISO-8601 UTC), ``captured_by`` and
 it is read as null, and the format stays ``/2``. When the server's
 ``serverInfo.version`` differs, as a plain string, from this interpreter's
 installed ``perfboard-studio``, the capture says so on stderr, naming both,
-and still writes every file and exits 0. Every path in ``arguments`` is relative to the project dir too: the
-server is started in the project dir and handed project-relative paths, so the
-files hold no capturer's absolute path. The files are written to a temporary
-directory; the earlier results dir is moved aside, the new one renamed into its
-place and the earlier one then removed, so a failed capture leaves an earlier
-results dir as it was.
+and still writes every file and exits 0. Every path in ``arguments`` is
+relative to the project dir too: the server is started in the project dir
+and handed project-relative paths, so the files hold no capturer's absolute
+path. The files are written to a temporary directory; the earlier results
+dir is moved aside, the new one renamed into its place and the earlier one
+then removed, so a failed capture leaves an earlier results dir as it was.
 
 Exit status: 0 on success; 2 for a document or netlist that cannot be read, a
 netlist that is not a KiCad netlist, or an unknown sub-command; 3 when
@@ -933,8 +933,9 @@ def _is_number(value: Any) -> bool:
 def _judge(name: str, record: dict, height_limit_mm: float | None, command: str) -> _Finding:
     result = record["result"]
     if name == "lvs-matches-schematic":
-        ok, detail, _steps = _lvs_matches(result)
-        return ok, detail, _version_step(record, command)
+        ok, detail, steps = _lvs_matches(result)
+        steps = (steps or []) + (_version_step(record, command) or [])
+        return ok, detail, steps or None
     if name == "lvs-no-opens":
         return _lvs_count(result, "opens", OPEN_KINDS)
     if name == "lvs-no-shorts":
