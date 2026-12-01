@@ -78,9 +78,11 @@ MODULE = "crucible_gate.perfboard"
 
 RESULT_FORMAT = "crucible-perfboard-result/2"
 
+#: Every result file's keys; `netlist_tool` (the netlist header's tool
+#: string) is null without `--netlist`.
 RESULT_KEYS = {"format", "tool", "arguments", "perfboard_studio_version", "document",
-               "document_sha256", "netlist", "netlist_digest", "captured_at", "captured_by",
-               "result"}
+               "document_sha256", "netlist", "netlist_digest", "netlist_tool", "captured_at",
+               "captured_by", "result"}
 
 #: The stub's `serverInfo.version`: distinct from any real release, so a
 #: version written from anywhere but the server's answer shows.

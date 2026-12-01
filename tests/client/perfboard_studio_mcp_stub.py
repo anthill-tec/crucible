@@ -35,6 +35,8 @@ Perfboard Studio 0.23.0 ships with), read from its source:
 The config (a JSON file, rewritten by a test between runs) holds:
 
 - `server_version`: what `initialize` reports as `serverInfo.version`;
+- `server_version_omitted`: when true, `initialize`'s `serverInfo` holds no
+  `version` key at all (a server stating no version);
 - `protocol_version`: when set, answered whatever the client asked for (an
   incompatible answer);
 - `tools`: per tool name, `{"result": {...}}` (answered as a dict return),
@@ -286,6 +288,14 @@ def _text_result(text, *, structured=None, is_error=False):
     return result
 
 
+def _server_info(config):
+    """`initialize`'s `serverInfo`: its `version` left out when the config
+    sets `server_version_omitted`."""
+    if config.get("server_version_omitted"):
+        return {"name": "perfboard-studio"}
+    return {"name": "perfboard-studio", "version": config["server_version"]}
+
+
 def _initialize(params, config):
     missing = [key for key in ("protocolVersion", "capabilities", "clientInfo")
                if key not in (params or {})]
@@ -307,7 +317,7 @@ def _initialize(params, config):
         "capabilities": {"experimental": {}, "prompts": {"listChanged": False},
                          "resources": {"subscribe": False, "listChanged": False},
                          "tools": {"listChanged": False}},
-        "serverInfo": {"name": "perfboard-studio", "version": config["server_version"]},
+        "serverInfo": _server_info(config),
         "instructions": "Perfboard Studio (stub) -- design a circuit on pad-per-hole perfboard.",
     }, None
 
