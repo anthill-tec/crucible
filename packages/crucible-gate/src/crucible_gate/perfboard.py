@@ -70,7 +70,18 @@ same project-relative path and with the same circuit digest, else it is stale
 and fails its checks, each naming the re-import through Perfboard Studio and
 the capture command with ``--netlist``; and ``lvs-matches-schematic`` also
 fails when ``netlist_import.json`` records an import that did not match the
-document, naming the differing nets. The ingest exits 1 when a
+document, naming the differing nets. It also compares the parts the ``.perf``
+document holds (its ``components``) with those the netlist names: a part the
+netlist names that the document lacks, holds unplaced (no ``anchor``, or a
+null one) or holds at another value -- compared as plain strings -- fails
+``lvs-matches-schematic``, and so do a ``ref`` the document holds more than
+once and a document with no ``components`` list of objects each with a string
+``ref``; the failure names the parts and the edit to make in Perfboard Studio,
+and a net fault beside it is reported in the same one failure, each piece of
+advice stated once. A part the netlist does not name is a passing step naming
+it, and no step is reported beside a failure. Footprints, ``lib`` and
+``part`` are not compared. The parts are read from the document, never from a
+result file, so the format stays ``/2``. The ingest exits 1 when a
 check fails, else 0. Standard library only.
 """
 
