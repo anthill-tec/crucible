@@ -1,6 +1,6 @@
 # CR-CRU-281 — an EDA capture and run record their tool versions
 
-**Status:** PENDING · Pre-review: due — user ruling
+**Status:** PENDING · rulings taken from the user, 2026-12-01 (gap analysis `test-reports/work/cr281-gap-report.md`, read-only on `develop` @ `fd3044e0`)
 **Type:** feature
 **Priority:** medium. A newer Perfboard Studio may judge LVS differently from the one that captured the results.
 **Depends on:** CR-CRU-278, CR-CRU-280
@@ -14,23 +14,95 @@ P1 (#1753 §5c): the capture records the document's hash, but not the Perfboard 
 the results. If the venv's Perfboard Studio is upgraded, the committed results still pass, though the new version's
 LVS or DRC may judge the same board differently.
 
-## Scope (to be settled at gap analysis)
+Gap analysis settled what is already built and what is left (F1–F10):
 
-- The capture records the Perfboard Studio version (from the MCP server's `initialize` result or the venv's package
-  metadata) and, where declared, the SKiDL version.
-- The ingest compares the recorded version with the venv's; on a difference it warns, naming both versions and the
-  re-capture. **Open:** warning or failure, and whether a run records the versions too.
-- The result format's version goes up by one.
+- **Already built.** CR-CRU-246's capture writes `perfboard_studio_version` (from `initialize().serverInfo.version`)
+  into every result file, and all 17 committed `/2` fixtures carry `"0.23.0"`. **Nothing reads it back** — `_load_record`
+  checks only `format`, `document_sha256` and `result`. So the spec's first scope bullet is MET; what is left is the
+  comparison, the SKiDL record, the envelope, and one defect.
+- **The defect (N1).** CR-CRU-246 ruled that the capture falls back to `open_document`'s status when `serverInfo`
+  states no version. The code reads a top-level `opened.get("version")`, but Perfboard Studio 0.23.0 puts it at
+  `result.status.version`, so the fallback never fires and such a server records `null`.
+- **No format bump is needed.** `/2` already carries the version field and `_load_record` ignores extra keys, so an
+  optional new key costs no bump; `/3` would re-capture 17 fixtures and walk every netlist-less board into
+  CR-CRU-283's N4.
+
+## Scope — the user's rulings, 2026-12-01
+
+- **R-F2 — the installed version (F2 option a + the capture-side check from b).** The ingest reads
+  `importlib.metadata.version("perfboard-studio")` — stdlib only, so `crucible_gate` keeps its no-dependency rule —
+  and compares it with the capture's recorded value as **plain strings**. There is no PEP 440 parser available and
+  the CR declares no minimum version, so the comparison never speaks of newer or older. `PackageNotFoundError` is the
+  normal CI case and is **silent**: never a failure, never a step. In addition the **capture** checks the running
+  server's `serverInfo.version` against the capture interpreter's own metadata and says so when they differ — the
+  split that let the committed fixtures be captured by a uv-tool server on `PATH` rather than the venv's.
+- **R-F4 — a difference is a passing step (F4 option a1).** It is attached to `lvs-matches-schematic`, following the
+  established "DRC warnings are passing steps of `drc-no-errors`" precedent, and **not** to `drc-no-errors` (whose
+  one-step-per-warning assertion would break). No eighth check: the seven-check contract and the `crucible-events`
+  codec are untouched, and no check is ever skipped.
+- **R-F3 + R-F6 — SKiDL, recorded only, still `/2`.** With `--netlist` the capture records the `.net` header's tool
+  string **verbatim** as an optional `netlist_tool` key (`"SKiDL (3.0.0)"`, `null` otherwise), read with a separate
+  helper over `_sexp`, which also covers KiCad/Eeschema netlists. It is **never** added to `canonical_netlist` (that
+  would change every digest and stale every `/2` capture) and never warned on: the circuit digest already proves the
+  circuit, and SKiDL plays no part in Perfboard Studio's LVS/DRC verdict. The result format **stays `/2`**; the stub's
+  "the result format's version goes up by one" is withdrawn.
+- **R-F5 — the envelope, not the board (F5).** No `src/` change. The versions reach the board's run through the
+  R-F4 step when they differ, and the client envelope gains `tools: {perfboardStudio, skidl}` (installed versions,
+  `null` when absent) through the existing `_PERFBOARD_PROBE`, in the shape `gateHelper {apiVersion, version}` already
+  set. A structured run field would need a new column, a schema bump and UI, and is a separate CR.
+- **N1 is fixed in this CR.** The fallback reads `result.status.version`.
 
 ## Acceptance criteria
 
-To be written at gap analysis: the versions are recorded; a matching version is silent; a different one warns (or
-fails, as ruled), naming both and the re-capture; the docs.
+1. **A matching version is silent.** When the capture's `perfboard_studio_version` equals the installed
+   distribution's, the ingest attaches no step and emits no warning, and the seven checks report exactly what they
+   report today.
+2. **A difference attaches one passing step to `lvs-matches-schematic`**, naming the captured version, the installed
+   version and the re-capture command. The step **passes**: the check's own verdict and every other check's verdict
+   are unchanged by it, and the run still reports seven checks.
+3. **Direction is never claimed.** An upgrade and a downgrade produce the same wording; no "newer", "older" or
+   ordering appears in the message or the code.
+4. **`drc-no-errors` is untouched** — the version step never attaches there, and the one-step-per-DRC-warning
+   assertion keeps passing.
+5. **An absent distribution is silent.** With no `perfboard-studio` installed (the CI gate venv, every scratch venv),
+   the ingest attaches no step, emits no warning and fails nothing; the gate is runnable without the app.
+6. **A capture that records no version is reported, not failed.** When `perfboard_studio_version` is `null`, a passing
+   step on `lvs-matches-schematic` says so and names the re-capture; no check fails.
+7. **N1 — the fallback reads the right key.** When `initialize()` states no `serverInfo.version`, the capture records
+   `open_document`'s `result.status.version`; a server stating neither records `null` (AC6's case). Covered by a stub
+   that omits `serverInfo.version`.
+8. **The capture flags a server/venv split.** When the running server's `serverInfo.version` differs from the capture
+   interpreter's `perfboard-studio` metadata, the capture says so, naming both; an absent distribution is silent.
+9. **`netlist_tool` is recorded verbatim and only with `--netlist`.** The value is the `.net` header's tool string as
+   written; without `--netlist` the key is `null`. A netlist naming KiCad/Eeschema is recorded the same way.
+10. **The digests do not move.** `canonical_netlist` and `netlist_digest` are byte-identical before and after this CR
+    for all five `tests/fixtures/skidl-netlists/*.net`, and no committed `/2` capture goes stale.
+11. **The format stays `/2`.** `RESULT_FORMAT` and `_PERFBOARD_RESULT_FORMAT` are unchanged, and a `/2` capture
+    written before this CR (no `netlist_tool`) ingests with the key read as `null` and gates exactly as it does today.
+12. **A SKiDL difference is never a step and never a warning**, including the write-back case where the committed
+    header names an older SKiDL than the one installed.
+13. **The envelope carries `tools`.** Every perfboard run's envelope holds `tools: {perfboardStudio, skidl}` with the
+    installed versions, each `null` when its distribution is absent, sourced from the existing probe. No file under
+    `src/` changes in this CR.
+14. **The docs state it once.** `tests/fixtures/perfboard/README.md`, `docs/RUNBOOK.md`, the CHANGELOG's
+    `[Unreleased]` and the result-format docstring in `perfboard.py` describe the comparison, the step, `netlist_tool`
+    and the unchanged `/2`; no `/3` upgrade note is added, and no CR id enters `packages/crucible-gate`.
 
 ## Estimated size
 
-3 points.
+3 points (gap analysis F9: ~2 points for the comparison, step, `netlist_tool`, N1 and docs, plus the envelope `tools`
+field).
 
 ## Non-goals
 
-- A minimum tool version.
+- A minimum tool version, or any ordering of versions.
+- Recording tool versions on the board as structured run data (`src/` change — its own CR, F5).
+- Bumping the result format to `/3` (F6).
+- Running SKiDL at capture time, or warning on SKiDL at all (F3).
+
+## Sequencing
+
+CR-CRU-283 touches the same `_PERFBOARD_PROBE`/`_perfboard_module_missing` and `perfboard.py` capture surface. With no
+format bump the two are independent apart from merge conflicts, so they run one after the other, never side by side on
+the same track (F8). The `netlist_tool` helper must stay out of the canonical form so CR-CRU-283's component
+comparison keeps working on `canonical_netlist`.
