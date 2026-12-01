@@ -95,7 +95,8 @@ The interpreter, in this order:
   `crucible_gate.perfboard` reading the client's result format
   (crucible-perfboard-result/2, compared by equality), else every
   perfboard board is refused before any POST, naming the format it reads
-  (or that none could be read), with the install help's pip and uv lines.
+  (or that it states none, or that its answer could not be read), with the
+  install help's pip and uv lines.
   A board's declared netlist is compared with its .perf document's nets
   and parts: a part the netlist names that the document lacks or leaves
   unplaced, or holds at another value (compared as plain strings), fails
@@ -1842,8 +1843,8 @@ def _perfboard_probe(python, project_dir):
     perfboard ingest, probed headless in the project dir with a timeout;
     `(None, why)` when it cannot import `crucible_gate.perfboard` or its
     module reads another result format than the client's (formats compare
-    by equality; an unreadable answer states none). The answer is the
-    probe's last stdout line."""
+    by equality), states none, or answers in a line that cannot be read --
+    each named apart. The answer is the probe's last stdout line."""
     try:
         probe = subprocess.run([python, "-c", _PERFBOARD_PROBE],
                                cwd=project_dir, env=_headless_env(python),
@@ -1859,18 +1860,28 @@ def _perfboard_probe(python, project_dir):
         return None, (f"the interpreter {python} cannot import {_PERFBOARD_MODULE}, "
                       f"the ingest every \"{EDA_PERFBOARD_FRAMEWORK}\" entry runs")
     result_format, versions = _perfboard_answer(probe.stdout)
+    install = "install the crucible_gate wheel this client ships"
+    if result_format is None:
+        return None, (f"the interpreter's {_PERFBOARD_MODULE} answered the result "
+                      f"format probe with a line this client cannot read (its last "
+                      f"stdout line is not the probe's JSON answer), so the result "
+                      f"format it reads is unknown; {install}")
+    if result_format == "":
+        return None, (f"the interpreter's {_PERFBOARD_MODULE} states no result format "
+                      f"(no RESULT_FORMAT), and this client reads "
+                      f"{_PERFBOARD_RESULT_FORMAT}; {install}")
     if result_format != _PERFBOARD_RESULT_FORMAT:
-        read = result_format or "an unstated format"
         return None, (f"the interpreter's {_PERFBOARD_MODULE} reads result format "
-                      f"{read}, not {_PERFBOARD_RESULT_FORMAT}, the one this client "
-                      f"reads; install the crucible_gate wheel this client ships")
+                      f"{result_format}, not {_PERFBOARD_RESULT_FORMAT}, the one this "
+                      f"client reads; {install}")
     return dict(zip((key for key, _ in _PERFBOARD_TOOLS), versions, strict=True)), None
 
 
 def _perfboard_answer(stdout):
     """(PURE) `(result format, [version or None per _PERFBOARD_TOOLS])` read
-    off the perfboard probe's last stdout line; an answer of another shape
-    states no format and no versions."""
+    off the perfboard probe's last stdout line: the format is `""` when the
+    module states none (or a non-string), and None -- with no versions --
+    when the line is not an answer of the probe's shape."""
     lines = stdout.splitlines()
     try:
         answer = json.loads(lines[-1]) if lines else None
@@ -1878,7 +1889,7 @@ def _perfboard_answer(stdout):
         answer = None
     nothing = [None] * len(_PERFBOARD_TOOLS)
     if not (isinstance(answer, list) and len(answer) == 1 + len(_PERFBOARD_TOOLS)):
-        return "", nothing
+        return None, nothing
     result_format = answer[0] if isinstance(answer[0], str) else ""
     return result_format, [v if isinstance(v, str) else None for v in answer[1:]]
 

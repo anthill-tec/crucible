@@ -1125,8 +1125,10 @@ help, nothing posted. For every board, with or without `netlist`, the probe also
 compared with the client's by equality: one that is not `crucible-perfboard-result/2` is refused before any post, so
 that wheel's ingest never runs, naming the format it reads ("the interpreter's crucible_gate.perfboard reads result
 format crucible-perfboard-result/1, not crucible-perfboard-result/2, the one this client reads; install the
-crucible_gate wheel this client ships; nothing was run"), or "an unstated format" when its answer cannot be read,
-with the install help's pip and uv lines. **No MCP runs at gate time:** the
+crucible_gate wheel this client ships; nothing was run"); a module stating no `RESULT_FORMAT` is refused saying it
+"states no result format", and a probe answer that cannot be read is refused saying so ("answered the result format
+probe with a line this client cannot read … so the result format it reads is unknown"), each with the install help's
+pip and uv lines. **No MCP runs at gate time:** the
 ingest reads the committed result files only and starts no `perfboard-studio-mcp`.
 
 **The checks.** The ingest files seven checks, in this order:
