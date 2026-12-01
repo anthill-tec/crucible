@@ -56,16 +56,19 @@ check is driven with entries generated from
     tables named by `layout = "perfboard"`, through the vocabulary that
     states it (an `array` sub-table, a path naming a `.perf` file, a path
     naming a directory that may not exist yet, a positive number): a
-    complete board (`document`, `results`, `height_limit_mm`) is read as one
-    `module/layout/<document stem>` entry of framework `eda-perfboard`, the
-    document relative or absolute, the results directory absent or an
-    existing directory inside or outside the project, the height limit
-    present or not; a board missing `document` or `results`, a document that
-    is missing, a directory or not `.perf`, a results naming an existing file
-    inside or outside the project, and a zero, negative, infinite, NaN or
-    non-numeric `height_limit_mm` are refused naming
-    `[[eda.perfboard.boards]]` and the field; `document`, `results` or
-    `height_limit_mm` beside `eda-pytest` or `eda-gate` is refused;
+    complete board (`document`, `results`, `height_limit_mm`, `netlist`) is
+    read as one `module/layout/<document stem>` entry of framework
+    `eda-perfboard`, the document relative or absolute, the results directory
+    absent or an existing directory inside or outside the project, the
+    height limit present or not, the netlist (a `.net` file) relative,
+    absolute or absent; a board missing `document` or `results`, a document
+    that is missing, a directory or not `.perf`, a results naming an
+    existing file inside or outside the project, a zero, negative, infinite,
+    NaN or non-numeric `height_limit_mm`, and a netlist that is missing, a
+    directory, not `.net` or not a string are refused naming
+    `[[eda.perfboard.boards]]` and the field; `document`, `results`,
+    `height_limit_mm` or `netlist` beside `eda-pytest` or `eda-gate` is
+    refused;
   - the retired framework `eda-perfboard`: a `[targets.*]` entry naming it
     is refused naming `[[eda.perfboard.boards]]` and `layout = "perfboard"`,
     and rust, arduino and maven still skip it beside their own, as it stays
@@ -103,6 +106,7 @@ from tests.client.declaration_schema_harness import (
     FIXTURE_FILE,
     FIXTURE_KICAD_PCB,
     FIXTURE_KICAD_SCH,
+    FIXTURE_NET,
     FIXTURE_NODE,
     FIXTURE_PERF,
     FIXTURE_RESULTS,
@@ -204,7 +208,7 @@ PERFBOARD_ENTRY = {"framework": RETIRED_PERFBOARD, "document": FIXTURE_PERF,
                    "results": FIXTURE_RESULTS, "height_limit_mm": 20}
 # The fields a board takes, each at a valid value: a complete board.
 PERFBOARD_FIELDS = {"document": FIXTURE_PERF, "results": FIXTURE_RESULTS,
-                    "height_limit_mm": 20}
+                    "height_limit_mm": 20, "netlist": FIXTURE_NET}
 # How crucible.toml writes one board, and the entry key a board over the
 # path fixture's `layout/led_board.perf` declares.
 BOARDS = "[[eda.perfboard.boards]]"
@@ -1281,8 +1285,8 @@ class TheEdaGateEntryAgreesWithTheSchemaTest(_AgreementCase):
     def test_paths_junit_console_or_coverage_beside_eda_gate_is_refused_naming_it(self):
         forbidden = when_forbidden(self.rule("eda-gate"))
         self.assertEqual(sorted(forbidden), ["console", "coverage", "document",
-                                             "height_limit_mm", "junit", "paths",
-                                             "results"])
+                                             "height_limit_mm", "junit", "netlist",
+                                             "paths", "results"])
         values = {"paths": [FIXTURE_DIR], "junit": "flag", "console": SAMPLE_CODEC,
                   "coverage": "lcov"}
         for field in values:
@@ -1293,7 +1297,8 @@ class TheEdaGateEntryAgreesWithTheSchemaTest(_AgreementCase):
         pytest_entry = complete_entries(self.schema, "eda", "eda-pytest")[0]
         self.assertEqual(self.rule("eda-pytest").get("requires"), {"paths": True})
         self.assertEqual(sorted(when_forbidden(self.rule("eda-pytest"))),
-                         ["document", "height_limit_mm", "results", "script", "stream"])
+                         ["document", "height_limit_mm", "netlist", "results",
+                          "script", "stream"])
         for field, value in (("script", FIXTURE_FILE), ("stream", GATE_STREAM)):
             with self.subTest(field=field):
                 self.assert_refused_naming({**pytest_entry, field: value}, field)
@@ -1304,7 +1309,7 @@ class TheEdaGateEntryAgreesWithTheSchemaTest(_AgreementCase):
 
 
 class ThePytestAndGateEntriesRefuseTheBoardFieldsTest(_AgreementCase):
-    """A board's fields (`document`, `results`, `height_limit_mm`) belong to
+    """A board's fields (`document`, `results`, `height_limit_mm`, `netlist`) belong to
     `[[eda.perfboard.boards]]`: beside an `eda-pytest` or `eda-gate` entry
     each is still refused, naming the entry's table and the field."""
 
@@ -2021,10 +2026,12 @@ class TheEdaClosedTablesAgreeWithTheSchemaTest(_EdaTablesCase):
 class TheEdaPerfboardBoardsAgreeWithTheSchemaTest(_EdaTablesCase):
     """`[[eda.perfboard.boards]]`: the array of tables `layout = "perfboard"`
     names, each board a `document` naming an existing `.perf` file, a
-    `results` directory that may not exist yet and an optional positive
-    `height_limit_mm`. Each board is read as one `module/layout/<document
-    stem>` entry of framework `eda-perfboard`; a fault in a board is refused
-    naming `[[eda.perfboard.boards]]`, the field and the file. Its values are
+    `results` directory that may not exist yet, an optional positive
+    `height_limit_mm` and an optional `netlist` naming an existing `.net`
+    file. Each board is read as one `module/layout/<document stem>` entry of
+    framework `eda-perfboard`, its netlist resolved against the project dir
+    (None when it declares none); a fault in a board is refused naming
+    `[[eda.perfboard.boards]]`, the field and the file. Its values are
     generated from the schema's `perfboard` table."""
 
     def boards_desc(self):
@@ -2060,6 +2067,9 @@ class TheEdaPerfboardBoardsAgreeWithTheSchemaTest(_EdaTablesCase):
             (layout.document, layout.results, layout.height_limit_mm),
             (os.path.join(self.project, board["document"]),
              os.path.join(self.project, board["results"]), board.get("height_limit_mm")))
+        if "netlist" in board:
+            self.assertEqual(layout.netlist, os.path.join(self.project, board["netlist"]),
+                             "the board's netlist is read resolved against the project dir")
         self.assertFalse(os.path.exists(os.path.join(self.project, FIXTURE_RESULTS)),
                          "reading the declaration creates no results directory")
 
@@ -2084,7 +2094,8 @@ class TheEdaPerfboardBoardsAgreeWithTheSchemaTest(_EdaTablesCase):
         self.assertEqual(required_fields(desc), ["document", "results"])
 
     def test_every_generated_board_is_read_as_one_module_layout_entry(self):
-        document, results, height = (self.field_desc(name) for name in PERFBOARD_FIELDS)
+        document, results, height = (self.field_desc(name)
+                                     for name in ("document", "results", "height_limit_mm"))
         self.assertEqual(sample_values(document), [FIXTURE_PERF])
         self.assertEqual(sample_values(results), [FIXTURE_RESULTS, FIXTURE_DIR])
         self.assertEqual(sample_values(height), [20, 13.5])
@@ -2097,6 +2108,43 @@ class TheEdaPerfboardBoardsAgreeWithTheSchemaTest(_EdaTablesCase):
     def test_a_board_without_a_height_limit_is_read_with_none(self):
         self.assertIs(self.field_desc("height_limit_mm")["required"], False)
         self.assert_read_as_a_board({"document": FIXTURE_PERF, "results": FIXTURE_RESULTS})
+
+    def test_the_netlist_names_an_existing_net_file_and_is_optional(self):
+        netlist = self.field_desc("netlist")
+        self.assertEqual(netlist["values"], {"path": {"is": "file", "suffix": ".net"}})
+        self.assertIs(netlist["required"], False)
+        self.assertIn("default", netlist, "`netlist` states its default")
+        self.assertIsNone(netlist["default"])
+
+    def test_every_generated_netlist_is_read_resolved_against_the_project_dir(self):
+        samples = sample_values(self.field_desc("netlist"))
+        self.assertEqual(samples, [FIXTURE_NET])
+        for value in samples:
+            with self.subTest(netlist=value):
+                self.assertTrue(value_ok(self.field_desc("netlist"), value))
+                self.assert_read_as_a_board({**PERFBOARD_FIELDS, "netlist": value})
+
+    def test_a_netlist_named_by_its_absolute_path_is_read(self):
+        absolute = os.path.join(self.project, FIXTURE_NET)
+        self.assert_read_as_a_board({**PERFBOARD_FIELDS, "netlist": absolute})
+
+    def test_a_board_without_a_netlist_is_read_with_none(self):
+        board = {k: v for k, v in PERFBOARD_FIELDS.items() if k != "netlist"}
+        self.assert_read_as_a_board(board)
+        layout = self.accepted(self.boards(board)).entries[0].layout
+        self.assertIsNone(layout.netlist, "a board that declares no netlist reads None")
+
+    def test_a_netlist_that_is_missing_a_directory_not_net_or_not_a_path_is_refused(self):
+        netlist = self.field_desc("netlist")
+        wrong = wrong_values(netlist)
+        for value in (MISSING_PATH, FIXTURE_DIR, FIXTURE_FILE, FIXTURE_PERF, "", NOT_A_PATH):
+            self.assertIn(value, wrong)
+        missing_net = "layout/absent.net"
+        for value in [*wrong, missing_net, os.path.join(self.project, missing_net)]:
+            with self.subTest(netlist=value):
+                self.assertFalse(value_ok(netlist, value))
+                self.assert_board_refused_naming({**PERFBOARD_FIELDS, "netlist": value},
+                                                 "netlist")
 
     def test_a_document_and_results_named_by_absolute_paths_are_read(self):
         document = os.path.join(self.project, FIXTURE_PERF)

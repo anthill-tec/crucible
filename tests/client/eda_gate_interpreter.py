@@ -13,6 +13,12 @@ none but the last below can import pytest:
 * `perfboardless_gate_python(case)` -- a bare venv whose site-packages hold a
   tiny `crucible_gate` stating this client's `API_VERSION` (1) and shipping no
   `crucible_gate.perfboard` module, as a wheel from before the capture did;
+* `format_one_perfboard_gate_python(case)` -- a bare venv whose site-packages
+  hold a tiny `crucible_gate` stating this client's `API_VERSION` (1) and a
+  `crucible_gate.perfboard` that reads result format
+  `crucible-perfboard-result/1` only and whose ingest takes no `--netlist`,
+  as a wheel from before the capture recorded a netlist; run, it prints that
+  it ran to stderr and exits 1;
 * `startup_printing_gate_python(case, wheel)` -- as `gate_python`, and its
   site-packages also hold a `.pth` that prints `STARTUP_LINE` on stdout each
   time the interpreter starts, as a printing `sitecustomize` does;
@@ -91,6 +97,59 @@ def check(name, ok, detail=None):
 
 def skip(name, reason):
     raise RuntimeError("the perfboard-less gate helper is never meant to run a skip")
+'''
+
+#: The version the format /1 gate package states, and the result format its
+#: perfboard module reads.
+FORMAT_ONE_GATE_VERSION = "1.1.0"
+FORMAT_ONE = "crucible-perfboard-result/1"
+
+_FORMAT_ONE_GATE = _PERFBOARDLESS_GATE.replace(
+    "that ships no `perfboard`", "whose `perfboard` reads result format /1 only").replace(
+    PERFBOARDLESS_GATE_VERSION, FORMAT_ONE_GATE_VERSION)
+
+_FORMAT_ONE_PERFBOARD = f'''"""A `crucible_gate.perfboard` from before the capture recorded a netlist:
+it reads result format /1 only, and neither its capture nor its ingest takes
+a `--netlist`. Run, it says it ran and exits 1."""
+
+import argparse
+import sys
+
+RESULT_FORMAT = "{FORMAT_ONE}"
+
+
+def capture(document, results, *, height_limit_mm=None, agent=None, project_dir=None):
+    raise RuntimeError("the format /1 perfboard module is never meant to capture")
+
+
+def ingest(document, results, *, height_limit_mm=None):
+    raise RuntimeError("the format /1 perfboard module is never meant to ingest")
+
+
+def _parser():
+    parser = argparse.ArgumentParser(prog="python -m crucible_gate.perfboard")
+    verbs = parser.add_subparsers(dest="verb", required=True)
+    captured = verbs.add_parser("capture")
+    captured.add_argument("document")
+    captured.add_argument("results")
+    captured.add_argument("--height-limit-mm", type=float)
+    captured.add_argument("--agent")
+    captured.add_argument("--project-dir")
+    ingested = verbs.add_parser("ingest")
+    ingested.add_argument("--document", required=True)
+    ingested.add_argument("--results", required=True)
+    ingested.add_argument("--height-limit-mm", type=float)
+    return parser
+
+
+def main(argv=None):
+    arguments = _parser().parse_args(argv)
+    print(f"{{arguments.verb}}: the format /1 perfboard module ran", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
 '''
 
 _STUB_GATE = f'''"""A stand-in `crucible_gate` stating a call surface no client speaks."""
@@ -264,6 +323,26 @@ def perfboardless_gate_python(case):
         raise RuntimeError(f"fixture broken: the perfboard-less gate states {stated!r}")
     if _imports(python, "crucible_gate.perfboard", root):
         raise RuntimeError(f"fixture broken: {python} imports crucible_gate.perfboard")
+    return python
+
+
+def format_one_perfboard_gate_python(case):
+    """A bare venv whose site-packages hold a `crucible_gate` stating
+    `API_VERSION = 1` (the call surface this client speaks) and a
+    `crucible_gate.perfboard` reading result format /1 only."""
+    python, root = _bare_venv(case, "eda-format-one-gate-venv-")
+    package = _purelib(python, root).joinpath("crucible_gate")
+    package.mkdir(parents=True, exist_ok=True)
+    package.joinpath("__init__.py").write_text(_FORMAT_ONE_GATE, encoding="utf-8")
+    package.joinpath("perfboard.py").write_text(_FORMAT_ONE_PERFBOARD, encoding="utf-8")
+    stated = _probed(python, root)
+    if stated != f"{GATE_API_VERSION} {FORMAT_ONE_GATE_VERSION}":
+        raise RuntimeError(f"fixture broken: the format /1 gate states {stated!r}")
+    read = _run([python, "-c", "import crucible_gate.perfboard as p; print(p.RESULT_FORMAT)"],
+                cwd=root)
+    if read.returncode != 0 or read.stdout.strip() != FORMAT_ONE:
+        raise RuntimeError(f"fixture broken: {python}'s crucible_gate.perfboard reads "
+                           f"{read.stdout.strip()!r} ({read.stderr[-500:]!r}), not {FORMAT_ONE!r}")
     return python
 
 

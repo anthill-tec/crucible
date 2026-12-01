@@ -10,9 +10,16 @@ directory, and whether and how `QT_QPA_PLATFORM`, `DISPLAY`,
 
 * answers the shared pytest probe (`-c "import pytest"`) with exit 1, so a
   client that probed it would take it for an interpreter without pytest;
-* for a call that names one of its planned scripts, writes that script's
-  capture (a file of `tests/fixtures/skidl/`) to stderr, byte for byte, and
-  exits with the script's planned code;
+* for a call that names one of its planned scripts, first writes each
+  netlist the plan names -- a committed SKiDL netlist (a file of
+  `tests/fixtures/skidl-netlists/`) copied byte for byte over the path the
+  script writes, in place, as SKiDL's `generate_netlist` does (or, for a
+  plan made `by_rename`, into a temp file beside it that is given the
+  target's modification time and then `os.replace`d over it: a new inode
+  under an unchanged modification time, as a writer that renames into place
+  leaves on a filesystem whose clock is coarser than the rewrite) -- then
+  writes that script's capture (a file of `tests/fixtures/skidl/`) to stderr, byte
+  for byte, and exits with the script's planned code;
 * for any other call, writes a line naming the unplanned call to stderr and
   exits 97, a code no planned case uses.
 
@@ -42,6 +49,17 @@ BAD_PIN = CAPTURES / "crash-bad-pin-name.txt"
 #: The netlist summary only: a script that never called `ERC()` (exit 0).
 NO_SUMMARY = CAPTURES / "no-erc-summary.txt"
 
+NETLISTS = REPO_ROOT / "tests" / "fixtures" / "skidl-netlists"
+#: The LED board's netlist, as committed.
+LED_BOARD_NET = NETLISTS / "led_board.net"
+#: The same circuit, written a minute later: only its `date` differs.
+A_MINUTE_LATER_NET = NETLISTS / "led_board-a-minute-later.net"
+#: The same circuit after a comment-only edit: its `date` and each part's
+#: `SKiDL Line` differ.
+COMMENT_EDIT_NET = NETLISTS / "led_board-comment-edit.net"
+#: Another circuit: R1's value changed and a second resistor added.
+CHANGED_CIRCUIT_NET = NETLISTS / "led_board-changed-circuit.net"
+
 #: The variables a stub records from its own environment.
 RECORDED_ENV = ("QT_QPA_PLATFORM", "DISPLAY", "WAYLAND_DISPLAY", "KICAD8_SYMBOL_DIR")
 PROBE_ARGV = ["-c", "import pytest"]
@@ -65,6 +83,21 @@ if sys.argv[1:] == {probe!r}:
 for arg in sys.argv[1:]:
     plan = PLANS.get(os.path.realpath(arg))
     if plan is not None:
+        for source, target in plan[2]:
+            with open(source, "rb") as netlist:
+                data = netlist.read()
+            if plan[3]:
+                temp = target + ".stub-tmp"
+                with open(temp, "wb") as written:
+                    written.write(data)
+                if os.path.exists(target):
+                    held = os.stat(target)
+                    os.utime(temp, ns=(held.st_atime_ns, held.st_mtime_ns))
+                os.replace(temp, target)
+                continue
+            with open(target, "r+b" if os.path.exists(target) else "wb") as written:
+                written.write(data)
+                written.truncate()
         with open(plan[0], encoding="utf-8") as capture:
             sys.stderr.write(capture.read())
         sys.stderr.flush()
@@ -82,13 +115,23 @@ def capture_text(capture):
 class SkidlStubInterpreter:
     """A stub interpreter at `path`, writing its own log beside itself.
 
-    `plans` maps each script path (absolute) to `(capture, exit code)`."""
+    `plans` maps each script path (absolute) to `(capture, exit code)`, or
+    to `(capture, exit code, writes)`: `writes` a sequence of `(committed
+    netlist, target path)` pairs, each netlist copied over its target (in
+    place, absolute) before the capture is replayed. With `by_rename`, each
+    netlist is written to a temp file instead, given its target's
+    modification time, and `os.replace`d over the target."""
 
-    def __init__(self, path, plans):
+    def __init__(self, path, plans, by_rename=False):
         self.path = str(path)
         self.log = f"{self.path}.calls.jsonl"
-        resolved = {os.path.realpath(script): (str(capture), int(code))
-                    for script, (capture, code) in plans.items()}
+        resolved = {}
+        for script, plan in plans.items():
+            capture, code, *rest = plan
+            writes = tuple((str(source), str(target))
+                           for source, target in (rest[0] if rest else ()))
+            resolved[os.path.realpath(script)] = (str(capture), int(code), writes,
+                                                  bool(by_rename))
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         Path(self.path).write_text(_STUB.format(
             real=sys.executable, plans=resolved, log=self.log,

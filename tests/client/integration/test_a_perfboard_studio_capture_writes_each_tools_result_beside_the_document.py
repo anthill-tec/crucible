@@ -15,9 +15,10 @@ document is a temp file of fixed bytes; no board, no socket.
 
 - The files: `<results dir>/<tool>.json` for `open_document`, `run_lvs`,
   `run_drc`, `run_erc` and `check_heights`; each a JSON object of exactly
-  `format` (`crucible-perfboard-result/1`), `tool`, `arguments`,
+  `format` (`crucible-perfboard-result/2`), `tool`, `arguments`,
   `perfboard_studio_version` (the server's `serverInfo.version`),
-  `document` (relative to the project dir), `document_sha256`, `captured_at`
+  `document` (relative to the project dir), `document_sha256`, `netlist` and
+  `netlist_digest` (both null: no `--netlist` here), `captured_at`
   (ISO-8601 UTC), `captured_by` (`--agent`, else `$CRUCIBLE_AGENT_ID`, else
   null) and `result` (the tool's answer); sorted keys and one trailing
   newline, so a re-capture differs only in `captured_at` and `captured_by`.
@@ -75,10 +76,11 @@ PACKAGE_ROOT = REPO_ROOT / "packages" / "crucible-gate" / "src"
 
 MODULE = "crucible_gate.perfboard"
 
-RESULT_FORMAT = "crucible-perfboard-result/1"
+RESULT_FORMAT = "crucible-perfboard-result/2"
 
 RESULT_KEYS = {"format", "tool", "arguments", "perfboard_studio_version", "document",
-               "document_sha256", "captured_at", "captured_by", "result"}
+               "document_sha256", "netlist", "netlist_digest", "captured_at", "captured_by",
+               "result"}
 
 #: The stub's `serverInfo.version`: distinct from any real release, so a
 #: version written from anywhere but the server's answer shows.

@@ -1,0 +1,113 @@
+{
+  "formatVersion": 1,
+  "meta": {
+    "name": "led-board-from-netlist",
+    "created": "2026-11-30T23:26:22.948Z",
+    "modified": "2026-11-30T23:26:22.969Z"
+  },
+  "board": {
+    "type": "pad-per-hole",
+    "cols": 30,
+    "rows": 20,
+    "pitch": 2.54,
+    "thickness": 1.6,
+    "material": "FR4",
+    "padDiameter": 1.9,
+    "drillDiameter": 0.8
+  },
+  "components": [
+    {
+      "id": "cmp-1",
+      "ref": "D1",
+      "value": "red",
+      "footprintId": "led-5mm",
+      "anchor": {
+        "col": 2,
+        "row": 1
+      },
+      "rotation": 90,
+      "mirrored": false,
+      "locked": false
+    },
+    {
+      "id": "cmp-2",
+      "ref": "R1",
+      "value": "1k",
+      "footprintId": "r-axial-3",
+      "anchor": {
+        "col": 6,
+        "row": 1
+      },
+      "rotation": 0,
+      "mirrored": false,
+      "locked": false
+    }
+  ],
+  "conductors": [
+    {
+      "id": "cond-1",
+      "kind": "bare-wire",
+      "path": [
+        {
+          "col": 2,
+          "row": 1
+        },
+        {
+          "col": 2,
+          "row": 0
+        },
+        {
+          "col": 9,
+          "row": 0
+        },
+        {
+          "col": 9,
+          "row": 1
+        }
+      ],
+      "side": "bottom",
+      "netId": "net-2",
+      "layerZ": 0
+    }
+  ],
+  "cuts": [],
+  "nets": [
+    {
+      "id": "net-1",
+      "name": "GND",
+      "nodes": [
+        {
+          "componentRef": "D1",
+          "pin": "2"
+        }
+      ],
+      "class": "ground"
+    },
+    {
+      "id": "net-2",
+      "name": "MID",
+      "nodes": [
+        {
+          "componentRef": "D1",
+          "pin": "1"
+        },
+        {
+          "componentRef": "R1",
+          "pin": "2"
+        }
+      ],
+      "class": "signal"
+    },
+    {
+      "id": "net-3",
+      "name": "VCC",
+      "nodes": [
+        {
+          "componentRef": "R1",
+          "pin": "1"
+        }
+      ],
+      "class": "power"
+    }
+  ]
+}

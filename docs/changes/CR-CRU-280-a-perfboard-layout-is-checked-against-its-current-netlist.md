@@ -1,6 +1,6 @@
 # CR-CRU-280 — a Perfboard layout is checked against its current netlist
 
-**Status:** PENDING · revised after gap analysis and user rulings (2026-12-01)
+**Status:** COMPLETED (shipped 2026-12-01 on develop) · revised after gap analysis and user rulings (2026-12-01)
 **Type:** feature
 **Priority:** high. Without it, P1's LVS can pass against a circuit the project no longer has.
 **Depends on:** CR-CRU-278, CR-CRU-279
@@ -154,3 +154,26 @@ import compare and format `/2` with real captures (4), the ingest, the probe, th
 - Re-importing the netlist into the `.perf` and saving it (a design step, the user's, through Perfboard Studio).
 - Comparing what the board's copper joins (LVS does that).
 - Model B's writer, which follows the schema.
+
+## Close-out (2026-12-01)
+
+Plan 291. The user retired the pre-lock three-way with Model B and P1 at this CR's lock; EDA changes reach them in the
+0.5.0 release notes. The gap analysis found P1's byte/sha256 design both failing healthy boards (SKiDL's `date` line)
+and missing the "re-captured without a re-import" case; the user ruled the semantic compare and the capture's import
+compare, one CR at 13 points.
+
+- **Fixtures:** the SKiDL 3.0.0 netlists were captured by the orchestrator with the real SKiDL (KiCad 10's symbols);
+  RED 1095 found the first "changed circuit" netlist kept the same nets, so a rewired netlist was captured for the
+  mismatch case. The `.perf` and every `/2` result are the real Perfboard Studio 0.23.0 server's output.
+- **Cycle 1094 (§S1, §S2):** RED `b85a2239`; RED2 `af38cd22` (two schema pins the spec moved); GREEN `a7e867d0`
+  (committed by a fresh agent; it made the s-expression parser linear).
+- **Cycle 1095 (§S3):** RED `3b5e07e4`; RED2 `602a93b7` (the wrong-format fault now uses `/1`); GREEN `5ac6816e`; the
+  led board re-captured as `/2` `cfd41c1f`.
+- **Cycle 1096 (§S4, §S5):** RED `b4a0b761`; RED2 `a19eadc8` (two refused-field lists); GREEN `95c6a4fc`.
+- **Cycle 1097 (docs):** `c40fbdc1`.
+- **Cycle 1098, VERIFY:** PASS, no must-fix.
+- **Cycle 1099, FIX (user-chosen):** a refused `import_netlist` fails the capture; a netlist written by rename is tested;
+  a netlist gone before `check` reads it fails the check; a RUNBOOK line (`a0cf378b`, `6ce25e2f`, `1ebf36cc`). VERIFY's
+  N3 (components not compared) and N4 (a stale gate wheel mis-named) became CR-CRU-283.
+- **Pre-merge gate (cycle 1099):** 15,641 passed, 0 failed, in 28m08s (bun 5,235, python unit 3,638, python
+  integration 6,768).
