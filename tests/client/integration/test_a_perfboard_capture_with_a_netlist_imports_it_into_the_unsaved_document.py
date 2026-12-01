@@ -387,6 +387,21 @@ class APerfboardCaptureWithANetlistImportsItIntoTheUnsavedDocumentTest(_NetlistC
         self.assertEqual(stub.saved_paths(self.server_log), [])
         self.assertEqual(self.document.read_bytes(), DOCUMENT_BYTES)
 
+    def test_an_import_netlist_that_refuses_exits_five_naming_it_and_writes_nothing(self):
+        # Refused in its answer, not raised: no `isError`, and the nets are left
+        # as they were, so both `get_nets` answers agree.
+        self.configure("import_netlist", {"result": {
+            "ok": False, "description": "the netlist names no footprint for R1"}})
+        completed = self.capture_with_netlist()
+        self.assertExit(completed, 5)
+        output = completed.stdout + completed.stderr
+        self.assertIn("import_netlist", output)
+        self.assertIn("the netlist names no footprint for R1", output)
+        self.assertNotIn("Traceback", completed.stderr, completed.stderr)
+        self.assertFalse(self.results.exists(), sorted(os.listdir(self.results.parent)))
+        self.assertEqual(stub.saved_paths(self.server_log), [])
+        self.assertEqual(self.document.read_bytes(), DOCUMENT_BYTES)
+
 
 if __name__ == "__main__":
     unittest.main()

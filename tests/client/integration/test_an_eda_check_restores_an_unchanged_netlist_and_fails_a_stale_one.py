@@ -36,6 +36,7 @@ Invocation:
         --tests tests.client.integration.test_an_eda_check_restores_an_unchanged_netlist_and_fails_a_stale_one
 """
 
+import os
 import shutil
 import unittest
 from pathlib import Path
@@ -52,6 +53,7 @@ from tests.client.eda_project_harness import (
     scratch,
     skidl_tables,
 )
+from tests.client.live_run_harness import RecordingBoard
 from tests.client.skidl_erc_interpreter import (
     A_MINUTE_LATER_NET,
     CHANGED_CIRCUIT_NET,
@@ -84,6 +86,26 @@ ERC()
 '''
 
 
+class _BoardThatDeletesAFileOnItsFirstRead(RecordingBoard):
+    """A `RecordingBoard` that, as it answers the first read it is sent,
+    deletes `doomed` (when set): a file removed while the client waits on
+    the board, after it read its declaration and before it runs anything."""
+
+    def __init__(self):
+        super().__init__()
+        self.doomed: str | None = None
+        self.deleted: str | None = None
+
+    def _scripted_answer(self, method, path):
+        if method == "GET":
+            with self._lock:
+                doomed, self.doomed = self.doomed, None
+            if doomed is not None:
+                os.remove(doomed)
+                self.deleted = path
+        return super()._scripted_answer(method, path)
+
+
 class _NetlistProject(unittest.TestCase):
     """One scratch copy per test: the LED board's script and its committed
     netlist, `[eda.skidl] netlists` naming it, and a stub interpreter."""
@@ -93,7 +115,7 @@ class _NetlistProject(unittest.TestCase):
     HERMETIC_PORT = False
 
     def setUp(self):
-        self.project = EdaProject(self)
+        self.project = EdaProject(self, board=self.board())
         self.project.declare_only_the_board()
         if self.HERMETIC_PORT:
             port = urlparse(self.project.board.url).port
@@ -104,17 +126,23 @@ class _NetlistProject(unittest.TestCase):
         shutil.copyfile(LED_BOARD_NET, self.netlist)
         self.committed = self.netlist.read_bytes()
 
+    def board(self) -> RecordingBoard | None:
+        """The board the copy points at: None for the project's own."""
+        return None
+
     def declare(self, *netlists):
         """Map the netlist to SKiDL, name the script, and name `netlists`."""
         listed = ", ".join(f'"{rel}"' for rel in netlists)
         self.project.declare(f"{skidl_tables(SCRIPT)}netlists = [{listed}]\n")
 
-    def stub(self, writes):
+    def stub(self, writes, by_rename=False):
         """A stub interpreter whose script writes `writes` (a committed
-        netlist, or None for no write) over the declared netlist, then
-        replays the clean ERC capture."""
+        netlist, or None for no write) over the declared netlist -- in place,
+        or `by_rename` through a temp file and `os.replace` -- then replays
+        the clean ERC capture."""
         plan = (CLEAN, 0, () if writes is None else ((writes, str(self.netlist)),))
-        return SkidlStubInterpreter(Path(self.tools, "bin", "python"), {self.script: plan})
+        return SkidlStubInterpreter(Path(self.tools, "bin", "python"), {self.script: plan},
+                                    by_rename=by_rename)
 
     def drive(self, verb, stub, *argv, agent=AGENT):
         """Drive `verb` once: `(result, the POSTs it sent)`."""
@@ -254,6 +282,61 @@ class CheckFailsAStaleNetlistTest(_NetlistProject):
         self.declare(NETLIST)
         result, posts = self.drive(CHECK, self.stub(None))
         self.assert_failed(result, CHECK)
+        self.assert_one_netlist_compile(result, posts)
+
+
+class CheckComparesANetlistItsScriptWritesByRenameTest(_NetlistProject):
+    """The script writes its netlist into a temp file and `os.replace`s it
+    over the declared one: a new inode under the modification time the
+    netlist had. It counts as rewritten, and is judged by its circuit."""
+
+    def test_a_rename_with_the_same_circuit_passes_and_the_committed_bytes_are_back(self):
+        self.declare(NETLIST)
+        stub = self.stub(A_MINUTE_LATER_NET, by_rename=True)
+        result, posts = self.drive(CHECK, stub)
+        self.assert_passed(result, CHECK)
+        self.assert_ran_once(stub, result)
+        self.assert_committed_bytes_back(result)
+        self.assertEqual(self.compiles(posts), [], f"nothing is filed; {diagnostics(result)}")
+
+    def test_a_rename_with_a_changed_circuit_fails_naming_the_netlist_and_the_file_stays(self):
+        self.declare(NETLIST)
+        stub = self.stub(CHANGED_CIRCUIT_NET, by_rename=True)
+        result, posts = self.drive(CHECK, stub)
+        axi = self.assert_failed(result, CHECK)
+        self.assertEqual(result.returncode, 1, diagnostics(result))
+        self.assert_ran_once(stub, result)
+        self.assert_names_the_netlist(axi, result)
+        self.assertNotIn(SCRIPTS_FIELD, self.words(axi),
+                         f"judged by its circuit, not as a netlist no script rewrote; "
+                         f"{diagnostics(result)}")
+        self.assert_left_as(CHANGED_CIRCUIT_NET, result)
+        self.assert_one_netlist_compile(result, posts)
+
+
+class CheckFailsANetlistGoneBeforeItIsReadTest(_NetlistProject):
+    """The declared netlist is deleted after the declaration was read and
+    before `check` reads it: the check fails naming it, and files it, with
+    one envelope and no traceback."""
+
+    def board(self) -> RecordingBoard | None:
+        self.deleting_board = _BoardThatDeletesAFileOnItsFirstRead()
+        self.addCleanup(self.deleting_board.close)
+        return self.deleting_board
+
+    def test_a_netlist_deleted_after_the_declaration_read_fails_naming_it_and_is_filed(self):
+        self.declare(NETLIST)
+        self.deleting_board.doomed = str(self.netlist)
+        stub = self.stub(A_MINUTE_LATER_NET)
+        result, posts = self.drive(CHECK, stub)
+        self.assertIsNotNone(self.deleting_board.deleted,
+                             f"the board deleted the netlist on a read; {diagnostics(result)}")
+        self.assertNotIn("Traceback", result.stderr, diagnostics(result))
+        axi = self.assert_failed(result, CHECK)
+        self.assertEqual(result.returncode, 1, diagnostics(result))
+        self.assert_ran_once(stub, result)
+        self.assert_names_the_netlist(axi, result)
+        self.assert_left_as(A_MINUTE_LATER_NET, result)
         self.assert_one_netlist_compile(result, posts)
 
 

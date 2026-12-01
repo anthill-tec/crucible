@@ -13,8 +13,12 @@ directory, and whether and how `QT_QPA_PLATFORM`, `DISPLAY`,
 * for a call that names one of its planned scripts, first writes each
   netlist the plan names -- a committed SKiDL netlist (a file of
   `tests/fixtures/skidl-netlists/`) copied byte for byte over the path the
-  script writes, in place, as SKiDL's `generate_netlist` does -- then writes
-  that script's capture (a file of `tests/fixtures/skidl/`) to stderr, byte
+  script writes, in place, as SKiDL's `generate_netlist` does (or, for a
+  plan made `by_rename`, into a temp file beside it that is given the
+  target's modification time and then `os.replace`d over it: a new inode
+  under an unchanged modification time, as a writer that renames into place
+  leaves on a filesystem whose clock is coarser than the rewrite) -- then
+  writes that script's capture (a file of `tests/fixtures/skidl/`) to stderr, byte
   for byte, and exits with the script's planned code;
 * for any other call, writes a line naming the unplanned call to stderr and
   exits 97, a code no planned case uses.
@@ -82,6 +86,15 @@ for arg in sys.argv[1:]:
         for source, target in plan[2]:
             with open(source, "rb") as netlist:
                 data = netlist.read()
+            if plan[3]:
+                temp = target + ".stub-tmp"
+                with open(temp, "wb") as written:
+                    written.write(data)
+                if os.path.exists(target):
+                    held = os.stat(target)
+                    os.utime(temp, ns=(held.st_atime_ns, held.st_mtime_ns))
+                os.replace(temp, target)
+                continue
             with open(target, "r+b" if os.path.exists(target) else "wb") as written:
                 written.write(data)
                 written.truncate()
@@ -105,9 +118,11 @@ class SkidlStubInterpreter:
     `plans` maps each script path (absolute) to `(capture, exit code)`, or
     to `(capture, exit code, writes)`: `writes` a sequence of `(committed
     netlist, target path)` pairs, each netlist copied over its target (in
-    place, absolute) before the capture is replayed."""
+    place, absolute) before the capture is replayed. With `by_rename`, each
+    netlist is written to a temp file instead, given its target's
+    modification time, and `os.replace`d over the target."""
 
-    def __init__(self, path, plans):
+    def __init__(self, path, plans, by_rename=False):
         self.path = str(path)
         self.log = f"{self.path}.calls.jsonl"
         resolved = {}
@@ -115,7 +130,8 @@ class SkidlStubInterpreter:
             capture, code, *rest = plan
             writes = tuple((str(source), str(target))
                            for source, target in (rest[0] if rest else ()))
-            resolved[os.path.realpath(script)] = (str(capture), int(code), writes)
+            resolved[os.path.realpath(script)] = (str(capture), int(code), writes,
+                                                  bool(by_rename))
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         Path(self.path).write_text(_STUB.format(
             real=sys.executable, plans=resolved, log=self.log,
