@@ -1285,8 +1285,8 @@ class TheEdaGateEntryAgreesWithTheSchemaTest(_AgreementCase):
     def test_paths_junit_console_or_coverage_beside_eda_gate_is_refused_naming_it(self):
         forbidden = when_forbidden(self.rule("eda-gate"))
         self.assertEqual(sorted(forbidden), ["console", "coverage", "document",
-                                             "height_limit_mm", "junit", "paths",
-                                             "results"])
+                                             "height_limit_mm", "junit", "netlist",
+                                             "paths", "results"])
         values = {"paths": [FIXTURE_DIR], "junit": "flag", "console": SAMPLE_CODEC,
                   "coverage": "lcov"}
         for field in values:
@@ -1297,7 +1297,8 @@ class TheEdaGateEntryAgreesWithTheSchemaTest(_AgreementCase):
         pytest_entry = complete_entries(self.schema, "eda", "eda-pytest")[0]
         self.assertEqual(self.rule("eda-pytest").get("requires"), {"paths": True})
         self.assertEqual(sorted(when_forbidden(self.rule("eda-pytest"))),
-                         ["document", "height_limit_mm", "results", "script", "stream"])
+                         ["document", "height_limit_mm", "netlist", "results",
+                          "script", "stream"])
         for field, value in (("script", FIXTURE_FILE), ("stream", GATE_STREAM)):
             with self.subTest(field=field):
                 self.assert_refused_naming({**pytest_entry, field: value}, field)
