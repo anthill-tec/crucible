@@ -189,8 +189,9 @@ edit these files: a fault case edits a copy in a temp dir.
 Every committed capture records `perfboard_studio_version` `"0.23.0"`, the server's
 `serverInfo.version`. None records `netlist_tool`: they were made before the capture
 recorded the netlist header's tool string. `netlist_tool` is an optional key of format
-`/2`, so they stay `crucible-perfboard-result/2`. The ingest reads the missing key as
-`null` and gates them exactly as before, and none needs re-capturing. A capture made now
+`/2`, so they stay `crucible-perfboard-result/2`. The key is absent from them, and the
+ingest does not read `netlist_tool` at all, so it gates them exactly as before, and none
+needs re-capturing. A capture made now
 with `--netlist` records the header's string verbatim (`"SKiDL (3.0.0)"` for the netlists
 in `tests/fixtures/skidl-netlists/`), and one made without it records `null`. It is a
 record only: it never enters the canonical form, so `netlist_digest` does not move, and
