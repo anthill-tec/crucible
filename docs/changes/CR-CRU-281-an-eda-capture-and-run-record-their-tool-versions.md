@@ -91,6 +91,23 @@ Gap analysis settled what is already built and what is left (F1–F10):
     `[Unreleased]` and the result-format docstring in `perfboard.py` describe the comparison, the step, `netlist_tool`
     and the unchanged `/2`; no `/3` upgrade note is added, and no CR id enters `packages/crucible-gate`.
 
+## Decided in implementation
+
+Records of what the code does where the criteria were silent; no new requirement, no behaviour change.
+
+- A result file with no `perfboard_studio_version` key is treated the same as `null`.
+- A `""` or non-string captured version is compared as given, never as `null`, so `23` always differs.
+- Only `run_lvs.json`'s version is compared; the other five files' versions are not read.
+- The version step is attached only when `run_lvs.json` loads cleanly: a check failing for a missing or stale file
+  carries no version step.
+- The AC8 split check uses `serverInfo.version` only; a server stating only `status.version` is never compared with
+  the venv.
+- A netlist header stating no tool records `netlist_tool: null`, indistinguishable from a capture made without
+  `--netlist`.
+- "Verbatim" means after `_sexp` unescaping.
+- The version step appears in the event stream only, never in the stdout `PASS` lines.
+- The AC8 notice goes to stderr.
+
 ## Estimated size
 
 3 points (gap analysis F9: ~2 points for the comparison, step, `netlist_tool`, N1 and docs, plus the envelope `tools`
