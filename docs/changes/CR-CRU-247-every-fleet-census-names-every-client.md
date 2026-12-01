@@ -1,6 +1,6 @@
 # CR-CRU-247 — every fleet census names every client, or says why it does not
 
-**Status:** PENDING · Pre-review: due — user ruling
+**Status:** PENDING · NARROWED by the user's rulings, 2026-12-01 (gap analysis `test-reports/work/cr247-gap-report.md`, read-only on `develop` @ `1e6ae8a9`)
 **Type:** maintenance
 **Priority:** low. It is the wave's test hygiene, sequenced last.
 **Depends on:** CR-CRU-243, CR-CRU-244, CR-CRU-245, CR-CRU-248 (CR-CRU-249 dropped 2026-12-01 by the user: it was
@@ -60,24 +60,81 @@ purpose is recorded nowhere. Such a list silently stops checking a contract for 
 Each list either gains go and eda, or gains an exclusion comment of the form
 `# not <stack>: <reason>` / `// not <stack>: <reason>` for each client it leaves out.
 
-### §S2 — the guard
+### §S2 — no guard: one shared table (user ruling R1, 2026-12-01)
 
-A python test reads each list in §S1 from source. It fails when a stack of `manifest.CLIENT_STACKS` is
-neither in the list nor named by an exclusion comment in that list's statement.
+The original §S2 proposed a python test that READS each list from source and fails when a stack is neither listed nor
+excused by a comment. **That is refused.** It is a test whose subject is other tests' source, which the user ruled
+out on 2026-11-18 ("no tests that test the tests") and again on 2026-11-22 (a test's subject is production code that
+runs); CR-CRU-267, 268, 272 and 274 deleted exactly this class of test under those rulings.
+
+Instead the lists in scope are BUILT from one shared table derived from `CLIENT_STACKS`, each list being that table
+minus a stated exemption. A new client then joins every list by construction, so there is nothing to police: the
+drift this CR exists to stop becomes impossible to express rather than detected after the fact.
+
+### §S3 — what is IN scope (user ruling R8, 2026-12-01: narrow it)
+
+The original §S1 listed 26 entries. The gap analysis found that of those, **6 no longer exist**
+(`test_cr054_drift_guard.py`, `test_cr054_fleet_inventory.py`,
+`test_every_verb_that_runs_a_test_runner_is_classified.py`, `project-namespace-tripwire.test.ts`, and the run
+pipeline's `CLIENT_FILES` and `READING_SITES`), **1 never held a client list** (the console-tee test), and **3 are
+already correct** (they read the clients from the directory, or already name go and eda). The §S1 list above is kept
+as the historical record; THIS section is the scope.
+
+**In scope — lists with real behaviour behind them:**
+
+- `test_a_relative_project_dir_resolves_absolute.py`
+- the `next` list
+- the `gate-run` / `gate-report` lists
+- `test_plan_file_names_the_release_it_plans.py`'s help check
+- **`tests/client/cr054_fleet_inventory_helpers.py:12-18`** — the five-client `CLIENT_FILES` dict the original CR
+  MISSED, imported by **24** test modules. Five of them loop every client over `gate-run`, `gate-respond`,
+  `project-meta`, `runs` and `run`, all of which go and eda have (user ruling R6: in scope).
+
+**Out of scope, by ruling:**
+
+- **The source-reading tests are DELETED, not widened** (user ruling R2): the gated-run bracket check,
+  `clients-never-self-register-a-project.test.ts`, the source-scanning parts of the `plan-file` and `status` tests,
+  and the three more the gap report names in its §1b. They are the same class CR-267/268/272/274 removed.
+- **Label-only lists keep a comment and nothing more** (R5): the two JUnit `EVERY_STACK` lists and the two release
+  `STACK_CLIENTS` lists have no behaviour behind the label.
+- **The CR-054 lift tests keep a comment** (R3): go and eda never had the per-client copies those tests lift from,
+  so their omission is correct and only needs stating.
+- **go's coverage-help gap is CR-CRU-285** (R7), filed 2026-12-01. Adding go to
+  `test_every_clients_help_says_regression_coverage_is_opt_in.py` fails until that ships, because
+  `clients/go-crucible.py:1698-1705` never states the shared opt-in sentence from `_crucible_axi.py:1419-1421`. This
+  CR changes no client, so that list waits for CR-285.
 
 ## Acceptance criteria
 
-- [ ] **AC1 — every list is judged.** Each list in §S1 names each of the seven stacks, or carries an
-  exclusion comment that names the stack and gives a reason.
-- [ ] **AC2 — the guard bites.** On a synthetic source that omits a stack with no comment, the guard fails,
-  naming the file, the list and the stack. With the comment, it passes.
-- [ ] **AC3 — the suites hold.** The full python client suite and the bun suite pass with the lists
-  widened. Any list that gains go or eda runs its contract on that client.
-- [ ] **AC4 — no CR id.** The comments and the guard carry no CR id literal.
+- [ ] **AC1 — one shared table.** A single table derived from `CLIENT_STACKS` is the source for every list in §S3.
+      No list in scope restates the client names literally.
+- [ ] **AC2 — a new client joins by construction.** Adding a stack to `CLIENT_STACKS` adds it to every in-scope list
+      with no edit to those lists; proven by a test that adds a synthetic stack to the table and sees it appear.
+- [ ] **AC3 — an exemption is stated, not implied.** A list that leaves a client out does so through the table's own
+      exemption mechanism, carrying the reason; a list cannot silently omit a client.
+- [ ] **AC4 — the missed list is covered.** `cr054_fleet_inventory_helpers.py`'s `CLIENT_FILES` is built from the
+      table, and the 24 importing modules still pass.
+- [ ] **AC5 — the widened lists run their contract.** Every in-scope list now exercises go and eda, and the contract
+      it checks holds for them. A failure here is a real client gap and is filed as its own CR, never excluded
+      silently.
+- [ ] **AC6 — the source-reading tests are gone.** The tests named out-of-scope-by-R2 above are DELETED, and no test
+      added by this CR reads another test's source.
+- [ ] **AC7 — the out-of-scope lists carry their comment.** The label-only and CR-054 lift lists state why a client
+      is absent, in one line each.
+- [ ] **AC8 — the suites hold.** The full python client suite and the bun suite pass.
+- [ ] **AC9 — no CR id.** Nothing this CR adds carries a CR id literal.
 
 ## Estimated size
 
-3 points.
+2 points narrowed (3 if `cr054_fleet_inventory_helpers.py` proves to need more than a table swap). The gap analysis
+prices the original, unnarrowed CR at 5, not the 3 first estimated.
+
+## Note — an invariant nothing enforces
+
+The gap analysis looked for the shared-module size guard several specs cite (`SHARED_MODULE_LINE_BUDGETS`,
+`CORE_LINE_LIMIT`, including CR-CRU-249's AC8) and found it in NO code or test — only in `docs/changes/` and git
+logs. Measured 2026-12-01: `clients/_crucible_axi.py` is **9,184 lines, above CR-CRU-261's 9,120 ceiling**. So specs
+have been citing a budget that is both unenforced and already exceeded. Out of scope here; recorded so it is not lost.
 
 ## Risk
 
