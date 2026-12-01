@@ -112,6 +112,29 @@ bytes the ingest already loads for `document_sha256`. Its shape is `{"formatVers
 15. **The boundaries hold**: `crucible_gate` stays standard-library only (`json` suffices), the gate starts no MCP
     server, and no CR id enters `packages/crucible-gate`.
 
+## Decided in implementation
+
+Records of what the code does where the criteria were silent. The first is new behaviour, added in the FIX cycle
+after VERIFY; the rest record behaviour as built.
+
+- **A `ref` the document holds more than once fails `lvs-matches-schematic`, naming it** — whether or not the netlist
+  names it, and even when every copy matches. No copy is picked to compare, so a good copy never hides an unplaced or
+  wrong-valued one. (NEW in the FIX cycle.)
+- The comparison reads the board's parts only through the `.perf` document; `run_lvs.json` is not read for them, and
+  `open_document.json`'s `status.components` is a count and is never read.
+- An extra part is a passing step even when the native LVS verdict fails; a component fault suppresses all steps,
+  the extras' and CR-281's version step alike.
+- Values compare as plain strings after no normalisation, so `1k` and `1000` differ.
+- Footprints, `lib` and `part` are not compared: the KiCad and Perfboard footprint ids are different namespaces.
+- A document with no `components` key at all fails, naming the document.
+- A component fault names the edit to make in Perfboard Studio — add and place the part, set its value to the
+  netlist's, delete a duplicate's extra copies — then the re-capture. It does not offer a re-import: R1 records that
+  nobody measured whether a re-import adds a part on no net or sets a value. A net fault keeps its re-import advice.
+- A net fault and a component fault reported together state each piece of advice once: the re-capture command is
+  named by the net fault, and the parts' edit is to be made before that re-capture.
+- The probe refusal tells its two unreadable cases apart: a module stating no `RESULT_FORMAT` "states no result
+  format"; an answer that cannot be read is named as such, the format it reads being unknown.
+
 ## Tests to migrate
 
 - `AFormatOneGateWheelStillRunsABoardWithoutANetlistTest` — INVERTED: the board is now refused before any POST and the
