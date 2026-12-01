@@ -3,7 +3,9 @@
 **Status:** PENDING · Pre-review: due — user ruling
 **Type:** maintenance
 **Priority:** low. It is the wave's test hygiene, sequenced last.
-**Depends on:** CR-CRU-243, CR-CRU-244, CR-CRU-245, CR-CRU-248, CR-CRU-249
+**Depends on:** CR-CRU-243, CR-CRU-244, CR-CRU-245, CR-CRU-248 (CR-CRU-249 dropped 2026-12-01 by the user: it was
+never a real dependency — it appears nowhere in this spec but the Depends-on line, and `eda-sim` adds no CLIENT to
+`manifest.CLIENT_STACKS`, which is what these lists are about. CR-CRU-249 is DEFERRED.)
 **Labels:** tests, census
 **Phase:** design
 **Design reference:** CR-CRU-195 §S6 (the fleet carries a new client)
