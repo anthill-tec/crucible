@@ -1056,7 +1056,7 @@ earlier results dir stays as it was. The results dir takes the umask's usual dir
 | 0 | the five files (six with `--netlist`) are written |
 | 2 | the document or the netlist is missing or unreadable, or the netlist is not a KiCad netlist, naming it; or an unknown sub-command |
 | 3 | `open_document` does not answer `ok: true`, naming its message; no file is written |
-| 5 | the server cannot be found or started, answers an incompatible protocol version, errors on a tool call (`import_netlist` among them), answers `get_nets` with something other than nets, refuses the height limit (`set_height_limit` not `ok: true`), or exits or stops answering mid-call, naming the tool; or the results dir cannot be written, naming it |
+| 5 | the server cannot be found or started, answers an incompatible protocol version, errors on a tool call (`import_netlist` among them), refuses the import (`import_netlist` not `ok: true`, naming its `description`; no file is written), answers `get_nets` with something other than nets, refuses the height limit (`set_height_limit` not `ok: true`), or exits or stops answering mid-call, naming the tool; or the results dir cannot be written, naming it |
 
 **Who runs it.** The board designer and FIX run it after any layout change and commit the results with the change.
 VERIFY never re-captures, and no client verb captures. A declared `[[eda.perfboard.boards]]` board gates the committed
@@ -1158,7 +1158,9 @@ digest ("SKiDL ERC" below), and checks every result file against it:
   `netlist_import.json` fails it too. The count stays at seven checks;
 - a netlist the ingest cannot read, or one that is not a KiCad netlist, fails all seven checks, naming it.
 
-A board without a netlist runs the ingest without `--netlist`, and its checks are as before.
+A board without a netlist runs the ingest without `--netlist`, and its checks are as before. It gets no netlist
+check even over results captured with one: their `netlist_import.json` is not read, even one that records
+`matches: false`, so dropping a board's `netlist` drops its netlist check.
 
 The exit and envelope are a gate script's: `verdict`, `skipped[]` and the `tier-skipped` warning.
 
@@ -1229,7 +1231,8 @@ and canonical form) before any script runs, runs every script in place as above,
 - **a netlist no script rewrote** (its modification time and inode unchanged) fails: `<netlist> was not rewritten
   by any script in [eda.skidl] scripts: name the script that writes it there, or drop it from [eda.skidl]
   netlists`;
-- a netlist gone or unreadable after the scripts ran, or one that is not a KiCad netlist, fails naming it.
+- a netlist gone or unreadable before or after the scripts ran, or one that is not a KiCad netlist, fails naming
+  it.
 
 The envelope is `ok: false`, exit 1, and its `error` counts the failing netlists beside any failing script. With
 `--agent` each failing netlist is filed as one `skidl` compile run carrying that message; no new format. The same
