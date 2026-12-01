@@ -19,6 +19,12 @@ reporting seven checks:
 - **an import mismatch** -- the capture's `netlist_import.json` records
   `matches: false` -- fails `lvs-matches-schematic` alone, naming the nets
   that differ and the re-import; the other six pass.
+- **a document that disagrees with the netlist's components** -- the real
+  capture `led_board_from_netlist-results-changed-components/`, re-captured
+  against `led_board-changed-circuit.net` (fresh, its net import matched)
+  while the document still lacks `R2` (on no net) and holds `R1` at `1k`, not
+  `2k2` -- fails `lvs-matches-schematic` alone, naming `R2`, `R1` and both
+  values; the other six pass.
 - **a format /1 capture** fails all seven naming the re-capture (with
   `--netlist <net>` when the board declares one).
 - **an older gate wheel** -- with a board declaring `netlist`, an interpreter
@@ -94,6 +100,8 @@ _MODULE = {}
 FROM_NETLIST_PERF = FIXTURE_DIR / "led_board_from_netlist.perf"
 MATCHING_RESULTS = FIXTURE_DIR / "led_board_from_netlist-results"
 NOT_REIMPORTED_RESULTS = FIXTURE_DIR / "led_board_from_netlist-results-not-reimported"
+#: The real capture re-captured against changed components, never fixed.
+CHANGED_COMPONENTS_RESULTS = FIXTURE_DIR / "led_board_from_netlist-results-changed-components"
 #: The hand-drawn board and its capture made without a netlist.
 HAND_DRAWN_PERF = FIXTURE_DIR / "led_board.perf"
 HAND_DRAWN_RESULTS = FIXTURE_DIR / "led_board-results"
@@ -103,6 +111,7 @@ NETLIST_FIXTURES = REPO_ROOT / "tests" / "fixtures" / "skidl-netlists"
 LED_NET = NETLIST_FIXTURES / "led_board.net"
 COMMENT_EDIT_NET = NETLIST_FIXTURES / "led_board-comment-edit.net"
 REWIRED_NET = NETLIST_FIXTURES / "led_board-rewired.net"
+CHANGED_CIRCUIT_NET = NETLIST_FIXTURES / "led_board-changed-circuit.net"
 
 #: Where each scratch project holds the document, its results and its
 #: netlists: the paths the captures recorded.
@@ -110,6 +119,7 @@ DOCUMENT = "layout/led_board_from_netlist.perf"
 RESULTS = "layout/led_board_from_netlist-results"
 NETLIST = "layout/led_board.net"
 REWIRED = "layout/led_board-rewired.net"
+CHANGED_CIRCUIT = "layout/led_board-changed-circuit.net"
 #: The same netlist at a path no capture recorded.
 MOVED_NETLIST = "layout/nets/led_board.net"
 HAND_DRAWN_DOCUMENT = "layout/led_board.perf"
@@ -380,6 +390,32 @@ class ANetlistTheDocumentWasNotReimportedFromFailsLvsAloneTest(_NetlistBoardRunO
     def test_lvs_matches_schematic_fails_alone_naming_the_differing_nets_and_the_reimport(self):
         self.assert_fails_alone(self.drives["not-reimported"], {"lvs-matches-schematic"},
                                 *DIFFERING_NETS, REIMPORT)
+
+
+class ABoardReCapturedButNeverFixedFailsLvsNamingItsPartsTest(_NetlistBoardRunOnARealBoard):
+    """`module` over the real capture re-captured against changed
+    components, the board declaring that netlist as captured: fresh, its net
+    import matched, every check passing before the gate compares parts."""
+
+    PREFIX = "eda-netlist-components"
+
+    @classmethod
+    def drive_all(cls):
+        cls.drive("changed-components", results=CHANGED_COMPONENTS_RESULTS,
+                  netlists={CHANGED_CIRCUIT: CHANGED_CIRCUIT_NET},
+                  table=board_table(netlist=CHANGED_CIRCUIT))
+
+    def test_the_capture_is_fresh_and_its_net_import_matched(self):
+        record = json.loads(Path(CHANGED_COMPONENTS_RESULTS, NETLIST_IMPORT_FILE)
+                            .read_text(encoding="utf-8"))
+        self.assertEqual(record["result"], {"matches": True, "missing": [], "extra": [],
+                                            "changed": []})
+        self.assertEqual(record["netlist"], CHANGED_CIRCUIT)
+
+    def test_lvs_matches_schematic_fails_alone_naming_the_missing_part_and_the_differing_value(self):
+        self.assert_fails_alone(self.drives["changed-components"], {"lvs-matches-schematic"},
+                                re.compile(r"\bR2\b"), re.compile(r"\bR1\b"),
+                                re.compile(r"\b1k\b"), re.compile(r"\b2k2\b"))
 
 
 class AFormatOneCaptureFailsEverySevenChecksTest(_NetlistBoardRunOnARealBoard):
