@@ -183,3 +183,21 @@ Their `netlist_import.json` differ:
 An entry over the first, declaring `netlist = "layout/led_board.net"` (that netlist, or the
 same circuit with only a comment moved) and no height limit, passes every check. Tests never
 edit these files: a fault case edits a copy in a temp dir.
+
+## The tool versions these captures record
+
+Every committed capture records `perfboard_studio_version` `"0.23.0"`, the server's
+`serverInfo.version`. None records `netlist_tool`: they were made before the capture
+recorded the netlist header's tool string. `netlist_tool` is an optional key of format
+`/2`, so they stay `crucible-perfboard-result/2`. The ingest reads the missing key as
+`null` and gates them exactly as before, and none needs re-capturing. A capture made now
+with `--netlist` records the header's string verbatim (`"SKiDL (3.0.0)"` for the netlists
+in `tests/fixtures/skidl-netlists/`), and one made without it records `null`. It is a
+record only: it never enters the canonical form, so `netlist_digest` does not move, and
+no difference in it is ever a step or a warning.
+
+At ingest, `perfboard_studio_version` is compared, as a plain string, with the installed
+`perfboard-studio` distribution's version. A difference adds one passing step to
+`lvs-matches-schematic` naming both and the re-capture, and the seven verdicts are
+unchanged. A test venv without `perfboard-studio` installed makes no comparison, so over
+these fixtures the seven checks report exactly what is listed above.

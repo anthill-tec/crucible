@@ -19,11 +19,18 @@ cannot change what they read.
 
 Each file is a JSON object with sorted keys and a trailing newline: ``format``
 (``crucible-perfboard-result/2``), ``tool``, ``arguments``,
-``perfboard_studio_version``, ``document`` (relative to the project dir),
-``document_sha256``, ``netlist`` (relative to the project dir) and
-``netlist_digest`` (the digest of its canonical form) -- both null without
-``--netlist`` -- ``captured_at`` (ISO-8601 UTC), ``captured_by`` and
-``result``. Every path in ``arguments`` is relative to the project dir too: the
+``perfboard_studio_version`` (the server's ``serverInfo.version``, else
+``open_document``'s ``status.version``, else null), ``document`` (relative to
+the project dir), ``document_sha256``, ``netlist`` (relative to the project
+dir), ``netlist_digest`` (the digest of its canonical form) and
+``netlist_tool`` (the tool string its header states, verbatim, read apart
+from the canonical form so it never moves the digest) -- all three null
+without ``--netlist`` -- ``captured_at`` (ISO-8601 UTC), ``captured_by`` and
+``result``. ``netlist_tool`` is an optional key of the format: a file without
+it is read as null, and the format stays ``/2``. When the server's
+``serverInfo.version`` differs, as a plain string, from this interpreter's
+installed ``perfboard-studio``, the capture says so on stderr, naming both,
+and still writes every file and exits 0. Every path in ``arguments`` is relative to the project dir too: the
 server is started in the project dir and handed project-relative paths, so the
 files hold no capturer's absolute path. The files are written to a temporary
 directory; the earlier results dir is moved aside, the new one renamed into its
@@ -50,6 +57,12 @@ results dir fails all seven, and a missing file, one that does not parse,
 states another ``format``, lacks a key or was captured for another document
 digest fails the checks that read it, each naming the capture command. No
 check is ever skipped. DRC warnings are passing steps of ``drc-no-errors``.
+When ``run_lvs.json``'s ``perfboard_studio_version`` differs, as a plain
+string and never ordered, from the installed ``perfboard-studio``
+distribution's, or is null, ``lvs-matches-schematic`` carries one passing
+step saying so and naming the re-capture; equal versions, and no installed
+distribution beside a recorded version, add no step. ``netlist_tool`` is
+never compared.
 With ``--height-limit-mm`` the results must have been captured under the same
 limit, and the tallest part must not exceed it. With ``--netlist NET`` (the
 netlist the board declares) every file must have been captured from NET at the
@@ -227,6 +240,18 @@ def canonical_netlist(text: str, source: str) -> dict:
             for node in _sexp_children(net, "node"):
                 pins.add(f"{_sexp_value(node, 'ref')}.{_sexp_value(node, 'pin')}")
     return {"components": components, "nets": {name: sorted(pins) for name, pins in nets.items()}}
+
+
+def _netlist_tool(text: str, source: str) -> str | None:
+    """The tool string the KiCad netlist ``text``'s header states
+    (``(design (tool "..."))``), verbatim, or None when it states none. Read
+    apart from ``canonical_netlist``: the tool that wrote a netlist is no part
+    of its circuit, so it never moves the circuit's digest."""
+    for design in _sexp_children(_sexp(text, source), "design"):
+        tool = _sexp_value(design, "tool")
+        if tool:
+            return tool
+    return None
 
 
 def netlist_digest(canonical: dict) -> str:
@@ -450,6 +475,7 @@ def capture(
 
     netlist_relative: str | None = None
     netlist_sha: str | None = None
+    netlist_tool: str | None = None
     if netlist is not None:
         netlist_path = _within(project, netlist).resolve()
         netlist_relative = os.path.relpath(netlist_path, project)
@@ -459,6 +485,7 @@ def capture(
             raise CaptureError(EXIT_DOCUMENT, f"cannot read the netlist {netlist}: {error}") from error
         try:
             netlist_sha = netlist_digest(canonical_netlist(text, netlist_relative))
+            netlist_tool = _netlist_tool(text, netlist_relative)
         except NetlistUnreadable as error:
             raise CaptureError(EXIT_DOCUMENT, str(error)) from error
 
@@ -473,6 +500,7 @@ def capture(
         "document_sha256": digest,
         "netlist": netlist_relative,
         "netlist_digest": netlist_sha,
+        "netlist_tool": netlist_tool,
         "captured_at": captured_at,
         "captured_by": captured_by,
     }
@@ -487,14 +515,38 @@ def capture(
     for tool in records:
         print(f"{tool}: captured")
     print(results_path)
+    split = _server_split(answers.server_version)
+    if split is not None:
+        print(f"capture: notice: {split}", file=sys.stderr)
     return results_path
 
 
+def _server_split(server_version: str | None) -> str | None:
+    """What to say when the running server states a version (its
+    ``serverInfo.version``) other than -- as a plain string, never ordered --
+    the capture interpreter's own ``perfboard-studio`` distribution's; None
+    when they are equal, the server states none or none is installed."""
+    if server_version is None:
+        return None
+    try:
+        installed = importlib.metadata.version(PERFBOARD_STUDIO_DISTRIBUTION)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+    if installed == server_version:
+        return None
+    return (f"the Perfboard Studio server that ran is {server_version}, but this "
+            f"interpreter's {PERFBOARD_STUDIO_DISTRIBUTION} is {installed}; the results "
+            f"record {server_version}")
+
+
 class _Answers:
-    """The server's version and each tool's arguments and answer."""
+    """The server's version (``serverInfo``'s, else ``open_document``'s
+    status's), the version ``serverInfo`` alone stated, and each tool's
+    arguments and answer."""
 
     def __init__(self, version: str | None) -> None:
         self.version = version
+        self.server_version = version
         self.tools: dict[str, tuple[dict, Any]] = {}
         self.netlist_import: tuple[dict, dict] | None = None
 
@@ -515,7 +567,7 @@ def _ask_server(
             message = opened.get("message") if isinstance(opened, dict) else opened
             raise CaptureError(EXIT_NOT_OPENED, f"open_document: {message}")
         if answers.version is None:
-            answers.version = opened.get("version")
+            answers.version = _status_version(opened)
         answers.tools["open_document"] = (open_arguments, opened)
 
         for tool in CHECK_TOOLS:
@@ -548,6 +600,14 @@ def _ask_server(
             after = _nets(client.call_tool("get_nets", {}))
             answers.netlist_import = (import_arguments, _compare_nets(before, after))
     return answers
+
+
+def _status_version(opened: dict) -> str | None:
+    """The version ``open_document``'s answer states in its
+    ``status.version``, or None."""
+    status = opened.get("status")
+    version = status.get("version") if isinstance(status, dict) else None
+    return version if isinstance(version, str) else None
 
 
 def _nets(answer: Any) -> dict[str, frozenset[str]]:

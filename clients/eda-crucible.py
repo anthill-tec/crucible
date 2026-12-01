@@ -222,10 +222,22 @@ _GATE_STREAM_FILE = "crucible-events.ndjson"
 _GATE_PROBE = ("import crucible_gate; "
                "print(crucible_gate.API_VERSION, crucible_gate.__version__)")
 _GATE_PROBE_TIMEOUT_S = 30
-# The module a perfboard entry's ingest runs as, and its probe.
+# The module a perfboard entry's ingest runs as, and the distributions whose
+# installed versions a perfboard run's envelope states as `tools`, keyed as
+# it states them.
 _PERFBOARD_MODULE = "crucible_gate.perfboard"
-_PERFBOARD_PROBE = (f"import {_PERFBOARD_MODULE}; "
-                    f"print(getattr({_PERFBOARD_MODULE}, 'RESULT_FORMAT', ''))")
+_PERFBOARD_TOOLS = (("perfboardStudio", "perfboard-studio"), ("skidl", "skidl"))
+# Its probe: one JSON line, `[the module's RESULT_FORMAT, each of
+# `_PERFBOARD_TOOLS`' installed versions (null when it is absent)]`.
+_PERFBOARD_PROBE = (
+    f"import {_PERFBOARD_MODULE}, importlib.metadata as m, json\n"
+    "def v(name):\n"
+    "    try:\n"
+    "        return m.version(name)\n"
+    "    except m.PackageNotFoundError:\n"
+    "        return None\n"
+    f"print(json.dumps([getattr({_PERFBOARD_MODULE}, 'RESULT_FORMAT', ''), "
+    f"*(v(name) for name in {tuple(d for _, d in _PERFBOARD_TOOLS)!r})]))")
 # The result format a `crucible_gate.perfboard` must read for a board that
 # declares its netlist: the one whose records state the netlist captured.
 _PERFBOARD_RESULT_FORMAT = "crucible-perfboard-result/2"
@@ -1724,8 +1736,10 @@ def _file_pytest_run(verb, setting, key, tier, run_id, result, narrator,
 
 
 #: What a gate run carries beside the pytest runs' setting: the probed
-#: `crucible_gate` (`{apiVersion, version}`) and the board's health.
-_GateSetting = collections.namedtuple("_GateSetting", ("helper", "health"))
+#: `crucible_gate` (`{apiVersion, version}`), the board's health and, for a
+#: perfboard run, the installed tools (`{perfboardStudio, skidl}`).
+_GateSetting = collections.namedtuple("_GateSetting", ("helper", "health", "tools"),
+                                      defaults=(None,))
 
 
 def _gate_helper(python, project_dir):
@@ -1814,31 +1828,50 @@ def _gate_board_refusal(health):
             f"nothing was run")
 
 
-def _perfboard_module_missing(python, project_dir, netlist=False):
-    """Why `python` cannot run the perfboard ingest (it cannot import
-    `crucible_gate.perfboard`, probed headless in the project dir with a
-    timeout, or, with `netlist`, its module reads another result format than
-    the one that records a board's netlist), or None when it can."""
+def _perfboard_probe(python, project_dir, netlist=False):
+    """`({perfboardStudio, skidl}, None)` -- the installed versions of
+    `_PERFBOARD_TOOLS`, each None when absent -- when `python` can run the
+    perfboard ingest, probed headless in the project dir with a timeout;
+    `(None, why)` when it cannot import `crucible_gate.perfboard` or, with
+    `netlist`, its module reads another result format than the one that
+    records a board's netlist. The answer is the probe's last stdout line."""
     try:
         probe = subprocess.run([python, "-c", _PERFBOARD_PROBE],
                                cwd=project_dir, env=_headless_env(python),
                                capture_output=True, text=True, check=False,
                                timeout=_GATE_PROBE_TIMEOUT_S)
     except subprocess.TimeoutExpired:
-        return (f"the interpreter {python} did not answer whether it can "
-                f"import {_PERFBOARD_MODULE} within {_GATE_PROBE_TIMEOUT_S}s")
+        return None, (f"the interpreter {python} did not answer whether it can "
+                      f"import {_PERFBOARD_MODULE} within {_GATE_PROBE_TIMEOUT_S}s")
     except OSError as exc:
-        return (f"the interpreter {python} could not be run "
-                f"({exc.strerror or type(exc).__name__})")
+        return None, (f"the interpreter {python} could not be run "
+                      f"({exc.strerror or type(exc).__name__})")
     if probe.returncode != 0:
-        return (f"the interpreter {python} cannot import {_PERFBOARD_MODULE}, "
-                f"the ingest every \"{EDA_PERFBOARD_FRAMEWORK}\" entry runs")
-    if netlist and probe.stdout.strip() != _PERFBOARD_RESULT_FORMAT:
-        read = probe.stdout.strip() or "an unstated format"
-        return (f"the interpreter's {_PERFBOARD_MODULE} reads result format "
-                f"{read}, not {_PERFBOARD_RESULT_FORMAT}, so it cannot check a "
-                f"board's netlist; upgrade its crucible_gate wheel")
-    return None
+        return None, (f"the interpreter {python} cannot import {_PERFBOARD_MODULE}, "
+                      f"the ingest every \"{EDA_PERFBOARD_FRAMEWORK}\" entry runs")
+    result_format, versions = _perfboard_answer(probe.stdout)
+    if netlist and result_format != _PERFBOARD_RESULT_FORMAT:
+        read = result_format or "an unstated format"
+        return None, (f"the interpreter's {_PERFBOARD_MODULE} reads result format "
+                      f"{read}, not {_PERFBOARD_RESULT_FORMAT}, so it cannot check a "
+                      f"board's netlist; upgrade its crucible_gate wheel")
+    return dict(zip((key for key, _ in _PERFBOARD_TOOLS), versions, strict=True)), None
+
+
+def _perfboard_answer(stdout):
+    """(PURE) `(result format, [version or None per _PERFBOARD_TOOLS])` read
+    off the perfboard probe's last stdout line; an answer of another shape
+    states no format and no versions."""
+    lines = stdout.splitlines()
+    try:
+        answer = json.loads(lines[-1]) if lines else None
+    except ValueError:
+        answer = None
+    nothing = [None] * len(_PERFBOARD_TOOLS)
+    if not (isinstance(answer, list) and len(answer) == 1 + len(_PERFBOARD_TOOLS)):
+        return "", nothing
+    result_format = answer[0] if isinstance(answer[0], str) else ""
+    return result_format, [v if isinstance(v, str) else None for v in answer[1:]]
 
 
 def _gate_preflight(verb, setting, perfboard=False, netlist=False):
@@ -1849,9 +1882,9 @@ def _gate_preflight(verb, setting, perfboard=False, netlist=False):
     `(_GateSetting, None)`, or `(None, exit)` once a refusal was written;
     nothing is posted either way."""
     helper, why = _gate_helper(setting.python, setting.project_dir)
+    tools = None
     if why is None and perfboard:
-        why = _perfboard_module_missing(setting.python, setting.project_dir,
-                                        netlist)
+        tools, why = _perfboard_probe(setting.python, setting.project_dir, netlist)
     if why is not None:
         return None, _refuse(verb, setting.project_dir, setting.agent,
                              f"{why}; nothing was run",
@@ -1862,7 +1895,7 @@ def _gate_preflight(verb, setting, perfboard=False, netlist=False):
         return None, _refuse(verb, setting.project_dir, setting.agent, refusal,
                              ["status", f"re-run {verb} on a board that decodes "
                               f"`{_GATE_STREAM_CODEC}` streams"])
-    return _GateSetting(helper, health if isinstance(health, dict) else {}), None
+    return _GateSetting(helper, health if isinstance(health, dict) else {}, tools), None
 
 
 def _stream_skipped(path):
@@ -2118,7 +2151,8 @@ def _emit_runs(verb, setting, preflight, runs, *, keyed, gate=None):
     run), every filed run's event, and the skipped tests listed up to
     `SKIPPED_LIST_LIMIT`. A signal that ended a run names it, and the exit is
     128+signal; otherwise the exit is 1 on `fail` and 0 otherwise. With a
-    `gate`, its probed `crucible_gate` is stated as `gateHelper`."""
+    `gate`, its probed `crucible_gate` is stated as `gateHelper` and, for a
+    perfboard run, the installed tools as `tools: {perfboardStudio, skidl}`."""
     verdict = _verdict_of(runs)
     signalled = next((run for run in runs if run.signum is not None), None)
     skipped = [item for run in runs for item in run.skipped]
@@ -2127,6 +2161,8 @@ def _emit_runs(verb, setting, preflight, runs, *, keyed, gate=None):
               "verdict": verdict}
     if gate is not None:
         fields["gateHelper"] = gate.helper
+        if gate.tools is not None:
+            fields["tools"] = gate.tools
     if keyed:
         fields["entries"] = [
             {"key": run.key, "verdict": run.verdict,
