@@ -113,8 +113,9 @@ Releases before 0.3.0 are described only on GitHub Releases.
   `.net` passes; a `netlist_import.json` recording `matches: false` fails `lvs-matches-schematic`, naming the
   differing nets and the re-import. The ingest also compares the `.perf` document's parts with the declared
   netlist's components: a part the netlist names that the document lacks, leaves unplaced, or holds at another
-  value fails `lvs-matches-schematic`, naming it and the re-import (a part both missing and on a differing net is
-  one failure); a part the netlist does not name is a passing step naming it. Values compare as plain strings, never
+  value fails `lvs-matches-schematic`, naming it and the edit to make in Perfboard Studio, then the re-capture (a part
+  both missing and on a differing net is one failure), and a `ref` the document holds more than once fails it too,
+  naming it; a part the netlist does not name is a passing step naming it. Values compare as plain strings, never
   normalised, and footprints are not compared. It reads the committed `.perf`, so the result format stays `/2` and
   no capture is re-made. A board without a netlist keeps today's checks. A `/1` capture fails all seven,
   naming the re-capture. For every perfboard board, with or without `netlist`, the client's probe refuses a
