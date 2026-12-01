@@ -209,7 +209,10 @@ so the capture is FRESH against that netlist and no check is stale. The server a
 - `netlist_import.json`: `{"matches": true, "missing": [], "extra": [], "changed": []}` — the
   NET comparison, which sees nothing wrong.
 
-**Every one of the seven checks passes over it today, and that is the defect.** The netlist
+**When it was captured, every one of the seven checks passed over it, and that was the
+defect.** The ingest now compares the document's parts with the netlist's components, so
+`lvs-matches-schematic` fails over it, naming `R2` and `R1` with both values; the other six
+checks still pass. The capture itself is unchanged. The netlist
 names `D1` red, `R1` `2k2` and `R2` `470`; the document holds `D1` red and `R1` `1k` only. So
 a part's value differs, and a part the design names is absent from the board — absent on no
 net, which is why the net comparison stays silent. It is the only committed capture where the
