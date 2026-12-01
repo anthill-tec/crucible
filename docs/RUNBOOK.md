@@ -1121,10 +1121,12 @@ run history continues on the board. The client runs, in the project dir with abs
 (`--netlist` only when the board declares one) headless, with `CRUCIBLE_STREAM` set and relayed as a gate script's
 is. Before any run opens, the client probes `crucible_gate` as for an `eda-gate` entry and, second, that
 `crucible_gate.perfboard` imports; an interpreter whose `crucible-gate` lacks it is refused with the same install
-help, nothing posted. When a board being run declares `netlist`, the probe also reads the module's result format:
-one that does not read `crucible-perfboard-result/2` is refused before any post, naming the format it reads ("the
-interpreter's crucible_gate.perfboard reads result format crucible-perfboard-result/1, not crucible-perfboard-result/2, so it cannot check
-a board's netlist; upgrade its crucible_gate wheel"), with the install help's upgrade lines. **No MCP runs at gate time:** the
+help, nothing posted. For every board, with or without `netlist`, the probe also reads the module's result format,
+compared with the client's by equality: one that is not `crucible-perfboard-result/2` is refused before any post, so
+that wheel's ingest never runs, naming the format it reads ("the interpreter's crucible_gate.perfboard reads result
+format crucible-perfboard-result/1, not crucible-perfboard-result/2, the one this client reads; install the
+crucible_gate wheel this client ships; nothing was run"), or "an unstated format" when its answer cannot be read,
+with the install help's pip and uv lines. **No MCP runs at gate time:** the
 ingest reads the committed result files only and starts no `perfboard-studio-mcp`.
 
 **The checks.** The ingest files seven checks, in this order:
@@ -1178,6 +1180,12 @@ digest ("SKiDL ERC" below), and checks every result file against it:
   `matches: false` (the netlist was regenerated but never re-imported), that check fails, "the document's nets do
   not match the netlist … (missing: …; extra: …; changed: …)", naming the re-import; a missing or stale
   `netlist_import.json` fails it too. The count stays at seven checks;
+- **the parts:** `lvs-matches-schematic` also compares the committed `.perf` document's parts with the netlist's
+  components. A part the netlist names that the document lacks, holds but leaves unplaced, or holds at another value
+  fails it, naming the part (and both values) and the re-import; a part missing and on a differing net is reported
+  in the same one failure. A part the netlist does not name is a passing step naming it. Values compare as plain
+  strings (`1k` is not `1000`), and footprints, `lib` and `part` are not compared. It reads the `.perf`, not a
+  result file, so the result format stays `/2` and no capture needs re-making;
 - a netlist the ingest cannot read, or one that is not a KiCad netlist, fails all seven checks, naming it.
 
 A board without a netlist runs the ingest without `--netlist`, and its checks are as before. It gets no netlist

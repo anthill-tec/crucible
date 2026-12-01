@@ -92,7 +92,15 @@ The interpreter, in this order:
   WAYLAND_DISPLAY); when an "eda-gate" entry runs, it must import
   `crucible_gate` stating the client's GATE_API_VERSION, probed the same way,
   and when an "eda-perfboard" entry runs it must also import
-  `crucible_gate.perfboard`.
+  `crucible_gate.perfboard` reading the client's result format
+  (crucible-perfboard-result/2, compared by equality), else every
+  perfboard board is refused before any POST, naming the format it reads
+  (or that none could be read), with the install help's pip and uv lines.
+  A board's declared netlist is compared with its .perf document's nets
+  and parts: a part the netlist names that the document lacks or leaves
+  unplaced, or holds at another value (compared as plain strings), fails
+  `lvs-matches-schematic` naming it; a part the netlist does not name is a
+  passing step.
 
 The declaration (<project-dir>/crucible.toml):
   An eda entry is a `[targets."<key>"]` table whose framework is
@@ -238,8 +246,9 @@ _PERFBOARD_PROBE = (
     "        return None\n"
     f"print(json.dumps([getattr({_PERFBOARD_MODULE}, 'RESULT_FORMAT', ''), "
     f"*(v(name) for name in {tuple(d for _, d in _PERFBOARD_TOOLS)!r})]))")
-# The result format a `crucible_gate.perfboard` must read for a board that
-# declares its netlist: the one whose records state the netlist captured.
+# The result format a `crucible_gate.perfboard` must read for any perfboard
+# board, compared by equality: the one whose records state the netlist
+# captured.
 _PERFBOARD_RESULT_FORMAT = "crucible-perfboard-result/2"
 # Where the install keeps the `crucible_gate` wheel: the path its manifest
 # lists under `gate_helper`, else the one wheel in its `wheels/`.
@@ -1827,13 +1836,14 @@ def _gate_board_refusal(health):
             f"nothing was run")
 
 
-def _perfboard_probe(python, project_dir, netlist=False):
+def _perfboard_probe(python, project_dir):
     """`({perfboardStudio, skidl}, None)` -- the installed versions of
     `_PERFBOARD_TOOLS`, each None when absent -- when `python` can run the
     perfboard ingest, probed headless in the project dir with a timeout;
-    `(None, why)` when it cannot import `crucible_gate.perfboard` or, with
-    `netlist`, its module reads another result format than the one that
-    records a board's netlist. The answer is the probe's last stdout line."""
+    `(None, why)` when it cannot import `crucible_gate.perfboard` or its
+    module reads another result format than the client's (formats compare
+    by equality; an unreadable answer states none). The answer is the
+    probe's last stdout line."""
     try:
         probe = subprocess.run([python, "-c", _PERFBOARD_PROBE],
                                cwd=project_dir, env=_headless_env(python),
@@ -1849,11 +1859,11 @@ def _perfboard_probe(python, project_dir, netlist=False):
         return None, (f"the interpreter {python} cannot import {_PERFBOARD_MODULE}, "
                       f"the ingest every \"{EDA_PERFBOARD_FRAMEWORK}\" entry runs")
     result_format, versions = _perfboard_answer(probe.stdout)
-    if netlist and result_format != _PERFBOARD_RESULT_FORMAT:
+    if result_format != _PERFBOARD_RESULT_FORMAT:
         read = result_format or "an unstated format"
         return None, (f"the interpreter's {_PERFBOARD_MODULE} reads result format "
-                      f"{read}, not {_PERFBOARD_RESULT_FORMAT}, so it cannot check a "
-                      f"board's netlist; upgrade its crucible_gate wheel")
+                      f"{read}, not {_PERFBOARD_RESULT_FORMAT}, the one this client "
+                      f"reads; install the crucible_gate wheel this client ships")
     return dict(zip((key for key, _ in _PERFBOARD_TOOLS), versions, strict=True)), None
 
 
@@ -1873,17 +1883,17 @@ def _perfboard_answer(stdout):
     return result_format, [v if isinstance(v, str) else None for v in answer[1:]]
 
 
-def _gate_preflight(verb, setting, perfboard=False, netlist=False):
+def _gate_preflight(verb, setting, perfboard=False):
     """The steps before any gate run opens: the interpreter's
     `crucible_gate` probed (and, with `perfboard`, its
-    `crucible_gate.perfboard`, which with `netlist` must read the result
-    format that records a board's netlist), then the board's health read.
+    `crucible_gate.perfboard`, which must read the client's result format),
+    then the board's health read.
     `(_GateSetting, None)`, or `(None, exit)` once a refusal was written;
     nothing is posted either way."""
     helper, why = _gate_helper(setting.python, setting.project_dir)
     tools = None
     if why is None and perfboard:
-        tools, why = _perfboard_probe(setting.python, setting.project_dir, netlist)
+        tools, why = _perfboard_probe(setting.python, setting.project_dir)
     if why is not None:
         return None, _refuse(verb, setting.project_dir, setting.agent,
                              f"{why}; nothing was run",
@@ -2289,9 +2299,7 @@ def _gate_entries_setting(verb, args, entries):
         gate, refused = _gate_preflight(
             verb, setting,
             perfboard=any(e.framework == EDA_PERFBOARD_FRAMEWORK
-                          for e in gates),
-            netlist=any(e.layout is not None and e.layout.netlist is not None
-                        for e in gates))
+                          for e in gates))
         if refused is not None:
             return None, None, None, refused
     return setting, preflight, gate, None
