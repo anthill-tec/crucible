@@ -1,6 +1,6 @@
 # CR-CRU-283 — a Perfboard capture compares the components a netlist names, and a stale gate wheel is named as such
 
-**Status:** PENDING · rulings taken from the user, 2026-12-01 (gap analysis `test-reports/work/cr283-gap-report.md`, read-only on `develop` @ `571cac8e`)
+**Status:** COMPLETED (shipped 2026-12-01 on develop) · rulings taken from the user, 2026-12-01 (gap analysis `test-reports/work/cr283-gap-report.md`, read-only on `develop` @ `571cac8e`)
 **Type:** feature
 **Priority:** medium. LVS can pass against a board that lacks a part the design has, or carries a part of the wrong value.
 **Depends on:** CR-CRU-280, CR-CRU-281
@@ -157,3 +157,39 @@ after VERIFY; the rest record behaviour as built.
 - Any capture-side change, any new MCP call, and any Perfboard Studio call at gate time (R1).
 - N4 option B (R5).
 - LVS itself (Perfboard Studio's).
+
+## Close-out (2026-12-01)
+
+Plan 293, four cycles. Filed from CR-CRU-280's VERIFY (N3, N4); the gap analysis narrowed BOTH and killed the stub's
+own designs for each.
+
+- **What the gap analysis changed.** N3's hole is narrower than the stub said: `canonical_netlist` already carries
+  each part's value, so a changed value or an added part fails all seven as STALE. The real gap is a board
+  **re-captured without being fixed**, which passed. N4's proposed fix **could not work**: the misleading
+  "re-capture" advice is printed by the already-installed stale wheel, which this CR cannot change. The capture-side
+  component design was rejected for resting on three unmeasured server behaviours and for breaking two committed
+  real-server tests; the ruled design reads the `.perf` the ingest already loads, so EVERY committed capture gained
+  the check with no re-capture and no format bump.
+- **The fixture (prerequisite).** `led_board_from_netlist-results-changed-components/` was captured by the
+  orchestrator against the PATH-installed real 0.23.0 server. It passed all seven checks when captured — the defect,
+  recorded — and the gate now fails `lvs-matches-schematic` over it. Capturing it corrected the gap analysis: the
+  document's parts are NOT in `open_document.json` (`status.components` is a COUNT) but in the `.perf` itself.
+- **Cycle 1104 (N3, AC1-AC11):** RED `ffa82fdc`; GREEN `9183d542` (`_compare_components`, `_document_parts`,
+  `_with_parts`). The orchestrator ruled the comparator's contract (`(ok, detail, steps)`, matching `_lvs_matches`),
+  that a fault carries no steps, and that extra-part steps are uncapped while the detail caps at `ISSUE_LIMIT`.
+- **Cycle 1105 (N4, AC12-AC15):** RED `d3691503` (four stale-wheel variants, built by rewriting a scratch venv's
+  `perfboard.py`); GREEN `8825db9e` (client-only: the `netlist` condition and parameter dropped, the refusal
+  reworded). Client-only is why CR-281's source pin was never in question.
+- **Cycle 1106, VERIFY:** PASS, no blockers. 369 methods / 770 records re-run independently; it reconciled RED's 60
+  against GREEN's 54 methods / 65 records (subtests counted singly; RED's count differed because an assertion failed
+  before its subtest loop ran).
+- **Cycle 1107, FIX (orchestrator-scoped from VERIFY):** the README's surviving netlist-only rule, a component fault
+  that advised a re-import R1 records as UNMEASURED, a silently-ignored duplicated `ref`, the two unreadable-probe
+  cases sharing one wrong message, the fixtures README's now-false line, the gate docstring, and doubled advice
+  (`0611267d`, `2e87722b`, `5c62a30c`, `7366a6fd`, `7723e9cb`, `42740676`, `734b79ff`, `1c21d90c`).
+- **Pre-merge gate (cycle 1107):** 16,018 passed, 0 failed, 5 suites, in 28m21s.
+- **Rulings the user gave:** R1 at the gate over committed files; R2 values fail, plain strings; R3 an extra part is
+  noted not failed, an unplaced part counts as missing; R5 option A; R6 no format bump; R7 one CR.
+- **Known gaps, accepted at sign-off:** FIX items 2, 3 and 7 carry no new tests (only item 4's were approved), so the
+  exact new advice wording is not pinned; and the duplicated-`ref` failure is behaviour beyond the original ACs,
+  recorded in `Decided in implementation`.
