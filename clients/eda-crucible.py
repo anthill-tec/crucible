@@ -1738,8 +1738,7 @@ def _file_pytest_run(verb, setting, key, tier, run_id, result, narrator,
 #: What a gate run carries beside the pytest runs' setting: the probed
 #: `crucible_gate` (`{apiVersion, version}`), the board's health and, for a
 #: perfboard run, the installed tools (`{perfboardStudio, skidl}`).
-_GateSetting = collections.namedtuple("_GateSetting", ("helper", "health", "tools"),
-                                      defaults=(None,))
+_GateSetting = collections.namedtuple("_GateSetting", ("helper", "health", "tools"))
 
 
 def _gate_helper(python, project_dir):
@@ -2221,6 +2220,12 @@ def _run_entries_in(verb, setting, preflight, entries, tier, gate=None):
         runs.append(run)
         if run.signum is not None:
             break
+    if gate is not None and not any(
+            entry.framework == EDA_PERFBOARD_FRAMEWORK for entry in entries):
+        # `tools` is a perfboard run's: a gate setting shared with a
+        # perfboard entry (a pre-merge gate's suites) states none on an
+        # envelope that runs no perfboard entry.
+        gate = gate._replace(tools=None)
     return _emit_runs(verb, setting, preflight, runs, keyed=True, gate=gate)
 
 
