@@ -1,44 +1,122 @@
 # CR-CRU-283 — a Perfboard capture compares the components a netlist names, and a stale gate wheel is named as such
 
-**Status:** PENDING · filed from CR-CRU-280's VERIFY (cycle 1098, notes N3 and N4) by the user, 2026-12-01
+**Status:** PENDING · rulings taken from the user, 2026-12-01 (gap analysis `test-reports/work/cr283-gap-report.md`, read-only on `develop` @ `571cac8e`)
 **Type:** feature
-**Priority:** medium.
-**Depends on:** CR-CRU-280
+**Priority:** medium. LVS can pass against a board that lacks a part the design has, or carries a part of the wrong value.
+**Depends on:** CR-CRU-280, CR-CRU-281
 **Labels:** clients, eda, perfboard, gate-helper
 **Phase:** design
-**Design reference:** CR-CRU-280 (the capture's import compare, format `/2`, the gate-wheel probe)
+**Design reference:** CR-CRU-280 (the capture's import compare, format `/2`, the gate-wheel probe); CR-CRU-281 (the version step, `_perfboard_probe`, the unmoved digests)
 
 ## Context
 
-CR-CRU-280 proves a Perfboard layout matches its netlist by importing the `.net` into the open, unsaved document and
-comparing Perfboard Studio's nets before and after (its ruling F5). VERIFY (cycle 1098) noted two gaps the ruled spec
-leaves:
+Filed from CR-CRU-280's VERIFY (cycle 1098, notes N3 and N4). Gap analysis narrowed both.
 
-- **N3 — components are not compared.** `_compare_nets` compares nets only. A netlist that changes a part's value, or adds
-  a part on no net (the fixture `led_board-changed-circuit.net`), records `matches: true` once re-captured; the import's
-  own `missing_components`/`suggested_parts` answer is ignored. LVS then passes against a board that lacks a part the
-  design now has, or carries a part of the wrong value.
-- **N4 — a stale gate wheel is mis-named.** The client's probe refuses a gate wheel that reads only `/1` when a board
-  declares `netlist`. A board without `netlist`, run with such a wheel over a committed `/2` capture, fails with "states
-  format /2, not /1; re-capture" — advice that does not fix it; the fix is to upgrade the wheel.
+**N3 — components are not compared.** `_compare_nets` compares nets only; the import's own
+`missing_components`/`suggested_parts` answer is thrown away (the capture keeps `ok`). But the hole is **narrower than
+the stub says**: `canonical_netlist` already includes each part's value, so a changed value or an added part moves the
+netlist digest and fails all seven checks as STALE. The real gap is what happens **after a re-capture of a board
+nobody fixed**: the digest matches again and every check passes, with the document still missing the part or carrying
+the wrong value. An existing real-server test asserts that passing result as correct
+(`test_a_perfboard_capture_runs_against_the_real_perfboard_studio_server.py:415-446`).
 
-## Scope (to be settled at gap analysis)
+**N4 — a stale gate wheel is mis-named.** A board **without** `netlist`, run with a `/1`-reading wheel over a
+committed `/2` capture, fails with "states format /2, not /1; re-capture" — advice that cannot fix it. The gap
+analysis showed **the stub's own proposed fix cannot work**: that message is printed by the already-installed stale
+wheel's code, which this CR cannot change. Only the client's probe, which runs before the wheel does, can stop it.
 
-- **Components.** The capture also compares the document's components with the netlist's (references, values, and
-  whatever the import reports as missing or suggested), records it in `netlist_import.json`, and the ingest fails
-  `lvs-matches-schematic` on a component mismatch, naming the parts. **Open:** what Perfboard Studio's import and
-  `list_components` expose to compare, and whether a value change is a mismatch.
-- **The wheel.** The probe refuses a gate wheel older than the client for every perfboard board, not only one declaring
-  `netlist`; or the ingest names the wheel when a capture's format is newer than it reads. **Open:** which.
+**`crucible-gate` has never been released.** It and both result formats sit under `[Unreleased]`, so no released user
+can hold a stale wheel or a `/1` capture. That cuts the cost of N4's fix to nothing a user will feel.
+
+## Scope — the user's rulings, 2026-12-01
+
+- **R1 — the comparison runs at the GATE, over the committed files.** The `.perf` is plain JSON holding each part's
+  `ref`, `value` and placement, and the ingest already reads those bytes for their checksum. It is compared with
+  `canonical_netlist(...)["components"]`. No new Perfboard Studio call, no capture change, no re-capture, no format
+  bump — and **every capture already committed gets the check at once**. The capture-side design was rejected: it
+  rests on three unmeasured server behaviours (whether `missing_components` names a part on no net, whether a
+  listing call exists, whether a re-import updates values) and would break two committed test files that can only be
+  re-run where the real server is installed.
+- **R2 — a differing VALUE fails**, compared as PLAIN TEXT, naming the part and both values. No unit normalisation:
+  `2k2` and `2200` are different strings and that is the rule, consistent with CR-281's no-parsing ruling.
+- **R3 — an EXTRA part on the board is NOTED, never failed.** A part the netlist does not name is reported as a
+  passing step naming it: mounting hardware, test points and hand-added parts are legitimate on a perfboard. A part
+  the netlist names but the document lacks still FAILS. An **unplaced** part (present in the `.perf`, no placement)
+  counts as MISSING and fails — the gap analysis's recommendation, adopted here and open to the user's objection at
+  approval.
+- **R5 — N4 option A.** A gate wheel whose result format is not the client's is refused for **every** perfboard
+  board, not only one declaring a netlist: drop the `netlist and` condition (`eda-crucible.py:1852`) and the then-unused
+  `netlist` parameter of `_perfboard_probe`/`_gate_preflight`. Since CR-281 the probe already reads the format on
+  every perfboard run, so the probe itself does not change. **Client-only, so `perfboard.py` is untouched and
+  CR-281's source pin is never in question.** Option B was rejected: it cannot fix the reported case, and its wording
+  would force either an ordering in the code, a narrowed pin (the skill's Rule 16 forbids it) or reversing a ruling
+  the user made the same day.
+- **R6 — the result format stays `/2`.** A `/3` would re-capture 17 fixtures, touch ~12 files, and bring N4's wrong
+  advice back for every board.
+- **R7 — one CR.** 3 points; nothing forces a split.
+
+## Prerequisite, before RED
+
+A real fixture must be captured by the orchestrator — fixtures are never hand-written and never edited, and no
+committed capture covers "re-captured against changed components, document not fixed":
+`tests/fixtures/perfboard/led_board_from_netlist-results-changed-components/` (6 files), captured from
+`led_board_from_netlist.perf` with `--netlist led_board-changed-circuit.net`, by the same command the fixtures README
+states. It covers a part missing on NO net (R2 in that netlist) and a value difference (R1). R3's extra-part case
+needs a second real `.perf` carrying a part the netlist does not name. Perfboard Studio 0.23.0 is on `PATH` as a uv
+tool; the venv has none installed, so CR-281's split notice stays silent during the capture.
 
 ## Acceptance criteria
 
-To be written at gap analysis.
+1. **A part the netlist names and the document lacks fails `lvs-matches-schematic`**, naming the part — including
+   when that part sits on NO net, which passes today (the N3 case).
+2. **A part missing AND on a net reports both faults in one message**; the check fails once, not twice.
+3. **A differing value fails**, naming the part and both values, compared as plain strings. `1k` vs `2k2` fails;
+   nothing normalises units; no "newer"/"older"/ordering wording anywhere.
+4. **An extra part the netlist does not name is a PASSING step naming it** — no check fails because of it.
+5. **A part present but unplaced counts as missing** and fails, naming it.
+6. **The component list is capped** at `ISSUE_LIMIT` (10) with a "… and N more" remainder, exactly as `_lvs_matches`
+   caps its issues. No unbounded list reaches a message.
+7. **A `.perf` whose shape cannot be read fails `lvs-matches-schematic`, naming the document** — never skipped. The
+   reader checks the SHAPE (a `components` list of objects with a string `ref`), never `formatVersion ==` a number, so
+   a Perfboard Studio upgrade that adds fields does not fail healthy boards.
+8. **A component fault fails `lvs-matches-schematic` alone.** The other six verdicts are unchanged, the run still
+   reports seven checks, and the fault replaces CR-281's version step exactly as a net fault already does.
+9. **A board declaring no netlist gets no component check** and gates exactly as it does today.
+10. **A capture whose netlist digest differs is still all-seven STALE**; the component check is not reached.
+11. **Nothing already committed moves.** `canonical_netlist` and all five `tests/fixtures/skidl-netlists/*.net`
+    digests are byte-identical (CR-281 AC10 stays green), `RESULT_FORMAT` and `_PERFBOARD_RESULT_FORMAT` stay
+    `crucible-perfboard-result/2`, and every pre-283 `/2` capture gets the new check with no re-capture.
+12. **N4: a gate wheel whose result format is not the client's is refused for EVERY perfboard board**, before any
+    POST, and the stale wheel's ingest never runs — so its wrong advice is never printed. The refusal no longer says
+    "so it cannot check a board's netlist" (false for a netlist-less board) and names the install help's upgrade
+    lines. Its wording claims no direction between formats.
+13. **A probe answer that cannot be read, or a wheel stating no `RESULT_FORMAT`, is refused with a reason that names
+    what was unreadable** — now reached by every perfboard board, not just one with a netlist.
+14. **The docs state the new rule once**, at each place that states the old one: `CHANGELOG.md:27-28` and `:114`,
+    `docs/RUNBOOK.md:1124-1127` (which quotes the refusal verbatim), and the client module docstring
+    (`eda-crucible.py:93-95`). CR-280 §S4 is a historical record and is NOT edited. Docs are reviewed, never tested.
+15. **The boundaries hold**: `crucible_gate` stays standard-library only (`json` suffices), the gate starts no MCP
+    server, and no CR id enters `packages/crucible-gate`.
+
+## Tests to migrate
+
+- `AFormatOneGateWheelStillRunsABoardWithoutANetlistTest` — INVERTED: the board is now refused before any POST and the
+  ingest never runs.
+- `AFormatOneGateWheelIsRefusedForABoardWithANetlistTest` — unchanged.
+- `test_an_eda_perfboard_board_is_gated_against_its_declared_netlist.py:4, 24-26, 435-472` pins the netlist-only rule
+  and is revised with it.
+- The format-one interpreter fixture `eda_gate_interpreter.format_one_perfboard_gate_python` already exists and is
+  reused.
 
 ## Estimated size
 
-3 points, to be confirmed at gap analysis.
+3 points.
 
 ## Non-goals
 
+- Bumping the result format to `/3` (R6).
+- Comparing footprints, `lib` or `part`: the KiCad and Perfboard footprint ids are different namespaces, and the
+  `.perf` carries no `lib` or `part`.
+- Any capture-side change, any new MCP call, and any Perfboard Studio call at gate time (R1).
+- N4 option B (R5).
 - LVS itself (Perfboard Studio's).
