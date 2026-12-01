@@ -137,6 +137,11 @@ FIXTURE_PERF = "layout/led_board.perf"
 FIXTURE_RESULTS = "layout/results"
 PERFBOARD_DOCUMENT = (CLIENT_SOURCE_DIR.parent / "tests" / "fixtures" / "perfboard"
                       / "led_board.perf")
+# A KiCad netlist beside the document (a copy of the committed SKiDL LED
+# board netlist): what a `.net` path form is sampled with.
+FIXTURE_NET = "layout/led_board.net"
+NETLIST_SOURCE = (CLIENT_SOURCE_DIR.parent / "tests" / "fixtures" / "skidl-netlists"
+                  / "led_board.net")
 # A KiCad board and its schematic (placeholder bodies: a reader judges only
 # that each exists and its suffix).
 FIXTURE_KICAD_PCB = "kicad/main.kicad_pcb"
@@ -163,13 +168,14 @@ WRONG_ENV_NAMES = ("", "KICAD=DIR", "8KICAD_DIR", "KICAD-DIR")
 WRONG_ENV_VALUES = (8, True, {"dir": SAMPLE_ENV_VALUE}, [SAMPLE_ENV_VALUE])
 _FIXTURE_EXISTING = frozenset({"tests", FIXTURE_DIR, FIXTURE_FILE, "tools",
                                FIXTURE_EXECUTABLE, "layout", FIXTURE_PERF,
-                               "kicad", FIXTURE_KICAD_PCB, FIXTURE_KICAD_SCH})
+                               FIXTURE_NET, "kicad", FIXTURE_KICAD_PCB,
+                               FIXTURE_KICAD_SCH})
 _FIXTURE_EXECUTABLES = frozenset({FIXTURE_EXECUTABLE})
 _FIXTURE_FILES = frozenset({FIXTURE_FILE, FIXTURE_EXECUTABLE, FIXTURE_PERF,
-                            FIXTURE_KICAD_PCB, FIXTURE_KICAD_SCH})
+                            FIXTURE_NET, FIXTURE_KICAD_PCB, FIXTURE_KICAD_SCH})
 # The files a file form's samples and wrong values are drawn from.
 _FIXTURE_FILE_CANDIDATES = (FIXTURE_FILE, FIXTURE_EXECUTABLE, FIXTURE_PERF,
-                            FIXTURE_KICAD_PCB, FIXTURE_KICAD_SCH)
+                            FIXTURE_NET, FIXTURE_KICAD_PCB, FIXTURE_KICAD_SCH)
 
 # The key each `[targets]` reader is driven under.
 READER_KEYS = {"rust": "ci", "arduino": "tests/native/unit", "maven": "e2e",
@@ -317,8 +323,8 @@ def write_targets_entries(project_dir, entries):
 def write_path_fixture(project_dir):
     """Lay down the path fixture under `project_dir`: a test directory, a
     test file in it (not executable), an executable file, a `.perf`
-    document (never its results directory), and a KiCad `.kicad_pcb` and
-    `.kicad_sch`."""
+    document (never its results directory), a `.net` netlist beside it, and
+    a KiCad `.kicad_pcb` and `.kicad_sch`."""
     Path(project_dir, FIXTURE_DIR).mkdir(parents=True, exist_ok=True)
     test_file = Path(project_dir, FIXTURE_FILE)
     test_file.write_text(f"def {FIXTURE_NODE}():\n    pass\n", encoding="utf-8")
@@ -330,6 +336,7 @@ def write_path_fixture(project_dir):
     document = Path(project_dir, FIXTURE_PERF)
     document.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(PERFBOARD_DOCUMENT, document)
+    shutil.copyfile(NETLIST_SOURCE, Path(project_dir, FIXTURE_NET))
     for kicad_file in (FIXTURE_KICAD_PCB, FIXTURE_KICAD_SCH):
         placeholder = Path(project_dir, kicad_file)
         placeholder.parent.mkdir(parents=True, exist_ok=True)

@@ -110,12 +110,17 @@ RETIRED_PERFBOARD = "eda-perfboard"
 OPTIONAL_DIRECTORY_FORM = {"path": {"is": "directory", "exists": "optional"}}
 POSITIVE_NUMBER_FORM = {"number": {"above": 0}}
 # A board's fields (`[[eda.perfboard.boards]]`) and what each allows: the
-# `.perf` document, the results directory and the optional height limit.
+# `.perf` document, the results directory, the optional height limit and the
+# optional `.net` netlist its layout was imported from (the `path` form
+# `[eda.skidl] netlists` takes for each item).
 PERFBOARD_VALUES = {
     "document": {"path": {"is": "file", "suffix": ".perf"}},
     "results": OPTIONAL_DIRECTORY_FORM,
     "height_limit_mm": POSITIVE_NUMBER_FORM,
+    "netlist": {"path": {"is": "file", "suffix": ".net"}},
 }
+# The board's fields a board may leave out.
+OPTIONAL_BOARD_FIELDS = ("height_limit_mm", "netlist")
 GATE_STREAM_FIELDS = {"codec": ["crucible-events"], "path": ["env:CRUCIBLE_STREAM"]}
 EDA_TIERS = ["unit", "module", "integration", "e2e", "bdd"]
 RESERVED = {
@@ -414,11 +419,12 @@ class EachStacksFieldsAreStatedExactlyTest(_SchemaCase):
 
         self.assertEqual(when["eda-pytest"].get("requires"), {"paths": True})
         self.assertEqual(forbidden(when["eda-pytest"]),
-                         ["document", "height_limit_mm", "results", "script", "stream"])
+                         ["document", "height_limit_mm", "netlist", "results", "script",
+                          "stream"])
         self.assertEqual(when["eda-gate"].get("requires"), {"script": True, "stream": True})
         self.assertEqual(forbidden(when["eda-gate"]),
                          ["console", "coverage", "document", "height_limit_mm", "junit",
-                          "paths", "results"])
+                          "netlist", "paths", "results"])
         for framework, rule in when.items():
             with self.subTest(framework=framework):
                 self.assertEqual(set(rule) - {"requires", "excludes", "refused"}, set())
@@ -623,8 +629,8 @@ class EachStackTableIsStatedTest(_SchemaCase):
                 self.assertIn("default", desc, f"`{name}` states its default")
                 self.assertIsNone(desc.get("default"))
                 # A board needs its document and its results; the height
-                # limit is optional.
-                self.assertIs(desc.get("required"), name != "height_limit_mm")
+                # limit and the netlist are optional.
+                self.assertIs(desc.get("required"), name not in OPTIONAL_BOARD_FIELDS)
                 self.assertIsInstance(desc.get("description"), str)
 
     def test_the_description_states_how_an_array_of_tables_is_written(self):

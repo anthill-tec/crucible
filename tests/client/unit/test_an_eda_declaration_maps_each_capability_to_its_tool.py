@@ -14,7 +14,7 @@ settings in its own table, and eda's reader refuses what it does not honour.
   documents share a file name, and a board whose key equals a `[targets]`
   key, are refused naming both. A board is closed: a key it does not list
   (`headless`, `env`, `netlists`, `paths`) is refused naming `document`,
-  `results` and `height_limit_mm`.
+  `results`, `height_limit_mm` and `netlist`.
 - A `[targets.*]` entry of framework `eda-perfboard` is retired: bare, as it
   was declared, or beside a complete board, it is refused naming
   `[[eda.perfboard.boards]]` and `layout = "perfboard"`.
@@ -75,7 +75,7 @@ LAYOUT_PERFBOARD = '[eda.traits]\nlayout = "perfboard"\n'
 BOARDS = "[[eda.perfboard.boards]]"
 LAYOUT_TRAIT = 'layout = "perfboard"'
 #: The fields a board accepts.
-BOARD_FIELDS = ("document", "results", "height_limit_mm")
+BOARD_FIELDS = ("document", "results", "height_limit_mm", "netlist")
 #: The second board's document and results, a copy of the path fixture's.
 SPARE_PERF = "layout/spare_board.perf"
 SPARE_RESULTS = "layout/spare_board-results"
@@ -360,8 +360,8 @@ class TwoBoardsMayNotCollideTest(_BoardDeclarationRead):
 
 
 class ABoardRefusesAKeyItDoesNotListTest(_BoardDeclarationRead):
-    """A board accepts `document`, `results` and `height_limit_mm`: any other
-    key -- P1's planned `headless`, `env` and `netlists` among them, and a
+    """A board accepts `document`, `results`, `height_limit_mm` and `netlist`:
+    any other key -- P1's planned `headless`, `env` and `netlists` among them, and a
     field the retired target took -- is refused naming the board, the key
     and the keys it accepts."""
 
@@ -380,9 +380,10 @@ class ABoardRefusesAKeyItDoesNotListTest(_BoardDeclarationRead):
                 rest = words.replace(f"{BOARDS} {key}", "")
                 for path in (self.toml_path, FIXTURE_PERF, FIXTURE_RESULTS):
                     rest = rest.replace(path, "")
+                # A whole word: `netlists` never counts as naming `netlist`.
                 for accepted in BOARD_FIELDS:
-                    self.assertIn(accepted, rest,
-                                  f"the refusal names the accepted key {accepted!r}")
+                    self.assertRegex(rest, rf"\b{accepted}\b",
+                                     f"the refusal names the accepted key {accepted!r}")
 
 
 class TheRetiredPerfboardTargetIsRefusedTest(_BoardDeclarationRead):
