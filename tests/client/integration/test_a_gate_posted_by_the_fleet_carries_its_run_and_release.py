@@ -37,6 +37,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from crucible_axi import manifest
 from tests.client.cr054_fleet_inventory_helpers import CLIENT_FILES
 from tests.client.client_fleet_envelope_census_helpers import install_project_limits
 from tests.client.a_gate_posted_by_the_fleet_carries_its_run_and_release_helpers import (
@@ -195,18 +196,18 @@ class AGateRunDriveCarriesItsRunAndReleaseAcrossTheFleetTest(unittest.TestCase):
                  "fleet-gate-identity-agent", "--release", cls.RELEASE],
                 live, final)
 
-    def test_the_fleet_this_cr_wires_is_exactly_five_clients(self):
+    def test_the_fleet_driven_is_every_client_stack(self):
         self.assertEqual(
-            len(self.drives), 5,
-            "AC1 names five clients -- bun, python, mvn, rust, arduino -- and "
-            "the caller count is itself part of what this cycle pins; got "
-            + repr(sorted(self.drives)))
+            len(self.drives), len(manifest.CLIENT_STACKS),
+            "every client stack is driven, and the caller count is itself "
+            "part of what this pins; got " + repr(sorted(self.drives)))
         self.assertEqual(
-            set(self.drives), {"bun", "python", "mvn", "rust", "arduino"},
+            set(self.drives), set(manifest.CLIENT_STACKS),
             "got " + repr(sorted(self.drives)))
 
     def test_every_clients_interim_gate_carries_the_runs_identity_and_release(self):
-        self.assertEqual(len(self.drives), 5, "premise: see the caller-count test")
+        self.assertEqual(len(self.drives), len(manifest.CLIENT_STACKS),
+                         "premise: see the caller-count test")
         offenders = {}
         for key, drive in self.drives.items():
             interim = _interim_posts(drive.posts)
@@ -232,7 +233,8 @@ class AGateRunDriveCarriesItsRunAndReleaseAcrossTheFleetTest(unittest.TestCase):
             "does -- offenders: " + repr(offenders))
 
     def test_every_clients_seal_carries_the_runs_identity_and_release(self):
-        self.assertEqual(len(self.drives), 5, "premise: see the caller-count test")
+        self.assertEqual(len(self.drives), len(manifest.CLIENT_STACKS),
+                         "premise: see the caller-count test")
         offenders = {}
         for key, drive in self.drives.items():
             seal = _seal_posts(drive.posts)
@@ -281,8 +283,8 @@ class AnInterimGateWithNoReleaseGivenAcrossTheFleetTest(unittest.TestCase):
 
     def test_every_clients_interim_gate_carries_its_identity_but_no_version(self):
         self.assertEqual(
-            len(self.drives), 5,
-            "premise: all five clients must have driven; got "
+            len(self.drives), len(manifest.CLIENT_STACKS),
+            "premise: every client stack must have driven; got "
             + repr(sorted(self.drives)))
         offenders = {}
         for key, drive in self.drives.items():
@@ -332,8 +334,8 @@ class AGateRespondDriveCarriesItsRunAcrossTheFleetTest(unittest.TestCase):
 
     def test_every_clients_gate_respond_posts_carry_the_runs_identity(self):
         self.assertEqual(
-            len(self.drives), 5,
-            "premise: all five clients must have driven; got "
+            len(self.drives), len(manifest.CLIENT_STACKS),
+            "premise: every client stack must have driven; got "
             + repr(sorted(self.drives)))
         offenders = {}
         for key, drive in self.drives.items():

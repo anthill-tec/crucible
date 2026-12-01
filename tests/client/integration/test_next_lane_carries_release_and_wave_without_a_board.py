@@ -49,27 +49,25 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from crucible_axi import manifest
 from tests.client import CLIENT_SOURCE_DIR, TEST_INSTALL_CLIENTS
 from tests.client.client_fleet_envelope_census_helpers import (
     declare_and_require_board,
 )
+from tests.client.fleet_client_table import client_files
 
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
 AXI_MODULE_PATH = CLIENTS_DIR / "_crucible_axi.py"
 
-CLIENT_FILES = {
-    "bun": CLIENTS_DIR / "bun-crucible.py",
-    "rust": CLIENTS_DIR / "rust-crucible.py",
-    "mvn": CLIENTS_DIR / "mvn-crucible.py",
-    "python": CLIENTS_DIR / "python-crucible.py",
-    "arduino": CLIENTS_DIR / "arduino-crucible.py",
-}
+#: Every client stack -> its script, from the fleet's one client table.
+CLIENT_FILES = client_files()
 CLIENTS = tuple(CLIENT_FILES)
 
 # §S1's own words: the flags are asserted PER CLIENT and the count of clients
 # asserted is itself asserted. A loop over a list is satisfied by a list of
-# one, which is the specific defect this constant exists to prevent.
-EXPECTED_CLIENT_COUNT = 5
+# one, which is the specific defect this constant exists to prevent. The
+# count is the production tuple's, never a number restated here.
+EXPECTED_CLIENT_COUNT = len(manifest.CLIENT_STACKS)
 
 # Nothing listens on port 1 without root — the fleet's own help-drive idiom.
 # `--help` never reaches the wire, but a drive that somehow did must refuse

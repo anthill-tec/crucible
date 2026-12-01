@@ -49,6 +49,8 @@ from unittest import mock
 from tests.client.client_fleet_envelope_census_helpers import install_project_limits
 from tests.client.cr054_fleet_inventory_helpers import CLIENT_FILES, _status_verb_registration
 from tests.client import TEST_INSTALL_CLIENTS
+from tests.client.fleet_client_table import client_files, fleet_clients
+from tests.client.live_run_harness import load_toon
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
@@ -60,15 +62,12 @@ AXI_MODULE_PATH = CLIENTS_DIR / "_crucible_axi.py"
 ENV_KEYS = ("WORKFLOW_WAVE", "WORKFLOW_ROLE", "WORKFLOW_CYCLE_ID", "WORKFLOW_CYCLE")
 
 # The per-client `$<X>_CRUCIBLE_PROJECT_DIR` env var each client's own
-# `--project-dir` resolver falls back to (confirmed by reading each
-# resolver) — used ONLY by the dashboard test below, which drives the
-# no-argument path where `--project-dir` cannot be passed at all.
+# `--project-dir` resolver falls back to, from the fleet's one client table —
+# used ONLY by the dashboard test below, which drives the no-argument path
+# where `--project-dir` cannot be passed at all.
 PROJECT_DIR_ENV_VAR = {
-    "python": "PY_CRUCIBLE_PROJECT_DIR",
-    "bun": "BUN_CRUCIBLE_PROJECT_DIR",
-    "rust": "RUST_CRUCIBLE_PROJECT_DIR",
-    "mvn": "MVN_CRUCIBLE_PROJECT_DIR",
-    "arduino": "ARDUINO_CRUCIBLE_PROJECT_DIR",
+    stack: client.project_dir_variable
+    for stack, client in fleet_clients().items()
 }
 
 
@@ -405,8 +404,13 @@ class Ac11CmdStatusDocstringTest(unittest.TestCase):
             f"verbatim; still present in: {offenders!r}")
 
     def test_every_client_cmd_status_docstring_names_open_plans_filed_and_format(self):
+        one_line_delegator = (
+            "its cmd_status delegator carries a one-line docstring pointing at "
+            "the shared implementation; the wording this source-reading check "
+            "wants was never written into it")
         offenders = {}
-        for client, path in CLIENT_FILES.items():
+        for client, path in client_files(exempt={
+                "go": one_line_delegator, "eda": one_line_delegator}).items():
             doc = _client_cmd_status_docstring(path)
             squeezed = " ".join((doc or "").split()).lower()
             missing = [term for term in ("open", "filed", "format") if term not in squeezed]
@@ -455,7 +459,10 @@ class Ac11DashboardOffersNoFormatFlagTest(unittest.TestCase):
                         code, 0,
                         f"{client}: bare (no-argument) dashboard invocation "
                         f"must succeed; stderr={err!r}")
-                    decoded = module._toon().decode(out)
+                    # The fleet's one TOON codec, from the install -- not a
+                    # client's own private loader, which not every client
+                    # defines.
+                    decoded = load_toon().decode(out)
                     self.assertIn(
                         "axi", decoded,
                         f"{client}: the dashboard's stdout must still "

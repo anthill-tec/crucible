@@ -4,18 +4,14 @@ test.
 """
 
 import ast
-from tests.client import TEST_INSTALL_CLIENTS
 
+from tests.client import TEST_INSTALL_CLIENTS
+from tests.client.fleet_client_table import client_files
 
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
 
-CLIENT_FILES = {
-    "bun": CLIENTS_DIR / "bun-crucible.py",
-    "rust": CLIENTS_DIR / "rust-crucible.py",
-    "mvn": CLIENTS_DIR / "mvn-crucible.py",
-    "python": CLIENTS_DIR / "python-crucible.py",
-    "arduino": CLIENTS_DIR / "arduino-crucible.py",
-}
+#: Every client stack -> its script, from the fleet's one client table.
+CLIENT_FILES = client_files()
 
 
 def _defined_function_names(path):

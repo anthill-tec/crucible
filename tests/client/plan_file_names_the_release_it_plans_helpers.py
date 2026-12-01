@@ -29,16 +29,13 @@ import urllib.request
 from pathlib import Path
 from tests.client import CLIENT_SOURCE_DIR, client_script
 from tests.client.client_fleet_envelope_census_helpers import declare_and_require_board
+from tests.client.fleet_client_table import client_files
+from crucible_axi import manifest
 
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
 
-CLIENT_FILES = {
-    "bun": CLIENTS_DIR / "bun-crucible.py",
-    "rust": CLIENTS_DIR / "rust-crucible.py",
-    "mvn": CLIENTS_DIR / "mvn-crucible.py",
-    "python": CLIENTS_DIR / "python-crucible.py",
-    "arduino": CLIENTS_DIR / "arduino-crucible.py",
-}
+#: Every client stack -> its script, from the fleet's one client table.
+CLIENT_FILES = client_files()
 CLIENTS = tuple(CLIENT_FILES)
 
 # The env keys the fleet's `context` block reads. Cleared in every drive so an
@@ -81,8 +78,9 @@ AXI_MODULE = client_script("_crucible_axi.py")
 
 # The criterion asserts the flag PER CLIENT *and* asserts the count of clients
 # it drove: a loop over a collection is satisfied by a collection of one, and a
-# fleet-wide claim proven on one client is the exact defect this prevents.
-EXPECTED_CLIENT_COUNT = 5
+# fleet-wide claim proven on one client is the exact defect this prevents. The
+# count is the production tuple's.
+EXPECTED_CLIENT_COUNT = len(manifest.CLIENT_STACKS)
 
 VERB = "plan-file"
 

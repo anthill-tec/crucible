@@ -45,27 +45,24 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from crucible_axi import manifest
 from tests.client import TEST_INSTALL_CLIENTS
 from tests.client.client_fleet_envelope_census_helpers import (
     declare_and_require_board,
 )
+from tests.client.fleet_client_table import client_files
 
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
 
-CLIENT_FILES = {
-    "bun": CLIENTS_DIR / "bun-crucible.py",
-    "rust": CLIENTS_DIR / "rust-crucible.py",
-    "mvn": CLIENTS_DIR / "mvn-crucible.py",
-    "python": CLIENTS_DIR / "python-crucible.py",
-    "arduino": CLIENTS_DIR / "arduino-crucible.py",
-}
+#: Every client stack -> its script, from the fleet's one client table.
+CLIENT_FILES = client_files()
 CLIENTS = tuple(CLIENT_FILES)
 
 # The criterion asserts the flag PER CLIENT *and* asserts the count of clients
 # it drove. A loop over a collection is satisfied by a collection of one, and
 # a fleet-wide claim proven on one client is the exact defect this constant
-# exists to prevent.
-EXPECTED_CLIENT_COUNT = 5
+# exists to prevent. The count is the production tuple's.
+EXPECTED_CLIENT_COUNT = len(manifest.CLIENT_STACKS)
 
 # The two verbs that gain the flag, each paired with a flag it ALREADY
 # declares in all five clients. The existing flag is the non-vacuity anchor:

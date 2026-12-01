@@ -1,9 +1,9 @@
 """Every client resolves its project dir to an ABSOLUTE path the moment it is
 resolved, and binds that absolute path into the shared module.
 
-Each of the five clients (arduino, bun, mvn, python, rust) is loaded fresh by
-path and its own project-dir resolution is called -- `_resolve_project_dir`
-for bun, mvn, python and rust, `_project_dir(args)` for arduino -- from the
+Every client in the fleet's client table is loaded fresh by path and its own
+project-dir resolution is called -- `_project_dir(args)` for arduino,
+`_resolve_project_dir` for every other client -- from the
 project's PARENT directory with a RELATIVE value, given once as the
 `--project-dir` flag and once as the client's own environment variable.
 
@@ -28,18 +28,19 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+from crucible_axi import manifest
 from tests.client import TEST_INSTALL_CLIENTS
+from tests.client.fleet_client_table import fleet_clients
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
 
-#: Each client's file and the environment variable its resolution reads.
+#: Each client's file and the environment variable its resolution reads,
+#: from the fleet's one client table.
 CLIENT_PROJECT_DIR_ENV = {
-    "arduino": ("arduino-crucible.py", "ARDUINO_CRUCIBLE_PROJECT_DIR"),
-    "bun": ("bun-crucible.py", "BUN_CRUCIBLE_PROJECT_DIR"),
-    "mvn": ("mvn-crucible.py", "MVN_CRUCIBLE_PROJECT_DIR"),
-    "python": ("python-crucible.py", "PY_CRUCIBLE_PROJECT_DIR"),
-    "rust": ("rust-crucible.py", "RUST_CRUCIBLE_PROJECT_DIR"),
+    stack: (client.script.name, client.project_dir_variable)
+    for stack, client in fleet_clients().items()
 }
 
 PROJECT_NAME = "relative-project"
@@ -73,9 +74,9 @@ class RelativeProjectDirResolvesAbsoluteTest(unittest.TestCase):
 
     def setUp(self):
         self.assertEqual(
-            len(CLIENT_PROJECT_DIR_ENV), 5,
-            "the fleet has five clients; a client dropped from this table "
-            "would silently drop out of every case below")
+            set(CLIENT_PROJECT_DIR_ENV), set(manifest.CLIENT_STACKS),
+            "every client stack must be resolved below; a client missing "
+            "from this table would silently drop out of every case")
         self.addCleanup(os.chdir, os.getcwd())
         self.parent = tempfile.mkdtemp(prefix="relative-project-dir-parent-")
         self.addCleanup(shutil.rmtree, self.parent, ignore_errors=True)
@@ -138,45 +139,21 @@ class RelativeProjectDirResolvesAbsoluteTest(unittest.TestCase):
             f"bound dir must still name the project; {axi._PROJECT_DIR!r} "
             f"holds no .env from {os.getcwd()!r}")
 
-    # -- arduino (already absolute: these pin it) ---------------------------
 
-    def test_arduino_relative_flag_resolves_to_its_absolute_path_and_binds_it(self):
-        self._assert_resolved_absolute_and_bound("arduino", "flag")
+def _add_case(client_key, source, wording):
+    def case(self):
+        self._assert_resolved_absolute_and_bound(client_key, source)
+    name = (f"test_{client_key}_relative_{wording}_resolves_to_its_absolute_"
+            f"path_and_binds_it")
+    case.__name__ = name
+    setattr(RelativeProjectDirResolvesAbsoluteTest, name, case)
 
-    def test_arduino_relative_env_value_resolves_to_its_absolute_path_and_binds_it(self):
-        self._assert_resolved_absolute_and_bound("arduino", "env")
 
-    # -- bun ----------------------------------------------------------------
-
-    def test_bun_relative_flag_resolves_to_its_absolute_path_and_binds_it(self):
-        self._assert_resolved_absolute_and_bound("bun", "flag")
-
-    def test_bun_relative_env_value_resolves_to_its_absolute_path_and_binds_it(self):
-        self._assert_resolved_absolute_and_bound("bun", "env")
-
-    # -- mvn ----------------------------------------------------------------
-
-    def test_mvn_relative_flag_resolves_to_its_absolute_path_and_binds_it(self):
-        self._assert_resolved_absolute_and_bound("mvn", "flag")
-
-    def test_mvn_relative_env_value_resolves_to_its_absolute_path_and_binds_it(self):
-        self._assert_resolved_absolute_and_bound("mvn", "env")
-
-    # -- python -------------------------------------------------------------
-
-    def test_python_relative_flag_resolves_to_its_absolute_path_and_binds_it(self):
-        self._assert_resolved_absolute_and_bound("python", "flag")
-
-    def test_python_relative_env_value_resolves_to_its_absolute_path_and_binds_it(self):
-        self._assert_resolved_absolute_and_bound("python", "env")
-
-    # -- rust ---------------------------------------------------------------
-
-    def test_rust_relative_flag_resolves_to_its_absolute_path_and_binds_it(self):
-        self._assert_resolved_absolute_and_bound("rust", "flag")
-
-    def test_rust_relative_env_value_resolves_to_its_absolute_path_and_binds_it(self):
-        self._assert_resolved_absolute_and_bound("rust", "env")
+# One flag case and one env case per client in the table, so a client that
+# joins the table is resolved here with no edit to this file.
+for _client_key in CLIENT_PROJECT_DIR_ENV:
+    _add_case(_client_key, "flag", "flag")
+    _add_case(_client_key, "env", "env_value")
 
 
 if __name__ == "__main__":

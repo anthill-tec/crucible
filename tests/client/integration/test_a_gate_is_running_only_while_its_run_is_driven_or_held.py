@@ -44,6 +44,7 @@ import sys
 import time
 import unittest
 
+from crucible_axi import manifest
 from tests.client.live_run_harness import (
     CLIENTS,
     RecordingBoard,
@@ -157,10 +158,10 @@ class AGateRunPostsEverySnapshotUnderItsOwnRunIdentityTest(unittest.TestCase):
                  cls.CALLER],
                 live, final, run_seconds)
 
-    def test_the_fleet_this_cr_wires_is_exactly_five_clients(self):
+    def test_the_fleet_driven_is_every_client_stack(self):
         self.assertEqual(
-            set(self.drives), {"bun", "python", "mvn", "rust", "arduino"},
-            f"AC1 names five clients; got {sorted(self.drives)!r}")
+            set(self.drives), set(manifest.CLIENT_STACKS),
+            f"every client stack must be driven; got {sorted(self.drives)!r}")
 
     def test_every_clients_posted_gates_carry_the_run_identity_not_the_callers(self):
         offenders = {}
