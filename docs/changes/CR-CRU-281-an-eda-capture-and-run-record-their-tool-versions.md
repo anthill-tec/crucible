@@ -64,10 +64,13 @@ Gap analysis settled what is already built and what is left (F1–F10):
    ordering appears in the message or the code.
 4. **`drc-no-errors` is untouched** — the version step never attaches there, and the one-step-per-DRC-warning
    assertion keeps passing.
-5. **An absent distribution is silent.** With no `perfboard-studio` installed (the CI gate venv, every scratch venv),
-   the ingest attaches no step, emits no warning and fails nothing; the gate is runnable without the app.
+5. **An absent distribution is silent about the COMPARISON.** With no `perfboard-studio` installed (the CI gate
+   venv, every scratch venv), the ingest attaches no comparison step, emits no warning and fails nothing; the gate is
+   runnable without the app. This silence is about a comparison that cannot be made — it does not suppress AC6.
 6. **A capture that records no version is reported, not failed.** When `perfboard_studio_version` is `null`, a passing
-   step on `lvs-matches-schematic` says so and names the re-capture; no check fails.
+   step on `lvs-matches-schematic` says so and names the re-capture; no check fails. **User ruling, 2026-12-01:** this
+   holds EVEN WHEN no distribution is installed — a capture recording no version is a fact about the committed
+   artifact, true whatever is installed, so AC6 governs the overlap and the step names no installed version.
 7. **N1 — the fallback reads the right key.** When `initialize()` states no `serverInfo.version`, the capture records
    `open_document`'s `result.status.version`; a server stating neither records `null` (AC6's case). Covered by a stub
    that omits `serverInfo.version`.
