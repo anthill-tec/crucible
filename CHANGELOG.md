@@ -19,6 +19,13 @@ Releases before 0.3.0 are described only on GitHub Releases.
   A stack file that reads the gate's exit sees no difference; one that reads `ok` now sees the
   failure. A lone run that is filed with no counts now also answers `ok: false`, with a
   `gate-suite-unreported` warning, while its exit stays 0.
+- **Re-capture every Perfboard board once, and upgrade the gate wheel.** The perfboard result format is now
+  `crucible-perfboard-result/2`, and the ingest fails every check of a `/1` capture, naming the re-capture.
+  Install the new `crucible-gate` wheel into each eda project's venv (`<interpreter> -m pip install --upgrade
+  <wheel>`, or `uv pip install --python <interpreter> <wheel>`), then re-capture every board with `python -m
+  crucible_gate.perfboard capture <document> <results> [--height-limit-mm N]`, adding `--netlist <net>` for a
+  board that declares `netlist`, and commit the results. A board declaring `netlist` is refused before any post
+  while its interpreter's `crucible_gate.perfboard` reads an older format, naming the wheel upgrade.
 
 ### Added
 
@@ -45,7 +52,7 @@ Releases before 0.3.0 are described only on GitHub Releases.
   stdio MCP client, standard library only, so no `mcp` SDK is needed. It opens the document, calls `run_lvs`,
   `run_drc`, `run_erc` and `check_heights` (through `set_height_limit` when `--height-limit-mm` is given), and writes
   five files to `<results>`: `open_document.json`, `run_lvs.json`, `run_drc.json`, `run_erc.json` and
-  `check_heights.json`. Each is in the format `crucible-perfboard-result/1`, with sorted keys: the tool, its
+  `check_heights.json`. Each is in the format `crucible-perfboard-result/2` (below), with sorted keys: the tool, its
   arguments, `perfboard_studio_version`, the document and its sha256, `captured_at`, `captured_by` (`--agent`, else
   `$CRUCIBLE_AGENT_ID`) and the tool's answer verbatim. The server runs in the project dir and opens the document by
   its project-relative path, so no file holds the capturer's absolute path. The files replace `<results>` all at
@@ -83,6 +90,31 @@ Releases before 0.3.0 are described only on GitHub Releases.
   run (only when an `eda-pytest` entry exists) and the `eda-gate` runs; `pre-merge-gate` runs each as its own suite
   with a row of its own, `--suites` selecting one by key. A project of only boards needs no pytest. The README and
   the RUNBOOK's "Gating a Perfboard Studio layout" section describe it.
+- **A Perfboard layout is checked against its current netlist, and `check` keeps each netlist fresh.** A KiCad
+  netlist is compared by its canonical form, never as bytes: its components (`ref`, `value`, `footprint`,
+  `libsource` lib and part) and its nets (name → set of `REF.PIN`), ignoring `date`, `source`, `tool`, the fields
+  (`SKiDL Line` among them), `tstamps` and `sheet`; its digest is the sha256 of that form in a fixed order. The eda
+  client and `crucible_gate.perfboard` each carry the reader, standard library only, and a text that is not a KiCad
+  netlist is reported naming the file. `[eda.skidl] netlists` lists the `.net` files the scripts write: `check`
+  (and the gate's check stage, `--hermetic` too) reads each before the scripts run and compares it after. An
+  unchanged circuit has the bytes it read written back, so a `check` leaves no date-only change; a changed circuit
+  fails naming the netlist, and the regenerated file is left to commit; a declared netlist no script rewrote fails
+  naming `[eda.skidl] scripts`. With `--agent` each failing netlist is filed as a message-only `skidl` compile run.
+  A board's optional `netlist` names the `.net` file its layout was imported from. `python -m
+  crucible_gate.perfboard capture <document> <results> [--netlist NET]`, once the five answers are in, calls
+  `get_nets`, `import_netlist` on the open document and `get_nets` again, never saving the document, and writes
+  the comparison as a sixth file, `netlist_import.json` (`{matches, missing, extra, changed}`); it exits 2 for a
+  netlist it cannot read or parse, and 5 for an `import_netlist` error or a `get_nets` answer that is not nets.
+  The result format is now `crucible-perfboard-result/2`, every file recording `netlist` (project-relative) and
+  `netlist_digest`, both `null` without `--netlist`. A board declaring `netlist` runs the ingest with `--netlist`:
+  a capture made without that netlist, from another path or with another digest fails all seven checks as stale,
+  naming the re-import through Perfboard Studio and the re-capture with `--netlist`; a comment-only change to the
+  `.net` passes; a `netlist_import.json` recording `matches: false` fails `lvs-matches-schematic`, naming the
+  differing nets and the re-import. A board without a netlist keeps today's checks. A `/1` capture fails all seven,
+  naming the re-capture. When a board declares `netlist`, the client's probe refuses a `crucible_gate.perfboard`
+  that does not read format `/2` before any post, naming the wheel upgrade. The README and the RUNBOOK's
+  "Capturing a Perfboard Studio layout", "Gating a Perfboard Studio layout" and "SKiDL ERC" sections describe it;
+  see "Upgrading" and "Stack declaration changes".
 - **The eda client runs declared gate scripts.** An eda entry with `framework = "eda-gate"` names a `script` (an
   existing `.py` file, relative to the project dir or absolute) and `stream = { codec = "crucible-events", path =
   "env:CRUCIBLE_STREAM" }`. The client runs `<interpreter> <script>` in the script's own directory (resolve paths
@@ -336,6 +368,10 @@ The stack declaration schema:
   `{"mapping": {"names": "[A-Za-z_][A-Za-z0-9_]*", "protected": [...], "values": "string"}}`, a table of names to
   literal string values, each name matching `names` and none matching a `protected` entry (an entry ending in `*`
   is a prefix). `kicad`'s `requires.one_of` is still `["pcb", "sch"]`.
+- **Version 11 adds the netlists.** `skidl` gains `netlists`, not required, a list of at least one existing `.net`
+  file (`{"list": {"min": 1, "items": {"path": {"is": "file", "suffix": ".net"}}}}`), and each `perfboard` board
+  gains `netlist`, not required, an existing `.net` file (`{"path": {"is": "file", "suffix": ".net"}}`). The
+  `eda-pytest` and `eda-gate` `when` rules add `netlist` to the board fields they refuse.
 
 For the rust, arduino and maven stacks (`crucible.toml`):
 
@@ -356,8 +392,13 @@ For the eda stack (`crucible.toml`):
   the file.
 - **`[[eda.perfboard.boards]]`.** One table per Perfboard Studio board, declared exactly when
   `layout = "perfboard"` is mapped: `document` (an existing `.perf` file) and `results` (a directory, which may not
-  exist yet) are required, `height_limit_mm` (a number above 0) is optional. Each board runs as the eda entry
-  `module/layout/<stem>`. An `eda-pytest` or `eda-gate` entry refuses `document`, `results` and `height_limit_mm`.
+  exist yet) are required, `height_limit_mm` (a number above 0) and `netlist` (an existing `.net` file, the netlist
+  the layout was imported from) are optional. Each board runs as the eda entry `module/layout/<stem>`. An
+  `eda-pytest` or `eda-gate` entry refuses `document`, `results`, `height_limit_mm` and `netlist`.
+- **`[eda.skidl] netlists`.** Optional: the `.net` files the scripts write, whose freshness `check` confirms; a
+  non-empty list of existing `.net` files, relative to the project dir or absolute. A missing file, a wrong suffix,
+  an empty list or a value that is not a list is refused, naming `[eda.skidl] netlists` and the file. A board's
+  `netlist` need not be listed in it, and two boards may share one.
 - **`[eda.kicad]`.** The KiCad files `drc` checks, declared exactly when `drc = "kicad"` is mapped: `pcb`, a list of
   `.kicad_pcb` files, and `sch`, a list of root `.kicad_sch` files, each relative to the project dir or absolute and
   each of which must exist; at least one of the two is a non-empty list. A missing file, a wrong suffix or a value
@@ -368,8 +409,8 @@ For the eda stack (`crucible.toml`):
   counts toward `[eda.kicad]`'s `pcb` or `sch`.
 - **The agreement and the closed tables.** A trait whose tool table is missing or empty is refused naming the key to
   declare; a tool table no trait names is refused naming the trait to add. `[eda]` (`python`, `traits`, `skidl`,
-  `perfboard`, `kicad`), `[eda.traits]`, `[eda.skidl]`, `[eda.perfboard]`, `[eda.kicad]` and each board refuse a key
-  they do not list.
+  `perfboard`, `kicad`), `[eda.traits]`, `[eda.skidl]` (`scripts`, `env`, `netlists`), `[eda.perfboard]`,
+  `[eda.kicad]` and each board (`document`, `results`, `height_limit_mm`, `netlist`) refuse a key they do not list.
 - **Retired names.** `[eda] erc` is refused at any value, naming `[eda.skidl] scripts` and `netlist = "skidl"`; a
   `[targets]` entry of framework `eda-perfboard` is refused, naming `[[eda.perfboard.boards]]` and
   `layout = "perfboard"`. Each refusal names the table, the field and the file.

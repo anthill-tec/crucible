@@ -128,7 +128,7 @@ runs each gate entry as its own suite.
 into result files committed beside the `.perf`. Run it in the project venv:
 
 ```sh
-python -m crucible_gate.perfboard capture <document> <results> [--height-limit-mm N] [--agent ID] [--project-dir DIR]
+python -m crucible_gate.perfboard capture <document> <results> [--height-limit-mm N] [--agent ID] [--project-dir DIR] [--netlist NET]
 ```
 
 It starts `perfboard-studio-mcp` headless (beside the venv interpreter, then on
@@ -136,13 +136,27 @@ It starts `perfboard-studio-mcp` headless (beside the venv interpreter, then on
 needed. It opens the document, calls `run_lvs`, `run_drc`, `run_erc` and
 `check_heights`, and writes five files to `<results>` — `open_document.json`,
 `run_lvs.json`, `run_drc.json`, `run_erc.json` and `check_heights.json` — each
-in the format `crucible-perfboard-result/1`, holding the tool's answer verbatim
-with the document's sha256. Every path in the files is relative to the project
+in the format `crucible-perfboard-result/2`, holding the tool's answer verbatim
+with the document's sha256. With `--netlist NET` (the `.net` file the layout
+was imported from), once those five answers are in, it asks the open document
+for its nets (`get_nets`), imports NET into it (`import_netlist`), asks for its
+nets again, and never saves the document: the `.perf` on disk is untouched. The
+two answers are compared net by net (name → set of `REF.PIN`) into a sixth
+file, `netlist_import.json`, whose `result` is `{matches, missing, extra,
+changed}`: `missing` names the nets only the netlist holds, `extra` those only
+the document held, `changed` those both hold with other pins. Every file
+records `netlist` (NET, relative to the project dir) and `netlist_digest` (the
+digest of its canonical form, below); both are `null` without `--netlist`.
+Every path in the files is relative to the project
 dir. A failed capture leaves an earlier results dir as it was. It exits 0 on
-success, 2 for a document it cannot read, 3 when `open_document` does not
+success, 2 for a document or netlist it cannot read or a netlist that is not a
+KiCad netlist, 3 when `open_document` does not
 answer `ok`, and 5 when the server cannot be found or started, answers an
-incompatible protocol, fails a call or refuses the height limit, or when the
-results dir cannot be written. Commit the results beside the `.perf`. The board
+incompatible protocol, fails a call (`import_netlist` among them), answers
+`get_nets` with something other than nets or refuses the height limit, or when the
+results dir cannot be written. Commit the results beside the `.perf`. Results
+in the older format `crucible-perfboard-result/1` fail every check, so every
+board is re-captured once after the upgrade. The board
 designer and FIX run it after any layout change; VERIFY never re-captures, and
 no client verb captures; a `[[eda.perfboard.boards]]` board gates the committed results.
 See `docs/RUNBOOK.md` for the details.
@@ -186,6 +200,33 @@ capture command to re-run; it is never SKIP; a stale result fails only its own
 board's row. `regression` files one run per board under `regression`, and the
 gate runs each as its own suite (`--suites` selects one by key); a project of only boards needs no pytest.
 
+**A board's netlist.** A board may also declare `netlist`, the existing `.net`
+file its layout was imported from (relative to the project dir or absolute):
+
+```toml
+[[eda.perfboard.boards]]
+document = "boards/controller/controller.perf"
+results = "boards/controller/results"
+netlist = "boards/controller/board.net"
+```
+
+It need not be listed in `[eda.skidl] netlists`, and two boards may share one.
+The board's results are then captured with `--netlist`, and its entry runs the
+ingest with `--netlist <netlist>`. Every result file must have been captured
+from that netlist path with the circuit digest the netlist holds now: a
+capture with no netlist, another path or another digest fails all seven
+checks as stale, each naming the netlist and both fixes — re-import it into
+the document through Perfboard Studio and save it, then re-capture with
+`python -m crucible_gate.perfboard capture <document> <results> --netlist
+<net>`. A comment-only change to the `.net` keeps its digest and passes. When
+`netlist_import.json` records `matches: false` (the netlist was regenerated
+but never re-imported), `lvs-matches-schematic` fails, naming the `missing`,
+`extra` and `changed` nets and the re-import; the count stays at seven. A
+board without a netlist (nets drawn by hand) keeps today's checks and gets no
+netlist check. A board declaring `netlist` needs a gate wheel that reads
+format `/2`: the client's probe refuses an older `crucible_gate.perfboard`
+before anything is posted, naming the format it reads and the wheel upgrade.
+
 **The eda declaration.** An eda project's `crucible.toml` maps each capability
 it uses to the tool that provides it in `[eda.traits]`, and declares each
 tool's settings in that tool's own table. The vocabulary is `netlist`
@@ -193,7 +234,7 @@ tool's settings in that tool's own table. The vocabulary is `netlist`
 
 | Capability → tool | Tool table | What the client runs |
 |---|---|---|
-| `netlist = "skidl"` | `[eda.skidl] scripts` | `check`, and the gate's check stage |
+| `netlist = "skidl"` | `[eda.skidl] scripts`, `netlists` | `check`, and the gate's check stage |
 | `layout = "perfboard"` | `[[eda.perfboard.boards]]` | one `module/layout/<stem>` entry per board |
 | `drc = "kicad"` | `[eda.kicad] pcb`, `sch` | `drc`, and the gate's drc stage |
 | no capability | — | no step, no gate stage, no warning |
@@ -221,11 +262,13 @@ layout = "perfboard"
 
 [eda.skidl]
 scripts = ["boards/controller/board.py"]
+netlists = ["boards/controller/board.net"]
 
 [[eda.perfboard.boards]]
 document = "boards/controller/controller.perf"
 results = "boards/controller/results"
 height_limit_mm = 21.6
+netlist = "boards/controller/board.net"
 
 [targets."unit"]
 framework = "eda-pytest"
@@ -279,11 +322,18 @@ stream = { codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }
   scripts = ["boards/controller/board.py"]
   env = { KICAD8_SYMBOL_DIR = "/usr/share/kicad/symbols" }
   ```
+- **The netlists.** `[eda.skidl] netlists` (optional) lists the `.net` files
+  the scripts write, and a board's `netlist` (optional) names the `.net` file
+  its layout was imported from. Each is relative to the project dir or
+  absolute and must be an existing `.net` file: a missing file, a wrong
+  suffix, an empty list or a `netlists` that is not a list is refused naming
+  the field. An `eda-pytest` or `eda-gate` entry refuses `netlist`, as it
+  refuses every board field.
 - **The boards.** Two boards whose documents share a file name, and a board
   whose key equals a `[targets]` key, are refused naming both.
 - **Closed tables.** `[eda]` (`python`, `traits`, `skidl`, `perfboard`,
-  `kicad`), `[eda.traits]`, `[eda.skidl]` (`scripts`, `env`), `[eda.perfboard]`
-  (`boards`), `[eda.kicad]` (`pcb`, `sch`, `env`) and each board (`document`, `results`, `height_limit_mm`) refuse a key they do
+  `kicad`), `[eda.traits]`, `[eda.skidl]` (`scripts`, `env`, `netlists`), `[eda.perfboard]`
+  (`boards`), `[eda.kicad]` (`pcb`, `sch`, `env`) and each board (`document`, `results`, `height_limit_mm`, `netlist`) refuse a key they do
   not list, naming the keys they accept.
 - **Retired.** `[eda] erc` is refused at any value, naming its new home,
   `[eda.skidl] scripts` with `netlist = "skidl"` in `[eda.traits]`. A
@@ -484,6 +534,23 @@ bun suite and both client tiers in one run.
   first when `netlist = "skidl"` is mapped and stops at `stage: check` when
   it fails (`--skip-check` skips it); without it the gate has no check stage
   and gives no warning.
+  `check` also confirms each `[eda.skidl] netlists` netlist is fresh. A
+  netlist is compared by its **canonical form**: its components (`ref`,
+  `value`, `footprint`, and `libsource` lib and part) and its nets (name →
+  set of `REF.PIN`); its `date`, `source`, `tool`, fields (SKiDL's `SKiDL
+  Line` among them), `tstamps` and `sheet` are ignored. Its digest is the
+  sha256 of that form serialised in a fixed order, so two runs a minute
+  apart, or a run after a comment-only edit, have one digest; a text that is
+  not a KiCad netlist is reported naming the file. `check` reads each
+  declared netlist before the scripts run, runs every script in place, then
+  compares: an unchanged circuit passes and the bytes it read are written
+  back, so `check` leaves no date-only change in the tree; a changed circuit
+  fails, naming the netlist (the script now produces a different circuit
+  than the one committed), and the regenerated file is left as the change to
+  commit; a declared netlist no script rewrote (its modification time and
+  inode unchanged) fails, naming `[eda.skidl] scripts`. With `--agent` each
+  failing netlist is filed as a `skidl` compile run naming it. The same
+  holds in the gate's check stage, `--hermetic` too.
   Its `drc` is KiCad's own checks, configured by `drc = "kicad"` in
   `[eda.traits]`: it runs `kicad-cli pcb drc` on each `[eda.kicad] pcb` file,
   then `kicad-cli sch erc` on each `sch` file, every file even after one
