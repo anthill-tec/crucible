@@ -241,6 +241,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-279](CR-CRU-279-an-eda-tools-declared-environment-survives-hermetic-runs.md) | an EDA tool's runs get the environment its tool table declares | feature | COMPLETED | 278, 248 | 9 (0.5.0) |
 | [CR-CRU-280](CR-CRU-280-a-perfboard-layout-is-checked-against-its-current-netlist.md) | a Perfboard layout is checked against its current netlist | feature | COMPLETED | 278, 279 | 9 (0.5.0) |
 | [CR-CRU-281](CR-CRU-281-an-eda-capture-and-run-record-their-tool-versions.md) | an EDA capture and run record their tool versions | feature | COMPLETED | 278, 280 | 9 (0.5.0) |
+| [CR-CRU-283](CR-CRU-283-a-perfboard-capture-compares-the-components-a-netlist-names.md) | a Perfboard capture compares the components a netlist names, and a stale gate wheel is named as such | feature | COMPLETED | 280, 281 | 9 (0.5.0) |
 
 ## Deferred — post-0.2.0
 

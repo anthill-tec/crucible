@@ -24,8 +24,9 @@ Releases before 0.3.0 are described only on GitHub Releases.
   Install the new `crucible-gate` wheel into each eda project's venv (`<interpreter> -m pip install --upgrade
   <wheel>`, or `uv pip install --python <interpreter> <wheel>`), then re-capture every board with `python -m
   crucible_gate.perfboard capture <document> <results> [--height-limit-mm N]`, adding `--netlist <net>` for a
-  board that declares `netlist`, and commit the results. A board declaring `netlist` is refused before any post
-  while its interpreter's `crucible_gate.perfboard` reads an older format, naming the wheel upgrade.
+  board that declares `netlist`, and commit the results. Every perfboard board is refused before any post while its
+  interpreter's `crucible_gate.perfboard` reads a result format other than the client's, naming the format it reads
+  and the wheel's install lines.
 
 ### Added
 
@@ -110,9 +111,17 @@ Releases before 0.3.0 are described only on GitHub Releases.
   a capture made without that netlist, from another path or with another digest fails all seven checks as stale,
   naming the re-import through Perfboard Studio and the re-capture with `--netlist`; a comment-only change to the
   `.net` passes; a `netlist_import.json` recording `matches: false` fails `lvs-matches-schematic`, naming the
-  differing nets and the re-import. A board without a netlist keeps today's checks. A `/1` capture fails all seven,
-  naming the re-capture. When a board declares `netlist`, the client's probe refuses a `crucible_gate.perfboard`
-  that does not read format `/2` before any post, naming the wheel upgrade. The README and the RUNBOOK's
+  differing nets and the re-import. The ingest also compares the `.perf` document's parts with the declared
+  netlist's components: a part the netlist names that the document lacks, leaves unplaced, or holds at another
+  value fails `lvs-matches-schematic`, naming it and the edit to make in Perfboard Studio, then the re-capture (a part
+  both missing and on a differing net is one failure), and a `ref` the document holds more than once fails it too,
+  naming it; a part the netlist does not name is a passing step naming it. Values compare as plain strings, never
+  normalised, and footprints are not compared. It reads the committed `.perf`, so the result format stays `/2` and
+  no capture is re-made. A board without a netlist keeps today's checks. A `/1` capture fails all seven,
+  naming the re-capture. For every perfboard board, with or without `netlist`, the client's probe refuses a
+  `crucible_gate.perfboard` whose result format is not the client's (`/2`, compared by equality) before any post,
+  naming the format it reads, so that wheel's ingest never runs; the help names the wheel's pip and uv install
+  lines. The README and the RUNBOOK's
   "Capturing a Perfboard Studio layout", "Gating a Perfboard Studio layout" and "SKiDL ERC" sections describe it;
   see "Upgrading" and "Stack declaration changes".
 - **The eda client runs declared gate scripts.** An eda entry with `framework = "eda-gate"` names a `script` (an
