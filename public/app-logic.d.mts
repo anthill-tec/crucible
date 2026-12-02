@@ -357,6 +357,52 @@ export declare function focusedReleaseView<Entry = unknown>(
   entries: readonly Entry[] | null | undefined,
 ): FocusedReleaseView<Entry>;
 
+/** A wave box's measured inputs, all pixels: the room it may fill, its head,
+ *  one row's pitch, one lane's chrome and minimum height, and the `+N more`
+ *  pointer's slot. */
+export interface WaveDealMetrics {
+  room: number;
+  head: number;
+  rowPitch: number;
+  laneChrome: number;
+  laneMinHeight: number;
+  pointerSlot: number;
+}
+
+/** Which of a wave box's members it draws, how many scheduled members it
+ *  leaves to the `+N more` pointer, and how many scheduled rows it dealt. */
+export interface WaveDeal<Entry = unknown> {
+  rows: Entry[];
+  hiddenCount: number;
+  budget: number;
+}
+
+/** The even deal of ONE wave box's rows within its measured room — pure.
+ *  `box.entries` is the wave's members in published order; `box.laneTracks`
+ *  its lanes in drawn order (`[]` for an unlaned box). A member's bucket is
+ *  its lane when its declared track is one of `laneTracks`, else the
+ *  untracked bucket; an unlaned box is one bucket.
+ *
+ *  Any metric missing, non-finite or negative, or a `room` or `rowPitch` not
+ *  above zero, is unmeasured: `{ rows: [], hiddenCount: 0, budget: 0 }`.
+ *
+ *  Height with every drawn row counted — unlaned:
+ *  `head + pointerSlot + n·rowPitch`; laned: `head + pointerSlot + Σ lanes
+ *  max(laneMinHeight, laneChrome + nLane·rowPitch) + nUntracked·rowPitch`.
+ *  A box fits when its height ≤ `room`; the pointer's slot is always reserved.
+ *
+ *  Every running member is drawn and uses room. Scheduled members are the
+ *  actionable ones (pending, not dead); every bucket holding one draws its
+ *  head even past the room, then the deal goes round-robin — lanes in
+ *  `laneTracks` order, untracked last — stopping at the first row that does
+ *  not fit. Merged and dead members are never drawn nor counted. `rows` is
+ *  the drawn members in published order; `budget` the scheduled rows dealt;
+ *  `hiddenCount` the scheduled members left undealt. */
+export declare function dealWaveRows<Entry = unknown>(
+  box: { entries: readonly Entry[]; laneTracks: readonly string[] } | null | undefined,
+  metrics: Partial<WaveDealMetrics> | null | undefined,
+): WaveDeal<Entry>;
+
 /** CR-CRU-096 §S7/AC22/AC22a/AC22b — a set of wave labels as the delivered
  *  summary states it: ascending by leading-integer reading, maximal
  *  consecutive runs compressed to `first–last` (U+2013), a label with no

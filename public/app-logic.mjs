@@ -1868,6 +1868,117 @@ export function focusedReleaseView(gate, releases, entries) {
   };
 }
 
+/** The six measured inputs a wave box's deal reads, all pixels. */
+const WAVE_DEAL_METRICS = ["room", "head", "rowPitch", "laneChrome", "laneMinHeight", "pointerSlot"];
+
+/**
+ * The even deal — which of ONE wave box's members it draws within its
+ * measured room. Pure: the box (`entries` in the server's published order,
+ * `laneTracks` the box's lanes in drawn order, `[]` for an unlaned box) and
+ * the box's measured `metrics` (`room`, `head`, `rowPitch`, `laneChrome`,
+ * `laneMinHeight`, `pointerSlot`).
+ *
+ * UNMEASURED — any metric missing, not a finite number or negative, or a
+ * `room` or `rowPitch` that is not above zero — answers no row and no
+ * pointer: `{ rows: [], hiddenCount: 0, budget: 0 }`.
+ *
+ * The height, with every drawn row (running and scheduled) counted:
+ *   unlaned  head + pointerSlot + n·rowPitch
+ *   laned    head + pointerSlot
+ *              + Σ over laneTracks of max(laneMinHeight, laneChrome + nLane·rowPitch)
+ *              + nUntracked·rowPitch
+ * A box fits when its height ≤ room; the pointer's slot is always reserved.
+ *
+ * A member's bucket is its lane when its declared track is one of
+ * `laneTracks`, else the untracked bucket; an unlaned box is one bucket.
+ * Every `IN_PROGRESS` member is drawn and uses room. The scheduled members
+ * are the actionable ones (`roadmapActionable`); a bucket holding one is
+ * served, and every served bucket draws its head even past the room. The
+ * deal then goes round-robin over the served buckets — lanes in
+ * `laneTracks` order, the untracked bucket last — and stops at the first
+ * row that would not fit. Merged and dead members are never drawn.
+ *
+ * `rows` is the drawn members in published order, `budget` the scheduled
+ * rows dealt and `hiddenCount` the scheduled members left undealt.
+ */
+export function dealWaveRows(box, metrics) {
+  const measured = WAVE_DEAL_METRICS.every((key) => {
+    const value = metrics?.[key];
+    return typeof value === "number" && Number.isFinite(value) && value >= 0;
+  });
+  if (!measured || metrics.room <= 0 || metrics.rowPitch <= 0) {
+    return { rows: [], hiddenCount: 0, budget: 0 };
+  }
+  const { room, head, rowPitch, laneChrome, laneMinHeight, pointerSlot } = metrics;
+  const entries = Array.isArray(box?.entries) ? box.entries : [];
+  const laneTracks = Array.isArray(box?.laneTracks) ? box.laneTracks : [];
+  const isLaned = laneTracks.length > 0;
+
+  // Bucket keys: each lane's track, then the untracked bucket last.
+  const UNTRACKED = Symbol("untracked");
+  const order = [...laneTracks, UNTRACKED];
+  const bucketOf = (entry) => {
+    if (!isLaned) return UNTRACKED;
+    const track = declaredLabel(entry, "track");
+    return track !== undefined && laneTracks.includes(track) ? track : UNTRACKED;
+  };
+  const drawnIn = new Map(order.map((key) => [key, 0]));
+  const queued = new Map(order.map((key) => [key, []]));
+  const drawn = new Set();
+  let scheduledTotal = 0;
+  for (const entry of entries) {
+    if (entry?.status === "IN_PROGRESS") {
+      drawn.add(entry);
+      const key = bucketOf(entry);
+      drawnIn.set(key, drawnIn.get(key) + 1);
+    } else if (roadmapActionable(entry)) {
+      queued.get(bucketOf(entry)).push(entry);
+      scheduledTotal += 1;
+    }
+  }
+
+  const height = () => {
+    let total = head + pointerSlot;
+    if (!isLaned) return total + drawnIn.get(UNTRACKED) * rowPitch;
+    for (const track of laneTracks) {
+      total += Math.max(laneMinHeight, laneChrome + drawnIn.get(track) * rowPitch);
+    }
+    return total + drawnIn.get(UNTRACKED) * rowPitch;
+  };
+  const take = (key, entry) => {
+    drawn.add(entry);
+    drawnIn.set(key, drawnIn.get(key) + 1);
+  };
+
+  // The floor: every served bucket draws its head of queue, room or not.
+  const served = order.filter((key) => queued.get(key).length > 0);
+  for (const key of served) take(key, queued.get(key)[0]);
+  let budget = served.length;
+
+  // Round-robin from round two, stopping at the first row that does not fit.
+  dealing: for (let round = 1; ; round += 1) {
+    let dealtThisRound = false;
+    for (const key of served) {
+      const next = queued.get(key)[round];
+      if (next === undefined) continue;
+      take(key, next);
+      if (height() > room) {
+        drawn.delete(next);
+        break dealing;
+      }
+      budget += 1;
+      dealtThisRound = true;
+    }
+    if (!dealtThisRound) break;
+  }
+
+  return {
+    rows: entries.filter((entry) => drawn.has(entry)),
+    hiddenCount: scheduledTotal - budget,
+    budget,
+  };
+}
+
 /**
  * One rendered compile-diagnostic line, carrying its location only as far as
  * the diagnostic has it: `file:line:col`, `file:line`, `file`, or (no file)
