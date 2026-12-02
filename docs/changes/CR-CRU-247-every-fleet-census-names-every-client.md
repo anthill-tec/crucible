@@ -87,7 +87,7 @@ as the historical record; THIS section is the scope.
 - the `gate-run` / `gate-report` lists
 - `test_plan_file_names_the_release_it_plans.py`'s help check
 - **`tests/client/cr054_fleet_inventory_helpers.py:12-18`** — the five-client `CLIENT_FILES` dict the original CR
-  MISSED, imported by **24** test modules. Five of them loop every client over `gate-run`, `gate-respond`,
+  MISSED, imported by **11** test modules. Five of them loop every client over `gate-run`, `gate-respond`,
   `project-meta`, `runs` and `run`, all of which go and eda have (user ruling R6: in scope).
 
 **Out of scope, by ruling:**
@@ -113,7 +113,7 @@ as the historical record; THIS section is the scope.
 - [ ] **AC3 — an exemption is stated, not implied.** A list that leaves a client out does so through the table's own
       exemption mechanism, carrying the reason; a list cannot silently omit a client.
 - [ ] **AC4 — the missed list is covered.** `cr054_fleet_inventory_helpers.py`'s `CLIENT_FILES` is built from the
-      table, and the 24 importing modules still pass.
+      table, and the 11 importing modules still pass.
 - [ ] **AC5 — the widened lists run their contract.** Every in-scope list now exercises go and eda, and the contract
       it checks holds for them. A failure here is a real client gap and is filed as its own CR, never excluded
       silently.
