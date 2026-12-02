@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import type { BoardHandle } from "../../src/server.ts";
 import { settleDom } from "../helpers/dom-settle";
 import { bootInProcess, send as boardSend } from "../helpers/run-stream-harness.ts";
+import { declareQueueTracks } from "../helpers/declared-tracks.ts";
 
 const REAL_FETCH = globalThis.fetch;
 // The server runs in THIS process, so its handlers build their answers from
@@ -152,6 +153,9 @@ async function seedBoard(handle: BoardHandle): Promise<Board> {
     agentId: ORCH,
   });
   expect(proposed.status).toBe(200);
+  // One lane holds one open cr: the queue declares both tracks, so the two
+  // plans below are on two lanes.
+  declareQueueTracks(handle.store, key, ["track-1", "track-2"]);
   const neighbour = await filePlan(handle, key, NEIGHBOUR_CR, "track-2", 7);
   const subject = await filePlan(handle, key, SUBJECT_CR, "track-1", 5);
   await setCycle(handle, key, subject.planId, subject.cycleIds[0]!, "active");

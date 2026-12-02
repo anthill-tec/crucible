@@ -9,6 +9,7 @@
 import { describe, test, expect, afterEach } from "bun:test";
 import type { BoardHandle } from "../../src/server.ts";
 import { bootInProcess, send } from "../helpers/run-stream-harness.ts";
+import { declareQueueTracks } from "../helpers/declared-tracks.ts";
 
 interface ErrResponse {
   ok: false;
@@ -610,6 +611,9 @@ describe("cycle-plan API (CR-CRU-011 §S0)", () => {
     test("no filter returns all plans; ?cr= and ?track= filter; track carried verbatim, absent otherwise", async () => {
       handle = bootInProcess();
       const key = await createProject();
+      // One lane holds one open cr: with two tracks declared, the trackless
+      // plan (the Mainline lane) and the track-2 plan are on two lanes.
+      declareQueueTracks(handle.store, key, ["track-1", "track-2"]);
       await postJson(plansPath(key), { cr: "CR-Q-1", cycles: [{ label: "a" }] });
       await postJson(plansPath(key), { cr: "CR-Q-2", track: "track-2", cycles: [{ label: "a" }] });
 
@@ -1041,21 +1045,8 @@ describe("cycle-plan API (CR-CRU-011 §S0)", () => {
       handle = bootInProcess();
       const key = await createProject();
 
-      // OPEN
-      const filedOpen = await postJson(plansPath(key), {
-        cr: "CR-WAVE-PATCH-NUM-OPEN",
-        cycles: [{ label: "a" }],
-      });
-      const planOpen = (await filedOpen.json()) as PlanFileResponse;
-      const patchedOpen = await patchJson(plansPath(key, `/${planOpen.planId}`), { wave: 4 });
-      expect(patchedOpen.status).toBe(200);
-      const listedOpen = await getJson(plansPath(key, "?cr=CR-WAVE-PATCH-NUM-OPEN"));
-      const listedOpenBody = (await listedOpen.json()) as PlansListResponse;
-      const stampedOpen = listedOpenBody.plans.find((p) => p.cr === "CR-WAVE-PATCH-NUM-OPEN")!;
-      expect(stampedOpen.wave).toBe("4");
-      expect(typeof stampedOpen.wave).toBe("string");
-
-      // CLOSED
+      // CLOSED — filed and closed first: one lane holds one open cr, so the
+      // OPEN plan below is filed once this one is closed.
       const filedClosed = await postJson(plansPath(key), {
         cr: "CR-WAVE-PATCH-NUM-CLOSED",
         cycles: [{ label: "a" }],
@@ -1075,6 +1066,20 @@ describe("cycle-plan API (CR-CRU-011 §S0)", () => {
       const stampedClosed = listedClosedBody.plans.find((p) => p.cr === "CR-WAVE-PATCH-NUM-CLOSED")!;
       expect(stampedClosed.wave).toBe("7");
       expect(typeof stampedClosed.wave).toBe("string");
+
+      // OPEN
+      const filedOpen = await postJson(plansPath(key), {
+        cr: "CR-WAVE-PATCH-NUM-OPEN",
+        cycles: [{ label: "a" }],
+      });
+      const planOpen = (await filedOpen.json()) as PlanFileResponse;
+      const patchedOpen = await patchJson(plansPath(key, `/${planOpen.planId}`), { wave: 4 });
+      expect(patchedOpen.status).toBe(200);
+      const listedOpen = await getJson(plansPath(key, "?cr=CR-WAVE-PATCH-NUM-OPEN"));
+      const listedOpenBody = (await listedOpen.json()) as PlansListResponse;
+      const stampedOpen = listedOpenBody.plans.find((p) => p.cr === "CR-WAVE-PATCH-NUM-OPEN")!;
+      expect(stampedOpen.wave).toBe("4");
+      expect(typeof stampedOpen.wave).toBe("string");
     });
 
     test("an unknown planId -> 404", async () => {

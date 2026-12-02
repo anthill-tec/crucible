@@ -43,6 +43,7 @@ import type { BoardHandle } from "../../src/server.ts";
 import { Store } from "../../src/store.ts";
 import type { RunSummary, SuiteNode } from "../../src/types.ts";
 import { bootInProcess, send } from "../helpers/run-stream-harness.ts";
+import { declareQueueTracks } from "../helpers/declared-tracks.ts";
 
 interface ErrResponse {
   ok: false;
@@ -161,9 +162,17 @@ async function ensureFixtureOrchestrator(key: string): Promise<void> {
 }
 
 /** Files a one-cycle plan and activates it via the real PATCH transition route. */
-async function fileAndActivate(key: string, cr: string): Promise<{ planId: number; cycleId: number }> {
+async function fileAndActivate(
+  key: string,
+  cr: string,
+  track?: string,
+): Promise<{ planId: number; cycleId: number }> {
   await ensureFixtureOrchestrator(key);
-  const res = await postJson(plansPath(key), { cr, cycles: [{ label: "solo" }] });
+  const res = await postJson(plansPath(key), {
+    cr,
+    ...(track === undefined ? {} : { track }),
+    cycles: [{ label: "solo" }],
+  });
   expect(res.status).toBe(201);
   const body = (await res.json()) as PlanFileResponse;
   const planId = body.planId;
@@ -318,8 +327,11 @@ describe("§S3.3 — a BOUND agent's ingest with a CONFLICTING explicit context.
   test("run ingest whose explicit context.cycleId names a DIFFERENT (but real, active) cycle than the agent's binding -> 409, ok:false, help names BOTH the binding and the conflicting id, run NOT stored", async () => {
     const handle_ = boot();
     const key = seedProject(handle_.store);
-    const { cycleId: boundCycleId } = await fileAndActivate(key, "CR-CRU-056-C2-conflict-bound");
-    const { cycleId: conflictingCycleId } = await fileAndActivate(key, "CR-CRU-056-C2-conflict-other");
+    // One lane holds one open cr, and both plans stay open: the queue
+    // declares two tracks and each plan files on its own.
+    declareQueueTracks(handle_.store, key, ["track-1", "track-2"]);
+    const { cycleId: boundCycleId } = await fileAndActivate(key, "CR-CRU-056-C2-conflict-bound", "track-1");
+    const { cycleId: conflictingCycleId } = await fileAndActivate(key, "CR-CRU-056-C2-conflict-other", "track-2");
     const agentId = "stamp-bound-conflict-1";
     await registerBound(key, agentId, "FIX", boundCycleId);
 
@@ -346,8 +358,11 @@ describe("§S3.4 — a BOUND agent's ingest AFTER its cycle is done is REFUSED (
   test("two-plans-two-cycles fixture (2026-08-01 mis-attach scenario, inverted): binding cycle A transitions to done while cycle B (a SIBLING plan) stays active -> ingest against the now-done binding -> 409, run NOT stored anywhere, and cycle B's own event feed stays EMPTY (no silent spill)", async () => {
     const handle_ = boot();
     const key = seedProject(handle_.store);
-    const { planId: planA, cycleId: cycleA } = await fileAndActivate(key, "CR-CRU-056-C2-done-A");
-    const { cycleId: cycleB } = await fileAndActivate(key, "CR-CRU-056-C2-done-B");
+    // One lane holds one open cr, and both plans stay open: the queue
+    // declares two tracks and each plan files on its own.
+    declareQueueTracks(handle_.store, key, ["track-1", "track-2"]);
+    const { planId: planA, cycleId: cycleA } = await fileAndActivate(key, "CR-CRU-056-C2-done-A", "track-1");
+    const { cycleId: cycleB } = await fileAndActivate(key, "CR-CRU-056-C2-done-B", "track-2");
     const agentId = "stamp-bound-done-1";
     await registerBound(key, agentId, "VERIFY", cycleA);
 

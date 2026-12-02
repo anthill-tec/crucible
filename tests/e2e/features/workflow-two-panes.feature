@@ -34,8 +34,8 @@ Feature: the Workflow tab is two independently scrolling panes on desktop, and t
     And a project named "W2P Overflow Project" is registered
     And an orchestrator "w2p-orch-1" is registered on that project
     And a release "0.173.637" is proposed for that project
-    And a cycle plan is filed for cr "CR-W2P-1" with 40 cycles
     And 32 closed CR plans are filed and merged under wave "1" for a long History
+    And a cycle plan is filed for cr "CR-W2P-1" with 40 cycles
     When I open the workspace for that project
     And I click the "Workflow" workspace tab
     Then Now sits above History in document order
@@ -47,8 +47,8 @@ Feature: the Workflow tab is two independently scrolling panes on desktop, and t
     And a project named "W2P Phone Project" is registered
     And an orchestrator "w2p-orch-2" is registered on that project
     And a release "0.173.637" is proposed for that project
-    And a cycle plan is filed for cr "CR-W2P-2" with a cycle labelled "c1 phone"
     And 3 closed CR plans are filed and merged under wave "1" for a long History
+    And a cycle plan is filed for cr "CR-W2P-2" with a cycle labelled "c1 phone"
     When I open the workspace for that project
     And I click the "Workflow" workspace tab
     Then the Workflow tab shows Now and History as two full-width toggle sub-tabs
@@ -91,8 +91,8 @@ Feature: the Workflow tab is two independently scrolling panes on desktop, and t
     And a project named "W2P Split Card Project" is registered
     And an orchestrator "w2p-orch-3" is registered on that project
     And a release "0.173.639" is proposed for that project
-    And a cycle plan is filed for cr "CR-W2P-3" with 40 cycles
     And 32 closed CR plans are filed and merged under wave "1" for a long History
+    And a cycle plan is filed for cr "CR-W2P-3" with 40 cycles
     When I open the workspace for that project
     And I click the "Workflow" workspace tab
     Then Now and History render inside one split card

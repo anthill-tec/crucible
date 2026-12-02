@@ -27,6 +27,7 @@ import { describe, test, expect, afterEach } from "bun:test";
 import type { BoardHandle } from "../../src/server.ts";
 import { Store } from "../../src/store.ts";
 import { bootInProcess, send } from "../helpers/run-stream-harness.ts";
+import { declareQueueTracks } from "../helpers/declared-tracks.ts";
 
 interface OkResponse {
   ok: true;
@@ -161,9 +162,13 @@ describe("CR-CRU-056 C1 — agent registration binds an explicit cycle (server, 
   /** Files a ONE-cycle plan through the real plans API (never store.filePlan
    * directly) and returns its ids, WITHOUT activating the cycle — it stays
    * `pending`. */
-  async function fileOnly(key: string, cr: string): Promise<{ planId: number; cycleId: number }> {
+  async function fileOnly(key: string, cr: string, track?: string): Promise<{ planId: number; cycleId: number }> {
     await ensureFixtureOrchestrator(key);
-    const res = await postJson(plansPath(key), { cr, cycles: [{ label: "solo" }] });
+    const res = await postJson(plansPath(key), {
+      cr,
+      ...(track === undefined ? {} : { track }),
+      cycles: [{ label: "solo" }],
+    });
     expect(res.status).toBe(201);
     const body = (await res.json()) as PlanFileResponse;
     return { planId: body.planId, cycleId: body.cycles[0]!.id };
@@ -171,8 +176,12 @@ describe("CR-CRU-056 C1 — agent registration binds an explicit cycle (server, 
 
   /** Files a one-cycle plan and activates it via the real PATCH transition
    * route (CR-CRU-024 §S0), so the cycle is `active` and the plan `open`. */
-  async function fileAndActivate(key: string, cr: string): Promise<{ planId: number; cycleId: number }> {
-    const { planId, cycleId } = await fileOnly(key, cr);
+  async function fileAndActivate(
+    key: string,
+    cr: string,
+    track?: string,
+  ): Promise<{ planId: number; cycleId: number }> {
+    const { planId, cycleId } = await fileOnly(key, cr, track);
     const activateRes = await patchJson(plansPath(key, `/${planId}/cycles/${cycleId}`), {
       status: "active",
     });
@@ -474,8 +483,11 @@ describe("CR-CRU-056 C1 — agent registration binds an explicit cycle (server, 
       handle = bootInProcess();
       const store = handle.store;
       const key = seedProject(store);
-      const { cycleId: cycleA } = await fileAndActivate(key, "CR-CRU-056-T5-rebind-A");
-      const { cycleId: cycleB } = await fileAndActivate(key, "CR-CRU-056-T5-rebind-B");
+      // One lane holds one open cr, and both plans stay open: the queue
+      // declares two tracks and each plan files on its own.
+      declareQueueTracks(store, key, ["track-1", "track-2"]);
+      const { cycleId: cycleA } = await fileAndActivate(key, "CR-CRU-056-T5-rebind-A", "track-1");
+      const { cycleId: cycleB } = await fileAndActivate(key, "CR-CRU-056-T5-rebind-B", "track-2");
       const agentId = "cycle-rebind-1";
 
       const first = await postJson("/api/v2/agents/register", {
@@ -550,7 +562,10 @@ describe("CR-CRU-056 C1 — agent registration binds an explicit cycle (server, 
       handle = bootInProcess();
       const store = handle.store;
       const key = seedProject(store);
-      const { cycleId } = await fileAndActivate(key, "CR-CRU-056-T6");
+      // One lane holds one open cr, and both plans stay open: the queue
+      // declares two tracks and each plan files on its own.
+      declareQueueTracks(store, key, ["track-1", "track-2"]);
+      const { cycleId } = await fileAndActivate(key, "CR-CRU-056-T6", "track-1");
       const agentId = "cycle-unregister-1";
 
       const regRes = await postJson("/api/v2/agents/register", {
@@ -568,7 +583,11 @@ describe("CR-CRU-056 C1 — agent registration binds an explicit cycle (server, 
       expect(unregBody.changed).toBe(true);
       expect(store.hasAgent(key, agentId)).toBe(false);
 
-      const { cycleId: freshCycleId } = await fileAndActivate(key, "CR-CRU-056-T6-rebind-after-unregister");
+      const { cycleId: freshCycleId } = await fileAndActivate(
+        key,
+        "CR-CRU-056-T6-rebind-after-unregister",
+        "track-2",
+      );
       const reregRes = await postJson("/api/v2/agents/register", {
         projectKey: key,
         agentId,
