@@ -514,6 +514,18 @@ export function declaredTracks(entries: ReadonlyArray<{ track?: string | null }>
 }
 
 /**
+ * A plan's LANE — the place one open CR at a time may hold. A Solo project
+ * (its queue declares at most one track, `declaredTracks`) has one lane, so
+ * every plan is on it. In a multi-track project the lane is the plan's
+ * `normalizeTrack`ed track; a plan with no track, a blank one or the
+ * `mainline` role as its track (no integer, so `normalizeTrack` gives `null`)
+ * is on the Mainline lane. `null` names the Solo and the Mainline lane.
+ */
+function planLane(track: string | null | undefined, multiTrack: boolean): string | null {
+  return multiTrack ? normalizeTrack(track ?? "") : null;
+}
+
+/**
  * CR-CRU-091 §S1 — order two release labels by VERSION: numeric-component
  * compare, so `0.10.0` sorts AFTER `0.3.0` (a plain string compare puts it
  * before, which is the bug this exists to avoid).
@@ -8027,6 +8039,38 @@ export class Store {
     if (row === null) return null;
     const cycleIds = this.listCycleRows(projectKey, row.plan_id).map((c) => c.cycle_id);
     return { cr: row.cr, planId: row.plan_id, cycleIds };
+  }
+
+  /**
+   * Whether the project is multi-track: its queue declares more than one
+   * track (`declaredTracks`). At most one is Solo — one lane (`planLane`).
+   */
+  isMultiTrack(projectKey: string): boolean {
+    return declaredTracks(this.listQueue(projectKey)).length > 1;
+  }
+
+  /**
+   * The open plan holding the lane a new plan for `cr` on `track` would take:
+   * an open plan of ANOTHER cr on the same `planLane`, in any wave, queued or
+   * not, the lowest plan id first. `undefined` when the lane is free. The
+   * requested cr's own open plan never counts, so a re-file is left to
+   * `filePlan`'s refusal.
+   */
+  openLaneHolder(
+    projectKey: string,
+    cr: string,
+    track: string | undefined,
+  ): { cr: string; planId: number; lane: string | null } | undefined {
+    const multiTrack = this.isMultiTrack(projectKey);
+    const lane = planLane(track, multiTrack);
+    const holder = this.db
+      .query<{ cr: string; plan_id: number; track: string | null }, [string]>(
+        `SELECT cr, plan_id, track FROM plans
+         WHERE project_key = ? AND status = 'open' ORDER BY plan_id ASC`,
+      )
+      .all(projectKey)
+      .find((row) => row.cr !== cr && planLane(row.track, multiTrack) === lane);
+    return holder === undefined ? undefined : { cr: holder.cr, planId: holder.plan_id, lane };
   }
 
   /**
