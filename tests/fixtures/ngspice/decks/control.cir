@@ -1,0 +1,10 @@
+* a .control block under -b
+V1 in 0 PULSE(0 5 0 1u 1u 10m 20m)
+R1 in out 1k
+C1 out 0 1u
+.control
+tran 10u 5m
+meas tran vmax MAX v(out)
+print vmax
+.endc
+.end

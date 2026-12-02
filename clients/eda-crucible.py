@@ -23,8 +23,9 @@ Subcommands:
                         "eda-pytest". A tier with no entry is refused.
   regression            Every eda entry (`e2e` included): the eda-pytest
                         entries' paths as one run, each eda-gate entry's
-                        script as its own; refused when the project declares
-                        no eda entry.
+                        script, perfboard board and ngspice deck as its
+                        own; refused when the project declares no eda
+                        entry.
   pre-merge-gate        The gate: its check stage first when the project
                         maps `netlist = "skidl"` (the ERC over every
                         `[eda.skidl] scripts` script; a failure stops the
@@ -81,9 +82,15 @@ The key:
 
 The interpreter, in this order:
   --python > $EDA_CRUCIBLE_PYTHON > crucible.toml `[eda] python` (relative to
-  the project dir). With none it is refused, naming the three: no
-  interpreter is ever substituted, neither the project's .venv nor the
-  client's own. When the interpreter sits in a venv (the parent of its
+  the project dir). With none, a verb that runs an entry spawning one is
+  refused, naming the three: no interpreter is ever substituted, neither
+  the project's .venv nor the client's own. A run whose entries are all
+  ngspice decks needs none.
+  A deck runs the `ngspice` found on the PATH every eda child gets, looked
+  for once, before any run opens, only when a deck is among the entries;
+  with none there the verb is refused naming it, and nothing is posted. A
+  deck run reads the board's health, as a gate script's does, but probes
+  no `crucible_gate`. When the interpreter sits in a venv (the parent of its
   unresolved directory holds pyvenv.cfg), every eda child runs with that
   directory first on PATH; an interpreter in no venv leaves PATH as it is,
   and --hermetic keeps it. When
@@ -140,21 +147,28 @@ The declaration (<project-dir>/crucible.toml):
   file declares nothing; one that does not parse is refused.
 
   `[eda.traits]` maps a capability to its tool, from the vocabulary
-  `netlist (skidl), layout (perfboard)`; an unknown capability or tool is
-  refused naming it. `layout = "perfboard"` names `[[eda.perfboard.boards]]`,
-  at least one board: the trait without a board, or a board without the
-  trait, is refused naming the other.
+  `netlist (skidl), layout (perfboard), drc (kicad), sim (ngspice)`; an
+  unknown capability or tool is refused naming it. `layout = "perfboard"`
+  names `[[eda.perfboard.boards]]`, at least one board: the trait without a
+  board, or a board without the trait, is refused naming the other.
+  `sim = "ngspice"` names `[[eda.ngspice.decks]]` the same way, at least one
+  deck; each deck names an existing `.cir` file in `deck` and, in its
+  optional `meas`, each measurement's bounds (`min` and/or `max`, finite,
+  `min` at most `max`), and is one `integration/sim/<deck stem>` entry of
+  framework `eda-ngspice`.
   `netlist = "skidl"` names `[eda.skidl] scripts`, a non-empty list of
   existing .py files, relative to the project dir or absolute: the trait
   without the table, or the table without the trait, is refused naming the
-  other. `[eda]` accepts `python`, `traits`, `skidl`, `perfboard` and
-  `kicad`, `[eda.skidl]` accepts `scripts` and `env`, `[eda.kicad]`
-  accepts `pcb`, `sch` and `env`, and `[eda.perfboard]` accepts `boards`;
-  any other key is refused. The retired `[eda] erc` is
+  other. `[eda]` accepts `python`, `traits`, `skidl`, `perfboard`, `kicad`
+  and `ngspice`, `[eda.skidl]` accepts `scripts`, `netlists` and `env`,
+  `[eda.kicad]` accepts `pcb`, `sch` and `env`, `[eda.perfboard]` accepts
+  `boards`, `[eda.ngspice]` accepts `decks` and `env`, and a deck accepts
+  `deck` and `meas`; any other key is refused. The retired `[eda] erc` is
   refused naming its new home.
   A tool table's `env` maps names to literal string values, set over the
   client's child environment on that tool's runs only (the ERC scripts for
-  `[eda.skidl]`, kicad-cli for `[eda.kicad]`), before the hermetic wrap,
+  `[eda.skidl]`, kicad-cli for `[eda.kicad]`, ngspice for
+  `[eda.ngspice]`), before the hermetic wrap,
   which keeps the caller's environment and so keeps them; a declared value
   wins over the caller's. A protected name (PATH, HOME, XDG_*, …) is
   refused.
@@ -197,6 +211,8 @@ EDA_GATE_FRAMEWORK = "eda-gate"
 # The framework an eda entry declares to gate one Perfboard Studio layout
 # from its committed results.
 EDA_PERFBOARD_FRAMEWORK = "eda-perfboard"
+#: The framework of each `[[eda.ngspice.decks]]` deck's entry.
+EDA_NGSPICE_FRAMEWORK = "eda-ngspice"
 # The frameworks whose run is one child reporting through a
 # `crucible-events` stream: a gate script, or a perfboard ingest.
 _STREAMED_FRAMEWORKS = (EDA_GATE_FRAMEWORK, EDA_PERFBOARD_FRAMEWORK)
@@ -294,6 +310,21 @@ _KICAD_TOOL = "kicad"
 _KICAD_TABLE = "kicad"
 _PCB_FIELD = "pcb"
 _SCH_FIELD = "sch"
+# The capability that maps the simulation to its tool, ngspice; its tool
+# table, that table's array of decks, each deck's two fields, the suffix a
+# deck bears, and the two sides of a measurement's bounds.
+_SIM_CAPABILITY = "sim"
+_NGSPICE_TOOL = "ngspice"
+_NGSPICE_TABLE = "ngspice"
+_DECKS_FIELD = "decks"
+_DECK_FIELD = "deck"
+_MEAS_FIELD = "meas"
+_DECK_SUFFIX = ".cir"
+_BOUND_KEYS = ("min", "max")
+# A measurement name ngspice can print: no whitespace and no `=`; `runs`, in
+# any case, is the deck's own case and never a measurement.
+_MEAS_NAME = re.compile(r"[^\s=]+")
+_RESERVED_MEAS_NAMES = ("runs",)
 # The field a tool table declares its tool's environment in: a table of
 # names to string values, each name matching `_ENV_NAME`, none protected.
 _ENV_FIELD = "env"
@@ -331,11 +362,12 @@ KICAD_LISTS = ((_PCB_FIELD, ".kicad_pcb", ("pcb", "drc"), ".drc.json"),
 #: the tools it lists for it, in the order a refusal names them.
 CAPABILITIES = {_NETLIST_CAPABILITY: (_SKIDL_TOOL,),
                 _LAYOUT_CAPABILITY: (_PERFBOARD_TOOL,),
-                _DRC_CAPABILITY: (_KICAD_TOOL,)}
-# The keys `[eda]`, `[eda.skidl]`, `[eda.perfboard]`, `[eda.kicad]` and each
-# board accept; each refuses any other.
+                _DRC_CAPABILITY: (_KICAD_TOOL,),
+                _SIM_CAPABILITY: (_NGSPICE_TOOL,)}
+# The keys `[eda]`, `[eda.skidl]`, `[eda.perfboard]`, `[eda.kicad]`,
+# `[eda.ngspice]`, each board and each deck accept; each refuses any other.
 _EDA_KEYS = (_PYTHON_FIELD, _TRAITS_TABLE, _SKIDL_TABLE, _PERFBOARD_TABLE,
-             _KICAD_TABLE)
+             _KICAD_TABLE, _NGSPICE_TABLE)
 _SKIDL_KEYS = (_SCRIPTS_FIELD, _NETLISTS_FIELD, _ENV_FIELD)
 _PERFBOARD_KEYS = (_BOARDS_FIELD,)
 # `[eda.kicad]`'s file lists, at least one a non-empty list; `env` names no
@@ -343,6 +375,8 @@ _PERFBOARD_KEYS = (_BOARDS_FIELD,)
 _KICAD_FILE_KEYS = (_PCB_FIELD, _SCH_FIELD)
 _KICAD_KEYS = (*_KICAD_FILE_KEYS, _ENV_FIELD)
 _BOARD_KEYS = _PERFBOARD_ONLY_FIELDS
+_NGSPICE_KEYS = (_DECKS_FIELD, _ENV_FIELD)
+_DECK_KEYS = (_DECK_FIELD, _MEAS_FIELD)
 #: The tool table each capability -> tool pair names, the field it requires,
 #: and the keys it accepts.
 _NAMED_TABLES = {
@@ -351,12 +385,23 @@ _NAMED_TABLES = {
     (_LAYOUT_CAPABILITY, _PERFBOARD_TOOL): (_PERFBOARD_TABLE, _BOARDS_FIELD,
                                             _PERFBOARD_KEYS),
     (_DRC_CAPABILITY, _KICAD_TOOL): (_KICAD_TABLE, None, _KICAD_KEYS),
+    (_SIM_CAPABILITY, _NGSPICE_TOOL): (_NGSPICE_TABLE, _DECKS_FIELD,
+                                       _NGSPICE_KEYS),
 }
 # How crucible.toml writes one board, and the tier and label prefix of the
 # entry each board runs as (`module/layout/<document stem>`).
 _BOARDS_ARRAY = f"[[{_EDA_TABLE}.{_PERFBOARD_TABLE}.{_BOARDS_FIELD}]]"
 _BOARD_TIER = "module"
 _BOARD_LABEL_PREFIX = "layout/"
+# How crucible.toml writes one deck, and the tier and label prefix of the
+# entry each deck runs as (`integration/sim/<deck stem>`).
+_DECKS_ARRAY = f"[[{_EDA_TABLE}.{_NGSPICE_TABLE}.{_DECKS_FIELD}]]"
+_DECK_TIER = "integration"
+_DECK_LABEL_PREFIX = "sim/"
+#: Each tool table that is an array of tables: how crucible.toml writes one
+#: element, and what one element is called.
+_ARRAY_TABLES = {_PERFBOARD_TABLE: (_BOARDS_ARRAY, "board"),
+                 _NGSPICE_TABLE: (_DECKS_ARRAY, "deck")}
 # `[eda]` fields this client no longer reads, each with its new home: the
 # tool table and field, and the trait that names that table.
 _RETIRED_FIELDS = {"erc": (_SKIDL_TABLE, _SCRIPTS_FIELD,
@@ -582,12 +627,23 @@ def _post_milestone(project_dir, agent_id, mtype, label=None, commit=None,
 #: One declared eda entry: its `[targets.*]` key, the key's tier and label
 #: (None for a bare `<tier>` key), its `paths` as declared (empty for a gate
 #: entry), its framework, its gate `script` resolved against the project
-#: dir (None for a pytest entry), and its `PerfboardLayout` (None but for a
-#: perfboard entry).
+#: dir (None for a pytest entry), its `PerfboardLayout` (None but for a
+#: perfboard entry), and its `NgspiceDeck` (None but for a deck's entry).
 EdaEntry = collections.namedtuple(
     "EdaEntry", ("key", "tier", "label", "paths", "framework", "script",
-                 "layout"),
-    defaults=(EDA_FRAMEWORK, None, None))
+                 "layout", "deck"),
+    defaults=(EDA_FRAMEWORK, None, None, None))
+
+#: What an `eda-ngspice` entry runs: its deck as `crucible.toml` declares it,
+#: that deck resolved against the project dir and made absolute, and its
+#: measurements' bounds as `NgspiceBound`s in declared order (empty when it
+#: declares none).
+NgspiceDeck = collections.namedtuple("NgspiceDeck",
+                                     ("declared", "path", "bounds"))
+
+#: One measurement's bounds: its name as declared, and its `min` and `max`
+#: as declared numbers (None for a side it leaves open).
+NgspiceBound = collections.namedtuple("NgspiceBound", ("name", "min", "max"))
 
 #: What an `eda-perfboard` entry gates: its document and its results dir,
 #: each absolute, its height limit (None when it declares none), and the
@@ -606,12 +662,23 @@ PerfboardLayout = collections.namedtuple(
 #: `[eda.skidl] env` and `[eda.kicad] env` each tool runs with, as
 #: `(name, value)` pairs in declared order (empty when it declares none), and
 #: the `[eda.skidl] netlists` its scripts write (`SkidlNetlist`s, empty when
-#: it declares none). A tier verb never runs the SKiDL scripts or the KiCad
-#: checks.
+#: it declares none), and the `[eda.ngspice] env` ngspice runs with, as
+#: `(name, value)` pairs in declared order (empty when it declares none). A
+#: tier verb never runs the SKiDL scripts or the KiCad checks.
 EdaDeclaration = collections.namedtuple(
     "EdaDeclaration", ("path", "entries", "python", "skidl", "kicad",
-                       "skidl_env", "kicad_env", "skidl_netlists"),
-    defaults=((), (), (), (), ()))
+                       "skidl_env", "kicad_env", "skidl_netlists",
+                       "ngspice_env"),
+    defaults=((), (), (), (), (), ()))
+
+#: What `_declared_tools` reads from the tool tables the traits name: the
+#: `SkidlScript`s, the boards' `EdaEntry`s, the `KicadFile`s, the SKiDL and
+#: KiCad `env` pairs, the `SkidlNetlist`s, the decks' `EdaEntry`s and the
+#: ngspice `env` pairs (each empty when not declared).
+_DeclaredTools = collections.namedtuple(
+    "_DeclaredTools", ("skidl", "boards", "kicad", "skidl_env", "kicad_env",
+                       "skidl_netlists", "decks", "ngspice_env"),
+    defaults=((),) * 8)
 
 #: One `[eda.kicad]` file: its path as `crucible.toml` declares it, that path
 #: resolved against the project dir, the kicad-cli command that checks it
@@ -775,12 +842,13 @@ def _read_declaration(project_dir):
             if entry is not None:
                 entries.append(entry)
     python = _declared_python(parsed, project_dir, path)
-    (skidl, boards, kicad, skidl_env, kicad_env,
-     skidl_netlists) = _declared_tools(parsed, project_dir, path)
-    _refuse_colliding_keys(targets, boards, path)
-    entries = sorted([*entries, *boards], key=lambda entry: entry.key)
-    return EdaDeclaration(path, tuple(entries), python, skidl, kicad,
-                          skidl_env, kicad_env, skidl_netlists)
+    tools = _declared_tools(parsed, project_dir, path)
+    _refuse_colliding_keys(targets, (*tools.boards, *tools.decks), path)
+    entries = sorted([*entries, *tools.boards, *tools.decks],
+                     key=lambda entry: entry.key)
+    return EdaDeclaration(path, tuple(entries), python, tools.skidl,
+                          tools.kicad, tools.skidl_env, tools.kicad_env,
+                          tools.skidl_netlists, tools.ngspice_env)
 
 
 def _declared_env(tool_table, name, path):
@@ -1096,7 +1164,7 @@ def _declared_traits(table, path):
 
 
 def _declared_tools(parsed, project_dir, path):
-    """`(skidl, boards, kicad, skidl_env, kicad_env, skidl_netlists)`: the
+    """A `_DeclaredTools`: the
     `[eda.skidl] scripts` a `netlist = "skidl"` trait names, as a tuple of
     `SkidlScript`s, each declared path beside its resolution against the
     project dir (() when the project maps no netlist), the `EdaEntry` of
@@ -1106,9 +1174,12 @@ def _declared_tools(parsed, project_dir, path):
     drc), then the `[eda.skidl] env` and `[eda.kicad]
     env` of the tables read (`_declared_env`; () for a table not read), and
     the `[eda.skidl] netlists` as `SkidlNetlist`s (() when it declares
-    none).
+    none), then the `EdaEntry` of each `[[eda.ngspice.decks]]` deck a
+    `sim = "ngspice"` trait names and the `[eda.ngspice] env` (() when it
+    maps no sim).
 
-    `[eda]`, `[eda.skidl]`, `[eda.perfboard]` and each board are closed, a
+    `[eda]`, `[eda.skidl]`, `[eda.perfboard]`, `[eda.ngspice]`, each board
+    and each deck are closed, a
     retired `[eda]` field is refused naming its new home, `[eda.traits]` is
     read against the vocabulary, and a trait and its tool table agree: each
     is refused without the other. A `scripts` that is not a non-empty list
@@ -1118,7 +1189,7 @@ def _declared_tools(parsed, project_dir, path):
     to be a table, when present (`_declared_python`)."""
     table = parsed.get(_EDA_TABLE)
     if not isinstance(table, dict):
-        return (), (), (), (), (), ()
+        return _DeclaredTools()
     named_eda = f"[{_EDA_TABLE}]"
     for field, (home, home_field, trait) in _RETIRED_FIELDS.items():
         if field in table:
@@ -1147,14 +1218,22 @@ def _declared_tools(parsed, project_dir, path):
     if traits.get(_DRC_CAPABILITY) == _KICAD_TOOL:
         kicad = _kicad_files(table[_KICAD_TABLE], project_dir, path)
         kicad_env = _declared_env(table[_KICAD_TABLE], _KICAD_TABLE, path)
-    return skidl, boards, kicad, skidl_env, kicad_env, skidl_netlists
+    decks, ngspice_env = (), ()
+    if traits.get(_SIM_CAPABILITY) == _NGSPICE_TOOL:
+        decks = _decks(table[_NGSPICE_TABLE][_DECKS_FIELD], project_dir,
+                       path)
+        ngspice_env = _declared_env(table[_NGSPICE_TABLE], _NGSPICE_TABLE,
+                                    path)
+    return _DeclaredTools(skidl, boards, kicad, skidl_env, kicad_env,
+                          skidl_netlists, decks, ngspice_env)
 
 
 def _refuse_disagreement(table, traits, pair, named_table, path):
     """Refuse the tool table `[eda.<name>]` and the trait `pair` (`(capability,
     tool)`) that names it when they disagree: a trait whose table is
-    missing, empty or without its required `field` (an array of boards
-    without a board), naming that key; a table no trait names, naming the
+    missing, empty or without its required `field` (an array of tables
+    without an element, naming how one element is written), naming that
+    key; a table no trait names, naming the
     trait to add. `named_table` is `(name, field, keys)`: the table is
     closed to any key `keys` does not list. A table that requires no one
     field (`field` None) is refused only when missing or empty, naming
@@ -1176,13 +1255,14 @@ def _refuse_disagreement(table, traits, pair, named_table, path):
                 f"{_trait(capability, tool)} to "
                 f"[{_EDA_TABLE}.{_TRAITS_TABLE}]")
         return
-    if name == _PERFBOARD_TABLE:
-        if not tool_table or tool_table.get(field) == []:
+    if name in _ARRAY_TABLES:
+        array, element = _ARRAY_TABLES[name]
+        if not tool_table or tool_table.get(field) in (None, []):
             raise _declaration_refused(
-                _BOARDS_ARRAY, None, path,
+                array, None, path,
                 f"is not declared, but [{_EDA_TABLE}.{_TRAITS_TABLE}] maps "
                 f"{_trait(capability, tool)}, which needs at least one "
-                f"board: declare each board as a {_BOARDS_ARRAY} table")
+                f"{element}: declare each {element} as a {array} table")
         return
     if field is None:
         if not tool_table:
@@ -1222,17 +1302,151 @@ def _boards(value, project_dir, path):
     return tuple(entry for _document, entry in boards.values())
 
 
-def _refuse_colliding_keys(targets, boards, path):
-    """Refuse a board whose key equals a `[targets]` key, naming both."""
+def _refuse_colliding_keys(targets, entries, path):
+    """Refuse a board or a deck whose key equals a `[targets]` key, naming
+    both."""
     if not isinstance(targets, dict):
         return
-    for entry in boards:
-        if entry.key in targets:
+    for entry in entries:
+        if entry.key not in targets:
+            continue
+        if entry.deck is not None:
             raise _declaration_refused(
                 f'[targets."{entry.key}"]', None, path,
-                f"has the key of the {_BOARDS_ARRAY} board whose document "
-                f"is {entry.layout.document}, which runs as {entry.key}: "
-                f"rename the [targets] entry or the board's document")
+                f"has the key of the {_DECKS_ARRAY} deck "
+                f"{entry.deck.declared!r}, which runs as {entry.key}: "
+                f"rename the [targets] entry or the deck")
+        raise _declaration_refused(
+            f'[targets."{entry.key}"]', None, path,
+            f"has the key of the {_BOARDS_ARRAY} board whose document "
+            f"is {entry.layout.document}, which runs as {entry.key}: "
+            f"rename the [targets] entry or the board's document")
+
+
+def _decks(value, project_dir, path):
+    """The `EdaEntry` of each `[[eda.ngspice.decks]]` deck; a value that is
+    not a list of tables, a deck at fault, and two decks whose files share a
+    stem (and so a key) are refused."""
+    if not isinstance(value, list) or not value:
+        raise _declaration_refused(
+            _DECKS_ARRAY, None, path,
+            f"is {value!r}: declare each deck as a {_DECKS_ARRAY} table")
+    decks = {}
+    for deck in value:
+        entry = _deck_entry(deck, project_dir, path)
+        if entry.key in decks:
+            raise _declaration_refused(
+                _DECKS_ARRAY, None, path,
+                f"holds two decks whose files share a stem, "
+                f"{decks[entry.key].deck.declared!r} and "
+                f"{entry.deck.declared!r}: each deck's key is "
+                f"{_DECK_TIER}/{_DECK_LABEL_PREFIX}<deck stem>, so rename one")
+        decks[entry.key] = entry
+    return tuple(decks.values())
+
+
+def _deck_entry(deck, project_dir, path):
+    """The `EdaEntry` of one `[[eda.ngspice.decks]]` deck: an `eda-ngspice`
+    entry keyed `integration/sim/<deck stem>`, its `NgspiceDeck` carrying
+    the deck and its bounds. Its `deck` names an existing `.cir` file,
+    relative to the project dir or absolute, and its optional `meas` maps
+    each measurement name to its bounds (`_deck_bounds`). A deck is closed:
+    a key it does not list is refused. Nothing is run."""
+    table = _DECKS_ARRAY
+    if not isinstance(deck, dict):
+        raise _declaration_refused(
+            table, None, path,
+            f"holds {deck!r}, which is not a table: each deck is a "
+            f"{_DECKS_ARRAY} table")
+    _refuse_unlisted_keys(deck, table, _DECK_KEYS, path)
+    declared = deck.get(_DECK_FIELD)
+    takes = (f"a deck names the ngspice {_DECK_SUFFIX} deck it runs, "
+             f"relative to the project dir or absolute")
+    if not isinstance(declared, str) or not declared:
+        raise _declaration_refused(table, _DECK_FIELD, path,
+                                   f"is {declared!r}: {takes}")
+    resolved = os.path.join(project_dir, declared)
+    if not (os.path.isfile(resolved) and declared.endswith(_DECK_SUFFIX)):
+        raise _declaration_refused(
+            table, _DECK_FIELD, path,
+            f"names {declared!r} ({resolved}), which is not an existing "
+            f"{_DECK_SUFFIX} file: {takes}")
+    bounds = _deck_bounds(deck.get(_MEAS_FIELD, {}), declared, path)
+    label = _DECK_LABEL_PREFIX + os.path.basename(declared)[
+        :-len(_DECK_SUFFIX)]
+    return EdaEntry(f"{_DECK_TIER}/{label}", _DECK_TIER, label, (),
+                    EDA_NGSPICE_FRAMEWORK, None, None,
+                    NgspiceDeck(declared, os.path.abspath(resolved), bounds))
+
+
+def _deck_bounds(meas, declared, path):
+    """A deck's `meas` as `NgspiceBound`s in declared order. A `meas` that
+    is not a table is refused; so is a name that holds whitespace or `=`,
+    is `runs` in any case, or equals another once both are lowercased, and
+    a bound `_deck_bound` refuses -- each naming the deck and the
+    measurement."""
+    table = _DECKS_ARRAY
+    if not isinstance(meas, dict):
+        raise _declaration_refused(
+            table, _MEAS_FIELD, path,
+            f"of the deck {declared!r} is {meas!r}, not a table: it maps "
+            f"each measurement name to its bounds")
+    bounds, seen = [], {}
+    for name, bound in meas.items():
+        if not _MEAS_NAME.fullmatch(name):
+            raise _declaration_refused(
+                table, _MEAS_FIELD, path,
+                f"of the deck {declared!r} names {name!r}, which ngspice "
+                f"cannot print as one measurement: a name holds no "
+                f"whitespace and no =")
+        if name.lower() in _RESERVED_MEAS_NAMES:
+            raise _declaration_refused(
+                table, _MEAS_FIELD, path,
+                f"of the deck {declared!r} names {name!r}, which is the "
+                f"deck's own case ({', '.join(_RESERVED_MEAS_NAMES)}, in any "
+                f"case), never a measurement")
+        if name.lower() in seen:
+            raise _declaration_refused(
+                table, _MEAS_FIELD, path,
+                f"of the deck {declared!r} names {seen[name.lower()]!r} and "
+                f"{name!r}, which ngspice prints as one name once "
+                f"lowercased: keep one")
+        seen[name.lower()] = name
+        bounds.append(_deck_bound(name, bound, declared, path))
+    return tuple(bounds)
+
+
+def _deck_bound(name, bound, declared, path):
+    """The `NgspiceBound` of the measurement `name`: a table of at least one
+    of `min` and `max` and no other key, each a finite number (never a
+    boolean), `min` at most `max`; anything else is refused naming the deck,
+    the measurement and the side at fault."""
+    low_key, high_key = _BOUND_KEYS
+    sides = f"{low_key} and {high_key}"
+    of = f"of the deck {declared!r} bounds {name!r}"
+    if not isinstance(bound, dict) or not bound:
+        raise _declaration_refused(
+            _DECKS_ARRAY, _MEAS_FIELD, path,
+            f"{of} with {bound!r}: a bound is a table of {sides}, at least "
+            f"one of them")
+    for key, value in bound.items():
+        if key not in _BOUND_KEYS:
+            raise _declaration_refused(
+                _DECKS_ARRAY, _MEAS_FIELD, path,
+                f"{of} with {key!r}, which is not a side of a bound: a "
+                f"bound accepts {sides}")
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or (isinstance(value, float) and not math.isfinite(value))):
+            raise _declaration_refused(
+                _DECKS_ARRAY, _MEAS_FIELD, path,
+                f"{of} with {key} = {value!r}: each side is a finite number")
+    low, high = bound.get(low_key), bound.get(high_key)
+    if low is not None and high is not None and low > high:
+        raise _declaration_refused(
+            _DECKS_ARRAY, _MEAS_FIELD, path,
+            f"{of} with {low_key} = {low!r} above {high_key} = {high!r}: "
+            f"{low_key} is at most {high_key}")
+    return NgspiceBound(name, low, high)
 
 
 def _skidl_scripts(value, project_dir, path):
@@ -1500,16 +1714,20 @@ def _refuse_unattributed(args, project_dir, agent):
         release=getattr(args, "release", None), context=None)
 
 
-def _resolved_python(verb, args, needs_pytest=True):
+def _resolved_python(verb, args, needs_pytest=True, needs_interpreter=True):
     """The steps every run verb takes once its declaration is read: the
     unattributed-run refusal, then the interpreter and (when `needs_pytest`)
-    its pytest probe, each refused before anything is posted. Returns
-    `(python, None)`, or `(None, exit)` once a refusal was written."""
+    its pytest probe, each refused before anything is posted. Without
+    `needs_interpreter` (no entry the verb runs spawns one) a project naming
+    no interpreter runs with none (`python` None). Returns `(python, None)`,
+    or `(None, exit)` once a refusal was written."""
     agent = _agent_id(args)
     project_dir = _resolve_project_dir(args.project_dir)
     declaration = _declaration(args)
     _refuse_unattributed(args, project_dir, agent)
     python = _resolve_python(args, declaration)
+    if python is None and not needs_interpreter:
+        return None, None
     refused = _interpreter_refusal(python, project_dir, declaration,
                                    needs_pytest)
     if refused is not None:
@@ -1547,12 +1765,14 @@ def _pytest_env(python):
     return env
 
 
-def _run_setting(verb, args, needs_pytest=True):
+def _run_setting(verb, args, needs_pytest=True, needs_interpreter=True):
     """The `_RunSetting` of a run verb, once its interpreter resolved (its
-    pytest probed when `needs_pytest`) and its pre-flight attribution was
-    read; `(setting, preflight warnings, None)`, or `(None, None, exit)`
-    once a refusal was written."""
-    python, refused = _resolved_python(verb, args, needs_pytest)
+    pytest probed when `needs_pytest`; none required without
+    `needs_interpreter`) and its pre-flight attribution was read;
+    `(setting, preflight warnings, None)`, or `(None, None, exit)` once a
+    refusal was written."""
+    python, refused = _resolved_python(verb, args, needs_pytest,
+                                       needs_interpreter)
     if refused is not None:
         return None, None, refused
     agent = _agent_id(args)
@@ -2109,6 +2329,311 @@ def _run_gate(verb, setting, gate, entry, tier):
     return filed
 
 
+# ── the deck runs: one ngspice run per deck, read against its bounds ────────
+
+#: The executable a deck runs under, found on the child's `PATH`, and the
+#: flag that runs a deck in batch mode.
+_NGSPICE = "ngspice"
+_NGSPICE_BATCH_FLAG = "-b"
+#: A deck's own case: it passes when ngspice exits 0.
+_RUNS_CASE = "runs"
+#: How many lines of ngspice's stderr the failing `runs` case carries.
+_RUNS_STDERR_LINES = 20
+#: The file ngspice's stdout is written to in the run's reports dir, by deck
+#: stem; a stem is unique among a project's decks.
+_NGSPICE_STDOUT_FILE = "{stem}.ngspice.stdout"
+#: One measurement line of ngspice's stdout: a name, `=`, and a value in
+#: exponent form, anything after it ignored.
+_MEAS_LINE = re.compile(
+    r"^\s*(?P<name>\S+)\s*=\s*(?P<value>[-+]?\d+(?:\.\d*)?[eE][-+]?\d+)(?=\s|$)")
+#: An open bound side, as a failing case's message writes it.
+_OPEN_MIN = "-inf"
+_OPEN_MAX = "inf"
+
+#: What every deck run of one invocation shares: the `ngspice` found on the
+#: child's `PATH`, `[eda.ngspice] env` as `(name, value)` pairs, and the
+#: board's ingest body limit its relay batches within.
+_DeckSetting = collections.namedtuple(
+    "_DeckSetting", ("binary", "env", "batch_limit"))
+
+
+class _NoNgspice(_axi().DeclarationRefused):
+    """The shared declaration-refused hard stop, for a verb about to run a
+    deck while no ngspice is on the PATH its children get: raised before
+    any run opens, so nothing is posted."""
+
+    def __init__(self, path):
+        super().__init__(
+            f"{_NGSPICE} is not on the PATH every eda child gets ({path}), "
+            f"so no [[{_EDA_TABLE}.{_NGSPICE_TABLE}.{_DECKS_FIELD}]] deck "
+            f"can run; nothing was run",
+            [f"install {_NGSPICE} so it is on the PATH, or into the "
+             f"declared interpreter's venv bin/, then re-run", "status"])
+
+
+def _deck_setting(verb, setting, gate, ngspice_env):
+    """The `_DeckSetting` of a verb about to run a deck, checked once
+    before any run opens: `ngspice` found on the PATH its child gets
+    (`_headless_env`, venv-first, with `ngspice_env` set over it), else
+    `_NoNgspice` is raised; then the board's health -- the gate setting's
+    when a gate entry already read it, else read here -- which must decode
+    the deck's stream. `(_DeckSetting, None)`, or `(None, exit)` once a
+    refusal was written; nothing is posted either way."""
+    env = _headless_env(setting.python)
+    env.update(ngspice_env)
+    binary = shutil.which(_NGSPICE, path=env.get("PATH", ""))
+    if binary is None:
+        raise _NoNgspice(env.get("PATH", ""))
+    if gate is not None:
+        health = gate.health
+    else:
+        health = _get(_axi().INGEST_HEALTH_PATH)
+        refusal = _gate_board_refusal(health)
+        if refusal is not None:
+            return None, _refuse(
+                verb, setting.project_dir, setting.agent, refusal,
+                ["status", f"re-run {verb} on a board that decodes "
+                 f"`{_GATE_STREAM_CODEC}` streams"])
+        health = health if isinstance(health, dict) else {}
+    return _DeckSetting(binary, tuple(ngspice_env),
+                        _axi()._ingest_body_limit(health)), None
+
+
+class _EventsWriter:
+    """A deck run's `crucible-events` stream: one JSON event per line,
+    appended to the file at `path` and flushed as each is written, so the
+    run's relay sends each as it lands."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def write(self, event):
+        """Append `event` as one line."""
+        with open(self.path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(event) + "\n")
+
+
+def _deck_values(stdout):
+    """Each measurement ngspice printed in `stdout`, by its name lowercased:
+    the value text of the FIRST line anywhere in it that matches
+    `_MEAS_LINE`. A value not in exponent form is no measurement."""
+    values = {}
+    for line in stdout.splitlines():
+        match = _MEAS_LINE.match(line)
+        if match:
+            values.setdefault(match.group("name").lower(), match.group("value"))
+    return values
+
+
+def _failed_measure_detail(name, stderr):
+    """ngspice's `Error: measure  <name> …` line, stripped, when its stderr
+    says the `.meas` of `name` `failed!`; else None."""
+    lines = stderr.splitlines()
+    failed = re.compile(
+        rf"^\s*\.meas\S*\s+\S+\s+{re.escape(name)}\s.*failed!", re.IGNORECASE)
+    if not any(failed.match(line) for line in lines):
+        return None
+    error = re.compile(rf"^\s*Error:\s*measure\s+{re.escape(name)}(?=\s|$)",
+                       re.IGNORECASE)
+    return next((line.strip() for line in lines if error.match(line)), None)
+
+
+def _bound_side(value, open_side):
+    """One bound side as a failing case's message writes it."""
+    return open_side if value is None else str(value)
+
+
+def _deck_cases(deck, exit_code, stdout, stderr):
+    """The cases of one deck's run, `runs` first and then each declared
+    measurement in declared order, as `(name, failure message or None)`.
+    `runs` passes on exit 0; on any other exit it fails with ngspice's
+    stderr, stripped and capped at `_RUNS_STDERR_LINES` lines, and every
+    measurement is not measured. A measurement passes within its bounds,
+    inclusive, its value read by `_deck_values`; else it fails out of
+    bounds or not measured, the `failed!` detail appended when there is
+    one."""
+    if exit_code != 0:
+        detail = "\n".join(stderr.strip().splitlines()[:_RUNS_STDERR_LINES])
+        return [(_RUNS_CASE, detail or f"{_NGSPICE} exited {exit_code}")] + [
+            (bound.name, f"{bound.name} was not measured")
+            for bound in deck.bounds]
+    values = _deck_values(stdout)
+    cases: list[tuple[str, str | None]] = [(_RUNS_CASE, None)]
+    for bound in deck.bounds:
+        text = values.get(bound.name.lower())
+        if text is None:
+            message = f"{bound.name} was not measured"
+            detail = _failed_measure_detail(bound.name, stderr)
+            cases.append((bound.name,
+                          f"{message}: {detail}" if detail else message))
+            continue
+        value = float(text)
+        if ((bound.min is None or value >= bound.min)
+                and (bound.max is None or value <= bound.max)):
+            cases.append((bound.name, None))
+            continue
+        cases.append((bound.name,
+                      f"{bound.name} = {text} outside "
+                      f"[{_bound_side(bound.min, _OPEN_MIN)}, "
+                      f"{_bound_side(bound.max, _OPEN_MAX)}]"))
+    return cases
+
+
+def _write_deck_cases(events, entry, cases):
+    """Stream each of `cases` as a `test-end` under the deck's declared
+    path, then the run's `run-end`, printing one summary line per case to
+    stderr; no passing case's value is printed or streamed."""
+    deck = entry.deck
+    failed = 0
+    for name, message in cases:
+        event = {"event": "test-end", "name": name, "suite": deck.declared,
+                 "status": "fail" if message else "pass"}
+        if message:
+            event["failure"] = {"message": message}
+            failed += 1
+        events.write(event)
+        print(f"[crucible] {deck.declared} {name}: "
+              f"{'fail' if message else 'pass'}", file=sys.stderr)
+    events.write({"event": "run-end", "total": len(cases),
+                  "passed": len(cases) - failed, "failed": failed,
+                  "pending": 0})
+
+
+def _read_text(path):
+    """The text of the file at `path`, empty when there is none."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+    except FileNotFoundError:
+        return ""
+
+
+def _file_deck_run(verb, setting, entry, tier, run_id, result, held,
+                   stream_path, narrator, timing, warnings):
+    """Close the finished deck run `run_id` through the shared streamed-run
+    close, its `raw` ngspice's stderr and its `runnerExit` ngspice's exit,
+    its envelope kept rather than written (one envelope states every
+    entry). Returns its `_PytestRun`."""
+    said = {}
+
+    def keep(ok, fields, found, _line):
+        said.update(ok=ok, fields=fields, warnings=found)
+
+    def keep_filed(resp, _help, found, ok):
+        said.update(ok=ok, resp=resp, warnings=found)
+
+    subject = f"{verb} {_NGSPICE} deck {entry.deck.declared}"
+    _axi().close_streamed_run(
+        verb, result, run_id=run_id, held=held, stream_path=stream_path,
+        stack=_STACK, framework=EDA_NGSPICE_FRAMEWORK, post_fn=_post,
+        project_key=setting.project_key, agent_id=setting.agent, tier=tier,
+        context=setting.context, release=setting.release, warnings=warnings,
+        emit=keep, emit_ingest=keep_filed, ran_nothing_through_emit=True,
+        ingest_compile=None,
+        no_report_warning=lambda ran: _axi().no_report_warning(
+            subject, _GATE_STREAM_FILE, ran.returncode, ran.stdout or ""),
+        narrator=narrator, codec=_GATE_STREAM_CODEC,
+        close_warnings=_axi().unit_run_wall_vs_cpu_warnings(tier, _STACK,
+                                                             timing))
+    found = list(said.get("warnings") or [])
+    resp = said.get("resp")
+    if resp is None:
+        error = (said.get("fields") or {}).get("error")
+        return _PytestRun(entry.key, VERDICT_FAIL, None,
+                          {"ok": False, "error": error} if error else None,
+                          found, [], False)
+    filed = bool(resp.get("ok")) and said.get("ok") is not False
+    return _PytestRun(entry.key, _filed_verdict(resp) if filed else VERDICT_FAIL,
+                      _figures(resp), resp, found + _board_warnings(resp),
+                      [], filed)
+
+
+def _run_deck(verb, setting, entry, tier, decks):
+    """One `eda-ngspice` entry's run: opened under `tier` before ngspice is
+    spawned, its `run-start` (1 + the declared measurements) streamed
+    first and relayed in batches within `decks.batch_limit`, then
+    `<decks.binary> -b <deck file name>` run in the deck's directory,
+    headless, with `decks.env` (`[eda.ngspice] env`) set over its
+    environment before the hermetic wrap, its stdout written to a file in
+    the reports dir and its stderr echoed. Once ngspice exits its stdout is
+    read against the deck's bounds (`_deck_cases`), each case streamed under
+    the declared deck path, and the run closed through the shared
+    streamed-run close. A signal while ngspice runs takes its process group
+    down and aborts the run, which holds its `run-start` and no case; a
+    signal while the run is being closed is held until the close is done.
+    Returns its `_PytestRun`."""
+    deck = entry.deck
+    stem = os.path.basename(deck.path)[:-len(_DECK_SUFFIX)]
+    stream_path = os.path.join(setting.reports_dir, _GATE_STREAM_FILE)
+    stdout_path = os.path.join(setting.reports_dir,
+                               _NGSPICE_STDOUT_FILE.format(stem=stem))
+    for stale in (stream_path, stdout_path):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(stale)
+    run_id, warnings = _axi().open_run(
+        _post, setting.project_key, setting.agent, _STACK, tier=tier,
+        context=setting.context, release=setting.release,
+        framework=EDA_NGSPICE_FRAMEWORK)
+    warnings = list(warnings)
+    events = _EventsWriter(stream_path)
+    events.write({"event": "run-start", "total": 1 + len(deck.bounds)})
+    relay = narrator = None
+    if run_id:
+        relay, narrator = _axi().start_stream_relay(
+            _post, _axi().narration_poster(_post, setting.project_key,
+                                           setting.agent),
+            setting.project_key, setting.agent, run_id, stream_path,
+            _GATE_STREAM_CODEC, decks.batch_limit)
+    env = _headless_env(setting.python)
+    # `[eda.ngspice] env` is set over ngspice's environment alone, before
+    # the hermetic wrap, which keeps it.
+    env.update(decks.env)
+    cmd = [decks.binary, _NGSPICE_BATCH_FLAG, os.path.basename(deck.path)]
+    print(f"[crucible] running: {' '.join(cmd)} ({deck.declared})",
+          file=sys.stderr)
+    filed = None
+    try:
+        with _axi().abandon_trap(run_id) as trap:
+            with (_axi().hermetic_wrap(cmd, env, enabled=setting.hermetic,
+                                       project_dir=setting.project_dir)
+                  as wrapped,
+                  _axi().ChildRunTiming() as timing):
+                result = _axi().run_streamed(
+                    wrapped.cmd, os.path.dirname(deck.path), wrapped.env,
+                    setting.log, None, capture=True, stdout_path=stdout_path)
+            with trap.held():
+                print(f"[crucible] {_NGSPICE} {deck.declared} "
+                      f"exit={result.returncode}", file=sys.stderr)
+                _write_deck_cases(events, entry, _deck_cases(
+                    deck, result.returncode, _read_text(stdout_path),
+                    result.stdout or ""))
+                held = relay.finish(_STREAM_FINISH_SECONDS)[0] if relay else 0
+                relay = None
+                filed = _file_deck_run(verb, setting, entry, tier, run_id,
+                                       result, held, stream_path, narrator,
+                                       timing, warnings)
+    except _axi().RunAbandoned as abandoned:
+        if filed is not None:
+            return filed._replace(signum=abandoned.signum, run_id=run_id)
+        if relay is not None:
+            # The `run-start` streamed before the signal reaches the board
+            # before the run is aborted.
+            relay.finish(_INTERRUPTED_FINISH_SECONDS)
+        closing = ([_axi().abort_run(_post, setting.project_key, setting.agent,
+                                     run_id,
+                                     _axi().SIGNAL_ABORT_REASON.format(
+                                         signame=_signal_name(abandoned.signum)))]
+                   if run_id is not None else [])
+        return _PytestRun(entry.key, VERDICT_FAIL, None, None,
+                          warnings + closing, [], False,
+                          signum=abandoned.signum, run_id=run_id)
+    except BaseException:
+        if relay is not None:
+            relay.finish(0)
+        raise
+    return filed
+
+
 def _signal_name(signum):
     """The name of the signal `signum` (`SIGTERM`)."""
     return signal.Signals(signum).name
@@ -2216,25 +2741,31 @@ def _emit_runs(verb, setting, preflight, runs, *, keyed, gate=None):
 
 def _run_entries(verb, args, entries, tier):
     """A tier verb's run: each of `entries` its own run (a pytest run over
-    its paths, or its gate script's run), filed under `tier`, in key order.
-    pytest is probed only when an `eda-pytest` entry runs; with a gate entry
-    its `crucible_gate` and the board are checked before any run opens. A
-    signal stops the entries still to run. One envelope states them all."""
-    setting, preflight, gate, refused = _gate_entries_setting(
+    its paths, its gate script's run, or its deck's ngspice run), filed
+    under `tier`, in key order. pytest is probed only when an `eda-pytest`
+    entry runs; with a gate entry its `crucible_gate` and the board, and
+    with a deck `ngspice` and the board, are checked before any run opens.
+    A signal stops the entries still to run. One envelope states them all."""
+    setting, preflight, gate, decks, refused = _gate_entries_setting(
         verb, args, entries)
     if refused is not None:
         return refused
-    return _run_entries_in(verb, setting, preflight, entries, tier, gate)
+    return _run_entries_in(verb, setting, preflight, entries, tier, gate,
+                           decks)
 
 
-def _run_entries_in(verb, setting, preflight, entries, tier, gate=None):
+def _run_entries_in(verb, setting, preflight, entries, tier, gate=None,
+                    decks=None):
     """`_run_entries` once its setting resolved: each entry its own run, in
     order, a signal stopping the rest; one envelope states them. `gate` is
-    the checked gate setting when a gate entry is among them."""
+    the checked gate setting when a gate entry is among them; `decks` the
+    checked deck setting when a deck is."""
     runs = []
     for entry in entries:
         if entry.framework in _STREAMED_FRAMEWORKS:
             run = _run_gate(verb, setting, gate, entry, tier)
+        elif entry.framework == EDA_NGSPICE_FRAMEWORK:
+            run = _run_deck(verb, setting, entry, tier, decks)
         else:
             run = _run_pytest(verb, setting, entry.key, list(entry.paths),
                               tier)
@@ -2294,17 +2825,22 @@ def cmd_test(args):
 
 
 def _gate_entries_setting(verb, args, entries):
-    """The run setting of a verb about to run `entries`: pytest probed only
-    when an `eda-pytest` entry is among them, and `crucible_gate` and the
-    board checked when a gate entry is. Returns `(setting, preflight, gate,
-    None)`, or `(None, None, None, exit)` once a refusal was written. An
+    """The run setting of a verb about to run `entries`: an interpreter
+    required unless every one is a deck (a deck spawns ngspice, never the
+    project's interpreter), pytest probed only when an `eda-pytest` entry
+    is among them, `crucible_gate` and the board checked when a gate entry
+    is, and `ngspice` and the board checked when a deck is
+    (`_deck_setting`). Returns `(setting, preflight, gate, decks, None)`,
+    or `(None, None, None, None, exit)` once a refusal was written. An
     `eda-perfboard` entry among them also has `crucible_gate.perfboard`
     probed."""
     gates = [e for e in entries if e.framework in _STREAMED_FRAMEWORKS]
+    decks = [e for e in entries if e.framework == EDA_NGSPICE_FRAMEWORK]
     setting, preflight, refused = _run_setting(
-        verb, args, needs_pytest=len(gates) < len(entries))
+        verb, args, needs_pytest=len(gates) + len(decks) < len(entries),
+        needs_interpreter=not decks or len(decks) < len(entries))
     if refused is not None:
-        return None, None, None, refused
+        return None, None, None, None, refused
     gate = None
     if gates:
         gate, refused = _gate_preflight(
@@ -2312,28 +2848,36 @@ def _gate_entries_setting(verb, args, entries):
             perfboard=any(e.framework == EDA_PERFBOARD_FRAMEWORK
                           for e in gates))
         if refused is not None:
-            return None, None, None, refused
-    return setting, preflight, gate, None
+            return None, None, None, None, refused
+    deck_setting = None
+    if decks:
+        deck_setting, refused = _deck_setting(
+            verb, setting, gate, _declaration(args).ngspice_env)
+        if refused is not None:
+            return None, None, None, None, refused
+    return setting, preflight, gate, deck_setting, None
 
 
 def cmd_regression(args):
     """Every eda entry under `regression` (`e2e` included): the paths of
     every `eda-pytest` entry as one run keyed `regression`, when there is
-    one, and each `eda-gate` script and `eda-perfboard` layout as a run of
-    its own, keyed by its entry. pytest is probed only when an `eda-pytest`
-    entry is declared. A signal stops the runs still to come. One envelope
-    states them all; refused when the project declares no eda entry."""
+    one, and each `eda-gate` script, `eda-perfboard` layout and
+    `eda-ngspice` deck as a run of its own, keyed by its entry. pytest is
+    probed only when an `eda-pytest` entry is declared. A signal stops the
+    runs still to come. One envelope states them all; refused when the
+    project declares no eda entry."""
     verb = "regression"
     declaration = _declaration(args)
     if not declaration.entries:
         raise _NoEdaEntry(verb, declaration)
-    setting, preflight, gate, refused = _gate_entries_setting(
+    setting, preflight, gate, decks, refused = _gate_entries_setting(
         verb, args, declaration.entries)
     if refused is not None:
         return refused
     selection = []
     for entry in declaration.entries:
-        if entry.framework not in _STREAMED_FRAMEWORKS:
+        if (entry.framework not in _STREAMED_FRAMEWORKS
+                and entry.framework != EDA_NGSPICE_FRAMEWORK):
             selection += [path for path in entry.paths
                           if path not in selection]
     runs = []
@@ -2344,6 +2888,8 @@ def cmd_regression(args):
             break
         if entry.framework in _STREAMED_FRAMEWORKS:
             runs.append(_run_gate(verb, setting, gate, entry, verb))
+        elif entry.framework == EDA_NGSPICE_FRAMEWORK:
+            runs.append(_run_deck(verb, setting, entry, verb, decks))
     return _emit_runs(verb, setting, preflight, runs, keyed=True, gate=gate)
 
 
@@ -2419,7 +2965,7 @@ def cmd_pre_merge_gate(args):
         return 0
     # Only the suites that will run are probed for: a gate whose every entry
     # is excluded probes nothing.
-    setting, preflight, gate, refused = _gate_entries_setting(
+    setting, preflight, gate, decks, refused = _gate_entries_setting(
         verb, args, in_scope)
     if refused is not None:
         return refused
@@ -2431,7 +2977,7 @@ def cmd_pre_merge_gate(args):
         return _run_entries_in(entry.tier, setting,
                                [*(preflight or ()), *check_warnings],
                                (entry,),
-                               entry.tier, gate)
+                               entry.tier, gate, decks)
 
     def whole_suite():
         raise RuntimeError("an eda gate has no whole-suite run: every eda "

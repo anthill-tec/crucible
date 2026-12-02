@@ -69,6 +69,23 @@ check is driven with entries generated from
     `[[eda.perfboard.boards]]` and the field; `document`, `results`,
     `height_limit_mm` or `netlist` beside `eda-pytest` or `eda-gate` is
     refused;
+  - eda's ngspice decks, `[[eda.ngspice.decks]]`, an array of tables named
+    by `sim = "ngspice"`, through the vocabulary that states it (an `array`
+    sub-table with `table_fields`, a path naming a `.cir` file, a mapping of
+    names to bounds written as a sub-table of its element, a bounds table, a
+    finite number of any sign): each generated deck, relative or absolute,
+    with each generated `meas` (none, empty, one side, both sides, negative,
+    integer, `min` = `max`) is read as one `integration/sim/<deck stem>`
+    entry of framework `eda-ngspice`; a deck that is missing, a directory or
+    not `.cir`, and each wrong `meas` (a bound with neither side, a boolean,
+    an infinity, NaN, `min` > `max` or an unlisted key; a name `runs` in any
+    case, holding whitespace or `=`, or equal to another once lowercased)
+    are refused naming the decks' table; `[eda.ngspice] env` takes each
+    generated mapping and refuses each wrong one naming `[eda.ngspice] env`;
+    `[eda.ngspice]` itself refuses a key it does not list naming `decks` and
+    `env`; the agreement holds both ways; two decks sharing a stem, and a
+    deck key equal to a `[targets]` key, are refused naming both; and the
+    vocabulary a refusal names ends `drc (kicad), sim (ngspice)`;
   - the retired framework `eda-perfboard`: a `[targets.*]` entry naming it
     is refused naming `[[eda.perfboard.boards]]` and `layout = "perfboard"`,
     and rust, arduino and maven still skip it beside their own, as it stays
@@ -101,6 +118,7 @@ from tests.client.client_fleet_envelope_census_helpers import (
 )
 from tests.client.declaration_schema_harness import (
     ACCEPTED,
+    FIXTURE_CIR,
     FIXTURE_DIR,
     FIXTURE_EXECUTABLE,
     FIXTURE_FILE,
@@ -120,6 +138,7 @@ from tests.client.declaration_schema_harness import (
     SAMPLE_ENV_NAME,
     SAMPLE_ENV_VALUE,
     SAMPLE_LABEL,
+    SAMPLE_MEAS_NAMES,
     SKIPPED,
     TARGETS_READERS,
     UNDECLARED,
@@ -161,6 +180,8 @@ from tests.client.declaration_schema_harness import (
     schema_verdict,
     stack_table_toml,
     sub_tables,
+    table_fields,
+    table_keys,
     table_words,
     toml_value,
     trait_words,
@@ -213,6 +234,17 @@ PERFBOARD_FIELDS = {"document": FIXTURE_PERF, "results": FIXTURE_RESULTS,
 # path fixture's `layout/led_board.perf` declares.
 BOARDS = "[[eda.perfboard.boards]]"
 BOARD_KEY = "module/layout/led_board"
+# How crucible.toml writes one deck, the entry a deck over the path fixture's
+# `sim/rc.cir` declares, and the framework every deck runs under.
+DECKS = "[[eda.ngspice.decks]]"
+DECK_KEY = "integration/sim/rc"
+NGSPICE_FRAMEWORK = "eda-ngspice"
+# The vocabulary a refusal names, `sim (ngspice)` after `drc (kicad)`.
+VOCABULARY_WITH_SIM = "netlist (skidl), layout (perfboard), drc (kicad), sim (ngspice)"
+# Each array of tables a trait names: the element field whose file stem
+# keys its entry, the key's tier/label prefix, and the entry's framework.
+ARRAY_ENTRIES = {"perfboard": ("document", "module/layout/", RETIRED_PERFBOARD),
+                 "ngspice": ("deck", "integration/sim/", NGSPICE_FRAMEWORK)}
 
 _CLIENT_ENV = ("BUN_CRUCIBLE_PACKAGE_DIR", "BUN_CRUCIBLE_PROJECT_DIR",
                "MVN_CRUCIBLE_PROJECT_DIR", "PY_CRUCIBLE_PYTHON",
@@ -1538,16 +1570,18 @@ class _EdaTablesCase(_AgreementCase):
 
     def board_entries(self, capability, tool):
         """`[(key, framework)]` of the entries the complete tables the trait
-        `capability = tool` names declare: one `module/layout/<document
-        stem>` entry of framework `eda-perfboard` per element of an array
-        of tables, none for any other table."""
+        `capability = tool` names declare: one entry per element of an array
+        of tables (`module/layout/<document stem>` of framework
+        `eda-perfboard` per board, `integration/sim/<deck stem>` of framework
+        `eda-ngspice` per deck), none for any other table."""
         entries = []
         for name, body in self.completing(capability, tool).items():
             desc = self.sub_table(name)
             if desc.get("array"):
+                self.assertIn(name, ARRAY_ENTRIES, f"no entry form for the array `{name}`")
+                field, prefix, framework = ARRAY_ENTRIES[name]
                 for element in body[desc["array"]]:
-                    stem = Path(element["document"]).stem
-                    entries.append((f"module/layout/{stem}", RETIRED_PERFBOARD))
+                    entries.append((prefix + Path(element[field]).stem, framework))
         return entries
 
 
@@ -2219,6 +2253,231 @@ class TheEdaPerfboardBoardsAgreeWithTheSchemaTest(_EdaTablesCase):
         self.assertEqual(by_key["unit"].paths, tuple(pytest_entry["paths"]))
         self.assertEqual(by_key["integration/net"].script,
                          os.path.join(self.project, FIXTURE_FILE))
+
+
+class TheEdaNgspiceDecksAgreeWithTheSchemaTest(_EdaTablesCase):
+    """`[[eda.ngspice.decks]]`: the array of tables `sim = "ngspice"` names,
+    each deck a `deck` naming an existing `.cir` file and an optional `meas`
+    mapping each measurement name to its bounds, beside the table's own
+    optional `env`. Each deck is read as one `integration/sim/<deck stem>`
+    entry of framework `eda-ngspice`; a fault is refused naming the decks'
+    table and the file. Its values are generated from the schema's `ngspice`
+    table and judged by eda's own reader."""
+
+    def ngspice_desc(self):
+        desc = self.sub_table("ngspice")
+        self.assertEqual(desc.get("array"), "decks",
+                         f"the ngspice table is no array of decks; {desc!r}")
+        return desc
+
+    def field_desc(self, name):
+        fields = self.ngspice_desc().get("fields") or {}
+        self.assertIn(name, fields, f"a deck lists no `{name}` field")
+        return fields[name]
+
+    def env_desc(self):
+        own = table_fields(self.ngspice_desc())
+        self.assertIn("env", own, "[eda.ngspice] itself lists no `env` field")
+        return own["env"]
+
+    def trait(self):
+        """The trait that names the ngspice table, as `{capability: tool}`."""
+        self.assertIn("ngspice", self.named(), "no trait names the ngspice table")
+        capability, tool = self.named()["ngspice"]
+        return {capability: tool}
+
+    def decks(self, *decks, **own):
+        """crucible.toml text: the trait, `[eda.ngspice]` holding `own`, and
+        one `[[eda.ngspice.decks]]` per deck."""
+        return self.toml(traits=self.trait(),
+                         tables={"ngspice": {**own, "decks": list(decks)}})
+
+    def entries(self, text):
+        return [(e.key, e.tier, e.framework) for e in self.accepted(text).entries]
+
+    def assert_refused_naming_the_decks(self, text, *named):
+        """eda refuses `text` naming the decks' table, the file and each of
+        `named`; answers `(detail, words)`."""
+        detail, words = self.refusal(text)
+        self.assertIn("eda.ngspice.decks", detail, f"the refusal names the decks; {detail!r}")
+        self.assert_names_the_file(detail, text)
+        for name in named:
+            self.assertIn(name, detail, f"the refusal names {name!r}")
+        return detail, words
+
+    def test_the_trait_that_names_the_ngspice_table_is_sim_ngspice(self):
+        self.assertEqual(self.trait(), {"sim": "ngspice"})
+
+    def test_the_vocabulary_names_sim_ngspice_after_drc_kicad(self):
+        capabilities = self.capabilities()
+        self.assertEqual(vocabulary_words(capabilities), VOCABULARY_WITH_SIM)
+        text = self.toml(traits={"thermal": "ngspice"})
+        _detail, words = self.refusal(text)
+        self.assertIn(VOCABULARY_WITH_SIM, words)
+
+    def test_each_generated_deck_is_read_as_one_integration_sim_entry(self):
+        desc = self.field_desc("deck")
+        samples = sample_values(desc)
+        self.assertEqual(samples, [FIXTURE_CIR])
+        for value in [*samples, os.path.join(self.project, FIXTURE_CIR)]:
+            with self.subTest(accepted=value):
+                self.assertTrue(value_ok(desc, value))
+                self.assertEqual(self.entries(self.decks({"deck": value})),
+                                 [(DECK_KEY, "integration", NGSPICE_FRAMEWORK)])
+
+    def test_each_wrong_deck_is_refused_naming_the_decks_deck_field(self):
+        desc = self.field_desc("deck")
+        wrong = wrong_values(desc)
+        # A missing path, a directory, a `.py` file, a `.perf` document, an
+        # empty string and a non-string are each generated.
+        for value in (MISSING_PATH, FIXTURE_DIR, FIXTURE_FILE, FIXTURE_PERF, "", NOT_A_PATH):
+            self.assertIn(value, wrong, f"`deck`'s wrong values hold {value!r}")
+        for value in [*wrong, os.path.join(self.project, MISSING_PATH)]:
+            with self.subTest(refused=value):
+                self.assertFalse(value_ok(desc, value))
+                self.assert_refused_naming_the_decks(self.decks({"deck": value}),
+                                                     f"{DECKS} deck")
+
+    def test_a_deck_with_no_deck_field_is_refused_naming_it(self):
+        self.assertIs(self.field_desc("deck").get("required"), True)
+        detail, _words = self.assert_refused_naming_the_decks(
+            self.decks({"meas": {SAMPLE_MEAS_NAMES[0]: {"max": 1}}}))
+        # `decks` in the table's name never counts as naming `deck`.
+        self.assertRegex(detail.replace(self.toml_path(), ""), r"\bdeck\b")
+
+    def test_each_generated_meas_is_read_beside_its_deck(self):
+        desc = self.field_desc("meas")
+        self.assertIs(desc.get("required"), False, "`meas` is optional")
+        samples = sample_values(desc)
+        first = SAMPLE_MEAS_NAMES[0]
+        for value in ({}, {first: {"min": -5}}, {first: {"max": 20}},
+                      {first: {"min": -5, "max": -5}}, {first: {"min": -5, "max": 20}}):
+            self.assertIn(value, samples, f"`meas` is sampled with {value!r}")
+        for value in samples:
+            with self.subTest(accepted=value):
+                self.assertTrue(value_ok(desc, value))
+                self.assertEqual(self.entries(self.decks({"deck": FIXTURE_CIR, "meas": value})),
+                                 [(DECK_KEY, "integration", NGSPICE_FRAMEWORK)])
+
+    def test_each_wrong_meas_is_refused_naming_the_decks_and_what_it_refuses(self):
+        desc = self.field_desc("meas")
+        wrong = wrong_values(desc)
+        first = SAMPLE_MEAS_NAMES[0]
+        bound = {"min": -5}
+        for value in ({first: {}}, {first: {"min": True}}, {first: {"max": float("inf")}},
+                      {first: {"min": 20, "max": -5}}, {first: {UNLISTED_KEY: -5}},
+                      {"runs": bound}, {"RUNS": bound}, {"Runs": bound}, {"v out": bound},
+                      {"v=out": bound}, {first: bound, first.capitalize(): bound}):
+            self.assertIn(value, wrong, f"`meas`'s wrong values hold {value!r}")
+        for value in wrong:
+            with self.subTest(refused=value):
+                self.assertFalse(value_ok(desc, value))
+                text = self.decks({"deck": FIXTURE_CIR, "meas": value})
+                detail, _words = self.assert_refused_naming_the_decks(text)
+                if isinstance(value, dict) and value:
+                    self.assertTrue(any(str(name) in detail or repr(name)[1:-1] in detail
+                                        for name in value),
+                                    f"the refusal names the measurement; {detail!r}")
+
+    def test_each_generated_env_is_read_and_each_wrong_one_refused_naming_it(self):
+        desc = self.env_desc()
+        skidl_env = (self.sub_table("skidl").get("fields") or {}).get("env") or {}
+        self.assertEqual(desc.get("values"), skidl_env.get("values"),
+                         "[eda.ngspice] env takes the form every tool table's env takes")
+        for value in sample_values(desc):
+            with self.subTest(accepted=value):
+                self.assertTrue(value_ok(desc, value))
+                declared = self.accepted(self.decks({"deck": FIXTURE_CIR}, env=value))
+                self.assertEqual(dict(declared.ngspice_env), value)
+        for value in wrong_values(desc):
+            with self.subTest(refused=value):
+                self.assertFalse(value_ok(desc, value))
+                text = self.decks({"deck": FIXTURE_CIR}, env=value)
+                detail, _words = self.refusal(text)
+                self.assertIn("[eda.ngspice] env", detail)
+                self.assert_names_the_file(detail, text)
+                self.assertNotRegex(detail, r"is not a key .* accepts",
+                                    "env is a key [eda.ngspice] accepts")
+
+    def test_the_ngspice_table_itself_refuses_an_unlisted_key_naming_decks_and_env(self):
+        desc = self.ngspice_desc()
+        self.assertIs(desc.get("closed"), True)
+        self.assertEqual(table_keys(desc), ["decks", "env"])
+        text = self.decks({"deck": FIXTURE_CIR}, **{UNLISTED_KEY: "kept"})
+        detail, words = self.refusal(text)
+        self.assertIn("[eda.ngspice]", detail)
+        self.assertIn(UNLISTED_KEY, detail)
+        self.assert_names_the_file(detail, text)
+        said = words.replace(self.toml_path(), "").replace(f"[eda.ngspice] {UNLISTED_KEY}", "")
+        for key in table_keys(desc):
+            self.assertRegex(said, rf"\b{key}\b", f"the refusal names the accepted key {key!r}")
+
+    def test_a_deck_refuses_an_unlisted_key_naming_deck_and_meas(self):
+        desc = self.ngspice_desc()
+        self.assertEqual(accepted_keys(desc), ["deck", "meas"])
+        text = self.decks({"deck": FIXTURE_CIR, UNLISTED_KEY: "kept"})
+        _detail, words = self.assert_refused_naming_the_decks(text, UNLISTED_KEY)
+        said = (words.replace(self.toml_path(), "").replace(DECKS, "")
+                .replace(FIXTURE_CIR, ""))
+        for key in accepted_keys(desc):
+            self.assertRegex(said, rf"\b{key}\b", f"the refusal names the accepted key {key!r}")
+
+    def test_sim_ngspice_with_no_deck_is_refused_naming_the_decks_table(self):
+        trait = self.trait()
+        for tables in ({}, {"ngspice": {}}, {"ngspice": {"decks": []}}):
+            text = self.toml(traits=trait, tables=tables)
+            with self.subTest(tables=tables):
+                detail, words = self.refusal(text)
+                self.assert_names_the_file(detail, text)
+                self.assertIn(DECKS, words)
+
+    def test_decks_with_no_sim_trait_are_refused_naming_the_trait_to_add(self):
+        complete = {"ngspice": complete_table(self.ngspice_desc())}
+        for traits in (None, {}, {"netlist": "skidl"}):
+            tables = {**complete, **(self.completing("netlist", "skidl") if traits else {})}
+            text = self.toml(traits=traits, tables=tables)
+            with self.subTest(traits=traits):
+                detail, words = self.refusal(text)
+                self.assert_names_the_file(detail, text)
+                self.assertIn("eda.ngspice", detail)
+                self.assertIn("[eda.traits]", words)
+                self.assertIn(trait_words("sim", "ngspice"), words)
+
+    def test_two_decks_sharing_a_stem_are_refused_naming_both(self):
+        first, second = "sim/top/rc.cir", "sim/bottom/rc.cir"
+        for rel in (first, second):
+            Path(self.project, rel).parent.mkdir(parents=True, exist_ok=True)
+            Path(self.project, rel).write_text("* deck\n.end\n", encoding="utf-8")
+        text = self.decks({"deck": first}, {"deck": second})
+        _detail, words = self.assert_refused_naming_the_decks(text, first, second)
+        self.assertIn(DECKS, words)
+
+    def test_a_deck_key_equal_to_a_targets_key_is_refused_naming_both(self):
+        text = (f'[targets."{DECK_KEY}"]\nframework = "eda-pytest"\n'
+                f'paths = ["{FIXTURE_DIR}"]\n\n' + self.decks({"deck": FIXTURE_CIR}))
+        detail, words = self.refusal(text)
+        self.assert_names_the_file(detail, text)
+        self.assertIn(DECK_KEY, detail)
+        for name in ("[targets.", DECKS, FIXTURE_CIR):
+            self.assertIn(name, words, f"the refusal names {name!r}")
+
+    def test_decks_leave_the_pytest_gate_and_board_entries_read_as_before(self):
+        self.ngspice_desc()
+        targets = (f'[targets."unit"]\nframework = "eda-pytest"\npaths = ["{FIXTURE_DIR}"]\n\n'
+                   f'[targets."integration/net"]\nframework = "eda-gate"\n'
+                   f'script = "{FIXTURE_FILE}"\n'
+                   f'stream = {toml_value(GATE_STREAM)}\n\n')
+        tables = {"perfboard": {"boards": [{"document": FIXTURE_PERF,
+                                            "results": FIXTURE_RESULTS}]},
+                  "ngspice": {"decks": [{"deck": FIXTURE_CIR,
+                                         "meas": {SAMPLE_MEAS_NAMES[0]: {"max": 5}}}]}}
+        text = targets + self.toml(traits={"layout": "perfboard", "sim": "ngspice"},
+                                   tables=tables)
+        self.assertEqual(self.entries(text),
+                         [("integration/net", "integration", "eda-gate"),
+                          (DECK_KEY, "integration", NGSPICE_FRAMEWORK),
+                          (BOARD_KEY, "module", RETIRED_PERFBOARD),
+                          ("unit", "unit", "eda-pytest")])
 
 
 class TheEdaRetiredFrameworksAgreeWithTheSchemaTest(_EdaTablesCase):

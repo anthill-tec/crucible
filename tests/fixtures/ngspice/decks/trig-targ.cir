@@ -1,0 +1,7 @@
+* rise time 10%-90%
+V1 in 0 PULSE(0 5 0 1u 1u 10m 20m)
+R1 in out 1k
+C1 out 0 1u
+.tran 10u 5m
+.meas tran trise TRIG v(out) VAL=0.5 RISE=1 TARG v(out) VAL=4.5 RISE=1
+.end

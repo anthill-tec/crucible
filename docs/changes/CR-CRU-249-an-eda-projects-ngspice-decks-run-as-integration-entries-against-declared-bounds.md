@@ -1,6 +1,6 @@
 # CR-CRU-249 — an EDA project's ngspice decks run as integration entries against declared bounds
 
-**Status:** PENDING · revived by the user on 2026-12-02 ("Revive, re-cut on traits") after its 2026-12-01 deferral, and
+**Status:** COMPLETED (shipped 2026-12-03 on develop) · revived by the user on 2026-12-02 ("Revive, re-cut on traits") after its 2026-12-01 deferral, and
 re-cut onto CR-CRU-278's capability declaration · Pre-review: done. The first gap analysis is
 `test-reports/work/cr249-gap-report.md`; the revival's gap analysis is `test-reports/work/reports/cr249-gap2-report.md`,
 ruled by the user on 2026-12-02 (all recommendations accepted).
@@ -131,7 +131,8 @@ A deck is its own dispatch class. It is neither a pytest entry nor a gate script
    - **`runs`:** passes when ngspice exits 0. On a non-zero exit it fails, and its message is ngspice's stderr,
      stripped and capped at 20 lines.
    - **Each declared measurement:** passes when its value lies within its bounds, inclusive. Otherwise it fails with
-     `<name> = <value> outside [<min>, <max>]`, an open side written `-inf` or `inf`; or with `<name> was not measured`
+     `<name> = <value> outside [<min>, <max>]`, where `<value>` is the value's text exactly as ngspice printed it
+     (`4.96629e+00`, `2.19721e-03`), an open side written `-inf` or `inf`; or with `<name> was not measured`
      (§S5).
 4. While each case is written, one summary line per case is printed to stderr, in place of ngspice's console.
 5. The run closes with `runnerExit` = ngspice's exit code. Its `raw` is ngspice's **stderr**: empty for a clean deck,
@@ -183,7 +184,8 @@ vocabulary in their own CRs".
   names `sim (ngspice)`.
 - **AC2 — In bounds and out of bounds.** Against C1's recorded output, a deck bounding `vmax` within `[4.9, 5.0]` files
   a passing run of 2 cases, `runs` and `vmax`. Bounded to `[3.5, 3.6]`, `vmax` fails with
-  `vmax = 4.96629 outside [3.5, 3.6]`, `runs` passes, and the run fails. A bound with only `max` writes its open side
+  `vmax = 4.96629e+00 outside [3.5, 3.6]` (the value as ngspice printed it), `runs` passes, and the run fails. A bound
+  with only `max` writes its open side
   `-inf`; with only `min`, `inf`.
 - **AC3 — The reading rule.** Against the recorded outputs: C4's `trise` and C6's `vat2m` and `vavg` are read past their
   tails; C5's `VMax` is read when declared as `VMax`; C7's `vmax` is read as `4.96629`, the measurement line, not the
@@ -235,6 +237,28 @@ vocabulary in their own CRs".
 - PySpice: a pytest entry under CR-CRU-242 covers it.
 - Waveform files, a run timeout, and storing measured values on the board.
 
+## Close-out (2026-12-03)
+
+Plan 296. The revival's gap analysis re-cut the deferred form onto CR-CRU-278's capability declaration; the user
+accepted every recommendation (no `sim` verb, decks as `integration/sim/<stem>` entries, no interpreter for a deck-only
+run), and the fixtures were re-captured from real ngspice-47 with a scratch `HOME`.
+
+- **Cycle 1117 (§S1, schema v12):** RED `a6bdece7` (the declaration's reads and refusals, the schema harness's new forms;
+  the tests that used `sim` as the unknown capability now use `thermal`); GREEN `616e8a4b`.
+- **Cycle 1118 (§S4, §S5):** RED `f71572fa` (the captures copied verbatim into `tests/fixtures/ngspice/`, a stub
+  `ngspice` replaying them); GREEN `fc2792e3`. AC9's `--hermetic` clause moved to 1119: the tier verbs take no
+  `--hermetic`, only the gate does.
+- **Cycle 1119 (§S2, §S3, §S6):** RED `84f64d36`; GREEN `d1743c3f` (`regression` had dropped a deck silently, and the
+  gate ran one without its declared `env`); docs `6798a350`.
+- **Cycle 1120, VERIFY:** PASS, no must-fix; it re-ran every suite and ran real ngspice-47 against a throwaway board,
+  read the same as the stub.
+- **Cycle 1121, FIX (user-chosen):** a failing measurement shows its value as ngspice printed it (§S4.3 and AC2 revised,
+  `34678106`); the 20-line stderr cap is proven; stale docstrings (`c2ad60d7`, `75150827`). VERIFY's SHOULD-FIX 2 — a
+  gate refused before its suites ran still posts an agent unregister and a gate milestone, pre-existing — became
+  CR-CRU-289.
+- **Pre-merge gate (cycle 1121):** 16,397 passed, 0 failed, in 28m57s (bun 5,236, python unit 4,211, python integration
+  6,950).
+
 ## Rulings — 2026-12-02 (revival)
 
 The user accepted every recommendation of the revival's gap analysis: R1 `[[eda.ngspice.decks]]` with `deck` and a
@@ -243,6 +267,10 @@ R6 the framework `eda-ngspice`; R7 no "not a number"; R8 the first exponent-form
 file and `raw` = stderr; R10 no `sim` field in the envelope; R11 no tool version; R12 SIGTERM holds the total and no
 case; N6 the captures re-taken with a scratch `HOME` (done the same day: every measurement printed identically);
 B2 no interpreter for a deck-only run.
+
+**After VERIFY (cycle 1120, 2026-12-02):** a failing measurement's message shows the value's text exactly as ngspice
+printed it (§S4.3), so AC2's literal is `vmax = 4.96629e+00 outside [3.5, 3.6]`; it was `4.96629`, Python's `g` form,
+which showed `2.19721e-03` as `0.00219721`.
 
 ## Deferred — 2026-12-01 (superseded by the revival)
 
