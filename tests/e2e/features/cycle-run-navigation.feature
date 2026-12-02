@@ -149,6 +149,7 @@ Feature: CR-CRU-025 cycle ↔ run-boundary navigation — bidirectional, with lo
     And cycle 1 of that plan is marked done
     And the plan is closed with merge commit "crb00004"
     And I open the workspace for that project
+    And I click the "Workflow" workspace tab
     And I expand the cr group for "CR-CRB-4B"
     Then the history cycle line for that cycle shows the pointer cursor over its empty space
 
