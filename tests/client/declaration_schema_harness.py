@@ -40,11 +40,23 @@ A field descriptor carries `default`, `required`, and either nested `fields`
                                       not exist yet
     {"number": {"above": 0}}          a finite number (an integer or a float,
                                       never a boolean) greater than `above`
+    {"number": {"finite": true}}      a finite number of any sign (an integer
+                                      or a float, never a boolean, nan or an
+                                      infinity)
     {"mapping": {"names": "<regex>",  a table mapping names to strings: each
                  "protected": [p, ...], name matches the regex whole and is no
                  "values": "string"}}  `protected` entry (an exact name, or a
                                       prefix followed by `*`); each value is a
                                       string, read literally (empty allowed)
+    {"mapping": {"names": "<regex>",  a table mapping names to bounds: each
+                 "reserved": [n, ...], name matches the regex whole, is no
+                 "distinct":           `reserved` name in any case, and no two
+                   "lowercased",       names are equal once lowercased; each
+                 "values": B}}         value is of the bounds form B
+    {"bounds": {"keys": [lo, hi],     a table holding at least one of `lo`
+                "items": F}}           and `hi` and no other key, each of the
+                                      `items` form F; with both present, the
+                                      value of `lo` is at most that of `hi`
 
 A path value is judged against the path fixture (`write_path_fixture`): the
 files and directories it lays down are the ones that exist. Every path form
@@ -91,7 +103,13 @@ one of the listed fields is declared, a list only when non-empty, so a table
 declaring none of them is refused naming each). A sub-table with `array` (`"boards"`) is an array
 of tables: written `[[<table>.<name>.<array>]]` once per element, each
 element holding the sub-table's `fields`; `closed` closes each element, and
-the table is declared empty when it holds no element.
+the table is declared empty when it holds no element. An array sub-table
+may also carry `table_fields` (`{<field>: field descriptor}`): the fields
+the sub-table itself holds beside its array, written in
+`[<table>.<name>]`; `closed` closes the sub-table itself to its array and
+those fields. An element's field whose value is a table (a mapping form) is
+written as a sub-table of that element, `[<table>.<name>.<array>.<field>]`,
+right after the element's other fields.
 
 An entry's `framework` field may carry `retired` (`{<value>: {table,
 trait}}`): a framework the stack no longer reads from `[targets]`, still
@@ -146,6 +164,9 @@ NETLIST_SOURCE = (CLIENT_SOURCE_DIR.parent / "tests" / "fixtures" / "skidl-netli
 # that each exists and its suffix).
 FIXTURE_KICAD_PCB = "kicad/main.kicad_pcb"
 FIXTURE_KICAD_SCH = "kicad/main.kicad_sch"
+# An ngspice deck (a placeholder body: a reader judges only that it exists
+# and its suffix).
+FIXTURE_CIR = "sim/rc.cir"
 MISSING_PATH = "tests/absent/test_absent.py"
 NOT_A_PATH = 7
 # The positive numbers a number form is sampled with (an integer and a
@@ -153,6 +174,16 @@ NOT_A_PATH = 7
 # numeric string and a boolean.
 SAMPLE_NUMBERS = (20, 13.5)
 WRONG_NUMBERS = (0, -5, -0.5, "20", True, float("inf"), float("nan"))
+# The numbers a finite-number form is sampled with (any sign, an integer or
+# a float, zero among them), and the values it refuses: a numeric string, a
+# boolean, each infinity and NaN.
+SAMPLE_FINITE_NUMBERS = (20, 13.5, 0, -5, -0.5, 2.5e-3)
+WRONG_FINITE_NUMBERS = ("20", True, False, float("inf"), float("-inf"), float("nan"))
+# The measurement names a bounds mapping is sampled under, and the names it
+# refuses besides each `reserved` name in three cases: one holding a space,
+# one holding a tab and one holding `=`.
+SAMPLE_MEAS_NAMES = ("vmax", "trise")
+WRONG_MEAS_NAMES = ("v out", "v\tout", "v=out")
 # The name a mapping form is sampled under (one no form protects), the value
 # it is given, and the literal values a mapping must keep as declared.
 SAMPLE_ENV_NAME = "KICAD8_SYMBOL_DIR"
@@ -169,13 +200,15 @@ WRONG_ENV_VALUES = (8, True, {"dir": SAMPLE_ENV_VALUE}, [SAMPLE_ENV_VALUE])
 _FIXTURE_EXISTING = frozenset({"tests", FIXTURE_DIR, FIXTURE_FILE, "tools",
                                FIXTURE_EXECUTABLE, "layout", FIXTURE_PERF,
                                FIXTURE_NET, "kicad", FIXTURE_KICAD_PCB,
-                               FIXTURE_KICAD_SCH})
+                               FIXTURE_KICAD_SCH, "sim", FIXTURE_CIR})
 _FIXTURE_EXECUTABLES = frozenset({FIXTURE_EXECUTABLE})
 _FIXTURE_FILES = frozenset({FIXTURE_FILE, FIXTURE_EXECUTABLE, FIXTURE_PERF,
-                            FIXTURE_NET, FIXTURE_KICAD_PCB, FIXTURE_KICAD_SCH})
+                            FIXTURE_NET, FIXTURE_KICAD_PCB, FIXTURE_KICAD_SCH,
+                            FIXTURE_CIR})
 # The files a file form's samples and wrong values are drawn from.
 _FIXTURE_FILE_CANDIDATES = (FIXTURE_FILE, FIXTURE_EXECUTABLE, FIXTURE_PERF,
-                            FIXTURE_NET, FIXTURE_KICAD_PCB, FIXTURE_KICAD_SCH)
+                            FIXTURE_NET, FIXTURE_KICAD_PCB, FIXTURE_KICAD_SCH,
+                            FIXTURE_CIR)
 
 # The key each `[targets]` reader is driven under.
 READER_KEYS = {"rust": "ci", "arduino": "tests/native/unit", "maven": "e2e",
@@ -323,8 +356,8 @@ def write_targets_entries(project_dir, entries):
 def write_path_fixture(project_dir):
     """Lay down the path fixture under `project_dir`: a test directory, a
     test file in it (not executable), an executable file, a `.perf`
-    document (never its results directory), a `.net` netlist beside it, and
-    a KiCad `.kicad_pcb` and `.kicad_sch`."""
+    document (never its results directory), a `.net` netlist beside it, a
+    KiCad `.kicad_pcb` and `.kicad_sch`, and an ngspice `.cir` deck."""
     Path(project_dir, FIXTURE_DIR).mkdir(parents=True, exist_ok=True)
     test_file = Path(project_dir, FIXTURE_FILE)
     test_file.write_text(f"def {FIXTURE_NODE}():\n    pass\n", encoding="utf-8")
@@ -341,6 +374,9 @@ def write_path_fixture(project_dir):
         placeholder = Path(project_dir, kicad_file)
         placeholder.parent.mkdir(parents=True, exist_ok=True)
         placeholder.write_text("(kicad placeholder)\n", encoding="utf-8")
+    deck = Path(project_dir, FIXTURE_CIR)
+    deck.parent.mkdir(parents=True, exist_ok=True)
+    deck.write_text("* placeholder deck\n.end\n", encoding="utf-8")
 
 
 # --------------------------------------------------------------------------- #
@@ -431,10 +467,16 @@ def values_ok(values, value):
     if "path" in values:
         return _path_ok(values["path"], value)
     if "number" in values:
-        return (_is_number(value) and math.isfinite(value)
-                and value > values["number"]["above"])
+        form = values["number"]
+        if not (_is_number(value) and math.isfinite(value)):
+            return False
+        if form.get("finite") is True and "above" not in form:
+            return True
+        return value > form["above"]
     if "mapping" in values:
         return _mapping_ok(values["mapping"], value)
+    if "bounds" in values:
+        return _bounds_ok(values["bounds"], value)
     raise AssertionError(f"no entry-level check for values {values!r}")
 
 
@@ -454,22 +496,49 @@ def protected_sample(pattern):
 
 
 def _mapping_ok(form, value):
-    """Whether `value` is a table of names to strings the mapping form
-    allows: each name matches `names` whole and no `protected` pattern, and
-    each value is a string."""
-    if form.get("values") != "string":
-        raise AssertionError(f"no check for the mapping's values {form.get('values')!r}")
+    """Whether `value` is a table the mapping form allows: each name matches
+    `names` whole, no `protected` pattern and no `reserved` name in any
+    case; with `distinct: "lowercased"` no two names are equal once
+    lowercased; each value is a string (`values: "string"`) or of the
+    `values` form (a bounds form)."""
+    items = form.get("values")
+    if items != "string" and not (isinstance(items, dict) and "bounds" in items):
+        raise AssertionError(f"no check for the mapping's values {items!r}")
     if not isinstance(value, dict):
         return False
     names = re.compile(form["names"])
+    reserved = {n.lower() for n in form.get("reserved") or ()}
     for name, item in value.items():
         if not (isinstance(name, str) and names.fullmatch(name)):
             return False
         if any(protected_name(p, name) for p in form.get("protected") or ()):
             return False
-        if not isinstance(item, str):
+        if name.lower() in reserved:
+            return False
+        if items == "string":
+            if not isinstance(item, str):
+                return False
+        elif not values_ok(items, item):
+            return False
+    if form.get("distinct") == "lowercased":
+        lowered = [name.lower() for name in value]
+        if len(set(lowered)) != len(lowered):
             return False
     return True
+
+
+def _bounds_ok(form, value):
+    """Whether `value` is a bounds table the form allows: at least one of its
+    two `keys` and no other key, each value of the `items` form, and, both
+    present, the first at most the second."""
+    low, high = form["keys"]
+    if not isinstance(value, dict) or not value:
+        return False
+    if set(value) - {low, high}:
+        return False
+    if not all(values_ok(form["items"], item) for item in value.values()):
+        return False
+    return not (low in value and high in value and value[low] > value[high])
 
 
 def _is_number(value):
@@ -657,12 +726,43 @@ def values_samples(values, project_dir=None) -> list[Any]:
         node = [f"{FIXTURE_FILE}{separator}{FIXTURE_NODE}"] if separator else []
         relative = [FIXTURE_FILE, FIXTURE_DIR] + node
         return relative + _inside(project_dir, *relative)
+    if "number" in values and values["number"].get("finite") is True:
+        return list(SAMPLE_FINITE_NUMBERS)
     if "number" in values:
         return list(SAMPLE_NUMBERS)
+    if "mapping" in values and isinstance(values["mapping"].get("values"), dict):
+        return _bounds_mapping_samples(values["mapping"])
     if "mapping" in values:
         return [{SAMPLE_ENV_NAME: SAMPLE_ENV_VALUE}, {SAMPLE_ENV_NAME: ""},
                 dict(LITERAL_ENV_VALUES), {}]
+    if "bounds" in values:
+        return _bounds_samples(values["bounds"])
     raise AssertionError(f"no sample for values {values!r}")
+
+
+def _bounds_samples(form):
+    """Bounds tables the form allows: each side alone at each sample of its
+    `items` form, both sides at two samples in order, and both sides equal."""
+    low, high = form["keys"]
+    numbers = sorted(values_samples(form["items"]))
+    found = [{low: n} for n in numbers] + [{high: n} for n in numbers]
+    found.append({low: numbers[0], high: numbers[-1]})
+    found.append({low: numbers[1], high: numbers[2]})
+    found.append({low: numbers[0], high: numbers[0]})
+    return found
+
+
+def _bounds_mapping_samples(form):
+    """Mappings of names to bounds the form allows: an empty one, the first
+    sample name at each bounds sample, two names together, and a name in
+    mixed case alone."""
+    bounds = values_samples(form["values"])
+    first, second = SAMPLE_MEAS_NAMES
+    found = [{}]
+    found += [{first: bound} for bound in bounds]
+    found.append({first: bounds[0], second: bounds[-1]})
+    found.append({first.upper(): bounds[0]})
+    return found
 
 
 def wrong_values(desc, project_dir=None):
@@ -719,8 +819,14 @@ def values_wrong(values, project_dir=None):
     if "path" in values and values["path"].get("is") == "directory":
         return ([FIXTURE_FILE, *_inside(project_dir, FIXTURE_FILE), str(PERFBOARD_DOCUMENT),
                  NOT_A_PATH])
+    if "number" in values and values["number"].get("finite") is True:
+        return list(WRONG_FINITE_NUMBERS)
     if "number" in values:
         return list(WRONG_NUMBERS)
+    if "mapping" in values and isinstance(values["mapping"].get("values"), dict):
+        return _bounds_mapping_wrong(values["mapping"])
+    if "bounds" in values:
+        return _bounds_wrong(values["bounds"])
     if "mapping" in values:
         form = values["mapping"]
         return ([WRONG_VALUE, [SAMPLE_ENV_NAME], 7]
@@ -733,6 +839,38 @@ def values_wrong(values, project_dir=None):
         node = [f"{MISSING_PATH}{separator}{FIXTURE_NODE}"] if separator else []
         return [MISSING_PATH] + node + [NOT_A_PATH] + _inside(project_dir, MISSING_PATH, *node)
     return [WRONG_VALUE]
+
+
+def _bounds_wrong(form):
+    """Values a bounds form refuses: a value that is not a table, an empty
+    table (neither side), each side at each wrong value of its `items` form,
+    the first side above the second, and a key it does not list, alone and
+    beside a side."""
+    low, high = form["keys"]
+    wrong_items = values_wrong(form["items"])
+    numbers = sorted(values_samples(form["items"]))
+    found: list[Any] = [WRONG_VALUE, 7, {}]
+    found += [{low: w} for w in wrong_items] + [{high: w} for w in wrong_items]
+    found.append({low: numbers[-1], high: numbers[0]})
+    found += [{UNLISTED_KEY: numbers[0]}, {low: numbers[0], UNLISTED_KEY: numbers[-1]}]
+    return found
+
+
+def _bounds_mapping_wrong(form):
+    """Values a mapping of names to bounds refuses: a value that is not a
+    table, a sample name at each wrong bound, each `reserved` name in its
+    own, upper and capitalised case, each wrong name, and (with `distinct:
+    "lowercased"`) two names equal once lowercased."""
+    bound = values_samples(form["values"])[0]
+    first = SAMPLE_MEAS_NAMES[0]
+    found: list[Any] = [WRONG_VALUE, [first], 7]
+    found += [{first: w} for w in values_wrong(form["values"])]
+    for name in form.get("reserved") or ():
+        found += [{case: bound} for case in (name, name.upper(), name.capitalize())]
+    found += [{name: bound} for name in WRONG_MEAS_NAMES]
+    if form.get("distinct") == "lowercased":
+        found.append({first: bound, first.capitalize(): bound})
+    return found
 
 
 def complete_value(desc):
@@ -897,7 +1035,7 @@ def capability_map(stack_table):
 def vocabulary_words(capabilities):
     """How a refusal names a capability map's vocabulary: each capability
     followed by its tools in brackets, in the map's order, joined by `, `
-    (`netlist (skidl), layout (perfboard)`)."""
+    (`netlist (skidl), layout (perfboard), drc (kicad), sim (ngspice)`)."""
     return ", ".join(f"{capability} ({', '.join(tools)})"
                      for capability, tools in capabilities.items())
 
@@ -995,6 +1133,18 @@ def accepted_keys(desc):
     return [*desc.get("fields", {}), *desc.get("tables", {})]
 
 
+def table_keys(desc):
+    """The keys an array sub-table itself accepts (not its elements): its
+    array, then its `table_fields`."""
+    return [desc["array"], *(desc.get("table_fields") or {})]
+
+
+def table_fields(desc):
+    """The fields an array sub-table itself holds beside its array, by name
+    ({} when it states none)."""
+    return dict(desc.get("table_fields") or {})
+
+
 def retired_fields(stack_table):
     """`{field: {table, field, trait}}`: the fields a stack table no longer
     reads, each with its new home and the trait that names it."""
@@ -1019,7 +1169,9 @@ def stack_table_toml(stack_table, own=None, tables=None):
     value}) and each of `tables` ({sub-table name: {key: value}}) as
     `[<table>.<name>]`; a sub-table at {} is declared empty. A value that is
     a non-empty list of tables is written as an array of tables, one
-    `[[<table>.<name>.<key>]]` per element."""
+    `[[<table>.<name>.<key>]]` per element; an element's value that is a
+    table is written as that element's sub-table,
+    `[<table>.<name>.<key>.<field>]`, after its other fields."""
     lines = []
     if own:
         lines.append(table_words(stack_table))
@@ -1035,6 +1187,12 @@ def stack_table_toml(stack_table, own=None, tables=None):
         for key, elements in arrays.items():
             for element in elements:
                 lines.append("[" + table_words(stack_table, name, key) + "]")
-                lines += [f"{toml_key(k)} = {toml_value(v)}" for k, v in element.items()]
+                lines += [f"{toml_key(k)} = {toml_value(v)}" for k, v in element.items()
+                          if not isinstance(v, dict)]
                 lines.append("")
+                for field, sub in element.items():
+                    if isinstance(sub, dict):
+                        lines.append(table_words(stack_table, name, key, field))
+                        lines += [f"{toml_key(k)} = {toml_value(v)}" for k, v in sub.items()]
+                        lines.append("")
     return "\n".join(lines)

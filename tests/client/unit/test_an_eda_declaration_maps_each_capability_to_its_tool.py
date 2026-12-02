@@ -2,7 +2,7 @@
 settings in its own table, and eda's reader refuses what it does not honour.
 
 - `[eda.traits]` maps a capability to its tool; `netlist = "skidl"` and
-  `layout = "perfboard"` are read. An unknown capability (`sim`, `foo`,
+  `layout = "perfboard"` are read. An unknown capability (`thermal`, `foo`,
   and a key such as `headless`) and an unknown tool (`netlist = "kicad"`,
   `layout = "kicad"`) are refused naming the vocabulary,
   `netlist (skidl), layout (perfboard), drc (kicad)`.
@@ -121,8 +121,8 @@ class AnUnknownCapabilityOrToolIsRefusedTest(_EdaDeclarationRead):
     not list is refused naming it; a tool its capability does not list is
     refused naming the tool. Each names the vocabulary."""
 
-    def test_sim_and_foo_are_each_refused_naming_the_capability_and_the_vocabulary(self):
-        for capability, tool in (("sim", "ngspice"), ("foo", "skidl")):
+    def test_thermal_and_foo_are_each_refused_naming_the_capability_and_the_vocabulary(self):
+        for capability, tool in (("thermal", "elmer"), ("foo", "skidl")):
             text = f'{NETLIST_SKIDL}{capability} = "{tool}"\n\n{SKIDL_SCRIPTS}'
             with self.subTest(capability=capability):
                 detail, words = self.refused(text)

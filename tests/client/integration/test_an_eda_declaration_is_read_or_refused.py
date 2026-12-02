@@ -587,8 +587,8 @@ class AnEdaTableTheClientDoesNotHonourIsRefusedTest(_ErcDeclaration):
                          f"refused before any POST; {why}; {diagnostics(result)}")
 
     def test_an_unknown_capability_is_refused_naming_the_vocabulary(self):
-        self.refused(f'{NETLIST_SKIDL}sim = "ngspice"\n\n[eda.skidl]\nscripts = ["{ERC_SCRIPT}"]\n',
-                     "[eda.traits] sim", "netlist (skidl)", why="sim is no capability")
+        self.refused(f'{NETLIST_SKIDL}thermal = "elmer"\n\n[eda.skidl]\nscripts = ["{ERC_SCRIPT}"]\n',
+                     "[eda.traits] thermal", "netlist (skidl)", why="thermal is no capability")
 
     def test_netlist_skidl_without_a_skidl_table_is_refused_naming_its_scripts(self):
         self.refused(NETLIST_SKIDL, "[eda.skidl] scripts",
@@ -922,6 +922,117 @@ class ALayoutDeclarationTheClientDoesNotHonourIsRefusedTest(_PerfboardDeclaratio
                      f'document = "{PERF_DOCUMENT}"\nresults = "{PERF_RESULTS}"\n',
                      "module/layout", "eda-perfboard", PERFBOARD_TABLE, LAYOUT_TRAIT,
                      why="an eda-perfboard target is retired")
+
+
+# The ngspice deck a test's `[[eda.ngspice.decks]]` names, relative to the
+# project dir, and the text it holds (never run: every declaration here is
+# refused before anything runs).
+NGSPICE_DECK = "sim/rc.cir"
+NGSPICE_DECK_TEXT = "* rc\nV1 in 0 5\nR1 in out 1k\nC1 out 0 1u\n.tran 10u 5m\n.end\n"
+#: The entry a deck over `sim/rc.cir` declares, how crucible.toml writes one
+#: deck, the trait that maps the simulation to ngspice and how a refusal
+#: names it, and the vocabulary a refusal names.
+NGSPICE_KEY = "integration/sim/rc"
+NGSPICE_DECKS = "[[eda.ngspice.decks]]"
+SIM_NGSPICE = '[eda.traits]\nsim = "ngspice"\n'
+SIM_TRAIT = 'sim = "ngspice"'
+VOCABULARY_WITH_SIM = "netlist (skidl), layout (perfboard), drc (kicad), sim (ngspice)"
+
+
+def deck(path: str = NGSPICE_DECK, meas: str | None = None, **extra):
+    """One `[[eda.ngspice.decks]]` table naming `path`; each of `extra` is
+    added as `name = <TOML value>`, and `meas`, when given, is written as the
+    deck's `[eda.ngspice.decks.meas]` sub-table body."""
+    lines = [NGSPICE_DECKS, f"deck = {json.dumps(path)}"]
+    lines += [f"{name} = {value}" for name, value in extra.items()]
+    if meas is not None:
+        lines += ["", "[eda.ngspice.decks.meas]", meas]
+    return "\n".join(lines) + "\n"
+
+
+class AnNgspiceDeclarationTheClientDoesNotHonourIsRefusedTest(_Declaration):
+    """`sim = "ngspice"` and `[[eda.ngspice.decks]]` that do not agree, a
+    closed ngspice table holding a key it does not list, a deck that is not
+    an existing `.cir` file, a bound or a measurement name the reader does
+    not honour, two decks that collide, a deck key equal to a `[targets]`
+    key, a protected `env` name and an unknown capability are each refused
+    through the `unit` tier verb before any POST, with the shared
+    declaration stop naming the file and what it refuses."""
+
+    def setUp(self):
+        super().setUp()
+        self.project.write(NGSPICE_DECK, NGSPICE_DECK_TEXT)
+
+    def refused(self, text, *named, why):
+        self.project.declare(text)
+        result = self.drive("unit")
+        words = self.assert_declaration_refused(result, self.project.toml,
+                                                verb="unit", why=why)
+        words = words.replace("`", "")
+        for name in named:
+            self.assertIn(name, words, f"the refusal names {name!r}; {diagnostics(result)}")
+        self.assertEqual(self.project.posts(), [],
+                         f"refused before any POST; {why}; {diagnostics(result)}")
+
+    def test_sim_ngspice_with_no_ngspice_table_is_refused_naming_the_decks(self):
+        self.refused(SIM_NGSPICE, NGSPICE_DECKS, why="sim = ngspice names no deck")
+
+    def test_decks_with_no_sim_trait_are_refused_naming_the_trait_to_add(self):
+        self.refused(deck(), "eda.ngspice", "[eda.traits]", SIM_TRAIT,
+                     why="no trait names the decks")
+
+    def test_an_empty_decks_list_is_refused_naming_the_decks(self):
+        self.refused(f"{SIM_NGSPICE}\n[eda.ngspice]\ndecks = []\n", NGSPICE_DECKS,
+                     why="decks is an empty list")
+
+    def test_an_unknown_key_in_a_deck_is_refused_naming_deck_and_meas(self):
+        stray = deck(tier='"module"')
+        self.refused(f"{SIM_NGSPICE}\n{stray}", "eda.ngspice.decks", "tier",
+                     "meas", why="a deck lists no tier")
+
+    def test_a_deck_that_is_not_a_cir_file_is_refused_naming_the_deck_field(self):
+        self.project.write("sim/rc.sp", NGSPICE_DECK_TEXT)
+        spice = deck("sim/rc.sp")
+        self.refused(f"{SIM_NGSPICE}\n{spice}", f"{NGSPICE_DECKS} deck",
+                     "sim/rc.sp", why="sim/rc.sp is not .cir")
+
+    def test_a_bound_whose_min_is_above_its_max_is_refused_naming_it(self):
+        inverted = deck(meas="vout = { min = 3.8, max = 3.5 }")
+        self.refused(f"{SIM_NGSPICE}\n{inverted}",
+                     "eda.ngspice.decks", "vout", why="vout's min is above its max")
+
+    def test_a_measurement_named_runs_is_refused_naming_it(self):
+        runs = deck(meas="RUNS = { max = 1 }")
+        self.refused(f"{SIM_NGSPICE}\n{runs}",
+                     "eda.ngspice.decks", "RUNS", why="RUNS is the deck's own case")
+
+    def test_two_measurements_equal_once_lowercased_are_refused_naming_both(self):
+        twins = deck(meas="vmax = { max = 5 }\nVMax = { min = 1 }")
+        self.refused(f"{SIM_NGSPICE}\n{twins}",
+                     "eda.ngspice.decks", "vmax", "VMax",
+                     why="vmax and VMax are one name to ngspice")
+
+    def test_two_decks_sharing_a_stem_are_refused_naming_both(self):
+        first, second = "sim/top/rc.cir", "sim/bottom/rc.cir"
+        self.project.write(first, NGSPICE_DECK_TEXT)
+        self.project.write(second, NGSPICE_DECK_TEXT)
+        both = deck(first) + "\n" + deck(second)
+        self.refused(f"{SIM_NGSPICE}\n{both}", NGSPICE_DECKS,
+                     first, second, why="two decks share rc.cir's stem")
+
+    def test_a_deck_key_equal_to_a_targets_key_is_refused_naming_both(self):
+        self.refused(f'[targets."{NGSPICE_KEY}"]\nframework = "{FRAMEWORK}"\n'
+                     f'paths = ["tests/unit"]\n\n{SIM_NGSPICE}\n' + deck(),
+                     "[targets.", NGSPICE_KEY, NGSPICE_DECKS, NGSPICE_DECK,
+                     why="the deck's key is a [targets] key")
+
+    def test_a_protected_env_name_is_refused_naming_ngspice_env(self):
+        self.refused(f'{SIM_NGSPICE}\n[eda.ngspice]\nenv = {{ HOME = "/tmp" }}\n\n' + deck(),
+                     "[eda.ngspice] env", "HOME", why="HOME is protected")
+
+    def test_an_unknown_capability_names_sim_ngspice_after_drc_kicad(self):
+        self.refused('[eda.traits]\nthermal = "elmer"\n', "[eda.traits] thermal",
+                     VOCABULARY_WITH_SIM, why="thermal is no capability")
 
 
 if __name__ == "__main__":

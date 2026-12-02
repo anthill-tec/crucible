@@ -161,7 +161,7 @@ class AnotherDrcToolIsRefusedTest(_KicadDeclarationRead):
                 self.assertIn(VOCABULARY, words)
 
     def test_an_unknown_capability_names_the_vocabulary_with_drc(self):
-        _detail, words = self.refused('[eda.traits]\nsim = "ngspice"\n')
+        _detail, words = self.refused('[eda.traits]\nthermal = "elmer"\n')
         self.assertIn(VOCABULARY, words)
 
 

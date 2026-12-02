@@ -72,6 +72,14 @@ VERSION_BEFORE_THE_TOOL_ENV = 9
 # had, but a reader of the earlier version would not know an eda project may
 # declare it, so it is one more.
 VERSION_BEFORE_THE_SKIDL_NETLISTS = 10
+# The schema's `version` before the capability map named `sim` -> `ngspice`
+# and its tool table `[eda.ngspice]` (an array of decks, each a `.cir` deck
+# and its measurements' bounds, beside the table's own `env`), in forms the
+# schema did not have (a finite number of any sign, a mapping of names to
+# bounds, a bounds table, a sub-table inside an array element, and fields an
+# array table holds beside its array). A reader of the earlier version meets
+# forms it does not know, so it is one more.
+VERSION_BEFORE_THE_NGSPICE_DECKS = 11
 # What a tool table's `env` allows: a table of names to strings, each name
 # matching the pattern and none of the protected names or patterns (a `*`
 # ends a prefix), each value a string.
@@ -91,10 +99,24 @@ EDA_SKIDL_SCRIPTS_VALUES = {"list": {"min": 1,
 # an existing `.net` file (relative to the project dir, or absolute).
 EDA_SKIDL_NETLISTS_VALUES = {"list": {"min": 1,
                                       "items": {"path": {"is": "file", "suffix": ".net"}}}}
-# The capability map: `netlist` names SKiDL and `layout` Perfboard Studio,
-# each with its own table.
-EDA_CAPABILITIES = {"netlist", "layout", "drc"}
-EDA_MAP = {"netlist": ["skidl"], "layout": ["perfboard"], "drc": ["kicad"]}
+# The capability map: `netlist` names SKiDL, `layout` Perfboard Studio, `drc`
+# KiCad and `sim` ngspice, each with its own table.
+EDA_CAPABILITIES = {"netlist", "layout", "drc", "sim"}
+EDA_MAP = {"netlist": ["skidl"], "layout": ["perfboard"], "drc": ["kicad"],
+           "sim": ["ngspice"]}
+# What a deck (`[[eda.ngspice.decks]]`) holds: its `.cir` deck, and its
+# measurements' bounds -- a mapping of names (no whitespace, no `=`, never
+# `runs` in any case, none equal to another once lowercased) to a bounds
+# table of `min` and `max`, each a finite number of any sign.
+FINITE_NUMBER_FORM = {"number": {"finite": True}}
+NGSPICE_DECK_VALUES = {
+    "deck": {"path": {"is": "file", "suffix": ".cir"}},
+    "meas": {"mapping": {"names": "[^\\s=]+",
+                         "reserved": ["runs"],
+                         "distinct": "lowercased",
+                         "values": {"bounds": {"keys": ["min", "max"],
+                                               "items": FINITE_NUMBER_FORM}}}},
+}
 # What each `[eda.kicad]` list's items are: a path naming an existing file
 # with the field's KiCad suffix (relative to the project dir, or absolute).
 EDA_KICAD_ITEMS = {"pcb": {"path": {"is": "file", "suffix": ".kicad_pcb"}},
@@ -195,8 +217,25 @@ class TheSchemaIsAVersionedPlainDescriptorTest(_SchemaCase):
         self.assertIs(type(version), int, f"version is {version!r}, not an integer")
         self.assertGreater(int(str(version)), VERSION_BEFORE_THE_TOOL_ENV)
 
-    def test_the_version_is_one_more_since_the_skidl_table_took_its_netlists(self):
-        self.assertEqual(self.schema.get("version"), VERSION_BEFORE_THE_SKIDL_NETLISTS + 1)
+    def test_the_version_is_past_the_one_before_the_skidl_table_took_its_netlists(self):
+        version = self.schema.get("version")
+        self.assertIs(type(version), int, f"version is {version!r}, not an integer")
+        self.assertGreater(int(str(version)), VERSION_BEFORE_THE_SKIDL_NETLISTS)
+
+    def test_the_version_is_one_more_since_the_map_named_sim_and_its_ngspice_table(self):
+        self.assertEqual(self.schema.get("version"), VERSION_BEFORE_THE_NGSPICE_DECKS + 1)
+
+    def test_the_description_states_the_finite_number_bounds_and_array_table_fields_forms(self):
+        description = str(self.schema.get("description", ""))
+        for form in ('{"number": {"finite": true}}', '{"bounds": {"keys": '):
+            with self.subTest(form=form):
+                self.assertIn(form, description,
+                              f"the description does not state the form {form}")
+        for word in ("finite", "bounds", "keys", "reserved", "distinct", "lowercased",
+                     "table_fields"):
+            with self.subTest(word=word):
+                self.assertTrue(f'"{word}"' in description or f"`{word}`" in description,
+                                f"the description does not name the form `{word}`")
 
     def test_the_description_states_the_mapping_of_names_to_strings(self):
         description = str(self.schema.get("description", ""))
@@ -337,6 +376,7 @@ class EachStacksFieldsAreStatedExactlyTest(_SchemaCase):
                 walk(f"{stack}.table", table["fields"])
                 for name, sub in (table.get("tables") or {}).items():
                     walk(f"{stack}.table.{name}", sub.get("fields") or {})
+                    walk(f"{stack}.table.{name}.table_fields", sub.get("table_fields") or {})
 
     def test_bun_fields_and_their_values(self):
         fields = self.entry("bun")["fields"]
@@ -561,18 +601,44 @@ class EachStackTableIsStatedTest(_SchemaCase):
         self.assertIsInstance(tables, dict, "the eda table states no `tables`")
         return tables or {}
 
-    def test_eda_is_a_closed_table_holding_the_traits_skidl_perfboard_and_kicad_tables(self):
+    def test_eda_is_a_closed_table_holding_the_traits_skidl_perfboard_kicad_and_ngspice_tables(self):
         table = self.stacks["eda"]["stack_table"]
         self.assertIs(table.get("closed"), True, "the eda table is not closed")
         tables = self.eda_tables()
-        self.assertEqual(set(tables), {"traits", "skidl", "perfboard", "kicad"},
+        self.assertEqual(set(tables), {"traits", "skidl", "perfboard", "kicad", "ngspice"},
                          f"the eda table's own tables are {sorted(tables)!r}")
 
-    def test_eda_traits_maps_netlist_to_skidl_layout_to_perfboard_and_drc_to_kicad(self):
+    def test_eda_traits_maps_netlist_layout_drc_and_sim_each_to_its_tool(self):
         traits = self.eda_tables().get("traits") or {}
         self.assertEqual(traits.get("map"), EDA_MAP, f"traits={traits!r}")
-        self.assertEqual(list(traits.get("map") or {}), ["netlist", "layout", "drc"],
-                         "the vocabulary is stated netlist first, then layout, then drc")
+        self.assertEqual(list(traits.get("map") or {}), ["netlist", "layout", "drc", "sim"],
+                         "the vocabulary is stated netlist, layout, drc, then sim")
+
+    def test_eda_ngspice_is_an_array_of_decks_named_by_sim_ngspice_beside_its_env(self):
+        ngspice = self.eda_tables().get("ngspice") or {}
+        self.assertEqual(ngspice.get("named_by"), {"sim": "ngspice"}, f"ngspice={ngspice!r}")
+        self.assertEqual(ngspice.get("array"), "decks", f"ngspice={ngspice!r}")
+        self.assertIs(ngspice.get("closed"), True, f"ngspice={ngspice!r}")
+        self.assertIsInstance(ngspice.get("description"), str)
+        fields = ngspice.get("fields") or {}
+        self.assertEqual(list(fields), list(NGSPICE_DECK_VALUES))
+        for name, values in NGSPICE_DECK_VALUES.items():
+            with self.subTest(field=name):
+                desc = fields.get(name) or {}
+                self.assertEqual(desc.get("values"), values)
+                self.assertIn("default", desc, f"`{name}` states its default")
+                self.assertIsNone(desc.get("default"))
+                # A deck needs its deck; its bounds are optional.
+                self.assertIs(desc.get("required"), name == "deck")
+                self.assertIsInstance(desc.get("description"), str)
+        own = ngspice.get("table_fields") or {}
+        self.assertEqual(list(own), ["env"], f"[eda.ngspice] itself holds env; {ngspice!r}")
+        env = own.get("env") or {}
+        self.assertEqual(env.get("values"), EDA_TOOL_ENV_VALUES, f"{env!r}")
+        self.assertIn("default", env, "`env` states its default")
+        self.assertIsNone(env.get("default"))
+        self.assertIs(env.get("required"), False, f"{env!r}")
+        self.assertIsInstance(env.get("description"), str)
 
     def test_eda_kicad_is_named_by_drc_kicad_closed_and_holds_pcb_and_sch(self):
         kicad = self.eda_tables().get("kicad") or {}
