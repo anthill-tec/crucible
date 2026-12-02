@@ -4656,7 +4656,7 @@
     // marker is one fact about the whole zone (`focusedReleaseView`'s
     // view-level answer), so a box states it only when the row it names is one
     // of the box's own, and every other box states none.
-    const RoadmapFlowWave = (box, nextCr) =>
+    const RoadmapFlowWave = (box, nextCr, version) =>
       box.wave === null
         ? // AC18a — the loose group takes AC8's ROW ARRANGEMENT (a column, by
           // stylesheet) but NOT the trim: it renders no header, so it has
@@ -4687,6 +4687,11 @@
               // is actually running (CR-078 AC24), so the second channel here
               // is the border only.
               "data-active": box.active === true ? "true" : "false",
+              // What the box measured and how many scheduled rows its room
+              // dealt, as zone 1's strip publishes its own measured window.
+              "data-room-height": () => String(roadmapFlowMetrics.val.room),
+              "data-row-pitch": () => String(roadmapFlowMetrics.val.rowPitch),
+              "data-row-budget": () => String(roadmapWaveDeal(box, version).budget),
               class: "app-flow-wave",
             },
             // §S2/AC2/AC3 — the header states both facts the design's
@@ -4756,12 +4761,19 @@
                   `${box.mergedCount} merged ✓ · awaiting the tag`,
                 )
               : null,
-            // §S5 — the body draws what the box SHOWS: the top of the
-            // scheduled queue union every running member
-            // (`focusedReleaseView`'s `rows`), never the whole inventory —
-            // zone 3's table is the detail surface. The header above still
-            // states whole membership, so the two facts stay distinct.
-            div(
+            // The body draws what the box's MEASURED room holds: every running
+            // member and the scheduled rows `dealWaveRows` deals evenly across
+            // the lanes, never the whole inventory — zone 3's table is the
+            // detail surface. The header above still states whole membership,
+            // so the two facts stay distinct. It is the box's only binding on
+            // the measurement, so a changed room re-renders the body alone;
+            // an unmeasured box draws its lane labels and no row and no
+            // pointer.
+            () => {
+              const deal = roadmapWaveDeal(box, version);
+              const drawn = new Set(deal.rows);
+              const isDrawn = (entry) => drawn.has(entry);
+              return div(
               { class: "app-flow-wave-body" },
               // CR-CRU-085 §S2/AC1/AC5 — the SWIMLANES, when the box
               // publishes any: design §4's `div.lanes` grid of `label cell ·
@@ -4794,7 +4806,9 @@
                           "data-track": lane.track,
                           class: "app-flow-wave-lane",
                         },
-                        lane.rows.map((entry) => RoadmapFlowNode(entry, nextCr === entry.cr)),
+                        lane.rows
+                          .filter(isDrawn)
+                          .map((entry) => RoadmapFlowNode(entry, nextCr === entry.cr)),
                       ),
                     ]),
                   )
@@ -4812,22 +4826,25 @@
               // multi-track project an untracked row here carries the
               // `no track` marker (`box.untrackedRows`); a solo project
               // publishes none, so its rows draw exactly as before.
-              box.soloRows.map((entry) =>
-                RoadmapFlowNode(entry, nextCr === entry.cr, box.untrackedRows.includes(entry)),
-              ),
+              box.soloRows
+                .filter(isDrawn)
+                .map((entry) =>
+                  RoadmapFlowNode(entry, nextCr === entry.cr, box.untrackedRows.includes(entry)),
+                ),
               // §S5.4/AC16 — a static POINTER at that detail surface, and by
               // §S8 deliberately NOT a node: no `roadmap-node` test id, no
               // `data-cr`, no `data-status`, no `data-drill-source` and no
               // click handler, so nothing selects it, drills it, or counts it
               // as a CR. It states the SCHEDULED remainder and renders only
               // when one exists — `+0 more` is the defect AC16 forbids.
-              box.hiddenCount > 0
+              deal.hiddenCount > 0
                 ? div(
                     { "data-testid": "roadmap-wave-more", class: "app-flow-wave-more" },
-                    `+${box.hiddenCount} more — see the table below`,
+                    `+${deal.hiddenCount} more — see the table below`,
                   )
                 : null,
-            ),
+              );
+            },
           );
 
     const RoadmapPackage = (pkg) =>
@@ -4943,7 +4960,7 @@
       // orphan terminals the old graph drew over an empty board are exactly
       // what it fails.
       if (view === null) return null;
-      return div(
+      const flow = div(
         {
           "data-testid": "roadmap-flow",
           "data-zone": "2",
@@ -4966,13 +4983,157 @@
               { class: "app-flow-waves" },
               // AC12b — the view's ONE `nextCr` is handed to every box, so the
               // marker lands on exactly one drawn row in the whole zone.
-              view.waves.map((box) => RoadmapFlowWave(box, view.nextCr)),
+              view.waves.map((box) => RoadmapFlowWave(box, view.nextCr, view.version)),
+              RoadmapFlowProbes(),
             ),
         RoadmapFlowConnector(),
         RoadmapFlowGate(view),
         RoadmapFlowConnector(),
         RoadmapFlowTerminal("end"),
       );
+      observeRoadmapFlow(flow);
+      return flow;
+    };
+
+    // The room and its pitches, realised by the stylesheet on hidden,
+    // out-of-flow probes: real row, lane and pointer chrome, so each measures
+    // what a box really spends. They sit in the wave stage, the only stage
+    // that deals rows, so the axis itself carries no extra piece.
+    const RoadmapFlowProbes = () =>
+        div(
+          { class: "app-flow-probes", "aria-hidden": "true" },
+          div({ "data-testid": "roadmap-flow-room", class: "app-flow-room-probe" }),
+          div(
+            { "data-testid": "roadmap-flow-row-ruler", class: "app-flow-row-ruler" },
+            div(
+              { class: "app-flow-node" },
+              span({ class: "app-flow-node-cr" }, "\u00a0"),
+              span({ class: "app-flow-node-status" }, "\u00a0"),
+            ),
+          ),
+          div(
+            { "data-testid": "roadmap-flow-lane-ruler", class: "app-flow-lane-ruler" },
+            div({ class: "app-flow-wave-lane" }),
+          ),
+          div(
+            { "data-testid": "roadmap-flow-more-ruler", class: "app-flow-more-ruler" },
+            div({ class: "app-flow-wave-more" }, "\u00a0"),
+          ),
+          // An EMPTY box under the real box's own rules: its height is the
+          // box's vertical padding plus border, which every box spends too.
+          div({ "data-testid": "roadmap-flow-box-ruler", class: "app-flow-wave app-flow-box-ruler" }),
+        );
+
+    // ── Zone 2's measured room ─────────────────────────────────────────────────────
+    //
+    // Zone 1's precedent: every input MEASURED (the room probe, the row, lane
+    // and pointer rulers, the empty box's own chrome, and each box's own head
+    // and lane labels), held
+    // OUTSIDE the render tree so a poll or SSE re-render draws from the last
+    // measurement instead of flashing an unmeasured box. `boxes` is keyed by
+    // release and wave; a box with no entry yet is unmeasured and draws no
+    // row.
+    const roadmapFlowMetrics = van.state({
+      room: 0,
+      rowPitch: 0,
+      laneChrome: 0,
+      pointerSlot: 0,
+      boxes: new Map(),
+    });
+
+    // The mounted zone's measurement listeners, or null — each mount retires
+    // the previous one's.
+    let roadmapFlowTeardown = null;
+
+    const roadmapWaveKey = (version, wave) => `${version}\u0000${wave}`;
+
+    const roadmapBoxHeight = (el) => {
+      if (el === null || el === undefined) return 0;
+      const height = el.getBoundingClientRect().height;
+      return typeof height === "number" && Number.isFinite(height) && height > 0 ? height : 0;
+    };
+
+    // ONE wave box's deal under the held measurement. Reading the state here
+    // is what binds the box's body and attributes to it.
+    const roadmapWaveDeal = (box, version) => {
+      const metrics = roadmapFlowMetrics.val;
+      const own = metrics.boxes.get(roadmapWaveKey(version, box.wave));
+      if (own === undefined) return { rows: [], hiddenCount: 0, budget: 0 };
+      return L.dealWaveRows(
+        { entries: box.entries, laneTracks: box.lanes.map((lane) => lane.track) },
+        {
+          room: metrics.room,
+          head: own.head,
+          rowPitch: metrics.rowPitch,
+          laneChrome: metrics.laneChrome,
+          laneMinHeight: own.laneMinHeight,
+          pointerSlot: metrics.pointerSlot,
+        },
+      );
+    };
+
+    const measureRoadmapFlow = (flow) => {
+      const probe = (testid) => roadmapBoxHeight(flow.querySelector(`[data-testid="${testid}"]`));
+      const now = roadmapFlowMetrics.val;
+      const next = {
+        room: probe("roadmap-flow-room"),
+        rowPitch: probe("roadmap-flow-row-ruler"),
+        laneChrome: probe("roadmap-flow-lane-ruler"),
+        pointerSlot: probe("roadmap-flow-more-ruler"),
+        boxes: now.boxes,
+      };
+      let changed =
+        now.room !== next.room ||
+        now.rowPitch !== next.rowPitch ||
+        now.laneChrome !== next.laneChrome ||
+        now.pointerSlot !== next.pointerSlot;
+      // The box's own padding and border, spent by every box on top of its
+      // header and roll-up.
+      const boxChrome = probe("roadmap-flow-box-ruler");
+      const version = flow.getAttribute("data-version") ?? "";
+      for (const el of flow.querySelectorAll('[data-testid="roadmap-wave"]')) {
+        const key = roadmapWaveKey(version, el.getAttribute("data-wave") ?? "");
+        const head =
+          boxChrome +
+          roadmapBoxHeight(el.querySelector('[data-testid="roadmap-wave-header"]')) +
+          roadmapBoxHeight(el.querySelector('[data-testid="roadmap-wave-rollup"]'));
+        const laneMinHeight = Math.max(
+          0,
+          ...Array.from(el.querySelectorAll('[data-testid="roadmap-wave-lane-label"]'), roadmapBoxHeight),
+        );
+        const held = next.boxes.get(key);
+        if (held === undefined || held.head !== head || held.laneMinHeight !== laneMinHeight) {
+          if (next.boxes === now.boxes) next.boxes = new Map(now.boxes);
+          next.boxes.set(key, { head, laneMinHeight });
+          changed = true;
+        }
+      }
+      // Guarded: an unchanged measurement must not notify, or every re-render
+      // would re-render itself.
+      if (changed) roadmapFlowMetrics.val = next;
+    };
+
+    const observeRoadmapFlow = (flow) => {
+      if (roadmapFlowTeardown !== null) roadmapFlowTeardown();
+      roadmapFlowTeardown = null;
+      const remeasure = () => {
+        if (flow.isConnected) measureRoadmapFlow(flow);
+      };
+      // The first pass waits for ATTACHMENT: a detached probe measures 0.
+      setTimeout(remeasure, 0);
+      const observer = typeof ResizeObserver === "function" ? new ResizeObserver(remeasure) : null;
+      if (observer !== null) {
+        // The room probe follows the viewport; the flow follows its boxes'
+        // heads (a roll-up appearing, a header wrapping).
+        observer.observe(flow);
+        const room = flow.querySelector('[data-testid="roadmap-flow-room"]');
+        if (room !== null) observer.observe(room);
+      }
+      window.addEventListener("resize", remeasure);
+      roadmapFlowTeardown = () => {
+        window.removeEventListener("resize", remeasure);
+        if (observer !== null) observer.disconnect();
+      };
     };
 
     // ── CR-CRU-078 §S2 — ZONE 1: the paged release strip ───────────────────

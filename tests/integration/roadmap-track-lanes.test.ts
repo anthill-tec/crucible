@@ -1534,11 +1534,11 @@ describe("CR-CRU-085 AC9/§S3 — in a laned wave, a member declaring NO track i
   test("the wave's whole-membership count is the un-laned render's, while its node total and `+N more` are each render's own deal in the same room", async () => {
     await mountApp({ queue: queueOf(MIXED_UNTRACKED) });
 
-    // Unlaned, the same room holds every row: the runner and all six
+    // Unlaned, the same room holds every row: the runner and all seven
     // scheduled members, so nothing is left to point at.
     const baseline = { count: countText(WAVE) };
     expect(nodeCrs(WAVE)).toEqual(drawnMembers(MIXED_UNTRACKED).map((entry) => entry.cr));
-    expect(nodeCrs(WAVE).length).toBe(7);
+    expect(nodeCrs(WAVE).length).toBe(8);
     expect(moreText(WAVE)).toBeNull();
     expect(baseline.count).toBe(String(MIXED.length));
     expect(laneEls(WAVE)).toEqual([]);
@@ -1554,7 +1554,7 @@ describe("CR-CRU-085 AC9/§S3 — in a laned wave, a member declaring NO track i
     );
     expect(nodeCrs(WAVE).length).toBe(6);
     expect(moreText(WAVE)).toBe(`+${hiddenCount(MIXED)} more — see the table below`);
-    expect(moreText(WAVE)).toBe("+1 more — see the table below");
+    expect(moreText(WAVE)).toBe("+2 more — see the table below");
     expect(waveEl(WAVE).querySelectorAll('[data-testid="roadmap-wave-more"]').length).toBe(1);
     expect(countText(WAVE)).toBe(baseline.count);
     expect(waveEl(WAVE).getAttribute("data-cr-count")).toBe(String(MIXED.length));

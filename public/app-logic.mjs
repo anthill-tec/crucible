@@ -1458,11 +1458,6 @@ export function roadmapTableColumns(entries, projectTracks) {
   return columns;
 }
 
-/** CR-CRU-096 §S5.2 — how many SCHEDULED rows a wave box draws by default.
- *  The approved artifact's `div.crs` holds exactly five (`.lavish/
- *  crucible-workflow-flowchart.html` §1) out of its wave's seven scheduled. */
-const ROADMAP_WAVE_ROWS = 5;
-
 /**
  * §S1 AC5 — the browser's ONE dead-CR rule, a state-based mirror of
  * `isDeadCr` in `src/types.ts` (this module cannot import `src/`, so it keeps
@@ -1729,29 +1724,23 @@ export function focusedReleaseView(gate, releases, entries) {
   // group (and AC9b's lifecycle badge there) only while it is `IN_PROGRESS`;
   // otherwise it never entered `entries` (§S1 AC3, above).
   //
-  // AC11a — a running CR outside the top five EXTENDS the list; it never
-  // displaces a scheduled row. So the rows are re-projected by ONE filter over
-  // `entries`, which is the server's published order (`compareQueueOrder`,
-  // CR-CRU-095 §S1) consumed verbatim: no sort, no `seq` read, nothing that
-  // could answer a different order than the payload's own (CR-CRU-091 AC18).
-  //
-  // `hiddenCount` is `actionable total − actionable rows shown`, never
-  // membership − shown: the latter would count the merged members twice, once
-  // in the roll-up and once in the remainder.
+  // A wave box publishes its UNBUDGETED drawn order: every running and every
+  // actionable member, re-projected by ONE filter over `entries`, which is the
+  // server's published order (`compareQueueOrder`) consumed verbatim: no
+  // sort, no `seq` read, nothing that could answer a different order than the
+  // payload's own. How many of them the box
+  // draws is its measured room's answer, not this view's: the renderer deals
+  // them with `dealWaveRows`, which also answers the `+N more` remainder, so
+  // the view's `hiddenCount` is `0` for every box.
   for (const box of waves) {
     if (box.wave === null) {
       box.rows = box.entries.slice();
-      box.hiddenCount = 0;
     } else {
-      const actionable = box.entries.filter(roadmapActionable);
-      const scheduled = actionable.slice(0, ROADMAP_WAVE_ROWS);
-      const drawn = new Set(scheduled);
-      for (const entry of box.entries) {
-        if (entry?.status === "IN_PROGRESS") drawn.add(entry);
-      }
-      box.rows = box.entries.filter((entry) => drawn.has(entry));
-      box.hiddenCount = actionable.length - scheduled.length;
+      box.rows = box.entries.filter(
+        (entry) => entry?.status === "IN_PROGRESS" || roadmapActionable(entry),
+      );
     }
+    box.hiddenCount = 0;
     // §S3/AC6 — the merged work the roll-up states: counted over the WHOLE
     // live membership, independently of the trim, so it is never the merged rows
     // shown (zero, by AC9) and never the project total.
@@ -2018,6 +2007,7 @@ if (typeof window !== "undefined") {
     focusedReleaseView,
     compressWaveRuns,
     roadmapTableColumns,
+    dealWaveRows,
     briefCrTitle,
     lifecycleBadge,
     crStatusMark,
