@@ -67,7 +67,12 @@ def _fleet_built_from(stacks):
     `manifest.CLIENT_STACKS` is `stacks`. Yields `{module name: module}`.
 
     `sys.modules` and the package attributes an import sets are restored on
-    exit, so no list built from the patched tuple outlives the block."""
+    exit, so no list built from the patched tuple outlives the block.
+
+    The tuple is patched on the `crucible_axi.manifest` that is live in
+    `sys.modules` NOW, not on the copy this module bound at import time:
+    another suite may have dropped and re-imported `crucible_axi` since,
+    and the table, imported afresh below, reads the live copy."""
     names = (TABLE_MODULE,) + tuple(dict.fromkeys(name for name, _ in IN_SCOPE_LISTS))
     bound = []
     for name in names:
@@ -75,7 +80,8 @@ def _fleet_built_from(stacks):
         parent = importlib.import_module(parent_name)
         bound.append((parent, child, getattr(parent, child, _MISSING)))
     try:
-        with mock.patch.object(manifest, "CLIENT_STACKS", tuple(stacks)), \
+        live_manifest = importlib.import_module("crucible_axi.manifest")
+        with mock.patch.object(live_manifest, "CLIENT_STACKS", tuple(stacks)), \
                 mock.patch.dict(sys.modules):
             for name in names:
                 sys.modules.pop(name, None)
@@ -197,7 +203,9 @@ class ANewClientJoinsEveryListByConstructionTest(unittest.TestCase):
         stacks = tuple(manifest.CLIENT_STACKS) + (SYNTHETIC,)
         with _fleet_built_from(stacks) as modules:
             table = modules[TABLE_MODULE].fleet_clients()
-            published = manifest.build_manifest(str(TEST_INSTALL_DIR))["clients"]
+            live_manifest = importlib.import_module("crucible_axi.manifest")
+            published = live_manifest.build_manifest(
+                str(TEST_INSTALL_DIR))["clients"]
             self.assertEqual(
                 str(table[SYNTHETIC].script), published[SYNTHETIC],
                 "the new stack's script must be the path the installer "
