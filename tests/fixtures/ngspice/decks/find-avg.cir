@@ -1,0 +1,8 @@
+* FIND AT and AVG FROM TO
+V1 in 0 PULSE(0 5 0 1u 1u 10m 20m)
+R1 in out 1k
+C1 out 0 1u
+.tran 10u 5m
+.meas tran vat2m FIND v(out) AT=2m
+.meas tran vavg AVG v(out) FROM=1m TO=4m
+.end
