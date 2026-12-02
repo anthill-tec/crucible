@@ -232,7 +232,7 @@ Releases before 0.3.0 are described only on GitHub Releases.
   `[eda.kicad]` `pcb` and `sch` (`drc` and the gate's drc stage). A capability the project does not
   map adds no step, no gate stage and no warning, and a project with no traits runs its `[targets]` entries and
   nothing else; pytest entries and gate scripts need no capability. An unknown capability or tool is refused naming
-  the vocabulary (`netlist (skidl), layout (perfboard), drc (kicad)`). A trait whose table is missing or empty is refused naming
+  the vocabulary (`netlist (skidl), layout (perfboard), drc (kicad), sim (ngspice)`). A trait whose table is missing or empty is refused naming
   the key to declare, and a tool table no trait names is refused naming the trait to add. Two boards whose
   documents share a file name, or a board whose key equals a `[targets]` key, are refused naming both. `[eda]`,
   `[eda.traits]`, `[eda.skidl]`, `[eda.perfboard]`, `[eda.kicad]` and each board are closed: an unknown key is refused naming the
@@ -285,6 +285,22 @@ Releases before 0.3.0 are described only on GitHub Releases.
   unchanged, and nothing needs re-capturing. A perfboard run's envelope states `tools: {perfboardStudio, skidl}`, the
   installed versions (each `null` when absent), beside `gateHelper`, read by the existing perfboard probe. The board
   is sent no tool versions. The RUNBOOK's perfboard sections describe it.
+- **An eda project's ngspice decks run as `integration` entries against declared bounds.** `sim = "ngspice"` in
+  `[eda.traits]` names `[[eda.ngspice.decks]]`: each deck is an existing `.cir` file (`deck`) with optional
+  `meas` bounds (`vmax = { min = 4.9, max = 5.0 }`, one side may be open), and `[eda.ngspice]` takes an optional
+  `env`, set on ngspice's runs and no other child's. Each deck is the entry `integration/sim/<stem>`, framework
+  `eda-ngspice`, so it runs under `integration`, `integration --entry`, `regression` (its own run beside the pytest
+  run) and the gate (its own suite, which `--suites` can name); there is no `sim` verb. A run holds a `runs` case,
+  passing when `ngspice -b` exits 0, then one case per bound, read from the first exponent-form `<name> = <value>`
+  line of ngspice's stdout, names compared lowercased, inclusive, to 6 significant digits; a miss fails as
+  `<name> = <value> outside [<min>, <max>]` or `<name> was not measured`. No passing value reaches the board, and a
+  run's `raw` is ngspice's stderr. A project whose only entries are decks needs no interpreter and its envelope
+  carries no `gateHelper`. `ngspice` must be on the PATH every eda child gets (venv `bin/` first): with none, every
+  verb that would run a deck is refused naming it before any run opens, in the gate after its check and drc stages.
+  Under `--hermetic` ngspice gets a scratch `HOME`, so a user `~/.spiceinit` is not read. The vocabulary every
+  refusal names is now `netlist (skidl), layout (perfboard), drc (kicad), sim (ngspice)`, and the declaration schema
+  is at version 12, with the `ngspice` table. The README's "The eda declaration" and the RUNBOOK's "ngspice decks"
+  sections describe it.
 
 ### Changed
 

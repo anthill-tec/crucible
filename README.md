@@ -246,13 +246,14 @@ the `crucible_gate` wheel this client ships.
 **The eda declaration.** An eda project's `crucible.toml` maps each capability
 it uses to the tool that provides it in `[eda.traits]`, and declares each
 tool's settings in that tool's own table. The vocabulary is `netlist`
-(`skidl`), `layout` (`perfboard`) and `drc` (`kicad`):
+(`skidl`), `layout` (`perfboard`), `drc` (`kicad`) and `sim` (`ngspice`):
 
 | Capability → tool | Tool table | What the client runs |
 |---|---|---|
 | `netlist = "skidl"` | `[eda.skidl] scripts`, `netlists` | `check`, and the gate's check stage |
 | `layout = "perfboard"` | `[[eda.perfboard.boards]]` | one `module/layout/<stem>` entry per board |
 | `drc = "kicad"` | `[eda.kicad] pcb`, `sch` | `drc`, and the gate's drc stage |
+| `sim = "ngspice"` | `[[eda.ngspice.decks]]` | one `integration/sim/<stem>` entry per deck |
 | no capability | — | no step, no gate stage, no warning |
 
 A project with a KiCad board and schematic adds:
@@ -264,6 +265,22 @@ drc = "kicad"
 [eda.kicad]
 pcb = ["pcb/controller.kicad_pcb"]
 sch = ["pcb/controller.kicad_sch"]
+```
+
+A project with an ngspice deck and its bounds adds:
+
+```toml
+[eda.traits]
+sim = "ngspice"
+
+[eda.ngspice]
+env = { SPICE_LIB_DIR = "lib" }        # optional
+
+[[eda.ngspice.decks]]
+deck = "sim/rc.cir"                    # required
+[eda.ngspice.decks.meas]               # optional; it belongs to the deck above
+vmax  = { min = 3.5, max = 3.8 }
+trise = { max = 2.5e-3 }               # one side may be open
 ```
 
 A full declaration for a perfboard project:
@@ -298,7 +315,7 @@ stream = { codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }
 
 - **The vocabulary.** An unknown capability, or a tool its capability does
   not list, is refused naming the vocabulary (`netlist (skidl), layout
-  (perfboard), drc (kicad)`). `[eda.traits]` is optional: a project with no traits runs its
+  (perfboard), drc (kicad), sim (ngspice)`). `[eda.traits]` is optional: a project with no traits runs its
   `[targets]` entries and nothing else. pytest entries and gate scripts need
   no capability.
 - **The agreement.** A trait and its tool table are declared together: a
@@ -310,14 +327,14 @@ stream = { codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }
   non-empty list. A missing file, a wrong suffix or a value that is not a
   list is refused naming the field. `env` names no file, so an
   `[eda.kicad]` holding only `env` is still refused naming `pcb` and `sch`.
-- **A tool's environment.** `[eda.skidl]` and `[eda.kicad]` each accept an
+- **A tool's environment.** `[eda.skidl]`, `[eda.kicad]` and `[eda.ngspice]` each accept an
   optional `env`, a table of names to string values. A name matches
   `[A-Za-z_][A-Za-z0-9_]*`; a value is read literally (no `~`, no `$VAR`, no
   resolution against the project dir), and an empty string is allowed. Each
   name is set over the client's own child environment on that tool's runs
   only: `[eda.skidl] env` on every script `check` and the gate's check stage
   run, `[eda.kicad] env` on every kicad-cli run of `drc` and the gate's drc
-  stage. A declared value wins over the same name in the caller's
+  stage, `[eda.ngspice] env` on every ngspice run of a deck. A declared value wins over the same name in the caller's
   environment, and it is set before the hermetic wrap, which keeps it, so a
   run sees the same value with and without `--hermetic`. No other child gets
   it: an `eda-pytest` run, an `eda-gate` script and the perfboard ingest run
@@ -347,9 +364,55 @@ stream = { codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }
   refuses every board field.
 - **The boards.** Two boards whose documents share a file name, and a board
   whose key equals a `[targets]` key, are refused naming both.
+- **The decks.** `sim = "ngspice"` needs at least one `[[eda.ngspice.decks]]`
+  deck. `deck` is an existing `.cir` file, relative to the project dir or
+  absolute. Each deck is the `integration` entry `integration/sim/<stem>`
+  (framework `eda-ngspice`), so it runs wherever entries run: `integration`,
+  `integration --entry integration/sim/<stem>`, `regression` (its own run
+  beside the pytest run) and the gate (a suite of its own, which `--suites`
+  can name). Two decks sharing a stem, and a deck whose key equals a
+  `[targets]` key, are refused naming both.
+  - **Bounds.** `meas` is optional; each key names a measurement and each
+    value is a bound with `min`, `max` or both, each a finite number (not a
+    boolean, `nan` or `inf`), with `min` ≤ `max`. A bound passes when the
+    value lies within it, inclusive. Values are compared as ngspice prints
+    them, to 6 significant digits. A name is refused if it is `runs` in any
+    case, holds whitespace or `=`, or equals another of the deck's names
+    once both are lowercased.
+  - **The `runs` case.** Each deck's run holds `runs`, then one case per
+    declared measurement, every case's suite the declared `deck` path.
+    `runs` passes when ngspice exits 0; on any other exit it fails with
+    ngspice's stderr (at most 20 lines) and every measurement fails as not
+    measured. A deck with no `meas` is checked only for running.
+  - **The reading rule.** The client runs `ngspice -b <deck file>` in the
+    deck's directory and reads its stdout: the first line anywhere (not
+    only in a `Measurements for` block) of the form `<name> = <value>`
+    whose value is in exponent form (`4.96629e+00`) gives the measurement,
+    names compared lowercased, anything after the value ignored. A bare
+    number (`Stack = 0 bytes.`) is not a measurement. Out of bounds, the
+    case fails with `<name> = <value> outside [<min>, <max>]` (an open side
+    `-inf` or `inf`); with no such line it fails with `<name> was not
+    measured`, followed by ngspice's `Error: measure …` line when its
+    stderr says that measurement failed.
+  - **What reaches the board.** No passing value reaches the board. The
+    run's `raw` is ngspice's stderr (empty for a quiet passing deck); its
+    stdout stays in a file in the run's reports dir.
+  - **Interpreter and PATH.** A deck spawns ngspice, never the project's
+    interpreter, so a project whose only entries are decks needs no
+    `[eda] python`, and its envelope carries no `gateHelper`; a run that
+    mixes a pytest entry and a deck still needs one. `ngspice` must be on
+    the PATH every eda child gets, the declared interpreter's venv `bin/`
+    first; with none there, every verb that would run a deck is refused
+    naming it, before any run opens (in the gate, after its check and drc
+    stages). A project with no deck never looks for it.
+  - **`--hermetic`.** Under `--hermetic` ngspice runs inside the hermetic
+    wrap with a scratch `HOME` and the declared `env` kept, so a user
+    `~/.spiceinit` is not read under it.
 - **Closed tables.** `[eda]` (`python`, `traits`, `skidl`, `perfboard`,
-  `kicad`), `[eda.traits]`, `[eda.skidl]` (`scripts`, `env`, `netlists`), `[eda.perfboard]`
-  (`boards`), `[eda.kicad]` (`pcb`, `sch`, `env`) and each board (`document`, `results`, `height_limit_mm`, `netlist`) refuse a key they do
+  `kicad`, `ngspice`), `[eda.traits]`, `[eda.skidl]` (`scripts`, `env`, `netlists`), `[eda.perfboard]`
+  (`boards`), `[eda.kicad]` (`pcb`, `sch`, `env`), `[eda.ngspice]` (`decks`,
+  `env`), each board (`document`, `results`, `height_limit_mm`, `netlist`),
+  each deck (`deck`, `meas`) and each bound (`min`, `max`) refuse a key they do
   not list, naming the keys they accept.
 - **Retired.** `[eda] erc` is refused at any value, naming its new home,
   `[eda.skidl] scripts` with `netlist = "skidl"` in `[eda.traits]`. A
@@ -511,7 +574,8 @@ bun suite and both client tiers in one run.
   else `EDA_CRUCIBLE_PYTHON`, else `crucible.toml` `[eda] python` (relative
   to the project dir); with none of the three, every verb that runs the
   interpreter is refused naming them and posts nothing (on `pre-merge-gate`,
-  no outcome milestone). No interpreter is ever substituted: not a
+  no outcome milestone); a run whose entries are all ngspice decks needs
+  none ("The decks" above). No interpreter is ever substituted: not a
   `<project-dir>/.venv/bin/python`, not the client's own. For a pytest run
   the chosen one must import pytest. When the interpreter sits in a venv
   (the parent of its directory holds `pyvenv.cfg`), every eda child runs with
