@@ -23,8 +23,9 @@ Subcommands:
                         "eda-pytest". A tier with no entry is refused.
   regression            Every eda entry (`e2e` included): the eda-pytest
                         entries' paths as one run, each eda-gate entry's
-                        script as its own; refused when the project declares
-                        no eda entry.
+                        script, perfboard board and ngspice deck as its
+                        own; refused when the project declares no eda
+                        entry.
   pre-merge-gate        The gate: its check stage first when the project
                         maps `netlist = "skidl"` (the ERC over every
                         `[eda.skidl] scripts` script; a failure stops the
@@ -81,9 +82,15 @@ The key:
 
 The interpreter, in this order:
   --python > $EDA_CRUCIBLE_PYTHON > crucible.toml `[eda] python` (relative to
-  the project dir). With none it is refused, naming the three: no
-  interpreter is ever substituted, neither the project's .venv nor the
-  client's own. When the interpreter sits in a venv (the parent of its
+  the project dir). With none, a verb that runs an entry spawning one is
+  refused, naming the three: no interpreter is ever substituted, neither
+  the project's .venv nor the client's own. A run whose entries are all
+  ngspice decks needs none.
+  A deck runs the `ngspice` found on the PATH every eda child gets, looked
+  for once, before any run opens, only when a deck is among the entries;
+  with none there the verb is refused naming it, and nothing is posted. A
+  deck run reads the board's health, as a gate script's does, but probes
+  no `crucible_gate`. When the interpreter sits in a venv (the parent of its
   unresolved directory holds pyvenv.cfg), every eda child runs with that
   directory first on PATH; an interpreter in no venv leaves PATH as it is,
   and --hermetic keeps it. When
@@ -160,7 +167,8 @@ The declaration (<project-dir>/crucible.toml):
   refused naming its new home.
   A tool table's `env` maps names to literal string values, set over the
   client's child environment on that tool's runs only (the ERC scripts for
-  `[eda.skidl]`, kicad-cli for `[eda.kicad]`), before the hermetic wrap,
+  `[eda.skidl]`, kicad-cli for `[eda.kicad]`, ngspice for
+  `[eda.ngspice]`), before the hermetic wrap,
   which keeps the caller's environment and so keeps them; a declared value
   wins over the caller's. A protected name (PATH, HOME, XDG_*, …) is
   refused.
@@ -1706,16 +1714,20 @@ def _refuse_unattributed(args, project_dir, agent):
         release=getattr(args, "release", None), context=None)
 
 
-def _resolved_python(verb, args, needs_pytest=True):
+def _resolved_python(verb, args, needs_pytest=True, needs_interpreter=True):
     """The steps every run verb takes once its declaration is read: the
     unattributed-run refusal, then the interpreter and (when `needs_pytest`)
-    its pytest probe, each refused before anything is posted. Returns
-    `(python, None)`, or `(None, exit)` once a refusal was written."""
+    its pytest probe, each refused before anything is posted. Without
+    `needs_interpreter` (no entry the verb runs spawns one) a project naming
+    no interpreter runs with none (`python` None). Returns `(python, None)`,
+    or `(None, exit)` once a refusal was written."""
     agent = _agent_id(args)
     project_dir = _resolve_project_dir(args.project_dir)
     declaration = _declaration(args)
     _refuse_unattributed(args, project_dir, agent)
     python = _resolve_python(args, declaration)
+    if python is None and not needs_interpreter:
+        return None, None
     refused = _interpreter_refusal(python, project_dir, declaration,
                                    needs_pytest)
     if refused is not None:
@@ -1753,12 +1765,14 @@ def _pytest_env(python):
     return env
 
 
-def _run_setting(verb, args, needs_pytest=True):
+def _run_setting(verb, args, needs_pytest=True, needs_interpreter=True):
     """The `_RunSetting` of a run verb, once its interpreter resolved (its
-    pytest probed when `needs_pytest`) and its pre-flight attribution was
-    read; `(setting, preflight warnings, None)`, or `(None, None, exit)`
-    once a refusal was written."""
-    python, refused = _resolved_python(verb, args, needs_pytest)
+    pytest probed when `needs_pytest`; none required without
+    `needs_interpreter`) and its pre-flight attribution was read;
+    `(setting, preflight warnings, None)`, or `(None, None, exit)` once a
+    refusal was written."""
+    python, refused = _resolved_python(verb, args, needs_pytest,
+                                       needs_interpreter)
     if refused is not None:
         return None, None, refused
     agent = _agent_id(args)
@@ -2336,6 +2350,54 @@ _MEAS_LINE = re.compile(
 _OPEN_MIN = "-inf"
 _OPEN_MAX = "inf"
 
+#: What every deck run of one invocation shares: the `ngspice` found on the
+#: child's `PATH`, `[eda.ngspice] env` as `(name, value)` pairs, and the
+#: board's ingest body limit its relay batches within.
+_DeckSetting = collections.namedtuple(
+    "_DeckSetting", ("binary", "env", "batch_limit"))
+
+
+class _NoNgspice(_axi().DeclarationRefused):
+    """The shared declaration-refused hard stop, for a verb about to run a
+    deck while no ngspice is on the PATH its children get: raised before
+    any run opens, so nothing is posted."""
+
+    def __init__(self, path):
+        super().__init__(
+            f"{_NGSPICE} is not on the PATH every eda child gets ({path}), "
+            f"so no [[{_EDA_TABLE}.{_NGSPICE_TABLE}.{_DECKS_FIELD}]] deck "
+            f"can run; nothing was run",
+            [f"install {_NGSPICE} so it is on the PATH, or into the "
+             f"declared interpreter's venv bin/, then re-run", "status"])
+
+
+def _deck_setting(verb, setting, gate, ngspice_env):
+    """The `_DeckSetting` of a verb about to run a deck, checked once
+    before any run opens: `ngspice` found on the PATH its child gets
+    (`_headless_env`, venv-first, with `ngspice_env` set over it), else
+    `_NoNgspice` is raised; then the board's health -- the gate setting's
+    when a gate entry already read it, else read here -- which must decode
+    the deck's stream. `(_DeckSetting, None)`, or `(None, exit)` once a
+    refusal was written; nothing is posted either way."""
+    env = _headless_env(setting.python)
+    env.update(ngspice_env)
+    binary = shutil.which(_NGSPICE, path=env.get("PATH", ""))
+    if binary is None:
+        raise _NoNgspice(env.get("PATH", ""))
+    if gate is not None:
+        health = gate.health
+    else:
+        health = _get(_axi().INGEST_HEALTH_PATH)
+        refusal = _gate_board_refusal(health)
+        if refusal is not None:
+            return None, _refuse(
+                verb, setting.project_dir, setting.agent, refusal,
+                ["status", f"re-run {verb} on a board that decodes "
+                 f"`{_GATE_STREAM_CODEC}` streams"])
+        health = health if isinstance(health, dict) else {}
+    return _DeckSetting(binary, tuple(ngspice_env),
+                        _axi()._ingest_body_limit(health)), None
+
 
 class _EventsWriter:
     """A deck run's `crucible-events` stream: one JSON event per line,
@@ -2486,11 +2548,12 @@ def _file_deck_run(verb, setting, entry, tier, run_id, result, held,
                       [], filed)
 
 
-def _run_deck(verb, setting, entry, tier, ngspice_env=()):
+def _run_deck(verb, setting, entry, tier, decks):
     """One `eda-ngspice` entry's run: opened under `tier` before ngspice is
     spawned, its `run-start` (1 + the declared measurements) streamed
-    first, then `ngspice -b <deck file name>` run in the deck's directory,
-    headless, with `ngspice_env` (`[eda.ngspice] env`) set over its
+    first and relayed in batches within `decks.batch_limit`, then
+    `<decks.binary> -b <deck file name>` run in the deck's directory,
+    headless, with `decks.env` (`[eda.ngspice] env`) set over its
     environment before the hermetic wrap, its stdout written to a file in
     the reports dir and its stderr echoed. Once ngspice exits its stdout is
     read against the deck's bounds (`_deck_cases`), each case streamed under
@@ -2520,12 +2583,12 @@ def _run_deck(verb, setting, entry, tier, ngspice_env=()):
             _post, _axi().narration_poster(_post, setting.project_key,
                                            setting.agent),
             setting.project_key, setting.agent, run_id, stream_path,
-            _GATE_STREAM_CODEC, None)
+            _GATE_STREAM_CODEC, decks.batch_limit)
     env = _headless_env(setting.python)
     # `[eda.ngspice] env` is set over ngspice's environment alone, before
     # the hermetic wrap, which keeps it.
-    env.update(ngspice_env)
-    cmd = [_NGSPICE, _NGSPICE_BATCH_FLAG, os.path.basename(deck.path)]
+    env.update(decks.env)
+    cmd = [decks.binary, _NGSPICE_BATCH_FLAG, os.path.basename(deck.path)]
     print(f"[crucible] running: {' '.join(cmd)} ({deck.declared})",
           file=sys.stderr)
     filed = None
@@ -2682,26 +2745,26 @@ def _run_entries(verb, args, entries, tier):
     pytest is probed only when an `eda-pytest` entry runs; with a gate entry
     its `crucible_gate` and the board are checked before any run opens. A
     signal stops the entries still to run. One envelope states them all."""
-    setting, preflight, gate, refused = _gate_entries_setting(
+    setting, preflight, gate, decks, refused = _gate_entries_setting(
         verb, args, entries)
     if refused is not None:
         return refused
     return _run_entries_in(verb, setting, preflight, entries, tier, gate,
-                           _declaration(args).ngspice_env)
+                           decks)
 
 
 def _run_entries_in(verb, setting, preflight, entries, tier, gate=None,
-                    ngspice_env=()):
+                    decks=None):
     """`_run_entries` once its setting resolved: each entry its own run, in
     order, a signal stopping the rest; one envelope states them. `gate` is
-    the checked gate setting when a gate entry is among them;
-    `ngspice_env` is `[eda.ngspice] env`, set over each deck's ngspice."""
+    the checked gate setting when a gate entry is among them; `decks` the
+    checked deck setting when a deck is."""
     runs = []
     for entry in entries:
         if entry.framework in _STREAMED_FRAMEWORKS:
             run = _run_gate(verb, setting, gate, entry, tier)
         elif entry.framework == EDA_NGSPICE_FRAMEWORK:
-            run = _run_deck(verb, setting, entry, tier, ngspice_env)
+            run = _run_deck(verb, setting, entry, tier, decks)
         else:
             run = _run_pytest(verb, setting, entry.key, list(entry.paths),
                               tier)
@@ -2761,17 +2824,22 @@ def cmd_test(args):
 
 
 def _gate_entries_setting(verb, args, entries):
-    """The run setting of a verb about to run `entries`: pytest probed only
-    when an `eda-pytest` entry is among them, and `crucible_gate` and the
-    board checked when a gate entry is. Returns `(setting, preflight, gate,
-    None)`, or `(None, None, None, exit)` once a refusal was written. An
+    """The run setting of a verb about to run `entries`: an interpreter
+    required unless every one is a deck (a deck spawns ngspice, never the
+    project's interpreter), pytest probed only when an `eda-pytest` entry
+    is among them, `crucible_gate` and the board checked when a gate entry
+    is, and `ngspice` and the board checked when a deck is
+    (`_deck_setting`). Returns `(setting, preflight, gate, decks, None)`,
+    or `(None, None, None, None, exit)` once a refusal was written. An
     `eda-perfboard` entry among them also has `crucible_gate.perfboard`
     probed."""
     gates = [e for e in entries if e.framework in _STREAMED_FRAMEWORKS]
+    decks = [e for e in entries if e.framework == EDA_NGSPICE_FRAMEWORK]
     setting, preflight, refused = _run_setting(
-        verb, args, needs_pytest=len(gates) < len(entries))
+        verb, args, needs_pytest=len(gates) + len(decks) < len(entries),
+        needs_interpreter=not decks or len(decks) < len(entries))
     if refused is not None:
-        return None, None, None, refused
+        return None, None, None, None, refused
     gate = None
     if gates:
         gate, refused = _gate_preflight(
@@ -2779,28 +2847,36 @@ def _gate_entries_setting(verb, args, entries):
             perfboard=any(e.framework == EDA_PERFBOARD_FRAMEWORK
                           for e in gates))
         if refused is not None:
-            return None, None, None, refused
-    return setting, preflight, gate, None
+            return None, None, None, None, refused
+    deck_setting = None
+    if decks:
+        deck_setting, refused = _deck_setting(
+            verb, setting, gate, _declaration(args).ngspice_env)
+        if refused is not None:
+            return None, None, None, None, refused
+    return setting, preflight, gate, deck_setting, None
 
 
 def cmd_regression(args):
     """Every eda entry under `regression` (`e2e` included): the paths of
     every `eda-pytest` entry as one run keyed `regression`, when there is
-    one, and each `eda-gate` script and `eda-perfboard` layout as a run of
-    its own, keyed by its entry. pytest is probed only when an `eda-pytest`
-    entry is declared. A signal stops the runs still to come. One envelope
-    states them all; refused when the project declares no eda entry."""
+    one, and each `eda-gate` script, `eda-perfboard` layout and
+    `eda-ngspice` deck as a run of its own, keyed by its entry. pytest is
+    probed only when an `eda-pytest` entry is declared. A signal stops the
+    runs still to come. One envelope states them all; refused when the
+    project declares no eda entry."""
     verb = "regression"
     declaration = _declaration(args)
     if not declaration.entries:
         raise _NoEdaEntry(verb, declaration)
-    setting, preflight, gate, refused = _gate_entries_setting(
+    setting, preflight, gate, decks, refused = _gate_entries_setting(
         verb, args, declaration.entries)
     if refused is not None:
         return refused
     selection = []
     for entry in declaration.entries:
-        if entry.framework not in _STREAMED_FRAMEWORKS:
+        if (entry.framework not in _STREAMED_FRAMEWORKS
+                and entry.framework != EDA_NGSPICE_FRAMEWORK):
             selection += [path for path in entry.paths
                           if path not in selection]
     runs = []
@@ -2811,6 +2887,8 @@ def cmd_regression(args):
             break
         if entry.framework in _STREAMED_FRAMEWORKS:
             runs.append(_run_gate(verb, setting, gate, entry, verb))
+        elif entry.framework == EDA_NGSPICE_FRAMEWORK:
+            runs.append(_run_deck(verb, setting, entry, verb, decks))
     return _emit_runs(verb, setting, preflight, runs, keyed=True, gate=gate)
 
 
@@ -2886,7 +2964,7 @@ def cmd_pre_merge_gate(args):
         return 0
     # Only the suites that will run are probed for: a gate whose every entry
     # is excluded probes nothing.
-    setting, preflight, gate, refused = _gate_entries_setting(
+    setting, preflight, gate, decks, refused = _gate_entries_setting(
         verb, args, in_scope)
     if refused is not None:
         return refused
@@ -2898,7 +2976,7 @@ def cmd_pre_merge_gate(args):
         return _run_entries_in(entry.tier, setting,
                                [*(preflight or ()), *check_warnings],
                                (entry,),
-                               entry.tier, gate)
+                               entry.tier, gate, decks)
 
     def whole_suite():
         raise RuntimeError("an eda gate has no whole-suite run: every eda "
