@@ -243,6 +243,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-281](CR-CRU-281-an-eda-capture-and-run-record-their-tool-versions.md) | an EDA capture and run record their tool versions | feature | COMPLETED | 278, 280 | 9 (0.5.0) |
 | [CR-CRU-283](CR-CRU-283-a-perfboard-capture-compares-the-components-a-netlist-names.md) | a Perfboard capture compares the components a netlist names, and a stale gate wheel is named as such | feature | COMPLETED | 280, 281 | 9 (0.5.0) |
 | [CR-CRU-247](CR-CRU-247-every-fleet-census-names-every-client.md) | every fleet census names every client, or says why it does not | maintenance | COMPLETED | 243, 244, 245, 248 | 9 (0.5.0) |
+| [CR-CRU-282](CR-CRU-282-a-second-cr-is-refused-while-one-is-open-on-its-track.md) | a second CR is refused while one is open on its lane | feature | COMPLETED | — | 9 (0.5.0) |
 
 ## Deferred — post-0.2.0
 
