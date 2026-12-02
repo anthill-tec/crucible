@@ -306,7 +306,8 @@ class APerfboardLayoutBesideAGateScriptTest(_PerfboardEntriesOnARealBoard):
         cls.project.write(BOARD_CHECK_SCRIPT, PASSING_ROWS_GATE)
         cls.project.declare(perfboard_entry(CAPTURED_LIMIT))
         cls.project.declare(gate_entry(BOARD_CHECK, BOARD_CHECK_SCRIPT))
-        _plan, cls.cycle_id = finished_cycle(cls.board, "eda-perfboard-beside-gate-scoped")
+        _plan, cls.cycle_id = finished_cycle(cls.board, "eda-perfboard-beside-gate-scoped",
+                                             closed_after=cls)
 
     @classmethod
     def drive_all(cls):
@@ -571,7 +572,8 @@ class TwoBoardsAreTwoEntriesTest(_PerfboardEntriesOnARealBoard):
         shutil.copytree(FIXTURE_RESULTS, cls.project.path(SPARE_RESULTS))
         cls.project.declare(f"{LAYOUT_TRAIT}\n{board_table()}\n"
                             f"{board_table(SPARE_DOCUMENT, SPARE_RESULTS)}")
-        _plan, cls.cycle_id = finished_cycle(cls.board, "eda-perfboard-two-boards-scoped")
+        _plan, cls.cycle_id = finished_cycle(cls.board, "eda-perfboard-two-boards-scoped",
+                                             closed_after=cls)
 
     @classmethod
     def drive_all(cls):
