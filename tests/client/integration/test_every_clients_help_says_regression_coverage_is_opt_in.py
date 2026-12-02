@@ -60,6 +60,8 @@ from tests.client.every_clients_help_says_regression_coverage_is_opt_in_helpers 
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+# not go: its `regression --coverage` help omits the shared opt-in sentence; filed as its own CR.
+# not eda: its `regression` offers no `--coverage` switch, so its help has no opt-in to state.
 CLIENTS = ("bun", "python", "mvn", "rust", "arduino")
 
 # `--coverage` as a WHOLE flag — `--coverage-profile` must not count as a
