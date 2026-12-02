@@ -7,7 +7,7 @@ with a scratch `HOME` (so no user `~/.spiceinit` was read):
     env -i PATH=… HOME=<scratch dir> ngspice -b <deck>
 
 stdout, stderr and the exit code were each written to their own file. The capture script was
-`test-reports/work/cr249-captures/cr249-capture.sh`. Every file here is a verbatim copy of what it captured: none is
+`cr249-capture.sh`. Every file here is a verbatim copy of what it captured: none is
 hand-written and none is edited, the trailing spaces included.
 
 The tests never run a real ngspice. They put a stub `ngspice` (`tests/client/ngspice_stub.py`) first on the eda

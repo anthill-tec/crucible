@@ -2315,6 +2315,262 @@ def _run_gate(verb, setting, gate, entry, tier):
     return filed
 
 
+# ── the deck runs: one ngspice run per deck, read against its bounds ────────
+
+#: The executable a deck runs under, found on the child's `PATH`, and the
+#: flag that runs a deck in batch mode.
+_NGSPICE = "ngspice"
+_NGSPICE_BATCH_FLAG = "-b"
+#: A deck's own case: it passes when ngspice exits 0.
+_RUNS_CASE = "runs"
+#: How many lines of ngspice's stderr the failing `runs` case carries.
+_RUNS_STDERR_LINES = 20
+#: The file ngspice's stdout is written to in the run's reports dir, by deck
+#: stem; a stem is unique among a project's decks.
+_NGSPICE_STDOUT_FILE = "{stem}.ngspice.stdout"
+#: One measurement line of ngspice's stdout: a name, `=`, and a value in
+#: exponent form, anything after it ignored.
+_MEAS_LINE = re.compile(
+    r"^\s*(?P<name>\S+)\s*=\s*(?P<value>[-+]?\d+(?:\.\d*)?[eE][-+]?\d+)(?=\s|$)")
+#: An open bound side, as a failing case's message writes it.
+_OPEN_MIN = "-inf"
+_OPEN_MAX = "inf"
+
+
+class _EventsWriter:
+    """A deck run's `crucible-events` stream: one JSON event per line,
+    appended to the file at `path` and flushed as each is written, so the
+    run's relay sends each as it lands."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def write(self, event):
+        """Append `event` as one line."""
+        with open(self.path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(event) + "\n")
+
+
+def _deck_values(stdout):
+    """Each measurement ngspice printed in `stdout`, by its name lowercased:
+    the value text of the FIRST line anywhere in it that matches
+    `_MEAS_LINE`. A value not in exponent form is no measurement."""
+    values = {}
+    for line in stdout.splitlines():
+        match = _MEAS_LINE.match(line)
+        if match:
+            values.setdefault(match.group("name").lower(), match.group("value"))
+    return values
+
+
+def _failed_measure_detail(name, stderr):
+    """ngspice's `Error: measure  <name> …` line, stripped, when its stderr
+    says the `.meas` of `name` `failed!`; else None."""
+    lines = stderr.splitlines()
+    failed = re.compile(
+        rf"^\s*\.meas\S*\s+\S+\s+{re.escape(name)}\s.*failed!", re.IGNORECASE)
+    if not any(failed.match(line) for line in lines):
+        return None
+    error = re.compile(rf"^\s*Error:\s*measure\s+{re.escape(name)}(?=\s|$)",
+                       re.IGNORECASE)
+    return next((line.strip() for line in lines if error.match(line)), None)
+
+
+def _bound_side(value, open_side):
+    """One bound side as a failing case's message writes it."""
+    return open_side if value is None else str(value)
+
+
+def _deck_cases(deck, exit_code, stdout, stderr):
+    """The cases of one deck's run, `runs` first and then each declared
+    measurement in declared order, as `(name, failure message or None)`.
+    `runs` passes on exit 0; on any other exit it fails with ngspice's
+    stderr, stripped and capped at `_RUNS_STDERR_LINES` lines, and every
+    measurement is not measured. A measurement passes within its bounds,
+    inclusive, its value read by `_deck_values`; else it fails out of
+    bounds or not measured, the `failed!` detail appended when there is
+    one."""
+    if exit_code != 0:
+        detail = "\n".join(stderr.strip().splitlines()[:_RUNS_STDERR_LINES])
+        return [(_RUNS_CASE, detail or f"{_NGSPICE} exited {exit_code}")] + [
+            (bound.name, f"{bound.name} was not measured")
+            for bound in deck.bounds]
+    values = _deck_values(stdout)
+    cases: list[tuple[str, str | None]] = [(_RUNS_CASE, None)]
+    for bound in deck.bounds:
+        text = values.get(bound.name.lower())
+        if text is None:
+            message = f"{bound.name} was not measured"
+            detail = _failed_measure_detail(bound.name, stderr)
+            cases.append((bound.name,
+                          f"{message}: {detail}" if detail else message))
+            continue
+        value = float(text)
+        if ((bound.min is None or value >= bound.min)
+                and (bound.max is None or value <= bound.max)):
+            cases.append((bound.name, None))
+            continue
+        cases.append((bound.name,
+                      f"{bound.name} = {value:g} outside "
+                      f"[{_bound_side(bound.min, _OPEN_MIN)}, "
+                      f"{_bound_side(bound.max, _OPEN_MAX)}]"))
+    return cases
+
+
+def _write_deck_cases(events, entry, cases):
+    """Stream each of `cases` as a `test-end` under the deck's declared
+    path, then the run's `run-end`, printing one summary line per case to
+    stderr; no passing case's value is printed or streamed."""
+    deck = entry.deck
+    failed = 0
+    for name, message in cases:
+        event = {"event": "test-end", "name": name, "suite": deck.declared,
+                 "status": "fail" if message else "pass"}
+        if message:
+            event["failure"] = {"message": message}
+            failed += 1
+        events.write(event)
+        print(f"[crucible] {deck.declared} {name}: "
+              f"{'fail' if message else 'pass'}", file=sys.stderr)
+    events.write({"event": "run-end", "total": len(cases),
+                  "passed": len(cases) - failed, "failed": failed,
+                  "pending": 0})
+
+
+def _read_text(path):
+    """The text of the file at `path`, empty when there is none."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+    except FileNotFoundError:
+        return ""
+
+
+def _file_deck_run(verb, setting, entry, tier, run_id, result, held,
+                   stream_path, narrator, timing, warnings):
+    """Close the finished deck run `run_id` through the shared streamed-run
+    close, its `raw` ngspice's stderr and its `runnerExit` ngspice's exit,
+    its envelope kept rather than written (one envelope states every
+    entry). Returns its `_PytestRun`."""
+    said = {}
+
+    def keep(ok, fields, found, _line):
+        said.update(ok=ok, fields=fields, warnings=found)
+
+    def keep_filed(resp, _help, found, ok):
+        said.update(ok=ok, resp=resp, warnings=found)
+
+    subject = f"{verb} {_NGSPICE} deck {entry.deck.declared}"
+    _axi().close_streamed_run(
+        verb, result, run_id=run_id, held=held, stream_path=stream_path,
+        stack=_STACK, framework=EDA_NGSPICE_FRAMEWORK, post_fn=_post,
+        project_key=setting.project_key, agent_id=setting.agent, tier=tier,
+        context=setting.context, release=setting.release, warnings=warnings,
+        emit=keep, emit_ingest=keep_filed, ran_nothing_through_emit=True,
+        ingest_compile=None,
+        no_report_warning=lambda ran: _axi().no_report_warning(
+            subject, _GATE_STREAM_FILE, ran.returncode, ran.stdout or ""),
+        narrator=narrator, codec=_GATE_STREAM_CODEC,
+        close_warnings=_axi().unit_run_wall_vs_cpu_warnings(tier, _STACK,
+                                                             timing))
+    found = list(said.get("warnings") or [])
+    resp = said.get("resp")
+    if resp is None:
+        error = (said.get("fields") or {}).get("error")
+        return _PytestRun(entry.key, VERDICT_FAIL, None,
+                          {"ok": False, "error": error} if error else None,
+                          found, [], False)
+    filed = bool(resp.get("ok")) and said.get("ok") is not False
+    return _PytestRun(entry.key, _filed_verdict(resp) if filed else VERDICT_FAIL,
+                      _figures(resp), resp, found + _board_warnings(resp),
+                      [], filed)
+
+
+def _run_deck(verb, setting, entry, tier, ngspice_env=()):
+    """One `eda-ngspice` entry's run: opened under `tier` before ngspice is
+    spawned, its `run-start` (1 + the declared measurements) streamed
+    first, then `ngspice -b <deck file name>` run in the deck's directory,
+    headless, with `ngspice_env` (`[eda.ngspice] env`) set over its
+    environment before the hermetic wrap, its stdout written to a file in
+    the reports dir and its stderr echoed. Once ngspice exits its stdout is
+    read against the deck's bounds (`_deck_cases`), each case streamed under
+    the declared deck path, and the run closed through the shared
+    streamed-run close. A signal while ngspice runs takes its process group
+    down and aborts the run, which holds its `run-start` and no case; a
+    signal while the run is being closed is held until the close is done.
+    Returns its `_PytestRun`."""
+    deck = entry.deck
+    stem = os.path.basename(deck.path)[:-len(_DECK_SUFFIX)]
+    stream_path = os.path.join(setting.reports_dir, _GATE_STREAM_FILE)
+    stdout_path = os.path.join(setting.reports_dir,
+                               _NGSPICE_STDOUT_FILE.format(stem=stem))
+    for stale in (stream_path, stdout_path):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(stale)
+    run_id, warnings = _axi().open_run(
+        _post, setting.project_key, setting.agent, _STACK, tier=tier,
+        context=setting.context, release=setting.release,
+        framework=EDA_NGSPICE_FRAMEWORK)
+    warnings = list(warnings)
+    events = _EventsWriter(stream_path)
+    events.write({"event": "run-start", "total": 1 + len(deck.bounds)})
+    relay = narrator = None
+    if run_id:
+        relay, narrator = _axi().start_stream_relay(
+            _post, _axi().narration_poster(_post, setting.project_key,
+                                           setting.agent),
+            setting.project_key, setting.agent, run_id, stream_path,
+            _GATE_STREAM_CODEC, None)
+    env = _headless_env(setting.python)
+    # `[eda.ngspice] env` is set over ngspice's environment alone, before
+    # the hermetic wrap, which keeps it.
+    env.update(ngspice_env)
+    cmd = [_NGSPICE, _NGSPICE_BATCH_FLAG, os.path.basename(deck.path)]
+    print(f"[crucible] running: {' '.join(cmd)} ({deck.declared})",
+          file=sys.stderr)
+    filed = None
+    try:
+        with _axi().abandon_trap(run_id) as trap:
+            with (_axi().hermetic_wrap(cmd, env, enabled=setting.hermetic,
+                                       project_dir=setting.project_dir)
+                  as wrapped,
+                  _axi().ChildRunTiming() as timing):
+                result = _axi().run_streamed(
+                    wrapped.cmd, os.path.dirname(deck.path), wrapped.env,
+                    setting.log, None, capture=True, stdout_path=stdout_path)
+            with trap.held():
+                print(f"[crucible] {_NGSPICE} {deck.declared} "
+                      f"exit={result.returncode}", file=sys.stderr)
+                _write_deck_cases(events, entry, _deck_cases(
+                    deck, result.returncode, _read_text(stdout_path),
+                    result.stdout or ""))
+                held = relay.finish(_STREAM_FINISH_SECONDS)[0] if relay else 0
+                relay = None
+                filed = _file_deck_run(verb, setting, entry, tier, run_id,
+                                       result, held, stream_path, narrator,
+                                       timing, warnings)
+    except _axi().RunAbandoned as abandoned:
+        if filed is not None:
+            return filed._replace(signum=abandoned.signum, run_id=run_id)
+        if relay is not None:
+            # The `run-start` streamed before the signal reaches the board
+            # before the run is aborted.
+            relay.finish(_INTERRUPTED_FINISH_SECONDS)
+        closing = ([_axi().abort_run(_post, setting.project_key, setting.agent,
+                                     run_id,
+                                     _axi().SIGNAL_ABORT_REASON.format(
+                                         signame=_signal_name(abandoned.signum)))]
+                   if run_id is not None else [])
+        return _PytestRun(entry.key, VERDICT_FAIL, None, None,
+                          warnings + closing, [], False,
+                          signum=abandoned.signum, run_id=run_id)
+    except BaseException:
+        if relay is not None:
+            relay.finish(0)
+        raise
+    return filed
+
+
 def _signal_name(signum):
     """The name of the signal `signum` (`SIGTERM`)."""
     return signal.Signals(signum).name
@@ -2430,17 +2686,22 @@ def _run_entries(verb, args, entries, tier):
         verb, args, entries)
     if refused is not None:
         return refused
-    return _run_entries_in(verb, setting, preflight, entries, tier, gate)
+    return _run_entries_in(verb, setting, preflight, entries, tier, gate,
+                           _declaration(args).ngspice_env)
 
 
-def _run_entries_in(verb, setting, preflight, entries, tier, gate=None):
+def _run_entries_in(verb, setting, preflight, entries, tier, gate=None,
+                    ngspice_env=()):
     """`_run_entries` once its setting resolved: each entry its own run, in
     order, a signal stopping the rest; one envelope states them. `gate` is
-    the checked gate setting when a gate entry is among them."""
+    the checked gate setting when a gate entry is among them;
+    `ngspice_env` is `[eda.ngspice] env`, set over each deck's ngspice."""
     runs = []
     for entry in entries:
         if entry.framework in _STREAMED_FRAMEWORKS:
             run = _run_gate(verb, setting, gate, entry, tier)
+        elif entry.framework == EDA_NGSPICE_FRAMEWORK:
+            run = _run_deck(verb, setting, entry, tier, ngspice_env)
         else:
             run = _run_pytest(verb, setting, entry.key, list(entry.paths),
                               tier)
