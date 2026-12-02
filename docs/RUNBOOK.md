@@ -408,6 +408,21 @@ wave holds open work is refused 400 `already-active`, and one whose earlier wave
 is unfinished 400 `out-of-order`. Re-filing a CR whose own plan is still open is
 refused 400, as before.
 
+**Known divergence from `next`.** `next` can answer `NEXT` for a CR that `plan-file`
+then refuses 409 `in-flight`, because the two read the lane differently:
+
+- The refusal places a plan by **its own track** (`$WORKFLOW_ROLE` at `plan-file`);
+  `next` places a CR by **its queue entry's track**. A CR queued on `track-1` but filed
+  with `WORKFLOW_ROLE=mainline` (or `track-2`) holds a different lane for each.
+- The refusal counts **every open plan**; `next` sees only the queue's current release
+  and wave. An open plan for a CR outside the queue, or in another release, holds the
+  lane but not `next`.
+- `next --track <track>` **skips trackless queue entries**, so a trackless CR's open
+  plan does not hold `next --track` but does hold the lane.
+
+The refusal names the CR and plan that hold the lane (`openCr`, `openPlanId`); close or
+abort that plan as above, then file again.
+
 ## Lint
 
 Every client has a `lint` verb. It runs the linter a project declares in a `[lint]` table of its
