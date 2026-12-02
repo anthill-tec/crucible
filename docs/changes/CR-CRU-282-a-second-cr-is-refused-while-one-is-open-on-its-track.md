@@ -75,7 +75,12 @@ re-filing the same CR keeps `filePlan`'s refusal; a trackless plan's lane reads 
 ### §S4 — the wave-scope hint
 
 - `already-active`'s help no longer tells a Solo caller to "file this plan for a cr in wave X, the active wave". In a
-  multi-track project it says to file it on another track.
+  multi-track project it says to file a plan for a CR of the active wave on a free track (the requested CR is in another
+  wave, so it is refused on every track; user ruling 2026-12-02, from VERIFY).
+- **Known divergence from `next`** (VERIFY, 2026-12-02; documented, a follow-up CR aligns it): the guard places a plan by
+  its own track (`$WORKFLOW_ROLE`) and sees every open plan; `next` places a CR by its queue track and sees only the
+  queue's current release and wave, and `next --track` skips trackless CRs. So `next` can answer `NEXT` where the guard
+  then refuses 409 `in-flight`; the refusal names the plan that holds the lane.
 
 ### §S5 — the roadmap lane
 
@@ -101,7 +106,8 @@ re-filing the same CR keeps `filePlan`'s refusal; a trackless plan's lane reads 
   the help, with `cr` the requested CR, through a transport-level stub (as `test_plan_file_wave_refusal.py` does) and once
   against a real board.
 - [ ] **AC7 — the wave hint.** `already-active`'s help in a Solo project names no other CR of the active wave; in a
-  multi-track project it says another track.
+  multi-track project it says to file a plan for a CR of the active wave on a free track, never this plan on another
+  track.
 - [ ] **AC8 — the roadmap.** A trackless plan's lane badge reads `no track ▶ …`; a tracked one reads its track; no badge
   reads `undefined`.
 - [ ] **AC9 — docs (reviewed).** CHANGELOG `[Unreleased]` (an "Upgrading" note: a plan the board accepted before is now
