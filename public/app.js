@@ -5113,27 +5113,37 @@
       if (changed) roadmapFlowMetrics.val = next;
     };
 
+    // The listeners are bound on ATTACHMENT, not on build. One render flush
+    // can build the zone twice — an outer binding re-renders the pane, then
+    // the pane's own binding, already queued, rebuilds a copy that is never
+    // attached. Binding at build let that discarded copy retire the mounted
+    // zone's listeners, so a live resize re-measured nothing on screen. A
+    // build that is not in the document by the first pass binds nothing and
+    // retires nothing.
     const observeRoadmapFlow = (flow) => {
-      if (roadmapFlowTeardown !== null) roadmapFlowTeardown();
-      roadmapFlowTeardown = null;
       const remeasure = () => {
         if (flow.isConnected) measureRoadmapFlow(flow);
       };
-      // The first pass waits for ATTACHMENT: a detached probe measures 0.
-      setTimeout(remeasure, 0);
-      const observer = typeof ResizeObserver === "function" ? new ResizeObserver(remeasure) : null;
-      if (observer !== null) {
-        // The room probe follows the viewport; the flow follows its boxes'
-        // heads (a roll-up appearing, a header wrapping).
-        observer.observe(flow);
-        const room = flow.querySelector('[data-testid="roadmap-flow-room"]');
-        if (room !== null) observer.observe(room);
-      }
-      window.addEventListener("resize", remeasure);
-      roadmapFlowTeardown = () => {
-        window.removeEventListener("resize", remeasure);
-        if (observer !== null) observer.disconnect();
-      };
+      // The first pass waits for attachment: a detached probe measures 0.
+      setTimeout(() => {
+        if (!flow.isConnected) return;
+        if (roadmapFlowTeardown !== null) roadmapFlowTeardown();
+        roadmapFlowTeardown = null;
+        const observer = typeof ResizeObserver === "function" ? new ResizeObserver(remeasure) : null;
+        if (observer !== null) {
+          // The room probe follows the viewport; the flow follows its boxes'
+          // heads (a roll-up appearing, a header wrapping).
+          observer.observe(flow);
+          const room = flow.querySelector('[data-testid="roadmap-flow-room"]');
+          if (room !== null) observer.observe(room);
+        }
+        window.addEventListener("resize", remeasure);
+        roadmapFlowTeardown = () => {
+          window.removeEventListener("resize", remeasure);
+          if (observer !== null) observer.disconnect();
+        };
+        remeasure();
+      }, 0);
     };
 
     // ── CR-CRU-078 §S2 — ZONE 1: the paged release strip ───────────────────
