@@ -9,7 +9,7 @@ nothing in this file asserts on it.
 
 NO BOARD HERE. The agreement criteria, which need the server's write side,
 are the live-board module `test_next_lane_carries_release_and_wave`; this
-module holds the flag surface, the five clients' printed help (the help
+module holds the flag surface, every client's printed help (the help
 drives start processes, so it is integration) and the harness-DB source scan
 merged from `test_cr092_next_decision_resolver`.
 
@@ -189,7 +189,7 @@ def _drive_next_help(client):
 
 
 class FleetNextFlagSurfaceTest(unittest.TestCase):
-    """§S1 — all five clients expose `--release` and `--wave` on `next`,
+    """§S1 — every client exposes `--release` and `--wave` on `next`,
     asserted per client by driving each client's own printed help, with the
     number of clients driven asserted alongside."""
 

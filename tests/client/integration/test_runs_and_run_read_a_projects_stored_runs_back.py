@@ -750,11 +750,11 @@ class ArduinoRunReadTest(_AllRunReadTests, unittest.TestCase):
     CLIENT = "arduino"
 
 
-# ── AC5 — one implementation: the five envelopes are the same ──────────────
+# ── AC5 — one implementation: every client's envelope is the same ─────────
 
 class EveryClientPrintsTheSameRunReadEnvelopeTest(unittest.TestCase):
-    """AC5 — `runs --cycle 1` and `run <id>`, driven through all five
-    clients against the same scripted board, print the same envelope: one
+    """AC5 — `runs --cycle 1` and `run <id>`, driven through every
+    client against the same scripted board, print the same envelope: one
     implementation, so nothing but the envelope's `context` may differ."""
 
     def drive_every_client(self, argv, board_factory):

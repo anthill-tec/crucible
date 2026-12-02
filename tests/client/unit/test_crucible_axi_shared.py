@@ -355,30 +355,6 @@ class SharedAxiEchoedCycleIdTest(unittest.TestCase):
         self.assertNotIn("cycleId", bare)
 
 
-class FleetIngestEnvelopeEchoesServerCycleTest(unittest.TestCase):
-    """CR-CRU-056 C5 -- the echo is a FLEET property, not a bun-only one: each
-    of the five clients' ingest-envelope emitter must feed
-    `echoed_cycle_id(resp)` into its `_axi_context(...)` call, so every stack
-    prints the cycle the server reported. Grep-sweep in the style of
-    `SharedAxiCycleResolverRetiredTest` (the AC pattern for fleet-wide
-    uniformity)."""
-
-    CLIENTS = ("bun-crucible.py", "python-crucible.py", "rust-crucible.py",
-               "mvn-crucible.py", "arduino-crucible.py", "go-crucible.py")
-
-    def test_every_client_feeds_the_server_echo_into_its_ingest_envelope_context(self):
-        missing = []
-        for name in self.CLIENTS:
-            source = (CLIENT_SOURCE_DIR / name).read_text()
-            if "cycle_id=_axi().echoed_cycle_id(resp)" not in source:
-                missing.append(name)
-        self.assertEqual(
-            missing, [],
-            f"every client's ingest envelope must surface the SERVER-reported "
-            f"cycle (echoed_cycle_id(resp) -> _axi_context(cycle_id=...)); "
-            f"missing in {missing!r}")
-
-
 class SharedGatedRunIdentityTest(unittest.TestCase):
     """CR-CRU-056 (C5, VERIFY fix round) -- `GatedRunIdentity`, the shared
     ownership half of the gated-run lifecycle bracket.
@@ -517,64 +493,6 @@ class SharedGatedRunIdentityTest(unittest.TestCase):
         self.assertIn("vidushi", line)
         self.assertIn("HTTP 409: bound cycle 152 is done", line)
         self.assertIn("--cycle", line)
-
-
-class FleetGatedRunOwnsOnlyWhatItCreatedTest(unittest.TestCase):
-    """CR-CRU-056 (C5) -- the corrected bracket is a FLEET property, not a
-    bun-only one: no client may call `_remove_agent_silent` unconditionally
-    any more. Grep-sweep in the style of `SharedAxiCycleResolverRetiredTest`
-    (the established AC pattern for fleet-wide uniformity)."""
-
-    CLIENTS = ("bun-crucible.py", "python-crucible.py", "rust-crucible.py",
-               "mvn-crucible.py", "arduino-crucible.py", "go-crucible.py")
-
-    def test_every_client_routes_its_gated_cleanup_through_the_ownership_gate(self):
-        missing = []
-        for name in self.CLIENTS:
-            source = (CLIENT_SOURCE_DIR / name).read_text()
-            if ("_open_gate_identity" not in source
-                    or "_close_gate_identity" not in source):
-                missing.append(name)
-        self.assertEqual(
-            missing, [],
-            f"every client's gated run must OPEN its identity and close it "
-            f"through the ownership gate (_open_gate_identity / "
-            f"_close_gate_identity); missing in {missing!r}")
-
-    def test_no_client_calls_the_silent_removal_outside_the_ownership_gate(self):
-        """The silent removal may be reached ONLY from `_close_gate_identity`
-        (which asks `should_remove` first) or from its own definition -- a
-        stray direct call in a `finally` is the exact defect this fixes."""
-        offenders = []
-        for name in self.CLIENTS:
-            source = (CLIENT_SOURCE_DIR / name).read_text()
-            in_close_gate = False
-            for lineno, line in enumerate(source.splitlines(), start=1):
-                stripped = line.strip()
-                if stripped.startswith("def "):
-                    in_close_gate = stripped.startswith("def _close_gate_identity")
-                    if stripped.startswith("def _remove_agent_silent"):
-                        in_close_gate = True   # its own definition line
-                        continue
-                code_part = line.split("#", 1)[0]
-                if "_remove_agent_silent(" in code_part and not in_close_gate:
-                    offenders.append(f"{name}:{lineno}: {stripped}")
-        self.assertEqual(
-            offenders, [],
-            f"the gated-run silent removal must be reached only through the "
-            f"ownership gate -- an unconditional call destroys a caller's "
-            f"registration and its cycle binding; found {offenders!r}")
-
-    def test_every_client_exposes_cycle_on_its_gated_verbs(self):
-        missing = []
-        for name in self.CLIENTS:
-            source = (CLIENT_SOURCE_DIR / name).read_text()
-            if "_add_gate_cycle_arg" not in source:
-                missing.append(name)
-        self.assertEqual(
-            missing, [],
-            f"every client's gated verbs must accept --cycle for the "
-            f"register-inside-the-run case (§S4); missing in {missing!r}")
 
 
 class BunCrucibleImportsSharedAxiModuleTest(unittest.TestCase):

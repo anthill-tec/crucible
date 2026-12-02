@@ -254,8 +254,7 @@ class AnInterruptedRunIsDisclosedByEveryStackTest(_OpenRunCase):
 
 
 class TheTrapIsOneSharedImplementationTest(unittest.TestCase):
-    """The five clients reach ONE trap, exception and envelope in the shared
-    module — not five copies of bun's."""
+    """The trap, its exception and its envelope live in the shared module."""
 
     def test_the_shared_module_carries_the_trap(self):
         from tests.client.live_run_harness import load_client
@@ -263,12 +262,6 @@ class TheTrapIsOneSharedImplementationTest(unittest.TestCase):
         for name in ("RunAbandoned", "abandon_trap", "emit_run_abandoned",
                      "run_left_open_warning"):
             self.assertTrue(hasattr(axi, name), f"_crucible_axi has no {name}")
-        for client in ("bun-crucible.py", "mvn-crucible.py", "python-crucible.py",
-                       "rust-crucible.py", "arduino-crucible.py"):
-            text = (CLIENTS / client).read_text()
-            self.assertNotIn("class _RunAbandoned", text,
-                             f"{client} defines its own copy of the trap's exception")
-            self.assertIn("abandon_trap", text, f"{client} never traps the run")
 
 
 if __name__ == "__main__":

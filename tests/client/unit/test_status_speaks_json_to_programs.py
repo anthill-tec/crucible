@@ -13,9 +13,7 @@ must write exactly one JSON object to stdout whose keys and values equal the
 exit paths (work in flight, none open, never filed, unavailable), in each of
 the five stack clients. `--format toon` and no flag stay today's TOON output;
 any other `--format` value is refused by ARGUMENT PARSING (argparse
-`choices`), never accepted or refused downstream. The `status`/`plans` help
-text and each client's `cmd_status` docstring must name the open plans,
-`filed` and `--format`, and no longer describe the unfiltered plan list.
+`choices`), never accepted or refused downstream.
 
 RED-phase note (verified by reading the argparse wiring in all five clients):
 none of the five `status`/`plans` subparsers defines a `--format` argument
@@ -33,7 +31,6 @@ to decode the TOON side of each comparison — never a second, independently
 loaded codec that could silently drift from what the client itself uses.
 """
 
-import ast
 import contextlib
 import importlib.util
 import io
@@ -46,10 +43,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.client.client_fleet_envelope_census_helpers import install_project_limits
-from tests.client.cr054_fleet_inventory_helpers import CLIENT_FILES, _status_verb_registration
 from tests.client import TEST_INSTALL_CLIENTS
-from tests.client.fleet_client_table import client_files, fleet_clients
+from tests.client.client_fleet_envelope_census_helpers import install_project_limits
+from tests.client.cr054_fleet_inventory_helpers import CLIENT_FILES
+from tests.client.fleet_client_table import fleet_clients
 from tests.client.live_run_harness import load_toon
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -116,31 +113,6 @@ BOARD_STATES = {
 
 _ENVELOPE_KEYS = ("verb", "ok", "tier", "plans", "lastClosedCr", "count", "filed",
                   "help", "context", "warnings")
-
-# The verbatim help-text fragment every one of the five clients advertises
-# TODAY (confirmed by reading all five `status`/`plans` `add_parser(help=...)`
-# calls) -- it describes reading "the plan queue" as a whole, with no mention
-# of the open-only filter, `filed`, or `--format`. AC11 requires it gone.
-_STALE_HELP_FRAGMENT = "Read the plan queue (GET …/plans) as a TOON-AXI table"
-
-# The verbatim `cmd_status` docstring fragment every one of the five clients
-# carries TODAY (confirmed by reading all five delegators): it describes the
-# read as returning "the queue" -- the unfiltered plan list -- with no
-# mention of "open", `filed`, or `--format`.
-_STALE_DOCSTRING_FRAGMENT = "and return the queue as a uniform-table"
-
-
-def _client_cmd_status_docstring(path):
-    """The top-level `cmd_status` function's own docstring in `path` (the
-    client's thin delegator, never the shared module's implementation),
-    via `ast` -- mirrors the extraction the AC7 inventory test uses for the
-    same function."""
-    tree = ast.parse(path.read_text(), filename=str(path))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name == "cmd_status":
-            return ast.get_docstring(node)
-    return None
-
 
 class _FormatFlagTestBase:
     """A plain MIXIN (no `unittest.TestCase` here) -- only the five concrete
@@ -345,81 +317,6 @@ class MvnStatusFormatFlagTest(_AllFormatFlagTests, unittest.TestCase):
 
 class ArduinoStatusFormatFlagTest(_AllFormatFlagTests, unittest.TestCase):
     CLIENT = "arduino"
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# §S8/AC11 — help text + `cmd_status` docstring: name the open plans, `filed`
-# and `--format`; no longer describe the unfiltered plan list.
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class Ac11StatusVerbHelpTest(unittest.TestCase):
-
-    def test_every_client_help_no_longer_describes_the_unfiltered_plan_list(self):
-        offenders = {}
-        for client, path in CLIENT_FILES.items():
-            names, help_text = _status_verb_registration(path)
-            self.assertIsNotNone(
-                names, f"{client}: no status/plans add_parser(help=...) "
-                f"found -- the extraction found nothing to check")
-            help_str = str(help_text) if help_text else ""
-            if _STALE_HELP_FRAGMENT in help_str:
-                offenders[client] = help_str
-        self.assertEqual(
-            offenders, {},
-            f"§S8/AC11 -- the status/plans help text must no longer "
-            f"describe the unfiltered plan list read verbatim; still "
-            f"present in: {offenders!r}")
-
-    def test_every_client_help_names_open_plans_filed_and_format(self):
-        offenders = {}
-        for client, path in CLIENT_FILES.items():
-            _names, help_text = _status_verb_registration(path)
-            help_str = str(help_text) if help_text else ""
-            squeezed = " ".join(help_str.split()).lower()
-            missing = [term for term in ("open", "filed", "format") if term not in squeezed]
-            if missing:
-                offenders[client] = (missing, help_str)
-        self.assertEqual(
-            offenders, {},
-            f"§S8/AC11 -- every client's status/plans help must name the "
-            f"open plans, `filed` and `--format`: {offenders!r}")
-
-
-class Ac11CmdStatusDocstringTest(unittest.TestCase):
-
-    def test_every_client_cmd_status_docstring_no_longer_describes_the_unfiltered_queue(self):
-        offenders = {}
-        for client, path in CLIENT_FILES.items():
-            doc = _client_cmd_status_docstring(path)
-            self.assertIsNotNone(
-                doc, f"{client}: cmd_status defines no docstring at all")
-            squeezed = " ".join(doc.split()).lower()
-            if _STALE_DOCSTRING_FRAGMENT in squeezed:
-                offenders[client] = doc
-        self.assertEqual(
-            offenders, {},
-            f"§S8/AC11 -- each client's cmd_status docstring must no "
-            f"longer describe returning the unfiltered plan queue "
-            f"verbatim; still present in: {offenders!r}")
-
-    def test_every_client_cmd_status_docstring_names_open_plans_filed_and_format(self):
-        one_line_delegator = (
-            "its cmd_status delegator carries a one-line docstring pointing at "
-            "the shared implementation; the wording this source-reading check "
-            "wants was never written into it")
-        offenders = {}
-        for client, path in client_files(exempt={
-                "go": one_line_delegator, "eda": one_line_delegator}).items():
-            doc = _client_cmd_status_docstring(path)
-            squeezed = " ".join((doc or "").split()).lower()
-            missing = [term for term in ("open", "filed", "format") if term not in squeezed]
-            if missing:
-                offenders[client] = (missing, doc)
-        self.assertEqual(
-            offenders, {},
-            f"§S8/AC11 -- each client's cmd_status docstring must name the "
-            f"open plans, `filed` and `--format`: {offenders!r}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════

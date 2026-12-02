@@ -60,33 +60,3 @@ def _single_verb_registrar_delegator(path, registrar):
         if len(node.args) >= 2 and isinstance(node.args[1], ast.Name):
             return node.args[1].id
     return None
-
-
-def _status_verb_registration(path):
-    """The (verb names, help text) argparse advertises for the status/plans
-    verb PAIR in `path`. All five clients register the pair with one loop
-    (`for _name in ("status", "plans"): sub.add_parser(_name, help=...)`), so
-    the extraction keys off that idiom rather than a line number: find the
-    `for` whose iterable is a literal tuple naming `status`, and return its
-    `add_parser(help=...)` constant. Returns (None, None) when a client stops
-    using the shared idiom -- reported as a failure below, never as a silent
-    pass on a surface that moved."""
-    tree = ast.parse(path.read_text(), filename=str(path))
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.For):
-            continue
-        try:
-            names = ast.literal_eval(node.iter)
-        except (ValueError, SyntaxError):
-            continue
-        if not isinstance(names, (tuple, list)) or "status" not in names:
-            continue
-        for call in ast.walk(node):
-            if not (isinstance(call, ast.Call)
-                    and isinstance(call.func, ast.Attribute)
-                    and call.func.attr == "add_parser"):
-                continue
-            for kw in call.keywords:
-                if kw.arg == "help" and isinstance(kw.value, ast.Constant):
-                    return tuple(names), kw.value.value
-    return None, None

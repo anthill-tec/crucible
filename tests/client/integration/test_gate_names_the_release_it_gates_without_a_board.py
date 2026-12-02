@@ -65,7 +65,7 @@ CLIENTS = tuple(CLIENT_FILES)
 EXPECTED_CLIENT_COUNT = len(manifest.CLIENT_STACKS)
 
 # The two verbs that gain the flag, each paired with a flag it ALREADY
-# declares in all five clients. The existing flag is the non-vacuity anchor:
+# declares in every client. The existing flag is the non-vacuity anchor:
 # a `--help` drive that failed to run at all would report the NEW flag missing
 # for a harness reason, and would look identical to the defect under test.
 GATE_VERBS = {"gate-run": "--intent", "gate-report": "--outcome"}
@@ -155,11 +155,11 @@ def _drive_gate_help(client, verb):
 
 
 class FleetGateReleaseFlagSurfaceTest(unittest.TestCase):
-    """§S1 — both gate verbs LIST `--release`, in all five clients, proven by
+    """§S1 — both gate verbs LIST `--release`, in every client, proven by
     driving each client's own printed help as a real subprocess.
 
     Each client hand-rolls its own gate subparser block, so "the fleet has the
-    flag" is five separate facts and any one of them can be forgotten
+    flag" is one fact per client and any one of them can be forgotten
     silently. The printed help is the only surface that answers per client
     without the test re-deriving how that client builds its parser."""
 

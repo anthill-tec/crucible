@@ -34,7 +34,7 @@ below is a plain, already-supported two-subcommand stand-in
 sibling fleet harness in this directory.
 
 Driven the same way the sibling fleet harnesses drive a verb: the REAL
-argparse `main()` of each of the five clients, against a fake `no-mistakes`
+argparse `main()` of every client, against a fake `no-mistakes`
 answering from scripted TOON snapshot files, with `_post` and `_emit_axi`
 patched on the loaded module so both the wire traffic and the envelope a
 caller sees are recorded.

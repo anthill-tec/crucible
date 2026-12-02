@@ -10,7 +10,7 @@ POST (`ops.post_gate(project_dir, agent_id, gate, context or None)`) never
 passes `release` through at all — the seal already does
 (`ops.post_gate(project_dir, agent_id, final_gate, context or None,
 release)`), so only the interim half of the release stamp is broken. Every
-one of the five clients dispatches BOTH verbs through this one shared
+client dispatches BOTH verbs through this one shared
 implementation (`cmd_gate_run`/`cmd_gate_respond` -> `_axi().cmd_gate_run`/
 `_axi().cmd_gate_respond` -> `drive_axi_run`), so this file drives the REAL
 argparse entry point of each client script in turn — never the shared
@@ -176,7 +176,7 @@ def _expected_run(run_id, branch, head):
 class AGateRunDriveCarriesItsRunAndReleaseAcrossTheFleetTest(unittest.TestCase):
     """AC1 — `gate-run`'s interim and sealing gates both carry `gate.run`,
     and the interim one is stamped with `--release` as `version` too, in
-    EVERY one of the five clients."""
+    EVERY client."""
 
     RELEASE = "9.9.9-fleet-gate-run"
 

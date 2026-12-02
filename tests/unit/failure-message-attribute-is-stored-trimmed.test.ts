@@ -119,6 +119,7 @@ function counts(run: unknown): Record<string, unknown> {
 }
 
 /** Every stack the failure-text rule holds for — none included. */
+// not go, eda: the stack is only the run's label and the board reads every stack's JUnit the same way; go sends no JUnit at all.
 const EVERY_STACK: Array<string | undefined> = [undefined, "bun", "python", "mvn", "rust", "arduino"];
 
 function stackLabel(stack: string | undefined): string {

@@ -4,7 +4,7 @@ envelope names the plan's real cr instead of `None` (AC1 client half, AC7/N1).
 
 Server contract read directly from the code (mocked at the `_get`/`_post`
 seam, never a spawned server -- `test_bun_crucible_cycle_add.py`'s
-established harness, looped across all five clients):
+established harness, looped across every client):
 
 - `store.appendCycle` (src/store.ts): `change === undefined && (before !==
   undefined || cycle.kind !== "fix")` is the ONLY branch that refuses an

@@ -1,6 +1,6 @@
 """CR-CRU-176 §S1/AC1 — a gate is running only while the run that posts it is
-alive: `gate-run` and `gate-respond` (`drive_axi_run`, shared by all five
-clients) must post every snapshot — interim AND seal — under a RUN IDENTITY
+alive: `gate-run` and `gate-respond` (`drive_axi_run`, shared by every
+client) must post every snapshot — interim AND seal — under a RUN IDENTITY
 of their own (the caller's id with a `·gate·<run>` suffix, `<run>` the
 no-mistakes run id's first 8 characters), opened BEFORE the first snapshot, heartbeated on the poll loop's own cadence while the run is driven,
 and removed on EVERY exit: a seal, a held (unsealed) run, a refusal, or an
@@ -19,7 +19,7 @@ exit, fails against the CURRENT fleet — never on an import/fixture error.
 
 Driven the same way the sibling fleet harness does
 (`test_a_gate_posted_by_the_fleet_carries_its_run_and_release.py`): the REAL
-argparse `main()` of each of the five clients, against a fake `no-mistakes`
+argparse `main()` of every client, against a fake `no-mistakes`
 on PATH answering `axi status`/`axi run`/`axi respond` from scripted TOON
 snapshot files, with every `POST` the drive makes recorded (not just the
 gates, as the sibling file does — this file needs every agent-lifecycle POST

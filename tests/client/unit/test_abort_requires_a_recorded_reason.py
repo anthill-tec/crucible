@@ -1,5 +1,5 @@
 """CR-CRU-165 C2 -- `abort` requires a recorded reason, cause and spec
-reference, in all five clients (AC11 client half).
+reference, in every client (AC11 client half).
 
 Server contract read directly from `handlePlanAbort` (src/v2.ts): the
 approval gate (`userApproved: true`) runs FIRST, then `parseChangeRecord`
