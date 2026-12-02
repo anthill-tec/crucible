@@ -374,6 +374,40 @@ via `POST /api/v2/runs/start` and not yet settled. Reading `runs` to find out
 what an agent filed finds nothing and has already produced one false
 accusation (CR-CRU-140).
 
+## Filing a plan: one open CR per lane
+
+A plan is filed with `plan-file` (`POST /api/v2/projects/<key>/plans`). **One lane
+holds at most one open CR**: while another CR has an open plan on the lane the new
+plan would take, the board refuses it and stores nothing, neither the plan nor a
+`--release` CR's queue row. Every open plan counts, in any wave, whether or not
+either CR is in the queue.
+
+- **Solo project** — its queue declares at most one track. One lane: every plan is
+  on it, whatever its track.
+- **Multi-track project** — its queue declares more than one track. A plan's lane
+  is its track (`$WORKFLOW_ROLE` at `plan-file`), normalised to `track-<n>`, so
+  `2`, `track-2` and `Track 2` are one lane. A plan with no track, or with
+  `mainline` as its track, is on the Mainline lane.
+
+```sh
+# → 409 {"ok":false,"error":"CR-A has an open plan (plan 12) on this plan's lane — …",
+#        "code":"in-flight","openCr":"CR-A","openPlanId":12,"lane":null,"help":[…]}
+```
+
+`code` is `in-flight`, the word `next` uses for `HOLD`. `openCr` and `openPlanId`
+name the CR and plan that hold the lane (the lowest plan id when a board already
+holds more than one); `lane` is `track-<n>`, or `null` for the Solo and the
+Mainline lane. `plan-file` prints the same fields in its `ok: false` envelope, with
+`cr` still the requested CR. **To free the lane**, close the holder's plan
+(`cr-close --cr <openCr> --commit <sha> --agent <agentId>`) or abort it
+(`abort --cr <openCr> --user-approved --agent <agentId>`, with its change record),
+then file again; `next` shows what the board holds.
+
+The wave guard answers before this one: a plan for a CR in another wave while a
+wave holds open work is refused 400 `already-active`, and one whose earlier wave
+is unfinished 400 `out-of-order`. Re-filing a CR whose own plan is still open is
+refused 400, as before.
+
 ## Lint
 
 Every client has a `lint` verb. It runs the linter a project declares in a `[lint]` table of its

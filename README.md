@@ -596,6 +596,39 @@ bun suite and both client tiers in one run.
 - `clients/STATUS-CONTRACT.md` — the status/dashboard payload contract the
   orchestrators read.
 
+## Filing a plan: one open CR per lane
+
+An orchestrator files a CR's cycle plan through any stack's client:
+
+```sh
+<stack>-crucible.py plan-file --cr <cr> --wave <n> \
+  --cycle C1 --cycle-kind red-green --agent <agentId>
+```
+
+The plan's track is `$WORKFLOW_ROLE` when it is set (`mainline`, `track-2`, `2`), and none
+otherwise. **One lane holds at most one open CR.** While another CR has an open plan on the
+lane the new plan would take, the board refuses it and stores nothing. This holds in any wave,
+and whether or not either CR is in the queue. What a lane is depends on the project's queue:
+
+- **Solo** — the queue declares at most one track. The project has one lane, and every plan
+  is on it, whatever its track.
+- **Multi-track** — the queue declares more than one track. A plan's lane is its track,
+  normalised to `track-<n>` (`2`, `track-2` and `Track 2` are one lane). A plan with no track,
+  or with `mainline` as its track, is on the Mainline lane.
+
+The refusal is HTTP 409 with `code: in-flight`, the word `next` uses when it answers `HOLD`.
+It names the CR that holds the lane (`openCr`), its plan (`openPlanId`) and the lane (`lane`:
+`track-<n>`, or `null` for the Solo and the Mainline lane). When a lane holds more than one
+open plan, the one with the lowest plan id is named. `plan-file` answers `ok: false` with
+those fields, its `code`, and `cr` still the CR you asked for. To free the lane, close the
+holder's plan (`cr-close --cr <openCr> --commit <sha> --agent <agentId>`) or abort it
+(`abort --cr <openCr> --user-approved --agent <agentId>`, with its change record); `next`
+shows what the board holds.
+
+The wave guard answers first: a plan for a CR in another wave while a wave holds open work is
+still refused 400 `already-active`, and one whose earlier wave is unfinished 400
+`out-of-order`. Re-filing a CR whose own plan is open is refused 400, as before.
+
 ## Telling Crucible a release shipped
 
 Crucible does not observe your release process, so a release only appears on the

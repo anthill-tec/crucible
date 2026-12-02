@@ -93,6 +93,12 @@ queue declares more than one track is multi-track: on the roadmap every wave
 names its track, even a wave on one track, and a CR declaring no track is
 marked `no track`, because it falls to Mainline until it is given one.
 
+The lane is also what the board schedules on: **one lane holds at most one
+open CR** (CR-CRU-282). A Solo project has one lane; a multi-track project's
+lanes are its tracks, with a trackless plan on the Mainline lane. A plan for
+a second CR on a held lane is refused 409 `in-flight`, naming the CR that
+holds it, and a trackless plan's roadmap lane reads `no track`.
+
 ## 5 CR mapping (where the language lands in code)
 
 | CR | Carries |

@@ -191,6 +191,15 @@ WAVE   grouping     → which CRs belong together      → answers "is this wave
 TRACK  scheduling   → which lane executes, in what order → answers "what do I do next?"
 ```
 
+**One lane holds at most one open CR** (user rule 2026-11-30, CR-CRU-282). Scheduling is the
+track's, so the board enforces it per lane: a plan for a CR is refused (HTTP 409, `code: in-flight`,
+the trigger `next`'s `HOLD` already names) while another CR has an open plan on its lane, in any
+wave, in or out of the queue. A Solo project (its queue declares at most one track) has one lane; a
+multi-track project's lanes are its normalised tracks, and a plan with no track, or with
+`mainline`, is on the Mainline lane. This supersedes CR-CRU-116's "one active WAVE, never one open
+plan": the one-active-wave rule stands and answers first, and within the active wave a lane now
+holds one open CR.
+
 ### D2 — what shipped instead: a scheduling attribute deciding a membership question
 
 This DN states a lane is a `(release, wave, track)` slice. The shipped resolver (the client's

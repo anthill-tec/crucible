@@ -12,6 +12,12 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Upgrading
 
+- **A second CR's plan on a lane is now refused.** The board used to accept a plan for a CR while
+  another CR's plan was open in the same wave; it now answers HTTP 409 with `code: in-flight` and
+  stores nothing. A Solo project (its queue declares at most one track) has one lane; a multi-track
+  project's lanes are its tracks, and a plan with no track is on the Mainline lane. Model B's
+  orchestrators act on `code: in-flight`: close or abort the CR the refusal names (`openCr`), then
+  file again. Plans already open on a board are left as they are.
 - **A gate whose only run fails now answers `ok: false`.** A `pre-merge-gate` on a project that
   declares no suites runs one whole-suite regression, and that run's envelope is the gate's answer.
   When that run fails, the gate now answers `ok: false` with a `gate-suite-failed` warning, in every
@@ -281,6 +287,24 @@ Releases before 0.3.0 are described only on GitHub Releases.
   is sent no tool versions. The RUNBOOK's perfboard sections describe it.
 
 ### Changed
+
+- **One lane holds at most one open CR.** `POST /api/v2/projects/<key>/plans` (`plan-file`) refuses a
+  plan while another CR has an open plan on the lane it would take, in any wave, whether or not either
+  CR is in the queue, and stores nothing. In a Solo project every plan is on the one lane. In a
+  multi-track project a plan's lane is its track normalised to `track-<n>` (`2`, `track-2` and
+  `Track 2` are one lane), and a plan with no track, or with `mainline`, is on the Mainline lane. The
+  refusal is HTTP 409 with `code: in-flight` (the word `next`'s `HOLD` uses), `openCr`, `openPlanId`
+  and `lane` (`track-<n>`, or `null` for the Solo and the Mainline lane), naming the lowest plan id
+  when a lane already holds more than one, and a `help` that names `cr-close` and `abort` for that CR
+  and `next`. Every client's `plan-file` answers `ok: false` with the same `code`, `openCr`,
+  `openPlanId`, `lane` and `help`, with `cr` still the requested CR. The wave guard still answers
+  first (`already-active`, `out-of-order`), and re-filing a CR whose own plan is open is still refused
+  400. `already-active`'s help no longer suggests filing another CR of the active wave in a Solo
+  project; in a multi-track project it suggests another track. This replaces CR-CRU-116's rule that
+  one active wave, never one open plan, is the limit.
+- **A trackless plan's roadmap lane reads `no track`.** The roadmap's lane badge for an open plan
+  filed with no track read `undefined ▶`; it now reads `no track ▶`, with the cycle position after it
+  as before. A tracked plan's badge is unchanged.
 
 - **The python client's pytest path lives once, in the shared run module.** The pytest argv, its console
   progress, the passing-subtest sign, the exit classification, the import probe, the JUnit report lookup and
