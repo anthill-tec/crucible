@@ -24,7 +24,7 @@ settings in its own table, and eda's reader refuses what it does not honour.
   `netlist = "skidl"`.
 - Closed tables: an unknown key in `[eda]` (`headless`, `env`) is refused
   naming the keys it accepts (`python`, `traits`, `skidl`, `perfboard`,
-  `kicad`); an
+  `kicad`, `ngspice`); an
   unknown key in
   `[eda.skidl]` (`headless`) is refused naming `scripts`; an unknown
   key in `[eda.perfboard]` itself (`foo`) is refused naming `boards`.
@@ -66,7 +66,8 @@ NETLIST_SKIDL = '[eda.traits]\nnetlist = "skidl"\n'
 SKIDL_SCRIPTS = f'[eda.skidl]\nscripts = ["{FIXTURE_FILE}"]\n'
 #: How a refusal names the vocabulary, the key a `netlist` trait needs, and
 #: the trait a SKiDL table needs.
-NETLIST_VOCABULARY = "netlist (skidl), layout (perfboard), drc (kicad)"
+NETLIST_VOCABULARY = ("netlist (skidl), layout (perfboard), drc (kicad), "
+                      "sim (ngspice)")
 SKIDL_KEY = "[eda.skidl] scripts"
 NETLIST_TRAIT = 'netlist = "skidl"'
 #: The trait that maps the layout to Perfboard Studio, how crucible.toml

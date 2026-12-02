@@ -2473,7 +2473,7 @@ def _deck_cases(deck, exit_code, stdout, stderr):
             cases.append((bound.name, None))
             continue
         cases.append((bound.name,
-                      f"{bound.name} = {value:g} outside "
+                      f"{bound.name} = {text} outside "
                       f"[{_bound_side(bound.min, _OPEN_MIN)}, "
                       f"{_bound_side(bound.max, _OPEN_MAX)}]"))
     return cases
@@ -2741,10 +2741,11 @@ def _emit_runs(verb, setting, preflight, runs, *, keyed, gate=None):
 
 def _run_entries(verb, args, entries, tier):
     """A tier verb's run: each of `entries` its own run (a pytest run over
-    its paths, or its gate script's run), filed under `tier`, in key order.
-    pytest is probed only when an `eda-pytest` entry runs; with a gate entry
-    its `crucible_gate` and the board are checked before any run opens. A
-    signal stops the entries still to run. One envelope states them all."""
+    its paths, its gate script's run, or its deck's ngspice run), filed
+    under `tier`, in key order. pytest is probed only when an `eda-pytest`
+    entry runs; with a gate entry its `crucible_gate` and the board, and
+    with a deck `ngspice` and the board, are checked before any run opens.
+    A signal stops the entries still to run. One envelope states them all."""
     setting, preflight, gate, decks, refused = _gate_entries_setting(
         verb, args, entries)
     if refused is not None:
