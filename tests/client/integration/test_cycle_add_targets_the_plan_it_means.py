@@ -526,9 +526,9 @@ class CycleAddDeclaresBothFlagsInEveryClientTest(unittest.TestCase):
             f"the count of clients driven is itself asserted: drove "
             f"{sorted(self.surfaces)!r}")
 
-    def test_both_flags_read_identically_in_all_five_printed_helps(self):
+    def test_both_flags_read_identically_in_every_printed_help(self):
         """The DRY half on the SURFACE: one declaration site cannot word itself
-        five ways, and five independent edits drift."""
+        a different way per client, and per-client edits drift."""
         for flag in (PLAN_FLAG, KIND_FLAG):
             wordings = {c: _flag_help_block(r.stdout, flag)
                         for c, r in self.surfaces.items()}
@@ -642,7 +642,7 @@ class OneSharedRegistrarDeclaresBothFlagsTest(unittest.TestCase):
             f"{sorted(declaring)!r}; clients reaching none of them: "
             f"{unreached!r}")
 
-    def test_the_census_covered_all_five_clients(self):
+    def test_the_census_covered_every_client(self):
         self.assertEqual(
             len(CLIENT_FILES), EXPECTED_CLIENT_COUNT,
             f"a fleet-wide claim proven on a collection of one is the exact "
