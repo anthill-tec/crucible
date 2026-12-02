@@ -342,12 +342,14 @@ export const waveHints = {
   /**
    * §S1 — another wave holds the open work; offer the plan-closing move. A
    * Solo project has one lane, so a second CR of the active wave is refused
-   * too and is never offered; a multi-track project may file on another track.
+   * too and is never offered. A multi-track project may file a plan for a CR
+   * of the active wave on a free track; the requested CR is in another wave,
+   * so it is refused on every track and is never offered.
    */
   alreadyActive: (wave: string, cr: string, multiTrack: boolean): string[] => [
     `close or abort ${cr}'s open plan first — wave ${wave} holds the open work, and one wave is active at a time`,
     ...(multiTrack
-      ? [`or file this plan on another track — wave ${wave} is active and one lane holds one open CR`]
+      ? [`or file a plan for a CR of wave ${wave} on a free track — wave ${wave} is active and one lane holds one open CR`]
       : []),
   ],
   /** §S2 — an earlier wave is still unfinished; land it or declare it dead. */

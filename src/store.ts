@@ -8044,9 +8044,17 @@ export class Store {
   /**
    * Whether the project is multi-track: its queue declares more than one
    * track (`declaredTracks`). At most one is Solo — one lane (`planLane`).
+   * Reads only the queue's distinct stored tracks, over the same rows
+   * `listQueue` publishes, so no entry's status is derived to count them.
    */
   isMultiTrack(projectKey: string): boolean {
-    return declaredTracks(this.listQueue(projectKey)).length > 1;
+    const tracks = this.db
+      .query<{ track: string | null }, [string]>(
+        `SELECT DISTINCT track FROM queue_entries
+         WHERE project_key = ? AND track IS NOT NULL AND ${Store.NOT_ARCHIVED_SUBQUERY}`,
+      )
+      .all(projectKey);
+    return declaredTracks(tracks).length > 1;
   }
 
   /**

@@ -3965,13 +3965,13 @@
       return idx >= 0 ? `cycle ${idx + 1}/${cycles.length}` : null;
     };
 
-// A plan filed with no track names its lane `no track`, the words the
-// multi-track queue uses for a CR with no track.
-const roadmapLaneText = (plan) => {
+    // A plan filed with no track names its lane `no track`, the words the
+    // multi-track queue uses for a CR with no track.
+    const roadmapLaneText = (plan) => {
       const lane = plan.track ? plan.track : "no track";
       const pos = roadmapCyclePosition(plan);
       return pos === null ? `${lane} ▶` : `${lane} ▶ ${pos}`;
-};
+    };
 
     // CR-CRU-083 §S2 — a derived status whose wire value is not readable copy.
     // Only COMPLETED_UNTRACKED is re-worded; every other status renders its raw
