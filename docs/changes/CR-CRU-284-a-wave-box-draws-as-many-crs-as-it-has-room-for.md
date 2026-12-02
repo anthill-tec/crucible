@@ -1,9 +1,12 @@
 # CR-CRU-284 — a wave box draws as many CRs as it has room for, in every lane
 
-**Status:** PENDING · filed by the user from a production 0.4.0 observation, 2026-12-01
+**Status:** PENDING · filed by the user from a production 0.4.0 observation, 2026-12-01 · revised after gap analysis and
+user rulings (2026-12-03)
 **Type:** patch
 **Priority:** medium.
 **Depends on:** CR-CRU-085, CR-CRU-096
+**Revises:** CR-CRU-085 §S2 (the row-cap ruling), AC4, AC5, AC9 and its Risk; CR-CRU-096 §S5.2, §S5.3, AC10, AC11 and
+AC11a (see §S6)
 **Labels:** ui, roadmap, multi-track, zone-2
 **Phase:** design
 **Design reference:** CR-CRU-078 §S2 (zone 1's MEASURED window), CR-CRU-085 §S2 (the row-cap ruling), CR-CRU-096 §S5.2 (the shipped row cap)
@@ -16,13 +19,12 @@ production 0.4.0: a `WAVE 1 · 4 TRACKS` box drew four rows on `track-1` and one
 `track-4` empty, and stated `+5 more — see the table below` — the box answered "what is each track taking up next?"
 for one track and a half out of four. `develop` carries the same code, so 0.5.0 has it too.
 
-It is not a rendering slip. `public/app-logic.mjs` trims each box to `ROADMAP_WAVE_ROWS = 5` (`roadmapRelease…`,
-the `actionable.slice(0, ROADMAP_WAVE_ROWS)` at the box loop) BEFORE laning, and CR-CRU-085 §S2's row-cap ruling then
-forbids laning from widening that set: "a track whose every member is merged or beyond the cap still gets its lane,
-labelled and empty, and laning never widens the drawn set" (AC4 keeps the cap, the roll-up and the single wave-level
-`+N more` as CR-CRU-096 left them). A fixed five rows shared across four lanes cannot show every lane's head of queue,
-so the box answers the question "what is each track taking up next?" with silence for most tracks, and it does so
-because the budget is both fixed AND spent in queue order — the two facts this CR changes.
+It is not a rendering slip. `focusedReleaseView` (`public/app-logic.mjs`) trims each box to `ROADMAP_WAVE_ROWS = 5`
+actionable rows in queue order (`actionable.slice(0, ROADMAP_WAVE_ROWS)`) BEFORE laning, and CR-CRU-085 §S2's
+row-cap ruling then forbids laning from widening that set: "The wave's row cap is unchanged … lanes PARTITION those
+shown rows … a track whose members are all beyond the cap still draws its lane, with its label and no rows". A fixed
+five rows spent in queue order cannot show every lane's head of queue — the budget is both fixed AND spent in queue
+order, the two facts this CR changes.
 
 **The user's rulings, 2026-12-01:**
 
@@ -30,44 +32,142 @@ because the budget is both fixed AND spent in queue order — the two facts this
 2. **The space is distributed EVENLY across the tracks: every track shows at least one CR in visible order, rather than one
    track's CRs filling the box over another's.**
 
-Zone 1 already answers (1) and says why: both of its inputs are MEASURED, the window holds
-`floor(track width / gate pitch)` gates and never a fraction of one, the remainder becomes the count-bearing
-affordance, and "a constant would satisfy every fixture and still be wrong the moment the project rail collapses"
-(CR-CRU-078 §S2/AC3/AC4, re-measured through a `ResizeObserver`). Zone 2's wave box takes the same rule, vertically,
-and (2) decides how the measured budget is spent once it is laned.
+**The gap analysis (2026-12-03, `test-reports/work/reports/cr284-gap-report.md`) found** that nothing bounds a wave
+box's height today: `.app-flow-wave` and its body are content-sized, zone 2 takes its tallest child's height, and the
+pane scrolls. Measuring the box itself would loop (rows set the height, the height sets the rows), so ruling (1) needs
+a room that does not depend on the box's content. Zone 1 already has the shape: its window is
+`floor(track width / gate pitch)`, both MEASURED, a CSS-owned pitch realised on a hidden ruler, metrics held outside the
+render tree, re-measured through a `ResizeObserver` and a window `resize` (CR-CRU-078 §S2).
 
-## Scope (to be settled at gap analysis)
+**The user's rulings on the gap analysis, 2026-12-03:** one CR, not split; the room is a CSS-owned share of the
+viewport; more lanes than rows → a floor of one row per served lane; and the recommendations R2–R8, B2 and N2, as
+written into §S1–§S6 below.
 
-- **The budget.** The box's drawn rows are decided by its measured room and the CSS-owned row pitch, never by a
-  constant: `ROADMAP_WAVE_ROWS` leaves the logic, the box publishes what it measured (zone 1's `data-*` precedent), and
-  a re-measure follows the element, not a frame tick. **Open:** which box is measured (the wave body, the zone-2 pane,
-  or the viewport remainder), where the pitch is declared, and what the budget is before the first measurement — the
-  server-rendered/first-paint frame must not flash a wrong row count.
-- **Laning — the ruled distribution.** The measured budget is dealt EVENLY across the lanes, not spent in queue order:
-  every lane with a scheduled member draws at least its own head of queue before any lane draws a second row, and the
-  rows that remain after that first pass are dealt round-robin until the room runs out. A lane's rows stay in the
-  server's published order, so "visible order" is the queue's order within each lane and the box re-derives nothing.
-  **Open:** what happens when the lanes outnumber the rows that fit — whether the box grows to its lane count (a floor
-  of one row per lane), or the lanes that cannot be served are drawn labelled-and-empty and counted in the remainder;
-  and whether a lane's merged-only membership still claims a row of the budget (it should not).
-- **The remainder.** `+N more — see the table below` must keep stating the truth under the new budget. **Open:**
-  whether it stays one wave-level pointer or becomes per-lane.
-- **The rulings this revises.** CR-CRU-085 §S2's row-cap ruling and AC4, and CR-CRU-096 §S5.2's shipped cap, are
-  changed by this CR, not worked around; `tests/integration/roadmap-track-lanes.test.ts` (notably "a track whose every
-  member is merged or beyond the row cap still draws its lane, with its label and no rows") and
-  `tests/integration/roadmap-wave-*.test.ts` lock the present behaviour and are revised with them. An empty lane stays
-  legitimate when a track genuinely has no scheduled member.
+## Scope
+
+### §S1 — the room
+
+- **The room** is a CSS-owned share of the viewport's height, declared once in `public/styles.css` as a custom
+  property (`--app-flow-room`, proposed `40dvh`), and realised on a hidden, out-of-flow probe in zone 2 whose size never
+  depends on the boxes' content. Its height is what the boxes measure; the logic never holds the value.
+- **The pitches** are CSS-owned too, realised on hidden probes beside it, never constants in the logic:
+  - the **row pitch** — one row plus the body's gap;
+  - the **lane chrome** — what a lane adds around its rows (padding, border and the grid's gap), and its **minimum
+    height** (its vertical label, so a lane is never shorter than its track id). A laned box's rows do not have one fixed
+    height, so the budget is computed from all three.
+- **Each wave box gets the whole room** while waves sit side by side on zone 2's horizontal axis. A release whose boxes
+  wrap stacks boxes whose budgets together exceed the room; that is a known overflow, recorded, not solved here.
+- **What the box spends the room on:** its header and roll-up (measured from the drawn box — they do not depend on its
+  rows), its running rows (§S2), the reserved pointer slot (§S3), and its lanes' chrome; what is left is dealt as rows.
+- **Re-measuring** follows the element: a `ResizeObserver` on the probe plus a window `resize` listener (the portable
+  half the tests drive), torn down on remount, with the metrics held outside the render tree so a poll or SSE update
+  re-renders with the last measurement. A changed measurement re-renders only the boxes' bodies, never all three zones.
+- **Published:** each box states what it measured as `data-room-height`, `data-row-pitch` and `data-row-budget`
+  (zone 1's `data-*` precedent). Never `data-window-*`, `data-hidden-*` or `data-page-*` — CR-CRU-096 AC18 stands.
+- **`ROADMAP_WAVE_ROWS` leaves the logic.** A box's budget is a pure function of the measured inputs, in the style of
+  `stripWindowSize`, and like it answers 0 when an input is unmeasured — no fallback constant.
+
+### §S2 — the even deal
+
+- **A pure per-box dealer** in `public/app-logic.mjs` takes the box's members (in the server's published order) and the
+  measured inputs, and returns the drawn rows and the hidden count. `focusedReleaseView` keeps publishing each box's
+  laned, unbudgeted order; the budget is applied in a per-box binding in `public/app.js`.
+- **Running rows are drawn first and use the room.** Every `IN_PROGRESS` member is drawn, as today; its height is
+  subtracted before the deal. This reverses CR-CRU-096 AC11a's "a running CR EXTENDS the list; it never DISPLACES":
+  in a bounded room a running CR takes a scheduled row's room.
+- **The buckets:** each laned track is one bucket, in the order its lane is drawn; a laned box's untracked members are one
+  more bucket, last, because they draw below the lane grid. An unlaned (Solo) box is one bucket.
+- **The deal:** a bucket is served when it has an actionable (scheduled) member. Every served bucket draws its head of
+  queue first; then rows are dealt round-robin over the served buckets, each bucket in its own published order, while
+  the box still fits its room. A merged-only or running-only bucket claims no scheduled row; its lane is still drawn,
+  labelled, and empty of scheduled rows.
+- **The floor:** every served bucket draws at least its head, even when that exceeds the room. A box with more served
+  lanes than rows that fit grows past its room. So `nextCr` is always a lane's true head of queue (CR-CRU-096 AC12).
+- **An unlaned box** reduces to today's rule with its measured budget in place of five: the first B actionable members
+  in published order, plus every running member.
+- **The order drawn** is still the published order within each lane; the box re-derives nothing.
+
+### §S3 — the remainder
+
+- **One pointer per wave**, as today: `+N more — see the table below`, the body's last child, drawn only when N > 0,
+  where N = actionable members − dealt scheduled rows. Zone 3's table has no per-track grouping a per-lane pointer could
+  name. No lane carries a pointer.
+- Its slot is always reserved in the budget, so the pointer appearing or disappearing can never change the room and
+  set off a measuring loop.
+
+### §S4 — before the first measurement
+
+- An unmeasured box draws its header, its roll-up and its lanes' labels, and **no rows and no pointer** — never a stale
+  `+<all> more`. The first measurement follows on the next tick, as zone 1's does; later renders reuse the held
+  measurement and never flash.
+- A loose group (members with no wave) is never budgeted, as today (CR-CRU-096 AC18a).
+
+### §S5 — the real-engine proof
+
+- happy-dom does no layout, so the unit and integration tests drive the measured inputs through their
+  `getBoundingClientRect` stubs (zone 1's `layout` variable and `resize` event), which gain entries for the room and
+  pitch probes.
+- **The measurement itself is proven in a real browser** by an e2e feature: on Chromium, a four-track wave shows every
+  track's head of queue, and resizing the viewport taller draws more rows and shorter draws fewer, with the pointer's
+  count following.
+
+### §S6 — the rulings this revises
+
+- **CR-CRU-085:** §S2's row cap ("unchanged … lanes PARTITION those shown rows"), AC4 ("its row cap and its single
+  `+N more` all render exactly as they do today"), AC5 and AC9 (the node count and `+N more` identical with and without
+  lanes — the even deal and the lane chrome change both), and its Risk ("a lane must partition the rows the wave already
+  shows, never widen or re-derive them"). AC4's "no `+N more` inside a lane" stands.
+- **CR-CRU-096:** §S5.2 ("the rows are the top of the scheduled queue … five by default"), §S5.3 ("outside those five"),
+  AC10 and AC11 ("five by default", "outside the top five"), and AC11a (a running CR extends, never displaces). AC17
+  ("the wave's height grows with the rows shown, not with membership") and AC18 (no `data-window-*` in zone 2) stand.
+- Each revised spec gets a one-line "Revised by CR-CRU-284" note at the ruling; its text is otherwise left as shipped.
+- The approved design artifact `.lavish/crucible-workflow-flowchart.html` shows five rows and `+2 more`; its five is an
+  example, not a rule, and the artifact is unchanged.
 
 ## Acceptance criteria
 
-To be written at gap analysis.
+- [ ] **AC1 — measured, not fixed.** With the stubbed room at two heights, an unlaned box with more actionable members
+  than fit draws two different row counts, each `floor` of what fits — never a fraction of a row — and its pointer states
+  the rest. Each box publishes `data-room-height`, `data-row-pitch` and `data-row-budget`; zone 2 publishes no
+  `data-window-*`, `data-hidden-*` or `data-page-*` attribute. Proven by behaviour, never by reading a source file.
+- [ ] **AC2 — the even deal (the production case).** A wave with four tracks whose queue order puts four of `track-1`'s
+  CRs first draws, with room for five rows, the heads of `track-1`, `track-2`, `track-3` and `track-4`, then `track-1`'s
+  second; each lane's rows are in published order; the pointer reads `+N more` with N the rest. With room for more,
+  rows are dealt round-robin while the box fits.
+- [ ] **AC3 — the floor.** With room for fewer rows than served lanes, every served lane still draws its head, the box
+  exceeds its room, and the `next` marker is on a lane's head of queue.
+- [ ] **AC4 — lanes that claim nothing.** A merged-only lane and a running-only lane are drawn, labelled, and claim no
+  scheduled row; an empty lane is drawn when a track has no scheduled member.
+- [ ] **AC5 — running rows and untracked rows.** Every running member is drawn, and a running member uses room: with the
+  same room, adding a running member to a full box draws one scheduled row fewer and the pointer counts one more. A laned
+  box's untracked members are dealt as the last bucket and drawn below the grid.
+- [ ] **AC6 — one pointer.** One `+N more — see the table below` per wave, the body's last child, only when N > 0; no
+  lane carries one; adding or removing the pointer does not change the measured room.
+- [ ] **AC7 — re-measured.** A window `resize` that changes the room re-deals the boxes; a poll or SSE re-render with an
+  unchanged room keeps the same rows without re-measuring; a remount tears down the previous observer and listener.
+- [ ] **AC8 — before measurement.** Before its first measurement a wave box draws its header, roll-up and lane labels and
+  no row and no pointer; a loose group is never budgeted.
+- [ ] **AC9 — the real engine.** An e2e feature on Chromium: a four-track wave shows every track's head; a taller viewport
+  draws more rows and a shorter one fewer, with the pointer's count following.
+- [ ] **AC10 — the locked tests revised.** The suites that pinned five rows or the queue-order deal
+  (`roadmap-track-lanes`, `roadmap-wave-rows`, `roadmap-wave-rollup`, `roadmap-flow-axis`, `roadmap-wave-drops-dead-crs`,
+  `roadmap-release-focus`, `unit/wave-loose-box-truthful`, and the Chromium `roadmap-visual-grammar` geometry) now
+  prove the measured, evenly dealt rows, keeping what each proves about the rest of the box; the suites with small boards
+  gain stub entries for the room and pitch probes and keep their assertions.
+- [ ] **AC11 — docs.** The "Revised by CR-CRU-284" notes in CR-CRU-085 and CR-CRU-096 (§S6); `public/app-logic.d.mts`'s
+  `rows` and `lanes` comments; a CHANGELOG `[Unreleased]` entry; the known wrap overflow recorded where the axis is
+  ruled in `styles.css`.
 
 ## Estimated size
 
-3 points, to be confirmed at gap analysis.
+8 points: the room, probes and measuring code with its re-measure and teardown (2), the pure dealer and the per-box
+binding (2), revising about ten integration suites, two unit suites and the Chromium geometry, plus the stub entries in
+about twenty small-board suites (3), the e2e proof and the docs (1).
 
 ## Non-goals
 
 - Zone 3's table, which remains the detail surface the pointer names.
 - Zone 1's strip, whose measured window is the precedent here and is unchanged.
 - Scrolling a wave box, or any new paging affordance inside it.
+- A per-lane pointer.
+- Solving the overflow of a release whose wave boxes wrap.
