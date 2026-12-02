@@ -124,6 +124,38 @@ as the historical record; THIS section is the scope.
 - [ ] **AC8 — the suites hold.** The full python client suite and the bun suite pass.
 - [ ] **AC9 — no CR id.** Nothing this CR adds carries a CR id literal.
 
+## Decided in implementation
+
+Records of what the implementation does where the criteria were silent, and the one contradiction the user ruled
+to accept. No new requirement, no behaviour change. Line references are at `398cd202`.
+
+- **An accepted contradiction (user ruling, 2026-12-01).** The fleet table also feeds SOURCE-SCANNING tests this CR
+  never inventoried, so it widened them to go and eda. That runs against ruling R2's "deleted, not widened". The
+  user ruled to ACCEPT and RECORD this, not to widen this CR. The affected scans are:
+  - `test_plan_file_declares_each_cycle_kind.py:307-320` (`test_every_client_reaches_that_one_registrar_from_its_plan_file`)
+    and `:363` (`_all_declared_flag_sites`);
+  - `test_cycle_add_targets_the_plan_it_means.py:564` (`_cycle_add_parser_names`), `:581` (`_add_argument_flags`)
+    and `:600-640` (`OneSharedRegistrarDeclaresBothFlagsTest`);
+  - their readers in `plan_file_names_the_release_it_plans_helpers.py:153-227` (`_plan_file_parser_names` through
+    `_shared_functions_declaring`);
+  - `Ac7ProjectMetaHelpTest` (`test_project_meta_reads_and_writes_the_map.py`).
+
+  Deleting `Ac7ProjectMetaHelpTest` would delete the `project-meta` exemption with it, so CR-CRU-286 would need a
+  printed-help test instead. These are left for a later CR.
+- The table lives in the TEST tree (`tests/client/fleet_client_table.py`), not in production.
+- Script paths come from the test install via `manifest.build_manifest`, the installer's own mapping.
+- `project_dir_variable` is `<STACK>_CRUCIBLE_PROJECT_DIR`. The one override is python's (`PY_CRUCIBLE_PROJECT_DIR`).
+- An exemption with a blank reason, or one naming a stack outside `CLIENT_STACKS`, raises `ValueError` naming that
+  stack.
+- Lists keep `CLIENT_STACKS` order.
+- Three fleet-parity fixtures decode through the shared toon codec (`live_run_harness.load_toon()`), not through a
+  client's private `_toon()`, which not every client defines. They are the abort, `cycle-add` fix and `cycle-skip`
+  fixtures.
+- Client counts come from `len(CLIENT_STACKS)`, never from a literal.
+- **Nothing flags an exemption that has gone stale.** When a client's gap is fixed, its exemption stays until someone
+  removes it by hand. CR-CRU-286's AC must remove the `project-meta` exemption of go and eda.
+- CR-CRU-287 is filed for the behavioural gaps the mandated deletions leave.
+
 ## Estimated size
 
 2 points narrowed (3 if `cr054_fleet_inventory_helpers.py` proves to need more than a table swap). The gap analysis
