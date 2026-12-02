@@ -1,10 +1,10 @@
 """CR-CRU-165 C2 -- `cycle-skip <cycleId> --reason --cause --spec-ref`, a NEW
-verb in all five clients (AC2, AC5).
+verb in every client (AC2, AC5).
 
 Server contract, read directly from the code this verb must drive (no server
 is spawned here -- `_get`/`_patch` are mocked at the module seam, the fleet's
 established harness idiom, exactly `test_bun_crucible_cycle_add.py`'s
-`_post_recorder` style generalised across all five clients):
+`_post_recorder` style generalised across every client):
 
 - `handleCycleTransition` (src/v2.ts) reads `{status: "skipped", reason,
   cause, specRef, agentId}` off `PATCH .../plans/<planId>/cycles/<cycleId>`;
@@ -51,6 +51,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+from crucible_axi import manifest
+from tests.client.live_run_harness import load_toon
 from tests.client.plan_file_names_the_release_it_plans_helpers import (
     CLIENT_FILES,
     CLIENTS,
@@ -93,13 +95,14 @@ def _cycle(cycle_id, status="pending", kind="red-green",
 class _CycleSkipTestBase(unittest.TestCase):
     """A FRESH copy of ONE client module per test, with the fleet's
     tmp-project-dir + env-isolation idiom (`test_bun_crucible_cycle_add.py`'s
-    `_BaseCycleAddTest.setUp`, generalised to the five-client loop AC5's
-    "in all five clients" needs)."""
+    `_BaseCycleAddTest.setUp`, generalised to the every-client loop AC5
+    needs)."""
 
     def setUp(self):
         self.assertEqual(
-            len(CLIENTS), 5,
-            "fixture sanity: five-client parity needs exactly five clients")
+            len(CLIENTS), len(manifest.CLIENT_STACKS),
+            "fixture sanity: fleet parity needs every client in "
+            "manifest.CLIENT_STACKS")
         self.tmpdir = tempfile.mkdtemp(prefix="cycle-skip-guard-")
         with open(os.path.join(self.tmpdir, ".env"), "w") as fh:
             fh.write("CRUCIBLE_PROJECT_KEY=cycle-skip-guard-key\n"
@@ -120,8 +123,10 @@ class _CycleSkipTestBase(unittest.TestCase):
         return _load_module_by_path(
             CLIENT_FILES[client], f"cycle_skip_under_test_{client}")
 
-    def _decode(self, module, stdout_text):
-        decoded = module._toon().decode(stdout_text)
+    def _decode(self, _module, stdout_text):
+        # Decode through the fleet's shared codec, not a client's private
+        # `_toon()` hook: go and eda reach toon only through `_axi()`.
+        decoded = load_toon().decode(stdout_text)
         self.assertIn(
             "axi", decoded,
             f"stdout must decode as a TOON-AXI envelope; got "

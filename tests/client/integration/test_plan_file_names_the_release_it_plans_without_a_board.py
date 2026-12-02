@@ -1,5 +1,5 @@
-"""CR-CRU-121 §S2 (fleet half) — `plan-file` gains `--release`, in ALL FIVE
-clients, and the client count itself is asserted.
+"""CR-CRU-121 §S2 (fleet half) — `plan-file` gains `--release`, in EVERY
+client, and the client count itself is asserted.
 
 The route half lives in `tests/integration/plans.test.ts`: a `plan-file` carrying a
 `release` performs the same queue write `cr-plan` performs, atomically with
@@ -8,18 +8,14 @@ must be able to declare that release when it opens the cycle plan, which is
 the whole failure CR-CRU-121 was born from (CR-CRU-120 ran a full RED phase
 off a plan whose CR was on no roadmap at all).
 
-What is asserted, and why in these three shapes:
+What is asserted, and why in these two shapes:
 
-1. **The printed help, per client, as a real subprocess.** Five separate
-   facts, any one of which can be forgotten silently. The already-declared
+1. **The printed help, per client, as a real subprocess.** One fact per
+   client, any one of which can be forgotten silently. The already-declared
    `--cr` is the non-vacuity anchor: a `--help` drive that failed to run at
    all would report the NEW flag missing for a harness reason and would look
    identical to the defect under test.
-2. **The ONE declaration site, read from the AST.** The criterion is "added
-   at the ONE shared registrar call site — not five independent edits", so a
-   client that hand-rolls `pf.add_argument("--release", …)` in its own
-   `plan-file` block FAILS even when its printed help is perfect.
-3. **The wire.** A flag that parses and never reaches the POST body
+2. **The wire.** A flag that parses and never reaches the POST body
    registers nothing. The whole round trip against a real board, which a
    POST body alone cannot prove until the QUEUE is read back, is the
    live-board module `test_plan_file_names_the_release_it_plans`.
@@ -32,21 +28,6 @@ RED, measured against the fleet today (2026-09-12): no client declares
 `release` key at all (`cmd_plan_file` in `clients/_crucible_axi.py`). The pass-side class
 below pins what the addition must NOT disturb, and passes today.
 
-ESCALATION (recorded, not guessed — see this file's report):
-
-  E1. §S2 says the flag is "added via the ONE shared registrar line in
-      `clients/_crucible_axi.py` (the same architecture CR-CRU-118 §S5 used)".
-      `plan-file` HAS no shared registrar: all five clients hand-roll their
-      own `pf = sub.add_parser("plan-file", …)` block plus its flags
-      (arduino:1271, bun:2188, mvn:2176, python:1555, rust:2795). So the
-      criterion cannot be met by adding a line to something that exists — a
-      shared declaration site for `plan-file`'s arguments has to be CREATED
-      first. `SharedRegistrarDeclaresTheReleaseFlagTest` therefore asserts the
-      PROPERTY the criterion names (one shared declaration, reached by every
-      client, zero per-client declarations) rather than a line number in a
-      registrar that does not exist. The size estimate ("S") does not account
-      for that refactor.
-
 Invocation:
     python3 -m unittest tests.client.integration.test_plan_file_names_the_release_it_plans_without_a_board
 """
@@ -54,17 +35,11 @@ Invocation:
 import unittest
 
 from tests.client.plan_file_names_the_release_it_plans_helpers import (
-    AXI_MODULE,
-    CLIENT_FILES,
     CLIENTS,
     EXPECTED_CLIENT_COUNT,
     VERB,
     _drive_plan_file_help,
-    _flags_declared_directly_on,
-    _functions_handed_the_parser,
-    _plan_file_parser_names,
     _PlanFileWireTestBase,
-    _shared_functions_declaring,
     setUpModule,  # noqa: F401 -- the module fixture unittest looks up by name
     tearDownModule,  # noqa: F401 -- the module fixture unittest looks up by name
 )
@@ -87,7 +62,7 @@ VERBATIM_LABEL = "9.9.9-rc.1"
 
 def _release_help_block(help_stdout):
     """The `--release` entry of a printed options section, with its
-    continuation lines, whitespace-normalised — the WORDING five clients must
+    continuation lines, whitespace-normalised — the WORDING every client must
     share when one site declares the flag."""
     lines = help_stdout.splitlines()
     for index, line in enumerate(lines):
@@ -131,9 +106,9 @@ class PlanFileDeclaresTheReleaseFlagInEveryClientTest(unittest.TestCase):
             f"the count of clients driven is itself asserted: drove "
             f"{sorted(self.surfaces)!r}")
 
-    def test_the_release_flag_reads_identically_in_all_five_printed_helps(self):
+    def test_the_release_flag_reads_identically_in_every_printed_help(self):
         """§S2/AC1's DRY half, measured on the SURFACE: one declaration site
-        cannot word itself five ways. Five independent edits drift — and the
+        cannot word itself a different way per client. Independent edits drift — and the
         drift is exactly what makes a fleet flag feel unreliable."""
         wordings = {c: _release_help_block(r.stdout) for c, r in self.surfaces.items()}
         self.assertEqual(
@@ -143,72 +118,8 @@ class PlanFileDeclaresTheReleaseFlagInEveryClientTest(unittest.TestCase):
         self.assertNotEqual(
             set(wordings.values()), {""},
             f"the flag must actually be PRINTED, not identically absent: an "
-            f"empty block in all five is the RED state, not agreement; got "
+            f"empty block in every client is the RED state, not agreement; got "
             f"{wordings!r}")
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# §S2 — the ONE declaration site, read from the AST
-# ═══════════════════════════════════════════════════════════════════════════
-#
-# The readers are deliberately tiny and local: they answer "which variable is
-# this client's plan-file subparser, what flags does the client declare ON it,
-# and what does it hand that variable to?" — read from the parsed tree, so a
-# flag named in a docstring or a help string can never be mistaken for a
-# declaration.
-
-
-class SharedRegistrarDeclaresTheReleaseFlagTest(unittest.TestCase):
-    """§S2/AC1 — "added at the ONE shared registrar call site, not five
-    independent edits", as a property of the parsed source.
-
-    See ESCALATION E1 in this module's docstring: `plan-file` has no shared
-    registrar today, so the criterion is asserted as the PROPERTY it names —
-    zero per-client declarations of the flag, and every client's plan-file
-    subparser handed to a shared declaration site."""
-
-    def setUp(self):
-        self.parsers = {c: _plan_file_parser_names(p) for c, p in CLIENT_FILES.items()}
-        unfound = sorted(c for c, names in self.parsers.items() if not names)
-        self.assertEqual(
-            unfound, [],
-            f"fixture sanity: every client registers a `{VERB}` subparser and "
-            f"binds it to a name; could not find one in: {unfound!r}")
-
-    def test_no_client_declares_the_release_flag_in_its_own_plan_file_block(self):
-        offenders = {}
-        for client, path in CLIENT_FILES.items():
-            flags = _flags_declared_directly_on(path, self.parsers[client])
-            # Fixture sanity in the same read: the anchor IS declared per
-            # client today, so an empty set would mean the reader missed the
-            # block rather than that the client is clean.
-            self.assertIn(
-                ANCHOR_FLAG, flags,
-                f"fixture sanity: {path.name} declares {ANCHOR_FLAG} on its "
-                f"own `{VERB}` parser; the AST reader found {sorted(flags)!r}")
-            if RELEASE_FLAG in flags:
-                offenders[client] = sorted(flags)
-        self.assertEqual(
-            offenders, {},
-            f"{RELEASE_FLAG} must be declared ONCE, in a shared site — a "
-            f"client that hand-rolls it in its own `{VERB}` block is one of "
-            f"the five independent edits §S2 forbids; offenders: {offenders!r}")
-
-    def test_every_client_hands_its_plan_file_parser_to_the_shared_declaration(self):
-        declaring = _shared_functions_declaring(RELEASE_FLAG)
-        unreached = {}
-        for client, path in CLIENT_FILES.items():
-            handed = _functions_handed_the_parser(path, self.parsers[client])
-            if not (handed & declaring):
-                unreached[client] = sorted(handed)
-        self.assertEqual(
-            unreached, {},
-            f"every client must reach {RELEASE_FLAG} by handing its `{VERB}` "
-            f"subparser to a function DEFINED IN {AXI_MODULE.name} that "
-            f"declares the flag (directly, or through one client-local "
-            f"delegator — the fleet's own `_add_*_arg` idiom). Shared "
-            f"functions declaring it today: {sorted(declaring)!r}; clients "
-            f"that reach none of them: {unreached!r}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════

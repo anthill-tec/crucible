@@ -204,10 +204,11 @@ class PlanFileDeclaresTheCycleKindFlagInEveryClientTest(unittest.TestCase):
             f"sixth stack cannot be added silently and a fleet claim cannot be "
             f"proven on a collection of one; drove {sorted(self.surfaces)!r}")
 
-    def test_the_cycle_kind_flag_reads_identically_in_all_five_printed_helps(self):
+    def test_the_cycle_kind_flag_reads_identically_in_every_printed_help(self):
         """§S2/AC2's DRY half on the SURFACE: ONE declaration site cannot word
-        itself five ways, and five independent edits drift — which is exactly
-        the state `--cycle` itself is in and which this CR must not repeat."""
+        itself a different way per client, and per-client edits drift —
+        which is exactly the state `--cycle` itself is in and which this CR
+        must not repeat."""
         wordings = {c: _flag_help_block(r.stdout, KIND_FLAG)
                     for c, r in self.surfaces.items()}
         self.assertNotEqual(

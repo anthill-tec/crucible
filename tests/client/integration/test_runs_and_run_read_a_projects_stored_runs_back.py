@@ -64,6 +64,7 @@ from tests.client.client_fleet_envelope_census_helpers import (
     install_project_limits,
 )
 from tests.client.cr054_fleet_inventory_helpers import CLIENT_FILES
+from tests.client.live_run_harness import load_toon
 from tests.client.runs_and_run_read_a_projects_stored_runs_back_helpers import (
     CYCLE,
     CYCLE_7_EVENTS,
@@ -203,7 +204,9 @@ class _RunReadTestBase:
     def setUp(self):
         self.module = _load_module(
             CLIENT_FILES[self.CLIENT], f"cr216_run_read_{self.CLIENT}_under_test")
-        self.toon = self.module._toon()
+        # The fleet's one TOON codec, from the install -- not a client's own
+        # private loader, which not every client defines.
+        self.toon = load_toon()
         self.tmpdir = tempfile.mkdtemp(prefix=f"cr216-run-read-{self.CLIENT}-")
         with open(os.path.join(self.tmpdir, ".env"), "w") as fh:
             fh.write(f"CRUCIBLE_PROJECT_KEY={PROJECT_KEY}\n")
@@ -747,11 +750,11 @@ class ArduinoRunReadTest(_AllRunReadTests, unittest.TestCase):
     CLIENT = "arduino"
 
 
-# ── AC5 — one implementation: the five envelopes are the same ──────────────
+# ── AC5 — one implementation: every client's envelope is the same ─────────
 
 class EveryClientPrintsTheSameRunReadEnvelopeTest(unittest.TestCase):
-    """AC5 — `runs --cycle 1` and `run <id>`, driven through all five
-    clients against the same scripted board, print the same envelope: one
+    """AC5 — `runs --cycle 1` and `run <id>`, driven through every
+    client against the same scripted board, print the same envelope: one
     implementation, so nothing but the envelope's `context` may differ."""
 
     def drive_every_client(self, argv, board_factory):

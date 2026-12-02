@@ -82,6 +82,7 @@ const STACK_CLIENTS = [
   "rust-crucible.py",
   "mvn-crucible.py",
   "arduino-crucible.py",
+  // not go, eda: the release ceremony only ever runs python-crucible.py, so a recorder for them would never be called.
 ];
 
 function writeExecutable(path: string, script: string): void {

@@ -1,6 +1,6 @@
 # CR-CRU-247 — every fleet census names every client, or says why it does not
 
-**Status:** PENDING · NARROWED by the user's rulings, 2026-12-01 (gap analysis `test-reports/work/cr247-gap-report.md`, read-only on `develop` @ `1e6ae8a9`)
+**Status:** COMPLETED (shipped 2026-12-01 on develop) · NARROWED by the user's rulings, 2026-12-01 (gap analysis `test-reports/work/cr247-gap-report.md`, read-only on `develop` @ `1e6ae8a9`)
 **Type:** maintenance
 **Priority:** low. It is the wave's test hygiene, sequenced last.
 **Depends on:** CR-CRU-243, CR-CRU-244, CR-CRU-245, CR-CRU-248 (CR-CRU-249 dropped 2026-12-01 by the user: it was
@@ -87,7 +87,7 @@ as the historical record; THIS section is the scope.
 - the `gate-run` / `gate-report` lists
 - `test_plan_file_names_the_release_it_plans.py`'s help check
 - **`tests/client/cr054_fleet_inventory_helpers.py:12-18`** — the five-client `CLIENT_FILES` dict the original CR
-  MISSED, imported by **24** test modules. Five of them loop every client over `gate-run`, `gate-respond`,
+  MISSED, imported by **11** test modules. Five of them loop every client over `gate-run`, `gate-respond`,
   `project-meta`, `runs` and `run`, all of which go and eda have (user ruling R6: in scope).
 
 **Out of scope, by ruling:**
@@ -113,7 +113,7 @@ as the historical record; THIS section is the scope.
 - [ ] **AC3 — an exemption is stated, not implied.** A list that leaves a client out does so through the table's own
       exemption mechanism, carrying the reason; a list cannot silently omit a client.
 - [ ] **AC4 — the missed list is covered.** `cr054_fleet_inventory_helpers.py`'s `CLIENT_FILES` is built from the
-      table, and the 24 importing modules still pass.
+      table, and the 11 importing modules still pass.
 - [ ] **AC5 — the widened lists run their contract.** Every in-scope list now exercises go and eda, and the contract
       it checks holds for them. A failure here is a real client gap and is filed as its own CR, never excluded
       silently.
@@ -123,6 +123,38 @@ as the historical record; THIS section is the scope.
       is absent, in one line each.
 - [ ] **AC8 — the suites hold.** The full python client suite and the bun suite pass.
 - [ ] **AC9 — no CR id.** Nothing this CR adds carries a CR id literal.
+
+## Decided in implementation
+
+Records of what the implementation does where the criteria were silent, and the one contradiction the user ruled
+to accept. No new requirement, no behaviour change. Line references are at `398cd202`.
+
+- **An accepted contradiction (user ruling, 2026-12-01).** The fleet table also feeds SOURCE-SCANNING tests this CR
+  never inventoried, so it widened them to go and eda. That runs against ruling R2's "deleted, not widened". The
+  user ruled to ACCEPT and RECORD this, not to widen this CR. The affected scans are:
+  - `test_plan_file_declares_each_cycle_kind.py:307-320` (`test_every_client_reaches_that_one_registrar_from_its_plan_file`)
+    and `:363` (`_all_declared_flag_sites`);
+  - `test_cycle_add_targets_the_plan_it_means.py:564` (`_cycle_add_parser_names`), `:581` (`_add_argument_flags`)
+    and `:600-640` (`OneSharedRegistrarDeclaresBothFlagsTest`);
+  - their readers in `plan_file_names_the_release_it_plans_helpers.py:153-227` (`_plan_file_parser_names` through
+    `_shared_functions_declaring`);
+  - `Ac7ProjectMetaHelpTest` (`test_project_meta_reads_and_writes_the_map.py`).
+
+  Deleting `Ac7ProjectMetaHelpTest` would delete the `project-meta` exemption with it, so CR-CRU-286 would need a
+  printed-help test instead. These are left for a later CR.
+- The table lives in the TEST tree (`tests/client/fleet_client_table.py`), not in production.
+- Script paths come from the test install via `manifest.build_manifest`, the installer's own mapping.
+- `project_dir_variable` is `<STACK>_CRUCIBLE_PROJECT_DIR`. The one override is python's (`PY_CRUCIBLE_PROJECT_DIR`).
+- An exemption with a blank reason, or one naming a stack outside `CLIENT_STACKS`, raises `ValueError` naming that
+  stack.
+- Lists keep `CLIENT_STACKS` order.
+- Three fleet-parity fixtures decode through the shared toon codec (`live_run_harness.load_toon()`), not through a
+  client's private `_toon()`, which not every client defines. They are the abort, `cycle-add` fix and `cycle-skip`
+  fixtures.
+- Client counts come from `len(CLIENT_STACKS)`, never from a literal.
+- **Nothing flags an exemption that has gone stale.** When a client's gap is fixed, its exemption stays until someone
+  removes it by hand. CR-CRU-286's AC must remove the `project-meta` exemption of go and eda.
+- CR-CRU-287 is filed for the behavioural gaps the mandated deletions leave.
 
 ## Estimated size
 
@@ -145,3 +177,41 @@ have been citing a budget that is both unenforced and already exceeded. Out of s
 
 - Changing any client.
 - Lists that already name all clients, or that are derived by glob.
+
+## Close-out (2026-12-01)
+
+Plan 294, four cycles. Filed as the wave's test hygiene, "sequenced last"; it turned out to be the CR that found the
+most.
+
+- **What the gap analysis changed.** The original §S1 inventory was badly stale: of 26 entries, 6 no longer existed,
+  1 never held a client list, and 3 were already correct — while the BIGGEST five-client list,
+  `tests/client/cr054_fleet_inventory_helpers.py`'s `CLIENT_FILES`, was missed entirely. The original §S2 guard — a
+  test reading other tests' source — was refused under the user's 2026-11-18 and 2026-11-22 rulings and replaced by
+  one shared table, so the drift became unrepresentable instead of policed. The user narrowed the CR to the lists
+  with real behaviour behind them (R8) and priced it at 2 points against the original 3 (gap analysis priced the
+  unnarrowed form at 5).
+- **Cycle 1108 (AC1-AC5):** RED `38ee60c5` (9 tests + 11 modules rewired); GREEN `05809b2e`
+  (`tests/client/fleet_client_table.py`). Three orchestrator rulings mid-cycle: the run-order failure was fixed in
+  the TEST, not by making the table reuse a stale module copy; the three `len(CLIENTS) == 5` fixtures count
+  `CLIENT_STACKS` and run on go and eda; and the 34 `_toon` failures were a FIXTURE defect, not a client gap — the
+  agent proved both clients' contracts hold by help and live probe, so an exemption claiming a gap would have been
+  false. They decode through the shared codec instead.
+- **Cycle 1109 (AC6-AC9), GREEN-ONLY by user ruling:** a RED phase for a deletion could only be a source-scanning
+  guard, which the same rulings forbid; the suite staying green is the proof. `398cd202` removed 766 lines — two
+  whole files (one `.test.ts` whose 20 tests were all regex sweeps) and four scan classes — and stated why go and eda
+  are absent from the label-only and lift lists. The `cmd_status` exemption died with the scan it served.
+- **Cycle 1110, VERIFY:** PASS, no blockers. It verified AC2 independently rather than trusting the suite: patching
+  `CLIENT_STACKS` before any module loaded, it found 33 module-level client collections, and a synthetic stack grew
+  all 33 while removing one shrank all 33. It also judged all seven deletions itself and reconciled both suites'
+  arithmetic exactly.
+- **Cycle 1111, FIX (orchestrator-scoped):** three test names that said "five" while asserting seven, this spec's
+  wrong importer count (24 → 11; the 24 counted `__pycache__`), a stale docstring, the uncommented coverage-help
+  list, and these records (`688c1c03`, `35e08e6f`, `639e7c9e`, `e081ec3d`, `396233c6`).
+- **Pre-merge gate (cycle 1111):** 16,038 passed, 0 failed, 5 suites, in 27m42s.
+- **What this CR uncovered, each filed rather than silently excluded** (the Risk section's own rule):
+  - **CR-CRU-285** — go's `regression --coverage` help never states that coverage is opt-in.
+  - **CR-CRU-286** — go AND eda omit the sentence warning that the metadata map is openly readable: a safety gap.
+  - **CR-CRU-287** — the four contracts whose only fleet-wide claim was a deleted scan.
+  - eda's `regression` has no `--coverage` switch at all, which partly answers CR-285's open question.
+  - `SHARED_MODULE_LINE_BUDGETS` / `CORE_LINE_LIMIT` are cited by several specs but exist in NO code or test, and
+    `clients/_crucible_axi.py` measures 9,184 lines against CR-CRU-261's 9,120 ceiling. Recorded, unfiled.

@@ -55,8 +55,18 @@ from tests.client.client_fleet_envelope_census_helpers import (
     install_project_limits,
 )
 from tests.client.cr054_fleet_inventory_helpers import CLIENT_FILES
+from tests.client.fleet_client_table import client_files
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+_NO_READABILITY_RULE = (
+    "its project-meta help omits the openly-readable, non-secret-only "
+    "sentence; filed as its own CR")
+#: The clients whose `project-meta` help states the map's readability rule.
+READABILITY_RULE_CLIENTS = client_files(exempt={
+    "go": _NO_READABILITY_RULE,
+    "eda": _NO_READABILITY_RULE,
+})
 
 ENV_KEYS = ("WORKFLOW_WAVE", "WORKFLOW_ROLE", "WORKFLOW_CYCLE_ID", "WORKFLOW_CYCLE")
 
@@ -451,7 +461,7 @@ class Ac7ProjectMetaHelpTest(unittest.TestCase):
     def test_every_client_help_states_the_map_is_openly_readable_and_non_secret_only(self):
         missing = {}
         wrong = {}
-        for client, path in CLIENT_FILES.items():
+        for client, path in READABILITY_RULE_CLIENTS.items():
             help_text = _project_meta_help_text(path)
             if help_text is None:
                 missing[client] = None

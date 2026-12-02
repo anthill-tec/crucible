@@ -97,6 +97,7 @@ CLIENT_FILES = {
     "mvn": CLIENTS_DIR / "mvn-crucible.py",
     "python": CLIENTS_DIR / "python-crucible.py",
     "arduino": CLIENTS_DIR / "arduino-crucible.py",
+    # not go, eda: they were written on the shared module and never carried the per-client copies these tests prove delegate.
 }
 CLIENTS = tuple(CLIENT_FILES)
 

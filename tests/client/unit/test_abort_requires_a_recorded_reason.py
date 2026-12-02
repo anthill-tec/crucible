@@ -1,5 +1,5 @@
 """CR-CRU-165 C2 -- `abort` requires a recorded reason, cause and spec
-reference, in all five clients (AC11 client half).
+reference, in every client (AC11 client half).
 
 Server contract read directly from `handlePlanAbort` (src/v2.ts): the
 approval gate (`userApproved: true`) runs FIRST, then `parseChangeRecord`
@@ -31,6 +31,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+from crucible_axi import manifest
+from tests.client.live_run_harness import load_toon
 from tests.client.plan_file_names_the_release_it_plans_helpers import (
     CLIENT_FILES,
     CLIENTS,
@@ -65,8 +67,9 @@ class _AbortTestBase(unittest.TestCase):
 
     def setUp(self):
         self.assertEqual(
-            len(CLIENTS), 5,
-            "fixture sanity: five-client parity needs exactly five clients")
+            len(CLIENTS), len(manifest.CLIENT_STACKS),
+            "fixture sanity: fleet parity needs every client in "
+            "manifest.CLIENT_STACKS")
         self.tmpdir = tempfile.mkdtemp(prefix="abort-guard-")
         with open(os.path.join(self.tmpdir, ".env"), "w") as fh:
             fh.write("CRUCIBLE_PROJECT_KEY=abort-guard-key\n"
@@ -87,8 +90,10 @@ class _AbortTestBase(unittest.TestCase):
         return _load_module_by_path(
             CLIENT_FILES[client], f"abort_guard_under_test_{client}")
 
-    def _decode(self, module, stdout_text):
-        decoded = module._toon().decode(stdout_text)
+    def _decode(self, _module, stdout_text):
+        # Decode through the fleet's shared codec, not a client's private
+        # `_toon()` hook: go and eda reach toon only through `_axi()`.
+        decoded = load_toon().decode(stdout_text)
         self.assertIn(
             "axi", decoded,
             f"stdout must decode as a TOON-AXI envelope; got "

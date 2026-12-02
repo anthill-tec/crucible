@@ -34,7 +34,7 @@ below is a plain, already-supported two-subcommand stand-in
 sibling fleet harness in this directory.
 
 Driven the same way the sibling fleet harnesses drive a verb: the REAL
-argparse `main()` of each of the five clients, against a fake `no-mistakes`
+argparse `main()` of every client, against a fake `no-mistakes`
 answering from scripted TOON snapshot files, with `_post` and `_emit_axi`
 patched on the loaded module so both the wire traffic and the envelope a
 caller sees are recorded.
@@ -61,6 +61,7 @@ from collections import namedtuple
 from pathlib import Path
 from unittest import mock
 
+from crucible_axi import manifest
 from tests.client.cr054_fleet_inventory_helpers import CLIENT_FILES
 from tests.client.client_fleet_envelope_census_helpers import install_project_limits
 
@@ -335,10 +336,11 @@ class _FleetJudgeMixin:
             cls.drives[key] = _drive(key, path, cls._argv(caller),
                                      pre, post, final)
 
-    def test_the_fleet_this_scenario_wires_is_exactly_five_clients(self):
+    def test_the_fleet_this_scenario_drives_is_every_client_stack(self):
         self.assertEqual(
-            set(self.drives), {"bun", "python", "mvn", "rust", "arduino"},
-            f"this scenario names five clients; got {sorted(self.drives)!r}")
+            set(self.drives), set(manifest.CLIENT_STACKS),
+            f"this scenario drives every client stack; got "
+            f"{sorted(self.drives)!r}")
 
 
 # ────────────────────────────────────────────────────────────────────────────
