@@ -26,6 +26,7 @@ import { describe, test, expect, afterEach, setSystemTime } from "bun:test";
 import type { BoardHandle } from "../../src/server.ts";
 import { bootInProcess, getJson, postJson, register, send } from "../helpers/run-stream-harness.ts";
 import type { Answer } from "../helpers/run-stream-harness.ts";
+import { declareQueueTracks } from "../helpers/declared-tracks.ts";
 
 const ORCH = "accepted-gate-orchestrator";
 const MERGE_SHA = "accceeed0002";
@@ -68,11 +69,12 @@ async function newProject(h: BoardHandle, name: string): Promise<string> {
 }
 
 /** File `cr` with one cycle and seal that cycle, so the plan may close. Answers its plan id. */
-async function sealedPlan(h: BoardHandle, key: string, cr: string): Promise<number> {
+async function sealedPlan(h: BoardHandle, key: string, cr: string, track?: string): Promise<number> {
   const filed = await postJson(h, `/api/v2/projects/${key}/plans`, {
     cr,
     cycles: [{ label: "solo" }],
     agentId: ORCH,
+    ...(track === undefined ? {} : { track }),
   });
   expect(filed.status, JSON.stringify(filed.body)).toBe(201);
   const planId = filed.body.planId as number;
@@ -174,9 +176,12 @@ describe("GET …/history — acceptedFailingGates", () => {
     handle = bootInProcess();
     setSystemTime(new Date(T0));
     const key = await newProject(handle, "accepted-gate-history");
-    const first = await sealedPlan(handle, key, "ACCEPT-GATE-FILED-FIRST");
-    const second = await sealedPlan(handle, key, "ACCEPT-GATE-FILED-SECOND");
-    const plain = await sealedPlan(handle, key, "GREEN-GATE-CLOSED");
+    // One lane holds one open cr, and these four plans are open at once: the
+    // queue declares three tracks, and the fourth plan holds the Mainline lane.
+    declareQueueTracks(handle.store, key, ["track-1", "track-2", "track-3"]);
+    const first = await sealedPlan(handle, key, "ACCEPT-GATE-FILED-FIRST", "track-1");
+    const second = await sealedPlan(handle, key, "ACCEPT-GATE-FILED-SECOND", "track-2");
+    const plain = await sealedPlan(handle, key, "GREEN-GATE-CLOSED", "track-3");
     await sealedPlan(handle, key, "STILL-OPEN");
 
     // Closed in the reverse of their filing order, so a list kept in plan

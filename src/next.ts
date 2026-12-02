@@ -13,6 +13,13 @@ import { isDeadCr, type QueueEntry, type QueueLifecycle } from "./types.ts";
 /** §S2 — the four HOLD trigger kinds, in their fixed precedence. */
 export const HOLD_TRIGGER_KINDS: readonly string[] = ["in-flight", "dead-dependency", "dependency", "unknown-dependency"];
 
+/**
+ * The `in-flight` HOLD trigger's word, read off `HOLD_TRIGGER_KINDS` so it is
+ * spelled once: the plans route answers its one-open-CR-per-lane refusal
+ * with it.
+ */
+export const IN_FLIGHT: string = HOLD_TRIGGER_KINDS[0];
+
 /** §S2 — the three DRAINED reasons. */
 export const DRAINED_REASONS: readonly string[] = ["wave-complete", "awaiting-assignment", "no-roadmap"];
 

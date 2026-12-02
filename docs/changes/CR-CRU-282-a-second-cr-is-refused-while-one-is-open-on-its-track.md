@@ -1,6 +1,6 @@
 # CR-CRU-282 — a second CR is refused while one is open on its lane
 
-**Status:** PENDING · revised after gap analysis and user rulings (2026-12-02)
+**Status:** COMPLETED (shipped 2026-12-02 on develop) · revised after gap analysis and user rulings (2026-12-02)
 **Type:** feature
 **Priority:** high. The board accepted a plan it should have refused, and showed its own state as `undefined`.
 **Depends on:** —
@@ -75,7 +75,12 @@ re-filing the same CR keeps `filePlan`'s refusal; a trackless plan's lane reads 
 ### §S4 — the wave-scope hint
 
 - `already-active`'s help no longer tells a Solo caller to "file this plan for a cr in wave X, the active wave". In a
-  multi-track project it says to file it on another track.
+  multi-track project it says to file a plan for a CR of the active wave on a free track (the requested CR is in another
+  wave, so it is refused on every track; user ruling 2026-12-02, from VERIFY).
+- **Known divergence from `next`** (VERIFY, 2026-12-02; documented, a follow-up CR aligns it): the guard places a plan by
+  its own track (`$WORKFLOW_ROLE`) and sees every open plan; `next` places a CR by its queue track and sees only the
+  queue's current release and wave, and `next --track` skips trackless CRs. So `next` can answer `NEXT` where the guard
+  then refuses 409 `in-flight`; the refusal names the plan that holds the lane.
 
 ### §S5 — the roadmap lane
 
@@ -101,7 +106,8 @@ re-filing the same CR keeps `filePlan`'s refusal; a trackless plan's lane reads 
   the help, with `cr` the requested CR, through a transport-level stub (as `test_plan_file_wave_refusal.py` does) and once
   against a real board.
 - [ ] **AC7 — the wave hint.** `already-active`'s help in a Solo project names no other CR of the active wave; in a
-  multi-track project it says another track.
+  multi-track project it says to file a plan for a CR of the active wave on a free track, never this plan on another
+  track.
 - [ ] **AC8 — the roadmap.** A trackless plan's lane badge reads `no track ▶ …`; a tracked one reads its track; no badge
   reads `undefined`.
 - [ ] **AC9 — docs (reviewed).** CHANGELOG `[Unreleased]` (an "Upgrading" note: a plan the board accepted before is now
@@ -119,3 +125,22 @@ the docs (1).
 - A code for re-filing the same CR (a possible follow-up).
 - Normalising `plans.track` at write time.
 - Unwinding plans already open on a board (none on this one).
+
+## Close-out (2026-12-02)
+
+Plan 295. The gap analysis found the rule reverses CR-CRU-116's shipped AC; the user ruled this CR supersedes it, the
+lane by the queue's declared tracks then the normalised plan track, and 409 `in-flight`.
+
+- **Cycle 1112 (§S1, §S2, §S4):** RED `4cb9e222` (19 new route tests; CR-CRU-116's test inverted; 9 bun files and 2 e2e
+  features repaired to free the lane between plans); RED2 `f90dd6d3` (the reordered cursor scenario opens the Workflow
+  tab); GREEN `c11298c0`, committed by a fresh agent after the first escalated on that scenario.
+- **Cycle 1113 (§S3):** RED `918bd4f8` — it found the guard also broke a python client integration test cycle 1112's
+  GREEN never ran; four python integration modules were repaired to close their plans; GREEN `a6600347`.
+- **Cycle 1114 (§S5, docs):** RED `9b14aafa`, GREEN `157c8b98`, docs `9a1bc978`.
+- **Cycle 1115, VERIFY:** PASS, no must-fix; it re-ran every tier and the two reordered e2e features (13/13).
+- **Cycle 1116, FIX (user-chosen):** the multi-track hint names a CR of the active wave on a free track (spec §S4/AC7
+  amended, `329dde66`); README and RUNBOOK record where `next` and the guard still disagree; `roadmapLaneText`
+  re-indented; `isMultiTrack` reads the queue's tracks only (`cc5ff2bc`, `0b0a571f`, `7508f916`). VERIFY's D1–D3 (the
+  guard and `next` disagreeing) became CR-CRU-288.
+- **Pre-merge gate (cycle 1116):** 16,063 passed, 0 failed, in 27m18s (bun 5,236, python unit 3,992, python integration
+  6,835).

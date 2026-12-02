@@ -283,7 +283,16 @@ describe("§S7.1 — run ingest with an unknown context.cycleId is REFUSED (400)
     // cycle in project A. This fails unless findCycle filters by project_key.
     const handle = boot();
     const keyA = await createProject(handle);
-    await filePlanAB(handle, keyA, "CR-INGEST-CYCLE-SIBLING-A1"); // A: cycles 1,2
+    const firstA = await filePlanAB(handle, keyA, "CR-INGEST-CYCLE-SIBLING-A1"); // A: cycles 1,2
+    // One lane holds one open cr: the first plan is aborted before the second
+    // is filed. Its cycle ids stay allocated, so A2 still mints 3,4.
+    const abortedA1 = await postJson(handle, plansPath(keyA, `/${firstA.planId}/abort`), {
+      userApproved: true,
+      reason: "spaces project A's cycle ids past project B's",
+      cause: "gap-analysis",
+      specRef: "a design note",
+    });
+    expect(abortedA1.status).toBe(200);
     const { a: aOnly } = await filePlanAB(handle, keyA, "CR-INGEST-CYCLE-SIBLING-A2"); // A: cycles 3,4 -> aOnly=3
 
     const keyB = await createProject(handle);

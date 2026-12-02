@@ -10,12 +10,13 @@ import { parseNextestList } from "./codecs/nextest.ts";
 import type { CompileReport } from "./codecs/compile.ts";
 import { resolveLimit } from "./limits.ts";
 import { burndown, forecast, planChanges, seededRandom, velocity } from "./analytics.ts";
-import { resolveNext } from "./next.ts";
+import { IN_FLIGHT, resolveNext } from "./next.ts";
 import {
   authHints,
   hints,
   cycleHints,
   identityHints,
+  laneHints,
   milestoneHints,
   planChangeHints,
   projectDeleteHints,
@@ -2882,9 +2883,28 @@ async function handlePlanFile(store: Store, key: string, req: Request): Promise<
       code: waveScope.code,
       help:
         waveScope.code === "already-active"
-          ? waveHints.alreadyActive(waveScope.waveRef, waveScope.crRef)
+          ? waveHints.alreadyActive(waveScope.waveRef, waveScope.crRef, store.isMultiTrack(pk.key))
           : waveHints.outOfOrder(waveScope.waveRef, waveScope.crRef),
     });
+  }
+  // One lane holds one open CR: after the wave scope (its answers keep their
+  // precedence) and before any write, so a refusal stores nothing — neither
+  // the plan nor a release's queue row. The requested cr's own open plan is
+  // not counted; `filePlan` answers a re-file.
+  const holder = store.openLaneHolder(pk.key, body.cr, track);
+  if (holder !== undefined) {
+    return fail(
+      409,
+      `${holder.cr} has an open plan (plan ${holder.planId}) on ${holder.lane === null ? "this plan's lane" : `lane ${holder.lane}`} — ` +
+        `one lane holds one open CR at a time`,
+      {
+        code: IN_FLIGHT,
+        openCr: holder.cr,
+        openPlanId: holder.planId,
+        lane: holder.lane,
+        help: laneHints.inFlight(holder.cr),
+      },
+    );
   }
   const planInput = {
     cr: body.cr,

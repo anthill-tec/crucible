@@ -140,13 +140,16 @@ Feature: CR-CRU-025 cycle ↔ run-boundary navigation — bidirectional, with lo
     And cycle 1 of that plan is activated
     When I open the workspace for that project
     Then the active-section cycle line for that cycle shows the default cursor over its empty space, not pointer
-    Given a cycle plan is filed for cr "CR-CRB-4B" with a cycle labelled "c1 cursor history"
+    Given cycle 1 of that plan is marked done
+    And the plan is closed with merge commit "crb0004a"
+    And a cycle plan is filed for cr "CR-CRB-4B" with a cycle labelled "c1 cursor history"
     And cycle 1 of that plan is activated
     And a fail(2/5) run linked to that cycle is ingested for agent "agent-crb4-red"
     And a pass(5/5) run linked to that cycle is ingested for agent "agent-crb4-green"
     And cycle 1 of that plan is marked done
     And the plan is closed with merge commit "crb00004"
     And I open the workspace for that project
+    And I click the "Workflow" workspace tab
     And I expand the cr group for "CR-CRB-4B"
     Then the history cycle line for that cycle shows the pointer cursor over its empty space
 

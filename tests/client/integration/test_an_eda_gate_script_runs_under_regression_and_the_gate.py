@@ -395,7 +395,8 @@ class AGateEntryBesideAPytestEntryTest(_GateEntriesOnARealBoard):
         cls.project.write(ROWS_SCRIPT, PASSING_ROWS_GATE)
         cls.project.declare(pytest_entry("integration/py", PYTEST_PATHS))
         cls.project.declare(gate_entry("integration/net", ROWS_SCRIPT))
-        _plan, cls.cycle_id = finished_cycle(cls.board, "eda-gate-beside-pytest-scoped")
+        _plan, cls.cycle_id = finished_cycle(cls.board, "eda-gate-beside-pytest-scoped",
+                                             closed_after=cls)
 
     @classmethod
     def drive_all(cls):

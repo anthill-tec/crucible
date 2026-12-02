@@ -779,6 +779,123 @@ describe("§S3 — Roadmap live execution overlay (multi-track vs single-track)"
     expect(row.getAttribute("data-active")).toBe("true");
     expect(row.querySelector('[data-testid="roadmap-lane-badge"]')).toBeNull();
   });
+
+  // A plan filed with no track (no $WORKFLOW_ROLE) carries no `track` on the
+  // wire. Its lane badge names it the way the multi-track queue names a CR
+  // with no track — `no track` — and never interpolates the missing field.
+  test("a trackless open plan's lane badge reads `no track ▶ cycle a/b`, while a tracked open plan beside it still reads its own track", async () => {
+    const key = "roadmap-trackless-lane-1";
+    await mountApp({
+      pathname: `/p/${key}/roadmap`,
+      projects: [project({ key, name: "Trackless Lane Project" })],
+      queue: [
+        { cr: "LANE-NONE-A", title: "No track, cycle running", wave: "5", dependsOn: [], status: "IN_PROGRESS", planId: 401 },
+        { cr: "LANE-TWO-B", title: "Track two, cycle running", wave: "5", dependsOn: [], status: "IN_PROGRESS", planId: 402 },
+      ],
+      plans: [
+        {
+          planId: 401,
+          cr: "LANE-NONE-A",
+          projectKey: key,
+          status: "open",
+          cycles: [
+            { id: 11, label: "C1", status: "active" },
+            { id: 12, label: "C2", status: "pending" },
+          ],
+        },
+        {
+          planId: 402,
+          cr: "LANE-TWO-B",
+          projectKey: key,
+          status: "open",
+          track: "track-2",
+          cycles: [
+            { id: 13, label: "C1", status: "done" },
+            { id: 14, label: "C2", status: "active" },
+            { id: 15, label: "C3", status: "pending" },
+          ],
+        },
+      ],
+    });
+
+    const badges = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-testid="roadmap-lane-badge"]'),
+    );
+    // Exactly the two in-progress rows carry a badge — no more, no fewer.
+    expect(badges.length).toBe(2);
+
+    const trackless = roadmapRow("LANE-NONE-A")!.querySelector<HTMLElement>(
+      '[data-testid="roadmap-lane-badge"]',
+    );
+    expect(trackless).not.toBeNull();
+    expect((trackless!.textContent ?? "").trim()).toBe("no track ▶ cycle 1/2");
+
+    const tracked = roadmapRow("LANE-TWO-B")!.querySelector<HTMLElement>(
+      '[data-testid="roadmap-lane-badge"]',
+    );
+    expect(tracked).not.toBeNull();
+    expect((tracked!.textContent ?? "").trim()).toBe("track-2 ▶ cycle 2/3");
+
+    for (const badge of badges) {
+      expect(badge.textContent ?? "").not.toContain("undefined");
+    }
+  });
+
+  test("two trackless open plans left on a board from before the one-open-plan guard both read `no track ▶`, with and without an active cycle, and never `undefined`", async () => {
+    const key = "roadmap-trackless-lane-2";
+    await mountApp({
+      pathname: `/p/${key}/roadmap`,
+      projects: [project({ key, name: "Trackless Solo Project" })],
+      queue: [
+        { cr: "LANE-NONE-C", title: "No track, between cycles", wave: "5", dependsOn: [], status: "IN_PROGRESS", planId: 501 },
+        { cr: "LANE-NONE-D", title: "No track, cycle running", wave: "5", dependsOn: [], status: "IN_PROGRESS", planId: 502 },
+      ],
+      plans: [
+        {
+          planId: 501,
+          cr: "LANE-NONE-C",
+          projectKey: key,
+          status: "open",
+          // No cycle is active: the badge has no position to show.
+          cycles: [
+            { id: 21, label: "C1", status: "done" },
+            { id: 22, label: "C2", status: "pending" },
+          ],
+        },
+        {
+          planId: 502,
+          cr: "LANE-NONE-D",
+          projectKey: key,
+          status: "open",
+          cycles: [
+            { id: 23, label: "C1", status: "done" },
+            { id: 24, label: "C2", status: "active" },
+          ],
+        },
+      ],
+    });
+
+    const badges = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-testid="roadmap-lane-badge"]'),
+    );
+    expect(badges.length).toBe(2);
+
+    const between = roadmapRow("LANE-NONE-C")!.querySelector<HTMLElement>(
+      '[data-testid="roadmap-lane-badge"]',
+    );
+    expect(between).not.toBeNull();
+    expect((between!.textContent ?? "").trim()).toBe("no track ▶");
+
+    const running = roadmapRow("LANE-NONE-D")!.querySelector<HTMLElement>(
+      '[data-testid="roadmap-lane-badge"]',
+    );
+    expect(running).not.toBeNull();
+    expect((running!.textContent ?? "").trim()).toBe("no track ▶ cycle 2/2");
+
+    for (const badge of badges) {
+      expect(badge.textContent ?? "").not.toContain("undefined");
+    }
+  });
 });
 
 // ── CR-CRU-083 §S2 + AC3/AC7 — the fourth derived status, COMPLETED_UNTRACKED ─

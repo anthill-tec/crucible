@@ -5025,6 +5025,9 @@ def cmd_plan_file(args, project_dir, ops):
         refusal_code = server_failure_code(resp)
         if refusal_code:
             fields["code"] = refusal_code
+        # A lane already held by an open plan: name the CR and plan that hold
+        # it, so the caller can close or abort that plan without a second read.
+        fields.update(plan_lane_holder_fields(server_failure_body(resp)))
         ops.emit("plan-file", False, fields,
                  ops.context(project_dir, agent_id=agent_id, cr=args.cr),
                  warnings, legacy)
@@ -5039,6 +5042,28 @@ def cmd_plan_file(args, project_dir, ops):
              ops.context(project_dir, agent_id=agent_id, cr=resp.get("cr") or args.cr),
              warnings, legacy)
     return 0
+
+
+def plan_lane_holder_fields(body):
+    """The open plan that holds the lane, lifted from a plan-file refusal
+    body (PURE) — `openCr`, `openPlanId` and `lane`, each ONLY when the server
+    declared it, so a refusal that names no holder gets none invented.
+
+    `lane` is lifted on the key's PRESENCE, not its truthiness: `null` is the
+    server's statement that the Solo/Mainline lane is the one held, and it
+    rides the envelope as `lane: null` rather than vanishing."""
+    if not isinstance(body, dict):
+        return {}
+    fields = {}
+    open_cr = body.get("openCr")
+    if isinstance(open_cr, str) and open_cr:
+        fields["openCr"] = open_cr
+    open_plan_id = body.get("openPlanId")
+    if isinstance(open_plan_id, int) and not isinstance(open_plan_id, bool):
+        fields["openPlanId"] = open_plan_id
+    if "lane" in body:
+        fields["lane"] = body["lane"]
+    return fields
 
 
 def milestone_help(ok, mtype, base_url):

@@ -131,10 +131,14 @@ def gate_milestones(drive):
             if isinstance(body, dict) and body.get("type") == GATE]
 
 
-def finished_cycle(board, name):
+def finished_cycle(board, name, *, closed_after):
     """A plan of this board's project whose one cycle has run and is done:
     `(plan id, cycle id)`. A gate names it with `--cycle`; being done, it
-    leaves no cycle active for any other drive on this board."""
+    leaves no cycle active for any other drive on this board.
+
+    One lane holds one open CR, and the classes of a module share its board's
+    one project: the plan is closed once `closed_after` (the test class that
+    asked for it) is done, so the next class can file its own."""
     orchestrator = f"{name}-orchestrator"
     registered = board.http("/api/v2/agents/register",
                             {"projectKey": board.key, "agentId": orchestrator,
@@ -153,7 +157,22 @@ def finished_cycle(board, name):
                       method="PATCH")
         if not moved.get("ok"):
             raise RuntimeError(f"cycle {status} failed: {moved!r}")
+    closed_after.addClassCleanup(close_plan, board, orchestrator, plan_id)
     return plan_id, cycle_id
+
+
+def close_plan(board, orchestrator, plan_id):
+    """Close `plan_id` (its cycles all done) as `orchestrator`, registered
+    afresh so the close never meets a pruned registration."""
+    registered = board.http("/api/v2/agents/register",
+                            {"projectKey": board.key, "agentId": orchestrator,
+                             "role": "ORCHESTRATOR"})
+    if not registered.get("ok"):
+        raise RuntimeError(f"orchestrator re-registration failed: {registered!r}")
+    closed = _call(board.base, f"/api/v2/projects/{board.key}/plans/{plan_id}",
+                   {"status": "closed", "agentId": orchestrator}, method="PATCH")
+    if not closed.get("ok"):
+        raise RuntimeError(f"plan {plan_id} close failed: {closed!r}")
 
 
 class _EdaGateOnARealBoard(unittest.TestCase):
@@ -342,7 +361,7 @@ class AGateScopedToUnitRunsOnlyUnitTest(_EdaGateOnARealBoard):
 
     @classmethod
     def drive_all(cls):
-        _plan, cls.cycle_id = finished_cycle(cls.board, "eda-gate-scoped")
+        _plan, cls.cycle_id = finished_cycle(cls.board, "eda-gate-scoped", closed_after=cls)
         return cls.drive_gate("--suites", "unit", "--cycle", str(cls.cycle_id))
 
     def test_only_the_unit_entry_runs_and_is_stored(self):
@@ -382,7 +401,7 @@ class AGateScopedToAnUndeclaredSuiteIsRefusedTest(_EdaGateOnARealBoard):
 
     @classmethod
     def drive_all(cls):
-        _plan, cls.cycle_id = finished_cycle(cls.board, "eda-gate-nosuch")
+        _plan, cls.cycle_id = finished_cycle(cls.board, "eda-gate-nosuch", closed_after=cls)
         return cls.drive_gate("--suites", "nosuch", "--cycle", str(cls.cycle_id))
 
     def test_it_is_refused_naming_the_undeclared_suite_before_anything_runs(self):

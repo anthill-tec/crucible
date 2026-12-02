@@ -44,6 +44,7 @@ Invocation:
 """
 
 import contextlib
+import email.message
 import importlib.util
 import io
 import json
@@ -79,7 +80,6 @@ REFUSAL_BODY = {
     "help": [
         f"close or abort {OPEN_CR}'s open plan first — wave {ACTIVE_WAVE} holds the "
         f"open work, and one wave is active at a time",
-        f"or file this plan for a cr in wave {ACTIVE_WAVE}, the active wave",
     ],
 }
 
@@ -124,7 +124,7 @@ def _refusing_urlopen(body):
     object, which is exactly what `http_request`'s handler reads."""
     def _urlopen(request, timeout=None):
         raise urllib.error.HTTPError(
-            request.full_url, 400, "Bad Request", {},
+            request.full_url, 400, "Bad Request", email.message.Message(),
             io.BytesIO(json.dumps(body).encode()))
     return _urlopen
 
