@@ -140,17 +140,23 @@ The declaration (<project-dir>/crucible.toml):
   file declares nothing; one that does not parse is refused.
 
   `[eda.traits]` maps a capability to its tool, from the vocabulary
-  `netlist (skidl), layout (perfboard)`; an unknown capability or tool is
-  refused naming it. `layout = "perfboard"` names `[[eda.perfboard.boards]]`,
-  at least one board: the trait without a board, or a board without the
-  trait, is refused naming the other.
+  `netlist (skidl), layout (perfboard), drc (kicad), sim (ngspice)`; an
+  unknown capability or tool is refused naming it. `layout = "perfboard"`
+  names `[[eda.perfboard.boards]]`, at least one board: the trait without a
+  board, or a board without the trait, is refused naming the other.
+  `sim = "ngspice"` names `[[eda.ngspice.decks]]` the same way, at least one
+  deck; each deck names an existing `.cir` file in `deck` and, in its
+  optional `meas`, each measurement's bounds (`min` and/or `max`, finite,
+  `min` at most `max`), and is one `integration/sim/<deck stem>` entry of
+  framework `eda-ngspice`.
   `netlist = "skidl"` names `[eda.skidl] scripts`, a non-empty list of
   existing .py files, relative to the project dir or absolute: the trait
   without the table, or the table without the trait, is refused naming the
-  other. `[eda]` accepts `python`, `traits`, `skidl`, `perfboard` and
-  `kicad`, `[eda.skidl]` accepts `scripts` and `env`, `[eda.kicad]`
-  accepts `pcb`, `sch` and `env`, and `[eda.perfboard]` accepts `boards`;
-  any other key is refused. The retired `[eda] erc` is
+  other. `[eda]` accepts `python`, `traits`, `skidl`, `perfboard`, `kicad`
+  and `ngspice`, `[eda.skidl]` accepts `scripts`, `netlists` and `env`,
+  `[eda.kicad]` accepts `pcb`, `sch` and `env`, `[eda.perfboard]` accepts
+  `boards`, `[eda.ngspice]` accepts `decks` and `env`, and a deck accepts
+  `deck` and `meas`; any other key is refused. The retired `[eda] erc` is
   refused naming its new home.
   A tool table's `env` maps names to literal string values, set over the
   client's child environment on that tool's runs only (the ERC scripts for
@@ -197,6 +203,8 @@ EDA_GATE_FRAMEWORK = "eda-gate"
 # The framework an eda entry declares to gate one Perfboard Studio layout
 # from its committed results.
 EDA_PERFBOARD_FRAMEWORK = "eda-perfboard"
+#: The framework of each `[[eda.ngspice.decks]]` deck's entry.
+EDA_NGSPICE_FRAMEWORK = "eda-ngspice"
 # The frameworks whose run is one child reporting through a
 # `crucible-events` stream: a gate script, or a perfboard ingest.
 _STREAMED_FRAMEWORKS = (EDA_GATE_FRAMEWORK, EDA_PERFBOARD_FRAMEWORK)
@@ -294,6 +302,21 @@ _KICAD_TOOL = "kicad"
 _KICAD_TABLE = "kicad"
 _PCB_FIELD = "pcb"
 _SCH_FIELD = "sch"
+# The capability that maps the simulation to its tool, ngspice; its tool
+# table, that table's array of decks, each deck's two fields, the suffix a
+# deck bears, and the two sides of a measurement's bounds.
+_SIM_CAPABILITY = "sim"
+_NGSPICE_TOOL = "ngspice"
+_NGSPICE_TABLE = "ngspice"
+_DECKS_FIELD = "decks"
+_DECK_FIELD = "deck"
+_MEAS_FIELD = "meas"
+_DECK_SUFFIX = ".cir"
+_BOUND_KEYS = ("min", "max")
+# A measurement name ngspice can print: no whitespace and no `=`; `runs`, in
+# any case, is the deck's own case and never a measurement.
+_MEAS_NAME = re.compile(r"[^\s=]+")
+_RESERVED_MEAS_NAMES = ("runs",)
 # The field a tool table declares its tool's environment in: a table of
 # names to string values, each name matching `_ENV_NAME`, none protected.
 _ENV_FIELD = "env"
@@ -331,11 +354,12 @@ KICAD_LISTS = ((_PCB_FIELD, ".kicad_pcb", ("pcb", "drc"), ".drc.json"),
 #: the tools it lists for it, in the order a refusal names them.
 CAPABILITIES = {_NETLIST_CAPABILITY: (_SKIDL_TOOL,),
                 _LAYOUT_CAPABILITY: (_PERFBOARD_TOOL,),
-                _DRC_CAPABILITY: (_KICAD_TOOL,)}
-# The keys `[eda]`, `[eda.skidl]`, `[eda.perfboard]`, `[eda.kicad]` and each
-# board accept; each refuses any other.
+                _DRC_CAPABILITY: (_KICAD_TOOL,),
+                _SIM_CAPABILITY: (_NGSPICE_TOOL,)}
+# The keys `[eda]`, `[eda.skidl]`, `[eda.perfboard]`, `[eda.kicad]`,
+# `[eda.ngspice]`, each board and each deck accept; each refuses any other.
 _EDA_KEYS = (_PYTHON_FIELD, _TRAITS_TABLE, _SKIDL_TABLE, _PERFBOARD_TABLE,
-             _KICAD_TABLE)
+             _KICAD_TABLE, _NGSPICE_TABLE)
 _SKIDL_KEYS = (_SCRIPTS_FIELD, _NETLISTS_FIELD, _ENV_FIELD)
 _PERFBOARD_KEYS = (_BOARDS_FIELD,)
 # `[eda.kicad]`'s file lists, at least one a non-empty list; `env` names no
@@ -343,6 +367,8 @@ _PERFBOARD_KEYS = (_BOARDS_FIELD,)
 _KICAD_FILE_KEYS = (_PCB_FIELD, _SCH_FIELD)
 _KICAD_KEYS = (*_KICAD_FILE_KEYS, _ENV_FIELD)
 _BOARD_KEYS = _PERFBOARD_ONLY_FIELDS
+_NGSPICE_KEYS = (_DECKS_FIELD, _ENV_FIELD)
+_DECK_KEYS = (_DECK_FIELD, _MEAS_FIELD)
 #: The tool table each capability -> tool pair names, the field it requires,
 #: and the keys it accepts.
 _NAMED_TABLES = {
@@ -351,12 +377,23 @@ _NAMED_TABLES = {
     (_LAYOUT_CAPABILITY, _PERFBOARD_TOOL): (_PERFBOARD_TABLE, _BOARDS_FIELD,
                                             _PERFBOARD_KEYS),
     (_DRC_CAPABILITY, _KICAD_TOOL): (_KICAD_TABLE, None, _KICAD_KEYS),
+    (_SIM_CAPABILITY, _NGSPICE_TOOL): (_NGSPICE_TABLE, _DECKS_FIELD,
+                                       _NGSPICE_KEYS),
 }
 # How crucible.toml writes one board, and the tier and label prefix of the
 # entry each board runs as (`module/layout/<document stem>`).
 _BOARDS_ARRAY = f"[[{_EDA_TABLE}.{_PERFBOARD_TABLE}.{_BOARDS_FIELD}]]"
 _BOARD_TIER = "module"
 _BOARD_LABEL_PREFIX = "layout/"
+# How crucible.toml writes one deck, and the tier and label prefix of the
+# entry each deck runs as (`integration/sim/<deck stem>`).
+_DECKS_ARRAY = f"[[{_EDA_TABLE}.{_NGSPICE_TABLE}.{_DECKS_FIELD}]]"
+_DECK_TIER = "integration"
+_DECK_LABEL_PREFIX = "sim/"
+#: Each tool table that is an array of tables: how crucible.toml writes one
+#: element, and what one element is called.
+_ARRAY_TABLES = {_PERFBOARD_TABLE: (_BOARDS_ARRAY, "board"),
+                 _NGSPICE_TABLE: (_DECKS_ARRAY, "deck")}
 # `[eda]` fields this client no longer reads, each with its new home: the
 # tool table and field, and the trait that names that table.
 _RETIRED_FIELDS = {"erc": (_SKIDL_TABLE, _SCRIPTS_FIELD,
@@ -582,12 +619,23 @@ def _post_milestone(project_dir, agent_id, mtype, label=None, commit=None,
 #: One declared eda entry: its `[targets.*]` key, the key's tier and label
 #: (None for a bare `<tier>` key), its `paths` as declared (empty for a gate
 #: entry), its framework, its gate `script` resolved against the project
-#: dir (None for a pytest entry), and its `PerfboardLayout` (None but for a
-#: perfboard entry).
+#: dir (None for a pytest entry), its `PerfboardLayout` (None but for a
+#: perfboard entry), and its `NgspiceDeck` (None but for a deck's entry).
 EdaEntry = collections.namedtuple(
     "EdaEntry", ("key", "tier", "label", "paths", "framework", "script",
-                 "layout"),
-    defaults=(EDA_FRAMEWORK, None, None))
+                 "layout", "deck"),
+    defaults=(EDA_FRAMEWORK, None, None, None))
+
+#: What an `eda-ngspice` entry runs: its deck as `crucible.toml` declares it,
+#: that deck resolved against the project dir and made absolute, and its
+#: measurements' bounds as `NgspiceBound`s in declared order (empty when it
+#: declares none).
+NgspiceDeck = collections.namedtuple("NgspiceDeck",
+                                     ("declared", "path", "bounds"))
+
+#: One measurement's bounds: its name as declared, and its `min` and `max`
+#: as declared numbers (None for a side it leaves open).
+NgspiceBound = collections.namedtuple("NgspiceBound", ("name", "min", "max"))
 
 #: What an `eda-perfboard` entry gates: its document and its results dir,
 #: each absolute, its height limit (None when it declares none), and the
@@ -606,12 +654,23 @@ PerfboardLayout = collections.namedtuple(
 #: `[eda.skidl] env` and `[eda.kicad] env` each tool runs with, as
 #: `(name, value)` pairs in declared order (empty when it declares none), and
 #: the `[eda.skidl] netlists` its scripts write (`SkidlNetlist`s, empty when
-#: it declares none). A tier verb never runs the SKiDL scripts or the KiCad
-#: checks.
+#: it declares none), and the `[eda.ngspice] env` ngspice runs with, as
+#: `(name, value)` pairs in declared order (empty when it declares none). A
+#: tier verb never runs the SKiDL scripts or the KiCad checks.
 EdaDeclaration = collections.namedtuple(
     "EdaDeclaration", ("path", "entries", "python", "skidl", "kicad",
-                       "skidl_env", "kicad_env", "skidl_netlists"),
-    defaults=((), (), (), (), ()))
+                       "skidl_env", "kicad_env", "skidl_netlists",
+                       "ngspice_env"),
+    defaults=((), (), (), (), (), ()))
+
+#: What `_declared_tools` reads from the tool tables the traits name: the
+#: `SkidlScript`s, the boards' `EdaEntry`s, the `KicadFile`s, the SKiDL and
+#: KiCad `env` pairs, the `SkidlNetlist`s, the decks' `EdaEntry`s and the
+#: ngspice `env` pairs (each empty when not declared).
+_DeclaredTools = collections.namedtuple(
+    "_DeclaredTools", ("skidl", "boards", "kicad", "skidl_env", "kicad_env",
+                       "skidl_netlists", "decks", "ngspice_env"),
+    defaults=((),) * 8)
 
 #: One `[eda.kicad]` file: its path as `crucible.toml` declares it, that path
 #: resolved against the project dir, the kicad-cli command that checks it
@@ -775,12 +834,13 @@ def _read_declaration(project_dir):
             if entry is not None:
                 entries.append(entry)
     python = _declared_python(parsed, project_dir, path)
-    (skidl, boards, kicad, skidl_env, kicad_env,
-     skidl_netlists) = _declared_tools(parsed, project_dir, path)
-    _refuse_colliding_keys(targets, boards, path)
-    entries = sorted([*entries, *boards], key=lambda entry: entry.key)
-    return EdaDeclaration(path, tuple(entries), python, skidl, kicad,
-                          skidl_env, kicad_env, skidl_netlists)
+    tools = _declared_tools(parsed, project_dir, path)
+    _refuse_colliding_keys(targets, (*tools.boards, *tools.decks), path)
+    entries = sorted([*entries, *tools.boards, *tools.decks],
+                     key=lambda entry: entry.key)
+    return EdaDeclaration(path, tuple(entries), python, tools.skidl,
+                          tools.kicad, tools.skidl_env, tools.kicad_env,
+                          tools.skidl_netlists, tools.ngspice_env)
 
 
 def _declared_env(tool_table, name, path):
@@ -1096,7 +1156,7 @@ def _declared_traits(table, path):
 
 
 def _declared_tools(parsed, project_dir, path):
-    """`(skidl, boards, kicad, skidl_env, kicad_env, skidl_netlists)`: the
+    """A `_DeclaredTools`: the
     `[eda.skidl] scripts` a `netlist = "skidl"` trait names, as a tuple of
     `SkidlScript`s, each declared path beside its resolution against the
     project dir (() when the project maps no netlist), the `EdaEntry` of
@@ -1106,9 +1166,12 @@ def _declared_tools(parsed, project_dir, path):
     drc), then the `[eda.skidl] env` and `[eda.kicad]
     env` of the tables read (`_declared_env`; () for a table not read), and
     the `[eda.skidl] netlists` as `SkidlNetlist`s (() when it declares
-    none).
+    none), then the `EdaEntry` of each `[[eda.ngspice.decks]]` deck a
+    `sim = "ngspice"` trait names and the `[eda.ngspice] env` (() when it
+    maps no sim).
 
-    `[eda]`, `[eda.skidl]`, `[eda.perfboard]` and each board are closed, a
+    `[eda]`, `[eda.skidl]`, `[eda.perfboard]`, `[eda.ngspice]`, each board
+    and each deck are closed, a
     retired `[eda]` field is refused naming its new home, `[eda.traits]` is
     read against the vocabulary, and a trait and its tool table agree: each
     is refused without the other. A `scripts` that is not a non-empty list
@@ -1118,7 +1181,7 @@ def _declared_tools(parsed, project_dir, path):
     to be a table, when present (`_declared_python`)."""
     table = parsed.get(_EDA_TABLE)
     if not isinstance(table, dict):
-        return (), (), (), (), (), ()
+        return _DeclaredTools()
     named_eda = f"[{_EDA_TABLE}]"
     for field, (home, home_field, trait) in _RETIRED_FIELDS.items():
         if field in table:
@@ -1147,14 +1210,22 @@ def _declared_tools(parsed, project_dir, path):
     if traits.get(_DRC_CAPABILITY) == _KICAD_TOOL:
         kicad = _kicad_files(table[_KICAD_TABLE], project_dir, path)
         kicad_env = _declared_env(table[_KICAD_TABLE], _KICAD_TABLE, path)
-    return skidl, boards, kicad, skidl_env, kicad_env, skidl_netlists
+    decks, ngspice_env = (), ()
+    if traits.get(_SIM_CAPABILITY) == _NGSPICE_TOOL:
+        decks = _decks(table[_NGSPICE_TABLE][_DECKS_FIELD], project_dir,
+                       path)
+        ngspice_env = _declared_env(table[_NGSPICE_TABLE], _NGSPICE_TABLE,
+                                    path)
+    return _DeclaredTools(skidl, boards, kicad, skidl_env, kicad_env,
+                          skidl_netlists, decks, ngspice_env)
 
 
 def _refuse_disagreement(table, traits, pair, named_table, path):
     """Refuse the tool table `[eda.<name>]` and the trait `pair` (`(capability,
     tool)`) that names it when they disagree: a trait whose table is
-    missing, empty or without its required `field` (an array of boards
-    without a board), naming that key; a table no trait names, naming the
+    missing, empty or without its required `field` (an array of tables
+    without an element, naming how one element is written), naming that
+    key; a table no trait names, naming the
     trait to add. `named_table` is `(name, field, keys)`: the table is
     closed to any key `keys` does not list. A table that requires no one
     field (`field` None) is refused only when missing or empty, naming
@@ -1176,13 +1247,14 @@ def _refuse_disagreement(table, traits, pair, named_table, path):
                 f"{_trait(capability, tool)} to "
                 f"[{_EDA_TABLE}.{_TRAITS_TABLE}]")
         return
-    if name == _PERFBOARD_TABLE:
-        if not tool_table or tool_table.get(field) == []:
+    if name in _ARRAY_TABLES:
+        array, element = _ARRAY_TABLES[name]
+        if not tool_table or tool_table.get(field) in (None, []):
             raise _declaration_refused(
-                _BOARDS_ARRAY, None, path,
+                array, None, path,
                 f"is not declared, but [{_EDA_TABLE}.{_TRAITS_TABLE}] maps "
                 f"{_trait(capability, tool)}, which needs at least one "
-                f"board: declare each board as a {_BOARDS_ARRAY} table")
+                f"{element}: declare each {element} as a {array} table")
         return
     if field is None:
         if not tool_table:
@@ -1222,17 +1294,151 @@ def _boards(value, project_dir, path):
     return tuple(entry for _document, entry in boards.values())
 
 
-def _refuse_colliding_keys(targets, boards, path):
-    """Refuse a board whose key equals a `[targets]` key, naming both."""
+def _refuse_colliding_keys(targets, entries, path):
+    """Refuse a board or a deck whose key equals a `[targets]` key, naming
+    both."""
     if not isinstance(targets, dict):
         return
-    for entry in boards:
-        if entry.key in targets:
+    for entry in entries:
+        if entry.key not in targets:
+            continue
+        if entry.deck is not None:
             raise _declaration_refused(
                 f'[targets."{entry.key}"]', None, path,
-                f"has the key of the {_BOARDS_ARRAY} board whose document "
-                f"is {entry.layout.document}, which runs as {entry.key}: "
-                f"rename the [targets] entry or the board's document")
+                f"has the key of the {_DECKS_ARRAY} deck "
+                f"{entry.deck.declared!r}, which runs as {entry.key}: "
+                f"rename the [targets] entry or the deck")
+        raise _declaration_refused(
+            f'[targets."{entry.key}"]', None, path,
+            f"has the key of the {_BOARDS_ARRAY} board whose document "
+            f"is {entry.layout.document}, which runs as {entry.key}: "
+            f"rename the [targets] entry or the board's document")
+
+
+def _decks(value, project_dir, path):
+    """The `EdaEntry` of each `[[eda.ngspice.decks]]` deck; a value that is
+    not a list of tables, a deck at fault, and two decks whose files share a
+    stem (and so a key) are refused."""
+    if not isinstance(value, list) or not value:
+        raise _declaration_refused(
+            _DECKS_ARRAY, None, path,
+            f"is {value!r}: declare each deck as a {_DECKS_ARRAY} table")
+    decks = {}
+    for deck in value:
+        entry = _deck_entry(deck, project_dir, path)
+        if entry.key in decks:
+            raise _declaration_refused(
+                _DECKS_ARRAY, None, path,
+                f"holds two decks whose files share a stem, "
+                f"{decks[entry.key].deck.declared!r} and "
+                f"{entry.deck.declared!r}: each deck's key is "
+                f"{_DECK_TIER}/{_DECK_LABEL_PREFIX}<deck stem>, so rename one")
+        decks[entry.key] = entry
+    return tuple(decks.values())
+
+
+def _deck_entry(deck, project_dir, path):
+    """The `EdaEntry` of one `[[eda.ngspice.decks]]` deck: an `eda-ngspice`
+    entry keyed `integration/sim/<deck stem>`, its `NgspiceDeck` carrying
+    the deck and its bounds. Its `deck` names an existing `.cir` file,
+    relative to the project dir or absolute, and its optional `meas` maps
+    each measurement name to its bounds (`_deck_bounds`). A deck is closed:
+    a key it does not list is refused. Nothing is run."""
+    table = _DECKS_ARRAY
+    if not isinstance(deck, dict):
+        raise _declaration_refused(
+            table, None, path,
+            f"holds {deck!r}, which is not a table: each deck is a "
+            f"{_DECKS_ARRAY} table")
+    _refuse_unlisted_keys(deck, table, _DECK_KEYS, path)
+    declared = deck.get(_DECK_FIELD)
+    takes = (f"a deck names the ngspice {_DECK_SUFFIX} deck it runs, "
+             f"relative to the project dir or absolute")
+    if not isinstance(declared, str) or not declared:
+        raise _declaration_refused(table, _DECK_FIELD, path,
+                                   f"is {declared!r}: {takes}")
+    resolved = os.path.join(project_dir, declared)
+    if not (os.path.isfile(resolved) and declared.endswith(_DECK_SUFFIX)):
+        raise _declaration_refused(
+            table, _DECK_FIELD, path,
+            f"names {declared!r} ({resolved}), which is not an existing "
+            f"{_DECK_SUFFIX} file: {takes}")
+    bounds = _deck_bounds(deck.get(_MEAS_FIELD, {}), declared, path)
+    label = _DECK_LABEL_PREFIX + os.path.basename(declared)[
+        :-len(_DECK_SUFFIX)]
+    return EdaEntry(f"{_DECK_TIER}/{label}", _DECK_TIER, label, (),
+                    EDA_NGSPICE_FRAMEWORK, None, None,
+                    NgspiceDeck(declared, os.path.abspath(resolved), bounds))
+
+
+def _deck_bounds(meas, declared, path):
+    """A deck's `meas` as `NgspiceBound`s in declared order. A `meas` that
+    is not a table is refused; so is a name that holds whitespace or `=`,
+    is `runs` in any case, or equals another once both are lowercased, and
+    a bound `_deck_bound` refuses -- each naming the deck and the
+    measurement."""
+    table = _DECKS_ARRAY
+    if not isinstance(meas, dict):
+        raise _declaration_refused(
+            table, _MEAS_FIELD, path,
+            f"of the deck {declared!r} is {meas!r}, not a table: it maps "
+            f"each measurement name to its bounds")
+    bounds, seen = [], {}
+    for name, bound in meas.items():
+        if not _MEAS_NAME.fullmatch(name):
+            raise _declaration_refused(
+                table, _MEAS_FIELD, path,
+                f"of the deck {declared!r} names {name!r}, which ngspice "
+                f"cannot print as one measurement: a name holds no "
+                f"whitespace and no =")
+        if name.lower() in _RESERVED_MEAS_NAMES:
+            raise _declaration_refused(
+                table, _MEAS_FIELD, path,
+                f"of the deck {declared!r} names {name!r}, which is the "
+                f"deck's own case ({', '.join(_RESERVED_MEAS_NAMES)}, in any "
+                f"case), never a measurement")
+        if name.lower() in seen:
+            raise _declaration_refused(
+                table, _MEAS_FIELD, path,
+                f"of the deck {declared!r} names {seen[name.lower()]!r} and "
+                f"{name!r}, which ngspice prints as one name once "
+                f"lowercased: keep one")
+        seen[name.lower()] = name
+        bounds.append(_deck_bound(name, bound, declared, path))
+    return tuple(bounds)
+
+
+def _deck_bound(name, bound, declared, path):
+    """The `NgspiceBound` of the measurement `name`: a table of at least one
+    of `min` and `max` and no other key, each a finite number (never a
+    boolean), `min` at most `max`; anything else is refused naming the deck,
+    the measurement and the side at fault."""
+    low_key, high_key = _BOUND_KEYS
+    sides = f"{low_key} and {high_key}"
+    of = f"of the deck {declared!r} bounds {name!r}"
+    if not isinstance(bound, dict) or not bound:
+        raise _declaration_refused(
+            _DECKS_ARRAY, _MEAS_FIELD, path,
+            f"{of} with {bound!r}: a bound is a table of {sides}, at least "
+            f"one of them")
+    for key, value in bound.items():
+        if key not in _BOUND_KEYS:
+            raise _declaration_refused(
+                _DECKS_ARRAY, _MEAS_FIELD, path,
+                f"{of} with {key!r}, which is not a side of a bound: a "
+                f"bound accepts {sides}")
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or (isinstance(value, float) and not math.isfinite(value))):
+            raise _declaration_refused(
+                _DECKS_ARRAY, _MEAS_FIELD, path,
+                f"{of} with {key} = {value!r}: each side is a finite number")
+    low, high = bound.get(low_key), bound.get(high_key)
+    if low is not None and high is not None and low > high:
+        raise _declaration_refused(
+            _DECKS_ARRAY, _MEAS_FIELD, path,
+            f"{of} with {low_key} = {low!r} above {high_key} = {high!r}: "
+            f"{low_key} is at most {high_key}")
+    return NgspiceBound(name, low, high)
 
 
 def _skidl_scripts(value, project_dir, path):
