@@ -17,8 +17,9 @@ entry `integration/sim/<stem>`. The `integration` tier verb (and
 - it streams one case per name, every case's suite the declared `deck`
   path: `runs` passes on exit 0 and fails on any other exit with ngspice's
   stderr; each measurement passes within its bounds (inclusive), else fails
-  with `<name> = <value> outside [<min>, <max>]` (an open side `-inf` or
-  `inf`), or with `<name> was not measured`, to which ngspice's
+  with `<name> = <value> outside [<min>, <max>]` (`<value>` the value's
+  text exactly as ngspice printed it, `4.96629e+00`, `2.19721e-03`; an open
+  side `-inf` or `inf`), or with `<name> was not measured`, to which ngspice's
   `Error: measure  <name> …` line is appended when its stderr says the
   measurement `failed!`; a non-zero exit leaves every measurement not
   measured;
@@ -87,6 +88,7 @@ DECKS = (
     ("rc-min", RC, "{ vmax = { min = 4.97 } }"),
     ("rc-stack", RC, "{ stack = { min = -1, max = 1 } }"),
     ("trig-targ", TRIG_TARG, "{ trise = { min = 2.197e-3, max = 2.198e-3 } }"),
+    ("trig-targ-out", TRIG_TARG, "{ trise = { max = 0.002 } }"),
     ("mixed-case", MIXED_CASE, "{ VMax = { min = 4.96, max = 4.97 } }"),
     ("find-avg", FIND_AVG,
      "{ vat2m = { min = 4.322, max = 4.324 }, vavg = { min = 4.418, max = 4.419 } }"),
@@ -265,7 +267,7 @@ class ADeckIsFiledAgainstItsBoundsTest(_DecksOnARecordingBoard):
         run = self.the_run_of("rc-out")
         self.assertEqual(run.cases(), {
             "runs": ("pass", None),
-            "vmax": ("fail", "vmax = 4.96629 outside [3.5, 3.6]"),
+            "vmax": ("fail", "vmax = 4.96629e+00 outside [3.5, 3.6]"),
         }, repr(run))
         self.assertEqual([(e.get("total"), e.get("passed"), e.get("failed"))
                           for e in run.of("run-end")], [(2, 1, 1)],
@@ -273,11 +275,21 @@ class ADeckIsFiledAgainstItsBoundsTest(_DecksOnARecordingBoard):
 
     def test_a_bound_with_only_a_max_writes_its_open_min_as_minus_inf(self):
         self.assertEqual(self.the_cases_of("rc-max").get("vmax"),
-                         ("fail", "vmax = 4.96629 outside [-inf, 4.5]"))
+                         ("fail", "vmax = 4.96629e+00 outside [-inf, 4.5]"))
 
     def test_a_bound_with_only_a_min_writes_its_open_max_as_inf(self):
         self.assertEqual(self.the_cases_of("rc-min").get("vmax"),
-                         ("fail", "vmax = 4.96629 outside [4.97, inf]"))
+                         ("fail", "vmax = 4.96629e+00 outside [4.97, inf]"))
+
+    def test_a_failing_value_far_from_one_is_shown_as_ngspice_printed_it_not_reformatted(self):
+        # C4 prints trise = 2.19721e-03; reformatted it would read 0.00219721.
+        run = self.the_run_of("trig-targ-out")
+        self.assertEqual(run.cases(), {
+            "runs": ("pass", None),
+            "trise": ("fail", "trise = 2.19721e-03 outside [-inf, 0.002]"),
+        }, repr(run))
+        self.assertNotIn("0.00219721", run.stream,
+                         f"the value is never reformatted from ngspice's text; {run!r}")
 
     def test_the_run_is_opened_under_integration_on_stack_eda_with_framework_eda_ngspice(self):
         run = self.the_run_of("rc-in")
@@ -335,7 +347,7 @@ class TheReadingRuleTest(_DecksOnARecordingBoard):
     def test_a_bound_pinned_to_the_print_lines_value_fails_on_the_measurement_lines(self):
         # ... and one pinned to the `print` line's value fails, naming the value read.
         self.assertEqual(self.the_cases_of("control-print").get("vmax"),
-                         ("fail", "vmax = 4.96629 outside [4.966295, 4.966295]"))
+                         ("fail", "vmax = 4.96629e+00 outside [4.966295, 4.966295]"))
 
     def test_a_measurement_named_stack_is_not_measured_rather_than_read_as_zero(self):
         # `Stack = 0 bytes.` is not in exponent form: a 0 would pass [-1, 1].

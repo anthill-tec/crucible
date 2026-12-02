@@ -5,7 +5,7 @@ settings in its own table, and eda's reader refuses what it does not honour.
   `layout = "perfboard"` are read. An unknown capability (`thermal`, `foo`,
   and a key such as `headless`) and an unknown tool (`netlist = "kicad"`,
   `layout = "kicad"`) are refused naming the vocabulary,
-  `netlist (skidl), layout (perfboard), drc (kicad)`.
+  `netlist (skidl), layout (perfboard), drc (kicad), sim (ngspice)`.
 - `layout = "perfboard"` names `[[eda.perfboard.boards]]`: each board is
   one `module/layout/<document stem>` entry of framework `eda-perfboard`.
   The trait with no board (no table, an empty one, an empty `boards`) is
