@@ -1,58 +1,121 @@
-# CR-CRU-282 — a second CR is refused while one is open on its track
+# CR-CRU-282 — a second CR is refused while one is open on its lane
 
-**Status:** PENDING · Pre-review: due — user ruling
+**Status:** PENDING · revised after gap analysis and user rulings (2026-12-02)
 **Type:** feature
 **Priority:** high. The board accepted a plan it should have refused, and showed its own state as `undefined`.
 **Depends on:** —
-**Labels:** server, plans, roadmap
+**Supersedes:** CR-CRU-116 §S1's acceptance criterion "with an open plan for a CR in wave 6, a plans POST for a second CR
+in wave 6 SUCCEEDS — the constraint is one active WAVE, never one open plan".
+**Labels:** server, plans, roadmap, clients
 **Phase:** design
-**Design reference:** the wave-scope guard on plan creation (`waveScopeRefusal`, `src/store.ts`; the `already-active` and
-`out-of-order` codes); CR-CRU-275 (a multi-track project's waves always show their track); the `next` verb's in-flight
-`HOLD`
+**Design reference:** CR-CRU-116 (one active wave: `waveScopeRefusal`, `already-active`, `out-of-order`); CR-CRU-275 (a
+project is multi-track when its queue declares more than one track; `no track` falls to Mainline);
+`docs/research/DN-crucible-wave-track-release.md` §D1 (TRACK = scheduling); `docs/research/DN-model-b-language.md` §4; the
+`next` verb's `HOLD … trigger=in-flight` (`src/next.ts`)
 
 ## Context
 
 On 2026-11-30 the orchestrator of this Solo project filed a plan for CR-CRU-278 while CR-CRU-248's plan was still open.
-The board's own `next` answered `HOLD cr=CR-CRU-278 trigger=in-flight`, but `POST /api/v2/plans` accepted the plan:
-its wave-scope guard refuses work opened in a **different** wave while one holds open work, and nothing refuses a second
-open plan in the **same** wave. The project then held two open plans, and the roadmap's lane for each in-progress CR
-read `undefined ▶` (`roadmapLaneText`, `public/app.js`, printing `plan.track` for plans that have none).
+The board's own `next` answered `HOLD cr=CR-CRU-278 trigger=in-flight`, yet `POST /api/v2/plans` accepted the plan. The
+project then held two open plans, and the roadmap's lane for each in-progress CR read `undefined ▶`.
+
+**Measured (gap analysis, 2026-12-02):**
+
+- `handlePlanFile` (`src/v2.ts`) is the only path that creates a plan, and no route reopens one.
+- Its guards today: the registered caller (409), the declaration (400), the dependency loop (409), the wave scope
+  (`waveScopeRefusal`: 400 `already-active` when **another wave** holds open work, 400 `out-of-order` when an earlier
+  wave is unfinished), then `filePlan`'s refusal of a second open plan for the **same** CR (400, no code). Nothing
+  refuses a second CR's plan in the **same** wave — CR-CRU-116 shipped that on purpose, and a test pins it.
+- A plan's track is stored raw (`plans.track`: `mainline`, `track-2`, `2` or none, from `$WORKFLOW_ROLE`); a queue
+  entry's is normalised (`track-<n>`) and absent for a CR registered through `plan-file --release`. A project is Solo or
+  multi-track only by what its queue declares (CR-CRU-275: more than one declared track is multi-track).
+- The roadmap prints `${plan.track} ▶` (`roadmapLaneText`, `public/app.js`), and shows the lane badge whenever more than
+  one plan is open.
 
 **The rule (user, 2026-11-30):** in a Solo project, or on the same track, two CRs cannot be open at the same time, and
-Crucible must refuse a request that would open a second one.
+Crucible refuses the request.
 
-## Scope (to be settled at gap analysis)
+**Rulings (2026-12-02):** a Solo project (queue declares at most one track) refuses any other CR's open plan; a
+multi-track project compares lanes by the normalised plan track, a plan with no track being the Mainline lane; every
+open plan counts, in any wave, in or out of the queue; this CR supersedes CR-CRU-116's AC and inverts its test; HTTP 409
+with code `in-flight`, the word `next` already uses; the wave-scope hint stops recommending what the new rule refuses;
+re-filing the same CR keeps `filePlan`'s refusal; a trackless plan's lane reads `no track ▶`.
 
-### §S1 — the refusal
+## Scope
 
-- Creating a plan for a CR is refused when another CR's plan is open in the same project on the same track. A plan with
-  no track is the project's single (Solo) lane; plans with no track are on the same track as each other.
-- The refusal is a 409, carries a code (name settled at gap analysis), names the open CR and its plan id, and stores
-  nothing. It is checked beside the wave-scope guard, and in the same precedence.
-- **Open:** whether re-filing a plan for the **same** CR (its open plan still open) is refused the same way or handled
-  by the existing rules; whether any other route opens a plan (`plan-backfill`) and needs the same guard.
+### §S1 — the lane and the guard
 
-### §S2 — the clients
+- **A plan's lane:**
+  - in a **Solo** project — its queue declares at most one track (`declaredTracks`, CR-CRU-275) — every plan is on the
+    one lane;
+  - in a **multi-track** project, a plan's lane is `normalizeTrack(plan.track)`; a plan with no track, or with the
+    `mainline` role as its track, is on the Mainline lane.
+- **Open** is `plans.status = 'open'`, the fact `queueStatusOf` already reads; the cycles do not matter.
+- **The guard:** `POST /api/v2/plans` for a CR is refused when another CR has an open plan on the requested plan's lane,
+  in any wave, whether either CR is in the queue or not. It runs after the wave-scope guard (so CR-CRU-116's
+  `already-active` and `out-of-order` answers keep their precedence) and before the plan is stored, and nothing is
+  stored.
+- **Re-filing the same CR** while its own plan is open is not this guard's: `filePlan`'s refusal (400) answers it, as
+  today.
 
-- Every client's `plan-file` surfaces the refusal as an `ok: false` envelope naming the open CR and its plan, with help
-  pointing at finishing or aborting that plan. Nothing is filed.
+### §S2 — the refusal
 
-### §S3 — the roadmap lane
+- **HTTP 409** with `code: "in-flight"`, the word `next`'s `HOLD trigger=in-flight` uses (its constant is unchanged).
+- The body names the CR that holds the lane, its plan id and the lane (`openCr`, `openPlanId`, `lane`: the normalised
+  track, or `null` for the Solo or Mainline lane). Where a board already holds more than one open plan on the lane, it
+  names the one with the lowest plan id.
+- `help` names the two ways to free the lane: close that CR's plan (`cr-close --cr <open> --commit <sha>`) or abort it
+  (`abort --cr <open> --user-approved …`), and `next` to see what the board holds.
 
-- The roadmap never prints `undefined` for a plan without a track. **Open:** what the lane shows for a trackless plan
-  (nothing before `▶`, or the project's Solo label).
+### §S3 — the clients
+
+- Every client's `plan-file` (the shared `cmd_plan_file`) answers `ok: false` with the refusal's `code`, `openCr`,
+  `openPlanId`, `lane` and `help` in its envelope, leaving `cr` as the requested CR. Nothing is filed.
+
+### §S4 — the wave-scope hint
+
+- `already-active`'s help no longer tells a Solo caller to "file this plan for a cr in wave X, the active wave". In a
+  multi-track project it says to file it on another track.
+
+### §S5 — the roadmap lane
+
+- A trackless plan's lane reads `no track ▶ …`, CR-CRU-275's words; a plan with a track reads its track as today. The
+  roadmap never prints `undefined`.
 
 ## Acceptance criteria
 
-To be written at gap analysis. They will cover: a second plan refused in a Solo project while one is open, naming it,
-nothing stored; the same on one track of a multi-track project, while a plan on another track is still accepted; a plan
-accepted once the first is closed or aborted; the clients' envelope; the roadmap lane for a trackless plan; the docs.
+- [ ] **AC1 — Solo.** In a project whose queue declares no track, with CR A's plan open, a plan for CR B (same wave, other
+  wave in the queue order the wave guard allows, or outside the queue) is refused 409 `in-flight`, naming A, its plan id
+  and lane `null`; nothing is stored. A plan stored with track `mainline` and one with none are on the same lane.
+- [ ] **AC2 — freed.** With A's plan closed, or aborted, B's plan is accepted.
+- [ ] **AC3 — multi-track.** In a project whose queue declares `track-1` and `track-2`: with A open on `track-1`, B on
+  `track-1` (given as `track-1`, `1` or `Track 1`) is refused naming lane `track-1`; B on `track-2` is accepted in the
+  same wave; B with no track is on the Mainline lane — refused when a trackless plan is open, accepted otherwise. A plan on
+  another track in **another** wave is still refused by the wave guard (400 `already-active`), unchanged.
+- [ ] **AC4 — precedence and the same CR.** A Solo POST for a CR in another wave while a wave holds open work still
+  answers 400 `already-active`; re-filing A while A's plan is open still answers `filePlan`'s 400.
+- [ ] **AC5 — CR-CRU-116's AC, inverted.** `tests/unit/wave-single-active.test.ts`'s "second CR in wave 6 SUCCEEDS" becomes
+  "is refused 409 `in-flight`"; the tests that opened two plans on one lane to set up something else close or abort the
+  first, or give the plans separate tracks, keeping what they prove.
+- [ ] **AC6 — the clients.** `plan-file`'s envelope carries `ok: false`, `code: in-flight`, `openCr`, `openPlanId`, `lane` and
+  the help, with `cr` the requested CR, through a transport-level stub (as `test_plan_file_wave_refusal.py` does) and once
+  against a real board.
+- [ ] **AC7 — the wave hint.** `already-active`'s help in a Solo project names no other CR of the active wave; in a
+  multi-track project it says another track.
+- [ ] **AC8 — the roadmap.** A trackless plan's lane badge reads `no track ▶ …`; a tracked one reads its track; no badge
+  reads `undefined`.
+- [ ] **AC9 — docs (reviewed).** CHANGELOG `[Unreleased]` (an "Upgrading" note: a plan the board accepted before is now
+  refused; Model B's orchestrators act on `code: in-flight`), README and RUNBOOK where plans are filed, and the DNs:
+  `DN-crucible-wave-track-release.md` §D1 gains "one lane holds at most one open CR"; `DN-model-b-language.md` §4 notes it.
 
 ## Estimated size
 
-5 points: the guard and its route tests (2), the clients' envelope (1), the roadmap lane (1), the docs (1).
+5 points: the guard, its route tests and the fixture repairs (2), the clients (1), the roadmap lane and the wave hint (1),
+the docs (1).
 
 ## Non-goals
 
-- Unwinding the two plans open on this board today (an orchestrator decision through the board's own verbs).
-- Tracks themselves (CR-CRU-275).
+- Tracks themselves (CR-CRU-275), and basing the roadmap's multi-track badge rule on the project's tracks.
+- A code for re-filing the same CR (a possible follow-up).
+- Normalising `plans.track` at write time.
+- Unwinding plans already open on a board (none on this one).
