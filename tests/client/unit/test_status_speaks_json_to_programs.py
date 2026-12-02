@@ -26,9 +26,12 @@ TOON behaviour is unchanged by this cycle) — noted per-test below.
 Harness convention copied from the sibling fleet harnesses in this
 directory: real `argparse` dispatch via `module.main()` with `sys.argv`
 patched, the module's own `_get` transport seam mocked so the live server is
-never touched, and the module's own lazily-loaded TOON codec (`_toon()`) used
-to decode the TOON side of each comparison — never a second, independently
-loaded codec that could silently drift from what the client itself uses.
+never touched. Each per-client `--format` comparison decodes its TOON side
+with that client's own lazily-loaded codec (`_toon()`); the fleet-wide
+dashboard check, which drives every client including those that define no
+`_toon()`, decodes with the shared codec from the test install
+(`live_run_harness.load_toon()`). Both load the same `toon.py`, so no
+second, independently drifting codec is ever in play.
 """
 
 import contextlib
