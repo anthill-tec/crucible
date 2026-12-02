@@ -1808,7 +1808,12 @@ button.app-run-coverage:hover { color: var(--ink); }
    caused by rendering full ids; the bare annotation removes the cause. The
    question is left OPEN for the user to decide, and nothing asserts a
    behaviour for it: this comment neither endorses the `flex-wrap` below nor
-   argues against it. */
+   argues against it.
+
+   A KNOWN OVERFLOW, recorded and not solved: every wave box is dealt the
+   WHOLE measured room (`--app-flow-room`), because the boxes are meant to
+   sit side by side. When they wrap, the stacked boxes each spend that room,
+   so together they exceed it. */
 .app-flow-waves,
 .app-flow-packages {
   display: flex;

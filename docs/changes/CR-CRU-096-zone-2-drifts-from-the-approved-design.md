@@ -119,8 +119,10 @@ because zone 3's table already holds the detailed list. Therefore:
 1. **Merged CRs collapse into §S3's roll-up.** They get no rows.
 2. **The rows are the top of the scheduled queue** — the actionable CRs in authored `seq` order,
    five by default.
+   *Revised by CR-CRU-284:* as many as the box's measured room holds (a share of the viewport), each track's head of queue first; there is no default five.
 3. **An ACTIVE CR is always shown**, even when it falls outside those five, because an orchestrator
    may activate out of authored order. This is a guarantee, not a coincidence.
+   *Revised by CR-CRU-284:* "outside those five" now reads "outside the rows the measured room deals"; a running CR is still always shown.
 4. **A static `+N more — see the table below` pointer** when scheduled CRs remain unshown. It is a
    POINTER, not a control.
 
@@ -374,8 +376,10 @@ So this section adds no new colours or shapes. It constrains what §S1–§S5 in
   (CR-095 §S1, consumed verbatim — no client re-sort), five by default. Fixture: a synthetic wave
   authored `CR-Q-1 … CR-Q-9` with `CR-Q-1` and `CR-Q-2` COMPLETED yields rows
   `CR-Q-3, CR-Q-4, CR-Q-5, CR-Q-6, CR-Q-7`.
+  *Revised by CR-CRU-284:* the count is the box's measured room, not five; the published order is kept within each lane.
 - **AC11** — An IN_PROGRESS CR is present even when outside the top five. Fixture: activate the
   last scheduled CR — it still renders, with ember and motion.
+  *Revised by CR-CRU-284:* "the top five" now reads "the rows the measured room deals".
 - **AC11a** — Such a CR **EXTENDS** the list; it never DISPLACES a scheduled row. *Ruled
   2026-09-02 after C2 RED asked (§S5.2 "five by default" vs §S5.3 "always shown"; neither AC said
   which).* Displacing would hide a scheduled CR to show a running one and would break the
@@ -383,6 +387,7 @@ So this section adds no new colours or shapes. It constrains what §S1–§S5 in
   published order strictly intact with no client-side re-ordering (CR-091 AC18). The list is
   bounded in practice because a track runs one CR at a time, so the extras are at most the track
   count — well inside §S6's measured budget.
+  *Revised by CR-CRU-284:* in a bounded room a running CR takes a scheduled row's room — its height is spent before the deal, and the pointer counts the scheduled rows it displaced.
 - **AC12** — The **first actionable row in the published order** renders a `next` annotation as
   **text**, on a row that keeps PENDING styling. It uses neither `▸` nor ember (§S8), and exactly
   one row is marked. Actionable is `PENDING` with no `lifecycle`; the marker is derived from the
