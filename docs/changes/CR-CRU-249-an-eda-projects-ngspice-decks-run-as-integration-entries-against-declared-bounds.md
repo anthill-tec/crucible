@@ -1,6 +1,6 @@
 # CR-CRU-249 — an EDA project's ngspice decks run as integration entries against declared bounds
 
-**Status:** PENDING · revived by the user on 2026-12-02 ("Revive, re-cut on traits") after its 2026-12-01 deferral, and
+**Status:** COMPLETED (shipped 2026-12-03 on develop) · revived by the user on 2026-12-02 ("Revive, re-cut on traits") after its 2026-12-01 deferral, and
 re-cut onto CR-CRU-278's capability declaration · Pre-review: done. The first gap analysis is
 `test-reports/work/cr249-gap-report.md`; the revival's gap analysis is `test-reports/work/reports/cr249-gap2-report.md`,
 ruled by the user on 2026-12-02 (all recommendations accepted).
@@ -236,6 +236,28 @@ vocabulary in their own CRs".
 - A per-deck tier: every deck is `integration`.
 - PySpice: a pytest entry under CR-CRU-242 covers it.
 - Waveform files, a run timeout, and storing measured values on the board.
+
+## Close-out (2026-12-03)
+
+Plan 296. The revival's gap analysis re-cut the deferred form onto CR-CRU-278's capability declaration; the user
+accepted every recommendation (no `sim` verb, decks as `integration/sim/<stem>` entries, no interpreter for a deck-only
+run), and the fixtures were re-captured from real ngspice-47 with a scratch `HOME`.
+
+- **Cycle 1117 (§S1, schema v12):** RED `a6bdece7` (the declaration's reads and refusals, the schema harness's new forms;
+  the tests that used `sim` as the unknown capability now use `thermal`); GREEN `616e8a4b`.
+- **Cycle 1118 (§S4, §S5):** RED `f71572fa` (the captures copied verbatim into `tests/fixtures/ngspice/`, a stub
+  `ngspice` replaying them); GREEN `fc2792e3`. AC9's `--hermetic` clause moved to 1119: the tier verbs take no
+  `--hermetic`, only the gate does.
+- **Cycle 1119 (§S2, §S3, §S6):** RED `84f64d36`; GREEN `d1743c3f` (`regression` had dropped a deck silently, and the
+  gate ran one without its declared `env`); docs `6798a350`.
+- **Cycle 1120, VERIFY:** PASS, no must-fix; it re-ran every suite and ran real ngspice-47 against a throwaway board,
+  read the same as the stub.
+- **Cycle 1121, FIX (user-chosen):** a failing measurement shows its value as ngspice printed it (§S4.3 and AC2 revised,
+  `34678106`); the 20-line stderr cap is proven; stale docstrings (`c2ad60d7`, `75150827`). VERIFY's SHOULD-FIX 2 — a
+  gate refused before its suites ran still posts an agent unregister and a gate milestone, pre-existing — became
+  CR-CRU-289.
+- **Pre-merge gate (cycle 1121):** 16,397 passed, 0 failed, in 28m57s (bun 5,236, python unit 4,211, python integration
+  6,950).
 
 ## Rulings — 2026-12-02 (revival)
 
