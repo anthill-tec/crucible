@@ -27,11 +27,13 @@
 //     merged members still drawn) remain true;
 //   • its `hiddenCount` is `0`, because the group hides nothing and has no
 //     anchor for a `+N more` pointer (AC18a);
-//   • the TRIMMED path is untouched — same rows, same remainder (AC9/AC10/
-//     AC11a), so making the loose group honest cannot silently loosen the
-//     trim; CR-CRU-147 §S1/AC3 additionally drops a dead member from a
-//     TRIMMED wave's `entries` too (its header count, `box.entries.length`,
-//     must not count it) — the AC9a test below is corrected the same way;
+//   • a wave box's trim is no longer the view's: the view publishes a wave
+//     box's UNBUDGETED rows (every running and scheduled member, in published
+//     order), and the box draws the rows its MEASURED room holds through the
+//     pure per-box deal (`dealWaveRows`), which the loose group never takes;
+//     a dead member is dropped from a wave's `entries` too (its header
+//     count, `box.entries.length`, must not count it) — the dispositioned-
+//     member test below is corrected the same way;
 //   • and every box is SELF-DESCRIBING: `rows` is a WINDOW on `entries` and
 //     `hiddenCount` is the scheduled remainder that window left out, so "what
 //     does this box draw" is answered ONCE, in the view, instead of being
@@ -92,13 +94,40 @@ interface WaveBoxLike {
 
 // A retired ambient declaration predated this export, so the module is cast
 // to the boundary under test ONCE.
+interface DealMetrics {
+  room: number;
+  head: number;
+  rowPitch: number;
+  laneChrome: number;
+  laneMinHeight: number;
+  pointerSlot: number;
+}
+
 const Logic = AppLogic as unknown as {
   focusedReleaseView: (
     gate: StripGateLike,
     releases: unknown[],
     entries: QueueFixture[],
   ) => { waves: WaveBoxLike[]; nextCr: string | null };
+  dealWaveRows: (
+    box: { entries: QueueFixture[]; laneTracks: string[] },
+    metrics: DealMetrics,
+  ) => { rows: QueueFixture[]; hiddenCount: number; budget: number };
 };
+
+/** Measured inputs whose room holds exactly `rows` rows of an unlaned box. */
+const roomFor = (rows: number): DealMetrics => ({
+  room: 30 + 22 + rows * 24,
+  head: 30,
+  rowPitch: 24,
+  laneChrome: 12,
+  laneMinHeight: 48,
+  pointerSlot: 22,
+});
+
+/** An unlaned wave box's deal in a room for `rows` rows. */
+const dealt = (box: WaveBoxLike, rows: number) =>
+  Logic.dealWaveRows({ entries: box.entries, laneTracks: [] }, roomFor(rows));
 
 const PROPOSED: StripGateLike = {
   version: "0.4.0",
@@ -189,51 +218,52 @@ describe("CR-CRU-096 AC18a — the `wave: null` loose box publishes what it DRAW
     expect(box.mergedCount).toBe(2);
   });
 
-  test("a board carrying BOTH shapes trims the wave box and leaves the loose box whole", () => {
+  test("a board carrying BOTH shapes publishes the wave box unbudgeted for its measured deal, and leaves the loose box whole", () => {
     const mixedBoard = [
       ...Array.from({ length: 9 }, (_, i) => entry(`CR-W-${i + 1}`, "1", "PENDING", (i + 1) * 10)),
       ...NINE_LOOSE.map((member) => ({ ...member, seq: (member.seq ?? 0) + 1000 })),
     ];
     const waveBox = boxOf(mixedBoard, "1");
     const looseBox = boxOf(mixedBoard, null);
-    expect(waveBox.rows.length).toBe(5);
-    expect(waveBox.hiddenCount).toBe(4);
+    // The view no longer trims: the wave box's rows are its unbudgeted order.
+    expect(waveBox.rows.length).toBe(9);
+    // Its room trims it — four rows here, five hidden.
+    const deal = dealt(waveBox, 4);
+    expect(ids(deal.rows)).toEqual(["CR-W-1", "CR-W-2", "CR-W-3", "CR-W-4"]);
+    expect(deal.hiddenCount).toBe(5);
     expect(looseBox.rows.length).toBe(9);
     expect(looseBox.hiddenCount).toBe(0);
   });
 });
 
-describe("CR-CRU-096 AC9/AC10/AC11a — the TRIMMED path is byte-for-byte what it was", () => {
+describe("a wave box publishes its unbudgeted rows, and its measured deal trims them", () => {
   // AC10's own fixture: `CR-W-1 … CR-W-9` with the first two COMPLETED. Seven
-  // scheduled, five shown, remainder two.
+  // scheduled; a room for five shows five, remainder two.
   const NINE_WAVE: QueueFixture[] = Array.from({ length: 9 }, (_, i) =>
     entry(`CR-W-${i + 1}`, "1", i < 2 ? "COMPLETED" : "PENDING", (i + 1) * 10),
   );
 
-  test("a wave box still shows the top five scheduled and states the true remainder", () => {
+  test("a wave box publishes every scheduled member, and a room for five deals the top five and states the true remainder", () => {
     const box = boxOf(NINE_WAVE, "1");
-    expect(ids(box.rows)).toEqual(["CR-W-3", "CR-W-4", "CR-W-5", "CR-W-6", "CR-W-7"]);
-    expect(box.hiddenCount).toBe(2);
+    expect(ids(box.rows)).toEqual(["CR-W-3", "CR-W-4", "CR-W-5", "CR-W-6", "CR-W-7", "CR-W-8", "CR-W-9"]);
     expect(box.entries.length).toBe(9);
     expect(box.mergedCount).toBe(2);
+    const deal = dealt(box, 5);
+    expect(ids(deal.rows)).toEqual(["CR-W-3", "CR-W-4", "CR-W-5", "CR-W-6", "CR-W-7"]);
+    expect(deal.hiddenCount).toBe(2);
   });
 
-  test("an out-of-window runner still EXTENDS the wave's rows and never displaces one (AC11a)", () => {
+  test("an out-of-window runner is published and, in a bounded room, takes a scheduled row's place", () => {
     const withRunner = NINE_WAVE.map((member) =>
       member.cr === "CR-W-9" ? { ...member, status: "IN_PROGRESS" as QueueStatus } : member,
     );
     const box = boxOf(withRunner, "1");
-    expect(ids(box.rows)).toEqual([
-      "CR-W-3",
-      "CR-W-4",
-      "CR-W-5",
-      "CR-W-6",
-      "CR-W-7",
-      "CR-W-9",
-    ]);
-    // Six actionable remain scheduled behind the five shown: 6 − 5 = 1. The
-    // runner is not scheduled work, so it is in neither term.
-    expect(box.hiddenCount).toBe(1);
+    expect(ids(box.rows)).toEqual(["CR-W-3", "CR-W-4", "CR-W-5", "CR-W-6", "CR-W-7", "CR-W-8", "CR-W-9"]);
+    // The runner is drawn first and uses room: a room for five draws it and
+    // the top four scheduled, and six actionable leave two hidden.
+    const deal = dealt(box, 5);
+    expect(ids(deal.rows)).toEqual(["CR-W-3", "CR-W-4", "CR-W-5", "CR-W-6", "CR-W-9"]);
+    expect(deal.hiddenCount).toBe(2);
   });
 
   test("a dispositioned PENDING member is no row of a TRIMMED wave, and CR-CRU-147 §S1/AC3 now drops it from `entries` too", () => {
@@ -333,10 +363,15 @@ describe("CR-CRU-096 §S5 — every box answers 'what do I draw' ONCE, and answe
     expect(view.waves.length).toBe(2);
     for (const box of view.waves) {
       expect(isWindowOn(box.rows, box.entries)).toBe(true);
-      // Drawn + hidden can never claim more than the box holds. Today the
-      // loose box claims 5 + 4 against 9 and squeaks past this; it is the
-      // NEXT assertion that names what is wrong with those two numbers.
-      expect(box.rows.length + box.hiddenCount).toBeLessThanOrEqual(box.entries.length);
+      // Drawn + hidden can never claim more than the box holds: the loose
+      // box's own two fields, a wave box's measured deal.
+      if (box.wave === null) {
+        expect(box.rows.length + box.hiddenCount).toBeLessThanOrEqual(box.entries.length);
+      } else {
+        const deal = dealt(box, 4);
+        expect(isWindowOn(deal.rows, box.entries)).toBe(true);
+        expect(deal.rows.length + deal.hiddenCount).toBe(box.entries.length);
+      }
     }
   });
 
@@ -353,8 +388,10 @@ describe("CR-CRU-096 §S5 — every box answers 'what do I draw' ONCE, and answe
         // field answers "what does this box draw" for every reader.
         expect(ids(box.rows)).toEqual(ids(box.entries));
       } else {
-        expect(box.hiddenCount).toBeGreaterThan(0);
-        expect(box.rows.length).toBeLessThan(box.entries.length);
+        // A wave box's remainder is its measured deal's, stated on its header.
+        const deal = dealt(box, 4);
+        expect(deal.hiddenCount).toBe(5);
+        expect(deal.rows.length).toBeLessThan(box.entries.length);
       }
     }
   });

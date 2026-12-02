@@ -61,6 +61,7 @@ import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { settleDom } from "../helpers/dom-settle";
+import { GENEROUS_WAVE_ROOM, waveBoxHeight, waveRoomRect, type WaveRoomLayout } from "../helpers/wave-room";
 
 const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VAN_SRC = readFileSync(
@@ -291,10 +292,13 @@ const queueWithForeignTracks = (members: QueueFixture[]): QueueFixture[] => [
   ...members,
 ];
 
-/** CR-CRU-096 §S5.2's shipped row cap — the container's rule, referenced here
- *  so the expectations below are derived from the fixture rather than copied
- *  off a render. */
-const ROW_CAP = 5;
+/** The MEASURED room every wave box here is drawn in (the harness's box
+ *  model, `installLayout` below). A box draws the rows that room holds, dealt
+ *  evenly across its lanes, never a fixed five — so the expectations below
+ *  are derived from the fixture and this room rather than copied off a
+ *  render. 266px holds `CAPPED`'s three lanes with five scheduled rows and its
+ *  runner (264px), and its untracked twin's eight unlaned rows (264px). */
+const ROOM: WaveRoomLayout = { ...GENEROUS_WAVE_ROOM, room: 266 };
 
 const queueOf = (members: QueueFixture[]): QueueFixture[] => [...SHIPPED_MEMBERS, ...members];
 
@@ -330,22 +334,76 @@ const expectedLaneCount = (members: QueueFixture[]): number => {
   return tracks.length > 1 ? tracks.length : 0;
 };
 
-/** CR-CRU-096 §S5.2 — the members the box DRAWS as rows: the top of the
- *  actionable queue union every running member, in the published order. The
- *  lanes partition exactly this set and may not widen it (§S2's ruling). */
-const drawnMembers = (members: QueueFixture[]): QueueFixture[] => {
-  const actionable = members.filter((entry) => entry.status === "PENDING");
-  const scheduled = new Set(actionable.slice(0, ROW_CAP));
-  return members.filter((entry) => scheduled.has(entry) || entry.status === "IN_PROGRESS");
-};
-
-const hiddenCount = (members: QueueFixture[]): number =>
-  Math.max(0, members.filter((entry) => entry.status === "PENDING").length - ROW_CAP);
-
 const mergedCount = (members: QueueFixture[]): number =>
   members.filter(
     (entry) => entry.status === "COMPLETED" || entry.status === "COMPLETED_UNTRACKED",
   ).length;
+
+/** The lanes a ONE-wave membership draws: its declared tracks when it has more
+ *  than one, none otherwise (the fixtures below never rely on a single-track
+ *  wave in a multi-track project for a row count). */
+const laneTracksOf = (members: QueueFixture[]): string[] =>
+  expectedLaneCount(members) > 0 ? fixtureTracks(members) : [];
+
+/**
+ * The EVEN DEAL, applied to the fixture in `ROOM` — the oracle every row
+ * expectation below is read from. Every running member is drawn and uses
+ * room; each lane (and, last, the untracked bucket) holding a scheduled
+ * member draws its head; then rows go round-robin over those buckets, each in
+ * published order, while the box still fits: its head (header, plus the
+ * roll-up when anything is merged), the reserved pointer slot, each lane at
+ * least its label's height, every row one pitch.
+ */
+function dealtMembers(members: QueueFixture[]): { drawn: QueueFixture[]; hidden: number } {
+  const lanes = laneTracksOf(members);
+  const UNTRACKED = "";
+  const bucketOf = (entry: QueueFixture): string =>
+    entry.track !== undefined && lanes.includes(entry.track) ? entry.track : UNTRACKED;
+  const keys = [...lanes, UNTRACKED];
+  const queued = new Map<string, QueueFixture[]>(keys.map((key) => [key, []]));
+  const counts = new Map<string, number>(keys.map((key) => [key, 0]));
+  const drawn = new Set<QueueFixture>();
+  const take = (key: string, entry: QueueFixture): void => {
+    drawn.add(entry);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  };
+  for (const entry of members) {
+    if (entry.status === "IN_PROGRESS") take(bucketOf(entry), entry);
+    else if (entry.status === "PENDING") queued.get(bucketOf(entry))?.push(entry);
+  }
+  const height = (): number =>
+    waveBoxHeight(ROOM, {
+      rollup: mergedCount(members) > 0,
+      lanes: lanes.map((track) => counts.get(track) ?? 0),
+      rows: counts.get(UNTRACKED) ?? 0,
+    });
+  const served = keys.filter((key) => (queued.get(key) ?? []).length > 0);
+  for (const key of served) take(key, (queued.get(key) ?? [])[0] as QueueFixture);
+  let dealt = served.length;
+  dealing: for (let round = 1; ; round += 1) {
+    let any = false;
+    for (const key of served) {
+      const next = (queued.get(key) ?? [])[round];
+      if (next === undefined) continue;
+      take(key, next);
+      if (height() > ROOM.room) {
+        drawn.delete(next);
+        break dealing;
+      }
+      dealt += 1;
+      any = true;
+    }
+    if (!any) break;
+  }
+  const scheduled = members.filter((entry) => entry.status === "PENDING").length;
+  return { drawn: members.filter((entry) => drawn.has(entry)), hidden: scheduled - dealt };
+}
+
+/** The members the box DRAWS as rows, in the published order. */
+const drawnMembers = (members: QueueFixture[]): QueueFixture[] => dealtMembers(members).drawn;
+
+/** The scheduled members the box could not deal — what `+N more` states. */
+const hiddenCount = (members: QueueFixture[]): number => dealtMembers(members).hidden;
 
 // ── Harness (tests/integration/roadmap-wave-header.test.ts, verbatim) ───────────────────
 
@@ -384,6 +442,8 @@ function installLayout(): void {
     getBoundingClientRect: (this: Element) => DOMRect;
   };
   proto.getBoundingClientRect = function measured(this: Element): DOMRect {
+    const zone2 = waveRoomRect(this, ROOM);
+    if (zone2 !== null) return zone2;
     const testid = this.getAttribute("data-testid") ?? "";
     if (testid === "roadmap-strip-track") return rect(0, TRACK_W);
     if (testid === "roadmap-strip-ruler") return rect(0, PITCH);
@@ -755,12 +815,12 @@ describe("CR-CRU-085 AC3 — the lane count is derived from the fixture, so the 
 
 // ── AC4 — the CONTAINER's drawing rules are CR-078's and CR-096's, untouched ─
 
-describe("CR-CRU-085 AC4 — lanes change none of the container's drawing rules: the whole-membership count, the roll-up, the row cap and the single `+N more` are what they were", () => {
-  test("a laned wave states its whole membership, rolls up its merged work once, draws the capped rows and one wave-level `+N more` — the same values the same fixture renders with no track data", async () => {
+describe("lanes change none of the container's drawing rules: the whole-membership count, the roll-up and the single wave-level `+N more`; the rows are the room's even deal", () => {
+  test("a laned wave states its whole membership, rolls up its merged work once, draws the rows its room deals evenly across its lanes and one wave-level `+N more`", async () => {
     await mountApp({ queue: queueOf(CAPPED_UNTRACKED) });
 
-    // What CR-078/CR-096 draw for this membership, measured rather than
-    // assumed — the baseline the laned render must reproduce.
+    // What the unlaned box draws for this membership in the same room — the
+    // baseline for the facts lanes do not change.
     const baseline = {
       count: countText(WAVE),
       rollup: rollupText(WAVE),
@@ -769,8 +829,13 @@ describe("CR-CRU-085 AC4 — lanes change none of the container's drawing rules:
     };
     expect(baseline.count).toBe(String(CAPPED.length));
     expect(baseline.rollup).toBe(`${mergedCount(CAPPED)} merged ✓ · awaiting the tag`);
-    expect(baseline.more).toBe(`+${hiddenCount(CAPPED)} more — see the table below`);
-    expect(baseline.nodes).toEqual(drawnMembers(CAPPED).map((entry) => entry.cr));
+    expect(baseline.more).toBe(`+${hiddenCount(CAPPED_UNTRACKED)} more — see the table below`);
+    expect(baseline.nodes).toEqual(drawnMembers(CAPPED_UNTRACKED).map((entry) => entry.cr));
+    // Unlaned, the room holds the runner and seven scheduled rows: one left.
+    expect(baseline.nodes).toEqual([
+      "CR-P-01", "CR-P-02", "CR-P-03", "CR-P-04", "CR-P-05", "CR-P-06", "CR-P-07", "CR-R-01",
+    ]);
+    expect(baseline.more).toBe("+1 more — see the table below");
     expect(laneEls(WAVE)).toEqual([]);
 
     await mountApp({ queue: queueOf(CAPPED) });
@@ -779,17 +844,23 @@ describe("CR-CRU-085 AC4 — lanes change none of the container's drawing rules:
     // box's answer, not the unlaned one measured twice.
     expect(laneEls(WAVE).length).toBe(expectedLaneCount(CAPPED));
 
-    // AC4 — every drawing rule, unchanged. The count is the WHOLE membership
-    // (not the drawn rows, not the actionable remainder); the roll-up is
-    // stated ONCE; the cap still admits exactly the scheduled top plus every
-    // running member; and there is exactly ONE `+N more`, at wave level —
-    // never one per lane.
+    // The drawing rules lanes do not change: the count is the WHOLE
+    // membership (not the drawn rows, not the actionable remainder); the
+    // roll-up is stated ONCE; and there is exactly ONE `+N more`, at wave
+    // level — never one per lane. The rows are the laned box's own deal: its
+    // lane chrome costs room, and every served lane draws its head first.
     expect(countText(WAVE)).toBe(baseline.count);
     expect(rollupText(WAVE)).toBe(baseline.rollup);
     expect(waveEl(WAVE).querySelectorAll('[data-testid="roadmap-wave-rollup"]').length).toBe(1);
-    expect(moreText(WAVE)).toBe(baseline.more);
+    expect(moreText(WAVE)).toBe(`+${hiddenCount(CAPPED)} more — see the table below`);
+    expect(moreText(WAVE)).toBe("+3 more — see the table below");
     expect(waveEl(WAVE).querySelectorAll('[data-testid="roadmap-wave-more"]').length).toBe(1);
-    expect(nodeCrs(WAVE).slice().sort()).toEqual(baseline.nodes.slice().sort());
+    expect(nodeCrs(WAVE).slice().sort()).toEqual(
+      drawnMembers(CAPPED).map((entry) => entry.cr).sort(),
+    );
+    expect(nodeCrs(WAVE).slice().sort()).toEqual(
+      ["CR-P-01", "CR-P-02", "CR-P-03", "CR-P-07", "CR-P-08", "CR-R-01"].sort(),
+    );
 
     // …and no `+N more` hid inside a lane, which is how a per-lane pointer
     // would smuggle a second remainder in.
@@ -831,23 +902,20 @@ describe("CR-CRU-085 AC5 — every node in a laned wave belongs to exactly one l
     expect(laneLabelTexts(WAVE)).toEqual(tracks);
   });
 
-  test("the wave's node count and its `+N more` are identical with and without track data, and each lane holds its own track's drawn rows in the published order", async () => {
-    await mountApp({ queue: queueOf(CAPPED_UNTRACKED) });
-    const unlanedNodes = nodeCrs(WAVE);
-    const unlanedMore = moreText(WAVE);
-
+  test("the laned wave's node count and its `+N more` are its own even deal in the measured room, and each lane holds its own track's dealt rows in the published order", async () => {
     await mountApp({ queue: queueOf(CAPPED) });
     expect(laneEls(WAVE).length).toBe(expectedLaneCount(CAPPED));
 
-    // The lanes PARTITION the rows the box already showed: they never widen
-    // the drawn set, and never re-derive the remainder.
-    expect(nodeCrs(WAVE).length).toBe(unlanedNodes.length);
-    expect(nodeCrs(WAVE).slice().sort()).toEqual(unlanedNodes.slice().sort());
-    expect(moreText(WAVE)).toBe(unlanedMore);
+    // The lanes PARTITION the rows the box deals: every served lane draws its
+    // head, then the deal goes round-robin while the box fits its room.
+    const dealt = drawnMembers(CAPPED).map((entry) => entry.cr);
+    expect(nodeCrs(WAVE).length).toBe(dealt.length);
+    expect(nodeCrs(WAVE).slice().sort()).toEqual(dealt.slice().sort());
+    expect(moreText(WAVE)).toBe(`+${hiddenCount(CAPPED)} more — see the table below`);
 
     // Every drawn row appears in exactly one lane, and the lanes' contents
     // union back to the whole drawn set in the queue's published order.
-    const drawn = new Set(unlanedNodes);
+    const drawn = new Set(dealt);
     for (const track of fixtureTracks(CAPPED)) {
       expect(laneNodeCrs(WAVE, track)).toEqual(
         CAPPED.filter((entry) => entry.track === track && drawn.has(entry.cr)).map(
@@ -867,7 +935,7 @@ describe("CR-CRU-085 AC6 — removing the track data reproduces the pre-lane ren
     // CR-078/CR-096's structure: the rows and the pointer are siblings in the
     // wave's body, and nothing stands between a node and that body.
     const nodes = nodeEls(WAVE);
-    expect(nodeCrs(WAVE)).toEqual(drawnMembers(CAPPED).map((entry) => entry.cr));
+    expect(nodeCrs(WAVE)).toEqual(drawnMembers(CAPPED_UNTRACKED).map((entry) => entry.cr));
     const parents = new Set(nodes.map((node) => node.parentElement));
     expect(parents.size).toBe(1);
     const body = [...parents][0];
@@ -883,7 +951,8 @@ describe("CR-CRU-085 AC6 — removing the track data reproduces the pre-lane ren
     expect(headerText(WAVE)).toBe(`wave ${WAVE} · active${countText(WAVE)}`);
 
     // Non-vacuity — the ONLY difference is the track data: the same
-    // membership with tracks declared draws lanes and the same node set.
+    // membership with tracks declared draws lanes, and the rows its laned
+    // deal gives in the same room.
     await mountApp({ queue: queueOf(CAPPED) });
     expect(lanesEl(WAVE)).not.toBeNull();
     expect(nodeCrs(WAVE).slice().sort()).toEqual(
@@ -1110,31 +1179,35 @@ describe("CR-CRU-085 AC8 — a laned wave's header states its track count in WOR
 // ── §S2's row-cap ruling — the lane count is the WHOLE membership's ─────────
 
 describe("CR-CRU-085 §S2 — the lane count comes from the wave's WHOLE membership, not from the rows it draws", () => {
-  test("a track whose every member is merged or beyond the row cap still draws its lane, with its label and no rows", async () => {
+  test("a track queued behind another's work still draws its head of queue in its lane, and a running-only track's lane claims no scheduled row", async () => {
     await mountApp({ queue: queueOf(CAPPED) });
 
     const tracks = fixtureTracks(CAPPED);
     expect(laneTracks(WAVE)).toEqual(tracks);
 
-    // The fixture's premise: `track-2` has members, and NOT ONE of them is
-    // drawn — one is merged (rolled up, never a row) and the other two are
-    // behind the `+N more`.
+    // The fixture's premise: every one of `track-2`'s scheduled members is
+    // published AFTER six of `track-1`'s, so a queue-order trim would leave
+    // its lane empty. The even deal draws its head first, then its second
+    // while the room still fits.
     const drawn = new Set(drawnMembers(CAPPED).map((entry) => entry.cr));
-    const hiddenTrack = "track-2";
-    const hiddenMembers = CAPPED.filter((entry) => entry.track === hiddenTrack);
-    expect(hiddenMembers.length).toBeGreaterThan(0);
-    expect(hiddenMembers.filter((entry) => drawn.has(entry.cr))).toEqual([]);
-
-    // Its lane is drawn all the same — labelled, and empty.
-    expect(laneTracks(WAVE)).toContain(hiddenTrack);
-    expect(laneLabelTexts(WAVE)).toContain(hiddenTrack);
-    expect(laneNodeCrs(WAVE, hiddenTrack)).toEqual([]);
+    const queuedTrack = "track-2";
+    expect(laneTracks(WAVE)).toContain(queuedTrack);
+    expect(laneLabelTexts(WAVE)).toContain(queuedTrack);
+    expect(laneNodeCrs(WAVE, queuedTrack)).toEqual(["CR-P-07", "CR-P-08"]);
+    expect(laneNodeCrs(WAVE, queuedTrack)).toEqual(
+      CAPPED.filter((entry) => entry.track === queuedTrack && drawn.has(entry.cr)).map(
+        (entry) => entry.cr,
+      ),
+    );
 
     // And the count the header states counts it too — the lane count is a
     // fact about membership, so the header and the lanes agree.
     expect(headerTrackCount(WAVE)).toBe(tracks.length);
 
-    // The other tracks are unaffected: the cap still decides what is DRAWN.
+    // `track-1` keeps its published order and gives up the rows the room
+    // dealt to `track-2`; `track-3`, running only, is drawn with its runner
+    // and claims no scheduled row.
+    expect(laneNodeCrs(WAVE, "track-1")).toEqual(["CR-P-01", "CR-P-02", "CR-P-03"]);
     expect(laneNodeCrs(WAVE, "track-1")).toEqual(
       CAPPED.filter((entry) => entry.track === "track-1" && drawn.has(entry.cr)).map(
         (entry) => entry.cr,
@@ -1220,12 +1293,17 @@ function firstActionable(members: QueueFixture[]): QueueFixture {
  *  `+N more` into. Read off the pointer, exactly as the AC6 test above reads
  *  it, rather than by class name. */
 function waveBodyEl(wave: string): HTMLElement {
-  const pointer = moreEl(wave);
-  if (pointer === null) {
-    throw new Error(`wave ${wave} renders no \`+N more\` to anchor its body on`);
+  // A box whose whole queue fits its room draws no pointer; its body is then
+  // the parent of its lane grid, or of its rows.
+  const anchor =
+    moreEl(wave) ??
+    lanesEl(wave) ??
+    waveEl(wave).querySelector<HTMLElement>('[data-testid="roadmap-node"]');
+  if (anchor === null) {
+    throw new Error(`wave ${wave} renders no pointer, lane grid or row to anchor its body on`);
   }
-  const body = pointer.parentElement;
-  if (body === null) throw new Error(`wave ${wave}'s \`+N more\` has no parent element`);
+  const body = anchor.parentElement;
+  if (body === null) throw new Error(`wave ${wave}'s body anchor has no parent element`);
   return body;
 }
 
@@ -1302,7 +1380,13 @@ describe("CR-CRU-085 AC9/§S3 — in a laned wave, a member declaring NO track i
     // lane has something in it).
     expect(fixtureTracks(MIXED).length).toBeGreaterThan(1);
     expect(laneEls(WAVE).length).toBe(expectedLaneCount(MIXED));
-    expect(drawnUntracked(MIXED).map((entry) => entry.cr)).toEqual(["CR-X-02", "CR-X-04"]);
+    // In the room every served lane draws its head, then the untracked
+    // bucket's head, then the lanes' seconds: CR-X-04 (the untracked second)
+    // is the first row that does not fit.
+    expect(drawnUntracked(MIXED).map((entry) => entry.cr)).toEqual(["CR-X-02"]);
+    expect(drawnMembers(MIXED).map((entry) => entry.cr)).toEqual([
+      "CR-X-01", "CR-X-02", "CR-X-03", "CR-X-05", "CR-X-06", "CR-X-R1",
+    ]);
 
     // The drawn set BY ID — never a bare count, which a node drawn twice would
     // satisfy exactly as well as a node drawn nowhere would break.
@@ -1447,28 +1531,30 @@ describe("CR-CRU-085 AC9/§S3 — in a laned wave, a member declaring NO track i
     }
   });
 
-  test("the wave's node total, its `+N more` and its whole-membership count are the un-laned render's, mixed track data or not", async () => {
+  test("the wave's whole-membership count is the un-laned render's, while its node total and `+N more` are each render's own deal in the same room", async () => {
     await mountApp({ queue: queueOf(MIXED_UNTRACKED) });
 
-    const baseline = {
-      nodes: nodeCrs(WAVE).slice().sort(),
-      total: nodeCrs(WAVE).length,
-      more: moreText(WAVE),
-      count: countText(WAVE),
-    };
-    expect(baseline.total).toBe(drawnMembers(MIXED).length);
-    expect(baseline.more).toBe(`+${hiddenCount(MIXED)} more — see the table below`);
+    // Unlaned, the same room holds every row: the runner and all six
+    // scheduled members, so nothing is left to point at.
+    const baseline = { count: countText(WAVE) };
+    expect(nodeCrs(WAVE)).toEqual(drawnMembers(MIXED_UNTRACKED).map((entry) => entry.cr));
+    expect(nodeCrs(WAVE).length).toBe(7);
+    expect(moreText(WAVE)).toBeNull();
     expect(baseline.count).toBe(String(MIXED.length));
     expect(laneEls(WAVE)).toEqual([]);
 
     await mountApp({ queue: queueOf(MIXED) });
 
-    // Lanes really are drawn here — so what follows is the LANED box's answer,
-    // not the un-laned one measured twice.
+    // Lanes really are drawn here — so what follows is the LANED box's answer:
+    // its lane chrome costs room, so it deals one scheduled row fewer and its
+    // one wave-level pointer states it.
     expect(laneEls(WAVE).length).toBe(expectedLaneCount(MIXED));
-    expect(nodeCrs(WAVE).length).toBe(baseline.total);
-    expect(nodeCrs(WAVE).slice().sort()).toEqual(baseline.nodes);
-    expect(moreText(WAVE)).toBe(baseline.more);
+    expect(nodeCrs(WAVE).slice().sort()).toEqual(
+      drawnMembers(MIXED).map((entry) => entry.cr).sort(),
+    );
+    expect(nodeCrs(WAVE).length).toBe(6);
+    expect(moreText(WAVE)).toBe(`+${hiddenCount(MIXED)} more — see the table below`);
+    expect(moreText(WAVE)).toBe("+1 more — see the table below");
     expect(waveEl(WAVE).querySelectorAll('[data-testid="roadmap-wave-more"]').length).toBe(1);
     expect(countText(WAVE)).toBe(baseline.count);
     expect(waveEl(WAVE).getAttribute("data-cr-count")).toBe(String(MIXED.length));

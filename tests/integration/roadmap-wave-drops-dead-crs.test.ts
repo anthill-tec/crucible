@@ -66,6 +66,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as AppLogic from "../../public/app-logic.mjs";
 import { settleDom } from "../helpers/dom-settle";
+import { GENEROUS_WAVE_ROOM, waveBoxHeight, waveRoomRect, type WaveRoomLayout } from "../helpers/wave-room";
 
 const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VAN_SRC = readFileSync(
@@ -156,8 +157,8 @@ const entry = (
 
 /** Eight LIVE PENDING members, split evenly across two tracks so the box also
  *  publishes lanes (CR-CRU-085 §S2) — the surface AC3's "not in … lanes"
- *  clause names. Eight actionable, five scheduled (`ROADMAP_WAVE_ROWS` in
- *  public/app-logic.mjs), three hidden. */
+ *  clause names. Eight actionable; the room below holds six of them, dealt
+ *  evenly across the two lanes, and two are hidden. */
 const WAVE_ONE_LIVE_PENDING: QueueFixture[] = [
   entry("CR-W-1", "PENDING", 10, { track: "alpha" }),
   entry("CR-W-2", "PENDING", 20, { track: "beta" }),
@@ -168,7 +169,25 @@ const WAVE_ONE_LIVE_PENDING: QueueFixture[] = [
   entry("CR-W-7", "PENDING", 70, { track: "alpha" }),
   entry("CR-W-8", "PENDING", 80, { track: "beta" }),
 ];
-const WAVE_ONE_LIVE_ROWS = ["CR-W-1", "CR-W-2", "CR-W-3", "CR-W-4", "CR-W-5"];
+const WAVE_ONE_LIVE_ROWS = ["CR-W-1", "CR-W-2", "CR-W-3", "CR-W-4", "CR-W-5", "CR-W-6"];
+
+/** The measured room wave `1` is drawn in: three rows in each of its two
+ *  lanes under its header and roll-up. A seventh row (alpha's fourth) would
+ *  add a whole pitch, which the 6px of slack never holds. */
+const ROOM: WaveRoomLayout = {
+  ...GENEROUS_WAVE_ROOM,
+  room: waveBoxHeight(GENEROUS_WAVE_ROOM, { rollup: true, lanes: [3, 3] }) + 6,
+};
+
+/** The same room as the deal reads it, for the pure section. */
+const WAVE_ONE_METRICS = {
+  room: ROOM.room,
+  head: ROOM.header + ROOM.rollup,
+  rowPitch: ROOM.rowPitch,
+  laneChrome: ROOM.laneChrome,
+  laneMinHeight: ROOM.laneLabel,
+  pointerSlot: ROOM.pointerSlot,
+};
 
 /** Three LIVE merged members — the roll-up's own count, before any dead one
  *  is added beside it. */
@@ -203,7 +222,7 @@ const WAVE_ONE_DEAD_IDS = ["CR-VOID-1", "CR-SUP-1", "CR-VOID-MERGED"];
 const WAVE_ONE: QueueFixture[] = [...WAVE_ONE_LIVE_PENDING, ...WAVE_ONE_MERGED, ...WAVE_ONE_DEAD];
 const WAVE_ONE_LIVE_COUNT = WAVE_ONE_LIVE_PENDING.length + WAVE_ONE_MERGED.length; // 11
 const WAVE_ONE_MERGED_COUNT = WAVE_ONE_MERGED.length; // 3
-const WAVE_ONE_HIDDEN_COUNT = WAVE_ONE_LIVE_PENDING.length - WAVE_ONE_LIVE_ROWS.length; // 3
+const WAVE_ONE_HIDDEN_COUNT = WAVE_ONE_LIVE_PENDING.length - WAVE_ONE_LIVE_ROWS.length; // 2
 
 /** The loose (`wave: ""`) group: one live member, one dead one. `wave: ""` is
  *  the wire's own way of declaring none (the `wave` field of `QueueEntry` in
@@ -399,6 +418,10 @@ const Logic = AppLogic as unknown as {
     releases: unknown[],
     entries: QueueFixture[],
   ) => { waves: WaveBoxLike[]; members: QueueFixture[] };
+  dealWaveRows: (
+    box: { entries: QueueFixture[]; laneTracks: string[] },
+    metrics: typeof WAVE_ONE_METRICS,
+  ) => { rows: QueueFixture[]; hiddenCount: number; budget: number };
 };
 
 const PROPOSED: StripGateLike = {
@@ -445,7 +468,11 @@ describe("focusedReleaseView drops dead CRs from the Wave Card (CR-CRU-147 §S1 
 
   test("the waved box's hidden remainder (`+N more`) counts only live actionable members", () => {
     const box = waveBox("1");
-    expect(box.hiddenCount).toBe(WAVE_ONE_HIDDEN_COUNT);
+    const laneTracks = box.lanes.map((lane) => lane.track);
+    const dealt = Logic.dealWaveRows({ entries: box.entries, laneTracks }, WAVE_ONE_METRICS);
+    expect(ids(dealt.rows)).toEqual(WAVE_ONE_LIVE_ROWS);
+    expect(dealt.hiddenCount).toBe(WAVE_ONE_HIDDEN_COUNT);
+    for (const dead of WAVE_ONE_DEAD_IDS) expect(ids(dealt.rows)).not.toContain(dead);
   });
 
   test("the waved box's rows, soloRows and lanes never draw a VOID or SUPERSEDED member", () => {
@@ -458,9 +485,10 @@ describe("focusedReleaseView drops dead CRs from the Wave Card (CR-CRU-147 §S1 
       expect(soloIds, `box.soloRows must not draw ${dead}`).not.toContain(dead);
       expect(laneIds, `no lane may draw ${dead}`).not.toContain(dead);
     }
-    // The positive half: the five live PENDING members the trim schedules,
-    // in the published order — never a smaller or reshuffled set.
-    expect(rowIds).toEqual(WAVE_ONE_LIVE_ROWS);
+    // The positive half: the view publishes the box's laned, UNBUDGETED order
+    // — every live PENDING member, in the published order; the room's deal is
+    // applied where the box is drawn, never here.
+    expect(rowIds).toEqual(ids(WAVE_ONE_LIVE_PENDING));
     // Two lanes (alpha/beta), since the live rows declare both tracks.
     expect(box.lanes.map((lane) => lane.track).sort()).toEqual(["alpha", "beta"]);
     expect(soloIds).toEqual([]);
@@ -680,6 +708,8 @@ function installLayout(): void {
     getBoundingClientRect: (this: Element) => DOMRect;
   };
   proto.getBoundingClientRect = function measured(this: Element): DOMRect {
+    const zone2 = waveRoomRect(this, ROOM);
+    if (zone2 !== null) return zone2;
     const testid = this.getAttribute("data-testid") ?? "";
     if (testid === "roadmap-strip-track") return rect(0, TRACK_W);
     if (testid === "roadmap-strip-ruler") return rect(0, PITCH);
@@ -860,7 +890,7 @@ describe("the rendered Wave Card drops dead CRs everywhere (CR-CRU-147 §S1 AC3,
     // The wave's rows are laned (CR-CRU-085 \u00a7S2), so the rendered DOM order
     // interleaves the alpha/beta lanes rather than following `box.rows`' flat
     // published order (the pure section above already pins that exact order);
-    // sorted-set equality is what this AC cares about \u2014 which five are drawn.
+    // sorted-set equality is what this AC cares about \u2014 which six are drawn.
     expect([...rowCrs("1")].sort()).toEqual([...WAVE_ONE_LIVE_ROWS].sort());
     for (const dead of WAVE_ONE_DEAD_IDS) {
       expect(rowCrs("1")).not.toContain(dead);

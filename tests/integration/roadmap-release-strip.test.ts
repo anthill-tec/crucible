@@ -1000,6 +1000,7 @@ describe("CR-CRU-078 §S2 — the window size is MEASURED from layout, not hardc
 describe("CR-CRU-078 §S2 — a remount RETIRES the previous strip's measurers instead of stacking another pair", () => {
   interface StubObserver {
     disconnected: boolean;
+    targets: Element[];
   }
 
   test("every remount removes the resize listener it replaces and disconnects its ResizeObserver, so exactly ONE measurer is ever live", async () => {
@@ -1039,10 +1040,13 @@ describe("CR-CRU-078 §S2 — a remount RETIRES the previous strip's measurers i
         const globals = globalThis as unknown as { ResizeObserver: unknown };
         globals.ResizeObserver = class CountedResizeObserver implements StubObserver {
           disconnected = false;
+          targets: Element[] = [];
           constructor() {
             observers.push(this);
           }
-          observe(): void {}
+          observe(target: Element): void {
+            this.targets.push(target);
+          }
           unobserve(): void {}
           disconnect(): void {
             this.disconnected = true;
@@ -1052,14 +1056,21 @@ describe("CR-CRU-078 §S2 — a remount RETIRES the previous strip's measurers i
     });
 
     const live = (): unknown[] => added.filter((handler) => !removed.includes(handler));
-    const liveObservers = (): StubObserver[] => observers.filter((o) => !o.disconnected);
+    // The strip's own observer is the one watching the strip; zone 2 keeps a
+    // measurer of its own (its room), which this suite does not count.
+    const isStrip = (o: StubObserver): boolean =>
+      o.targets.some((target) => target.getAttribute("data-testid") === "roadmap-strip");
+    const stripObservers = (): StubObserver[] => observers.filter(isStrip);
+    const liveStripObservers = (): StubObserver[] => stripObservers().filter((o) => !o.disconnected);
 
-    // One mount, one pair — and the instrumentation really caught them, so the
-    // assertions below are not counting an empty set.
-    expect(added.length).toBe(1);
+    // One mount: the strip's pair is live — and the instrumentation really
+    // caught it, so the assertions below are not counting an empty set. The
+    // window listeners per mount are the strip's plus any other zone's.
+    const perMount = live().length;
+    expect(perMount).toBeGreaterThanOrEqual(1);
     expect(removed.length).toBe(0);
-    expect(observers.length).toBe(1);
-    expect(live().length).toBe(1);
+    expect(stripObservers().length).toBe(1);
+    expect(liveStripObservers().length).toBe(1);
 
     // Clicking a gate refocuses, which re-runs the panel body and builds a
     // NEW strip element (unlike a resize, which re-measures in place).
@@ -1073,22 +1084,23 @@ describe("CR-CRU-078 §S2 — a remount RETIRES the previous strip's measurers i
     };
 
     await remount(0);
-    expect(added.length).toBe(2);
-    expect(removed.length).toBe(1);
-    // The handler retired is the one the FIRST mount installed, not the new one.
-    expect(removed[0]).toBe(added[0]);
-    expect(live().length).toBe(1);
-    expect(observers.length).toBe(2);
-    expect(observers[0]!.disconnected).toBe(true);
-    expect(liveObservers().length).toBe(1);
+    // Every handler a remount adds retires one the FIRST mount installed, so
+    // the live set never grows.
+    expect(added.length).toBe(2 * perMount);
+    expect(removed.length).toBe(perMount);
+    expect(new Set(removed)).toEqual(new Set(added.slice(0, perMount)));
+    expect(live().length).toBe(perMount);
+    expect(stripObservers().length).toBe(2);
+    expect(stripObservers()[0]!.disconnected).toBe(true);
+    expect(liveStripObservers().length).toBe(1);
 
     await remount(1);
-    expect(added.length).toBe(3);
-    expect(removed.length).toBe(2);
-    expect(removed[1]).toBe(added[1]);
-    expect(live().length).toBe(1);
-    expect(observers.length).toBe(3);
-    expect(liveObservers().length).toBe(1);
+    expect(added.length).toBe(3 * perMount);
+    expect(removed.length).toBe(2 * perMount);
+    expect(new Set(removed.slice(perMount))).toEqual(new Set(added.slice(perMount, 2 * perMount)));
+    expect(live().length).toBe(perMount);
+    expect(stripObservers().length).toBe(3);
+    expect(liveStripObservers().length).toBe(1);
 
     // …and the ONE surviving listener is wired to the LIVE strip: a retired
     // handler measures a detached element and no-ops, so a window that still
@@ -1097,7 +1109,7 @@ describe("CR-CRU-078 §S2 — a remount RETIRES the previous strip's measurers i
     expect(attrNumber("data-track-width")).toBe(400);
     expect(attrNumber("data-window-size")).toBe(4);
     expect(gateEls().length).toBe(4);
-    expect(live().length).toBe(1);
+    expect(live().length).toBe(perMount);
   });
 });
 

@@ -52,6 +52,7 @@ import { join } from "node:path";
 import * as AppLogic from "../../public/app-logic.mjs";
 import { REPO_ROOT, jsUncommented, listFiles } from "../helpers/source-scan";
 import { settleDom } from "../helpers/dom-settle";
+import { waveRoomRect } from "../helpers/wave-room";
 
 const VAN_SRC = readFileSync(join(REPO_ROOT, "public/vendor/van-1.5.5.nomodule.min.js"), "utf8");
 const VAN_X_SRC = readFileSync(join(REPO_ROOT, "public/vendor/van-x-0.6.3.nomodule.min.js"), "utf8");
@@ -312,6 +313,9 @@ function installLayout(): void {
     getBoundingClientRect: (this: Element) => DOMRect;
   };
   proto.getBoundingClientRect = function measured(this: Element): DOMRect {
+    // Zone 2's room and pitches: a room no board here fills.
+    const zone2 = waveRoomRect(this);
+    if (zone2 !== null) return zone2;
     const testid = this.getAttribute("data-testid") ?? "";
     if (testid === "roadmap-strip-track") return rect(0, TRACK_W);
     if (testid === "roadmap-strip-ruler") return rect(0, PITCH);
