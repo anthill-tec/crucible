@@ -23,7 +23,9 @@
 //
 // The wave scope's `already-active` help stops recommending what this guard
 // refuses: in a Solo project it names no other CR of the active wave to file
-// instead; in a multi-track project it says to file on another track.
+// instead; in a multi-track project it says to file a plan for a CR of the
+// active wave on a free track — never this plan on another track, since the
+// requested CR is in another wave and is refused on every track.
 //
 // Every board here is in process (no socket) over an in-memory store.
 import { describe, test, expect, afterEach } from "bun:test";
@@ -577,7 +579,7 @@ describe("a lane holds one open CR: a second CR's plan is refused while another 
       expect(text).toMatch(/abort/i);
     });
 
-    test("in a multi-track project it says to file the plan on another track", async () => {
+    test("in a multi-track project it says to file a plan for a CR of the active wave on a free track, never this plan on another track", async () => {
       boot();
       const key = await seed("lane-hint-multi");
       await queue(key, [
@@ -590,7 +592,9 @@ describe("a lane holds one open CR: a second CR's plan is refused while another 
       const refused = await postPlan(key, LATER_WAVE, { track: "track-2" });
       expect(refused.body.code).toBe("already-active");
       const help = refused.body.help!;
-      expect(help.some((line) => /another track/i.test(line))).toBe(true);
+      expect(help.some((line) => /a plan for a cr of wave 6 on a free track/i.test(line))).toBe(true);
+      // The requested CR is in wave 7, so filing it on any track is refused.
+      expect(help.join("\n")).not.toMatch(/this plan on another track/i);
       expect(help.join("\n")).toContain(HOLDER);
     });
   });
