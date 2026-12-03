@@ -246,9 +246,11 @@ def cmd_lint(args, project_dir, ops, *, stack, run_dir=None, default=None):
         return _emit_lint_refusal(ops, project_dir, agent_id, warnings, refusal)
     marker = lint_marker(spec)
     errors = lints = event = None
+    echoed = _core.AXI_UNSET
     if agent_id:
         resp = _file_lint(ops, project_dir, agent_id, cycle_id, stack, spec,
                           marker, output, exit_code)
+        echoed = _core.echoed_cycle_id(resp)
         if resp.get("ok"):
             errors, lints, event = (resp.get("errors"), resp.get("warnings"),
                                     resp.get("event"))
@@ -259,7 +261,7 @@ def cmd_lint(args, project_dir, ops, *, stack, run_dir=None, default=None):
              {"linter": marker, "declared": declared, "exit": exit_code,
               "errors": errors, "lints": lints, "event": event,
               "events": [event] if event else [], "help": _lint_help(ok)},
-             ops.context(project_dir, agent_id=agent_id), warnings,
+             ops.context(project_dir, agent_id=agent_id, cycle_id=echoed), warnings,
              f"{LINT_VERB}: ok={ok} linter={marker} exit={exit_code}")
     return 0 if ok else 1
 
@@ -323,7 +325,7 @@ def gate_lint_stage(args, project_dir, ops, *, stack, agent_id, verb,
                           f"no cycle, so nothing ran and nothing was posted")
         return _core.emit_release_run_refused_hard_stop(
             verb, refusal, ops.context(project_dir, agent_id=agent_id))
-    marker, errors, lints = None, None, None
+    marker, errors, lints, echoed = None, None, None, _core.AXI_UNSET
     try:
         spec, _declared = resolve_lint_declaration(default)
         if spec is None:
@@ -338,12 +340,13 @@ def gate_lint_stage(args, project_dir, ops, *, stack, agent_id, verb,
     except LintRefused as refusal:
         return _emit_gate_lint_abort(
             ops, project_dir, agent_id, verb, marker or LINT_VERB, 1,
-            {"error": str(refusal)}, carried_warnings)
+            {"error": str(refusal)}, carried_warnings, echoed)
     print(f"[crucible] {verb}: lint stage {marker} exit={exit_code}",
           file=sys.stderr)
     if agent_id:
         resp = _file_lint(ops, project_dir, agent_id, cycle_id,
                           stack, spec, marker, output, exit_code)
+        echoed = _core.echoed_cycle_id(resp)
         if resp.get("ok"):
             errors, lints = resp.get("errors"), resp.get("warnings")
             if resp.get("event"):
@@ -355,17 +358,20 @@ def gate_lint_stage(args, project_dir, ops, *, stack, agent_id, verb,
         return None
     sys.stderr.write(output)
     return _emit_gate_lint_abort(ops, project_dir, agent_id, verb, marker, exit_code,
-                                 {"errors": errors, "lints": lints}, carried_warnings)
+                                 {"errors": errors, "lints": lints}, carried_warnings,
+                                 echoed)
 
 
 def _emit_gate_lint_abort(ops, project_dir, agent_id, verb, marker, exit_code,
-                          fields, carried_warnings):
+                          fields, carried_warnings, echoed):
+    """The gate's one envelope, stopped at its lint stage; its context states
+    `echoed`, the cycle the board answered the lint run with."""
     ops.emit(verb, False,
              {"stage": LINT_GATE_STAGE, "exit": exit_code, "linter": marker,
               **fields,
               "help": _core.gate_step_abort_help(
                   verb, f"fix what {marker} reported (or --skip-lint to bypass)")},
-             ops.context(project_dir, agent_id=agent_id),
+             ops.context(project_dir, agent_id=agent_id, cycle_id=echoed),
              [*carried_warnings,
               {"code": LINT_GATE_ABORT,
                "detail": (f"{verb} stopped at its fail-fast lint stage -- "

@@ -2226,7 +2226,7 @@ def _file_gate_run(verb, setting, entry, launch, tier, run_id, result, held,
           file=sys.stderr)
     said = {}
 
-    def keep(ok, fields, found, _line):
+    def keep(ok, fields, found, _line, **_echo):
         said.update(ok=ok, fields=fields, warnings=found)
 
     def keep_filed(resp, _help, found, ok):
@@ -3005,7 +3005,8 @@ def _check_stage(verb, args, project_dir, agent, warnings):
         verb, project_dir, agent, _CHECK_STAGE, {"erc": state["erc"]},
         state["error"], [*warnings, *state["warnings"]],
         step="ERC check", why="an ERC script failed",
-        remedy="fix what each failing script's ERC reports")
+        remedy="fix what each failing script's ERC reports",
+        cycle_id=state["cycleId"])
 
 
 def _drc_stage(verb, args, project_dir, agent, warnings):
@@ -3028,16 +3029,18 @@ def _drc_stage(verb, args, project_dir, agent, warnings):
         verb, project_dir, agent, _DRC_STAGE, {"drc": state["drc"]},
         state["error"], [*warnings, *state["warnings"]], step="drc",
         why="a KiCad file failed its check",
-        remedy="fix what each failing file's kicad-cli report states")
+        remedy="fix what each failing file's kicad-cli report states",
+        cycle_id=state["cycleId"])
 
 
 def _stage_stop(verb, project_dir, agent, stage, fields, error, warnings, *,
-                step, why, remedy):
+                step, why, remedy, cycle_id=_AXI_UNSET):
     """Write the stop of a gate whose `stage` failed, and return its exit:
     `stage`, the stage's own `fields` and `error`, the shared step-abort
     help (`remedy`, or the stage's skip flag to bypass) and the shared
-    step-abort warning after `warnings`. No tier run is opened and no
-    pytest runs."""
+    step-abort warning after `warnings`, its context stating `cycle_id`, the
+    cycle the board answered the stage's filing with. No tier run is opened
+    and no pytest runs."""
     flag, _named = _GATE_STAGES[stage]
     print(f"[crucible] pre-merge gate FAILED at the {step} stage — skipped "
           f"every suite. Fix it first (or {flag} to bypass).",
@@ -3046,7 +3049,7 @@ def _stage_stop(verb, project_dir, agent, stage, fields, error, warnings, *,
               {"stage": stage, **fields, "error": error,
                "help": _axi().gate_step_abort_help(
                    verb, f"{remedy} (or {flag} to bypass)")},
-              _axi_context(project_dir, agent_id=agent),
+              _axi_context(project_dir, agent_id=agent, cycle_id=cycle_id),
               [*warnings, _axi().gate_step_abort_warning(verb, step, why)],
               f"{verb}: ok=False exit=1 — aborted at the {step} stage")
     return 1
@@ -3118,15 +3121,16 @@ def _erc_failure(exit_code, errors):
 
 def _file_erc_failure(project_key, agent, context, stderr, why):
     """File one failing ERC script as a `skidl` compile run carrying its
-    stderr."""
-    _file_compile_failure(project_key, agent, context, _SKIDL_FORMAT,
-                          stderr.strip() or why)
+    stderr. Returns the cycle the board answered with."""
+    return _file_compile_failure(project_key, agent, context, _SKIDL_FORMAT,
+                                 stderr.strip() or why)
 
 
 def _file_compile_failure(project_key, agent, context, fmt, errors,
                           source=None):
     """File one failing check as a compile run of format `fmt` carrying
-    `errors`, with `source` the declared file it checked when given."""
+    `errors`, with `source` the declared file it checked when given.
+    Returns the cycle the board answered with (`echoed_cycle_id`)."""
     payload = {"projectKey": project_key, "format": fmt, "errors": errors,
                "agentId": agent}
     if source is not None:
@@ -3138,6 +3142,7 @@ def _file_compile_failure(project_key, agent, context, fmt, errors,
     print(f"ingest compile ({_STACK}): ok={resp.get('ok')}"
           + (f" error={resp['error']}" if resp.get("error") else ""),
           file=sys.stderr)
+    return _axi().echoed_cycle_id(resp)
 
 
 def _run_filing_verb(args, verb, refuse_unmapped, step, listed, passed_help,
@@ -3167,7 +3172,8 @@ def _run_filing_verb(args, verb, refuse_unmapped, step, listed, passed_help,
               "help": list(passed_help if ok else failed_help)}
     if state["error"]:
         fields["error"] = state["error"]
-    _emit_axi(verb, ok, fields, _axi_context(project_dir, agent_id=agent),
+    _emit_axi(verb, ok, fields,
+              _axi_context(project_dir, agent_id=agent, cycle_id=state["cycleId"]),
               [*preflight, *state["warnings"]], f"{verb}: ok={ok}")
     return 0 if ok else 1
 
@@ -3243,7 +3249,8 @@ def _check_step(args, agent):
     filed as a `skidl` compile run. Each `[eda.skidl] netlists` netlist is
     read before the scripts run and judged after (`_netlist_failure`): an
     unchanged circuit has its read bytes written back, and a failing one is
-    filed the same way. Returns `{ok, erc, error, warnings}`.
+    filed the same way. Returns `{ok, erc, error, warnings, cycleId}`,
+    `cycleId` the cycle the board answered its last filing with.
     With no interpreter it raises the `_NoInterpreter` hard stop before any
     script runs; the interpreter is never probed for pytest. Each caller
     runs it only on a project that maps `netlist = "skidl"`, so there is
@@ -3253,7 +3260,8 @@ def _check_step(args, agent):
     project_key = _project_key(project_dir)
     context = _axi().cycle_context(_axi().run_context(),
                                    getattr(args, "cycle", None))
-    state = {"ok": True, "erc": [], "error": None, "warnings": []}
+    state = {"ok": True, "erc": [], "error": None, "warnings": [],
+             "cycleId": _AXI_UNSET}
     python = _resolve_python(args, declaration)
     if python is None:
         raise _NoInterpreter(declaration)
@@ -3277,7 +3285,8 @@ def _check_step(args, agent):
             continue
         failures.append(f"{script.declared}: {why}")
         if agent:
-            _file_erc_failure(project_key, agent, context, stderr, why)
+            state["cycleId"] = _file_erc_failure(project_key, agent, context,
+                                                 stderr, why)
     stale = []
     for netlist, snapshot in before:
         why = _netlist_failure(netlist, snapshot)
@@ -3285,8 +3294,8 @@ def _check_step(args, agent):
             continue
         stale.append(why)
         if agent:
-            _file_compile_failure(project_key, agent, context, _SKIDL_FORMAT,
-                                  why)
+            state["cycleId"] = _file_compile_failure(
+                project_key, agent, context, _SKIDL_FORMAT, why)
     state.update(ok=not failures and not stale, erc=erc)
     reasons = []
     if failures:
@@ -3442,7 +3451,8 @@ def _drc_step(args, agent):
     interpreter is spawned. Exit 0 passes; anything else fails, and with
     `agent` is filed as one `kicad` compile run under the declared path: the
     report untouched on an exit 5 that left one, else the failure line
-    (`_kicad_failure_text`). Returns `{ok, drc, error, warnings}`."""
+    (`_kicad_failure_text`). Returns `{ok, drc, error, warnings, cycleId}`,
+    `cycleId` the cycle the board answered its last filing with."""
     project_dir = _resolve_project_dir(args.project_dir)
     declaration = _declaration(args)
     env = _headless_env(_resolve_python(args, declaration))
@@ -3458,7 +3468,7 @@ def _drc_step(args, agent):
     reports_dir = _axi().run_reports_dir(project_dir, None, agent)
     os.makedirs(reports_dir, exist_ok=True)
     hermetic = bool(getattr(args, "hermetic", False))
-    drc, failures = [], []
+    drc, failures, echoed = [], [], _AXI_UNSET
     for kicad_file in declaration.kicad:
         command = " ".join(kicad_file.command)
         report = os.path.join(reports_dir, kicad_file.report)
@@ -3487,9 +3497,11 @@ def _drc_step(args, agent):
         if text is None:
             text = _kicad_failure_text(command, exit_code,
                                        kicad_file.declared, result.stdout or "")
-        _file_compile_failure(project_key, agent, context, _KICAD_FORMAT,
-                              text, source=kicad_file.declared)
-    state = {"ok": not failures, "drc": drc, "error": None, "warnings": []}
+        echoed = _file_compile_failure(project_key, agent, context,
+                                       _KICAD_FORMAT, text,
+                                       source=kicad_file.declared)
+    state = {"ok": not failures, "drc": drc, "error": None, "warnings": [],
+             "cycleId": echoed}
     if failures:
         state["error"] = (f"{len(failures)} of {len(drc)} KiCad file(s) "
                           f"failed: " + "; ".join(failures))
@@ -4156,12 +4168,7 @@ def _add_plan_verbs(sub):
     ab.set_defaults(func=cmd_abort)
 
     for name in ("status", "plans"):
-        sv = sub.add_parser(name,
-                            help="Read the open plans, the work in flight, as a TOON-AXI "
-                                 "table + lastClosedCr (the last CR to close) and filed "
-                                 "(the project's plan count). Read-only; `plans` is "
-                                 "an alias of `status`; --format json writes one JSON "
-                                 "object.")
+        sv = sub.add_parser(name, help=_axi().STATUS_HELP)
         sv.add_argument("--fields",
                         help="Comma-separated EXTRA columns to add to the minimal "
                              "cr,wave,status,activeCycleId set.")

@@ -587,13 +587,15 @@ def cmd_check(args):
             exit_code = exit_code or result.returncode
             failed.append(result.stdout)
     ok = exit_code == 0
+    echoed = _AXI_UNSET
     if not ok:
         output = _merged_diagnostics(failed) if len(commands) > 1 else failed[0]
         sys.stderr.write(output)
         if agent:
-            _ingest_go_compile(project_dir, agent, output, cycle)
+            echoed = _axi().echoed_cycle_id(
+                _ingest_go_compile(project_dir, agent, output, cycle))
     _emit_axi(verb, ok, {"exit": exit_code, "help": _axi().HELP_STEPS["check"]},
-              _axi_context(project_dir, agent_id=agent), warnings,
+              _axi_context(project_dir, agent_id=agent, cycle_id=echoed), warnings,
               f"check: ok={ok} exit={exit_code}")
     return exit_code
 
@@ -1952,12 +1954,7 @@ def _add_plan_verbs(sub):
     ab.set_defaults(func=cmd_abort)
 
     for name in ("status", "plans"):
-        sv = sub.add_parser(name,
-                            help="Read the open plans, the work in flight, as a TOON-AXI "
-                                 "table + lastClosedCr (the last CR to close) and filed "
-                                 "(the project's plan count). Read-only; `plans` is "
-                                 "an alias of `status`; --format json writes one JSON "
-                                 "object.")
+        sv = sub.add_parser(name, help=_axi().STATUS_HELP)
         sv.add_argument("--fields",
                         help="Comma-separated EXTRA columns to add to the minimal "
                              "cr,wave,status,activeCycleId set.")

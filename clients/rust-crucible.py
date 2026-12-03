@@ -1017,12 +1017,15 @@ def _list_build_failure(verb, project_dir, agent, listed, run_id, release,
               "help": _axi().no_report_help(
                   verb, _STREAM_FILE,
                   remedy="fix the build errors `cargo nextest list` reported")}
+    echoed = _AXI_UNSET
     if run_id:
-        _ingest_rustc_stderr(project_dir, agent, listed.stdout or "",
-                             kind="test-compile", run_id=run_id, release=release)
+        echoed = _axi().echoed_cycle_id(_ingest_rustc_stderr(
+            project_dir, agent, listed.stdout or "", kind="test-compile",
+            run_id=run_id, release=release))
     else:
         fields["error"] = unfiled
-    _emit_axi(verb, False, fields, _axi_context(project_dir, agent_id=agent),
+    _emit_axi(verb, False, fields,
+              _axi_context(project_dir, agent_id=agent, cycle_id=echoed),
               warnings, f"{verb}: ok=False — the tests did not build")
     return listed.returncode or 1
 
@@ -1335,7 +1338,8 @@ def _ingest_rustc_stderr(project_dir, agent_id, stderr_text, kind="check", run_i
     """Helper: ingest rustc / clippy stderr to /api/v2/runs/compile. `run_id` is
     the OPEN run a test verb's compile fallback closes; `cycle_id` a `--cycle`
     the result is filed under. A `clippy` kind is a lint record: it carries
-    the `clippy` format, the lint marker and clippy's exit (`runner_exit`)."""
+    the `clippy` format, the lint marker and clippy's exit (`runner_exit`).
+    Returns the board's answer, `{}` when there was none."""
     err_count = stderr_text.count("error[E") + stderr_text.count("error: ")
     warn_count = stderr_text.count("warning:")
     payload = {
@@ -1359,7 +1363,7 @@ def _ingest_rustc_stderr(project_dir, agent_id, stderr_text, kind="check", run_i
         f"errors={err_count} warnings={warn_count}",
         file=sys.stderr,
     )
-    return 0 if resp.get("ok") else 1
+    return resp or {}
 
 
 def cmd_test(args, tier=None, kinds=None, profile=None):
@@ -1704,14 +1708,17 @@ def cmd_check(args):
           f"errors={err_count} warnings={warn_count}", file=sys.stderr)
     ok = result.returncode == 0
     # §S2/§S13/§S15 — the compile gate returns the §S1 envelope on BOTH clean and
-    # error compile; a failing check ingests the rustc errors (with run context).
+    # error compile; a failing check ingests the rustc errors (with run context)
+    # and states the cycle the board answered them with.
+    echoed = _AXI_UNSET
     if args.agent and not ok:
-        _ingest_rustc_stderr(project_dir, args.agent, result.stderr, kind="check",
-                             cycle_id=getattr(args, "cycle", None))
+        echoed = _axi().echoed_cycle_id(_ingest_rustc_stderr(
+            project_dir, args.agent, result.stderr, kind="check",
+            cycle_id=getattr(args, "cycle", None)))
     legacy = f"check: ok={ok} exit={result.returncode}"
     _emit_axi("check", ok,
               {"exit": result.returncode, "help": _axi().HELP_STEPS["check"]},
-              _axi_context(project_dir, agent_id=args.agent),
+              _axi_context(project_dir, agent_id=args.agent, cycle_id=echoed),
               preflight_warnings, legacy)
     return 0 if ok else (result.returncode or 1)
 
@@ -1746,11 +1753,13 @@ def cmd_clippy(args):
     warnings = list(preflight_warnings)
     # A cargo killed by a signal exits, posts and reports `128 + <signal>`.
     rc = _axi().lint_exit_code(result.returncode)
+    echoed = _AXI_UNSET
     if args.agent:
-        ingest_rc = _ingest_rustc_stderr(
+        resp = _ingest_rustc_stderr(
             project_dir, args.agent, result.stderr, kind="clippy", cycle_id=cycle,
             runner_exit=rc)
-        if ingest_rc != 0:
+        echoed = _axi().echoed_cycle_id(resp)
+        if not resp.get("ok"):
             warnings.append(_axi().ingest_failed_warning("clippy", _base_url()))
     # §S1 — the lint WARNING count is `lints`, never `warnings`: `emit_axi`
     # unconditionally overwrites `axi["warnings"]` with the STRUCTURED warnings
@@ -1758,7 +1767,7 @@ def cmd_clippy(args):
     _emit_axi("clippy", ok,
               {"exit": rc, "errors": err_count, "lints": warn_count,
                "help": _clippy_help(ok, err_count, warn_count, args.crate)},
-              _axi_context(project_dir, agent_id=args.agent), warnings,
+              _axi_context(project_dir, agent_id=args.agent, cycle_id=echoed), warnings,
               f"clippy: ok={ok} exit={rc} "
               f"errors={err_count} warnings={warn_count}")
     return rc
@@ -1779,7 +1788,7 @@ def cmd_workspace_clippy(args):
     _emit_axi("workspace-clippy", ok,
               {"exit": gate["exit"], "errors": gate["errors"], "lints": gate["lints"],
                "help": _clippy_help(ok, gate["errors"], gate["lints"], "the workspace")},
-              _axi_context(project_dir, agent_id=args.agent),
+              _axi_context(project_dir, agent_id=args.agent, cycle_id=gate["cycleId"]),
               list(preflight_warnings) + gate["warnings"],
               f"workspace-clippy: ok={ok} exit={gate['exit']} "
               f"errors={gate['errors']} warnings={gate['lints']}")
@@ -1800,7 +1809,8 @@ def _clippy_workspace_gate(project_dir, agent, cycle_id=None):
     CR-CRU-058 §S1 — this helper NEVER emits: it is a STEP of two envelope-owning
     verbs (`workspace-clippy` standalone, and `pre-merge-gate`'s fail-fast step 0),
     and each must put exactly ONE document on stdout. It returns the measured
-    state — `{exit, errors, lints, warnings}` — and its caller emits.
+    state — `{exit, errors, lints, warnings, cycleId}`, `cycleId` the cycle
+    the board answered the filing with — and its caller emits.
     `cycle_id` is a `--cycle` the lint result is filed under.
     """
     env = os.environ.copy()
@@ -1816,15 +1826,20 @@ def _clippy_workspace_gate(project_dir, agent, cycle_id=None):
     warnings = []
     # A cargo killed by a signal is `128 + <signal>` in the post and the exit.
     exit_code = _axi().lint_exit_code(result.returncode)
-    if agent and _ingest_rustc_stderr(project_dir, agent, result.stderr, kind="clippy",
-                                      cycle_id=cycle_id, runner_exit=exit_code) != 0:
-        warnings.append(_axi().ingest_failed_warning("workspace clippy", _base_url()))
+    echoed = _AXI_UNSET
+    if agent:
+        resp = _ingest_rustc_stderr(project_dir, agent, result.stderr, kind="clippy",
+                                    cycle_id=cycle_id, runner_exit=exit_code)
+        echoed = _axi().echoed_cycle_id(resp)
+        if not resp.get("ok"):
+            warnings.append(_axi().ingest_failed_warning("workspace clippy",
+                                                         _base_url()))
     if result.returncode != 0:
         tail = "\n".join(result.stderr.strip().splitlines()[-25:])
         print(f"[crucible:clippy-gate] ⛔ ABORT — clippy -D warnings failed:\n{tail}",
               file=sys.stderr)
     return {"exit": exit_code, "errors": err_count, "lints": warn_count,
-            "warnings": warnings}
+            "warnings": warnings, "cycleId": echoed}
 
 
 def _disk_free_g(mount="/home"):
@@ -3537,13 +3552,7 @@ def main():
     ab.set_defaults(func=cmd_abort)
 
     for _name in ("status", "plans"):
-        sv = sub.add_parser(_name,
-                            help="Read the open plans, the work in flight (GET "
-                                 "…/plans?status=open), as a TOON-AXI table + "
-                                 "lastClosedCr (the last CR to close) and filed "
-                                 "(the project's plan count). Read-only; `plans` "
-                                 "is an alias of `status`; --format json writes "
-                                 "one JSON object.")
+        sv = sub.add_parser(_name, help=_axi().STATUS_HELP)
         sv.add_argument("--fields",
                         help="Comma-separated EXTRA columns to add to the minimal "
                              "cr,wave,status,activeCycleId set (§S10).")

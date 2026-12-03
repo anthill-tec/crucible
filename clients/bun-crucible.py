@@ -1009,7 +1009,8 @@ def _file_reports(project_dir, agent_id, *, codec, report_paths, raw=None,
 def _ingest_compile(project_dir, agent_id, errors_text, run_id=None, release=None,
                     cycle_id=None, framework=None):
     """File `errors_text` to /api/v2/runs/compile, closing `run_id` when
-    given; a test run's compile close states its `framework`, `check` none."""
+    given; a test run's compile close states its `framework`, `check` none.
+    Returns the board's answer, `{}` when there was none."""
     payload = {
         "projectKey": _project_key(project_dir),
         "format": "typescript",
@@ -1032,7 +1033,7 @@ def _ingest_compile(project_dir, agent_id, errors_text, run_id=None, release=Non
     print(f"ingest compile (typescript): ok={resp.get('ok')}"
           + (f" error={resp['error']}" if resp.get("error") else ""),
           file=sys.stderr)
-    return 0 if resp.get("ok") else 1
+    return resp or {}
 
 
 # ── CR-CRU-017 §S4 — the RUN LIFECYCLE bracket around a wrapped run ─────────
@@ -1437,20 +1438,22 @@ def cmd_test(args, tier=None):
         # red — never a misleading clean '0 errors') + the captured output as raw.
         synthetic = ("bun-test(1,1): error TS0000: "
                      "bun test produced no JUnit XML (collection/compile failure)")
-        rc = _ingest_compile(project_dir, args.agent,
-                             synthetic + ("\n\n" + tail if tail else ""),
-                             run_id=run_id, release=release,
-                             framework=DEFAULT_FRAMEWORK)
+        resp = _ingest_compile(project_dir, args.agent,
+                               synthetic + ("\n\n" + tail if tail else ""),
+                               run_id=run_id, release=release,
+                               framework=DEFAULT_FRAMEWORK)
         # CR-CRU-064 §S3 — the synthetic TS0000 ingest above is UNCHANGED
-        # (errorCount=1, red card); the envelope is additive. A runner that
-        # exited non-zero exits non-zero whatever the compile ingest answered.
+        # (errorCount=1, red card); the envelope is additive and states the
+        # cycle the board answered it with. A runner that exited non-zero
+        # exits non-zero whatever the compile ingest answered.
         _emit_axi("test", False,
                   {"help": _axi().no_report_help("test", "junit.xml")},
-                  _axi_context(project_dir, agent_id=args.agent),
+                  _axi_context(project_dir, agent_id=args.agent,
+                               cycle_id=_axi().echoed_cycle_id(resp)),
                   run_warnings + [_axi().no_report_warning("test", "junit.xml",
                                                            result.returncode, tail)],
                   "[crucible] ERROR: no JUnit XML produced — ingested as compile")
-        return _axi().verb_exit(runner_exit, {"ok": rc == 0})
+        return _axi().verb_exit(runner_exit, {"ok": bool(resp.get("ok"))})
 
 
 def cmd_regression(args, verb="regression", tier: str | None = "regression",
@@ -1879,7 +1882,6 @@ def _stream_target_run(args, verb, tier, script, target, passthrough, name,
                 and _axi().stream_counts(stream_path)[3] == 0):
             return _emit_filter_ran_nothing(project_dir, agent, run_id, name,
                                             warnings, script=named_script)
-        context = _axi_context(project_dir, agent_id=agent)
         named = {**({"name": name} if name is not None else {}),
                  **({"script": named_script} if named_script else {})}
         return _axi().close_streamed_run(
@@ -1887,8 +1889,10 @@ def _stream_target_run(args, verb, tier, script, target, passthrough, name,
             stack=_STACK, framework=framework, post_fn=_post,
             project_key=_project_key(project_dir), agent_id=agent, tier=tier,
             context=_run_context(), release=release, warnings=warnings,
-            emit=lambda ok, fields, found, line: _emit_axi(
-                verb, ok, {**fields, **named}, context, found, line),
+            emit=lambda ok, fields, found, line, cycle_id=_AXI_UNSET: _emit_axi(
+                verb, ok, {**fields, **named},
+                _axi_context(project_dir, agent_id=agent, cycle_id=cycle_id),
+                found, line),
             emit_ingest=lambda resp, help_steps, found, ok: _emit_ingest_axi(
                 verb, resp, project_dir, agent, help_steps=help_steps,
                 warnings=found, run_id=run_id, name=name, script=named_script,
@@ -1962,7 +1966,8 @@ def cmd_check(args):
     legacy = f"check: ok={state['ok']} exit={state['exit']}"
     _emit_axi("check", state["ok"],
               {"exit": state["exit"], "help": _HELP_STEPS["check"]},
-              _axi_context(project_dir, agent_id=args.agent),
+              _axi_context(project_dir, agent_id=args.agent,
+                           cycle_id=state["cycleId"]),
               preflight_warnings, legacy)
     return 0 if state["ok"] else 1
 
@@ -1971,7 +1976,9 @@ def _check_gate(args, project_dir):
     """The tsc typecheck itself — CR-CRU-058 §S1: this helper NEVER emits, so
     the two envelope-owning verbs that run it (`check` standalone, and
     `pre-merge-gate`'s fail-fast step 0) each put exactly ONE document on
-    stdout. Returns the measured state — `{exit, ok}` — and its caller emits."""
+    stdout. Returns the measured state — `{exit, ok, cycleId}`, `cycleId` the
+    cycle the board answered a filed compile record with (`AXI_UNSET` when
+    nothing was filed) — and its caller emits."""
     package_dir = _resolve_package_dir(args.package_dir, project_dir)
     bun = _resolve_bun(args.bun)
     # Prefer the package's local tsc via `bun x tsc`; falls back to a tsc on PATH.
@@ -1985,12 +1992,14 @@ def _check_gate(args, project_dir):
     print(f"[crucible] tsc exit={result.returncode}", file=sys.stderr)
     out = (result.stdout or "") + (result.stderr or "")
     ok = result.returncode == 0
+    echoed = _AXI_UNSET
     if not ok:
         sys.stderr.write(out)
         if args.agent:
-            _ingest_compile(project_dir, args.agent, out,
-                            cycle_id=getattr(args, "cycle", None))
-    return {"exit": result.returncode, "ok": ok}
+            echoed = _axi().echoed_cycle_id(_ingest_compile(
+                project_dir, args.agent, out,
+                cycle_id=getattr(args, "cycle", None)))
+    return {"exit": result.returncode, "ok": ok, "cycleId": echoed}
 
 
 def cmd_pre_merge_gate(args):
@@ -2048,7 +2057,8 @@ def cmd_pre_merge_gate(args):
                            "pre-merge-gate",
                            "fix the tsc type error(s) reported on stderr "
                            "(or --skip-check to bypass)")},
-                      _axi_context(project_dir, agent_id=args.agent),
+                      _axi_context(project_dir, agent_id=args.agent,
+                                   cycle_id=state["cycleId"]),
                       [_axi().gate_step_abort_warning(
                           "pre-merge-gate", "tsc typecheck",
                           "the package does not typecheck")],
@@ -3206,13 +3216,7 @@ def main():
 
     # ── CR-CRU-030 §S6 — the plan/status READ verb (alias `plans`, no --agent) ──
     for _name in ("status", "plans"):
-        sv = sub.add_parser(_name,
-                            help="Read the open plans, the work in flight (GET "
-                                 "…/plans?status=open), as a TOON-AXI table + "
-                                 "lastClosedCr (the last CR to close) and filed "
-                                 "(the project's plan count). Read-only; `plans` "
-                                 "is an alias of `status`; --format json writes "
-                                 "one JSON object.")
+        sv = sub.add_parser(_name, help=_axi().STATUS_HELP)
         sv.add_argument("--fields",
                         help="Comma-separated EXTRA columns to add to the minimal "
                              "cr,wave,status,activeCycleId set (§S10), e.g. "

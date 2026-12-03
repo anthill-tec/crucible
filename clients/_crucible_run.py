@@ -2033,11 +2033,13 @@ def close_streamed_run(verb, result, *, run_id, held, stream_path, stack,
     verb's exit code.
 
     The client's own facts arrive as hooks: `emit(ok, fields, warnings,
-    legacy_line)` writes its envelope, `emit_ingest(resp, help_steps,
-    warnings, ok)` its filed run's envelope, `ingest_compile(result)` files
-    the runner's output as a compile failure closing `run_id` (None for a
-    runner whose compile failure is filed before it runs: its stream is then
-    closed), `no_report_warning(result)` names a run that wrote no test, and
+    legacy_line)` writes its envelope (on the compile close also given
+    `cycle_id=`, the cycle the board answered the compile record with),
+    `emit_ingest(resp, help_steps, warnings, ok)` its filed run's envelope,
+    `ingest_compile(result)` files the runner's output as a compile failure
+    closing `run_id` and returns the board's answer (None for a runner whose
+    compile failure is filed before it runs: its stream is then closed),
+    `no_report_warning(result)` names a run that wrote no test, and
     `zero_discovery(result)` (None for a runner with no such reading) answers
     `(warning, help_step)` for an honest empty discovery, else None.
 
@@ -2104,11 +2106,13 @@ def close_streamed_run(verb, result, *, run_id, held, stream_path, stack,
         narrator.say(f"ran {count}/{narrated}")
         narrator.say(INGESTING_MESSAGE)
     if wrote_no_test and ingest_compile is not None:
-        # Its captured output is filed as a compile failure, closing the run.
-        ingest_compile(result)
+        # Its captured output is filed as a compile failure, closing the run,
+        # and the envelope states the cycle the board answered it with.
+        answer = ingest_compile(result)
         emit(False, {"help": _core.no_report_help(verb, artifact)},
              warnings + [no_report_warning(result)],
-             f"{verb}: ok=False — no {artifact} test, ingested as compile")
+             f"{verb}: ok=False — no {artifact} test, ingested as compile",
+             cycle_id=_core.echoed_cycle_id(answer))
         return result.returncode or 1
     if no_test_end:
         warnings.append(no_report_warning(result))

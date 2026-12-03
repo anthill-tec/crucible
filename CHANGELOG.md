@@ -409,6 +409,28 @@ Releases before 0.3.0 are described only on GitHub Releases.
   shared text that every client composes, so go's and eda's `history`, `landings` and `queue` help now
   name the route and `--format json`, and `history`'s names `--release <label>`. The other five
   clients' help is unchanged, and so is what each verb does.
+- **Filing verbs now state the cycle the board attached their filing to, a failing compile included.** `lint`
+  on the six clients that have it, rust's `clippy` and `workspace-clippy`, mvn's `compile`, go's and eda's
+  `check`, eda's `drc` and eda's `pre-merge-gate` filed their run and left `context.cycleId` out of their
+  envelope. Each now states, as `context.cycleId`, the cycle the board answered the filing with; a run that
+  filed nothing still states none. A gate stopped at its lint stage, or at eda's check or drc stage, states it
+  too, and so does a gate that composed declared suites in this process. A gate whose suites were all run by
+  another client still states none.
+- **A failing compile states the cycle its compile record was attached to.** `check` on bun, python, rust and
+  mvn, arduino's `check` and `compile`, and the check step that stops bun's, python's and arduino's
+  `pre-merge-gate` filed the compile failure and stated no cycle; each now states the one the board answered.
+  So does a test run whose tests do not compile and whose run is closed by a compile record: python's `test`,
+  `regression` and tier verbs (under unittest and pytest), bun's `test`, every rust verb that builds its tests
+  (`test`, the tier verbs, `regression`, `workspace-regression`, `regression-ingest`, `smoke-test`,
+  `docker-e2e-gate` and the gate), and mvn's `test`, tier verbs, `regression` and gate. mvn's `test` in that
+  case printed no envelope at all; it now prints the no-report envelope its tier verbs print.
+- **The board's answer to a compile or lint record states its cycle.** `POST /api/v2/runs/compile` now states,
+  as `context.cycleId`, the cycle the record was attached to, as its run answer does, so the verbs above can
+  echo it against a real board; a record attached to no cycle answers no `context`.
+- **Every client prints one `status` help.** `status` and its alias `plans` now print one shared text on all
+  seven clients: the bun, python and rust wording, which those three print unchanged. mvn's and arduino's help
+  now says `status` is read-only and `plans` is its alias, and go's and eda's now names the route
+  (`GET …/plans?status=open`). What the verb does is unchanged.
 
 ### Stack declaration changes
 
