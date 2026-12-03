@@ -1,61 +1,110 @@
-# CR-CRU-289 — a gate refused before its suites ran records what refused it
+# CR-CRU-289 — a gate refused before its suites ran records nothing
 
 **Status:** PENDING · from CR-CRU-249's VERIFY (cycle 1120, SHOULD-FIX 2), filed on the user's ruling of
-2026-12-02 · Pre-review: not started
-**Type:** feature
+2026-12-02 · revised after gap analysis, 2026-12-03 (ruling R1(a); R2 and R3 no change)
+**Type:** fix
 **Priority:** low
 **Depends on:** none
 **Labels:** clients, gate
 **Phase:** design
-**Design reference:** `clients/_crucible_axi.py` `record_gate_outcome` (the one milestone a finished gate owes);
-CR-CRU-249 AC8 ("posts nothing"); CR-CRU-248 (`_NoKicadCli`); CR-CRU-278 (`_NoInterpreter`)
+**Design reference:** `clients/_crucible_axi.py`:
+
+- `run_verb`: "A gate that a hard stop refused before its runner started ran nothing, so it records nothing";
+- `record_gate_outcome`: the one milestone a finished gate owes;
+- `gate_verdict`: cr-close's verdict.
+
+Also CR-CRU-249 AC8; CR-CRU-248 (`_NoKicadCli`); CR-CRU-278 (`_NoInterpreter`).
 
 ## Context
 
-A pre-merge gate can be refused after it starts but before any suite runs: a declared tool is missing
-(`ngspice`, `kicad-cli`), or no interpreter is declared for entries that need one. Every client raises these as a
-`DeclarationRefused`, and the gate exits non-zero.
+A pre-merge gate can be refused after it starts but before any of its suites runs. CR-CRU-249's VERIFY read from the
+code that such a gate still posts a `pre-merge-gate` milestone (`outcome: fail`, no counts, no reason) and an agent
+unregister.
 
-Found by CR-CRU-249's RED and VERIFY on `feature/CR-CRU-249` (2026-12-02): such a gate still posts two things after
-its envelope:
+### Gap analysis (2026-12-03)
 
-- an agent unregister for its identity bracket;
-- a `pre-merge-gate` milestone, through the shared `record_gate_outcome`, whose contract is one milestone per finished
-  gate, "pass or fail, a gate stopped by its fail-fast step included". Read from its code (not yet captured), the
-  milestone says `outcome: fail`, because the gate exited non-zero, with no filed run's counts; nothing says the gate
-  was refused or why.
+The orchestrator drove each client's real gate against a recording board. The report is
+`test-reports/work/reports/cr289-gap-report.md`; the baseline was 116 passed and 0 failed over 6 files.
 
-It opens no run, which is what the eda refusal tests assert. But the verbs' refusals say they "post nothing", and a
-reader of the board sees a failed gate with no failing test and no reason.
+**The premise was wrong for eda's `ngspice`.** That refusal is raised (`DeclarationRefused`) and posts **nothing**.
 
-The behaviour predates CR-CRU-249 and was not made worse by it. Changing it needs a line in the shared client module,
-which CR-CRU-249 forbade, so it is its own CR.
+There are two kinds of refusal before the suites:
 
-## Open questions (for the gap analysis and the user)
+- **Raised refusals post nothing**, on every client. `DeclarationRefused` and its subclasses, `TierRunUndeclared`,
+  `ScopedGateRefused`, `UnattributedRunRefused`, `HermeticRefused`, `BoardUndeclared` and python's `RunnerRefused` all
+  escape to the shared `run_verb`, which returns before `record_gate_outcome`.
+- **Returned refusals post a milestone.** Here a client writes its own `ok:false` envelope and **returns** a non-zero
+  exit, so `run_verb` goes on to `record_gate_outcome`.
+  - **Driven on all 7 clients:** a board whose health lists none of the gate's codecs gives `outcome: fail`,
+    `passed: 0`, `failed: 0`, and no reason. eda's milestone also lists its suite as failed.
+  - **Read from the code, the same path in eda:** `_refuse` reached by its gate (the interpreter cannot import
+    pytest; `crucible_gate` is missing; the perfboard probe fails; the board refuses the gate's or the deck's
+    stream).
 
-1. Does a gate refused before its suites ran owe a milestone at all? If it does, cr-close finds a failed gate for the
-   cycle, which is true. If it does not, cr-close finds none, as for a gate run with no `--agent`.
-2. If it does, should the milestone carry the refusal: an outcome that is neither pass nor fail, or `fail` with a
-   `refused` reason naming the refusal's words?
-3. Is the agent unregister a post that "posts nothing" should exclude, or bookkeeping that every gate does?
-4. Does every stack's gate behave the same way? The python, bun, go, rust, maven and arduino refusals must be checked,
-   not just eda's.
+**The unregister (Q3)** is the milestone post's own identity bookkeeping. `record_gate_outcome` removes an agent its
+heartbeat created, and python's `gated_run` bracket does the same. It is posted only when the run created the agent.
 
-## Specification
+**cr-close.** A failed gate with no suites keeps the verdict red, even after an earlier passing gate. With no full
+gate at all, nothing is green.
 
-To be written after the gap analysis answers the questions above.
+### Rulings
+
+- **R1 (a):** a gate refused before its suites ran records nothing, as the raised refusals already do. A returned
+  refusal no longer reaches `record_gate_outcome`: no milestone, and none of the milestone post's heartbeat or
+  unregister.
+- **R2:** the raised refusals are unchanged. They post nothing, as today.
+- **R3:** the unregister is bookkeeping; no rule about it changes.
+
+## Scope
+
+### §S1 — one rule for a refused gate
+
+- A gate stopped by a refusal before any of its suites ran posts no `pre-merge-gate` milestone, whether the refusal
+  was raised or returned.
+- What counts as a refusal: a refusal envelope written in place of running, such as the board's health refusals, or
+  eda's tool and setting refusals in `_refuse`. A fail-fast **step** that ran and failed is not a refusal. That
+  covers check, lint, the unit-check stage and an eda check or drc stage, and such a gate keeps its `fail` milestone.
+- The rule lives once, in the shared module. Each client marks or raises its refusals through that one mechanism;
+  no client carries its own copy of the skip.
+- Everything else is unchanged:
+  - the gate's envelope and exit code;
+  - what each refusal refuses, and where it refuses;
+  - a run opened and then aborted before the refusal (bun, mvn, arduino, eda) is still opened and aborted;
+  - a raised refusal's path.
+
+### §S2 — the docs
+
+- README and RUNBOOK say that a gate refused before its suites ran records no outcome milestone, so cr-close finds no
+  result for it. Today they say this only of eda's missing interpreter (README ~577, RUNBOOK ~789).
+- CHANGELOG, under the release in progress.
+
+## Acceptance criteria
+
+- **AC1 — a board that decodes none of the gate's codecs:** on every client's `pre-merge-gate`, with `--agent`, the
+  gate exits non-zero with the same `ok:false` envelope as today. It posts no `/api/v2/milestones`, and no heartbeat
+  or unregister for one.
+  - Driven against a recording board, both with the agent pre-registered and with an agent the run's heartbeat
+    creates.
+  - The clients are read from the fleet table (`client_files()`).
+- **AC2 — eda's returned tool refusals in its gate post no milestone.** At least the interpreter that cannot import
+  pytest, and the missing `crucible_gate`.
+- **AC3 — a gate that ran keeps its milestone:**
+  - a passing gate posts `pass`;
+  - a gate whose fail-fast step failed (python's check, for one) posts `fail`;
+  - a gate whose suite failed posts `fail` with its counts.
+  - The existing gate-outcome suites stay green unchanged.
+- **AC4 — the raised refusals still post nothing.** The eda `ngspice` gate test is unchanged and green.
+- **AC5 — the docs:** README, RUNBOOK and CHANGELOG say what §S2 says.
 
 ## Estimated size
 
-5 points, provisional until the gap analysis:
-
-- every stack's gate refusal (python, bun, go, rust, maven, arduino, eda) must be checked and proven, not just eda's;
-- if question 2 is answered with an outcome that is neither pass nor fail, the milestone vocabulary changes on the
-  board, in its one shared source and in the board UI, as well as in the shared client module;
-- if the answer is "no milestone" or "`fail` with a reason", it shrinks to a change in the shared client module plus
-  its tests, which is 3 points.
+3 points (confirmed at gap analysis, under R1(a)).
 
 ## Non-goals
 
 - Changing what any refusal refuses.
-- The milestone of a gate that ran its suites.
+- The milestone of a gate that ran its suites, or that a failing step stopped.
+- **Outside this CR, recorded at gap analysis:**
+  - bun, mvn, arduino and eda open a run (`runs/start`) before their codec refusal and then abort it; python, rust
+    and go refuse before opening one.
+  - eda's missing `kicad-cli` is turned into a failing drc stage, a gate that ran a step, not a refusal.
