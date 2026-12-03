@@ -398,7 +398,8 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 - **A gate refused before its suites ran records no outcome.** A `pre-merge-gate` refused before any of its suites
   ran posted a `pre-merge-gate` milestone with `outcome: fail` and no counts, and so turned `cr-close`'s verdict
-  red. That happened when python, rust and go found that the board decodes none of the gate's codecs, when go found
+  red. That happened when python, rust and go found that the board decodes none of the gate's codecs, when rust found
+  a cargo-nextest it cannot run or a `[targets]` entry at fault, when go found
   no usable toolchain or module, when bun found a non-`bun-test` target it cannot run, and when eda refused an
   interpreter, `crucible_gate` or the board's stream before its suites. Such a gate now posts no milestone, and no
   heartbeat or unregister for one, as a raised refusal already did, so `cr-close` finds no result for it. Its
