@@ -1,4 +1,4 @@
-"""RED — §S4/AC5–AC7: `project-meta`, a new verb in EACH of the five clients,
+"""RED — §S4/AC5–AC7: `project-meta`, a new verb in every client,
 through one shared implementation.
 
 A read (`project-meta`, no `--agent`) issues EXACTLY ONE `GET …/metadata` and
@@ -12,9 +12,7 @@ failed request (read or write) is `ok:false`, carrying the server's `help[]`,
 with a non-zero exit — the map read is NOT the tolerant `status`/`landings`
 degrade; §S4 says plainly "a refused or failed request is ok:false ... and a
 non-zero exit". `--format json` writes the same object as one JSON object,
-for a read and for a write (AC6). `--help` names the map's own readability
-rule — anything that reaches the board may read it, and it holds non-secret
-facts only (AC7).
+for a read and for a write (AC6).
 
 RED today (confirmed by reading all five clients' argparse wiring): no
 client defines a `project-meta` subcommand at all, so every drive below that
@@ -22,9 +20,6 @@ tries to run it fails argparse's own subcommand dispatch with
 `SystemExit(2)` ("invalid choice: 'project-meta'") — never reaching `_get`/
 `_patch` — which is why every assertion after the exit-code check fails for
 the right reason (the verb does not exist yet), not a typo or a fixture bug.
-The AC7 help-text check fails for the same underlying reason, surfaced as
-"no add_parser('project-meta', ...) call exists yet" instead of a missing
-substring.
 
 Harness: the exact `_run_main`/`install_project_limits` idiom from
 tests/client/unit/test_landings_reads_the_closed_plans.py and
@@ -54,7 +49,6 @@ from tests.client.client_fleet_envelope_census_helpers import (
     install_project_limits,
 )
 from tests.client.cr054_fleet_inventory_helpers import CLIENT_FILES
-from tests.client.fleet_client_table import client_files
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -87,33 +81,6 @@ def _run_main(module, argv):
         except SystemExit as exc:
             code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
     return code, out.getvalue(), err.getvalue()
-
-
-def _root_listing_help(path, verb):
-    """The verb's line in the root `--help` listing of the client at `path`,
-    read from its REAL root parser: the module is loaded, `main()` runs until
-    it hands the root parser to `parse_args`, which raises `SystemExit`
-    before any verb runs, and the `help=` the verb's `add_parser` was given
-    is read off the sub-parsers action. Returns None when the client lists
-    no such verb."""
-    module = _load_module(path, f"root_listing_help_{path.stem.replace('-', '_')}")
-    captured = {}
-
-    def spy(self, args=None, namespace=None):
-        captured.setdefault("root", self)
-        raise SystemExit(0)
-
-    with mock.patch.object(argparse.ArgumentParser, "parse_args", spy):
-        _run_main(module, ["status"])
-    root = captured.get("root")
-    if root is None:
-        raise AssertionError(f"{path.name} never parsed its arguments")
-    for action in root._actions:
-        if isinstance(action, argparse._SubParsersAction):
-            for pseudo in action._choices_actions:
-                if pseudo.dest == verb:
-                    return pseudo.help
-    return None
 
 
 # §S3/§S4 — a project's metadata map, as `GET …/metadata` answers it.
@@ -455,31 +422,6 @@ class GoProjectMetaTest(_AllProjectMetaTests, unittest.TestCase):
 
 class EdaProjectMetaTest(_AllProjectMetaTests, unittest.TestCase):
     CLIENT = "eda"
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# §S4/AC7 — `project-meta --help` names the map's own readability rule.
-# ═══════════════════════════════════════════════════════════════════════════
-
-class Ac7ProjectMetaHelpTest(unittest.TestCase):
-
-    def test_every_client_help_states_the_map_is_openly_readable_and_non_secret_only(self):
-        for client, path in client_files().items():
-            with self.subTest(client=client):
-                help_text = _root_listing_help(path, "project-meta")
-                self.assertIsNotNone(
-                    help_text,
-                    f"{client}: its root help lists no `project-meta` verb")
-                lowered = " ".join(help_text.lower().split())
-                self.assertIn(
-                    "reaches the board", lowered,
-                    f"{client}: `project-meta --help` must state that the "
-                    f"map is readable by anything that reaches the board; "
-                    f"got {help_text!r}")
-                self.assertIn(
-                    "non-secret", lowered,
-                    f"{client}: `project-meta --help` must state that the "
-                    f"map holds non-secret facts only; got {help_text!r}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════

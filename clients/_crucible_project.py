@@ -76,7 +76,7 @@ PROJECT_META_AGENT_HELP = (
 
 def add_project_meta_args(parser):
     """The `--set`/`--unset`/`--format` flags of `project-meta`,
-    registered here so the five clients cannot drift into five flag surfaces.
+    registered here so no client can drift into a flag surface of its own.
     Each client adds its own `--agent` and project-dir flags, as for every
     other verb."""
     parser.add_argument(

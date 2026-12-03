@@ -23,15 +23,12 @@ Invocation:
         --tests tests.client.unit.test_every_client_prints_the_shared_help_of_the_map_and_release_reads
 """
 
-import argparse
-import contextlib
-import io
-import sys
 import unittest
-from unittest import mock
 
 from tests.client.every_clients_help_says_regression_coverage_is_opt_in_helpers import (
-    _load_module,
+    _client_and_root_parser,
+    _root_line,
+    _subparsers_action,
 )
 from tests.client.fleet_client_table import client_files
 
@@ -87,71 +84,27 @@ PROJECT_MODULE_HELP_NAMES = {
     PROJECT_META_AGENT_HELP_NAME: PROJECT_META_AGENT_HELP_TEXT,
 }
 
-_CAPTURED = {}
-
-
 def _normalised(text):
     """`text` with every whitespace run collapsed to one space."""
     return " ".join((text or "").split())
 
 
-def _captured_client(stack, script):
-    """(module, root parser) of `stack`'s client loaded from `script`: the
-    module is loaded once, and its root parser is captured as `main()` hands
-    it to `parse_args`, which raises `SystemExit` before any verb runs."""
-    if stack in _CAPTURED:
-        return _CAPTURED[stack]
-    module = _load_module(script, f"{stack}_crucible_under_test_shared_read_help")
-    captured = {}
-
-    def spy(self, args=None, namespace=None):
-        captured.setdefault("root", self)
-        raise SystemExit(0)
-
-    with mock.patch.object(argparse.ArgumentParser, "parse_args", spy), \
-            mock.patch.object(sys, "argv", [script.name, "status"]), \
-            contextlib.redirect_stdout(io.StringIO()), \
-            contextlib.redirect_stderr(io.StringIO()), \
-            contextlib.suppress(SystemExit):
-        module.main()
-    root = captured.get("root")
-    assert root is not None, f"{script.name} never parsed its arguments"
-    _CAPTURED[stack] = (module, root)
-    return _CAPTURED[stack]
-
-
-def _verbs(root, script):
-    for action in root._actions:
-        if isinstance(action, argparse._SubParsersAction):
-            return action
-    raise AssertionError(f"{script.name}'s root parser carries no verbs")
-
-
-def _root_listing_help(root, script, verb):
-    """The verb's line in the root `--help` listing: the `help=` its
-    `add_parser` was given."""
-    for pseudo in _verbs(root, script)._choices_actions:
-        if pseudo.dest == verb:
-            return pseudo.help
-    raise AssertionError(f"{script.name} lists no {verb!r} in its root help")
-
-
-def _project_meta_agent_help(root, script):
+def _project_meta_agent_help(stack, root):
     """The help of the `project-meta` sub-parser's own `--agent` action."""
-    parser = _verbs(root, script).choices.get("project-meta")
+    parser = _subparsers_action(stack, root).choices.get("project-meta")
     if parser is None:
-        raise AssertionError(f"{script.name} has no project-meta verb")
+        raise AssertionError(f"{stack}-crucible.py has no project-meta verb")
     for action in parser._actions:
         if "--agent" in action.option_strings:
             return action.help
-    raise AssertionError(f"{script.name}'s project-meta takes no --agent")
+    raise AssertionError(f"{stack}-crucible.py's project-meta takes no --agent")
 
 
-def _rendered_helps(root, script):
+def _rendered_helps(stack, root):
     """shared name -> the help this client's parser renders for it."""
-    rendered = {name: _root_listing_help(root, script, verb)
+    rendered = {name: _root_line(stack, verb, root)
                 for verb, (name, _text) in ROOT_LISTING_HELPS.items()}
-    rendered[PROJECT_META_AGENT_HELP_NAME] = _project_meta_agent_help(root, script)
+    rendered[PROJECT_META_AGENT_HELP_NAME] = _project_meta_agent_help(stack, root)
     return rendered
 
 
@@ -162,20 +115,20 @@ class EveryClientPrintsTheSharedHelpOfTheMapAndReleaseReadsTest(unittest.TestCas
 
     def test_every_client_lists_each_read_verb_with_the_pinned_help(self):
         for stack, script in self.clients.items():
-            _module, root = _captured_client(stack, script)
+            _module, root = _client_and_root_parser(script)
             for verb, (_name, expected) in ROOT_LISTING_HELPS.items():
                 with self.subTest(client=stack, verb=verb):
                     self.assertEqual(
-                        _normalised(_root_listing_help(root, script, verb)),
+                        _normalised(_root_line(stack, verb, root)),
                         _normalised(expected),
                         f"{stack}: `{verb}`'s root-listing help must be, "
                         f"word for word, the text the fleet shares")
 
     def test_every_clients_project_meta_agent_help_is_the_pinned_text(self):
         for stack, script in self.clients.items():
-            _module, root = _captured_client(stack, script)
+            _module, root = _client_and_root_parser(script)
             with self.subTest(client=stack):
-                rendered = _project_meta_agent_help(root, script)
+                rendered = _project_meta_agent_help(stack, root)
                 self.assertEqual(
                     _normalised(rendered),
                     _normalised(PROJECT_META_AGENT_HELP_TEXT),
@@ -185,9 +138,9 @@ class EveryClientPrintsTheSharedHelpOfTheMapAndReleaseReadsTest(unittest.TestCas
 
     def test_every_client_renders_each_help_as_the_shared_name_its_axi_carries(self):
         for stack, script in self.clients.items():
-            module, root = _captured_client(stack, script)
+            module, root = _client_and_root_parser(script)
             axi = module._axi()
-            for name, rendered in _rendered_helps(root, script).items():
+            for name, rendered in _rendered_helps(stack, root).items():
                 with self.subTest(client=stack, name=name):
                     shared = getattr(axi, name, None)
                     self.assertIsInstance(
@@ -202,7 +155,7 @@ class EveryClientPrintsTheSharedHelpOfTheMapAndReleaseReadsTest(unittest.TestCas
         pinned = dict(ROOT_LISTING_HELPS.values())
         pinned[PROJECT_META_AGENT_HELP_NAME] = PROJECT_META_AGENT_HELP_TEXT
         for stack, script in self.clients.items():
-            module, _root = _captured_client(stack, script)
+            module, _root = _client_and_root_parser(script)
             axi = module._axi()
             for name, expected in pinned.items():
                 with self.subTest(client=stack, name=name):
@@ -214,7 +167,7 @@ class EveryClientPrintsTheSharedHelpOfTheMapAndReleaseReadsTest(unittest.TestCas
 
     def test_the_project_meta_helps_are_defined_by_the_project_module(self):
         for stack, script in self.clients.items():
-            module, _root = _captured_client(stack, script)
+            module, _root = _client_and_root_parser(script)
             axi = module._axi()
             project_namespace = axi.cmd_project_meta.__globals__
             for name, expected in PROJECT_MODULE_HELP_NAMES.items():
@@ -234,10 +187,10 @@ class EveryClientPrintsTheSharedHelpOfTheMapAndReleaseReadsTest(unittest.TestCas
 
     def test_every_clients_project_meta_help_says_the_map_is_openly_readable_and_non_secret(self):
         for stack, script in self.clients.items():
-            _module, root = _captured_client(stack, script)
+            _module, root = _client_and_root_parser(script)
             with self.subTest(client=stack):
                 lowered = _normalised(
-                    _root_listing_help(root, script, "project-meta")).lower()
+                    _root_line(stack, "project-meta", root)).lower()
                 self.assertIn(
                     "reaches the board", lowered,
                     f"{stack}: `project-meta`'s help must say the map is "
