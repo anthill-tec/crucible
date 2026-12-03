@@ -1710,12 +1710,46 @@ button.app-run-coverage:hover { color: var(--ink); }
    §S5 removed, not a choice: a 1082px wave box could not sit beside the
    terminals and the gate, and a 300px trimmed one can. */
 .app-roadmap-flow {
+  /* The room every wave box may fill, a share of the viewport's height. It
+     is realised on the room probe below and measured there; the logic never
+     holds the value. The two gaps are the rows' and the lanes' own, named
+     once so the rulers below measure exactly what the real body spends. */
+  --app-flow-room: 40dvh;
+  --app-flow-row-gap: 4px;
+  --app-flow-lane-gap: 5px;
+  position: relative;
   display: flex;
   flex-direction: row;
   align-items: center;
   gap: 8px;
   padding: 10px;
 }
+/* Zone 2's PROBES: out of flow and hidden, but still LAID OUT (`display:
+   none` would measure 0), clipped to nothing so the room's height never adds
+   scrollable overflow to the pane. Clipping does not change a box's own
+   measured size. Each probe is drawn from the same rules its real
+   counterpart uses, so no size is restated here. */
+.app-flow-probes {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+/* The room itself: its size never depends on the boxes' content. Every other
+   probe's height is ONE quantity the box spends — a row, the gap between two
+   rows (the body's own rule, below), a lane's padding, its divider, the gap
+   between two lanes, the pointer's line — each drawn by the real rule. */
+.app-flow-room-probe { height: var(--app-flow-room); }
+/* A real lane with its padding taken away measures its divider alone. */
+.app-flow-lane-divider-ruler > .app-flow-wave-lane { padding: 0; }
+/* The box ruler takes `.app-flow-wave`'s own padding and border and has no
+   content, so its height is exactly the chrome every box spends. It is a
+   block, never a flex item, so nothing stretches it. */
+.app-flow-box-ruler { display: block; }
 /* CR-CRU-096 §S6/§S8 — the connector, the approved artifact's own `.arrow`:
    a 2px LINE in the existing `--line` token with a CSS-triangle head in
    `::after`. No new shape and no new colour — it is not a rectangle, so it
@@ -1773,7 +1807,12 @@ button.app-run-coverage:hover { color: var(--ink); }
    caused by rendering full ids; the bare annotation removes the cause. The
    question is left OPEN for the user to decide, and nothing asserts a
    behaviour for it: this comment neither endorses the `flex-wrap` below nor
-   argues against it. */
+   argues against it.
+
+   A KNOWN OVERFLOW, recorded and not solved: every wave box is dealt the
+   WHOLE measured room (`--app-flow-room`), because the boxes are meant to
+   sit side by side. When they wrap, the stacked boxes each spend that room,
+   so together they exceed it. */
 .app-flow-waves,
 .app-flow-packages {
   display: flex;
@@ -1787,10 +1826,11 @@ button.app-run-coverage:hover { color: var(--ink); }
    AC18a — the loose group (members declaring no wave) takes the same
    arrangement: grammar applies everywhere, only the trim needs a header. */
 .app-flow-wave-body,
-.app-flow-loose {
+.app-flow-loose,
+.app-flow-row-gap-ruler {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--app-flow-row-gap);
 }
 /* AC21 — a wave is a BOX containing its CRs: an axis-aligned, bordered
    container whose members are laid out INSIDE it, which is what a compound
@@ -1834,7 +1874,7 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-flow-wave-lanes {
   display: grid;
   grid-template-columns: 54px 1fr;
-  gap: 5px;
+  gap: var(--app-flow-lane-gap);
 }
 /* The artifact's `.lbl`: the track id set along the lane's edge, dim mono like
    the header's own facts, with §5's DASHED edge as the swimlane divider. §S8 —
@@ -1849,6 +1889,10 @@ button.app-run-coverage:hover { color: var(--ink); }
   writing-mode: vertical-rl;
   transform: rotate(180deg);
   border-right: 1px dashed var(--line);
+  /* The label's own height is the lane's MINIMUM, measured from it; a
+     stretched cell would measure the lane's rows instead and feed every
+     re-deal the tallest lane's height. */
+  align-self: start;
 }
 /* The lane's ROW CELL. It keeps CR-CRU-096 AC8's arrangement — ONE CR PER
    FULL-WIDTH ROW — because laning partitions those rows and does not restate
@@ -1858,11 +1902,11 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-flow-wave-lane {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--app-flow-row-gap);
   padding: 5px 0;
   border-bottom: 1px dashed var(--line);
 }
-.app-flow-wave-lane:last-child { border-bottom: 0; }
+.app-flow-wave-lanes > .app-flow-wave-lane:last-child { border-bottom: 0; }
 /* AC21 — a CR is a LEAF RECTANGLE: its id on the left, its terse status on
    the right, and never a title (AC11 — the title's one home is the table). */
 .app-flow-node {

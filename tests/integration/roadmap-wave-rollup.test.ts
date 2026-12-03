@@ -65,6 +65,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as AppLogic from "../../public/app-logic.mjs";
 import { settleDom } from "../helpers/dom-settle";
+import { roomForRows, waveRoomRect } from "../helpers/wave-room";
 
 // ── CR-CRU-109 §S1/AC8 — the DISPLAY CAP, read from its ONE definition ─────
 //
@@ -245,17 +246,21 @@ function pending(cr: string, seq: number, dependsOn: string[]): QueueFixture {
 /** The board, with the focused wave's membership supplied. */
 const board = (waveOne: QueueFixture[]): QueueFixture[] => [...OTHER_MEMBERS, ...waveOne];
 
-/** §S5's default, C2's constant: five rows. */
-const DEFAULT_ROWS = 5;
+/** The rows a wave box draws are the rows its MEASURED room holds: every
+ *  mount here stubs a room for four unlaned rows (roll-up or not), so a fixed
+ *  five-row trim fails each count below. */
+const ROOM_ROWS = 4;
+const ROOM = roomForRows(ROOM_ROWS);
 
 // ── AC6's fixture: a wave of 29 with 22 MERGED ──────────────────────────────
 //
-// 29 members, 22 merged, 7 actionable → 5 rows and a `+2 more` pointer. The
+// 29 members, 22 merged, 7 actionable → 4 rows in the room for four and a
+// `+3 more` pointer. The
 // roll-up must state 22:
 //   • not 0, which is how many merged CRs are among the SHOWN rows (AC9 keeps
 //     every one of them out), nor 1, the number AC6 names;
 //   • not 24, the project total (the two merged 0.1.0 members above);
-//   • not 5, 7, 2 or 29 — the trim's own numbers and the header's.
+//   • not 4, 7, 3 or 29 — the trim's own numbers and the header's.
 // AC6a is exercised rather than assumed: ONE of the 22 is
 // COMPLETED_UNTRACKED, so a roll-up counting only `COMPLETED` answers 21 and
 // the untracked member is counted nowhere and drawn nowhere — the exact
@@ -407,6 +412,8 @@ function installLayout(): void {
     getBoundingClientRect: (this: Element) => DOMRect;
   };
   proto.getBoundingClientRect = function measured(this: Element): DOMRect {
+    const zone2 = waveRoomRect(this, ROOM);
+    if (zone2 !== null) return zone2;
     const testid = this.getAttribute("data-testid") ?? "";
     if (testid === "roadmap-strip-track") return rect(0, TRACK_W);
     if (testid === "roadmap-strip-ruler") return rect(0, PITCH);
@@ -855,7 +862,7 @@ describe("CR-CRU-096 §S3/AC6/AC6a — the roll-up counts merged over the WHOLE 
     expect(rollupCount("1")).not.toBe(R29_PROJECT_MERGED);
     // Nor any of the numbers the trim and the header produce.
     expect(rollupCount("1")).not.toBe(R29_SIZE);
-    expect(rollupCount("1")).not.toBe(DEFAULT_ROWS);
+    expect(rollupCount("1")).not.toBe(ROOM_ROWS);
     expect(rollupCount("1")).not.toBe(R29_ACTIONABLE);
     // AC6a — counting `COMPLETED` alone answers 21, and the untracked member
     // would then be counted nowhere and drawn nowhere.
@@ -911,7 +918,7 @@ describe("CR-CRU-096 §S3/AC7 — the roll-up is wave chrome: no CR identity, no
     expect(rollup.querySelector('[data-testid="roadmap-node"]')).toBeNull();
     // The wave box still holds exactly its rows as nodes — the roll-up is not
     // one of them (the e2e step counts nodes inside the box).
-    expect(waveEl("1").querySelectorAll('[data-testid="roadmap-node"]').length).toBe(DEFAULT_ROWS);
+    expect(waveEl("1").querySelectorAll('[data-testid="roadmap-node"]').length).toBe(ROOM_ROWS);
 
     // No CR-NODE CLASS: derived from a real rendered row rather than named, so
     // this holds whatever classes GREEN picks.
@@ -1291,7 +1298,7 @@ describe("CR-CRU-096 §S4/AC15 — the annotation does not cost the row its clic
 // total minus actionable shown (AC16).
 
 describe("CR-CRU-096 AC3/AC9/AC16 (non-regression) — the roll-up and the annotations leave C1's count and C2's trim intact", () => {
-  test("a 29-member wave with 22 merged still renders `29` in its header, five actionable rows, and `+2 more`", async () => {
+  test("a 29-member wave with 22 merged still renders `29` in its header, the four actionable rows its room holds, and `+3 more`", async () => {
     await mountApp({ queue: board(R29), proposals: [PROPOSED_040_NO_TARGET, PROPOSED_050] });
     expectFocused040();
 
@@ -1303,16 +1310,16 @@ describe("CR-CRU-096 AC3/AC9/AC16 (non-regression) — the roll-up and the annot
     expect(countText("1")).not.toBe(String(R29_MERGED));
 
     // AC9 — merged CRs render no rows, and every drawn row is actionable here.
-    expect(rowEls("1").length).toBe(DEFAULT_ROWS);
-    expect(rowStatuses("1")).toEqual(Array.from({ length: DEFAULT_ROWS }, () => "PENDING"));
+    expect(rowEls("1").length).toBe(ROOM_ROWS);
+    expect(rowStatuses("1")).toEqual(Array.from({ length: ROOM_ROWS }, () => "PENDING"));
 
     // AC16 — actionable total minus actionable shown, never membership minus
     // shown (which would be 24 here) and never the merged count.
     const pointer = moreEl("1");
     expect(pointer, "the trimmed wave renders no `+N more` pointer").not.toBeNull();
-    const remainder = R29_ACTIONABLE - DEFAULT_ROWS;
-    expect(remainder).toBe(2);
-    expect(norm(pointer!.textContent)).toMatch(/^\+\s*2\b/);
+    const remainder = R29_ACTIONABLE - ROOM_ROWS;
+    expect(remainder).toBe(3);
+    expect(norm(pointer!.textContent)).toMatch(/^\+\s*3\b/);
     expect(norm(pointer!.textContent).toLowerCase()).toContain("more");
     // The pointer states the remainder; the roll-up states the merged work.
     // Two numbers, two facts, and neither is the other.

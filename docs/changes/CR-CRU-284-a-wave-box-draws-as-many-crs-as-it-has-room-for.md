@@ -1,6 +1,6 @@
 # CR-CRU-284 — a wave box draws as many CRs as it has room for, in every lane
 
-**Status:** PENDING · filed by the user from a production 0.4.0 observation, 2026-12-01 · revised after gap analysis and
+**Status:** COMPLETED (shipped 2026-12-03 on develop) · filed by the user from a production 0.4.0 observation, 2026-12-01 · revised after gap analysis and
 user rulings (2026-12-03)
 **Type:** patch
 **Priority:** medium.
@@ -55,6 +55,14 @@ written into §S1–§S6 below.
   - the **lane chrome** — what a lane adds around its rows (padding, border and the grid's gap), and its **minimum
     height** (its vertical label, so a lane is never shorter than its track id). A laned box's rows do not have one fixed
     height, so the budget is computed from all three.
+- **The height model matches the drawn layout** (amended after VERIFY, 2026-12-03). Every gap is counted once, where the
+  layout draws it: between two rows, between two lanes, between the rows and the pointer — never after a lane's last
+  row, after the grid's last lane, or twice before the pointer; the last lane draws no divider; a lane whose label is
+  taller than its rows costs its label plus the gap below it like any other lane. Each quantity is measured from a probe
+  built from the same rules as what it stands for (for example a real lane grid holding two empty lanes, set against one
+  empty lane), never a pixel number restated. So a box draws a row whenever one more fits, and never overflows its room
+  above the floor. VERIFY measured the first model holding back a row that fit: it charged a four-lane box 22px it does
+  not draw (`4L + 6` px for L lanes).
 - **Each wave box gets the whole room** while waves sit side by side on zone 2's horizontal axis. A release whose boxes
   wrap stacks boxes whose budgets together exceed the room; that is a known overflow, recorded, not solved here.
 - **What the box spends the room on:** its header and roll-up (measured from the drawn box — they do not depend on its
@@ -157,6 +165,15 @@ written into §S1–§S6 below.
 - [ ] **AC11 — docs.** The "Revised by CR-CRU-284" notes in CR-CRU-085 and CR-CRU-096 (§S6); `public/app-logic.d.mts`'s
   `rows` and `lanes` comments; a CHANGELOG `[Unreleased]` entry; the known wrap overflow recorded where the axis is
   ruled in `styles.css`.
+- [ ] **AC12 — the model is exact** (amended after VERIFY). With rooms set at the boundary, a box draws one more row
+  when its room grows by exactly what that row adds, and none before; this holds unlaned with and without a pointer,
+  laned at two and four lanes, and with a lane whose label is taller than its rows. In a real browser, whenever
+  `+N more` is drawn, the box's height is ≤ its room and its height plus the next row's would exceed it.
+- [ ] **AC13 — the floor, rendered** (amended after VERIFY). With room below the served lanes' heads, the rendered box
+  draws every lane's head, its `next` marker is on a lane's head, and the pointer states the rest.
+- [ ] **AC14 — zone 1 re-measures on screen** (amended after VERIFY; user ruling 2026-12-03). The release strip's
+  measurer attaches when its zone is in the page, as zone 2's does, so after the Roadmap tab is opened a live window
+  resize re-windows the strip on screen; proven in a real browser.
 
 ## Estimated size
 
@@ -167,7 +184,30 @@ about twenty small-board suites (3), the e2e proof and the docs (1).
 ## Non-goals
 
 - Zone 3's table, which remains the detail surface the pointer names.
-- Zone 1's strip, whose measured window is the precedent here and is unchanged.
+- Zone 1's strip, whose measured window is the precedent here and is unchanged — except that its measurer attaches
+  when its zone is in the page (AC14): VERIFY found it loses its listeners to the same double build zone 2 did, and the
+  user ruled it fixed here.
 - Scrolling a wave box, or any new paging affordance inside it.
 - A per-lane pointer.
 - Solving the overflow of a release whose wave boxes wrap.
+
+## Close-out (2026-12-03)
+
+Plan 297. The gap analysis found nothing bounded a wave box's height, so ruling (1) needed a room; the user kept one
+CR (re-sized 3 → 8 points), ruled the room a CSS-owned share of the viewport (`40dvh`) and a floor of one row per
+served lane, and accepted R2–R8.
+
+- **Cycle 1122 (§S2):** RED `84606ebc` (68 unit tests of the pure dealer); GREEN `54ca96ad` (`dealWaveRows`).
+- **Cycle 1123 (§S1, §S3, §S4, AC10):** RED `f3cc4c66` (the room suite, a shared box-model helper, the locked suites
+  revised); GREEN `02d033ac`, finished by a second agent after one test literal was approved; the box's own padding and
+  border count against the room. The user accepted the lane label's `align-self: start` (its divider spans the label).
+- **Cycle 1124 (§S5, AC11):** RED `8880517d` (the Chromium proof) found a live resize never re-dealt the box: one
+  render flush built zone 2 twice and the detached copy retired the live one's listeners; fix `5c9b6949` binds them on
+  attachment; docs `794543e2`.
+- **Cycle 1125, VERIFY:** APPROVE, no must-fix.
+- **Cycle 1126, FIX (user-chosen):** spec amended (`f5b94281`: §S1's height model matches the drawn layout, AC12–AC14);
+  RED `d2b4ac00`; FIX `e0cc866c` (eight probes, the exact model — the first over-counted `4L + 6` px and held back a row
+  that fit — the dealer split, zone 1's measurer bound on attachment, the NITs); CHANGELOG `f041b55f` (the label sits
+  at the top of a tall lane).
+- **Pre-merge gate (cycle 1126):** 16,534 passed, 0 failed, in 28m37s (bun 5,373, python unit 4,211, python integration
+  6,950).

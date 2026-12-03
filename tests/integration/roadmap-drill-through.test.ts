@@ -49,6 +49,7 @@ import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { settleDom } from "../helpers/dom-settle";
+import { waveRoomRect } from "../helpers/wave-room";
 import { singleReleaseHistoryStub } from "../helpers/history-stub";
 
 const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
@@ -223,6 +224,9 @@ function installLayout(): void {
     getBoundingClientRect: (this: Element) => DOMRect;
   };
   proto.getBoundingClientRect = function measured(this: Element): DOMRect {
+    // Zone 2's room and pitches: a room no board here fills.
+    const zone2 = waveRoomRect(this);
+    if (zone2 !== null) return zone2;
     const testid = this.getAttribute("data-testid") ?? "";
     if (testid === "roadmap-strip") {
       return rect(0, TRACK_LEFT + layout.track + TAG_SLOT + TERMINAL_W);

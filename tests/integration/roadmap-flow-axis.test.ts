@@ -83,6 +83,7 @@ import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { settleDom } from "../helpers/dom-settle";
+import { roomForRows, waveRoomRect } from "../helpers/wave-room";
 
 const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VAN_SRC = readFileSync(
@@ -232,14 +233,17 @@ function member(cr: string, wave: string, status: QueueStatus, seq: number): Que
 /** The board, with the focused release's membership supplied. */
 const board = (members: QueueFixture[]): QueueFixture[] => [...OTHER_MEMBERS, ...members];
 
-/** §S5's default, C2's constant: five rows. */
-const DEFAULT_ROWS = 5;
+/** The rows a wave box draws are the rows its MEASURED room holds: every
+ *  mount here stubs a room for four unlaned rows, the same for every box. */
+const ROOM_ROWS = 4;
+const ROOM = roomForRows(ROOM_ROWS);
 
 // ── AC19's ONE-WAVE fixture ─────────────────────────────────────────────────
 //
 // Nine members in wave `1`: three merged (one of them `COMPLETED_UNTRACKED`,
-// AC6a) and six actionable, so the box trims to five rows and states `+1 more`
-// — a box whose HEADER (9), ROLL-UP (3), ROW COUNT (5) and REMAINDER (1) are
+// one untracked) and six actionable, so the box trims to the four rows its room holds
+// and states `+2 more` — a box whose HEADER (9), ROLL-UP (3), ROW COUNT (4)
+// and REMAINDER (2) are
 // four different numbers, which is what makes the non-regression assertions
 // below non-vacuous. One box, and the board's waves `2`, `3` and `9` are all
 // absent from the zone.
@@ -256,8 +260,8 @@ const ONE_WAVE: QueueFixture[] = [
 ];
 const ONE_WAVE_SIZE = 9;
 const ONE_WAVE_MERGED = 3;
-const ONE_WAVE_ROWS = ["CR-A-04", "CR-A-05", "CR-A-06", "CR-A-07", "CR-A-08"];
-const ONE_WAVE_HIDDEN = 1;
+const ONE_WAVE_ROWS = ["CR-A-04", "CR-A-05", "CR-A-06", "CR-A-07"];
+const ONE_WAVE_HIDDEN = 2;
 const ONE_WAVE_MARKED = "CR-A-04";
 
 // ── AC19's TWO-WAVE fixture ─────────────────────────────────────────────────
@@ -444,6 +448,8 @@ function installLayout(): void {
     getBoundingClientRect: (this: Element) => DOMRect;
   };
   proto.getBoundingClientRect = function measured(this: Element): DOMRect {
+    const zone2 = waveRoomRect(this, ROOM);
+    if (zone2 !== null) return zone2;
     const testid = this.getAttribute("data-testid") ?? "";
     if (testid === "roadmap-strip-track") return rect(0, TRACK_W);
     if (testid === "roadmap-strip-ruler") return rect(0, PITCH);
@@ -717,8 +723,27 @@ const CONNECTOR = '[data-testid="roadmap-flow-connector"]';
  *  boxes are direct children of the flow or a single group child of it. Both
  *  readings satisfy AC20's sequence and both are accepted here, so GREEN keeps
  *  the choice. (Reported as a silence.) */
+/** Zone 2's hidden, out-of-flow measuring probes: never a stage on the axis. */
+const PROBES = [
+  "roadmap-flow-room",
+  "roadmap-flow-row-ruler",
+  "roadmap-flow-row-gap-ruler",
+  "roadmap-flow-lane-ruler",
+  "roadmap-flow-lane-divider-ruler",
+  "roadmap-flow-lane-gap-ruler",
+  "roadmap-flow-more-ruler",
+  "roadmap-flow-box-ruler",
+].map((id) => `[data-testid="${id}"]`);
+
+/** A child that is a probe, or a wrapper holding only probes. */
+function isProbe(child: Element): boolean {
+  if (PROBES.some((sel) => child.matches(sel))) return true;
+  const kids = Array.from(child.children);
+  return kids.length > 0 && kids.every((kid) => PROBES.some((sel) => kid.matches(sel)));
+}
+
 function axisRoles(): string[] {
-  return Array.from(flow().children).map((child) => {
+  return Array.from(flow().children).filter((child) => !isProbe(child)).map((child) => {
     if (child.matches(CONNECTOR)) return "connector";
     const testid = child.getAttribute("data-testid") ?? "";
     if (testid === "roadmap-flow-terminal") return child.getAttribute("data-terminal") ?? "terminal";
@@ -846,7 +871,7 @@ describe("CR-CRU-096 §S5/AC19 — zone 2 draws one box per wave OF THE FOCUSED 
     expect(countText("1")).toBe(String(ONE_WAVE_SIZE));
     expect(rollupCount("1")).toBe(ONE_WAVE_MERGED);
     expect(rowCrs("1")).toEqual(ONE_WAVE_ROWS);
-    expect(rowCrs("1").length).toBe(DEFAULT_ROWS);
+    expect(rowCrs("1").length).toBe(ROOM_ROWS);
     expect(norm(moreEl("1")?.textContent ?? "")).toContain(`+${ONE_WAVE_HIDDEN} more`);
     expect(markedCrs()).toEqual([ONE_WAVE_MARKED]);
 
@@ -993,7 +1018,7 @@ describe("CR-CRU-096 §S6/AC20 — zone 2 lays out HORIZONTALLY: `Start`, wave, 
     expect(connectorFaults()).toEqual([]);
     // It is not counted as a CR node anywhere: the zone's node total is still
     // exactly the rows the boxes drew.
-    expect(all('[data-zone="2"] [data-testid="roadmap-node"]').length).toBe(DEFAULT_ROWS);
+    expect(all('[data-zone="2"] [data-testid="roadmap-node"]').length).toBe(ROOM_ROWS);
   });
 
   test("the multi-wave boxes lay out along the axis rather than stacking across it", async () => {

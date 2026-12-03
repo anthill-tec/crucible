@@ -59,6 +59,7 @@ import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { settleDom } from "../helpers/dom-settle";
+import { roomForRows, waveRoomRect } from "../helpers/wave-room";
 
 const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VAN_SRC = readFileSync(
@@ -192,19 +193,21 @@ function member(cr: string, status: QueueStatus, seq: number): QueueFixture {
 /** The board, with the focused wave's membership supplied. */
 const board = (waveOne: QueueFixture[]): QueueFixture[] => [...OTHER_MEMBERS, ...waveOne];
 
-/** §S5's default: five rows. The artifact shows exactly five (`div.crs` holds
- *  5 `.cr` children plus the pointer) out of seven scheduled. */
-const DEFAULT_ROWS = 5;
+/** The rows a wave box draws are the rows its MEASURED room holds, never a
+ *  fixed five. Every mount here stubs a room for four unlaned rows, so each
+ *  count below is the measurement's, and a fixed five-row trim fails it. */
+const ROOM_ROWS = 4;
+const ROOM = roomForRows(ROOM_ROWS);
 
 // AC10's fixture, stated by the AC itself: a wave authored `CR-Q-1 … CR-Q-9`
-// with `CR-Q-1` and `CR-Q-2` COMPLETED. Seven scheduled, five shown,
-// remainder two — the artifact's 21/7/5/2 arithmetic at fixture scale.
+// with `CR-Q-1` and `CR-Q-2` COMPLETED. Seven scheduled, four shown in the
+// room for four, remainder three.
 const NINE_IDS = Array.from({ length: 9 }, (_, i) => `CR-Q-${i + 1}`);
 const NINE_MERGED = ["CR-Q-1", "CR-Q-2"];
 const NINE: QueueFixture[] = NINE_IDS.map((cr, i) =>
   member(cr, NINE_MERGED.includes(cr) ? "COMPLETED" : "PENDING", (i + 1) * 10),
 );
-const NINE_EXPECTED_ROWS = ["CR-Q-3", "CR-Q-4", "CR-Q-5", "CR-Q-6", "CR-Q-7"];
+const NINE_EXPECTED_ROWS = ["CR-Q-3", "CR-Q-4", "CR-Q-5", "CR-Q-6"];
 const NINE_SCHEDULED = NINE_IDS.length - NINE_MERGED.length; // 7
 
 /** AC10's second half — "in the order the server PUBLISHED … consumed
@@ -228,8 +231,8 @@ const NINE_PUBLISHED_OUT_OF_SEQ: QueueFixture[] = [
   if (found === undefined) throw new Error(`fixture bug: ${cr} is not one of the nine`);
   return found;
 });
-const OUT_OF_SEQ_EXPECTED_ROWS = ["CR-Q-5", "CR-Q-3", "CR-Q-9", "CR-Q-7", "CR-Q-4"];
-const SEQ_SORTED_ROWS = ["CR-Q-3", "CR-Q-4", "CR-Q-5", "CR-Q-6", "CR-Q-7"];
+const OUT_OF_SEQ_EXPECTED_ROWS = ["CR-Q-5", "CR-Q-3", "CR-Q-9", "CR-Q-7"];
+const SEQ_SORTED_ROWS = ["CR-Q-3", "CR-Q-4", "CR-Q-5", "CR-Q-6"];
 
 /** AC11 — the LAST scheduled CR is the running one, so the guarantee ("an
  *  ACTIVE CR is always shown, even when it falls outside those five") is the
@@ -251,7 +254,7 @@ const DEPS_BY_STATUS: QueueFixture[] = [
 ];
 
 /** AC3-under-trim + AC17 + AC18 — a wave far bigger than the trim: 29 members,
- *  20 merged, 9 scheduled. Membership 29, rows 5, remainder 4. */
+ *  20 merged, 9 scheduled. Membership 29, rows 4 (the room's), remainder 5. */
 const TWENTY_NINE_SIZE = 29;
 const TWENTY_NINE_MERGED = 20;
 const TWENTY_NINE: QueueFixture[] = Array.from({ length: TWENTY_NINE_SIZE }, (_, i) =>
@@ -263,9 +266,10 @@ const TWENTY_NINE: QueueFixture[] = Array.from({ length: TWENTY_NINE_SIZE }, (_,
 );
 const TWENTY_NINE_SCHEDULED = TWENTY_NINE_SIZE - TWENTY_NINE_MERGED; // 9
 
-/** AC16's absent case, at the BOUNDARY: exactly five scheduled and nothing
- *  merged, so every scheduled CR is shown and no remainder exists. */
-const EXACTLY_FIVE: QueueFixture[] = Array.from({ length: 5 }, (_, i) =>
+/** The pointer's absent case, at the BOUNDARY: exactly as many scheduled as the
+ *  room holds and nothing merged, so every scheduled CR is shown and no
+ *  remainder exists. */
+const EXACTLY_ROOM: QueueFixture[] = Array.from({ length: ROOM_ROWS }, (_, i) =>
   member(`CR-E-${i + 1}`, "PENDING", (i + 1) * 10),
 );
 
@@ -367,6 +371,8 @@ function installLayout(): void {
     getBoundingClientRect: (this: Element) => DOMRect;
   };
   proto.getBoundingClientRect = function measured(this: Element): DOMRect {
+    const zone2 = waveRoomRect(this, ROOM);
+    if (zone2 !== null) return zone2;
     const testid = this.getAttribute("data-testid") ?? "";
     if (testid === "roadmap-strip-track") return rect(0, TRACK_W);
     if (testid === "roadmap-strip-ruler") return rect(0, PITCH);
@@ -730,16 +736,17 @@ describe("CR-CRU-096 §S5/AC9 — merged CRs render no rows; the wave's rows are
 
 // ── §S5/AC10 — the top of the scheduled queue, in the PUBLISHED order ──────
 
-describe("CR-CRU-096 §S5/AC10 — the rows are the top of the scheduled queue, five by default", () => {
-  test("a wave authored CR-Q-1 … CR-Q-9 with CR-Q-1 and CR-Q-2 merged renders rows CR-Q-3 … CR-Q-7", async () => {
+describe("the rows are the top of the scheduled queue, as many as the measured room holds", () => {
+  test("a wave authored CR-Q-1 … CR-Q-9 with CR-Q-1 and CR-Q-2 merged renders rows CR-Q-3 … CR-Q-6 in a room for four", async () => {
     await mountApp({ queue: board(NINE) });
     expectFocused040();
 
     expect(rowCrs("1")).toEqual(NINE_EXPECTED_ROWS);
-    expect(rowEls("1").length).toBe(DEFAULT_ROWS);
+    expect(rowEls("1").length).toBe(ROOM_ROWS);
     // The trim is a WINDOW on the queue, not a filter that happened to keep
-    // five: the two behind it exist and are simply not drawn.
+    // four: the three behind it exist and are simply not drawn.
     expect(NINE_SCHEDULED).toBe(7);
+    expect(rowCrs("1")).not.toContain("CR-Q-7");
     expect(rowCrs("1")).not.toContain("CR-Q-8");
     expect(rowCrs("1")).not.toContain("CR-Q-9");
   });
@@ -760,8 +767,8 @@ describe("CR-CRU-096 §S5/AC10 — the rows are the top of the scheduled queue, 
 
 // ── §S5/AC11 — an ACTIVE CR is always shown ────────────────────────────────
 
-describe("CR-CRU-096 §S5/AC11 — an IN_PROGRESS CR is present even when it falls outside the top five", () => {
-  test("activating the LAST scheduled CR still renders it, with the ember class its status already earns", async () => {
+describe("an IN_PROGRESS CR is present even when it falls outside the rows the room holds", () => {
+  test("activating the LAST scheduled CR still renders it, with the ember class its status already earns, in place of one scheduled row", async () => {
     await mountApp({ queue: board(NINE_LAST_ACTIVE) });
     expectFocused040();
 
@@ -782,21 +789,12 @@ describe("CR-CRU-096 §S5/AC11 — an IN_PROGRESS CR is present even when it fal
     expect(active.getAttribute("data-status")).toBe("IN_PROGRESS");
     expect(active.className).toContain("in_progress");
 
-    // AC11a — the runner EXTENDS the list; it never DISPLACES a scheduled row
-    // (ruled 2026-09-02: displacing would hide scheduled work to show running
-    // work AND break the pointer's arithmetic, `actionable total − actionable
-    // rows shown`, while extending keeps the published order strictly intact
-    // and is bounded by the track count, a track running one CR at a time).
-    // So the render is the five scheduled rows AC10 publishes PLUS the runner.
-    // Asserted FIRST because it is the one thing today's untrimmed render
-    // cannot satisfy: the guarantee above passes vacuously while all nine
-    // members are drawn.
-    expect(crs.length).toBe(DEFAULT_ROWS + 1);
-
-    // NOT DISPLACED: every one of AC10's five scheduled rows is still drawn,
-    // in the published order, with the runner the only addition.
-    for (const cr of NINE_EXPECTED_ROWS) expect(crs).toContain(cr);
-    expect(crs.filter((cr) => cr !== "CR-Q-9")).toEqual(NINE_EXPECTED_ROWS);
+    // In a bounded room a running row USES room: it is drawn first and the
+    // scheduled rows are dealt into what is left, so the box holds the room's
+    // four rows — the runner and the top three scheduled, in published order.
+    expect(crs.length).toBe(ROOM_ROWS);
+    expect(crs.filter((cr) => cr !== "CR-Q-9")).toEqual(NINE_EXPECTED_ROWS.slice(0, ROOM_ROWS - 1));
+    expect(crs).not.toContain(NINE_EXPECTED_ROWS[ROOM_ROWS - 1]);
     // Merged stay rolled up, and nothing beyond the window sneaks in with it.
     expect(rowStatuses("1")).not.toContain("COMPLETED");
     expect(crs).not.toContain("CR-Q-1");
@@ -807,6 +805,8 @@ describe("CR-CRU-096 §S5/AC11 — an IN_PROGRESS CR is present even when it fal
     // no fixture here carries a lifecycle, so PENDING is actionable.
     const pendingShown = rowStatuses("1").filter((s) => s === "PENDING").length;
     expect(moreCount("1")).toBe(NINE_LAST_ACTIVE_ACTIONABLE - pendingShown);
+    // The runner took a scheduled row's room, so the pointer counts it: 6 − 3.
+    expect(moreCount("1")).toBe(3);
   });
 });
 
@@ -854,7 +854,7 @@ describe("CR-CRU-096 §S4/AC13b — `deps` renders on a PENDING row only", () =>
 // ── §S5/AC16 — the `+N more` POINTER ───────────────────────────────────────
 
 describe("CR-CRU-096 §S5/AC16 — `+N more` states the true remainder, and is absent when none remains", () => {
-  test("seven scheduled and five shown renders `+2 more`, after the last row and inside the box", async () => {
+  test("seven scheduled and four shown renders `+3 more`, after the last row and inside the box", async () => {
     await mountApp({ queue: board(NINE) });
     expectFocused040();
 
@@ -862,10 +862,10 @@ describe("CR-CRU-096 §S5/AC16 — `+N more` states the true remainder, and is a
     const text = norm(pointer.textContent);
 
     // The TRUE remainder — scheduled minus shown, not membership minus shown
-    // (which would be 4 here, counting the two merged) and not a page size.
-    expect(moreCount("1")).toBe(NINE_SCHEDULED - DEFAULT_ROWS);
-    expect(moreCount("1")).toBe(2);
-    expect(text).toMatch(/^\+\s*2\b/);
+    // (which would be 5 here, counting the two merged) and not a page size.
+    expect(moreCount("1")).toBe(NINE_SCHEDULED - ROOM_ROWS);
+    expect(moreCount("1")).toBe(3);
+    expect(text).toMatch(/^\+\s*3\b/);
     expect(text.toLowerCase()).toContain("more");
     // §S5.4 — it points AT the detail surface: `+N more — see the table
     // below`, which is also the artifact's own string.
@@ -879,7 +879,7 @@ describe("CR-CRU-096 §S5/AC16 — `+N more` states the true remainder, and is a
     expect(order.indexOf(pointer)).toBeGreaterThan(order.indexOf(lastRow));
   });
 
-  test("no pointer renders when every scheduled CR is shown — under the roll-up, and at the five-row boundary", async () => {
+  test("no pointer renders when every scheduled CR is shown — under the roll-up, and at the room's boundary", async () => {
     // Three scheduled behind two merged: fewer rows than the window, so
     // nothing is withheld and there is nothing to point at.
     await mountApp({ queue: board(THREE_SCHEDULED) });
@@ -887,12 +887,12 @@ describe("CR-CRU-096 §S5/AC16 — `+N more` states the true remainder, and is a
     expect(rowCrs("1")).toEqual(THREE_SCHEDULED_ROWS);
     expect(moreEl("1")).toBeNull();
 
-    // The BOUNDARY: exactly five scheduled, exactly five shown, no remainder.
-    // A pointer reading `+0 more` is the defect this half exists to forbid.
-    await mountApp({ queue: board(EXACTLY_FIVE) });
+    // The BOUNDARY: exactly as many scheduled as the room holds, all shown, no
+    // remainder. A pointer reading `+0 more` is the defect this half forbids.
+    await mountApp({ queue: board(EXACTLY_ROOM) });
     expectFocused040();
-    expect(rowEls("1").length).toBe(DEFAULT_ROWS);
-    expect(rowCrs("1")).toEqual(EXACTLY_FIVE.map((e) => e.cr));
+    expect(rowEls("1").length).toBe(ROOM_ROWS);
+    expect(rowCrs("1")).toEqual(EXACTLY_ROOM.map((e) => e.cr));
     expect(moreEl("1")).toBeNull();
     expect(norm(waveEl("1").textContent)).not.toContain("more");
   });
@@ -924,14 +924,14 @@ describe("CR-CRU-096 §S5/AC16 — `+N more` states the true remainder, and is a
     await settle();
     expect(all('[data-selected="true"]').length).toBe(before);
     expect(window.location.pathname).toContain("/roadmap");
-    expect(moreCount("1")).toBe(2);
+    expect(moreCount("1")).toBe(3);
   });
 });
 
 // ── §S5/AC17 — no scroll container; the box grows with the rows SHOWN ──────
 
 describe("CR-CRU-096 §S5/AC17 — no scroll container inside the wave, and the rows shown do not track membership", () => {
-  test("a 29-member wave draws five rows and a 3-scheduled wave draws three — and neither the box, the column, nor a row scrolls or clips", async () => {
+  test("a 29-member wave draws the four rows its room holds and a 3-scheduled wave draws three — and neither the box, the column, nor a row scrolls or clips", async () => {
     await mountApp({ queue: board(TWENTY_NINE) });
     expectFocused040();
 
@@ -957,11 +957,11 @@ describe("CR-CRU-096 §S5/AC17 — no scroll container inside the wave, and the 
     // Chromium suite's (AC27, cycle 313), where a real engine exists to
     // measure it; asserting a pixel here would be fabricating one.
     expect(waveEl("1").getAttribute("data-cr-count")).toBe(String(TWENTY_NINE_SIZE));
-    expect(TWENTY_NINE_SCHEDULED).toBeGreaterThan(DEFAULT_ROWS);
-    expect(rowEls("1").length).toBe(DEFAULT_ROWS);
+    expect(TWENTY_NINE_SCHEDULED).toBeGreaterThan(ROOM_ROWS);
+    expect(rowEls("1").length).toBe(ROOM_ROWS);
 
-    // The rows shown are a function of the QUEUE, not of membership: 29
-    // members show five, five members with three scheduled show three.
+    // The rows shown are a function of the QUEUE and the room, not of
+    // membership: 29 members show four, five with three scheduled show three.
     await mountApp({ queue: board(THREE_SCHEDULED) });
     expectFocused040();
     expect(waveEl("1").getAttribute("data-cr-count")).toBe(String(THREE_SCHEDULED.length));
@@ -973,7 +973,7 @@ describe("CR-CRU-096 §S5/AC17 — no scroll container inside the wave, and the 
 // ── §S5/AC18 — the trim arrives with NO paging machinery ───────────────────
 
 describe("CR-CRU-096 §S5/AC18 — no `data-window-*` attribute and no `◀ earlier` / `later ▶` tag in zone 2", () => {
-  test("a 29-member wave is trimmed to five rows and a static pointer — with no window attribute and no pager tag anywhere in the zone", async () => {
+  test("a 29-member wave is trimmed to the rows its room holds and a static pointer — with no window attribute and no pager tag anywhere in the zone", async () => {
     await mountApp({ queue: board(TWENTY_NINE) });
     expectFocused040();
 
@@ -1001,8 +1001,8 @@ describe("CR-CRU-096 §S5/AC18 — no `data-window-*` attribute and no `◀ earl
     // solved with a window and a pager, and the one §S5 forbids solving that
     // way ("Paging, not scrolling" governs the release STRIP; the wave's
     // remainder is summarised, and the table is its detail surface).
-    expect(rowEls("1").length).toBe(DEFAULT_ROWS);
-    expect(moreCount("1")).toBe(TWENTY_NINE_SCHEDULED - DEFAULT_ROWS);
+    expect(rowEls("1").length).toBe(ROOM_ROWS);
+    expect(moreCount("1")).toBe(TWENTY_NINE_SCHEDULED - ROOM_ROWS);
   });
 });
 
@@ -1048,9 +1048,9 @@ describe("CR-CRU-096 AC28 — `roadmap-node`, `data-cr` and `data-status` surviv
       // in it, not beside it.
       expect(waveEl("1").contains(row)).toBe(true);
     }
-    expect(rows.length).toBe(DEFAULT_ROWS);
+    expect(rows.length).toBe(ROOM_ROWS);
     // The pointer is not counted as a node by `box.getByTestId("roadmap-node")`.
-    expect(waveEl("1").querySelectorAll('[data-testid="roadmap-node"]').length).toBe(DEFAULT_ROWS);
+    expect(waveEl("1").querySelectorAll('[data-testid="roadmap-node"]').length).toBe(ROOM_ROWS);
   });
 });
 
@@ -1064,7 +1064,7 @@ describe("CR-CRU-096 AC28 — `roadmap-node`, `data-cr` and `data-status` surviv
 // stays C1's; this is one wave, sized so the two facts cannot be confused.
 
 describe("CR-CRU-096 AC3 (non-regression) — the trim does not change the count the header states", () => {
-  test("a 29-member wave showing five rows still renders 29", async () => {
+  test("a 29-member wave showing the four rows its room holds still renders 29", async () => {
     await mountApp({ queue: board(TWENTY_NINE) });
     expectFocused040();
 
@@ -1072,8 +1072,8 @@ describe("CR-CRU-096 AC3 (non-regression) — the trim does not change the count
     expect(waveEl("1").getAttribute("data-cr-count")).toBe("29");
 
     // Non-vacuity: the count is none of the numbers the trim produces.
-    expect(rowEls("1").length).toBe(DEFAULT_ROWS);
-    expect(countText("1")).not.toBe(String(DEFAULT_ROWS));
+    expect(rowEls("1").length).toBe(ROOM_ROWS);
+    expect(countText("1")).not.toBe(String(ROOM_ROWS));
     expect(countText("1")).not.toBe(String(TWENTY_NINE_SCHEDULED));
     expect(countText("1")).not.toBe(String(TWENTY_NINE_MERGED));
     expect(norm(headerEl("1").textContent)).toContain("29");

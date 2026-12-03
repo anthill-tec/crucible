@@ -68,6 +68,7 @@ import { fileURLToPath } from "node:url";
 import type { Server } from "bun";
 import type { Browser, Page } from "@playwright/test";
 import * as AppLogic from "../../public/app-logic.mjs";
+import { GENEROUS_WAVE_ROOM, roomForRows, waveRoomRect, type WaveRoomLayout } from "../helpers/wave-room";
 
 // ── CR-CRU-109 §S1/AC8 — the DISPLAY CAP, read from its ONE definition ─────
 //
@@ -477,7 +478,8 @@ const scheduledMembers = (
     track: MEASURED_TRACK,
   }));
 
-/** Wave `H1` holds 29 and draws 5; wave `H2` holds 10 and draws 5. The two
+/** Wave `H1` holds 29 and wave `H2` holds 10; each draws the five rows its
+ *  measured room (`FIVE_ROW_ROOM`) holds. The two
  *  shipped members ride along so zone 1 still has its tags to draw. */
 const HEIGHT_QUEUE: QueueFixture[] = [
   ...QUEUE.slice(0, 2),
@@ -494,10 +496,9 @@ const HEIGHT_QUEUE: QueueFixture[] = [
  *  the board states both sides of §S4 at once: `H2` marked, `H1` not.
  *
  *  It is a SEPARATE board rather than a runner added to `HEIGHT_QUEUE` because
- *  a runner is ADDITIVE to the drawn rows (CR-CRU-096 AC11a — it extends the
- *  trimmed five, never displaces one), so giving the height board a runner
- *  would move every row count, box height and `+N more` remainder the ten
- *  geometry tests around it measure. */
+ *  a runner is drawn first and USES the box's measured room (it takes a
+ *  scheduled row's place), so giving the height board a runner would move the
+ *  rows and the `+N more` remainder the ten geometry tests around it measure. */
 const ACTIVE_QUEUE: QueueFixture[] = HEIGHT_QUEUE.map((entry) =>
   entry.cr === "CR-H-Q01" ? ({ ...entry, status: "IN_PROGRESS" as QueueStatus }) : entry,
 );
@@ -809,13 +810,23 @@ function stubRect(left: number, width: number): DOMRect {
  *  `stripWindowSize` returns 0 deliberately, never a fallback constant). Only
  *  the track and the ruler are answered, and with the real 132px pitch, so the
  *  captured markup is the window a real 1200px track would hold. */
-function installLayout(): void {
+/** The MEASURED room a wave box deals its rows into, by default: five unlaned
+ *  rows, the approved artifact's own figure — now a room the harness gives
+ *  the box rather than a fixed cap the logic holds. Every geometry board here
+ *  was sized against five drawn rows, so this keeps them what they measured. */
+const ROOM_ROWS = 5;
+const FIVE_ROW_ROOM: WaveRoomLayout = roomForRows(ROOM_ROWS);
+
+function installLayout(room: WaveRoomLayout): void {
   // `Element.prototype` is a happy-dom global with no declared mutable
   // `getBoundingClientRect` slot; the cast names the one member being patched.
   const proto = globalThis.Element.prototype as unknown as {
     getBoundingClientRect: (this: Element) => DOMRect;
   };
   proto.getBoundingClientRect = function measured(this: Element): DOMRect {
+    // Zone 2's room and pitches: the box deals what this room holds.
+    const zone2 = waveRoomRect(this, room);
+    if (zone2 !== null) return zone2;
     const testid = this.getAttribute("data-testid") ?? "";
     if (testid === "roadmap-strip-track") return stubRect(0, TRACK_W);
     if (testid === "roadmap-strip-ruler") return stubRect(0, PITCH);
@@ -832,6 +843,8 @@ interface CaptureOpts {
    *  than a promise. */
   appJs?: string;
   logicPath?: string;
+  /** The measured room zone 2's boxes deal into; five unlaned rows by default. */
+  room?: WaveRoomLayout;
 }
 
 let cacheBust = 0;
@@ -847,7 +860,7 @@ async function captureZones(opts: CaptureOpts = {}): Promise<string> {
     if (GlobalRegistrator.isRegistered) await GlobalRegistrator.unregister();
     await GlobalRegistrator.register({ url: `http://localhost/p/${key}/roadmap` });
     document.body.innerHTML = '<div id="app"></div>';
-    installLayout();
+    installLayout(opts.room ?? FIVE_ROW_ROOM);
 
     const okResponse = (body: unknown): Response => {
       // A minimal stand-in for the two members app.js reads off a Response.
@@ -1066,7 +1079,13 @@ beforeAll(async () => {
     proposals: STACKED_DEPS_PROPOSALS,
     queue: STACKED_DEPS_QUEUE,
   });
-  lanedZones = await captureZones({ proposals: LANED_PROPOSALS, queue: LANED_QUEUE });
+  // A laned box pays its lanes' chrome, so its board gets a room every lane's
+  // rows fit in: the lane geometry is the subject there, not the deal.
+  lanedZones = await captureZones({
+    proposals: LANED_PROPOSALS,
+    queue: LANED_QUEUE,
+    room: GENEROUS_WAVE_ROOM,
+  });
   oneLaneZones = await captureZones({ proposals: BARE_DEPS_PROPOSALS, queue: ONE_LANE_QUEUE });
   noTrackWaveZones = await captureZones({
     proposals: BARE_DEPS_PROPOSALS,
@@ -3516,7 +3535,9 @@ describe("CR-CRU-096 AC17 — no scroll container inside the wave, and height co
 
     expect(measured.length).toBe(2);
     expect(measured.map((box) => box.membership)).toEqual([29, 10]);
-    expect(measured.map((box) => box.rowCrs.length)).toEqual([5, 5]);
+    // Each box draws the rows its measured room holds — the same room, so the
+    // same count — never a count that tracks membership.
+    expect(measured.map((box) => box.rowCrs.length)).toEqual([ROOM_ROWS, ROOM_ROWS]);
 
     for (const box of measured) {
       const rowH = box.rowHeights[0]!;
@@ -3600,7 +3621,7 @@ describe("CR-CRU-096 AC17 — no scroll container inside the wave, and height co
     );
 
     // Premise: same members, same row height, one trimmed to five and one not.
-    expect(trimmed.rows).toBe(5);
+    expect(trimmed.rows).toBe(ROOM_ROWS);
     expect(untrimmed.rows).toBe(29);
     expect(untrimmed.rowH).toBeCloseTo(trimmed.rowH, 1);
 

@@ -60,6 +60,7 @@
 //     loudly, and they are the ACs CR-CRU-079 will build on.
 import { describe, test, expect, afterEach } from "bun:test";
 import { settleDom } from "../helpers/dom-settle";
+import { waveRoomRect } from "../helpers/wave-room";
 import { mountUi, SHORT_POLL, unmountUi, waitForPollTick, type UiIntervals } from "../helpers/ui-mount";
 
 // ── Fixtures ───────────────────────────────────────────────────────────────
@@ -285,6 +286,9 @@ function installLayout(): void {
     getBoundingClientRect: (this: Element) => DOMRect;
   };
   proto.getBoundingClientRect = function measured(this: Element): DOMRect {
+    // Zone 2's room and pitches: a room no board here fills.
+    const zone2 = waveRoomRect(this);
+    if (zone2 !== null) return zone2;
     const testid = this.getAttribute("data-testid") ?? "";
     if (testid === "roadmap-strip") {
       return rect(0, TRACK_LEFT + layout.track + TAG_SLOT + TERMINAL_W);

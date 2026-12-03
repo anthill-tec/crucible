@@ -343,6 +343,16 @@ Releases before 0.3.0 are described only on GitHub Releases.
   is given one. The table's `track` column shows in such a project too, for any release that declares a track.
   A project declaring one track or none is unchanged.
 
+- **A wave box draws as many CRs as its room holds.** On the roadmap, a wave box used to draw at most
+  five scheduled CRs. It now draws as many as fit its room, which is a share of the viewport's height
+  (`40dvh`). The box re-deals when the window is resized. Every track's head of queue is drawn first, and
+  the remaining rows are dealt evenly across the lanes, so no lane goes without its next CR. A running CR
+  is still always drawn, but it now takes a scheduled row's room instead of extending the list. The
+  `+N more — see the table below` pointer counts what the room left out. The dashed divider under a
+  lane's label now spans the label instead of the whole lane, and in a lane taller than its label the
+  track name now sits at the lane's top instead of its middle. Wave boxes that wrap onto more than one
+  line each take the whole room, so together they can exceed it.
+
 - **A rust tier verb runs the tests its kind names.** The rust client's `unit` now runs the lib, bin and
   proc-macro tests (`-E "kind(lib) | kind(bin) | kind(proc-macro)"`), and `integration` only the `tests/`
   targets (`-E "kind(test)"`), instead of `--lib` and `--tests`. A declared `[profile.unit]` or
