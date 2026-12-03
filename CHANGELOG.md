@@ -398,6 +398,10 @@ Releases before 0.3.0 are described only on GitHub Releases.
   first. A heartbeat does not move an agent in this order. The project list, the open-run list and
   the stale-run sweep also keep a fixed order now when two rows share a millisecond: the order they
   were written in.
+- **The go client's `regression --coverage` help now says coverage is opt-in.** It opens with the
+  sentence every other client's does: without the switch the whole suite runs coverage-free, and no
+  coverage is measured or filed. Its own wording about the merged coverprofile follows. What the
+  switch does is unchanged.
 
 ### Stack declaration changes
 

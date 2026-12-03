@@ -2,7 +2,7 @@
 the switch is declared once for the fleet, and a coverage-only flag given
 without it is refused.
 
-  * The help — bun's, python's and arduino's `regression --help` document
+  * The help — bun's, python's, arduino's and go's `regression --help` document
     `--coverage` with one shared sentence, which says the run is
     coverage-free without it; each still names its own stack's coverage tool.
 
@@ -72,6 +72,7 @@ HELP_CLIENTS = (
     ("bun-crucible.py", "lcov"),
     ("python-crucible.py", "coverage.py"),
     ("arduino-crucible.py", "lcov"),
+    ("go-crucible.py", "coverprofile"),
 )
 
 # The recording stand-in for the project's python interpreter. Every launch
@@ -213,7 +214,7 @@ def _coverage_free_clause(help_text):
 
 
 class RegressionCoverageHelpIsOneSharedSentenceTest(unittest.TestCase):
-    """bun's, python's and arduino's `regression --help` list `--coverage`
+    """Each `HELP_CLIENTS` client's `regression --help` lists `--coverage`
     with the fleet's one sentence."""
 
     @classmethod
@@ -237,7 +238,7 @@ class RegressionCoverageHelpIsOneSharedSentenceTest(unittest.TestCase):
                     f"{client}'s --coverage help says what the run is without "
                     f"it; help={text!r}")
 
-    def test_bun_python_and_arduino_regression_share_one_coverage_sentence(self):
+    def test_every_listed_clients_regression_shares_one_coverage_sentence(self):
         clauses = {client: _coverage_free_clause(self.helps[client][1])
                    for client, _ in HELP_CLIENTS}
         self.assertNotIn(
@@ -246,7 +247,7 @@ class RegressionCoverageHelpIsOneSharedSentenceTest(unittest.TestCase):
             f"helps={ {c: self.helps[c][1] for c, _ in HELP_CLIENTS}!r}")
         self.assertEqual(
             len(set(clauses.values())), 1,
-            f"the three clients state the coverage-free sentence identically, "
+            f"every listed client states the coverage-free sentence identically, "
             f"from one shared declaration; clauses={clauses!r}")
 
     def test_guard_each_regression_coverage_help_names_its_stacks_coverage_tool(self):

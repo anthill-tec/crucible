@@ -246,6 +246,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-282](CR-CRU-282-a-second-cr-is-refused-while-one-is-open-on-its-track.md) | a second CR is refused while one is open on its lane | feature | COMPLETED | — | 9 (0.5.0) |
 | [CR-CRU-249](CR-CRU-249-an-eda-projects-ngspice-decks-run-as-integration-entries-against-declared-bounds.md) | an EDA project's ngspice decks run as integration entries against declared bounds | feature | COMPLETED | 278, 279, 248 | 9 (0.5.0) |
 | [CR-CRU-284](CR-CRU-284-a-wave-box-draws-as-many-crs-as-it-has-room-for.md) | a wave box draws as many CRs as it has room for, in every lane | patch | COMPLETED | 085, 096 | 9 (0.5.0) |
+| [CR-CRU-285](CR-CRU-285-the-go-clients-coverage-help-says-coverage-is-opt-in.md) | the go client's coverage help says coverage is opt-in, like every other client's | fix | COMPLETED | 247 | 9 (0.5.0) |
 
 ## Deferred — post-0.2.0
 
