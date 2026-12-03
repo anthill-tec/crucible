@@ -8062,11 +8062,12 @@ export class Store {
    * an open plan of ANOTHER cr on the same `planLane`, in any wave, queued or
    * not, the lowest plan id first. `undefined` when the lane is free. The
    * requested cr's own open plan never counts, so a re-file is left to
-   * `filePlan`'s refusal.
+   * `filePlan`'s refusal. With no `cr`, every open plan on the lane counts:
+   * the `next` route asks before it knows its target.
    */
   openLaneHolder(
     projectKey: string,
-    cr: string,
+    cr: string | undefined,
     track: string | undefined,
   ): { cr: string; planId: number; lane: string | null } | undefined {
     const multiTrack = this.isMultiTrack(projectKey);

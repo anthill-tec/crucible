@@ -693,21 +693,15 @@ The wave guard answers first: a plan for a CR in another wave while a wave holds
 still refused 400 `already-active`, and one whose earlier wave is unfinished 400
 `out-of-order`. Re-filing a CR whose own plan is open is refused 400, as before.
 
-**`next` and this refusal can disagree.** `next` can answer `NEXT` for a CR whose plan the
-board then refuses 409 `in-flight`. The two look at different things:
-
-- **Which lane.** The refusal places a plan on the lane of the plan's own track
-  (`$WORKFLOW_ROLE` at `plan-file`). `next` places a CR on the lane of its queue entry's
-  track. A CR queued on `track-1` but filed with `WORKFLOW_ROLE=mainline` holds the Mainline
-  lane for the refusal and `track-1` for `next`.
-- **Which plans.** The refusal counts every open plan. `next` only sees the queue's current
-  release and wave, so an open plan for a CR outside the queue, or in another release, holds
-  the lane without holding `next`.
-- **Trackless CRs.** `next --track <track>` skips queue entries with no track, so a trackless
-  CR's open plan does not hold `next --track`, but it still holds the lane.
-
-When this happens, the refusal names the CR and the plan that hold the lane (`openCr`,
-`openPlanId`), and its help names how to free the lane.
+**`next` and this refusal agree.** `next`'s `in-flight` names the CR whose open plan holds
+the lane, by the refusal's own rule. The lane `next` asks about is its `--track` value, or no
+track; a Solo project has one lane. Every open plan counts, in any wave or release, queued or
+not, and the lane is the plan's own track, not its queue entry's. So `next` answers `HOLD`
+with `in-flight` exactly when the lane refusal (409 `in-flight`) would refuse the plan it
+names. The wave guard answers first and is not what `next` reports: where it refuses
+(`already-active`, `out-of-order`), filing that plan is refused 400 with its code instead. A
+queue entry that reads `IN_PROGRESS` holds nothing by itself: its plan holds only the lane it
+was filed on.
 
 ## Telling Crucible a release shipped
 

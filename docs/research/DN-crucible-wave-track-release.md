@@ -128,8 +128,8 @@ happened to the work, `lifecycle` says whether the work is still wanted, and nei
 other. A `VOID` or `SUPERSEDED` CR keeps its derived status, so **any consumer keyed on `status`
 alone will offer abandoned work as live** — the trap CR-CRU-092's gap analysis caught before RED.
 
-**`HOLD` always names a cause**, one of: `in-flight` (the lane already holds an `IN_PROGRESS`
-entry — evaluated first, since an occupied lane holds everything behind it) · `dependency` (a
+**`HOLD` always names a cause**, one of: `in-flight` (another CR has an open plan on the lane —
+evaluated first, since an occupied lane holds everything behind it) · `dependency` (a
 `dependsOn` CR is unmerged and still alive — waiting resolves it) · `dead-dependency` (a
 `dependsOn` CR is `VOID`/`SUPERSEDED` — waiting NEVER resolves it; the roadmap must be re-pointed)
 · `unknown-dependency` (a `dependsOn` CR the queue does not hold — reported, never rejected).

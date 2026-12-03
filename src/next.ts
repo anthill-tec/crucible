@@ -49,6 +49,12 @@ export interface NextScope {
   track?: string | undefined;
   release?: string | undefined;
   wave?: string | undefined;
+  /**
+   * The open plan holding the lane asked about, read by the route through the
+   * plan guard's own rule (`Store.openLaneHolder`); absent when the lane is
+   * free. Only its `cr` is read.
+   */
+  holder?: { cr: string } | undefined;
 }
 
 export interface NextResult {
@@ -68,7 +74,7 @@ export interface NextResult {
  * (`declaredTracks`), handed in rather than derived here.
  */
 export function resolveNext(entries: readonly QueueEntry[], tracks: readonly string[], scope: NextScope): NextResult {
-  const { track, release, wave } = scope;
+  const { track, release, wave, holder } = scope;
   const wanted = canonicalTrack(track);
 
   // §S3 — track scoping is required only when the DATA justifies it; with more
@@ -133,7 +139,7 @@ export function resolveNext(entries: readonly QueueEntry[], tracks: readonly str
   }
 
   const targetFields = laneFieldsOf(release, resolvedWave, resolvedTrack, target);
-  const { trigger, warnings: triggerWarnings } = nextTrigger(target, lane, entries);
+  const { trigger, warnings: triggerWarnings } = nextTrigger(target, holder, entries);
   warnings.push(...triggerWarnings);
   if (trigger === null) {
     return answer(nextAnswer(target, targetFields, announced));
@@ -192,16 +198,16 @@ function deadEntries(rows: readonly QueueEntry[]): Array<{ cr: string; state: st
 /**
  * §S2 (PURE) — the ONE cause holding `target`, or null. Evaluated in the fixed
  * order: in-flight, dead-dependency, dependency, unknown-dependency.
- * Occupancy is scoped to the LANE; dependencies resolve across the WHOLE queue.
+ * Occupancy is the lane's open-plan holder, handed in; a queue entry's status
+ * never holds the lane by itself. Dependencies resolve across the WHOLE queue.
  */
 function nextTrigger(
   target: QueueEntry,
-  lane: readonly QueueEntry[],
+  holder: { cr: string } | undefined,
   entries: readonly QueueEntry[],
 ): { trigger: NextTrigger | null; warnings: NextWarning[] } {
-  const running = lane.find((e) => e.status === "IN_PROGRESS");
-  if (running !== undefined) {
-    return { trigger: { kind: "in-flight", cr: running.cr }, warnings: [] };
+  if (holder !== undefined) {
+    return { trigger: { kind: "in-flight", cr: holder.cr }, warnings: [] };
   }
 
   const byCr = new Map<string, QueueEntry>();

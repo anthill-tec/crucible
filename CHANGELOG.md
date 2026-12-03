@@ -318,6 +318,13 @@ Releases before 0.3.0 are described only on GitHub Releases.
   400. `already-active`'s help no longer suggests filing another CR of the active wave in a Solo
   project; in a multi-track project it suggests another track. This replaces CR-CRU-116's rule that
   one active wave, never one open plan, is the limit.
+- **`next` and the lane guard agree.** `next`'s `in-flight` `HOLD` now names the CR whose open plan holds
+  the lane asked about (the `--track` value, or no track), by the guard's own rule: every open plan counts
+  by its own track, in any wave or release, queued or not. `next` holds exactly when the lane refusal (409
+  `in-flight`) would refuse `plan-file` for the CR it names. The wave guard answers first and is not what `next`
+  reports: where it refuses (`already-active`, `out-of-order`), `plan-file` is refused 400 instead. A queue entry reading `IN_PROGRESS` no longer holds `next` by
+  itself, so a CR whose plan sits on another lane leaves this one free. `next`'s target, its `DRAINED`
+  reasons, its scopes and its multi-track `needs: [track]` refusal are unchanged.
 - **A trackless plan's roadmap lane reads `no track`.** The roadmap's lane badge for an open plan
   filed with no track read `undefined ▶`; it now reads `no track ▶`, with the cycle position after it
   as before. A tracked plan's badge is unchanged.
