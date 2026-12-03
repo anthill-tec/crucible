@@ -25,19 +25,27 @@ client's `status` help off its built parser.
 
 | contract | measured | coverage today |
 |---|---|---|
-| a filing verb's envelope echoes the cycle the **board** attached its run to | every test-filing verb echoes it. **7 do not:** `lint` on bun, rust, mvn, python, arduino and go, and eda's `pre-merge-gate` | bun only (`test_bun_crucible_toon_envelope.py:602`) |
+| a filing verb's envelope echoes the cycle the **board** attached its run to | every test-filing verb echoes it. **13 do not:** `lint` on bun, rust, mvn, python, arduino and go; eda's `pre-merge-gate`; and six compile-record verbs (rust `clippy` and `workspace-clippy`, mvn `compile`, go `check`, eda `check` and `drc`) | bun only (`test_bun_crucible_toon_envelope.py:602`) |
 | a gated run never removes an identity it did not create | holds for all 77: told the agent already existed, no verb unregistered it | the shared unit tests and bun's lifecycle test |
 | a gated run removes the identity it created | the six gated clients do; eda's seven run verbs and rust's `docker-e2e-gate` open no gated identity by design | same as above |
 | the `status`/`plans` help | all 7 name the open plans, `filed` and `--format`, but print **3 different texts** | none |
 | a client never registers a project | against a board answering "unknown project" everywhere, no verb of any client posted `/api/v2/projects` | arduino only, against a known key (`clients-python-arduino-crucible.test.ts:1162`) |
 
-The two defects:
+The defects:
 
 - **`lint`.** The shared `run_lint` emits its envelope with `ops.context(project_dir, agent_id=…)`
   (`clients/_crucible_lint.py:259-263`) and never reads the cycle the board answered. A lint filed under a cycle
   therefore states none.
 - **eda's gate.** It hands `gate_regression` a fixed `_axi_context(project_dir, agent_id=agent)`
   (`clients/eda-crucible.py:2990`). Every other client's gate states the cycle the board answered.
+- **Six compile-record verbs.** rust `clippy` and `workspace-clippy`, mvn `compile`, go `check`, eda `check` and
+  `drc` each post one `/api/v2/runs/compile` ingest. The board answers it with the cycle, and the envelope states
+  none, on both a passing and a failing drive.
+
+*Amended before GREEN, 2026-12-03.* The gap analysis counted 7 echo defects, because it judged a verb to have filed
+by the envelope's `events` list. RED's test judges it by the board's ingest log, which is AC1's wording, and found the
+six compile-record verbs above as well (their `events` is `[]`). The gap probe's own rows show the same thing. The user
+ruled all 13 are in AC1.
 
 The `status` help comes in three texts:
 
@@ -50,7 +58,8 @@ The `status` help comes in three texts:
 ## User rulings (2026-12-03)
 
 - **R1 — the echo:** tested over all 77 filing verbs, folded into the events census's existing drives (no new drive).
-  The 7 defects are fixed in this CR: `lint` in the shared module, and eda's gate.
+  The defects are fixed in this CR: `lint` in the shared module, and eda's gate. *Amended before GREEN:* the six
+  compile-record verbs RED found are fixed too (the user's ruling, 2026-12-03).
 - **R2 — ownership:**
   - **Safety:** tested over all 77, folded into the census's existing drives. Those drives already tell the client
     its agent is registered; the board's heartbeat answer now agrees.
@@ -113,7 +122,8 @@ parser for both `status` and `plans`.
 
 - **AC1:** for every filing verb of every client, a drive that filed states the board-answered cycle id as
   `context.cycleId`, and a drive that filed nothing states none. This includes `lint` on all six clients that have
-  it, and eda's `pre-merge-gate`. (§S1)
+  it, eda's `pre-merge-gate`, and rust `clippy` and `workspace-clippy`, mvn `compile`, go `check`, eda `check` and
+  `drc`. (§S1)
 - **AC2:** for every filing verb of every client, told its agent already exists, no drive posts
   `/api/v2/agents/unregister`. (§S2)
 - **AC3:** for every gated client, a `test` run whose heartbeat created the agent posts exactly one silent unregister
@@ -135,7 +145,7 @@ parser for both `status` and `plans`.
 
 - the census additions (§S1 and §S2) ride its existing drives;
 - §S3 and §S5 add 6 and 7 short drives;
-- the two fixes are a line each;
+- the fixes are small: a context line each in the shared lint module, eda's gate and the six compile-record verbs;
 - the shared help repeats CR-286's pattern.
 
 `_crucible_axi.py` grows by about 6 lines against its recorded size debt.
