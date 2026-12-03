@@ -399,11 +399,11 @@ Releases before 0.3.0 are described only on GitHub Releases.
 - **A gate refused before its suites ran records no outcome.** A `pre-merge-gate` refused before any of its suites
   ran posted a `pre-merge-gate` milestone with `outcome: fail` and no counts, and so turned `cr-close`'s verdict
   red. That happened when python, rust and go found that the board decodes none of the gate's codecs, when go found
-  no usable toolchain or module, and when eda refused an interpreter, `crucible_gate` or the board's stream before
-  its suites. Such a gate now posts no milestone, and no heartbeat or unregister for one, as a raised refusal
-  already did, so `cr-close` finds no result for it. Its envelope and exit are unchanged. A gate whose step or
-  suite ran keeps its milestone: bun, mvn, arduino and eda run their suite before a board's codec refusal and
-  still post `fail`.
+  no usable toolchain or module, when bun found a non-`bun-test` target it cannot run, and when eda refused an
+  interpreter, `crucible_gate` or the board's stream before its suites. Such a gate now posts no milestone, and no
+  heartbeat or unregister for one, as a raised refusal already did, so `cr-close` finds no result for it. Its
+  envelope and exit are unchanged. A gate whose step or suite ran keeps its milestone: bun, mvn, arduino and eda run
+  their suite before a board's codec refusal and still post `fail`.
 - **A gate drive no longer hangs on the tool's own output.** `gate-run` and `gate-respond` no
   longer hang when no-mistakes prints more than 64 KiB. Its output is read once it exits, and its
   snapshot is sealed and relayed as before, whatever its size.

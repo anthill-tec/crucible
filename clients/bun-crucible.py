@@ -2022,15 +2022,15 @@ def cmd_pre_merge_gate(args):
     # cannot run is refused here too, before anything runs or is posted.
     marked = _gate_marked_script(package_dir)
     # A non-`bun-test` entry the gate cannot enumerate is refused before
-    # anything runs.
+    # anything runs, so the gate records nothing.
     hidden = _off_template_target(args, _TIER_DECLARATION_SURFACE)
     if hidden is not None:
-        return _emit_target_refused(
+        return _axi().refuse_before_suites(_emit_target_refused(
             "pre-merge-gate", project_dir, args.agent,
             f"{TARGETS_DECLARATION}.{hidden} declares a framework other than "
             f"{DEFAULT_FRAMEWORK!r} on a key that is not a `test:` script in "
             f"package.json's `scripts`, so the gate cannot run it; nothing "
-            f"was run")
+            f"was run"))
     # The gate files from its first step on (a failing tsc files a compile
     # result), so an unattributed gate is refused before that step.
     _axi().refuse_unattributed_run(
