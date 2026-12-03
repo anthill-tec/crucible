@@ -1,6 +1,6 @@
 # CR-CRU-284 — a wave box draws as many CRs as it has room for, in every lane
 
-**Status:** PENDING · filed by the user from a production 0.4.0 observation, 2026-12-01 · revised after gap analysis and
+**Status:** COMPLETED (shipped 2026-12-03 on develop) · filed by the user from a production 0.4.0 observation, 2026-12-01 · revised after gap analysis and
 user rulings (2026-12-03)
 **Type:** patch
 **Priority:** medium.
@@ -190,3 +190,24 @@ about twenty small-board suites (3), the e2e proof and the docs (1).
 - Scrolling a wave box, or any new paging affordance inside it.
 - A per-lane pointer.
 - Solving the overflow of a release whose wave boxes wrap.
+
+## Close-out (2026-12-03)
+
+Plan 297. The gap analysis found nothing bounded a wave box's height, so ruling (1) needed a room; the user kept one
+CR (re-sized 3 → 8 points), ruled the room a CSS-owned share of the viewport (`40dvh`) and a floor of one row per
+served lane, and accepted R2–R8.
+
+- **Cycle 1122 (§S2):** RED `84606ebc` (68 unit tests of the pure dealer); GREEN `54ca96ad` (`dealWaveRows`).
+- **Cycle 1123 (§S1, §S3, §S4, AC10):** RED `f3cc4c66` (the room suite, a shared box-model helper, the locked suites
+  revised); GREEN `02d033ac`, finished by a second agent after one test literal was approved; the box's own padding and
+  border count against the room. The user accepted the lane label's `align-self: start` (its divider spans the label).
+- **Cycle 1124 (§S5, AC11):** RED `8880517d` (the Chromium proof) found a live resize never re-dealt the box: one
+  render flush built zone 2 twice and the detached copy retired the live one's listeners; fix `5c9b6949` binds them on
+  attachment; docs `794543e2`.
+- **Cycle 1125, VERIFY:** APPROVE, no must-fix.
+- **Cycle 1126, FIX (user-chosen):** spec amended (`f5b94281`: §S1's height model matches the drawn layout, AC12–AC14);
+  RED `d2b4ac00`; FIX `e0cc866c` (eight probes, the exact model — the first over-counted `4L + 6` px and held back a row
+  that fit — the dealer split, zone 1's measurer bound on attachment, the NITs); CHANGELOG `f041b55f` (the label sits
+  at the top of a tall lane).
+- **Pre-merge gate (cycle 1126):** 16,534 passed, 0 failed, in 28m37s (bun 5,373, python unit 4,211, python integration
+  6,950).
