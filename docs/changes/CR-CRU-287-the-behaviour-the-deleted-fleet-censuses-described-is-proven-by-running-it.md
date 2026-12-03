@@ -118,6 +118,27 @@ parser for both `status` and `plans`.
 **Test.** For each client the fleet table yields, its `test` verb runs against a board that answers every route 404
 `unknown project`. The drive posts no `/api/v2/projects`, and the envelope is `ok: false`.
 
+### §S6 — the board's compile answer states the cycle it attached the record to
+
+*Amended after GREEN, 2026-12-03 (the user's ruling).*
+
+GREEN's own `lint --cycle 1134`, run against the dev board, came back with no cycle. The board's run-ingest, gate
+and gate-decision answers echo the cycle the stored event was attached to (`attachEcho`, `src/v2.ts:1406`). Its
+compile-ingest answer (`handleRunsCompile`, `src/v2.ts:2217-2228`) does not.
+
+So against a real board, the client fix of §S1 is inert for the twelve verbs that file a compile record: `lint` ×6,
+rust `clippy` and `workspace-clippy`, mvn `compile`, go `check`, eda `check` and `drc`. The gap analysis drove only the
+fake board, which echoes on every route, and missed it.
+
+The compile answer now carries the same echo as the run answer, off the stored event: `context.cycleId` when the record
+was attached to a cycle, and no `context` key when it was not.
+
+**Test.** A bun route test, beside the run-answer echo tests in `tests/unit/ingest-binding-attach.test.ts`, covers:
+
+- a bound agent's compile and lint posts;
+- an unbound agent's post with an explicit valid cycle;
+- a cycle-less post.
+
 ## Acceptance criteria
 
 - **AC1:** for every filing verb of every client, a drive that filed states the board-answered cycle id as
@@ -138,6 +159,9 @@ parser for both `status` and `plans`.
   - No test this CR adds or rewrites names a CR id or an AC label.
 - **AC7:** the CHANGELOG records that `lint` and eda's gate now state the cycle the board attached their run to, and
   that every client prints one `status` help.
+- **AC8:** the board's answer to `POST /api/v2/runs/compile`, for a compile or a lint record, carries
+  `context.cycleId` equal to the stored event's cycle, and no `context` key for a cycle-less record. The CHANGELOG
+  records it. (§S6, amended after GREEN)
 
 ## Estimated size
 
@@ -148,7 +172,8 @@ parser for both `status` and `plans`.
 - the fixes are small: a context line each in the shared lint module, eda's gate and the six compile-record verbs;
 - the shared help repeats CR-286's pattern.
 
-`_crucible_axi.py` grows by about 6 lines against its recorded size debt.
+`_crucible_axi.py` grows by about 6 lines against its recorded size debt (GREEN: +10). §S6 adds one board line
+and its route test, and `src/` changes, so the dev board restarts after the merge.
 
 ## Non-goals
 
