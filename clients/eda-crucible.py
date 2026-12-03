@@ -2968,7 +2968,8 @@ def cmd_pre_merge_gate(args):
     setting, preflight, gate, decks, refused = _gate_entries_setting(
         verb, args, in_scope)
     if refused is not None:
-        return refused
+        # Refused before any suite ran: the gate records nothing.
+        return _axi().refuse_before_suites(refused)
 
     def run_suite(suite):
         entry = entries[suite.target]

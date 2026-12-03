@@ -699,6 +699,28 @@ def forget_unknown_project_refusal():
     _unknown_project_help = None
 
 
+# Whether this invocation wrote a refusal in place of running before any of
+# its suites ran (`refuse_before_suites`); cleared once per verb dispatch.
+_refused_before_suites = False
+
+
+def refuse_before_suites(code):
+    """Mark this invocation refused before any of its suites ran: its refusal
+    envelope is written in place of running, so a gate stopped here records
+    nothing (`run_verb`), as a raised refusal does. Returns `code`, the
+    refusal's exit. Never for a refusal that comes after a suite ran."""
+    global _refused_before_suites
+    _refused_before_suites = True
+    return code
+
+
+def forget_refusal_before_suites():
+    """Clear the mark `refuse_before_suites` set. Called once per verb
+    dispatch (`run_verb`), so no verb inherits an earlier one's refusal."""
+    global _refused_before_suites
+    _refused_before_suites = False
+
+
 def unknown_project_warning():
     """The warning an unknown-project refusal carries: the `.env` the key was
     read from, which is where the operator corrects it."""
@@ -2738,10 +2760,12 @@ def run_verb(func, args, project_key_fn=None, ops_fn=None, project_dir_fn=None):
     A `pre-merge-gate` that RAN (it returned, pass or fail) then posts its
     one outcome milestone (`record_gate_outcome`), through the client's own
     `ops_fn()` and project dir. A gate that a hard stop refused before its
-    runner started ran nothing, so it records nothing."""
+    runner started ran nothing, so it records nothing; nor does one whose
+    client wrote its refusal before any suite ran (`refuse_before_suites`)."""
     forget_ingested_run()
     forget_unknown_project_refusal()
     forget_hermetic_leaks()
+    forget_refusal_before_suites()
     try:
         # A `--hermetic` verb is refused here, before anything runs or is
         # opened on the board, when it cannot be honoured.
@@ -2818,7 +2842,7 @@ def run_verb(func, args, project_key_fn=None, ops_fn=None, project_dir_fn=None):
             _hard_stop_context(args, project_key_fn,
                                getattr(args, "agent", None)))
     if (getattr(args, "cmd", None) == GATE_VERB and ops_fn is not None
-            and project_dir_fn is not None):
+            and project_dir_fn is not None and not _refused_before_suites):
         try:
             record_gate_outcome(args, code, project_dir_fn(args), ops_fn())
         except BoardUndeclared as refusal:

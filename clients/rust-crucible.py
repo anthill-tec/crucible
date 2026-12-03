@@ -2385,11 +2385,11 @@ def cmd_pre_merge_gate(args):
         cycle_id=getattr(args, "cycle", None),
         release=getattr(args, "release", None), context=_run_context())
     # The streamed run's checks come before the lint stage: a gate that
-    # cannot stream runs nothing.
+    # cannot stream runs nothing, and so records nothing.
     refused = _nextest_refusal(args, "pre-merge-gate", project_dir, args.profile,
                                coverage=True, gate=True)
     if refused is not None:
-        return refused
+        return _axi().refuse_before_suites(refused)
     stopped = _axi().gate_lint_stage(args, project_dir, _ops(), stack=_STACK,
                                      agent_id=args.agent, verb="pre-merge-gate",
                                      default=_workspace_lint_default())
