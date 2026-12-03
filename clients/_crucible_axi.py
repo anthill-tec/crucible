@@ -3123,6 +3123,12 @@ def build_landings_rows(plans):
     return rows
 
 
+LANDINGS_HELP = ("The closed plans and the merge commit each recorded — for "
+                 "programs such as the release ceremony (GET "
+                 "…/plans?status=closed). Read-only; --format json "
+                 "writes one JSON object.")
+
+
 def cmd_landings(args, project_dir, ops):
     """§S9 — the closed plans and the merge commit each recorded, for programs
     such as the release ceremony (read-only, no --agent).
@@ -3289,6 +3295,12 @@ def _history_label_is_held(ops, project_key, label):
     proposals = ops.get(release_proposals_path(project_key)) or {}
     return bool(proposals.get("ok")) and any(
         p["label"] == label for p in proposal_candidates(proposals))
+
+
+HISTORY_HELP = ("A project's releases, their states, waves, gate runs "
+                "and verification (GET …/history) as a TOON-AXI table; "
+                "--release <label> lists that release's gate runs. "
+                "Read-only; --format json writes one JSON object.")
 
 
 def cmd_history(args, project_dir, ops):
@@ -3795,6 +3807,11 @@ def cr_merged_crs(records):
     set — silently, which is the failure class this CR exists to remove."""
     return sorted({r.get("label") for r in records or []
                    if r.get("type") == MERGED_MILESTONE_TYPE and r.get("label")})
+
+
+QUEUE_HELP = ("Read the registered CR queue (GET …/queue) plus the "
+              "cr-merged milestone ids as a TOON-AXI table. Read-only; "
+              "--format json writes one JSON object.")
 
 
 def cmd_queue(args, project_dir, ops):

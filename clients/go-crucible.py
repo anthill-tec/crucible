@@ -1965,34 +1965,24 @@ def _add_plan_verbs(sub):
         _axi().add_status_format_arg(sv)
         sv.set_defaults(func=cmd_status)
 
-    qv = sub.add_parser("queue",
-                        help="Read the registered CR queue plus the cr-merged milestone "
-                             "ids as a TOON-AXI table. Read-only.")
+    qv = sub.add_parser("queue", help=_axi().QUEUE_HELP)
     _add_project_dir_arg(qv)
     _axi().add_queue_view_args(qv)
     qv.set_defaults(func=cmd_queue)
 
-    lv = sub.add_parser("landings",
-                        help="The closed plans and the merge commit each recorded. "
-                             "Read-only.")
+    lv = sub.add_parser("landings", help=_axi().LANDINGS_HELP)
     _add_project_dir_arg(lv)
     _axi().add_status_format_arg(lv)
     lv.set_defaults(func=cmd_landings)
 
-    hv = sub.add_parser("history",
-                        help="A project's releases, their states, waves, gate runs and "
-                             "verification, as a TOON-AXI table. Read-only.")
+    hv = sub.add_parser("history", help=_axi().HISTORY_HELP)
     _add_project_dir_arg(hv)
     _axi().add_history_args(hv)
     hv.set_defaults(func=cmd_history)
 
-    pmv = sub.add_parser("project-meta",
-                         help="A project's metadata map. No flags reads it; --set "
-                              "KEY=VALUE / --unset KEY write it (requires --agent).")
+    pmv = sub.add_parser("project-meta", help=_axi().PROJECT_META_HELP)
     _axi().add_project_meta_args(pmv)
-    pmv.add_argument("--agent",
-                     help="Registered agent id — required only for a write "
-                          "(--set/--unset).")
+    pmv.add_argument("--agent", help=_axi().PROJECT_META_AGENT_HELP)
     _add_project_dir_arg(pmv)
     pmv.set_defaults(func=cmd_project_meta)
 
