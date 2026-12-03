@@ -1,64 +1,126 @@
 # CR-CRU-286 — the go and eda clients' project-meta help says the map is openly readable
 
-**Status:** PENDING · filed from CR-CRU-247's cycle 1 (RED) by the user's standing rule, 2026-12-01
+**Status:** PENDING · filed from CR-CRU-247's cycle 1 (RED) by the user's standing rule, 2026-12-01 · revised after
+gap analysis and the user's rulings, 2026-12-03
 **Type:** fix
-**Priority:** medium. A user of the go or eda client is not told that the metadata map is readable by anything that reaches the board, so a secret could be written into it.
-**Depends on:** —
+**Priority:** medium. A user of the go or eda client is not told that the metadata map is readable by anything that
+reaches the board, so a secret could be written into it.
+**Depends on:** CR-CRU-247 (shipped; it left go and eda out of the readability test pending this CR)
 **Labels:** clients, go, eda, help
-**Design reference:** CR-CRU-247 gap analysis and its cycle-1 RED findings; the shared implementation in `clients/_crucible_project.py`
+**Design reference:** CR-CRU-247 `:143-156`; this CR's gap analysis (`test-reports/work/reports/cr286-gap-report.md`);
+the shared implementation in `clients/_crucible_project.py`
 
 ## Context
 
-`project-meta` reads and writes a project's metadata map, which the board stores and serves. Five clients state the
-consequence in their verb help, in one shared sentence:
+`project-meta` reads and writes a project's metadata map, which the board stores and serves to anything that reaches
+it. Five clients warn about this in the verb's help:
 
 > "A project's metadata map (a copy of its .env facts). **Readable by anything that reaches the board: non-secret
-> facts only.** No flags reads it; `--set KEY=VALUE` / `--unset KEY` write it (requires `--agent`)."
+> facts only.** No flags reads it; --set KEY=VALUE / --unset KEY write it (requires --agent); --format json writes one
+> JSON object."
 
-Measured 2026-12-01 on `develop`:
-
-| client | states "Readable by anything … non-secret facts only" |
-|---|---|
-| bun (`bun-crucible.py:3255-3257`) | yes |
-| python (`python-crucible.py:2509-2510`) | yes |
-| rust (`rust-crucible.py:3586-3587`) | yes |
-| mvn (`mvn-crucible.py:3162-3163`) | yes |
-| arduino (`arduino-crucible.py:2246-2248`) | yes |
-| **go** | **no** — "A project's metadata map. No flags reads it; --set …" |
-| **eda** | **no** — the same shortened form |
-
-The omitted sentence is the only place the user is warned that what they write is **openly readable**. Its absence is
-a safety gap, not a wording difference: a user told merely that the map holds "a project's metadata" may reasonably
+go (`go-crucible.py:1989-1991`) and eda (`eda-crucible.py:4193-4195`) say only "A project's metadata map. No flags
+reads it; --set KEY=VALUE / --unset KEY write it (requires --agent)." That warning is the only place the user learns
+that what they write is openly readable. A user told merely that the map holds "a project's metadata" may reasonably
 put a token in it.
 
-Found while CR-CRU-247 widened the suite's closed five-client lists to go and eda — the second real client gap that
-widening exposed (the first is CR-CRU-285, go's coverage help). CR-CRU-247 changes no client by its own scope rule,
-so this is its own CR, and CR-247's tests exempt go and eda from the affected check with a stated reason until this
-ships.
+The five repeat the sentence as five separate literals, so nothing stops a client from drifting, and two did. The gap
+analysis walked every built parser and compared each verb shared by all seven clients. It found the same kind of
+help-only omission in go and eda on three more verbs; every flag these helps name exists in both clients.
 
-## Scope
+| verb help | the five say | go and eda omit |
+|---|---|---|
+| `project-meta` | the text above | "(a copy of its .env facts)", the readability sentence, the `--format json` clause |
+| `project-meta --agent` | "Registered agent id — required only for a write (--set/--unset), which posts as a live registered ORCHESTRATOR caller; a read (no --set/--unset) needs none. An unregistered id is refused by the server (409)." | everything after "(--set/--unset)" |
+| `history` | "A project's releases, their states, waves, gate runs and verification (GET …/history) as a TOON-AXI table; --release \<label\> lists that release's gate runs. Read-only; --format json writes one JSON object." | the route, the `--release` clause, the `--format json` clause |
+| `landings` | "The closed plans and the merge commit each recorded — for programs such as the release ceremony (GET …/plans?status=closed). Read-only; --format json writes one JSON object." | the use, the route, the `--format json` clause |
+| `queue` | "Read the registered CR queue (GET …/queue) plus the cr-merged milestone ids as a TOON-AXI table. Read-only; --format json writes one JSON object." | the route, the `--format json` clause |
 
-- The go and eda clients' `project-meta` help states the openly-readable, non-secret-facts-only sentence, as the
-  other five do.
-- **Open, for gap analysis:** whether the sentence should come from ONE shared constant in `_crucible_axi.py` or
-  `_crucible_project.py` that all seven clients compose, rather than being repeated verbatim in five places. The
-  repetition is why two clients could drift; the coverage help (CR-CRU-285) has the same shape of problem, which
-  suggests one fix for both.
-- **Also for gap analysis:** whether go's and eda's `cmd_status` delegator docstrings have drifted the same way (CR-247's
-  RED found them to be one-liners where the other five carry the full form), and whether any other delegated verb
-  help has.
+Not drift, and out of scope:
+
+- eda's tier verbs' `--cycle` help: it is the filing help, deliberately, because an eda run opens no gated identity.
+- go's `bdd` and `module` help: they describe go's build-tag declaration.
+- `plan-file --agent`'s "(the free-text --orchestrator label is retired)": go and eda never had that flag.
+- The `cmd_status` docstrings, which are not user-facing.
+
+The test that should catch the project-meta gap, `Ac7ProjectMetaHelpTest`, reads the help by parsing client source
+(`_project_meta_help_text`, `ast.parse`). It only finds a help given as a string literal, and it exempts go and eda.
+CR-CRU-247 recorded that removing that exemption needs a printed-help test.
+
+The `project-meta` behaviour contract (`ProjectMetaContractTests`: one GET for a read, one PATCH for a write, the
+refusals) runs for the five only. go and eda delegate to the same shared `cmd_project_meta`, but no test drives the verb
+through them.
+
+## User rulings (2026-12-03)
+
+- **R1:** one shared help text per verb, composed by all seven clients, rather than the literal copied into two more
+  clients.
+- **R2:** scope covers `project-meta` (the verb and its `--agent`) and also `history`, `landings` and `queue`.
+- **R3:** the readability test reads each client's built parser, as `--help` prints it, over every client the fleet
+  table yields. The source reader and the go/eda exemption are deleted.
+- **R4:** go and eda join the `project-meta` behaviour contract.
+
+## Specification
+
+### §S1 — one shared project-meta help
+
+`clients/_crucible_project.py` defines the `project-meta` verb help and its `--agent` help, each once, beside
+`add_project_meta_args`. Each text is the five's current text, word for word (the table above). All seven clients pass
+these shared texts to `add_parser("project-meta", help=…)` and to their `--agent` argument; no client keeps a literal of
+either.
+
+### §S2 — one shared help each for history, landings and queue
+
+`clients/_crucible_axi.py` defines the `history`, `landings` and `queue` verb helps, each once, beside the verb it
+describes (`cmd_history`, `cmd_landings`, `cmd_queue`). Each text is the five's current text, word for word. All seven
+clients pass them to `add_parser`; no client keeps its own literal. This adds a few lines to `_crucible_axi.py`, which
+is already over CR-CRU-261's 9,120-line ceiling; that growth is recorded against the existing debt, not solved here.
+
+### §S3 — the help is tested as it is printed
+
+A test reads each client's help from its real parser, as `--help` renders it, through the existing parser-capture
+helpers (`tests/client/every_clients_help_says_regression_coverage_is_opt_in_helpers.py`). It covers every client
+`client_files()` yields, with no exemption. For each of the five verb helps and the `project-meta --agent` help, every
+client's help equals the shared text. The `project-meta` help also states the readability rule ("reaches the board",
+"non-secret"). `_project_meta_help_text` and its `ast` reading are deleted, and so are the go/eda exemption
+(`_NO_READABILITY_RULE`, `READABILITY_RULE_CLIENTS`) and any import left unused by those deletions.
+
+### §S4 — go and eda run the project-meta contract
+
+The `project-meta` contract classes gain go and eda, driven exactly as the five are: a read issues one GET and no
+PATCH; a write issues one PATCH carrying `agentId`, `set` and `unset`; a malformed `--set` is refused by parsing before
+any request; a refused or failed request is `ok:false` with a non-zero exit; `--format json` writes one object.
 
 ## Acceptance criteria
 
-To be written at gap analysis. At minimum: `go-crucible.py` and `eda-crucible.py` state the sentence; the five that
-have it keep it unchanged; and CR-CRU-247's exemption for those two clients can be removed.
+- [ ] **AC1 — go and eda warn that the map is openly readable.** `go-crucible.py project-meta --help` and
+  `eda-crucible.py project-meta --help` state "Readable by anything that reaches the board: non-secret facts only" and
+  the `--format json` clause, in the same text as the other five.
+- [ ] **AC2 — one project-meta help for all seven.** Every client's `project-meta` help and `project-meta --agent` help
+  equal the shared texts defined once in `_crucible_project.py`. go's and eda's `--agent` help says a read needs no
+  agent and an unregistered id is refused (409).
+- [ ] **AC3 — one history, landings and queue help for all seven.** Every client's `history`, `landings` and `queue`
+  help equals the shared text defined once in `_crucible_axi.py`. go's and eda's now name `--format json`, and
+  `history` names `--release <label>`.
+- [ ] **AC4 — the five are unchanged.** bun, python, rust, mvn and arduino render exactly the help text they render
+  today for all five helps.
+- [ ] **AC5 — the help test reads the printed help.** The readability check runs against each client's built parser,
+  over every client the fleet table yields, with no exemption. The source reader `_project_meta_help_text` and the
+  go/eda exemption are gone.
+- [ ] **AC6 — go and eda run the project-meta contract.** The read, write, malformed-`--set`, refusal and
+  `--format json` contract tests run for go and eda and pass.
+- [ ] **AC7 — CHANGELOG.** The unreleased section records that go's and eda's `project-meta` help now warns that the
+  map is openly readable and that the five help texts are shared.
 
 ## Estimated size
 
-1 point, to be confirmed at gap analysis — 2 if the shared-constant refactor is ruled in.
+3 points. The shared texts and seven clients' wiring are about 1 point; the printed-help test and its deletions about
+1; the go and eda contract classes and their runs about 1.
 
 ## Non-goals
 
-- Changing what `project-meta` DOES, or what the board stores.
-- CR-CRU-247's list widening, which uncovered this.
-- CR-CRU-285's coverage help, unless gap analysis rules one shared fix for both.
+- Changing what `project-meta`, `history`, `landings` or `queue` DO, or what the board stores.
+- The help of any other verb, including the out-of-scope differences listed above.
+- `_crucible_axi.py`'s size against its ceiling.
+- The board's own hint (`src/hints.ts:173`), which already states the rule.
+- CR-CRU-247's list widening and CR-CRU-287's source-reading census replacements.
