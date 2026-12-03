@@ -349,7 +349,8 @@ Releases before 0.3.0 are described only on GitHub Releases.
   the remaining rows are dealt evenly across the lanes, so no lane goes without its next CR. A running CR
   is still always drawn, but it now takes a scheduled row's room instead of extending the list. The
   `+N more — see the table below` pointer counts what the room left out. The dashed divider under a
-  lane's label now spans the label instead of the whole lane. Wave boxes that wrap onto more than one
+  lane's label now spans the label instead of the whole lane, and in a lane taller than its label the
+  track name now sits at the lane's top instead of its middle. Wave boxes that wrap onto more than one
   line each take the whole room, so together they can exceed it.
 
 - **A rust tier verb runs the tests its kind names.** The rust client's `unit` now runs the lib, bin and
