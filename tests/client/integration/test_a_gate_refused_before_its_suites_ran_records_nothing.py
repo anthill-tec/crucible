@@ -21,16 +21,27 @@ The returned refusals driven here:
   * eda's gate with an interpreter that cannot import pytest, and with one
     that cannot import `crucible_gate` (eda's harness and fixtures).
 
+The codec refusal does not come at the same point on every client, and the
+drive itself says where. A gate that opened a run on the board
+(`/api/v2/runs/start`) before its refusal ran its suite first: the codec
+refusal came when its results were sent, so the gate ran its suite and keeps
+its one `fail` milestone (its envelope says the suite "RAN, and was not
+filed", `gate-suite-unreported`). A gate that opened no run refused before its
+runner started, so it ran nothing and records nothing. Each client is put in
+one group or the other by its own drives, never by a list kept here.
+
 What the gate still does is unchanged and is asserted to hold: it exits
 non-zero and ends `ok: false` with the refusal's words. The posts a client
 makes BEFORE its refusal are not this suite's business and are neither
-required nor forbidden: a check step's compile record, the `runs/start` and
-`abort` bun, mvn, arduino and eda make around their codec refusal, and the
-identity bracket of python's own gated run, whose removal of an agent it
-created is bookkeeping and stays.
+required nor forbidden: a check step's compile record, and the identity
+bracket of python's own gated run, whose removal of an agent it created is
+bookkeeping and stays.
 
 Guards beside them, which hold today and must keep holding:
 
+  * a gate whose suite ran before the codec refusal posts exactly one
+    `pre-merge-gate` milestone, `outcome: fail`, and its envelope keeps the
+    codec refusal and its `gate-suite-unreported` warning;
   * a python gate whose fail-fast check step fails on that same board is a
     gate that ran a step, not a refusal: it still posts one `fail` milestone;
   * eda's gate refused for want of `ngspice` (a raised refusal) posts
@@ -70,7 +81,11 @@ GATE = "pre-merge-gate"
 MILESTONES = "/api/v2/milestones"
 HEARTBEAT = "/api/v2/agents/heartbeat"
 UNREGISTER = "/api/v2/agents/unregister"
+RUN_START = census.START
 GATE_MILESTONE_TYPE = "pre-merge-gate"
+
+#: The warning a gate whose suite ran but was not filed carries.
+GATE_SUITE_UNREPORTED = "gate-suite-unreported"
 
 #: The board modes of this suite's census drives: a board whose health lists
 #: no codec, with the agent pre-registered, or created by the run's heartbeat.
@@ -130,6 +145,17 @@ def _paths(drive):
     return [path for path, _ in drive.posts]
 
 
+def _opened_a_run(drive):
+    """Whether the gate opened a run on the board (`runs/start`) before its
+    refusal: its runner started, so its suite ran."""
+    return RUN_START in _paths(drive)
+
+
+def _warning_codes(axi):
+    return [w.get("code") for w in (axi or {}).get("warnings") or []
+            if isinstance(w, dict)]
+
+
 def _transcript(drive):
     return (f"{drive.transcript()} bodies="
             f"{[(p, {k: b.get(k) for k in ('message', 'silent', 'outcome')}) for p, b in drive.posts if isinstance(b, dict)]!r}")
@@ -169,16 +195,43 @@ class AGateTheBoardsCodecsRefusedRecordsNothingTest(unittest.TestCase):
             for mode in (NO_CODEC, NO_CODEC_CREATED)}
         cls.check_failed = driver.drive("python", GATE, census.COMPILE_FAIL,
                                         board_mode=NO_CODEC)
+        # A client's suite ran before its refusal when any of its drives
+        # opened a run; the split's own test holds both drives to agree.
+        cls.suite_ran_first = sorted(
+            client for client in cls.clients
+            if any(_opened_a_run(cls.drives[mode][client]) for mode in cls.drives))
+        cls.refused_before_its_runner = sorted(
+            client for client in cls.clients if client not in cls.suite_ran_first)
 
-    def each_drive(self):
+    def each_drive(self, clients=None):
         for mode, drives in self.drives.items():
-            for client in self.clients:
+            for client in (self.clients if clients is None else clients):
                 yield mode, client, drives[client]
 
     def test_the_fleet_table_yields_every_client_to_drive(self):
         self.assertEqual(
             self.clients, sorted(["arduino", "bun", "eda", "go", "mvn", "python", "rust"]),
             "the drive covers each client the fleet table yields")
+
+    def test_the_drives_split_the_fleet_into_gates_refused_before_their_runner_and_gates_whose_suite_ran(self):
+        """Both groups are driven, and each client's two drives agree on
+        whether its runner started before the refusal. (The envelope's
+        `gate-suite-unreported` warning cannot split them: rust's refusal
+        carries it too, beside its own "nothing was run".)"""
+        self.assertTrue(self.refused_before_its_runner,
+                        "some gate is refused before its runner starts")
+        self.assertTrue(self.suite_ran_first,
+                        "some gate runs its suite before the refusal")
+        self.assertEqual(sorted(self.refused_before_its_runner + self.suite_ran_first),
+                         self.clients, "each client is in exactly one group")
+        for client in self.clients:
+            with self.subTest(client=client):
+                opened = {mode: _opened_a_run(self.drives[mode][client])
+                          for mode in self.drives}
+                self.assertEqual(
+                    len(set(opened.values())), 1,
+                    f"{client}: both drives open a run, or neither does; {opened!r} "
+                    f"{_transcript(self.drives[NO_CODEC][client])}")
 
     def test_each_refused_gate_still_exits_non_zero_and_ends_not_ok_with_the_refusal(self):
         for mode, client, drive in self.each_drive():
@@ -192,8 +245,32 @@ class AGateTheBoardsCodecsRefusedRecordsNothingTest(unittest.TestCase):
                               f"{client}: the envelope carries the board's codec "
                               f"refusal; {where}")
 
+    def test_a_gate_whose_suite_ran_before_the_codec_refusal_posts_one_fail_milestone(self):
+        for mode, client, drive in self.each_drive(self.suite_ran_first):
+            with self.subTest(client=client, mode=mode):
+                where = _transcript(drive)
+                milestones = [body for path, body in drive.posts if path == MILESTONES]
+                self.assertEqual(len(milestones), 1,
+                                 f"{client}: a gate that ran its suite posts exactly "
+                                 f"one milestone; {where}")
+                self.assertEqual(milestones[0].get("type"), GATE_MILESTONE_TYPE, where)
+                self.assertEqual(milestones[0].get("agentId"), drive.agent_id, where)
+                self.assertEqual(milestones[0].get("outcome"), "fail",
+                                 f"{client}: its suite ran and was not filed, so the "
+                                 f"gate failed; {where}")
+
+    def test_a_gate_whose_suite_ran_before_the_codec_refusal_keeps_the_refusal_and_names_its_suite_unreported(self):
+        for mode, client, drive in self.each_drive(self.suite_ran_first):
+            with self.subTest(client=client, mode=mode):
+                where = _transcript(drive)
+                self.assertIn(CODEC_REFUSAL_WORDS, drive.result.stdout,
+                              f"{client}: the envelope keeps the codec refusal; {where}")
+                self.assertIn(GATE_SUITE_UNREPORTED, _warning_codes(drive.axi),
+                              f"{client}: the envelope says the suite ran and was not "
+                              f"filed; {where}")
+
     def test_a_refused_gate_posts_no_milestone_for_a_pre_registered_agent(self):
-        for client in self.clients:
+        for client in self.refused_before_its_runner:
             drive = self.drives[NO_CODEC][client]
             with self.subTest(client=client):
                 self.assertEqual(
@@ -202,7 +279,7 @@ class AGateTheBoardsCodecsRefusedRecordsNothingTest(unittest.TestCase):
                     f"pre-merge-gate milestone; {_transcript(drive)}")
 
     def test_a_refused_gate_posts_no_milestone_for_an_agent_its_heartbeat_created(self):
-        for client in self.clients:
+        for client in self.refused_before_its_runner:
             drive = self.drives[NO_CODEC_CREATED][client]
             with self.subTest(client=client):
                 self.assertEqual(
@@ -211,7 +288,7 @@ class AGateTheBoardsCodecsRefusedRecordsNothingTest(unittest.TestCase):
                     f"pre-merge-gate milestone; {_transcript(drive)}")
 
     def test_a_refused_gate_opens_no_identity_to_post_a_milestone(self):
-        for mode, client, drive in self.each_drive():
+        for mode, client, drive in self.each_drive(self.refused_before_its_runner):
             with self.subTest(client=client, mode=mode):
                 where = _transcript(drive)
                 self.assertEqual(
@@ -224,7 +301,7 @@ class AGateTheBoardsCodecsRefusedRecordsNothingTest(unittest.TestCase):
         """Whatever the message: once the run's own work (and its own
         bracket) is over, a refused gate posts no heartbeat, milestone or
         unregister."""
-        for client in self.clients:
+        for client in self.refused_before_its_runner:
             drive = self.drives[NO_CODEC_CREATED][client]
             with self.subTest(client=client):
                 tail = _after_its_own_run(client, drive.posts)
@@ -234,7 +311,7 @@ class AGateTheBoardsCodecsRefusedRecordsNothingTest(unittest.TestCase):
                     f"refused run; {_transcript(drive)}")
 
     def test_a_refused_gate_removes_no_agent_on_behalf_of_a_milestone(self):
-        for client in self.clients:
+        for client in self.refused_before_its_runner:
             with self.subTest(client=client, mode=NO_CODEC):
                 drive = self.drives[NO_CODEC][client]
                 self.assertEqual(
