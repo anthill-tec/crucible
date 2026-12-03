@@ -738,8 +738,18 @@ def _file_reports(project_dir, agent_id, report_paths, *, raw=None,
 
 def _ingest_compile(project_dir, agent, output, context=None, run_id=None,
                     release=None):
+    """Ingest Maven/javac build output (`_file_compile`); 0 when the board
+    took it, else 1."""
+    resp = _file_compile(project_dir, agent, output, context=context,
+                         run_id=run_id, release=release)
+    return 0 if resp.get("ok") else 1
+
+
+def _file_compile(project_dir, agent, output, context=None, run_id=None,
+                  release=None):
     """Ingest Maven/javac build output. Crucible parses `[ERROR] /path/File.java:
     [line,col] message` into structured per-file errors; raw output kept as fallback.
+    Returns the board's answer, `{}` when there was none.
     """
     err_count = output.count("[ERROR]")
     payload = {
@@ -755,7 +765,7 @@ def _ingest_compile(project_dir, agent, output, context=None, run_id=None,
     resp = _axi().post_ingest(_post, "/api/v2/runs/compile", payload, stack=_STACK,
                               release=release)
     print(f"ingest compile: ok={resp.get('ok')} error_lines={err_count}", file=sys.stderr)
-    return 0 if resp.get("ok") else 1
+    return resp or {}
 
 
 def _compile_fallback(maven_dir, project_dir, agent, common_flags, run_id=None,
@@ -1482,8 +1492,9 @@ def cmd_compile(args):
     print(f"[compile] mvn exit={result.returncode}", file=sys.stderr)
     if not args.agent:
         return result.returncode
-    rc = _ingest_compile(project_dir, args.agent, output,
+    resp = _file_compile(project_dir, args.agent, output,
                          context=_axi().cycle_context(_run_context(), cycle))
+    rc = 0 if resp.get("ok") else 1
     ok = result.returncode == 0
     # CR-CRU-058 §S1/§S2 — the compile verb reached only a plain-print ingest
     # helper before this; its envelope names the build outcome, and its help[]
@@ -1497,7 +1508,8 @@ def cmd_compile(args):
                         ["fix the compile error(s) ingested to Crucible (and "
                          "echoed on stderr), then re-run compile "
                          "--agent <agentId>", "status"])},
-              _axi_context(project_dir, agent_id=args.agent), warnings,
+              _axi_context(project_dir, agent_id=args.agent,
+                           cycle_id=_axi().echoed_cycle_id(resp)), warnings,
               f"compile: ok={ok} exit={result.returncode}")
     return rc
 
@@ -3114,12 +3126,7 @@ def main():
     ab.set_defaults(func=cmd_abort)
 
     for _name in ("status", "plans"):
-        sv = sub.add_parser(_name,
-                            help="Read the open plans, the work in flight (GET "
-                                 "…/plans?status=open), as a TOON-AXI table + "
-                                 "lastClosedCr (the last CR to close) and filed "
-                                 "(the project's plan count); --format json "
-                                 "writes one JSON object.")
+        sv = sub.add_parser(_name, help=_axi().STATUS_HELP)
         sv.add_argument("--fields",
                         help="Comma-separated EXTRA columns to add to the minimal "
                              "cr,wave,status,activeCycleId set (§S10).")

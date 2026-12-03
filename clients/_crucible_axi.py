@@ -3035,6 +3035,12 @@ class ClientOps:
         return self._base_url() if callable(self._base_url) else self._base_url
 
 
+STATUS_HELP = ("Read the open plans, the work in flight (GET …/plans?status=open), "
+               "as a TOON-AXI table + lastClosedCr (the last CR to close) and filed "
+               "(the project's plan count). Read-only; `plans` is an alias of "
+               "`status`; --format json writes one JSON object.")
+
+
 def cmd_status(args, project_dir, ops):
     """§S3/§S4 — the work-in-flight READ verb (alias `plans`, no --agent).
 
@@ -7490,6 +7496,10 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
         worst = worst or (code or 0)
     global _gate_suite_results
     _gate_suite_results = results
+    # The cycle the board answered this process's last filed run with.
+    echoed = echoed_cycle_id({"context": _filed_runs[-1]} if _filed_runs else None)
+    if echoed is not AXI_UNSET:
+        context = {**context, "cycleId": echoed}
     emit_axi(verb, ok,
              {"run": totals, "suites": rows, "events": events, "scope": scope,
               **extra, **({"coverageRuns": coverage_runs} if coverage_runs else {}),
