@@ -1,6 +1,6 @@
 # CR-CRU-286 — the go and eda clients' project-meta help says the map is openly readable
 
-**Status:** PENDING · filed from CR-CRU-247's cycle 1 (RED) by the user's standing rule, 2026-12-01 · revised after
+**Status:** COMPLETED (shipped 2026-12-03 on develop) · filed from CR-CRU-247's cycle 1 (RED) by the user's standing rule, 2026-12-01 · revised after
 gap analysis and the user's rulings, 2026-12-03
 **Type:** fix
 **Priority:** medium. A user of the go or eda client is not told that the metadata map is readable by anything that
@@ -124,3 +124,24 @@ any request; a refused or failed request is `ok:false` with a non-zero exit; `--
 - `_crucible_axi.py`'s size against its ceiling.
 - The board's own hint (`src/hints.ts:173`), which already states the rule.
 - CR-CRU-247's list widening and CR-CRU-287's source-reading census replacements.
+
+## Close-out (2026-12-03)
+
+Plan 299. The orchestrator's gap analysis (`test-reports/work/reports/cr286-gap-report.md`) walked every built parser
+and compared each of the 42 verbs all seven clients share. It found that go and eda leave material out of the
+`project-meta` and `--agent` helps and out of the `history`, `landings` and `queue` helps. The user ruled R1–R4.
+
+- **Cycle 1131 (red-green):**
+  - The first RED agent was refused registration because the cycle had not been activated after `plan-file`; a fresh
+    agent ran once it was.
+  - RED `04d1f4a0`: a new unit test pins the five texts for all seven clients and requires each to be the shared
+    name. The readability test reads real parsers. go and eda join the contract, as guards that pass from the start.
+  - GREEN `0b98ac51`: five shared texts; all seven clients compose them (net −80 lines; `_crucible_axi.py` +17, to
+    9,238). CHANGELOG `a1f26a7e`.
+- **Cycle 1132, VERIFY:** APPROVE, AC1–AC7 met, unit 4,351/0 and integration 6,979/0. Comparing the parsers built
+  from develop and from HEAD showed the five older clients' help is byte-identical. Findings: S1, N1 and N2.
+- **Cycle 1133, FIX (all three picked by the user):** `3b144ea2`. The test helpers gained one by-path parser capture
+  that both new tests use. The duplicate integration readability test is deleted; the unit test covers AC5 for all
+  seven clients. Two docstrings now say every client.
+- **Pre-merge gate (cycle 1133):** 16,696 passed and 0 failed, in 27m59s (bun 5,373, python unit 4,351, python
+  integration 6,972), with no warnings.

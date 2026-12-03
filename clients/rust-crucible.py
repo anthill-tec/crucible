@@ -3552,47 +3552,27 @@ def main():
         sv.set_defaults(func=cmd_status)
 
     # ── CR-CRU-081 §S2 — the landing-record READ verb (no --agent) ──
-    qv = sub.add_parser("queue",
-                        help="Read the registered CR queue (GET …/queue) plus the "
-                             "cr-merged milestone ids as a TOON-AXI table. Read-only; "
-                             "--format json writes one JSON object.")
+    qv = sub.add_parser("queue", help=_axi().QUEUE_HELP)
     _add_project_dir_arg(qv)
     _axi().add_queue_view_args(qv)
     qv.set_defaults(func=cmd_queue)
 
     # §S9 — the closed plans' landing commits READ verb (no --agent)
-    lv = sub.add_parser("landings",
-                        help="The closed plans and the merge commit each recorded — for "
-                             "programs such as the release ceremony (GET "
-                             "…/plans?status=closed). Read-only; --format json "
-                             "writes one JSON object.")
+    lv = sub.add_parser("landings", help=_axi().LANDINGS_HELP)
     _add_project_dir_arg(lv)
     _axi().add_status_format_arg(lv)
     lv.set_defaults(func=cmd_landings)
 
     # §S4 — a project's release history READ verb (no --agent)
-    hv = sub.add_parser("history",
-                        help="A project's releases, their states, waves, gate runs "
-                             "and verification (GET …/history) as a TOON-AXI table; "
-                             "--release <label> lists that release's gate runs. "
-                             "Read-only; --format json writes one JSON object.")
+    hv = sub.add_parser("history", help=_axi().HISTORY_HELP)
     _add_project_dir_arg(hv)
     _axi().add_history_args(hv)
     hv.set_defaults(func=cmd_history)
 
     # §S4 — the project metadata map: read, or write with --set/--unset
-    pmv = sub.add_parser("project-meta",
-                         help="A project's metadata map (a copy of its .env facts). "
-                              "Readable by anything that reaches the board: "
-                              "non-secret facts only. No flags reads it; "
-                              "--set KEY=VALUE / --unset KEY write it (requires "
-                              "--agent); --format json writes one JSON object.")
+    pmv = sub.add_parser("project-meta", help=_axi().PROJECT_META_HELP)
     _axi().add_project_meta_args(pmv)
-    pmv.add_argument("--agent",
-                     help="Registered agent id — required only for a write "
-                          "(--set/--unset), which posts as a live registered "
-                          "ORCHESTRATOR caller; a read (no --set/--unset) needs "
-                          "none. An unregistered id is refused by the server (409).")
+    pmv.add_argument("--agent", help=_axi().PROJECT_META_AGENT_HELP)
     _add_project_dir_arg(pmv)
     pmv.set_defaults(func=cmd_project_meta)
 

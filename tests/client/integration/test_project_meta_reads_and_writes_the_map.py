@@ -1,4 +1,4 @@
-"""RED — §S4/AC5–AC7: `project-meta`, a new verb in EACH of the five clients,
+"""RED — §S4/AC5–AC7: `project-meta`, a new verb in every client,
 through one shared implementation.
 
 A read (`project-meta`, no `--agent`) issues EXACTLY ONE `GET …/metadata` and
@@ -12,9 +12,7 @@ failed request (read or write) is `ok:false`, carrying the server's `help[]`,
 with a non-zero exit — the map read is NOT the tolerant `status`/`landings`
 degrade; §S4 says plainly "a refused or failed request is ok:false ... and a
 non-zero exit". `--format json` writes the same object as one JSON object,
-for a read and for a write (AC6). `--help` names the map's own readability
-rule — anything that reaches the board may read it, and it holds non-secret
-facts only (AC7).
+for a read and for a write (AC6).
 
 RED today (confirmed by reading all five clients' argparse wiring): no
 client defines a `project-meta` subcommand at all, so every drive below that
@@ -22,9 +20,6 @@ tries to run it fails argparse's own subcommand dispatch with
 `SystemExit(2)` ("invalid choice: 'project-meta'") — never reaching `_get`/
 `_patch` — which is why every assertion after the exit-code check fails for
 the right reason (the verb does not exist yet), not a typo or a fixture bug.
-The AC7 help-text check fails for the same underlying reason, surfaced as
-"no add_parser('project-meta', ...) call exists yet" instead of a missing
-substring.
 
 Harness: the exact `_run_main`/`install_project_limits` idiom from
 tests/client/unit/test_landings_reads_the_closed_plans.py and
@@ -37,7 +32,6 @@ merely "at least one").
 # pyright: reportAttributeAccessIssue=false, reportArgumentType=false, reportOptionalMemberAccess=false
 
 import argparse
-import ast
 import contextlib
 import importlib.util
 import io
@@ -55,18 +49,8 @@ from tests.client.client_fleet_envelope_census_helpers import (
     install_project_limits,
 )
 from tests.client.cr054_fleet_inventory_helpers import CLIENT_FILES
-from tests.client.fleet_client_table import client_files
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-
-_NO_READABILITY_RULE = (
-    "its project-meta help omits the openly-readable, non-secret-only "
-    "sentence; filed as its own CR")
-#: The clients whose `project-meta` help states the map's readability rule.
-READABILITY_RULE_CLIENTS = client_files(exempt={
-    "go": _NO_READABILITY_RULE,
-    "eda": _NO_READABILITY_RULE,
-})
 
 ENV_KEYS = ("WORKFLOW_WAVE", "WORKFLOW_ROLE", "WORKFLOW_CYCLE_ID", "WORKFLOW_CYCLE")
 
@@ -99,28 +83,6 @@ def _run_main(module, argv):
     return code, out.getvalue(), err.getvalue()
 
 
-def _project_meta_help_text(path):
-    """§S4/AC7 — the help string `project-meta`'s own `add_parser(...)` call
-    declares in `path`, via `ast` (never a running import, so this reads the
-    SOURCE regardless of whether the verb parses yet). Returns None when no
-    `add_parser("project-meta", ...)` call exists at all — today's state,
-    reported as a failure below rather than a silently-passing vacuous
-    check."""
-    tree = ast.parse(path.read_text(), filename=str(path))
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "add_parser"):
-            continue
-        if not node.args or not isinstance(node.args[0], ast.Constant):
-            continue
-        if node.args[0].value != "project-meta":
-            continue
-        for kw in node.keywords:
-            if kw.arg == "help" and isinstance(kw.value, ast.Constant):
-                return kw.value.value
-    return None
-
-
 # §S3/§S4 — a project's metadata map, as `GET …/metadata` answers it.
 _READ_MAP = {"PROJECT_NAME": "widgets", "PROJECT_ACRONYM": "WDG"}
 _READ_RESPONSE = {"ok": True, "metadata": _READ_MAP}
@@ -138,7 +100,7 @@ _REFUSAL_RESPONSE = {"ok": False, "error": "not an environment-variable name",
 
 
 class _ProjectMetaContractTestBase:
-    """A plain MIXIN (no `unittest.TestCase` here) — only the five concrete
+    """A plain MIXIN (no `unittest.TestCase` here) — only the concrete
     per-client classes below inherit `unittest.TestCase`, so discovery never
     collects this abstract half on its own (the established fleet idiom)."""
 
@@ -147,7 +109,9 @@ class _ProjectMetaContractTestBase:
     def setUp(self):
         self.module = _load_module(CLIENT_FILES[self.CLIENT],
                                     f"project_meta_c2_{self.CLIENT}_under_test")
-        self.toon = self.module._toon()
+        # The shared core's TOON codec: every client reaches it through its
+        # `_axi()`, whether or not it keeps a `_toon()` of its own.
+        self.toon = self.module._axi()._toon()
         self.tmpdir = tempfile.mkdtemp(prefix=f"project-meta-c2-{self.CLIENT}-")
         with open(os.path.join(self.tmpdir, ".env"), "w") as fh:
             fh.write(f"CRUCIBLE_PROJECT_KEY={PROJECT_KEY}\n")
@@ -429,7 +393,7 @@ class ProjectMetaContractTests:
 
 
 class _AllProjectMetaTests(ProjectMetaContractTests, _ProjectMetaContractTestBase):
-    """Every mixin above, bound to one client by the five subclasses below."""
+    """Every mixin above, bound to one client by each subclass below."""
 
 
 class PythonProjectMetaTest(_AllProjectMetaTests, unittest.TestCase):
@@ -452,32 +416,12 @@ class ArduinoProjectMetaTest(_AllProjectMetaTests, unittest.TestCase):
     CLIENT = "arduino"
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# §S4/AC7 — `project-meta --help` names the map's own readability rule.
-# ═══════════════════════════════════════════════════════════════════════════
+class GoProjectMetaTest(_AllProjectMetaTests, unittest.TestCase):
+    CLIENT = "go"
 
-class Ac7ProjectMetaHelpTest(unittest.TestCase):
 
-    def test_every_client_help_states_the_map_is_openly_readable_and_non_secret_only(self):
-        missing = {}
-        wrong = {}
-        for client, path in READABILITY_RULE_CLIENTS.items():
-            help_text = _project_meta_help_text(path)
-            if help_text is None:
-                missing[client] = None
-                continue
-            lowered = str(help_text).lower()
-            if "reaches the board" not in lowered or "non-secret" not in lowered:
-                wrong[client] = help_text
-        self.assertEqual(
-            missing, {},
-            f"§S4/AC7 — no `project-meta` subcommand is registered yet in: "
-            f"{sorted(missing)!r} (RED: the verb does not exist)")
-        self.assertEqual(
-            wrong, {},
-            f"§S4/AC7 — `project-meta --help` must state that the map is "
-            f"readable by anything that reaches the board and holds "
-            f"non-secret facts only; offending help text: {wrong!r}")
+class EdaProjectMetaTest(_AllProjectMetaTests, unittest.TestCase):
+    CLIENT = "eda"
 
 
 # ═══════════════════════════════════════════════════════════════════════════

@@ -58,9 +58,25 @@ def parse_meta_set(raw):
     return key, value
 
 
+#: The `project-meta` verb's help, which every client passes to `add_parser`.
+PROJECT_META_HELP = (
+    "A project's metadata map (a copy of its .env facts). "
+    "Readable by anything that reaches the board: "
+    "non-secret facts only. No flags reads it; "
+    "--set KEY=VALUE / --unset KEY write it (requires "
+    "--agent); --format json writes one JSON object.")
+
+#: The `project-meta` `--agent` help, which every client passes to its flag.
+PROJECT_META_AGENT_HELP = (
+    "Registered agent id — required only for a write "
+    "(--set/--unset), which posts as a live registered "
+    "ORCHESTRATOR caller; a read (no --set/--unset) needs "
+    "none. An unregistered id is refused by the server (409).")
+
+
 def add_project_meta_args(parser):
     """The `--set`/`--unset`/`--format` flags of `project-meta`,
-    registered here so the five clients cannot drift into five flag surfaces.
+    registered here so no client can drift into a flag surface of its own.
     Each client adds its own `--agent` and project-dir flags, as for every
     other verb."""
     parser.add_argument(
