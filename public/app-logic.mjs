@@ -1857,26 +1857,97 @@ export function focusedReleaseView(gate, releases, entries) {
   };
 }
 
-/** The six measured inputs a wave box's deal reads, all pixels. */
-const WAVE_DEAL_METRICS = ["room", "head", "rowPitch", "laneChrome", "laneMinHeight", "pointerSlot"];
+/** The nine measured inputs a wave box's deal reads, all pixels. */
+const WAVE_DEAL_METRICS = [
+  "room",
+  "head",
+  "rowHeight",
+  "rowGap",
+  "laneChrome",
+  "laneDivider",
+  "laneGap",
+  "laneMinHeight",
+  "pointerHeight",
+];
+
+/** Whether every metric is a finite, non-negative number and the room and
+ *  the row are above zero. */
+function waveMetricsMeasured(metrics) {
+  const each = WAVE_DEAL_METRICS.every((key) => {
+    const value = metrics?.[key];
+    return typeof value === "number" && Number.isFinite(value) && value >= 0;
+  });
+  return each && metrics.room > 0 && metrics.rowHeight > 0;
+}
+
+/** `count` items of height `size` with a gap `gap` between each. */
+function stackHeight(count, size, gap) {
+  return count * size + Math.max(count - 1, 0) * gap;
+}
+
+/**
+ * A wave box's height under its measured `metrics`, every gap counted once
+ * where the layout draws it: `laneRows` the rows in each lane, in drawn
+ * order (`[]` for an unlaned box), `looseRows` the rows outside any lane.
+ *   a lane cell i of L   laneChrome + (i < L ? laneDivider : 0)
+ *                          + stack(n, rowHeight, rowGap)
+ *   the grid             Σ max(laneMinHeight, cell) + (L − 1)·laneGap
+ *   the body             its children — the grid (laned only), each loose
+ *                          row (rowHeight), the pointer (pointerHeight,
+ *                          always reserved) — plus a rowGap between each
+ *   the box              head + body
+ */
+function waveBoxHeight(metrics, laneRows, looseRows) {
+  const { head, rowHeight, rowGap, laneChrome, laneDivider, laneGap, laneMinHeight } = metrics;
+  const children = [];
+  if (laneRows.length > 0) {
+    const cells = laneRows.map((rows, index) => {
+      const divider = index < laneRows.length - 1 ? laneDivider : 0;
+      return Math.max(laneMinHeight, laneChrome + divider + stackHeight(rows, rowHeight, rowGap));
+    });
+    children.push(cells.reduce((sum, cell) => sum + cell, 0) + (cells.length - 1) * laneGap);
+  }
+  for (let row = 0; row < looseRows; row += 1) children.push(rowHeight);
+  children.push(metrics.pointerHeight);
+  return head + children.reduce((sum, child) => sum + child, 0) + (children.length - 1) * rowGap;
+}
+
+/** The untracked bucket's key: below every lane, never a declared track. */
+const WAVE_UNTRACKED = Symbol("untracked");
+
+/**
+ * A box's members sorted into its buckets — each lane's track in
+ * `laneTracks` order, then the untracked bucket — as the running members
+ * each bucket draws (`running`) and the scheduled members it queues
+ * (`queued`), both in published order. An unlaned box is the untracked bucket
+ * alone.
+ */
+function waveBuckets(entries, laneTracks) {
+  const keys = [...laneTracks, WAVE_UNTRACKED];
+  const buckets = new Map(keys.map((key) => [key, { running: [], queued: [] }]));
+  for (const entry of entries) {
+    const track = laneTracks.length > 0 ? declaredLabel(entry, "track") : undefined;
+    const bucket = buckets.get(laneTracks.includes(track) ? track : WAVE_UNTRACKED);
+    if (entry?.status === "IN_PROGRESS") bucket.running.push(entry);
+    else if (roadmapActionable(entry)) bucket.queued.push(entry);
+  }
+  return keys.map((key) => buckets.get(key));
+}
 
 /**
  * The even deal — which of ONE wave box's members it draws within its
  * measured room. Pure: the box (`entries` in the server's published order,
  * `laneTracks` the box's lanes in drawn order, `[]` for an unlaned box) and
- * the box's measured `metrics` (`room`, `head`, `rowPitch`, `laneChrome`,
- * `laneMinHeight`, `pointerSlot`).
+ * the box's measured `metrics` (`room`, `head`, `rowHeight`, `rowGap`,
+ * `laneChrome`, `laneDivider`, `laneGap`, `laneMinHeight`, `pointerHeight`).
  *
  * UNMEASURED — any metric missing, not a finite number or negative, or a
- * `room` or `rowPitch` that is not above zero — answers no row and no
+ * `room` or `rowHeight` that is not above zero — answers no row and no
  * pointer: `{ rows: [], hiddenCount: 0, budget: 0 }`.
  *
- * The height, with every drawn row (running and scheduled) counted:
- *   unlaned  head + pointerSlot + n·rowPitch
- *   laned    head + pointerSlot
- *              + Σ over laneTracks of max(laneMinHeight, laneChrome + nLane·rowPitch)
- *              + nUntracked·rowPitch
- * A box fits when its height ≤ room; the pointer's slot is always reserved.
+ * The height is `waveBoxHeight`'s, with every drawn row (running and
+ * scheduled) counted. A box fits when its height ≤ room; the pointer's line
+ * is always reserved.
  *
  * A member's bucket is its lane when its declared track is one of
  * `laneTracks`, else the untracked bucket; an unlaned box is one bucket.
@@ -1891,76 +1962,45 @@ const WAVE_DEAL_METRICS = ["room", "head", "rowPitch", "laneChrome", "laneMinHei
  * rows dealt and `hiddenCount` the scheduled members left undealt.
  */
 export function dealWaveRows(box, metrics) {
-  const measured = WAVE_DEAL_METRICS.every((key) => {
-    const value = metrics?.[key];
-    return typeof value === "number" && Number.isFinite(value) && value >= 0;
-  });
-  if (!measured || metrics.room <= 0 || metrics.rowPitch <= 0) {
-    return { rows: [], hiddenCount: 0, budget: 0 };
-  }
-  const { room, head, rowPitch, laneChrome, laneMinHeight, pointerSlot } = metrics;
+  if (!waveMetricsMeasured(metrics)) return { rows: [], hiddenCount: 0, budget: 0 };
   const entries = Array.isArray(box?.entries) ? box.entries : [];
   const laneTracks = Array.isArray(box?.laneTracks) ? box.laneTracks : [];
-  const isLaned = laneTracks.length > 0;
+  const buckets = waveBuckets(entries, laneTracks);
+  const lanes = buckets.slice(0, laneTracks.length);
+  const untracked = buckets[buckets.length - 1];
 
-  // Bucket keys: each lane's track, then the untracked bucket last.
-  const UNTRACKED = Symbol("untracked");
-  const order = [...laneTracks, UNTRACKED];
-  const bucketOf = (entry) => {
-    if (!isLaned) return UNTRACKED;
-    const track = declaredLabel(entry, "track");
-    return track !== undefined && laneTracks.includes(track) ? track : UNTRACKED;
-  };
-  const drawnIn = new Map(order.map((key) => [key, 0]));
-  const queued = new Map(order.map((key) => [key, []]));
-  const drawn = new Set();
-  let scheduledTotal = 0;
-  for (const entry of entries) {
-    if (entry?.status === "IN_PROGRESS") {
-      drawn.add(entry);
-      const key = bucketOf(entry);
-      drawnIn.set(key, drawnIn.get(key) + 1);
-    } else if (roadmapActionable(entry)) {
-      queued.get(bucketOf(entry)).push(entry);
-      scheduledTotal += 1;
-    }
-  }
-
-  const height = () => {
-    let total = head + pointerSlot;
-    if (!isLaned) return total + drawnIn.get(UNTRACKED) * rowPitch;
-    for (const track of laneTracks) {
-      total += Math.max(laneMinHeight, laneChrome + drawnIn.get(track) * rowPitch);
-    }
-    return total + drawnIn.get(UNTRACKED) * rowPitch;
-  };
-  const take = (key, entry) => {
-    drawn.add(entry);
-    drawnIn.set(key, drawnIn.get(key) + 1);
+  // Every running member is drawn; `dealt` counts each bucket's scheduled rows.
+  const drawn = new Set(buckets.flatMap((bucket) => bucket.running));
+  const dealt = new Map(buckets.map((bucket) => [bucket, 0]));
+  const rowsIn = (bucket) => bucket.running.length + dealt.get(bucket);
+  const height = () => waveBoxHeight(metrics, lanes.map(rowsIn), rowsIn(untracked));
+  const take = (bucket) => {
+    drawn.add(bucket.queued[dealt.get(bucket)]);
+    dealt.set(bucket, dealt.get(bucket) + 1);
   };
 
   // The floor: every served bucket draws its head of queue, room or not.
-  const served = order.filter((key) => queued.get(key).length > 0);
-  for (const key of served) take(key, queued.get(key)[0]);
-  let budget = served.length;
+  const served = buckets.filter((bucket) => bucket.queued.length > 0);
+  for (const bucket of served) take(bucket);
 
   // Round-robin from round two, stopping at the first row that does not fit.
   dealing: for (let round = 1; ; round += 1) {
     let dealtThisRound = false;
-    for (const key of served) {
-      const next = queued.get(key)[round];
-      if (next === undefined) continue;
-      take(key, next);
-      if (height() > room) {
-        drawn.delete(next);
+    for (const bucket of served) {
+      if (round >= bucket.queued.length) continue;
+      take(bucket);
+      if (height() > metrics.room) {
+        drawn.delete(bucket.queued[round]);
+        dealt.set(bucket, round);
         break dealing;
       }
-      budget += 1;
       dealtThisRound = true;
     }
     if (!dealtThisRound) break;
   }
 
+  const budget = served.reduce((sum, bucket) => sum + dealt.get(bucket), 0);
+  const scheduledTotal = buckets.reduce((sum, bucket) => sum + bucket.queued.length, 0);
   return {
     rows: entries.filter((entry) => drawn.has(entry)),
     hiddenCount: scheduledTotal - budget,

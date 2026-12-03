@@ -4690,7 +4690,11 @@
               // What the box measured and how many scheduled rows its room
               // dealt, as zone 1's strip publishes its own measured window.
               "data-room-height": () => String(roadmapFlowMetrics.val.room),
-              "data-row-pitch": () => String(roadmapFlowMetrics.val.rowPitch),
+              // The row pitch is one row plus the gap after it.
+              "data-row-pitch": () => {
+                const metrics = roadmapFlowMetrics.val;
+                return String(metrics.rowHeight + metrics.rowGap);
+              },
               "data-row-budget": () => String(roadmapWaveDeal(box, version).budget),
               class: "app-flow-wave",
             },
@@ -4774,75 +4778,76 @@
               const drawn = new Set(deal.rows);
               const isDrawn = (entry) => drawn.has(entry);
               return div(
-              { class: "app-flow-wave-body" },
-              // CR-CRU-085 §S2/AC1/AC5 — the SWIMLANES, when the box
-              // publishes any: design §4's `div.lanes` grid of `label cell ·
-              // row` PAIRS, one pair per track, the two cells SIBLINGS under
-              // the container in that order because that is what a two-column
-              // grid is — a wrapper per lane would not be it. Each lane draws
-              // the rows the view already assigned it, by the same
-              // `RoadmapFlowNode` under the same one marking rule, so laning
-              // partitions the box's rows and re-derives nothing.
-              //
-              // AC2/AC6 — with no lanes published (one reported track, or
-              // none) the body is exactly what CR-CRU-078/CR-CRU-096 draw: the
-              // flat node list, the `+N more` its sibling, and no lane chrome
-              // and no message standing in for it.
-              box.lanes.length > 0
-                ? div(
-                    { "data-testid": "roadmap-wave-lanes", class: "app-flow-wave-lanes" },
-                    box.lanes.flatMap((lane) => [
-                      div(
-                        {
-                          "data-testid": "roadmap-wave-lane-label",
-                          "data-track": lane.track,
-                          class: "app-flow-wave-lane-label",
-                        },
-                        lane.track,
-                      ),
-                      div(
-                        {
-                          "data-testid": "roadmap-wave-lane",
-                          "data-track": lane.track,
-                          class: "app-flow-wave-lane",
-                        },
-                        lane.rows
-                          .filter(isDrawn)
-                          .map((entry) => RoadmapFlowNode(entry, nextCr === entry.cr)),
-                      ),
-                    ]),
-                  )
-                : null,
-              // CR-CRU-085 §S3/AC9 — the IMPLICIT SOLO LANE
-              // (`DN-model-b-language.md`, LOCKED: "`track` absent = implicit
-              // solo lane (no UI noise, byte-identical lens output)"): a member
-              // declaring no track is drawn HERE, in the body beside the grid,
-              // with no lane, no label and no divider — byte-identical to the
-              // arrangement CR-CRU-078 gives it. The grid above and these rows
-              // are the box's `rows` entire (`soloRows` is the published
-              // remainder), so the box draws every node it counts. With no
-              // lanes published `soloRows` IS `box.rows`, so this one line is
-              // also CR-CRU-078's flat list, unchanged (AC2/AC6). In a
-              // multi-track project an untracked row here carries the
-              // `no track` marker (`box.untrackedRows`); a solo project
-              // publishes none, so its rows draw exactly as before.
-              box.soloRows
-                .filter(isDrawn)
-                .map((entry) =>
-                  RoadmapFlowNode(entry, nextCr === entry.cr, box.untrackedRows.includes(entry)),
-                ),
-              // §S5.4/AC16 — a static POINTER at that detail surface, and by
-              // §S8 deliberately NOT a node: no `roadmap-node` test id, no
-              // `data-cr`, no `data-status`, no `data-drill-source` and no
-              // click handler, so nothing selects it, drills it, or counts it
-              // as a CR. It states the SCHEDULED remainder and renders only
-              // when one exists — `+0 more` is the defect AC16 forbids.
-              deal.hiddenCount > 0
-                ? div(
-                    { "data-testid": "roadmap-wave-more", class: "app-flow-wave-more" },
-                    `+${deal.hiddenCount} more — see the table below`,
-                  )
-                : null,
+                { class: "app-flow-wave-body" },
+                // CR-CRU-085 §S2/AC1/AC5 — the SWIMLANES, when the box
+                // publishes any: design §4's `div.lanes` grid of `label cell ·
+                // row` PAIRS, one pair per track, the two cells SIBLINGS under
+                // the container in that order because that is what a
+                // two-column grid is — a wrapper per lane would not be it. Each
+                // lane draws the rows the view already assigned it, by the same
+                // `RoadmapFlowNode` under the same one marking rule, so laning
+                // partitions the box's rows and re-derives nothing.
+                //
+                // AC2/AC6 — with no lanes published (one reported track, or
+                // none) the body is exactly what CR-CRU-078/CR-CRU-096 draw:
+                // the flat node list, the `+N more` its sibling, and no lane
+                // chrome and no message standing in for it.
+                box.lanes.length > 0
+                  ? div(
+                      { "data-testid": "roadmap-wave-lanes", class: "app-flow-wave-lanes" },
+                      box.lanes.flatMap((lane) => [
+                        div(
+                          {
+                            "data-testid": "roadmap-wave-lane-label",
+                            "data-track": lane.track,
+                            class: "app-flow-wave-lane-label",
+                          },
+                          lane.track,
+                        ),
+                        div(
+                          {
+                            "data-testid": "roadmap-wave-lane",
+                            "data-track": lane.track,
+                            class: "app-flow-wave-lane",
+                          },
+                          lane.rows
+                            .filter(isDrawn)
+                            .map((entry) => RoadmapFlowNode(entry, nextCr === entry.cr)),
+                        ),
+                      ]),
+                    )
+                  : null,
+                // CR-CRU-085 §S3/AC9 — the IMPLICIT SOLO LANE
+                // (`DN-model-b-language.md`, LOCKED: "`track` absent = implicit
+                // solo lane (no UI noise, byte-identical lens output)"): a
+                // member declaring no track is drawn HERE, in the body beside
+                // the grid, with no lane, no label and no divider —
+                // byte-identical to the arrangement CR-CRU-078 gives it. The
+                // grid above and these rows are the box's `rows` entire
+                // (`soloRows` is the published remainder), so the box draws
+                // every node it counts. With no lanes published `soloRows` IS
+                // `box.rows`, so this one line is also CR-CRU-078's flat list,
+                // unchanged (AC2/AC6). In a multi-track project an untracked
+                // row here carries the `no track` marker (`box.untrackedRows`);
+                // a solo project publishes none, so its rows draw exactly as
+                // before.
+                box.soloRows
+                  .filter(isDrawn)
+                  .map((entry) =>
+                    RoadmapFlowNode(entry, nextCr === entry.cr, box.untrackedRows.includes(entry)),
+                  ),
+                // §S5.4/AC16 — a static POINTER at that detail surface, and by
+                // §S8 deliberately NOT a node: no `roadmap-node` test id, no
+                // `data-cr`, no `data-status`, no `data-drill-source` and no
+                // click handler, so nothing selects it, drills it, or counts it
+                // as a CR. It states the SCHEDULED remainder and renders only
+                // when one exists — `+0 more` is the defect AC16 forbids.
+                deal.hiddenCount > 0
+                  ? div(
+                      { "data-testid": "roadmap-wave-more", class: "app-flow-wave-more" },
+                      `+${deal.hiddenCount} more — see the table below`,
+                    )
+                  : null,
               );
             },
           );
@@ -4995,49 +5000,73 @@
       return flow;
     };
 
-    // The room and its pitches, realised by the stylesheet on hidden,
-    // out-of-flow probes: real row, lane and pointer chrome, so each measures
-    // what a box really spends. They sit in the wave stage, the only stage
-    // that deals rows, so the axis itself carries no extra piece.
+    // The room and the heights a box spends, realised by the stylesheet on
+    // hidden, out-of-flow probes. Each probe's own height is one quantity of
+    // the box's height model, and each is built from the real rules of what
+    // it stands for, so no size is restated. They sit in the wave stage, the
+    // only stage that deals rows, so the axis itself carries no extra piece.
     const RoadmapFlowProbes = () =>
+      div(
+        { class: "app-flow-probes", "aria-hidden": "true" },
+        div({ "data-testid": "roadmap-flow-room", class: "app-flow-room-probe" }),
+        // One real row.
         div(
-          { class: "app-flow-probes", "aria-hidden": "true" },
-          div({ "data-testid": "roadmap-flow-room", class: "app-flow-room-probe" }),
+          { "data-testid": "roadmap-flow-row-ruler" },
           div(
-            { "data-testid": "roadmap-flow-row-ruler", class: "app-flow-row-ruler" },
-            div(
-              { class: "app-flow-node" },
-              span({ class: "app-flow-node-cr" }, "\u00a0"),
-              span({ class: "app-flow-node-status" }, "\u00a0"),
-            ),
+            { class: "app-flow-node" },
+            span({ class: "app-flow-node-cr" }, "\u00a0"),
+            span({ class: "app-flow-node-status" }, "\u00a0"),
           ),
-          div(
-            { "data-testid": "roadmap-flow-lane-ruler", class: "app-flow-lane-ruler" },
-            div({ class: "app-flow-wave-lane" }),
-          ),
-          div(
-            { "data-testid": "roadmap-flow-more-ruler", class: "app-flow-more-ruler" },
-            div({ class: "app-flow-wave-more" }, "\u00a0"),
-          ),
-          // An EMPTY box under the real box's own rules: its height is the
-          // box's vertical padding plus border, which every box spends too.
-          div({ "data-testid": "roadmap-flow-box-ruler", class: "app-flow-wave app-flow-box-ruler" }),
-        );
+        ),
+        // Two empty items under the body's own column rule: the gap between
+        // two rows, which a lane's rows share.
+        div({ "data-testid": "roadmap-flow-row-gap-ruler", class: "app-flow-row-gap-ruler" }, div(), div()),
+        // One empty real lane as a grid's last lane: its padding, no divider.
+        div(
+          { "data-testid": "roadmap-flow-lane-ruler" },
+          div({ class: "app-flow-wave-lanes" }, div({ class: "app-flow-wave-lane" })),
+        ),
+        // A real lane that is not a grid's last, its padding taken away: its
+        // divider alone.
+        div(
+          { "data-testid": "roadmap-flow-lane-divider-ruler", class: "app-flow-lane-divider-ruler" },
+          div({ class: "app-flow-wave-lane" }),
+        ),
+        // A real lane grid of two empty label-and-lane pairs: the gap between
+        // two lanes.
+        div(
+          { "data-testid": "roadmap-flow-lane-gap-ruler" },
+          div({ class: "app-flow-wave-lanes" }, div(), div(), div(), div()),
+        ),
+        // The real pointer's own line.
+        div(
+          { "data-testid": "roadmap-flow-more-ruler" },
+          div({ class: "app-flow-wave-more" }, "\u00a0"),
+        ),
+        // An EMPTY box under the real box's own rules: its height is the
+        // box's vertical padding plus border, which every box spends too.
+        div({ "data-testid": "roadmap-flow-box-ruler", class: "app-flow-wave app-flow-box-ruler" }),
+      );
 
     // ── Zone 2's measured room ─────────────────────────────────────────────────────
     //
-    // Zone 1's precedent: every input MEASURED (the room probe, the row, lane
-    // and pointer rulers, the empty box's own chrome, and each box's own head
-    // and lane labels), held
-    // OUTSIDE the render tree so a poll or SSE re-render draws from the last
-    // measurement instead of flashing an unmeasured box. `boxes` is keyed by
-    // release and wave; a box with no entry yet is unmeasured and draws no
-    // row.
+    // Zone 1's precedent: every input MEASURED (the room probe, the rulers,
+    // the empty box's own chrome, and each box's own head and lane labels),
+    // held OUTSIDE the render tree so a poll or SSE re-render draws from the
+    // last measurement instead of flashing an unmeasured box. `boxes` is keyed
+    // by release and wave and holds the focused release's boxes only; a box
+    // with no entry yet is unmeasured and draws no row.
+    const ROADMAP_FLOW_RULERS = {
+      room: "roadmap-flow-room",
+      rowHeight: "roadmap-flow-row-ruler",
+      rowGap: "roadmap-flow-row-gap-ruler",
+      laneChrome: "roadmap-flow-lane-ruler",
+      laneDivider: "roadmap-flow-lane-divider-ruler",
+      laneGap: "roadmap-flow-lane-gap-ruler",
+      pointerHeight: "roadmap-flow-more-ruler",
+    };
     const roadmapFlowMetrics = van.state({
-      room: 0,
-      rowPitch: 0,
-      laneChrome: 0,
-      pointerSlot: 0,
+      ...Object.fromEntries(Object.keys(ROADMAP_FLOW_RULERS).map((key) => [key, 0])),
       boxes: new Map(),
     });
 
@@ -5064,10 +5093,13 @@
         {
           room: metrics.room,
           head: own.head,
-          rowPitch: metrics.rowPitch,
+          rowHeight: metrics.rowHeight,
+          rowGap: metrics.rowGap,
           laneChrome: metrics.laneChrome,
+          laneDivider: metrics.laneDivider,
+          laneGap: metrics.laneGap,
           laneMinHeight: own.laneMinHeight,
-          pointerSlot: metrics.pointerSlot,
+          pointerHeight: metrics.pointerHeight,
         },
       );
     };
@@ -5075,24 +5107,20 @@
     const measureRoadmapFlow = (flow) => {
       const probe = (testid) => roadmapBoxHeight(flow.querySelector(`[data-testid="${testid}"]`));
       const now = roadmapFlowMetrics.val;
-      const next = {
-        room: probe("roadmap-flow-room"),
-        rowPitch: probe("roadmap-flow-row-ruler"),
-        laneChrome: probe("roadmap-flow-lane-ruler"),
-        pointerSlot: probe("roadmap-flow-more-ruler"),
-        boxes: now.boxes,
-      };
-      let changed =
-        now.room !== next.room ||
-        now.rowPitch !== next.rowPitch ||
-        now.laneChrome !== next.laneChrome ||
-        now.pointerSlot !== next.pointerSlot;
+      const next = { boxes: now.boxes };
+      let changed = false;
+      for (const [key, testid] of Object.entries(ROADMAP_FLOW_RULERS)) {
+        next[key] = probe(testid);
+        if (now[key] !== next[key]) changed = true;
+      }
       // The box's own padding and border, spent by every box on top of its
       // header and roll-up.
       const boxChrome = probe("roadmap-flow-box-ruler");
       const version = flow.getAttribute("data-version") ?? "";
+      const shown = new Set();
       for (const el of flow.querySelectorAll('[data-testid="roadmap-wave"]')) {
         const key = roadmapWaveKey(version, el.getAttribute("data-wave") ?? "");
+        shown.add(key);
         const head =
           boxChrome +
           roadmapBoxHeight(el.querySelector('[data-testid="roadmap-wave-header"]')) +
@@ -5107,6 +5135,14 @@
           next.boxes.set(key, { head, laneMinHeight });
           changed = true;
         }
+      }
+      // Only the boxes on screen are held, so refocusing release after
+      // release never grows the held measurement.
+      for (const key of next.boxes.keys()) {
+        if (shown.has(key)) continue;
+        if (next.boxes === now.boxes) next.boxes = new Map(now.boxes);
+        next.boxes.delete(key);
+        changed = true;
       }
       // Guarded: an unchanged measurement must not notify, or every re-render
       // would re-render itself.
@@ -5213,25 +5249,32 @@
       if (now.width !== width || now.pitch !== pitch) roadmapStripMetrics.val = { width, pitch };
     };
 
+    // Bound on ATTACHMENT, as zone 2's measurer is (`observeRoadmapFlow`): one
+    // render flush can build the strip twice, and a copy that is never
+    // attached must not retire the mounted strip's listeners. A build that is
+    // not in the document by the first pass binds nothing and retires nothing.
     const observeRoadmapStrip = (strip) => {
-      if (roadmapStripTeardown !== null) roadmapStripTeardown();
-      roadmapStripTeardown = null;
       const remeasure = () => {
         if (strip.isConnected) measureRoadmapStrip(strip);
       };
       // The first pass waits for ATTACHMENT: a detached box measures 0, which
       // is a strip with no window at all.
-      setTimeout(remeasure, 0);
-      // A rail collapse (CR-093) changes the TRACK's box while the window's
-      // stays put, so the observer is the honest trigger; the resize listener
-      // is the portable half.
-      const observer = typeof ResizeObserver === "function" ? new ResizeObserver(remeasure) : null;
-      if (observer !== null) observer.observe(strip);
-      window.addEventListener("resize", remeasure);
-      roadmapStripTeardown = () => {
-        window.removeEventListener("resize", remeasure);
-        if (observer !== null) observer.disconnect();
-      };
+      setTimeout(() => {
+        if (!strip.isConnected) return;
+        if (roadmapStripTeardown !== null) roadmapStripTeardown();
+        roadmapStripTeardown = null;
+        // A rail collapse (CR-093) changes the TRACK's box while the window's
+        // stays put, so the observer is the honest trigger; the resize
+        // listener is the portable half.
+        const observer = typeof ResizeObserver === "function" ? new ResizeObserver(remeasure) : null;
+        if (observer !== null) observer.observe(strip);
+        window.addEventListener("resize", remeasure);
+        roadmapStripTeardown = () => {
+          window.removeEventListener("resize", remeasure);
+          if (observer !== null) observer.disconnect();
+        };
+        remeasure();
+      }, 0);
     };
 
     // §S3/AC6/AC7 — what a gate says when it has no usable date. `absent` is

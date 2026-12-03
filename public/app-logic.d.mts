@@ -280,9 +280,10 @@ export interface FocusedReleaseWave<Entry = unknown> {
    *  declared `track` labels (`roadmapTableColumns`' rule, AC7), so a lane
    *  whose every member is merged is still published, with no `rows`; a
    *  lane's `rows` are a subset of the box's own unbudgeted `rows`, in the
-   *  same published order. A lane is one bucket of `dealWaveRows`' even deal:
-   *  what it draws is its head of queue first, then its share of the room. In a MULTI-TRACK project (`projectTracks`
-   *  holds more than one track) every wave publishes one lane per track its
+   *  same published order. A lane is one bucket of `dealWaveRows`' even
+   *  deal: what it draws is its head of queue first, then its share of the
+   *  room. In a MULTI-TRACK project (`projectTracks` holds more than one
+   *  track) every wave publishes one lane per track its
    *  live members declare — ONE lane or more — so a single-track wave still
    *  names its track. Otherwise it is EMPTY unless the wave itself reports
    *  more than one track — one track, or none, draws no lane chrome. It is
@@ -359,16 +360,26 @@ export declare function focusedReleaseView<Entry = unknown>(
   entries: readonly Entry[] | null | undefined,
 ): FocusedReleaseView<Entry>;
 
-/** A wave box's measured inputs, all pixels: the room it may fill, its head,
- *  one row's pitch, one lane's chrome and minimum height, and the `+N more`
- *  pointer's slot. */
+/** A wave box's measured inputs, all pixels. */
 export interface WaveDealMetrics {
+  /** The room the box may fill. */
   room: number;
+  /** The box's own chrome, its header and its roll-up. */
   head: number;
-  rowPitch: number;
+  /** One row. */
+  rowHeight: number;
+  /** The gap between two rows, in the body and in a lane. */
+  rowGap: number;
+  /** An empty lane cell's padding, without its divider. */
   laneChrome: number;
+  /** The divider every lane but the last draws. */
+  laneDivider: number;
+  /** The lane grid's gap between two lanes. */
+  laneGap: number;
+  /** A lane's minimum height: its tallest label. */
   laneMinHeight: number;
-  pointerSlot: number;
+  /** The `+N more` pointer's own line. */
+  pointerHeight: number;
 }
 
 /** Which of a wave box's members it draws, how many scheduled members it
@@ -385,13 +396,17 @@ export interface WaveDeal<Entry = unknown> {
  *  its lane when its declared track is one of `laneTracks`, else the
  *  untracked bucket; an unlaned box is one bucket.
  *
- *  Any metric missing, non-finite or negative, or a `room` or `rowPitch` not
- *  above zero, is unmeasured: `{ rows: [], hiddenCount: 0, budget: 0 }`.
+ *  Any metric missing, non-finite or negative, or a `room` or `rowHeight`
+ *  not above zero, is unmeasured: `{ rows: [], hiddenCount: 0, budget: 0 }`.
  *
- *  Height with every drawn row counted — unlaned:
- *  `head + pointerSlot + n·rowPitch`; laned: `head + pointerSlot + Σ lanes
- *  max(laneMinHeight, laneChrome + nLane·rowPitch) + nUntracked·rowPitch`.
- *  A box fits when its height ≤ `room`; the pointer's slot is always reserved.
+ *  Height with every drawn row counted, each gap once where the layout draws
+ *  it, with `stack(k, h, g) = k·h + max(k − 1, 0)·g`: a lane cell i of L
+ *  holding n rows is `laneChrome + (i < L ? laneDivider : 0) +
+ *  stack(n, rowHeight, rowGap)`; the grid `Σ max(laneMinHeight, cell) +
+ *  (L − 1)·laneGap`; the body's children are the grid (laned only), each row
+ *  outside a lane (`rowHeight`) and the pointer (`pointerHeight`), with a
+ *  `rowGap` between each; the box is `head` + the body. A box fits when its
+ *  height ≤ `room`; the pointer's line is always reserved.
  *
  *  Every running member is drawn and uses room. Scheduled members are the
  *  actionable ones (pending, not dead); every bucket holding one draws its

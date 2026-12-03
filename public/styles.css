@@ -1739,14 +1739,13 @@ button.app-run-coverage:hover { color: var(--ink); }
   visibility: hidden;
   pointer-events: none;
 }
-/* The room itself: its size never depends on the boxes' content. */
+/* The room itself: its size never depends on the boxes' content. Every other
+   probe's height is ONE quantity the box spends — a row, the gap between two
+   rows (the body's own rule, below), a lane's padding, its divider, the gap
+   between two lanes, the pointer's line — each drawn by the real rule. */
 .app-flow-room-probe { height: var(--app-flow-room); }
-/* One real row plus the body's gap after it. */
-.app-flow-row-ruler { padding-bottom: var(--app-flow-row-gap); }
-/* One empty real lane — its padding and divider — plus the grid's gap. */
-.app-flow-lane-ruler { padding-bottom: var(--app-flow-lane-gap); }
-/* The real pointer's line plus the body's gap before it. */
-.app-flow-more-ruler { padding-top: var(--app-flow-row-gap); }
+/* A real lane with its padding taken away measures its divider alone. */
+.app-flow-lane-divider-ruler > .app-flow-wave-lane { padding: 0; }
 /* The box ruler takes `.app-flow-wave`'s own padding and border and has no
    content, so its height is exactly the chrome every box spends. It is a
    block, never a flex item, so nothing stretches it. */
@@ -1827,7 +1826,8 @@ button.app-run-coverage:hover { color: var(--ink); }
    AC18a — the loose group (members declaring no wave) takes the same
    arrangement: grammar applies everywhere, only the trim needs a header. */
 .app-flow-wave-body,
-.app-flow-loose {
+.app-flow-loose,
+.app-flow-row-gap-ruler {
   display: flex;
   flex-direction: column;
   gap: var(--app-flow-row-gap);
