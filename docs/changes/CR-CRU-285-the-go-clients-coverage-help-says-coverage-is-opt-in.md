@@ -85,3 +85,15 @@ pending this CR. eda's `regression` has no `--coverage` switch, so it has nothin
 - The shared module's size against CR-CRU-261's 9,120-line ceiling. It is already over, nothing enforces it, and it is
   recorded as debt.
 - CR-CRU-247's list widening, which is the CR that uncovered this.
+
+## After the gate (2026-12-03, user ruling)
+
+The first pre-merge gate (cycle 1129) failed 1 of 16,555 tests, none of them this CR's.
+`tests/integration/roadmap-wave-room.test.ts` (added by CR-CRU-284) asserts straight after its `mount()`, which waits
+a fixed eight ticks (`tests/helpers/ui-mount.ts`) and never waits for the stubbed board's reads. Under the gate's load
+the roadmap had not answered yet, so no wave box was drawn. The test passed alone three times in three runs. The user
+ruled the race fixed here, before the merge, in a FIX cycle (1130):
+
+- [ ] **AC7 — the wave-room suite waits for what it asserts.** Its `mount()` returns only once the board's reads have
+  answered and the wave box is drawn, and a wait that does not end fails by name instead of letting a later assertion
+  read an empty page. No assertion is weakened. Other suites with the same fixed-tick wait are listed, not changed.
