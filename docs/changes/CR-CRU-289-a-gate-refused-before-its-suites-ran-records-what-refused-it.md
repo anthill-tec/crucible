@@ -45,6 +45,16 @@ which CR-CRU-249 forbade, so it is its own CR.
 
 To be written after the gap analysis answers the questions above.
 
+## Estimated size
+
+5 points, provisional until the gap analysis:
+
+- every stack's gate refusal (python, bun, go, rust, maven, arduino, eda) must be checked and proven, not just eda's;
+- if question 2 is answered with an outcome that is neither pass nor fail, the milestone vocabulary changes on the
+  board, in its one shared source and in the board UI, as well as in the shared client module;
+- if the answer is "no milestone" or "`fail` with a reason", it shrinks to a change in the shared client module plus
+  its tests, which is 3 points.
+
 ## Non-goals
 
 - Changing what any refusal refuses.
