@@ -414,7 +414,10 @@ Releases before 0.3.0 are described only on GitHub Releases.
   and eda's `pre-merge-gate` filed their run and left `context.cycleId` out of their envelope. Each now states,
   as `context.cycleId`, the cycle the board answered the filing with, as every other filing verb does; a run
   that filed nothing still states none. A gate stopped at its lint stage, or at eda's check or drc stage,
-  states it too, and so does a gate that composed declared suites in-process.
+  states it too, and so does a gate that composed declared suites in-process. The board's answer to a compile
+  or lint record (`POST /api/v2/runs/compile`) now states, as `context.cycleId`, the cycle the record was
+  attached to, as its run answer does, so these verbs can echo it against a real board; a record attached to
+  no cycle answers no `context`.
 - **Every client prints one `status` help.** `status` and its alias `plans` now print one shared text on all
   seven clients: the bun, python and rust wording, which those three print unchanged. mvn's and arduino's help
   now says `status` is read-only and `plans` is its alias, and go's and eda's now names the route
