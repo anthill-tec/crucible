@@ -1,6 +1,6 @@
 # CR-CRU-287 — the behaviour the deleted fleet censuses described is proven by running it
 
-**Status:** PENDING · filed from CR-CRU-247's VERIFY (cycle 1110, finding N2) by the user's standing rule, 2026-12-01 ·
+**Status:** COMPLETED (shipped 2026-12-03 on develop) · filed from CR-CRU-247's VERIFY (cycle 1110, finding N2) by the user's standing rule, 2026-12-01 ·
 revised after gap analysis and the user's rulings, 2026-12-03
 **Type:** test + fix
 **Priority:** medium. Four contracts that a source scan used to claim for the whole fleet are now asserted for one
@@ -218,3 +218,28 @@ and its route test, and `src/` changes, so the dev board restarts after the merg
   This is deliberate: "the verdict is the linter's exit either way".
 - arduino's `status --agent`, a flag no other client's `status` takes.
 - The `all_five` test names outside CR-247's tables, and `HarnessIsolationTest`'s glob. These are separate cleanups.
+
+## Close-out (2026-12-03)
+
+Plan 300. The orchestrator's gap analysis (`test-reports/work/reports/cr287-gap-report.md`) drove the census's drive
+over all 77 filing verbs in three board modes, and read every client's `status` help. The user ruled R1–R4 and filed
+CR-CRU-291 for eda's leftover agent row.
+
+- **Cycle 1134, red-green:**
+  - RED `eddbce03`: the census's echo and safety assertions, the cleanup and unknown-key drives, and `STATUS_HELP`
+    in the printed-help test. RED found six compile-record verbs beyond the gap analysis's seven; the spec was amended
+    before GREEN to 13 (`c3f2f13b`).
+  - GREEN `9d060973` (CHANGELOG `fc2ac6c0`). GREEN's own lint against the dev board came back with no cycle, because
+    the board's compile answer never echoed it. The user added §S6 and AC8 (`9397881a`).
+  - bun RED2 `8b6565ed`, GREEN2 `e79622bb` (one line, `attachEcho` on the compile answer), CHANGELOG `414db7b1`.
+- **Cycle 1135, VERIFY:** REQUEST CHANGES. B1: a failing compile filed a record and stated no cycle on four
+  clients. The user ruled B1(a) and picked S1, S2, S3 and N1 (`f261f63c`).
+- **Cycle 1136, FIX:** test `8ca2f325`, fix `7074d856`, CHANGELOG `f568912c`.
+  - The census gained a compile-failing outcome over every filing verb. It found the same defect at more sites; the
+    user ruled them all in, plus mvn `test`'s missing envelope (`ef6f39d6`).
+  - Reported and not fixed, outside the ruling:
+    - eda's no-report and gate compile closes state no cycle;
+    - mvn `auto-ingest` with no reports prints no envelope;
+    - no drive reaches bun's stream-target compile close.
+- **Pre-merge gate (cycle 1136):** 17,183 passed and 0 failed, in 29m02s (bun 5,377, python unit 4,386, python
+  integration 7,420), with no warnings. The gate's own envelope stated `cycleId: 1136`.

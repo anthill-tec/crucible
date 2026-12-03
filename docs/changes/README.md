@@ -248,6 +248,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-284](CR-CRU-284-a-wave-box-draws-as-many-crs-as-it-has-room-for.md) | a wave box draws as many CRs as it has room for, in every lane | patch | COMPLETED | 085, 096 | 9 (0.5.0) |
 | [CR-CRU-285](CR-CRU-285-the-go-clients-coverage-help-says-coverage-is-opt-in.md) | the go client's coverage help says coverage is opt-in, like every other client's | fix | COMPLETED | 247 | 9 (0.5.0) |
 | [CR-CRU-286](CR-CRU-286-the-go-and-eda-clients-project-meta-help-says-the-map-is-openly-readable.md) | the go and eda clients' project-meta help says the map is openly readable | fix | COMPLETED | 247 | 9 (0.5.0) |
+| [CR-CRU-287](CR-CRU-287-the-behaviour-the-deleted-fleet-censuses-described-is-proven-by-running-it.md) | the behaviour the deleted fleet censuses described is proven by running it | test + fix | COMPLETED | 247, 286 | 9 (0.5.0) |
 
 ## Deferred — post-0.2.0
 
