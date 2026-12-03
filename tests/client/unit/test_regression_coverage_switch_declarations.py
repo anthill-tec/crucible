@@ -110,9 +110,8 @@ class RegressionCoverageSwitchDeclarationTest(unittest.TestCase):
     def test_each_tool_declares_its_own_help_distinct_from_the_others(self):
         helps = {tool: self._help(tool) for tool in KNOWN_TOOLS}
         self.assertEqual(
-            len(set(helps.values())), len(KNOWN_TOOLS) - 1,
-            f"bun's and arduino's lcov share one help; every other tool's is "
-            f"its own: {helps!r}")
+            len(set(helps.values())), len(KNOWN_TOOLS),
+            f"each declared tool has a help of its own: {helps!r}")
         self.assertNotIn(helps["coverprofile"],
                          [helps[tool] for tool in KNOWN_TOOLS if tool != "coverprofile"])
 
