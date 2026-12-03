@@ -724,11 +724,10 @@ describe("CR-CRU-098 AC5 — help[] matches clients/_crucible_axi.py's helpers b
     expect(ORACLE.source.commit).toMatch(/^[0-9a-f]{40}$/);
     expect(ORACLE.resolver.length).toBeGreaterThanOrEqual(10);
     for (const c of ORACLE.resolver) {
-      // A recorded in-flight answer was a board whose holder had its plan open
-      // on the lane: the holder is handed in, as the route does.
-      const recorded = c.result.fields.trigger as { kind?: string; cr?: string } | undefined;
-      const scope: ResolveScope =
-        recorded?.kind === "in-flight" ? { ...c.scope, holder: { cr: recorded.cr! } } : c.scope;
+      // A recorded board's running entry had its plan open on the lane: the
+      // holder is read off the board and handed in, as the route does — never
+      // off the recorded answer the replay is checked against.
+      const scope: ResolveScope = { ...c.scope, holder: runningHolder(c.entries) };
       const got = resolveNext(c.entries, c.tracks, scope);
       const label = canonical({ entries: c.entries, scope: c.scope });
       expect(got.ok, label).toBe(c.result.ok);

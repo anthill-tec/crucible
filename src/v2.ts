@@ -3975,21 +3975,23 @@ function handleQueueGet(store: Store, key: string, req: Request, url: URL): Resp
  * queue read publishes — `listQueue`'s entries in their published order and
  * `declaredTracks` over them — and the answer is `resolveNext`'s, verbatim.
  * The `in-flight` holder is the plan guard's own: the open plan holding the
- * lane asked about (`openLaneHolder`, by `planLane`), handed in.
+ * lane asked about (`openLaneHolder`, by `planLane`), handed in. It is read
+ * only for a request `resolveNext` answers: the first resolve, without it,
+ * decides the multi-track refusal; a held lane is then resolved with it.
  * Derived and read-only: nothing is stored and nothing cached.
  */
 function handleNextGet(store: Store, key: string, req: Request, url: URL): Response {
   const missing = requireHeldProject(store, key);
   if (missing !== null) return missing;
   const entries = store.listQueue(key);
+  const tracks = declaredTracks(entries);
   const param = (name: string): string | undefined => url.searchParams.get(name) ?? undefined;
-  const track = param("track");
-  const result = resolveNext(entries, declaredTracks(entries), {
-    track,
-    release: param("release"),
-    wave: param("wave"),
-    holder: store.openLaneHolder(key, undefined, track),
-  });
+  const scope = { track: param("track"), release: param("release"), wave: param("wave") };
+  let result = resolveNext(entries, tracks, scope);
+  if (result.ok) {
+    const holder = store.openLaneHolder(key, undefined, scope.track);
+    if (holder !== undefined) result = resolveNext(entries, tracks, { ...scope, holder });
+  }
   if (!result.ok) {
     return fail(
       400,
