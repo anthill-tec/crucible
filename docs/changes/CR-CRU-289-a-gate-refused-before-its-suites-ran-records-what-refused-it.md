@@ -71,6 +71,14 @@ gate at all, nothing is green.
   - what each refusal refuses, and where it refuses;
   - a run opened and then aborted before the refusal (bun, mvn, arduino, eda) is still opened and aborted;
   - a raised refusal's path.
+- *Amended before GREEN, 2026-12-03 (RED's finding; the user's ruling).* The codec refusal is not at the same point on
+  every client:
+  - **python, rust and go** refuse before their runner starts, so the rule above applies to them;
+  - **bun, mvn, arduino and eda** run the suite first (`bun test exit=0`; eda's run ticks), and the refusal comes when
+    the results are sent (the `gate-suite-unreported` warning: the suite "RAN, and was not filed").
+
+  Those four gates ran their suite. They keep their `fail` milestone, which is the non-goal "the milestone of a gate
+  that ran its suites". The gap analysis had read their open-then-abort as a refusal before the suite.
 
 ### §S2 — the docs
 
@@ -80,9 +88,12 @@ gate at all, nothing is green.
 
 ## Acceptance criteria
 
-- **AC1 — a board that decodes none of the gate's codecs:** on every client's `pre-merge-gate`, with `--agent`, the
-  gate exits non-zero with the same `ok:false` envelope as today. It posts no `/api/v2/milestones`, and no heartbeat
-  or unregister for one.
+- **AC1 — a board that decodes none of the gate's codecs:**
+  - **On a client that refuses before its runner starts (python, rust and go)**, `pre-merge-gate` with `--agent`
+    exits non-zero with the same `ok:false` envelope as today. It posts no `/api/v2/milestones`, and no heartbeat or
+    unregister for one.
+  - **On a client whose suite ran first (bun, mvn, arduino and eda)**, the gate still posts its one `fail` milestone,
+    as today. *(Amended before GREEN.)*
   - Driven against a recording board, both with the agent pre-registered and with an agent the run's heartbeat
     creates.
   - The clients are read from the fleet table (`client_files()`).
