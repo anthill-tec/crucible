@@ -106,6 +106,16 @@ gate at all, nothing is green.
   - The existing gate-outcome suites stay green unchanged.
 - **AC4 — the raised refusals still post nothing.** The eda `ngspice` gate test is unchanged and green.
 - **AC5 — the docs:** README, RUNBOOK and CHANGELOG say what §S2 says.
+- **AC6 — every marked refusal is proven** *(added after VERIFY, 2026-12-03; findings B1, S1, S2, N1, N3, the user's
+  picks)*:
+  - **bun:** the gate's off-template-target refusal (`bun-crucible.py` ~2026–2033), which comes before anything runs,
+    records nothing. It is marked like the others (B1).
+  - **rust:** the nextest-version and `[targets]` refusals post no milestone. So do go's no-toolchain and no-module
+    refusals (S1), and eda's other gate refusals behind the mark: the probe timeout, the wrong `crucible_gate`
+    version, the perfboard probe, and the board's gate or deck stream refusal (N1).
+  - **The client split:** the group the drive derives as "refused before its runner" is asserted to equal python,
+    rust and go (S2).
+  - The RUNBOOK line edited by this CR is wrapped at 120 columns (N3).
 
 ## Estimated size
 
