@@ -1,6 +1,6 @@
 # CR-CRU-289 — a gate refused before its suites ran records nothing
 
-**Status:** PENDING · from CR-CRU-249's VERIFY (cycle 1120, SHOULD-FIX 2), filed on the user's ruling of
+**Status:** COMPLETED (shipped 2026-12-03 on develop) · from CR-CRU-249's VERIFY (cycle 1120, SHOULD-FIX 2), filed on the user's ruling of
 2026-12-02 · revised after gap analysis, 2026-12-03 (ruling R1(a); R2 and R3 no change)
 **Type:** fix
 **Priority:** low
@@ -129,3 +129,23 @@ gate at all, nothing is green.
   - bun, mvn, arduino and eda open a run (`runs/start`) before their codec refusal and then abort it; python, rust
     and go refuse before opening one.
   - eda's missing `kicad-cli` is turned into a failing drc stage, a gate that ran a step, not a refusal.
+
+## Close-out (2026-12-03)
+
+Plan 302.
+
+- **Gap analysis:** done by the orchestrator, driving each client's real gate against a recording board
+  (`test-reports/work/reports/cr289-gap-report.md`). The spec's premise (eda's `ngspice` refusal) was found to post
+  nothing. The user ruled R1(a): record nothing. Spec revised in `3bf590e7`.
+- **Cycle 1140, red-green (python):**
+  - RED `0d09d777`. It found that bun, mvn, arduino and eda run their suite before the codec refusal; the user ruled
+    that those keep their milestone, and the spec was amended before GREEN (`f7c802a0`).
+  - RED2 `4933b64a` split the clients by what each drive shows.
+  - GREEN `4d5ee5f6` added one shared mark, `refuse_before_suites`, which `run_verb` checks before
+    `record_gate_outcome`. CHANGELOG `0827002e`.
+- **Cycle 1141, VERIFY:** REQUEST CHANGES. B1: bun's off-template-target refusal was unmarked. The user ruled to fix
+  it here and picked S1, S2, N1 and N3; AC6 was added (`c7a9b99e`).
+- **Cycle 1142, FIX:** tests `81e9fd10` (11 drives of the marked refusals, each proven able to fail, and the client
+  groups pinned); fix `1e1c1e49` (bun marked, RUNBOOK wrapped); CHANGELOG naming rust's refusals `6e7f9441`.
+- **Pre-merge gate (cycle 1142):** 17,283 passed and 0 failed, in 29m20s (bun 5,404, python unit 4,386, python
+  integration 7,493), with no warnings.
