@@ -1433,6 +1433,12 @@ REGRESSION_COVERAGE_LLVM_COV_HELP = (
     REGRESSION_COVERAGE_HELP + " With it, the run is `cargo llvm-cov nextest` "
     "and its lcov is sent to /api/v2/runs with its results, on a red run as "
     "on a green one; the board discards a red run's coverage.")
+REGRESSION_COVERAGE_COVERPROFILE_HELP = (
+    REGRESSION_COVERAGE_HELP + " With it, each invocation's coverprofile "
+    "(go test -coverprofile) is written in the run's reports dir, merged into "
+    "one (a block covered when any covered it) and sent with the run's close "
+    "as go-coverprofile; a profile that was not written leaves the run with "
+    "no coverage.")
 
 
 # CR-CRU-121 §S2 — the ONE `--release` help text for `plan-file`, so all five
@@ -8319,6 +8325,11 @@ def _add_llvm_cov_coverage_arg(p):
                    help=REGRESSION_COVERAGE_LLVM_COV_HELP)
 
 
+def _add_coverprofile_coverage_arg(p):
+    p.add_argument("--coverage", action="store_true",
+                   help=REGRESSION_COVERAGE_COVERPROFILE_HELP)
+
+
 # Each coverage tool's `--coverage` declaration. A help text is a module
 # constant, never assembled from a parameter, so every flag's help reads
 # whole from source.
@@ -8327,6 +8338,7 @@ _REGRESSION_COVERAGE_DECLARERS = {
     "coverage.py": _add_coverage_py_coverage_arg,
     "JaCoCo": _add_jacoco_coverage_arg,
     "llvm-cov": _add_llvm_cov_coverage_arg,
+    "coverprofile": _add_coverprofile_coverage_arg,
 }
 
 
@@ -8334,8 +8346,8 @@ def add_regression_coverage_arg(p, tool):
     """Declare `--coverage` on a client's `regression`: the one switch that
     makes the run measure coverage. Every client states the same sentence
     (`REGRESSION_COVERAGE_HELP`), then names its own stack's coverage `tool`
-    (`lcov`, `coverage.py`, `JaCoCo` or `llvm-cov`) in a sentence of its
-    own."""
+    (`lcov`, `coverage.py`, `JaCoCo`, `llvm-cov` or `coverprofile`) in a
+    sentence of its own."""
     declare = _REGRESSION_COVERAGE_DECLARERS.get(tool)
     if declare is None:
         raise ValueError(

@@ -1695,16 +1695,6 @@ def _add_run_args(p):
     p.add_argument("--reports", help=_REPORTS_HELP)
 
 
-def _add_regression_coverage_arg(p):
-    p.add_argument("--coverage", action="store_true",
-                   help="Write each invocation's coverprofile (go test "
-                        "-coverprofile) in the run's reports dir, merge them "
-                        "into one (a block covered when any covered it) and "
-                        "send it with the run's close as go-coverprofile; a "
-                        "profile that was not written leaves the run with no "
-                        "coverage.")
-
-
 def _add_declared_tier_args(p):
     """The flags a declared tier verb takes: the run's, and `--module-dir`."""
     _add_run_args(p)
@@ -1755,8 +1745,9 @@ def _add_tier_verbs(sub):
             "each declared tier's tests, into one run filed under regression "
             "and streamed to the board; --coverage adds one coverprofile, "
             "merged from every invocation's.",
-            (_add_run_args, _add_regression_coverage_arg, _add_gate_cycle_arg,
-             _axi().add_run_release_arg))),
+            (_add_run_args,
+             lambda p: _axi().add_regression_coverage_arg(p, "coverprofile"),
+             _add_gate_cycle_arg, _axi().add_run_release_arg))),
         declares=_TIER_DECLARATION_SURFACE,
         add_args=(_add_project_dir_arg,))
     meanings = _axi().TIER_MEANINGS
