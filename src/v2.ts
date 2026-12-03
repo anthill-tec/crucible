@@ -2222,6 +2222,7 @@ async function handleRunsCompile(store: Store, req: Request): Promise<Response> 
       errors: report.errorCount,
       warnings: report.warningCount,
       verdict,
+      ...attachEcho(event),
     },
     // §S3 — panel-routing reminder after a compile ingest.
     // A lint record's reminder names the Lint group instead.
