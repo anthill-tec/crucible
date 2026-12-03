@@ -50,6 +50,15 @@ show:
     registered and answers every heartbeat `changed: false` (the agent
     already exists), and no drive posts `/api/v2/agents/unregister`.
 
+A third drive of every filing verb runs over sources that do not compile
+(`COMPILE_FAIL`): every compile, typecheck and test build its toolchain makes
+fails. Each states the cycle the board answered what it filed with, or none
+when it filed nothing; every `check` and `compile` files its failure as a
+compile record, and a test run whose tests do not compile closes its run with
+one (`TEST_COMPILE_CLOSES`), so the echo is never judged on drives that filed
+nothing. One composed gate (go's, over a module that declares a `unit` suite)
+states the cycle its suites were filed under.
+
 Two more drives per client, beside the census's:
 
   * a gated client's `test`, whose heartbeat created its agent (the board
@@ -107,7 +116,12 @@ _EDA_TEST_FAIL = (_EDA_TEST_PASS
 
 TOON = _load_toon_module()
 OUTCOMES = ("pass", "fail")
+#: A third outcome: the drive's sources do not compile. Every compile,
+#: typecheck and test build its toolchain makes fails, so a verb that
+#: compiles files the failure as a compile record.
+COMPILE_FAIL = "compile-fail"
 RUN_KIND = "test"
+COMPILE_KIND = "compile"
 ABORTED = "aborted"
 # The event kinds a client files beside a run: a compile or lint result.
 STEP_KINDS = ("compile",)
@@ -142,6 +156,91 @@ NO_GATED_IDENTITY = {
             "remove; the agent row such a tick leaves behind is a separate "
             "change"),
 }
+# rust's `docker-e2e-gate` is not driven for the identity it created either:
+# it opens no gated identity, so there is none for it to remove. The drive
+# runs each client's `test`, so no other verb needs naming here.
+
+#: The verbs whose whole work is a compile: on a drive whose sources do not
+#: compile, each files the failure as a compile record.
+COMPILING_VERBS = ("check", "compile")
+
+#: The test runs whose tests do not compile, each closed by a compile record
+#: in place of a run: `(client, verb, runner)`, `runner` the `--runner` given.
+TEST_COMPILE_CLOSES = (
+    ("bun", "test", None),
+    ("python", "test", None),
+    ("python", "test", "pytest"),
+    ("python", "regression", "pytest"),
+    ("rust", "test", None),
+)
+
+#: What each toolchain says, and how it exits, when the sources do not
+#: compile. Put after the stock fake's shebang: a compile, typecheck or test
+#: build fails, and every other invocation keeps the stock fake's behaviour.
+_RUSTC_ERROR = ("error[E0425]: cannot find value `undeclared` in this scope\n"
+                " --> src/lib.rs:1:1\n")
+_COMPILE_FAILURES = {
+    "cargo": (
+        "import sys as _cf_sys\n"
+        "_cf_argv = _cf_sys.argv[1:]\n"
+        "if ('clippy' in _cf_argv or _cf_argv[:1] in (['check'], ['build'])\n"
+        "        or ('nextest' in _cf_argv and 'list' in _cf_argv)):\n"
+        f"    _cf_sys.stdout.write({_RUSTC_ERROR!r})\n"
+        f"    _cf_sys.stderr.write({_RUSTC_ERROR!r})\n"
+        "    _cf_sys.exit(101)\n"),
+    "bun": (
+        "import sys as _cf_sys\n"
+        "if _cf_sys.argv[1:3] == ['x', 'tsc']:\n"
+        "    _cf_sys.stdout.write(\"src/probe.ts(1,1): error TS2304: "
+        "Cannot find name 'undeclared'.\\n\")\n"
+        "    _cf_sys.exit(2)\n"
+        "if _cf_sys.argv[1:2] == ['test']:\n"
+        "    _cf_sys.stderr.write(\"error: Cannot find name 'undeclared' "
+        "at src/probe.test.ts:1:1\\n\")\n"
+        "    _cf_sys.exit(1)\n"),
+    "mvn": (
+        "import sys as _cf_sys\n"
+        "if set(_cf_sys.argv[1:]) & {'compile', 'test-compile', 'test', "
+        "'integration-test', 'verify', 'package', 'install'}:\n"
+        "    _cf_sys.stdout.write('[ERROR] /src/main/java/Probe.java:[1,1] "
+        "cannot find symbol\\n')\n"
+        "    _cf_sys.exit(1)\n"),
+    "arduino-cli": (
+        "import sys as _cf_sys\n"
+        "if 'compile' in _cf_sys.argv[1:]:\n"
+        "    _cf_sys.stdout.write(\"probe.ino:1:1: error: 'undeclared' was "
+        "not declared in this scope\\n\")\n"
+        "    _cf_sys.exit(1)\n"),
+}
+
+#: The interpreter a python drive whose sources do not compile runs: a
+#: py_compile and the pytest import probe are the real interpreter's, and a
+#: suite dies importing the sources, before it reports a test.
+_NOT_COMPILING_PYTHON = "python-not-compiling"
+_NOT_COMPILING_PYTHON_BODY = (
+    "#!/usr/bin/env python3\n"
+    "import os\n"
+    "import sys\n"
+    "if sys.argv[1:3] == ['-m', 'py_compile'] or sys.argv[1:2] == ['-c']:\n"
+    f"    os.execv({sys.executable!r}, [{sys.executable!r}] + sys.argv[1:])\n"
+    "sys.stdout.write('  File \"app/broken.py\", line 1\\n'\n"
+    "                 'SyntaxError: invalid syntax\\n')\n"
+    "sys.exit(1)\n")
+
+
+def _compile_fail_bin_dir():
+    """The stock fakes, each failing the compile its toolchain makes
+    (`_COMPILE_FAILURES`), and the python interpreter whose suite dies
+    before it reports a test (`_NOT_COMPILING_PYTHON`)."""
+    bin_dir = _build_fake_bin_dir()
+    for name, snippet in _COMPILE_FAILURES.items():
+        path = bin_dir / name
+        shebang, rest = path.read_text().split("\n", 1)
+        path.write_text(shebang + "\n" + snippet + rest)
+    python = bin_dir / _NOT_COMPILING_PYTHON
+    python.write_text(_NOT_COMPILING_PYTHON_BODY)
+    python.chmod(0o755)
+    return bin_dir
 
 
 def _script_event_ids(board):
@@ -272,7 +371,7 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
 
     # ── the drive ─────────────────────────────────────────────────────────
 
-    def _project(self, client_key, verb, outcome, project_key):
+    def _project(self, client_key, verb, outcome, project_key, composed=False):
         project_dir = _make_project_dir(client_key)
         self.addCleanup(shutil.rmtree, project_dir, True)
         env_lines = [f"CRUCIBLE_PROJECT_KEY={project_key}\n"]
@@ -280,32 +379,40 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
             env_lines.append(f"CRUCIBLE_PROJECT_NAME={PROJECT_NAME}\n")
         (project_dir / ".env").write_text("".join(env_lines))
         extra = _seed(client_key, verb, project_dir)
+        if composed:
+            # A declared `unit` suite beside the whole suite, which the gate
+            # composes with it.
+            extra += _seed(client_key, "unit", project_dir)
         if client_key == "python":
             # The refusal suite's seed plants a source that does not compile;
-            # these drives run a suite, so the source compiles and the suite
-            # itself passes or fails.
-            (project_dir / "app" / "broken.py").unlink(missing_ok=True)
+            # a drive whose sources compile runs a suite that itself passes
+            # or fails.
+            if outcome != COMPILE_FAIL:
+                (project_dir / "app" / "broken.py").unlink(missing_ok=True)
             (project_dir / "tests" / "test_gate_fixture.py").write_text(
-                _PY_TEST_PASS if outcome == "pass" else _PY_TEST_FAIL)
+                _PY_TEST_FAIL if outcome == "fail" else _PY_TEST_PASS)
         if client_key == "arduino" and outcome == "fail":
             _write_native_fixture(project_dir, "fail")
         if client_key == "eda":
             # The census project's probe, passing or failing as this drive's
             # outcome: every eda entry runs it.
             (project_dir / EDA_PROBE_DIR / "test_probe.py").write_text(
-                _EDA_TEST_PASS if outcome == "pass" else _EDA_TEST_FAIL)
+                _EDA_TEST_FAIL if outcome == "fail" else _EDA_TEST_PASS)
         if client_key == "mvn" and verb == "auto-ingest":
             # The refusal suite seeds no maven report; without one maven's
             # auto-ingest falls back to a compile capture.
             reports = project_dir / "target" / "surefire-reports"
             reports.mkdir(parents=True, exist_ok=True)
             (reports / "TEST-GateFixtureTest.xml").write_text(
-                _SUREFIRE_PASS_ONE if outcome == "pass" else _SUREFIRE_FAIL_ONE_OF_TWO)
+                _SUREFIRE_FAIL_ONE_OF_TWO if outcome == "fail" else _SUREFIRE_PASS_ONE)
         return project_dir, extra
 
     def _bin_dir(self, client_key, outcome):
-        bin_dir = (_build_fake_bin_dir() if outcome == "pass"
-                   else _fail_bin_dir_for(client_key))
+        if outcome == COMPILE_FAIL:
+            bin_dir = _compile_fail_bin_dir()
+        else:
+            bin_dir = (_build_fake_bin_dir() if outcome == "pass"
+                       else _fail_bin_dir_for(client_key))
         self.addCleanup(shutil.rmtree, bin_dir, True)
         return bin_dir
 
@@ -349,16 +456,21 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
             self._script_the_project(board, project_key, agent_id, refused)
         return _script_event_ids(board)
 
-    def drive(self, client_key, verb, outcome, *, refused=False, board_mode=CENSUS):
-        cache_key = (client_key, verb, outcome, refused, board_mode)
+    def drive(self, client_key, verb, outcome, *, refused=False, board_mode=CENSUS,
+              runner=None, composed=False):
+        """Run `verb` once as `outcome` says; `runner` is a `--runner` to
+        give it, `composed` declares a `unit` suite beside the whole suite."""
+        cache_key = (client_key, verb, outcome, refused, board_mode, runner, composed)
         if cache_key in _DRIVES:
             return _DRIVES[cache_key]
         agent_id = (f"events-{outcome}-{client_key}-{verb}" + ("-refused" if refused else "")
-                    + ("" if board_mode == CENSUS else f"-{board_mode}"))
+                    + ("" if board_mode == CENSUS else f"-{board_mode}")
+                    + (f"-{runner}" if runner else "") + ("-composed" if composed else ""))
         project_key = str(uuid.uuid4())
-        project_dir, seeded = self._project(client_key, verb, outcome, project_key)
+        project_dir, seeded = self._project(client_key, verb, outcome, project_key,
+                                            composed=composed)
         bin_dir = self._bin_dir(client_key, outcome)
-        if client_key == "go" and verb in TIERS:
+        if client_key == "go" and (verb in TIERS or composed):
             # go reads a tier off `go list` and runs it with a tagged
             # `go test -run`, which the fake `go` does not run as asked: a
             # go tier drive gets the front end the cycle-help census uses,
@@ -372,14 +484,18 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
         extra = []
         if _accepts(subparser, "--min-free-g"):
             extra += ["--min-free-g", "1"]
+        if runner:
+            extra += ["--runner", runner]
         argv = [verb] + seeded + extra + census
+        python = (str(bin_dir / _NOT_COMPILING_PYTHON) if outcome == COMPILE_FAIL
+                  else sys.executable)
         board = RecordingBoard()
         try:
             ids = self._script_the_board(board, board_mode, project_key, agent_id, refused)
             result = drive_verb(
                 CLIENT_FILES[client_key], argv, project_dir, bin_dir,
                 timeout=TIMEOUT, board=board.url,
-                extra_env={"PY_CRUCIBLE_PYTHON": sys.executable})
+                extra_env={"PY_CRUCIBLE_PYTHON": python})
             filed = _filed_from_the_log(board, ids)
             posts = board.posts()
         finally:
@@ -554,23 +670,93 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
             for verb in sorted(_filing_verbs(client_key)):
                 for outcome in OUTCOMES:
                     with self.subTest(client=client_key, verb=verb, outcome=outcome):
-                        drive = self.drive(client_key, verb, outcome)
-                        self.assertTrue(drive.emits,
-                                        f"no envelope; {drive.transcript()}")
-                        if drive.filed:
-                            self.assertEqual(
-                                drive.context.get("cycleId"), BOARD_ANSWERED_CYCLE_ID,
-                                f"{client_key} {verb} ({outcome}) filed "
-                                f"{len(drive.filed)} event(s), each answered as "
-                                f"attached to cycle {BOARD_ANSWERED_CYCLE_ID}, so its "
-                                f"envelope states that cycle as `context.cycleId`; "
-                                f"context={drive.context!r}; {drive.transcript()}")
-                        else:
-                            self.assertNotIn(
-                                "cycleId", drive.context,
-                                f"{client_key} {verb} ({outcome}) filed nothing, so "
-                                f"no board answered it with a cycle; "
-                                f"context={drive.context!r}")
+                        self.assertStatesTheAnsweredCycle(
+                            self.drive(client_key, verb, outcome),
+                            f"{client_key} {verb} ({outcome})")
+
+    def assertStatesTheAnsweredCycle(self, drive, where):
+        """A drive that filed states the cycle the board answered its ingest
+        with as `context.cycleId`; a drive that filed nothing states none."""
+        self.assertTrue(drive.emits, f"{where}: no envelope; {drive.transcript()}")
+        if drive.filed:
+            self.assertEqual(
+                drive.context.get("cycleId"), BOARD_ANSWERED_CYCLE_ID,
+                f"{where} filed {len(drive.filed)} event(s), each answered as "
+                f"attached to cycle {BOARD_ANSWERED_CYCLE_ID}, so its envelope "
+                f"states that cycle as `context.cycleId`; "
+                f"context={drive.context!r}; {drive.transcript()}")
+        else:
+            self.assertNotIn(
+                "cycleId", drive.context,
+                f"{where} filed nothing, so no board answered it with a cycle; "
+                f"context={drive.context!r}")
+
+    def assertFiledOneCompileRecordAndNoRun(self, drive, where):
+        """The drive filed its failing compile as one compile record, and no
+        run beside it, or its echo is judged on a drive that filed nothing."""
+        compiled = [e for e in drive.filed if e.get("kind") == COMPILE_KIND]
+        self.assertEqual(
+            len(compiled), 1,
+            f"{where}: the failing compile is filed as one compile record; "
+            f"{drive.transcript()}")
+        self.assertEqual(
+            drive.runs(), [],
+            f"{where}: a run whose tests did not compile files no run; "
+            f"{drive.transcript()}")
+
+    def test_every_filing_verb_states_the_cycle_the_board_answered_when_the_sources_do_not_compile(self):
+        """On a drive whose sources do not compile, every filing verb of
+        every client states the cycle the board answered what it filed with
+        (a compile record or a run), and none when it filed nothing."""
+        for client_key in client_files():
+            for verb in sorted(_filing_verbs(client_key)):
+                with self.subTest(client=client_key, verb=verb):
+                    self.assertStatesTheAnsweredCycle(
+                        self.drive(client_key, verb, COMPILE_FAIL),
+                        f"{client_key} {verb} ({COMPILE_FAIL})")
+
+    def test_every_compiling_verb_files_its_failing_compile(self):
+        """The echo above is judged on drives that filed: every client's
+        `check` and `compile`, over sources that do not compile, files the
+        failure as a compile record."""
+        driven = 0
+        for client_key in client_files():
+            for verb in sorted(set(_filing_verbs(client_key)) & set(COMPILING_VERBS)):
+                with self.subTest(client=client_key, verb=verb):
+                    driven += 1
+                    drive = self.drive(client_key, verb, COMPILE_FAIL)
+                    self.assertTrue(
+                        [e for e in drive.filed if e.get("kind") == COMPILE_KIND],
+                        f"{client_key} {verb} ({COMPILE_FAIL}): the failing "
+                        f"compile is filed as a compile record; {drive.transcript()}")
+        self.assertTrue(driven, "the fleet has a verb whose whole work is a compile")
+
+    def test_a_test_run_whose_tests_do_not_compile_files_a_compile_record_and_states_its_cycle(self):
+        """A test run whose tests do not compile closes the run it opened
+        with one compile record, and its envelope states the cycle the board
+        answered that record with."""
+        for client_key, verb, runner in TEST_COMPILE_CLOSES:
+            where = (f"{client_key} {verb}" + (f" --runner {runner}" if runner else "")
+                     + f" ({COMPILE_FAIL})")
+            with self.subTest(client=client_key, verb=verb, runner=runner):
+                drive = self.drive(client_key, verb, COMPILE_FAIL, runner=runner)
+                self.assertFiledOneCompileRecordAndNoRun(drive, where)
+                self.assertStatesTheAnsweredCycle(drive, where)
+
+    def test_a_composed_gate_states_the_cycle_its_suites_were_filed_under(self):
+        """go's gate over a module that declares a `unit` suite composes it
+        with the whole suite, each filed in this process: its one envelope
+        states the cycle the board answered those runs with."""
+        drive = self.drive("go", "pre-merge-gate", "pass", composed=True)
+        where = "go pre-merge-gate (a declared unit suite)"
+        self.assertTrue(drive.emits, f"{where}: no envelope; {drive.transcript()}")
+        self.assertIsInstance(
+            drive.axi.get("suites"), list,
+            f"{where}: the gate composed its declared suites; envelope={drive.axi!r}")
+        self.assertTrue(
+            drive.runs(),
+            f"{where}: the composed suites were filed; {drive.transcript()}")
+        self.assertStatesTheAnsweredCycle(drive, where)
 
     def test_no_filing_verb_removes_an_agent_the_board_says_already_exists(self):
         """Every drive's agent is listed as registered and every heartbeat
