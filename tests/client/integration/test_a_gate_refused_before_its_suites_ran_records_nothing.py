@@ -1,0 +1,351 @@
+"""A pre-merge gate refused before any of its suites ran records nothing.
+
+A refusal before the suites is either RAISED (a `DeclarationRefused`, eda's
+missing `ngspice` among them), which escapes to the shared `run_verb` and
+posts nothing, or RETURNED: the client writes its own `ok: false` envelope and
+returns a non-zero exit. Both are the same event, a gate that ran nothing, so
+both record the same: no `pre-merge-gate` milestone, and none of the
+milestone post's own identity bracket (`record_gate_outcome`,
+`clients/_crucible_axi.py`), which is a heartbeat opening the identity, the
+milestone, and an unregister when that heartbeat created the agent.
+
+The returned refusals driven here:
+
+  * every client's gate the fleet table yields (`client_files()`), with
+    `--agent`, on the census drive (`drive`, the real client subprocess, from
+    `test_every_run_names_the_board_events_it_filed`) against a
+    `RecordingBoard` whose health lists no codec at all, so the board's codec
+    refusal fires. Each is driven twice: with the agent pre-registered (every
+    heartbeat answered `changed: false`) and with an agent the run's own
+    heartbeat creates (`changed: true`);
+  * eda's gate with an interpreter that cannot import pytest, and with one
+    that cannot import `crucible_gate` (eda's harness and fixtures).
+
+What the gate still does is unchanged and is asserted to hold: it exits
+non-zero and ends `ok: false` with the refusal's words. The posts a client
+makes BEFORE its refusal are not this suite's business and are neither
+required nor forbidden: a check step's compile record, the `runs/start` and
+`abort` bun, mvn, arduino and eda make around their codec refusal, and the
+identity bracket of python's own gated run, whose removal of an agent it
+created is bookkeeping and stays.
+
+Guards beside them, which hold today and must keep holding:
+
+  * a python gate whose fail-fast check step fails on that same board is a
+    gate that ran a step, not a refusal: it still posts one `fail` milestone;
+  * eda's gate refused for want of `ngspice` (a raised refusal) posts
+    nothing at all.
+
+The passing gate's `pass` milestone and the failing suite's `fail` milestone
+with its counts are held by `test_the_gate_records_its_outcome_and_a_red_gate_stops_the_close`.
+
+Invocation:
+    .venv/bin/python clients/python-crucible.py test --tests \\
+        tests.client.integration.test_a_gate_refused_before_its_suites_ran_records_nothing
+"""
+
+import unittest
+from pathlib import Path
+
+from tests.client.eda_gate_interpreter import no_gate_python
+from tests.client.eda_project_harness import (
+    EdaProject,
+    diagnostics,
+    envelope,
+    pytestless_python,
+    said,
+)
+from tests.client.fleet_client_table import client_files
+from tests.client.integration import (
+    test_an_eda_gate_script_runs_and_is_filed_by_how_it_ended as gate_scripts,
+)
+from tests.client.integration import (
+    test_an_eda_ngspice_deck_needs_ngspice_on_the_childs_path as ngspice_gate,
+)
+from tests.client.integration import (
+    test_every_run_names_the_board_events_it_filed as census,
+)
+
+GATE = "pre-merge-gate"
+MILESTONES = "/api/v2/milestones"
+HEARTBEAT = "/api/v2/agents/heartbeat"
+UNREGISTER = "/api/v2/agents/unregister"
+GATE_MILESTONE_TYPE = "pre-merge-gate"
+
+#: The board modes of this suite's census drives: a board whose health lists
+#: no codec, with the agent pre-registered, or created by the run's heartbeat.
+NO_CODEC = "no-codec"
+NO_CODEC_CREATED = "no-codec-created"
+_CENSUS_MODE = {NO_CODEC: census.CENSUS, NO_CODEC_CREATED: census.CREATED}
+
+#: What every client's codec refusal says, whichever codec it names.
+CODEC_REFUSAL_WORDS = "needs a board of version"
+
+#: The message of the heartbeat `record_gate_outcome` opens the milestone
+#: post's own identity with.
+GATE_OUTCOME_IDENTITY_MESSAGE = "posting the pre-merge-gate outcome"
+
+#: The clients whose gate runs inside a gated-run identity bracket of its own
+#: (python's `gated_run`, and bun's, mvn's and arduino's): a heartbeat opens
+#: it and, when that heartbeat created the agent, ONE silent unregister closes
+#: it once the run is over. That is the run's own bookkeeping and stays. rust's,
+#: go's and eda's gates open no such bracket, so remove nothing of their own.
+GATED_RUN_BRACKET_CLIENTS = ("arduino", "bun", "mvn", "python")
+
+#: The posts that file or open something on the board: everything but an
+#: identity touch and the milestone.
+_IDENTITY_OR_MILESTONE = (HEARTBEAT, UNREGISTER, MILESTONES)
+
+
+def _no_codec_health(board):
+    """The board's own health with every codec list emptied."""
+    health = board.default_health()
+    health["codecs"] = {kind: [] for kind in health.get("codecs") or {}}
+    return health
+
+
+def _census_driver(case):
+    """A census drive whose own board modes (`NO_CODEC`, `NO_CODEC_CREATED`)
+    are the census's, on a board whose health lists no codec. Built here so
+    the census's own tests are never collected from this module."""
+
+    class _NoCodecDrive(census.EveryFilingVerbNamesItsEventsTest):
+        def _script_the_board(self, board, board_mode, project_key, agent_id, refused):
+            ids = super()._script_the_board(
+                board, _CENSUS_MODE.get(board_mode, board_mode), project_key,
+                agent_id, refused)
+            if board_mode in _CENSUS_MODE:
+                board.script_health(_no_codec_health(board))
+            return ids
+
+        def runTest(self):  # pragma: no cover - never run as a test
+            pass
+
+    driver = _NoCodecDrive()
+    case.addClassCleanup(driver.doCleanups)
+    return driver
+
+
+def _paths(drive):
+    return [path for path, _ in drive.posts]
+
+
+def _transcript(drive):
+    return (f"{drive.transcript()} bodies="
+            f"{[(p, {k: b.get(k) for k in ('message', 'silent', 'outcome')}) for p, b in drive.posts if isinstance(b, dict)]!r}")
+
+
+def _after_its_own_run(client, posts):
+    """The posts a gate whose heartbeat created its agent made once its own
+    run was over: after the last one that filed or opened something (a
+    compile record, a run's start, abort or ingest) and, for a client with a
+    gated-run bracket, after the unregister that closed it. All of them when
+    it filed nothing and has no bracket."""
+    last = -1
+    for i, (path, _) in enumerate(posts):
+        if path not in _IDENTITY_OR_MILESTONE:
+            last = i
+    if client in GATED_RUN_BRACKET_CLIENTS:
+        closed = [i for i, (path, _) in enumerate(posts) if path == UNREGISTER]
+        if closed:
+            last = max(last, closed[0])
+    return posts[last + 1:]
+
+
+class AGateTheBoardsCodecsRefusedRecordsNothingTest(unittest.TestCase):
+    """Every client's gate, with `--agent`, against a board whose health lists
+    no codec, the agent pre-registered and the agent its heartbeat created;
+    and python's gate whose check step fails on that same board."""
+
+    maxDiff = 8000
+
+    @classmethod
+    def setUpClass(cls):
+        cls.clients = sorted(client_files())
+        driver = _census_driver(cls)
+        cls.drives = {
+            mode: {client: driver.drive(client, GATE, "pass", board_mode=mode)
+                   for client in cls.clients}
+            for mode in (NO_CODEC, NO_CODEC_CREATED)}
+        cls.check_failed = driver.drive("python", GATE, census.COMPILE_FAIL,
+                                        board_mode=NO_CODEC)
+
+    def each_drive(self):
+        for mode, drives in self.drives.items():
+            for client in self.clients:
+                yield mode, client, drives[client]
+
+    def test_the_fleet_table_yields_every_client_to_drive(self):
+        self.assertEqual(
+            self.clients, sorted(["arduino", "bun", "eda", "go", "mvn", "python", "rust"]),
+            "the drive covers each client the fleet table yields")
+
+    def test_each_refused_gate_still_exits_non_zero_and_ends_not_ok_with_the_refusal(self):
+        for mode, client, drive in self.each_drive():
+            with self.subTest(client=client, mode=mode):
+                where = _transcript(drive)
+                self.assertNotEqual(drive.result.returncode, 0,
+                                    f"{client}: the refused gate exits non-zero; {where}")
+                self.assertIs(drive.axi.get("ok"), False,
+                              f"{client}: the gate's envelope ends ok: false; {where}")
+                self.assertIn(CODEC_REFUSAL_WORDS, drive.result.stdout,
+                              f"{client}: the envelope carries the board's codec "
+                              f"refusal; {where}")
+
+    def test_a_refused_gate_posts_no_milestone_for_a_pre_registered_agent(self):
+        for client in self.clients:
+            drive = self.drives[NO_CODEC][client]
+            with self.subTest(client=client):
+                self.assertEqual(
+                    [body for path, body in drive.posts if path == MILESTONES], [],
+                    f"{client}: a gate refused before its suites ran posts no "
+                    f"pre-merge-gate milestone; {_transcript(drive)}")
+
+    def test_a_refused_gate_posts_no_milestone_for_an_agent_its_heartbeat_created(self):
+        for client in self.clients:
+            drive = self.drives[NO_CODEC_CREATED][client]
+            with self.subTest(client=client):
+                self.assertEqual(
+                    [body for path, body in drive.posts if path == MILESTONES], [],
+                    f"{client}: a gate refused before its suites ran posts no "
+                    f"pre-merge-gate milestone; {_transcript(drive)}")
+
+    def test_a_refused_gate_opens_no_identity_to_post_a_milestone(self):
+        for mode, client, drive in self.each_drive():
+            with self.subTest(client=client, mode=mode):
+                where = _transcript(drive)
+                self.assertEqual(
+                    [body for path, body in drive.posts if path == HEARTBEAT
+                     and (body or {}).get("message") == GATE_OUTCOME_IDENTITY_MESSAGE],
+                    [],
+                    f"{client}: no heartbeat opens the milestone post's identity; {where}")
+
+    def test_a_refused_gate_whose_heartbeat_created_its_agent_posts_nothing_once_its_run_is_over(self):
+        """Whatever the message: once the run's own work (and its own
+        bracket) is over, a refused gate posts no heartbeat, milestone or
+        unregister."""
+        for client in self.clients:
+            drive = self.drives[NO_CODEC_CREATED][client]
+            with self.subTest(client=client):
+                tail = _after_its_own_run(client, drive.posts)
+                self.assertEqual(
+                    [path for path, _ in tail], [],
+                    f"{client}: nothing is posted for a milestone after the "
+                    f"refused run; {_transcript(drive)}")
+
+    def test_a_refused_gate_removes_no_agent_on_behalf_of_a_milestone(self):
+        for client in self.clients:
+            with self.subTest(client=client, mode=NO_CODEC):
+                drive = self.drives[NO_CODEC][client]
+                self.assertEqual(
+                    [body for path, body in drive.posts if path == UNREGISTER], [],
+                    f"{client}: a pre-registered agent is never removed; "
+                    f"{_transcript(drive)}")
+            with self.subTest(client=client, mode=NO_CODEC_CREATED):
+                drive = self.drives[NO_CODEC_CREATED][client]
+                removed = [body for path, body in drive.posts if path == UNREGISTER]
+                self.assertEqual(
+                    len(removed), 1 if client in GATED_RUN_BRACKET_CLIENTS else 0,
+                    f"{client}: only the run's own bracket removes the agent its "
+                    f"heartbeat created, and nothing removes it for a milestone; "
+                    f"{_transcript(drive)}")
+                for body in removed:
+                    self.assertEqual(body.get("agentId"), drive.agent_id,
+                                     f"{client}: {_transcript(drive)}")
+                    self.assertIs(body.get("silent"), True,
+                                  f"{client}: {_transcript(drive)}")
+
+    def test_a_python_gate_whose_check_step_failed_on_that_board_still_posts_one_fail_milestone(self):
+        """A failing check step is a gate that ran a step, not a refusal."""
+        drive = self.check_failed
+        where = _transcript(drive)
+        self.assertNotEqual(drive.result.returncode, 0, f"the gate failed; {where}")
+        self.assertIs(drive.axi.get("ok"), False, where)
+        self.assertNotIn(CODEC_REFUSAL_WORDS, drive.result.stdout,
+                         f"the check step stopped the gate before the codec refusal; {where}")
+        self.assertEqual(len(drive.posted("/api/v2/runs/compile")), 1,
+                         f"the failing check filed its compile record; {where}")
+        milestones = [body for path, body in drive.posts if path == MILESTONES]
+        self.assertEqual(len(milestones), 1,
+                         f"the gate posts exactly one milestone; {where}")
+        self.assertEqual(milestones[0].get("type"), GATE_MILESTONE_TYPE, where)
+        self.assertEqual(milestones[0].get("agentId"), drive.agent_id, where)
+        self.assertEqual(milestones[0].get("outcome"), "fail",
+                         f"a gate stopped by its failing check posts fail; {where}")
+
+
+class AnEdaGateItsInterpreterRefusedRecordsNothingTest(unittest.TestCase):
+    """eda's gate on the fixture project, refused by `_refuse` for its
+    interpreter: one that cannot import pytest (the fixture's `eda-pytest`
+    entries need it), and one that cannot import `crucible_gate` (a project
+    declaring one `eda-gate` entry, whose script must never run)."""
+
+    maxDiff = 8000
+
+    @classmethod
+    def setUpClass(cls):
+        cls.pytestless = pytestless_python(cls)
+        cls.no_gate = no_gate_python(cls)
+
+    def assert_refused_recording_nothing(self, project, result, why):
+        where = f"{why}; posts={[p for p, _ in project.posts()]!r} {diagnostics(result)}"
+        self.assertEqual(result.returncode, 1, f"the gate is refused with exit 1; {where}")
+        axi = envelope(result.stdout)
+        self.assertIsNotNone(axi, f"one envelope on stdout; {where}")
+        self.assertIs((axi or {}).get("ok"), False, where)
+        self.assertEqual([body for path, body in project.posts() if path == MILESTONES], [],
+                         f"a gate refused before its suites ran posts no milestone; {where}")
+        self.assertEqual(project.posts(), [],
+                         f"nor any heartbeat or unregister for one: nothing is posted; {where}")
+        return said(axi)
+
+    def test_a_gate_whose_interpreter_cannot_import_pytest_posts_nothing(self):
+        project = EdaProject(self)
+        result = project.drive(GATE, python=self.pytestless)
+        words = self.assert_refused_recording_nothing(
+            project, result, "an interpreter that cannot import pytest")
+        self.assertIn(self.pytestless, words, diagnostics(result))
+        self.assertIn("pytest", words.replace(self.pytestless, ""),
+                      f"the refusal says the interpreter needs pytest; {diagnostics(result)}")
+
+    def test_a_gate_whose_interpreter_cannot_import_crucible_gate_posts_nothing(self):
+        project = EdaProject(self)
+        project.declare_only_the_board()
+        project.write(gate_scripts.MARKED_SCRIPT, gate_scripts.MARKED_GATE)
+        project.declare(gate_scripts.gate_entry("integration/net", gate_scripts.MARKED_SCRIPT))
+        result = project.drive(GATE, python=self.no_gate)
+        words = self.assert_refused_recording_nothing(
+            project, result, "an interpreter that cannot import crucible_gate")
+        self.assertIn("crucible_gate", words, diagnostics(result))
+        self.assertFalse(
+            Path(project.path(gate_scripts.MARKED_SCRIPT)).parent.joinpath(
+                gate_scripts.RAN_MARKER).exists(),
+            f"the gate script never ran; {diagnostics(result)}")
+
+
+class AnEdaGateRefusedForWantOfNgspiceStillPostsNothingTest(unittest.TestCase):
+    """A raised refusal: the eda gate whose deck finds no `ngspice` on its
+    child's `PATH`, driven through that suite's own fixture."""
+
+    @classmethod
+    def setUpClass(cls):
+        # A subclass of the fixture's own, kept out of this module's
+        # namespace so its tests are not collected here.
+        fixture = type("_NgspiceGateFixture",
+                       (ngspice_gate.NoNgspiceOnTheChildPathIsRefusedTest,), {})
+        cls.addClassCleanup(fixture.doClassCleanups)
+        fixture.setUpClass()
+        cls.drive = fixture.drives[ngspice_gate.GATE]
+
+    def test_the_gate_refused_for_want_of_ngspice_posts_nothing(self):
+        drive = self.drive
+        self.assertNotEqual(drive.result.returncode, 0, drive.diag())
+        self.assertIs((drive.axi or {}).get("ok"), False, drive.diag())
+        self.assertIn(ngspice_gate.NGSPICE, said(drive.axi), drive.diag())
+        self.assertEqual([p for p, _ in drive.posts if p == MILESTONES], [],
+                         f"a raised refusal posts no milestone; {drive.diag()}")
+        self.assertEqual(drive.posts, [], f"nor anything else; {drive.diag()}")
+
+
+if __name__ == "__main__":
+    unittest.main()
