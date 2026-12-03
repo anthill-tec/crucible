@@ -296,9 +296,10 @@ const queueWithForeignTracks = (members: QueueFixture[]): QueueFixture[] => [
  *  model, `installLayout` below). A box draws the rows that room holds, dealt
  *  evenly across its lanes, never a fixed five — so the expectations below
  *  are derived from the fixture and this room rather than copied off a
- *  render. 266px holds `CAPPED`'s three lanes with five scheduled rows and its
- *  runner (264px), and its untracked twin's eight unlaned rows (264px). */
-const ROOM: WaveRoomLayout = { ...GENEROUS_WAVE_ROOM, room: 266 };
+ *  render. 272px holds `CAPPED`'s three lanes with five scheduled rows and its
+ *  runner (270px; a sixth scheduled row would make 294px), and its untracked
+ *  twin's eight unlaned rows (266px; a ninth would make 290px). */
+const ROOM: WaveRoomLayout = { ...GENEROUS_WAVE_ROOM, room: 272 };
 
 const queueOf = (members: QueueFixture[]): QueueFixture[] => [...SHIPPED_MEMBERS, ...members];
 

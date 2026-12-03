@@ -11,17 +11,30 @@
 //            drawn order (`[]` for an unlaned box). A member's bucket is its
 //            lane when its declared track is one of `laneTracks`, otherwise
 //            the untracked bucket; an unlaned box is one bucket.
-//   metrics  { room, head, rowPitch, laneChrome, laneMinHeight, pointerSlot },
-//            all pixels. Any of them missing, non-finite or negative, or a
-//            `room` or `rowPitch` that is not > 0, is UNMEASURED: the answer
-//            is no row, no pointer — `{ rows: [], hiddenCount: 0, budget: 0 }`.
+//   metrics  { room, head, rowHeight, rowGap, laneChrome, laneDivider,
+//            laneGap, laneMinHeight, pointerHeight }, all pixels:
+//              rowHeight      one row
+//              rowGap         the gap between two rows, in the body and in a lane
+//              laneChrome     an empty lane cell's padding, without its divider
+//              laneDivider    the divider every lane but the last draws
+//              laneGap        the lane grid's gap between two lanes
+//              laneMinHeight  the tallest lane label
+//              pointerHeight  the pointer's own line
+//              head           the box's chrome, header and roll-up
+//            Any of them missing, non-finite or negative, or a `room` or
+//            `rowHeight` that is not > 0, is UNMEASURED: the answer is no row,
+//            no pointer — `{ rows: [], hiddenCount: 0, budget: 0 }`.
 //
-// The height model, with `n` drawn rows (running and scheduled):
-//   unlaned  head + pointerSlot + n·rowPitch
-//   laned    head + pointerSlot
-//              + Σ over laneTracks of max(laneMinHeight, laneChrome + nLane·rowPitch)
-//              + nUntracked·rowPitch
-// A box fits when its height ≤ room. The pointer's slot is always reserved.
+// The height model — every gap counted once, where the layout draws it. With
+// stack(k, h, g) = k·h + max(k − 1, 0)·g, k items of height h with a gap g
+// between each:
+//   • lane cell i of L holding n rows (running and scheduled):
+//       laneChrome + (i < L ? laneDivider : 0) + stack(n, rowHeight, rowGap);
+//     its grid row max(laneMinHeight, cell); the grid Σ grid rows + (L − 1)·laneGap;
+//   • the body's children, in order: the grid (laned only), each untracked or
+//     unlaned row (rowHeight) and the pointer (pointerHeight, ALWAYS reserved);
+//     the body Σ children + (children − 1)·rowGap;
+//   • the box head + body. It fits when its height ≤ room.
 //
 // The deal: every IN_PROGRESS member is drawn, first, and uses room. The
 // scheduled members are the actionable ones (PENDING and not dead). A bucket
@@ -35,8 +48,9 @@
 // The answer: `rows` the drawn members in published order, `hiddenCount`
 // scheduled − dealt, `budget` the dealt scheduled rows.
 //
-// Every expected value below is worked from the model above in the comment
-// beside it, never read off an implementation.
+// Every expected value below is worked from the model above — by hand in the
+// comment beside it, or by `modelHeight`, this file's own transcription of the
+// model — never read off an implementation.
 
 import { describe, test, expect } from "bun:test";
 import * as AppLogic from "../../public/app-logic.mjs";
@@ -51,10 +65,13 @@ type Box = { entries: readonly Entry[]; laneTracks: readonly string[] };
 type Metrics = {
   room: number;
   head: number;
-  rowPitch: number;
+  rowHeight: number;
+  rowGap: number;
   laneChrome: number;
+  laneDivider: number;
+  laneGap: number;
   laneMinHeight: number;
-  pointerSlot: number;
+  pointerHeight: number;
 };
 type Deal = { rows: Entry[]; hiddenCount: number; budget: number };
 
@@ -77,6 +94,29 @@ function dealt(box: unknown, metrics: unknown) {
   };
 }
 
+/** k items of height h with a gap g between each. */
+const stack = (k: number, h: number, g: number): number => k * h + Math.max(k - 1, 0) * g;
+
+/**
+ * The model's height of a box drawing `lanes[i]` rows in lane i (an unlaned
+ * box passes `[]`) and `rows` rows outside any lane, the pointer reserved.
+ */
+function modelHeight(m: Omit<Metrics, "room">, lanes: readonly number[], rows: number): number {
+  const children: number[] = [];
+  if (lanes.length > 0) {
+    let grid = 0;
+    lanes.forEach((n, i) => {
+      const cell =
+        m.laneChrome + (i < lanes.length - 1 ? m.laneDivider : 0) + stack(n, m.rowHeight, m.rowGap);
+      grid += Math.max(m.laneMinHeight, cell);
+    });
+    children.push(grid + (lanes.length - 1) * m.laneGap);
+  }
+  for (let r = 0; r < rows; r++) children.push(m.rowHeight);
+  children.push(m.pointerHeight);
+  return m.head + children.reduce((sum, h) => sum + h, 0) + (children.length - 1) * m.rowGap;
+}
+
 const pending = (id: string, track?: string): Entry =>
   track === undefined ? { id, status: "PENDING" } : { id, status: "PENDING", track };
 const running = (id: string, track?: string): Entry =>
@@ -88,30 +128,41 @@ const voided = (id: string, track?: string): Entry => ({
   lifecycle: { state: "VOID" },
 });
 
-// head 40 + pointer slot 20 = 60 of fixed height; each row 30.
-// An unlaned box ignores the lane chrome and the lane minimum, so they are
-// set to values that would change the answer if they were applied.
+// head 40 + pointer 20; each row 26 with a 4px gap before the next child, so
+// an unlaned box of n rows is 40 + n·26 + 20 + n·4 = 60 + 30n.
+// An unlaned box ignores the lane chrome, divider, gap and minimum, so they
+// are set to values that would change the answer if they were applied.
 const unlaned = (room: number): Metrics => ({
   room,
   head: 40,
-  pointerSlot: 20,
-  rowPitch: 30,
+  pointerHeight: 20,
+  rowHeight: 26,
+  rowGap: 4,
   laneChrome: 10,
+  laneDivider: 1,
+  laneGap: 5,
   laneMinHeight: 70,
 });
 
-// A laned box with no lane minimum: each lane costs 10 + 30·nLane.
+// A laned box with no lane minimum. A lane cell holding n rows is
+// 10 + divider + 26n + 4(n − 1) = 6 + 30n + divider (n > 0), 10 + divider
+// empty; the divider is 1 on every lane but the last. The box is
+// 40 + grid + 4 (gap) + 20 (pointer) = 64 + grid, with the grid Σ cells
+// + 5 per gap between lanes.
 const laned = (room: number): Metrics => ({
   room,
   head: 40,
-  pointerSlot: 20,
-  rowPitch: 30,
+  pointerHeight: 20,
+  rowHeight: 26,
+  rowGap: 4,
   laneChrome: 10,
+  laneDivider: 1,
+  laneGap: 5,
   laneMinHeight: 0,
 });
 
-// A laned box whose lanes are at least 70 tall: a lane holding one or two
-// rows costs 70 (max(70, 10+30) and max(70, 10+60)); three rows cost 100.
+// A laned box whose lanes are at least 70 tall: a lane cell holding one or
+// two rows (≤ 67) costs 70; three rows cost 96 (last lane) or 97.
 const lanedWithMinimum = (room: number): Metrics => ({ ...laned(room), laneMinHeight: 70 });
 
 const T1 = "track-1";
@@ -134,6 +185,14 @@ const productionEntries: Entry[] = [
 ];
 const productionBox: Box = { entries: productionEntries, laneTracks: [T1, T2, T3, T4] };
 
+// The production box's heights under `laned`, lanes [T1, T2, T3, T4]:
+//   [1,1,1,1]  37+37+37+36 + 15 = 162 → 226
+//   [2,1,1,1]  67+37+37+36 + 15 = 192 → 256
+//   [2,2,1,1]  67+67+37+36 + 15 = 222 → 286
+//   [2,2,2,1]  67+67+67+36 + 15 = 252 → 316
+//   [3,2,2,1]  97+67+67+36 + 15 = 282 → 346
+//   [4,2,2,1] 127+67+67+36 + 15 = 312 → 376
+
 describe("dealWaveRows — an unmeasured box draws nothing", () => {
   const box: Box = {
     entries: [running("r1", T1), pending("a1", T1), pending("b1", T2)],
@@ -143,16 +202,35 @@ describe("dealWaveRows — an unmeasured box draws nothing", () => {
   const empty = { rows: [], hiddenCount: 0, budget: 0 };
 
   test("the same box with every input measured draws its running and scheduled members", () => {
-    // Height with all three drawn: 60 + (10+60) + (10+30) = 170 ≤ 1000.
+    // Lanes [2, 1]: 67 + 36 + 5 = 108 → 64 + 108 = 172 ≤ 1000.
     expect(dealt(box, measured)).toEqual({ rows: ["r1", "a1", "b1"], hiddenCount: 0, budget: 2 });
   });
 
-  test("zero head, pointer slot, lane chrome and lane minimum are measurements, not gaps", () => {
-    const zeroes = { ...measured, head: 0, pointerSlot: 0, laneChrome: 0, laneMinHeight: 0 };
+  test("zero head, row gap, lane chrome, divider, lane gap, lane minimum and pointer are measurements, not gaps", () => {
+    const zeroes = {
+      ...measured,
+      head: 0,
+      rowGap: 0,
+      laneChrome: 0,
+      laneDivider: 0,
+      laneGap: 0,
+      laneMinHeight: 0,
+      pointerHeight: 0,
+    };
     expect(dealt(box, zeroes)).toEqual({ rows: ["r1", "a1", "b1"], hiddenCount: 0, budget: 2 });
   });
 
-  const keys = ["room", "head", "rowPitch", "laneChrome", "laneMinHeight", "pointerSlot"] as const;
+  const keys = [
+    "room",
+    "head",
+    "rowHeight",
+    "rowGap",
+    "laneChrome",
+    "laneDivider",
+    "laneGap",
+    "laneMinHeight",
+    "pointerHeight",
+  ] as const;
   const broken: ReadonlyArray<readonly [string, unknown]> = [
     ["NaN", Number.NaN],
     ["Infinity", Number.POSITIVE_INFINITY],
@@ -178,8 +256,14 @@ describe("dealWaveRows — an unmeasured box draws nothing", () => {
     expect(dealt(box, { ...measured, room: 0 })).toEqual(empty);
   });
 
-  test("a row pitch of zero is unmeasured", () => {
-    expect(dealt(box, { ...measured, rowPitch: 0 })).toEqual(empty);
+  test("a row height of zero is unmeasured", () => {
+    expect(dealt(box, { ...measured, rowHeight: 0 })).toEqual(empty);
+  });
+
+  test("the retired pitch metrics alone are unmeasured", () => {
+    // The first model's inputs, with none of the drawn layout's own.
+    const retired = { room: 1000, head: 40, rowPitch: 30, laneChrome: 10, laneMinHeight: 0, pointerSlot: 20 };
+    expect(dealt(box, retired)).toEqual(empty);
   });
 
   test("no metrics at all is unmeasured", () => {
@@ -211,9 +295,20 @@ describe("dealWaveRows — an unlaned box draws the whole rows that fit", () => 
     expect(dealt(box, unlaned(179)).budget).toBe(3);
   });
 
-  test("the pointer's slot is reserved even when every scheduled member would fit without it", () => {
-    // Three scheduled members: 40 + 3·30 = 130 without the pointer slot, but
-    // 60 + 3·30 = 150 > 130 with it, so two rows are dealt and one is hidden.
+  test("the gap before the pointer is counted once, not once with the row and again with the pointer", () => {
+    // Four rows: 40 + 4·26 + 20 + 4·4 = 180. Counting the gap before the
+    // pointer twice would ask 184 and deal three.
+    expect(dealt(box, unlaned(182))).toEqual({
+      rows: ["p1", "p2", "p3", "p4"],
+      hiddenCount: 4,
+      budget: 4,
+    });
+  });
+
+  test("the pointer's line is reserved even when every scheduled member would fit without it", () => {
+    // Three scheduled members: 40 + 3·26 + 2·4 = 126 ≤ 130 without the
+    // pointer, but 60 + 3·30 = 150 > 130 with it, so two rows are dealt
+    // (120) and one is hidden.
     const three: Box = { entries: [pending("p1"), pending("p2"), pending("p3")], laneTracks: [] };
     expect(dealt(three, unlaned(130))).toEqual({ rows: ["p1", "p2"], hiddenCount: 1, budget: 2 });
   });
@@ -267,12 +362,10 @@ describe("dealWaveRows — an unlaned box draws the whole rows that fit", () => 
 });
 
 describe("dealWaveRows — a laned box deals its rows evenly across its lanes", () => {
-  // Four lanes with no minimum: 60 + 4·10 + 30·n = 100 + 30n.
-
   test("four tracks with track-1 first in the queue and room for five rows draw every track's head, then track-1's second", () => {
-    // Heads a1 b1 c1 d1: 100 + 120 = 220 ≤ 260. Round two: a2 → 250 ≤ 260;
-    // b2 → 280 > 260, the deal stops.
-    expect(dealt(productionBox, laned(260))).toEqual({
+    // Heads a1 b1 c1 d1: 226 ≤ 270. Round two: a2 → 256 ≤ 270; b2 → 286 > 270,
+    // the deal stops.
+    expect(dealt(productionBox, laned(270))).toEqual({
       rows: ["a1", "a2", "b1", "c1", "d1"],
       hiddenCount: 4,
       budget: 5,
@@ -280,9 +373,9 @@ describe("dealWaveRows — a laned box deals its rows evenly across its lanes", 
   });
 
   test("with room for seven rows the second round reaches every lane that still has a scheduled member", () => {
-    // Round two after the heads: a2 (250), b2 (280), c2 (310); track-4 has
-    // no second member. Round three: a3 → 340 > 310, the deal stops.
-    expect(dealt(productionBox, laned(310))).toEqual({
+    // Round two after the heads: a2 (256), b2 (286), c2 (316 ≤ 316); track-4
+    // has no second member. Round three: a3 → 346 > 316, the deal stops.
+    expect(dealt(productionBox, laned(316))).toEqual({
       rows: ["a1", "a2", "b1", "c1", "d1", "b2", "c2"],
       hiddenCount: 2,
       budget: 7,
@@ -290,8 +383,8 @@ describe("dealWaveRows — a laned box deals its rows evenly across its lanes", 
   });
 
   test("with room for eight rows the third round serves the one lane left, in its published order", () => {
-    // Round three: a3 → 340 ≤ 340; a4 → 370 > 340.
-    const answer = dealt(productionBox, laned(340));
+    // Round three: a3 → 346 ≤ 360; a4 → 376 > 360.
+    const answer = dealt(productionBox, laned(360));
     expect(answer).toEqual({
       rows: ["a1", "a2", "a3", "b1", "c1", "d1", "b2", "c2"],
       hiddenCount: 1,
@@ -306,7 +399,7 @@ describe("dealWaveRows — a laned box deals its rows evenly across its lanes", 
   });
 
   test("with room for every member nothing is hidden", () => {
-    // Nine rows: 100 + 270 = 370 ≤ 400.
+    // Nine rows: 376 ≤ 400.
     expect(dealt(productionBox, laned(400))).toEqual({
       rows: ["a1", "a2", "a3", "a4", "b1", "c1", "d1", "b2", "c2"],
       hiddenCount: 0,
@@ -317,7 +410,7 @@ describe("dealWaveRows — a laned box deals its rows evenly across its lanes", 
 
 describe("dealWaveRows — the floor: every served lane draws its head of queue", () => {
   test("room for two rows still draws the heads of all four served lanes, past the room", () => {
-    // Two rows fit (100 + 60 = 160); the four heads need 220 > 160.
+    // The four heads need 226 > 160.
     expect(dealt(productionBox, laned(160))).toEqual({
       rows: ["a1", "b1", "c1", "d1"],
       hiddenCount: 5,
@@ -334,7 +427,7 @@ describe("dealWaveRows — the floor: every served lane draws its head of queue"
   });
 
   test("when the heads alone fill the room no second round is dealt", () => {
-    // Heads 220 ≤ 230; a2 → 250 > 230.
+    // Heads 226 ≤ 230; a2 → 256 > 230.
     expect(dealt(productionBox, laned(230))).toEqual({
       rows: ["a1", "b1", "c1", "d1"],
       hiddenCount: 5,
@@ -345,8 +438,9 @@ describe("dealWaveRows — the floor: every served lane draws its head of queue"
 
 describe("dealWaveRows — lanes that claim nothing", () => {
   test("a merged-only, a running-only and a dead-only lane claim no scheduled row; the served lane takes the room", () => {
-    // Lanes track-1..4: 60 + 4·10 + 30·n = 100 + 30n, n counting r1.
-    // Only track-1 is served: a1 (160), a2 (190), a3 (220 ≤ 220), a4 (250 > 220).
+    // Lanes track-1..4 with n rows in track-1: (7 + 30n) + 11 (empty) + 37
+    // (r1) + 10 (empty, last) + 15 = 80 + 30n → 144 + 30n.
+    // Only track-1 is served: a1 (174), a2 (204), a3 (234 ≤ 234), a4 (264 > 234).
     const box: Box = {
       entries: [
         pending("a1", T1),
@@ -360,7 +454,7 @@ describe("dealWaveRows — lanes that claim nothing", () => {
       ],
       laneTracks: [T1, T2, T3, T4],
     };
-    expect(dealt(box, laned(220))).toEqual({
+    expect(dealt(box, laned(234))).toEqual({
       rows: ["a1", "r1", "a2", "a3"],
       hiddenCount: 1,
       budget: 3,
@@ -369,13 +463,13 @@ describe("dealWaveRows — lanes that claim nothing", () => {
 
   test("an empty lane still costs its minimum height", () => {
     // track-2 holds only a merged member and costs max(70, 10) = 70.
-    // a1: 60 + 70 + 70 = 200; a2 stays within track-1's minimum (200);
-    // a3: 60 + 100 + 70 = 230 > 200.
+    // a1: 64 + 70 + 70 + 5 = 209; a2 keeps track-1 at max(70, 67) = 70 (209);
+    // a3: track-1 97 → 64 + 97 + 70 + 5 = 236 > 209.
     const box: Box = {
       entries: [pending("a1", T1), merged("m1", T2), pending("a2", T1), pending("a3", T1)],
       laneTracks: [T1, T2],
     };
-    expect(dealt(box, lanedWithMinimum(200))).toEqual({
+    expect(dealt(box, lanedWithMinimum(209))).toEqual({
       rows: ["a1", "a2"],
       hiddenCount: 1,
       budget: 2,
@@ -430,9 +524,10 @@ describe("dealWaveRows — running rows are drawn first and use room", () => {
 
   test("the deal stops at the first row that does not fit, even when a later lane's row would", () => {
     // Lanes with minimum 70. track-1 already holds r1 and r2. Heads: a1 makes
-    // track-1 three rows (100), b1 makes track-2 one row (70): 60 + 170 = 230.
-    // Round two: a2 would make track-1 130 → 260 > 230, so the deal stops
-    // there — b2, which would have stayed within track-2's minimum, is not dealt.
+    // track-1 three rows (97), b1 makes track-2 one row (70):
+    // 64 + 97 + 70 + 5 = 236. Round two: a2 would make track-1 127 → 266 > 236,
+    // so the deal stops there — b2, which would have stayed within track-2's
+    // minimum, is not dealt.
     const box: Box = {
       entries: [
         running("r1", T1),
@@ -444,7 +539,7 @@ describe("dealWaveRows — running rows are drawn first and use room", () => {
       ],
       laneTracks: [T1, T2],
     };
-    expect(dealt(box, lanedWithMinimum(230))).toEqual({
+    expect(dealt(box, lanedWithMinimum(236))).toEqual({
       rows: ["r1", "r2", "a1", "b1"],
       hiddenCount: 2,
       budget: 2,
@@ -453,8 +548,14 @@ describe("dealWaveRows — running rows are drawn first and use room", () => {
 });
 
 describe("dealWaveRows — a laned box's untracked members are the last bucket", () => {
-  // Two lanes, no minimum: 60 + 2·10 + 30·n = 80 + 30n. The untracked members
-  // come FIRST in the queue, yet each round serves them after the lanes.
+  // Two lanes, no minimum, then the untracked rows below the grid and the
+  // pointer: 40 + grid + u·26 + 20 + (u + 1)·4. The untracked members come
+  // FIRST in the queue, yet each round serves them after the lanes.
+  //   heads [1,1] u1   grid 37 + 36 + 5 = 78   → 40 + 78 + 26 + 20 + 8 = 172
+  //   a2    [2,1] u1   grid 67 + 36 + 5 = 108  → 202
+  //   b2    [2,2] u1   grid 67 + 66 + 5 = 138  → 232
+  //   u2    [2,2] u2                           → 262
+  //   u3    [2,2] u3                           → 292
   const box: Box = {
     entries: [
       pending("u1"),
@@ -469,8 +570,8 @@ describe("dealWaveRows — a laned box's untracked members are the last bucket",
   };
 
   test("room for four rows deals the three heads and then track-1's second, not the second untracked member", () => {
-    // Heads a1 b1 u1: 170. Round two: a2 → 200 ≤ 200; b2 → 230 > 200.
-    expect(dealt(box, laned(200))).toEqual({
+    // a2 → 202 ≤ 202; b2 → 232 > 202.
+    expect(dealt(box, laned(202))).toEqual({
       rows: ["u1", "a1", "b1", "a2"],
       hiddenCount: 3,
       budget: 4,
@@ -478,8 +579,8 @@ describe("dealWaveRows — a laned box's untracked members are the last bucket",
   });
 
   test("room for five rows reaches track-2's second before the untracked bucket's", () => {
-    // b2 → 230 ≤ 230; u2 → 260 > 230.
-    expect(dealt(box, laned(230))).toEqual({
+    // b2 → 232 ≤ 232; u2 → 262 > 232.
+    expect(dealt(box, laned(232))).toEqual({
       rows: ["u1", "a1", "b1", "a2", "b2"],
       hiddenCount: 2,
       budget: 5,
@@ -487,8 +588,8 @@ describe("dealWaveRows — a laned box's untracked members are the last bucket",
   });
 
   test("room for six rows closes the round with the untracked bucket's second member", () => {
-    // u2 → 260 ≤ 260; round three: u3 → 290 > 260.
-    expect(dealt(box, laned(260))).toEqual({
+    // u2 → 262 ≤ 262; round three: u3 → 292 > 262.
+    expect(dealt(box, laned(262))).toEqual({
       rows: ["u1", "u2", "a1", "b1", "a2", "b2"],
       hiddenCount: 1,
       budget: 6,
@@ -497,8 +598,8 @@ describe("dealWaveRows — a laned box's untracked members are the last bucket",
 
   test("a member whose track has no lane in the box is dealt in the untracked bucket", () => {
     // x1 declares track-9, which is not one of the box's lanes, so it joins
-    // x2 in the untracked bucket. Heads a1 b1 x1: 170; a2 → 200 ≤ 200; track-2
-    // has no second; x2 → 230 > 200.
+    // x2 in the untracked bucket. Heads a1 b1 x1: 172; a2 → 202 ≤ 202; track-2
+    // has no second; x2 → 232 > 202.
     const stray: Box = {
       entries: [
         pending("a1", T1),
@@ -509,7 +610,7 @@ describe("dealWaveRows — a laned box's untracked members are the last bucket",
       ],
       laneTracks: [T1, T2],
     };
-    expect(dealt(stray, laned(200))).toEqual({
+    expect(dealt(stray, laned(202))).toEqual({
       rows: ["a1", "x1", "b1", "a2"],
       hiddenCount: 1,
       budget: 4,
@@ -519,16 +620,183 @@ describe("dealWaveRows — a laned box's untracked members are the last bucket",
 
 describe("dealWaveRows — the lane minimum height", () => {
   test("a row that stays within the lane's minimum height costs nothing extra", () => {
-    // Heads a1 b1: 60 + 70 + 70 = 200. a2 keeps track-1 at max(70, 70) = 70,
-    // so it fits in 200; a3 lifts track-1 to 100 → 230 > 200.
+    // Heads a1 b1: 64 + 70 + 70 + 5 = 209. a2 keeps track-1 at max(70, 67) =
+    // 70, so it fits in 209; a3 lifts track-1 to 97 → 236 > 209.
     const box: Box = {
       entries: [pending("a1", T1), pending("a2", T1), pending("a3", T1), pending("b1", T2)],
       laneTracks: [T1, T2],
     };
-    expect(dealt(box, lanedWithMinimum(200))).toEqual({
+    expect(dealt(box, lanedWithMinimum(209))).toEqual({
       rows: ["a1", "a2", "b1"],
       hiddenCount: 1,
       budget: 3,
+    });
+  });
+});
+
+// A row is dealt exactly when it fits. Each case names the shapes (rows per
+// lane, rows outside any lane) the round-robin deal reaches at k, k + 1 and
+// k + 2 rows, and sets the room at the model's boundaries: at height(k) the
+// box draws k, at height(k + 1) − 0.5 still k, at height(k + 1) k + 1. Every
+// metric is a multiple of 0.25 px, so each height is exact in floating point.
+describe("dealWaveRows — the height model matches the drawn layout: a row is dealt exactly when it fits", () => {
+  const exact: Omit<Metrics, "room"> = {
+    head: 61.5,
+    rowHeight: 23.5,
+    rowGap: 4,
+    laneChrome: 10,
+    laneDivider: 1,
+    laneGap: 5,
+    laneMinHeight: 20.25,
+    pointerHeight: 17.25,
+  };
+
+  type Shape = { lanes: number[]; rows: number };
+  interface BoundaryCase {
+    name: string;
+    box: Box;
+    metrics: Omit<Metrics, "room">;
+    k: number;
+    /** The drawn shapes at k, k + 1 and k + 2 rows. */
+    shapes: readonly [Shape, Shape, Shape];
+  }
+
+  const run = (prefix: string, track: string | undefined, n: number): Entry[] =>
+    Array.from({ length: n }, (_, i) => pending(`${prefix}${i + 1}`, track));
+
+  const cases: BoundaryCase[] = [
+    {
+      name: "an unlaned box",
+      box: { entries: run("p", undefined, 9), laneTracks: [] },
+      metrics: exact,
+      k: 4,
+      shapes: [
+        { lanes: [], rows: 4 },
+        { lanes: [], rows: 5 },
+        { lanes: [], rows: 6 },
+      ],
+    },
+    {
+      name: "a box laned at two lanes",
+      box: { entries: [...run("a", T1, 5), ...run("b", T2, 5)], laneTracks: [T1, T2] },
+      metrics: exact,
+      k: 5,
+      shapes: [
+        { lanes: [3, 2], rows: 0 },
+        { lanes: [3, 3], rows: 0 },
+        { lanes: [4, 3], rows: 0 },
+      ],
+    },
+    {
+      name: "a box laned at four lanes",
+      box: {
+        entries: [...run("a", T1, 4), ...run("b", T2, 4), ...run("c", T3, 4), ...run("d", T4, 4)],
+        laneTracks: [T1, T2, T3, T4],
+      },
+      metrics: exact,
+      k: 6,
+      shapes: [
+        { lanes: [2, 2, 1, 1], rows: 0 },
+        { lanes: [2, 2, 2, 1], rows: 0 },
+        { lanes: [2, 2, 2, 2], rows: 0 },
+      ],
+    },
+    {
+      name: "a box laned at four lanes past its second round",
+      box: {
+        entries: [...run("a", T1, 4), ...run("b", T2, 4), ...run("c", T3, 4), ...run("d", T4, 4)],
+        laneTracks: [T1, T2, T3, T4],
+      },
+      metrics: exact,
+      k: 9,
+      shapes: [
+        { lanes: [3, 2, 2, 2], rows: 0 },
+        { lanes: [3, 3, 2, 2], rows: 0 },
+        { lanes: [3, 3, 3, 2], rows: 0 },
+      ],
+    },
+    {
+      name: "a two-lane box with untracked rows below its grid",
+      box: {
+        entries: [...run("u", undefined, 4), ...run("a", T1, 4), ...run("b", T2, 4)],
+        laneTracks: [T1, T2],
+      },
+      metrics: exact,
+      k: 4,
+      shapes: [
+        { lanes: [2, 1], rows: 1 },
+        { lanes: [2, 2], rows: 1 },
+        { lanes: [2, 2], rows: 2 },
+      ],
+    },
+    {
+      // track-2 holds one member and its label (55.25) is taller than its row
+      // (10 + 1 + 23.5 = 34.5); it still sits between two lane gaps.
+      name: "a three-lane box whose middle lane's label is taller than its rows",
+      box: {
+        entries: [...run("a", T1, 5), pending("b1", T2), ...run("c", T3, 5)],
+        laneTracks: [T1, T2, T3],
+      },
+      metrics: { ...exact, laneMinHeight: 55.25 },
+      k: 4,
+      shapes: [
+        { lanes: [2, 1, 1], rows: 0 },
+        { lanes: [2, 1, 2], rows: 0 },
+        { lanes: [3, 1, 2], rows: 0 },
+      ],
+    },
+  ];
+
+  for (const c of cases) {
+    const scheduled = c.box.entries.length;
+    const [atK, atNext, atAfter] = c.shapes.map((shape) => modelHeight(c.metrics, shape.lanes, shape.rows));
+    const heightK = atK as number;
+    const heightNext = atNext as number;
+    const heightAfter = atAfter as number;
+
+    test(`${c.name}: the boundary rooms are distinct heights of the model`, () => {
+      // The cases only prove anything when each next row costs room.
+      expect(heightNext - 0.5).toBeGreaterThanOrEqual(heightK);
+      expect(heightAfter).toBeGreaterThan(heightNext);
+    });
+
+    test(`${c.name}: a room exactly the height of ${c.k} rows draws ${c.k}`, () => {
+      expect(dealt(c.box, { ...c.metrics, room: heightK })).toMatchObject({
+        hiddenCount: scheduled - c.k,
+        budget: c.k,
+      });
+      expect(deal(c.box, { ...c.metrics, room: heightK }).rows.length).toBe(c.k);
+    });
+
+    test(`${c.name}: half a pixel short of ${c.k + 1} rows still draws ${c.k}`, () => {
+      expect(dealt(c.box, { ...c.metrics, room: heightNext - 0.5 })).toMatchObject({
+        hiddenCount: scheduled - c.k,
+        budget: c.k,
+      });
+    });
+
+    test(`${c.name}: a room exactly the height of ${c.k + 1} rows draws ${c.k + 1}`, () => {
+      expect(dealt(c.box, { ...c.metrics, room: heightNext })).toMatchObject({
+        hiddenCount: scheduled - (c.k + 1),
+        budget: c.k + 1,
+      });
+      expect(deal(c.box, { ...c.metrics, room: heightNext }).rows.length).toBe(c.k + 1);
+    });
+  }
+
+  test("a four-lane box charges no gap after the grid's last lane and no divider under it", () => {
+    // Four lanes [2,2,1,1] by hand: cells 11 + 51 = 62, 62, 11 + 23.5 = 34.5,
+    // 10 + 23.5 = 33.5 (last, no divider); grid 192 + 3·5 = 207; body
+    // 207 + 17.25 + 4 = 228.25; box 61.5 + 228.25 = 289.75.
+    expect(modelHeight(exact, [2, 2, 1, 1], 0)).toBe(289.75);
+    const box: Box = {
+      entries: [...run("a", T1, 4), ...run("b", T2, 4), ...run("c", T3, 4), ...run("d", T4, 4)],
+      laneTracks: [T1, T2, T3, T4],
+    };
+    expect(dealt(box, { ...exact, room: 289.75 })).toEqual({
+      rows: ["a1", "a2", "b1", "b2", "c1", "d1"],
+      hiddenCount: 10,
+      budget: 6,
     });
   });
 });
@@ -538,7 +806,7 @@ describe("dealWaveRows — purity", () => {
     const entries = Object.freeze(productionEntries.map((entry) => Object.freeze({ ...entry })));
     const laneTracks = Object.freeze([T1, T2, T3, T4]);
     const box = Object.freeze({ entries, laneTracks });
-    const metrics = Object.freeze(laned(260));
+    const metrics = Object.freeze(laned(270));
     const first = dealt(box, metrics);
     const second = dealt(box, metrics);
     expect(second).toEqual(first);

@@ -27,9 +27,11 @@ interface WaveBoxReading {
   room: number;
   rowPitch: number;
   budget: number;
-  /** The room probe's and the row ruler's own rendered heights. */
+  /** The room probe's, the row ruler's and the row-gap ruler's own rendered
+   *  heights: the room, one row, and the gap between two rows. */
   roomProbe: number;
   rowRuler: number;
+  rowGapRuler: number;
   /** Every `roadmap-node` the box draws, lanes and body alike. */
   nodes: number;
   /** The text of every `+N more` pointer the box draws. */
@@ -40,9 +42,7 @@ interface WaveBoxReading {
   height: number;
   /** Each lane in drawn order: its track and the CRs it draws, in order. */
   lanes: { track: string; crs: string[] }[];
-  /** The lane grid's gap, one lane's divider and one lane's row gap. */
-  laneGap: number;
-  divider: number;
+  /** One lane's own computed gap between its rows. */
   rowGap: number;
   /** The window's inner height, so a failure states the viewport it read. */
   innerHeight: number;
@@ -77,7 +77,6 @@ const readWaveBox = (page: Page, wave: string): Promise<WaveBoxReading | null> =
     const pointerEls = Array.from(box.querySelectorAll('[data-testid="roadmap-wave-more"]'));
     const lastPointer = pointerEls.at(-1);
     const laneEls = Array.from(box.querySelectorAll('[data-testid="roadmap-wave-lane"]'));
-    const grid = box.querySelector('[data-testid="roadmap-wave-lanes"]');
     const firstLane = laneEls[0];
     return {
       room: Number(box.getAttribute("data-room-height")),
@@ -85,6 +84,7 @@ const readWaveBox = (page: Page, wave: string): Promise<WaveBoxReading | null> =
       budget: Number(box.getAttribute("data-row-budget")),
       roomProbe: height(flow.querySelector('[data-testid="roadmap-flow-room"]')),
       rowRuler: height(flow.querySelector('[data-testid="roadmap-flow-row-ruler"]')),
+      rowGapRuler: height(flow.querySelector('[data-testid="roadmap-flow-row-gap-ruler"]')),
       nodes: box.querySelectorAll('[data-testid="roadmap-node"]').length,
       pointers: pointerEls.map((el) => (el.textContent ?? "").trim()),
       pointerIsLastChild:
@@ -96,15 +96,14 @@ const readWaveBox = (page: Page, wave: string): Promise<WaveBoxReading | null> =
           node.getAttribute("data-cr") ?? "",
         ),
       })),
-      laneGap: grid === null ? 0 : px(getComputedStyle(grid).rowGap),
-      divider: firstLane === undefined ? 0 : px(getComputedStyle(firstLane).borderBottomWidth),
       rowGap: firstLane === undefined ? 0 : px(getComputedStyle(firstLane).rowGap),
       innerHeight: window.innerHeight,
     };
   }, wave);
 
 /**
- * A box is SETTLED when its published measurement is the probes' own, it has
+ * A box is SETTLED when its published measurement is the probes' own (the
+ * room, and the row pitch as one row plus the gap after it), it has
  * dealt a budget, it draws exactly that many rows (no member is running, so
  * every drawn row is a dealt one), and its pointer states exactly the rest.
  */
@@ -113,7 +112,7 @@ const settled = (reading: WaveBoxReading | null, total: number): reading is Wave
   reading.room > 0 &&
   Math.abs(reading.room - reading.roomProbe) < 0.01 &&
   reading.rowPitch > 0 &&
-  Math.abs(reading.rowPitch - reading.rowRuler) < 0.01 &&
+  Math.abs(reading.rowPitch - (reading.rowRuler + reading.rowGapRuler)) < 0.01 &&
   reading.budget > 0 &&
   reading.nodes === reading.budget &&
   pointerCount(reading) === total - reading.budget;
@@ -310,12 +309,13 @@ Step(
   async ({ page, world }, seconds: number) => redeal(page, world, seconds, "smaller"),
 );
 
-// The box fits its room. The dealer's arithmetic counts every lane's grid gap
-// and divider and every row's gap in full, while the rendered grid has one
-// lane gap fewer, no divider under its last lane and one row gap fewer per
-// lane. So the rendered box is at most the room plus one lane gap and one
-// divider, and with one more row's pitch — plus that same over-count — it
-// would no longer fit.
+// The box fits its room, and one more row would not. The height model is the
+// drawn layout's own, so the rendered box is at most its room — with no slack
+// for a lane gap or a divider. The next row the deal would take costs at most
+// the gap before it and one row (less when it grows a lane still within its
+// label), so a box that left that much room unused held back a row that fit.
+// The tolerance is the engine's sub-pixel rounding of a sum of measured
+// heights, never a gap.
 Step(
   "the wave box's rendered height fits its room, and one more row would not",
   async ({ world }) => {
@@ -323,11 +323,19 @@ Step(
     expect(reading.pointers.length).toBe(1);
     // Past the floor: the room, not one head per lane, decided the deal.
     expect(reading.nodes).toBeGreaterThan(reading.lanes.length);
-    expect(reading.laneGap).toBeGreaterThan(0);
+    const rounding = 0.05;
+    const nextRow = reading.rowGapRuler + reading.rowRuler;
+    const state = `box ${reading.height}px, room ${reading.room}px, next row ${nextRow}px`;
+    expect(reading.height, `the box fits its room: ${state}`).toBeLessThanOrEqual(
+      reading.room + rounding,
+    );
+    expect(
+      reading.height + nextRow,
+      `one more row would not fit: ${state}`,
+    ).toBeGreaterThan(reading.room - rounding);
+    // The probes measure what they stand for: the row-gap ruler is a lane's
+    // own gap between rows.
     expect(reading.rowGap).toBeGreaterThan(0);
-    const fitSlack = reading.laneGap + reading.divider;
-    const overCount = fitSlack + reading.lanes.length * reading.rowGap;
-    expect(reading.height).toBeLessThanOrEqual(reading.room + fitSlack);
-    expect(reading.height + reading.rowPitch + overCount).toBeGreaterThan(reading.room);
+    expect(Math.abs(reading.rowGapRuler - reading.rowGap)).toBeLessThan(0.01);
   },
 );

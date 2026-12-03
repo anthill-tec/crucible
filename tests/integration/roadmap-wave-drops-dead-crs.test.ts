@@ -173,7 +173,8 @@ const WAVE_ONE_LIVE_ROWS = ["CR-W-1", "CR-W-2", "CR-W-3", "CR-W-4", "CR-W-5", "C
 
 /** The measured room wave `1` is drawn in: three rows in each of its two
  *  lanes under its header and roll-up. A seventh row (alpha's fourth) would
- *  add a whole pitch, which the 6px of slack never holds. */
+ *  add a whole row and the gap before it, which the 6px of slack never
+ *  holds. */
 const ROOM: WaveRoomLayout = {
   ...GENEROUS_WAVE_ROOM,
   room: waveBoxHeight(GENEROUS_WAVE_ROOM, { rollup: true, lanes: [3, 3] }) + 6,
@@ -182,11 +183,14 @@ const ROOM: WaveRoomLayout = {
 /** The same room as the deal reads it, for the pure section. */
 const WAVE_ONE_METRICS = {
   room: ROOM.room,
-  head: ROOM.header + ROOM.rollup,
-  rowPitch: ROOM.rowPitch,
+  head: ROOM.boxChrome + ROOM.header + ROOM.rollup,
+  rowHeight: ROOM.rowHeight,
+  rowGap: ROOM.rowGap,
   laneChrome: ROOM.laneChrome,
+  laneDivider: ROOM.laneDivider,
+  laneGap: ROOM.laneGap,
   laneMinHeight: ROOM.laneLabel,
-  pointerSlot: ROOM.pointerSlot,
+  pointerHeight: ROOM.pointerHeight,
 };
 
 /** Three LIVE merged members — the roll-up's own count, before any dead one

@@ -2,20 +2,22 @@
 // across its lanes, with one pointer for the rest.
 //
 // Spec: docs/changes/ — "a wave box draws as many CRs as it has room for, in
-//       every lane": §S1 (the room, its probes, re-measuring, the published
-//       attributes), §S3 (one pointer, its reserved slot) and §S4 (before the
-//       first measurement), rendered through the production shell.
+//       every lane": the room, its probes, re-measuring and the published
+//       attributes; the one pointer and its reserved line; the floor of one
+//       head per served lane; and what a box draws before its first
+//       measurement — rendered through the production shell.
 //
 // THE CONTRACT DRIVEN HERE, by its observable DOM:
 //   • zone 2's hidden probes inside `[data-testid="roadmap-flow"]`, each read
-//     by its height — `roadmap-flow-room` (the room), `roadmap-flow-row-ruler`
-//     (one row plus the body's gap), `roadmap-flow-lane-ruler` (a lane's
-//     chrome), `roadmap-flow-more-ruler` (the pointer's reserved slot);
+//     by its height — the room, one row, the gap between rows, an empty lane's
+//     padding, a lane's divider, the gap between lanes, the pointer's line and
+//     a box's own chrome (the probe ids are `tests/helpers/wave-room.ts`'s);
 //   • per box, its head (`roadmap-wave-header` plus `roadmap-wave-rollup` when
 //     drawn) and its tallest `roadmap-wave-lane-label`;
-//   • the box publishes `data-room-height`, `data-row-pitch` and
-//     `data-row-budget`, and states `+N more — see the table below` for the
-//     scheduled members it could not deal.
+//   • the box publishes `data-room-height`, `data-row-pitch` (one row plus the
+//     gap after it) and `data-row-budget`, and states
+//     `+N more — see the table below` for the scheduled members it could not
+//     deal.
 //
 // HARNESS. The real `public/app.js` shell in happy-dom (`mountUi`), every read
 // answered by this file's fixture. happy-dom runs no layout, so the box model
@@ -34,6 +36,7 @@ import {
   GENEROUS_WAVE_ROOM,
   heightRect,
   roomForRows,
+  rowPitchOf,
   waveBoxHeight,
   waveRoomRect,
   type WaveRoomLayout,
@@ -154,7 +157,8 @@ const LOOSE: QueueFixture[] = [
 
 /** Room for five rows of the four-track box: every lane's head, then
  *  `track-1`'s second. The next row (`track-2`'s second) would add the
- *  12px a two-row lane outgrows its label by, so 6px of slack never fits it. */
+ *  7px a two-row lane (10 + 1 + 20 + 4 + 20 = 55) outgrows its 48px label
+ *  by, so 6px of slack never fits it. */
 const FOUR_TRACKS_ROOM_FOR_FIVE: WaveRoomLayout = {
   ...GENEROUS_WAVE_ROOM,
   room: waveBoxHeight(GENEROUS_WAVE_ROOM, { lanes: [2, 1, 1, 1] }) + 6,
@@ -176,8 +180,8 @@ function widthRect(left: number, width: number): DOMRect {
 /** A box's own height, from what it DRAWS — never an input the deal may read. */
 function drawnHeight(el: Element): number {
   const rows = el.querySelectorAll('[data-testid="roadmap-node"]').length;
-  const pointer = el.querySelector('[data-testid="roadmap-wave-more"]') === null ? 0 : layout.pointerSlot;
-  return layout.header + rows * layout.rowPitch + pointer;
+  const pointer = el.querySelector('[data-testid="roadmap-wave-more"]') === null ? 0 : layout.pointerHeight;
+  return layout.boxChrome + layout.header + rows * rowPitchOf(layout) + pointer;
 }
 
 function installLayout(): void {
@@ -351,7 +355,7 @@ describe("a wave box draws the rows its measured room holds", () => {
     expect(nodeCrs(waveBox())).toEqual(idsOf(TWELVE.slice(0, 4)));
     expect(pointerText(waveBox())).toBe("+8 more — see the table below");
     expect(published("data-room-height")).toBe(String(room.room));
-    expect(published("data-row-pitch")).toBe(String(room.rowPitch));
+    expect(published("data-row-pitch")).toBe(String(room.rowHeight + room.rowGap));
     expect(published("data-row-budget")).toBe("4");
   });
 
@@ -365,20 +369,49 @@ describe("a wave box draws the rows its measured room holds", () => {
     expect(published("data-row-budget")).toBe("8");
   });
 
-  test("the row pitch is measured: the same room at a taller pitch draws fewer rows", async () => {
-    const room: WaveRoomLayout = { ...roomForRows(8), rowPitch: 2 * GENEROUS_WAVE_ROOM.rowPitch };
+  test("the row height is measured: the same room with taller rows draws fewer rows", async () => {
+    // A 44px row with the 4px gap: a 48px pitch, twice the generous one.
+    const room: WaveRoomLayout = {
+      ...roomForRows(8),
+      rowHeight: 2 * rowPitchOf(GENEROUS_WAVE_ROOM) - GENEROUS_WAVE_ROOM.rowGap,
+    };
     await mount({ members: TWELVE, room });
 
-    // 8 rows' worth of 24px pitch, plus the slack, holds 4 rows of 48px.
+    // The room for 8 rows at a 24px pitch (268) holds 4 rows at 48px:
+    // 6 + 30 + 4·44 + 18 + 4·4 = 246 ≤ 268, and a fifth would be 294.
     expect(nodeCrs(waveBox())).toEqual(idsOf(TWELVE.slice(0, 4)));
-    expect(published("data-row-pitch")).toBe(String(room.rowPitch));
+    expect(published("data-row-pitch")).toBe("48");
     expect(published("data-row-budget")).toBe("4");
     expect(pointerText(waveBox())).toBe("+8 more — see the table below");
   });
 
+  test("the gap between rows is measured: the same room with a wider gap draws fewer rows", async () => {
+    // A 28px gap under the 20px row: again a 48px pitch.
+    const room: WaveRoomLayout = { ...roomForRows(8), rowGap: 28 };
+    await mount({ members: TWELVE, room });
+
+    // 6 + 30 + 4·20 + 18 + 4·28 = 246 ≤ 268; a fifth row would be 294.
+    expect(nodeCrs(waveBox())).toEqual(idsOf(TWELVE.slice(0, 4)));
+    expect(published("data-row-pitch")).toBe("48");
+    expect(published("data-row-budget")).toBe("4");
+    expect(pointerText(waveBox())).toBe("+8 more — see the table below");
+  });
+
+  test("the pointer's line is reserved once: a room that fits the rows, one gap and the pointer deals every row it holds", async () => {
+    // Six rows of an unlaned box: 6 + 30 + 6·20 + 18 + 6·4 = 198. A room of
+    // 200 holds them; charging the gap before the pointer twice (202) would not.
+    const room: WaveRoomLayout = { ...GENEROUS_WAVE_ROOM, room: 200 };
+    expect(waveBoxHeight(room, { rows: 6 })).toBe(198);
+    await mount({ members: TWELVE, room });
+
+    expect(nodeCrs(waveBox())).toEqual(idsOf(TWELVE.slice(0, 6)));
+    expect(published("data-row-budget")).toBe("6");
+    expect(pointerText(waveBox())).toBe("+6 more — see the table below");
+  });
+
   test("the head is the header plus the roll-up: with the same room a box with merged work draws one row fewer", async () => {
     // A roll-up exactly one pitch tall, in a room for six rows under a bare header.
-    const sized: WaveRoomLayout = { ...GENEROUS_WAVE_ROOM, rollup: GENEROUS_WAVE_ROOM.rowPitch };
+    const sized: WaveRoomLayout = { ...GENEROUS_WAVE_ROOM, rollup: rowPitchOf(GENEROUS_WAVE_ROOM) };
     const room: WaveRoomLayout = { ...sized, room: waveBoxHeight(sized, { rows: 6 }) + 2 };
 
     await mount({ members: TWELVE, room });
@@ -434,6 +467,75 @@ describe("a laned wave box deals its rows evenly across its lanes", () => {
     expect(published("data-row-budget")).toBe("9");
     expect(pointerText(waveBox())).toBe("+1 more — see the table below");
   });
+
+  test("the last lane draws no divider and the grid no gap after it: a room exactly the height of seven rows deals seven", async () => {
+    // Lanes [2, 2, 2, 1]: 55 + 55 + 55 + max(48, 10 + 20) + 3·5 = 228; the
+    // body 228 + 4 + 18 = 250; the box 6 + 30 + 250 = 286.
+    const room: WaveRoomLayout = { ...GENEROUS_WAVE_ROOM, room: 286 };
+    expect(waveBoxHeight(room, { lanes: [2, 2, 2, 1] })).toBe(286);
+    await mount({ members: FOUR_TRACKS, room });
+
+    expect(laneCrs("track-1")).toEqual(["CR-L-11", "CR-L-12"]);
+    expect(laneCrs("track-2")).toEqual(["CR-L-21", "CR-L-22"]);
+    expect(laneCrs("track-3")).toEqual(["CR-L-31", "CR-L-32"]);
+    expect(laneCrs("track-4")).toEqual(["CR-L-41"]);
+    expect(published("data-row-budget")).toBe("7");
+    expect(pointerText(waveBox())).toBe("+3 more — see the table below");
+  });
+
+  test("the gap between lanes is measured: the room for five rows with a wider lane gap deals the four heads only", async () => {
+    // Three lane gaps of 8 instead of 5 add 9px: the heads cost 265 + 9 = 274
+    // ≤ 278, and track-1's second would cost 272 + 9 = 281 > 278.
+    const room: WaveRoomLayout = { ...FOUR_TRACKS_ROOM_FOR_FIVE, laneGap: 8 };
+    await mount({ members: FOUR_TRACKS, room });
+
+    expect(laneCrs("track-1")).toEqual(["CR-L-11"]);
+    expect(laneCrs("track-2")).toEqual(["CR-L-21"]);
+    expect(laneCrs("track-3")).toEqual(["CR-L-31"]);
+    expect(laneCrs("track-4")).toEqual(["CR-L-41"]);
+    expect(published("data-row-budget")).toBe("4");
+    expect(pointerText(waveBox())).toBe("+6 more — see the table below");
+  });
+
+  test("a lane's divider is measured: the room for five rows with a thicker divider deals the four heads only", async () => {
+    // A 9px divider lifts track-1's two-row cell from 55 to 10 + 9 + 44 = 63:
+    // 280 > 278, while the heads (each cell 39, within its 48px label) stay
+    // 265 ≤ 278.
+    const room: WaveRoomLayout = { ...FOUR_TRACKS_ROOM_FOR_FIVE, laneDivider: 9 };
+    expect(waveBoxHeight(room, { lanes: [2, 1, 1, 1] })).toBe(280);
+    expect(waveBoxHeight(room, { lanes: [1, 1, 1, 1] })).toBe(265);
+    await mount({ members: FOUR_TRACKS, room });
+
+    expect(laneCrs("track-1")).toEqual(["CR-L-11"]);
+    expect(published("data-row-budget")).toBe("4");
+    expect(pointerText(waveBox())).toBe("+6 more — see the table below");
+  });
+});
+
+// ── The floor, rendered ──────────────────────────────────────────────────────
+
+describe("a laned wave box draws every served lane's head even when its room holds fewer", () => {
+  for (const [label, room] of [
+    ["a room one pixel short of the four heads", waveBoxHeight(GENEROUS_WAVE_ROOM, { lanes: [1, 1, 1, 1] }) - 1],
+    ["a room smaller than the box's own head", 20],
+  ] as const) {
+    test(`${label}: the four lane heads are drawn, the next marker is on track-1's head and the pointer states the other six`, async () => {
+      const layoutAt: WaveRoomLayout = { ...GENEROUS_WAVE_ROOM, room };
+      // The heads alone outgrow the room.
+      expect(waveBoxHeight(layoutAt, { lanes: [1, 1, 1, 1] })).toBeGreaterThan(room);
+      await mount({ members: FOUR_TRACKS, room: layoutAt });
+
+      expect(laneCrs("track-1")).toEqual(["CR-L-11"]);
+      expect(laneCrs("track-2")).toEqual(["CR-L-21"]);
+      expect(laneCrs("track-3")).toEqual(["CR-L-31"]);
+      expect(laneCrs("track-4")).toEqual(["CR-L-41"]);
+      expect(nodeCrs(waveBox()).length).toBe(4);
+      expect(nextMarked()).toEqual(["CR-L-11"]);
+      expect(published("data-row-budget")).toBe("4");
+      expect(pointers(waveBox()).length).toBe(1);
+      expect(pointerText(waveBox())).toBe("+6 more — see the table below");
+    });
+  }
 });
 
 // ── One pointer, its slot reserved ───────────────────────────────────────────

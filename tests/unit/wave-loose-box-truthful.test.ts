@@ -97,10 +97,13 @@ interface WaveBoxLike {
 interface DealMetrics {
   room: number;
   head: number;
-  rowPitch: number;
+  rowHeight: number;
+  rowGap: number;
   laneChrome: number;
+  laneDivider: number;
+  laneGap: number;
   laneMinHeight: number;
-  pointerSlot: number;
+  pointerHeight: number;
 }
 
 const Logic = AppLogic as unknown as {
@@ -115,14 +118,19 @@ const Logic = AppLogic as unknown as {
   ) => { rows: QueueFixture[]; hiddenCount: number; budget: number };
 };
 
-/** Measured inputs whose room holds exactly `rows` rows of an unlaned box. */
+/** Measured inputs whose room holds exactly `rows` rows of an unlaned box:
+ *  the head 30, then `rows` rows of 20 and the 18px pointer, a 4px gap
+ *  between each two — 30 + 20·rows + 18 + 4·rows. */
 const roomFor = (rows: number): DealMetrics => ({
-  room: 30 + 22 + rows * 24,
+  room: 30 + 18 + rows * (20 + 4),
   head: 30,
-  rowPitch: 24,
-  laneChrome: 12,
+  rowHeight: 20,
+  rowGap: 4,
+  laneChrome: 10,
+  laneDivider: 1,
+  laneGap: 5,
   laneMinHeight: 48,
-  pointerSlot: 22,
+  pointerHeight: 18,
 });
 
 /** An unlaned wave box's deal in a room for `rows` rows. */

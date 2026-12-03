@@ -727,8 +727,12 @@ const CONNECTOR = '[data-testid="roadmap-flow-connector"]';
 const PROBES = [
   "roadmap-flow-room",
   "roadmap-flow-row-ruler",
+  "roadmap-flow-row-gap-ruler",
   "roadmap-flow-lane-ruler",
+  "roadmap-flow-lane-divider-ruler",
+  "roadmap-flow-lane-gap-ruler",
   "roadmap-flow-more-ruler",
+  "roadmap-flow-box-ruler",
 ].map((id) => `[data-testid="${id}"]`);
 
 /** A child that is a probe, or a wrapper holding only probes. */
