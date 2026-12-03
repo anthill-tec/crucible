@@ -574,7 +574,9 @@ bun suite and both client tiers in one run.
   else `EDA_CRUCIBLE_PYTHON`, else `crucible.toml` `[eda] python` (relative
   to the project dir); with none of the three, every verb that runs the
   interpreter is refused naming them and posts nothing (on `pre-merge-gate`,
-  no outcome milestone); a run whose entries are all ngspice decks needs
+  no outcome milestone, as on every client: a gate refused before any of its
+  suites ran records no outcome milestone, so `cr-close` finds no result for
+  it); a run whose entries are all ngspice decks needs
   none ("The decks" above). No interpreter is ever substituted: not a
   `<project-dir>/.venv/bin/python`, not the client's own. For a pytest run
   the chosen one must import pytest. When the interpreter sits in a venv

@@ -1407,7 +1407,8 @@ def _streamed_run(verb, args, project_dir, agent, identity, cmd, env, *,
                                          f"decodes `{STREAM_CODEC}`"]},
                   _axi_context(project_dir, agent_id=agent), warnings,
                   f"{verb}: ok=False — {refusal}")
-        return 1
+        # Refused before the runner is spawned: the suite never ran.
+        return _axi().refuse_before_suites(1)
     run_id, relay, narrator = None, None, None
     if unfiled is None:
         run_id, unfiled, lifecycle = _open_streamed_run(project_dir, agent,

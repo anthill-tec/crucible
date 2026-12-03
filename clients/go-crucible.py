@@ -713,13 +713,13 @@ def cmd_pre_merge_gate(args):
     verb = "pre-merge-gate"
     found = _gate_modules(verb, args)
     if isinstance(found, int):
-        return found
+        return _axi().refuse_before_suites(found)
     project_dir, agent, modules = found
     # The board's codec health is read before the lint stage, as the rust gate
     # reads it: a gate the board cannot file runs no linter and posts nothing.
     refused = _codec_refusal(verb, args, project_dir, agent, _get("/api/v2/health"))
     if refused is not None:
-        return refused
+        return _axi().refuse_before_suites(refused)
     # The lint stage comes next: a failing linter stops the gate here.
     stopped = _axi().gate_lint_stage(args, project_dir, _ops(), stack=_STACK,
                                      agent_id=agent, verb=verb,

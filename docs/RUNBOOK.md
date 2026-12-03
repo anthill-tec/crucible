@@ -786,7 +786,9 @@ key is then read from `hardware/.env` only.
 `EDA_CRUCIBLE_PYTHON`, else `[eda] python` in `crucible.toml` (relative to the project dir). The interpreter is the
 verb's requirement: a verb that runs it (`test`, the tier verbs, `regression`, `check`, `pre-merge-gate`) is refused
 when none of the three names one, naming the three, and the refusal posts nothing: no run and, on `pre-merge-gate`, no
-outcome milestone. No interpreter is ever substituted: a `<project-dir>/.venv/bin/python` is never used unless one of
+outcome milestone. That is the rule on every client: a gate refused before any of its suites ran records no outcome
+milestone, so `cr-close` finds no result for it. A gate whose step or suite ran keeps its milestone.
+No interpreter is ever substituted: a `<project-dir>/.venv/bin/python` is never used unless one of
 the three names it, and neither is the client's own. When an `eda-pytest` entry runs, the chosen interpreter must
 import pytest, or the verb is refused; a project of only `eda-gate` entries (below) needs no pytest. `drc` (below)
 spawns no interpreter and needs none, and so does a gate that runs no check stage and no suite (a drc-only project).

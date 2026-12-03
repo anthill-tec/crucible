@@ -250,6 +250,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-286](CR-CRU-286-the-go-and-eda-clients-project-meta-help-says-the-map-is-openly-readable.md) | the go and eda clients' project-meta help says the map is openly readable | fix | COMPLETED | 247 | 9 (0.5.0) |
 | [CR-CRU-287](CR-CRU-287-the-behaviour-the-deleted-fleet-censuses-described-is-proven-by-running-it.md) | the behaviour the deleted fleet censuses described is proven by running it | test + fix | COMPLETED | 247, 286 | 9 (0.5.0) |
 | [CR-CRU-288](CR-CRU-288-the-plan-guard-and-next-agree-on-a-crs-lane.md) | the plan guard and `next` agree on a CR's lane | feature | COMPLETED | 282 | 9 (0.5.0) |
+| [CR-CRU-289](CR-CRU-289-a-gate-refused-before-its-suites-ran-records-what-refused-it.md) | a gate refused before its suites ran records nothing | fix | COMPLETED | — | 9 (0.5.0) |
 
 ## Deferred — post-0.2.0
 
