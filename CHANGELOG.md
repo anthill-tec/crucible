@@ -402,6 +402,13 @@ Releases before 0.3.0 are described only on GitHub Releases.
   sentence every other client's does: without the switch the whole suite runs coverage-free, and no
   coverage is measured or filed. Its own wording about the merged coverprofile follows. What the
   switch does is unchanged.
+- **The go and eda clients' `project-meta` help now says the map is openly readable.** It now reads
+  "Readable by anything that reaches the board: non-secret facts only", as every other client's does,
+  and names `--format json`; its `--agent` help says a read needs no agent and an unregistered id is
+  refused (409). The help of `project-meta`, its `--agent`, `history`, `landings` and `queue` is now one
+  shared text that every client composes, so go's and eda's `history`, `landings` and `queue` help now
+  name the route and `--format json`, and `history`'s names `--release <label>`. The other five
+  clients' help is unchanged, and so is what each verb does.
 
 ### Stack declaration changes
 
