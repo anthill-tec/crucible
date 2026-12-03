@@ -75,12 +75,27 @@ function publishedTracks(entries: QueueEntry[]): string[] {
   ).sort();
 }
 
-function resolve(entries: QueueEntry[], scope: { track?: string; release?: string; wave?: string } = {}) {
+/** The open plan holding the lane asked about, as the route hands it in:
+ *  only the holder's CR is read. Absent when the lane is free. */
+interface LaneHolder {
+  cr: string;
+}
+
+type ResolveScope = { track?: string; release?: string; wave?: string; holder?: LaneHolder };
+
+function resolve(entries: QueueEntry[], scope: ResolveScope = {}) {
   return resolveNext(entries, publishedTracks(entries), scope);
 }
 
-function fields(entries: QueueEntry[], scope: { track?: string; release?: string; wave?: string } = {}) {
+function fields(entries: QueueEntry[], scope: ResolveScope = {}) {
   return resolve(entries, scope).fields;
+}
+
+/** The holder of a board whose running entry's plan is open on the lane
+ *  asked about: that entry's CR. */
+function runningHolder(entries: readonly QueueEntry[]): LaneHolder | undefined {
+  const running = entries.find((e) => e.status === "IN_PROGRESS");
+  return running === undefined ? undefined : { cr: running.cr };
 }
 
 // ── AC5 oracle — today's Python help[] builders, FROZEN before AC10 deleted them ───
@@ -315,7 +330,7 @@ describe("CR-CRU-098 AC1/AC4 — NEXT names the cr and its published seq, verbat
 // AC1/AC4/AC5 — HOLD and its four triggers, fixed precedence (HoldDecisionTest)
 // ═══════════════════════════════════════════════════════════════════════════
 
-const HOLD_FIXTURES: Record<string, { entries: QueueEntry[]; track?: string; held: string }> = {
+const HOLD_FIXTURES: Record<string, { entries: QueueEntry[]; track?: string; holder?: LaneHolder; held: string }> = {
   "in-flight": {
     entries: [entry("CR-NEXTPTR-RUN", 10, { status: "IN_PROGRESS" }), entry("CR-NEXTPTR-WAIT", 20)],
     held: "CR-NEXTPTR-WAIT",
@@ -340,12 +355,15 @@ const HOLD_FIXTURES: Record<string, { entries: QueueEntry[]; track?: string; hel
     held: "CR-NEXTPTR-TARGET",
   },
 };
+// The in-flight board's running entry has its plan open on the lane asked
+// about: the route hands that holder in.
+HOLD_FIXTURES["in-flight"]!.holder = runningHolder(HOLD_FIXTURES["in-flight"]!.entries);
 
 describe("CR-CRU-098 AC1/AC4 — HOLD's four trigger kinds", () => {
   test("every HOLD names its kind, the held cr and its seq, with a structured trigger", () => {
     for (const kind of Object.keys(HOLD_FIXTURES)) {
       const fixture = HOLD_FIXTURES[kind]!;
-      const answer = fields(fixture.entries, { track: fixture.track });
+      const answer = fields(fixture.entries, { track: fixture.track, holder: fixture.holder });
       expect(answer.decision).toBe("HOLD");
       expect(answer.cr).toBe(fixture.held);
       expect(typeof answer.seq).toBe("number");
@@ -366,7 +384,7 @@ describe("CR-CRU-098 AC1/AC4 — HOLD's four trigger kinds", () => {
 
   test("in-flight names the occupying cr", () => {
     const fixture = HOLD_FIXTURES["in-flight"]!;
-    const trigger = fields(fixture.entries).trigger as Record<string, unknown>;
+    const trigger = fields(fixture.entries, { holder: fixture.holder }).trigger as Record<string, unknown>;
     expect(trigger.kind).toBe("in-flight");
     expect(trigger.cr).toBe("CR-NEXTPTR-RUN");
   });
@@ -405,7 +423,7 @@ describe("CR-CRU-098 AC1/AC4 — HOLD's four trigger kinds", () => {
       entry("CR-NEXTPTR-DEP", 20),
       entry("CR-NEXTPTR-WAIT", 30, { dependsOn: ["CR-NEXTPTR-DEP"] }),
     ];
-    const trigger = fields(entries).trigger as Record<string, unknown>;
+    const trigger = fields(entries, { holder: runningHolder(entries) }).trigger as Record<string, unknown>;
     expect(trigger.kind).toBe("in-flight");
     expect(trigger.cr).toBe("CR-NEXTPTR-RUN");
   });
@@ -668,7 +686,7 @@ describe("CR-CRU-098 AC5 — help[] matches clients/_crucible_axi.py's helpers b
       "unknown-dependency": { kind: "unknown-dependency", cr: "CR-NEXTPTR-GHOST" },
     };
     for (const [kind, fixture] of Object.entries(HOLD_FIXTURES)) {
-      const answer = fields(fixture.entries, { track: fixture.track });
+      const answer = fields(fixture.entries, { track: fixture.track, holder: fixture.holder });
       const trigger = answer.trigger as Record<string, unknown>;
       const expected = pythonHelp({ fn: "hold", trigger });
       expect(answer.help, `HOLD help[] for ${kind}`).toEqual(expected);
@@ -706,7 +724,12 @@ describe("CR-CRU-098 AC5 — help[] matches clients/_crucible_axi.py's helpers b
     expect(ORACLE.source.commit).toMatch(/^[0-9a-f]{40}$/);
     expect(ORACLE.resolver.length).toBeGreaterThanOrEqual(10);
     for (const c of ORACLE.resolver) {
-      const got = resolveNext(c.entries, c.tracks, c.scope);
+      // A recorded in-flight answer was a board whose holder had its plan open
+      // on the lane: the holder is handed in, as the route does.
+      const recorded = c.result.fields.trigger as { kind?: string; cr?: string } | undefined;
+      const scope: ResolveScope =
+        recorded?.kind === "in-flight" ? { ...c.scope, holder: { cr: recorded.cr! } } : c.scope;
+      const got = resolveNext(c.entries, c.tracks, scope);
       const label = canonical({ entries: c.entries, scope: c.scope });
       expect(got.ok, label).toBe(c.result.ok);
       expect(got.code, label).toBe(c.result.code);
@@ -787,7 +810,7 @@ describe("CR-CRU-098 \u00a7S2/AC4 \u2014 waveCompleted: the crossing is announce
       entry("CR-M6-1", 6001, { wave: RESOLVED_WAVE, status: "IN_PROGRESS" }),
       entry("CR-M6-2", 6002, { wave: RESOLVED_WAVE }),
     ]);
-    const hold = fields(holdEntries);
+    const hold = fields(holdEntries, { holder: runningHolder(holdEntries) });
     const drainedEntries = boundaryJustCrossed().slice(0, 3).concat([
       entry("CR-M6-3", 6001, { wave: RESOLVED_WAVE, track: "track-1", lifecycle: { state: "VOID", by: "CR-M6-4" } as unknown as QueueLifecycle }),
       entry("CR-M6-4", 6002, { wave: RESOLVED_WAVE, track: "track-2" }),
@@ -959,7 +982,8 @@ describe("CR-CRU-098 \u00a7S1/AC1/AC4/AC6 \u2014 wave/release lane details (port
     const holdE = [entry("CR-H1-1", 6001, { ...common, status: "IN_PROGRESS" }), entry("CR-H2-1", 6002, common)];
     const drainedE = [entry("CR-X1-1", 6001, { ...common, status: "COMPLETED" })];
     for (const [name, entries] of [["NEXT", nextE], ["HOLD", holdE], ["DRAINED", drainedE]] as const) {
-      const answer = fields(entries, { release: "0.2.0" });
+      const answer = fields(entries, { release: "0.2.0", holder: runningHolder(entries) });
+      expect(answer.decision, `${name} decision`).toBe(name);
       expect(answer.wave, `${name} wave`).toBe("6");
       expect(answer.release, `${name} release`).toBe("0.2.0");
     }
@@ -1108,6 +1132,185 @@ describe("CR-CRU-147 §S1 AC5 — next judges deadness by isDeadCr, not by lifec
       expect(answer.decision).toBe("NEXT");
       expect(answer.cr).toBe("CR-NEXTPTR-ONERULE-ALIVE");
     }
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// next's in-flight trigger is the lane holder the route hands in. The route
+// reads the open plan holding the lane asked about (the plans route's own
+// lane rule) and hands it to the pure resolver as `scope.holder` — `{cr}`,
+// the holder's CR. A holder turns the answer a target would get (NEXT or a
+// dependency HOLD) into HOLD `{kind: "in-flight", cr: <holder>}`, first in
+// the precedence; a queue entry reading IN_PROGRESS no longer holds the lane
+// on its own; with no holder every answer is what it was.
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe("next's in-flight trigger is the lane holder handed in, never a queue entry's status", () => {
+  const OUTSIDER: LaneHolder = { cr: "LANE-HOLDER-OUTSIDE-THE-QUEUE" };
+
+  function inFlightHelp(holder: string): string[] {
+    return [
+      `cr-close --cr ${holder} --commit <sha> --agent <agentId> — ${holder} occupies the lane and holds everything behind it`,
+      "next",
+    ];
+  }
+
+  test("a holder handed in holds the lane's first PENDING entry in-flight, naming the holder, though no entry reads IN_PROGRESS", () => {
+    const entries = [entry("LANE-WAITING-FIRST", 10), entry("LANE-WAITING-SECOND", 20)];
+    const result = resolve(entries, { holder: OUTSIDER });
+    expect(result.ok).toBe(true);
+    expect(result.code).toBe(0);
+    expect(result.fields).toEqual({
+      decision: "HOLD",
+      cr: "LANE-WAITING-FIRST",
+      seq: 10,
+      wave: "5",
+      trigger: { kind: "in-flight", cr: OUTSIDER.cr },
+      help: inFlightHelp(OUTSIDER.cr),
+    });
+    expect(result.warnings).toEqual([]);
+  });
+
+  test("a holder handed in on a scoped lane holds that lane's target and keeps the answer's release, wave and track", () => {
+    const entries = [
+      entry("LANE-TRACK-ONE", 10, { track: "track-1", release: "0.7.0" }),
+      entry("LANE-TRACK-TWO", 20, { track: "track-2", release: "0.7.0" }),
+    ];
+    const answer = fields(entries, { track: "track-2", release: "0.7.0", holder: OUTSIDER });
+    expect(answer).toEqual({
+      decision: "HOLD",
+      cr: "LANE-TRACK-TWO",
+      seq: 20,
+      release: "0.7.0",
+      wave: "5",
+      track: "track-2",
+      trigger: { kind: "in-flight", cr: OUTSIDER.cr },
+      help: inFlightHelp(OUTSIDER.cr),
+    });
+  });
+
+  test("a holder outranks an unmet dependency: the target answers in-flight naming the holder, never dependency", () => {
+    const entries = [
+      entry("LANE-DEP", 10, { track: "track-2" }),
+      entry("LANE-DEPENDENT", 20, { track: "track-1", dependsOn: ["LANE-DEP"] }),
+    ];
+    const unheld = fields(entries, { track: "1" });
+    expect((unheld.trigger as Record<string, unknown>).kind).toBe("dependency");
+
+    const held = fields(entries, { track: "1", holder: OUTSIDER });
+    expect(held.decision).toBe("HOLD");
+    expect(held.cr).toBe("LANE-DEPENDENT");
+    expect(held.trigger).toEqual({ kind: "in-flight", cr: OUTSIDER.cr });
+    expect(held).not.toHaveProperty("trigger.blockedBy");
+  });
+
+  test("a holder outranks a dead and an unknown dependency too: each target answers in-flight naming the holder", () => {
+    for (const kind of ["dead-dependency", "unknown-dependency"]) {
+      const fixture = HOLD_FIXTURES[kind]!;
+      const held = fields(fixture.entries, { track: fixture.track, holder: OUTSIDER });
+      expect(held.decision, kind).toBe("HOLD");
+      expect(held.cr, kind).toBe(fixture.held);
+      expect(held.trigger, kind).toEqual({ kind: "in-flight", cr: OUTSIDER.cr });
+    }
+  });
+
+  test("with no holder, an entry reading IN_PROGRESS holds nothing: the lane's first PENDING entry is NEXT", () => {
+    const entries = [entry("LANE-RUNNING", 10, { status: "IN_PROGRESS" }), entry("LANE-WAITING", 20)];
+    const answer = fields(entries);
+    expect(answer.decision).toBe("NEXT");
+    expect(answer.cr).toBe("LANE-WAITING");
+    expect(answer.seq).toBe(20);
+    expect(answer.wave).toBe("5");
+    expect(answer).not.toHaveProperty("trigger");
+  });
+
+  test("with no holder, an entry reading IN_PROGRESS on the scoped track holds nothing there: that track's PENDING entry is NEXT", () => {
+    const entries = [
+      entry("LANE-RUNNING", 10, { track: "track-2", status: "IN_PROGRESS" }),
+      entry("LANE-WAITING", 20, { track: "track-2" }),
+      entry("LANE-SIBLING", 30, { track: "track-1" }),
+    ];
+    const answer = fields(entries, { track: "track-2" });
+    expect(answer.decision).toBe("NEXT");
+    expect(answer.cr).toBe("LANE-WAITING");
+    expect(answer.track).toBe("track-2");
+    expect(answer).not.toHaveProperty("trigger");
+  });
+
+  test("with no holder, an entry reading IN_PROGRESS ahead of a dependency-held target leaves the dependency HOLD as the answer", () => {
+    const entries = [
+      entry("LANE-RUNNING", 10, { track: "track-1", status: "IN_PROGRESS" }),
+      entry("LANE-DEP", 20, { track: "track-2" }),
+      entry("LANE-DEPENDENT", 30, { track: "track-1", dependsOn: ["LANE-DEP"] }),
+    ];
+    const answer = fields(entries, { track: "1" });
+    expect(answer.decision).toBe("HOLD");
+    expect(answer.cr).toBe("LANE-DEPENDENT");
+    expect(answer.trigger).toEqual({ kind: "dependency", blockedBy: [{ cr: "LANE-DEP", status: "PENDING" }] });
+  });
+
+  test("an absent holder and a holder given as undefined answer every recorded board without an in-flight answer exactly as recorded", () => {
+    let compared = 0;
+    for (const c of ORACLE.resolver) {
+      const recorded = c.result.fields.trigger as { kind?: string } | undefined;
+      if (recorded?.kind === "in-flight") continue;
+      const label = canonical({ entries: c.entries, scope: c.scope });
+      const withUndefined: ResolveScope = { ...c.scope, holder: undefined };
+      for (const scope of [c.scope, withUndefined]) {
+        const got = resolveNext(c.entries, c.tracks, scope);
+        expect(got.ok, label).toBe(c.result.ok);
+        expect(got.fields, label).toEqual(c.result.fields);
+        expect(got.warnings, label).toEqual(c.result.warnings);
+      }
+      compared += 1;
+    }
+    expect(compared).toBeGreaterThanOrEqual(10);
+  });
+
+  test("a holder leaves a lane with no target DRAINED for its own reason, with no trigger", () => {
+    const waveComplete = fields([entry("LANE-DONE", 10, { status: "COMPLETED" })], { holder: OUTSIDER });
+    expect(waveComplete.decision).toBe("DRAINED");
+    expect(waveComplete.reason).toBe("wave-complete");
+    expect(waveComplete).not.toHaveProperty("trigger");
+
+    const noRoadmap = fields([], { holder: OUTSIDER });
+    expect(noRoadmap.decision).toBe("DRAINED");
+    expect(noRoadmap.reason).toBe("no-roadmap");
+    expect(noRoadmap).not.toHaveProperty("trigger");
+  });
+
+  test("in a one-track project, a trackless entry waiting behind a held track-1 lane is not the target of next --track track-1: DRAINED awaiting-assignment", () => {
+    const entries = [
+      entry("LANE-RUNNING", 10, { track: "track-1", status: "IN_PROGRESS" }),
+      entry("LANE-TRACKLESS", 20),
+    ];
+    const answer = fields(entries, { track: "track-1", holder: runningHolder(entries) });
+    expect(answer.decision).toBe("DRAINED");
+    expect(answer.reason).toBe("awaiting-assignment");
+    expect(answer).not.toHaveProperty("trigger");
+  });
+
+  test("a holder does not lift the multi-track refusal: with two declared tracks and no track, next still needs a track", () => {
+    const entries = [entry("LANE-TRACK-ONE", 10, { track: "track-1" }), entry("LANE-TRACK-TWO", 20, { track: "track-2" })];
+    const result = resolve(entries, { holder: OUTSIDER });
+    expect(result.ok).toBe(false);
+    expect(result.code).toBe(2);
+    expect(result.fields.needs).toEqual(["track"]);
+    expect(result.fields).not.toHaveProperty("trigger");
+  });
+
+  test("resolving with a holder changes neither the entries nor the holder, and the same inputs answer the same twice", () => {
+    const entries = [entry("LANE-WAITING-FIRST", 10), entry("LANE-WAITING-SECOND", 20)];
+    for (const e of entries) Object.freeze(e);
+    Object.freeze(entries);
+    const holder = Object.freeze({ cr: OUTSIDER.cr });
+    const before = JSON.stringify(entries);
+    const first = fields(entries, { holder });
+    const second = fields(entries, { holder });
+    expect(second).toEqual(first);
+    expect(JSON.stringify(entries)).toBe(before);
+    expect(holder).toEqual({ cr: OUTSIDER.cr });
+    expect(first.trigger).toEqual({ kind: "in-flight", cr: OUTSIDER.cr });
   });
 });
 
