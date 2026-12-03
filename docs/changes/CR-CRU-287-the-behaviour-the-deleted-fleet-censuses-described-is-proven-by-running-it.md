@@ -104,6 +104,18 @@ than eda asserts the echo through the shared `run_gate_suites`, which until now 
 
 A gate whose filings were all dispatched to a sibling client still states no cycle. That is noted, not changed.
 
+*Amended during FIX 1136 (the user's ruling).* The compile-failing drive over every filing verb found the same defect
+beyond VERIFY's list. All of these state the cycle too:
+
+- the pre-merge-gate check-stage stop of bun, python, arduino, rust and mvn;
+- python's streamed unittest compile close (`test`, every tier verb, `regression`);
+- rust's test-compile close on every rust run verb (the tiers, `regression`, `smoke-test`, `workspace-regression`,
+  `regression-ingest` and `docker-e2e-gate`);
+- mvn `check`, and mvn's compile fallback on its tier verbs and `regression`.
+
+mvn `test` whose tests do not compile filed the compile record and printed **no envelope at all**. It now prints the
+same no-report envelope bun's compile close prints, stating the cycle.
+
 ### §S2 — a gated run never removes an identity it did not create
 
 The census drive already answers the agent list with the drive's agent registered. The board now also answers every
@@ -164,7 +176,9 @@ was attached to a cycle, and no `context` key when it was not.
   it, eda's `pre-merge-gate`, and rust `clippy` and `workspace-clippy`, mvn `compile`, go `check`, eda `check` and
   `drc`. *Amended after VERIFY:* a failing compile on bun, python and rust `check`, arduino's `check` and `compile`
   and rust's test-compile close, and the `test`-class compile closes of python and bun, state it too. A composed gate
-  on a client other than eda states it. (§S1)
+  on a client other than eda states it. *Amended during FIX:* so do the gate check-stage stops, python's streamed
+  compile close, rust's test-compile close on every run verb, and mvn `check` and its compile fallback. mvn `test`
+  over tests that do not compile prints an envelope stating the cycle. (§S1)
 - **AC2:** for every filing verb of every client, told its agent already exists, no drive posts
   `/api/v2/agents/unregister`. (§S2)
 - **AC3:** for every gated client, a `test` run whose heartbeat created the agent posts exactly one silent unregister
