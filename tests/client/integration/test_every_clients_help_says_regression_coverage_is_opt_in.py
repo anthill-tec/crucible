@@ -1,8 +1,8 @@
 """Every client's help says a `regression` run measures coverage only when
 `--coverage` asks for it.
 
-Each of the five clients' `regression` runs the whole suite coverage-free
-unless `--coverage` is given. The help has to say so, in four places:
+Each client's `regression` (every one but eda's, which offers no `--coverage`)
+runs the whole suite coverage-free unless `--coverage` is given. The help has to say so, in four places:
 
   * the `regression` line of the ROOT `--help` listing — the one-line summary
     an operator reads before choosing a verb — says coverage is opt-in (it
@@ -23,8 +23,10 @@ unless `--coverage` is given. The help has to say so, in four places:
 GREEN-GUARDS (already true, pinned so they stay true): every client's
 `regression --help` lists `--coverage` with the one shared sentence (the run
 is coverage-free without it); rust's two coverage-only flags already say
-they apply only with `--coverage`; bun's, python's and arduino's root
-`regression` lines already name `--coverage`.
+they apply only with `--coverage`; bun's, python's, arduino's and go's root
+`regression` lines already name `--coverage`; go's `regression --coverage`
+help already names its coverprofile, the merge, `go-coverprofile`, and that
+an unwritten profile leaves the run with no coverage.
 
 How the help is read. The root listing line, the description and each flag's
 help are read off the client's REAL argparse parser, captured at its
@@ -60,9 +62,8 @@ from tests.client.every_clients_help_says_regression_coverage_is_opt_in_helpers 
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-# not go: its `regression --coverage` help omits the shared opt-in sentence; filed as its own CR.
 # not eda: its `regression` offers no `--coverage` switch, so its help has no opt-in to state.
-CLIENTS = ("bun", "python", "mvn", "rust", "arduino")
+CLIENTS = ("bun", "python", "mvn", "rust", "arduino", "go")
 
 # `--coverage` as a WHOLE flag — `--coverage-profile` must not count as a
 # mention of the switch.
@@ -201,6 +202,11 @@ class RootRegressionLineSaysCoverageIsOptInTest(unittest.TestCase):
         """GREEN-GUARD: arduino's line already names --coverage."""
         self._assert_opt_in("arduino")
 
+    def test_go_root_regression_line_says_coverage_is_opt_in_guard(self):
+        """GREEN-GUARD: go's line already names --coverage."""
+        self._assert_opt_in("go")
+        self.assertNotIn("only coverage path", _plain(_root_line("go", "regression")))
+
 
 class MavenDescriptionSaysCoverageIsOptInTest(unittest.TestCase):
     """maven's root description no longer lists a JaCoCo regression as an
@@ -334,6 +340,56 @@ class RegressionHelpListsTheSharedCoverageSwitchTest(unittest.TestCase):
 
     def test_arduino_regression_help_lists_coverage_with_the_shared_sentence_guard(self):
         self._assert_shared_sentence("arduino")
+
+    def test_go_regression_help_lists_coverage_with_the_shared_sentence(self):
+        self._assert_shared_sentence("go")
+
+    def test_go_regression_coverage_help_states_its_coverprofile_after_the_shared_sentence(self):
+        text = _flag_help("go", "regression", "--coverage")
+        start = text.find(self.shared_sentence)
+        self.assertNotEqual(
+            start, -1,
+            f"go `regression --coverage` help does not carry the shared "
+            f"coverage sentence: {text!r}")
+        after = _plain(text[start + len(self.shared_sentence):])
+        for words in ("coverprofile", "go-coverprofile", "no coverage"):
+            self.assertIn(
+                words, after,
+                f"go `regression --coverage` help names {words!r} after the "
+                f"shared sentence: {text!r}")
+
+    def test_go_regression_help_is_the_shared_coverprofile_declaration(self):
+        shared = _load_module(CLIENTS_DIR / "_crucible_axi.py",
+                              "crucible_axi_under_test_go_coverage_declaration")
+        parser = argparse.ArgumentParser(prog="declared-through-the-shared-path")
+        try:
+            shared.add_regression_coverage_arg(parser, "coverprofile")
+        except ValueError as refused:
+            self.fail(f"the shared module declares no --coverage for go's "
+                      f"coverprofile: {refused}")
+        declared = next(action for action in parser._actions
+                        if "--coverage" in action.option_strings)
+        self.assertEqual(
+            _flag_help("go", "regression", "--coverage"), declared.help,
+            "go's `regression --coverage` help is the shared coverprofile "
+            "declaration's, word for word")
+
+
+class GoRegressionCoverageHelpKeepsItsOwnWordingTest(unittest.TestCase):
+    """GREEN-GUARD: go's `regression --coverage` help still says what its
+    coverage is — the coverprofile, merged into one, sent as
+    `go-coverprofile` — and that a profile that was not written leaves the run
+    with no coverage."""
+
+    def test_go_regression_coverage_help_names_the_coverprofile_merge_send_and_unwritten_profile_guard(self):
+        text = _plain(_flag_help("go", "regression", "--coverage"))
+        self.assertIn("go test -coverprofile", text, f"go: {text!r}")
+        self.assertRegex(text, r"\bmerged?\b[^.;]{0,20}\binto one\b", f"go: {text!r}")
+        self.assertIn("a block covered when any covered it", text, f"go: {text!r}")
+        self.assertIn("go-coverprofile", text, f"go: {text!r}")
+        self.assertIn(
+            "a profile that was not written leaves the run with no coverage", text,
+            f"go: {text!r}")
 
 
 class PrintedRootHelpCarriesNoStaleCoverageClaimTest(unittest.TestCase):
