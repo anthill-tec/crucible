@@ -1,53 +1,151 @@
 # CR-CRU-287 — the behaviour the deleted fleet censuses described is proven by running it
 
-**Status:** PENDING · filed from CR-CRU-247's VERIFY (cycle 1110, finding N2) by the user's standing rule, 2026-12-01
-**Type:** test
-**Priority:** medium. Four contracts are now asserted for one client, or for none, where a source scan used to claim them fleet-wide.
-**Depends on:** CR-CRU-247
-**Labels:** tests, census, fleet
-**Design reference:** CR-CRU-247 (§S3, ruling R2) and its VERIFY report
+**Status:** PENDING · filed from CR-CRU-247's VERIFY (cycle 1110, finding N2) by the user's standing rule, 2026-12-01 ·
+revised after gap analysis and the user's rulings, 2026-12-03
+**Type:** test + fix
+**Priority:** medium. Four contracts that a source scan used to claim for the whole fleet are now asserted for one
+client, or for none. Running the fleet showed two of them are false today.
+**Depends on:** CR-CRU-247 (shipped), CR-CRU-286 (shipped: the printed-help test and the by-path parser capture this
+CR extends)
+**Labels:** tests, census, fleet, clients, help
+**Design reference:** CR-CRU-247 (§S3, ruling R2) and its VERIFY report; this CR's gap analysis
+(`test-reports/work/reports/cr287-gap-report.md`)
 
 ## Context
 
 CR-CRU-247 deleted the suite's source-reading fleet censuses, under the user's standing rulings of 2026-11-18 ("no
-tests that test the tests") and 2026-11-22 (a test's subject is production code that runs). That was right: a scan
-asserts that a line of source exists, never that the behaviour happens.
+tests that test the tests") and 2026-11-22 (a test's subject is production code that runs). A scan asserts that a line
+of source exists, never that the behaviour happens. Still, each scan described a contract, and CR-247's VERIFY found
+four where the behavioural coverage that survives is partial.
 
-But a scan that proves nothing still *described* something. CR-247's VERIFY judged each deletion independently and
-found four contracts where the surviving behavioural coverage is PARTIAL — the scan was the only fleet-wide claim,
-and what remains runs for one client or none. The deletions were mandated and correct; these gaps are their
-consequence, recorded rather than left to be discovered.
+The gap analysis measured all four by running the fleet. It drove every run-filing verb of all seven clients
+(**77 verbs**) through the events census's drive (`test_every_run_names_the_board_events_it_filed.py`). Each drive is
+a real client subprocess against `RecordingBoard`, and each verb was run in three board modes. It also read each
+client's `status` help off its built parser.
 
-## Scope — four behavioural tests, each running the contract
+| contract | measured | coverage today |
+|---|---|---|
+| a filing verb's envelope echoes the cycle the **board** attached its run to | every test-filing verb echoes it. **7 do not:** `lint` on bun, rust, mvn, python, arduino and go, and eda's `pre-merge-gate` | bun only (`test_bun_crucible_toon_envelope.py:602`) |
+| a gated run never removes an identity it did not create | holds for all 77: told the agent already existed, no verb unregistered it | the shared unit tests and bun's lifecycle test |
+| a gated run removes the identity it created | the six gated clients do; eda's seven run verbs and rust's `docker-e2e-gate` open no gated identity by design | same as above |
+| the `status`/`plans` help | all 7 name the open plans, `filed` and `--format`, but print **3 different texts** | none |
+| a client never registers a project | against a board answering "unknown project" everywhere, no verb of any client posted `/api/v2/projects` | arduino only, against a known key (`clients-python-arduino-crucible.test.ts:1162`) |
 
-- **The server's cycle-id echo.** `FleetIngestEnvelopeEchoesServerCycleTest` claimed it fleet-wide by reading source.
-  Behaviourally it is driven only for bun (`tests/client/unit/test_bun_crucible_toon_envelope.py:602`). The echo is
-  the client repeating what the SERVER said, so a client that echoed its own value would pass nothing today.
-- **A gated run owns only what it created.** `FleetGatedRunOwnsOnlyWhatItCreatedTest` (3 tests) is gone; ownership is
-  now behavioural only in the shared-module unit tests and bun's lifecycle test. `--cycle` on gated verbs IS driven
-  per client (`test_suite_run_verbs_gain_a_cycle_flag.py`), so the gap is ownership, not the flag.
-- **The status verb's help wording.** `Ac11StatusVerbHelpTest` and `Ac11CmdStatusDocstringTest` read it out of the
-  parsed source. No test now drives `status --help` and asserts what it says; `--format` is driven for five clients.
-- **A client never self-registers a project.** `clients-never-self-register-a-project.test.ts` (20 tests, every one a
-  regex sweep) is gone. Behaviourally only arduino is covered, and only against an ALREADY-REGISTERED key
-  (`clients-python-arduino-crucible.test.ts:1162`); no client is driven with an UNRECOGNISED key, which is the case
-  the deleted file claimed to guard.
+The two defects:
 
-**Open, for gap analysis:** whether each is worth a test at all. A contract no consumer depends on may be better
-deleted outright than re-proven — say so per item. The fleet table CR-247 built
-(`tests/client/fleet_client_table.py`) is how any of these reaches every client without a new closed list.
+- **`lint`.** The shared `run_lint` emits its envelope with `ops.context(project_dir, agent_id=…)`
+  (`clients/_crucible_lint.py:259-263`) and never reads the cycle the board answered. A lint filed under a cycle
+  therefore states none.
+- **eda's gate.** It hands `gate_regression` a fixed `_axi_context(project_dir, agent_id=agent)`
+  (`clients/eda-crucible.py:2990`). Every other client's gate states the cycle the board answered.
+
+The `status` help comes in three texts:
+
+| clients | help |
+|---|---|
+| bun, python, rust | "Read the open plans, the work in flight (GET …/plans?status=open), as a TOON-AXI table + lastClosedCr (the last CR to close) and filed (the project's plan count). Read-only; \`plans\` is an alias of \`status\`; --format json writes one JSON object." |
+| mvn, arduino | the same, without "Read-only; \`plans\` is an alias of \`status\`" |
+| go, eda | the same as bun's, without the route "(GET …/plans?status=open)" |
+
+## User rulings (2026-12-03)
+
+- **R1 — the echo:** tested over all 77 filing verbs, folded into the events census's existing drives (no new drive).
+  The 7 defects are fixed in this CR: `lint` in the shared module, and eda's gate.
+- **R2 — ownership:**
+  - **Safety:** tested over all 77, folded into the census's existing drives. Those drives already tell the client
+    its agent is registered; the board's heartbeat answer now agrees.
+  - **Cleanup:** one drive per gated client, with eda and rust's `docker-e2e-gate` exempt by design.
+  - eda's leftover agent row is filed separately (CR-CRU-291).
+- **R3 — the status help:** one shared `STATUS_HELP`, in the bun, python and rust wording, composed by all seven
+  clients and pinned in CR-286's printed-help test. The deleted docstring check is not re-proven: a docstring is not
+  behaviour.
+- **R4 — no self-registration:** a small guard, one unknown-key `test` drive per client.
+
+## Specification
+
+### §S1 — a filing verb's envelope states the cycle the board answered
+
+Every envelope of a verb that filed something states, as `context.cycleId`, the cycle id the board's answer to its
+ingest carried. A verb that filed nothing states no `cycleId`.
+
+- `lint` and every gate's lint stage read it off the lint ingest's answer, through the shared `echoed_cycle_id`, in
+  `_crucible_lint.py`.
+- eda's `pre-merge-gate` states the cycle its filed runs were answered with, as the other six clients' gates do.
+
+**Test.** The events census scripts every ingest answer with a `context.cycleId` the client was never given. It then
+asserts, for every filing verb of every client the fleet table yields, on both the passing and the failing drive:
+
+- a drive that filed something states exactly that id;
+- a drive that filed nothing states none.
+
+### §S2 — a gated run never removes an identity it did not create
+
+The census drive already answers the agent list with the drive's agent registered. The board now also answers every
+heartbeat as `changed: false` (the agent already exists).
+
+**Test.** Over every filing verb of every client, on both drives, no `/api/v2/agents/unregister` is posted.
+
+### §S3 — a gated run removes the identity it created
+
+The census's other drives are untouched. A new drive runs each gated client's `test` verb with `--agent` against a
+board that answers every heartbeat as `changed: true` (this run created the agent).
+
+**Test.** The run posts exactly one silent unregister of that agent, after its ingest.
+
+**Exempt by design:** eda, and rust's `docker-e2e-gate`, which open no gated identity. The exemption states that
+reason through `client_files(exempt=…)`.
+
+### §S4 — one shared status help
+
+`STATUS_HELP` is defined once in `clients/_crucible_axi.py`, beside `cmd_status`. Its text is, word for word, the
+bun/python/rust help in the table above. All seven clients pass it, as the constant itself, for `status` and its
+`plans` alias.
+
+**Test.** CR-286's printed-help unit test gains `STATUS_HELP` in its pinned table. It reads it off every client's real
+parser for both `status` and `plans`.
+
+### §S5 — a client never registers a project
+
+**Test.** For each client the fleet table yields, its `test` verb runs against a board that answers every route 404
+`unknown project`. The drive posts no `/api/v2/projects`, and the envelope is `ok: false`.
 
 ## Acceptance criteria
 
-To be written at gap analysis. Each surviving item: the contract is driven against every client the table yields
-(minus a stated exemption), by running the client, never by reading its source.
+- **AC1:** for every filing verb of every client, a drive that filed states the board-answered cycle id as
+  `context.cycleId`, and a drive that filed nothing states none. This includes `lint` on all six clients that have
+  it, and eda's `pre-merge-gate`. (§S1)
+- **AC2:** for every filing verb of every client, told its agent already exists, no drive posts
+  `/api/v2/agents/unregister`. (§S2)
+- **AC3:** for every gated client, a `test` run whose heartbeat created the agent posts exactly one silent unregister
+  of it, after its ingest. eda and rust's `docker-e2e-gate` are exempted, with their reason. (§S3)
+- **AC4:** all seven clients print `STATUS_HELP`, word for word the bun/python/rust text, for `status` and `plans`.
+  bun, python and rust print byte-identical help to before. (§S4)
+- **AC5:** no client's `test`, run against an unknown project, posts `/api/v2/projects`, and each ends `ok: false`.
+  (§S5)
+- **AC6:**
+  - Every test runs the clients; none reads source.
+  - Every client list comes from the fleet table.
+  - No test this CR adds or rewrites names a CR id or an AC label.
+- **AC7:** the CHANGELOG records that `lint` and eda's gate now state the cycle the board attached their run to, and
+  that every client prints one `status` help.
 
 ## Estimated size
 
-3 points, to be confirmed at gap analysis.
+3 points:
+
+- the census additions (§S1 and §S2) ride its existing drives;
+- §S3 and §S5 add 6 and 7 short drives;
+- the two fixes are a line each;
+- the shared help repeats CR-286's pattern.
+
+`_crucible_axi.py` grows by about 6 lines against its recorded size debt.
 
 ## Non-goals
 
-- Re-introducing any source-reading test, in any form.
-- CR-CRU-285 and CR-CRU-286, the two real client gaps CR-247 uncovered.
-- The `all_five` test names outside CR-247's tables, and `HarnessIsolationTest`'s glob — separate cleanups.
+- Re-introducing any source-reading test, in any form, including the deleted `cmd_status` docstring check.
+- eda's leftover agent row. An eda run under an unregistered `--agent` is registered implicitly by its first progress
+  heartbeat and leaves the row behind. That is CR-CRU-291.
+- The compile-record verbs that end `ok: true` with an `ingest-failed` warning when the board refuses their filing.
+  This is deliberate: "the verdict is the linter's exit either way".
+- arduino's `status --agent`, a flag no other client's `status` takes.
+- The `all_five` test names outside CR-247's tables, and `HarnessIsolationTest`'s glob. These are separate cleanups.
