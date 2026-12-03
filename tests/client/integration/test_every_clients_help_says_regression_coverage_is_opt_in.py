@@ -2,7 +2,8 @@
 `--coverage` asks for it.
 
 Each client's `regression` (every one but eda's, which offers no `--coverage`)
-runs the whole suite coverage-free unless `--coverage` is given. The help has to say so, in four places:
+runs the whole suite coverage-free unless `--coverage` is given.
+The help has to say so, in four places:
 
   * the `regression` line of the ROOT `--help` listing — the one-line summary
     an operator reads before choosing a verb — says coverage is opt-in (it
@@ -20,13 +21,15 @@ runs the whole suite coverage-free unless `--coverage` is given. The help has to
   * bun's and python's `pre-merge-gate` help no longer claims to be "the only
     coverage path" — `regression --coverage` is one too.
 
-GREEN-GUARDS (already true, pinned so they stay true): every client's
+For every client in `CLIENTS`, one check each proves that its
 `regression --help` lists `--coverage` with the one shared sentence (the run
-is coverage-free without it); rust's two coverage-only flags already say
-they apply only with `--coverage`; bun's, python's, arduino's and go's root
-`regression` lines already name `--coverage`; go's `regression --coverage`
-help already names its coverprofile, the merge, `go-coverprofile`, and that
-an unwritten profile leaves the run with no coverage.
+is coverage-free without it), and that its root `regression` line says
+coverage is opt-in and never calls the run the only coverage path; a client
+added to `CLIENTS` is checked by both. Beyond those: rust's two
+coverage-only flags say they apply only with `--coverage`, and go's
+`regression --coverage` help is the shared coverprofile declaration, naming
+its coverprofile, the merge, `go-coverprofile`, and that an unwritten
+profile leaves the run with no coverage.
 
 How the help is read. The root listing line, the description and each flag's
 help are read off the client's REAL argparse parser, captured at its
@@ -164,8 +167,15 @@ class RootRegressionLineSaysCoverageIsOptInTest(unittest.TestCase):
             f"{client}'s root `regression` line does not say coverage is "
             f"opt-in (no --coverage / coverage-free / opt-in): {line!r}")
 
-    def test_maven_root_regression_line_says_coverage_is_opt_in(self):
-        self._assert_opt_in("mvn")
+    def test_each_clients_root_regression_line_says_coverage_is_opt_in(self):
+        for client in CLIENTS:
+            with self.subTest(client=client):
+                self._assert_opt_in(client)
+                self.assertNotIn(
+                    "only coverage path",
+                    _plain(_root_line(client, "regression")),
+                    f"{client}'s root `regression` line claims to be the "
+                    f"only coverage path")
 
     def test_maven_root_regression_line_no_longer_runs_with_jacoco_coverage_unconditionally(self):
         line = _root_line("mvn", "regression")
@@ -173,9 +183,6 @@ class RootRegressionLineSaysCoverageIsOptInTest(unittest.TestCase):
             _unqualified(line, "with jacoco coverage"),
             f"maven's root `regression` line still runs 'with JaCoCo coverage' "
             f"unconditionally: {line!r}")
-
-    def test_rust_root_regression_line_says_coverage_is_opt_in(self):
-        self._assert_opt_in("rust")
 
     def test_rust_root_regression_line_no_longer_describes_the_run_as_llvm_cov(self):
         line = _root_line("rust", "regression")
@@ -187,25 +194,6 @@ class RootRegressionLineSaysCoverageIsOptInTest(unittest.TestCase):
             _unqualified(line, "workspace coverage regression"),
             f"rust's root `regression` line still calls the run the workspace "
             f"coverage regression unconditionally: {line!r}")
-
-    def test_bun_root_regression_line_says_coverage_is_opt_in_guard(self):
-        """GREEN-GUARD: bun's line already names --coverage."""
-        self._assert_opt_in("bun")
-        self.assertNotIn("only coverage path", _plain(_root_line("bun", "regression")))
-
-    def test_python_root_regression_line_says_coverage_is_opt_in_guard(self):
-        """GREEN-GUARD: python's line already names --coverage."""
-        self._assert_opt_in("python")
-        self.assertNotIn("only coverage path", _plain(_root_line("python", "regression")))
-
-    def test_arduino_root_regression_line_says_coverage_is_opt_in_guard(self):
-        """GREEN-GUARD: arduino's line already names --coverage."""
-        self._assert_opt_in("arduino")
-
-    def test_go_root_regression_line_says_coverage_is_opt_in_guard(self):
-        """GREEN-GUARD: go's line already names --coverage."""
-        self._assert_opt_in("go")
-        self.assertNotIn("only coverage path", _plain(_root_line("go", "regression")))
 
 
 class MavenDescriptionSaysCoverageIsOptInTest(unittest.TestCase):
@@ -318,31 +306,16 @@ class RegressionHelpListsTheSharedCoverageSwitchTest(unittest.TestCase):
                               "crucible_axi_under_test_coverage_opt_in_help")
         cls.shared_sentence = shared.REGRESSION_COVERAGE_HELP
 
-    def _assert_shared_sentence(self, client):
+    def test_each_clients_regression_help_lists_coverage_with_the_shared_sentence(self):
         self.assertIn("coverage-free", _plain(self.shared_sentence))
         self.assertIn("without it", _plain(self.shared_sentence))
-        text = _flag_help(client, "regression", "--coverage")
-        self.assertIn(self.shared_sentence, text,
-                      f"{client} `regression --coverage` help does not carry the "
-                      f"shared coverage sentence: {text!r}")
-
-    def test_bun_regression_help_lists_coverage_with_the_shared_sentence_guard(self):
-        self._assert_shared_sentence("bun")
-
-    def test_python_regression_help_lists_coverage_with_the_shared_sentence_guard(self):
-        self._assert_shared_sentence("python")
-
-    def test_maven_regression_help_lists_coverage_with_the_shared_sentence_guard(self):
-        self._assert_shared_sentence("mvn")
-
-    def test_rust_regression_help_lists_coverage_with_the_shared_sentence_guard(self):
-        self._assert_shared_sentence("rust")
-
-    def test_arduino_regression_help_lists_coverage_with_the_shared_sentence_guard(self):
-        self._assert_shared_sentence("arduino")
-
-    def test_go_regression_help_lists_coverage_with_the_shared_sentence(self):
-        self._assert_shared_sentence("go")
+        for client in CLIENTS:
+            with self.subTest(client=client):
+                text = _flag_help(client, "regression", "--coverage")
+                self.assertIn(
+                    self.shared_sentence, text,
+                    f"{client} `regression --coverage` help does not carry "
+                    f"the shared coverage sentence: {text!r}")
 
     def test_go_regression_coverage_help_states_its_coverprofile_after_the_shared_sentence(self):
         text = _flag_help("go", "regression", "--coverage")
