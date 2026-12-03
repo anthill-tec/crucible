@@ -39,6 +39,26 @@ and an aborted run are events the board stores beside a run; the census
 accepts `events` either naming or omitting them, and requires every filed
 test run.
 
+The same drives also prove two more things the envelope and the board's log
+show:
+
+  * the echo: every ingest answer carries the cycle the board attached the
+    run to (`context.cycleId`, a value no drive passes as `--cycle`), and a
+    drive that filed states exactly that cycle as its envelope's
+    `context.cycleId`, while a drive that filed nothing states no `cycleId`;
+  * nothing pre-registered is removed: the board lists the drive's agent as
+    registered and answers every heartbeat `changed: false` (the agent
+    already exists), and no drive posts `/api/v2/agents/unregister`.
+
+Two more drives per client, beside the census's:
+
+  * a gated client's `test`, whose heartbeat created its agent (the board
+    answers `changed: true` and lists no such agent), removes exactly that
+    agent, silently, once, after its last ingest;
+  * every client's `test`, against a board that knows no such project (every
+    project route answers 404 `unknown project`), never registers the
+    project (`POST /api/v2/projects`) and ends `ok: false`.
+
 Invocation:
     python3 -m unittest tests.client.integration.test_every_run_names_the_board_events_it_filed -v
 """
@@ -66,7 +86,8 @@ from tests.client.every_verb_that_files_a_run_is_refused_while_a_cycle_is_active
     _filing_verbs,
     _seed,
 )
-from tests.client.live_run_harness import START, RecordingBoard
+from tests.client.fleet_client_table import client_files
+from tests.client.live_run_harness import START, RecordingBoard, board_health
 from tests.client.the_gate_records_its_outcome_and_a_red_gate_stops_the_close_helpers import (
     _PY_TEST_FAIL,
     _PY_TEST_PASS,
@@ -101,22 +122,55 @@ INGEST_KINDS = {"/api/v2/runs": RUN_KIND, "/api/v2/runs/parsed": RUN_KIND,
 #: own; past that it answers the board's default (no id), which the census
 #: would report as an ingest the envelope cannot name.
 IDS_PER_ROUTE = 24
+#: The cycle the board answers every ingest as attached to. No drive passes
+#: `--cycle`, so a client can only state it by reading the board's answer.
+BOARD_ANSWERED_CYCLE_ID = 7341
+
+HEARTBEAT = "/api/v2/agents/heartbeat"
+UNREGISTER = "/api/v2/agents/unregister"
+PROJECT_CREATE = "/api/v2/projects"
+
+#: The board the drive files under: the census's (the agent registered and
+#: already existing), one whose heartbeat creates the agent, and one that
+#: knows no such project.
+CENSUS, CREATED, UNKNOWN_PROJECT = "census", "created", "unknown-project"
+
+#: The clients whose `test` opens no gated identity, with the reason.
+NO_GATED_IDENTITY = {
+    "eda": ("eda's run verbs open no gated identity: their heartbeats are "
+            "progress ticks only, so a run has no identity of its own to "
+            "remove; the agent row such a tick leaves behind is a separate "
+            "change"),
+}
 
 
 def _script_event_ids(board):
     """Answer each ingest route's next `IDS_PER_ROUTE` posts, in order, each
-    with a fresh store-shaped event id; returns `{path: [id, ...]}` in the
+    with a fresh store-shaped event id and the cycle the board attached the
+    run to (`BOARD_ANSWERED_CYCLE_ID`); returns `{path: [id, ...]}` in the
     order they are given out."""
     ids = {}
     for path, kind in INGEST_KINDS.items():
         ids[path] = [board.mint_event_id() for _ in range(IDS_PER_ROUTE)]
         # The newest answer set is given first: set them last-to-first.
         for event_id in reversed(ids[path]):
-            body = {"ok": True, "changed": True, "event": event_id}
+            body = {"ok": True, "changed": True, "event": event_id,
+                    "context": {"cycleId": BOARD_ANSWERED_CYCLE_ID}}
             if kind == RUN_KIND:
                 body["run"] = {"total": 0, "passed": 0, "failed": 0}
             board.answer("POST", path, body, times=1)
     return ids
+
+
+def _script_an_unknown_project(board):
+    """Answer every project route (`/api/v2/...`, any method) 404 `unknown
+    project`, as the board does for a key it has no project under. Its
+    health, which belongs to no project, it still answers healthy."""
+    for method in ("GET", "POST", "PATCH"):
+        board.answer(method, "/api/v2/", {
+            "ok": False, "error": f"unknown project: {PROJECT_NAME}",
+            "help": ["register the project first"]}, status=404, prefix=True)
+    board.answer("GET", "/api/v2/health", board_health())
 
 
 def _filed_from_the_log(board, ids):
@@ -162,16 +216,29 @@ def _ids(values):
 class _Drive:
     """One verb's invocation and what it left on the board."""
 
-    def __init__(self, result, emits, axi, filed, argv):
+    def __init__(self, result, emits, axi, filed, argv, posts, agent_id, project_key):
         self.result = result
         self.emits = emits
         self.axi = axi
         self.filed = filed  # every non-lifecycle event the agent filed, oldest first
         self.argv = argv
+        self.posts = posts  # every write the board took, `(path, body)`, in wire order
+        self.agent_id = agent_id
+        self.project_key = project_key
 
     @property
     def events(self):
         return self.axi.get("events", None)
+
+    @property
+    def context(self):
+        context = self.axi.get("context")
+        return context if isinstance(context, dict) else {}
+
+    def posted(self, path):
+        """`[(index, body), ...]` of every write to `path`, its index being
+        its place among all the drive's writes."""
+        return [(i, b) for i, (p, b) in enumerate(self.posts) if p == path]
 
     def runs(self):
         """The test runs the drive filed (ingested, not aborted), oldest first."""
@@ -189,15 +256,19 @@ class _Drive:
         return (f"argv={self.argv!r} exit={self.result.returncode} "
                 f"stdout={self.result.stdout.strip()[-1500:]!r} "
                 f"stderr={self.result.stderr.strip()[-1500:]!r} "
-                f"filed={[(e.get('id'), e.get('kind'), e.get('status')) for e in self.filed]!r}")
+                f"filed={[(e.get('id'), e.get('kind'), e.get('status')) for e in self.filed]!r} "
+                f"posts={[p for p, _ in self.posts]!r}")
 
 
 _DRIVES = {}
 
 
 class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
-    """`events` on the envelope of every run-filing verb of all five clients,
-    on a passing and on a failing drive."""
+    """`events`, the board-answered cycle and the agent the run leaves
+    registered, on the envelope and board log of every run-filing verb of
+    every client the fleet table yields, on a passing and on a failing drive;
+    and each client's `test` against a board whose heartbeat creates its
+    agent, and against a board that knows no such project."""
 
     # ── the drive ─────────────────────────────────────────────────────────
 
@@ -241,15 +312,18 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
     @staticmethod
     def _script_the_project(board, project_key, agent_id, refused):
         """The board's answers about the project the drive files under: the
-        agent registered (role `report`, bound to no cycle), and — for a
-        refused drive — one open plan whose cycle is ACTIVE, the state in
-        which a run with no `--cycle` from an unbound agent is refused before
-        its runner starts, on every client, so the drive files nothing."""
+        agent registered (role `report`, bound to no cycle) and, consistently,
+        every heartbeat answered `changed: false` (the agent already exists);
+        and — for a refused drive — one open plan whose cycle is ACTIVE, the
+        state in which a run with no `--cycle` from an unbound agent is
+        refused before its runner starts, on every client, so the drive files
+        nothing."""
         board.answer("GET", "/api/v2/agents?project=",
                      {"ok": True, "agents": [
                          {"agentId": agent_id, "projectKey": project_key,
                           "role": "report", "status": "online"}]},
                      prefix=True)
+        board.answer("POST", HEARTBEAT, {"ok": True, "changed": False})
         if refused:
             board.answer(
                 "GET", f"/api/v2/projects/{project_key}/plans?status=open",
@@ -260,11 +334,27 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
                                  "status": "active"}]}],
                  "lastClosedCr": None, "filed": 1})
 
-    def drive(self, client_key, verb, outcome, *, refused=False):
-        cache_key = (client_key, verb, outcome, refused)
+    def _script_the_board(self, board, board_mode, project_key, agent_id, refused):
+        """Script `board` as `board_mode` says; returns the ingest ids it
+        will answer (`_script_event_ids`), none on an unknown project."""
+        if board_mode == UNKNOWN_PROJECT:
+            _script_an_unknown_project(board)
+            return {path: [] for path in INGEST_KINDS}
+        if board_mode == CREATED:
+            # No such agent yet: the run's own heartbeat creates it, which
+            # the board's unscripted heartbeat answer (`changed: true`) says.
+            board.answer("GET", "/api/v2/agents?project=",
+                         {"ok": True, "agents": []}, prefix=True)
+        else:
+            self._script_the_project(board, project_key, agent_id, refused)
+        return _script_event_ids(board)
+
+    def drive(self, client_key, verb, outcome, *, refused=False, board_mode=CENSUS):
+        cache_key = (client_key, verb, outcome, refused, board_mode)
         if cache_key in _DRIVES:
             return _DRIVES[cache_key]
-        agent_id = f"events-{outcome}-{client_key}-{verb}" + ("-refused" if refused else "")
+        agent_id = (f"events-{outcome}-{client_key}-{verb}" + ("-refused" if refused else "")
+                    + ("" if board_mode == CENSUS else f"-{board_mode}"))
         project_key = str(uuid.uuid4())
         project_dir, seeded = self._project(client_key, verb, outcome, project_key)
         bin_dir = self._bin_dir(client_key, outcome)
@@ -285,17 +375,17 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
         argv = [verb] + seeded + extra + census
         board = RecordingBoard()
         try:
-            self._script_the_project(board, project_key, agent_id, refused)
-            ids = _script_event_ids(board)
+            ids = self._script_the_board(board, board_mode, project_key, agent_id, refused)
             result = drive_verb(
                 CLIENT_FILES[client_key], argv, project_dir, bin_dir,
                 timeout=TIMEOUT, board=board.url,
                 extra_env={"PY_CRUCIBLE_PYTHON": sys.executable})
             filed = _filed_from_the_log(board, ids)
+            posts = board.posts()
         finally:
             board.close()
         emits, axi = classify_envelope(result.stdout, TOON)
-        drive = _Drive(result, emits, axi or {}, filed, argv)
+        drive = _Drive(result, emits, axi or {}, filed, argv, posts, agent_id, project_key)
         _DRIVES[cache_key] = drive
         return drive
 
@@ -333,7 +423,7 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
             f"{where}: `events` is in filing order; {drive.transcript()}")
 
     def test_every_filing_verb_names_the_events_it_filed_on_a_passing_and_a_failing_run(self):
-        for client_key in sorted(CLIENT_FILES):
+        for client_key in client_files():
             for verb in sorted(_filing_verbs(client_key)):
                 for outcome in OUTCOMES:
                     with self.subTest(client=client_key, verb=verb, outcome=outcome):
@@ -342,7 +432,7 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
                             drive, f"{client_key} {verb} ({outcome})")
 
     def test_each_clients_test_verb_names_the_one_run_it_filed_passing_and_failing(self):
-        for client_key in sorted(CLIENT_FILES):
+        for client_key in client_files():
             for outcome in OUTCOMES:
                 with self.subTest(client=client_key, outcome=outcome):
                     drive = self.drive(client_key, "test", outcome)
@@ -405,7 +495,7 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
         """The failing `test` drive's one named event is the run carrying the
         real failing test: the ingest the board answered with that id is the
         one the client sent the failing test in."""
-        for client_key in sorted(CLIENT_FILES):
+        for client_key in client_files():
             with self.subTest(client=client_key):
                 drive = self.drive(client_key, "test", "fail")
                 events = drive.events
@@ -433,7 +523,7 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
         """`test` with no `--cycle`, from an unbound agent, while the project
         has an active cycle: refused before its runner starts, so it files
         nothing — and its envelope still states `events: []`."""
-        for client_key in sorted(CLIENT_FILES):
+        for client_key in client_files():
             with self.subTest(client=client_key):
                 drive = self.drive(client_key, "test", "pass", refused=True)
                 self.assertNotEqual(
@@ -454,6 +544,105 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
                     drive.events, [],
                     f"{client_key} test (refused): filed nothing, so `events: []`; "
                     f"envelope={drive.axi!r}")
+
+    def test_every_filing_verb_states_the_cycle_the_board_answered_and_none_when_it_filed_nothing(self):
+        """An agent reads `context.cycleId` to learn which cycle the board
+        attached its run to: a drive that filed states the cycle the board
+        answered its ingest with, and a drive that filed nothing states
+        none."""
+        for client_key in client_files():
+            for verb in sorted(_filing_verbs(client_key)):
+                for outcome in OUTCOMES:
+                    with self.subTest(client=client_key, verb=verb, outcome=outcome):
+                        drive = self.drive(client_key, verb, outcome)
+                        self.assertTrue(drive.emits,
+                                        f"no envelope; {drive.transcript()}")
+                        if drive.filed:
+                            self.assertEqual(
+                                drive.context.get("cycleId"), BOARD_ANSWERED_CYCLE_ID,
+                                f"{client_key} {verb} ({outcome}) filed "
+                                f"{len(drive.filed)} event(s), each answered as "
+                                f"attached to cycle {BOARD_ANSWERED_CYCLE_ID}, so its "
+                                f"envelope states that cycle as `context.cycleId`; "
+                                f"context={drive.context!r}; {drive.transcript()}")
+                        else:
+                            self.assertNotIn(
+                                "cycleId", drive.context,
+                                f"{client_key} {verb} ({outcome}) filed nothing, so "
+                                f"no board answered it with a cycle; "
+                                f"context={drive.context!r}")
+
+    def test_no_filing_verb_removes_an_agent_the_board_says_already_exists(self):
+        """Every drive's agent is listed as registered and every heartbeat
+        is answered `changed: false`: the run created no identity, so it
+        removes none, and the agent's registration survives the run."""
+        for client_key in client_files():
+            for verb in sorted(_filing_verbs(client_key)):
+                for outcome in OUTCOMES:
+                    with self.subTest(client=client_key, verb=verb, outcome=outcome):
+                        drive = self.drive(client_key, verb, outcome)
+                        self.assertTrue(drive.emits,
+                                        f"no envelope; {drive.transcript()}")
+                        self.assertEqual(
+                            drive.posted(UNREGISTER), [],
+                            f"{client_key} {verb} ({outcome}) removed an agent "
+                            f"it did not create; {drive.transcript()}")
+
+    def test_a_gated_test_run_removes_the_agent_its_heartbeat_created_once_after_its_last_ingest(self):
+        for client_key in client_files(exempt=NO_GATED_IDENTITY):
+            with self.subTest(client=client_key):
+                drive = self.drive(client_key, "test", "pass", board_mode=CREATED)
+                self.assertTrue(drive.emits, f"no envelope; {drive.transcript()}")
+                self.assertEqual(
+                    len(drive.runs()), 1,
+                    f"{client_key} test: the run files exactly one run, or this "
+                    f"case proves nothing; {drive.transcript()}")
+                self.assertNotEqual(
+                    drive.posted(HEARTBEAT), [],
+                    f"{client_key} test: the run's heartbeat is what created "
+                    f"its agent, or this case proves nothing; {drive.transcript()}")
+                removals = drive.posted(UNREGISTER)
+                self.assertEqual(
+                    len(removals), 1,
+                    f"{client_key} test: the agent its own heartbeat created is "
+                    f"removed exactly once; removals={removals!r}; "
+                    f"{drive.transcript()}")
+                if len(removals) != 1:
+                    continue
+                index, body = removals[0]
+                body = body if isinstance(body, dict) else {}
+                self.assertEqual(
+                    (body.get("agentId"), body.get("projectKey"), body.get("silent")),
+                    (drive.agent_id, drive.project_key, True),
+                    f"{client_key} test: the removal names the run's own agent "
+                    f"and project, and is silent; body={body!r}")
+                ingests = [i for i, (p, _) in enumerate(drive.posts) if p in INGEST_KINDS]
+                self.assertTrue(ingests, f"no ingest; {drive.transcript()}")
+                if ingests:
+                    self.assertGreater(
+                        index, ingests[-1],
+                        f"{client_key} test: the agent is removed after the "
+                        f"run's last ingest, never before it; {drive.transcript()}")
+
+    def test_no_client_registers_a_project_the_board_does_not_know(self):
+        for client_key in client_files():
+            with self.subTest(client=client_key):
+                drive = self.drive(client_key, "test", "pass",
+                                   board_mode=UNKNOWN_PROJECT)
+                self.assertTrue(drive.emits, f"no envelope; {drive.transcript()}")
+                self.assertTrue(
+                    any(p.startswith("/api/v2/") for p, _ in drive.posts),
+                    f"{client_key} test: the run writes to the board, and is "
+                    f"answered `unknown project`, or this case proves nothing; "
+                    f"{drive.transcript()}")
+                self.assertEqual(
+                    [b for p, b in drive.posts if p.rstrip("/") == PROJECT_CREATE], [],
+                    f"{client_key} test: a client never registers the project "
+                    f"it was told to file under; {drive.transcript()}")
+                self.assertIs(
+                    drive.axi.get("ok"), False,
+                    f"{client_key} test: a run the board knows no project for "
+                    f"ends `ok: false`; envelope={drive.axi!r}")
 
 
 if __name__ == "__main__":

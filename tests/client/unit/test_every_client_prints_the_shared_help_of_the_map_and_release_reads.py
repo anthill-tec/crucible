@@ -1,21 +1,26 @@
-"""Every client prints one shared help for the metadata map and the release reads.
+"""Every client prints one shared help for the metadata map, the release reads
+and the open-plans read.
 
-The `project-meta` verb, its `--agent` flag, and the `history`, `landings`
-and `queue` verbs each carry ONE help text, defined once in the shared code
-and composed by every client the fleet table yields:
+The `project-meta` verb, its `--agent` flag, the `history`, `landings` and
+`queue` verbs, and the `status` verb with its `plans` alias each carry ONE
+help text, defined once in the shared code and composed by every client the
+fleet table yields:
 
   * `PROJECT_META_HELP` and `PROJECT_META_AGENT_HELP` are defined in
     `clients/_crucible_project.py`, beside `add_project_meta_args`, and reach
     a client through its `_axi()` (the core re-exports the project module);
-  * `HISTORY_HELP`, `LANDINGS_HELP` and `QUEUE_HELP` are defined in
-    `clients/_crucible_axi.py`, beside the verb each describes.
+  * `HISTORY_HELP`, `LANDINGS_HELP`, `QUEUE_HELP` and `STATUS_HELP` are
+    defined in `clients/_crucible_axi.py`, beside the verb each describes.
 
-Each text is, word for word, the help bun, python, rust, mvn and arduino
-render today; it is pinned below as a literal, so the shared name can never
-drift from what those five already print. The help is read from each
-client's REAL root parser, captured as `main()` hands it to `parse_args`:
-the verb's root-listing line is the `help=` its `add_parser` was given, and
-the `--agent` help is the `project-meta` sub-parser's own `--agent` action.
+Each text is pinned below as a literal, so the shared name can never drift
+from what the fleet already prints: the map and release helps are, word for
+word, what bun, python, rust, mvn and arduino rendered when each was shared;
+the open-plans help is, word for word, what bun, python and rust render for
+`status`. `status` and `plans` are two verbs sharing the one name, and each
+is read and checked on its own. The help is read from each client's REAL
+root parser, captured as `main()` hands it to `parse_args`: the verb's
+root-listing line is the `help=` its `add_parser` was given, and the
+`--agent` help is the `project-meta` sub-parser's own `--agent` action.
 Whitespace is normalised; every word must match.
 
 Invocation:
@@ -67,12 +72,24 @@ QUEUE_HELP_TEXT = (
     "cr-merged milestone ids as a TOON-AXI table. Read-only; "
     "--format json writes one JSON object.")
 
-#: verb -> (the shared name its root-listing help is, the pinned text).
+#: `status`'s (and its alias `plans`'s) root-listing help, as bun, python
+#: and rust render it.
+STATUS_HELP_TEXT = (
+    "Read the open plans, the work in flight (GET "
+    "…/plans?status=open), as a TOON-AXI table + "
+    "lastClosedCr (the last CR to close) and filed (the "
+    "project's plan count). Read-only; `plans` is an alias "
+    "of `status`; --format json writes one JSON object.")
+
+#: verb -> (the shared name its root-listing help is, the pinned text). Two
+#: verbs may share one name, and then share its one pinned text.
 ROOT_LISTING_HELPS = {
     "project-meta": ("PROJECT_META_HELP", PROJECT_META_HELP_TEXT),
     "history": ("HISTORY_HELP", HISTORY_HELP_TEXT),
     "landings": ("LANDINGS_HELP", LANDINGS_HELP_TEXT),
     "queue": ("QUEUE_HELP", QUEUE_HELP_TEXT),
+    "status": ("STATUS_HELP", STATUS_HELP_TEXT),
+    "plans": ("STATUS_HELP", STATUS_HELP_TEXT),
 }
 
 #: The shared name `project-meta --agent`'s help is.
@@ -100,11 +117,25 @@ def _project_meta_agent_help(stack, root):
     raise AssertionError(f"{stack}-crucible.py's project-meta takes no --agent")
 
 
+def _pinned_texts():
+    """shared name -> its one pinned text. A name two verbs share must be
+    pinned to one text, or the table itself is wrong."""
+    pinned = {PROJECT_META_AGENT_HELP_NAME: PROJECT_META_AGENT_HELP_TEXT}
+    for verb, (name, text) in ROOT_LISTING_HELPS.items():
+        if pinned.setdefault(name, text) != text:
+            raise AssertionError(
+                f"`{name}` is pinned to two texts; `{verb}`'s differs")
+    return pinned
+
+
 def _rendered_helps(stack, root):
-    """shared name -> the help this client's parser renders for it."""
-    rendered = {name: _root_line(stack, verb, root)
-                for verb, (name, _text) in ROOT_LISTING_HELPS.items()}
-    rendered[PROJECT_META_AGENT_HELP_NAME] = _project_meta_agent_help(stack, root)
+    """`[(where, shared name, the help this client's parser renders there)]`:
+    one entry per verb, so two verbs sharing a name are each read, and one
+    for `project-meta --agent`."""
+    rendered = [(verb, name, _root_line(stack, verb, root))
+                for verb, (name, _text) in ROOT_LISTING_HELPS.items()]
+    rendered.append(("project-meta --agent", PROJECT_META_AGENT_HELP_NAME,
+                     _project_meta_agent_help(stack, root)))
     return rendered
 
 
@@ -140,8 +171,8 @@ class EveryClientPrintsTheSharedHelpOfTheMapAndReleaseReadsTest(unittest.TestCas
         for stack, script in self.clients.items():
             module, root = _client_and_root_parser(script)
             axi = module._axi()
-            for name, rendered in _rendered_helps(stack, root).items():
-                with self.subTest(client=stack, name=name):
+            for where, name, rendered in _rendered_helps(stack, root):
+                with self.subTest(client=stack, verb=where, name=name):
                     shared = getattr(axi, name, None)
                     self.assertIsInstance(
                         shared, str,
@@ -152,8 +183,7 @@ class EveryClientPrintsTheSharedHelpOfTheMapAndReleaseReadsTest(unittest.TestCas
                         f"`{name}`, never a literal of its own")
 
     def test_each_shared_help_is_the_pinned_text(self):
-        pinned = dict(ROOT_LISTING_HELPS.values())
-        pinned[PROJECT_META_AGENT_HELP_NAME] = PROJECT_META_AGENT_HELP_TEXT
+        pinned = _pinned_texts()
         for stack, script in self.clients.items():
             module, _root = _client_and_root_parser(script)
             axi = module._axi()
@@ -163,7 +193,7 @@ class EveryClientPrintsTheSharedHelpOfTheMapAndReleaseReadsTest(unittest.TestCas
                         _normalised(getattr(axi, name, None)),
                         _normalised(expected),
                         f"{stack}: the shared `{name}` must be, word for "
-                        f"word, the help the five render today")
+                        f"word, the pinned help the fleet shares")
 
     def test_the_project_meta_helps_are_defined_by_the_project_module(self):
         for stack, script in self.clients.items():
