@@ -87,6 +87,23 @@ asserts, for every filing verb of every client the fleet table yields, on both t
 - a drive that filed something states exactly that id;
 - a drive that filed nothing states none.
 
+*Amended after VERIFY, 2026-12-03 (finding B1, the user's ruling (a); findings S1, S3 and N1 picked).* VERIFY found the
+rule unmet where a compile **fails**:
+
+- bun, python and rust `check` (`bun-crucible.py:1987-1993`, `python-crucible.py:1565-1571`,
+  `rust-crucible.py:1709-1716`), rust's test-compile close (`:1020-1026`), and arduino's `check` and `compile`
+  (`arduino-crucible.py:1294-1297`, `:1318-1322`) file a compile record and state no cycle. The failure was proven
+  against a real board for python.
+- The census missed it: its failing drive fails the tests, never the compile, so these drives filed nothing.
+- The `test`-class verbs' compile closes were never driven: python's no-report close (`python-crucible.py:1065`,
+  `:1262`) and bun's TS0000 close (`bun-crucible.py:1440`).
+
+The rule above covers all of these. The census gains a **compile-failing** drive outcome for every verb that compiles,
+and a drive that reaches each `test`-class compile close. One composed (declared-suite) gate drive on a client other
+than eda asserts the echo through the shared `run_gate_suites`, which until now was reached only through eda.
+
+A gate whose filings were all dispatched to a sibling client still states no cycle. That is noted, not changed.
+
 ### §S2 — a gated run never removes an identity it did not create
 
 The census drive already answers the agent list with the drive's agent registered. The board now also answers every
@@ -99,7 +116,8 @@ heartbeat as `changed: false` (the agent already exists).
 The census's other drives are untouched. A new drive runs each gated client's `test` verb with `--agent` against a
 board that answers every heartbeat as `changed: true` (this run created the agent).
 
-**Test.** The run posts exactly one silent unregister of that agent, after its ingest.
+**Test.** The run posts exactly one silent unregister of that agent, after its ingest. The test states, beside the eda
+exemption, why rust's `docker-e2e-gate` is not driven: it opens no gated identity (amended after VERIFY, N1).
 
 **Exempt by design:** eda, and rust's `docker-e2e-gate`, which open no gated identity. The exemption states that
 reason through `client_files(exempt=…)`.
@@ -144,7 +162,9 @@ was attached to a cycle, and no `context` key when it was not.
 - **AC1:** for every filing verb of every client, a drive that filed states the board-answered cycle id as
   `context.cycleId`, and a drive that filed nothing states none. This includes `lint` on all six clients that have
   it, eda's `pre-merge-gate`, and rust `clippy` and `workspace-clippy`, mvn `compile`, go `check`, eda `check` and
-  `drc`. (§S1)
+  `drc`. *Amended after VERIFY:* a failing compile on bun, python and rust `check`, arduino's `check` and `compile`
+  and rust's test-compile close, and the `test`-class compile closes of python and bun, state it too. A composed gate
+  on a client other than eda states it. (§S1)
 - **AC2:** for every filing verb of every client, told its agent already exists, no drive posts
   `/api/v2/agents/unregister`. (§S2)
 - **AC3:** for every gated client, a `test` run whose heartbeat created the agent posts exactly one silent unregister
