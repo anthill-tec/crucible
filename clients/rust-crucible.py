@@ -1017,12 +1017,15 @@ def _list_build_failure(verb, project_dir, agent, listed, run_id, release,
               "help": _axi().no_report_help(
                   verb, _STREAM_FILE,
                   remedy="fix the build errors `cargo nextest list` reported")}
+    echoed = _AXI_UNSET
     if run_id:
-        _ingest_rustc_stderr(project_dir, agent, listed.stdout or "",
-                             kind="test-compile", run_id=run_id, release=release)
+        echoed = _axi().echoed_cycle_id(_ingest_rustc_stderr(
+            project_dir, agent, listed.stdout or "", kind="test-compile",
+            run_id=run_id, release=release))
     else:
         fields["error"] = unfiled
-    _emit_axi(verb, False, fields, _axi_context(project_dir, agent_id=agent),
+    _emit_axi(verb, False, fields,
+              _axi_context(project_dir, agent_id=agent, cycle_id=echoed),
               warnings, f"{verb}: ok=False — the tests did not build")
     return listed.returncode or 1
 
@@ -1705,14 +1708,17 @@ def cmd_check(args):
           f"errors={err_count} warnings={warn_count}", file=sys.stderr)
     ok = result.returncode == 0
     # §S2/§S13/§S15 — the compile gate returns the §S1 envelope on BOTH clean and
-    # error compile; a failing check ingests the rustc errors (with run context).
+    # error compile; a failing check ingests the rustc errors (with run context)
+    # and states the cycle the board answered them with.
+    echoed = _AXI_UNSET
     if args.agent and not ok:
-        _ingest_rustc_stderr(project_dir, args.agent, result.stderr, kind="check",
-                             cycle_id=getattr(args, "cycle", None))
+        echoed = _axi().echoed_cycle_id(_ingest_rustc_stderr(
+            project_dir, args.agent, result.stderr, kind="check",
+            cycle_id=getattr(args, "cycle", None)))
     legacy = f"check: ok={ok} exit={result.returncode}"
     _emit_axi("check", ok,
               {"exit": result.returncode, "help": _axi().HELP_STEPS["check"]},
-              _axi_context(project_dir, agent_id=args.agent),
+              _axi_context(project_dir, agent_id=args.agent, cycle_id=echoed),
               preflight_warnings, legacy)
     return 0 if ok else (result.returncode or 1)
 

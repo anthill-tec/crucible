@@ -766,7 +766,8 @@ def _ingest_compile(project_dir, agent_id, errors_text, run_id=None, release=Non
     none: it is the shape `arduino-crucible.py:_ingest_compile` already had, and the
     only way to keep a build event out of the board's test-tier record for good.
     `run_id` is the OPEN run this ingest closes, as on the parsed ingest.
-    `cycle_id` is a `--cycle` the result is filed under."""
+    `cycle_id` is a `--cycle` the result is filed under. Returns the board's
+    answer, `{}` when there was none."""
     payload = {
         "projectKey": _project_key(project_dir),
         "format": "python",
@@ -783,7 +784,7 @@ def _ingest_compile(project_dir, agent_id, errors_text, run_id=None, release=Non
     print(f"ingest compile (python): ok={resp.get('ok')}"
           + (f" error={resp['error']}" if resp.get("error") else ""),
           file=sys.stderr)
-    return 0 if resp.get("ok") else 1
+    return resp or {}
 
 
 def _leaked_run_exit(verb, result, project_dir, agent, run_id, *, runner, tier,
@@ -1062,14 +1063,16 @@ def _test_run(args, tier, verb, project_dir, identity, runner=_UNITTEST):
     # output as compile so the RED is still reported rather than silently lost.
     # CR-CRU-111 AC13a — a COMPILE ingest is a build event and carries NO test
     # tier, whatever verb reached it.
-    _ingest_compile(project_dir, args.agent, _no_xml_errors_text(result, runner),
-                    run_id=run_id, release=release)
+    resp = _ingest_compile(project_dir, args.agent, _no_xml_errors_text(result, runner),
+                           run_id=run_id, release=release)
     # CR-CRU-064 §S2 — the compile ingest above is UNCHANGED; the envelope is
     # additive, so a starved toolchain stops returning an exit code with empty
     # stdout. The exit code is untouched (AC5).
+    # The envelope states the cycle the board answered the compile record with.
     _emit_axi(verb, False,
               {"help": _axi().no_report_help(verb, _axi().JUNIT_REPORT_GLOB)},
-              _axi_context(project_dir, agent_id=args.agent),
+              _axi_context(project_dir, agent_id=args.agent,
+                           cycle_id=_axi().echoed_cycle_id(resp)),
               envelope_warnings
               + [_no_report_warning(verb, runner, result)],
               "[crucible] ERROR: no JUnit XML produced — ingested as compile")
@@ -1259,8 +1262,9 @@ def _regression_run(args, verb="regression", preflight_warnings=(), identity=Non
         # `regression` tier: an earned verb name does not make a compile event a
         # test tier, so no tier goes on this body.
         _axi().close_narration(narrator)
-        _ingest_compile(project_dir, args.agent, _no_xml_errors_text(result, runner),
-                        run_id=run_id, release=release)
+        resp = _ingest_compile(project_dir, args.agent,
+                               _no_xml_errors_text(result, runner),
+                               run_id=run_id, release=release)
         # CR-CRU-064 §S2/AC6 — emitted under the `verb` PARAMETER, never the
         # literal "regression": `pre-merge-gate` runs this body as its
         # regression step, so a starved GATE must speak as the gate. The
@@ -1268,7 +1272,8 @@ def _regression_run(args, verb="regression", preflight_warnings=(), identity=Non
         _emit_axi(verb, False,
                   {"help": _axi().no_report_help(verb,
                                                  _axi().JUNIT_REPORT_GLOB)},
-                  _axi_context(project_dir, agent_id=args.agent),
+                  _axi_context(project_dir, agent_id=args.agent,
+                               cycle_id=_axi().echoed_cycle_id(resp)),
                   envelope_warnings
                   + [_no_report_warning(verb, runner, result)],
                   f"{verb}: ok=False — no JUnit XML, ingested as compile")
@@ -1442,16 +1447,18 @@ def _streamed_run(verb, args, project_dir, agent, identity, cmd, env, *,
     held = _finish_relay(relay, _STREAM_FINISH_SECONDS)
     print(f"[crucible] {_runner_label(_UNITTEST)} exit={result.returncode}",
           file=sys.stderr)
-    context = _axi_context(project_dir, agent_id=agent)
     # The stream file decides the rest, in the shared streamed-run close
-    # (a compile ingest states no tier).
+    # (a compile ingest states no tier; the envelope of its compile close
+    # states the cycle the board answered it with).
     return _axi().close_streamed_run(
         verb, result, run_id=run_id, held=held, stream_path=stream_path,
         stack=_STACK, framework=_UNITTEST, post_fn=_post, project_key=key,
         agent_id=agent, tier=tier, context=_run_context(), release=release,
         warnings=warnings + lifecycle,
-        emit=lambda ok, fields, found, line: _emit_axi(
-            verb, ok, fields, context, found, line),
+        emit=lambda ok, fields, found, line, cycle_id=_AXI_UNSET: _emit_axi(
+            verb, ok, fields,
+            _axi_context(project_dir, agent_id=agent, cycle_id=cycle_id),
+            found, line),
         emit_ingest=lambda resp, help_steps, found, ok: _emit_ingest_axi(
             verb, resp, project_dir, agent, help_steps=help_steps,
             warnings=found, ok=ok),
@@ -1525,7 +1532,8 @@ def cmd_check(args):
     legacy = f"check: ok={state['ok']} exit={state['exit']}"
     _emit_axi("check", state["ok"],
               {"exit": state["exit"], "help": _axi().HELP_STEPS["check"]},
-              _axi_context(project_dir, agent_id=args.agent),
+              _axi_context(project_dir, agent_id=args.agent,
+                           cycle_id=state["cycleId"]),
               list(preflight_warnings) + state["warnings"], legacy)
     return 0 if state["ok"] else (state["exit"] or 1)
 
@@ -1534,8 +1542,10 @@ def _check_gate(args, project_dir):
     """The py_compile gate itself — CR-CRU-058 §S1: this helper NEVER emits, so
     the two envelope-owning verbs that run it (`check` standalone, and
     `pre-merge-gate`'s fail-fast step 0) each put exactly ONE document on
-    stdout. Returns the measured state — `{exit, ok, warnings}` — and its
-    caller emits, carrying `warnings` into its envelope.
+    stdout. Returns the measured state — `{exit, ok, warnings, cycleId}` —
+    and its caller emits, carrying `warnings` into its envelope and stating
+    `cycleId`, the cycle the board answered a filed compile record with
+    (`AXI_UNSET` when nothing was filed).
 
     Only the paths that exist are compiled. With no Python file among them
     nothing is compiled and the check passes: the compiler is never invoked
@@ -1556,19 +1566,22 @@ def _check_gate(args, project_dir):
                   f"{', '.join(paths)}; name the paths to compile with --paths")
         print(f"[crucible] py_compile skipped — {detail}", file=sys.stderr)
         return {"exit": 0, "ok": True,
-                "warnings": [{"code": "check-compiled-nothing", "detail": detail}]}
+                "warnings": [{"code": "check-compiled-nothing", "detail": detail}],
+                "cycleId": _AXI_UNSET}
     cmd = [python, "-m", "py_compile", *files]
     print(f"[crucible] running: py_compile on {len(files)} file(s)", file=sys.stderr)
     result = subprocess.run(cmd, cwd=project_dir, capture_output=True, text=True,
                             check=False)
     print(f"[crucible] py_compile exit={result.returncode}", file=sys.stderr)
     ok = result.returncode == 0
+    echoed = _AXI_UNSET
     if not ok:
         sys.stderr.write(result.stderr)
         if args.agent:
-            _ingest_compile(project_dir, args.agent, result.stderr,
-                            cycle_id=getattr(args, "cycle", None))
-    return {"exit": result.returncode, "ok": ok, "warnings": []}
+            echoed = _axi().echoed_cycle_id(_ingest_compile(
+                project_dir, args.agent, result.stderr,
+                cycle_id=getattr(args, "cycle", None)))
+    return {"exit": result.returncode, "ok": ok, "warnings": [], "cycleId": echoed}
 
 
 def cmd_pre_merge_gate(args):
@@ -1617,7 +1630,8 @@ def cmd_pre_merge_gate(args):
                            "pre-merge-gate",
                            "fix the py_compile syntax error(s) reported on "
                            "stderr (or --skip-check to bypass)")},
-                      _axi_context(project_dir, agent_id=args.agent),
+                      _axi_context(project_dir, agent_id=args.agent,
+                                   cycle_id=state["cycleId"]),
                       [_axi().gate_step_abort_warning(
                           "pre-merge-gate", "py_compile check",
                           "the sources do not compile")],

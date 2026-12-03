@@ -209,7 +209,7 @@ def _common_mvn_flags(args):
     Maven's own pipe detection in `_run_logged`. Placed on the SHARED flags
     rather than at the two narrated call sites because the console-text readers
     it also reaches are provably indifferent to it: the compile-output path
-    (`_compile_fallback`, `cmd_compile`, `cmd_check` → `_ingest_compile`) keys
+    (`_compile_fallback`, `cmd_compile`, `cmd_check` → `_file_compile`) keys
     on `[ERROR]` prefixes, which batch mode preserves verbatim, and the only
     other `stdout.splitlines()` reader (`_docker_clean_check`) parses
     `docker ps`, not Maven. Measured inert on the report-file side.
@@ -775,16 +775,19 @@ def _compile_fallback(maven_dir, project_dir, agent, common_flags, run_id=None,
 
     CR-CRU-064 §S1/AC2 — returns `(rc, output)`: the captured build output is
     the ONLY cause this path has, and discarding it left the no-report
-    warning's `detail` prefix-only. Callers that need just the exit code
-    unpack and drop the second element."""
+    warning's `detail` prefix-only. A third element follows them: the cycle
+    the board answered the compile record with (`echoed_cycle_id`), which the
+    envelope states. Callers that need just the exit code unpack and drop
+    the rest."""
     base = _mvn_base(maven_dir)
     cmd = base + ["clean", "test-compile"] + common_flags
     print(f"[crucible] no reports — capturing compile: {' '.join(cmd)}",
           file=sys.stderr)
     result = subprocess.run(cmd, cwd=maven_dir, capture_output=True, text=True)
     output = (result.stdout or "") + (result.stderr or "")
-    return (_ingest_compile(project_dir, agent, output, context=context,
-                            run_id=run_id, release=release), output)
+    resp = _file_compile(project_dir, agent, output, context=context,
+                         run_id=run_id, release=release)
+    return (0 if resp.get("ok") else 1), output, _axi().echoed_cycle_id(resp)
 
 
 # --------------------------------------------------------------------------- #
@@ -1105,11 +1108,11 @@ def _tier_run(args, goals, label, kinds, project_dir, identity,
         return _refuse_empty_selection(label, kinds, args, project_dir, run_id,
                                        pinned_warnings)
     if not paths:
-        rc, build_output = _compile_fallback(maven_dir, project_dir,
-                                             args.agent, common, run_id=run_id,
-                                             release=release)
+        rc, build_output, echoed = _compile_fallback(
+            maven_dir, project_dir, args.agent, common, run_id=run_id,
+            release=release)
         _emit_compile_fallback_axi(label, rc, build_output, project_dir,
-                                   args.agent, run_warnings)
+                                   args.agent, run_warnings, cycle_id=echoed)
         # No report: a runner that exited non-zero exits non-zero whatever
         # the compile ingest answered.
         return _axi().verb_exit(runner_exit, {"ok": rc == 0})
@@ -1286,7 +1289,7 @@ def _select_maven_no_report_cause(output: str) -> str | None:
 
 
 def _emit_compile_fallback_axi(verb, rc, build_output, project_dir, agent,
-                               warnings=None):
+                               warnings=None, cycle_id=_AXI_UNSET):
     """CR-CRU-058 §S1 — the envelope for the RED-as-compile path: the run
     produced no reports at all, so there is no `run:` block to carry and the
     §S2 next step is the build error, never the verb's successor.
@@ -1303,14 +1306,15 @@ def _emit_compile_fallback_axi(verb, rc, build_output, project_dir, agent,
     helper owns the composition; this site never pre-composes a detail.
 
     CR-CRU-094 §S3 — `warnings` carries the caller's pre-flight finding ahead
-    of the no-report one, so this exit says what every other exit says."""
+    of the no-report one, so this exit says what every other exit says.
+    `cycle_id` is the cycle the board answered the compile record with."""
     _emit_axi(verb, False,
               {"stage": "compile",
                "help": _axi().no_report_help(
                    verb, "surefire reports",
                    "fix the build/test-compile errors ingested to Crucible "
                    "(and echoed on stderr)")},
-              _axi_context(project_dir, agent_id=agent),
+              _axi_context(project_dir, agent_id=agent, cycle_id=cycle_id),
               list(warnings or [])
               + [_axi().no_report_warning(
                   verb, "surefire reports", rc, build_output,
@@ -1743,11 +1747,12 @@ def _regression_run(args, identity=None, verb="regression",
     if not dirs:
         print("[regression] no surefire/failsafe reports — capturing compile output",
               file=sys.stderr)
-        rc, build_output = _compile_fallback(maven_dir, project_dir,
-                                             args.agent, common, run_id=run_id,
-                                             release=release)
+        rc, build_output, echoed = _compile_fallback(
+            maven_dir, project_dir, args.agent, common, run_id=run_id,
+            release=release)
         _emit_compile_fallback_axi(verb, rc, build_output, project_dir,
-                                   args.agent, preflight_warnings)
+                                   args.agent, preflight_warnings,
+                                   cycle_id=echoed)
         # No report: the runner's exit decides, never the compile ingest's 0.
         return _axi().verb_exit(runner_exit, {"ok": rc == 0})
 
@@ -1894,9 +1899,14 @@ def _test_run(args, tier, project_dir, identity):
                                 framework=console.framework,
                                 warnings=preflight_warnings)
     if not dirs:
-        # No reports → tests didn't compile. Ingest the build output as compile.
-        rc, _ = _compile_fallback(maven_dir, project_dir, args.agent, common,
-                                  run_id=run_id, release=release)
+        # No reports → tests didn't compile. Ingest the build output as
+        # compile, and say so in the no-report envelope the tier verbs print.
+        rc, build_output, echoed = _compile_fallback(
+            maven_dir, project_dir, args.agent, common, run_id=run_id,
+            release=release)
+        _emit_compile_fallback_axi("test", rc, build_output, project_dir,
+                                   args.agent, preflight_warnings,
+                                   cycle_id=echoed)
         # The runner's exit decides, never the compile ingest's 0.
         return _axi().verb_exit(runner_exit, {"ok": rc == 0})
     _warn_if_stale(dirs)
@@ -1939,14 +1949,16 @@ def cmd_check(args):
     sys.stderr.write(output)
     print(f"[check] mvn exit={result.returncode}", file=sys.stderr)
     ok = result.returncode == 0
+    echoed = _AXI_UNSET
     if not ok and args.agent:
-        _ingest_compile(project_dir, args.agent, output,
-                        context=_axi().cycle_context(
-                            _run_context(), getattr(args, "cycle", None)))
+        echoed = _axi().echoed_cycle_id(_file_compile(
+            project_dir, args.agent, output,
+            context=_axi().cycle_context(
+                _run_context(), getattr(args, "cycle", None))))
     legacy = f"check: ok={ok} exit={result.returncode}"
     _emit_axi("check", ok,
               {"exit": result.returncode, "help": _axi().HELP_STEPS["check"]},
-              _axi_context(project_dir, agent_id=args.agent),
+              _axi_context(project_dir, agent_id=args.agent, cycle_id=echoed),
               preflight_warnings, legacy)
     return 0 if ok else (result.returncode or 1)
 
@@ -1972,7 +1984,7 @@ def cmd_auto_ingest(args):
     dirs = su + fs
     if not dirs:
         print("[auto-ingest] no reports found", file=sys.stderr)
-        rc, _ = _compile_fallback(maven_dir, project_dir, args.agent,
+        rc, _, _ = _compile_fallback(maven_dir, project_dir, args.agent,
                                   _common_mvn_flags(args), context=ctx)
         return rc
     _warn_if_stale(dirs)

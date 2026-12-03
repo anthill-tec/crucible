@@ -2226,7 +2226,7 @@ def _file_gate_run(verb, setting, entry, launch, tier, run_id, result, held,
           file=sys.stderr)
     said = {}
 
-    def keep(ok, fields, found, _line):
+    def keep(ok, fields, found, _line, **_echo):
         said.update(ok=ok, fields=fields, warnings=found)
 
     def keep_filed(resp, _help, found, ok):

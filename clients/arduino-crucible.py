@@ -1293,7 +1293,7 @@ def _compile_gate(args, verb):
     legacy = f"{verb}: ok={state['ok']} exit={state['exit']}"
     _emit_axi(verb, state["ok"],
               {"exit": state["exit"], "help": _axi().HELP_STEPS.get(verb, ["status"])},
-              _axi_context(pd, agent_id=state["agent_id"]),
+              _axi_context(pd, agent_id=state["agent_id"], cycle_id=state["cycleId"]),
               preflight_warnings, legacy)
     return 0 if state["ok"] else (state["exit"] or 1)
 
@@ -1302,7 +1302,9 @@ def _compile_run(args, pd):
     """The arduino-cli compile itself — CR-CRU-058 §S1: this helper NEVER emits,
     so the envelope-owning verbs that run it (`check`/`compile` via
     `_compile_gate`, and `pre-merge-gate`'s fail-fast step 0) each put exactly
-    ONE document on stdout. Returns `{exit, ok, agent_id}`; its caller emits."""
+    ONE document on stdout. Returns `{exit, ok, agent_id, cycleId}`, `cycleId`
+    the cycle the board answered a filed compile record with (`AXI_UNSET`
+    when nothing was filed); its caller emits."""
     key = _load_env(pd)
     # CR-CRU-044 §S5 — the gate only INGESTS when an identity was declared, so
     # the id is optional here (omitted from the envelope context when absent)
@@ -1313,18 +1315,20 @@ def _compile_run(args, pd):
          "--build-path", os.path.join(pd, "build"), pd],
         capture_output=True, text=True, env=_child_env(args))
     ok = run.returncode == 0
+    echoed = _AXI_UNSET
     if not ok:
         errors = re.sub(r"\x1b\[[0-9;]*m", "", (run.stdout + run.stderr).strip())
         if args.agent:
             agent_id = _agent_id(args)
-            _ingest_compile(pd, key, agent_id, errors,
-                            context=_axi().cycle_context(
-                                _run_context(), getattr(args, "cycle", None)))
+            echoed = _axi().echoed_cycle_id(_ingest_compile(
+                pd, key, agent_id, errors,
+                context=_axi().cycle_context(
+                    _run_context(), getattr(args, "cycle", None))))
         else:
             sys.stderr.write(errors + "\n")
     else:
         print("[crucible] compile OK", file=sys.stderr)
-    return {"exit": run.returncode, "ok": ok, "agent_id": agent_id}
+    return {"exit": run.returncode, "ok": ok, "agent_id": agent_id, "cycleId": echoed}
 
 
 def cmd_check(args):
@@ -1427,7 +1431,8 @@ def cmd_pre_merge_gate(args):
                            "pre-merge-gate",
                            "fix the arduino-cli compile error(s) reported on "
                            "stderr (or --skip-check to bypass)")},
-                      _axi_context(pd, agent_id=state["agent_id"]),
+                      _axi_context(pd, agent_id=state["agent_id"],
+                                   cycle_id=state["cycleId"]),
                       [_axi().gate_step_abort_warning(
                           "pre-merge-gate", "arduino-cli compile",
                           "the firmware does not compile")],
