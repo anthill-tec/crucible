@@ -31,7 +31,15 @@
 // Fixture ids are synthetic.
 import { describe, test, expect, afterEach } from "bun:test";
 import { settleDom } from "../helpers/dom-settle";
-import { mountUi, unmountUi, waitForPollTick, SHORT_POLL, type UiIntervals } from "../helpers/ui-mount";
+import {
+  mountUi,
+  settleReads,
+  unmountUi,
+  waitForPollTick,
+  waitUntil,
+  SHORT_POLL,
+  type UiIntervals,
+} from "../helpers/ui-mount";
 import {
   GENEROUS_WAVE_ROOM,
   heightRect,
@@ -248,6 +256,29 @@ interface MountOpts {
   beforeBoot?: () => void;
 }
 
+/** How long a mount may take to draw and measure its wave box before it
+ *  fails by name — inside the runner's own per-test timeout. */
+const MEASURED_DEADLINE_MS = 2000;
+
+/** Every wave box drawn carries the LIVE layout's measurement: its published
+ *  room and row pitch. The shell publishes 0 for both until its first
+ *  measurement, and every layout here has a positive row pitch, so this holds
+ *  only once the room was measured — a room of 0 included. */
+function waveBoxesMeasured(): boolean {
+  const boxes = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="roadmap-wave"]'));
+  return (
+    boxes.length > 0 &&
+    boxes.every(
+      (box) =>
+        box.getAttribute("data-room-height") === String(layout.room) &&
+        box.getAttribute("data-row-pitch") === String(rowPitchOf(layout)),
+    )
+  );
+}
+
+/** Mount the roadmap, then return only once the board's reads have answered
+ *  and its wave box is drawn under the measured room. A `beforeBoot` observer
+ *  still sees the first insertion: this waits after it, never instead of it. */
 async function mount(opts: MountOpts): Promise<void> {
   queue = opts.members;
   layout = { ...(opts.room ?? GENEROUS_WAVE_ROOM) };
@@ -260,6 +291,12 @@ async function mount(opts: MountOpts): Promise<void> {
       opts.beforeBoot?.();
     },
   });
+  await settleReads();
+  await waitUntil(
+    waveBoxesMeasured,
+    `mount: a wave box drawn with the measured room (${layout.room}) and row pitch (${rowPitchOf(layout)})`,
+    MEASURED_DEADLINE_MS,
+  );
 }
 
 async function settle(): Promise<void> {
