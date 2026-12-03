@@ -411,9 +411,11 @@ refused 400, as before.
 **`next` agrees with this refusal.** `next`'s `in-flight` names the CR whose open plan
 holds the lane, by the refusal's own rule: the lane asked about is the `--track` value, or
 no track (a Solo project has one lane), and every open plan counts by **its own track**, in
-any wave or release, queued or not. `next` answers `HOLD` `in-flight` exactly when
-`plan-file` for the CR it names would be refused 409 `in-flight`, and both name the same
-holder (`trigger.cr`, `openCr`). A queue entry reading `IN_PROGRESS` holds nothing by
+any wave or release, queued or not. `next` answers `HOLD` `in-flight` exactly when the lane
+refusal (409 `in-flight`) would refuse `plan-file` for the CR it names, and both name the
+same holder (`trigger.cr`, `openCr`). The wave guard answers first and is not what `next`
+reports: where it refuses (`already-active`, `out-of-order`), `plan-file` is refused 400 with
+its code instead. A queue entry reading `IN_PROGRESS` holds nothing by
 itself. Close or abort the holder's plan as above, then file again.
 
 ## Lint

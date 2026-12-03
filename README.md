@@ -697,7 +697,9 @@ still refused 400 `already-active`, and one whose earlier wave is unfinished 400
 the lane, by the refusal's own rule. The lane `next` asks about is its `--track` value, or no
 track; a Solo project has one lane. Every open plan counts, in any wave or release, queued or
 not, and the lane is the plan's own track, not its queue entry's. So `next` answers `HOLD`
-with `in-flight` exactly when filing the plan it names would be refused 409 `in-flight`. A
+with `in-flight` exactly when the lane refusal (409 `in-flight`) would refuse the plan it
+names. The wave guard answers first and is not what `next` reports: where it refuses
+(`already-active`, `out-of-order`), filing that plan is refused 400 with its code instead. A
 queue entry that reads `IN_PROGRESS` holds nothing by itself: its plan holds only the lane it
 was filed on.
 
