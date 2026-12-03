@@ -3974,6 +3974,8 @@ function handleQueueGet(store: Store, key: string, req: Request, url: URL): Resp
  * validated like every other project read; the inputs are the two facts the
  * queue read publishes — `listQueue`'s entries in their published order and
  * `declaredTracks` over them — and the answer is `resolveNext`'s, verbatim.
+ * The `in-flight` holder is the plan guard's own: the open plan holding the
+ * lane asked about (`openLaneHolder`, by `planLane`), handed in.
  * Derived and read-only: nothing is stored and nothing cached.
  */
 function handleNextGet(store: Store, key: string, req: Request, url: URL): Response {
@@ -3981,10 +3983,12 @@ function handleNextGet(store: Store, key: string, req: Request, url: URL): Respo
   if (missing !== null) return missing;
   const entries = store.listQueue(key);
   const param = (name: string): string | undefined => url.searchParams.get(name) ?? undefined;
+  const track = param("track");
   const result = resolveNext(entries, declaredTracks(entries), {
-    track: param("track"),
+    track,
     release: param("release"),
     wave: param("wave"),
+    holder: store.openLaneHolder(key, undefined, track),
   });
   if (!result.ok) {
     return fail(
