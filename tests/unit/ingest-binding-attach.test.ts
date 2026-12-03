@@ -567,3 +567,137 @@ describe("§S3.7 (C5) — the ingest RESPONSE echoes the cycle the server attach
     expect(body.context?.cycleId).toBeUndefined();
   });
 });
+
+// ── The compile route's answer echoes the cycle its record was attached to ──
+//
+// A compile or lint record is stamped through the same attach seam as a run,
+// so its 200 answer names the attached cycle on the same `context.cycleId`
+// path the run and gate answers use, read off the stored event — and carries
+// no `context` key at all when the record was filed cycle-less.
+
+const ONE_TSC_ERROR = "src/a.ts(1,1): error TS2304: Cannot find name 'x'.";
+
+/** A compile record body; `lint` turns it into a lint record (stating the linter's exit). */
+function compileBody(overrides: {
+  projectKey: string;
+  agentId: string;
+  lint?: string;
+  context?: Record<string, unknown>;
+}) {
+  return {
+    projectKey: overrides.projectKey,
+    agentId: overrides.agentId,
+    format: "tsc",
+    errors: ONE_TSC_ERROR,
+    ...(overrides.lint !== undefined ? { lint: overrides.lint, runnerExit: 1 } : {}),
+    ...(overrides.context !== undefined ? { context: overrides.context } : {}),
+  };
+}
+
+async function postCompile(body: ReturnType<typeof compileBody>): Promise<Response> {
+  return postJson("/api/v2/runs/compile", body);
+}
+
+/** Compile-kind events only (lint records are compile-kind), without the registration noise. */
+async function compileEventsForProject(key: string): Promise<EventBrief[]> {
+  return (await eventsForProject(key)).filter((e) => e.kind === "compile");
+}
+
+describe("the compile route's answer echoes the cycle the board attached the record to", () => {
+  test("BOUND agent, compile record with no context -> the 200 answer carries context.cycleId === the binding, matching the STORED event", async () => {
+    const handle_ = boot();
+    const key = seedProject(handle_.store);
+    const { cycleId } = await fileAndActivate(key, "compile-echo-bound");
+    const agentId = "compile-echo-bound-1";
+    await registerBound(key, agentId, "RED", cycleId);
+
+    const res = await postCompile(compileBody({ projectKey: key, agentId }));
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as RunsPostResponse;
+    expect(body.ok).toBe(true);
+    // POSITIVE — the answer names the cycle the board attached the record to.
+    expect(body.context).toEqual({ cycleId });
+
+    // ...a faithful read-back of the ONE stored record, never a guess.
+    const events = await compileEventsForProject(key);
+    expect(events.length).toBe(1);
+    expect(events[0]!.id).toBe(body.event!);
+    expect(events[0]!.context?.cycleId).toBe(cycleId);
+    expect(body.context?.cycleId).toBe(events[0]!.context!.cycleId!);
+    // Additive: the compile answer's own fields are untouched.
+    expect(body.changed).toBe(true);
+    expect(body.errors).toBe(1);
+    expect(body.warnings).toBe(0);
+    expect(body.verdict).toBe("COMPILE FAILED — 1 errors, 0 warnings");
+  });
+
+  test("BOUND agent, lint record with no context -> the 200 answer carries context.cycleId === the binding, matching the STORED lint record", async () => {
+    const handle_ = boot();
+    const key = seedProject(handle_.store);
+    const { cycleId } = await fileAndActivate(key, "compile-echo-bound-lint");
+    const agentId = "compile-echo-bound-lint-1";
+    await registerBound(key, agentId, "GREEN", cycleId);
+
+    const res = await postCompile(compileBody({ projectKey: key, agentId, lint: "eslint" }));
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as RunsPostResponse;
+    expect(body.ok).toBe(true);
+    expect(body.context).toEqual({ cycleId });
+
+    const events = await compileEventsForProject(key);
+    expect(events.length).toBe(1);
+    expect(events[0]!.id).toBe(body.event!);
+    expect(events[0]!.lint).toBe("eslint");
+    expect(events[0]!.context?.cycleId).toBe(cycleId);
+    expect(body.context?.cycleId).toBe(events[0]!.context!.cycleId!);
+    expect(body.verdict).toBe("LINT FAILED — 1 errors, 0 warnings");
+  });
+
+  test("UNBOUND report-role agent, compile record with an explicit VALID context.cycleId -> the answer echoes THAT id, matching the STORED record", async () => {
+    const handle_ = boot();
+    const key = seedProject(handle_.store);
+    const { cycleId } = await fileAndActivate(key, "compile-echo-explicit");
+    const agentId = "compile-echo-unbound-explicit-1";
+    await registerUnbound(key, agentId, "report");
+
+    const res = await postCompile(compileBody({ projectKey: key, agentId, context: { cycleId } }));
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as RunsPostResponse;
+    expect(body.ok).toBe(true);
+    expect(body.context).toEqual({ cycleId });
+
+    const events = await compileEventsForProject(key);
+    expect(events.length).toBe(1);
+    expect(events[0]!.id).toBe(body.event!);
+    expect(events[0]!.context?.cycleId).toBe(cycleId);
+  });
+
+  test("UNBOUND report-role agent, cycle-less compile record -> the answer has NO context key at all, even with an active cycle on the board", async () => {
+    const handle_ = boot();
+    const key = seedProject(handle_.store);
+    // An active cycle the record is NOT attached to: an answer that guessed
+    // the board's active cycle would name it.
+    await fileAndActivate(key, "compile-echo-cycleless");
+    const agentId = "compile-echo-unbound-1";
+    await registerUnbound(key, agentId, "report");
+
+    const res = await postCompile(compileBody({ projectKey: key, agentId }));
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as RunsPostResponse;
+    expect(body.ok).toBe(true);
+    // NEGATIVE — absence is stated by omission: no key, no null, no guess.
+    // `help` is left out of the scan: it names the evidence route's
+    // `cycleId` query, which is prose about a route, not an echoed value.
+    expect(Object.hasOwn(body, "context")).toBe(false);
+    expect(JSON.stringify({ ...body, help: undefined })).not.toContain("cycleId");
+
+    const events = await compileEventsForProject(key);
+    expect(events.length).toBe(1);
+    expect(events[0]!.id).toBe(body.event!);
+    expect(events[0]!.context?.cycleId).toBeUndefined();
+  });
+});
