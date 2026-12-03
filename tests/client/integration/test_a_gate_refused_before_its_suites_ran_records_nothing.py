@@ -19,7 +19,15 @@ The returned refusals driven here:
     heartbeat answered `changed: false`) and with an agent the run's own
     heartbeat creates (`changed: true`);
   * eda's gate with an interpreter that cannot import pytest, and with one
-    that cannot import `crucible_gate` (eda's harness and fixtures).
+    that cannot import `crucible_gate` (eda's harness and fixtures);
+  * every other refusal a gate writes before anything runs, each driven on
+    its own suite's harness and fixture with `--agent`: bun's off-template
+    target; rust's cargo-nextest below its floor and its `[targets.ci]`
+    entry at fault; go's missing toolchain and missing module; and eda's
+    pytest probe that outlasts its timeout, its `crucible_gate` of another
+    API version, its `crucible_gate` with no `perfboard` module, and its
+    board taking no `crucible-events` stream for a gate script or for a
+    deck. Each records no milestone, and none of its identity bracket.
 
 The codec refusal does not come at the same point on every client, and the
 drive itself says where. A gate that opened a run on the board
@@ -28,7 +36,9 @@ refusal came when its results were sent, so the gate ran its suite and keeps
 its one `fail` milestone (its envelope says the suite "RAN, and was not
 filed", `gate-suite-unreported`). A gate that opened no run refused before its
 runner started, so it ran nothing and records nothing. Each client is put in
-one group or the other by its own drives, never by a list kept here.
+one group or the other by its own drives, never by a list kept here, and the
+groups the drives yield are then held to the spec's: python, rust and go are
+refused before their runner, and bun, mvn, arduino and eda run their suite.
 
 What the gate still does is unchanged and is asserted to hold: it exits
 non-zero and ends `ok: false` with the refusal's words. The posts a client
@@ -55,26 +65,66 @@ Invocation:
         tests.client.integration.test_a_gate_refused_before_its_suites_ran_records_nothing
 """
 
+import contextlib
+import io
+import os
+import subprocess
+import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from tests.client.eda_gate_interpreter import no_gate_python
+from tests.client import load_client
+from tests.client.eda_gate_interpreter import (
+    build_gate_wheel,
+    gate_python,
+    no_gate_python,
+    perfboardless_gate_python,
+    stub_gate_python,
+)
+from tests.client.eda_project_harness import AGENT as EDA_AGENT
 from tests.client.eda_project_harness import (
+    EDA_CLIENT,
     EdaProject,
     diagnostics,
     envelope,
     pytestless_python,
     said,
+    scratch,
 )
 from tests.client.fleet_client_table import client_files
+from tests.client.go_client_harness import GoProject
+from tests.client.integration import (
+    test_a_rust_run_reads_its_projects_targets_declaration as rust_targets,
+)
 from tests.client.integration import (
     test_an_eda_gate_script_runs_and_is_filed_by_how_it_ended as gate_scripts,
+)
+from tests.client.integration import (
+    test_an_eda_interpreter_is_resolved_or_refused as eda_interpreter,
 )
 from tests.client.integration import (
     test_an_eda_ngspice_deck_needs_ngspice_on_the_childs_path as ngspice_gate,
 )
 from tests.client.integration import (
+    test_an_eda_ngspice_deck_needs_no_interpreter_and_reads_the_boards_health as deck_health,
+)
+from tests.client.integration import (
+    test_an_eda_perfboard_layout_is_gated_from_its_committed_results as perfboard_layout,
+)
+from tests.client.integration import (
     test_every_run_names_the_board_events_it_filed as census,
+)
+from tests.client.integration import (
+    test_the_bun_gate_runs_every_declared_frameworks_suite as bun_frameworks,
+)
+from tests.client.integration import (
+    test_the_bun_gate_runs_the_marked_entry_as_its_whole_suite as bun_marked,
+)
+from tests.client.live_run_harness import RecordingBoard, new_scratch
+from tests.client.rust_stream_harness import StreamedRustProject
+from tests.client.the_bun_gate_runs_every_declared_frameworks_suite_helpers import (
+    VITEST_JUNIT_ENV_ENTRY,
 )
 
 GATE = "pre-merge-gate"
@@ -224,6 +274,12 @@ class AGateTheBoardsCodecsRefusedRecordsNothingTest(unittest.TestCase):
                         "some gate runs its suite before the refusal")
         self.assertEqual(sorted(self.refused_before_its_runner + self.suite_ran_first),
                          self.clients, "each client is in exactly one group")
+        self.assertEqual(self.refused_before_its_runner, ["go", "python", "rust"],
+                         "the gates the drives find refused before their runner are "
+                         "exactly the spec's")
+        self.assertEqual(self.suite_ran_first, ["arduino", "bun", "eda", "mvn"],
+                         "the gates the drives find ran their suite first are exactly "
+                         "the spec's")
         for client in self.clients:
             with self.subTest(client=client):
                 opened = {mode: _opened_a_run(self.drives[mode][client])
@@ -422,6 +478,222 @@ class AnEdaGateRefusedForWantOfNgspiceStillPostsNothingTest(unittest.TestCase):
         self.assertEqual([p for p, _ in drive.posts if p == MILESTONES], [],
                          f"a raised refusal posts no milestone; {drive.diag()}")
         self.assertEqual(drive.posts, [], f"nor anything else; {drive.diag()}")
+
+
+def _refusal_words(case, returncode, stdout, where):
+    """The refused gate's words, once it is shown to exit non-zero with one
+    `ok: false` envelope."""
+    case.assertNotEqual(returncode, 0, f"the refused gate exits non-zero; {where}")
+    axi = envelope(stdout)
+    case.assertIsNotNone(axi, f"one envelope on stdout; {where}")
+    case.assertIs((axi or {}).get("ok"), False, f"the envelope ends ok: false; {where}")
+    return said(axi)
+
+
+def _assert_recorded_nothing(case, posts, where):
+    """No `pre-merge-gate` milestone, and none of the identity bracket its
+    post opens: no heartbeat opening it, and no unregister."""
+    case.assertEqual([body for path, body in posts if path == MILESTONES], [],
+                     f"a gate refused before its suites ran posts no milestone; {where}")
+    case.assertEqual(
+        [body for path, body in posts if path == HEARTBEAT
+         and (body or {}).get("message") == GATE_OUTCOME_IDENTITY_MESSAGE], [],
+        f"no heartbeat opens the milestone post's identity; {where}")
+    case.assertEqual([body for path, body in posts if path == UNREGISTER], [],
+                     f"no agent is removed on behalf of a milestone; {where}")
+
+
+class ABunGateRefusedForAnOffTemplateTargetRecordsNothingTest(
+        bun_frameworks._GateFrameworksCase):
+    """bun's gate, with `--agent`, over a package whose only target is a
+    Vitest entry keyed `build`: refused before anything runs, on the bun
+    gate suites' own package, fake `bun` and board."""
+
+    def test_the_gate_refused_for_an_off_template_target_posts_nothing(self):
+        self.declare({"build": "vitest run"},
+                     {"targets": {"build": dict(VITEST_JUNIT_ENV_ENTRY)}})
+        drive = self.gate()
+        where = f"posts={self.board.posts()!r}; {drive.diag()}"
+        self.assertEqual(drive.returncode, 1, f"the refusal exits 1, as before; {where}")
+        axi = self.envelope(drive)
+        self.assertEqual((axi.get("verb"), axi.get("ok")), (GATE, False), where)
+        self.assertEqual(
+            [w.get("detail") for w in self.warnings(drive)
+             if w.get("code") == bun_marked.TARGET_REFUSED],
+            [bun_marked.BUILD_OFF_TEMPLATE_DETAIL],
+            f"the envelope keeps the refusal's own detail; {where}")
+        self.assertEqual(self.spawns(), [], f"nothing ran; {where}")
+        _assert_recorded_nothing(self, self.board.posts(), where)
+
+
+class ARustGateRefusedBeforeItStreamsRecordsNothingTest(unittest.TestCase):
+    """rust's gate, with `--agent`, on the streamed-run suites' project and
+    fake cargo: refused for a cargo-nextest below its floor, and for a
+    `[targets.ci]` entry declaring `junit`."""
+
+    maxDiff = 8000
+    GATE_ARGV = (GATE, "--min-free-g", "0", "--keep-target")
+
+    def project(self):
+        p = StreamedRustProject(self)
+        subprocess.run(["git", "init", "-q", p.dir], check=True)
+        return p
+
+    def gate(self, p, **fake):
+        result = p.drive(GATE, verb_argv=self.GATE_ARGV, FAKE_TOTAL="1", **fake)
+        return result, f"posts={p.posts()!r}; {diagnostics(result)}"
+
+    def test_the_gate_refused_for_an_old_nextest_posts_nothing(self):
+        p = self.project()
+        result, where = self.gate(p, FAKE_NEXTEST_VERSION="0.9.129")
+        words = _refusal_words(self, result.returncode, result.stdout, where)
+        self.assertIn("0.9.129", words, f"the refusal names the version found; {where}")
+        _assert_recorded_nothing(self, p.posts(), where)
+
+    def test_the_gate_refused_for_its_targets_entry_posts_nothing(self):
+        p = self.project()
+        Path(p.dir, "crucible.toml").write_text(
+            rust_targets._client_table(p.board.url) + "\n[targets.ci]\n"
+            + rust_targets.REFUSED_ENTRIES["junit"])
+        result, where = self.gate(p)
+        words = _refusal_words(self, result.returncode, result.stdout, where)
+        self.assertIn("targets.ci", words, f"the refusal names the entry; {where}")
+        self.assertIn("junit", words, f"the refusal names the field; {where}")
+        _assert_recorded_nothing(self, p.posts(), where)
+
+
+class AGoGateRefusedBeforeItsModulesRunRecordsNothingTest(unittest.TestCase):
+    """go's gate, with `--agent`, on an empty project of the go suites'
+    harness: refused with no `go` on `PATH`, and with a `go` at the floor
+    (the recording shim stating it, running nothing) and no module."""
+
+    maxDiff = 8000
+
+    def gate(self, p, **extra):
+        result = p.drive(verb=GATE, **extra)
+        return result, f"posts={p.posts()!r}; {diagnostics(result)}"
+
+    def test_the_gate_refused_for_want_of_a_toolchain_posts_nothing(self):
+        p = GoProject(self, fixture=None)
+        empty = os.path.join(new_scratch("go-gate-no-toolchain-"), "bin")
+        os.makedirs(empty, exist_ok=True)
+        result, where = self.gate(p, PATH=empty)
+        words = _refusal_words(self, result.returncode, result.stdout, where)
+        self.assertIn("PATH", words, f"the refusal names the missing toolchain; {where}")
+        self.assertNotIn("no go module", words, f"not the module refusal; {where}")
+        _assert_recorded_nothing(self, p.posts(), where)
+
+    def test_the_gate_refused_for_want_of_a_module_posts_nothing(self):
+        p = GoProject(self, fixture=None)
+        result, where = self.gate(p, GO_SHIM_VERSION="go1.24.0", GO_SHIM_FAKE_ONLY="1")
+        words = _refusal_words(self, result.returncode, result.stdout, where)
+        self.assertIn("no go module was found", words,
+                      f"the refusal names the missing module; {where}")
+        self.assertEqual(p.test_calls(), [], f"no `go test` runs; {where}")
+        _assert_recorded_nothing(self, p.posts(), where)
+
+
+class AnEdaGateRefusedBehindTheMarkRecordsNothingTest(unittest.TestCase):
+    """eda's gate, with `--agent`, refused by `_gate_entries_setting` for its
+    other causes, each on the eda suites' own harness and fixtures: a
+    pytest probe that outlasts its timeout (run in-process, the timeout
+    patched short); a `crucible_gate` stating another API version, and one
+    with no `perfboard` module; and a board that takes no `crucible-events`
+    stream, for a gate script and for a deck."""
+
+    maxDiff = 8000
+
+    @classmethod
+    def setUpClass(cls):
+        cls.stub = stub_gate_python(cls)
+        cls.perfboardless = perfboardless_gate_python(cls)
+        cls.gate = gate_python(
+            cls, build_gate_wheel(scratch(cls, "eda-refused-gate-wheel-")))
+
+    def gate_script_project(self, board=None):
+        """A copy declaring one `eda-gate` entry, whose script says it ran."""
+        if board is not None:
+            self.addCleanup(board.close)
+        project = EdaProject(self, board=board)
+        project.declare_only_the_board()
+        project.write(gate_scripts.MARKED_SCRIPT, gate_scripts.MARKED_GATE)
+        project.declare(gate_scripts.gate_entry("integration/net", gate_scripts.MARKED_SCRIPT))
+        return project
+
+    def assert_script_never_ran(self, project, where):
+        self.assertFalse(
+            Path(project.path(gate_scripts.MARKED_SCRIPT)).parent.joinpath(
+                gate_scripts.RAN_MARKER).exists(),
+            f"the gate script never ran; {where}")
+
+    def test_a_gate_whose_pytest_probe_outlasts_its_timeout_posts_nothing(self):
+        project = EdaProject(self)
+        root = scratch(self, "eda-gate-slow-python-")
+        slow = os.path.join(root, "slow-python")
+        Path(slow).write_text(f"#!/bin/sh\nexec sleep {eda_interpreter.SLOW_STUB_SLEEP_S}\n")
+        os.chmod(slow, 0o700)
+        client = load_client(EDA_CLIENT.name)
+        run_module = client._axi()._RUN
+        out, err = io.StringIO(), io.StringIO()
+        argv = [str(EDA_CLIENT), GATE, "--agent", EDA_AGENT, "--project-dir", project.dir,
+                "--python", slow]
+        with mock.patch.object(run_module, "PYTEST_PROBE_TIMEOUT_S",
+                               eda_interpreter.PATCHED_PROBE_TIMEOUT_S), \
+                mock.patch.object(sys, "argv", argv), \
+                mock.patch.dict(os.environ, project.env(), clear=True), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = client.main()
+            except SystemExit as stop:
+                code = stop.code if isinstance(stop.code, int) else 1
+        out, err = out.getvalue(), err.getvalue()
+        where = f"posts={project.posts()!r}; exit={code} stdout={out!r} stderr={err[-2000:]!r}"
+        words = _refusal_words(self, code, out, where)
+        self.assertIn(slow, words, f"the refusal names the interpreter; {where}")
+        self.assertIn(str(eda_interpreter.PATCHED_PROBE_TIMEOUT_S), words,
+                      f"the refusal names the probe's timeout; {where}")
+        _assert_recorded_nothing(self, project.posts(), where)
+
+    def test_a_gate_whose_crucible_gate_states_another_api_version_posts_nothing(self):
+        project = self.gate_script_project()
+        result = project.drive(GATE, python=self.stub)
+        where = f"posts={project.posts()!r}; {diagnostics(result)}"
+        words = _refusal_words(self, result.returncode, result.stdout, where)
+        self.assertIn("crucible_gate", words, f"the refusal names crucible_gate; {where}")
+        self.assert_script_never_ran(project, where)
+        _assert_recorded_nothing(self, project.posts(), where)
+
+    def test_a_gate_whose_crucible_gate_has_no_perfboard_module_posts_nothing(self):
+        project = EdaProject(self)
+        project.declare_only_the_board()
+        perfboard_layout.lay_down(project)
+        project.declare(perfboard_layout.perfboard_entry())
+        result = project.drive(GATE, python=self.perfboardless)
+        where = f"posts={project.posts()!r}; {diagnostics(result)}"
+        words = _refusal_words(self, result.returncode, result.stdout, where)
+        self.assertIn("crucible_gate.perfboard", words,
+                      f"the refusal names crucible_gate.perfboard; {where}")
+        _assert_recorded_nothing(self, project.posts(), where)
+
+    def test_a_gate_whose_board_takes_no_gate_stream_posts_nothing(self):
+        project = self.gate_script_project(board=RecordingBoard(stream_codec=False))
+        result = project.drive(GATE, python=self.gate)
+        where = f"posts={project.posts()!r}; {diagnostics(result)}"
+        words = _refusal_words(self, result.returncode, result.stdout, where)
+        self.assertIn(gate_scripts.STREAM_CODEC, words, f"the refusal names the codec; {where}")
+        self.assert_script_never_ran(project, where)
+        _assert_recorded_nothing(self, project.posts(), where)
+
+    def test_a_gate_whose_board_takes_no_deck_stream_posts_nothing(self):
+        deck = deck_health._DeckProject(
+            self, f"{deck_health.sim_trait()}\n{deck_health.deck_table()}",
+            board=RecordingBoard(stream_codec=False))
+        drive = deck.drive(GATE)
+        where = drive.diag()
+        words = _refusal_words(self, drive.result.returncode, drive.result.stdout, where)
+        self.assertIn(deck_health.STREAM_CODEC, words, f"the refusal names the codec; {where}")
+        self.assertEqual(drive.calls, [], f"ngspice never runs; {where}")
+        _assert_recorded_nothing(self, drive.posts, where)
 
 
 if __name__ == "__main__":
