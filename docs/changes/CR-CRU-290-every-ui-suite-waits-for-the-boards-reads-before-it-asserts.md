@@ -78,8 +78,13 @@ No suite relies on a read that is meant to stay pending.
 - **AC3 — normal speed:** with the setting unset, the 18 suites pass as on develop (189 tests or more), and the bun
   unit and integration tiers stay green.
 - **AC4 — the deadline names itself:** a `settleReads` whose reads do not settle by its deadline fails with an error
-  naming the wait. A unit test proves it, with a stub read that never answers.
-- **AC5 — the setting is inert when unset:** with the setting unset, no read is delayed. A unit test proves it.
+  naming the wait. A test in the integration tier proves it, with a stub read that never answers.
+- **AC5 — the setting is inert when unset:** with the setting unset, no read is delayed. A test in the integration
+  tier proves it.
+- *Amended before GREEN (2026-12-04, user ruling):* AC4 and AC5 said "a unit test". Both tests mount the UI in
+  happy-dom, which arms a real 1 ms timer whenever it builds or tears down a window, and the unit tier's hermetic
+  check fails any timer above 0 ms. As the project already records, a happy-dom mount is integration, so the tests
+  live in `tests/integration/`.
 - **AC6 — no test lost its assertion:** each suite's test names and count are unchanged, apart from any test AC4 or AC5
   add. VERIFY compares the suites' assertions with develop's; they must say what they said before.
 
