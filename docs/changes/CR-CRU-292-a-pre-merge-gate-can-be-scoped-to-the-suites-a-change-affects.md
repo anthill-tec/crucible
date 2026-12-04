@@ -48,8 +48,13 @@ Crucible offers the API, and runs the full gate unless asked.
   - **`suites`:** maps each declared suite name to the path globs that affect it. A suite is selected when any changed
     path matches one of its globs.
   - **`full`:** path globs that force the full gate when any changed path matches.
+  - **`ignore`:** path globs for paths that affect no suite (for example `docs/**`, `*.md`). A changed path they
+    match neither selects a suite nor forces the full gate.
   - **`base`:** the git ref the change is measured from, by default `develop`. The changed paths are those between
-    the merge base of `base` and `HEAD`, plus the working tree.
+    the merge base of `base` and `HEAD`, plus the working tree (staged and unstaged), plus untracked files git does
+    not ignore.
+  - *Amended before GREEN (2026-12-04, user rulings): `ignore` added; untracked files count; a changed path that
+    matches no suite and no `ignore` glob forces the full gate.*
 - The table is validated like the other declarations. A suite name the project does not declare, a malformed glob or
   an unknown key is refused, naming the table and the entry.
 - The shipped declaration schema documents the table (CR-CRU-238).
@@ -60,8 +65,9 @@ Crucible offers the API, and runs the full gate unless asked.
   as today. `--suites` keeps working; `--scope` and `--suites` together are refused.
 - **What a scoped gate runs:** only the selected suites. A selected suite of the invoking stack runs on its own (its
   declared target), not as the stack's whole regression, and unselected own-stack suites do not run.
-- **When it runs in full instead:** when a `full` glob matches, or the change touches no mapped path. The envelope
-  then says it ran in full, and why.
+- **When it runs in full instead:** when a `full` glob matches; when any changed path matches no suite and no
+  `ignore` glob, so nothing changed goes untested; or when the change has no path outside `ignore`. The envelope
+  then says it ran in full, and why, naming the unmapped paths.
 - **When it is refused:** `--scope` with no `[gate.scope]` table is refused before anything runs or posts, naming
   the table.
 - **What the envelope states:**
@@ -95,8 +101,13 @@ Crucible offers the API, and runs the full gate unless asked.
   alone, on every client.
   - An own-stack suite runs on its own, and an unselected own-stack suite does not run.
   - Each run is filed as its suite.
-- **AC3 — full triggers:** with `--scope`, a change matching a `full` glob, or no mapped path, runs the full gate, and
-  the envelope and milestone name the reason.
+- **AC3 — full triggers:** with `--scope`, these run the full gate, and the envelope and milestone name the reason
+  (and the unmapped paths):
+  - a change matching a `full` glob;
+  - a change with any path that matches no suite and no `ignore` glob;
+  - a change with no path outside `ignore`.
+- **AC3a — what counts as changed:** untracked files git does not ignore count as changed paths, and paths matching
+  `ignore` alone select nothing.
 - **AC4 — the envelope and milestone state the scope:** the fields in §S2 are present and correct on scoped and full
   gates.
 - **AC5 — a full gate reports what it would have scoped:** with a map declared, a full gate states `wouldScope`,
@@ -119,6 +130,8 @@ Crucible offers the API, and runs the full gate unless asked.
 - e2e, which stays out of the per-CR gate.
 - eda and arduino scoping beyond the generic map.
 - A DDD restructuring.
+- Advice: the envelope states facts (the selection and its reasons) and carries no advice on when or how to scope.
+  That belongs to the orchestrator's rules (Model B). *Amended before GREEN (2026-12-04, user ruling).*
 
 ## Estimated size
 
