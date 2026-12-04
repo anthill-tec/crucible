@@ -1,6 +1,6 @@
 # CR-CRU-292 — a pre-merge gate can be scoped to the suites a change affects
 
-**Status:** PENDING · filed 2026-12-04 on the user's rulings (gap analysis
+**Status:** COMPLETED (shipped 2026-12-05 on develop) · filed 2026-12-04 on the user's rulings (gap analysis
 `test-reports/work/reports/scoped-gate-gap-report.md`; design note
 `docs/research/DN-module-boundaries-and-scoped-testing.md`)
 **Type:** feature
@@ -148,3 +148,43 @@ Crucible offers the API, and runs the full gate unless asked.
 ## Estimated size
 
 8 points.
+
+## Close-out (2026-12-05)
+
+Plan 305.
+
+- **Gap analysis:** done by the orchestrator (`test-reports/work/reports/scoped-gate-gap-report.md`). It replayed 45
+  wave 8–9 CRs on a stack-level map: median saving 0%, mean 13%. That shows the feature must let a project declare
+  suites finer than a tier. Rulings R1 (c), R2 (Crucible offers the API, full by default, `wouldScope` as evidence),
+  R3 (a), R4 (a), and the split into this CR and CR-CRU-293.
+- **Cycle 1151, the map:**
+  - RED `5ecab655`, then RED2 `fae07002` after the amendment `440207f3` (`ignore`; untracked files count; an
+    unmapped path forces full; facts, never advice).
+  - GREEN stopped because the new `_crucible_scope.py` broke tests that pin the fleet file list. The orchestrator
+    ruled to keep the module. GREEN2 committed `8583f602` (fleet lists) and `cebe5541`.
+- **Cycle 1152, `--scope`:**
+  - RED stopped on unnamed fields; the user named `scopeSelection` / `wouldScope` (`6e3f456c`). RED2 committed
+    `8604eaba`.
+  - The board half was added on the user's ruling (`ef16f5c7`, `87cd2a96`): RED-BUN `83e67b43`, GREEN-BUN
+    `f628afd3`.
+  - GREEN `a97eb3b2` and `e985cba3` covered bun and rust. RED3 `dad47cdd` extended the tests to Maven, arduino, go
+    and eda, and found a go crash. GREEN3 `3dee1c62` fixed both.
+- **Cycle 1153, python's declared suites:**
+  - RED `26233ffe`.
+  - GREEN and GREEN2 stopped on two older tests that pinned python as unlabelled and suite-less; the orchestrator
+    ruled.
+  - GREEN3 committed `13fbe158`, `ea177c00` and `28f2d856`.
+- **Cycle 1154, VERIFY:** APPROVE, AC1–AC9 met, and a real scoped gate ran end to end. The user picked every finding
+  and ruled S1 (a release gate is never scoped) and S3 (unmapped paths still listed). Amended after VERIFY in
+  `4ce8694b`.
+- **Cycle 1155, FIX:**
+  - tests `85d3c704`, including the removal of 20 guard tests this CR had added;
+  - fix `8904540e`;
+  - CHANGELOG `33349ccb`.
+- **Pre-merge gate (cycle 1155):** 17,853 passed and 0 failed, in 30m26s (bun 5,463, python unit 4,560, python
+  integration 7,830).
+- **Reported, not changed:**
+  - The board dropped the orchestrator three times during long agent runs. That gap is recorded for the user.
+  - The pins this CR only edited (the fleet file lists, a reader list, a location row, `UNLABELLED_CLIENTS`) go to
+    the test-review chore.
+  - `_crucible_axi.py` is about 9,350 lines, against a 9,120 ceiling.
