@@ -2010,7 +2010,8 @@ def cmd_pre_merge_gate(args):
     # anything else.
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
-        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)))
+        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
+        project_dir=lambda: _resolve_project_dir(args.project_dir))
     project_dir = _resolve_project_dir(args.project_dir)
     # A package dir that cannot be run in is refused before the board is asked
     # anything.
@@ -2100,8 +2101,9 @@ def cmd_pre_merge_gate(args):
         whole_suite_alone=lambda: cmd_regression(
             _gate_regression_args(args), verb="pre-merge-gate",
             script=marked, name_unfiled=True),
-        # A suite of another framework runs here, by its own script, filed
-        # under the tier its name names, and measures no coverage.
+        # A suite of another framework, or one a gate scoped by its change
+        # selected, runs here, by its own script, filed under the tier its
+        # name names, and measures no coverage.
         run_suite=lambda suite: cmd_regression(
             argparse.Namespace(**{**vars(_gate_regression_args(args)),
                                   "coverage": False}),

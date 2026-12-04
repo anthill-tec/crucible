@@ -670,9 +670,7 @@ _TARGETS_REFUSED_FIELDS = ("junit", "console", "coverage")
 #: The frameworks other stacks declare in the same `[targets.*]` table: an
 #: entry naming one is another stack's, skipped rather than refused. An entry
 #: with no framework is still the rust entry.
-_OTHER_STACKS_FRAMEWORKS = ("arduino-native", "surefire", "unittest", "pytest",
-                            "bun-test", "vitest", "playwright", "playwright-bdd",
-                            "go-test", "eda-pytest", "eda-gate", "eda-perfboard")
+_OTHER_STACKS_FRAMEWORKS = _axi().other_stacks_frameworks("rust")
 
 
 def _nextest_refusal(args, verb, project_dir, profile, coverage=False, gate=False):
@@ -2383,7 +2381,8 @@ def cmd_pre_merge_gate(args):
     # anything else.
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
-        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)))
+        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
+        project_dir=lambda: _resolve_project_dir(args.project_dir))
     project_dir = _resolve_project_dir(args.project_dir)
     # The gate files from its first step on (lint files a lint result), so an
     # unattributed gate is refused before that step.
@@ -2442,8 +2441,27 @@ def cmd_pre_merge_gate(args):
         # unreported when it was not filed (the composition names it itself).
         whole_suite_alone=lambda: cmd_workspace_regression(
             ws_args, verb="pre-merge-gate", name_unfiled=True),
+        # A profile a gate scoped by its change selected runs on its own, as
+        # its tier verb runs it: `cargo nextest run -P <profile>`, filed under
+        # its tier, without coverage.
+        run_suite=lambda suite: _run_declared_nextest_profile(
+            _gate_suite_args(args), suite.tier, suite.target),
         context=_axi_context(project_dir, agent_id=args.agent),
         crucible_url=_base_url)
+
+
+def _gate_suite_args(args):
+    """The arguments one declared profile's run takes inside the gate: the
+    gate's agent, cycle, release, reports and checked board health, over the
+    whole workspace, with no narrowing of its own."""
+    return argparse.Namespace(
+        project_dir=args.project_dir, agent=args.agent, crate=None,
+        features=None, filter=None, test=None, no_fail_fast=False, log=None,
+        profile=None, reports=getattr(args, "reports", None),
+        nextest_health=getattr(args, "nextest_health", None),
+        cycle=getattr(args, "cycle", None),
+        release=getattr(args, "release", None),
+        hermetic=bool(getattr(args, "hermetic", False)))
 
 
 def cmd_docker_e2e_gate(args):

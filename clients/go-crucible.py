@@ -709,7 +709,8 @@ def cmd_pre_merge_gate(args):
     anything else."""
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
-        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)))
+        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
+        project_dir=lambda: _resolve_project_dir(args.project_dir))
     verb = "pre-merge-gate"
     found = _gate_modules(verb, args)
     if isinstance(found, int):
@@ -735,11 +736,18 @@ def cmd_pre_merge_gate(args):
         return _gated_go_run(verb, args, project_dir, agent, modules,
                              tier="regression")
 
+    def run_suite(suite):
+        # `untagged` names no tier: a gate scoped by its change that selected
+        # it runs the untagged whole run; a declared tier runs as its verb.
+        if suite.tier is None:
+            return whole_suite()
+        return _axi().declared_tier_run(
+            suite.tier, (), _TIER_DECLARATION_SURFACE)(args)
+
     return _axi().gate_regression(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, verb=verb,
         whole_suite=whole_suite, whole_suite_alone=whole_suite, dispatch=None,
-        run_suite=lambda suite: _axi().declared_tier_run(
-            suite.tier, (), _TIER_DECLARATION_SURFACE)(args),
+        run_suite=run_suite,
         whole_framework=GO_TEST_CODEC,
         context=_axi_context(project_dir, agent_id=agent),
         crucible_url=_base_url)

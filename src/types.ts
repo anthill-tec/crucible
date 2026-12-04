@@ -411,6 +411,13 @@ export interface RunEvent {
   scope?: GateScope;
   suites?: GateSuiteEntry[];
   /**
+   * A `pre-merge-gate` milestone's scope selection: what a gate asked to
+   * scope itself selected (`scopeSelection`), and what a full gate would have
+   * selected (`wouldScope`). ABSENT when the gate did not post them.
+   */
+  scopeSelection?: GateScopeSelection;
+  wouldScope?: GateScopeSelection;
+  /**
    * A `cr-merged` milestone's record that the CR closed over a gate that was
    * not green, and the reason its closer gave. ABSENT on an ordinary close.
    */
@@ -560,6 +567,25 @@ export interface GateMilestoneFields {
   scope?: GateScope;
   /** Present only when the gate posted it; never an empty list. */
   suites?: GateSuiteEntry[];
+  /** Present only when the gate posted it. */
+  scopeSelection?: GateScopeSelection;
+  /** Present only when the gate posted it. */
+  wouldScope?: GateScopeSelection;
+}
+
+/**
+ * The suites a gate's scope map selects for a change, and why: `reason` is
+ * null when the gate ran scoped, else why it ran in full; `suites` maps each
+ * selected suite to the globs that selected it.
+ */
+export interface GateScopeSelection {
+  scope: GateScope;
+  reason: "full-glob" | "unmapped" | null;
+  base: string;
+  changedPaths: number;
+  suites: Record<string, string[]>;
+  full: string[];
+  unmapped: string[];
 }
 
 /** Whether a gate ran every declared suite or only the ones it was named. */

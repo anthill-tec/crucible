@@ -418,9 +418,7 @@ _TARGETS_STREAM = {"codec": _STREAM_CODEC, "path": "env:CRUCIBLE_STREAM"}
 _TARGETS_REFUSED_FIELDS = ("junit", "console", "coverage")
 #: The frameworks other stacks declare in the same `[targets.*]` table: an
 #: entry naming one is another stack's, skipped rather than refused.
-_OTHER_STACKS_FRAMEWORKS = ("nextest", "surefire", "unittest", "pytest",
-                            "bun-test", "vitest", "playwright", "playwright-bdd",
-                            "go-test", "eda-pytest", "eda-gate", "eda-perfboard")
+_OTHER_STACKS_FRAMEWORKS = _axi().other_stacks_frameworks("arduino")
 #: The stream file `make` is handed in CRUCIBLE_STREAM, in the run's own
 #: reports dir, and how long the relay may take to finish once `make` exited
 #: and once a signal interrupted the run.
@@ -1404,7 +1402,8 @@ def cmd_pre_merge_gate(args):
     _check_stream_declaration(args, "junit", True)
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
-        project_key=lambda: _project_key(_project_dir(args)))
+        project_key=lambda: _project_key(_project_dir(args)),
+        project_dir=lambda: _project_dir(args))
     pd = _project_dir(args)
     # The gate files from its first step on (a failing compile files a compile
     # result), so an unattributed gate is refused before that step.
@@ -1477,8 +1476,26 @@ def cmd_pre_merge_gate(args):
         # unreported when it was not filed (the composition names it itself).
         whole_suite_alone=lambda: _run_native_tests(
             reg_args, "pre-merge-gate", "regression", True, name_unfiled=True),
+        # A target a gate scoped by its change selected runs on its own, as
+        # its tier verb runs it: `make junit-<tier>`, filed under its tier,
+        # without coverage.
+        run_suite=lambda suite: _run_declared_make_target(
+            _gate_suite_args(args), suite.tier, suite.target),
         context=_axi_context(pd, agent_id=args.agent),
         crucible_url=_base_url)
+
+
+def _gate_suite_args(args):
+    """The arguments one declared target's run takes inside the gate: the
+    gate's agent, cycle, release and native directory, with no narrowing and
+    no coverage. The target's own `[targets.*]` entry is checked by its run."""
+    return argparse.Namespace(
+        agent=args.agent, project_dir=args.project_dir,
+        dir=getattr(args, "dir", None), coverage=False,
+        cycle=getattr(args, "cycle", None),
+        release=getattr(args, "release", None),
+        # The gate's own suite runs hermetically when the gate was asked to.
+        hermetic=bool(getattr(args, "hermetic", False)))
 
 
 # ── CR-CRU-030 §S4/§S6/§S7/§S8 — plan / cycle / status / gate verbs ──────────

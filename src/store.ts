@@ -38,6 +38,7 @@ import type {
   GateDecision,
   GateDecisionAction,
   GateMilestoneFields,
+  GateScopeSelection,
   GateSuiteEntry,
   LeakRecord,
   LivenessConfig,
@@ -4988,7 +4989,7 @@ export class Store {
       repairProvenance?: boolean;
       /**
        * A `pre-merge-gate` milestone's verdict, counts and failing tests, and
-       * the gate's scope and suites when it posted them.
+       * the gate's scope, suites and scope selections when it posted them.
        */
       gate?: GateMilestoneFields;
       /** A `cr-merged` milestone's reason for closing over a gate that was not green. */
@@ -5149,6 +5150,8 @@ export class Store {
             ...(gate.failingTests !== undefined ? { failingTests: gate.failingTests } : {}),
             ...(gate.scope !== undefined ? { scope: gate.scope } : {}),
             ...(gate.suites !== undefined ? { suites: gate.suites } : {}),
+            ...(gate.scopeSelection !== undefined ? { scopeSelection: gate.scopeSelection } : {}),
+            ...(gate.wouldScope !== undefined ? { wouldScope: gate.wouldScope } : {}),
           }
         : {}),
       ...(acceptedFailingGateReason !== undefined ? { acceptedFailingGateReason } : {}),
@@ -6620,6 +6623,8 @@ export class Store {
       ...(event.failingTests !== undefined ? { failingTests: event.failingTests } : {}),
       ...(event.scope !== undefined ? { scope: event.scope } : {}),
       ...(event.suites !== undefined ? { suites: event.suites } : {}),
+      ...(event.scopeSelection !== undefined ? { scopeSelection: event.scopeSelection } : {}),
+      ...(event.wouldScope !== undefined ? { wouldScope: event.wouldScope } : {}),
       ...(event.acceptedFailingGateReason !== undefined
         ? { acceptedFailingGateReason: event.acceptedFailingGateReason }
         : {}),
@@ -6962,6 +6967,13 @@ export class Store {
       // whose gate did not post them.
       ...(payload.scope === "full" || payload.scope === "scoped" ? { scope: payload.scope } : {}),
       ...(Array.isArray(payload.suites) ? { suites: payload.suites as GateSuiteEntry[] } : {}),
+      // A gate's scope selections, from the same blob; ABSENT when not posted.
+      ...(isPlainObject(payload.scopeSelection)
+        ? { scopeSelection: payload.scopeSelection as unknown as GateScopeSelection }
+        : {}),
+      ...(isPlainObject(payload.wouldScope)
+        ? { wouldScope: payload.wouldScope as unknown as GateScopeSelection }
+        : {}),
       ...(typeof payload.acceptedFailingGateReason === "string"
         ? { acceptedFailingGateReason: payload.acceptedFailingGateReason }
         : {}),

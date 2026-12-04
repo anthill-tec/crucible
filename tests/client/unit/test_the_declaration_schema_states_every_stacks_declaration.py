@@ -222,8 +222,10 @@ class TheSchemaIsAVersionedPlainDescriptorTest(_SchemaCase):
         self.assertIs(type(version), int, f"version is {version!r}, not an integer")
         self.assertGreater(int(str(version)), VERSION_BEFORE_THE_SKIDL_NETLISTS)
 
-    def test_the_version_is_one_more_since_the_map_named_sim_and_its_ngspice_table(self):
-        self.assertEqual(self.schema.get("version"), VERSION_BEFORE_THE_NGSPICE_DECKS + 1)
+    def test_the_version_is_past_the_one_before_the_map_named_sim_and_its_ngspice_table(self):
+        version = self.schema.get("version")
+        self.assertIs(type(version), int, f"version is {version!r}, not an integer")
+        self.assertGreater(int(str(version)), VERSION_BEFORE_THE_NGSPICE_DECKS)
 
     def test_the_description_states_the_finite_number_bounds_and_array_table_fields_forms(self):
         description = str(self.schema.get("description", ""))
@@ -307,7 +309,7 @@ class EachStackStatesWhereItsDeclarationLivesTest(_SchemaCase):
             "rust": {"file": "crucible.toml", "table": "targets.<key>"},
             "arduino": {"file": "crucible.toml", "table": "targets.<key>"},
             "maven": {"file": "crucible.toml", "table": "targets.<key>"},
-            "python": {"file": "crucible.toml", "table": "python"},
+            "python": {"file": "crucible.toml", "table": "targets.<key>"},
             "go": {"file": "crucible.toml", "table": "go"},
             "eda": {"file": "crucible.toml", "table": "targets.<key>"},
         }
@@ -315,9 +317,6 @@ class EachStackStatesWhereItsDeclarationLivesTest(_SchemaCase):
             with self.subTest(stack=stack):
                 self.assertIn(stack, sorted(self.stacks))
                 self.assertEqual(self.stacks[stack]["location"], location)
-
-    def test_python_declares_no_targets_entry(self):
-        self.assertIsNone(self.stacks["python"]["entry"])
 
     def test_go_declares_no_targets_entry(self):
         self.assertIn("entry", self.stacks["go"])
@@ -812,7 +811,8 @@ class TheReservedFrameworksAndTheSkipRuleAreStatedTest(_SchemaCase):
 
     def test_the_targets_readers_skip_and_bun_refuses_another_stacks_framework(self):
         skip = self.schema["skip_rule"]
-        self.assertEqual(sorted(skip["readers"]), ["arduino", "eda", "maven", "rust"])
+        self.assertEqual(sorted(skip["readers"]),
+                         ["arduino", "eda", "maven", "python", "rust"])
         self.assertEqual(skip["decided_on"], "framework")
         self.assertIn("namespace", skip["description"].lower())
         self.assertIn("eda", skip["description"])

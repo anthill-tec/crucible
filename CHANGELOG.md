@@ -36,6 +36,36 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Added
 
+- **A pre-merge gate can be scoped to the suites a change affects.** A project may declare a `[gate.scope]` table in
+  its `crucible.toml`: `suites` maps each declared suite name to the path globs that affect it, `full` lists globs
+  that force the full gate, `ignore` lists globs of paths that affect no suite (`docs/**`, `**/*.md`), and `base` is
+  the git ref a change is measured from (default `develop`). Globs are git-style and anchored at the repository root:
+  `*.md` matches top-level files only, and `**/*.md` every markdown file. An absolute glob (`/src/**`) or one ending
+  in `/` (`docs/`) could never match a path, and is refused as malformed, naming it. A `full` glob wins over
+  `ignore`. A change is every path between the merge base of `base` and `HEAD`, the working tree (staged and unstaged) and the
+  untracked files git does not ignore. Every client's `pre-merge-gate` takes `--scope`: the gate then runs only the
+  suites the change selects, an own-stack suite on its own as its declared target rather than the stack's whole
+  suite (bun `bun run <script>`, rust `cargo nextest run -P <profile>`, Maven `mvn` with its tier profile, arduino
+  `make <target>`, go `go test -tags <tier>`, eda pytest over the entry's paths, python a unittest or pytest run from
+  the entry's `start_dir`), filed under its own tier and without coverage, and records itself as `scope: scoped`. A changed path matching a `full` glob, a changed path that matches no suite and
+  no `ignore` glob, or a change with no path outside `ignore` runs the full gate instead. A `--scope` gate's envelope
+  and milestone carry `scopeSelection`, `{scope, reason, base, changedPaths, suites, full, unmapped}`: `reason` is
+  `full-glob`, `unmapped` or null when scoped, `changedPaths` the count of changed paths, `suites` each selected
+  suite with the globs that selected it, `full` the matched `full` globs and `unmapped` the unmapped paths, which a
+  `full-glob` answer lists too. `--scope` is refused before anything runs or posts beside `--suites` or `--release`
+  (a release gate runs in full), with no `[gate.scope]` table, with an invalid one, with a map naming a suite the
+  project does not declare or declares excluded, on a board whose `/api/health` does not state that it records a
+  gate's scope, and when git cannot be run. Without `--scope` the gate runs in full exactly as before; when the
+  project declares the table it also carries `wouldScope`, the same object `--scope` would have stated, and no
+  `scopeSelection`. When the change cannot be measured (git cannot be run, say), it states no `wouldScope` and says
+  why on stderr. The board stores both on the gate milestone and
+  names them in `/api/health`'s `milestones.gate`. A python project now declares its suites, one
+  `[targets."<tier>"]` or `[targets."<tier>/<label>"]` entry each, naming `framework = "unittest"` or `"pytest"`, a
+  `start_dir` and optionally a `pattern`. Its `pre-merge-gate` composes them, each run alone under its own runner and
+  its key's tier, `e2e` excluded, and `--suites` and `--scope` select among them. A python project that declares none
+  keeps its one whole-suite gate. An entry with no `start_dir`, a `start_dir` that is a file, a blank `pattern`, a
+  framework no stack runs or a key that is no `<tier>[/<label>]` is refused before anything runs, naming the entry;
+  an entry naming another stack's framework, or none, is skipped.
 - **A gate script reports each check through the new `crucible-gate` package.** `crucible-gate` (import name
   `crucible_gate`) is a stdlib-only package for Python 3.12 and later. It exports `API_VERSION` (`1`), `__version__`,
   `check(name, ok, detail=None, *, suite=None, steps=None)` and `skip(name, reason)`; each `steps` item is
@@ -508,6 +538,12 @@ The stack declaration schema:
   file (`{"list": {"min": 1, "items": {"path": {"is": "file", "suffix": ".net"}}}}`), and each `perfboard` board
   gains `netlist`, not required, an existing `.net` file (`{"path": {"is": "file", "suffix": ".net"}}`). The
   `eda-pytest` and `eda-gate` `when` rules add `netlist` to the board fields they refuse.
+- **Version 13 adds `[gate.scope]` and python's `[targets]` entry.** The schema documents the project's gate scope
+  map: `suites` (suite names to lists of path globs), `full` and `ignore` (lists of path globs) and `base` (a git
+  ref, default `develop`), each optional. An unknown key, a field of the wrong shape or a blank glob is refused,
+  naming the table and the entry. The `python` stack's entry is now a
+  `[targets."<tier>[/<label>]"]` table (`location` `targets.<key>`) with `framework` (`unittest` or `pytest`,
+  required), `start_dir` (a directory, required) and `pattern` (optional), and `skip_rule.readers` names `python`.
 
 For the rust, arduino and maven stacks (`crucible.toml`):
 

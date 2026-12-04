@@ -420,11 +420,6 @@ _ERC_CLEAN_LINE = re.compile(
 # The file a venv's root holds: an interpreter whose directory's parent holds
 # it sits in a venv, and that directory comes first on every child's PATH.
 _VENV_MARKER = "pyvenv.cfg"
-# The frameworks other stacks reserve in the same `[targets.*]` table: an
-# entry naming one is another stack's, skipped rather than refused.
-_OTHER_STACKS_FRAMEWORKS = ("nextest", "surefire", "unittest", "pytest",
-                            "bun-test", "vitest", "playwright", "playwright-bdd",
-                            "go-test", "arduino-native")
 # What separates an entry path from the pytest node id it names.
 _NODE_ID_SEPARATOR = "::"
 # The environment every child that runs project code gets: no display, and
@@ -550,6 +545,9 @@ def _axi():
 
 
 _AXI_UNSET = _axi().AXI_UNSET
+# The frameworks other stacks reserve in the same `[targets.*]` table: an
+# entry naming one is another stack's, skipped rather than refused.
+_OTHER_STACKS_FRAMEWORKS = _axi().other_stacks_frameworks("eda")
 
 
 def _axi_context(project_dir, agent_id=None, cr=None, cycle_id=_AXI_UNSET):
@@ -2955,7 +2953,8 @@ def cmd_pre_merge_gate(args):
     stage and no entry is refused, recording nothing."""
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
-        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)))
+        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
+        project_dir=lambda: _resolve_project_dir(args.project_dir))
     verb = "pre-merge-gate"
     agent = _agent_id(args)
     project_dir = _resolve_project_dir(args.project_dir)

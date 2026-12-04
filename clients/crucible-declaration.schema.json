@@ -1,6 +1,6 @@
 {
-  "version": 12,
-  "description": "Crucible's stack declaration: how each stack declares how its tests run. A plain JSON descriptor, readable with any runtime's standard library; it is not a JSON Schema and no JSON Schema validator reads it. Under each stack: `location` names the file and table its declaration lives in; `entry` describes one declared target (null where the stack reads no target entry); `fields` lists each field with the `values` it may take, its `default` and whether it is `required`. A `values` is a list of the exact values, a {\"pattern\": [...]} of templates in which <NAME> stands for any non-blank name, a {\"board-listed\": \"codecs.<kind>\"} codec name the board must list at run time, a {\"path\": {\"holds\": \"<file>\"}} directory that must hold that file, a {\"list\": {\"min\": <n>, \"items\": <values>}} list of at least `min` items each of the `items` form, a {\"path\": {\"exists\": true, \"node_id\": \"::\"}} path, relative to the project dir or absolute, that `exists`, optionally followed by the `node_id` separator and a node id, where the part before it must exist, a {\"path\": {\"is\": \"executable\"}} path, relative to the project dir or absolute, naming an `executable` file, a {\"path\": {\"is\": \"file\", \"suffix\": \".py\"}} path, relative to the project dir or absolute, naming an existing file whose name ends with the `suffix`, a {\"path\": {\"is\": \"directory\", \"exists\": \"optional\"}} path, relative to the project dir or absolute, naming a `directory` that may not exist yet (its existence is `optional`), a {\"number\": {\"above\": 0}} `number`, an integer or a float and never a boolean, greater than `above`, a {\"number\": {\"finite\": true}} `number` that is `finite` (never NaN or an infinity) and of any sign, an integer or a float and never a boolean, a {\"bounds\": {\"keys\": [\"min\", \"max\"], \"items\": <values>}} `bounds` table holding at least one of its two `keys` and no other key, each value of the `items` form and, both present, the first at most the second, a {\"mapping\": {\"names\": \"<pattern>\", \"reserved\": [...], \"distinct\": \"lowercased\", \"values\": {\"bounds\": ...}}} `mapping` of names to bounds tables, each name matching the pattern in full, none of them a `reserved` name in any case, and, with `distinct`: `lowercased`, no two of them equal once lowercased, or a {\"mapping\": {\"names\": \"<pattern>\", \"protected\": [...], \"values\": \"string\"}} `mapping`, a table of names to values, each of its `names` matching the pattern in full and none of them `protected` (a protected entry ending in * protects every name it prefixes), each value a `string` read literally (no ~, no $VAR, never resolved against the project dir; an empty string is a value); an `env` that is not a table, a name off the pattern or protected, and a value that is not a string are refused naming the table, the field and the name. A `key` may carry `tiers`, the allowed first segment, and `label`: \"non-empty\", meaning the /<label> part, when present, is non-empty. An entry's `frameworkless`: \"skipped\" means the reader skips an entry with no framework; an entry that omits it reads such an entry as rust's. `requires` names a field that must be present (true) or must hold one of the listed values; `excludes` names the fields that may not appear beside it; `when` is a rule for one value, and may carry `requires`, `excludes` (listed fields that may not appear when the field holds that value) and `refused` (unlisted fields that may not appear when it does). An `open` entry accepts fields it does not list; `refused` names the fields it never accepts. A `stack_table` may be `closed`: it refuses a key it does not list, naming the keys it accepts (its fields, then its tables). Its `tables` are its sub-tables, each written [<table>.<name>] in the file, and each either a capability `map` ({<capability>: [<tool>, ...]}: its keys are the only capabilities, and each value one of that capability's tools; an unknown capability or tool is refused naming the vocabulary, each capability followed by its tools in brackets) or a table with its own `fields`. A sub-table with `array` (\"boards\") is an array of tables: written [[<table>.<name>.<array>]] once per element, each element holding the sub-table's `fields`; `closed` closes each element, and the table is declared empty when it holds no element. An element's field whose values are a `mapping` is written as the element's own sub-table, [<table>.<name>.<array>.<field>], just below it. An array sub-table's `table_fields` are the fields the sub-table itself holds beside its array, written in [<table>.<name>]; a `closed` array sub-table accepts its array and its `table_fields`, and refuses any other key naming them. A sub-table's `named_by` ({<capability>: <tool>}) is the agreement: the table is declared exactly when the map names that pair, so the pair without the table, or the table without the pair, is refused naming what to add. A sub-table's `requires` ({\"one_of\": [<field>, ...]}) is the at-least-one rule: at least one of the listed fields is declared, a list only when it is non-empty, so a table that declares none of them is refused naming the table and each listed field. `retired` lists the fields the table no longer reads, each refused at any value naming its new home: the sub-table `table`'s `field`, and the `trait` ({<capability>: <tool>}) that names it. An entry's `framework` field may carry `retired` ({<value>: {table, trait}}): a framework the stack no longer reads from [targets], kept in `reserved_frameworks` so every other reader skips it, and refused naming its new home (the sub-table `table`) and the `trait` ({<capability>: <tool>}) to add.",
+  "version": 13,
+  "description": "Crucible's stack declaration: how each stack declares how its tests run. A plain JSON descriptor, readable with any runtime's standard library; it is not a JSON Schema and no JSON Schema validator reads it. Under each stack: `location` names the file and table its declaration lives in; `entry` describes one declared target (null where the stack reads no target entry); `fields` lists each field with the `values` it may take, its `default` and whether it is `required`. A `values` is a list of the exact values, a {\"pattern\": [...]} of templates in which <NAME> stands for any non-blank name, a {\"board-listed\": \"codecs.<kind>\"} codec name the board must list at run time, a {\"path\": {\"holds\": \"<file>\"}} directory that must hold that file, a {\"list\": {\"min\": <n>, \"items\": <values>}} list of at least `min` items each of the `items` form, a {\"path\": {\"exists\": true, \"node_id\": \"::\"}} path, relative to the project dir or absolute, that `exists`, optionally followed by the `node_id` separator and a node id, where the part before it must exist, a {\"path\": {\"is\": \"executable\"}} path, relative to the project dir or absolute, naming an `executable` file, a {\"path\": {\"is\": \"file\", \"suffix\": \".py\"}} path, relative to the project dir or absolute, naming an existing file whose name ends with the `suffix`, a {\"path\": {\"is\": \"directory\", \"exists\": \"optional\"}} path, relative to the project dir or absolute, naming a `directory` that may not exist yet (its existence is `optional`), a {\"number\": {\"above\": 0}} `number`, an integer or a float and never a boolean, greater than `above`, a {\"number\": {\"finite\": true}} `number` that is `finite` (never NaN or an infinity) and of any sign, an integer or a float and never a boolean, a {\"bounds\": {\"keys\": [\"min\", \"max\"], \"items\": <values>}} `bounds` table holding at least one of its two `keys` and no other key, each value of the `items` form and, both present, the first at most the second, a {\"mapping\": {\"names\": \"<pattern>\", \"reserved\": [...], \"distinct\": \"lowercased\", \"values\": {\"bounds\": ...}}} `mapping` of names to bounds tables, each name matching the pattern in full, none of them a `reserved` name in any case, and, with `distinct`: `lowercased`, no two of them equal once lowercased, or a {\"mapping\": {\"names\": \"<pattern>\", \"protected\": [...], \"values\": \"string\"}} `mapping`, a table of names to values, each of its `names` matching the pattern in full and none of them `protected` (a protected entry ending in * protects every name it prefixes), each value a `string` read literally (no ~, no $VAR, never resolved against the project dir; an empty string is a value); an `env` that is not a table, a name off the pattern or protected, and a value that is not a string are refused naming the table, the field and the name. A `key` may carry `tiers`, the allowed first segment, and `label`: \"non-empty\", meaning the /<label> part, when present, is non-empty. An entry's `frameworkless`: \"skipped\" means the reader skips an entry with no framework; an entry that omits it reads such an entry as rust's. `requires` names a field that must be present (true) or must hold one of the listed values; `excludes` names the fields that may not appear beside it; `when` is a rule for one value, and may carry `requires`, `excludes` (listed fields that may not appear when the field holds that value) and `refused` (unlisted fields that may not appear when it does). An `open` entry accepts fields it does not list; `refused` names the fields it never accepts. A `stack_table` may be `closed`: it refuses a key it does not list, naming the keys it accepts (its fields, then its tables). Its `tables` are its sub-tables, each written [<table>.<name>] in the file, and each either a capability `map` ({<capability>: [<tool>, ...]}: its keys are the only capabilities, and each value one of that capability's tools; an unknown capability or tool is refused naming the vocabulary, each capability followed by its tools in brackets) or a table with its own `fields`. A sub-table with `array` (\"boards\") is an array of tables: written [[<table>.<name>.<array>]] once per element, each element holding the sub-table's `fields`; `closed` closes each element, and the table is declared empty when it holds no element. An element's field whose values are a `mapping` is written as the element's own sub-table, [<table>.<name>.<array>.<field>], just below it. An array sub-table's `table_fields` are the fields the sub-table itself holds beside its array, written in [<table>.<name>]; a `closed` array sub-table accepts its array and its `table_fields`, and refuses any other key naming them. A sub-table's `named_by` ({<capability>: <tool>}) is the agreement: the table is declared exactly when the map names that pair, so the pair without the table, or the table without the pair, is refused naming what to add. A sub-table's `requires` ({\"one_of\": [<field>, ...]}) is the at-least-one rule: at least one of the listed fields is declared, a list only when it is non-empty, so a table that declares none of them is refused naming the table and each listed field. `retired` lists the fields the table no longer reads, each refused at any value naming its new home: the sub-table `table`'s `field`, and the `trait` ({<capability>: <tool>}) that names it. An entry's `framework` field may carry `retired` ({<value>: {table, trait}}): a framework the stack no longer reads from [targets], kept in `reserved_frameworks` so every other reader skips it, and refused naming its new home (the sub-table `table`) and the `trait` ({<capability>: <tool>}) to add. The top-level `tables` are the crucible.toml tables every client reads whatever its stack, keyed by how the file writes them: `[gate.scope]`, a gate's scope map, its `suites` a {\"mapping\": {\"names\": \"<pattern>\", \"values\": <values>}} of suite names to values of the `values` form. A `closed` table refuses a key it does not list, and its `shape` says what a value that is not a table (`table_not_a_table`) and a file that does not parse (`file_does_not_parse`) are read as.",
   "stacks": {
     "bun": {
       "description": "A bun project declares its targets in package.json under crucible.targets, one entry per script.",
@@ -196,9 +196,45 @@
       }
     },
     "python": {
-      "description": "A python project reads no [targets] entry; it declares its runner in crucible.toml [python].",
-      "location": {"file": "crucible.toml", "table": "python"},
-      "entry": null,
+      "description": "A python project declares its suites in crucible.toml, one [targets.\"<tier>[/<label>]\"] entry per suite naming framework unittest or pytest, its discovery start_dir and optionally its pattern, and its default runner in [python]. A project that declares no suite runs one whole-suite discovery.",
+      "location": {"file": "crucible.toml", "table": "targets.<key>"},
+      "entry": {
+        "key": {
+          "form": "tier[/label]",
+          "tiers": ["unit", "module", "integration", "e2e", "bdd"],
+          "label": "non-empty",
+          "description": "the tier, optionally followed by / and a non-empty label"
+        },
+        "open": true,
+        "other_stacks": "skipped",
+        "frameworkless": "skipped",
+        "refused": [],
+        "fields": {
+          "framework": {
+            "description": "the runner the suite runs under",
+            "values": ["unittest", "pytest"],
+            "default": null,
+            "required": true
+          },
+          "start_dir": {
+            "description": "the directory the suite's discovery starts from, relative to the project dir or absolute; unittest discovers from it and pytest is given it",
+            "values": {"path": {"is": "directory", "exists": "optional"}},
+            "default": null,
+            "required": true
+          },
+          "pattern": {
+            "description": "the file name pattern the suite's test files match: unittest's -p, pytest's python_files; unset, the runner's own",
+            "values": {"pattern": ["<PATTERN>"]},
+            "default": null,
+            "required": false
+          }
+        },
+        "shape": {
+          "targets_not_a_table": "undeclared",
+          "entry_not_a_table": "skipped",
+          "file_does_not_parse": "refused"
+        }
+      },
       "stack_table": {
         "file": "crucible.toml",
         "table": "python",
@@ -453,6 +489,40 @@
       }
     }
   },
+  "tables": {
+    "gate.scope": {
+      "description": "A gate's scope map: the suites each changed path affects, the paths that force the full gate, the paths that affect no suite, and the git ref a change is measured from. Every client reads it through the shared core; an invalid table is refused naming the table and the entry.",
+      "location": {"file": "crucible.toml", "table": "gate.scope"},
+      "closed": true,
+      "fields": {
+        "suites": {
+          "description": "Each declared suite name mapped to the path globs that affect it; a suite is selected when a changed path matches one of its globs. Globs are git-style, anchored at the repository root.",
+          "values": {"mapping": {"names": "\\S+", "values": {"list": {"min": 0, "items": {"pattern": ["<NAME>"]}}}}},
+          "default": {},
+          "required": false
+        },
+        "full": {
+          "description": "Path globs that force the full gate when any changed path matches one.",
+          "values": {"list": {"min": 0, "items": {"pattern": ["<NAME>"]}}},
+          "default": [],
+          "required": false
+        },
+        "ignore": {
+          "description": "Path globs of paths that affect no suite: a changed path they match neither selects a suite nor forces the full gate.",
+          "values": {"list": {"min": 0, "items": {"pattern": ["<NAME>"]}}},
+          "default": [],
+          "required": false
+        },
+        "base": {
+          "description": "The git ref a change is measured from: the changed paths are those between its merge base with HEAD and the working tree, plus untracked files git does not ignore.",
+          "values": {"pattern": ["<NAME>"]},
+          "default": "develop",
+          "required": false
+        }
+      },
+      "shape": {"table_not_a_table": "refused", "file_does_not_parse": "undeclared"}
+    }
+  },
   "reserved_frameworks": {
     "bun": ["bun-test", "vitest", "playwright", "playwright-bdd"],
     "rust": ["nextest"],
@@ -463,8 +533,8 @@
     "eda": ["eda-pytest", "eda-gate", "eda-perfboard"]
   },
   "skip_rule": {
-    "description": "crucible.toml [targets.<key>] is one flat namespace: a key holds one stack's entry. The rust, arduino, maven and eda clients skip an entry that names another stack's framework, and refuse nothing in it; the skip is decided on framework before any other field is checked. An entry with no framework is rust's, and eda skips it.",
-    "readers": ["rust", "arduino", "maven", "eda"],
+    "description": "crucible.toml [targets.<key>] is one flat namespace: a key holds one stack's entry. The rust, arduino, maven, eda and python clients skip an entry that names another stack's framework, and refuse nothing in it; the skip is decided on framework before any other field is checked. An entry with no framework is rust's, and eda and python skip it.",
+    "readers": ["rust", "arduino", "maven", "eda", "python"],
     "decided_on": "framework"
   },
   "writer": {

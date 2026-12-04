@@ -1,6 +1,6 @@
 # CR-CRU-292 — a pre-merge gate can be scoped to the suites a change affects
 
-**Status:** PENDING · filed 2026-12-04 on the user's rulings (gap analysis
+**Status:** COMPLETED (shipped 2026-12-05 on develop) · filed 2026-12-04 on the user's rulings (gap analysis
 `test-reports/work/reports/scoped-gate-gap-report.md`; design note
 `docs/research/DN-module-boundaries-and-scoped-testing.md`)
 **Type:** feature
@@ -48,10 +48,18 @@ Crucible offers the API, and runs the full gate unless asked.
   - **`suites`:** maps each declared suite name to the path globs that affect it. A suite is selected when any changed
     path matches one of its globs.
   - **`full`:** path globs that force the full gate when any changed path matches.
+  - **`ignore`:** path globs for paths that affect no suite (for example `docs/**`, `**/*.md`). A changed path they
+    match neither selects a suite nor forces the full gate, unless a `full` glob also matches it: a `full` glob wins
+    over `ignore`. *(Amended after VERIFY, 2026-12-04, user ruling.)*
   - **`base`:** the git ref the change is measured from, by default `develop`. The changed paths are those between
-    the merge base of `base` and `HEAD`, plus the working tree.
+    the merge base of `base` and `HEAD`, plus the working tree (staged and unstaged), plus untracked files git does
+    not ignore.
+  - *Amended before GREEN (2026-12-04, user rulings): `ignore` added; untracked files count; a changed path that
+    matches no suite and no `ignore` glob forces the full gate.*
 - The table is validated like the other declarations. A suite name the project does not declare, a malformed glob or
-  an unknown key is refused, naming the table and the entry.
+  an unknown key is refused, naming the table and the entry. Globs are anchored at the repository root; an absolute
+  glob (`/src/**`) or one ending in `/` (`docs/`), which could never match a path, is refused as malformed.
+  *(Amended after VERIFY, 2026-12-04, user ruling.)*
 - The shipped declaration schema documents the table (CR-CRU-238).
 
 ### §S2 — asking for scoping (every client's `pre-merge-gate`)
@@ -60,23 +68,32 @@ Crucible offers the API, and runs the full gate unless asked.
   as today. `--suites` keeps working; `--scope` and `--suites` together are refused.
 - **What a scoped gate runs:** only the selected suites. A selected suite of the invoking stack runs on its own (its
   declared target), not as the stack's whole regression, and unselected own-stack suites do not run.
-- **When it runs in full instead:** when a `full` glob matches, or the change touches no mapped path. The envelope
-  then says it ran in full, and why.
+- **When it runs in full instead:** when a `full` glob matches; when any changed path matches no suite and no
+  `ignore` glob, so nothing changed goes untested; or when the change has no path outside `ignore`. The envelope
+  then says it ran in full, and why, naming the unmapped paths.
 - **When it is refused:** `--scope` with no `[gate.scope]` table is refused before anything runs or posts, naming
-  the table.
+  the table. `--scope` beside `--release` is refused too, because a release gate runs in full. So is `--scope` on a
+  board whose `/api/health` does not state that it records a gate's scope, as `--suites` already is, so that a scoped
+  gate is never stored as a full one. *(Amended after VERIFY, 2026-12-04, user ruling.)*
 - **What the envelope states:**
-  - `scope: scoped|full`;
-  - the base ref and the number of changed paths;
-  - the selected suites, each with the globs that selected it;
-  - any `full` glob that matched.
+  - `scope: scoped|full` (top level, a string, as today);
+  - `scopeSelection` on a `--scope` gate, whether it ran scoped or fell back to full: an object
+    `{scope, reason, base, changedPaths, suites, full, unmapped}`. `reason` is `full-glob`, `unmapped`, or null when
+    scoped; `changedPaths` is the count of changed paths; `suites` maps each selected suite to the globs that
+    selected it; `full` lists the matched `full` globs; `unmapped` lists the unmapped paths.
+  - *Amended before GREEN (2026-12-04, user ruling): the field names.*
 
-  The pre-merge-gate milestone carries the same.
+  The pre-merge-gate milestone carries the same `scopeSelection` object.
+- **The board stores it.** On a pre-merge-gate milestone the board stores `scopeSelection` and `wouldScope`, refusing
+  a malformed one as it refuses a malformed `scope` or `suites`. It returns them when the milestone is read, and lists them
+  in `/api/health`'s `milestones.gate`. *Amended during cycle 1152 (2026-12-04, user ruling).*
 - **A scoped gate measures no coverage.**
 
 ### §S3 — what a full gate reports
 
 - When the project declares `[gate.scope]`, a full gate (no `--scope`) also states which suites a scoped gate would
-  have selected for this change, and why, in the same fields under `wouldScope`. It changes nothing it runs.
+  have selected for this change, and why, as `wouldScope`, an object of the same shape as `scopeSelection`, on the
+  envelope and the milestone. It carries no `scopeSelection` and changes nothing it runs.
 
 ### §S4 — python's declared suites
 
@@ -95,10 +112,16 @@ Crucible offers the API, and runs the full gate unless asked.
   alone, on every client.
   - An own-stack suite runs on its own, and an unselected own-stack suite does not run.
   - Each run is filed as its suite.
-- **AC3 — full triggers:** with `--scope`, a change matching a `full` glob, or no mapped path, runs the full gate, and
-  the envelope and milestone name the reason.
+- **AC3 — full triggers:** with `--scope`, these run the full gate, and the envelope and milestone name the reason
+  (and the unmapped paths):
+  - a change matching a `full` glob;
+  - a change with any path that matches no suite and no `ignore` glob;
+  - a change with no path outside `ignore`.
+- **AC3a — what counts as changed:** untracked files git does not ignore count as changed paths, and paths matching
+  `ignore` alone select nothing.
 - **AC4 — the envelope and milestone state the scope:** the fields in §S2 are present and correct on scoped and full
-  gates.
+  gates. The board stores a gate milestone's `scopeSelection` and `wouldScope`, returns them when it is read, refuses a
+  malformed one as it refuses a malformed `scope`, and names both in `/api/health`'s `milestones.gate`.
 - **AC5 — a full gate reports what it would have scoped:** with a map declared, a full gate states `wouldScope`,
   equal to what `--scope` selects for the same change, and runs everything.
 - **AC6 — refusals before anything runs:** refused before any suite runs and before anything is posted:
@@ -119,7 +142,49 @@ Crucible offers the API, and runs the full gate unless asked.
 - e2e, which stays out of the per-CR gate.
 - eda and arduino scoping beyond the generic map.
 - A DDD restructuring.
+- Advice: the envelope states facts (the selection and its reasons) and carries no advice on when or how to scope.
+  That belongs to the orchestrator's rules (Model B). *Amended before GREEN (2026-12-04, user ruling).*
 
 ## Estimated size
 
 8 points.
+
+## Close-out (2026-12-05)
+
+Plan 305.
+
+- **Gap analysis:** done by the orchestrator (`test-reports/work/reports/scoped-gate-gap-report.md`). It replayed 45
+  wave 8–9 CRs on a stack-level map: median saving 0%, mean 13%. That shows the feature must let a project declare
+  suites finer than a tier. Rulings R1 (c), R2 (Crucible offers the API, full by default, `wouldScope` as evidence),
+  R3 (a), R4 (a), and the split into this CR and CR-CRU-293.
+- **Cycle 1151, the map:**
+  - RED `5ecab655`, then RED2 `fae07002` after the amendment `440207f3` (`ignore`; untracked files count; an
+    unmapped path forces full; facts, never advice).
+  - GREEN stopped because the new `_crucible_scope.py` broke tests that pin the fleet file list. The orchestrator
+    ruled to keep the module. GREEN2 committed `8583f602` (fleet lists) and `cebe5541`.
+- **Cycle 1152, `--scope`:**
+  - RED stopped on unnamed fields; the user named `scopeSelection` / `wouldScope` (`6e3f456c`). RED2 committed
+    `8604eaba`.
+  - The board half was added on the user's ruling (`ef16f5c7`, `87cd2a96`): RED-BUN `83e67b43`, GREEN-BUN
+    `f628afd3`.
+  - GREEN `a97eb3b2` and `e985cba3` covered bun and rust. RED3 `dad47cdd` extended the tests to Maven, arduino, go
+    and eda, and found a go crash. GREEN3 `3dee1c62` fixed both.
+- **Cycle 1153, python's declared suites:**
+  - RED `26233ffe`.
+  - GREEN and GREEN2 stopped on two older tests that pinned python as unlabelled and suite-less; the orchestrator
+    ruled.
+  - GREEN3 committed `13fbe158`, `ea177c00` and `28f2d856`.
+- **Cycle 1154, VERIFY:** APPROVE, AC1–AC9 met, and a real scoped gate ran end to end. The user picked every finding
+  and ruled S1 (a release gate is never scoped) and S3 (unmapped paths still listed). Amended after VERIFY in
+  `4ce8694b`.
+- **Cycle 1155, FIX:**
+  - tests `85d3c704`, including the removal of 20 guard tests this CR had added;
+  - fix `8904540e`;
+  - CHANGELOG `33349ccb`.
+- **Pre-merge gate (cycle 1155):** 17,853 passed and 0 failed, in 30m26s (bun 5,463, python unit 4,560, python
+  integration 7,830).
+- **Reported, not changed:**
+  - The board dropped the orchestrator three times during long agent runs. That gap is recorded for the user.
+  - The pins this CR only edited (the fleet file lists, a reader list, a location row, `UNLABELLED_CLIENTS`) go to
+    the test-review chore.
+  - `_crucible_axi.py` is about 9,350 lines, against a 9,120 ceiling.
