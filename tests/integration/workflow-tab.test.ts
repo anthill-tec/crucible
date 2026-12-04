@@ -25,8 +25,7 @@
 // other and from the three literal glyphs — rather than inventing an
 // unspecified character.
 import { describe, test, expect, afterEach } from "bun:test";
-import { settleDom } from "../helpers/dom-settle";
-import { mountUi, SHORT_POLL, unmountUi, waitForPollTick, type UiIntervals } from "../helpers/ui-mount";
+import { mountUi, settleReads, SHORT_POLL, unmountUi, waitForPollTick, type UiIntervals } from "../helpers/ui-mount";
 
 // The poll-driven liveness test mounts with a SHORT poll (its own mount only)
 // and waits for that tick's read through the shared `waitForPollTick` (1 s
@@ -153,8 +152,9 @@ async function mountApp(opts: MountOpts): Promise<void> {
   } });
 }
 
-async function settle(ticks = 8): Promise<void> {
-  await settleDom({ ticks });
+/** Wait for the board's reads the last interaction caused, then flush the render. */
+async function settle(): Promise<void> {
+  await settleReads();
 }
 
 afterEach(async () => {

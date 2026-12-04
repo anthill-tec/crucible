@@ -61,8 +61,7 @@
 //     order: the decisions section must FOLLOW the last step row, never
 //     precede it.
 import { describe, test, expect, afterEach } from "bun:test";
-import { settleDom } from "../helpers/dom-settle";
-import { mountUi, SHORT_POLL, unmountUi, waitForPollTick, type UiIntervals } from "../helpers/ui-mount";
+import { mountUi, settleReads, SHORT_POLL, unmountUi, waitForPollTick, type UiIntervals } from "../helpers/ui-mount";
 import { relativeTime } from "../../public/app-logic.mjs";
 
 interface GateStepFixture {
@@ -228,8 +227,9 @@ async function mountApp(opts: MountOpts): Promise<void> {
   } });
 }
 
-async function settle(ticks = 8): Promise<void> {
-  await settleDom({ ticks });
+/** Wait for the board's reads the last interaction caused, then flush the render. */
+async function settle(): Promise<void> {
+  await settleReads();
 }
 
 afterEach(async () => {

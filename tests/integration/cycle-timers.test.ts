@@ -71,9 +71,8 @@
 
 import { describe, test, expect, afterEach } from "bun:test";
 import { setSystemTime } from "bun:test";
-import { settleDom } from "../helpers/dom-settle";
 import { singleReleaseHistoryStub } from "../helpers/history-stub";
-import { mountUi, unmountUi, waitUntil, type UiIntervals } from "../helpers/ui-mount";
+import { mountUi, settleReads, unmountUi, waitUntil, type UiIntervals } from "../helpers/ui-mount";
 
 interface CycleFixture {
   id: number;
@@ -146,8 +145,9 @@ async function mountApp(opts: MountOpts): Promise<void> {
   } });
 }
 
-async function settle(ticks = 8): Promise<void> {
-  await settleDom({ ticks });
+/** Wait for the board's reads the last interaction caused, then flush the render. */
+async function settle(): Promise<void> {
+  await settleReads();
 }
 
 afterEach(async () => {
