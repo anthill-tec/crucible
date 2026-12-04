@@ -149,13 +149,6 @@ PROJECT_CREATE = "/api/v2/projects"
 #: knows no such project.
 CENSUS, CREATED, UNKNOWN_PROJECT = "census", "created", "unknown-project"
 
-#: The clients whose `test` opens no gated identity, with the reason.
-NO_GATED_IDENTITY = {
-    "eda": ("eda's run verbs open no gated identity: their heartbeats are "
-            "progress ticks only, so a run has no identity of its own to "
-            "remove; the agent row such a tick leaves behind is a separate "
-            "change"),
-}
 # rust's `docker-e2e-gate` is not driven for the identity it created either:
 # it opens no gated identity, so there is none for it to remove. The drive
 # runs each client's `test`, so no other verb needs naming here.
@@ -775,7 +768,7 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
                             f"it did not create; {drive.transcript()}")
 
     def test_a_gated_test_run_removes_the_agent_its_heartbeat_created_once_after_its_last_ingest(self):
-        for client_key in client_files(exempt=NO_GATED_IDENTITY):
+        for client_key in client_files():
             with self.subTest(client=client_key):
                 drive = self.drive(client_key, "test", "pass", board_mode=CREATED)
                 self.assertTrue(drive.emits, f"no envelope; {drive.transcript()}")
