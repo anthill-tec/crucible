@@ -1,6 +1,6 @@
 # CR-CRU-291 — an eda run leaves no agent row it created
 
-**Status:** PENDING · filed from CR-CRU-287's gap analysis (ruling R2), 2026-12-03 · revised after gap analysis,
+**Status:** COMPLETED (shipped 2026-12-04 on develop) · filed from CR-CRU-287's gap analysis (ruling R2), 2026-12-03 · revised after gap analysis,
 2026-12-04 (rulings R1(a), R2(a))
 **Type:** fix
 **Priority:** low. The leftover row is pruned once it falls silent, but until then it is a ghost registration the
@@ -115,3 +115,35 @@ rust's `smoke-test` enters the bracket; its `docker-e2e-gate` (`_smoke_test`) do
 ## Estimated size
 
 3 points (gap analysis: eda's run path and gate, rust's one verb, the census, real-board tests).
+
+## Close-out (2026-12-04)
+
+Plan 304.
+
+- **Gap analysis:** done by the orchestrator, driving the real eda client against a real board
+  (`test-reports/work/reports/cr291-gap-report.md`). It found a second defect besides the ghost row: a fresh
+  agent's stream was refused. The user ruled R1(a) and R2(a); spec `9eb5f994`.
+- **Cycle 1147, red-green, eda:**
+  - RED `9f2f353a`: a real-board module for every run verb and the gate, fresh and registered, plus refusals and
+    SIGTERM; the census lost eda's exemption.
+  - GREEN stopped on two older tests that still exempted eda. The orchestrator approved removing those exemptions,
+    and GREEN2 committed `3a845157` (tests), `72f851c8` (fix) and `0c9584c3` (CHANGELOG).
+  - The gate's milestone is now posted inside its bracket (`record_gate_outcome_in_bracket`), so the identity is
+    removed once, after it.
+- **Cycle 1148, red-green, rust:**
+  - RED `1f1e94bb`. It also migrated the help-line test, which had asserted that `docker-e2e-gate` opens no identity
+    (approved).
+  - GREEN `6422046b`: `_smoke_test` enters `gated_run` after its refusals, and `--cycle` uses the gated wording.
+  - Docstring `2e0aad37`; CHANGELOG `52c19e1d`.
+- **Cycle 1149, VERIFY:** APPROVE. AC1–AC7 are met, and the gap probe now shows a fresh agent streaming and leaving
+  no row. The user picked S1, S2 and N1.
+- **Cycle 1150, FIX:**
+  - `5aefe6e1`: a gate-script entry and an ngspice deck, each with a fresh agent, proven able to fail.
+  - `b6da07ab`: two docstrings.
+- **Pre-merge gate (cycle 1150):** 17,383 passed and 0 failed, in 28m42s (bun 5,408, python unit 4,386, python
+  integration 7,589).
+- **Not changed (reported):**
+  - A gate's check and drc stages still file before the bracket opens. With a fresh agent, a failing stage's record
+    is probably refused.
+  - A fresh eda agent gets no `no-cycle` warning, because the attribution check runs before the bracket.
+  - `clients/_crucible_axi.py` grew from 9,272 to 9,316 lines, against CR-261's 9,120 ceiling.
