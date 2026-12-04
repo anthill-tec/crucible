@@ -30,6 +30,7 @@
 //
 // Fixture ids are synthetic.
 import { describe, test, expect, afterEach } from "bun:test";
+import { settleDom } from "../helpers/dom-settle";
 import {
   mountUi,
   settleReads,
@@ -622,6 +623,9 @@ describe("a wave box states its remainder with one pointer whose slot is always 
       () => document.querySelectorAll('[data-testid="roadmap-wave"] [data-testid="roadmap-node"]').length === 3,
       "the poll frame's three-member wave box",
     );
+    // A render flush that waits on no read: a re-measure landing a tick after the
+    // frame would move the room here.
+    await settleDom({ ticks: 8 });
 
     expect(nodeCrs(waveBox())).toEqual(["CR-R-01", "CR-R-02", "CR-R-03"]);
     expect(pointers(waveBox())).toEqual([]);
@@ -677,6 +681,9 @@ describe("a wave box re-deals when its room changes, and only then", () => {
         ).includes("deps"),
       "the poll frame's re-rendered first row, now declaring its dependency",
     );
+    // A render flush that waits on no read, still watched: an empty box drawn a
+    // tick after the frame is caught here.
+    await settleDom({ ticks: 8 });
     watcher.disconnect();
 
     // The poll really re-rendered the row…

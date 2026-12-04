@@ -50,6 +50,7 @@
 // held pending — the mechanism this file uses to prove the clear happens
 // BEFORE the new project's fetch resolves, not merely after.
 import { describe, test, expect, afterEach } from "bun:test";
+import { settleDom } from "../helpers/dom-settle";
 import { singleReleaseHistoryStub } from "../helpers/history-stub";
 import {
   mountUi,
@@ -302,7 +303,9 @@ describe("§S1 — workspace A → workspace B: synchronous clear + exactly one 
     await settle();
     badgeFor("Nav B").click(); // home → workspace B
     // Wait for B's gated read to be made, and assert while it is still held:
-    // settling the reads would wait past the window this test pins.
+    // settling the reads would wait past the window this test pins. One
+    // zero-length tick first lets the navigation's render run.
+    await settleDom({ ticks: 1 });
     await waitUntil(() => planCallCount(keyB) === 1, "B's gated scoped plans read");
 
     // B's own fetch is still pending (gated) — yet A's content must
@@ -591,7 +594,9 @@ describe("§S1 — workspace → home clears stale plans (isolated from the rend
     gatePlans(key);
     badgeFor("Home A").click(); // home → /p/<key> (same project, again)
     // Wait for the gated re-fetch to be made, and assert while it is still
-    // held: settling the reads would wait past the window this test pins.
+    // held: settling the reads would wait past the window this test pins. One
+    // zero-length tick first lets the navigation's render run.
+    await settleDom({ ticks: 1 });
     await waitUntil(() => planCallCount(key) === 2, "the gated re-fetch of the same workspace's plans");
 
     expect(planCallCount(key)).toBe(2); // a FRESH fetch fired, not a cache hit

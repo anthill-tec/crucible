@@ -59,6 +59,7 @@
 //     them; these tests are what makes a later mount-local regression fail
 //     loudly, and they are the ACs CR-CRU-079 will build on.
 import { describe, test, expect, afterEach } from "bun:test";
+import { settleDom } from "../helpers/dom-settle";
 import { waveRoomRect } from "../helpers/wave-room";
 import {
   mountUi,
@@ -591,6 +592,9 @@ describe("CR-CRU-078 §S7/AC17 — one selection, two renderings: row ⇄ node",
       release: "0.2.0",
     });
     await waitUntil(() => rowCrs().includes("CR-SEL-N"), "the poll frame's new row CR-SEL-N");
+    // A render flush that waits on no read: a reset landing a tick after the
+    // frame would clear the highlight here.
+    await settleDom({ ticks: 8 });
 
     // The frame really landed…
     expect(rowCrs()).toContain("CR-SEL-N");
@@ -748,6 +752,9 @@ describe("CR-CRU-078 §S8/AC31 — the focused release and the page window survi
           fetched.slice(fetchesBefore).some((url) => url.includes("/plans")),
         "the poll frame: the new tag's gate, the second member's row and the plans read",
       );
+      // A render flush that waits on no read: a reset landing a tick after the
+      // frame would move the focus or the window here.
+      await settleDom({ ticks: 8 });
 
       // The frame REALLY landed — otherwise this test would pass on a surface
       // that simply never re-rendered.
