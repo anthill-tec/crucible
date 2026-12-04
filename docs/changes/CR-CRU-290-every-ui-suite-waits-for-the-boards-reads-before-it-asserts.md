@@ -60,6 +60,14 @@ No suite relies on a read that is meant to stay pending.
   than counting ticks.
 - **The test-only read-delay setting:** when set (an environment variable, off by default), the stubbed fetch answers
   each read after that many milliseconds. It changes nothing when unset.
+  - When it is set, a mount's poll interval is stretched with it to at least eight times the delay
+    (`max(pollMs, 8 × delay)`), so a refresh, which is several reads in a row, still ends before the next poll
+    tick. Normal-speed runs keep their intervals.
+  - *Amended during GREEN (cycle 1144, 2026-12-04, user ruling):* with a 200 ms test poll and every read 60 ms
+    late, a refresh (at least four reads in a row) outlasts the poll. Refreshes then run back to back, and no wait
+    can tell a refresh a poll queued from one a click queued.
+  - Observation: the same holds under real load whenever a refresh outlasts the test poll. This CR does not change
+    the 200 ms short poll the suites use at normal speed.
 
 ### §S2 — the suites
 
