@@ -25,7 +25,7 @@ coverage.
 table, beside `--suites`, with an invalid table, and with a map naming a suite
 the project does not declare.
 
-Driven for six clients, each against the same recording board the
+Driven for seven clients, each against the same recording board the
 named-suites gate tests use, as an OS subprocess over a scratch project in a
 throwaway git repository whose every toolchain is a fake recording each
 invocation:
@@ -43,11 +43,15 @@ invocation:
   * go, whose suites are `untagged` (its untagged run) and each tier a build
     tag declares: a selected tier run as `go test -tags <tier>`;
   * eda, whose suites are its declared entries, each over its own probe file:
-    a selected one run as pytest over that entry's paths alone.
+    a selected one run as pytest over that entry's paths alone;
+  * python, whose suites are its declared `[targets]` entries of framework
+    `unittest`, each a start dir of its own: a selected one run as a unittest
+    discovery from that start dir alone, never the whole suite's `tests`.
 
-go and eda have no whole-suite run beside their suites' (go's `untagged` is
-one of them, eda runs each entry): on them the gate ran in full when every
-declared suite ran.
+go, eda and python have no whole-suite run beside their suites' (go's
+`untagged` is one of them, eda and python run each entry): on them the gate
+ran in full when every declared suite ran. python's full gate measures its
+coverage with a map as without one, and a scoped one measures none.
 
 Coverage is observed on bun (`bun test --coverage` and the lcov its ingest
 carries), maven (the JaCoCo CSV its build leaves) and arduino (the native
@@ -657,6 +661,73 @@ class EdaStack(_CensusStack):
         return cls.every_suite_ran(ran)
 
 
+def _start_dir(line):
+    """The start dir a recorded unittest discovery names with `-s`, as the
+    project names it, or None for an invocation that discovers nothing."""
+    argv = line.split()
+    if argv[:1] != [_PYTHON_WRAPPER] or "discover" not in argv or "-s" not in argv[:-1]:
+        return None
+    start = argv[argv.index("-s") + 1]
+    for prefix in ("<dir>/", "./"):
+        if start.startswith(prefix):
+            start = start[len(prefix):]
+    return start.rstrip("/") or "."
+
+
+class PythonStack(_CensusStack):
+    """python: `unit` and `integration/fleet`, each a `[targets]` entry of
+    framework `unittest` over a start dir of its own, and an excluded `e2e`;
+    a selected suite runs as a unittest discovery from its start dir alone,
+    run by a recorded interpreter. A project that declares its suites has no
+    whole-suite discovery beside them."""
+
+    CLIENT = "python"
+    FIRST, SECOND = "unit", "integration/fleet"
+    FIRST_TIER = "unit"
+    #: Each declared suite's start dir.
+    START_DIRS = {"unit": "tests/unit", "integration/fleet": "tests/integration",
+                  "e2e": "tests/e2e"}
+    #: Everything the interpreter runs that is no suite: the compile step,
+    #: coverage.py's probes and reports, and the lines of a `-c` script.
+    PROBES = re.compile(rf"^(?!{re.escape(_PYTHON_WRAPPER)} .*\b(discover|pytest)\b)")
+
+    @classmethod
+    def declare_suites(cls, project):
+        for suite, start in cls.START_DIRS.items():
+            name = suite.replace("/", "_")
+            path = Path(project, start, f"test_{name}_probe.py")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                "import unittest\n\n\nclass ProbeCase(unittest.TestCase):\n"
+                f"    def test_the_{name}_probe_passes(self):\n"
+                "        self.assertEqual(1, 1)\n", encoding="utf-8")
+        _append_to_config(project, "".join(
+            f'[targets."{suite}"]\nframework = "unittest"\nstart_dir = "{start}"\n\n'
+            for suite, start in cls.START_DIRS.items()))
+
+    @staticmethod
+    def gate_flags(log_dir):
+        return ["--python", str(Path(log_dir) / _PYTHON_WRAPPER)]
+
+    @classmethod
+    def make_project(cls, board):
+        project, bin_dir = super().make_project(board)
+        wrapper = bin_dir / _PYTHON_WRAPPER
+        wrapper.write_text(
+            "#!/usr/bin/env python3\n" + _LOG_SNIPPET
+            + f"_o.execv({sys.executable!r}, [{sys.executable!r}] + _s.argv[1:])\n")
+        wrapper.chmod(0o755)
+        return project, bin_dir
+
+    @classmethod
+    def suite_runs(cls, ran, suite):
+        return [line for line in ran if _start_dir(line) == cls.START_DIRS[suite]]
+
+    @classmethod
+    def whole_suite_runs(cls, ran):
+        return cls.every_suite_ran(ran)
+
+
 # ── the board ───────────────────────────────────────────────────────────────
 
 class GateBoard:
@@ -1202,6 +1273,57 @@ class AGoGateScopedByItsChangeTest(_AGateScopedByItsChangeMeasuringCoverage):
 
 class AnEdaGateScopedByItsChangeTest(_AGateScopedByItsChangeMeasuringCoverage):
     STACK = EdaStack
+
+
+class APythonGateScopedByItsChangeTest(_AGateScopedByItsChange):
+    """python's gate over its declared suites: each suite its own discovery,
+    never the whole suite's `tests`, and the coverage a full gate measures
+    the same with a map as without one."""
+
+    STACK = PythonStack
+
+    def coverage_codecs(self, drive):
+        return [(run.get("coverage") or {}).get("codec")
+                for run in self.runs_filed(drive) if run.get("coverage")]
+
+    def assertMeasuresCoverageAsTheFullGate(self, drive):
+        control = self.coverage_codecs(self.full_without_map)
+        self.assertTrue(control and set(control) == {"lcov"}
+                        and len(control) <= 2,
+                        f"the control -- a full gate files its lcov coverage, at "
+                        f"most once per gated suite; codecs={control!r}; "
+                        f"{_transcript(self.full_without_map['result'])}")
+        self.assertEqual(self.coverage_codecs(drive), control,
+                         f"the same coverage as the full gate with no map; "
+                         f"runs={self.runs_filed(drive)!r}")
+
+    def test_a_gate_of_declared_suites_never_discovers_the_whole_suite(self):
+        for name, drive in (("full", self.full_without_map),
+                            ("scoped", self.scoped_first)):
+            with self.subTest(gate=name):
+                starts = [_start_dir(line) for line in drive["ran"]
+                          if _start_dir(line) is not None]
+                self.assertNotIn("tests", starts,
+                                 f"invocations={drive['ran']!r}; "
+                                 f"{_transcript(drive['result'])}")
+                self.assertNotIn(PythonStack.START_DIRS["e2e"], starts,
+                                 f"e2e is excluded; invocations={drive['ran']!r}")
+
+    def test_a_scoped_gate_measures_no_coverage(self):
+        drive = self.scoped_first
+        runs = PythonStack.suite_runs(drive["ran"], PythonStack.FIRST)
+        self.assertEqual(len(runs), 1, f"invocations={drive['ran']!r}; "
+                                       f"{_transcript(drive['result'])}")
+        self.assertNotIn("coverage", (runs or [""])[0].split(),
+                         f"the selected suite runs without coverage; runs={runs!r}")
+        self.assertEqual(self.coverage_codecs(drive), [],
+                         "no run of a scoped gate carries coverage")
+
+    def test_a_full_gate_measures_coverage_with_a_map_as_without_one(self):
+        self.assertMeasuresCoverageAsTheFullGate(self.full_with_map)
+
+    def test_a_scope_gate_that_falls_back_to_full_measures_coverage(self):
+        self.assertMeasuresCoverageAsTheFullGate(self.fallbacks["full-glob"])
 
 
 # ── refused before anything runs or posts ───────────────────────────────────

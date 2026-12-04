@@ -318,9 +318,6 @@ class EachStackStatesWhereItsDeclarationLivesTest(_SchemaCase):
                 self.assertIn(stack, sorted(self.stacks))
                 self.assertEqual(self.stacks[stack]["location"], location)
 
-    def test_python_declares_no_targets_entry(self):
-        self.assertIsNone(self.stacks["python"]["entry"])
-
     def test_go_declares_no_targets_entry(self):
         self.assertIn("entry", self.stacks["go"])
         self.assertIsNone(self.stacks["go"]["entry"])
@@ -814,7 +811,8 @@ class TheReservedFrameworksAndTheSkipRuleAreStatedTest(_SchemaCase):
 
     def test_the_targets_readers_skip_and_bun_refuses_another_stacks_framework(self):
         skip = self.schema["skip_rule"]
-        self.assertEqual(sorted(skip["readers"]), ["arduino", "eda", "maven", "rust"])
+        self.assertEqual(sorted(skip["readers"]),
+                         ["arduino", "eda", "maven", "python", "rust"])
         self.assertEqual(skip["decided_on"], "framework")
         self.assertIn("namespace", skip["description"].lower())
         self.assertIn("eda", skip["description"])
