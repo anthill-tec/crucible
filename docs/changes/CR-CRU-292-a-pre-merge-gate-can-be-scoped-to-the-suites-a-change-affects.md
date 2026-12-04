@@ -71,18 +71,21 @@ Crucible offers the API, and runs the full gate unless asked.
 - **When it is refused:** `--scope` with no `[gate.scope]` table is refused before anything runs or posts, naming
   the table.
 - **What the envelope states:**
-  - `scope: scoped|full`;
-  - the base ref and the number of changed paths;
-  - the selected suites, each with the globs that selected it;
-  - any `full` glob that matched.
+  - `scope: scoped|full` (top level, a string, as today);
+  - `scopeSelection` on a `--scope` gate, whether it ran scoped or fell back to full: an object
+    `{scope, reason, base, changedPaths, suites, full, unmapped}`. `reason` is `full-glob`, `unmapped`, or null when
+    scoped; `changedPaths` is the count of changed paths; `suites` maps each selected suite to the globs that
+    selected it; `full` lists the matched `full` globs; `unmapped` lists the unmapped paths.
+  - *Amended before GREEN (2026-12-04, user ruling): the field names.*
 
-  The pre-merge-gate milestone carries the same.
+  The pre-merge-gate milestone carries the same `scopeSelection` object.
 - **A scoped gate measures no coverage.**
 
 ### §S3 — what a full gate reports
 
 - When the project declares `[gate.scope]`, a full gate (no `--scope`) also states which suites a scoped gate would
-  have selected for this change, and why, in the same fields under `wouldScope`. It changes nothing it runs.
+  have selected for this change, and why, as `wouldScope`, an object of the same shape as `scopeSelection`, on the
+  envelope and the milestone. It carries no `scopeSelection` and changes nothing it runs.
 
 ### §S4 — python's declared suites
 
