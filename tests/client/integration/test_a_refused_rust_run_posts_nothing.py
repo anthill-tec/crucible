@@ -4,8 +4,8 @@
 `RecordingBoard`. rust `smoke-test` refused by a held gate lock, or by its
 disk guard, must post NOTHING — the same as `workspace-regression`, which
 makes both checks before it opens any identity. `docker-e2e-gate` shares the
-smoke body and opens no identity of its own; its refusal posts nothing too
-(a guard, unchanged).
+smoke body and, like `smoke-test`, opens its identity only after those checks;
+its refusal posts nothing too (a guard, unchanged).
 
 Invocation:
     python3 -m unittest tests.client.integration.test_a_refused_rust_run_posts_nothing -v
@@ -113,8 +113,8 @@ class RefusedRustRunPostsNothingTest(unittest.TestCase):
                                       "a disk-guarded workspace-regression")
 
     def test_docker_e2e_gate_refused_by_the_disk_guard_posts_nothing(self):
-        """Guard — the shared smoke body's other caller opens no identity, so
-        its refusal posts nothing before and after."""
+        """Guard — the shared smoke body's other caller opens its identity only
+        after its refusals, so its refusal posts nothing."""
         _write_fake_df(self.bin_dir)
         result = self._run("docker-e2e-gate")
         self._assert_refused_silently(result, 2, "a disk-guarded docker-e2e-gate")

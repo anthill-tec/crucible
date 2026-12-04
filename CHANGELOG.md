@@ -396,6 +396,18 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Fixed
 
+- **An eda run with an agent the board has not seen now streams and leaves no agent row behind.** eda's `test`,
+  `unit`, `module`, `integration`, `e2e`, `regression`, `bdd` and `pre-merge-gate` lost their live stream with a
+  new `--agent`: the board refused to open the run, which fell back to a single-shot ingest with the
+  `run-lifecycle-unavailable` warning. The run's progress heartbeat then registered the agent, and that agent row
+  stayed on the board as a live agent after the run. Each of these verbs now opens its agent identity before its
+  first run, as the other clients do, so the run streams. Once it is over the identity is removed, but only when
+  this run created it. An agent you registered first keeps its row and its cycle binding. A gate removes the
+  identity once, after its outcome milestone, never between suites. A SIGTERM or SIGINT during the run aborts the
+  open run and removes the identity, exiting 128+signal with one envelope. `--cycle` on these verbs now binds the
+  identity, and its help says so. A run refused before it starts still posts nothing. rust's `docker-e2e-gate`
+  now does the same as its `smoke-test`: it opens its identity after its refusals, `--cycle` binds it, and it
+  removes the agent row it created, and only that one.
 - **A gate refused before its suites ran records no outcome.** A `pre-merge-gate` refused before any of its suites
   ran posted a `pre-merge-gate` milestone with `outcome: fail` and no counts, and so turned `cr-close`'s verdict
   red. That happened when python, rust and go found that the board decodes none of the gate's codecs, when rust found

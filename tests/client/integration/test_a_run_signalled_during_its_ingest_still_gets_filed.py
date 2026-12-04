@@ -207,8 +207,7 @@ class _IngestHeldSignalCase(unittest.TestCase):
 
     def _assert_ingest_signal_filed_the_run(self, label, signum, code, stdout,
                                             stderr, ingest_path, inline=None,
-                                            streamed: str | bool = False,
-                                            identity=True):
+                                            streamed: str | bool = False):
         signame = signal.Signals(signum).name
         run_ids = self.board.run_ids_opened()
         self.assertEqual(
@@ -304,20 +303,16 @@ class _IngestHeldSignalCase(unittest.TestCase):
             f"held must let the ingest finish and file the run it opened, "
             f"NOT abort it; got {aborts!r}; all posts="
             f"{self.board.posts()!r}; exit={code}; stderr={stderr[-2000:]!r}")
+        # Every client's run opens its identity, eda's included, so each
+        # removes the identity it created once the run is filed.
         removals = _removals_for(self.board.posts(), AGENT)
-        if identity:
-            self.assertEqual(
-                len(removals), 1,
-                f"{label}: the identity must still be removed (one removal) "
-                f"once the run is filed; got {len(removals)}: {removals!r}")
-            self.assertIs(
-                removals[0].get("silent"), True,
-                f"{label}: removal must be silent=True; got {removals[0]!r}")
-        else:
-            self.assertEqual(
-                removals, [],
-                f"{label}: a run that opened no identity removes none; "
-                f"got {removals!r}")
+        self.assertEqual(
+            len(removals), 1,
+            f"{label}: the identity must still be removed (one removal) "
+            f"once the run is filed; got {len(removals)}: {removals!r}")
+        self.assertIs(
+            removals[0].get("silent"), True,
+            f"{label}: removal must be silent=True; got {removals[0]!r}")
         self.assertEqual(
             code, 128 + signum,
             f"{label}: a {signame}'d ingest exits 128+signum; got {code}; "
@@ -356,9 +351,6 @@ INLINE_REPORT_CLIENTS = {"bun": 1, "mvn": 3, "arduino": 1, "eda": 1}
 # The clients whose `test` run is closed from its runner's stream, by the
 # stream's codec: python's unittest run (CR-CRU-224) and rust's nextest run.
 STREAMED_CLIENTS = {"python": STREAM_CODEC, "rust": "nextest", "go": "go-test"}
-# The clients whose run opens no gated identity, so none is removed once the
-# run is filed: eda's run is opened under the agent the caller registered.
-NO_IDENTITY_CLIENTS = ("eda",)
 
 
 class IngestHeldSignalFilesTheRunInsteadOfAbortingItTest(_IngestHeldSignalCase):
@@ -379,8 +371,7 @@ class IngestHeldSignalFilesTheRunInsteadOfAbortingItTest(_IngestHeldSignalCase):
                 self._assert_ingest_signal_filed_the_run(
                     f"{key} test", signal.SIGTERM, code, stdout, stderr,
                     ingest_path, inline=INLINE_REPORT_CLIENTS.get(key),
-                    streamed=STREAMED_CLIENTS.get(key, False),
-                    identity=key not in NO_IDENTITY_CLIENTS)
+                    streamed=STREAMED_CLIENTS.get(key, False))
 
 
 if __name__ == "__main__":

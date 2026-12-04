@@ -61,9 +61,9 @@ states the cycle its suites were filed under.
 
 Two more drives per client, beside the census's:
 
-  * a gated client's `test`, whose heartbeat created its agent (the board
-    answers `changed: true` and lists no such agent), removes exactly that
-    agent, silently, once, after its last ingest;
+  * a gated client's `test`, and rust's `docker-e2e-gate`, whose heartbeat
+    created its agent (the board answers `changed: true` and lists no such
+    agent), removes exactly that agent, silently, once, after its last ingest;
   * every client's `test`, against a board that knows no such project (every
     project route answers 404 `unknown project`), never registers the
     project (`POST /api/v2/projects`) and ends `ok: false`.
@@ -149,16 +149,9 @@ PROJECT_CREATE = "/api/v2/projects"
 #: knows no such project.
 CENSUS, CREATED, UNKNOWN_PROJECT = "census", "created", "unknown-project"
 
-#: The clients whose `test` opens no gated identity, with the reason.
-NO_GATED_IDENTITY = {
-    "eda": ("eda's run verbs open no gated identity: their heartbeats are "
-            "progress ticks only, so a run has no identity of its own to "
-            "remove; the agent row such a tick leaves behind is a separate "
-            "change"),
-}
-# rust's `docker-e2e-gate` is not driven for the identity it created either:
-# it opens no gated identity, so there is none for it to remove. The drive
-# runs each client's `test`, so no other verb needs naming here.
+#: The drives, beyond each client's `test`, of a verb that opens its own gated
+#: identity, each driven for the identity its heartbeat created.
+CREATED_IDENTITY_VERBS = (("rust", "docker-e2e-gate"),)
 
 #: The verbs whose whole work is a compile: on a drive whose sources do not
 #: compile, each files the failure as a compile record.
@@ -775,22 +768,23 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
                             f"it did not create; {drive.transcript()}")
 
     def test_a_gated_test_run_removes_the_agent_its_heartbeat_created_once_after_its_last_ingest(self):
-        for client_key in client_files(exempt=NO_GATED_IDENTITY):
-            with self.subTest(client=client_key):
-                drive = self.drive(client_key, "test", "pass", board_mode=CREATED)
+        drives = [(client_key, "test") for client_key in client_files()]
+        for client_key, verb in drives + list(CREATED_IDENTITY_VERBS):
+            with self.subTest(client=client_key, verb=verb):
+                drive = self.drive(client_key, verb, "pass", board_mode=CREATED)
                 self.assertTrue(drive.emits, f"no envelope; {drive.transcript()}")
                 self.assertEqual(
                     len(drive.runs()), 1,
-                    f"{client_key} test: the run files exactly one run, or this "
+                    f"{client_key} {verb}: the run files exactly one run, or this "
                     f"case proves nothing; {drive.transcript()}")
                 self.assertNotEqual(
                     drive.posted(HEARTBEAT), [],
-                    f"{client_key} test: the run's heartbeat is what created "
+                    f"{client_key} {verb}: the run's heartbeat is what created "
                     f"its agent, or this case proves nothing; {drive.transcript()}")
                 removals = drive.posted(UNREGISTER)
                 self.assertEqual(
                     len(removals), 1,
-                    f"{client_key} test: the agent its own heartbeat created is "
+                    f"{client_key} {verb}: the agent its own heartbeat created is "
                     f"removed exactly once; removals={removals!r}; "
                     f"{drive.transcript()}")
                 if len(removals) != 1:
@@ -800,14 +794,14 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
                 self.assertEqual(
                     (body.get("agentId"), body.get("projectKey"), body.get("silent")),
                     (drive.agent_id, drive.project_key, True),
-                    f"{client_key} test: the removal names the run's own agent "
+                    f"{client_key} {verb}: the removal names the run's own agent "
                     f"and project, and is silent; body={body!r}")
                 ingests = [i for i, (p, _) in enumerate(drive.posts) if p in INGEST_KINDS]
                 self.assertTrue(ingests, f"no ingest; {drive.transcript()}")
                 if ingests:
                     self.assertGreater(
                         index, ingests[-1],
-                        f"{client_key} test: the agent is removed after the "
+                        f"{client_key} {verb}: the agent is removed after the "
                         f"run's last ingest, never before it; {drive.transcript()}")
 
     def test_no_client_registers_a_project_the_board_does_not_know(self):
