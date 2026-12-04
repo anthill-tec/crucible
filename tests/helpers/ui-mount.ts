@@ -18,8 +18,9 @@
 // A MOUNT WAITS FOR ITS READS. `mountUi` ends with `settleReads()`, so it
 // resolves only once every read the shell's boot made has answered, and
 // `actThenSettle` does the same after an interaction. `settleReads` fails BY
-// NAME (`reads still in flight after <deadline>ms`) when a read is still in
-// flight at its deadline, rather than returning silently.
+// NAME (`reads still in flight after <deadline>ms`) when it has not settled
+// by its deadline, rather than returning silently — with the one exception
+// below, a mount given its own poll whose board is still busy.
 //
 // WHAT "SETTLED" MEANS: THE CHAIN THE WAIT BEGAN WITH HAS DRAINED. Every read
 // gets a sequence number from its mount. A wait tracks (a) every read in
@@ -34,13 +35,16 @@
 // short poll under slow reads, which almost always has SOME read in flight,
 // no longer keeps the board from settling.
 //
-// A STUCK READ FAILS THE WAIT; A BUSY BOARD DOES NOT. At its deadline the
-// wait fails by name only if a tracked read has been in flight for at least
-// half the deadline (`STUCK_READ_MS`): a read that never answers. When every
-// tracked read is younger than that, the chain is still moving — a short
-// poll's refresh running back to back with the work under test, which no
-// generic "settled" can tell apart — and the wait simply ends there. A test
-// on such a board waits for what it asserts with a named `waitUntil`.
+// A STUCK READ FAILS THE WAIT; A POLLING MOUNT'S BUSY BOARD DOES NOT. On a
+// mount given `intervals.pollMs`, the wait at its deadline fails by name only
+// if a tracked read has been in flight for at least half the deadline
+// (`STUCK_READ_MS`): a read that never answers. When every tracked read is
+// younger than that, the chain is still moving — the poll's refresh running
+// back to back with the work under test, which no generic "settled" can tell
+// apart — and the wait simply ends there. A test on such a board waits for
+// what it asserts with a named `waitUntil`. On any other mount nothing keeps
+// the board busy, so a wait still unsettled at its deadline — a read that
+// never answers, or a refresh that never stops — fails by name.
 //
 // A MOUNT'S READS ARE ITS OWN. Each mount keeps its own in-flight set,
 // sequence and poll count in the fetch wrapper's closure, so a read one mount
@@ -131,6 +135,8 @@ interface SettleWatch {
 /** One mount's reads, held by its fetch wrapper's closure. */
 interface MountReads {
   retired: boolean;
+  /** The test gave this mount its own poll (`intervals.pollMs`), so its board may never go quiet. */
+  polling: boolean;
   nextSeq: number;
   /** Each read in flight, by sequence number, with the `performance.now()` it started at. */
   inFlight: Map<number, number>;
@@ -176,7 +182,14 @@ export async function mountUi(opts: UiMountOptions): Promise<void> {
   document.body.innerHTML = opts.bodyHtml ?? '<div id="app"></div>';
   uiFetchLog.length = 0;
 
-  const reads: MountReads = { retired: false, nextSeq: 0, inFlight: new Map(), pollReads: 0, watch: null };
+  const reads: MountReads = {
+    retired: false,
+    polling: opts.intervals?.pollMs !== undefined,
+    nextSeq: 0,
+    inFlight: new Map(),
+    pollReads: 0,
+    watch: null,
+  };
   currentReads = reads;
   const answer = opts.fetch;
   (globalThis as unknown as { fetch: typeof fetch }).fetch = (async (input: unknown, init?: RequestInit) => {
@@ -264,8 +277,8 @@ function hasStuckRead(reads: MountReads | null, watch: SettleWatch): boolean {
 
 /** Wait until the reads in flight now, and the reads they lead to, have answered, then flush
  *  the render. A read a later timer starts is not waited for (see the header).
- *  At the deadline, fails by name if a tracked read is stuck; a chain still moving ends the
- *  wait without failing. */
+ *  At the deadline, fails by name — except on a polling mount whose tracked reads are none of
+ *  them stuck, where the chain is still moving and the wait ends without failing. */
 export async function settleReads(): Promise<void> {
   const deadline = performance.now() + TICK_DEADLINE_MS;
   const reads = currentReads;
@@ -275,7 +288,7 @@ export async function settleReads(): Promise<void> {
   try {
     while (watch.tracked.size > 0 || watch.tick - watch.lastActivityTick < CHAIN_TICKS) {
       if (performance.now() >= deadline) {
-        if (!hasStuckRead(reads, watch)) break;
+        if (reads !== null && reads.polling && !hasStuckRead(reads, watch)) break;
         throw new Error(
           `settleReads: reads still in flight after ${TICK_DEADLINE_MS}ms (${watch.tracked.size} in flight)`,
         );
