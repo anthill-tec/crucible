@@ -405,7 +405,9 @@ Releases before 0.3.0 are described only on GitHub Releases.
   this run created it. An agent you registered first keeps its row and its cycle binding. A gate removes the
   identity once, after its outcome milestone, never between suites. A SIGTERM or SIGINT during the run aborts the
   open run and removes the identity, exiting 128+signal with one envelope. `--cycle` on these verbs now binds the
-  identity, and its help says so. A run refused before it starts still posts nothing.
+  identity, and its help says so. A run refused before it starts still posts nothing. rust's `docker-e2e-gate`
+  now does the same as its `smoke-test`: it opens its identity after its refusals, `--cycle` binds it, and it
+  removes the agent row it created, and only that one.
 - **A gate refused before its suites ran records no outcome.** A `pre-merge-gate` refused before any of its suites
   ran posted a `pre-merge-gate` milestone with `outcome: fail` and no counts, and so turned `cr-close`'s verdict
   red. That happened when python, rust and go found that the board decodes none of the gate's codecs, when rust found
