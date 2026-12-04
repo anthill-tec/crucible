@@ -68,13 +68,24 @@ No suite relies on a read that is meant to stay pending.
   - A test that pins what happens **during** a read keeps asserting there, by an explicit condition wait
     (`waitUntil`) that names what it waits for. An example is `plan-scoping`'s "A's plan never appears even DURING B's
     own scoped fetch".
+  - A test that cannot rely on the board going quiet, such as one mounted with the 200 ms test poll, waits for what
+    it asserts by a named `waitUntil`. `mountUi` and `settleReads` must not fail merely because a short poll keeps
+    the board refreshing.
+- One test's late reads never reach the next test: a torn-down mount's reads change no other mount's count and
+  never run its app again.
 - Suites keep their names, their tests and what each test asserts. Only the waiting changes.
 
 ## Acceptance criteria
 
 - **AC1 — under slow reads:** with the read-delay setting at 20 ms, every suite that calls `mountUi(` passes every
   test. VERIFY runs each with the setting, through the client.
-- **AC2 — headroom:** the same at 60 ms.
+- **AC2 — headroom, for information:** VERIFY also runs every mounting suite at 60 ms and reports the result. It is
+  not a pass bar.
+  - *Amended during GREEN (cycle 1144, 2026-12-04, user ruling):* AC2 required every suite to pass at 60 ms. A
+    delay on every read is a way to reveal the races, not a load the gate produces. At 60 ms a refresh of about ten
+    reads in a row outlasts the suites' 200 ms test poll, so a polling shell never goes quiet. Meeting that would
+    take harness machinery (stretched polls and deadlines) for a made-up load, not for the flake this CR fixes. A
+    poll-stretch amendment made earlier in the cycle was reverted.
 - **AC3 — normal speed:** with the setting unset, the 18 suites pass as on develop (189 tests or more), and the bun
   unit and integration tiers stay green.
 - **AC4 — the deadline names itself:** a `settleReads` whose reads do not settle by its deadline fails with an error
