@@ -7825,6 +7825,8 @@ _reexport_module(_load_sibling_module("_crucible_release.py", "_release"))
 _reexport_module(_load_sibling_module("_crucible_project.py", "_project"))
 # The shared lint runner, loaded the same way; `runs` and `run` read it.
 _reexport_module(_LINT := _load_sibling_module("_crucible_lint.py", "_lint"))
+# A gate's scope map, read and validated, and what a change selects from it.
+_reexport_module(_load_sibling_module("_crucible_scope.py", "_scope"))
 # The board a client posts to and the refusal when none is declared, loaded
 # the same way; the names this module uses itself are bound by name.
 _BOARD = _load_sibling_module("_crucible_board.py", "_board")
