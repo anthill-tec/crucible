@@ -1,6 +1,6 @@
 """A gate's scope is measured from its base: the changed paths are those
 between the merge base of `base` and `HEAD`, plus the uncommitted working
-tree.
+tree (staged and unstaged), plus untracked files git does not ignore.
 
     gate_scope_changed_paths(base, project_dir) -> list[str]
 
@@ -126,6 +126,28 @@ class GateScopeChangedPathsTest(unittest.TestCase):
         self.git("tag", "feature-start", "HEAD")
         self.assertEqual(sorted(self.changed("feature-start")), [
             "kept-unstaged.txt", "staged.txt", "worked.txt"])
+
+    def test_an_untracked_file_git_does_not_ignore_is_a_changed_path(self):
+        self.write("untracked.txt", "never added\n")
+        self.write("notes/new/draft.txt", "never added, in a new directory\n")
+        self.assertEqual(sorted(self.changed()), [
+            "edited.txt", "kept-unstaged.txt", "notes/new/draft.txt", "removed.txt",
+            "src/added.py", "staged.txt", "untracked.txt", "worked.txt"])
+
+    def test_an_untracked_file_matched_by_gitignore_is_not_a_changed_path(self):
+        self.write(".gitignore", "build/\n*.log\n")
+        self.git("add", ".gitignore")
+        self.git("commit", "-q", "-m", "ignore build output", "--", ".gitignore")
+        self.write("build/out.bin", "built\n")
+        self.write("run.log", "a log\n")
+        self.write("kept-untracked.txt", "not ignored\n")
+        changed = self.changed()
+        self.assertNotIn("build/out.bin", changed)
+        self.assertNotIn("run.log", changed)
+        self.assertNotIn("build/", changed)
+        self.assertEqual(sorted(changed), [
+            ".gitignore", "edited.txt", "kept-unstaged.txt", "kept-untracked.txt",
+            "removed.txt", "src/added.py", "staged.txt", "worked.txt"])
 
     def test_an_unknown_base_ref_is_refused_naming_it(self):
         with self.assertRaises(self.axi.DeclarationRefused) as caught:

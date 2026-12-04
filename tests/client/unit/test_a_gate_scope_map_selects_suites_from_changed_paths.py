@@ -4,18 +4,25 @@ function of the declaration and the changed paths:
     select_gate_scope(declaration, changed_paths) -> dict
 
 `declaration` is what `resolve_gate_scope_declaration()` answers
-(`{"suites": {<name>: [<glob>, ...]}, "full": [<glob>, ...], "base": <ref>}`)
-and `changed_paths` a list of paths relative to the repository root, `/`
-separated. The answer carries:
+(`{"suites": {<name>: [<glob>, ...]}, "full": [<glob>, ...],
+"ignore": [<glob>, ...], "base": <ref>}`) and `changed_paths` a list of
+paths relative to the repository root, `/` separated. A path matching an
+`ignore` glob neither selects a suite nor forces the full gate. The answer
+carries:
 
-- `scope`: `"scoped"` when the change touches a mapped suite's globs and no
-  `full` glob; `"full"` otherwise;
+- `scope`: `"scoped"` when every changed path outside `ignore` matches a
+  mapped suite's globs, at least one does, and no path matches a `full`
+  glob; `"full"` otherwise;
 - `suites`: on a scoped answer, each selected suite mapped to the globs that
   selected it (a suite no path matched is absent);
 - `full`: the `full` globs a changed path matched (empty when none did);
 - `reason`: on a full answer, `"full-glob"` when a `full` glob matched, and
-  `"unmapped"` when the change touches no mapped path (an empty change
-  included).
+  `"unmapped"` otherwise: a changed path matches no suite and no `ignore`
+  glob, or the change has no path outside `ignore` (an empty change
+  included);
+- `unmapped`: on an `"unmapped"` answer, the changed paths that match no
+  suite and no `ignore` glob (empty when the change has no path outside
+  `ignore`).
 
 Glob semantics are git-style, anchored at the repository root: `*` matches
 within one path segment and never crosses `/`, `**` matches any number of
@@ -34,8 +41,9 @@ SCOPED, FULL = "scoped", "full"
 FULL_GLOB, UNMAPPED = "full-glob", "unmapped"
 
 
-def _declaration(suites=None, full=None, base="develop"):
-    return {"suites": dict(suites or {}), "full": list(full or []), "base": base}
+def _declaration(suites=None, full=None, ignore=None, base="develop"):
+    return {"suites": dict(suites or {}), "full": list(full or []),
+            "ignore": list(ignore or []), "base": base}
 
 
 DECLARATION = _declaration(
@@ -45,6 +53,12 @@ DECLARATION = _declaration(
         "bun": ["src/**"],
     },
     full=["crucible.toml", "package.json"],
+)
+
+IGNORING = _declaration(
+    suites=DECLARATION["suites"],
+    full=DECLARATION["full"],
+    ignore=["docs/**", "*.md"],
 )
 
 
@@ -129,6 +143,79 @@ class AChangeAnswersFullTest(_SelectCase):
         answer = self.select(_declaration(), ["src/store.ts"])
         self.assert_full(answer, UNMAPPED)
 
+
+class AnUnmappedPathForcesTheFullGateTest(_SelectCase):
+    """A changed path that matches no suite and no `ignore` glob forces the
+    full gate, so nothing changed goes untested; the answer names it."""
+
+    def assert_unmapped(self, answer, unmapped_paths):
+        self.assert_full(answer, UNMAPPED)
+        self.assertIn("unmapped", answer, f"the answer names the unmapped paths: {answer!r}")
+        self.assertCountEqual(answer["unmapped"], list(unmapped_paths),
+                              f"exactly the unmapped paths are named: {answer!r}")
+
+    def test_a_mapped_path_beside_an_unmapped_one_answers_full_naming_it(self):
+        answer = self.select(IGNORING, ["src/store.ts", "scripts/release.sh"])
+        self.assert_unmapped(answer, ["scripts/release.sh"])
+        self.assertNotIn("src/store.ts", answer["unmapped"],
+                         "a mapped path is not named unmapped")
+
+    def test_every_unmapped_path_is_named(self):
+        answer = self.select(IGNORING, [
+            "src/store.ts", "scripts/release.sh", "Makefile"])
+        self.assert_unmapped(answer, ["scripts/release.sh", "Makefile"])
+
+    def test_an_ignored_path_is_not_named_unmapped(self):
+        answer = self.select(IGNORING, [
+            "src/store.ts", "docs/changes/a-note.md", "scripts/release.sh"])
+        self.assert_unmapped(answer, ["scripts/release.sh"])
+
+    def test_only_unmapped_paths_answer_full_naming_them_all(self):
+        answer = self.select(DECLARATION, ["docs/changes/a-note.md", "README.md"])
+        self.assert_unmapped(answer, ["docs/changes/a-note.md", "README.md"])
+
+    def test_a_full_glob_wins_over_an_unmapped_path(self):
+        answer = self.select(IGNORING, ["scripts/release.sh", "crucible.toml"])
+        self.assert_full(answer, FULL_GLOB, ["crucible.toml"])
+
+class AnIgnoredPathSelectsNothingTest(_SelectCase):
+    """A path matching an `ignore` glob neither selects a suite nor forces
+    the full gate."""
+
+    def test_a_mapped_path_beside_an_ignored_one_is_scoped_to_its_suites(self):
+        answer = self.select(IGNORING, ["src/store.ts", "docs/changes/a-note.md"])
+        self.assert_scoped(answer, {"bun": ["src/**"]})
+        self.assertIsNone(answer.get("reason"),
+                          f"a scoped answer gives no full reason: {answer!r}")
+        self.assertEqual(answer.get("unmapped", []), [],
+                         f"an ignored path is not unmapped: {answer!r}")
+
+    def test_ignored_paths_beside_several_suites_change_no_selection(self):
+        answer = self.select(IGNORING, [
+            "src/v2.ts", "README.md", "tests/client/integration/test_z.py",
+            "docs/research/a-design-note.md"])
+        self.assert_scoped(answer, {"bun": ["src/**"],
+                                    "integration/fleet": ["tests/client/integration/**"]})
+
+    def test_a_change_whose_every_path_is_ignored_answers_full_as_unmapped(self):
+        answer = self.select(IGNORING, ["docs/changes/a-note.md", "README.md"])
+        self.assert_full(answer, UNMAPPED)
+        self.assertEqual(answer.get("suites", {}), {},
+                         f"an ignored path selects no suite: {answer!r}")
+        self.assertEqual(answer["unmapped"], [],
+                         f"an ignored path is not named unmapped: {answer!r}")
+
+    def test_an_empty_change_still_answers_full_as_unmapped_naming_no_path(self):
+        answer = self.select(IGNORING, [])
+        self.assert_full(answer, UNMAPPED)
+        self.assertEqual(answer["unmapped"], [])
+
+    def test_a_full_glob_wins_over_an_ignore_glob_matching_the_same_path(self):
+        answer = self.select(_declaration(suites={"bun": ["src/**"]},
+                                          full=["crucible.toml"],
+                                          ignore=["*.toml"]),
+                             ["src/store.ts", "crucible.toml"])
+        self.assert_full(answer, FULL_GLOB, ["crucible.toml"])
 
 class GlobSemanticsAreGitStyleTest(_SelectCase):
     """Each case maps one suite, `probe`, to one glob, and asks whether one

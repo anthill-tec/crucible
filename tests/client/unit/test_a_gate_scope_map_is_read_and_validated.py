@@ -2,8 +2,9 @@
 invalid one is refused naming the table and the entry.
 
 The table maps each declared suite to the path globs that affect it
-(`suites`), lists the globs that force a full gate (`full`), and names the
-git ref a change is measured from (`base`, `develop` unless declared).
+(`suites`), lists the globs that force a full gate (`full`), lists the globs
+of paths that affect no suite (`ignore`), and names the git ref a change is
+measured from (`base`, `develop` unless declared).
 
 Driven in-process through the shared core every client loads
 (`_crucible_axi.py`), bound to a temporary project dir, with the install dir
@@ -13,8 +14,8 @@ pointed at an empty temporary dir so only the test's own file is read:
 
 - None when the project declares no `[gate.scope]` table;
 - otherwise `{"suites": {<name>: [<glob>, ...]}, "full": [<glob>, ...],
-  "base": <ref>}`, each field at its default when the table leaves it out
-  (`{}`, `[]`, `"develop"`);
+  "ignore": [<glob>, ...], "base": <ref>}`, each field at its default when
+  the table leaves it out (`{}`, `[]`, `[]`, `"develop"`);
 - raises the core's `DeclarationRefused`, its message naming `[gate.scope]`
   and the entry at fault, for an invalid table.
 
@@ -82,6 +83,7 @@ class AValidGateScopeTableIsReadTest(_GateScopeCase):
             "suites": {"unit": ["clients/*.py", "tests/client/unit/**"],
                        "integration/fleet": ["tests/client/integration/**"]},
             "full": [],
+            "ignore": [],
             "base": DEFAULT_BASE,
         })
 
@@ -90,6 +92,20 @@ class AValidGateScopeTableIsReadTest(_GateScopeCase):
         declared = self.resolve()
         self.assertEqual(declared["full"], ["crucible.toml", "clients/_crucible_axi.py"])
         self.assertEqual(declared["suites"], {})
+
+    def test_ignore_lists_its_globs(self):
+        self.declare("[gate.scope]\nignore = [\"docs/**\", \"*.md\"]\n")
+        declared = self.resolve()
+        self.assertEqual(declared["ignore"], ["docs/**", "*.md"])
+        self.assertEqual(declared["full"], [],
+                         "an ignore glob is not read as a full glob")
+        self.assertEqual(declared["suites"], {})
+
+    def test_ignore_defaults_to_an_empty_list(self):
+        self.declare("[gate.scope]\nfull = [\"crucible.toml\"]\n")
+        declared = self.resolve()
+        self.assertIn("ignore", declared, f"ignore is read at its default: {declared!r}")
+        self.assertEqual(declared["ignore"], [])
 
     def test_base_defaults_to_develop(self):
         self.declare("[gate.scope]\nfull = [\"crucible.toml\"]\n")
@@ -104,7 +120,7 @@ class AValidGateScopeTableIsReadTest(_GateScopeCase):
     def test_an_empty_table_is_declared_with_every_field_at_its_default(self):
         self.declare("[gate.scope]\n")
         self.assertEqual(self.resolve(),
-                         {"suites": {}, "full": [], "base": DEFAULT_BASE},
+                         {"suites": {}, "full": [], "ignore": [], "base": DEFAULT_BASE},
                          "an empty [gate.scope] is declared, and distinct from none")
 
     def test_no_gate_scope_table_answers_none_declared(self):
@@ -119,7 +135,8 @@ class AValidGateScopeTableIsReadTest(_GateScopeCase):
         self.declare("[gate]\nskip = [\"pr\", \"ci\"]\n\n"
                      "[gate.scope]\nfull = [\"crucible.toml\"]\n")
         self.assertEqual(self.resolve(),
-                         {"suites": {}, "full": ["crucible.toml"], "base": DEFAULT_BASE})
+                         {"suites": {}, "full": ["crucible.toml"], "ignore": [],
+                          "base": DEFAULT_BASE})
         steps, source = self.axi.resolve_gate_skip(None)
         self.assertEqual(steps, ["pr", "ci"])
         self.assertIn(os.path.join(self.project, "crucible.toml"), source)
@@ -148,6 +165,15 @@ class AnInvalidGateScopeTableIsRefusedTest(_GateScopeCase):
 
     def test_full_that_is_not_a_list_is_refused_naming_full(self):
         self.assert_refused_naming("[gate.scope]\nfull = \"crucible.toml\"\n", "full")
+
+    def test_ignore_that_is_not_a_list_is_refused_naming_ignore(self):
+        self.assert_refused_naming("[gate.scope]\nignore = \"docs/**\"\n", "ignore")
+
+    def test_an_empty_glob_in_ignore_is_refused_naming_ignore(self):
+        self.assert_refused_naming("[gate.scope]\nignore = [\"docs/**\", \"\"]\n", "ignore")
+
+    def test_a_non_string_in_ignore_is_refused_naming_ignore(self):
+        self.assert_refused_naming("[gate.scope]\nignore = [\"docs/**\", 7]\n", "ignore")
 
     def test_base_that_is_not_a_string_is_refused_naming_base(self):
         self.assert_refused_naming("[gate.scope]\nbase = 7\n", "base")

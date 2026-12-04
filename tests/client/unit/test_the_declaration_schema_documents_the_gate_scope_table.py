@@ -13,6 +13,8 @@ stacks' own tables use (see `tests/client/declaration_schema_harness.py`):
     fields     suites  a mapping of suite names to lists of non-blank globs,
                        default {}
                full    a list of non-blank globs, default []
+               ignore  a list of non-blank globs, default [], in the same
+                       form as `full`
                base    a non-blank git ref, default "develop"
 
 A list of globs is `{"list": {"min": 0, "items": {"pattern": ["<NAME>"]}}}`;
@@ -55,7 +57,7 @@ TABLE_KEY = "gate.scope"
 VERSION_BEFORE_THE_GATE_SCOPE_TABLE = 12
 GLOB_FORM = {"pattern": ["<NAME>"]}
 GLOB_LIST_FORM = {"list": {"min": 0, "items": GLOB_FORM}}
-FIELD_DEFAULTS = {"suites": {}, "full": [], "base": "develop"}
+FIELD_DEFAULTS = {"suites": {}, "full": [], "ignore": [], "base": "develop"}
 # Suite names as the stacks declare them: a tier, a tier and a label, a bun
 # script, an arduino target dir.
 SUITE_NAMES = ("unit", "integration/fleet", "test:unit", "tests/native/unit")
@@ -107,8 +109,9 @@ class TheSchemaDocumentsTheGateScopeTableTest(_GateScopeSchemaCase):
         self.assertEqual(self.table().get("shape"),
                          {"table_not_a_table": "refused", "file_does_not_parse": "undeclared"})
 
-    def test_the_fields_are_exactly_suites_full_and_base(self):
-        self.assertEqual(sorted(self.table().get("fields") or {}), ["base", "full", "suites"])
+    def test_the_fields_are_exactly_suites_full_ignore_and_base(self):
+        self.assertEqual(sorted(self.table().get("fields") or {}),
+                         ["base", "full", "ignore", "suites"])
 
     def test_no_field_is_required_and_each_states_its_default(self):
         for name, default in FIELD_DEFAULTS.items():
@@ -119,6 +122,15 @@ class TheSchemaDocumentsTheGateScopeTableTest(_GateScopeSchemaCase):
 
     def test_full_is_a_list_of_non_blank_globs(self):
         self.assertEqual(self.field("full").get("values"), GLOB_LIST_FORM)
+
+    def test_ignore_is_a_list_of_non_blank_globs_in_the_same_form_as_full(self):
+        self.assertEqual(self.field("ignore").get("values"), GLOB_LIST_FORM)
+        self.assertEqual(self.field("ignore").get("values"), self.field("full").get("values"))
+
+    def test_ignore_defaults_to_an_empty_list(self):
+        desc = self.field("ignore")
+        self.assertIs(desc.get("required"), False, "`ignore` is optional")
+        self.assertEqual(desc.get("default"), [], "`ignore`'s default")
 
     def test_base_is_a_non_blank_ref(self):
         self.assertEqual(self.field("base").get("values"), GLOB_FORM)
