@@ -1,14 +1,14 @@
 # CR-CRU-290 — every UI suite waits for the board's reads before it asserts
 
 **Status:** PENDING · from CR-CRU-285's first pre-merge gate (cycle 1129), filed on the user's ruling of 2026-12-03 ·
-Pre-review: not started
+revised after gap analysis, 2026-12-04 (rulings R1(a), R2(a), R3(a))
 **Type:** fix
-**Priority:** medium. Twelve integration suites can fail under the gate's load for no fault in the code they test.
+**Priority:** medium. Every UI integration suite can fail under the gate's load for no fault in the code it tests.
 **Depends on:** CR-CRU-285 (shipped; it fixed the one suite that failed)
 **Labels:** tests, ui, flake
 **Phase:** design
 **Design reference:** CR-CRU-285 "After the gate" and AC7; `tests/helpers/ui-mount.ts` (`mountUi`, `settleReads`,
-`waitUntil`)
+`waitUntil`, `waitForPollTick`)
 
 ## Context
 
@@ -16,50 +16,79 @@ Pre-review: not started
 never waits for the stubbed board's reads to answer. `settleReads()` in the same helper does wait, but it gives up
 silently at its 1000 ms deadline, and a suite must remember to call it.
 
-On 2026-12-03 CR-CRU-285's pre-merge gate failed one test in `tests/integration/roadmap-wave-room.test.ts`, a suite
-CR-CRU-284 added. Under the gate's load the roadmap had not answered within those eight ticks, so no wave box was
-drawn when the test asserted. The suite passed alone three times out of three. CR-CRU-285's cycle 1130 (`fe081fd0`)
-fixed that suite alone: its `mount()` now waits on `settleReads()` and on a named `waitUntil` for what it asserts.
+On 2026-12-03 CR-CRU-285's pre-merge gate failed one test in `tests/integration/roadmap-wave-room.test.ts`: under the
+gate's load the roadmap had not answered within those eight ticks. CR-CRU-285's cycle 1130 fixed that suite alone.
 
-Twelve more suites call `mountUi(` and never call `settleReads` or `waitUntil` (listed by CR-CRU-285's FIX agent,
-`test-reports/work/reports/cr285-1130-fix-report.md`), all under `tests/integration/`:
+### Gap analysis (2026-12-04)
 
-- `agent-card-idle-and-refusal` :63
-- `agent-runtime-pane` :71
-- `gate-decision-trail` :202
-- `home-marker-parity` :162
-- `inpane-liveness` :155
-- `plan-scoping` :161
-- `roadmap-selection-durability` :357
-- `run-timeline-accordion` :125
-- `workflow-gate-widget` :162
-- `workflow-history-refinements` :130
-- `workflow-now-pane` :197
-- `workflow-tab` :117
+The orchestrator did the analysis; the report is `test-reports/work/reports/cr290-gap-report.md`. The baseline is the
+18 mounting suites, 189 passed and 0 failed.
 
-Each asserts on data the board answers, so each can fail the same way under load.
+**The reproduction.** A throwaway copy of the repo answers every read of the stubbed board after a delay
+(`test-reports/work/scratch/cr290_read_delay_probe.sh`).
 
-## Open questions (for the gap analysis and the user)
+- At 0 ms all 18 suites that call `mountUi(` pass.
+- At 20 ms all 18 fail at least one test. That includes the five the filing counted as waiting, and
+  `roadmap-wave-room`, which CR-285 had fixed.
+- A slow read stands in for the gate's load: Bun's `Response` body reads become slow under load.
 
-1. **Where the wait lives:** in `mountUi` itself, so that every suite waits by default and none can forget, or in each
-   suite's own mount?
-2. **A wait that never ends:** should `settleReads()` fail by name at its deadline instead of returning silently? Some
-   suites may mount with reads that are meant to stay pending (a stalled-read or liveness test). Which ones, and how do
-   they opt out?
-3. **Which of the twelve really race:** a suite whose first assertion already waits on its own condition may not. Count
-   them, and check whether the five suites that do wait cover every mount in their files.
-4. **How to prove it:** is there a way to reproduce gate-level load for one suite, short of running the whole gate?
+**Not only at mount.** With `mountUi` waiting for its reads by default (`cr290_default_wait_probe.sh`), three suites
+pass at 20 ms and most still fail. The failures come after an interaction that makes new reads: a click on a project
+badge, navigation between workspaces, a toggle, a PATCH followed by a refetch, opening a tab. Each test asserts after a
+fixed number of ticks.
 
-## Specification
+**A read that never answers.** With `settleReads` failing by name at its deadline, all 18 suites still pass at 0 ms.
+No suite relies on a read that is meant to stay pending.
 
-To be written after the gap analysis answers the questions above.
+### Rulings
+
+- **R1 (a):** mount and every interaction, across all 18 suites.
+- **R2 (a):** `settleReads` fails by name at its deadline.
+- **R3 (a):** `ui-mount.ts` keeps a test-only read-delay setting, off by default. VERIFY runs every mounting suite with
+  it at 20 ms and at 60 ms. There is no standing extra tier.
+
+## Scope
+
+### §S1 — the shared helper (`tests/helpers/ui-mount.ts`)
+
+- `mountUi` ends by waiting until the stubbed board's reads have settled (`settleReads`), so no suite asserts before
+  the mount's reads have answered.
+- `settleReads` fails by name at its deadline (`… reads still in flight after <n>ms`) instead of returning silently.
+  It keeps its `performance.now()` deadline and never sleeps out a duration.
+- One shared way to act and then settle: a helper that runs an interaction (a click, a navigation, an event) and
+  waits for the reads it caused before returning. Suites use it, or `settleReads()` directly after the action, rather
+  than counting ticks.
+- **The test-only read-delay setting:** when set (an environment variable, off by default), the stubbed fetch answers
+  each read after that many milliseconds. It changes nothing when unset.
+
+### §S2 — the suites
+
+- Every suite under `tests/integration/` that calls `mountUi(` (18 today) waits for the board's reads after its mount
+  and after every interaction that triggers reads, before it asserts on what those reads render.
+  - A test that pins what happens **during** a read keeps asserting there, by an explicit condition wait
+    (`waitUntil`) that names what it waits for. An example is `plan-scoping`'s "A's plan never appears even DURING B's
+    own scoped fetch".
+- Suites keep their names, their tests and what each test asserts. Only the waiting changes.
+
+## Acceptance criteria
+
+- **AC1 — under slow reads:** with the read-delay setting at 20 ms, every suite that calls `mountUi(` passes every
+  test. VERIFY runs each with the setting, through the client.
+- **AC2 — headroom:** the same at 60 ms.
+- **AC3 — normal speed:** with the setting unset, the 18 suites pass as on develop (189 tests or more), and the bun
+  unit and integration tiers stay green.
+- **AC4 — the deadline names itself:** a `settleReads` whose reads do not settle by its deadline fails with an error
+  naming the wait. A unit test proves it, with a stub read that never answers.
+- **AC5 — the setting is inert when unset:** with the setting unset, no read is delayed. A unit test proves it.
+- **AC6 — no test lost its assertion:** each suite's test names and count are unchanged, apart from any test AC4 or AC5
+  add. VERIFY compares the suites' assertions with develop's; they must say what they said before.
 
 ## Estimated size
 
-3 points, provisional until the gap analysis. A shared default wait in `mountUi` plus its opt-out for deliberately
-pending reads is about 2 points; reviewing and re-running the twelve suites is the rest.
+5 points (gap analysis: 18 suites and every read-triggering interaction, not 12 mounts).
 
 ## Non-goals
 
 - The app's own render or measurement timing: this CR changes the tests' waiting, not production code.
 - The e2e (Playwright) suites, which already wait on locators.
+- A standing delayed re-run in the gate or CI (R3).
