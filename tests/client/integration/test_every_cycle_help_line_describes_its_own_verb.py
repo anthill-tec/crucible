@@ -346,22 +346,23 @@ class CycleHelpMatchesTheVerbTest(unittest.TestCase):
             f"every --cycle help line must describe its own verb; "
             f"mismatches: {mismatches}")
 
-    def test_docker_e2e_gate_carries_the_filing_wording(self):
-        """rust `docker-e2e-gate` opens no gated identity; its `--cycle` help
-        is the filing wording `check` and `compile` carry, and its drive
-        posts no gated-run identity."""
+    def test_docker_e2e_gate_opens_its_identity_and_carries_the_gated_wording(self):
+        """rust `docker-e2e-gate` opens its run's gated identity, bound to
+        its `--cycle`, as `smoke-test` does; its `--cycle` help is the gated
+        wording `smoke-test` carries."""
         row = self.census.get(("rust", "docker-e2e-gate"))
         if row is None:
             self.fail("rust docker-e2e-gate must take a run's --cycle and be driven")
         self.assertTrue(row["reached"], row["transcript"])
-        self.assertFalse(
+        self.assertTrue(
             row["opened"],
-            f"rust docker-e2e-gate must open no gated identity; "
-            f"{row['transcript']}")
+            f"rust docker-e2e-gate must open its gated identity, bound to "
+            f"--cycle {CYCLE}; {row['transcript']}")
+        smoke = self.census.get(("rust", "smoke-test")) or {}
         self.assertEqual(
-            row["help"], FILING,
-            "rust docker-e2e-gate's --cycle help must be the shared filing "
-            "wording (FILING_CYCLE_HELP), not the gated one")
+            (row["help"], smoke.get("help")), (GATED, GATED),
+            "rust docker-e2e-gate's --cycle help must be the shared gated "
+            "wording (GATE_CYCLE_HELP), as smoke-test's is, not the filing one")
 
     def test_eda_check_is_measured_and_carries_the_filing_wording(self):
         """eda `check`, driven over a declared `[eda.skidl] scripts` script whose ERC
