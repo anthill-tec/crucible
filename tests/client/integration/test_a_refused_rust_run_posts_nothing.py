@@ -113,8 +113,8 @@ class RefusedRustRunPostsNothingTest(unittest.TestCase):
                                       "a disk-guarded workspace-regression")
 
     def test_docker_e2e_gate_refused_by_the_disk_guard_posts_nothing(self):
-        """Guard — the shared smoke body's other caller opens no identity, so
-        its refusal posts nothing before and after."""
+        """Guard — the shared smoke body's other caller opens its identity only
+        after its refusals, so its refusal posts nothing."""
         _write_fake_df(self.bin_dir)
         result = self._run("docker-e2e-gate")
         self._assert_refused_silently(result, 2, "a disk-guarded docker-e2e-gate")

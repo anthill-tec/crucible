@@ -8243,7 +8243,9 @@ def record_gate_outcome(args, code, project_dir, ops):
     It runs AFTER the gate's own envelope, so it reports on stderr only and
     never on stdout. The gate's identity bracket has already closed, so it
     opens the same kind of identity for the one post and removes it again only
-    when it created it. A gate with no `--agent` has no caller to post as."""
+    when it created it; or, called from inside the gate's own bracket
+    (`record_gate_outcome_in_bracket`), its heartbeat finds that identity and
+    removes nothing. A gate with no `--agent` has no caller to post as."""
     agent_id = getattr(args, "agent", None)
     if not agent_id:
         print("[crucible] pre-merge-gate: no --agent, so no pre-merge-gate "
