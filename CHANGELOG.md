@@ -53,7 +53,13 @@ Releases before 0.3.0 are described only on GitHub Releases.
   invalid one, and with a map naming a suite the project does not declare or declares excluded. Without `--scope`
   the gate runs in full exactly as before; when the project declares the table it also carries `wouldScope`, the
   same object `--scope` would have stated, and no `scopeSelection`. The board stores both on the gate milestone and
-  names them in `/api/health`'s `milestones.gate`.
+  names them in `/api/health`'s `milestones.gate`. A python project now declares its suites, one
+  `[targets."<tier>"]` or `[targets."<tier>/<label>"]` entry each, naming `framework = "unittest"` or `"pytest"`, a
+  `start_dir` and optionally a `pattern`. Its `pre-merge-gate` composes them, each run alone under its own runner and
+  its key's tier, `e2e` excluded, and `--suites` and `--scope` select among them. A python project that declares none
+  keeps its one whole-suite gate. An entry with no `start_dir`, a `start_dir` that is a file, a blank `pattern`, a
+  framework no stack runs or a key that is no `<tier>[/<label>]` is refused before anything runs, naming the entry;
+  an entry naming another stack's framework, or none, is skipped.
 - **A gate script reports each check through the new `crucible-gate` package.** `crucible-gate` (import name
   `crucible_gate`) is a stdlib-only package for Python 3.12 and later. It exports `API_VERSION` (`1`), `__version__`,
   `check(name, ok, detail=None, *, suite=None, steps=None)` and `skip(name, reason)`; each `steps` item is
@@ -524,7 +530,10 @@ The stack declaration schema:
   is a prefix). `kicad`'s `requires.one_of` is still `["pcb", "sch"]`.
 - **The `[gate.scope]` table.** The schema documents the project's gate scope map: `suites` (suite names to lists
   of path globs), `full` and `ignore` (lists of path globs) and `base` (a git ref, default `develop`), each optional.
-  An unknown key, a field of the wrong shape or a blank glob is refused, naming the table and the entry.
+  An unknown key, a field of the wrong shape or a blank glob is refused, naming the table and the entry. The
+  `python` stack's entry is now a `[targets."<tier>[/<label>]"]` table (`location` `targets.<key>`) with
+  `framework` (`unittest` or `pytest`, required), `start_dir` (a directory, required) and `pattern` (optional), and
+  `skip_rule.readers` names `python`.
 - **Version 11 adds the netlists.** `skidl` gains `netlists`, not required, a list of at least one existing `.net`
   file (`{"list": {"min": 1, "items": {"path": {"is": "file", "suffix": ".net"}}}}`), and each `perfboard` board
   gains `netlist`, not required, an existing `.net` file (`{"path": {"is": "file", "suffix": ".net"}}`). The
