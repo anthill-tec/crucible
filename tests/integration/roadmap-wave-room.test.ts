@@ -30,12 +30,10 @@
 //
 // Fixture ids are synthetic.
 import { describe, test, expect, afterEach } from "bun:test";
-import { settleDom } from "../helpers/dom-settle";
 import {
   mountUi,
   settleReads,
   unmountUi,
-  waitForPollTick,
   waitUntil,
   SHORT_POLL,
   type UiIntervals,
@@ -291,7 +289,6 @@ async function mount(opts: MountOpts): Promise<void> {
       opts.beforeBoot?.();
     },
   });
-  await settleReads();
   await waitUntil(
     waveBoxesMeasured,
     `mount: a wave box drawn with the measured room (${layout.room}) and row pitch (${rowPitchOf(layout)})`,
@@ -299,8 +296,9 @@ async function mount(opts: MountOpts): Promise<void> {
   );
 }
 
+/** Wait for the board's reads the last interaction caused, then flush the render. */
 async function settle(): Promise<void> {
-  await settleDom({ ticks: 8 });
+  await settleReads();
 }
 
 /** Change the room under the stub, then let the app re-measure through its own
@@ -620,7 +618,10 @@ describe("a wave box states its remainder with one pointer whose slot is always 
     expect(published("data-room-height")).toBe(String(room.room));
 
     queue = pendingRun(3);
-    await waitForPollTick();
+    await waitUntil(
+      () => document.querySelectorAll('[data-testid="roadmap-wave"] [data-testid="roadmap-node"]').length === 3,
+      "the poll frame's three-member wave box",
+    );
 
     expect(nodeCrs(waveBox())).toEqual(["CR-R-01", "CR-R-02", "CR-R-03"]);
     expect(pointers(waveBox())).toEqual([]);
@@ -668,7 +669,14 @@ describe("a wave box re-deals when its room changes, and only then", () => {
 
     // A change the deal does not read: the first row now declares a dependency.
     queue = members.map((m, i) => (i === 0 ? { ...m, dependsOn: ["CR-R-99"] } : m));
-    await waitForPollTick();
+    await waitUntil(
+      () =>
+        (
+          document.querySelector('[data-testid="roadmap-wave"] [data-testid="roadmap-node"][data-cr="CR-R-01"]')
+            ?.textContent ?? ""
+        ).includes("deps"),
+      "the poll frame's re-rendered first row, now declaring its dependency",
+    );
     watcher.disconnect();
 
     // The poll really re-rendered the row…
