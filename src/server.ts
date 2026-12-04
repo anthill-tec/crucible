@@ -375,7 +375,8 @@ export function createBoard(opts: CreateBoardOpts): BoardHandle {
       // can tell a board that predates server-side decoding before it sends.
       codecs: codecNames(),
       // What a gate milestone records beyond its verdict, so a client can tell
-      // a board that keeps a gate's scope and suites before it posts them.
+      // a board that keeps a gate's scope, suites and scope selections before it
+      // posts them.
       milestones: { gate: [...GATE_MILESTONE_RECORD_FIELDS] },
       // The ingest body bound, resolved per request like every limit, so a client
       // can refuse a body the board would refuse before it sends a byte of it.

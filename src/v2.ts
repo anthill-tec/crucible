@@ -66,6 +66,7 @@ import type {
   GateDecisionAction,
   GateMilestoneFields,
   GateScope,
+  GateScopeSelection,
   GateSuiteEntry,
   LeakRecord,
   LivenessConfig,
@@ -171,6 +172,8 @@ interface V2Body {
   failingTests?: unknown;
   scope?: unknown;
   suites?: unknown;
+  scopeSelection?: unknown;
+  wouldScope?: unknown;
   acceptedFailingGateReason?: unknown;
   // CR-CRU-008 §S4 — silent unregister + guarded run deletion
   silent?: unknown;
@@ -2496,12 +2499,59 @@ function countOf(value: unknown): number | undefined {
  * verdict, counts and failing tests. Health states this list, so a client can
  * tell a board that keeps them before it posts them.
  */
-export const GATE_MILESTONE_RECORD_FIELDS = ["scope", "suites"] as const;
+export const GATE_MILESTONE_RECORD_FIELDS = ["scope", "suites", "scopeSelection", "wouldScope"] as const;
 
-/** A gate's scope and suites, each present only when posted and well-formed. */
+/** A gate's scope, suites and scope selections, each present only when posted and well-formed. */
 interface GateScopeAndSuites {
   scope?: GateScope;
   suites?: GateSuiteEntry[];
+  scopeSelection?: GateScopeSelection;
+  wouldScope?: GateScopeSelection;
+}
+
+/** Whether a value is a list whose every member is a string. */
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((t: unknown) => typeof t === "string");
+}
+
+/**
+ * A gate's scope selection, keeping only its own keys, or the reason it is
+ * ill-formed: `scope` is `full` or `scoped`; `reason` is `full-glob`,
+ * `unmapped` or null; `base` a non-empty string; `changedPaths` a count;
+ * `suites` maps each suite to a list of strings; `full` and `unmapped` are
+ * lists of strings. Nothing is coerced or filtered: it reads back as posted.
+ */
+function gateScopeSelection(value: unknown, field: string): GateScopeSelection | string {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return `${field} must be an object {scope, reason, base, changedPaths, suites, full, unmapped}`;
+  }
+  const sel = value as Record<string, unknown>;
+  if (sel.scope !== "full" && sel.scope !== "scoped") return `${field}.scope must be "full" or "scoped"`;
+  if (sel.reason !== null && sel.reason !== "full-glob" && sel.reason !== "unmapped") {
+    return `${field}.reason must be "full-glob", "unmapped" or null`;
+  }
+  const base = nonEmptyString(sel.base);
+  if (base === undefined) return `${field}.base must be a non-empty string`;
+  const changedPaths = countOf(sel.changedPaths);
+  if (changedPaths === undefined) return `${field}.changedPaths must be a non-negative integer`;
+  const suites = sel.suites;
+  if (typeof suites !== "object" || suites === null || Array.isArray(suites)) {
+    return `${field}.suites must be a map of suite name to a list of globs`;
+  }
+  for (const [name, globs] of Object.entries(suites)) {
+    if (!isStringList(globs)) return `${field}.suites["${name}"] must be a list of strings`;
+  }
+  if (!isStringList(sel.full)) return `${field}.full must be a list of strings`;
+  if (!isStringList(sel.unmapped)) return `${field}.unmapped must be a list of strings`;
+  return {
+    scope: sel.scope,
+    reason: sel.reason,
+    base,
+    changedPaths,
+    suites: suites as Record<string, string[]>,
+    full: sel.full,
+    unmapped: sel.unmapped,
+  };
 }
 
 /** The non-empty strings of a list, or nothing when any member is not a string. */
@@ -2553,7 +2603,8 @@ function gateSuiteEntry(value: unknown, index: number): GateSuiteEntry | string 
  * A gate's `scope` and `suites`, or the reason either is ill-formed. Each is
  * optional, but a posted one is never coerced: `scope` is `full` or `scoped`,
  * and `suites` is a non-empty list of well-formed entries. A `null` for either
- * is ill-formed, not absent.
+ * is ill-formed, not absent. `scopeSelection` and `wouldScope` are held to
+ * the same rule.
  */
 function gateScopeAndSuites(body: V2Body): GateScopeAndSuites | string {
   const out: GateScopeAndSuites = {};
@@ -2572,6 +2623,12 @@ function gateScopeAndSuites(body: V2Body): GateScopeAndSuites | string {
       suites.push(entry);
     }
     out.suites = suites;
+  }
+  for (const field of ["scopeSelection", "wouldScope"] as const) {
+    if (body[field] === undefined) continue;
+    const selection = gateScopeSelection(body[field], field);
+    if (typeof selection === "string") return selection;
+    out[field] = selection;
   }
   return out;
 }
@@ -2600,6 +2657,8 @@ function gateMilestoneFields(body: V2Body, scoped: GateScopeAndSuites): GateMile
     ...(failed > 0 && failingTests !== undefined ? { failingTests } : {}),
     ...(scoped.scope !== undefined ? { scope: scoped.scope } : {}),
     ...(scoped.suites !== undefined ? { suites: scoped.suites } : {}),
+    ...(scoped.scopeSelection !== undefined ? { scopeSelection: scoped.scopeSelection } : {}),
+    ...(scoped.wouldScope !== undefined ? { wouldScope: scoped.wouldScope } : {}),
   };
 }
 
