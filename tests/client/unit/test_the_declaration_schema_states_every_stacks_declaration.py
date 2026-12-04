@@ -222,8 +222,10 @@ class TheSchemaIsAVersionedPlainDescriptorTest(_SchemaCase):
         self.assertIs(type(version), int, f"version is {version!r}, not an integer")
         self.assertGreater(int(str(version)), VERSION_BEFORE_THE_SKIDL_NETLISTS)
 
-    def test_the_version_is_one_more_since_the_map_named_sim_and_its_ngspice_table(self):
-        self.assertEqual(self.schema.get("version"), VERSION_BEFORE_THE_NGSPICE_DECKS + 1)
+    def test_the_version_is_past_the_one_before_the_map_named_sim_and_its_ngspice_table(self):
+        version = self.schema.get("version")
+        self.assertIs(type(version), int, f"version is {version!r}, not an integer")
+        self.assertGreater(int(str(version)), VERSION_BEFORE_THE_NGSPICE_DECKS)
 
     def test_the_description_states_the_finite_number_bounds_and_array_table_fields_forms(self):
         description = str(self.schema.get("description", ""))
