@@ -578,6 +578,19 @@ def _ops():
         base_url=_base_url)
 
 
+def _open_gate_identity(project_dir, agent_id, cycle_id, message):
+    """Open a gated run's identity and learn whether the run CREATED it.
+    Delegates to the shared implementation."""
+    return _axi().open_gate_identity(project_dir, agent_id, cycle_id, message,
+                                     _ops())
+
+
+def _close_gate_identity(project_dir, identity):
+    """The closing half of the gated-run bracket. Delegates to the shared
+    implementation."""
+    return _axi().close_gate_identity(project_dir, identity, _ops())
+
+
 def _plans_path(project_dir):
     """This project's plans-collection URL (the shared template)."""
     return _axi().plans_path(_project_key(project_dir))
@@ -1739,11 +1752,14 @@ def _resolved_python(verb, args, needs_pytest=True, needs_interpreter=True):
 
 
 #: What every pytest run of one invocation shares: where it runs, under whom,
-#: with which interpreter and environment, and where its reports go.
+#: with which interpreter and environment, where its reports go, and the
+#: identity its gated-run bracket opened (None outside one), which every
+#: run's narration observes.
 _RunSetting = collections.namedtuple(
     "_RunSetting",
     ("project_dir", "project_key", "agent", "python", "env", "reports_dir",
-     "context", "release", "log", "hermetic"))
+     "context", "release", "log", "hermetic", "identity"),
+    defaults=(None,))
 
 #: One pytest run's result: the key it ran (an entry's, or the verb's), its
 #: verdict, the figures the board filed (None when it filed none), the board's
@@ -1883,7 +1899,8 @@ def _run_pytest(verb, setting, key, selection, tier):
     warnings = list(warnings)
     progress = _axi().PytestProgress()
     narrator = _axi().RunNarrator(
-        _axi().narration_poster(_post, setting.project_key, setting.agent),
+        _axi().narration_poster(_post, setting.project_key, setting.agent,
+                                setting.identity),
         progress.recognise, total=lambda: progress.selected)
     watch = _axi().PytestSubtestWatch(narrator)
     print(f"[crucible] running: {' '.join(cmd)}", file=sys.stderr)
@@ -2286,7 +2303,7 @@ def _run_gate(verb, setting, gate, entry, tier):
         env[_GATE_STREAM_VAR] = stream_path
         relay, narrator = _axi().start_stream_relay(
             _post, _axi().narration_poster(_post, setting.project_key,
-                                           setting.agent),
+                                           setting.agent, setting.identity),
             setting.project_key, setting.agent, run_id, stream_path,
             _GATE_STREAM_CODEC, _axi()._ingest_body_limit(gate.health))
     cmd = launch.cmd
@@ -2581,7 +2598,7 @@ def _run_deck(verb, setting, entry, tier, decks):
     if run_id:
         relay, narrator = _axi().start_stream_relay(
             _post, _axi().narration_poster(_post, setting.project_key,
-                                           setting.agent),
+                                           setting.agent, setting.identity),
             setting.project_key, setting.agent, run_id, stream_path,
             _GATE_STREAM_CODEC, decks.batch_limit)
     env = _headless_env(setting.python)
@@ -2722,6 +2739,9 @@ def _emit_runs(verb, setting, preflight, runs, *, keyed, gate=None):
         fields["signal"] = _signal_name(signalled.signum)
         if signalled.run_id is not None:
             fields["runId"] = signalled.run_id
+        # This envelope is the exit's one report of the signal: a later one
+        # landing on the gated bracket's closing removal is not reported again.
+        _axi().note_gated_signal_reported()
     errors = [run.resp.get("error") for run in runs
               if run.resp is not None and run.resp.get("error") is not None]
     if errors:
@@ -2750,8 +2770,9 @@ def _run_entries(verb, args, entries, tier):
         verb, args, entries)
     if refused is not None:
         return refused
-    return _run_entries_in(verb, setting, preflight, entries, tier, gate,
-                           decks)
+    with _gated_run(verb, args, setting) as setting:
+        return _run_entries_in(verb, setting, preflight, entries, tier, gate,
+                               decks)
 
 
 def _run_entries_in(verb, setting, preflight, entries, tier, gate=None,
@@ -2787,8 +2808,24 @@ def _run_selection(verb, args, selection, tier):
     setting, preflight, refused = _run_setting(verb, args)
     if refused is not None:
         return refused
-    run = _run_pytest(verb, setting, verb, list(selection), tier)
-    return _emit_runs(verb, setting, preflight, [run], keyed=False)
+    with _gated_run(verb, args, setting) as setting:
+        run = _run_pytest(verb, setting, verb, list(selection), tier)
+        return _emit_runs(verb, setting, preflight, [run], keyed=False)
+
+
+@contextlib.contextmanager
+def _gated_run(verb, args, setting):
+    """The shared gated-run bracket around a run verb's runs, entered once
+    every refusal before them has passed: it opens the run's identity (bound
+    to `--cycle` when given) before any run opens, and removes it on the way
+    out only when this run created it. Yields `setting` carrying that
+    identity, which every run's narration observes."""
+    with _axi().gated_run(setting.project_dir, setting.agent,
+                          getattr(args, "cycle", None),
+                          f"gated {verb} run starting",
+                          open_fn=_open_gate_identity,
+                          close_fn=_close_gate_identity) as identity:
+        yield setting._replace(identity=identity)
 
 
 # ── verbs ────────────────────────────────────────────────────────────────────
@@ -2880,17 +2917,19 @@ def cmd_regression(args):
                 and entry.framework != EDA_NGSPICE_FRAMEWORK):
             selection += [path for path in entry.paths
                           if path not in selection]
-    runs = []
-    if selection:
-        runs.append(_run_pytest(verb, setting, verb, selection, verb))
-    for entry in declaration.entries:
-        if runs and runs[-1].signum is not None:
-            break
-        if entry.framework in _STREAMED_FRAMEWORKS:
-            runs.append(_run_gate(verb, setting, gate, entry, verb))
-        elif entry.framework == EDA_NGSPICE_FRAMEWORK:
-            runs.append(_run_deck(verb, setting, entry, verb, decks))
-    return _emit_runs(verb, setting, preflight, runs, keyed=True, gate=gate)
+    with _gated_run(verb, args, setting) as setting:
+        runs = []
+        if selection:
+            runs.append(_run_pytest(verb, setting, verb, selection, verb))
+        for entry in declaration.entries:
+            if runs and runs[-1].signum is not None:
+                break
+            if entry.framework in _STREAMED_FRAMEWORKS:
+                runs.append(_run_gate(verb, setting, gate, entry, verb))
+            elif entry.framework == EDA_NGSPICE_FRAMEWORK:
+                runs.append(_run_deck(verb, setting, entry, verb, decks))
+        return _emit_runs(verb, setting, preflight, runs, keyed=True,
+                          gate=gate)
 
 
 def cmd_pre_merge_gate(args):
@@ -2984,12 +3023,18 @@ def cmd_pre_merge_gate(args):
         raise RuntimeError("an eda gate has no whole-suite run: every eda "
                            "suite runs under a framework of its own")
 
-    return _axi().gate_regression(
-        args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, verb=verb,
-        whole_suite=whole_suite, dispatch=None, run_suite=run_suite,
-        whole_framework=None,
-        context=_axi_context(project_dir, agent_id=agent),
-        crucible_url=_base_url)
+    # One identity for the whole gate: opened before its first suite and
+    # removed once, after its milestone, which is posted inside the bracket.
+    with _gated_run(verb, args, setting) as setting:
+        code = _axi().gate_regression(
+            args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, verb=verb,
+            whole_suite=whole_suite, dispatch=None, run_suite=run_suite,
+            whole_framework=None,
+            context=_axi_context(project_dir, agent_id=agent),
+            crucible_url=_base_url)
+        code = _axi().record_gate_outcome_in_bracket(args, code, project_dir,
+                                                     _ops())
+    return code
 
 
 def _check_stage(verb, args, project_dir, agent, warnings):
@@ -3806,10 +3851,18 @@ _CLI_DESCRIPTION = (
 
 
 def _add_filing_cycle_arg(p):
-    """Bind `--cycle` on a run verb: the cycle its run is filed under. An eda
-    run opens no gated identity, so the verb takes the shared filing binding
-    and the fleet documents it identically."""
+    """Bind `--cycle` on a filing verb (`auto-ingest`, `check`, `drc`): the
+    cycle its result is filed under. Such a verb opens no gated identity, so
+    it takes the shared filing binding and the fleet documents it
+    identically."""
     return _axi().add_filing_cycle_arg(p)
+
+
+def _add_gate_cycle_arg(p):
+    """Bind `--cycle` on a run verb: its runs enter the gated-run bracket, so
+    the cycle binds the identity the bracket opens, as the fleet documents
+    it identically."""
+    return _axi().add_gate_cycle_arg(p)
 
 
 def _add_run_args(p):
@@ -3836,7 +3889,7 @@ def _add_declared_tier_args(p):
     """The flags a declared tier verb takes."""
     _add_run_args(p)
     _add_python_arg(p)
-    _add_filing_cycle_arg(p)
+    _add_gate_cycle_arg(p)
     _axi().add_run_release_arg(p)
     p.add_argument("--entry",
                    help="Run only this eda entry of the tier, by its key "
@@ -3889,7 +3942,7 @@ def _add_lifecycle_verbs(sub):
                    help="The paths or pytest node ids to run, relative to the "
                         "project dir. Required: without it the run is refused.")
     _add_python_arg(t)
-    _add_filing_cycle_arg(t)
+    _add_gate_cycle_arg(t)
     _axi().add_run_release_arg(t)
     _add_project_dir_arg(t)
     _axi().add_hermetic_arg(t)
@@ -3967,7 +4020,7 @@ def _add_tier_verbs(sub):
             cmd_regression,
             "Every eda entry's paths (e2e included) as one pytest run filed "
             "under regression; refused when the project declares no eda entry.",
-            (_add_run_args, _add_python_arg, _add_filing_cycle_arg,
+            (_add_run_args, _add_python_arg, _add_gate_cycle_arg,
              _axi().add_run_release_arg))),
         declares=_TIER_DECLARATION_SURFACE,
         add_args=(_add_project_dir_arg,))
@@ -3989,7 +4042,7 @@ def _add_gate_verbs(sub):
                              "pre-merge-gate milestone."))
     _add_run_args(g)
     _add_python_arg(g)
-    _add_filing_cycle_arg(g)
+    _add_gate_cycle_arg(g)
     _axi().add_run_release_arg(g)
     _axi().add_gate_suites_arg(g)
     g.add_argument(_SKIP_CHECK_FLAG, action="store_true",

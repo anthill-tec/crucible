@@ -721,6 +721,37 @@ def forget_refusal_before_suites():
     _refused_before_suites = False
 
 
+# Whether this invocation's gate already posted its outcome milestone itself
+# (`record_gate_outcome_in_bracket`); cleared once per verb dispatch.
+_gate_outcome_recorded = False
+
+
+def record_gate_outcome_in_bracket(args, code, project_dir, ops):
+    """Post a finished gate's outcome milestone (`record_gate_outcome`) from
+    inside its own identity bracket, so the identity the gate opened is the
+    one the milestone is posted under and is removed once, after it. Marks
+    the milestone posted, so `run_verb` does not post a second one. A board
+    that does not declare the project is reported on stderr only, as
+    `run_verb` reports it, since the gate's envelope is already out. Returns
+    the gate's exit code: `code`, or 1 when that refusal turned a pass."""
+    global _gate_outcome_recorded
+    _gate_outcome_recorded = True
+    try:
+        record_gate_outcome(args, code, project_dir, ops)
+    except BoardUndeclared as refusal:
+        report_board_undeclared(refusal)
+        return code or 1
+    return code
+
+
+def forget_gate_outcome_recorded():
+    """Clear the mark `record_gate_outcome_in_bracket` set. Called once per
+    verb dispatch (`run_verb`), so no verb inherits an earlier one's
+    milestone."""
+    global _gate_outcome_recorded
+    _gate_outcome_recorded = False
+
+
 def unknown_project_warning():
     """The warning an unknown-project refusal carries: the `.env` the key was
     read from, which is where the operator corrects it."""
@@ -2766,6 +2797,7 @@ def run_verb(func, args, project_key_fn=None, ops_fn=None, project_dir_fn=None):
     forget_unknown_project_refusal()
     forget_hermetic_leaks()
     forget_refusal_before_suites()
+    forget_gate_outcome_recorded()
     try:
         # A `--hermetic` verb is refused here, before anything runs or is
         # opened on the board, when it cannot be honoured.
@@ -2842,7 +2874,8 @@ def run_verb(func, args, project_key_fn=None, ops_fn=None, project_dir_fn=None):
             _hard_stop_context(args, project_key_fn,
                                getattr(args, "agent", None)))
     if (getattr(args, "cmd", None) == GATE_VERB and ops_fn is not None
-            and project_dir_fn is not None and not _refused_before_suites):
+            and project_dir_fn is not None and not _refused_before_suites
+            and not _gate_outcome_recorded):
         try:
             record_gate_outcome(args, code, project_dir_fn(args), ops_fn())
         except BoardUndeclared as refusal:
@@ -7834,6 +7867,15 @@ def _gated_held():
     if _gated_trap is None:
         return contextlib.nullcontext()
     return _gated_trap.held()
+
+
+def note_gated_signal_reported():
+    """Record that the exit's one interrupted envelope was written from inside
+    the in-flight gated bracket's body (a client that reports its own
+    signalled run), so a signal landing on the bracket's closing removal is
+    dropped rather than reported a second time. Inert outside a bracket."""
+    if _gated_trap is not None:
+        _gated_trap.reported = True
 
 
 def _note_gated_run(post_fn, project_key, agent_id, run_id):
