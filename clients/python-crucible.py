@@ -88,6 +88,7 @@ CR-SAN-001-A-RED) are readability habits only. Identity carries displayName + so
 """
 
 import argparse
+import collections
 import contextlib
 import importlib.util
 import json
@@ -1079,7 +1080,8 @@ def _test_run(args, tier, verb, project_dir, identity, runner=_UNITTEST):
     return result.returncode or 1
 
 
-def cmd_regression(args, verb="regression", runner=None, carried_warnings=()):
+def cmd_regression(args, verb="regression", runner=None, carried_warnings=(),
+                   tier="regression"):
     """Gated regression run — an opening heartbeat DECLARES the run's identity
     (binding it when `--cycle` is given), and the ingest body is wrapped in the
     anti-ghost silent cleanup (CR-CRU-008 §S4). CR-CRU-056 — the cleanup fires
@@ -1091,7 +1093,8 @@ def cmd_regression(args, verb="regression", runner=None, carried_warnings=()):
     must carry ONE document under the GATE's own verb, not the inner one's.
     The gate also hands over the `runner` it already chose, so the interpreter
     is probed once per gate, and its check step's `carried_warnings`, which
-    ride every envelope this run emits."""
+    ride every envelope this run emits. A gate running one declared suite
+    through this body files it under that suite's `tier`."""
     # A coverage-only flag on a coverage-free run is refused first, before the
     # project, the board, a lock or the interpreter is touched.
     _axi().refuse_coverage_only_flags(args, {"cov_source": "--cov-source"})
@@ -1114,11 +1117,12 @@ def cmd_regression(args, verb="regression", runner=None, carried_warnings=()):
                 _get, _project_key(project_dir), args.agent,
                 cycle_id=getattr(args, "cycle", None),
                 context=_run_context(), release=getattr(args, "release", None))
-        return _regression_run(args, verb, preflight_warnings, identity, runner)
+        return _regression_run(args, verb, preflight_warnings, identity, runner,
+                               tier)
 
 
 def _regression_run(args, verb="regression", preflight_warnings=(), identity=None,
-                    runner=_UNITTEST):
+                    runner=_UNITTEST, tier="regression"):
     """Full-suite discover (tier regression): a unittest run with --agent is
     streamed (`_streamed_run`), a pytest run files its JUnit reports. With
     --coverage: run under coverage.py and send its lcov report to
@@ -1191,7 +1195,7 @@ def _regression_run(args, verb="regression", preflight_warnings=(), identity=Non
             return [], [_axi().coverage_not_measured_warning(
                 "`coverage lcov` left no lcov coverage report")]
         return _streamed_run(verb, args, project_dir, agent, identity, run_cmd,
-                             env, reports_dir=reports_dir, tier="regression",
+                             env, reports_dir=reports_dir, tier=tier,
                              release=release, warnings=preflight_warnings,
                              collect_coverage=collect,
                              gate=verb != "regression")
@@ -1201,7 +1205,7 @@ def _regression_run(args, verb="regression", preflight_warnings=(), identity=Non
         # BEFORE the sweep is spawned so the board shows it running.
         narrator = _narrator(project_dir, agent, identity, runner)
         run_id, run_warnings = _start_run(project_dir, agent, runner,
-                                          tier="regression",
+                                          tier=tier,
                                           context=_run_context(),
                                           release=release)
         preflight_warnings += run_warnings
@@ -1231,7 +1235,7 @@ def _regression_run(args, verb="regression", preflight_warnings=(), identity=Non
         if _axi().pending_hermetic_run_leaks():
             _axi().close_narration(narrator)
             return _leaked_run_exit(verb, result, project_dir, agent, run_id,
-                                    runner=runner, tier="regression",
+                                    runner=runner, tier=tier,
                                     release=release,
                                     warnings=envelope_warnings)
         if _is_zero_discovery(result):
@@ -1299,7 +1303,7 @@ def _regression_run(args, verb="regression", preflight_warnings=(), identity=Non
     runner_exit = _axi().runner_exit_code(result.returncode)
     resp = _file_reports(project_dir, args.agent, report_paths, runner=runner,
                          raw=result.stdout, coverage_paths=coverage_paths,
-                         tier="regression", context=_run_context(),
+                         tier=tier, context=_run_context(),
                          run_id=run_id, release=release,
                          runner_exit=runner_exit)
     exit_code = _axi().verb_exit(runner_exit, resp)
@@ -1596,8 +1600,13 @@ def cmd_pre_merge_gate(args):
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
         project_dir=lambda: _resolve_project_dir(args.project_dir))
     project_dir = _resolve_project_dir(args.project_dir)
-    # The runner is chosen, and refused, before the check step and before
-    # anything reaches the board.
+    # The declared suites are read, and an entry at fault refused, before the
+    # check step and before anything reaches the board; so is the runner of
+    # each, and the whole suite's.
+    declared = {suite.key: suite for suite in _declared_suites(project_dir)}
+    for suite in declared.values():
+        _resolve_runner(argparse.Namespace(runner=suite.framework,
+                                           python=args.python), project_dir)
     runner = _resolve_runner(args, project_dir)
     if getattr(args, "hermetic", False):
         _axi().prepare_hermetic_run(project_dir=project_dir)
@@ -1661,19 +1670,33 @@ def cmd_pre_merge_gate(args):
         hermetic=bool(getattr(args, "hermetic", False)),
     )
     # CR-CRU-112 §S1/§S2 — the gate's scope is the project's DECLARED suites,
-    # composed once for the fleet. This stack's surface enumerates none (the
-    # declaration IS the invocation), so the composition answers with the
-    # fallback below — this client's own regression, which is the one suite the
-    # invocation declared. The hooks a dispatch would take are stated as the
-    # None they are rather than as lambdas that could never run.
+    # composed once for the fleet: each python `[targets]` entry runs on its
+    # own (`run_suite`). A project declaring none answers with the fallback
+    # below — this client's own regression, the one suite the invocation
+    # declared. The dispatch hook is stated as the None it is.
     # §S1 (CR-CRU-058) — that body emits under THIS gate's verb, so the gate
     # puts exactly one envelope on stdout under the name the caller invoked.
+    def run_suite(suite):
+        # One declared suite, on its own: its start dir and pattern under its
+        # own runner, filed under its tier, measured unless the gate is
+        # scoped by its change.
+        entry = declared[suite.target]
+        measured = _axi().gate_scope_selected() is None
+        suite_args = argparse.Namespace(**{
+            **vars(reg_args), "start_dir": entry.start_dir,
+            "pattern": entry.pattern, "coverage": measured,
+            "cov_source": args.cov_source if measured else None})
+        return cmd_regression(suite_args, verb="pre-merge-gate",
+                              runner=entry.framework,
+                              carried_warnings=check_warnings, tier=entry.tier)
+
     return _axi().gate_regression(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK,
         verb="pre-merge-gate", dispatch=None,
         whole_suite=lambda: cmd_regression(reg_args, verb="pre-merge-gate",
                                            runner=runner,
                                            carried_warnings=check_warnings),
+        run_suite=run_suite,
         context=_axi_context(project_dir, agent_id=args.agent),
         crucible_url=_base_url)
 
@@ -2161,19 +2184,130 @@ def _run_declared_discovery(args, tier, start_dir):
     return cmd_test(args, tier=tier, verb=tier)
 
 
+# ── the declared suites: python's own `[targets]` entries ──────────────────
+
+_TARGETS_TABLE = "targets"
+_FRAMEWORK_FIELD = "framework"
+_START_DIR_FIELD = "start_dir"
+_PATTERN_FIELD = "pattern"
+#: The frameworks other stacks declare in the same `[targets]` table: an entry
+#: naming one, or naming none (rust's), is another stack's, skipped rather
+#: than refused.
+_OTHER_STACKS_FRAMEWORKS = ("nextest", "arduino-native", "surefire",
+                            "bun-test", "vitest", "playwright",
+                            "playwright-bdd", "go-test", "eda-pytest",
+                            "eda-gate", "eda-perfboard")
+
+#: One declared python suite: its `[targets]` key, the tier its key names,
+#: the runner it runs under, its discovery start dir and its pattern (None:
+#: the runner's own).
+DeclaredSuite = collections.namedtuple(
+    "DeclaredSuite", ("key", "tier", "framework", "start_dir", "pattern"))
+
+
+def _suite_tiers():
+    """The tiers a suite's key may name: the vocabulary's, `regression`
+    excepted (a union of suites, never a suite)."""
+    return tuple(tier for tier in _axi().TIER_MEANINGS if tier != "regression")
+
+
+def _suite_refused(key, path, why):
+    """The `DeclarationRefused` hard stop naming the entry and the file."""
+    table = f'[{_TARGETS_TABLE}."{key}"]'
+    return _axi().DeclarationRefused(
+        f"{table} in {path} {why}; nothing was run",
+        [f"fix {table} in {path}, then re-run",
+         f'a python suite is {table} with {_FRAMEWORK_FIELD} = "{_UNITTEST}" '
+         f'or "{_PYTEST}", {_START_DIR_FIELD} = "<dir>" and optionally '
+         f'{_PATTERN_FIELD} = "<pattern>"'])
+
+
+def _declared_suite(key, entry, path, project_dir):
+    """(The suite a `[targets]` entry declares, or None for an entry that is
+    not python's: one that is not a table, names no framework, or names
+    another stack's.) An entry naming a framework no stack reserves, under a
+    key that is no `<tier>[/<label>]`, with no usable `start_dir` or with a
+    blank `pattern`, raises the `DeclarationRefused` hard stop naming it."""
+    if not isinstance(entry, dict) or _FRAMEWORK_FIELD not in entry:
+        return None
+    framework = entry[_FRAMEWORK_FIELD]
+    if framework in _OTHER_STACKS_FRAMEWORKS:
+        return None
+    fault = _suite_fault(key, entry, project_dir)
+    if fault is not None:
+        raise _suite_refused(key, path, fault)
+    return DeclaredSuite(key, key.partition("/")[0], framework,
+                         entry[_START_DIR_FIELD], entry.get(_PATTERN_FIELD))
+
+
+def _suite_fault(key, entry, project_dir):
+    """(PURE but for the start dir's existence) What a python entry declares
+    that a suite cannot take, as the refusal's words, or None."""
+    framework = entry[_FRAMEWORK_FIELD]
+    if framework not in _RUNNERS:
+        return (f"declares {_FRAMEWORK_FIELD} = {framework!r}, which no stack "
+                f"runs; a python suite names {_UNITTEST} or {_PYTEST}")
+    tier, slash, label = key.partition("/")
+    if tier not in _suite_tiers() or (slash and not label):
+        return (f"is no <tier> or <tier>/<label> key: its tier is one of "
+                f"{', '.join(_suite_tiers())}, and a label is not empty")
+    start_dir = entry.get(_START_DIR_FIELD)
+    if not isinstance(start_dir, str) or not start_dir:
+        return (f"declares no {_START_DIR_FIELD}: a python suite names the "
+                f"directory its discovery starts from")
+    resolved = os.path.join(project_dir, start_dir)
+    if os.path.exists(resolved) and not os.path.isdir(resolved):
+        return f"declares {_START_DIR_FIELD} = {start_dir!r}, which is not a directory"
+    pattern = entry.get(_PATTERN_FIELD)
+    if pattern is not None and not (isinstance(pattern, str) and pattern.strip()):
+        return f"declares {_PATTERN_FIELD} = {pattern!r}, which is no file name pattern"
+    return None
+
+
+def _declared_suites(project_dir):
+    """The python suites the project's `crucible.toml` declares, in key
+    order: none when the file is absent or its `targets` is not a table. A
+    file that does not parse, or a python entry at fault, raises the
+    `DeclarationRefused` hard stop."""
+    path = os.path.join(project_dir, "crucible.toml")
+    try:
+        with open(path, "rb") as fh:
+            parsed = tomllib.load(fh)
+    except FileNotFoundError:
+        return ()
+    except (OSError, ValueError) as error:
+        raise _axi().DeclarationRefused(
+            f"the project's crucible.toml ({path}) does not parse ({error}), so "
+            f"its [{_TARGETS_TABLE}] suites cannot be read; nothing was run",
+            [f"fix {path}, then re-run", "status"]) from error
+    targets = parsed.get(_TARGETS_TABLE)
+    if not isinstance(targets, dict):
+        return ()
+    found = (_declared_suite(key, entry, path, project_dir)
+             for key, entry in targets.items())
+    return tuple(suite for suite in found if suite is not None)
+
+
+def _read_declared_suites(args, _surface):
+    """The gate's suites: one per python entry, `(key, None, <framework>)`;
+    the shared code reads each key's tier from its first segment."""
+    project_dir = _resolve_project_dir(getattr(args, "project_dir", None))
+    return tuple((suite.key, None, suite.framework)
+                 for suite in _declared_suites(project_dir))
+
+
+# A tier verb's declaration is still its invocation (`--start-dir`/`--pattern`);
+# the gate's suites are the project's python `[targets]` entries, each keyed
+# `<tier>` or `<tier>/<label>`.
 _TIER_DECLARATION_SURFACE = _axi().DeclaredTierSurface(
-    target="tests/<tier>",
+    target="<tier>",
     names="a discovery start-dir/pattern for it "
-          "(`--start-dir <target> --pattern 'test_*.py'`)",
+          "(`--start-dir tests/<target> --pattern 'test_*.py'`)",
     read=_read_declared_discovery,
     run=_run_declared_discovery,
     add_args=(_add_declared_tier_args,),
-    # CR-CRU-112 §S1 — this surface enumerates NOTHING, and that is CR-CRU-111
-    # ruling 1 restated: on this stack the declaration is the INVOCATION, not a
-    # project artefact, so there is no set of declared targets to read. A gate
-    # here therefore composes exactly what its invocation declared — its own
-    # regression — which is the single-suite case, not a hole.
-    suites=None,
+    suites=_read_declared_suites,
+    labelled=True,
 )
 
 

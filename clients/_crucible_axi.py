@@ -7857,6 +7857,7 @@ _reexport_module(_LINT := _load_sibling_module("_crucible_lint.py", "_lint"))
 _SCOPE = _load_sibling_module("_crucible_scope.py", "_scope")
 GATE_SCOPE_FULL = _SCOPE.GATE_SCOPE_FULL
 GATE_SCOPE_SCOPED = _SCOPE.GATE_SCOPE_SCOPED
+gate_scope_selected = _SCOPE.gate_scope_selected
 _reexport_module(_SCOPE)
 # The board a client posts to and the refusal when none is declared, loaded
 # the same way; the names this module uses itself are bound by name.

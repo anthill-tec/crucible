@@ -196,9 +196,45 @@
       }
     },
     "python": {
-      "description": "A python project reads no [targets] entry; it declares its runner in crucible.toml [python].",
-      "location": {"file": "crucible.toml", "table": "python"},
-      "entry": null,
+      "description": "A python project declares its suites in crucible.toml, one [targets.\"<tier>[/<label>]\"] entry per suite naming framework unittest or pytest, its discovery start_dir and optionally its pattern, and its default runner in [python]. A project that declares no suite runs one whole-suite discovery.",
+      "location": {"file": "crucible.toml", "table": "targets.<key>"},
+      "entry": {
+        "key": {
+          "form": "tier[/label]",
+          "tiers": ["unit", "module", "integration", "e2e", "bdd"],
+          "label": "non-empty",
+          "description": "the tier, optionally followed by / and a non-empty label"
+        },
+        "open": true,
+        "other_stacks": "skipped",
+        "frameworkless": "skipped",
+        "refused": [],
+        "fields": {
+          "framework": {
+            "description": "the runner the suite runs under",
+            "values": ["unittest", "pytest"],
+            "default": null,
+            "required": true
+          },
+          "start_dir": {
+            "description": "the directory the suite's discovery starts from, relative to the project dir or absolute; unittest discovers from it and pytest is given it",
+            "values": {"path": {"is": "directory", "exists": "optional"}},
+            "default": null,
+            "required": true
+          },
+          "pattern": {
+            "description": "the file name pattern the suite's test files match: unittest's -p, pytest's python_files; unset, the runner's own",
+            "values": {"pattern": ["<PATTERN>"]},
+            "default": null,
+            "required": false
+          }
+        },
+        "shape": {
+          "targets_not_a_table": "undeclared",
+          "entry_not_a_table": "skipped",
+          "file_does_not_parse": "refused"
+        }
+      },
       "stack_table": {
         "file": "crucible.toml",
         "table": "python",
@@ -497,8 +533,8 @@
     "eda": ["eda-pytest", "eda-gate", "eda-perfboard"]
   },
   "skip_rule": {
-    "description": "crucible.toml [targets.<key>] is one flat namespace: a key holds one stack's entry. The rust, arduino, maven and eda clients skip an entry that names another stack's framework, and refuse nothing in it; the skip is decided on framework before any other field is checked. An entry with no framework is rust's, and eda skips it.",
-    "readers": ["rust", "arduino", "maven", "eda"],
+    "description": "crucible.toml [targets.<key>] is one flat namespace: a key holds one stack's entry. The rust, arduino, maven, eda and python clients skip an entry that names another stack's framework, and refuse nothing in it; the skip is decided on framework before any other field is checked. An entry with no framework is rust's, and eda and python skip it.",
+    "readers": ["rust", "arduino", "maven", "eda", "python"],
     "decided_on": "framework"
   },
   "writer": {
