@@ -670,9 +670,7 @@ _TARGETS_REFUSED_FIELDS = ("junit", "console", "coverage")
 #: The frameworks other stacks declare in the same `[targets.*]` table: an
 #: entry naming one is another stack's, skipped rather than refused. An entry
 #: with no framework is still the rust entry.
-_OTHER_STACKS_FRAMEWORKS = ("arduino-native", "surefire", "unittest", "pytest",
-                            "bun-test", "vitest", "playwright", "playwright-bdd",
-                            "go-test", "eda-pytest", "eda-gate", "eda-perfboard")
+_OTHER_STACKS_FRAMEWORKS = _axi().other_stacks_frameworks("rust")
 
 
 def _nextest_refusal(args, verb, project_dir, profile, coverage=False, gate=False):

@@ -22,6 +22,9 @@ a scope that is not a table -- is refused with the core's
 Globs are git-style and anchored at the repository root: `*` matches within
 one path segment, `**` any number of whole segments (none included), and a
 glob with no wildcard names exactly one path (`PurePosixPath.full_match`).
+So `*.md` matches top-level files only, and `**/*.md` every markdown file.
+An absolute glob (`/src/**`) or one ending in `/` (`docs/`) could never
+match a path, and is refused as malformed.
 
 No client loads this module. The core, `_crucible_axi.py`, loads it by file
 path from its own directory, under a name derived from its own, and
@@ -87,6 +90,12 @@ def _glob_list(path, entry, value):
         raise _scope_refusal(path, f"{entry} is {value!r}, not a list of path globs")
     if not all(_is_glob(glob) for glob in value):
         raise _scope_refusal(path, f"{entry} {value!r} holds a blank or non-string glob")
+    for glob in value:
+        if glob.startswith("/") or glob.endswith("/"):
+            raise _scope_refusal(
+                path, f"{entry} holds the malformed glob {glob!r}: globs are "
+                      f"anchored at the repository root, and one that is "
+                      f"absolute or ends in `/` could never match a path")
     return list(value)
 
 
@@ -144,18 +153,20 @@ def select_gate_scope(declaration, changed_paths):
     `full` glob; `full` otherwise. `suites` maps each selected suite to the
     globs that selected it, `full` lists the `full` globs a path matched, and
     a full answer's `reason` is `full-glob` when one did and `unmapped`
-    otherwise, an `unmapped` answer's `unmapped` naming the paths that match
-    no suite and no `ignore` glob (a `full-glob` answer names none). An
-    ignored path selects nothing and forces nothing."""
+    otherwise. Either full answer's `unmapped` names the paths that match no
+    `full` glob, no suite and no `ignore` glob, so a `full-glob` answer still
+    shows the map's gaps. An ignored path selects nothing and forces nothing, unless a `full`
+    glob also matches it: a `full` glob wins over `ignore`."""
     full = []
     suites = {}
     unmapped = []
     considered = 0
     for path in changed_paths:
-        for glob in _matching(declaration["full"], path):
+        forcing = _matching(declaration["full"], path)
+        for glob in forcing:
             if glob not in full:
                 full.append(glob)
-        if _matching(declaration["ignore"], path):
+        if forcing or _matching(declaration["ignore"], path):
             continue
         considered += 1
         mapped = False
@@ -169,7 +180,7 @@ def select_gate_scope(declaration, changed_paths):
             unmapped.append(path)
     if full:
         return {"scope": GATE_SCOPE_FULL, "reason": GATE_SCOPE_REASON_FULL_GLOB,
-                "suites": {}, "full": full, "unmapped": []}
+                "suites": {}, "full": full, "unmapped": unmapped}
     if unmapped or not considered:
         return {"scope": GATE_SCOPE_FULL, "reason": GATE_SCOPE_REASON_UNMAPPED,
                 "suites": {}, "full": [], "unmapped": unmapped}
@@ -178,8 +189,19 @@ def select_gate_scope(declaration, changed_paths):
 
 
 def _git(args, cwd):
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
-                          check=False)
+    """`git <args>` run in `cwd`. Raises `DeclarationRefused`, naming git,
+    when git cannot be run at all (not on PATH, say), so a change that
+    cannot be measured refuses a `--scope` gate and leaves a full gate
+    stating no `wouldScope`."""
+    try:
+        return subprocess.run(["git", *args], cwd=cwd, capture_output=True,
+                              text=True, check=False)
+    except OSError as error:
+        raise _core.DeclarationRefused(
+            f"git could not be run ({error}), so a change cannot be measured "
+            f"for {GATE_SCOPE_TABLE}",
+            ["put git on PATH, then re-run",
+             f"or drop {GATE_SCOPE_FLAG} to run the full gate"]) from error
 
 
 def _git_paths(args, cwd):
@@ -239,10 +261,14 @@ GATE_SCOPE_HELP = (
     f"select run, each on its own and without coverage. A changed path "
     f"matching a `full` glob, a changed path no suite and no `ignore` glob "
     f"maps, or a change with no path outside `ignore` runs the full gate. "
+    f"Globs are anchored at the repository root: `*.md` matches top-level "
+    f"files only, `**/*.md` every markdown file. "
     f"The envelope and milestone state the answer as "
     f"`{GATE_SCOPE_SELECTION_FIELD}`. Refused before anything runs beside "
-    f"--suites, with no {GATE_SCOPE_TABLE} table, with an invalid one, and "
-    f"with a map naming a suite the project does not declare. Without it the "
+    f"--suites or --release, with no {GATE_SCOPE_TABLE} table, with an "
+    f"invalid one, with a map naming a suite the project does not declare, "
+    f"and on a board that does not state that it records a gate's scope. "
+    f"Without it the "
     f"gate runs in full, stating what it would select as "
     f"`{GATE_WOULD_SCOPE_FIELD}` when the project declares the map.")
 

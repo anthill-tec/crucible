@@ -801,9 +801,7 @@ _CONSOLE_CODEC = "surefire-console"
 _TARGETS_REFUSED_FIELDS = ("junit", "stream", "coverage")
 #: The frameworks other stacks declare in the same `[targets.*]` table: an
 #: entry naming one is another stack's, skipped rather than refused.
-_OTHER_STACKS_FRAMEWORKS = ("nextest", "arduino-native", "unittest", "pytest",
-                            "bun-test", "vitest", "playwright", "playwright-bdd",
-                            "go-test", "eda-pytest", "eda-gate", "eda-perfboard")
+_OTHER_STACKS_FRAMEWORKS = _axi().other_stacks_frameworks("maven")
 
 
 def _check_console_declaration(args, key):

@@ -1592,9 +1592,13 @@ def _check_gate(args, project_dir):
 def cmd_pre_merge_gate(args):
     """ORCHESTRATOR pre-merge gate — the ONLY path that measures coverage. Steps:
     check → lint → regression: fail-fast `check` (py_compile), the fail-fast
-    lint stage, then the full `regression --coverage`."""
-    # A gate scoped to named suites is refused before anything else: this
-    # surface enumerates no declaration, so every `--suites` is.
+    lint stage, then the regression. A project that declares its suites (its
+    python `[targets]` entries) runs each on its own, under its tier, with
+    coverage; one that declares none runs the whole `regression --coverage`.
+    A gate scoped by its change (`--scope`) runs only the suites it selects,
+    and measures no coverage."""
+    # A gate scoped to named suites (`--suites`) or by its change (`--scope`)
+    # that cannot run as asked is refused before anything else.
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
@@ -2193,10 +2197,7 @@ _PATTERN_FIELD = "pattern"
 #: The frameworks other stacks declare in the same `[targets]` table: an entry
 #: naming one, or naming none (rust's), is another stack's, skipped rather
 #: than refused.
-_OTHER_STACKS_FRAMEWORKS = ("nextest", "arduino-native", "surefire",
-                            "bun-test", "vitest", "playwright",
-                            "playwright-bdd", "go-test", "eda-pytest",
-                            "eda-gate", "eda-perfboard")
+_OTHER_STACKS_FRAMEWORKS = _axi().other_stacks_frameworks("python")
 
 #: One declared python suite: its `[targets]` key, the tier its key names,
 #: the runner it runs under, its discovery start dir and its pattern (None:

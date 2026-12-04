@@ -6871,6 +6871,31 @@ DeclaredTierSurface = collections.namedtuple(
     defaults=((), None, None, None, False))
 
 
+#: The test frameworks each stack reserves in a project's `[targets]` table,
+#: by stack: the ONE copy every `[targets]` reader derives the frameworks it
+#: skips from (`other_stacks_frameworks`), as the shipped declaration
+#: schema's `reserved_frameworks` states them.
+RESERVED_FRAMEWORKS = {
+    "bun": ("bun-test", "vitest", "playwright", "playwright-bdd"),
+    "rust": ("nextest",),
+    "python": ("pytest", "unittest"),
+    "maven": ("surefire",),
+    "arduino": ("arduino-native",),
+    "go": ("go-test",),
+    "eda": ("eda-pytest", "eda-gate", "eda-perfboard"),
+}
+
+
+def other_stacks_frameworks(stack):
+    """The frameworks every stack but `stack` (a `RESERVED_FRAMEWORKS` key)
+    reserves: a `[targets]` entry naming one is another stack's, skipped
+    rather than refused."""
+    if stack not in RESERVED_FRAMEWORKS:
+        raise KeyError(f"no stack {stack!r} reserves frameworks")
+    return tuple(framework for owner, frameworks in RESERVED_FRAMEWORKS.items()
+                 if owner != stack for framework in frameworks)
+
+
 def declared_target_name(surface, tier):
     """§S6 ruling 5 — THE template, applied. The lookup and the refusal's help
     example are both this string, so the two cannot drift apart."""
@@ -7613,6 +7638,44 @@ def _backticked(targets):
     return ", ".join(f"`{target}`" for target in targets)
 
 
+def _refuse_a_scoped_release(args, flag, purpose):
+    """Refuse a gate scoped by `flag` (`--suites` or `--scope`) beside
+    `--release`: a release gate runs in full. `purpose` is what the gate is
+    for without `--release`."""
+    if getattr(args, "release", None):
+        raise ScopedGateRefused(
+            f"{flag} is refused beside --release: a release gate runs in "
+            f"full; refused before anything ran",
+            [f"drop {flag} to gate the release in full",
+             f"or drop --release to {purpose}"])
+
+
+def _refuse_a_board_that_records_no_scope(get, full_gate_help):
+    """Refuse a scoped gate on a board whose `/api/health` could not be
+    read, or does not state that it records a gate's scope and suites, so
+    that a scoped gate is never recorded as a full one."""
+    health = get("/api/health")
+    if isinstance(health, dict) and health.get("ok") is False:
+        raise ScopedGateRefused(
+            f"the board's /api/health could not be read "
+            f"({health.get('error') or 'no error was given'}), so nothing "
+            f"shows that it records a gate's scope and suites; refused before "
+            f"anything ran",
+            ["check that the board is reachable and answers /api/health, "
+             "then re-run", full_gate_help])
+    milestones = health.get("milestones") if isinstance(health, dict) else None
+    recorded = milestones.get("gate") if isinstance(milestones, dict) else None
+    if not (isinstance(recorded, list)
+            and all(field in recorded for field in GATE_RECORD_CAPABILITY)):
+        raise ScopedGateRefused(
+            "the board does not state that it records a gate's scope and "
+            "suites (its /api/health names no milestones.gate with both), so "
+            "a scoped gate would be recorded as a full one; refused before "
+            "anything ran",
+            ["upgrade the board to one whose /api/health states "
+             "milestones.gate, then re-run", full_gate_help])
+
+
 def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key,
                                   project_dir=None):
     """The first act of every client's `pre-merge-gate`: a gate scoped to
@@ -7633,13 +7696,23 @@ def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key,
     First of all, the gate's scope is settled (`resolve_gate_scope`): a
     `--scope` gate is refused here too when it cannot scope, and its answer,
     or a full gate's `wouldScope`, is kept for its envelope and milestone.
+    A `--scope` gate is refused, as a `--suites` one is, beside `--release`
+    and on a board that does not state that it records a gate's scope.
     `project_dir` is a zero-argument callable answering the client's
     resolved project directory, the one the change is measured in."""
+    scope_asked = bool(getattr(args, "scope", False))
+    if scope_asked:
+        _refuse_a_scoped_release(
+            args, _SCOPE.GATE_SCOPE_FLAG, "scope a cycle's gate by its change")
     _SCOPE.resolve_gate_scope(
         args, declared=lambda: declared_gate_suites(args, surface, stack),
         project_dir=(project_dir() if project_dir is not None
                      else _PROJECT_DIR or getattr(args, "project_dir", None)
                      or os.getcwd()))
+    if scope_asked:
+        _refuse_a_board_that_records_no_scope(
+            get, f"or run the full gate: pre-merge-gate without "
+                 f"{_SCOPE.GATE_SCOPE_FLAG}")
     targets = scoped_gate_targets(args)
     if targets is None:
         return
@@ -7676,12 +7749,8 @@ def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key,
             f"--suites repeats {_backticked(repeated)}: name each suite once; "
             f"refused before anything ran",
             [name_help, FULL_GATE_HELP])
-    if getattr(args, "release", None):
-        raise ScopedGateRefused(
-            "--suites is refused beside --release: a release gate runs in "
-            "full; refused before anything ran",
-            ["drop --suites to gate the release in full",
-             "or drop --release to re-run named suites of a cycle's gate"])
+    _refuse_a_scoped_release(
+        args, "--suites", "re-run named suites of a cycle's gate")
     for item in targets:
         if item in excluded:
             raise ScopedGateRefused(
@@ -7693,26 +7762,7 @@ def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key,
                 f"the project does not declare `{item}`, so a gate cannot be "
                 f"scoped to it; refused before anything ran",
                 [name_help, FULL_GATE_HELP])
-    health = get("/api/health")
-    if isinstance(health, dict) and health.get("ok") is False:
-        raise ScopedGateRefused(
-            f"the board's /api/health could not be read "
-            f"({health.get('error') or 'no error was given'}), so nothing "
-            f"shows that it records a gate's scope and suites; refused before "
-            f"anything ran",
-            ["check that the board is reachable and answers /api/health, "
-             "then re-run", FULL_GATE_HELP])
-    milestones = health.get("milestones") if isinstance(health, dict) else None
-    recorded = milestones.get("gate") if isinstance(milestones, dict) else None
-    if not (isinstance(recorded, list)
-            and all(field in recorded for field in GATE_RECORD_CAPABILITY)):
-        raise ScopedGateRefused(
-            "the board does not state that it records a gate's scope and "
-            "suites (its /api/health names no milestones.gate with both), so "
-            "a scoped gate would be recorded as a full one; refused before "
-            "anything ran",
-            ["upgrade the board to one whose /api/health states "
-             "milestones.gate, then re-run", FULL_GATE_HELP])
+    _refuse_a_board_that_records_no_scope(get, FULL_GATE_HELP)
     if getattr(args, "cycle", None) is not None:
         return
     agent_id = getattr(args, "agent", None)
