@@ -79,8 +79,8 @@ Crucible offers the API, and runs the full gate unless asked.
   - *Amended before GREEN (2026-12-04, user ruling): the field names.*
 
   The pre-merge-gate milestone carries the same `scopeSelection` object.
-- **The board stores it.** On a pre-merge-gate milestone the board stores `scopeSelection` and `wouldScope`, each
-  only when well-formed, as it does `scope` and `suites`. It returns them when the milestone is read, and lists them
+- **The board stores it.** On a pre-merge-gate milestone the board stores `scopeSelection` and `wouldScope`, refusing
+  a malformed one as it refuses a malformed `scope` or `suites`. It returns them when the milestone is read, and lists them
   in `/api/health`'s `milestones.gate`. *Amended during cycle 1152 (2026-12-04, user ruling).*
 - **A scoped gate measures no coverage.**
 
@@ -115,8 +115,8 @@ Crucible offers the API, and runs the full gate unless asked.
 - **AC3a — what counts as changed:** untracked files git does not ignore count as changed paths, and paths matching
   `ignore` alone select nothing.
 - **AC4 — the envelope and milestone state the scope:** the fields in §S2 are present and correct on scoped and full
-  gates. The board stores a gate milestone's `scopeSelection` and `wouldScope`, returns them when it is read, drops a
-  malformed one as it drops a malformed `scope`, and names both in `/api/health`'s `milestones.gate`.
+  gates. The board stores a gate milestone's `scopeSelection` and `wouldScope`, returns them when it is read, refuses a
+  malformed one as it refuses a malformed `scope`, and names both in `/api/health`'s `milestones.gate`.
 - **AC5 — a full gate reports what it would have scoped:** with a map declared, a full gate states `wouldScope`,
   equal to what `--scope` selects for the same change, and runs everything.
 - **AC6 — refusals before anything runs:** refused before any suite runs and before anything is posted:
