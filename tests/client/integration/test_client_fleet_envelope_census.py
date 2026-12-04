@@ -861,6 +861,8 @@ class RealClientCopyEnvelopeDetectorProofTest(unittest.TestCase):
         # And so is the board module.
         shutil.copy(CLIENT_SOURCE_DIR / "_crucible_board.py",
                     cls.clients_dir / "_crucible_board.py")
+        shutil.copy(CLIENT_SOURCE_DIR / "_crucible_scope.py",
+                    cls.clients_dir / "_crucible_scope.py")
         # And so are the hermetic runner and its tripwire.
         shutil.copy(CLIENT_SOURCE_DIR / "_crucible_hermetic.py",
                     cls.clients_dir / "_crucible_hermetic.py")

@@ -75,6 +75,7 @@ EXPECTED_CLIENT_PAYLOAD = (
     "crucible_axi/clients/_crucible_project.py",
     "crucible_axi/clients/_crucible_lint.py",
     "crucible_axi/clients/_crucible_board.py",
+    "crucible_axi/clients/_crucible_scope.py",
     "crucible_axi/clients/_crucible_hermetic.py",
     "crucible_axi/clients/_crucible_tripwire.py",
     "crucible_axi/clients/toon.py",
