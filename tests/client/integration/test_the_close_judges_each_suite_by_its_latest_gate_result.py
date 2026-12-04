@@ -86,10 +86,6 @@ CLOSE_VERB = "cr-close"
 ACCEPT_FLAG = "--accept-failing-gate"
 UNUSED_REASON_CODE = "accept-failing-gate-unused"
 CLIENT_KEYS = ("bun", "python", "rust", "mvn", "arduino", "go", "eda")
-#: The clients whose surface enumerates no suite declaration at all: a red
-#: suite is never undeclared on them, and they cannot run a scoped gate.
-#: Every shipped client now declares its suites.
-NO_SUITE_CLIENTS = ()
 #: go's two gated suites on a module that declares the `integration` and
 #: `bdd` tiers by build tag: the untagged run, and one declared tier.
 GO_GATED = ("untagged", "integration")
@@ -178,7 +174,7 @@ class _CloseJudgesSuiteBySuite(unittest.TestCase):
             if cls.GO_DECLARES_TIERS:
                 for name, text in _GO_TIER_FILES.items():
                     (cls.project_dir / name).write_text(text)
-        elif cls.CLIENT not in NO_SUITE_CLIENTS:
+        else:
             _declare(cls.CLIENT, cls.project_dir)
 
     @classmethod
@@ -412,11 +408,7 @@ class _EveryClientClosesSuiteBySuite(_CloseJudgesSuiteBySuite):
         result, axi = self._close(cr, "feedc0de0011")
         error, help_ = self.assertRefused(cr, plan_id, result, axi)
         self.assertNamesRedSuites(error, [red])
-        if self.CLIENT in NO_SUITE_CLIENTS:
-            # A client declaring no suites: the red one is not declared here.
-            self.assertHelpNamesAFullGate(help_)
-        else:
-            self.assertHelpRerunsExactly(help_, [red])
+        self.assertHelpRerunsExactly(help_, [red])
 
 
 class BunClosesSuiteBySuiteTest(_EveryClientClosesSuiteBySuite):

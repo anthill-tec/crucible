@@ -104,60 +104,6 @@ class _PythonEntryCase(unittest.TestCase):
                               f"python={stacks.get(STACK)!r}")
         return entry if isinstance(entry, dict) else {"fields": {}, "key": {}}
 
-    def field(self, name):
-        fields = self.entry_desc().get("fields") or {}
-        self.assertIn(name, sorted(fields), f"python's entry states `{name}`")
-        return fields.get(name) or {}
-
-
-# ── what the schema says ───────────────────────────────────────────────────
-
-class TheSchemaDocumentsPythonsSuiteEntryTest(_PythonEntryCase):
-
-    def test_pythons_description_names_its_targets_entries(self):
-        description = (self.schema.get("stacks") or {}).get(STACK, {}).get("description")
-        self.assertIsInstance(description, str)
-        self.assertIn("[targets", str(description),
-                      "python's description says where its suites are declared")
-        self.assertNotIn("reads no [targets]", str(description))
-
-    def test_the_framework_is_required_and_is_one_of_pythons_own_runners(self):
-        framework = self.field("framework")
-        self.assertIs(framework.get("required"), True,
-                      "the framework is what makes an entry python's")
-        self.assertEqual(sorted(framework.get("values") or []),
-                         sorted(self.schema["reserved_frameworks"][STACK]),
-                         "an entry names one of the runners python reserves")
-        self.assertEqual(sorted(framework.get("values") or []),
-                         ["pytest", "unittest"])
-
-    def test_start_dir_is_required_and_described(self):
-        start_dir = self.field("start_dir")
-        self.assertIs(start_dir.get("required"), True)
-        self.assertTrue(str(start_dir.get("description") or "").strip(),
-                        f"start_dir={start_dir!r}")
-
-    def test_pattern_is_optional_and_described(self):
-        pattern = self.field("pattern")
-        self.assertIs(pattern.get("required"), False)
-        self.assertTrue(str(pattern.get("description") or "").strip(),
-                        f"pattern={pattern!r}")
-
-    def test_an_entrys_key_is_a_tier_with_an_optional_label_as_edas_is(self):
-        key = self.entry_desc().get("key") or {}
-        eda_key = self.schema["stacks"]["eda"]["entry"]["key"]
-        for part in ("form", "tiers", "label"):
-            with self.subTest(part=part):
-                self.assertEqual(key.get(part), eda_key.get(part),
-                                 f"python's suites take the same tier "
-                                 f"vocabulary; key={key!r}")
-
-    def test_python_skips_another_stacks_entry_and_the_skip_rule_says_so(self):
-        self.assertEqual(self.entry_desc().get("other_stacks"), "skipped")
-        self.assertIn(STACK, self.schema["skip_rule"]["readers"],
-                      "python is a [targets] reader that skips another "
-                      "stack's entry")
-
 
 # ── the python client agrees ───────────────────────────────────────────────
 

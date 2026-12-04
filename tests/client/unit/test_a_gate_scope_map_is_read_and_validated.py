@@ -187,6 +187,23 @@ class AnInvalidGateScopeTableIsRefusedTest(_GateScopeCase):
             self.resolve()
         self.assertIn(TABLE, str(caught.exception))
 
+    def test_an_absolute_glob_in_a_suite_is_refused_naming_the_glob(self):
+        self.assert_refused_naming(
+            f"[gate.scope.suites]\n\"{SUITE}\" = [\"/src/**\"]\n", "/src/**")
+
+    def test_an_absolute_glob_in_full_is_refused_naming_full_and_the_glob(self):
+        self.assert_refused_naming("[gate.scope]\nfull = [\"/crucible.toml\"]\n", "full")
+        self.assert_refused_naming("[gate.scope]\nfull = [\"/crucible.toml\"]\n",
+                                   "/crucible.toml")
+
+    def test_a_glob_ending_in_a_slash_is_refused_naming_it(self):
+        self.assert_refused_naming("[gate.scope]\nignore = [\"docs/\"]\n", "docs/")
+        self.assert_refused_naming("[gate.scope]\nignore = [\"docs/\"]\n", "ignore")
+
+    def test_a_glob_ending_in_a_slash_in_a_suite_is_refused_naming_the_suite(self):
+        self.assert_refused_naming(
+            f"[gate.scope.suites]\n\"{SUITE}\" = [\"src/**\", \"tests/\"]\n", SUITE)
+
     def test_a_valid_table_beside_the_refused_one_is_not_read_instead(self):
         """A refusal is not degraded to a default: the install's valid table
         is never read in place of the project's invalid one."""

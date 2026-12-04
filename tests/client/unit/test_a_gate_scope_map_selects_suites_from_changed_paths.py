@@ -20,9 +20,8 @@ carries:
   `"unmapped"` otherwise: a changed path matches no suite and no `ignore`
   glob, or the change has no path outside `ignore` (an empty change
   included);
-- `unmapped`: on an `"unmapped"` answer, the changed paths that match no
-  suite and no `ignore` glob (empty when the change has no path outside
-  `ignore`).
+- `unmapped`: on a full answer, the changed paths that match no `full`
+  glob, no suite and no `ignore` glob (empty when there are none).
 
 Glob semantics are git-style, anchored at the repository root: `*` matches
 within one path segment and never crosses `/`, `**` matches any number of
@@ -177,6 +176,9 @@ class AnUnmappedPathForcesTheFullGateTest(_SelectCase):
     def test_a_full_glob_wins_over_an_unmapped_path(self):
         answer = self.select(IGNORING, ["scripts/release.sh", "crucible.toml"])
         self.assert_full(answer, FULL_GLOB, ["crucible.toml"])
+        self.assertEqual(answer["unmapped"], ["scripts/release.sh"],
+                         f"a full-glob answer still names the unmapped path, "
+                         f"and not the path its full glob matched: {answer!r}")
 
 class AnIgnoredPathSelectsNothingTest(_SelectCase):
     """A path matching an `ignore` glob neither selects a suite nor forces

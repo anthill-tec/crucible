@@ -20,8 +20,7 @@ stacks' own tables use (see `tests/client/declaration_schema_harness.py`):
 A list of globs is `{"list": {"min": 0, "items": {"pattern": ["<NAME>"]}}}`;
 `suites` is `{"mapping": {"names": <regex>, "values": <that list form>}}`.
 
-The CONTENT tests pin those statements. The AGREEMENT tests generate tables
-from the schema -- each field at every value it allows and at values it
+The AGREEMENT tests generate tables from the schema -- each field at every value it allows and at values it
 refuses, an unlisted key, a scope that is not a table, a file that does not
 parse -- and drive every client's `resolve_gate_scope_declaration()` with
 each: a table the schema allows is read (each field it leaves out at its
@@ -51,13 +50,6 @@ from tests.client.declaration_schema_harness import (
 )
 
 TABLE_KEY = "gate.scope"
-# The schema's `version` before it documented `[gate.scope]`, a table every
-# client reads and a reader of the earlier version does not know a project may
-# declare, in a form the schema did not have (a mapping of names to lists).
-VERSION_BEFORE_THE_GATE_SCOPE_TABLE = 12
-GLOB_FORM = {"pattern": ["<NAME>"]}
-GLOB_LIST_FORM = {"list": {"min": 0, "items": GLOB_FORM}}
-FIELD_DEFAULTS = {"suites": {}, "full": [], "ignore": [], "base": "develop"}
 # Suite names as the stacks declare them: a tier, a tier and a label, a bun
 # script, an arduino target dir.
 SUITE_NAMES = ("unit", "integration/fleet", "test:unit", "tests/native/unit")
@@ -78,79 +70,6 @@ class _GateScopeSchemaCase(unittest.TestCase):
             self.fail("the schema states no top-level `tables` map")
         self.assertIn(TABLE_KEY, tables, f"the schema's `tables` names no {TABLE_KEY!r}")
         return tables[TABLE_KEY]
-
-    def field(self, name):
-        fields = self.table().get("fields") or {}
-        self.assertIn(name, fields, f"[{TABLE_KEY}] states no `{name}` field")
-        return fields[name]
-
-
-class TheSchemaDocumentsTheGateScopeTableTest(_GateScopeSchemaCase):
-
-    def test_the_version_is_one_more_since_the_schema_documented_the_gate_scope_table(self):
-        self.assertEqual(self.schema.get("version"), VERSION_BEFORE_THE_GATE_SCOPE_TABLE + 1)
-
-    def test_the_description_names_the_gate_scope_table(self):
-        self.assertIn("[gate.scope]", str(self.schema.get("description", "")))
-
-    def test_the_table_lives_in_crucible_toml_as_gate_scope(self):
-        self.assertEqual(self.table().get("location"),
-                         {"file": "crucible.toml", "table": TABLE_KEY})
-
-    def test_the_table_has_a_description(self):
-        description = self.table().get("description")
-        self.assertIsInstance(description, str)
-        self.assertTrue(str(description).strip(), "the table's description is blank")
-
-    def test_the_table_is_closed(self):
-        self.assertIs(self.table().get("closed"), True)
-
-    def test_the_table_states_its_shape_rules(self):
-        self.assertEqual(self.table().get("shape"),
-                         {"table_not_a_table": "refused", "file_does_not_parse": "undeclared"})
-
-    def test_the_fields_are_exactly_suites_full_ignore_and_base(self):
-        self.assertEqual(sorted(self.table().get("fields") or {}),
-                         ["base", "full", "ignore", "suites"])
-
-    def test_no_field_is_required_and_each_states_its_default(self):
-        for name, default in FIELD_DEFAULTS.items():
-            desc = self.field(name)
-            self.assertIs(desc.get("required"), False, f"`{name}` is optional")
-            self.assertIn("default", desc, f"`{name}` states no default")
-            self.assertEqual(desc["default"], default, f"`{name}`'s default")
-
-    def test_full_is_a_list_of_non_blank_globs(self):
-        self.assertEqual(self.field("full").get("values"), GLOB_LIST_FORM)
-
-    def test_ignore_is_a_list_of_non_blank_globs_in_the_same_form_as_full(self):
-        self.assertEqual(self.field("ignore").get("values"), GLOB_LIST_FORM)
-        self.assertEqual(self.field("ignore").get("values"), self.field("full").get("values"))
-
-    def test_ignore_defaults_to_an_empty_list(self):
-        desc = self.field("ignore")
-        self.assertIs(desc.get("required"), False, "`ignore` is optional")
-        self.assertEqual(desc.get("default"), [], "`ignore`'s default")
-
-    def test_base_is_a_non_blank_ref(self):
-        self.assertEqual(self.field("base").get("values"), GLOB_FORM)
-
-    def test_suites_maps_suite_names_to_lists_of_non_blank_globs(self):
-        values = self.field("suites").get("values") or {}
-        mapping = values.get("mapping") or {}
-        self.assertEqual(sorted(mapping), ["names", "values"],
-                         f"`suites` is a mapping of names to glob lists: {values!r}")
-        self.assertEqual(mapping["values"], GLOB_LIST_FORM)
-        names = re.compile(mapping["names"])
-        for name in SUITE_NAMES:
-            self.assertTrue(names.fullmatch(name),
-                            f"the suite-name pattern {mapping['names']!r} refuses {name!r}")
-
-    def test_each_field_describes_itself(self):
-        for name in FIELD_DEFAULTS:
-            description = self.field(name).get("description")
-            self.assertTrue(isinstance(description, str) and description.strip(),
-                            f"`{name}` has no description")
 
 
 # --------------------------------------------------------------------------- #

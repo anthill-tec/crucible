@@ -122,6 +122,7 @@ TOON = load_toon()
 GATE_VERB = "pre-merge-gate"
 SCOPE_FLAG = "--scope"
 SUITES_FLAG = "--suites"
+RELEASE_FLAG = "--release"
 SCOPE_TABLE = "[gate.scope]"
 TIMEOUT = 180
 
@@ -160,7 +161,8 @@ CHANGES = {
     "selects-first": {"commit": ["app/a.ts", "docs/guide.md"],
                       "untracked": ["app/sub/new.ts"]},
     "selects-second": {"commit": ["lib/c.txt"]},
-    "full-glob": {"commit": ["build/gen.txt", "app/a.ts"]},
+    # A full glob wins, and the unmapped tools file is still named.
+    "full-glob": {"commit": ["build/gen.txt", "app/a.ts", "tools/w.txt"]},
     "unmapped": {"commit": ["tools/w.txt", "app/a.ts"]},
     "all-ignored": {"commit": ["docs/guide.md"]},
     "untracked-unmapped": {"worktree": ["app/a.ts"],
@@ -410,6 +412,10 @@ class RustStack:
     UNDECLARED = "module"
     BASE = "main"
     DECLARED_BASE = "main"
+    #: A full gate's whole suite runs under llvm-cov's environment, not a
+    #: flag, and files the lcov `cargo llvm-cov report` writes.
+    COVERAGE_CODEC = "lcov"
+    COVERAGE_FLAG = None
 
     @staticmethod
     def make_project(board):
@@ -737,7 +743,7 @@ class GateBoard:
     201 with a minted event id, and the plans read holding every plan
     `file_plan` filed."""
 
-    def __init__(self, name):
+    def __init__(self, name, records_scope=True):
         self.recording = RecordingBoard()
         self.url = self.recording.url
         self.name = name
@@ -745,8 +751,12 @@ class GateBoard:
         self._plans = []
         self._cycle_seq = 0
         health = self.recording.default_health()
-        health["milestones"] = {"gate": ["scope", "suites", "scopeSelection",
-                                         "wouldScope"]}
+        if records_scope:
+            health["milestones"] = {"gate": ["scope", "suites",
+                                             "scopeSelection", "wouldScope"]}
+        else:
+            # An older board: its health states no gate record at all.
+            health.pop("milestones", None)
         self.recording.script_health(health)
         self.recording.script_run(passed=1)
         self.recording.answer("POST", "/api/v2/milestones",
@@ -775,9 +785,46 @@ class GateBoard:
 
 
 _BOARD = None
+_UNRECORDING_BOARD = None
 _EMPTY_GITCONFIG = ""
 _SCRATCH = None
 _ENV_PATCH = None
+_PATH_WITHOUT_GIT = None
+
+
+def unrecording_board():
+    """The module's board whose health does not state that it records a
+    gate's scope, started on first use."""
+    global _UNRECORDING_BOARD
+    if _UNRECORDING_BOARD is None:
+        _UNRECORDING_BOARD = GateBoard("scope-gate-unrecording",
+                                       records_scope=False)
+    return _UNRECORDING_BOARD
+
+
+def path_without_git():
+    """A PATH holding every program the ambient PATH holds but git: one
+    directory of links, built on first use."""
+    global _PATH_WITHOUT_GIT
+    if _PATH_WITHOUT_GIT is None:
+        if _SCRATCH is None:
+            raise AssertionError("the module's scratch dir was never made")
+        links = Path(_SCRATCH, "path-without-git")
+        links.mkdir()
+        for directory in os.environ.get("PATH", "").split(os.pathsep):
+            if not directory or not os.path.isdir(directory):
+                continue
+            for entry in os.scandir(directory):
+                link = links / entry.name
+                if (entry.name == "git" or link.exists() or link.is_symlink()
+                        or not os.access(entry.path, os.X_OK)
+                        or not entry.is_file()):
+                    continue
+                link.symlink_to(entry.path)
+        _PATH_WITHOUT_GIT = str(links)
+    if shutil.which("git", path=_PATH_WITHOUT_GIT) is not None:
+        raise AssertionError("the PATH without git still finds git")
+    return _PATH_WITHOUT_GIT
 
 
 def setUpModule():
@@ -795,10 +842,14 @@ def setUpModule():
 
 
 def tearDownModule():
-    global _BOARD, _SCRATCH, _ENV_PATCH
+    global _BOARD, _UNRECORDING_BOARD, _SCRATCH, _ENV_PATCH, _PATH_WITHOUT_GIT
     if _BOARD is not None:
         _BOARD.close()
         _BOARD = None
+    if _UNRECORDING_BOARD is not None:
+        _UNRECORDING_BOARD.close()
+        _UNRECORDING_BOARD = None
+    _PATH_WITHOUT_GIT = None
     if _SCRATCH is not None:
         shutil.rmtree(_SCRATCH, ignore_errors=True)
         _SCRATCH = None
@@ -836,11 +887,12 @@ class _OnTheBoard(unittest.TestCase):
 
     @classmethod
     def drive(cls, scenario, change, *, table: "str | None" = "standard",
-              scope=True, extra=()):
+              scope=True, extra=(), board=None, path=None):
         """One gate over a fresh project carrying `change`; `table` is the
         `[gate.scope]` text to declare (`standard` the two suites' map, None
-        no table)."""
-        stack, board = cls.STACK, cls.board()
+        no table), `board` the board it runs against (the module's by
+        default) and `path`, when given, the PATH the gate runs with."""
+        stack, board = cls.STACK, board or cls.board()
         cr = f"scope-gate-{stack.CLIENT}-{scenario}"
         agent = f"{cr}-agent"
         project, log_dir = stack.make_project(board)
@@ -852,8 +904,9 @@ class _OnTheBoard(unittest.TestCase):
             declare_scope(project, table)
         cycle_id = board.file_plan(cr)
         before = len(board.recording.posts())
-        result = stack.gate(board, project, log_dir, agent, cycle_id,
-                            ([SCOPE_FLAG] if scope else []) + list(extra))
+        with mock.patch.dict(os.environ, {"PATH": path} if path else {}):
+            result = stack.gate(board, project, log_dir, agent, cycle_id,
+                                ([SCOPE_FLAG] if scope else []) + list(extra))
         posts = board.recording.posts()[before:]
         ran = _invocations(log_dir)
         for directory in {str(project), os.path.realpath(project),
@@ -1119,8 +1172,8 @@ class _AGateScopedByItsChange(_OnTheBoard):
 
     def test_a_change_matching_a_full_glob_states_the_glob(self):
         self.assertStatesFallback(self.fallbacks["full-glob"], {
-            "reason": "full-glob", "changedPaths": 2, "full": FULL_GLOBS,
-            "unmapped": []})
+            "reason": "full-glob", "changedPaths": 3, "full": FULL_GLOBS,
+            "unmapped": ["tools/w.txt"]})
 
     def test_a_change_with_an_unmapped_path_runs_the_full_gate(self):
         self.assertRanInFull(self.fallbacks["unmapped"])
@@ -1246,7 +1299,7 @@ class ABunGateScopedByItsChangeTest(_AGateScopedByItsChangeMeasuringCoverage):
                       f"the one filed run is the python suite's; runs={runs!r}")
 
 
-class ARustGateScopedByItsChangeTest(_AGateScopedByItsChange):
+class ARustGateScopedByItsChangeTest(_AGateScopedByItsChangeMeasuringCoverage):
     STACK = RustStack
 
     def test_a_scoped_gate_runs_the_selected_profile_and_never_the_ci_profile(self):
@@ -1345,6 +1398,12 @@ class _AGateRefusesAScopeItCannotUse(_OnTheBoard):
                                        {**cls.standard_suites(),
                                         stack.UNDECLARED: ["tools/**"]},
                                        base=stack.DECLARED_BASE))
+        cls.with_release = cls.drive("refused-with-release", "selects-first",
+                                     extra=[RELEASE_FLAG, "0.0.1"])
+        cls.unrecording = cls.drive("refused-unrecording", "selects-first",
+                                    board=unrecording_board())
+        cls.no_git = cls.drive("refused-no-git", "selects-first",
+                               path=path_without_git())
 
     def assertRefusedBeforeAnything(self, drive):
         """A typed refusal -- an ok:false envelope with an error, a non-zero
@@ -1386,6 +1445,20 @@ class _AGateRefusesAScopeItCannotUse(_OnTheBoard):
         self.assertIn(SCOPE_TABLE, text)
         self.assertIn(self.STACK.UNDECLARED, text)
 
+    def test_scope_beside_release_is_refused_naming_both(self):
+        text = self.assertRefusedBeforeAnything(self.with_release)
+        self.assertIn(SCOPE_FLAG, text)
+        self.assertIn(RELEASE_FLAG, text)
+
+    def test_scope_on_a_board_that_does_not_record_a_gates_scope_is_refused(self):
+        text = self.assertRefusedBeforeAnything(self.unrecording)
+        self.assertIn("/api/health", text)
+        self.assertIn(SCOPE_FLAG, text)
+
+    def test_scope_with_no_git_on_the_path_is_refused_naming_git(self):
+        text = self.assertRefusedBeforeAnything(self.no_git)
+        self.assertRegex(text, r"\bgit\b")
+
 
 class ABunGateRefusesAScopeItCannotUseTest(_AGateRefusesAScopeItCannotUse):
     STACK = BunStack
@@ -1395,10 +1468,67 @@ class ARustGateRefusesAScopeItCannotUseTest(_AGateRefusesAScopeItCannotUse):
     STACK = RustStack
 
 
+class APythonGateRefusesAScopeItCannotUseTest(_AGateRefusesAScopeItCannotUse):
+    STACK = PythonStack
+
+
+# ── a gate where git cannot run ─────────────────────────────────────────────
+
+class _AFullGateWhereGitCannotRun(_OnTheBoard):
+    """A gate run without `--scope` on a project that declares a map, with
+    no git on its PATH: it cannot measure the change, so it states no
+    `wouldScope` and runs what it runs with no map."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.without_map = cls.drive("no-git-no-map", "selects-first",
+                                    table=None, scope=False,
+                                    path=path_without_git())
+        cls.with_map = cls.drive("no-git-map", "selects-first", scope=False,
+                                 path=path_without_git())
+
+    def test_it_runs_and_files_what_it_runs_with_no_map(self):
+        stack, drive, control = self.STACK, self.with_map, self.without_map
+        self.assertEqual(drive["result"].returncode, 0, _transcript(drive["result"]))
+        self.assertIs(self.envelope(drive).get("ok"), True,
+                      f"envelope={drive['envelope']!r}")
+        self.assertEqual(_shapes(drive["ran"], stack.PROBES),
+                         _shapes(control["ran"], stack.PROBES),
+                         f"{stack.CLIENT}: it runs what the gate with no map "
+                         f"runs; {_transcript(drive['result'])}")
+        self.assertEqual(self.entry_targets(self.milestone(drive)),
+                         self.entry_targets(self.milestone(control)))
+
+    def test_it_states_no_would_scope_and_says_why_on_stderr(self):
+        drive = self.with_map
+        self.assertNotIn("wouldScope", self.envelope(drive),
+                         f"envelope={drive['envelope']!r}")
+        self.assertNotIn("wouldScope", self.milestone(drive))
+        reasons = [line for line in (drive["result"].stderr or "").splitlines()
+                   if "wouldScope" in line]
+        self.assertTrue(reasons and re.search(r"\bgit\b", reasons[0]),
+                        f"stderr names git as why no wouldScope is stated; "
+                        f"{_transcript(drive['result'])}")
+
+
+class ABunFullGateWhereGitCannotRunTest(_AFullGateWhereGitCannotRun):
+    STACK = BunStack
+
+
+class ARustFullGateWhereGitCannotRunTest(_AFullGateWhereGitCannotRun):
+    STACK = RustStack
+
+
+class APythonFullGateWhereGitCannotRunTest(_AFullGateWhereGitCannotRun):
+    STACK = PythonStack
+
+
 # The abstract scenarios are no tests of their own: only their clients run.
 del _AGateScopedByItsChange
 del _AGateScopedByItsChangeMeasuringCoverage
 del _AGateRefusesAScopeItCannotUse
+del _AFullGateWhereGitCannotRun
 
 
 if __name__ == "__main__":
