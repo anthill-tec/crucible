@@ -196,7 +196,7 @@ describe("CR-CRU-157 §S2 — an ingest's outcome or refusal overwrites the agen
     expect(agent!.message).not.toContain("ingesting");
   });
 
-  test("a REFUSED ingest (the agent's bound cycle went DONE while its run was open) overwrites the agent's message with the refusal, not the 'ingesting…' heartbeat it replaces", async () => {
+  test("a REFUSED ingest (the agent's bound cycle FAILED while its run was open) overwrites the agent's message with the refusal, not the 'ingesting…' heartbeat it replaces", async () => {
     const handle = boot();
     const key = seedProject(handle);
     const { planId, cycleId } = await fileAndActivateCycle(handle, key, "ingest-outcome-refuse");
@@ -210,10 +210,10 @@ describe("CR-CRU-157 §S2 — an ingest's outcome or refusal overwrites the agen
     });
     expect(heartbeat.status).toBe(200);
 
-    // The bound cycle completes out from under the in-flight run — the exact
-    // `resolveIngestAttach` stale-binding path the spec's own example
-    // (`ingest refused — cycle 546 is done`) illustrates.
-    await transitionCycle(handle, key, planId, cycleId, "done");
+    // The bound cycle fails out from under the in-flight run — a failed
+    // cycle keeps its bindings (a done one frees them), so this is the
+    // `resolveIngestAttach` stale-binding path.
+    await transitionCycle(handle, key, planId, cycleId, "failed");
 
     const res = await postJson(handle, "/api/v2/runs/parsed", {
       projectKey: key,
@@ -229,7 +229,7 @@ describe("CR-CRU-157 §S2 — an ingest's outcome or refusal overwrites the agen
     const agent = await agentByIdFrom(handle, key, agentId);
     expect(agent).toBeDefined();
     // POSITIVE — the refusal, in the spec's own wording shape.
-    expect(agent!.message).toBe(`ingest refused — cycle ${cycleId} is done`);
+    expect(agent!.message).toBe(`ingest refused — cycle ${cycleId} is failed`);
     // NEGATIVE — the pre-refusal heartbeat's own wording is gone; a refused
     // ingest must never leave the card reading a stale "ingesting…" (the
     // defect the Problem section describes).

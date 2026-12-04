@@ -256,12 +256,13 @@ describe("the idle line's choices", () => {
         message: "running 7/7",
       });
       expect(count.status).toBe(200);
-      const done = await patchJson(
+      // A failed cycle keeps its bindings (a done one frees them).
+      const failed = await patchJson(
         handle,
         `/api/v2/projects/${key}/plans/${planId}/cycles/${cycleId}`,
-        { status: "done", agentId: FIXTURE_ORCH },
+        { status: "failed", agentId: FIXTURE_ORCH },
       );
-      expect(done.status).toBe(200);
+      expect(failed.status).toBe(200);
 
       const refused = await postJson(handle, "/api/v2/runs/parsed", {
         projectKey: key,
@@ -281,12 +282,12 @@ describe("the idle line's choices", () => {
       const agents = await agentsOf(handle, key);
       const agent = agents.find((a) => a.agentId === agentId)!;
       expect(agent.idleLine).toBeUndefined();
-      expect(agent.message).toBe(`ingest refused — cycle ${cycleId} is done`);
+      expect(agent.message).toBe(`ingest refused — cycle ${cycleId} is failed`);
 
       // The real card, fed that payload, shows the refusal — not `running 7/7`.
       await mountCardWith(key, agents);
       const shown = cardMessage(agentId);
-      expect(shown).toBe(`ingest refused — cycle ${cycleId} is done`);
+      expect(shown).toBe(`ingest refused — cycle ${cycleId} is failed`);
       expect(shown).not.toContain("running");
     },
     15_000,

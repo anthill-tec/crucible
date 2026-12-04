@@ -590,10 +590,11 @@ describe("CR-CRU-011 C2 — §S1 agent lifecycle events + §S2 agent runtime rul
         const cycleId = await fileAndActivate(key);
         const agentId = "participation-pruned";
 
+        // A non-orchestrator role: an ORCHESTRATOR is never pruned for silence.
         const reg = await postJson("/api/v2/agents/register", {
           projectKey: key,
           agentId,
-          role: "ORCHESTRATOR",
+          role: "GREEN",
           cycleId,
         });
         expect(reg.status).toBe(200);
@@ -615,7 +616,7 @@ describe("CR-CRU-011 C2 — §S1 agent lifecycle events + §S2 agent runtime rul
         // and it has to answer the whole question by itself.
         const briefs = await lifecycleBriefsFor(key, agentId);
         expect(briefs.map((e) => e.action)).toEqual(["registered"]);
-        expect(briefs[0]!.role).toBe("ORCHESTRATOR");
+        expect(briefs[0]!.role).toBe("GREEN");
         expect(briefs[0]!.cycleId).toBe(cycleId);
 
         const stored = storedLifecycleFor(store, key, agentId);
