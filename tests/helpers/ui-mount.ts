@@ -15,6 +15,17 @@
 // the production cadences run: a test that relies on no poll firing keeps
 // the defaults simply by passing none.
 //
+// A MOUNT WAITS FOR ITS READS. `mountUi` ends with `settleReads()`, so it
+// resolves only once every read the shell's boot made has answered, and
+// `actThenSettle` does the same after an interaction. `settleReads` fails BY
+// NAME (`reads still in flight after <deadline>ms`) when a read is still in
+// flight at its deadline, rather than returning silently.
+//
+// SLOW READS ON DEMAND. With `CRUCIBLE_UI_READ_DELAY_MS` set to a positive
+// number, every read waits that many milliseconds before the fixture answers
+// it, inside the in-flight count, so `settleReads` waits for it. Unset, empty
+// or not a positive number, no read is delayed and no timer is armed.
+//
 // ONE POLL-TICK WAIT. `waitForPollTick` waits for a CONDITION — the next
 // poll's first read (`/api/v2/projects`, which every `refetch` reads first)
 // observed on the mounted shell's fetch — within a 1 s deadline, then settles
@@ -75,6 +86,17 @@ let pollReads = 0;
 /** Every read the mounted shell made, in order, as the url it asked for. */
 export const uiFetchLog: string[] = [];
 
+/** The test-only read delay: every read waits this long before it is answered. */
+const READ_DELAY_SETTING = "CRUCIBLE_UI_READ_DELAY_MS";
+
+/** The read delay in ms, or 0 when the setting is unset, empty or not a positive number. */
+function readDelayMs(): number {
+  const raw = process.env[READ_DELAY_SETTING];
+  if (raw === undefined || raw.trim() === "") return 0;
+  const ms = Number(raw);
+  return Number.isFinite(ms) && ms > 0 ? ms : 0;
+}
+
 function urlOf(input: unknown): string {
   if (typeof input === "string") return input;
   const asUrl = (input as { url?: unknown; href?: unknown }) ?? {};
@@ -105,6 +127,8 @@ export async function mountUi(opts: UiMountOptions): Promise<void> {
     if (isPollRead(url)) pollReads += 1;
     inFlight += 1;
     try {
+      const delay = readDelayMs();
+      if (delay > 0) await Bun.sleep(delay);
       return await answer(url, init);
     } finally {
       inFlight -= 1;
@@ -124,7 +148,7 @@ export async function mountUi(opts: UiMountOptions): Promise<void> {
   }
 
   (0, eval)(APP_JS_SRC);
-  await settleDom({ ticks: 8 });
+  await settleReads();
 }
 
 /** Tear the mounted window down (its timers go with it). Safe to call twice. */
@@ -147,15 +171,28 @@ export async function waitUntil(
   }
 }
 
-/** Wait until no read is in flight across several consecutive yields, then flush the render. */
+/** Wait until no read is in flight across several consecutive yields, then flush the render.
+ *  Fails by name if a read is still in flight at the deadline. */
 export async function settleReads(): Promise<void> {
   const deadline = performance.now() + TICK_DEADLINE_MS;
   let quiet = 0;
-  while (quiet < 4 && performance.now() < deadline) {
+  while (quiet < 4) {
+    if (performance.now() >= deadline) {
+      throw new Error(
+        `settleReads: reads still in flight after ${TICK_DEADLINE_MS}ms (${inFlight} in flight)`,
+      );
+    }
     await settleDom({ ticks: 1 });
     quiet = inFlight === 0 ? quiet + 1 : 0;
   }
   await settleDom({ ticks: 8 });
+}
+
+/** Run an interaction (a click, a navigation, an event), await it if it returns a
+ *  promise, then wait for the reads it caused (`settleReads`). */
+export async function actThenSettle(action: () => unknown | Promise<unknown>): Promise<void> {
+  await action();
+  await settleReads();
 }
 
 /** How many poll-mark reads (`/api/v2/projects`) the mounted shell has made. */
