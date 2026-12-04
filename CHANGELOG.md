@@ -36,6 +36,24 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Added
 
+- **A pre-merge gate can be scoped to the suites a change affects.** A project may declare a `[gate.scope]` table in
+  its `crucible.toml`: `suites` maps each declared suite name to the path globs that affect it, `full` lists globs
+  that force the full gate, `ignore` lists globs of paths that affect no suite (`docs/**`, `*.md`), and `base` is the
+  git ref a change is measured from (default `develop`). Globs are git-style and anchored at the repository root. A
+  change is every path between the merge base of `base` and `HEAD`, the working tree (staged and unstaged) and the
+  untracked files git does not ignore. Every client's `pre-merge-gate` takes `--scope`: the gate then runs only the
+  suites the change selects, an own-stack suite on its own as its declared target (`bun run <script>`, `cargo
+  nextest run -P <profile>`) rather than the stack's whole suite, filed under its own tier and without coverage, and
+  records itself as `scope: scoped`. A changed path matching a `full` glob, a changed path that matches no suite and
+  no `ignore` glob, or a change with no path outside `ignore` runs the full gate instead. A `--scope` gate's envelope
+  and milestone carry `scopeSelection`, `{scope, reason, base, changedPaths, suites, full, unmapped}`: `reason` is
+  `full-glob`, `unmapped` or null when scoped, `changedPaths` the count of changed paths, `suites` each selected
+  suite with the globs that selected it, `full` the matched `full` globs and `unmapped` the unmapped paths.
+  `--scope` is refused before anything runs or posts beside `--suites`, with no `[gate.scope]` table, with an
+  invalid one, and with a map naming a suite the project does not declare or declares excluded. Without `--scope`
+  the gate runs in full exactly as before; when the project declares the table it also carries `wouldScope`, the
+  same object `--scope` would have stated, and no `scopeSelection`. The board stores both on the gate milestone and
+  names them in `/api/health`'s `milestones.gate`.
 - **A gate script reports each check through the new `crucible-gate` package.** `crucible-gate` (import name
   `crucible_gate`) is a stdlib-only package for Python 3.12 and later. It exports `API_VERSION` (`1`), `__version__`,
   `check(name, ok, detail=None, *, suite=None, steps=None)` and `skip(name, reason)`; each `steps` item is
@@ -504,6 +522,9 @@ The stack declaration schema:
   `{"mapping": {"names": "[A-Za-z_][A-Za-z0-9_]*", "protected": [...], "values": "string"}}`, a table of names to
   literal string values, each name matching `names` and none matching a `protected` entry (an entry ending in `*`
   is a prefix). `kicad`'s `requires.one_of` is still `["pcb", "sch"]`.
+- **The `[gate.scope]` table.** The schema documents the project's gate scope map: `suites` (suite names to lists
+  of path globs), `full` and `ignore` (lists of path globs) and `base` (a git ref, default `develop`), each optional.
+  An unknown key, a field of the wrong shape or a blank glob is refused, naming the table and the entry.
 - **Version 11 adds the netlists.** `skidl` gains `netlists`, not required, a list of at least one existing `.net`
   file (`{"list": {"min": 1, "items": {"path": {"is": "file", "suffix": ".net"}}}}`), and each `perfboard` board
   gains `netlist`, not required, an existing `.net` file (`{"path": {"is": "file", "suffix": ".net"}}`). The
