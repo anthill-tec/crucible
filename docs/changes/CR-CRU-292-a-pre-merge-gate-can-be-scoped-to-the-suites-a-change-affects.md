@@ -48,15 +48,18 @@ Crucible offers the API, and runs the full gate unless asked.
   - **`suites`:** maps each declared suite name to the path globs that affect it. A suite is selected when any changed
     path matches one of its globs.
   - **`full`:** path globs that force the full gate when any changed path matches.
-  - **`ignore`:** path globs for paths that affect no suite (for example `docs/**`, `*.md`). A changed path they
-    match neither selects a suite nor forces the full gate.
+  - **`ignore`:** path globs for paths that affect no suite (for example `docs/**`, `**/*.md`). A changed path they
+    match neither selects a suite nor forces the full gate, unless a `full` glob also matches it: a `full` glob wins
+    over `ignore`. *(Amended after VERIFY, 2026-12-04, user ruling.)*
   - **`base`:** the git ref the change is measured from, by default `develop`. The changed paths are those between
     the merge base of `base` and `HEAD`, plus the working tree (staged and unstaged), plus untracked files git does
     not ignore.
   - *Amended before GREEN (2026-12-04, user rulings): `ignore` added; untracked files count; a changed path that
     matches no suite and no `ignore` glob forces the full gate.*
 - The table is validated like the other declarations. A suite name the project does not declare, a malformed glob or
-  an unknown key is refused, naming the table and the entry.
+  an unknown key is refused, naming the table and the entry. Globs are anchored at the repository root; an absolute
+  glob (`/src/**`) or one ending in `/` (`docs/`), which could never match a path, is refused as malformed.
+  *(Amended after VERIFY, 2026-12-04, user ruling.)*
 - The shipped declaration schema documents the table (CR-CRU-238).
 
 ### §S2 — asking for scoping (every client's `pre-merge-gate`)
@@ -69,7 +72,9 @@ Crucible offers the API, and runs the full gate unless asked.
   `ignore` glob, so nothing changed goes untested; or when the change has no path outside `ignore`. The envelope
   then says it ran in full, and why, naming the unmapped paths.
 - **When it is refused:** `--scope` with no `[gate.scope]` table is refused before anything runs or posts, naming
-  the table.
+  the table. `--scope` beside `--release` is refused too, because a release gate runs in full. So is `--scope` on a
+  board whose `/api/health` does not state that it records a gate's scope, as `--suites` already is, so that a scoped
+  gate is never stored as a full one. *(Amended after VERIFY, 2026-12-04, user ruling.)*
 - **What the envelope states:**
   - `scope: scoped|full` (top level, a string, as today);
   - `scopeSelection` on a `--scope` gate, whether it ran scoped or fell back to full: an object
