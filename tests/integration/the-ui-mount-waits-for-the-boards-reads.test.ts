@@ -9,7 +9,11 @@
 //   - with the test-only read-delay setting (`CRUCIBLE_UI_READ_DELAY_MS`)
 //     unset, a read through the mounted window's fetch is not delayed: it
 //     answers before one zero-length tick, and no timer above 0 ms is asked
-//     for while it is in flight.
+//     for while it is in flight;
+//   - a torn-down mount's read that is still held open never answers once
+//     the board releases it: neither the test's own read nor the old app's
+//     held refresh resumes, so the next mount's read log and poll count stay
+//     as its own mount left them.
 //
 // Driven through the real `mountUi` and `settleReads`, the board answered by
 // an in-process stub fetch (the mount's own `fetch` option). No server, no
@@ -19,7 +23,14 @@
 // watchdog never run. The waits here are zero-length ticks only.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { settleDom } from "../helpers/dom-settle";
-import { mountUi, settleReads, TICK_DEADLINE_MS, uiFetchLog, unmountUi } from "../helpers/ui-mount";
+import {
+  mountUi,
+  pollReadCount,
+  settleReads,
+  TICK_DEADLINE_MS,
+  uiFetchLog,
+  unmountUi,
+} from "../helpers/ui-mount";
 
 /** Bun's own Response, taken before the window replaces the global with its own. */
 const NativeResponse = globalThis.Response;
@@ -56,6 +67,27 @@ function boardWithholding(withheld: string): (url: string) => Promise<Response> 
   return async (url: string) => {
     if (url.split("?")[0] === withheld) return new Promise<Response>(() => {});
     return emptyBoardAnswer();
+  };
+}
+
+/** A board that answers every read at once until `hold()`; from then on it holds every
+ *  `held` read open until `release()`, and answers every other read at once. */
+function boardHoldingOnDemand(held: string): {
+  board: (url: string) => Promise<Response>;
+  hold: () => void;
+  release: () => void;
+} {
+  const released = Promise.withResolvers<void>();
+  let holding = false;
+  return {
+    board: async (url: string) => {
+      if (holding && url.split("?")[0] === held) await released.promise;
+      return emptyBoardAnswer();
+    },
+    hold: () => {
+      holding = true;
+    },
+    release: () => released.resolve(),
   };
 }
 
@@ -172,5 +204,56 @@ describe("the UI mount waits for the board's reads", () => {
     // While it was in flight, the only timer asked for was the tick's own 0 ms one.
     expect(timers.timeouts.slice(timeoutsBefore)).toEqual([0]);
     expect(timers.intervals.slice(intervalsBefore)).toEqual([]);
+  });
+
+  test("a torn-down mount's held read never answers once released, and leaves the next mount's reads untouched", async () => {
+    const oldBoard = boardHoldingOnDemand(PROJECTS_READ);
+    await mountUi({
+      fetch: oldBoard.board,
+      beforeBoot: () => {
+        holdTimers();
+      },
+    });
+
+    // From here the old board holds every projects read open. The old app's own
+    // refresh (a navigation to a workspace refreshes every slice, projects first)
+    // and a read the test makes itself both wait on it.
+    oldBoard.hold();
+    const pollsBeforeRefresh = pollReadCount();
+    history.pushState(null, "", "/p/a-held-workspace");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(pollReadCount()).toBe(pollsBeforeRefresh + 1);
+    let oldReadSettled = false;
+    void globalThis.fetch(PROJECTS_READ).then(
+      () => {
+        oldReadSettled = true;
+      },
+      () => {
+        oldReadSettled = true;
+      },
+    );
+    expect(pollReadCount()).toBe(pollsBeforeRefresh + 2);
+
+    // Tear the old mount down (its held timers restored first), and mount afresh.
+    for (const teardown of teardowns.splice(0).reverse()) await teardown();
+    await unmountUi();
+    await mountUi({
+      fetch: answeringBoard,
+      beforeBoot: () => {
+        holdTimers();
+      },
+    });
+    const logAfterMount = [...uiFetchLog];
+    const pollsAfterMount = pollReadCount();
+    expect(logAfterMount).toContain(PROJECTS_READ);
+
+    // The old board answers its held reads; zero-length ticks let anything they
+    // would resume run.
+    oldBoard.release();
+    await settleDom({ ticks: 8 });
+
+    expect(oldReadSettled).toBe(false);
+    expect(uiFetchLog).toEqual(logAfterMount);
+    expect(pollReadCount()).toBe(pollsAfterMount);
   });
 });
