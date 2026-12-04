@@ -100,6 +100,31 @@ layer is a stack-independent way to set them.
   Model B, so the approach can become part of how an orchestrator and the user design a project from the start. It
   is not the orchestrator's alone, and not 0.5.0.
 
+## Scoping matures with the code
+
+(User, 2026-12-04.) A dependency graph cannot be drawn from day one: it needs a certain amount of code before its
+structure means anything. Until then there is nothing to scope by, and coupling is not yet visible. Scoping becomes
+useful in one of two ways:
+
+- **The graph matures:** once the codebase has a meaningful dependency graph, the stack's tooling can select along
+  it;
+- **The project starts module by module:** with a domain-driven design from the start, the contexts give the
+  boundaries before the code does.
+
+The concept has to crystallise over time, so the feature has to as well:
+
+- **Crucible offers the API; the orchestrator decides.** (User, 2026-12-04.) The gate runs in full by default.
+  Scoping happens only when the orchestrator asks for it on that gate's invocation. When to start scoping, and for
+  which CR, is the orchestrator's call, from its own review and analysis. Crucible holds no project-level switch and
+  makes no decision of its own.
+- **A young project runs full gates,** as today, simply by not asking for scoping.
+- **A full gate reports what a scoped gate would have selected** for the change, and why, as evidence for the
+  orchestrator's review. It switches nothing on.
+- **The declared map grows with the code,** and stack-tooling derivation follows the graph as it forms. Neither is
+  expected to be right early.
+- **When to start** is a project-design question: an orchestrator and the user should decide it by evidence. It
+  belongs in Model B's project-design guidance.
+
 ## Decisions (user, 2026-12-04)
 
 1. **0.5.0:** scoping with the stack's own tooling, without DDD, as **one additional CR in wave 9**. Its gap
