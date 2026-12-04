@@ -1956,16 +1956,23 @@ def _smoke_run_tier(verb, profile):
 def _smoke_test(args, verb):
     """The smoke run, refusals then body, for `docker-e2e-gate` (CR-CRU-058
     §S1): `verb` names the envelope this run belongs to, so the wrapper's stdout
-    carries ONE document under its OWN verb rather than the inner verb's. It
-    opens no gated identity, so its narration observes none, and its
-    `--cycle` rides the run's context instead."""
+    carries ONE document under its OWN verb rather than the inner verb's. As
+    `cmd_smoke_test` does, it opens its gated identity only after the
+    refusals, so a refused run posts nothing; `--cycle` binds that identity,
+    and its narration observes it. The identity is removed at the end only
+    when this run's heartbeat created the agent row."""
     project_dir = _resolve_project_dir(args.project_dir)
     _refuse_unattributed(args, project_dir)
     refused = (_nextest_refusal(args, verb, project_dir, args.profile)
                or _smoke_refusal(args, verb, project_dir))
     if refused is not None:
         return refused
-    return _smoke_run(args, verb, project_dir)
+    with _axi().gated_run(project_dir, getattr(args, "agent", None),
+                          getattr(args, "cycle", None),
+                          f"gated {verb} run starting",
+                          open_fn=_open_gate_identity,
+                          close_fn=_close_gate_identity) as identity:
+        return _smoke_run(args, verb, project_dir, identity)
 
 
 def _refuse_unattributed(args, project_dir):
@@ -2061,8 +2068,8 @@ def _smoke_run(args, verb, project_dir, identity=None):
         tier = _smoke_run_tier(verb, args.profile)
         # §S1 — the release this run is filed under (None: a cycle's run).
         release = getattr(args, "release", None)
-        # A gated identity carries `--cycle` as its binding; without one (the
-        # docker-e2e-gate) the run's own context carries it.
+        # A gated identity carries `--cycle` as its binding; without one the
+        # run's own context carries it.
         context = _axi().cycle_context(
             _run_context(), None if identity is not None else getattr(args, "cycle", None))
         # This body makes no pre-flight, so a release run's note rides
@@ -3443,7 +3450,7 @@ def main():
         "--min-free-g", type=int, default=80,
         help="Disk-guard floor in GB before the gate (default: 80).",
     )
-    _axi().add_filing_cycle_arg(e2e)
+    _add_gate_cycle_arg(e2e)
     _add_run_release_arg(e2e)
     _add_project_dir_arg(e2e)
     e2e.set_defaults(func=cmd_docker_e2e_gate)
