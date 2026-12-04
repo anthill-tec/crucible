@@ -25,7 +25,7 @@ coverage.
 table, beside `--suites`, with an invalid table, and with a map naming a suite
 the project does not declare.
 
-Driven for two clients, each against the same recording board the
+Driven for six clients, each against the same recording board the
 named-suites gate tests use, as an OS subprocess over a scratch project in a
 throwaway git repository whose every toolchain is a fake recording each
 invocation:
@@ -34,10 +34,24 @@ invocation:
     `test:client` a python suite it dispatches to the python client;
   * rust, whose suites are its tiers, declared as nextest profiles: `unit`
     and `integration` both its own, a selected one run as `cargo nextest run
-    ... -P <profile>` and never the whole suite's `-P ci`.
+    ... -P <profile>` and never the whole suite's `-P ci`;
+  * maven, whose suites are `pom.xml` profiles: a selected one run as `mvn
+    ... -P<profile>`, never as the whole suite's profile-less `mvn clean
+    verify`;
+  * arduino, whose suites are native `make` targets: a selected one run as
+    `make junit-<tier>`, never as the whole suite's `make junit`;
+  * go, whose suites are `untagged` (its untagged run) and each tier a build
+    tag declares: a selected tier run as `go test -tags <tier>`;
+  * eda, whose suites are its declared entries, each over its own probe file:
+    a selected one run as pytest over that entry's paths alone.
 
-Coverage is observed on bun, through `bun test --coverage` and the coverage a
-run's ingest carries.
+go and eda have no whole-suite run beside their suites' (go's `untagged` is
+one of them, eda runs each entry): on them the gate ran in full when every
+declared suite ran.
+
+Coverage is observed on bun (`bun test --coverage` and the lcov its ingest
+carries), maven (the JaCoCo CSV its build leaves) and arduino (the native
+lcov); go's and eda's gates measure none, scoped or full.
 
 Invocation:
     python3 -m unittest tests.client.integration.test_a_gate_asked_to_scope_runs_the_suites_its_change_selects -v
@@ -64,14 +78,21 @@ from tests.client.a_gate_milestone_carries_each_suite_result_helpers import (
     PYTHON_SUITE,
     _executable,
 )
+from tests.client.a_scoped_gate_refuses_what_it_cannot_run_helpers import (
+    _declare,
+)
 from tests.client.client_fleet_envelope_census_helpers import (
     _FAKE_TOOLS,
     CLIENT_FILES,
+    EDA_FRAMEWORK,
+    EDA_PROBE_DIR,
+    _append_to_config,
     _make_project_dir,
     drive_verb,
 )
 from tests.client.every_verb_that_files_a_run_is_refused_while_a_cycle_is_active_helpers import (
     _LOG_SNIPPET,
+    _PYTHON_WRAPPER,
     INVOCATION_LOG,
 )
 from tests.client.fake_nextest import held_results
@@ -87,6 +108,10 @@ from tests.client.live_run_harness import (
     new_scratch,
     scrubbed_env,
     stream_sent,
+)
+from tests.client.the_gate_records_its_outcome_and_a_red_gate_stops_the_close_helpers import (
+    _SILENT_MAKE_BODY,
+    _write_native_fixture,
 )
 
 TOON = load_toon()
@@ -242,10 +267,13 @@ def _profile(line):
     return None
 
 
-def _shapes(lines):
+def _shapes(lines, probes=None):
     """Each invocation as its tool and first two arguments, sorted: what ran,
-    without the per-drive paths further along its argv."""
-    return sorted(" ".join(line.split()[:3]) for line in lines)
+    without the per-drive paths further along its argv, and without any
+    invocation `probes` matches -- a read of the stack's declaration or
+    toolchain that runs nothing."""
+    return sorted(" ".join(line.split()[:3]) for line in lines
+                  if probes is None or not probes.match(line))
 
 
 def _gate_envelope(stdout):
@@ -292,6 +320,9 @@ class BunStack:
     UNDECLARED = "test:nowhere"
     BASE = "develop"
     DECLARED_BASE = None
+    PROBES = None
+    COVERAGE_CODEC = "lcov"
+    COVERAGE_FLAG = "--coverage"
 
     @staticmethod
     def make_project(board):
@@ -345,16 +376,22 @@ class BunStack:
         return _invoked(ran, "fake_bun.py", "test")
 
 
-def _rust_bin_dir():
-    """The census's passing fakes, each recording its invocations in its own
-    bin directory."""
-    bin_dir = Path(tempfile.mkdtemp(prefix="scope-gate-rust-bin-"))
-    for name, body in _FAKE_TOOLS.items():
+def _recording_bin_dir(client, bodies=None, snippets=None):
+    """The census's passing fakes, `bodies` replacing any of them, each
+    recording its invocations in its own bin directory, with `snippets`
+    inserted after a fake's log line."""
+    bin_dir = Path(tempfile.mkdtemp(prefix=f"scope-gate-{client}-bin-"))
+    for name, body in {**_FAKE_TOOLS, **(bodies or {})}.items():
         shebang, rest = body.split("\n", 1)
         path = bin_dir / name
-        path.write_text(shebang + "\n" + _LOG_SNIPPET + rest)
+        path.write_text(shebang + "\n" + _LOG_SNIPPET
+                        + (snippets or {}).get(name, "") + rest)
         path.chmod(0o755)
     return bin_dir
+
+
+def _rust_bin_dir():
+    return _recording_bin_dir("rust")
 
 
 class RustStack:
@@ -363,6 +400,7 @@ class RustStack:
     suite as `-P ci`. The base is declared: `main`."""
 
     CLIENT = "rust"
+    PROBES = None
     FIRST, SECOND = "unit", "integration"
     FIRST_TIER = "unit"
     UNDECLARED = "module"
@@ -396,6 +434,227 @@ class RustStack:
     def whole_suite_runs(ran):
         return [line for line in _invoked(ran, "cargo", "nextest", "run")
                 if _profile(line) == "ci"]
+
+
+class _CensusStack:
+    """A client driven as the named-suites gate tests drive it: the census's
+    project and fakes, its own declaration of `unit`/`integration` and an
+    excluded `e2e` (or their stack's names), the project key in `.env`, and
+    the base declared: `main`."""
+
+    CLIENT = ""
+    FIRST, SECOND = "unit", "integration"
+    FIRST_TIER = "unit"
+    UNDECLARED = "module"
+    BASE = "main"
+    DECLARED_BASE = "main"
+    #: The invocations that read a declaration or the toolchain and run
+    #: nothing, None when every invocation runs something.
+    PROBES: "re.Pattern[str] | None" = None
+    #: The codec of the coverage a full gate files, None when it files none;
+    #: the flag its whole-suite run is handed to measure it, if any.
+    COVERAGE_CODEC = None
+    COVERAGE_FLAG = None
+    BIN_BODIES: "dict[str, str]" = {}
+    BIN_SNIPPETS: "dict[str, str]" = {}
+
+    @classmethod
+    def make_project(cls, board):
+        project = _make_project_dir(cls.CLIENT)
+        env_lines = [f"CRUCIBLE_PROJECT_KEY={board.key}\n"]
+        if cls.CLIENT == "arduino":
+            env_lines.append(f"CRUCIBLE_PROJECT_NAME={board.name}\n")
+        (project / ".env").write_text("".join(env_lines))
+        cls.declare_suites(project)
+        return project, _recording_bin_dir(cls.CLIENT, cls.BIN_BODIES,
+                                           cls.BIN_SNIPPETS)
+
+    @classmethod
+    def declare_suites(cls, project):
+        _declare(cls.CLIENT, project)
+
+    @staticmethod
+    def gate_flags(_log_dir):
+        return []
+
+    @classmethod
+    def gate(cls, board, project, log_dir, agent, cycle_id, extra):
+        argv = ([GATE_VERB, "--agent", agent, "--project-dir", str(project),
+                 "--cycle", str(cycle_id)] + cls.gate_flags(log_dir)
+                + list(extra))
+        return drive_verb(CLIENT_FILES[cls.CLIENT], argv, project, log_dir,
+                          timeout=TIMEOUT, board=board.url)
+
+    @classmethod
+    def suite_runs(cls, ran, suite):
+        """The invocations that ran `suite` on its own: each stack's own."""
+        raise NotImplementedError(
+            f"{cls.CLIENT}: suite_runs({len(ran)} lines, {suite!r})")
+
+    @classmethod
+    def every_suite_ran(cls, ran):
+        """For a stack with no whole-suite run beside its suites': one entry
+        per time both declared suites ran, which is how it runs in full. A
+        suite that ran more often than the other pairs with nothing."""
+        return [f"{first} && {second}" for first, second in zip(
+            cls.suite_runs(ran, cls.FIRST), cls.suite_runs(ran, cls.SECOND),
+            strict=False)]
+
+
+#: Inserted after the fake `mvn`'s log line: every build leaves a JaCoCo CSV
+#: where the quarkus-jacoco extension writes it, so a run that measures
+#: coverage finds one and a run that does not must leave it unsent.
+_JACOCO_SNIPPET = (
+    "_o.makedirs(_o.path.join('target', 'jacoco-report'), exist_ok=True)\n"
+    "with open(_o.path.join('target', 'jacoco-report', 'jacoco.csv'), 'w') as _j:\n"
+    "    _j.write('GROUP,PACKAGE,CLASS,INSTRUCTION_MISSED,INSTRUCTION_COVERED,"
+    "BRANCH_MISSED,BRANCH_COVERED,LINE_MISSED,LINE_COVERED,COMPLEXITY_MISSED,"
+    "COMPLEXITY_COVERED,METHOD_MISSED,METHOD_COVERED\\n"
+    "probe,probe,Probe,0,1,0,0,0,1,0,1,0,1\\n')\n"
+)
+
+#: maven's declared tier profiles, the excluded `e2e` among them.
+_MAVEN_TIER_PROFILES = frozenset(("unit", "integration", "e2e"))
+
+
+def _maven_profiles(line):
+    """The profiles a recorded `mvn` invocation activates, `-P<ids>` or
+    `-P <ids>`, comma-separated."""
+    argv, profiles = line.split(), set()
+    for index, word in enumerate(argv):
+        if word == "-P" and index + 1 < len(argv):
+            profiles.update(argv[index + 1].split(","))
+        elif word.startswith("-P") and len(word) > 2:
+            profiles.update(word[2:].split(","))
+    return profiles
+
+
+class MavenStack(_CensusStack):
+    """maven: `unit`, `integration` and an excluded `e2e`, each a `pom.xml`
+    profile; a selected one runs as `mvn ... -P<it>`, the whole suite as
+    `mvn clean verify` activating no tier profile. Its JaCoCo CSV is filed
+    as the coverage of a run that measures it."""
+
+    CLIENT = "mvn"
+    FIRST, SECOND = "unit", "integration"
+    FIRST_TIER = "unit"
+    COVERAGE_CODEC = "jacoco"
+    BIN_SNIPPETS = {"mvn": _JACOCO_SNIPPET}
+
+    @classmethod
+    def suite_runs(cls, ran, suite):
+        return [line for line in _invoked(ran, "mvn")
+                if suite in _maven_profiles(line)]
+
+    @staticmethod
+    def whole_suite_runs(ran):
+        return [line for line in _invoked(ran, "mvn", "clean")
+                if not _maven_profiles(line) & _MAVEN_TIER_PROFILES]
+
+
+class ArduinoStack(_CensusStack):
+    """arduino: `junit-unit`, `junit-integration` and an excluded
+    `junit-e2e`, each a native `make` target; a selected one runs as `make
+    junit-<tier>`, the whole suite as `make junit`. The fake `make` writes
+    nothing: every run reads the native reports and lcov the fixture wrote,
+    as the gate-outcome tests do."""
+
+    CLIENT = "arduino"
+    FIRST, SECOND = "junit-unit", "junit-integration"
+    FIRST_TIER = "unit"
+    UNDECLARED = "junit-module"
+    COVERAGE_CODEC = "lcov"
+    BIN_BODIES = {"make": _SILENT_MAKE_BODY}
+
+    @classmethod
+    def declare_suites(cls, project):
+        _declare(cls.CLIENT, project)
+        _write_native_fixture(project, "pass")
+
+    @classmethod
+    def suite_runs(cls, ran, suite):
+        return _invoked(ran, "make", suite)
+
+    @staticmethod
+    def whole_suite_runs(ran):
+        return _invoked(ran, "make", "junit")
+
+
+def _go_tag(line):
+    """The build tag a recorded `go test` names with `-tags`, or None."""
+    argv = line.split()
+    return argv[argv.index("-tags") + 1] if "-tags" in argv[:-1] else None
+
+
+class GoStack(_CensusStack):
+    """go: `untagged` (its untagged `go test -json ./...`, the whole run)
+    and `integration`, declared by a `//go:build integration` test file and
+    run as `go test ... -tags integration`; `e2e` declared and excluded. The
+    gate measures no coverage."""
+
+    CLIENT = "go"
+    FIRST, SECOND = "integration", "untagged"
+    FIRST_TIER = "integration"
+    #: The toolchain's version and `go list`, which read the declared tiers.
+    PROBES = re.compile(r"^go (list|version|env)\b")
+
+    @classmethod
+    def suite_runs(cls, ran, suite):
+        tag = None if suite == "untagged" else suite
+        return [line for line in _invoked(ran, "go", "test", "-json")
+                if "-list" not in line.split() and _go_tag(line) == tag]
+
+    @classmethod
+    def whole_suite_runs(cls, ran):
+        return cls.every_suite_ran(ran)
+
+
+class EdaStack(_CensusStack):
+    """eda: a `unit`, an `integration` and an excluded `e2e` entry, each
+    over a probe file of its own, run by a recorded interpreter as pytest
+    over its paths. The gate measures no coverage."""
+
+    CLIENT = "eda"
+    FIRST, SECOND = "unit", "integration"
+    FIRST_TIER = "unit"
+    #: Each entry's one path. `unit`'s is the census probe.
+    ENTRY_PATHS = {"unit": f"{EDA_PROBE_DIR}/test_probe.py",
+                   "integration": f"{EDA_PROBE_DIR}/test_integration_probe.py",
+                   "e2e": f"{EDA_PROBE_DIR}/test_e2e_probe.py"}
+
+    @classmethod
+    def declare_suites(cls, project):
+        for tier in ("integration", "e2e"):
+            Path(project, cls.ENTRY_PATHS[tier]).write_text(
+                f"def test_{tier}_probe_passes():\n    assert 1 == 1\n")
+        _append_to_config(project, "".join(
+            f'[targets."{tier}"]\nframework = "{EDA_FRAMEWORK}"\n'
+            f'paths = ["{path}"]\n\n' for tier, path in cls.ENTRY_PATHS.items()))
+
+    @staticmethod
+    def gate_flags(log_dir):
+        return ["--python", str(Path(log_dir) / _PYTHON_WRAPPER)]
+
+    @classmethod
+    def make_project(cls, board):
+        project, bin_dir = super().make_project(board)
+        wrapper = bin_dir / _PYTHON_WRAPPER
+        wrapper.write_text(
+            "#!/usr/bin/env python3\n" + _LOG_SNIPPET
+            + f"_o.execv({sys.executable!r}, [{sys.executable!r}] + _s.argv[1:])\n")
+        wrapper.chmod(0o755)
+        return project, bin_dir
+
+    @classmethod
+    def suite_runs(cls, ran, suite):
+        path = cls.ENTRY_PATHS[suite]
+        return [line for line in ran
+                if line.split()[:3] == [_PYTHON_WRAPPER, "-m", "pytest"]
+                and any(word.endswith(path) for word in line.split())]
+
+    @classmethod
+    def whole_suite_runs(cls, ran):
+        return cls.every_suite_ran(ran)
 
 
 # ── the board ───────────────────────────────────────────────────────────────
@@ -634,7 +893,8 @@ class _AGateScopedByItsChange(_OnTheBoard):
             f"suite once; invocations={without['ran']!r}; "
             f"{_transcript(without['result'])}")
         self.assertEqual(
-            _shapes(with_map["ran"]), _shapes(without["ran"]),
+            _shapes(with_map["ran"], stack.PROBES),
+            _shapes(without["ran"], stack.PROBES),
             f"{stack.CLIENT}: with a map and no --scope the gate runs exactly "
             f"what it runs with no map; {_transcript(with_map['result'])}")
 
@@ -764,7 +1024,8 @@ class _AGateScopedByItsChange(_OnTheBoard):
             f"{stack.CLIENT}: a --scope gate that falls back runs the whole "
             f"suite once; invocations={drive['ran']!r}; "
             f"{_transcript(drive['result'])}")
-        self.assertEqual(_shapes(drive["ran"]), _shapes(control["ran"]),
+        self.assertEqual(_shapes(drive["ran"], stack.PROBES),
+                         _shapes(control["ran"], stack.PROBES),
                          f"{stack.CLIENT}: it runs what the full gate runs")
         record = self.milestone(drive)
         self.assertEqual((record.get("outcome"), record.get("scope")),
@@ -859,36 +1120,43 @@ class _AGateScopedByItsChange(_OnTheBoard):
                          f"invocations={drive['ran']!r}")
 
 
-class ABunGateScopedByItsChangeTest(_AGateScopedByItsChange):
-    STACK = BunStack
-
-    # ── coverage ────────────────────────────────────────────────────────────
+class _AGateScopedByItsChangeMeasuringCoverage(_AGateScopedByItsChange):
+    """The same gates, read for the coverage each measures: a full gate the
+    stack's own (`STACK.COVERAGE_CODEC`, None when its gate measures none),
+    with a map as without one; a scoped gate none."""
 
     def coverage_posts(self, drive):
         return [run for run in self.runs_filed(drive) if run.get("coverage")]
 
     def assertMeasuresCoverage(self, drive):
-        whole = BunStack.whole_suite_runs(drive["ran"])
-        self.assertEqual(len(whole), 1, f"invocations={drive['ran']!r}; "
+        stack = self.STACK
+        whole = stack.whole_suite_runs(drive["ran"])
+        self.assertEqual(len(whole), 1, f"{stack.CLIENT}: "
+                                        f"invocations={drive['ran']!r}; "
                                         f"{_transcript(drive['result'])}")
-        self.assertIn("--coverage", (whole or [""])[0].split(),
-                      f"the whole suite runs with coverage; whole={whole!r}")
-        covered = self.coverage_posts(drive)
-        self.assertEqual(len(covered), 1,
-                         f"one run carries its coverage; runs={self.runs_filed(drive)!r}")
-        self.assertEqual(((covered or [{}])[0].get("coverage") or {}).get("codec"),
-                         "lcov", f"covered={covered!r}")
+        if stack.COVERAGE_FLAG:
+            self.assertIn(stack.COVERAGE_FLAG, (whole or [""])[0].split(),
+                          f"the whole suite runs with coverage; whole={whole!r}")
+        codecs = [(run.get("coverage") or {}).get("codec")
+                  for run in self.coverage_posts(drive)]
+        self.assertEqual(
+            codecs, [stack.COVERAGE_CODEC] if stack.COVERAGE_CODEC else [],
+            f"{stack.CLIENT}: a full gate files the coverage it files with no "
+            f"map; runs={self.runs_filed(drive)!r}")
 
     def test_a_scoped_gate_measures_no_coverage(self):
-        drive = self.scoped_first
-        runs = BunStack.suite_runs(drive["ran"], BUN_SUITE)
-        self.assertEqual(len(runs), 1, f"invocations={drive['ran']!r}; "
+        stack, drive = self.STACK, self.scoped_first
+        runs = stack.suite_runs(drive["ran"], stack.FIRST)
+        self.assertEqual(len(runs), 1, f"{stack.CLIENT}: "
+                                       f"invocations={drive['ran']!r}; "
                                        f"{_transcript(drive['result'])}")
-        self.assertNotIn("--coverage", (runs or [""])[0].split(),
-                         f"a scoped gate's suite runs without coverage; "
-                         f"runs={runs!r}")
+        if stack.COVERAGE_FLAG:
+            self.assertNotIn(stack.COVERAGE_FLAG, (runs or [""])[0].split(),
+                             f"a scoped gate's suite runs without coverage; "
+                             f"runs={runs!r}")
         self.assertEqual(self.coverage_posts(drive), [],
-                         "no run of a scoped gate carries coverage")
+                         f"{stack.CLIENT}: no run of a scoped gate carries "
+                         f"coverage")
 
     def test_a_full_gate_measures_coverage_with_a_map_as_without_one(self):
         self.assertMeasuresCoverage(self.full_without_map)
@@ -896,6 +1164,10 @@ class ABunGateScopedByItsChangeTest(_AGateScopedByItsChange):
 
     def test_a_scope_gate_that_falls_back_to_full_measures_coverage(self):
         self.assertMeasuresCoverage(self.fallbacks["full-glob"])
+
+
+class ABunGateScopedByItsChangeTest(_AGateScopedByItsChangeMeasuringCoverage):
+    STACK = BunStack
 
     def test_the_dispatched_suite_alone_is_filed_when_it_alone_is_selected(self):
         runs = self.runs_filed(self.scoped_second)
@@ -914,6 +1186,22 @@ class ARustGateScopedByItsChangeTest(_AGateScopedByItsChange):
                          f"one nextest run, under the `unit` profile; "
                          f"invocations={drive['ran']!r}; "
                          f"{_transcript(drive['result'])}")
+
+
+class AMavenGateScopedByItsChangeTest(_AGateScopedByItsChangeMeasuringCoverage):
+    STACK = MavenStack
+
+
+class AnArduinoGateScopedByItsChangeTest(_AGateScopedByItsChangeMeasuringCoverage):
+    STACK = ArduinoStack
+
+
+class AGoGateScopedByItsChangeTest(_AGateScopedByItsChangeMeasuringCoverage):
+    STACK = GoStack
+
+
+class AnEdaGateScopedByItsChangeTest(_AGateScopedByItsChangeMeasuringCoverage):
+    STACK = EdaStack
 
 
 # ── refused before anything runs or posts ───────────────────────────────────
@@ -987,6 +1275,7 @@ class ARustGateRefusesAScopeItCannotUseTest(_AGateRefusesAScopeItCannotUse):
 
 # The abstract scenarios are no tests of their own: only their clients run.
 del _AGateScopedByItsChange
+del _AGateScopedByItsChangeMeasuringCoverage
 del _AGateRefusesAScopeItCannotUse
 
 
