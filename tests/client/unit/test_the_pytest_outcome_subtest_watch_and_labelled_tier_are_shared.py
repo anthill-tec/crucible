@@ -24,7 +24,8 @@ The core's `DeclaredTierSurface` takes an optional `labelled` field (default
 False). `declared_target_tier` reads a labelled surface's `<tier>/<label>` key
 as the part before the first `/` of what the template matched, so the gate's
 declared suites put a labelled `e2e` entry under `e2e` and exclude it like
-`e2e`. An unlabelled surface -- every shipped client's -- reads as before.
+`e2e`. An unlabelled surface -- every shipped client's but eda's and
+python's -- reads as before.
 
 Everything here is in-process: JUnit reports are written into a temp dir the
 test removes, and the hermetic leak a test needs is noted on the core's own
@@ -43,13 +44,13 @@ import unittest
 from tests.client import load_client
 
 # The shipped clients whose tier declaration surface predates labelled keys.
-# eda is excluded: its surface declares labelled keys (`<tier>/<label>`).
+# eda and python are excluded: their surfaces declare labelled keys
+# (`<tier>/<label>`).
 UNLABELLED_CLIENTS = (
     "arduino-crucible.py",
     "bun-crucible.py",
     "go-crucible.py",
     "mvn-crucible.py",
-    "python-crucible.py",
     "rust-crucible.py",
 )
 

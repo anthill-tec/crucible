@@ -309,7 +309,7 @@ class EachStackStatesWhereItsDeclarationLivesTest(_SchemaCase):
             "rust": {"file": "crucible.toml", "table": "targets.<key>"},
             "arduino": {"file": "crucible.toml", "table": "targets.<key>"},
             "maven": {"file": "crucible.toml", "table": "targets.<key>"},
-            "python": {"file": "crucible.toml", "table": "python"},
+            "python": {"file": "crucible.toml", "table": "targets.<key>"},
             "go": {"file": "crucible.toml", "table": "go"},
             "eda": {"file": "crucible.toml", "table": "targets.<key>"},
         }
