@@ -143,7 +143,4 @@ Plan 304.
 - **Pre-merge gate (cycle 1150):** 17,383 passed and 0 failed, in 28m42s (bun 5,408, python unit 4,386, python
   integration 7,589).
 - **Not changed (reported):**
-  - A gate's check and drc stages still file before the bracket opens. With a fresh agent, a failing stage's record
-    is probably refused.
-  - A fresh eda agent gets no `no-cycle` warning, because the attribution check runs before the bracket.
   - `clients/_crucible_axi.py` grew from 9,272 to 9,316 lines, against CR-261's 9,120 ceiling.
