@@ -1478,8 +1478,26 @@ def cmd_pre_merge_gate(args):
         # unreported when it was not filed (the composition names it itself).
         whole_suite_alone=lambda: _run_native_tests(
             reg_args, "pre-merge-gate", "regression", True, name_unfiled=True),
+        # A target a gate scoped by its change selected runs on its own, as
+        # its tier verb runs it: `make junit-<tier>`, filed under its tier,
+        # without coverage.
+        run_suite=lambda suite: _run_declared_make_target(
+            _gate_suite_args(args), suite.tier, suite.target),
         context=_axi_context(pd, agent_id=args.agent),
         crucible_url=_base_url)
+
+
+def _gate_suite_args(args):
+    """The arguments one declared target's run takes inside the gate: the
+    gate's agent, cycle, release and native directory, with no narrowing and
+    no coverage. The target's own `[targets.*]` entry is checked by its run."""
+    return argparse.Namespace(
+        agent=args.agent, project_dir=args.project_dir,
+        dir=getattr(args, "dir", None), coverage=False,
+        cycle=getattr(args, "cycle", None),
+        release=getattr(args, "release", None),
+        # The gate's own suite runs hermetically when the gate was asked to.
+        hermetic=bool(getattr(args, "hermetic", False)))
 
 
 # ── CR-CRU-030 §S4/§S6/§S7/§S8 — plan / cycle / status / gate verbs ──────────

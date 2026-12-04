@@ -2214,6 +2214,11 @@ def cmd_pre_merge_gate(args):
             whole_suite_alone=lambda: cmd_regression(
                 _gate_regression_args(args), verb="pre-merge-gate",
                 name_unfiled=True),
+            # A profile a gate scoped by its change selected runs on its own,
+            # as its tier verb runs it: `mvn clean test|verify -P<profile>`,
+            # filed under its tier, without coverage.
+            run_suite=lambda suite: _run_declared_profile(
+                _gate_suite_args(args), suite.tier, suite.target),
             context=_axi_context(project_dir, agent_id=args.agent),
             crucible_url=_base_url,
             # The whole-suite run activates no profile, so a declared
@@ -2232,6 +2237,21 @@ def _gate_covered_by(suite):
     whole-suite run, which activated no profile."""
     return (f"{_axi().whole_suite_label(_STACK)}, with no profile activated: "
             f"the `{suite.target}` profile was not activated")
+
+
+def _gate_suite_args(args):
+    """The arguments one declared profile's run takes inside the gate: the
+    gate's agent, cycle, release and maven directory, over the whole build,
+    with no narrowing and no profile of its own."""
+    return argparse.Namespace(
+        project_dir=args.project_dir, maven_dir=args.maven_dir, agent=args.agent,
+        module=None, also_make=False, update_snapshots=False, native=False,
+        profile=None, system_prop=None, test=None, log=None,
+        reports=getattr(args, "reports", None),
+        cycle=getattr(args, "cycle", None),
+        release=getattr(args, "release", None),
+        # The gate's own suite runs hermetically when the gate was asked to.
+        hermetic=bool(getattr(args, "hermetic", False)))
 
 
 def _gate_regression_args(args):
