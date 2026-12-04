@@ -709,7 +709,8 @@ def cmd_pre_merge_gate(args):
     anything else."""
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
-        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)))
+        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
+        project_dir=lambda: _resolve_project_dir(args.project_dir))
     verb = "pre-merge-gate"
     found = _gate_modules(verb, args)
     if isinstance(found, int):

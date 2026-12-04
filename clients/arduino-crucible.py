@@ -1404,7 +1404,8 @@ def cmd_pre_merge_gate(args):
     _check_stream_declaration(args, "junit", True)
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
-        project_key=lambda: _project_key(_project_dir(args)))
+        project_key=lambda: _project_key(_project_dir(args)),
+        project_dir=lambda: _project_dir(args))
     pd = _project_dir(args)
     # The gate files from its first step on (a failing compile files a compile
     # result), so an unattributed gate is refused before that step.

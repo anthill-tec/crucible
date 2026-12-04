@@ -2955,7 +2955,8 @@ def cmd_pre_merge_gate(args):
     stage and no entry is refused, recording nothing."""
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
-        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)))
+        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
+        project_dir=lambda: _resolve_project_dir(args.project_dir))
     verb = "pre-merge-gate"
     agent = _agent_id(args)
     project_dir = _resolve_project_dir(args.project_dir)

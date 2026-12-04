@@ -29,12 +29,21 @@ re-exports every name it defines, so a client reaches
 `_axi().resolve_gate_scope_declaration`. Every core name used here is read
 through `_core`, a live view of the core's namespace bound at load time.
 
+A gate states its scope from here too. `pre-merge-gate --scope` resolves the
+table, measures the change from its `base`, selects, and checks every suite
+the map names against the suites the project declares: a scoped answer runs
+only the selected suites, each on its own, and a full answer runs the full
+gate. Either way the gate's envelope and milestone carry the answer as
+`scopeSelection`. A gate run without `--scope` on a project that declares
+the table runs in full and carries the same answer as `wouldScope`.
+
 It imports only the standard library.
 """
 
 import pathlib
 import re
 import subprocess
+import sys
 import typing
 
 #: The core this module is bound to: a live view of `_crucible_axi.py`'s
@@ -135,8 +144,9 @@ def select_gate_scope(declaration, changed_paths):
     `full` glob; `full` otherwise. `suites` maps each selected suite to the
     globs that selected it, `full` lists the `full` globs a path matched, and
     a full answer's `reason` is `full-glob` when one did and `unmapped`
-    otherwise, its `unmapped` naming the paths that match no suite and no
-    `ignore` glob. An ignored path selects nothing and forces nothing."""
+    otherwise, an `unmapped` answer's `unmapped` naming the paths that match
+    no suite and no `ignore` glob (a `full-glob` answer names none). An
+    ignored path selects nothing and forces nothing."""
     full = []
     suites = {}
     unmapped = []
@@ -159,7 +169,7 @@ def select_gate_scope(declaration, changed_paths):
             unmapped.append(path)
     if full:
         return {"scope": GATE_SCOPE_FULL, "reason": GATE_SCOPE_REASON_FULL_GLOB,
-                "suites": {}, "full": full, "unmapped": unmapped}
+                "suites": {}, "full": full, "unmapped": []}
     if unmapped or not considered:
         return {"scope": GATE_SCOPE_FULL, "reason": GATE_SCOPE_REASON_UNMAPPED,
                 "suites": {}, "full": [], "unmapped": unmapped}
@@ -212,3 +222,150 @@ def gate_scope_changed_paths(base, project_dir):
                           "--no-ext-diff", "-z", merge_base.stdout.strip(), "--"], root)
     changed += _git_paths(["ls-files", "--others", "--exclude-standard", "-z"], root)
     return sorted(set(changed))
+
+
+# ── the gate's scope: asked for with --scope, stated either way ─────────────
+
+GATE_SCOPE_FLAG = "--scope"
+#: The envelope and milestone fields a gate states its scope answer under.
+GATE_SCOPE_SELECTION_FIELD = "scopeSelection"
+GATE_WOULD_SCOPE_FIELD = "wouldScope"
+
+#: The ONE `--scope` help text for `pre-merge-gate`, so every client
+#: documents the flag identically.
+GATE_SCOPE_HELP = (
+    f"Scope this gate by the project's {GATE_SCOPE_TABLE} map: the change is "
+    f"measured from the map's `base`, and only the suites its changed paths "
+    f"select run, each on its own and without coverage. A changed path "
+    f"matching a `full` glob, a changed path no suite and no `ignore` glob "
+    f"maps, or a change with no path outside `ignore` runs the full gate. "
+    f"The envelope and milestone state the answer as "
+    f"`{GATE_SCOPE_SELECTION_FIELD}`. Refused before anything runs beside "
+    f"--suites, with no {GATE_SCOPE_TABLE} table, with an invalid one, and "
+    f"with a map naming a suite the project does not declare. Without it the "
+    f"gate runs in full, stating what it would select as "
+    f"`{GATE_WOULD_SCOPE_FIELD}` when the project declares the map.")
+
+#: This invocation's scope answer: `field` (the envelope and milestone field
+#: it is stated under), `statement` (the answer) and `selected` (the suites a
+#: scoped answer runs; None for a gate that runs in full). Empty for a gate
+#: that states none, and cleared once per verb dispatch.
+_gate_scope: dict = {}
+
+
+def add_gate_scope_arg(p):
+    """Declare `--scope` on `pre-merge-gate`, with the fleet's one help
+    text."""
+    p.add_argument(GATE_SCOPE_FLAG, dest="scope", action="store_true",
+                   help=GATE_SCOPE_HELP)
+
+
+def forget_gate_scope():
+    """Drop the scope answer an earlier verb stated."""
+    _gate_scope.clear()
+
+
+def gate_scope_selected():
+    """The suites this gate's scoped answer runs, or None when it runs in
+    full (or was not asked to scope)."""
+    return _gate_scope.get("selected")
+
+
+def gate_scope_fields():
+    """The scope statement a gate's envelope and milestone carry:
+    `{scopeSelection: ...}`, `{wouldScope: ...}` or `{}`."""
+    if not _gate_scope:
+        return {}
+    return {_gate_scope["field"]: dict(_gate_scope["statement"])}
+
+
+def carry_gate_scope(axi):
+    """A gate's envelope with its scope statement added. Returns it."""
+    if axi.get("verb") == _core.GATE_VERB:
+        for field, statement in gate_scope_fields().items():
+            axi.setdefault(field, statement)
+    return axi
+
+
+def _checked_suite_names(declaration, declared):
+    """Refuse a map naming a suite the gate cannot run: one the project does
+    not declare, or declares excluded from the gate."""
+    gated = [suite.target for suite in declared if suite.gated]
+    excluded = {suite.target for suite in declared if not suite.gated}
+    named = ", ".join(f"`{name}`" for name in gated) or "none"
+    for name in declaration["suites"]:
+        if name in excluded:
+            raise _core.DeclarationRefused(
+                f"{GATE_SCOPE_TABLE} maps the suite `{name}`, which the project "
+                f"declares excluded from the gate; refused before anything ran",
+                [f"map only the declared gated suites: {named}"])
+        if name not in gated:
+            raise _core.DeclarationRefused(
+                f"{GATE_SCOPE_TABLE} maps the suite `{name}`, which the project "
+                f"does not declare; refused before anything ran",
+                [f"map only the declared gated suites: {named}"])
+
+
+def _scope_statement(declaration, declared, project_dir):
+    """The scope answer for the change at `project_dir`, its suite names
+    checked against `declared`."""
+    _checked_suite_names(declaration, declared())
+    changed = gate_scope_changed_paths(declaration["base"], project_dir)
+    answer = select_gate_scope(declaration, changed)
+    return {"scope": answer["scope"], "reason": answer["reason"],
+            "base": declaration["base"], "changedPaths": len(changed),
+            "suites": answer["suites"], "full": answer["full"],
+            "unmapped": answer["unmapped"]}
+
+
+def resolve_gate_scope(args, *, declared, project_dir):
+    """Settle this gate's scope before anything runs or posts.
+
+    With `--scope` the gate is refused beside `--suites`
+    (`ScopedGateRefused`), and with no `[gate.scope]` table, an invalid one
+    or a map naming a suite it cannot run (`DeclarationRefused`); otherwise
+    its answer is kept as `scopeSelection`, a scoped one with the suites it
+    runs. Without `--scope`, a project declaring the table has its answer
+    kept as `wouldScope`; one that cannot be stated is named on stderr and
+    the gate runs in full, as it would with no table. A gate scoped by
+    `--suites` states neither.
+
+    `declared` is a zero-argument callable answering the project's declared
+    gate suites; `project_dir` the directory the change is measured in."""
+    forget_gate_scope()
+    asked = bool(getattr(args, "scope", False))
+    if asked and getattr(args, "suites", None) is not None:
+        raise _core.ScopedGateRefused(
+            f"{GATE_SCOPE_FLAG} and --suites are refused together: "
+            f"{GATE_SCOPE_FLAG} selects the suites from the {GATE_SCOPE_TABLE} "
+            f"map, --suites names them; refused before anything ran",
+            [f"drop --suites to scope the gate by {GATE_SCOPE_TABLE}",
+             f"or drop {GATE_SCOPE_FLAG} to run the named suites"])
+    if not asked:
+        if getattr(args, "suites", None) is not None:
+            return
+        try:
+            declaration = resolve_gate_scope_declaration()
+            statement = (None if declaration is None else
+                         _scope_statement(declaration, declared, project_dir))
+        except _core.DeclarationRefused as refusal:
+            print(f"[crucible] {_core.GATE_VERB}: no {GATE_WOULD_SCOPE_FIELD} "
+                  f"is stated: {refusal.detail}", file=sys.stderr)
+            return
+        if statement is not None:
+            _gate_scope.update(field=GATE_WOULD_SCOPE_FIELD,
+                               statement=statement, selected=None)
+        return
+    declaration = resolve_gate_scope_declaration()
+    if declaration is None:
+        raise _core.ScopedGateRefused(
+            f"{GATE_SCOPE_FLAG} asks the gate to scope itself by the project's "
+            f"{GATE_SCOPE_TABLE} table, and it declares none; refused before "
+            f"anything ran",
+            [f"declare {GATE_SCOPE_TABLE} in the project's crucible.toml",
+             f"or drop {GATE_SCOPE_FLAG} to run the full gate"])
+    statement = _scope_statement(declaration, declared, project_dir)
+    selected = (tuple(statement["suites"])
+                if statement["scope"] == GATE_SCOPE_SCOPED else None)
+    _gate_scope.update(field=GATE_SCOPE_SELECTION_FIELD, statement=statement,
+                       selected=selected)

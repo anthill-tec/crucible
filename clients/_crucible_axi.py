@@ -934,6 +934,7 @@ def axi_object(verb, ok, result_fields, context, warnings):
     axi = {"verb": verb, "ok": ok, "tier": ingested_tier(),
            "events": filed_run_events()}
     axi.update(result_fields)
+    _SCOPE.carry_gate_scope(axi)
     axi["context"] = context
     axi["warnings"] = list(warnings) + limit_disclosure_warnings()
     return _LINT.carry_gate_lint(axi)
@@ -1450,7 +1451,7 @@ GATE_SUITES_HELP = (
     "runs its whole suite, which covers every one of its own targets. The "
     "outcome is recorded as a scoped gate. Refused before anything runs for "
     "an undeclared or excluded target, an empty, padded or repeated item, "
-    "beside --release, with no cycle (no --cycle and no binding), on a "
+    "beside --release or --scope, with no cycle (no --cycle and no binding), on a "
     "board that does not record a gate's scope and suites, and on a project "
     "that declares no suites. Omit it for a full gate.")
 
@@ -6661,6 +6662,7 @@ def forget_ingested_run():
     _emitted_run_counts = None
     forget_gate_suite_results()
     _LINT.forget_gate_lint()
+    _SCOPE.forget_gate_scope()
 
 
 def forget_gate_suite_results():
@@ -7368,7 +7370,8 @@ def _adopt_suite_warnings(gate_warnings, envelope):
 
 def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
                     crucible_url, warnings=(), named=None, run_suite=None,
-                    whole_framework=None, whole_script=None, covered_by=None):
+                    whole_framework=None, whole_script=None, covered_by=None,
+                    alone=False):
     """§S2 — the ADDITIVE composition: this stack's OWN whole-suite regression,
     plus one dispatched run for every declared suite another stack owns, in ONE
     envelope naming them all.
@@ -7412,7 +7415,10 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
     `covered_by`, when given, is `(suite) -> text`: what a rule-3 row's
     `coveredBy` says, for a stack whose whole-suite run does not run a
     declared target the way that target declares it. Unset, the row names
-    the whole-suite run (`whole_suite_label`)."""
+    the whole-suite run (`whole_suite_label`).
+
+    `alone` (a gate scoped by its change) runs every named own-stack suite
+    through `run_suite`, on its own, in place of rule 3's whole-suite run."""
     rows, gate_warnings = [], list(warnings)
     ok, worst = True, 0
     scope = GATE_SCOPE_FULL if named is None else GATE_SCOPE_SCOPED
@@ -7420,6 +7426,8 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
     def own_run(suite):
         if run_suite is None or suite.stack != stack:
             return False
+        if alone:
+            return True
         if whole_script is not None:
             return suite.target != whole_script
         return (suite.framework is not None
@@ -7428,7 +7436,7 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
     own = [suite for suite in suites if suite.stack == stack]
     run_whole = whole_script is not None or not (
         own and all(own_run(suite) for suite in own))
-    extra = {} if run_whole else {"wholeSuite": (
+    extra = {} if run_whole or alone else {"wholeSuite": (
         f"the whole {stack} suite was skipped: every declared {stack} suite "
         f"runs under a framework of its own")}
     if named is not None:
@@ -7605,7 +7613,8 @@ def _backticked(targets):
     return ", ".join(f"`{target}`" for target in targets)
 
 
-def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key):
+def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key,
+                                  project_dir=None):
     """The first act of every client's `pre-merge-gate`: a gate scoped to
     named suites (`--suites`) that cannot run as asked raises
     `ScopedGateRefused`, before the unattributed-run refusal and before the
@@ -7619,7 +7628,18 @@ def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key):
     declares excluded; a board whose health could not be read, or does not
     state that it records a gate's scope and suites; and a gate no cycle resolves for (no `--cycle`,
     and the agent bound to none). `project_key` is a zero-argument callable,
-    asked only once the board has to be."""
+    asked only once the board has to be.
+
+    First of all, the gate's scope is settled (`resolve_gate_scope`): a
+    `--scope` gate is refused here too when it cannot scope, and its answer,
+    or a full gate's `wouldScope`, is kept for its envelope and milestone.
+    `project_dir` is a zero-argument callable answering the client's
+    resolved project directory, the one the change is measured in."""
+    _SCOPE.resolve_gate_scope(
+        args, declared=lambda: declared_gate_suites(args, surface, stack),
+        project_dir=(project_dir() if project_dir is not None
+                     else _PROJECT_DIR or getattr(args, "project_dir", None)
+                     or os.getcwd()))
     targets = scoped_gate_targets(args)
     if targets is None:
         return
@@ -7728,8 +7748,12 @@ def gate_regression(args, *, surface, stack, verb, whole_suite, dispatch,
     answer: its envelope is the gate's, so it names its own run unreported
     when that run was not filed. The composition names it itself, so a
     composed gate takes `whole_suite` and never this one. It marks its lone
-    call while that call runs: `_lone_gate_stack` names `stack`."""
+    call while that call runs: `_lone_gate_stack` names `stack`.
+
+    A gate `--scope` scoped runs only the suites its change selects, an
+    own-stack one alone through `run_suite`, never the whole suite."""
     global _lone_gate_stack
+    selected = _SCOPE.gate_scope_selected()
     suites = declared_gate_suites(args, surface, stack)
     if not suites:
         _lone_gate_stack = stack
@@ -7740,7 +7764,9 @@ def gate_regression(args, *, surface, stack, verb, whole_suite, dispatch,
     return run_gate_suites(suites, stack=stack, verb=verb,
                            whole_suite=whole_suite, dispatch=dispatch,
                            context=context, crucible_url=crucible_url,
-                           named=scoped_gate_targets(args),
+                           named=(scoped_gate_targets(args) if selected is None
+                                  else selected),
+                           alone=selected is not None,
                            run_suite=run_suite,
                            whole_framework=whole_framework,
                            whole_script=whole_script,
@@ -7826,7 +7852,12 @@ _reexport_module(_load_sibling_module("_crucible_project.py", "_project"))
 # The shared lint runner, loaded the same way; `runs` and `run` read it.
 _reexport_module(_LINT := _load_sibling_module("_crucible_lint.py", "_lint"))
 # A gate's scope map, read and validated, and what a change selects from it.
-_reexport_module(_load_sibling_module("_crucible_scope.py", "_scope"))
+# The names this module uses itself are bound by name; the scope module holds
+# their one definition.
+_SCOPE = _load_sibling_module("_crucible_scope.py", "_scope")
+GATE_SCOPE_FULL = _SCOPE.GATE_SCOPE_FULL
+GATE_SCOPE_SCOPED = _SCOPE.GATE_SCOPE_SCOPED
+_reexport_module(_SCOPE)
 # The board a client posts to and the refusal when none is declared, loaded
 # the same way; the names this module uses itself are bound by name.
 _BOARD = _load_sibling_module("_crucible_board.py", "_board")
@@ -8122,10 +8153,6 @@ GATE_MILESTONE_TYPE = "pre-merge-gate"
 # pi-lens-ignore: S105 — "pass" is the gate outcome the board records, not a credential
 GATE_OUTCOME_PASS = "pass"  # noqa: S105
 GATE_OUTCOME_FAIL = "fail"
-# A gate that ran every declared suite.
-GATE_SCOPE_FULL = "full"
-GATE_SCOPE_SCOPED = "scoped"
-
 
 def head_commit(project_dir):
     """The HEAD commit sha of the repo at `project_dir`, or None when it is not
@@ -8265,7 +8292,9 @@ def record_gate_outcome(args, code, project_dir, ops):
     fields = {"outcome": GATE_OUTCOME_FAIL if code or failed else GATE_OUTCOME_PASS,
               "passed": passed, "failed": failed,
               "scope": (GATE_SCOPE_FULL if scoped_gate_targets(args) is None
-                        else GATE_SCOPE_SCOPED)}
+                        and _SCOPE.gate_scope_selected() is None
+                        else GATE_SCOPE_SCOPED),
+              **_SCOPE.gate_scope_fields()}
     # The suites the composition ran, each with its own result; a gate that
     # composed none records none.
     entries = (_gate_suite_entries(ops, _gate_suite_results)
@@ -8377,6 +8406,8 @@ def add_gate_suites_arg(p):
     runs anything."""
     p.add_argument("--suites", metavar="TARGETS", dest="suites",
                    help=GATE_SUITES_HELP)
+    # `--scope`, its sibling, is declared beside it on every gate.
+    _SCOPE.add_gate_scope_arg(p)
 
 
 def add_filing_cycle_arg(p):
