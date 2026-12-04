@@ -21,10 +21,44 @@
 // NAME (`reads still in flight after <deadline>ms`) when a read is still in
 // flight at its deadline, rather than returning silently.
 //
+// WHAT "SETTLED" MEANS: THE CHAIN THE WAIT BEGAN WITH HAS DRAINED. Every read
+// gets a sequence number from its mount. A wait tracks (a) every read in
+// flight when it began and (b) every read that STARTS within `CHAIN_TICKS`
+// zero-length ticks of the wait's start or of a tracked read's answer — a
+// refresh is a chain, each read's answer starting the next within ticks, and
+// an interaction's reads start within ticks of the interaction. The wait is
+// settled once no tracked read is in flight and `CHAIN_TICKS` ticks have
+// passed since the last tracked answer. A read a later timer starts — a poll
+// tick firing while the chain's reads are still out, or after the chain has
+// drained — is not adjacent to a tracked answer, so it is not waited for: a
+// short poll under slow reads, which almost always has SOME read in flight,
+// no longer keeps the board from settling.
+//
+// A STUCK READ FAILS THE WAIT; A BUSY BOARD DOES NOT. At its deadline the
+// wait fails by name only if a tracked read has been in flight for at least
+// half the deadline (`STUCK_READ_MS`): a read that never answers. When every
+// tracked read is younger than that, the chain is still moving — a short
+// poll's refresh running back to back with the work under test, which no
+// generic "settled" can tell apart — and the wait simply ends there. A test
+// on such a board waits for what it asserts with a named `waitUntil`.
+//
+// A MOUNT'S READS ARE ITS OWN. Each mount keeps its own in-flight set,
+// sequence and poll count in the fetch wrapper's closure, so a read one mount
+// started never touches another's count, and the count only ever holds the
+// reads that are really out (it cannot go negative). `unmountUi` RETIRES the
+// mount before it unregisters the window: a retired mount's read that is
+// still asleep, still waiting on the fixture, or started afterwards never
+// answers, so the old app's refresh chain stops where it is and never runs
+// against the next mount's window. Retiring rather than draining keeps
+// teardown instant and cannot hang on a read that never answers.
+//
 // SLOW READS ON DEMAND. With `CRUCIBLE_UI_READ_DELAY_MS` set to a positive
 // number, every read waits that many milliseconds before the fixture answers
 // it, inside the in-flight count, so `settleReads` waits for it. Unset, empty
 // or not a positive number, no read is delayed and no timer is armed.
+//
+// The intervals a test passes are used exactly as given, with or without
+// the delay setting.
 //
 // ONE POLL-TICK WAIT. `waitForPollTick` waits for a CONDITION — the next
 // poll's first read (`/api/v2/projects`, which every `refetch` reads first)
@@ -80,8 +114,32 @@ export interface UiMountOptions {
 }
 
 let cacheBust = 0;
-let inFlight = 0;
-let pollReads = 0;
+
+/** Zero-length ticks within which one read's answer (or a wait's start) leads to the next read. */
+const CHAIN_TICKS = 4;
+
+/** How long a tracked read must have been in flight at the deadline to fail the wait. */
+const STUCK_READ_MS = TICK_DEADLINE_MS / 2;
+
+/** One `settleReads` wait: the reads it tracks, counted in its own zero-length ticks. */
+interface SettleWatch {
+  tracked: Set<number>;
+  tick: number;
+  lastActivityTick: number;
+}
+
+/** One mount's reads, held by its fetch wrapper's closure. */
+interface MountReads {
+  retired: boolean;
+  nextSeq: number;
+  /** Each read in flight, by sequence number, with the `performance.now()` it started at. */
+  inFlight: Map<number, number>;
+  pollReads: number;
+  watch: SettleWatch | null;
+}
+
+/** The live mount's reads; null when no window is mounted. */
+let currentReads: MountReads | null = null;
 
 /** Every read the mounted shell made, in order, as the url it asked for. */
 export const uiFetchLog: string[] = [];
@@ -117,21 +175,33 @@ export async function mountUi(opts: UiMountOptions): Promise<void> {
   await GlobalRegistrator.register({ url: `http://localhost${opts.pathname ?? "/"}` });
   document.body.innerHTML = opts.bodyHtml ?? '<div id="app"></div>';
   uiFetchLog.length = 0;
-  inFlight = 0;
-  pollReads = 0;
 
+  const reads: MountReads = { retired: false, nextSeq: 0, inFlight: new Map(), pollReads: 0, watch: null };
+  currentReads = reads;
   const answer = opts.fetch;
   (globalThis as unknown as { fetch: typeof fetch }).fetch = (async (input: unknown, init?: RequestInit) => {
+    if (reads.retired) return neverAnswered();
     const url = urlOf(input);
     uiFetchLog.push(url);
-    if (isPollRead(url)) pollReads += 1;
-    inFlight += 1;
+    if (isPollRead(url)) reads.pollReads += 1;
+    const seq = reads.nextSeq;
+    reads.nextSeq += 1;
+    reads.inFlight.set(seq, performance.now());
+    const startWatch = reads.watch;
+    if (startWatch !== null && startWatch.tick - startWatch.lastActivityTick < CHAIN_TICKS) {
+      startWatch.tracked.add(seq);
+    }
     try {
       const delay = readDelayMs();
       if (delay > 0) await Bun.sleep(delay);
-      return await answer(url, init);
+      if (reads.retired) return neverAnswered();
+      const response = await answer(url, init);
+      if (reads.retired) return neverAnswered();
+      return response;
     } finally {
-      inFlight -= 1;
+      reads.inFlight.delete(seq);
+      const endWatch = reads.watch;
+      if (endWatch !== null && endWatch.tracked.delete(seq)) endWatch.lastActivityTick = endWatch.tick;
     }
   }) as typeof fetch;
 
@@ -151,9 +221,19 @@ export async function mountUi(opts: UiMountOptions): Promise<void> {
   await settleReads();
 }
 
-/** Tear the mounted window down (its timers go with it). Safe to call twice. */
+/** Tear the mounted window down (its timers go with it). Safe to call twice.
+ *  The mount is retired first: none of its reads answers from here on. */
 export async function unmountUi(): Promise<void> {
+  if (currentReads !== null) {
+    currentReads.retired = true;
+    currentReads = null;
+  }
   if (GlobalRegistrator.isRegistered) await GlobalRegistrator.unregister();
+}
+
+/** The answer a retired mount's read gets: none, so the old app never resumes. */
+function neverAnswered(): Promise<Response> {
+  return new Promise<Response>(() => {});
 }
 
 /** Wait until `condition` holds, yielding between checks, or fail by name. */
@@ -171,19 +251,40 @@ export async function waitUntil(
   }
 }
 
-/** Wait until no read is in flight across several consecutive yields, then flush the render.
- *  Fails by name if a read is still in flight at the deadline. */
+/** True when a read the wait tracks has been in flight for `STUCK_READ_MS` or more. */
+function hasStuckRead(reads: MountReads | null, watch: SettleWatch): boolean {
+  if (reads === null) return false;
+  const now = performance.now();
+  for (const seq of watch.tracked) {
+    const startedAt = reads.inFlight.get(seq);
+    if (startedAt !== undefined && now - startedAt >= STUCK_READ_MS) return true;
+  }
+  return false;
+}
+
+/** Wait until the reads in flight now, and the reads they lead to, have answered, then flush
+ *  the render. A read a later timer starts is not waited for (see the header).
+ *  At the deadline, fails by name if a tracked read is stuck; a chain still moving ends the
+ *  wait without failing. */
 export async function settleReads(): Promise<void> {
   const deadline = performance.now() + TICK_DEADLINE_MS;
-  let quiet = 0;
-  while (quiet < 4) {
-    if (performance.now() >= deadline) {
-      throw new Error(
-        `settleReads: reads still in flight after ${TICK_DEADLINE_MS}ms (${inFlight} in flight)`,
-      );
+  const reads = currentReads;
+  const watch: SettleWatch = { tracked: new Set(reads?.inFlight.keys() ?? []), tick: 0, lastActivityTick: 0 };
+  const outer = reads?.watch ?? null;
+  if (reads !== null) reads.watch = watch;
+  try {
+    while (watch.tracked.size > 0 || watch.tick - watch.lastActivityTick < CHAIN_TICKS) {
+      if (performance.now() >= deadline) {
+        if (!hasStuckRead(reads, watch)) break;
+        throw new Error(
+          `settleReads: reads still in flight after ${TICK_DEADLINE_MS}ms (${watch.tracked.size} in flight)`,
+        );
+      }
+      await settleDom({ ticks: 1 });
+      watch.tick += 1;
     }
-    await settleDom({ ticks: 1 });
-    quiet = inFlight === 0 ? quiet + 1 : 0;
+  } finally {
+    if (reads !== null) reads.watch = outer;
   }
   await settleDom({ ticks: 8 });
 }
@@ -197,12 +298,12 @@ export async function actThenSettle(action: () => unknown | Promise<unknown>): P
 
 /** How many poll-mark reads (`/api/v2/projects`) the mounted shell has made. */
 export function pollReadCount(): number {
-  return pollReads;
+  return currentReads?.pollReads ?? 0;
 }
 
 /** Wait for the NEXT poll's read (1 s deadline), then settle until its refresh lands. */
 export async function waitForPollTick(): Promise<void> {
-  const seen = pollReads;
-  await waitUntil(() => pollReads > seen, "waitForPollTick: the next poll's /api/v2/projects read");
+  const seen = pollReadCount();
+  await waitUntil(() => pollReadCount() > seen, "waitForPollTick: the next poll's /api/v2/projects read");
   await settleReads();
 }
