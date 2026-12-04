@@ -34,8 +34,7 @@
 // production — that is reported honestly per test, not forced RED.
 import { describe, test, expect, afterEach } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { settleDom } from "../helpers/dom-settle";
-import { mountUi, SHORT_POLL, waitForPollTick, type UiIntervals } from "../helpers/ui-mount";
+import { mountUi, settleReads, SHORT_POLL, waitForPollTick, type UiIntervals } from "../helpers/ui-mount";
 
 // A test that waits on a poll tick mounts with a SHORT poll (`SHORT_POLL`,
 // for its own mount only) and waits for that tick's read through the shared
@@ -196,8 +195,9 @@ async function mountApp(opts: MountOpts): Promise<void> {
   } });
 }
 
-async function settle(ticks = 8): Promise<void> {
-  await settleDom({ ticks });
+/** Wait for the board's reads the last interaction caused, then flush the render. */
+async function settle(): Promise<void> {
+  await settleReads();
 }
 
 afterEach(async () => {

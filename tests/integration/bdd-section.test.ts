@@ -86,7 +86,6 @@
 // browser, each scenario a leaf of it carrying its Gherkin steps, and the
 // run's counts over its scenarios.
 import { describe, test, expect, afterEach, setSystemTime } from "bun:test";
-import { settleDom } from "../helpers/dom-settle";
 import { mountUi, settleReads, unmountUi, waitUntil, type UiIntervals } from "../helpers/ui-mount";
 import { relativeTime, workspaceTabs } from "../../public/app-logic.mjs";
 
@@ -367,8 +366,9 @@ async function mountApp(opts: MountOpts): Promise<void> {
   await mountUi({ pathname: `/p/${opts.key}`, intervals: opts.intervals, fetch: scriptedFetch });
 }
 
-async function settle(ticks = 8): Promise<void> {
-  await settleDom({ ticks });
+/** Wait for the board's reads the last interaction caused, then flush the render. */
+async function settle(): Promise<void> {
+  await settleReads();
 }
 
 afterEach(async () => {

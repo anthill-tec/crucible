@@ -39,7 +39,6 @@
 // project card, the roadmap chip and `VitalsRail` — and `aria-expanded`
 // appears ZERO times in the whole shell.
 import { describe, test, expect, afterEach, setSystemTime, spyOn } from "bun:test";
-import { settleDom } from "../helpers/dom-settle";
 import { waveRoomRect } from "../helpers/wave-room";
 import {
   mountUi,
@@ -300,8 +299,8 @@ async function mountApp(opts: MountOpts = {}): Promise<void> {
 
 /** Real timers, deliberately: the subject is the production shell driving its
  *  own fetch chain and van.js's real reactive scheduler. */
-async function settle(ticks = 8): Promise<void> {
-  await settleDom({ ticks });
+async function settle(): Promise<void> {
+  await settleReads();
 }
 
 afterEach(async () => {
@@ -652,7 +651,9 @@ function expectRailExpanded(where: string): void {
 describe("the rail's collapsed state, outside the render tree", () => {
   test("survives a poll tick that delivers a data frame", async () => {
     await mountApp({ intervals: SHORT_POLL });
-    await toggleRail();
+    // On a short poll the board may never go quiet: wait for the collapse itself.
+    railToggle().click();
+    await waitUntil(() => ariaExpanded() === "false", "the rail toggle reads collapsed");
     expectRailCollapsed("collapsed");
 
     // Count the frames the SHELL fetches, so "a poll tick elapsed" is a fact

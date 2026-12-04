@@ -43,8 +43,7 @@
 // real-poll-tick technique (§7 there) to simulate an actual SSE/poll-driven
 // feed re-render without stubbing `vanX.replace` or `refetch` directly.
 import { describe, test, expect, afterEach } from "bun:test";
-import { settleDom } from "../helpers/dom-settle";
-import { mountUi, SHORT_POLL, unmountUi, waitForPollTick, type UiIntervals } from "../helpers/ui-mount";
+import { mountUi, settleReads, SHORT_POLL, unmountUi, waitForPollTick, type UiIntervals } from "../helpers/ui-mount";
 
 // `typeof EventSource === "undefined"` under happy-dom, so `connectStream()`
 // always falls back to `startPolling()` (public/app.js), per
@@ -141,8 +140,9 @@ async function mountApp(opts: MountOpts): Promise<void> {
   } });
 }
 
-async function settle(ticks = 8): Promise<void> {
-  await settleDom({ ticks });
+/** Wait for the board's reads the last interaction caused, then flush the render. */
+async function settle(): Promise<void> {
+  await settleReads();
 }
 
 afterEach(async () => {

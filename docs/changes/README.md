@@ -251,6 +251,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-287](CR-CRU-287-the-behaviour-the-deleted-fleet-censuses-described-is-proven-by-running-it.md) | the behaviour the deleted fleet censuses described is proven by running it | test + fix | COMPLETED | 247, 286 | 9 (0.5.0) |
 | [CR-CRU-288](CR-CRU-288-the-plan-guard-and-next-agree-on-a-crs-lane.md) | the plan guard and `next` agree on a CR's lane | feature | COMPLETED | 282 | 9 (0.5.0) |
 | [CR-CRU-289](CR-CRU-289-a-gate-refused-before-its-suites-ran-records-what-refused-it.md) | a gate refused before its suites ran records nothing | fix | COMPLETED | — | 9 (0.5.0) |
+| [CR-CRU-290](CR-CRU-290-every-ui-suite-waits-for-the-boards-reads-before-it-asserts.md) | every UI suite waits for the board's reads before it asserts | fix | COMPLETED | 285 | 9 (0.5.0) |
 
 ## Deferred — post-0.2.0
 

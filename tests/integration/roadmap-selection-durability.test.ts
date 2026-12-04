@@ -61,7 +61,14 @@
 import { describe, test, expect, afterEach } from "bun:test";
 import { settleDom } from "../helpers/dom-settle";
 import { waveRoomRect } from "../helpers/wave-room";
-import { mountUi, SHORT_POLL, unmountUi, waitForPollTick, type UiIntervals } from "../helpers/ui-mount";
+import {
+  mountUi,
+  settleReads,
+  SHORT_POLL,
+  unmountUi,
+  waitUntil,
+  type UiIntervals,
+} from "../helpers/ui-mount";
 
 // ── Fixtures ───────────────────────────────────────────────────────────────
 
@@ -367,15 +374,16 @@ async function mountApp(opts: MountOpts): Promise<void> {
  *  reactive scheduler and the strip's own `setTimeout(remeasure, 0)` measure
  *  tick inside happy-dom. Faking the clock would freeze the render pass under
  *  test, and AC31's channel IS the app's real `setInterval(refetch, 5000)`. */
-async function settle(ticks = 8): Promise<void> {
-  await settleDom({ ticks });
+async function settle(): Promise<void> {
+  await settleReads();
 }
 
 /** `startPolling` in public/app.js arms the poll fallback (happy-dom has no
  *  EventSource), the reachable half of the very refetch path an SSE
  *  `onmessage` frame calls. A poll test mounts with a SHORT poll (its own
- *  mount only) and waits for that tick's read through the shared
- *  `waitForPollTick` (1 s deadline); the bound is sized to the short tick. */
+ *  mount only), on which the board may never go quiet, so it waits for the
+ *  frame it asserts by a named `waitUntil` (1 s deadline); the bound is sized
+ *  to the short tick. */
 const POLL_TEST_TIMEOUT_MS = 5_000;
 
 afterEach(async () => {
@@ -411,18 +419,27 @@ function focusedVersion(): string | null {
   return on.length === 0 ? null : (on[0]!.getAttribute("data-version") ?? null);
 }
 
-async function clickGate(version: string): Promise<void> {
+/** What a click on a short-poll board waits for: the board may never go quiet,
+ *  so the test names the condition it asserts instead of settling the reads. */
+interface WaitFor {
+  condition: () => boolean;
+  what: string;
+}
+
+async function clickGate(version: string, waitFor?: WaitFor): Promise<void> {
   const gate = gateEls().find((g) => g.getAttribute("data-version") === version);
   if (gate === undefined) throw new Error(`no gate rendered for ${version}`);
   gate.click();
-  await settle();
+  if (waitFor === undefined) await settle();
+  else await waitUntil(waitFor.condition, waitFor.what);
 }
 
-async function clickTag(side: "earlier" | "later"): Promise<void> {
+async function clickTag(side: "earlier" | "later", waitFor?: WaitFor): Promise<void> {
   const el = document.querySelector<HTMLElement>(`[data-testid="roadmap-strip-${side}"]`);
   if (el === null) throw new Error(`no ${side} paging tag rendered`);
   el.click();
-  await settle();
+  if (waitFor === undefined) await settle();
+  else await waitUntil(waitFor.condition, waitFor.what);
 }
 
 const rowEls = (): HTMLElement[] => all('[data-testid="roadmap-row"]');
@@ -558,7 +575,10 @@ describe("CR-CRU-078 §S7/AC17 — one selection, two renderings: row ⇄ node",
     await mountApp(opts);
 
     rowFor("CR-SEL-P").click();
-    await settle();
+    await waitUntil(
+      () => selectedNodes().join(",") === "CR-SEL-P",
+      "the clicked row's node CR-SEL-P selected",
+    );
     expect(selectedNodes()).toEqual(["CR-SEL-P"]);
 
     // A frame the user did not cause: a new member arrives in the same wave.
@@ -571,7 +591,10 @@ describe("CR-CRU-078 §S7/AC17 — one selection, two renderings: row ⇄ node",
       seq: 40,
       release: "0.2.0",
     });
-    await waitForPollTick();
+    await waitUntil(() => rowCrs().includes("CR-SEL-N"), "the poll frame's new row CR-SEL-N");
+    // A render flush that waits on no read: a reset landing a tick after the
+    // frame would clear the highlight here.
+    await settleDom({ ticks: 8 });
 
     // The frame really landed…
     expect(rowCrs()).toContain("CR-SEL-N");
@@ -670,11 +693,18 @@ describe("CR-CRU-078 §S8/AC31 — the focused release and the page window survi
 
       // The user moves BOTH: pages back a whole window, then focuses a
       // shipped gate that the landing window never showed.
-      await clickTag("earlier");
+      await clickTag("earlier", {
+        condition: () => stripEl()?.getAttribute("data-window-offset") === "8",
+        what: "the strip paged back to window offset 8",
+      });
       expect(attrNumber("data-window-offset")).toBe(8);
       const windowGates = gateVersions();
       expect(windowGates).toContain(DURABLE_FOCUS);
-      await clickGate(DURABLE_FOCUS);
+      await clickGate(DURABLE_FOCUS, {
+        condition: () =>
+          focusedVersion() === DURABLE_FOCUS && rowCrs().join(",") === DURABLE_MEMBER_A,
+        what: `release ${DURABLE_FOCUS} focused, its one member drawn`,
+      });
       expect(focusedVersion()).toBe(DURABLE_FOCUS);
       expect(rowCrs()).toEqual([DURABLE_MEMBER_A]);
       const gatesBefore = attrNumber("data-gate-count");
@@ -715,7 +745,16 @@ describe("CR-CRU-078 §S8/AC31 — the focused release and the page window survi
       });
 
       const fetchesBefore = fetched.length;
-      await waitForPollTick();
+      await waitUntil(
+        () =>
+          stripEl()?.getAttribute("data-gate-count") === String(DURABLE_COUNT + 2) &&
+          rowCrs().length === 2 &&
+          fetched.slice(fetchesBefore).some((url) => url.includes("/plans")),
+        "the poll frame: the new tag's gate, the second member's row and the plans read",
+      );
+      // A render flush that waits on no read: a reset landing a tick after the
+      // frame would move the focus or the window here.
+      await settleDom({ ticks: 8 });
 
       // The frame REALLY landed — otherwise this test would pass on a surface
       // that simply never re-rendered.
