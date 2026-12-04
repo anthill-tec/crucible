@@ -14,6 +14,8 @@ bracket once its refusals are behind it, as every other client's run does:
   the agent afterwards;
 - with the agent registered first (`register --role report`), the run leaves
   that row where it was and posts no unregister;
+- the same holds for a gate script's entry and an ngspice deck's, each run by
+  its tier verb;
 - a run refused before it runs posts no heartbeat, no unregister and no run,
   and leaves no row;
 - a SIGTERM during a run with a fresh agent aborts the run it opened and
@@ -45,7 +47,9 @@ import subprocess
 import time
 import unittest
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from tests.client.eda_gate_interpreter import build_gate_wheel, gate_python
 from tests.client.eda_project_harness import (
     TIMEOUT,
     EdaProject,
@@ -54,6 +58,16 @@ from tests.client.eda_project_harness import (
     envelope,
     scratch,
 )
+from tests.client.integration.test_an_eda_gate_script_runs_under_regression_and_the_gate import (
+    PASSING_ROWS_GATE,
+    ROWS_SCRIPT,
+    gate_entry,
+)
+from tests.client.integration.test_an_eda_ngspice_deck_runs_on_every_run_path import (
+    DECK,
+    DECK_FILE,
+)
+from tests.client.ngspice_stub import RC, NgspiceStub, Replay, deck_text
 from tests.client.real_board import RealBoard
 
 _MODULE = {}
@@ -93,6 +107,17 @@ RUN_VERBS = {
     "bdd": (),
     GATE: (),
 }
+
+#: A gate script's entry under `module`, and a deck (its `vmax` within its
+#: bounds) as the `integration` entry: the copy the entry kinds other than
+#: pytest are driven on, each tier verb running one entry.
+GATE_SCRIPT_KEY = "module/net"
+DECK_DECLARATION = (
+    '[eda.traits]\nsim = "ngspice"\n\n'
+    f'[[eda.ngspice.decks]]\ndeck = "{DECK}"\n'
+    "meas = { vmax = { min = 4.9, max = 5.0 } }\n")
+#: The tier verb that runs each of those entries.
+ENTRY_KIND_VERBS = ("integration", "module")
 
 #: Runs refused before they run, on the fixture's own declaration: a tier
 #: with no entry, an `--entry` nothing declares, and a gate scoped to a
@@ -246,12 +271,15 @@ class _OnTheModuleBoard(unittest.TestCase):
             raise RuntimeError(f"register {agent}: {diagnostics(registered)}")
 
     @classmethod
-    def drive(cls, agent, verb, *argv):
-        """Drive `verb` once as `agent`, recording what it sent the board and
-        whether the board lists `agent` afterwards."""
+    def drive(cls, agent, verb, *argv, python=None, env=None):
+        """Drive `verb` once as `agent`, handed `python` (by default the
+        class's recording interpreter) and `env` (by default the copy's),
+        recording what it sent the board and whether the board lists `agent`
+        afterwards."""
         proxy = cls.board.proxy
         mark = proxy.count()
-        result = cls.project.drive(verb, *argv, agent=agent, python=cls.python.path)
+        result = cls.project.drive(verb, *argv, agent=agent,
+                                   python=python or cls.python.path, env=env)
         records = proxy.since(mark)
         return Drive(agent, result, records, agent in listed_agents(cls.board))
 
@@ -272,21 +300,19 @@ class _EveryRunVerb(_OnTheModuleBoard):
         cls.project.declare(ADDED_ENTRIES)
 
 
-class ARunWithAnAgentTheBoardHasNeverSeenStreamsAndLeavesNoRowTest(_EveryRunVerb):
-    """Each run verb, and the gate, driven with a `--agent` nothing ever
-    registered."""
+# The tests below are mixed into a class on the module's board; typed as one,
+# but a plain object at run time, so they are never collected on their own.
+if TYPE_CHECKING:
+    _FreshAgentBase = _OnTheModuleBoard
+else:
+    _FreshAgentBase = object
 
-    PREFIX = "eda-identity-fresh"
 
-    @classmethod
-    def drive_all(cls):
-        drives = {}
-        for verb, argv in RUN_VERBS.items():
-            agent = f"{cls.PREFIX}-{verb}"
-            if agent in listed_agents(cls.board):
-                raise RuntimeError(f"fixture broken: {agent} is already on the board")
-            drives[verb] = cls.drive(agent, verb, *argv)
-        return drives
+class _AFreshAgentStreamsAndLeavesNoRow(_FreshAgentBase):
+    """What every drive of a class driven with a `--agent` nothing ever
+    registered shows: its identity opens before its first `runs/start`, every
+    run it opens streams, the row it created is removed once after its last
+    post, and the board lists no row for it afterwards."""
 
     def test_the_identity_heartbeat_reaches_the_board_before_the_first_run_start(self):
         for verb, drive in self.each():
@@ -325,31 +351,6 @@ class ARunWithAnAgentTheBoardHasNeverSeenStreamsAndLeavesNoRowTest(_EveryRunVerb
                     f"{verb}: the run streams, so the envelope carries no "
                     f"`{LIFECYCLE_UNAVAILABLE}` warning; {drive.diag()}")
 
-    def test_each_ingest_files_a_run_the_run_opened(self):
-        for verb, drive in self.each():
-            with self.subTest(verb=verb):
-                opened = drive.opened()
-                ingests = drive.ingests()
-                expected = len(GATE_SUITES) if verb == GATE else 1
-                self.assertEqual(len(ingests), expected,
-                                 f"{verb}: one ingest per run; {drive.diag()}")
-                self.assertEqual(
-                    [accepted(r) for _i, r in ingests], [True] * len(ingests),
-                    f"{verb}: every ingest is accepted; {drive.diag()}")
-                self.assertEqual(
-                    [run_id for run_id in opened if not run_id], [],
-                    f"{verb}: every `runs/start` answers the id of the run it "
-                    f"opened, or the run filed nothing it streamed; "
-                    f"opened={opened!r}; {drive.diag()}")
-                self.assertEqual(
-                    sorted(str((r.get("body") or {}).get("runId")) for _i, r in ingests),
-                    sorted(str(run_id) for run_id in opened),
-                    f"{verb}: each ingest files the run its `runs/start` opened "
-                    f"(the run streamed), one for one; opened={opened!r}; {drive.diag()}")
-                self.assertEqual(
-                    len(self.board.test_events(drive.agent)), expected,
-                    f"{verb}: the board holds the agent's filed runs; {drive.diag()}")
-
     def test_the_agent_row_the_run_created_is_removed_once_after_its_last_post(self):
         for verb, drive in self.each():
             with self.subTest(verb=verb):
@@ -383,6 +384,49 @@ class ARunWithAnAgentTheBoardHasNeverSeenStreamsAndLeavesNoRowTest(_EveryRunVerb
                     f"{verb}: the run created {drive.agent}'s row, so it leaves "
                     f"none behind; {drive.diag()}")
 
+
+class ARunWithAnAgentTheBoardHasNeverSeenStreamsAndLeavesNoRowTest(
+        _AFreshAgentStreamsAndLeavesNoRow, _EveryRunVerb):
+    """Each run verb, and the gate, driven with a `--agent` nothing ever
+    registered."""
+
+    PREFIX = "eda-identity-fresh"
+
+    @classmethod
+    def drive_all(cls):
+        drives = {}
+        for verb, argv in RUN_VERBS.items():
+            agent = f"{cls.PREFIX}-{verb}"
+            if agent in listed_agents(cls.board):
+                raise RuntimeError(f"fixture broken: {agent} is already on the board")
+            drives[verb] = cls.drive(agent, verb, *argv)
+        return drives
+
+    def test_each_ingest_files_a_run_the_run_opened(self):
+        for verb, drive in self.each():
+            with self.subTest(verb=verb):
+                opened = drive.opened()
+                ingests = drive.ingests()
+                expected = len(GATE_SUITES) if verb == GATE else 1
+                self.assertEqual(len(ingests), expected,
+                                 f"{verb}: one ingest per run; {drive.diag()}")
+                self.assertEqual(
+                    [accepted(r) for _i, r in ingests], [True] * len(ingests),
+                    f"{verb}: every ingest is accepted; {drive.diag()}")
+                self.assertEqual(
+                    [run_id for run_id in opened if not run_id], [],
+                    f"{verb}: every `runs/start` answers the id of the run it "
+                    f"opened, or the run filed nothing it streamed; "
+                    f"opened={opened!r}; {drive.diag()}")
+                self.assertEqual(
+                    sorted(str((r.get("body") or {}).get("runId")) for _i, r in ingests),
+                    sorted(str(run_id) for run_id in opened),
+                    f"{verb}: each ingest files the run its `runs/start` opened "
+                    f"(the run streamed), one for one; opened={opened!r}; {drive.diag()}")
+                self.assertEqual(
+                    len(self.board.test_events(drive.agent)), expected,
+                    f"{verb}: the board holds the agent's filed runs; {drive.diag()}")
+
     def test_a_gate_removes_its_identity_once_after_its_milestone_never_between_suites(self):
         drive = self.drives[GATE]
         starts = drive.starts()
@@ -409,6 +453,53 @@ class ARunWithAnAgentTheBoardHasNeverSeenStreamsAndLeavesNoRowTest(_EveryRunVerb
                 heartbeats[0][0], starts[0][0],
                 f"the gate's identity is open before its first suite's "
                 f"`runs/start`; {drive.diag()}")
+
+
+class AGateScriptAndADeckWithAnAgentTheBoardHasNeverSeenLeaveNoRowTest(
+        _AFreshAgentStreamsAndLeavesNoRow, _OnTheModuleBoard):
+    """`module` over one gate script's entry (two passing checks and a skip)
+    and `integration` over one ngspice deck (stubbed ngspice first on the
+    client's PATH), each driven with a `--agent` nothing ever registered and
+    handed an interpreter with the gate wheel installed."""
+
+    PREFIX = "eda-identity-fresh-entry"
+
+    @classmethod
+    def prepare(cls):
+        cls.project.declare_only_the_board()
+        cls.project.write(ROWS_SCRIPT, PASSING_ROWS_GATE)
+        cls.project.declare(gate_entry(GATE_SCRIPT_KEY, ROWS_SCRIPT))
+        cls.project.write(DECK, deck_text(RC))
+        cls.project.declare(DECK_DECLARATION)
+        cls.gate_python = gate_python(
+            cls, build_gate_wheel(scratch(cls, f"{cls.PREFIX}-wheel-")))
+        ngspice = NgspiceStub(os.path.join(scratch(cls, f"{cls.PREFIX}-ngspice-"), "bin"),
+                              {DECK_FILE: Replay(RC)})
+        cls.env = cls.project.env()
+        cls.env["PATH"] = os.pathsep.join([ngspice.dir, cls.env.get("PATH", "")])
+
+    @classmethod
+    def drive_all(cls):
+        drives = {}
+        for verb in ENTRY_KIND_VERBS:
+            agent = f"{cls.PREFIX}-{verb}"
+            if agent in listed_agents(cls.board):
+                raise RuntimeError(f"fixture broken: {agent} is already on the board")
+            drives[verb] = cls.drive(agent, verb, python=cls.gate_python, env=cls.env)
+        return drives
+
+    def test_each_entry_runs_and_files_its_one_run(self):
+        """Guard -- each drive ran the entry kind it names, so the identity
+        tests this class inherits speak about that kind."""
+        for verb, drive in self.each():
+            with self.subTest(verb=verb):
+                self.assertEqual(drive.returncode, 0, drive.diag())
+                self.assertEqual(
+                    [(r.get("body") or {}).get("framework") for _i, r in drive.starts()],
+                    ["eda-gate" if verb == "module" else "eda-ngspice"],
+                    f"{verb}: the one run is the entry's own; {drive.diag()}")
+                self.assertEqual(len(self.board.test_events(drive.agent)), 1,
+                                 f"{verb}: the board holds its one filed run; {drive.diag()}")
 
 
 class ARunWithAnAgentRegisteredFirstKeepsItsRowTest(_EveryRunVerb):
