@@ -8,8 +8,7 @@
 // read live `opts.*` fixtures so a poll-tick refetch observes an in-place
 // mutation — the "SSE-simulated" liveness update).
 import { describe, test, expect, afterEach, setSystemTime } from "bun:test";
-import { settleDom } from "../helpers/dom-settle";
-import { mountUi, SHORT_POLL, unmountUi, waitForPollTick, type UiIntervals } from "../helpers/ui-mount";
+import { mountUi, settleReads, SHORT_POLL, unmountUi, waitForPollTick, type UiIntervals } from "../helpers/ui-mount";
 
 // A test that waits on a poll tick mounts with a SHORT poll for its own mount
 // only and waits for that tick's read through the shared `waitForPollTick`
@@ -85,8 +84,9 @@ async function mountApp(opts: MountOpts): Promise<void> {
   } });
 }
 
-async function settle(ticks = 8): Promise<void> {
-  await settleDom({ ticks });
+/** Wait for the board's reads the last interaction caused, then flush the render. */
+async function settle(): Promise<void> {
+  await settleReads();
 }
 
 afterEach(async () => {

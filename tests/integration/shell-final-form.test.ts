@@ -21,7 +21,6 @@
 // "Agents" tab + separate AgentsRail/VitalsRail, health-pill shows
 // "crucible <version> · N events" instead of the new fidelity text).
 import { describe, test, expect, afterEach } from "bun:test";
-import { settleDom } from "../helpers/dom-settle";
 import { mountUi, settleReads, uiFetchLog, unmountUi, waitUntil, type UiIntervals } from "../helpers/ui-mount";
 
 /** The down-state test's own mount: a short watchdog over a short silence
@@ -109,9 +108,9 @@ async function mountApp(opts: MountOpts): Promise<void> {
   await settle();
 }
 
-/** Lets pending microtasks (Promise.all in refetch()) and VanJS's reactive re-render flush. */
-async function settle(ticks = 5): Promise<void> {
-  await settleDom({ ticks });
+/** Wait for the board's reads the last interaction caused, then flush the render. */
+async function settle(): Promise<void> {
+  await settleReads();
 }
 
 afterEach(async () => {

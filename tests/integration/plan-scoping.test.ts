@@ -50,9 +50,16 @@
 // held pending — the mechanism this file uses to prove the clear happens
 // BEFORE the new project's fetch resolves, not merely after.
 import { describe, test, expect, afterEach } from "bun:test";
-import { settleDom } from "../helpers/dom-settle";
 import { singleReleaseHistoryStub } from "../helpers/history-stub";
-import { mountUi, SHORT_POLL, unmountUi, waitForPollTick, type UiIntervals } from "../helpers/ui-mount";
+import {
+  mountUi,
+  settleReads,
+  SHORT_POLL,
+  unmountUi,
+  waitForPollTick,
+  waitUntil,
+  type UiIntervals,
+} from "../helpers/ui-mount";
 
 // Every pin except the explicit regression pin mounts with the PRODUCTION
 // poll (5000ms) and settles on ticks far below it, so it can never be the
@@ -209,8 +216,9 @@ async function mountApp(opts: MountOpts): Promise<void> {
   } });
 }
 
-async function settle(ticks = 8): Promise<void> {
-  await settleDom({ ticks });
+/** Wait for the board's reads the last interaction caused, then flush the render. */
+async function settle(): Promise<void> {
+  await settleReads();
 }
 
 afterEach(async () => {
@@ -293,7 +301,9 @@ describe("§S1 — workspace A → workspace B: synchronous clear + exactly one 
     clickBackToProjects(); // workspace A → home
     await settle();
     badgeFor("Nav B").click(); // home → workspace B
-    await settle(); // short ticks only — nowhere near the 5000ms poll tick
+    // Wait for B's gated read to be made, and assert while it is still held:
+    // settling the reads would wait past the window this test pins.
+    await waitUntil(() => planCallCount(keyB) === 1, "B's gated scoped plans read");
 
     // B's own fetch is still pending (gated) — yet A's content must
     // already be gone: the clear cannot be waiting on B's response.
@@ -580,7 +590,9 @@ describe("§S1 — workspace → home clears stale plans (isolated from the rend
     // immediately, before this second fetch ever resolves.
     gatePlans(key);
     badgeFor("Home A").click(); // home → /p/<key> (same project, again)
-    await settle();
+    // Wait for the gated re-fetch to be made, and assert while it is still
+    // held: settling the reads would wait past the window this test pins.
+    await waitUntil(() => planCallCount(key) === 2, "the gated re-fetch of the same workspace's plans");
 
     expect(planCallCount(key)).toBe(2); // a FRESH fetch fired, not a cache hit
     expect(renderedCrs()).not.toContain("CR-HOME-A"); // nothing stale in the interim
