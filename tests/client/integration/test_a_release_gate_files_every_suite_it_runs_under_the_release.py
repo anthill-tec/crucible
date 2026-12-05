@@ -4,12 +4,10 @@ under one.
 
 Two additions §S1 now names that the C2 RED files did not cover:
 
-1. `--release` on rust's TIER verbs (the six registrar cells: `unit`,
-   `module`, `integration`, `e2e`, `bdd`, `regression`) and on arduino's
-   DECLARED-tier verbs (`module`, `integration`, `e2e`, `bdd` — its `unit` and
-   `regression` are already covered by
-   `test_verification_runs_declare_their_release.py`). Asserted on each verb's
-   own `--help`, the same census idiom that file uses.
+1. `--release` on the tier verbs: one tier verb of rust, go and eda is
+   driven with `--release` against a recording board, and its run start and
+   ingest are filed under that release (arduino's `unit` tier verb is driven
+   by `test_verification_runs_declare_their_release.py`).
 
 2. `pre-merge-gate --release X` passes the release on to EVERY suite it runs,
    the other stacks' declared suites included. bun is the one client whose
@@ -30,11 +28,27 @@ Invocation:
 
 import importlib.util
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+
 from tests.client import TEST_INSTALL_CLIENTS
+from tests.client.client_fleet_envelope_census_helpers import (
+    declare_eda_entries,
+    fake_go_body,
+    write_eda_project,
+    write_go_module,
+)
+from tests.client.live_run_harness import (
+    INGEST_PATHS,
+    RecordingBoard,
+    install_project,
+    scrubbed_env,
+    write_fake_cargo,
+)
 
 TESTS_CLIENT_DIR = Path(__file__).resolve().parents[1]
 CLIENTS = TEST_INSTALL_CLIENTS
@@ -67,40 +81,78 @@ def tearDownModule():
     _GATE.tearDownModule()
 
 
-# ── 1. the added verbs document --release ───────────────────────────────────
+# ── 1. a tier verb's run is filed under its release ──────────────────────────
 
-ADDED_HELP_VERBS = (
-    [("rust-crucible.py", v) for v in
-     ("unit", "module", "integration", "e2e", "bdd", "regression")]
-    + [("arduino-crucible.py", v) for v in
-       ("module", "integration", "e2e", "bdd")]
-    # go's gate verbs, which run every module (and, where a module declares
-    # a tier by build tag, the gate runs each tier as a suite of its own).
-    + [("go-crucible.py", v) for v in ("regression", "pre-merge-gate")]
-    # eda's tier verbs and its gate, which runs each declared eda entry as a
-    # suite of its own.
-    + [("eda-crucible.py", v) for v in
-       ("unit", "module", "integration", "e2e", "bdd", "regression", "pre-merge-gate")]
+TIER_RUN_AGENT = "release-tier-run-agent"
+TIER_RUN_PROJECT_KEY = "release-tier-run-project-key"
+
+
+def _rust_unit(project_dir, bin_dir):
+    write_fake_cargo(bin_dir)
+    return ["--reports", "reports"]
+
+
+def _go_regression(project_dir, bin_dir):
+    write_go_module(project_dir)
+    fake = Path(bin_dir, "go")
+    fake.write_text(fake_go_body("pass"))
+    fake.chmod(0o755)
+    return []
+
+
+def _eda_unit(project_dir, bin_dir):
+    write_eda_project(project_dir)
+    declare_eda_entries(project_dir, ("unit",))
+    return []
+
+
+#: One tier verb of each client whose tier verbs §S1 restored `--release`
+#: on. (arduino's `unit` tier verb is driven with `--release` by
+#: `test_verification_runs_declare_their_release.py`.)
+TIER_RUNS = (
+    ("rust-crucible.py", "unit", _rust_unit),
+    ("go-crucible.py", "regression", _go_regression),
+    ("eda-crucible.py", "unit", _eda_unit),
 )
 
 
-class TierVerbsDeclareTheirReleaseTest(unittest.TestCase):
-    """Every verb §S1 restored lists `--release` in its own `--help`."""
+class ATierVerbsRunIsFiledUnderItsReleaseTest(unittest.TestCase):
+    """`<tier verb> --release X` opens its run and files its ingest under
+    release X, at the top level of each body, against a recording board."""
 
-    def test_rust_tier_verbs_and_arduino_declared_tier_verbs_list_release(self):
-        for client, verb in ADDED_HELP_VERBS:
+    def drive(self, client, verb, setup):
+        root = Path(tempfile.mkdtemp(prefix="release-tier-run-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        project_dir, bin_dir = root / "project", root / "bin"
+        project_dir.mkdir()
+        bin_dir.mkdir()
+        board = RecordingBoard()
+        self.addCleanup(board.close)
+        install_project(str(project_dir), board.url, TIER_RUN_PROJECT_KEY,
+                        "release-tier-run-project")
+        extra = setup(str(project_dir), str(bin_dir))
+        result = subprocess.run(
+            [sys.executable, str(CLIENTS / client), verb, "--release", RELEASE,
+             "--agent", TIER_RUN_AGENT, "--project-dir", str(project_dir), *extra],
+            cwd=project_dir, env=scrubbed_env(str(bin_dir), FAKE_TOTAL="1"),
+            capture_output=True, text=True, timeout=120)
+        return result, board.posts()
+
+    def test_one_tier_verb_of_each_client_files_its_run_under_the_release(self):
+        for client, verb, setup in TIER_RUNS:
             with self.subTest(client=client, verb=verb):
-                result = subprocess.run(
-                    [sys.executable, str(CLIENTS / client), verb, "--help"],
-                    capture_output=True, text=True, timeout=20)
-                self.assertEqual(
-                    result.returncode, 0,
-                    f"{client} {verb} --help must exit 0; "
-                    f"stdout={result.stdout!r} stderr={result.stderr!r}")
-                self.assertIn(
-                    "--release", result.stdout,
-                    f"{client} {verb} --help must list --release (§S1); "
-                    f"got stdout={result.stdout!r}")
+                result, posts = self.drive(client, verb, setup)
+                where = (f"exit={result.returncode} stdout={result.stdout[-800:]!r} "
+                         f"stderr={result.stderr[-800:]!r} "
+                         f"paths={[path for path, _ in posts]!r}")
+                self.assertEqual(result.returncode, 0, where)
+                starts = [body or {} for path, body in posts if path == RUN_START]
+                ingests = [body or {} for path, body in posts if path in INGEST_PATHS]
+                self.assertEqual([body.get("release") for body in starts],
+                                 [RELEASE], where)
+                self.assertTrue(ingests, where)
+                self.assertEqual({body.get("release") for body in ingests},
+                                 {RELEASE}, where)
 
 
 # ── 2. the gate passes the release to the suite it dispatches ──────────────
