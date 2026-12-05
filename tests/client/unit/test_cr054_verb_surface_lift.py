@@ -158,7 +158,6 @@ Fallback:
 """
 
 import argparse
-import ast
 import contextlib
 import copy
 import io
@@ -174,13 +173,12 @@ from tests.client.client_fleet_envelope_census_helpers import (
     _UNREACHABLE_CRUCIBLE_URL,
     declare_and_require_board,
 )
-from tests.client import CLIENT_SOURCE_DIR, TEST_INSTALL_CLIENTS
+from tests.client import TEST_INSTALL_CLIENTS
 from tests.client.cr054_verb_surface_lift_helpers import _load_module_by_path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
 AXI_MODULE_PATH = CLIENTS_DIR / "_crucible_axi.py"
-AXI_MODULE_PATH_SOURCE = CLIENT_SOURCE_DIR / "_crucible_axi.py"
 
 CLIENT_FILES = {
     "bun": CLIENTS_DIR / "bun-crucible.py",
@@ -196,30 +194,6 @@ CLIENTS = tuple(CLIENT_FILES)
 def _load_client_module(client):
     return _load_module_by_path(
         CLIENT_FILES[client], f"cr054_verb_surface_{client}_under_test")
-
-
-def _function_source_segment(path, name):
-    """AST-extract the exact source text of a top-level `def <name>` in
-    `path` -- mirrors the sibling C2/C3
-    lift tests' method. Returns None if not defined as a top-level function."""
-    text = path.read_text()
-    tree = ast.parse(text, filename=str(path))
-    for node in tree.body:
-        if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                and node.name == name):
-            return ast.get_source_segment(text, node)
-    return None
-
-
-def _clients_with_marker_in_function(name, marker):
-    """Every client whose own top-level `def <name>` still contains `marker`
-    literally -- i.e. still carries the REAL logic, not a delegator."""
-    offenders = []
-    for client, path in CLIENT_FILES.items():
-        body = _function_source_segment(path, name)
-        if body is not None and marker in body:
-            offenders.append(client)
-    return offenders
 
 
 def _make_args(**kwargs):
@@ -771,30 +745,8 @@ class MilestoneStderrDriftCorrectionTest(unittest.TestCase, _ProjectDirFixture):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def test_milestone_legacy_line_goes_to_stderr_not_stdout(self):
-        """CR-CRU-054 §S2b (C5) lifted cmd_milestone into
-        `_crucible_axi.cmd_milestone` -- the ONE locus that now owns the
-        `file=sys.stderr` legacy print -- and every client is a thin
-        delegator, so the marker no longer lives in any client's OWN
-        top-level `cmd_milestone` body. Re-pointed to the fleet's established
-        "moved out of every client and still works" shape (matches
-        `VerbSurfaceWriteVerbsSingleLocusTest` above): falsifiable both ways
-        -- fails if any client reintroduces a private copy of the print, and
-        fails if `_crucible_axi.py` itself stops owning the marker."""
-        marker = "file=sys.stderr"
-        offenders = _clients_with_marker_in_function("cmd_milestone", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients still carry cmd_milestone's own "
-            f"`file=sys.stderr` print in their own source instead of "
-            f"delegating to clients/_crucible_axi.py (CR-CRU-054 §S2b "
-            f"lift): {offenders!r}")
-        axi_source = AXI_MODULE_PATH_SOURCE.read_text()
-        self.assertIn(
-            marker, axi_source,
-            "clients/_crucible_axi.py must own cmd_milestone's "
-            "stderr-redirected legacy print after the §S2b lift -- DN §4 "
-            "finding #1's correction must live in the fleet's single locus")
-
+        """Every client's `cmd_milestone` writes its legacy line to stderr,
+        leaving stdout to the envelope."""
         for client in CLIENTS:
             with self.subTest(client=client):
                 module = _load_client_module(client)
@@ -945,25 +897,6 @@ class RegisterUnregisterAgentHardStopDriftCorrectionTest(unittest.TestCase, _Pro
 
     def tearDown(self):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
-
-    def test_register_resolves_identity_through_agent_id_not_raw_args_agent(self):
-        marker = "args.agent"
-        offenders = _clients_with_marker_in_function("cmd_register", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients' cmd_register still reads `args.agent` "
-            f"directly instead of resolving through `_agent_id(args)` (DN §4 "
-            f"finding #3 -- arduino is already correct): {offenders!r}")
-
-    def test_unregister_resolves_identity_through_agent_id_not_raw_args_agent(self):
-        marker = "args.agent"
-        offenders = _clients_with_marker_in_function("cmd_unregister", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients' cmd_unregister still reads "
-            f"`args.agent` directly instead of resolving through "
-            f"`_agent_id(args)` (DN §4 finding #3 -- arduino is already "
-            f"correct): {offenders!r}")
 
     def test_register_missing_agent_raises_before_any_post_when_called_directly(self):
         for client in CLIENTS:

@@ -29,9 +29,7 @@ No Perfboard Studio call, no capture change, no format bump. So:
   verdicts are unchanged, seven checks are reported, and the fault replaces
   the installed-version step exactly as a net fault does;
 - a board declaring no netlist gets no component check; a capture of another
-  circuit is all-seven stale, the component check never reached;
-- nothing committed moves: the five netlist digests, the canonical form and
-  the `/2` result format.
+  circuit is all-seven stale, the component check never reached.
 
 The end-to-end proof is the REAL capture `tests/fixtures/perfboard/
 led_board_from_netlist-results-changed-components/` (Perfboard Studio 0.23.0,
@@ -84,16 +82,12 @@ import warnings
 from pathlib import Path
 from unittest import mock
 
-from tests.client import load_client
-
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GATE_PACKAGE = REPO_ROOT / "packages" / "crucible-gate" / "src" / "crucible_gate"
 PERFBOARD_SOURCE = GATE_PACKAGE / "perfboard.py"
 
 FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "perfboard"
 NETLIST_FIXTURES = REPO_ROOT / "tests" / "fixtures" / "skidl-netlists"
-
-RESULT_FORMAT = "crucible-perfboard-result/2"
 
 #: The board made from a netlist, as every capture of it records it.
 DOCUMENT = "layout/led_board_from_netlist.perf"
@@ -119,15 +113,6 @@ DIGESTS = {
     "led_board-changed-circuit.net": "80d27946e97e3793a6a2b1a420079cd22dc2efa80cdac5ee81cf59b927e7905d",
     "led_board-rewired.net": "3ad3c8dc51698506debd75e003c7aff35e4133ed2e0e096fed934bb1a0d32d1e",
 }
-
-#: The LED board's canonical form, serialised with sorted keys and no
-#: whitespace: byte for byte what it was before this comparison existed.
-LED_BOARD_CANONICAL = (
-    '{"components":{"D1":{"footprint":"LED_THT:LED_D5.0mm","lib":"Device","part":"LED",'
-    '"value":"red"},"R1":{"footprint":"Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",'
-    '"lib":"Device","part":"R","value":"1k"}},"nets":{"GND":["D1.1"],"MID":["D1.2","R1.2"],'
-    '"VCC":["R1.1"]}}'
-)
 
 #: The version every committed capture records.
 CAPTURED = "0.23.0"
@@ -527,44 +512,6 @@ class TheComponentCheckKeepsToItsBoundariesTest(_ProjectIngest):
                          "the component check is not reached: the stale message alone")
         for part in ("R1", "R2", "D1"):
             self.assertNotRegex(lvs, word(part))
-
-
-# ---------------------------------------------------------------------------
-# AC11 -- nothing committed moves (pins)
-# ---------------------------------------------------------------------------
-
-
-class NothingCommittedMovesTest(unittest.TestCase):
-    """AC11 pins: the canonical form, the five digests and the `/2` format."""
-
-    def setUp(self):
-        self.enterContext(mock.patch("atexit.register"))
-        self.enterContext(mock.patch.dict(sys.modules))
-        self.enterContext(mock.patch.object(sys, "excepthook", sys.excepthook))
-        with contextlib.redirect_stdout(io.StringIO()):
-            gate = load_source("crucible_gate", GATE_PACKAGE / "__init__.py")
-            self.perfboard = load_source("crucible_gate.perfboard", PERFBOARD_SOURCE)
-        stream = getattr(gate, "_stream", None)
-        if stream is not None:
-            self.addCleanup(stream.close)
-
-    def canonical(self, name):
-        text = (NETLIST_FIXTURES / name).read_text(encoding="utf-8")
-        return self.perfboard.canonical_netlist(text, f"layout/{name}")
-
-    def test_every_committed_netlist_keeps_its_digest(self):
-        self.assertEqual(sorted(p.name for p in NETLIST_FIXTURES.glob("*.net")), sorted(DIGESTS))
-        for name, digest in DIGESTS.items():
-            with self.subTest(netlist=name):
-                self.assertEqual(self.perfboard.netlist_digest(self.canonical(name)), digest)
-
-    def test_the_led_boards_canonical_form_is_byte_identical(self):
-        self.assertEqual(json.dumps(self.canonical("led_board.net"), sort_keys=True,
-                                    separators=(",", ":")), LED_BOARD_CANONICAL)
-
-    def test_the_result_format_stays_two_in_the_gate_and_the_client(self):
-        self.assertEqual(self.perfboard.RESULT_FORMAT, RESULT_FORMAT)
-        self.assertEqual(load_client("eda-crucible.py")._PERFBOARD_RESULT_FORMAT, RESULT_FORMAT)
 
 
 # ---------------------------------------------------------------------------

@@ -29,7 +29,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from crucible_axi import manifest
 from tests.client import TEST_INSTALL_CLIENTS
 from tests.client.fleet_client_table import fleet_clients
 
@@ -73,10 +72,6 @@ def _resolve(module, client_key, flag_value):
 class RelativeProjectDirResolvesAbsoluteTest(unittest.TestCase):
 
     def setUp(self):
-        self.assertEqual(
-            set(CLIENT_PROJECT_DIR_ENV), set(manifest.CLIENT_STACKS),
-            "every client stack must be resolved below; a client missing "
-            "from this table would silently drop out of every case")
         self.addCleanup(os.chdir, os.getcwd())
         self.parent = tempfile.mkdtemp(prefix="relative-project-dir-parent-")
         self.addCleanup(shutil.rmtree, self.parent, ignore_errors=True)

@@ -127,10 +127,8 @@ class _BothReaders(unittest.TestCase):
 
 
 class EveryCommittedNetlistKeepsItsDigestTest(_BothReaders):
-    """AC10: the five digests, pinned as literals, in both readers."""
-
-    def test_there_are_exactly_the_five_committed_netlists_pinned_here(self):
-        self.assertEqual(sorted(path.name for path in NETLISTS.glob("*.net")), sorted(DIGESTS))
+    """AC10: the committed netlists' digests, pinned as literals, in both
+    readers."""
 
     def test_each_committed_netlist_has_its_pinned_digest_in_both_readers(self):
         for reader_name, reader in self.readers.items():
