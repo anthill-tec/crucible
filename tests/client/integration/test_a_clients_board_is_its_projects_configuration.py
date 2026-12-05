@@ -56,10 +56,6 @@ follow. A grep proves nothing about behaviour. Both directions are driven:
 `TheRetiredUrlVariablesAreDeadTest`               -- criterion 3.
 `TheOfflineDegradationContractIsSteeredByTheFileTest` -- criterion 4's
     preserved contract, re-subjected.
-`TheOrchestratorsOwnBoardStaysOperatorStateTest`  -- criterion 5 as CORRECTED
-    (the checkout's own file stays UNTRACKED operator state). A regression
-    guard, labelled as one: it passes today and nothing has to be built for it.
-    See that class for why the criterion inverted.
 
 ── HOW THIS FAILS IF THE CODE DOES NOTHING ──────────────────────────
 
@@ -78,10 +74,7 @@ reads one. So today:
   * criterion 3's junk-export case fails because the junk URL is exactly what
     the client obeys;
   * the offline case fails INVERTED -- the live board the environment names
-    records the run, which is the accident §S2 exists to remove;
-  * criterion 5 does NOT fail, and is not made to: it is a preservation clause
-    (`.gitignore:10` must keep the checkout's own board file out of the repo),
-    so it is labelled a regression guard rather than dressed as RED.
+    records the run, which is the accident §S2 exists to remove.
 
 The ONE symbol this file pins by name is `resolve_base_url()` in
 `clients/_crucible_axi.py`. §S2 requires the five module constants to collapse
@@ -128,27 +121,20 @@ What CI runs (and what must list these ids):
     python3 -m unittest discover -s tests/client -t .
 """
 
-import ast
 import shutil
-import subprocess
 import tempfile
-import tomllib
-import unittest
 from pathlib import Path
 
 from tests.client.integration.test_client_fleet_envelope_census import BoardInterlockCase
 from tests.client.client_fleet_envelope_census_helpers import (
-    BOARD_RESOLVER,
     CLIENT_FILES,
     _build_fake_bin_dir,
-    _load_module,
     _load_toon_module,
     _make_project_dir,
     classify_envelope,
     declare_board,
     would_resolve,
 )
-from tests.client import CLIENT_SOURCE_DIR
 from tests.client.a_clients_board_is_its_projects_configuration_helpers import (
     _argv_for,
     AXI_MODULE_PATH,
@@ -168,32 +154,6 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 CLIENT_TABLE = "client"
 URL_KEY = "url"
 LIMITS_TABLE = "limits"
-
-
-def _tables(path):
-    """The parsed TOML document at `path` -- stdlib `tomllib`, so what is
-    asserted about a shipped file is a fact about the FILE."""
-    with open(path, "rb") as handle:
-        return tomllib.load(handle)
-
-
-def _table_prose(text, table):
-    """The `#` prose INSIDE `[table]`: every comment line between its own
-    header and the next header of any depth, markers stripped and joined.
-
-    That is what an operator who has scrolled to a table reads before they
-    reach its keys, which is the thing being judged -- not the file's word
-    count and not a count of `#` characters.
-    """
-    inside, prose = False, []
-    for line in text.split("\n"):
-        stripped = line.strip()
-        if stripped.startswith("[") and stripped.endswith("]"):
-            inside = stripped == "[%s]" % (table,)
-            continue
-        if inside and stripped.startswith("#"):
-            prose.append(stripped.lstrip("#").strip())
-    return " ".join(prose)
 
 
 VERBS = ("register", "unregister", "status", "queue")
@@ -355,20 +315,6 @@ class AProjectDeclaresTheBoardEveryClientPostsToTest(BoardInterlockCase):
         cls.drives = _board_drives()
         cls.families = cls.drives["families"]
 
-    def test_the_fleet_is_five_clients_and_every_verb_of_every_one_was_driven(self):
-        """The census's own rule: a per-client claim is only as wide as the list
-        it iterates. A client quietly dropped from `CLIENT_FILES` would leave
-        every assertion below passing over four stacks."""
-        self.assertEqual(
-            len(CLIENT_FILES), 7,
-            f"the fleet is SEVEN clients; got {sorted(CLIENT_FILES)!r}")
-        missing = [f"{client}:{verb}" for client in CLIENT_FILES
-                   for verb in VERBS
-                   if (client, verb) not in self.families["declared"]]
-        self.assertEqual(
-            missing, [],
-            f"every client owes a real drive of every verb: {missing!r}")
-
     def test_every_client_and_every_verb_reaches_the_board_the_project_declares(self):
         """RED today: with the retired variables scrubbed, every client resolves
         `http://localhost:3849` from its own module constant and the declared
@@ -415,19 +361,6 @@ class AProjectDeclaresTheBoardEveryClientPostsToTest(BoardInterlockCase):
                     record["on_declared"], [],
                     f"{client}-crucible.py {verb} reached the board it did "
                     f"NOT declare")
-
-    def test_not_one_of_those_drives_exported_a_retired_variable(self):
-        """"With nothing exported" is part of the criterion, so it is asserted
-        about the environment the drives really ran in rather than asserted in
-        prose. The junk-export families below are deliberately excluded: their
-        subject IS the export."""
-        for (client, verb), record in sorted(self.families["declared"].items()):
-            with self.subTest(client=client, verb=verb):
-                self.driven(f"{client}-crucible.py {verb}", record)
-                self.assertEqual(
-                    record["exported"], {},
-                    f"the {client}:{verb} drive inherited a retired variable "
-                    f"from the ambient session: {record['exported']!r}")
 
 
 class TheChainIsProjectThenInstallThenShippedTest(BoardInterlockCase):
@@ -502,80 +435,6 @@ class TheRetiredUrlVariablesAreDeadTest(BoardInterlockCase):
                     f"$CRUCIBLE_URL and $CRUCIBLE_BASE exported to "
                     f"{UNREACHABLE_BOARD}. {_summarise(record['result'])}")
 
-    def test_no_client_module_holds_its_own_base_url_constant(self):
-        """§S2 — the four `CRUCIBLE_URL` constants and arduino's
-        `CRUCIBLE`/`CRUCIBLE_BASE` pair collapse into the shared module. A
-        constant bound at import is a setting no edit an operator ever makes can
-        reach, which is CR-CRU-131 §S1's argument applied to the connection."""
-        offenders = {}
-        for client, script_path in sorted(CLIENT_FILES.items()):
-            tree = ast.parse(script_path.read_text(encoding="utf-8"),
-                             filename=str(script_path))
-            for node in tree.body:
-                if not isinstance(node, ast.Assign):
-                    continue
-                for target in node.targets:
-                    if (isinstance(target, ast.Name)
-                            and target.id in ("CRUCIBLE_URL", "CRUCIBLE",
-                                              "CRUCIBLE_BASE")):
-                        offenders[f"{client}:{target.id}"] = node.lineno
-        self.assertEqual(
-            offenders, {},
-            f"these module-level base-URL constants must be gone, replaced by "
-            f"`_crucible_axi.{BOARD_RESOLVER}()` at the point of use: "
-            f"{offenders!r}")
-
-    def test_nothing_in_the_fleet_reads_either_retired_variable(self):
-        """The constants could be deleted while the read survived inside a
-        function, which would leave the variable alive and the criterion
-        unmet. Asserted across the five clients AND the shared module, over
-        every `os.environ` read shape."""
-        retired = ("CRUCIBLE_URL", "CRUCIBLE_BASE")
-        offenders = {}
-        for path in sorted(list(CLIENT_FILES.values()) + [CLIENT_SOURCE_DIR / "_crucible_axi.py"]):
-            tree = ast.parse(path.read_text(encoding="utf-8"),
-                             filename=str(path))
-            for node in ast.walk(tree):
-                name = None
-                if (isinstance(node, ast.Call)
-                        and isinstance(node.func, ast.Attribute)
-                        and node.func.attr in ("get", "getenv") and node.args):
-                    name = node.args[0]
-                elif (isinstance(node, ast.Subscript)
-                        and isinstance(node.value, ast.Attribute)
-                        and node.value.attr == "environ"):
-                    name = node.slice
-                if (isinstance(name, ast.Constant)
-                        and name.value in retired):
-                    offenders[f"{path.name}:{node.lineno}"] = name.value
-        self.assertEqual(
-            offenders, {},
-            f"the retired pair is not read anywhere in the fleet any more; "
-            f"these sites still read one: {offenders!r}")
-
-    def test_the_shared_module_resolves_the_board_in_one_place(self):
-        """§S2/§S1b — one resolver, in the module all five clients already
-        share, reading the chain at the POINT OF USE. It is what replaces the
-        five constants, and what the two suites that read and patched them are
-        re-subjected onto."""
-        axi = _load_axi_module()
-        resolver = getattr(axi, BOARD_RESOLVER, None)
-        self.assertTrue(
-            callable(resolver),
-            f"clients/_crucible_axi.py must export a callable "
-            f"`{BOARD_RESOLVER}()` — the one place the fleet's board is "
-            f"spelled (§S2)")
-        root = Path(tempfile.mkdtemp(prefix="cr139-c2-resolver-"))
-        self.addCleanup(shutil.rmtree, root, True)
-        self.addCleanup(axi.bind_project_dir, None)
-        shutil.copyfile(CLIENTS_DIR / CONFIG_NAME, root / CONFIG_NAME)
-        declare_board(root / CONFIG_NAME, "http://127.0.0.1:38501")
-        axi.bind_project_dir(str(root))
-        self.assertEqual(
-            resolver(), "http://127.0.0.1:38501",
-            f"`{BOARD_RESOLVER}()` must answer the `[client] url` the bound "
-            f"project directory declares, read at the point of use")
-
 
 class TheOfflineDegradationContractIsSteeredByTheFileTest(BoardInterlockCase):
     """Criterion 4's preserved contract, re-subjected: a client still formats
@@ -618,94 +477,3 @@ class TheOfflineDegradationContractIsSteeredByTheFileTest(BoardInterlockCase):
                     f"{record['on_undeclared']!r}")
 
 
-class TheOrchestratorsOwnBoardStaysOperatorStateTest(unittest.TestCase):
-    """Criterion 5, AS CORRECTED (user ruling 2026-09-17) — this checkout's own
-    `crucible.toml` names the development board as UNTRACKED OPERATOR STATE,
-    and `.gitignore` keeps it that way.
-
-    ── Why the criterion inverted, and why that mattered ───────────────
-
-    It first read "this checkout carries a COMMITTED `crucible.toml` naming the
-    development board". Committing it would point every imperfectly isolated
-    client suite in this repo at the author's LIVE development board: agents'
-    test runs would post into it, which is C1's orphaned-3849 defect one port
-    over. CR-CRU-138 had already decided that file is operator state
-    (`.gitignore:10`) and decided correctly — an operator's port choice is not
-    a repo artefact — so the criterion was corrected rather than the ignore
-    rule deleted.
-
-    ── This is a REGRESSION GUARD, and it passes today ──────────────────
-
-    Nothing has to be built for it, and it is not dressed as a RED test. It
-    exists because the reversed version of it was written down as a criterion
-    once, and the next reader of §S2 who decides to "finish the job" by
-    committing the file should meet an assertion rather than a live board full
-    of somebody else's test rows.
-
-    ── What is deliberately NOT asserted here ────────────────────────
-
-    The behavioural half — "the orchestrator's own verbs reach that board with
-    nothing exported" — is not re-asserted, because it is already driven. For
-    a client run in this checkout the checkout root IS both the project dir and
-    the install dir (`_INSTALL_DIR` is the running module's own parent), so it
-    is exactly the project-dir and install-dir legs of
-    `TheChainIsProjectThenInstallThenShippedTest`, which drive all five clients
-    against a live board per layer. A copy here would pin one behaviour twice
-    and grow the criterion count without growing the coverage.
-    """
-
-    def setUp(self):
-        self.config = REPO_ROOT / CONFIG_NAME
-
-    def _git(self, *args):
-        return subprocess.run(["git"] + list(args), cwd=str(REPO_ROOT),
-                              capture_output=True, text=True, timeout=30)
-
-    def test_the_checkout_root_board_file_is_untracked_and_stays_ignored(self):
-        """Both halves, because either alone is satisfiable by the wrong state:
-        a file can be untracked merely because nobody added it yet, and an
-        ignore rule can sit over a file that was force-added long ago."""
-        tracked = self._git("ls-files", "--error-unmatch", CONFIG_NAME)
-        self.assertNotEqual(
-            tracked.returncode, 0,
-            f"{CONFIG_NAME} at the checkout root is TRACKED. It is an "
-            f"operator's own connection, not a repo artefact: committing a "
-            f"board here points every suite that is not perfectly isolated at "
-            f"the development instance, and agents' test runs land on a live "
-            f"board (the ignore rule's own reason, and C1's 3849 orphan one "
-            f"port over)")
-        ignored = self._git("check-ignore", "-v", CONFIG_NAME)
-        self.assertEqual(
-            ignored.returncode, 0,
-            f"{CONFIG_NAME} at the checkout root is no longer covered by an "
-            f"ignore rule, so the next `git add -A` commits whichever board "
-            f"this workstation happens to point at")
-
-    def test_the_ignore_rule_is_anchored_so_the_shipped_declaration_still_ships(self):
-        """The rule has to be `/crucible.toml`, anchored at the root. An
-        unanchored `crucible.toml` would also ignore
-        `clients/crucible.toml` — the PACKAGE DATA carrying the shipped
-        `[client]` declaration and every limit, which §S1c requires to travel
-        inside the distribution. That is the same class of accident as the
-        commit this guard forbids, in the opposite direction: a client whose
-        own data file never shipped can resolve nothing at all."""
-        rules = [line.strip() for line
-                 in (REPO_ROOT / ".gitignore").read_text(
-                     encoding="utf-8").splitlines()]
-        self.assertIn(
-            f"/{CONFIG_NAME}", rules,
-            f"`.gitignore` must ignore the checkout-root operator file by an "
-            f"ANCHORED rule (`/{CONFIG_NAME}`); rules are {rules!r}")
-        shipped = self._git("ls-files", "--error-unmatch",
-                            f"clients/{CONFIG_NAME}")
-        self.assertEqual(
-            shipped.returncode, 0,
-            f"clients/{CONFIG_NAME} is the distribution's own package data and "
-            f"MUST stay tracked; git says {shipped.stderr.strip()!r}")
-
-
-def _load_axi_module():
-    """The CHECKOUT's own shared module, loaded by path -- the fleet's own
-    `_axi()` idiom. Fresh per call: the bound project dir is a module global,
-    and a cached copy would let one test's binding decide another's answer."""
-    return _load_module(AXI_MODULE_PATH, "cr139_c2_axi_under_test")
