@@ -281,6 +281,26 @@ def reached_units(direct, units):
     return {unit: sorted(paths) for unit, paths in sorted(reached.items())}
 
 
+def upstream_units(reached, units):
+    """(PURE) The units the `reached` units (`{unit: [changed paths]}`)
+    depend on, directly or not, that are not reached themselves: what a
+    stack that builds and tests a unit's dependencies with it (Maven's
+    `-am`) also runs. Each is mapped to the sorted changed paths of the
+    reached units depending on it."""
+    found = {}
+    for start, paths in reached.items():
+        queue, seen = list(units.get(start, {}).get("deps", ())), set()
+        while queue:
+            unit = queue.pop()
+            if unit in seen:
+                continue
+            seen.add(unit)
+            if unit not in reached:
+                found.setdefault(unit, set()).update(paths)
+            queue.extend(units.get(unit, {}).get("deps", ()))
+    return {unit: sorted(paths) for unit, paths in sorted(found.items())}
+
+
 def _git(args, cwd):
     """`git <args>` run in `cwd`. Raises `DeclarationRefused`, naming git,
     when git cannot be run at all (not on PATH, say), so a change that
@@ -436,7 +456,7 @@ def _checked_suite_names(declaration, declared):
 
 
 def _scope_statement(declaration, declared, project_dir, graph=None,
-                     stack=None):
+                     stack=None, upstream=False):
     """The scope answer for the change at `project_dir`, and the units the
     change placed for each suite it narrows (`{suite: [unit, ...]}`).
 
@@ -444,8 +464,10 @@ def _scope_statement(declaration, declared, project_dir, graph=None,
     With none, `graph` scopes alone: every gated suite of `stack` the
     project declares is selected by every path the graph places. With a
     graph the answer states `units`: each narrowed suite mapped to the units
-    the change reaches, each naming the changed paths that led to it.
-    With none, the change is measured before the suites are enumerated,
+    the change reaches, each naming the changed paths that led to it. A
+    stack whose narrowed run also builds and tests the units those depend
+    on (`upstream`) states them beside it, as `upstream`, in the same shape.
+    With no declaration, the change is measured before the suites are enumerated,
     since enumerating them may run the stack's toolchain (go's)."""
     every_suite = None
     graph_alone = declaration is None
@@ -472,6 +494,10 @@ def _scope_statement(declaration, declared, project_dir, graph=None,
     if units is not None:
         statement["units"] = {suite: reached_units(direct, units)
                               for suite, direct in answer["placed"].items()}
+        if upstream:
+            statement[GATE_SCOPE_UPSTREAM_FIELD] = {
+                suite: upstream_units(reached, units)
+                for suite, reached in statement["units"].items()}
     narrowed = {suite: sorted(direct)
                 for suite, direct in answer["placed"].items()}
     return statement, narrowed
@@ -488,6 +514,10 @@ def gate_scope_units(suite):
 #: change narrowed it, beside `units`, with why.
 GATE_SCOPE_RAN_WHOLE_FIELD = "ranWhole"
 
+#: The field of a scope answer, beside `units`, naming the units a narrowed
+#: run also builds and tests because the reached units depend on them.
+GATE_SCOPE_UPSTREAM_FIELD = "upstream"
+
 
 def gate_scope_ran_whole(suite, why):
     """State that `suite`, narrowed by this scoped gate, runs whole
@@ -500,7 +530,8 @@ def gate_scope_ran_whole(suite, why):
     statement.setdefault(GATE_SCOPE_RAN_WHOLE_FIELD, {})[suite] = why
 
 
-def resolve_gate_scope(args, *, declared, project_dir, graph=None, stack=None):
+def resolve_gate_scope(args, *, declared, project_dir, graph=None, stack=None,
+                       upstream=False):
     """Settle this gate's scope before anything runs or posts.
 
     With `--scope` the gate is refused beside `--suites`
@@ -521,7 +552,9 @@ def resolve_gate_scope(args, *, declared, project_dir, graph=None, stack=None):
 
     `declared` is a zero-argument callable answering the project's declared
     gate suites; `project_dir` the directory the change is measured in;
-    `stack` the client's own stack, whose suites the graph narrows."""
+    `stack` the client's own stack, whose suites the graph narrows;
+    `upstream` whether its narrowed run also builds and tests the units the
+    reached ones depend on, which the answer then names."""
     forget_gate_scope()
     asked = bool(getattr(args, "scope", False))
     if asked and getattr(args, "suites", None) is not None:
@@ -539,7 +572,7 @@ def resolve_gate_scope(args, *, declared, project_dir, graph=None, stack=None):
             if declaration is None:
                 return
             statement, _narrowed = _scope_statement(
-                declaration, declared, project_dir, graph, stack)
+                declaration, declared, project_dir, graph, stack, upstream)
         except _core.DeclarationRefused as refusal:
             print(f"[crucible] {_core.GATE_VERB}: no {GATE_WOULD_SCOPE_FIELD} "
                   f"is stated: {refusal.detail}", file=sys.stderr)
@@ -556,7 +589,7 @@ def resolve_gate_scope(args, *, declared, project_dir, graph=None, stack=None):
             [f"declare {GATE_SCOPE_TABLE} in the project's crucible.toml",
              f"or drop {GATE_SCOPE_FLAG} to run the full gate"])
     statement, narrowed = _scope_statement(declaration, declared, project_dir,
-                                           graph, stack)
+                                           graph, stack, upstream)
     selected = (tuple(statement["suites"])
                 if statement["scope"] == GATE_SCOPE_SCOPED else None)
     _gate_scope.update(field=GATE_SCOPE_SELECTION_FIELD, statement=statement,

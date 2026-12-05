@@ -220,11 +220,13 @@ def _common_mvn_flags(args):
         flags += ["-pl", module]
         if getattr(args, "also_make", False):
             flags += ["-am"]
-    # A scoped gate's suite run: the modules its change placed, the modules
-    # they depend on (so the reactor builds offline) and their dependents.
+    # A scoped gate's suite run: the modules its change reaches (those it
+    # placed and every module depending on them), and every module they
+    # depend on, so the reactor builds offline and never against a stale
+    # published copy.
     narrowed = getattr(args, "narrowed_modules", None)
     if narrowed:
-        flags += ["-pl", ",".join(narrowed), "-am", "-amd"]
+        flags += ["-pl", ",".join(narrowed), "-am"]
     if getattr(args, "update_snapshots", False):
         flags += ["-U"]
     if getattr(args, "native", False):
@@ -2161,15 +2163,23 @@ def cmd_pre_merge_gate(args):
     # The regression's `[targets.regression]` declaration is checked before
     # anything else: any board call, docker or maven.
     _check_console_declaration(args, "regression")
+    read = {}
+
+    def graph():
+        if "graph" not in read:
+            read["graph"] = _maven_reactor_graph(_resolve_maven_dir(
+                args.maven_dir, _resolve_project_dir(args.project_dir)))
+        return read["graph"]
+
     # A gate scoped to named suites that cannot run as asked is refused before
     # anything else.
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
         project_dir=lambda: _resolve_project_dir(args.project_dir),
-        # The reactor's modules scope a `--scope` gate, with or without a map.
-        graph=lambda: _maven_reactor_graph(_resolve_maven_dir(
-            args.maven_dir, _resolve_project_dir(args.project_dir))))
+        # The reactor's modules scope a `--scope` gate, with or without a map;
+        # `-am` builds and tests the modules they depend on too.
+        graph=graph, upstream=True)
     project_dir = _resolve_project_dir(args.project_dir)
     # An unattributed gate is refused before its first step brings the stack up.
     _axi().refuse_unattributed_run(
@@ -2235,7 +2245,7 @@ def cmd_pre_merge_gate(args):
             # A profile a gate scoped by its change selected runs on its own,
             # as its tier verb runs it: `mvn clean test|verify -P<profile>`,
             # filed under its tier, without coverage.
-            run_suite=lambda suite: _run_gate_suite(args, suite),
+            run_suite=lambda suite: _run_gate_suite(args, suite, graph),
             context=_axi_context(project_dir, agent_id=args.agent),
             crucible_url=_base_url,
             # The whole-suite run activates no profile, so a declared
@@ -2261,13 +2271,18 @@ class _NarrowedSelectionEmpty(Exception):
     change reaches hold none of the suite's kind."""
 
 
-def _run_gate_suite(args, suite):
+def _run_gate_suite(args, suite, graph):
     """One declared profile's run inside the gate, narrowed when the gate's
-    change placed modules for it: `-pl <modules> -am -amd`. A narrowed run
-    that runs no test is aborted, and the suite runs whole instead, the
-    gate's scope statement saying why."""
-    modules = _axi().gate_scope_units(suite.target)
-    if modules:
+    change placed modules for it: `-pl <reached> -am`, where the reached
+    modules are those placed and every module depending on them, directly
+    or not, read from the reactor's `graph`, and `-am` builds and tests
+    every module they depend on. A narrowed run that runs no test is
+    aborted, and the suite runs whole instead, the gate's scope statement
+    saying why."""
+    placed = _axi().gate_scope_units(suite.target)
+    if placed:
+        modules = sorted(_axi().reached_units({name: [] for name in placed},
+                                              graph()))
         try:
             return _run_declared_profile(_gate_suite_args(args, modules),
                                          suite.tier, suite.target)
@@ -2275,9 +2290,9 @@ def _run_gate_suite(args, suite):
             _axi().gate_scope_ran_whole(
                 suite.target,
                 f"ran whole: the modules the change reaches "
-                f"({', '.join(modules)}), with the modules they depend on and "
-                f"their dependents, hold no test this suite runs, since "
-                f"`mvn -P{suite.target} -pl {','.join(modules)} -am -amd` "
+                f"({', '.join(modules)}), with the modules they depend on, "
+                f"hold no test this suite runs, since "
+                f"`mvn -P{suite.target} -pl {','.join(modules)} -am` "
                 f"ran no tests")
     return _run_declared_profile(_gate_suite_args(args), suite.tier,
                                  suite.target)
@@ -2286,8 +2301,8 @@ def _run_gate_suite(args, suite):
 def _gate_suite_args(args, modules=None):
     """The arguments one declared profile's run takes inside the gate: the
     gate's agent, cycle, release and maven directory, over the whole build,
-    with no profile of its own, narrowed to `modules`, the modules they
-    depend on and their dependents when the gate's change placed any."""
+    with no profile of its own, narrowed to `modules` and the modules they
+    depend on when the gate's change placed any."""
     return argparse.Namespace(
         project_dir=args.project_dir, maven_dir=args.maven_dir, agent=args.agent,
         narrowed_modules=modules,
