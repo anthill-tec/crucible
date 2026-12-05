@@ -553,8 +553,16 @@ def gate_scope_ran_whole(suite, why):
     statement.setdefault(GATE_SCOPE_RAN_WHOLE_FIELD, {})[suite] = why
 
 
+def _checked_first(check, read):
+    """`read`, called only once `check` has run without raising."""
+    def checked():
+        check()
+        return read()
+    return checked
+
+
 def resolve_gate_scope(args, *, declared, project_dir, graph=None, stack=None,
-                       upstream=False):
+                       upstream=False, board_check=None):
     """Settle this gate's scope before anything runs or posts.
 
     With `--scope` the gate is refused beside `--suites`
@@ -577,7 +585,10 @@ def resolve_gate_scope(args, *, declared, project_dir, graph=None, stack=None,
     gate suites; `project_dir` the directory the change is measured in;
     `stack` the client's own stack, whose suites the graph narrows;
     `upstream` whether its narrowed run also builds and tests the units the
-    reached ones depend on, which the answer then names."""
+    reached ones depend on, which the answer then names; `board_check` a
+    zero-argument callable refusing a `--scope` gate on a board that cannot
+    record it, run before the graph is read (reading it runs the
+    toolchain), else once the answer is settled."""
     forget_gate_scope()
     asked = bool(getattr(args, "scope", False))
     if asked and getattr(args, "suites", None) is not None:
@@ -611,9 +622,13 @@ def resolve_gate_scope(args, *, declared, project_dir, graph=None, stack=None,
             f"anything ran",
             [f"declare {GATE_SCOPE_TABLE} in the project's crucible.toml",
              f"or drop {GATE_SCOPE_FLAG} to run the full gate"])
+    if board_check is not None and graph is not None:
+        graph, board_check = _checked_first(board_check, graph), None
     statement, narrowed = _scope_statement(declaration, declared, project_dir,
                                            graph, stack, upstream)
     selected = (tuple(statement["suites"])
                 if statement["scope"] == GATE_SCOPE_SCOPED else None)
     _gate_scope.update(field=GATE_SCOPE_SELECTION_FIELD, statement=statement,
                        selected=selected, narrowed=narrowed)
+    if board_check is not None:
+        board_check()
