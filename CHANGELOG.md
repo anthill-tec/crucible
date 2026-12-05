@@ -434,7 +434,9 @@ Releases before 0.3.0 are described only on GitHub Releases.
   liveness are unchanged. A cycle that fails while its plan stays open keeps its bindings, and a run from an
   agent still bound to it is refused as before. An agent registered as `ORCHESTRATOR` is also no longer
   deleted for silence: past the project's prune window it reads tombstoned but stays registered until it
-  unregisters, so its next verb succeeds. Every other role is pruned as before.
+  unregisters, so its next verb succeeds. Every other role is pruned as before. When the board still refuses the
+  marker, the close's remedy no longer asks for a re-registration: it names only the `milestone --type cr-merged`
+  step that posts the marker again.
 - **An eda run with an agent the board has not seen now streams and leaves no agent row behind.** eda's `test`,
   `unit`, `module`, `integration`, `e2e`, `regression`, `bdd` and `pre-merge-gate` lost their live stream with a
   new `--agent`: the board refused to open the run, which fell back to a single-shot ingest with the
