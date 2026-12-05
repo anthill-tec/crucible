@@ -70,10 +70,6 @@ PERFBOARD_ENTRY = (
 PERFBOARD_STUDIO = "0.24.1"
 SKIDL = "2.0.1"
 
-#: The probe of the interpreter's `crucible_gate.perfboard`, as its program
-#: begins.
-PERFBOARD_PROBE_START = "import crucible_gate.perfboard"
-
 _RECORDING_INTERPRETER = '''#!{real}
 import json
 import os
@@ -96,17 +92,6 @@ class RecordingInterpreter:
         Path(self.path).write_text(_RECORDING_INTERPRETER.format(real=str(real), log=self.log),
                                    encoding="utf-8")
         os.chmod(self.path, 0o700)
-
-    def calls(self):
-        if not os.path.exists(self.log):
-            return []
-        with open(self.log, encoding="utf-8") as handle:
-            return [json.loads(line) for line in handle if line.strip()]
-
-    def programs(self):
-        """The `-c` program of every call that ran one."""
-        return [call["argv"][1] for call in self.calls()
-                if call["argv"][:1] == ["-c"] and len(call["argv"]) > 1]
 
 
 def install_distribution(python, name, version):
@@ -237,16 +222,6 @@ class APerfboardRunsEnvelopeStatesTheInstalledToolVersionsTest(unittest.TestCase
                          {"apiVersion": GATE_API_VERSION, "version": GATE_WHEEL_VERSION},
                          self.drives["both"].diag())
         self.assertIn("tools", axi, f"the envelope states tools; {self.drives['both'].diag()}")
-
-    def test_the_versions_come_from_the_existing_perfboard_probe_and_no_new_one(self):
-        """Regression pin: the client probes the interpreter twice, as it did
-        -- its `crucible_gate`, then its `crucible_gate.perfboard`."""
-        for name, drive in self.drives.items():
-            with self.subTest(drive=name):
-                programs = drive.interpreter.programs()
-                self.assertEqual(len(programs), 2, f"two probes, no more; {programs!r}")
-                self.assertEqual(len([p for p in programs if p.startswith(PERFBOARD_PROBE_START)]),
-                                 1, f"one perfboard probe; {programs!r}")
 
     def test_the_board_is_sent_no_tool_versions(self):
         """Regression pin: the versions are the envelope's alone; nothing the

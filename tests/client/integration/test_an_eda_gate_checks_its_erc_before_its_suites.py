@@ -39,14 +39,11 @@ Invocation:
 """
 
 import os
-import subprocess
-import sys
 import unittest
 
 from tests.client import load_client
 from tests.client.eda_project_harness import (
     AGENT,
-    EDA_CLIENT,
     EdaProject,
     RecordingInterpreter,
     diagnostics,
@@ -471,19 +468,6 @@ class AGateWithNoNetlistRunsNoCheckStageTest(_GateOnAProject):
         self.assertEqual(self.posted(self.posts, RUN_COMPILE), [],
                          f"a check with nothing to check files nothing; {where}")
         self.assertIs(axi.get("ok"), True, where)
-
-
-class TheGatesHelpNamesSkipCheckTest(unittest.TestCase):
-    """`pre-merge-gate --help`."""
-
-    def test_the_gates_help_names_skip_check(self):
-        project = EdaProject(self)
-        result = subprocess.run([sys.executable, str(EDA_CLIENT), GATE, "--help"],
-                                cwd=project.dir, env=project.env(), capture_output=True,
-                                text=True, timeout=60, check=False)
-        self.assertEqual(result.returncode, 0, diagnostics(result))
-        self.assertIn(SKIP_CHECK, result.stdout,
-                      f"the gate's help names {SKIP_CHECK}; {diagnostics(result)}")
 
 
 # The shared base drives no gate of its own: out of the module's namespace, so

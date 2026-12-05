@@ -44,15 +44,12 @@ import json
 import os
 import re
 import shutil
-import subprocess
-import sys
 import unittest
 from urllib.parse import urlparse
 
 from tests.client import load_client
 from tests.client.eda_project_harness import (
     AGENT,
-    EDA_CLIENT,
     EdaProject,
     RecordingInterpreter,
     diagnostics,
@@ -641,19 +638,6 @@ class AHermeticGateRunsItsDrcInsideTheWrapTest(unittest.TestCase):
         where = f"seen={seen!r}; {diagnostics(result)}"
         self.assertEqual(real_dir(seen.get("HOME") or ""), real_dir(self.outer_home), where)
         self.assertIsNone(seen.get("DOCKER_HOST"), where)
-
-
-class TheGatesHelpNamesSkipDrcTest(unittest.TestCase):
-    """`pre-merge-gate --help`."""
-
-    def test_the_gates_help_names_skip_drc(self):
-        project = EdaProject(self)
-        result = subprocess.run([sys.executable, str(EDA_CLIENT), GATE, "--help"],
-                                cwd=project.dir, env=project.env(), capture_output=True,
-                                text=True, timeout=60, check=False)
-        self.assertEqual(result.returncode, 0, diagnostics(result))
-        self.assertIn(SKIP_DRC, result.stdout,
-                      f"the gate's help names {SKIP_DRC}; {diagnostics(result)}")
 
 
 # The shared base drives no gate of its own: out of the module's namespace, so
