@@ -1,10 +1,8 @@
 """`cr-close` reports its own `cr-merged` post.
 
 `cr-close` closes a plan (PATCH) and then posts the `cr-merged` milestone
-itself. The board can refuse that post — the classic case is an orchestrator
-whose `pre-merge-gate --cycle` bound it to the plan's last cycle, which it then
-marked done without re-registering: the post is refused as a stale binding —
-or it can fail to answer at all. Either way the CR is closed but its marker is
+itself. The board can refuse that post, or it can fail to answer at all.
+Either way the CR is closed but its marker is
 not on the board, and the one envelope the command prints must say so:
 `ok: false`, exit 1, a `cr-merged-not-recorded` warning whose detail names the
 CR as closed, the missing marker and the board's own error, and a `help[]`
@@ -18,10 +16,9 @@ Every step — `cr-close` and the remedy — is the REAL python client
 (`RecordingBoard`, one per test) that answers as the real one does for the
 scenario: the CR's one open plan, its last cycle done; its `pre-merge-gate`
 history (a full gate, `pass` or `fail`, minted as the store mints milestones);
-the close PATCH; and the `cr-merged` post — refused 409 with the server's own
-stale-binding wording (`bound cycle <id> is in closed plan <CR> — ingest
-refused, run NOT stored`, src/v2.ts) for a poster still bound, or recorded
-(201, a minted event id) once it is not. What the client sent is read off the
+the close PATCH; and the `cr-merged` post — its first post refused 409 with a
+generic error where the scenario refuses it, or recorded (201, a minted event
+id). What the client sent is read off the
 request log.
 
 That the board really refuses a post from an agent still bound to the done
@@ -82,6 +79,8 @@ PYTHON_CLIENT = CLIENT_FILES["python"]
 NOT_RECORDED_CODE = "cr-merged-not-recorded"
 ACCEPT_REASON = "known flaky fixture accepted for the merge-post scenario"
 MILESTONES_PATH = "/api/v2/milestones"
+# The fake board's refusal of a `cr-merged` post: a generic error.
+BOARD_REFUSAL = "the milestone could not be recorded — nothing stored"
 
 # A value slot in a remedy step: the concrete value, or a `<placeholder>`.
 _PLACEHOLDER = r"<[^<>\s]+>"
@@ -151,9 +150,8 @@ class CrCloseReportsItsOwnCrMergedPostTest(unittest.TestCase):
         after a real `pre-merge-gate --cycle` run and a real `cycle-done`.
 
         With `orchestrator_runs_the_gate`, the gate ran under the orchestrator's
-        own id, which the gate's heartbeat left bound to the done cycle, so the
-        board refuses its `cr-merged` post as a stale binding. Otherwise a
-        separate gate agent ran it and the orchestrator stays unbound."""
+        own id and the board refuses the orchestrator's first `cr-merged` post.
+        Otherwise a separate gate agent ran it and the post is recorded."""
         cr = f"merge-post-{case}"
         key = str(uuid.uuid4())
         project_dir = _make_project_dir("python")
@@ -186,8 +184,8 @@ class CrCloseReportsItsOwnCrMergedPostTest(unittest.TestCase):
         return scenario
 
     def _answer_the_marker_posts(self, scenario):
-        """The board's answer to a `cr-merged` post: a bound poster's first
-        post is refused as a stale binding; every other post is recorded."""
+        """The board's answer to a `cr-merged` post: where the scenario
+        refuses it, the first post is refused; every other post is recorded."""
         self.board.answer("POST", MILESTONES_PATH,
                           milestone_posted(self.board.mint_event_id()),
                           status=MILESTONE_POSTED_STATUS)
@@ -195,8 +193,7 @@ class CrCloseReportsItsOwnCrMergedPostTest(unittest.TestCase):
             self.board.answer(
                 "POST", MILESTONES_PATH,
                 {"ok": False,
-                 "error": (f"bound cycle {scenario['cycle_id']} is in closed plan "
-                           f"{scenario['cr']} — ingest refused, run NOT stored"),
+                 "error": BOARD_REFUSAL,
                  "help": [f"unregister --agent {scenario['agent']}"]},
                 status=409, times=1)
 
@@ -280,12 +277,11 @@ class CrCloseReportsItsOwnCrMergedPostTest(unittest.TestCase):
             self._assert_names_no_registration_step(step, f"help[{index}]")
         return matches[0]
 
-    def _stale_binding_error(self, scenario):
-        # The board's own refusal of a post from an agent still bound to the
-        # (now done) cycle of a closed plan.
-        return (f"bound cycle {scenario['cycle_id']} is", "ingest refused")
+    def _board_refusal_error(self, scenario):
+        # The fake board's generic refusal of the post.
+        return (BOARD_REFUSAL,)
 
-    # ── a stale binding refuses the post ────────────────────────────────────
+    # ── the board refuses the post ──────────────────────────────────────────
 
     def test_cr_close_with_a_stale_gate_binding_closes_the_plan_and_reports_the_refused_post(self):
         scenario = self._scenario("stale")
@@ -295,7 +291,7 @@ class CrCloseReportsItsOwnCrMergedPostTest(unittest.TestCase):
         self.assertEqual(len(self._cr_merged_posts(scenario)), 1,
                          "the marker is posted once, refused, and not retried")
         self._assert_reported_unrecorded(scenario, result, axi,
-                                         self._stale_binding_error(scenario))
+                                         self._board_refusal_error(scenario))
 
     def test_a_refused_post_is_remedied_by_the_milestone_alone_with_no_registration_step(self):
         scenario = self._scenario("no-registration")
@@ -354,7 +350,7 @@ class CrCloseReportsItsOwnCrMergedPostTest(unittest.TestCase):
         self.assertEqual(merged[0].get("acceptedFailingGateReason"), ACCEPT_REASON,
                          f"the marker carries the accepted gate's reason; got {merged!r}")
         self._assert_reported_unrecorded(scenario, result, axi,
-                                         self._stale_binding_error(scenario))
+                                         self._board_refusal_error(scenario))
 
     # ── the board does not answer the post ──────────────────────────────────
 
