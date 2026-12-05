@@ -576,17 +576,44 @@ def _maven_profiles(line):
     return profiles
 
 
+#: maven's reactor: an aggregator over the `app` and `lib` modules, so a path
+#: under either is one the reactor places in a module, and the root `pom.xml`
+#: declares the tier profiles.
+_MAVEN_MODULES = ("app", "lib")
+
+
+def _maven_pom(artifact, body):
+    return (f"<project><modelVersion>4.0.0</modelVersion><groupId>probe</groupId>"
+            f"<artifactId>{artifact}</artifactId><version>1</version>{body}</project>")
+
+
 class MavenStack(_CensusStack):
     """maven: `unit`, `integration` and an excluded `e2e`, each a `pom.xml`
     profile; a selected one runs as `mvn ... -P<it>`, the whole suite as
-    `mvn clean verify` activating no tier profile. Its JaCoCo CSV is filed
-    as the coverage of a run that measures it."""
+    `mvn clean verify` activating no tier profile. The project is a reactor of
+    `app` and `lib`, so the paths the changes name are placed in a module.
+    Its JaCoCo CSV is filed as the coverage of a run that measures it."""
 
     CLIENT = "mvn"
     FIRST, SECOND = "unit", "integration"
     FIRST_TIER = "unit"
     COVERAGE_CODEC = "jacoco"
     BIN_SNIPPETS = {"mvn": _JACOCO_SNIPPET}
+
+    @classmethod
+    def declare_suites(cls, project):
+        profiles = "".join(f"<profile><id>{t}</id></profile>"
+                           for t in sorted(_MAVEN_TIER_PROFILES))
+        modules = "".join(f"<module>{m}</module>" for m in _MAVEN_MODULES)
+        Path(project, "pom.xml").write_text(_maven_pom(
+            "probe", f"<packaging>pom</packaging><modules>{modules}</modules>"
+                     f"<profiles>{profiles}</profiles>"))
+        parent = ("<parent><groupId>probe</groupId><artifactId>probe</artifactId>"
+                  "<version>1</version></parent>")
+        for module in _MAVEN_MODULES:
+            Path(project, module).mkdir(exist_ok=True)
+            Path(project, module, "pom.xml").write_text(
+                _maven_pom(module, parent))
 
     @classmethod
     def suite_runs(cls, ran, suite):
