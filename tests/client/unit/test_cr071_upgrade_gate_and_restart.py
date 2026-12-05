@@ -107,9 +107,8 @@ REAL_USER_UNIT_DIR = os.path.join(
     os.path.expanduser("~"), ".config", "systemd", "user")
 
 # The server's own store errors (`src/store.ts`), whose text the installer must
-# SURFACE. Pinned against the real source by
-# `StoreRefusalTextIsTheServersOwnTest` so these fixtures cannot drift into
-# fiction.
+# SURFACE. The refusal's tokens are checked against the real server's own words
+# by tests/client/integration/test_the_server_refuses_a_store_a_newer_build_wrote.py.
 REFUSAL_NEEDLE = "REFUSING TO OPEN"
 MIGRATION_FAILURE_NEEDLE = "MIGRATION FAILED"
 BACKUP_SUFFIX_NEEDLE = "pre-upgrade"
@@ -1169,37 +1168,6 @@ class UpgradeIsGatedOnASafeMigrationTest(_UpgradeFixtureCase):
             f"the failure diagnostic must be fetched ONLY on failure -- a "
             f"`status` probe on every install is chatter the happy path does "
             f"not need; recorded={recorder.systemctl_argvs()!r}")
-
-
-class StoreRefusalTextIsTheServersOwnTest(unittest.TestCase):
-    """AC8 -- the tokens the gate's fixtures model are the REAL ones
-    `src/store.ts` throws, so the modelled systemd output above cannot drift
-    into fiction while the suite stays green."""
-
-    def test_the_server_really_throws_the_text_the_installer_surfaces(self):
-        store_ts = (REPO_ROOT / "src" / "store.ts").read_text(encoding="utf-8")
-        for needle, why in (
-            (REFUSAL_NEEDLE,
-             "a too-new store is REFUSED with this banner (AC5)"),
-            (MIGRATION_FAILURE_NEEDLE,
-             "a migration step that threw says so with this banner (AC7)"),
-            (BACKUP_SUFFIX_NEEDLE,
-             "both messages point at the `<store>.pre-upgrade-<epoch>` "
-             "recovery point, which is the path AC8 requires the failed "
-             "upgrade to name"),
-        ):
-            self.assertIn(
-                needle, store_ts,
-                f"src/store.ts no longer contains {needle!r} -- {why}; the "
-                f"installer-side gate surfaces the server's message verbatim, "
-                f"so this suite's fixtures must model the REAL text")
-        for error_class in ("StoreVersionTooNewError",
-                           "StoreMigrationFailedError"):
-            self.assertIn(
-                f"class {error_class}", store_ts,
-                f"src/store.ts must still define {error_class} -- it is the "
-                f"refusal/failure the installer's upgrade gate exists to "
-                f"surface (AC8)")
 
 
 def tearDownModule():
