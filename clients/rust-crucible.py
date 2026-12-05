@@ -2520,8 +2520,11 @@ def _rdeps_filter(crates):
 def _cargo_crate_graph(project_dir):
     """The workspace's crates as a scoped gate's graph: each member's name
     mapped to its directory and the members it depends on, read from
-    `cargo metadata --format-version 1 --no-deps`. Raises the core's
-    `DeclarationRefused` when cargo cannot answer it."""
+    `cargo metadata --format-version 1 --no-deps`. A crate at the workspace
+    root holds only its own sources (`_ROOT_CRATE_SOURCES`), so the root
+    `Cargo.toml`, `Cargo.lock`, `.cargo/`, toolchain files, READMEs and CI
+    files lie in no crate. Raises the core's `DeclarationRefused` when cargo
+    cannot answer it."""
     cmd = ["cargo", "metadata", "--format-version", "1", "--no-deps",
            "--manifest-path", os.path.join(project_dir, "Cargo.toml")]
     unreadable = ["run the gate in a cargo workspace cargo can read",
@@ -2541,16 +2544,38 @@ def _cargo_crate_graph(project_dir):
         metadata = json.loads(done.stdout)
         members = set(metadata["workspace_members"])
         packages = [p for p in metadata["packages"] if p["id"] in members]
+        root = os.path.realpath(metadata.get("workspace_root") or project_dir)
     except (ValueError, KeyError, TypeError) as error:
         raise _axi().DeclarationRefused(
             f"`{' '.join(cmd)}` answered no workspace cargo describes "
             f"({error})", unreadable) from error
     names = {package["name"] for package in packages}
-    return {package["name"]: {
-        "dir": os.path.dirname(package["manifest_path"]),
-        "deps": sorted({dep["name"] for dep in package.get("dependencies") or ()
-                        if dep.get("name") in names and dep.get("source") is None}),
-    } for package in packages}
+    graph = {}
+    for package in packages:
+        directory = os.path.dirname(package["manifest_path"])
+        graph[package["name"]] = {
+            "dir": directory,
+            "deps": sorted({dep["name"] for dep in package.get("dependencies") or ()
+                            if dep.get("name") in names and dep.get("source") is None}),
+        }
+        if os.path.realpath(directory) == root:
+            graph[package["name"]]["holds"] = _root_crate_holds
+    return graph
+
+
+#: The directories and file a crate at the workspace root holds: its own
+#: sources, never the workspace's files beside them.
+_ROOT_CRATE_SOURCES = ("src", "tests", "benches", "examples")
+
+
+def _root_crate_holds(relative):
+    """(PURE) Whether the crate at the workspace root holds `relative`, a
+    path relative to the root: one under `src/`, `tests/`, `benches/` or
+    `examples/`, or `build.rs`."""
+    parts = relative.split("/")
+    if len(parts) == 1:
+        return parts[0] == "build.rs"
+    return parts[0] in _ROOT_CRATE_SOURCES
 
 
 def cmd_docker_e2e_gate(args):
