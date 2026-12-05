@@ -655,6 +655,9 @@ _LIST_FILE = "nextest-list.json"
 #: Where the list that decides an ignored test's place in a selection is
 #: kept: beside the run's own list, never posted in its place.
 _RUN_IGNORED_LIST_FILE = "nextest-list-run-ignored.json"
+#: Where a scoped gate keeps the list that decides whether a suite narrowed
+#: to the crates its change reaches still holds a test.
+_SCOPE_LIST_FILE = "nextest-list-scope.json"
 #: The instrumented build's own target directory, under the target root.
 _COVERAGE_TARGET_DIR = "llvm-cov-target"
 #: How long the relay's `finish` may take once the runner exited, and once a
@@ -2382,7 +2385,9 @@ def cmd_pre_merge_gate(args):
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
-        project_dir=lambda: _resolve_project_dir(args.project_dir))
+        project_dir=lambda: _resolve_project_dir(args.project_dir),
+        # The workspace's crates scope a `--scope` gate, with or without a map.
+        graph=lambda: _cargo_crate_graph(_resolve_project_dir(args.project_dir)))
     project_dir = _resolve_project_dir(args.project_dir)
     # The gate files from its first step on (lint files a lint result), so an
     # unattributed gate is refused before that step.
@@ -2443,25 +2448,109 @@ def cmd_pre_merge_gate(args):
             ws_args, verb="pre-merge-gate", name_unfiled=True),
         # A profile a gate scoped by its change selected runs on its own, as
         # its tier verb runs it: `cargo nextest run -P <profile>`, filed under
-        # its tier, without coverage.
+        # its tier, without coverage, narrowed to the crates the change
+        # reaches.
         run_suite=lambda suite: _run_declared_nextest_profile(
-            _gate_suite_args(args), suite.tier, suite.target),
+            _gate_suite_args(args, _narrowed_suite_crates(args, suite.target)),
+            suite.tier, suite.target),
         context=_axi_context(project_dir, agent_id=args.agent),
         crucible_url=_base_url)
 
 
-def _gate_suite_args(args):
+def _gate_suite_args(args, crates=None):
     """The arguments one declared profile's run takes inside the gate: the
     gate's agent, cycle, release, reports and checked board health, over the
-    whole workspace, with no narrowing of its own."""
+    whole workspace, narrowed by `-E` to `crates` and every crate depending
+    on them when the gate's change placed any."""
     return argparse.Namespace(
         project_dir=args.project_dir, agent=args.agent, crate=None,
-        features=None, filter=None, test=None, no_fail_fast=False, log=None,
+        features=None, filter=_rdeps_filter(crates), test=None,
+        no_fail_fast=False, log=None,
         profile=None, reports=getattr(args, "reports", None),
         nextest_health=getattr(args, "nextest_health", None),
         cycle=getattr(args, "cycle", None),
         release=getattr(args, "release", None),
         hermetic=bool(getattr(args, "hermetic", False)))
+
+
+def _narrowed_suite_crates(args, profile):
+    """The crates a scoped gate narrows the suite run by `profile` to, or
+    None when it runs whole.
+
+    A narrowing is listed first (`cargo nextest list -E <rdeps> -P
+    <profile>`): when nextest names no test it would run there, the suite
+    runs whole rather than fail on nextest's "no tests to run", and the
+    gate's scope statement says why. A list that fails or cannot be read
+    keeps the narrowing, so the run itself reports what went wrong."""
+    crates = _axi().gate_scope_units(profile)
+    expression = _rdeps_filter(crates)
+    if expression is None:
+        return None
+    project_dir = _resolve_project_dir(args.project_dir)
+    own_dir = (_run_reports_dir(_gate_suite_args(args), project_dir)
+               or os.path.join(project_dir, "target"))
+    os.makedirs(own_dir, exist_ok=True)
+    selection = ["--workspace", "-P", profile, "-E", expression]
+    env = os.environ.copy()
+    env.setdefault("CARGO_BUILD_JOBS", "12")
+    listed, _timing = _list_selection(project_dir, selection, env, own_dir,
+                                      _SCOPE_LIST_FILE)
+    if listed.returncode != 0:
+        return crates
+    named = _listed_tests(os.path.join(own_dir, _SCOPE_LIST_FILE))
+    if named is None or named[0]:
+        return crates
+    _axi().gate_scope_ran_whole(
+        profile,
+        f"ran whole: the crates the change reaches ({', '.join(crates)}) and "
+        f"their dependents hold no test this suite runs, since `cargo nextest "
+        f"list -E '{expression}' -P {profile}` names none, so narrowing it "
+        f"would fail on nextest's \"no tests to run\"")
+    return None
+
+
+def _rdeps_filter(crates):
+    """(PURE) The filterset selecting the tests of `crates` and of every
+    crate depending on them, or None for none."""
+    if not crates:
+        return None
+    return " | ".join(f"rdeps({crate})" for crate in crates)
+
+
+def _cargo_crate_graph(project_dir):
+    """The workspace's crates as a scoped gate's graph: each member's name
+    mapped to its directory and the members it depends on, read from
+    `cargo metadata --format-version 1 --no-deps`. Raises the core's
+    `DeclarationRefused` when cargo cannot answer it."""
+    cmd = ["cargo", "metadata", "--format-version", "1", "--no-deps",
+           "--manifest-path", os.path.join(project_dir, "Cargo.toml")]
+    unreadable = ["run the gate in a cargo workspace cargo can read",
+                  "or drop --scope to run the full gate"]
+    try:
+        done = subprocess.run(cmd, cwd=project_dir, capture_output=True,
+                              text=True, check=False)
+    except OSError as error:
+        raise _axi().DeclarationRefused(
+            f"cargo could not be run ({error}), so the workspace's crates "
+            f"cannot be read", unreadable) from error
+    if done.returncode != 0:
+        raise _axi().DeclarationRefused(
+            f"`{' '.join(cmd)}` failed: {done.stderr.strip()[-500:]}",
+            unreadable)
+    try:
+        metadata = json.loads(done.stdout)
+        members = set(metadata["workspace_members"])
+        packages = [p for p in metadata["packages"] if p["id"] in members]
+    except (ValueError, KeyError, TypeError) as error:
+        raise _axi().DeclarationRefused(
+            f"`{' '.join(cmd)}` answered no workspace cargo describes "
+            f"({error})", unreadable) from error
+    names = {package["name"] for package in packages}
+    return {package["name"]: {
+        "dir": os.path.dirname(package["manifest_path"]),
+        "deps": sorted({dep["name"] for dep in package.get("dependencies") or ()
+                        if dep.get("name") in names and dep.get("source") is None}),
+    } for package in packages}
 
 
 def cmd_docker_e2e_gate(args):
