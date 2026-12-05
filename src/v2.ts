@@ -2520,7 +2520,9 @@ function isStringList(value: unknown): value is string[] {
  * ill-formed: `scope` is `full` or `scoped`; `reason` is `full-glob`,
  * `unmapped` or null; `base` a non-empty string; `changedPaths` a count;
  * `suites` maps each suite to a list of strings; `full` and `unmapped` are
- * lists of strings. Nothing is coerced or filtered: it reads back as posted.
+ * lists of strings; `units` and `ranWhole` are optional (see
+ * `gateScopeUnitsAndRanWhole`). Nothing is coerced or filtered: it reads back
+ * as posted.
  */
 function gateScopeSelection(value: unknown, field: string): GateScopeSelection | string {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -2544,6 +2546,8 @@ function gateScopeSelection(value: unknown, field: string): GateScopeSelection |
   }
   if (!isStringList(sel.full)) return `${field}.full must be a list of strings`;
   if (!isStringList(sel.unmapped)) return `${field}.unmapped must be a list of strings`;
+  const derived = gateScopeUnitsAndRanWhole(sel, field);
+  if (typeof derived === "string") return derived;
   return {
     scope: sel.scope,
     reason: sel.reason,
@@ -2552,7 +2556,48 @@ function gateScopeSelection(value: unknown, field: string): GateScopeSelection |
     suites: suites as Record<string, string[]>,
     full: sel.full,
     unmapped: sel.unmapped,
+    ...derived,
   };
+}
+
+/**
+ * A scope selection's optional `units` and `ranWhole`, each present only when
+ * posted, or the reason either is ill-formed: `units` maps each suite to a map
+ * of unit name to a list of strings (the changed paths that led to the unit);
+ * `ranWhole` maps each suite to a non-empty string (why it ran whole). A
+ * `null` for either is ill-formed, not absent.
+ */
+function gateScopeUnitsAndRanWhole(
+  sel: Record<string, unknown>,
+  field: string,
+): Pick<GateScopeSelection, "units" | "ranWhole"> | string {
+  const out: Pick<GateScopeSelection, "units" | "ranWhole"> = {};
+  const units = sel.units;
+  if (units !== undefined) {
+    if (typeof units !== "object" || units === null || Array.isArray(units)) {
+      return `${field}.units must be a map of suite name to a map of units`;
+    }
+    for (const [suite, byUnit] of Object.entries(units)) {
+      if (typeof byUnit !== "object" || byUnit === null || Array.isArray(byUnit)) {
+        return `${field}.units["${suite}"] must be a map of unit name to a list of paths`;
+      }
+      for (const [unit, paths] of Object.entries(byUnit)) {
+        if (!isStringList(paths)) return `${field}.units["${suite}"]["${unit}"] must be a list of strings`;
+      }
+    }
+    out.units = units as Record<string, Record<string, string[]>>;
+  }
+  const ranWhole = sel.ranWhole;
+  if (ranWhole !== undefined) {
+    if (typeof ranWhole !== "object" || ranWhole === null || Array.isArray(ranWhole)) {
+      return `${field}.ranWhole must be a map of suite name to a reason`;
+    }
+    for (const [suite, why] of Object.entries(ranWhole)) {
+      if (nonEmptyString(why) === undefined) return `${field}.ranWhole["${suite}"] must be a non-empty string`;
+    }
+    out.ranWhole = ranWhole as Record<string, string>;
+  }
+  return out;
 }
 
 /** The non-empty strings of a list, or nothing when any member is not a string. */

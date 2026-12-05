@@ -586,6 +586,17 @@ export interface GateScopeSelection {
   suites: Record<string, string[]>;
   full: string[];
   unmapped: string[];
+  /**
+   * Present only when the gate posted it: each suite a stack's dependency
+   * graph narrowed, mapped to the units the change reaches, each unit to the
+   * changed paths that led to it.
+   */
+  units?: Record<string, Record<string, string[]>>;
+  /**
+   * Present only when the gate posted it: each suite that ran whole though
+   * the change narrowed it, mapped to why.
+   */
+  ranWhole?: Record<string, string>;
 }
 
 /** Whether a gate ran every declared suite or only the ones it was named. */
