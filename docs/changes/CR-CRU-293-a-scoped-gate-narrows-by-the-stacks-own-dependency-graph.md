@@ -1,6 +1,6 @@
 # CR-CRU-293 — a scoped gate narrows by the stack's own dependency graph
 
-**Status:** PENDING · filed 2026-12-04 on the user's rulings (gap analysis
+**Status:** COMPLETED 2026-12-05 · filed 2026-12-04 on the user's rulings (gap analysis
 `test-reports/work/reports/scoped-gate-gap-report.md`; design note
 `docs/research/DN-module-boundaries-and-scoped-testing.md`) · revised after gap analysis, 2026-12-05 (rulings R1(a),
 R2(a); `test-reports/work/reports/cr293-gap-report.md`)
@@ -115,3 +115,41 @@ declares `[gate.scope] base`. *(Amended during GREEN, 2026-12-05, user ruling.)*
 ## Estimated size
 
 5 points.
+
+## Close-out (2026-12-05)
+
+Plan 307.
+
+- **Gap analysis:** done by the orchestrator on real cargo/nextest, Maven and go projects
+  (`test-reports/work/reports/cr293-gap-report.md`). The user ruled R1 (a): the graph scopes with no map on rust,
+  Maven and go. The user ruled R2 (a): an unplaced path forces the full gate unless `ignore` matches it.
+- **Cycle 1160, rust:**
+  - RED `b4495ffc`, with the fixture `tests/fixtures/nextest/graph`.
+  - Amended during GREEN (`4aecc077`): a narrowed suite that reaches no test runs whole, and with no table the base
+    stays `develop`.
+  - RED2 `c941cf25`, GREEN `6620e574`, CHANGELOG `68c408dd`.
+- **Cycle 1161, Maven:**
+  - RED `511e12fb`, with the fixture `tests/fixtures/reactor-live-project`.
+  - Amended during GREEN (`14426d2a`): narrowing with `-am -amd`.
+  - RED2 `3ffad819`, GREEN `6b7659c9`, CHANGELOG `4f3fbe0e`.
+- **Cycle 1162, go:**
+  - RED `c5161832`, with the fixture `tests/fixtures/go-client/package-graph`.
+  - The orchestrator ruled go's package rule during GREEN. It was recorded in the spec after VERIFY.
+  - GREEN `94cba9f9`, CHANGELOG `a1d90ad7`.
+- **Cycle 1163, VERIFY:** REQUEST CHANGES, with B1, B2, S1–S5 and N1–N6
+  (`test-reports/work/reports/cr293-1163-verify-report.md`).
+  - The user ruled S1 (a): Maven computes its closure from the graph with `-pl … -am`.
+  - The user ruled S4 (a): `wouldScope` is stated only with a table.
+  - The user picked S2, S3, S5, N1, N3 and N6 to fix.
+  - Spec amended after VERIFY in `55ccfa9b`.
+- **Cycle 1164, FIX:**
+  - B1, the board (`20b53d18`, `84a1c89e`): it keeps `units` and `ranWhole`.
+  - The clients (`c063a3ad..305c17b3`): B2 (a root rust crate holds only its own sources); S1 with N1 (the closure,
+    plus `upstream` beside `units`); S4; S2 (go root-package tests); S5 (reason `no-narrowable-suite`); S3 (help);
+    N3 (`_crucible_axi.py` back to 9,419 lines); N6 (the CHANGELOG split per stack).
+  - The board accepts `upstream` and `no-narrowable-suite` (`322784f4`, `ec61af12`).
+- **Pre-merge gate on cycle 1164:** 18,035 passed, 0 failed, in 31m43s (bun 5,549, client unit 4,560, client
+  integration 7,926).
+- **Not done:** N2 (go reaches importers through test imports, which over-selects but is safe), N4 (the cost of
+  `go list` per gate) and N5 (Maven's run-whole decision comes from an aborted narrowed run).
+
