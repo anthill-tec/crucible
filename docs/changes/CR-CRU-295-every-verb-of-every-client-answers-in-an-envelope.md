@@ -52,6 +52,18 @@ rewrite fails on today's code, for two reasons:
     L374, L498, L3479 and L3496: the rust and Maven per-client checks, the partial shared-verb list, and the go tier
     and gate envelope checks.
 
+- **§S3, a usage refusal answers in an envelope.** *Amended after VERIFY (2026-12-05, user ruling).*
+  CR-CRU-030 §S13 says a bad flag prints an `ok:false` envelope on stdout and exits 2. No client does this today.
+  The orchestrator checked all seven clients on develop `4eb11766`, with `status --bogus-flag` and an unknown verb:
+  each prints argparse's usage on stderr, exits 2, and leaves stdout empty.
+  - Every client's parser and subparsers answer a usage error with one `ok:false` envelope on stdout. Usage errors
+    include an unknown flag, a missing required value, a stray positional, and an unknown verb.
+  - The envelope names the verb, or what was typed for an unknown verb, and carries an `error` stating argparse's
+    cause and a `help[]` naming the verb's `--help`.
+  - The process exits 2. The usage text on stderr may stay.
+  - Nothing runs and nothing reaches the board.
+  - The behaviour lives once, in the shared client module, and every client's parser uses it. `--help` is unchanged.
+
 ## Acceptance criteria
 
 - **AC1:** with no report present, bun `auto-ingest` prints exactly one decodable envelope on stdout, with `ok:false`,
@@ -62,11 +74,17 @@ rewrite fails on today's code, for two reasons:
   helper.
 - **AC4:** the five redundant guards are gone, and nothing else in the census changes.
 
+- **AC5:** in every client, a usage error on any verb prints exactly one decodable `ok:false` envelope on stdout,
+  naming the verb, with an `error` stating the cause and a `help[]` naming `<verb> --help`. The process exits 2, and
+  nothing runs or reaches the board. The fleet census asserts this for every enumerated verb of every client, with no
+  verb or client list.
+- **AC6:** an unknown verb answers the same way, naming what was typed, and exits 2.
+
 ## Non-goals
 
 - Any other change to `auto-ingest`.
-- Envelopes for interactive `--help` output.
+- Envelopes for `--help` output, which stays argparse's text and exits 0.
 
 ## Estimated size
 
-2 points.
+3 points (2 as filed; amended after VERIFY to cover usage refusals).
