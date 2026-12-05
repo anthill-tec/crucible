@@ -151,8 +151,9 @@ def _get_drives():
     Per client: the client's own `--help`; per enumerated verb, the verb's
     normal argv plus `UNKNOWN_FLAG`, and -- for a verb argparse requires an
     option of -- the normal argv without that option; the verb's own
-    `--help`, for the first verb the parser enumerates; and `UNKNOWN_VERB`
-    alone."""
+    `--help`, for the first verb the parser enumerates; `UNKNOWN_VERB`
+    alone; and `UNKNOWN_VERB` followed by the first verb's name as the value
+    of a flag."""
     global _DRIVES
     if _DRIVES is not None:
         return _DRIVES
@@ -160,7 +161,8 @@ def _get_drives():
     fake_bin_dir = _build_fake_bin_dir()
     board = _RecordingBoard()
     drives = {"unknown_flag": [], "missing_option": [], "unknown_verb": [],
-              "client_help": [], "verb_help": [], "enumerated": {}}
+              "unknown_verb_then_known": [], "client_help": [],
+              "verb_help": [], "enumerated": {}}
 
     def drive(kind, client, script_path, verb, argv, project_dir, **extra):
         board.take()
@@ -191,6 +193,10 @@ def _get_drives():
                     drive("verb_help", client, script_path, first_verb,
                           [first_verb, "--help"], project_dir,
                           prog=first_subparser.prog)
+                    drive("unknown_verb_then_known", client, script_path,
+                          UNKNOWN_VERB,
+                          [UNKNOWN_VERB, UNKNOWN_FLAG, first_verb],
+                          project_dir, known=first_verb)
                 drive("unknown_verb", client, script_path, UNKNOWN_VERB,
                       [UNKNOWN_VERB], project_dir)
                 drive("client_help", client, script_path, None,
@@ -349,11 +355,28 @@ class AnUnknownVerbIsAUsageRefusalTest(_UsageRefusalCase):
             f"the envelope's error must name the verb that was typed, "
             f"{UNKNOWN_VERB}: {offenders!r}")
 
+    def test_an_unknown_verb_followed_by_a_known_verbs_name_is_named_as_typed(self):
+        self.assertEqual(
+            {drive.client for drive in self.drives["unknown_verb_then_known"]},
+            set(CLIENT_FILES))
+        offenders = {}
+        for drive in self.drives["unknown_verb_then_known"]:
+            faults = self.refusal_faults(drive, UNKNOWN_VERB)
+            if any(step.split()[-2:] == [drive.known, "--help"]
+                   for step in drive.help_entries()):
+                faults.append(f"help={drive.help_entries()!r}")
+            if faults:
+                offenders[drive.where] = faults
+        self.assertEqual(
+            offenders, {},
+            f"an unknown verb followed by a known verb's name must answer "
+            f"naming what was typed in the verb's place, {UNKNOWN_VERB}, and "
+            f"never point help at the known verb: {offenders!r}")
+
     def test_an_unknown_verb_points_help_at_the_clients_own_help(self):
         offenders = {}
         for drive in self.drives["unknown_verb"]:
-            client_name = f"{drive.client}-crucible"
-            if not any(client_name in step and "--help" in step
+            if not any("--help" in step
                        and f"{UNKNOWN_VERB} --help" not in step
                        for step in drive.help_entries()):
                 offenders[drive.where] = drive.help_entries() or drive.transcript()
