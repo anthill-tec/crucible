@@ -126,7 +126,7 @@ async function setCycle(
   key: string,
   planId: number,
   cycleId: number,
-  status: "active" | "done",
+  status: "active" | "done" | "failed",
 ): Promise<void> {
   const res = await send(handle, "PATCH", `/api/v2/projects/${key}/plans/${planId}/cycles/${cycleId}`, {
     status,
@@ -290,12 +290,13 @@ describe("the idle badge names the bound cycle's place in its plan", () => {
     );
   });
 
-  test("the place holds whatever the bound cycle's status: once it is done and the next is active, the bound agent still reads `cycle 2/5`", async () => {
+  test("the place holds whatever the bound cycle's status: once it has failed and the next is active, the bound agent still reads `cycle 2/5`", async () => {
     const handle = boot();
     const board = await seedBoard(handle);
     await registerBound(handle, board.key, "green-badge", "GREEN", board.subjectCycleIds[1]!);
     await ingestPassingRun(handle, board.key, "green-badge");
-    await setCycle(handle, board.key, board.subjectPlanId, board.subjectCycleIds[1]!, "done");
+    // A failed cycle keeps its bindings (a done one frees them).
+    await setCycle(handle, board.key, board.subjectPlanId, board.subjectCycleIds[1]!, "failed");
     await setCycle(handle, board.key, board.subjectPlanId, board.subjectCycleIds[2]!, "active");
 
     const agent = await agentById(handle, board.key, "green-badge");

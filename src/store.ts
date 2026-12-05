@@ -3376,7 +3376,38 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
       );
     },
   },
+  {
+    description:
+      "agents: a binding stored before a finished cycle freed its agents is cleared — one to a cycle that is done, or whose plan is closed or aborted. A binding to a failed cycle of an open plan is kept; only the binding column is written",
+    apply(db) {
+      // A store missing any of the three tables holds no binding to clear;
+      // a missing table is created later in its CURRENT shape.
+      if (!FINISHED_BINDING_TABLES.every((table) => tableExists(db, table))) return;
+      // IDEMPOTENT by its own predicate: a cleared row no longer matches.
+      db.exec(`UPDATE agents SET bound_cycle_id = NULL WHERE ${BOUND_TO_A_FINISHED_CYCLE}`);
+    },
+    satisfiedBy(db) {
+      if (!FINISHED_BINDING_TABLES.every((table) => tableExists(db, table))) return true;
+      return (
+        db
+          .query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM agents WHERE ${BOUND_TO_A_FINISHED_CYCLE}`)
+          .get()!.n === 0
+      );
+    },
+  },
 ];
+
+/** The tables a binding to a finished cycle is read across. */
+const FINISHED_BINDING_TABLES = ["agents", "plan_cycles", "plans"] as const;
+
+/**
+ * An `agents` row bound to a cycle that is done, or whose plan is closed or
+ * aborted: the bindings a finished cycle frees as it finishes.
+ */
+const BOUND_TO_A_FINISHED_CYCLE = `bound_cycle_id IS NOT NULL AND EXISTS (
+  SELECT 1 FROM plan_cycles AS c JOIN plans AS p ON p.plan_id = c.plan_id
+   WHERE c.project_key = agents.project_key AND c.cycle_id = agents.bound_cycle_id
+     AND (c.status = 'done' OR p.status IN ('closed', 'aborted')))`;
 
 /** An `events` row the retired `playwright` codec filed. */
 const CODEC_RUN = "codec = 'playwright'";
@@ -7552,6 +7583,9 @@ export class Store {
          WHERE project_key = ? AND cycle_id = ?`,
       )
       .run(to, activatedAt, doneAt, activeMsAccumulated, projectKey, cycleId);
+    // A cycle that becomes done frees every agent bound to it. A failed or
+    // skipped cycle keeps its bindings until its plan is closed or aborted.
+    if (to === "done") this.clearBindingsTo(projectKey, [cycleId]);
     const skip: CycleChange | undefined =
       to === "skipped" && change !== undefined ? { ...change, kind: "skip" } : undefined;
     if (skip !== undefined) this.recordCycleChange(projectKey, cycleId, skip);
@@ -7875,6 +7909,10 @@ export class Store {
           )
           .run(planId, projectKey, merge.acceptedFailingGateReason);
       }
+      this.clearBindingsTo(
+        projectKey,
+        cycleRows.map((cycle) => cycle.cycle_id),
+      );
       return boundary;
     });
     const boundary = close();
@@ -7886,6 +7924,22 @@ export class Store {
       closed_at: closedAt,
       ...boundary,
     });
+  }
+
+  /**
+   * Unbind every agent of the project bound to one of `cycleIds`. Only the
+   * binding column is written: registration, role and last-seen are untouched.
+   */
+  private clearBindingsTo(projectKey: string, cycleIds: readonly number[]): void {
+    if (cycleIds.length === 0) return;
+    const placeholders = cycleIds.map(() => "?").join(", ");
+    const result = this.db
+      .query(
+        `UPDATE agents SET bound_cycle_id = NULL
+         WHERE project_key = ? AND bound_cycle_id IN (${placeholders})`,
+      )
+      .run(projectKey, ...cycleIds);
+    if (result.changes > 0) this.emit("agents", projectKey);
   }
 
   /**
@@ -7938,6 +7992,10 @@ export class Store {
          WHERE plan_id = ?`,
       )
       .run(record.reason, record.cause, record.specRef, planId);
+    this.clearBindingsTo(
+      projectKey,
+      this.listCycleRows(projectKey, planId).map((cycle) => cycle.cycle_id),
+    );
     this.emit("events", projectKey);
     return this.toPlan({
       ...row,
@@ -9138,7 +9196,10 @@ export class Store {
       agent.projectKey,
     );
     const silence = now - agent.lastSeen;
-    if (silence >= pruneAfterMs) return "pruned";
+    // An orchestrator is never pruned for silence: it stays registered until
+    // it unregisters, and past the prune window it reads tombstoned. Both lazy
+    // prune sites (getAgent, listAgents) delete only on "pruned".
+    if (silence >= pruneAfterMs && agent.role !== "ORCHESTRATOR") return "pruned";
     if (silence >= tombstoneAfterMs) return "tombstoned";
     if (silence >= staleAfterMs) return "stale";
     return "online";

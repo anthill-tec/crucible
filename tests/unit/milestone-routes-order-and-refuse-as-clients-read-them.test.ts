@@ -2,10 +2,10 @@
 // milestone history is served newest first, each record stamped with the
 // millisecond it was taken and an `evt-<ms>-<seq>` id whose sequence grows
 // numerically (a client that orders by these is tested against their real
-// shape); and a `cr-merged` post from an agent still bound to the done cycle of
-// its now-closed plan is refused with the stale-binding wording a client
-// relays, recording nothing, while the same post from the agent re-registered
-// unbound records the marker with its merge commit.
+// shape); and a `cr-merged` post from an agent that was bound to the done
+// cycle of its now-closed plan records the marker with its merge commit —
+// finishing the cycle freed the binding, so no re-registration is needed —
+// as does the same post from the agent re-registered unbound.
 //
 // Routes pinned:
 //   POST  /api/v2/milestones                                  — record a milestone
@@ -16,8 +16,8 @@
 //
 // Server rules pinned: `Store#listMilestonesByType`'s order (timestamp DESC,
 // insertion DESC), `Store#nextEventId`'s `evt-<ms>-<seq>`, and
-// `resolveIngestAttach`'s stale-binding refusal on the milestones route
-// (src/v2.ts).
+// `resolveIngestAttach` on the milestones route for a poster whose cycle has
+// finished (src/v2.ts).
 //
 // The clock is frozen with bun:test's `setSystemTime`, which the in-process
 // server reads too, so a timestamp and a same-millisecond tie are exact rather
@@ -145,11 +145,11 @@ describe("GET …/milestones?type= lists a CR's gate history as the clients orde
   });
 });
 
-describe("POST /api/v2/milestones — a cr-merged post from a stale binding", () => {
+describe("POST /api/v2/milestones — a cr-merged post from the poster bound to the closed plan's done cycle", () => {
   /**
    * The CR's plan filed, its one cycle activated, `poster` registered bound to
    * that cycle, then the cycle completed and the plan closed with its merge
-   * commit: the poster's binding now names a done cycle of a closed plan.
+   * commit: the poster was bound to a cycle that is now done, in a closed plan.
    */
   async function closedPlanWithABoundPoster(h: BoardHandle, poster: string): Promise<{ key: string; cycleId: number }> {
     const key = await newProject(h, `milestone-stale-${poster}`);
@@ -193,26 +193,25 @@ describe("POST /api/v2/milestones — a cr-merged post from a stale binding", ()
     });
   }
 
-  test("is refused 409 with the stale-binding wording naming the bound cycle and its closed plan, and records no cr-merged marker", async () => {
+  test("records exactly one cr-merged marker carrying the merge commit, with no re-registration", async () => {
     handle = bootInProcess();
-    const poster = "stale-merge-poster";
-    const { key, cycleId } = await closedPlanWithABoundPoster(handle, poster);
+    const poster = "bound-merge-poster";
+    const { key } = await closedPlanWithABoundPoster(handle, poster);
 
-    const refused = await postCrMerged(handle, key, poster);
-    expect(refused.status).toBe(409);
-    expect(refused.body.ok).toBe(false);
-    expect(refused.body.error).toBe(
-      `bound cycle ${cycleId} is in closed plan ${MERGED_CR} — ingest refused, run NOT stored`,
-    );
-    expect(refused.body.event).toBeUndefined();
-    expect(await milestonesOfType(handle, key, "cr-merged")).toEqual([]);
+    const recorded = await postCrMerged(handle, key, poster);
+    expect(recorded.status, JSON.stringify(recorded.body)).toBe(201);
+    expect(recorded.body.ok).toBe(true);
+    const markers = await milestonesOfType(handle, key, "cr-merged");
+    expect(markers.length).toBe(1);
+    expect(markers[0]!.id).toBe(recorded.body.event as string);
+    expect(markers[0]!.label).toBe(MERGED_CR);
+    expect(markers[0]!.commit).toBe(MERGE_SHA);
   });
 
   test("once the poster is unregistered and registered again unbound, the same post records exactly one cr-merged marker carrying the merge commit", async () => {
     handle = bootInProcess();
     const poster = "remedied-merge-poster";
     const { key } = await closedPlanWithABoundPoster(handle, poster);
-    expect((await postCrMerged(handle, key, poster)).status).toBe(409);
 
     const gone = await postJson(handle, "/api/v2/agents/unregister", { projectKey: key, agentId: poster });
     expect(gone.status, JSON.stringify(gone.body)).toBe(200);

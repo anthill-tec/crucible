@@ -1,6 +1,6 @@
 # CR-CRU-294 — an orchestrator stays registered and closes its own CR
 
-**Status:** PENDING · filed 2026-12-05 on the user's rulings (gap analysis
+**Status:** COMPLETED (shipped 2026-12-05 on develop) · filed 2026-12-05 on the user's rulings (gap analysis
 `test-reports/work/reports/gaps-20261204-report.md` §4 and §5; probe `test-reports/work/scratch/cr294_binding_probe.py`,
 rows `test-reports/work/reports/cr294-probe.jsonl`)
 **Type:** fix
@@ -45,6 +45,8 @@ The orchestrator drove a real throwaway board through what it does in every CR:
 
 - When a cycle becomes done, or its plan is closed (or aborted), the board clears every agent's binding to that
   cycle. Each agent's registration, role and liveness are otherwise untouched.
+- A cycle that **fails** while its plan stays open keeps its agents' bindings, so its work cannot silently land
+  elsewhere. Closing the plan frees them. *(Amended before GREEN, 2026-12-05, user ruling.)*
 - The stale-binding refusal for a still-bound agent is unchanged where it can still occur, for example a binding to
   a cycle that was skipped. The refusal is not weakened. The binding simply no longer outlives the cycle.
 - `cr-close` (the plan PATCH, then the `cr-merged` milestone) succeeds for an orchestrator that was bound to the
@@ -70,6 +72,9 @@ The orchestrator drove a real throwaway board through what it does in every CR:
 - **AC4:** the client's `cr-merged-not-recorded` remedy names no unregister or register step.
 - **AC5:** the stale-binding refusal still refuses a run bound to a cycle that is no longer active and was not
   finished by done, close or abort (if such a state exists). The tests test the behaviour, not a pinned message.
+- **AC6 (amended after VERIFY, 2026-12-05, user ruling):** on upgrade, the board clears bindings that it stored
+  before this change to a cycle that is done, or whose plan is closed or aborted. A binding to a failed cycle of an
+  open plan is kept.
 
 ## Non-goals
 
@@ -80,3 +85,34 @@ The orchestrator drove a real throwaway board through what it does in every CR:
 ## Estimated size
 
 3 points.
+
+## Close-out (2026-12-05)
+
+Plan 306.
+
+- **Gap analysis:** done by the orchestrator on a real throwaway board
+  (`test-reports/work/scratch/cr294_binding_probe.py`). It confirmed both gaps:
+  - the gate's binding makes the board refuse the orchestrator's `cr-merged` after `cycle-done` or the plan close,
+    and only unregister then register clears it;
+  - an agent silent past `t3_ms` (default 1 h) is pruned and its next verb is refused.
+
+  The user ruled R1 (a) and R2 (a).
+- **Cycle 1156, board:**
+  - RED `ce180b0`. The user ruled that a failed cycle keeps its bindings (`6595efc7`).
+  - GREEN stopped on one unmigrated test; the orchestrator ruled it be moved to a failed cycle.
+  - GREEN2 committed `cd747146`, `d3afe663` and `21b1b633`.
+- **Cycle 1157, client:**
+  - RED `fda9a92f`: the orchestrator's whole sequence on a real board, proven to fail on the pre-1156 board.
+  - GREEN `9f995334` and `457e073a`: the close's remedy is to post the marker again.
+- **Cycle 1158, VERIFY:** APPROVE. The gap probe stored the milestone with no unregister, and the orchestrator
+  survived the prune window. The user picked S1, S2, N1, N3 and N4. AC6 was added after VERIFY (`7a408b03`).
+- **Cycle 1159, FIX:**
+  - FIX and FIX2 stopped on the version-25 pins in the playwright-codec migration test. The orchestrator ruled they
+    compare to `SCHEMA_VERSION`, and the test that only pinned a version was deleted.
+  - FIX3 committed `a33860a5`, `6a14e649` and `d66861e2`: the event and unregister tests, and the upgrade
+    migration that clears bindings to finished cycles.
+- **Pre-merge gate (cycle 1159):** 17,883 passed and 0 failed, in 29m55s (bun 5,485, python unit 4,560, python
+  integration 7,838).
+- **Noted, not changed:**
+  - the settings label "removed after 1h" is now wrong for orchestrators (N2; the liveness display is a non-goal);
+  - an orchestrator that never unregisters, such as a crashed session, now stays on the board as tombstoned.

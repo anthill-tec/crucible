@@ -426,6 +426,18 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Fixed
 
+- **An orchestrator stays registered and closes its own CR.** `cr-close` closed the plan and then had its
+  `cr-merged` milestone refused 409 ("bound cycle … is done" or "… is in closed plan …"), because the
+  pre-merge gate's heartbeat had bound the orchestrator to the cycle it gated. A cycle that becomes done, and
+  every cycle of a plan that is closed or aborted, now frees every agent bound to it, so `cr-close` completes
+  with no unregister and register in between; on upgrade, the board clears the bindings it already held to such
+  cycles. Only the binding is cleared: each agent's registration, role and
+  liveness are unchanged. A cycle that fails while its plan stays open keeps its bindings, and a run from an
+  agent still bound to it is refused as before. An agent registered as `ORCHESTRATOR` is also no longer
+  deleted for silence: past the project's prune window it reads tombstoned but stays registered until it
+  unregisters, so its next verb succeeds. Every other role is pruned as before. When the board still refuses the
+  marker, the close's remedy no longer asks for a re-registration: it names only the `milestone --type cr-merged`
+  step that posts the marker again.
 - **An eda run with an agent the board has not seen now streams and leaves no agent row behind.** eda's `test`,
   `unit`, `module`, `integration`, `e2e`, `regression`, `bdd` and `pre-merge-gate` lost their live stream with a
   new `--agent`: the board refused to open the run, which fell back to a single-shot ingest with the

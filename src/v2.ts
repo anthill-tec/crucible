@@ -1224,8 +1224,9 @@ function validateCycleRef(
  *    STAMP it into the stored context (the client sends no resolved cycle);
  *  - BOUND, explicit id equal to the binding → belt-and-braces, accepted;
  *  - BOUND, explicit id differing → 409 naming BOTH ids, nothing stored;
- *  - BOUND but the cycle is no longer active (done / plan closed) → 409,
- *    nothing stored — a stale binding never spills into a sibling cycle;
+ *  - BOUND by a binding that outlived its cycle (one that failed in an open
+ *    plan, or a row stored before the upgrade) → 409, nothing stored — a
+ *    stale binding never spills into a sibling cycle;
  *  - UNBOUND (or unknown poster) → behavior unchanged: §S7 explicit-context
  *    validation where the surface already ran it (`validateUnbound: true` —
  *    the run routes), verbatim pass-through otherwise (gates).
