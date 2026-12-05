@@ -403,16 +403,20 @@ GATE_SCOPE_HELP = (
     f"files only, `**/*.md` every markdown file. "
     f"The envelope and milestone state the answer as "
     f"`{GATE_SCOPE_SELECTION_FIELD}`. Refused before anything runs beside "
-    f"--suites or --release, with no {GATE_SCOPE_TABLE} table, with an "
-    f"invalid one, with a map naming a suite the project does not declare, "
-    f"and on a board that does not state that it records a gate's scope. "
-    f"A stack whose build knows its dependency graph (rust's crates) needs "
-    f"no table: each suite runs narrowed to the units the change reaches, "
-    f"and a changed path no unit holds runs the full gate unless `ignore` "
-    f"matches it. Without it the "
-    f"gate runs in full, stating what it would select as "
-    f"`{GATE_WOULD_SCOPE_FIELD}` when the project declares the map or its "
-    f"graph can scope.")
+    f"--suites or --release, with an invalid {GATE_SCOPE_TABLE} table, with "
+    f"a map naming a suite the project does not declare, on a board that "
+    f"does not state that it records a gate's scope, and, on a stack whose "
+    f"build knows no dependency graph, with no table. "
+    f"On a stack whose build knows its dependency graph (rust crates, Maven "
+    f"modules, go packages), no table is needed: each suite runs narrowed to "
+    f"the units the change reaches and the units depending on them, and a "
+    f"changed path no unit holds runs the full gate unless `ignore` matches "
+    f"it. The graph cannot see a test that spawns another unit's binary, "
+    f"fixtures read across units, `build.rs`, `go:embed`, Maven resources, "
+    f"or config and CI files, so `full` globs in {GATE_SCOPE_TABLE} cover "
+    f"them. Without {GATE_SCOPE_FLAG} the gate runs in full, stating what it "
+    f"would select as `{GATE_WOULD_SCOPE_FIELD}` when the project declares "
+    f"the table.")
 
 #: This invocation's scope answer: `field` (the envelope and milestone field
 #: it is stated under), `statement` (the answer) and `selected` (the suites a
