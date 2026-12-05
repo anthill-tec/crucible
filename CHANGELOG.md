@@ -529,6 +529,11 @@ Releases before 0.3.0 are described only on GitHub Releases.
   seven clients: the bun, python and rust wording, which those three print unchanged. mvn's and arduino's help
   now says `status` is read-only and `plans` is its alias, and go's and eda's now names the route
   (`GET …/plans?status=open`). What the verb does is unchanged.
+- **bun's `auto-ingest` with no report now answers in its envelope.** When `junit.xml` is absent it printed only
+  a line on stderr and exited 1 with nothing on stdout, so an agent reading stdout saw no failure. It now prints
+  one `ok:false` envelope, as python's and arduino's `auto-ingest` do: a `no-test-reports` warning naming the
+  report it looked for, and `help[]` with the next step. The stderr line stays, it still exits 1, and nothing is
+  posted to the board.
 
 ### Stack declaration changes
 
