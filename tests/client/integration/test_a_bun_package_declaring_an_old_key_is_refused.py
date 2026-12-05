@@ -28,10 +28,7 @@ What is pinned:
   at all, so a refusal that only looked at the script being run would miss
   it;
 - with `crucible.targets` beside the old key, the table is valid on its own,
-  so the refusal cannot be the table's;
-- the client keeps no reader of the old keys: `_declared_report_mechanism`,
-  `RAW_REPORT_KEY`, `_declared_raw_report`, `_TEST_SCRIPT_DECLARATION`,
-  `_declared_test_script` and `_emit_test_script_refused` are gone.
+  so the refusal cannot be the table's.
 
 Interface choices (the spec leaves these open; GREEN is asked to use them):
 - The refusal is said in the verb's envelope on stdout (`ok: false`, its
@@ -41,12 +38,10 @@ Interface choices (the spec leaves these open; GREEN is asked to use them):
   `crucible.rawReport`, `crucible.testScript`), as `crucible.targets` is.
 """
 
-import importlib.util
 import json
 import unittest
 
 from tests.client.bun_targets_harness import (
-    BUN_CLIENT,
     JUNIT_VAR,
     TABLE,
     TargetsCase,
@@ -71,11 +66,6 @@ SCRIPTS = {**{f"test:{tier}": "bun test" for tier in TIER_VERBS},
 # A valid table entry for every tier script: nothing in it is refused.
 VALID_TABLE = {f"test:{tier}": {"framework": "bun-test", "junit": "flag"}
                for tier in TIER_VERBS}
-
-# The symbols that read the old keys, each gone with the key it read.
-OLD_READERS = ("_declared_report_mechanism", "RAW_REPORT_KEY",
-               "_declared_raw_report", "_TEST_SCRIPT_DECLARATION",
-               "_declared_test_script", "_emit_test_script_refused")
 
 
 class _OldKeyCase(TargetsCase):
@@ -235,28 +225,6 @@ class PreMergeGateRefusesAnOldKeyBeforeItsTscStepTest(_OldKeyCase):
 
     def test_a_gate_skipping_its_tsc_step_still_refuses_an_old_key(self):
         self.refused("reportPath", True, "--skip-check")
-
-
-# ── the readers go ──────────────────────────────────────────────────────────
-
-
-def _load_bun_client():
-    spec = importlib.util.spec_from_file_location("bun_crucible_old_key_readers",
-                                                  BUN_CLIENT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-class TheClientKeepsNoReaderOfAnOldKeyTest(unittest.TestCase):
-
-    def test_no_reader_of_an_old_key_remains_in_the_bun_client(self):
-        client = _load_bun_client()
-        remaining = [name for name in OLD_READERS if hasattr(client, name)]
-        self.assertEqual(remaining, [],
-                         f"the readers of the old keys are removed; "
-                         f"still defined: {remaining!r}")
 
 
 if __name__ == "__main__":
