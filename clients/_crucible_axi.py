@@ -999,6 +999,39 @@ def emit_axi(verb, ok, result_fields, context, warnings, legacy_line=None,
         write_to_pipe("stderr", legacy_line + "\n")
 
 
+class UsageParser(argparse.ArgumentParser):
+    """A client's parser: a usage error answers with one `ok:false` envelope
+    on stdout, naming the verb (or what was typed for an unknown verb), with
+    argparse's cause as `error` and the `--help` to read in `help[]`, then
+    argparse's own usage text on stderr and exit 2. Nothing runs, and the
+    context holds only what is known without a request. Subparsers inherit
+    the class; `--help` is argparse's, unchanged."""
+
+    _verbs = None
+
+    def add_subparsers(self, **kwargs):
+        action = super().add_subparsers(**kwargs)
+        self._verbs = action.choices
+        return action
+
+    def error(self, message):
+        if self._verbs is None:
+            verb = self.prog.rsplit(" ", 1)[-1]
+            step = f"{self.prog} --help"
+        else:
+            # The top-level parser reports a verb's unrecognized arguments,
+            # so the verb is recovered from the command line it was given.
+            typed = sys.argv[1:]
+            words = [t for t in typed if not t.startswith("-")]
+            verb = next((t for t in typed if t in self._verbs),
+                        (words or typed or [self.prog])[0])
+            step = (f"{self.prog} {verb} --help" if verb in self._verbs
+                    else f"{self.prog} --help")
+        context = {k: v for k, v in axi_context(None).items() if v is not None}
+        emit_axi(verb, False, {"error": message, "help": [step]}, context, [])
+        super().error(message)
+
+
 def write_to_pipe(name, text):
     """\u00a7S3 \u2014 write `text` to `sys.<name>` ("stdout" or
     "stderr") and flush it NOW, so a reader that has already gone (`| head`)

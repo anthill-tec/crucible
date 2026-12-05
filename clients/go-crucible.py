@@ -92,8 +92,7 @@ Examples:
 """
 
 # pi-lens-ignore: I001 — pi-lens lints with its own ruff configuration, which sets no target version, so ruff files `tomllib` as third-party whatever the declared floor
-import argparse  # noqa: I001
-import collections
+import collections  # noqa: I001
 import importlib.util
 import json
 import os
@@ -2180,7 +2179,7 @@ def _add_plan_verbs(sub):
 
 
 def main():
-    p = argparse.ArgumentParser(prog="go-crucible", description=_CLI_DESCRIPTION)
+    p = _axi().UsageParser(prog="go-crucible", description=_CLI_DESCRIPTION)
     # The subcommand is OPTIONAL: a bare invocation falls through to the live
     # dashboard, never argparse's required-subcommand error.
     sub = p.add_subparsers(dest="cmd", required=False)

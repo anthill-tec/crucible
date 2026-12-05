@@ -2032,7 +2032,7 @@ _CLI_DESCRIPTION = (
 
 
 def main():
-    common = argparse.ArgumentParser(add_help=False)
+    common = _axi().UsageParser(add_help=False)
     common.add_argument("--agent",
                         help="Agent id — a free-form identifier. Nothing derives one: "
                              "there is no filename default and no env fallback, so any "
@@ -2042,7 +2042,7 @@ def main():
     common.add_argument("--project-dir",
                         help="subproject dir with .env + tests/native "
                              "(default: $ARDUINO_CRUCIBLE_PROJECT_DIR or CWD)")
-    p = argparse.ArgumentParser(
+    p = _axi().UsageParser(
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter)
     # §S14 — subcommand is OPTIONAL: a bare invocation falls through to the
