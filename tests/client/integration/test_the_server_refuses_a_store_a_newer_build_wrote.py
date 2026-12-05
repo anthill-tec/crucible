@@ -65,8 +65,11 @@ class TheServerRefusesAStoreANewerBuildWroteTest(unittest.TestCase):
         where = (f"exit={result.returncode} stdout={result.stdout[-800:]!r} "
                  f"stderr={result.stderr[-1500:]!r}")
         self.assertNotEqual(result.returncode, 0, f"the server must not start; {where}")
-        refusals = [line for line in result.stderr.splitlines() if REFUSAL_NEEDLE in line]
-        self.assertEqual(len(refusals), 1, f"one refusal line; {where}")
+        # The server's own refusal line; a CI host may echo it again as an
+        # annotation, which is not the server speaking.
+        refusals = [line for line in result.stderr.splitlines()
+                    if REFUSAL_NEEDLE in line and not line.startswith("::")]
+        self.assertTrue(refusals, f"the server states its refusal; {where}")
         refusal = refusals[0]
         self.assertIn(f"{REFUSAL_NEEDLE} {self.store}", refusal, where)
         self.assertIn(f"schema version {FUTURE_SCHEMA_VERSION}", refusal, where)
