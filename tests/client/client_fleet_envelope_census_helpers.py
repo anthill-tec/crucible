@@ -677,6 +677,20 @@ def _dummy_value_for(action):
 _BOOLEAN_ACTION_TYPES = (argparse._StoreTrueAction, argparse._StoreFalseAction)
 
 
+def _takes_placeholder_positional(action):
+    """True for a positional `build_argv` fills with a placeholder: every
+    positional but an `argparse.REMAINDER` passthrough, which stays empty."""
+    return not action.option_strings and action.nargs != argparse.REMAINDER
+
+
+def placeholder_positional_count(subparser):
+    """How many placeholder positionals `build_argv` appends at the END of
+    the argv it builds for `subparser` -- what a caller strips to keep only
+    the options."""
+    return sum(1 for action in subparser._actions
+               if _takes_placeholder_positional(action))
+
+
 def build_argv(verb_name, subparser, project_dir):
     """The closest-to-normal-operation argv for `verb_name`: every REQUIRED
     option filled (plus `--agent` even where the CLI itself does not
@@ -685,14 +699,22 @@ def build_argv(verb_name, subparser, project_dir):
     verb's OWN logic), `--project-dir` pointed at the fixture, and every
     positional in its declared order. Boolean flags are NEVER forced on --
     left at their argparse default, which is the normal/unadorned
-    invocation of the verb."""
+    invocation of the verb.
+
+    An `argparse.REMAINDER` positional (a passthrough such as `-- ARGS`) is
+    optional by construction and is left EMPTY: a placeholder in that slot is
+    an argument the verb never asked for, and a verb that rightly refuses it
+    as a usage error would be counted bare because of this builder, not
+    because of the verb."""
     argv = [verb_name]
     positionals = []
     for action in subparser._actions:
         if isinstance(action, argparse._HelpAction):
             continue
-        if not action.option_strings:
+        if _takes_placeholder_positional(action):
             positionals.append(_dummy_value_for(action))
+            continue
+        if not action.option_strings:
             continue
         if isinstance(action, _BOOLEAN_ACTION_TYPES):
             continue

@@ -86,6 +86,7 @@ from tests.client.client_fleet_envelope_census_helpers import (
     build_argv,
     classify_envelope,
     drive_verb,
+    placeholder_positional_count,
 )
 from tests.client.every_cycle_help_line_describes_its_own_verb_helpers import (
     TIERS,
@@ -471,8 +472,7 @@ class EveryFilingVerbNamesItsEventsTest(unittest.TestCase):
             _answer_go_tier_lists(bin_dir, outcome)
         subparser = _filing_verbs(client_key)[verb]
         census = build_argv(verb, subparser, project_dir)[1:]
-        positionals = sum(1 for a in subparser._actions if not a.option_strings)
-        census = census[:len(census) - positionals]
+        census = census[:len(census) - placeholder_positional_count(subparser)]
         census[census.index("--agent") + 1] = agent_id
         extra = []
         if _accepts(subparser, "--min-free-g"):

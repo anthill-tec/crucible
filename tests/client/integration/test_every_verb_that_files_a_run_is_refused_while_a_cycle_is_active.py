@@ -48,6 +48,7 @@ from tests.client.client_fleet_envelope_census_helpers import (
     build_argv,
     classify_envelope,
     drive_verb,
+    placeholder_positional_count,
 )
 from tests.client.every_verb_that_files_a_run_is_refused_while_a_cycle_is_active_helpers import (
     _PYTHON_WRAPPER,
@@ -140,12 +141,10 @@ class EveryVerbThatFilesARunIsRefusedTest(unittest.TestCase):
         (project_dir / ".env").write_text("".join(env_lines))
         seeded = _seed(client_key, verb, project_dir)
         subparser = _filing_verbs(client_key)[verb]
-        # The census argv without its trailing positionals (bun's tier
-        # passthrough, which takes nothing here), and with this agent in place
-        # of its placeholder.
+        # The census argv without its trailing placeholder positionals, and
+        # with this agent in place of its placeholder.
         census = build_argv(verb, subparser, project_dir)[1:]
-        positionals = sum(1 for a in subparser._actions if not a.option_strings)
-        census = census[:len(census) - positionals]
+        census = census[:len(census) - placeholder_positional_count(subparser)]
         census[census.index("--agent") + 1] = agent_id
         argv = [verb] + seeded + list(extra_argv) + census
         result = drive_verb(

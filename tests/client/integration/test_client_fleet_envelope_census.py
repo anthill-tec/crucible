@@ -281,100 +281,6 @@ class EnvelopeCensusTest(unittest.TestCase):
     def setUpClass(cls):
         cls.census = _get_census()
 
-    def test_rust_nine_verbs_confirmed_enveloped(self):
-        """CR-CRU-058 §S3 re-point (this is the RED-cycle predecessor
-        test's inversion, not a new finding -- C1/C2's
-        `test_rust_nine_verbs_confirmed_envelope_less` pinned the nine
-        rust verbs the CR's Context table (hand-traced) named as bare:
-        `cmd_regression_ingest`/`_regression_ingest_run`,
-        `_workspace_regression_run` (via `cmd_workspace_regression`),
-        `cmd_pre_merge_gate`, `cmd_clippy`, `cmd_workspace_clippy` (via
-        `_clippy_workspace_gate`), `cmd_smoke_test`, `cmd_docker_up`,
-        `cmd_docker_down` and `cmd_docker_e2e_gate`. C3 GREEN-a gave every
-        one of them a shared-emitter `_emit_axi` call (confirmed by
-        reading each body: none end in a bare `print(...)` any more).
-        Never silently -- this re-point asserts the fix, and additionally
-        that rust's fleet-wide bare count is now exactly zero, so a future
-        regression that re-bares even ONE of these nine is caught even if
-        it happens to leave the other eight enveloped."""
-        expected_now_enveloped = {
-            "regression-ingest", "workspace-regression", "pre-merge-gate",
-            "clippy", "workspace-clippy", "smoke-test", "docker-up",
-            "docker-down", "docker-e2e-gate",
-        }
-        rust = self.census["rust"]
-        missing_from_enumeration = expected_now_enveloped - set(rust)
-        self.assertEqual(
-            missing_from_enumeration, set(),
-            f"the CR's nine named rust verbs must all still exist in "
-            f"rust's argparse: missing {missing_from_enumeration!r}")
-        still_bare = {v for v in expected_now_enveloped if not rust.get(v)}
-        self.assertEqual(
-            still_bare, set(),
-            f"the CR's nine rust verbs must all show ENVELOPED (a "
-            f"decodable 'axi:' with the right verb) after C3 GREEN-a's "
-            f"shared-emitter fix -- any verb here means it regressed back "
-            f"to bare: {still_bare!r}")
-        for verb in expected_now_enveloped:
-            axi = rust.get(verb)
-            self.assertEqual(
-                axi.get("verb"), verb,
-                f"rust's {verb!r} envelope must carry verb={verb!r}, got "
-                f"{axi.get('verb')!r}")
-        fleet_bare = {v for v, ok in rust.items() if not ok}
-        self.assertEqual(
-            fleet_bare, set(),
-            f"rust's fleet-wide envelope census must now be zero bare "
-            f"(CR-CRU-058 C3 GREEN-a: rust census 9 -> 0): {fleet_bare!r}")
-
-    def test_mvn_unit_module_compile_e2e_confirmed_enveloped(self):
-        """CR-CRU-058 §S1 re-point (this is the RED-cycle predecessor test's
-        inversion, not a new finding -- C1/C2's
-        `test_mvn_unit_module_compile_e2e_confirmed_envelope_less` pinned the
-        defect the gap-analysis found, and which the CR's own retracted
-        non-goal had put in scope: "mvn cmd_unit/cmd_module reaching a
-        print-only _ingest_parsed with no emitter in the chain". The full
-        delegation chain `cmd_unit`/`cmd_module` -> `_run_surefire_tier` ->
-        `_smart_ingest` -> `_ingest_junit_dir`/`_ingest_parsed` reached no
-        `_emit_axi` at any hop, and `cmd_compile`/`cmd_e2e` were two MORE,
-        undocumented instances of the identical gap (bare
-        `_ingest_compile(...)` / `_ingest_parsed(...)`+`_compile_fallback(...)`
-        prints).
-
-        C3 GREEN-b closed all four: each now reaches a real shared-emitter
-        `_emit_axi` call. This is a PERMANENT GUARD, never a skip -- it
-        asserts the specific envelope content (a decoded `axi` carrying the
-        right `verb`) so a future regression that re-bares even ONE of the
-        four is caught even if the other three stay enveloped, plus mvn's
-        fleet-wide bare count being exactly zero."""
-        mvn = self.census["mvn"]
-        expected_now_enveloped = ("unit", "module", "compile", "e2e")
-        missing_from_enumeration = {v for v in expected_now_enveloped
-                                    if v not in mvn}
-        self.assertEqual(
-            missing_from_enumeration, set(),
-            f"the four named mvn verbs must all still exist in mvn's "
-            f"argparse: missing {missing_from_enumeration!r}")
-        still_bare = {v for v in expected_now_enveloped if not mvn.get(v)}
-        self.assertEqual(
-            still_bare, set(),
-            f"mvn's unit/module/compile/e2e must all show ENVELOPED (a "
-            f"decodable 'axi:' with the right verb) after C3 GREEN-b's "
-            f"shared-emitter fix -- any verb here means it regressed back "
-            f"to a plain-print ingest helper with no _emit_axi: "
-            f"{still_bare!r}")
-        for verb in expected_now_enveloped:
-            axi = mvn[verb]
-            self.assertEqual(
-                axi.get("verb"), verb,
-                f"mvn's {verb!r} envelope must carry verb={verb!r}, got "
-                f"{axi.get('verb')!r}")
-        fleet_bare = {v for v, ok in mvn.items() if not ok}
-        self.assertEqual(
-            fleet_bare, set(),
-            f"mvn's fleet-wide envelope census must now be zero bare "
-            f"(CR-CRU-058 C3 GREEN-b): {fleet_bare!r}")
-
     def test_mvn_regression_stdout_is_now_one_clean_envelope_with_no_prose(self):
         """CR-CRU-058 §S3 re-point (this is the RED-cycle predecessor test's
         inversion, not a new finding -- C1/C2's
@@ -435,39 +341,6 @@ class EnvelopeCensusTest(unittest.TestCase):
         finally:
             shutil.rmtree(fake_bin_dir, ignore_errors=True)
 
-    def test_known_shared_verbs_confirmed_enveloped_fleet_wide(self):
-        """CR-CRU-054's THE_42 SHARED set delegates straight to
-        `_crucible_axi` (verified by that CR's own drift guard, which
-        confirms every one of these is a thin `_axi()....`/`.http_request(`
-        delegator in every client) -- each must show enveloped everywhere.
-
-        CR-CRU-058 C2 GREEN closed the two gaps this test used to carve
-        `milestone`/`cycle-activate`/`cycle-done`/`cr-close` out for: the
-        shared `cmd_milestone` now emits unconditionally (see
-        `test_milestone_confirmed_enveloped_fleet_wide`, below), and the
-        shared `open_plans` now emits an `ok=False` envelope on a
-        plans-GET failure instead of a bare `sys.exit` (see
-        `test_cycle_transition_and_cr_close_confirmed_ok_false_envelope_on_plans_get_failure`,
-        below). All four fold back into this positive guard's own list
-        rather than staying excluded from it; the two dedicated tests
-        additionally assert the SPECIFIC envelope content (verb/ok) those
-        fixes produce, on top of the bare "it's enveloped" check made
-        here."""
-        shared_verbs = [
-            "register", "unregister", "status", "plans", "gate-run",
-            "gate-report", "plan-file", "cycle-add", "checkpoint", "stop",
-            "abort", "milestone", "cycle-activate", "cycle-done", "cr-close",
-        ]
-        offenders = {}
-        for client, per_verb in self.census.items():
-            missing = [v for v in shared_verbs if v in per_verb and not per_verb[v]]
-            if missing:
-                offenders[client] = missing
-        self.assertEqual(
-            offenders, {},
-            f"every THE_42-SHARED verb must show enveloped in every client "
-            f"that defines it: {offenders!r}")
-
     def test_project_create_is_enumerated_and_answers_ok_in_all_six_clients(self):
         """`project-create` is a verb of every client, and its census drive --
         a scratch `--project-dir` with no `.env`, against a board double
@@ -488,35 +361,33 @@ class EnvelopeCensusTest(unittest.TestCase):
             f"project-create must emit an ok:true envelope, created:true, in "
             f"every client: {offenders!r}")
 
-    def test_fleet_wide_envelope_less_count_and_full_table(self):
-        """The primary deliverable (§S0 requirement 4): PRINT the complete
-        per-client verb -> envelope table and the fleet-wide envelope-less
-        count, so the next cycle's §S1 fix list is scoped from these real
-        numbers rather than the CR's original hand-traced guess of "nine
-        rust verbs". Asserts only that the census measured something --
-        every other assertion in this class already covers correctness;
-        this test's job is to REPORT."""
-        total_verbs = 0
-        total_bare = 0
-        lines = ["", "=" * 72,
-                 "CR-CRU-058 §S0 -- fleet-wide TOON-AXI envelope census",
-                 "=" * 72]
-        for client in sorted(self.census):
-            per_verb = self.census[client]
-            bare = sorted(v for v, ok in per_verb.items() if not ok)
-            total_verbs += len(per_verb)
-            total_bare += len(bare)
-            lines.append(f"\n{client} ({len(per_verb)} verbs, "
-                         f"{len(bare)} envelope-less):")
-            for verb in sorted(per_verb):
-                mark = "envelope" if per_verb[verb] else "BARE"
-                lines.append(f"  {verb:<20s} {mark}")
-        lines.append(f"\nFLEET TOTAL: {total_verbs} verbs measured, "
-                     f"{total_bare} envelope-less")
-        lines.append("=" * 72)
-        print("\n".join(lines))
-        self.assertGreater(
-            total_verbs, 0, "the census must have measured at least one verb")
+    def test_every_verb_of_every_client_answers_with_an_envelope_on_stdout(self):
+        """The fleet's envelope contract, measured as behaviour: every verb
+        each client's own parser declares, driven as the census drives it
+        (into a failure against an unreachable board), answers with a
+        decodable `axi:` envelope on stdout. A verb that answers with an exit
+        code and nothing machine-readable on stdout is named here, under its
+        client, whichever client and verb it is.
+
+        The census enumerates the verbs; this test holds no list of them. A
+        client whose enumeration came back empty is named too, so a broken
+        enumeration cannot pass as a clean fleet."""
+        self.assertTrue(self.census, "the census must have measured a client")
+        unmeasured = sorted(c for c, per_verb in self.census.items()
+                            if not per_verb)
+        self.assertEqual(
+            unmeasured, [],
+            f"these clients' parsers yielded no verb to drive, so the "
+            f"census measured nothing of them: {unmeasured!r}")
+        bare = {}
+        for client, per_verb in self.census.items():
+            missing = sorted(v for v, axi in per_verb.items() if not axi)
+            if missing:
+                bare[client] = missing
+        self.assertEqual(
+            bare, {},
+            f"every verb must answer with an envelope on stdout, its "
+            f"failures included; these answered with none: {bare!r}")
 
 
 # ── CR-CRU-064 §S5 -- the STARVED variant of the seven no-report sites ─────
@@ -2562,12 +2433,6 @@ class Cr075QueueFileAxiConformanceTest(unittest.TestCase):
             f"verb: {offenders!r}")
 
 
-# The go client declares its tiers by build tag (`//go:build <tier>` in a
-# `_test.go` file), so it offers the five declared tier verbs beside
-# `regression`, all through the shared tier registration.
-GO_DECLARED_TIER_VERBS = ("unit", "module", "integration", "e2e", "bdd")
-
-
 class TheGoClientOffersTheTierVerbsTest(unittest.TestCase):
     """The verb census records the go client's surface: the `unit`, `module`,
     `integration`, `e2e` and `bdd` verbs each enveloped, the gate's
@@ -2599,23 +2464,6 @@ class TheGoClientOffersTheTierVerbsTest(unittest.TestCase):
                 self.assertEqual(((axi or {}).get("verb"), (axi or {}).get("ok")),
                                  (verb, False), f"go {verb}: {axi!r}")
                 self.assertNotIn("Traceback", result.stderr, result.stderr[-600:])
-
-    def test_the_go_tier_verbs_each_emit_one_envelope_under_their_own_name(self):
-        go = self.census["go"]
-        for verb in GO_DECLARED_TIER_VERBS:
-            with self.subTest(verb=verb):
-                axi = go.get(verb)
-                self.assertIsNotNone(axi, f"go {verb}: enveloped in the census")
-                self.assertEqual((axi or {}).get("verb"), verb)
-
-    def test_the_go_gate_verbs_each_emit_one_envelope_under_their_own_name(self):
-        go = self.census["go"]
-        for verb in ("regression", "pre-merge-gate", "gate-run", "gate-respond",
-                     "gate-report", "milestone"):
-            with self.subTest(verb=verb):
-                axi = go.get(verb)
-                self.assertIsNotNone(axi, f"go {verb}: enveloped in the census")
-                self.assertEqual((axi or {}).get("verb"), verb)
 
 
 if __name__ == "__main__":
