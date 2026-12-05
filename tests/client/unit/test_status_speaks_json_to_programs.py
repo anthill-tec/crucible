@@ -274,10 +274,24 @@ class _BadFormatValueRefusedTests:
                     f"{self.CLIENT}/{verb}: an unrecognised --format value "
                     f"must be refused by ARGUMENT PARSING (exit 2); "
                     f"stdout={out!r} stderr={err!r}")
+                self.assertTrue(
+                    out.lstrip().startswith("axi:"),
+                    f"{self.CLIENT}/{verb}: a usage refusal answers with an "
+                    f"envelope on stdout; got {out!r}")
+                axi = self.decode_toon_axi(out)
                 self.assertEqual(
-                    out, "",
-                    f"{self.CLIENT}/{verb}: a usage refusal must write "
-                    f"nothing to stdout; got {out!r}")
+                    (axi.get("verb"), axi.get("ok")), (verb, False),
+                    f"{self.CLIENT}/{verb}: a usage refusal answers with one "
+                    f"ok:false envelope naming the verb; got {out!r}")
+                self.assertIn(
+                    "--format", str(axi.get("error") or ""),
+                    f"{self.CLIENT}/{verb}: the envelope's error names the "
+                    f"refused flag; got {axi!r}")
+                self.assertTrue(
+                    any(f"{verb} --help" in str(step)
+                        for step in axi.get("help") or []),
+                    f"{self.CLIENT}/{verb}: help[] names `{verb} --help`; "
+                    f"got {axi!r}")
                 lowered = err.lower()
                 self.assertIn(
                     "invalid choice", lowered,
