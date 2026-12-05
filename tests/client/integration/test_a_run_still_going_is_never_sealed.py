@@ -87,7 +87,6 @@ from tests.client.a_run_still_going_is_never_sealed_helpers import (
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
-AXI_MODULE_PATH = CLIENTS_DIR / "_crucible_axi.py"
 BUN_CLIENT_PATH = CLIENTS_DIR / "bun-crucible.py"
 
 GATES_PATH = "/api/v2/gates"

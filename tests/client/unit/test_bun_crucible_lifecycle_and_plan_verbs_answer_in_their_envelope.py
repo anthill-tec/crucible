@@ -66,17 +66,6 @@ def _open_plans_response(plans):
     return {"ok": True, "plans": plans}
 
 
-def _post_call_for_path(post_mock, path):
-    """The first recorded `_post(path, payload)` call matching `path`
-    exactly, or None."""
-    for call in post_mock.call_args_list:
-        args, kwargs = call
-        call_path = args[0] if args else kwargs.get("path")
-        if call_path == path:
-            return call
-    return None
-
-
 class _BaseEnvelopeTest(unittest.TestCase):
     """Shared tmp-project-dir + WORKFLOW_* env isolation."""
 

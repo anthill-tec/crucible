@@ -147,14 +147,6 @@ from tests.client.a_clients_board_is_its_projects_configuration_helpers import (
     UNREACHABLE_BOARD,
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-
-#: The table §S2 adds to the fleet's shipped declarations, its one key, and the
-#: table family whose DOCUMENTED shape the new one is held to.
-CLIENT_TABLE = "client"
-URL_KEY = "url"
-LIMITS_TABLE = "limits"
-
 
 VERBS = ("register", "unregister", "status", "queue")
 

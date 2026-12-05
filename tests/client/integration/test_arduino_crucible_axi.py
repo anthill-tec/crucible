@@ -82,12 +82,10 @@ from tests.client.client_fleet_envelope_census_helpers import (
 )
 from tests.client.live_run_harness import get_answering_health
 
-from tests.client import CLIENT_SOURCE_DIR, client_script
+from tests.client import client_script
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = client_script("arduino-crucible.py")
-SCRIPT_PATH_SOURCE = CLIENT_SOURCE_DIR / "arduino-crucible.py"
-AXI_MODULE_PATH = client_script("_crucible_axi.py")
 TOON_PATH = client_script("toon.py")
 
 PASS_NATIVE_JUNIT_XML = (
@@ -197,10 +195,6 @@ def _load_module(path, name):
 
 def _load_client_module():
     return _load_module(SCRIPT_PATH, "arduino_crucible_under_test_axi")
-
-
-def _load_axi_module():
-    return _load_module(AXI_MODULE_PATH, "crucible_axi_under_test_for_arduino")
 
 
 def _load_toon_module():

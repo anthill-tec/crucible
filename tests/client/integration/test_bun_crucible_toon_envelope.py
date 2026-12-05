@@ -225,20 +225,6 @@ def _plans_gets(get_mock):
     return [p for p in paths if "/plans" in p]
 
 
-def _post_call_for_path(post_mock, path):
-    """The first recorded `_post(path, payload)` call matching `path`
-    exactly, as a `unittest.mock.call` object, or None. Needed because
-    --agent ingest verbs also POST an agent-unregister cleanup call through
-    the SAME mocked `_post` seam -- the ingest POST is not necessarily the
-    only (or last) call recorded."""
-    for call in post_mock.call_args_list:
-        args, kwargs = call
-        call_path = args[0] if args else kwargs.get("path")
-        if call_path == path:
-            return call
-    return None
-
-
 class _BaseEnvelopeTest(unittest.TestCase):
     """Shared tmp-project-dir + WORKFLOW_* env isolation."""
 
