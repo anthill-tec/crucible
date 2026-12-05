@@ -2,7 +2,8 @@
 
 **Status:** PENDING · filed 2026-12-04 on the user's rulings (gap analysis
 `test-reports/work/reports/scoped-gate-gap-report.md`; design note
-`docs/research/DN-module-boundaries-and-scoped-testing.md`)
+`docs/research/DN-module-boundaries-and-scoped-testing.md`) · revised after gap analysis, 2026-12-05 (rulings R1(a),
+R2(a); `test-reports/work/reports/cr293-gap-report.md`)
 **Type:** feature
 **Priority:** medium
 **Depends on:** CR-CRU-292
@@ -26,38 +27,73 @@ measured. They keep CR-CRU-292's declared map. eda and arduino are deferred.
 
 The graph matures with the code, and whether to scope is still the orchestrator's choice (`--scope`).
 
+### Gap analysis (2026-12-05)
+
+The orchestrator ran real toolchains on scratch workspaces (`test-reports/work/reports/cr293-gap-report.md`). Each
+had three units, one depending on another:
+
+- **rust** (cargo 1.97.1, nextest 0.9.130): `-P unit -E 'rdeps(core-lib)'` selects the tests of `core-lib` and its
+  dependent, and not the third crate. The profile's default filter and `-E` intersect. `cargo metadata` maps a path
+  to its crate.
+- **Maven** (3.9.9): `-pl core -amd` runs `core` and its dependent, and not the third module.
+- **go** (1.27): `go list` gives the import graph, and a path maps to its package by directory.
+
+These stacks' build files already declare the units and their dependency edges, and the build enforces them. So no
+separate map is needed to find the affected tests. The graph sees only what the compiler checks, though: a test that
+spawns another unit's binary, `build.rs`, `go:embed`, Maven resources, and config or CI files are all invisible to
+it.
+
+### Rulings (user, 2026-12-05)
+
+- **R1 (a):** for rust, Maven and go, `--scope` scopes by the graph alone when the project declares no `[gate.scope]`
+  table. A declared map, when present, still selects the suites first, and supplies `full` and `ignore` globs for
+  couplings the graph cannot see.
+- **R2 (a):** a changed path the graph cannot place in any crate, module or package forces the full gate, unless
+  `[gate.scope]` `ignore` matches it. This is the same rule as CR-CRU-292's unmapped paths.
+
 ## Scope
 
 ### §S1 — derivation per stack
 
-With `--scope`, the rust, Maven and go clients narrow each selected suite of their own stack to the units the change
-affects:
+With `--scope`, the rust, Maven and go clients narrow their own stack's suites to the units the change affects.
+Which suites are narrowed depends on the declaration:
+
+- with no `[gate.scope]` table, every own-stack suite (R1), and CR-CRU-292's refusal of `--scope` without the table
+  no longer applies to these three stacks;
+- with a table, the suites it selects.
+
+The units, per stack:
 
 - **rust:** the crates owning the changed paths, and their reverse dependencies (`rdeps`), added to the suite's
   filterset;
 - **Maven:** the modules owning the changed paths, with `-amd`;
 - **go:** the packages owning the changed paths, and the packages that import them.
 
-**When there is nothing to narrow by:** a changed path that belongs to no crate, module or package (a workspace
-manifest, `Cargo.lock`, the root `pom.xml`, `go.mod` / `go.sum`) runs that suite whole, and the envelope says why.
+**When the graph cannot place a path:** a changed path that belongs to no crate, module or package forces the full
+gate, unless `ignore` matches it (R2). Examples are a workspace manifest, `Cargo.lock`, the root `pom.xml`, `go.mod`
+/ `go.sum`, a README, and CI files. The envelope names the path, as `unmapped`, with reason `unmapped`, as in
+CR-CRU-292. A `full` glob still wins.
 
 ### §S2 — stated, and reported on full gates
 
-- **On a scoped gate:** the envelope and milestone state, per narrowed suite, the units derived and the changed paths
-  that led to them.
+- **On a scoped gate:** the envelope's and milestone's `scopeSelection` gains `units`, which maps each narrowed suite
+  to its derived units, each naming the changed paths that led to it.
 - **On a full gate:** a full gate's `wouldScope` (CR-CRU-292) includes the derived units.
 
 ## Acceptance criteria
 
 - **AC1 — rust:** with `--scope`, a change in one crate runs the tests of that crate and of its reverse dependencies
-  only. A change to `Cargo.toml` at the workspace root or to `Cargo.lock` runs the suite whole.
+  only. A change to the workspace root `Cargo.toml` or to `Cargo.lock` runs the full gate.
 - **AC2 — Maven:** with `--scope`, a change in one module runs that module and its dependents (`-amd`) only. A change
-  to the root `pom.xml` runs the suite whole.
+  to the root `pom.xml` runs the full gate.
 - **AC3 — go:** with `--scope`, a change in one package runs that package and its importers only. A change to
-  `go.mod` or `go.sum` runs the suite whole.
+  `go.mod` or `go.sum` runs the full gate.
 - **AC4 — stated:** the envelope and milestone name the derived units and their reasons, and a full gate's
   `wouldScope` carries them.
 - **AC5 — full by default:** without `--scope`, nothing changes on any of the three stacks.
+- **AC7 — no map needed:** on each of the three stacks, `--scope` with no `[gate.scope]` table scopes by the graph
+  and is not refused. With a table, the table's suites are narrowed, and its `full` and `ignore` globs apply. A path
+  the graph cannot place forces the full gate unless `ignore` matches it.
 - **AC6 — real toolchains:** each derivation is proven against a real workspace (cargo and nextest, Maven, go)
   fixture, not only a fake.
 
