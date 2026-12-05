@@ -4,8 +4,9 @@ reaches -- by the reactor's own dependency graph, with or without a scope map.
 `pre-merge-gate --scope` measures the change (the merge base of `develop`, or
 the map's `base`, and `HEAD`, the working tree and untracked files git does not
 ignore), places each changed path in the module whose directory holds it, and
-narrows each suite it runs to those modules and every module that depends on
-them (maven's `-pl <modules> -amd`). With no `[gate.scope]` table it is not
+narrows each suite it runs to those modules, the modules they depend on (so
+the reactor builds offline), and every module that depends on them (maven's
+`-pl <modules> -am -amd`). With no `[gate.scope]` table it is not
 refused: every declared own-stack suite runs, narrowed. With a table, the
 suites the map selects run, narrowed, and the map's `full` and `ignore` globs
 still apply. A changed path no module owns (the root `pom.xml`, a README at the
@@ -84,6 +85,7 @@ WHOLE_REACTOR_TESTS = 6
 
 #: The changed paths the scenarios name.
 A_SOURCE = "a/src/main/java/live/a/A.java"
+B_SOURCE = "b/src/main/java/live/b/B.java"
 C_SOURCE = "c/src/main/java/live/c/C.java"
 C_IT = "c/src/test/java/live/c/CIT.java"
 A_ASSET = "a/assets/table.txt"
@@ -109,6 +111,7 @@ GITIGNORE = "".join(f"{line}\n" for line in (
 #: commit.
 CHANGES = {
     "a-source": {"edit": [A_SOURCE]},
+    "b-source": {"edit": [B_SOURCE]},
     "c-source": {"edit": [C_SOURCE]},
     "a-asset": {"edit": [A_ASSET]},
     "root-pom": {"edit": [ROOT_POM]},
@@ -514,6 +517,48 @@ class AScopedMavenGateWithNoMapRunsTheModulesItsChangeReachesTest(_RealScopedGat
              selection.get("base"), selection.get("changedPaths"),
              selection.get("unmapped")),
             ("scoped", None, "develop", 1, []), f"scopeSelection={selection!r}")
+
+
+# ── a change only in a module that depends on another ───────────────────────
+
+class AScopedMavenGateOverAChangeOnlyInADependentModuleBuildsWithItsUpstreamTest(
+        _RealScopedGate):
+    """`b` depends on `a`, which the suite's repository does not hold: a
+    change only in `b` builds `a` beside it in the reactor, offline, and runs
+    the tests of both, never `c`'s."""
+
+    DRIVES = {"b": ("b-source", None, True)}
+
+    def test_it_builds_offline_and_passes_scoped(self):
+        self.assertGatePassed("b", "scoped")
+
+    def test_it_runs_the_tests_of_the_changed_module_and_its_upstream_never_another(self):
+        self.assertEqual(self.modules_ran_by_tier("b"),
+                         {"unit": {"a", "b"}, "integration": {"a", "b"}},
+                         f"a change only in `b` runs `b`'s tests and those of `a`, "
+                         f"the module it depends on, never `c`'s; "
+                         f"runs={self.runs_filed('b')!r}; {_transcript(self.drives['b'])}")
+
+    def test_each_narrowed_suite_runs_every_test_class_of_its_kind_in_both_modules(self):
+        ran = {}
+        for run in self.runs_filed("b"):
+            if run["tests"]:
+                ran.setdefault(run["tier"], set()).update(
+                    test.split("#", 1)[0] for test in run["tests"])
+        self.assertEqual(ran, {"unit": {"live.a.ATest", "live.b.BTest"},
+                               "integration": {"live.a.AIT", "live.b.BIT"}},
+                         f"runs={self.runs_filed('b')!r}; {_transcript(self.drives['b'])}")
+
+    def test_the_selection_names_the_changed_module_with_its_changed_path(self):
+        units = self.units("b")
+        for suite in ("unit", "integration"):
+            with self.subTest(suite=suite):
+                modules = units.get(suite, {})
+                self.assertIn(B_SOURCE, modules.get("b", set()),
+                              f"`units.{suite}` names `b` with the path changed in "
+                              f"it; units={units!r}")
+                self.assertNotIn("c", modules,
+                                 f"`c` is reached by nothing; units={units!r}")
 
 
 # ── a path no module owns ───────────────────────────────────────────────────
