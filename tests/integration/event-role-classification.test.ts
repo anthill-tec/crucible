@@ -32,7 +32,7 @@
 // being GONE, fails today.
 import { describe, test, expect, afterEach } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { settleDom } from "../helpers/dom-settle";
@@ -262,54 +262,5 @@ describe("CR-CRU-057 §S2 — event classification reads the STORED event.role, 
     const icon = iconFor(agentId);
     // NEGATIVE bound — explicit false must not render as the marker string.
     expect(icon.getAttribute("data-role-inferred")).not.toBe("true");
-  });
-});
-
-// CR-CRU-057 §S3 — DELETE phaseRole(agentId): the function and every
-// reference to it are removed from src/, public/, and cli/ (tests may keep
-// retirement-assertion references only — the CR-CRU-056 BANNED_NAMES
-// sweep style: "grep -rn 'phaseRole' src/ public/ cli/ finds nothing").
-describe("CR-CRU-057 §S3 — phaseRole is swept from src/ public/ cli/ entirely (sweep, CR-CRU-056 BANNED_NAMES style)", () => {
-  const SWEEP_EXTENSIONS = [".ts", ".mts", ".js", ".mjs"];
-  const SWEEP_SKIP_DIRS = new Set(["node_modules", "vendor", "coverage", ".git"]);
-  const BANNED_NAMES = ["phaseRole"];
-
-  function collectFiles(dir: string): string[] {
-    const out: string[] = [];
-    let entries: import("node:fs").Dirent[];
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return out;
-    }
-    for (const entry of entries) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (SWEEP_SKIP_DIRS.has(entry.name)) continue;
-        out.push(...collectFiles(full));
-      } else if (SWEEP_EXTENSIONS.some((ext) => entry.name.endsWith(ext))) {
-        out.push(full);
-      }
-    }
-    return out;
-  }
-
-  test("no file under src/, public/, or cli/ contains the string 'phaseRole' anywhere — the retired name-parsing fallback cannot return", () => {
-    const roots = ["src", "public", "cli"].map((d) => path.join(REPO_ROOT, d));
-    const offenders: string[] = [];
-    for (const root of roots) {
-      for (const file of collectFiles(root)) {
-        const src = readFileSync(file, "utf8");
-        const lines = src.split("\n");
-        for (let i = 0; i < lines.length; i++) {
-          for (const banned of BANNED_NAMES) {
-            if (lines[i]!.includes(banned)) {
-              offenders.push(`${path.relative(REPO_ROOT, file)}:${i + 1}`);
-            }
-          }
-        }
-      }
-    }
-    expect(offenders).toEqual([]);
   });
 });

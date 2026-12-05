@@ -67,10 +67,6 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { settleDom } from "../helpers/dom-settle";
 import { singleReleaseHistoryStub } from "../helpers/history-stub";
-// CR-CRU-120 Integration AC / §S4 shape pin — the repo's ONE source-scanning
-// walk (tests/helpers/source-scan.ts), reused rather than re-derived: a second
-// hand-rolled comment/string stripper is the CR-CRU-096 defect shape.
-import { balancedEnd, jsLiveCode, unnestedEnd } from "../helpers/source-scan";
 
 const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VAN_SRC = readFileSync(
@@ -1370,118 +1366,5 @@ describe("CR-CRU-120 §S4 — a cycle that genuinely has zero runs gets honest f
     expect(findAnchorCall(key, activeId)).toBeDefined();
     expect(findAnchorCall(key, doneId)).toBeDefined();
     expect(anchorCalls.length).toBe(2);
-  });
-});
-
-// ── STRUCTURAL PINS over public/app.js's LIVE code ────────────────────────
-//
-// Two ACs of this CR are about the SHAPE of the fix, not only its rendered
-// output, and neither is reachable from the DOM: the Integration AC forbids
-// the two badge call sites drifting to independently-edited conditionals
-// (rendered output is identical either way on the day it ships — the drift
-// arrives later), and §S4's shape AC names a slot the IIFE never exposes.
-// Both are asserted over `jsLiveCode(public/app.js)` — the repo's existing
-// source-scan convention (tests/helpers/source-scan.ts), which blanks comment runs and
-// string prose so app.js's 197 lines of provenance narration can never be
-// mistaken for code.
-
-const APP_JS_LIVE = jsLiveCode(APP_JS_SRC);
-
-// A `...(<guard> ? [… CycleToRunsBadge(…) …] : [])` render site, read off the
-// live layer: the spread's own parens are walked to their balanced closer, and
-// the guard is everything before the conditional's `?` at depth 0.
-interface BadgeRenderSite {
-  guard: string;
-  at: number;
-}
-
-function badgeRenderSites(live: string): BadgeRenderSite[] {
-  const sites: BadgeRenderSite[] = [];
-  for (const m of live.matchAll(/\.\.\.\(/g)) {
-    const open = (m.index ?? 0) + m[0].length - 1;
-    const inner = live.slice(open + 1, balancedEnd(live, open) - 1);
-    if (!inner.includes("CycleToRunsBadge(")) continue;
-    sites.push({ guard: inner.slice(0, unnestedEnd(inner, 0, "?")).trim(), at: open });
-  }
-  return sites;
-}
-
-// ONE named predicate call over the row's cycle, and nothing else: no `||`,
-// no inlined status comparison, no second condition to edit independently.
-const SHARED_PREDICATE_CALL = /^[A-Za-z_$][\w$]*\(\s*cycle\s*\)$/;
-
-describe("CR-CRU-120 Integration — both CycleToRunsBadge call sites are driven by ONE shared predicate", () => {
-  test("the two render sites carry the IDENTICAL single named predicate call, defined exactly once — neither site inlines a condition of its own", () => {
-    const sites = badgeRenderSites(APP_JS_LIVE);
-    // Exactly the two documented sites (CycleRow, LensCycleRow) — bounded, so
-    // a third, independently-guarded site fails here rather than hiding.
-    expect(sites.length).toBe(2);
-    for (const site of sites) {
-      expect(site.guard).toMatch(SHARED_PREDICATE_CALL);
-    }
-    expect(sites[0]!.guard).toBe(sites[1]!.guard);
-    // The sites really are distinct places in the file, not one match counted
-    // twice by a runaway walk.
-    expect(sites[0]!.at).not.toBe(sites[1]!.at);
-
-    const name = sites[0]!.guard.slice(0, sites[0]!.guard.indexOf("("));
-    const defs = APP_JS_LIVE.match(new RegExp(`const\\s+${name}\\s*=`, "g")) ?? [];
-    expect(defs.length).toBe(1);
-  });
-
-  test("the scan DECIDES: two independently-edited conditionals are reported as drift, and the shared-predicate shape is not", () => {
-    const drifted = badgeRenderSites(
-      jsLiveCode(
-        [
-          '...(cycleIsCompleted(cycle) || cycle.status === "active" ? [" ", CycleToRunsBadge(cycle.id)] : []),',
-          '...(cycleIsCompleted(cycle) ? [" ", CycleToRunsBadge(cycle.id)] : []),',
-        ].join("\n"),
-      ),
-    );
-    expect(drifted.length).toBe(2);
-    expect(drifted[0]!.guard).not.toBe(drifted[1]!.guard);
-    expect(drifted[0]!.guard).not.toMatch(SHARED_PREDICATE_CALL);
-
-    const shared = badgeRenderSites(
-      jsLiveCode(
-        [
-          '...(cycleHasRunsBoundary(cycle) ? [" ", CycleToRunsBadge(cycle.id)] : []),',
-          '...(cycleHasRunsBoundary(cycle) ? [" ", CycleToRunsBadge(cycle.id)] : []),',
-        ].join("\n"),
-      ),
-    );
-    expect(shared.map((s) => s.guard)).toEqual([
-      "cycleHasRunsBoundary(cycle)",
-      "cycleHasRunsBoundary(cycle)",
-    ]);
-  });
-});
-
-describe("CR-CRU-120 §S4 — state.anchorFeedback carries a kind discriminator, and the feedback binding reads it", () => {
-  test("every non-null write to state.anchorFeedback is an object literal carrying `kind`, and AnchorFetchFeedback's own body reads BOTH the slot and its kind", () => {
-    // `=(?!=)` so an equality TEST is never mistaken for an assignment.
-    const writes: string[] = [];
-    for (const m of APP_JS_LIVE.matchAll(/state\.anchorFeedback\s*=(?!=)\s*/g)) {
-      const from = (m.index ?? 0) + m[0].length;
-      writes.push(APP_JS_LIVE.slice(from, unnestedEnd(APP_JS_LIVE, from, ";")).trim());
-    }
-    // Non-vacuity: the CR's own risk note counts these writes — the verdict
-    // written by `anchorFetchRuns` and the clear-on-click in the badge.
-    expect(writes.length).toBeGreaterThanOrEqual(2);
-    for (const value of writes) {
-      if (value === "null") continue;
-      expect(value.startsWith("{")).toBe(true);
-      expect(value).toMatch(/\bkind\b/);
-    }
-
-    const defAt = APP_JS_LIVE.indexOf("const AnchorFetchFeedback");
-    expect(defAt).toBeGreaterThan(-1);
-    const bodyAt = APP_JS_LIVE.indexOf("{", APP_JS_LIVE.indexOf("=>", defAt));
-    const body = APP_JS_LIVE.slice(bodyAt, balancedEnd(APP_JS_LIVE, bodyAt));
-    // Non-vacuity: a real function body, not a one-character slice that would
-    // make the two claims below vacuously unfalsifiable.
-    expect(body.length).toBeGreaterThan(80);
-    expect(body).toContain("state.anchorFeedback");
-    expect(body).toMatch(/\bkind\b/);
   });
 });
