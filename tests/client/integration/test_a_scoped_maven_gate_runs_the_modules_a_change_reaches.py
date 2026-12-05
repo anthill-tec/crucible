@@ -4,9 +4,10 @@ reaches -- by the reactor's own dependency graph, with or without a scope map.
 `pre-merge-gate --scope` measures the change (the merge base of `develop`, or
 the map's `base`, and `HEAD`, the working tree and untracked files git does not
 ignore), places each changed path in the module whose directory holds it, and
-narrows each suite it runs to those modules, the modules they depend on (so
-the reactor builds offline), and every module that depends on them (maven's
-`-pl <modules> -am -amd`). With no `[gate.scope]` table it is not
+narrows each suite it runs to those modules and every module depending on
+them, directly or not, with every module any of those depends on built and
+tested too, so the reactor builds offline (maven's `-pl <those modules> -am`).
+With no `[gate.scope]` table it is not
 refused: every declared own-stack suite runs, narrowed. With a table, the
 suites the map selects run, narrowed, and the map's `full` and `ignore` globs
 still apply. A changed path no module owns (the root `pom.xml`, a README at the
@@ -15,9 +16,15 @@ root) forces the full gate, named `unmapped` with reason `unmapped`, unless an
 kind runs whole instead, and the envelope says why.
 
 The envelope's and milestone's `scopeSelection` gains `units`: each narrowed
-suite mapped to its modules, each naming the changed paths that led to it. A
-full gate run without `--scope` runs exactly what it ran before, and its
-`wouldScope` carries the same modules.
+suite mapped to its modules, each naming the changed paths that led to it.
+Beside it, `upstream` names the same way the modules those depend on, which
+the run builds and tests too. A full gate run without `--scope` runs exactly
+what it ran before; with no `[gate.scope]` table it states no `wouldScope`,
+and with one its `wouldScope` carries the same modules.
+
+A drive that needs a deeper reactor adds the modules committed at
+`tests/fixtures/reactor-live-extra-modules` to its copy: `x` depends on no
+module, and `d` depends on `b` and `x`.
 
 Everything is real but the board and docker: the real
 `clients/mvn-crucible.py`, real maven and a real JVM, over the reactor committed
@@ -63,6 +70,7 @@ from tests.client.live_run_harness import junit_sent, load_toon, scrubbed_env
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FIXTURES = REPO_ROOT / "tests" / "fixtures"
 FIXTURE = FIXTURES / "reactor-live-project"
+EXTRA_MODULES = FIXTURES / "reactor-live-extra-modules"
 MVN_CLIENT = client_script("mvn-crucible.py")
 SUITE_MAVEN_REPO = REPO_ROOT / ".cache" / "test-suite" / "m2"
 PROVISION_SCRIPT = "scripts/provision-test-caches.sh"
@@ -104,11 +112,11 @@ _SCRUBBED = ("CRUCIBLE_AGENT_ID", "CRUCIBLE_PROJECT_KEY", "CRUCIBLE_URL",
 #: build are never a changed path.
 GITIGNORE = "".join(f"{line}\n" for line in (
     "/*", "!/.gitignore", f"!/{ROOT_POM}", f"!/{README}", "!/a/", "!/b/", "!/c/",
-    "target/"))
+    "!/d/", "!/x/", "target/"))
 
 #: Each change the gate is run over: the paths it edits, committed on the
-#: `feature` branch, and the paths the reactor's copy drops before its base
-#: commit.
+#: `feature` branch, the paths the reactor's copy drops before its base
+#: commit, and the extra modules it adds to the reactor before it.
 CHANGES = {
     "a-source": {"edit": [A_SOURCE]},
     "b-source": {"edit": [B_SOURCE]},
@@ -119,6 +127,8 @@ CHANGES = {
     "readme-and-c": {"edit": [README, C_SOURCE]},
     # `c` keeps its surefire test and holds no failsafe test.
     "c-source-without-its-it": {"edit": [C_SOURCE], "drop": [C_IT]},
+    # `d` depends on `b` and on `x`, which nothing else needs.
+    "b-source-under-d": {"edit": [B_SOURCE], "modules": ["x", "d"]},
 }
 
 #: A map ignoring the root README, both suites mapped to every module.
@@ -211,6 +221,20 @@ def _edit(project, name):
     path.write_text(path.read_text(encoding="utf-8") + marker, encoding="utf-8")
 
 
+def _add_modules(project, names):
+    """The extra modules `names` copied into the reactor at `project` and
+    listed in its root `<modules>`, after `c`."""
+    if not names:
+        return
+    for name in names:
+        shutil.copytree(EXTRA_MODULES / name, Path(project, name))
+    pom = Path(project, ROOT_POM)
+    text = pom.read_text(encoding="utf-8")
+    listed = "".join(f"\n    <module>{name}</module>" for name in names)
+    pom.write_text(text.replace("<module>c</module>", "<module>c</module>" + listed, 1),
+                   encoding="utf-8")
+
+
 def build_reactor(scenario, change):
     """The fixture reactor copied to its own scratch directory, set to run
     offline from the suite's repository, committed on `develop`, then a
@@ -223,6 +247,7 @@ def build_reactor(scenario, change):
     spec = CHANGES[change]
     for name in spec.get("drop", ()):
         Path(project, name).unlink()
+    _add_modules(project, spec.get("modules", ()))
     _git(project, "init", "-q", "-b", "develop")
     _git(project, "add", "-A")
     _git(project, "commit", "-q", "-m", "base")
@@ -452,6 +477,18 @@ class _RealScopedGate(unittest.TestCase):
         return {suite: {module: _paths_named(reason) for module, reason in modules.items()}
                 for suite, modules in units.items() if isinstance(modules, dict)}
 
+    def upstream(self, name, field="scopeSelection"):
+        """`upstream` of the drive's statement, beside `units`: each narrowed
+        suite mapped to the modules its units depend on that the run builds
+        and tests too, and each module to the changed paths it names."""
+        upstream = self.selection(name, field).get("upstream")
+        self.assertIsInstance(upstream, dict,
+                              f"`{field}.upstream` maps each narrowed suite to its "
+                              f"upstream modules; {field}={self.selection(name, field)!r}")
+        upstream = upstream if isinstance(upstream, dict) else {}
+        return {suite: {module: _paths_named(reason) for module, reason in modules.items()}
+                for suite, modules in upstream.items() if isinstance(modules, dict)}
+
 
 # ── with no scope map: the reactor alone ────────────────────────────────────
 
@@ -549,6 +586,12 @@ class AScopedMavenGateOverAChangeOnlyInADependentModuleBuildsWithItsUpstreamTest
                                "integration": {"live.a.AIT", "live.b.BIT"}},
                          f"runs={self.runs_filed('b')!r}; {_transcript(self.drives['b'])}")
 
+    def test_the_selection_names_the_upstream_module_it_also_ran_beside_the_units(self):
+        self.assertEqual(self.units("b"),
+                         {suite: {"b": {B_SOURCE}} for suite in ("unit", "integration")})
+        self.assertEqual(self.upstream("b"),
+                         {suite: {"a": {B_SOURCE}} for suite in ("unit", "integration")})
+
     def test_the_selection_names_the_changed_module_with_its_changed_path(self):
         units = self.units("b")
         for suite in ("unit", "integration"):
@@ -559,6 +602,33 @@ class AScopedMavenGateOverAChangeOnlyInADependentModuleBuildsWithItsUpstreamTest
                               f"it; units={units!r}")
                 self.assertNotIn("c", modules,
                                  f"`c` is reached by nothing; units={units!r}")
+
+
+# ── a change whose dependents need another upstream module ────────────────
+
+class AScopedMavenGateBuildsEveryUpstreamModuleOfTheDependentsTest(_RealScopedGate):
+    """`d` depends on `b` and on `x`; neither `d` nor `x` is in the suite's
+    repository. A change in `b` runs `b` and its dependent `d`, and builds
+    and tests every module those depend on (`a`, `x`), offline, never `c`."""
+
+    DRIVES = {"b": ("b-source-under-d", None, True)}
+
+    def test_it_builds_offline_and_passes_scoped(self):
+        self.assertGatePassed("b", "scoped")
+
+    def test_it_runs_the_dependents_and_every_module_they_depend_on_never_another(self):
+        self.assertEqual(self.modules_ran_by_tier("b"),
+                         {"unit": {"a", "b", "d", "x"},
+                          "integration": {"a", "b", "d", "x"}},
+                         f"runs={self.runs_filed('b')!r}; {_transcript(self.drives['b'])}")
+
+    def test_the_selection_names_the_reached_modules_and_beside_them_their_upstream(self):
+        self.assertEqual(self.units("b"),
+                         {suite: {"b": {B_SOURCE}, "d": {B_SOURCE}}
+                          for suite in ("unit", "integration")})
+        self.assertEqual(self.upstream("b"),
+                         {suite: {"a": {B_SOURCE}, "x": {B_SOURCE}}
+                          for suite in ("unit", "integration")})
 
 
 # ── a path no module owns ───────────────────────────────────────────────────
@@ -660,18 +730,29 @@ class AScopedMavenGateWithAMapNarrowsTheSuitesItSelectsTest(_RealScopedGate):
 
 class AMavenGateNotAskedToScopeRunsInFullTest(_RealScopedGate):
 
-    DRIVES = {"a": ("a-source", None, False)}
+    DRIVES = {"a": ("a-source", None, False),
+              "a-mapped": ("a-source", IGNORING_README_MAP, False)}
 
     def test_it_runs_the_whole_reactor_and_states_no_selection(self):
-        self.assertRanInFull("a")
-        self.assertNotIn("scopeSelection", self.envelope("a"),
-                         f"envelope={self.drives['a']['envelope']!r}")
+        for name in self.DRIVES:
+            with self.subTest(drive=name):
+                self.assertRanInFull(name)
+                self.assertNotIn("scopeSelection", self.envelope(name),
+                                 f"envelope={self.drives[name]['envelope']!r}")
 
-    def test_it_states_the_modules_scope_would_narrow_each_suite_to(self):
-        would = self.selection("a", "wouldScope")
+    def test_with_no_scope_map_it_states_no_would_scope(self):
+        envelope = self.envelope("a")
+        self.assertNotIn("wouldScope", envelope, f"envelope={envelope!r}")
+        self.assertNotIn("wouldScope", self.milestone("a"))
+        self.assertNotIn("wouldScope", self.drives["a"]["result"].stderr,
+                         f"no notice about a scope it never read; "
+                         f"{_transcript(self.drives['a'])}")
+
+    def test_with_a_scope_map_it_states_the_modules_scope_would_narrow_each_suite_to(self):
+        would = self.selection("a-mapped", "wouldScope")
         self.assertEqual((would.get("scope"), would.get("reason")), ("scoped", None),
                          f"wouldScope={would!r}")
-        self.assertEqual(self.units("a", "wouldScope"),
+        self.assertEqual(self.units("a-mapped", "wouldScope"),
                          {suite: {"a": {A_SOURCE}, "b": {A_SOURCE}}
                           for suite in ("unit", "integration")})
 

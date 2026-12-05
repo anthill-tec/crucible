@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Module `d`, added to the reactor fixture by the drives that need it: `d`
+     depends on `b` and on `x`. -->
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>live</groupId>
+    <artifactId>reactor-live</artifactId>
+    <version>1</version>
+  </parent>
+  <artifactId>d</artifactId>
+  <dependencies>
+    <dependency>
+      <groupId>live</groupId>
+      <artifactId>b</artifactId>
+      <version>1</version>
+    </dependency>
+    <dependency>
+      <groupId>live</groupId>
+      <artifactId>x</artifactId>
+      <version>1</version>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+    </dependency>
+  </dependencies>
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+      </plugin>
+    </plugins>
+  </build>
+</project>
