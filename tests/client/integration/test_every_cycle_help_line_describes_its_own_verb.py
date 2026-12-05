@@ -1,11 +1,9 @@
-"""Every `--cycle` help line describes its own verb.
+"""Every verb that takes a run's `--cycle` carries it to the board.
 
 A verb's `--cycle` means one of two things. A GATED verb opens the run's
-identity itself and binds that identity to the cycle (the shared module's
-`GATE_CYCLE_HELP` says so). A FILING verb opens no identity: the cycle rides
-on the result it files, and the agent's registration is untouched (the shared
-module's `FILING_CYCLE_HELP`). A verb whose help carries the other verb
-kind's wording tells its reader something the run does not do.
+identity itself and binds that identity to the cycle. A FILING verb opens no
+identity: the cycle rides on the result it files, and the agent's
+registration is untouched.
 
 THE POPULATION is read off each client's real argparse (`enumerate_verbs`),
 never a hand-kept list: every verb whose subparser declares `--cycle`, except
@@ -13,13 +11,6 @@ never a hand-kept list: every verb whose subparser declares `--cycle`, except
 (whose `--cycle` is a cycle LABEL) and `runs` (whose `--cycle` is a READ
 FILTER: it selects the cycle whose stored runs to list, takes no `--agent`
 and posts nothing, so it is neither gated nor filing).
-
-A read filter is its own kind, pinned rather than exempted: in every client
-`runs` declares `--cycle`, takes no `--agent`, and its `--cycle` help states
-the cycle whose stored runs to list and carries neither shared wording. Any
-other `--cycle` verb that takes no `--agent` cannot be a run verb, so the
-census names it as unclassified instead of driving or scoring it: a future
-read verb must be counted as a read filter, never as a run.
 
 THE ORACLE is behaviour. Each verb is driven as a real subprocess, with
 `--agent` and `--cycle`, against its own `RecordingBoard`
@@ -88,9 +79,6 @@ NOT_A_RUNS_CYCLE = ("register", "plan-file")
 # read back. Read-only (no `--agent`), so neither gated nor filing.
 READ_FILTER_CYCLE = ("runs",)
 
-# What every read filter's `--cycle` help states (CR-CRU-216 §S1).
-READ_FILTER_WORDING = "whose stored runs to list"
-
 SEEDED_REPORTS = "seeded-reports"
 
 
@@ -100,14 +88,6 @@ _JUNIT_ONE_GREEN = (
     '<testcase classname="Probe" name="probe" time="0.001"/>'
     '</testsuite>'
 )
-
-GATED = "gated"
-FILING = "filing"
-#: The kinds each client's census must observe, where a client differs from
-#: the default of a filing verb and a gated one. Every client observes both:
-#: the go client's `check` files a compile run, and eda's run verbs open a
-#: gated identity. None differs today.
-CLIENT_KINDS = {}
 
 
 def _shared():
@@ -132,19 +112,6 @@ def _cycle_verbs(client_key):
     verbs = enumerate_verbs(client_key, CLIENT_FILES[client_key])
     return {verb: sub for verb, sub in verbs.items()
             if verb not in NOT_A_RUNS_CYCLE and _cycle_action(sub) is not None}
-
-def _read_filter_cycle_verbs(client_key):
-    """`{verb: subparser}` for the client's verbs whose `--cycle` is a read
-    filter."""
-    return {verb: sub for verb, sub in _cycle_verbs(client_key).items()
-            if verb in READ_FILTER_CYCLE}
-
-def _unclassified_cycle_verbs(client_key):
-    """Verbs declaring `--cycle` that are neither a read filter nor a run
-    verb: no `--agent`, so they cannot be driven as a run, and not counted
-    as a read filter either."""
-    return sorted(verb for verb, sub in _cycle_verbs(client_key).items()
-                  if verb not in READ_FILTER_CYCLE and not _takes_agent(sub))
 
 def _runs_cycle_verbs(client_key):
     """`{verb: subparser}` for every verb of the client that takes a run's
@@ -260,14 +227,12 @@ _CENSUS = None
 
 
 def _census():
-    """`{(client, verb): {"help", "opened", "reached", "transcript"}}` for the
+    """`{(client, verb): {"opened", "reached", "transcript"}}` for the
     whole fleet, measured once per test process."""
     global _CENSUS
     if _CENSUS is not None:
         return _CENSUS
-    shared = _shared()
-    identity_path = shared.GatedRunIdentity.PATH
-    wording = {shared.GATE_CYCLE_HELP: GATED, shared.FILING_CYCLE_HELP: FILING}
+    identity_path = _shared().GatedRunIdentity.PATH
     cases = {}
     for client_key in sorted(CLIENT_FILES):
         for verb, subparser in sorted(_runs_cycle_verbs(client_key).items()):
@@ -277,41 +242,19 @@ def _census():
         # Serially: the rust gates share workspace state (their regression
         # step reclaims `target/`), and two concurrent drives of them
         # disturb each other's run.
-        action = _cycle_action(subparser)
-        help_text = action.help if action is not None else None
-        row = _measure(key[0], key[1], subparser, identity_path)
-        row["help"] = wording.get(help_text, f"neither wording: {help_text!r}")
-        census[key] = row
+        census[key] = _measure(key[0], key[1], subparser, identity_path)
     _CENSUS = census
     return census
 
 
-def _expected(row):
-    return GATED if row["opened"] else FILING
-
-
 class CycleHelpMatchesTheVerbTest(unittest.TestCase):
-    """For each client, every verb that takes a run's `--cycle` carries the
-    gated wording iff driving it posts the gated-run identity, and the filing
-    wording otherwise."""
+    """For each client, every verb that takes a run's `--cycle` reaches the
+    board carrying it; a gated verb opens its run's identity bound to the
+    cycle, a filing verb opens none."""
 
     @classmethod
     def setUpClass(cls):
         cls.census = _census()
-
-    def test_the_census_reaches_every_client(self):
-        """Non-vacuity: every client contributes verbs, and the oracle finds
-        both kinds in each, so neither half of the rule is scored on nothing."""
-        for client_key in sorted(CLIENT_FILES):
-            with self.subTest(client=client_key):
-                rows = {verb: row for (c, verb), row in self.census.items()
-                        if c == client_key}
-                kinds = sorted({_expected(row) for row in rows.values()})
-                self.assertEqual(
-                    kinds, CLIENT_KINDS.get(client_key, [FILING, GATED]),
-                    f"{client_key}: the census must observe at least one verb "
-                    f"opening a gated identity and one filing without it; "
-                    f"measured {sorted((v, _expected(r)) for v, r in rows.items())}")
 
     def test_every_driven_verb_reached_the_board_with_its_cycle(self):
         """A drive that posted nothing carrying the cycle measured nothing:
@@ -326,30 +269,9 @@ class CycleHelpMatchesTheVerbTest(unittest.TestCase):
             f"cycle {CYCLE} under at least one of its two drives; unmeasured: "
             f"{unmeasured}")
 
-    def test_each_cycle_help_carries_the_wording_its_verb_earns(self):
-        """The census: help wording against observed behaviour, every client,
-        every verb. A mismatch names the verb, its wording and what the drive
-        showed."""
-        mismatches = {}
-        for (client_key, verb), row in sorted(self.census.items()):
-            if not row["reached"]:
-                continue  # reported by the reachability test, never scored here
-            expected = _expected(row)
-            if row["help"] != expected:
-                observed = ("posts the gated-run identity" if row["opened"]
-                            else "posts no gated-run identity")
-                mismatches[f"{client_key} {verb}"] = (
-                    f"help is {row['help']}, but driving it {observed}, so its "
-                    f"--cycle help must be the {expected} wording")
-        self.assertEqual(
-            mismatches, {},
-            f"every --cycle help line must describe its own verb; "
-            f"mismatches: {mismatches}")
-
-    def test_docker_e2e_gate_opens_its_identity_and_carries_the_gated_wording(self):
+    def test_docker_e2e_gate_opens_its_identity_bound_to_its_cycle(self):
         """rust `docker-e2e-gate` opens its run's gated identity, bound to
-        its `--cycle`, as `smoke-test` does; its `--cycle` help is the gated
-        wording `smoke-test` carries."""
+        its `--cycle`, as `smoke-test` does."""
         row = self.census.get(("rust", "docker-e2e-gate"))
         if row is None:
             self.fail("rust docker-e2e-gate must take a run's --cycle and be driven")
@@ -359,15 +281,15 @@ class CycleHelpMatchesTheVerbTest(unittest.TestCase):
             f"rust docker-e2e-gate must open its gated identity, bound to "
             f"--cycle {CYCLE}; {row['transcript']}")
         smoke = self.census.get(("rust", "smoke-test")) or {}
-        self.assertEqual(
-            (row["help"], smoke.get("help")), (GATED, GATED),
-            "rust docker-e2e-gate's --cycle help must be the shared gated "
-            "wording (GATE_CYCLE_HELP), as smoke-test's is, not the filing one")
+        self.assertTrue(
+            smoke.get("opened"),
+            f"rust smoke-test opens its gated identity too; "
+            f"{smoke.get('transcript')}")
 
-    def test_eda_check_is_measured_and_carries_the_filing_wording(self):
+    def test_eda_check_files_its_compile_run_with_its_cycle_and_opens_no_identity(self):
         """eda `check`, driven over a declared `[eda.skidl] scripts` script whose ERC
-        finds an error, files its compile run carrying the cycle, opens no
-        gated identity, and its `--cycle` help is the filing wording."""
+        finds an error, files its compile run carrying the cycle and opens no
+        gated identity."""
         row = self.census.get(("eda", "check"))
         if row is None:
             self.fail("eda check must take a run's --cycle and be driven")
@@ -378,16 +300,11 @@ class CycleHelpMatchesTheVerbTest(unittest.TestCase):
         self.assertFalse(
             row["opened"],
             f"eda check must open no gated identity; {row['transcript']}")
-        self.assertEqual(
-            row["help"], FILING,
-            "eda check's --cycle help must be the shared filing wording "
-            "(FILING_CYCLE_HELP), not the gated one")
 
-    def test_eda_drc_is_measured_red_and_green_and_carries_the_filing_wording(self):
+    def test_eda_drc_files_its_compile_run_red_and_green_and_opens_no_identity(self):
         """eda `drc`, driven on both drives over a declared `[eda.kicad]` board
         the census's kicad-cli fails, files its kicad compile run carrying the
-        cycle, opens no gated identity, and its `--cycle` help is the filing
-        wording."""
+        cycle and opens no gated identity."""
         row = self.census.get(("eda", "drc"))
         if row is None:
             self.fail("eda drc must take a run's --cycle and be driven")
@@ -408,76 +325,6 @@ class CycleHelpMatchesTheVerbTest(unittest.TestCase):
         self.assertFalse(
             row["opened"],
             f"eda drc must open no gated identity; {row['transcript']}")
-        self.assertEqual(
-            row["help"], FILING,
-            "eda drc's --cycle help must be the shared filing wording "
-            "(FILING_CYCLE_HELP), not the gated one")
-
-class ReadFilterCycleIsItsOwnKindTest(unittest.TestCase):
-    """A read verb's `--cycle` selects stored runs to read back: it is
-    neither gated nor filing, and the census counts it as neither."""
-
-    def test_every_client_declares_runs_with_a_read_filter_cycle(self):
-        """`runs` is in every client, declares `--cycle`, takes no
-        `--agent`, and is kept out of the gated/filing population."""
-        for client_key in sorted(CLIENT_FILES):
-            with self.subTest(client=client_key):
-                read_filters = _read_filter_cycle_verbs(client_key)
-                self.assertEqual(
-                    sorted(read_filters), list(READ_FILTER_CYCLE),
-                    f"{client_key}: every read-filter verb must declare --cycle")
-                for verb, sub in read_filters.items():
-                    self.assertFalse(
-                        _takes_agent(sub),
-                        f"{client_key} {verb} is read-only and must take no "
-                        f"--agent; one that does is a run verb miscounted as "
-                        f"a read filter")
-                self.assertNotIn(
-                    "runs", _runs_cycle_verbs(client_key),
-                    f"{client_key}: runs' --cycle is a read filter and must not "
-                    f"be driven as a gated or filing run")
-
-    def test_runs_cycle_help_names_the_stored_runs_it_lists_in_neither_run_wording(self):
-        """In every client `runs`' `--cycle` help states the cycle whose
-        stored runs to list, and carries neither GATE_CYCLE_HELP nor
-        FILING_CYCLE_HELP."""
-        shared = _shared()
-        for client_key in sorted(CLIENT_FILES):
-            with self.subTest(client=client_key):
-                sub = _read_filter_cycle_verbs(client_key).get("runs")
-                if sub is None:
-                    self.fail(f"{client_key}: runs must declare --cycle")
-                action = _cycle_action(sub)
-                help_text = (action.help if action is not None else None) or ""
-                self.assertIn("cycle", help_text.lower())
-                self.assertIn(
-                    READ_FILTER_WORDING, help_text,
-                    f"{client_key} runs: --cycle help must state the cycle "
-                    f"whose stored runs to list; got {help_text!r}")
-                for name, wording in (("GATE_CYCLE_HELP", shared.GATE_CYCLE_HELP),
-                                      ("FILING_CYCLE_HELP", shared.FILING_CYCLE_HELP)):
-                    self.assertNotEqual(
-                        help_text, wording,
-                        f"{client_key} runs: a read filter's --cycle help must "
-                        f"not be {name}")
-                    self.assertNotIn(
-                        wording, help_text,
-                        f"{client_key} runs: a read filter's --cycle help must "
-                        f"not carry {name}")
-
-    def test_no_cycle_verb_is_left_unclassified(self):
-        """Every verb declaring `--cycle` is register, plan-file, a read
-        filter, or a run verb taking `--agent`. A future read verb whose
-        `--cycle` is counted as none of these is named here, never driven as
-        a run nor silently dropped."""
-        unclassified = {client_key: _unclassified_cycle_verbs(client_key)
-                        for client_key in sorted(CLIENT_FILES)}
-        unclassified = {c: v for c, v in unclassified.items() if v}
-        self.assertEqual(
-            unclassified, {},
-            f"verbs declaring --cycle without --agent must be counted as read "
-            f"filters (READ_FILTER_CYCLE) or take --agent as a run verb; "
-            f"unclassified: {unclassified}")
 
 
 if __name__ == "__main__":

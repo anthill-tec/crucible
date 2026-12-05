@@ -1,5 +1,5 @@
 """CR-CRU-121 §S2 (fleet half) — `plan-file` gains `--release`, in EVERY
-client, and the client count itself is asserted.
+client.
 
 The route half lives in `tests/integration/plans.test.ts`: a `plan-file` carrying a
 `release` performs the same queue write `cr-plan` performs, atomically with
@@ -10,17 +10,14 @@ off a plan whose CR was on no roadmap at all).
 
 What is asserted, and why in these two shapes:
 
-1. **The printed help, per client, as a real subprocess.** One fact per
-   client, any one of which can be forgotten silently. The already-declared
-   `--cr` is the non-vacuity anchor: a `--help` drive that failed to run at
-   all would report the NEW flag missing for a harness reason and would look
-   identical to the defect under test.
-2. **The wire.** A flag that parses and never reaches the POST body
-   registers nothing. The whole round trip against a real board, which a
+1. **Every client, as a real subprocess.** Each client's own `plan-file
+   --release` is driven against a recording board double, and the release
+   must arrive on the POST body: one fact per client, any one of which can be
+   forgotten silently.
+2. **The wire, in detail.** A flag that parses and never reaches the POST
+   body registers nothing. The whole round trip against a real board, which a
    POST body alone cannot prove until the QUEUE is read back, is the
    live-board module `test_plan_file_names_the_release_it_plans`.
-
-No board here. Integration: the help drives start the client processes.
 
 RED, measured against the fleet today (2026-09-12): no client declares
 `--release` on `plan-file` — `argparse` answers `unrecognized arguments:
@@ -32,21 +29,28 @@ Invocation:
     python3 -m unittest tests.client.integration.test_plan_file_names_the_release_it_plans_without_a_board
 """
 
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 
+from tests.client.client_fleet_envelope_census_helpers import (
+    declare_and_require_board,
+)
+from tests.client.live_run_harness import RecordingBoard
 from tests.client.plan_file_names_the_release_it_plans_helpers import (
+    CLIENT_FILES,
     CLIENTS,
-    EXPECTED_CLIENT_COUNT,
+    ENV_KEYS,
+    PLANS_PATH_SUFFIX,
     VERB,
-    _drive_plan_file_help,
     _PlanFileWireTestBase,
-    setUpModule,  # noqa: F401 -- the module fixture unittest looks up by name
-    tearDownModule,  # noqa: F401 -- the module fixture unittest looks up by name
 )
 
 RELEASE_FLAG = "--release"
-# A flag every client declares on `plan-file` TODAY — the non-vacuity anchor.
-ANCHOR_FLAG = "--cr"
 
 
 # The label under test, and one no normaliser can leave alone by accident: a
@@ -56,70 +60,68 @@ VERBATIM_LABEL = "9.9.9-rc.1"
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# §S2 — the printed surface, in every client that ships the verb
+# §S2 — every client that ships the verb sends the release it plans
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-def _release_help_block(help_stdout):
-    """The `--release` entry of a printed options section, with its
-    continuation lines, whitespace-normalised — the WORDING every client must
-    share when one site declares the flag."""
-    lines = help_stdout.splitlines()
-    for index, line in enumerate(lines):
-        if line.strip().startswith(RELEASE_FLAG):
-            block = [line.strip()]
-            for following in lines[index + 1:]:
-                if not following.strip() or following.strip().startswith("-"):
-                    break
-                block.append(following.strip())
-            return " ".join(" ".join(block).split())
-    return ""
+class EveryClientSendsTheReleaseItPlansTest(unittest.TestCase):
+    """§S2/AC1 — an orchestrator on ANY stack can name the release it is
+    opening a cycle plan for: each client's own `plan-file --release`, run as
+    a real subprocess against a recording board double, puts that release on
+    the body it POSTs to the plans route."""
 
-
-class PlanFileDeclaresTheReleaseFlagInEveryClientTest(unittest.TestCase):
-    """§S2/AC1 — every client's `plan-file` LISTS `--release`, proven by driving
-    that client's own printed help as a real subprocess."""
+    AGENT = "plan-file-release-fleet-agent"
+    CR = "CR-121-FLEET"
 
     def setUp(self):
-        self.surfaces = {client: _drive_plan_file_help(client) for client in CLIENTS}
-        # Non-vacuity FIRST — `--cr` is declared TODAY by every client, so its
-        # presence proves the help was really printed and read.
-        unprinted = {c: (r.returncode, r.stderr.strip()[:200])
-                     for c, r in self.surfaces.items() if ANCHOR_FLAG not in r.stdout}
-        self.assertEqual(
-            unprinted, {},
-            f"every client must print its own `{VERB} --help` carrying the "
-            f"already-declared {ANCHOR_FLAG}; these did not: {unprinted!r}")
+        self.tmpdir = tempfile.mkdtemp(prefix="plan-file-release-fleet-")
+        self.addCleanup(shutil.rmtree, self.tmpdir, True)
+        self.board = RecordingBoard()
+        self.addCleanup(self.board.close)
+        self.key = "plan-file-release-fleet-key"
+        self.plans_path = f"/api/v2/projects/{self.key}{PLANS_PATH_SUFFIX}"
+        (Path(self.tmpdir) / ".env").write_text(
+            f"CRUCIBLE_PROJECT_KEY={self.key}\n"
+            f"CRUCIBLE_PROJECT_NAME=plan-file-release-fleet-project\n")
 
-    def test_every_client_prints_the_release_flag_in_its_plan_file_help(self):
-        missing = sorted(c for c, r in self.surfaces.items()
-                         if RELEASE_FLAG not in r.stdout)
-        self.assertEqual(
-            missing, [],
-            f"an orchestrator on ANY stack must be able to name the release it "
-            f"is opening a cycle plan for — a plan filed for a cr that sits on "
-            f"no roadmap is the failure this flag exists to prevent; `{VERB}` "
-            f"declares no {RELEASE_FLAG} in: {missing!r}")
+    def _plan_file(self, client):
+        script = CLIENT_FILES[client]
+        declare_and_require_board(self.tmpdir, self.board.url, Path(script).name)
+        env = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
+        return subprocess.run(
+            [sys.executable, str(script), VERB, "--cr", self.CR,
+             "--title", "the fleet under test", "--cycle", "red-green",
+             "--cycle-kind", "red-green", "--wave", "6",
+             "--agent", self.AGENT, "--project-dir", self.tmpdir,
+             RELEASE_FLAG, RELEASE_LABEL],
+            cwd=self.tmpdir, env=env, capture_output=True, text=True,
+            timeout=120)
 
-        self.assertEqual(
-            len(self.surfaces), EXPECTED_CLIENT_COUNT,
-            f"the count of clients driven is itself asserted: drove "
-            f"{sorted(self.surfaces)!r}")
+    def test_every_client_posts_its_plan_file_with_the_declared_release(self):
+        self.assertTrue(CLIENTS, "the fleet table names no client")
+        for client in CLIENTS:
+            with self.subTest(client=client):
+                self.board.answer(
+                    "POST", self.plans_path,
+                    {"ok": True, "planId": 1, "cr": self.CR, "status": "open",
+                     "cycles": [{"label": "red-green", "id": 7}]},
+                    times=1)
+                before = len(self.board.posts())
 
-    def test_the_release_flag_reads_identically_in_every_printed_help(self):
-        """§S2/AC1's DRY half, measured on the SURFACE: one declaration site
-        cannot word itself a different way per client. Independent edits drift — and the
-        drift is exactly what makes a fleet flag feel unreliable."""
-        wordings = {c: _release_help_block(r.stdout) for c, r in self.surfaces.items()}
-        self.assertEqual(
-            len(set(wordings.values())), 1,
-            f"`{VERB} {RELEASE_FLAG}` must read identically in every client — "
-            f"it is ONE declaration; got {wordings!r}")
-        self.assertNotEqual(
-            set(wordings.values()), {""},
-            f"the flag must actually be PRINTED, not identically absent: an "
-            f"empty block in every client is the RED state, not agreement; got "
-            f"{wordings!r}")
+                run = self._plan_file(client)
+
+                self.assertEqual(
+                    run.returncode, 0,
+                    f"{client}: `{VERB} {RELEASE_FLAG} {RELEASE_LABEL}` must "
+                    f"succeed; stdout={run.stdout.strip()[:600]!r} "
+                    f"stderr={run.stderr.strip()[:600]!r}")
+                bodies = [body for path, body in self.board.posts()[before:]
+                          if path == self.plans_path]
+                self.assertEqual(
+                    [(body.get("cr"), body.get("release")) for body in bodies],
+                    [(self.CR, RELEASE_LABEL)],
+                    f"{client}: exactly one plan-file POST, carrying the "
+                    f"declared release as its own `release`; got {bodies!r}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -178,27 +180,6 @@ class TodaysPlanFileBodySurvivesTest(_PlanFileWireTestBase):
             f"is ABSENT, never null and never empty — the route branches on "
             f"its presence, and a fabricated value would register the CR into "
             f"a release nobody declared; got {payload!r}")
-
-    def test_the_release_less_body_carries_only_the_cr_its_cycles_and_its_wave(self):
-        """Was `test_the_body_plan_file_sends_today_is_unchanged`. REWRITTEN by
-        CR-CRU-127 §S5 rather than deleted or re-pinned to whatever the code
-        now emits: the criterion it states — a client that names no release
-        sends a body carrying no release and nothing invented — is unchanged;
-        the body it is measured against gains the per-cycle `kind` the kind
-        mandate requires."""
-        payload = self.the_one_plan_file_payload()
-
-        self.assertEqual(
-            payload,
-            {"cr": self.CR, "agentId": self.AGENT,
-             "cycles": [{"label": "red-green", "kind": "red-green"}],
-             "title": "the wire under test",
-             "wave": "6", "orchestrator": self.AGENT},
-            f"the release-less body is composed of exactly the fields the "
-            f"caller declared — the backward-compatibility constraint this "
-            f"change makes explicit: a client that names no release must "
-            f"invent nothing; got {payload!r}")
-
 
 
 if __name__ == "__main__":

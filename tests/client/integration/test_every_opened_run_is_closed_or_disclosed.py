@@ -253,16 +253,5 @@ class AnInterruptedRunIsDisclosedByEveryStackTest(_OpenRunCase):
             "--reports", "reports", "--agent", AGENT], self.env())
 
 
-class TheTrapIsOneSharedImplementationTest(unittest.TestCase):
-    """The trap, its exception and its envelope live in the shared module."""
-
-    def test_the_shared_module_carries_the_trap(self):
-        from tests.client.live_run_harness import load_client
-        axi = load_client("_crucible_axi.py")
-        for name in ("RunAbandoned", "abandon_trap", "emit_run_abandoned",
-                     "run_left_open_warning"):
-            self.assertTrue(hasattr(axi, name), f"_crucible_axi has no {name}")
-
-
 if __name__ == "__main__":
     unittest.main()

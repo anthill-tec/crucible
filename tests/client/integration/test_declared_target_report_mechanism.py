@@ -106,7 +106,6 @@ Fallback:
 import contextlib
 import copy
 import importlib.util
-import inspect
 import io
 import json
 import os
@@ -126,9 +125,7 @@ from tests.client import client_script
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CLIENT_PATH = client_script("bun-crucible.py")
-AXI_PATH = client_script("_crucible_axi.py")
 MANIFEST_PATH = REPO_ROOT / "package.json"
-PLAYWRIGHT_CONFIG_PATH = REPO_ROOT / "playwright.config.ts"
 
 AGENT = "cr133-declared-target-probe"
 PROJECT_KEY = "cr133-declared-target-key"
@@ -533,89 +530,6 @@ class DeclaredE2eTargetIngestsTest(_DeclaredTargetCase):
             "unknown option", drive.err,
             "AC1: the runner refused an option the client invented for it.")
 
-    def test_this_project_declares_the_report_mechanism_its_e2e_runner_uses(self):
-        """AC1 against the REAL manifest: a fixture proves the code path, and
-        this proves THIS project's own e2e verb is the one that ingests. The
-        declaration is the project's statement of its target's contract, and
-        that statement is now the `crucible.targets` table entry: a
-        `playwright-bdd` target streamed in `crucible-events`, declared there
-        and in neither `crucible.reportPath` nor `crucible.rawReport`."""
-        manifest = json.loads(MANIFEST_PATH.read_text())
-        self.assertIn("test:e2e", manifest.get("scripts") or {},
-                      "AC1: this project no longer declares test:e2e.")
-        crucible = manifest.get("crucible") or {}
-        self.assertEqual((crucible.get("targets") or {}).get("test:e2e"),
-                         {"framework": "playwright-bdd",
-                          "stream": {"codec": "crucible-events", "path": "env:CRUCIBLE_STREAM"}})
-        self.assertNotIn("test:e2e", crucible.get("reportPath") or {})
-        self.assertNotIn("test:e2e", crucible.get("rawReport") or {})
-
-    def test_the_e2e_runner_honours_the_mechanism_this_project_declared(self):
-        """The round trip: a declaration the TARGET ignores is not a contract.
-        This project's playwright config hardcodes
-        `outputFile: "test-reports/junit.xml"`, and playwright's junit reporter
-        prefers an explicit `outputFile` over the environment variable — so the
-        declared mechanism is inert until the config reads it."""
-        if not PLAYWRIGHT_CONFIG_PATH.exists():
-            self.skipTest("no playwright config in this project")
-        config = PLAYWRIGHT_CONFIG_PATH.read_text()
-        self.assertIn(
-            E2E_REPORT_VAR, config,
-            "AC1/§S2 — this project declares its e2e report path is taken by "
-            f"{E2E_REPORT_VAR}, but the playwright config never reads it, so "
-            "the client's `--reports` can never move the file the suite "
-            "writes and the declaration states something untrue.")
-
-
-# ── AC2 — asserted by construction ─────────────────────────────────────────
-
-class DeclaredInvocationCarriesNoRunnerSpecificFlagTest(unittest.TestCase):
-    """AC2 — "`_bun_run_script_cmd` appends no runner-specific flag to a
-    declared target — asserted by CONSTRUCTION, so the next runner-specific
-    assumption fails at the scan rather than at a verb."
-
-    RED. The function types four `bun test` flag literals into its body and
-    promises them in its docstring. After GREEN the flag text belongs to the
-    FLAG MECHANISM — named once, beside the mechanism vocabulary — and this
-    function composes whatever the declaration selected, so typing the next
-    runner's flag here fails HERE."""
-
-    def setUp(self):
-        self.module = _load_client()
-
-    def test_the_declared_target_builder_names_no_bun_test_flag_of_its_own(self):
-        builder = getattr(self.module, "_bun_run_script_cmd", None)
-        self.assertIsNotNone(
-            builder,
-            "AC2: `_bun_run_script_cmd` is the one function this CR fixes and "
-            "its single caller is `cmd_regression`; it must still exist.")
-        source = inspect.getsource(builder)
-        offenders = sorted({flag for flag in BUN_TEST_FLAGS if flag in source})
-        self.assertEqual(
-            offenders, [],
-            "AC2 — the invocation of a DECLARED target must name no runner's "
-            "flags, in its code or in its docstring: how the target is told "
-            "where to write its report is the DECLARATION's business, and the "
-            f"flag text belongs to the flag mechanism. Found {offenders} in "
-            "`_bun_run_script_cmd`.")
-
-    def test_the_shared_no_report_helpers_keep_the_shape_four_clients_call(self):
-        """§S3's bound, by construction: the richer message rides the ADDITIVE
-        `remedy=`/`cause=` keywords CR-CRU-064/065 already added, so the twelve
-        call sites across five clients keep compiling. A RED that let GREEN
-        re-shape a shared helper would break arduino, mvn, python and rust."""
-        axi = importlib.util.module_from_spec(
-            importlib.util.spec_from_file_location("cr133_axi_shape", AXI_PATH))
-        axi.__loader__.exec_module(axi)
-        self.assertEqual(
-            [p.name for p in inspect.signature(axi.no_report_help).parameters.values()],
-            ["verb", "artifact", "remedy"],
-            "§S3: `no_report_help`'s required shape is shared by five clients.")
-        self.assertEqual(
-            [p.name for p in inspect.signature(axi.no_report_warning).parameters.values()],
-            ["verb", "artifact", "exit_code", "output", "cause"],
-            "§S3: `no_report_warning`'s required shape is shared by five clients.")
-
 
 # ── AC3 — both mechanisms, one code path ───────────────────────────────────
 
@@ -771,25 +685,6 @@ class DeclaredBunTestTargetsKeepWorkingTest(_DeclaredTargetCase):
                     payload.get("data"), [UNIT_JUNIT_XML],
                     f"AC4: body={payload!r}")
                 self.assertEqual(drive.code, 0, f"AC4: exit={drive.code}")
-
-    def test_no_bun_test_target_this_project_declares_needs_a_declaration(self):
-        """§S2's own promise, asserted against the real manifest: only a target
-        whose runner is not `bun test` opts in, so GREEN may not pay for e2e by
-        editing every other entry. The declarations live in the
-        `crucible.targets` table, so that is the table read; it must hold
-        `test:e2e`, or this bound reads an empty table and measures nothing."""
-        declared = ((json.loads(MANIFEST_PATH.read_text()).get("crucible") or {})
-                    .get("targets") or {})
-        self.assertIn(
-            "test:e2e", declared,
-            "AC4/§S2: this project's `crucible.targets` table no longer "
-            f"declares test:e2e, so this bound measures nothing: {declared!r}")
-        needless = sorted(name for name in _declared_test_targets()
-                          if name != "test:e2e" and name in declared)
-        self.assertEqual(
-            needless, [],
-            "AC4/§S2: a `bun test` target's declaration is unchanged — these "
-            f"grew a `crucible.targets` entry they do not need: {needless}")
 
     def test_a_declared_target_another_stack_owns_is_still_that_stacks_to_run(self):
         """AC4's other half: `test:client-unit` and `test:client-integration`

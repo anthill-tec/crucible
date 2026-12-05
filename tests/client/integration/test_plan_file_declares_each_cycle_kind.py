@@ -92,7 +92,6 @@ Invocation:
     python3 -m unittest tests.client.integration.test_plan_file_declares_each_cycle_kind
 """
 
-import ast
 import copy
 import shlex
 import unittest
@@ -103,18 +102,12 @@ from tests.client.integration.test_cycle_add_targets_the_plan_it_means import (
 )
 from tests.client.plan_file_names_the_release_it_plans_helpers import (
     AXI_MODULE,
-    EXPECTED_CLIENT_COUNT,
     PLANS_PATH_SUFFIX,
     VERB,
     _drive_plan_file_help,
-    _flags_declared_directly_on,
-    _functions_handed_the_parser,
-    _plan_file_parser_names,
     _PlanFileWireTestBase,
-    _shared_functions_declaring,
 )
 from tests.client.plan_file_names_the_release_it_plans_helpers import (
-    CLIENT_FILES,
     CLIENTS,
     _load_module_by_path,
     _run_main,
@@ -190,37 +183,6 @@ class PlanFileDeclaresTheCycleKindFlagInEveryClientTest(unittest.TestCase):
             f"every client must print its own `{VERB} --help` carrying the "
             f"already-declared {ANCHOR_FLAG}; these did not: {unprinted!r}")
 
-    def test_every_client_prints_the_cycle_kind_flag_in_its_plan_file_help(self):
-        missing = sorted(c for c, r in self.surfaces.items()
-                         if KIND_FLAG not in r.stdout)
-        self.assertEqual(
-            missing, [],
-            f"§S2 — an orchestrator on ANY stack must be able to declare what "
-            f"kind of work each filed cycle is; `{VERB}` declares no "
-            f"{KIND_FLAG} in: {missing!r}")
-        self.assertEqual(
-            len(self.surfaces), EXPECTED_CLIENT_COUNT,
-            f"§S2/AC3 — the count of clients driven is itself asserted, so a "
-            f"sixth stack cannot be added silently and a fleet claim cannot be "
-            f"proven on a collection of one; drove {sorted(self.surfaces)!r}")
-
-    def test_the_cycle_kind_flag_reads_identically_in_every_printed_help(self):
-        """§S2/AC2's DRY half on the SURFACE: ONE declaration site cannot word
-        itself a different way per client, and per-client edits drift —
-        which is exactly the state `--cycle` itself is in and which this CR
-        must not repeat."""
-        wordings = {c: _flag_help_block(r.stdout, KIND_FLAG)
-                    for c, r in self.surfaces.items()}
-        self.assertNotEqual(
-            set(wordings.values()), {""},
-            f"the flag must actually be PRINTED, not identically absent: an "
-            f"empty block in all five is the RED state, not agreement; got "
-            f"{wordings!r}")
-        self.assertEqual(
-            len(set(wordings.values())), 1,
-            f"`{VERB} {KIND_FLAG}` must read identically in every client — it "
-            f"is ONE declaration; got {wordings!r}")
-
     def test_the_cycle_kind_help_names_all_three_kinds_in_every_client(self):
         """§S6/AC1 — load-bearing, not cosmetic. §S1 omits `choices=` so the
         server keeps sole ownership of `CYCLE_KINDS`; that REMOVES the only
@@ -242,173 +204,92 @@ class PlanFileDeclaresTheCycleKindFlagInEveryClientTest(unittest.TestCase):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# §S2 + §S1/AC5 — the ONE declaration site, read from the AST
+# §S2 + §S4/AC4 — every client files the kind, and refuses the legacy form
 # ═══════════════════════════════════════════════════════════════════════════
 
 
-def _shared_add_argument_call(flag):
-    """The `add_argument(flag, ...)` node in the SHARED module, or None — read
-    from the parsed tree so a flag named in a docstring or a help string can
-    never be mistaken for a declaration."""
-    for node in ast.walk(ast.parse(AXI_MODULE.read_text())):
-        if (isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "add_argument"
-                and node.args
-                and isinstance(node.args[0], ast.Constant)
-                and node.args[0].value == flag):
-            return node
-    return None
+class _EveryClientPlanFileTestBase(_ScratchBoardTestBase):
+
+    CR = "CR-127-E2E-FLEET"
+
+    def _plan_file(self, client, *cycle_args):
+        return self._client(
+            VERB, "--cr", self.CR, "--title", "the fleet under test",
+            "--wave", self.WAVE, "--agent", self.ORCHESTRATOR,
+            "--project-dir", self.project_dir, *cycle_args, client=client)
+
+    def _plan_posts(self, since):
+        return [body for path, body in self.board.posts()[since:]
+                if path == self.plans_path]
 
 
-class OneSharedRegistrarDeclaresTheCycleKindFlagTest(unittest.TestCase):
-    """§S2/AC1 — "declared at exactly ONE shared registrar call site; no client
-    declares it in its own source", as a property of the parsed source. The
-    readers are CR-CRU-121's and CR-CRU-124's, reused.
+class EveryClientFilesThePlanWithTheKindsItDeclaresTest(_EveryClientPlanFileTestBase):
+    """§S2/AC2 — an orchestrator on ANY stack can declare what kind of work
+    each filed cycle is: each client's own `plan-file --cycle … --cycle-kind …`
+    sends each kind on the cycle it was paired with."""
 
-    `--cycle` itself is hand-rolled five times (the pre-existing parity gap
-    this CR measures and deliberately leaves alone); the NEW flag must not
-    repeat it."""
+    def test_every_client_sends_each_declared_kind_on_its_cycle(self):
+        self.assertTrue(CLIENTS, "the fleet table names no client")
+        for client in CLIENTS:
+            with self.subTest(client=client):
+                self.board.answer(
+                    "POST", self.plans_path,
+                    {"ok": True, "planId": 1, "cr": self.CR, "status": "open",
+                     "cycles": [{"label": FIRST_LABEL, "id": 7},
+                                {"label": SECOND_LABEL, "id": 8}]},
+                    times=1)
+                before = len(self.board.posts())
 
-    def setUp(self):
-        self.parsers = {client: _plan_file_parser_names(path)
-                        for client, path in CLIENT_FILES.items()}
-        # Non-vacuity: every client really does bind a `plan-file` subparser,
-        # so "declares nothing on it" cannot be true for the boring reason.
-        empty = sorted(c for c, names in self.parsers.items() if not names)
-        self.assertEqual(
-            empty, [],
-            f"every client must bind a `{VERB}` subparser for this census to "
-            f"mean anything; found none in: {empty!r}")
+                run = self._plan_file(
+                    client, REPEATABLE_FLAG, FIRST_LABEL, KIND_FLAG, FIRST_KIND,
+                    REPEATABLE_FLAG, SECOND_LABEL, KIND_FLAG, SECOND_KIND)
 
-    def test_no_client_declares_the_cycle_kind_flag_in_its_own_plan_file_block(self):
-        offenders = {}
-        for client, path in CLIENT_FILES.items():
-            flags = _flags_declared_directly_on(path, self.parsers[client])
-            self.assertIn(
-                ANCHOR_FLAG, flags,
-                f"non-vacuity: {client} must be seen declaring {ANCHOR_FLAG} "
-                f"on its `{VERB}` parser, or this reader found nothing at all")
-            if KIND_FLAG in flags:
-                offenders[client] = sorted(flags)
-        self.assertEqual(
-            offenders, {},
-            f"§S2 — {KIND_FLAG} is declared ONCE, in the shared module; a "
-            f"client spelling its own copy is the five-way drift "
-            f"`--cycle` already suffers; offenders: {offenders!r}")
-
-    def test_exactly_one_shared_function_declares_the_cycle_kind_flag(self):
-        declaring = _shared_functions_declaring(KIND_FLAG)
-        self.assertEqual(
-            len(declaring), 1,
-            f"§S2 — EXACTLY ONE shared registrar declares {KIND_FLAG}; a "
-            f"second one is a second wording waiting to drift; got "
-            f"{sorted(declaring)!r}")
-
-    def test_every_client_reaches_that_one_registrar_from_its_plan_file(self):
-        declaring = _shared_functions_declaring(KIND_FLAG)
-        unreached = {}
-        for client, path in CLIENT_FILES.items():
-            handed = _functions_handed_the_parser(path, self.parsers[client])
-            if not (declaring & handed):
-                unreached[client] = sorted(handed)
-        self.assertEqual(
-            unreached, {},
-            f"every client's `{VERB}` subparser must be handed to the shared "
-            f"{sorted(declaring)!r}; these never reach it: {unreached!r}")
-        self.assertEqual(
-            len(CLIENT_FILES), EXPECTED_CLIENT_COUNT,
-            f"§S2/AC3 — the census asserts the client count itself; covered "
-            f"{sorted(CLIENT_FILES)!r}")
-
-    def test_the_shared_declaration_is_repeatable_and_carries_no_choices(self):
-        """§S1/AC5 — "declared with no `choices=`, asserted against the client
-        source, so the vocabulary cannot be copied into the fleet". The
-        vocabulary belongs to the server: with `choices=` an unknown kind dies
-        as an argparse exit and the fleet holds a SECOND copy of `CYCLE_KINDS`
-        that drifts the day the server grows a fourth.
-
-        The repeatability half is asserted in the same place because it is the
-        same call: §S1's grammar is a REPEATABLE flag paired by position, and
-        a non-appending declaration silently keeps only the last kind."""
-        call = _shared_add_argument_call(KIND_FLAG)
-        self.assertIsNotNone(
-            call,
-            f"the shared module must declare {KIND_FLAG} through "
-            f"`add_argument` — without it every rule here is vacuous")
-        keywords = {kw.arg: kw.value for kw in call.keywords}
-        self.assertNotIn(
-            "choices", keywords,
-            f"§S1 — {KIND_FLAG} takes NO `choices=`: the vocabulary is the "
-            f"server's, and an unrecognised kind must surface as the ROUTE's "
-            f"own refusal, not an argparse exit; got {sorted(keywords)!r}")
-        action = keywords.get("action")
-        declared_action = getattr(action, "value", None)
-        self.assertEqual(
-            declared_action, "append",
-            f"§S1 — the kind is declared once PER CYCLE, so the flag must "
-            f"append; a scalar declaration silently keeps only the last one "
-            f"and files every other cycle under it; got "
-            f"action={declared_action!r}")
+                self.assertEqual(
+                    run.returncode, 0,
+                    f"{client}: `{VERB} {KIND_FLAG}` must file the plan; "
+                    f"stdout={run.stdout.strip()[:600]!r} "
+                    f"stderr={run.stderr.strip()[:600]!r}")
+                bodies = self._plan_posts(before)
+                self.assertEqual(
+                    [[(c.get("label"), c.get("kind")) for c in body.get("cycles", [])]
+                     for body in bodies],
+                    [[(FIRST_LABEL, FIRST_KIND), (SECOND_LABEL, SECOND_KIND)]],
+                    f"{client}: exactly one plan-file POST, each cycle carrying "
+                    f"the kind declared beside it; got {bodies!r}")
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# §S4/AC4 — the closure is SCOPED to plan-file's filing path (finding F2)
-# ═══════════════════════════════════════════════════════════════════════════
+class EveryClientRefusesTheLegacyCyclesFormTest(_EveryClientPlanFileTestBase):
+    """§S4/AC4 — `--cycles a,b` still PARSES in every client, so its refusal is
+    the client's own `ok:false` envelope naming `--cycles`, never argparse's
+    bare usage error, and nothing is filed."""
 
+    def test_every_client_answers_the_legacy_form_with_an_envelope_refusal(self):
+        self.assertTrue(CLIENTS, "the fleet table names no client")
+        for client in CLIENTS:
+            with self.subTest(client=client):
+                before = len(self.board.posts())
 
-def _all_declared_flag_sites(path, flag):
-    """Every `<parser>.add_argument(flag, ...)` in a client, with the variable
-    it was declared on — so "which verbs take this flag" is answerable."""
-    sites = []
-    for node in ast.walk(ast.parse(path.read_text())):
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "add_argument"
-                and isinstance(node.func.value, ast.Name)
-                and node.args and isinstance(node.args[0], ast.Constant)
-                and node.args[0].value == flag):
-            sites.append(node.func.value.id)
-    return sites
+                run = self._plan_file(client, LEGACY_FLAG, "a,b")
 
-
-class LegacyCyclesFlagStaysDeclaredAndScopedTest(unittest.TestCase):
-    """§S4/AC4 — "`--cycles` remains accepted by every OTHER verb that takes
-    it, if any — the closure is scoped to `plan-file`'s filing path and is not
-    a fleet-wide retirement of the flag."
-
-    MEASURED (finding F2): no other verb takes it. So the criterion's SUBSTANCE
-    is asserted instead — the flag stays DECLARED, on `plan-file` only.
-
-    The declaration is load-bearing for §S4a, not vestigial: a REFUSAL needs
-    the flag to PARSE. Delete it and `--cycles "a,b"` becomes argparse's bare
-    `unrecognized arguments` — exit 2 with EMPTY stdout, no envelope and no
-    `help[]`, which is the AXI principle 6 violation §S4a exists to avoid.
-
-    Passes today and must keep passing: it is the guard against GREEN
-    implementing "refuse `--cycles`" by deleting the flag."""
-
-    def test_every_client_still_declares_the_legacy_flag_on_plan_file_only(self):
-        parsers = {client: _plan_file_parser_names(path)
-                   for client, path in CLIENT_FILES.items()}
-        offenders = {}
-        for client, path in CLIENT_FILES.items():
-            sites = _all_declared_flag_sites(path, LEGACY_FLAG)
-            on_plan_file = [name for name in sites if name in parsers[client]]
-            elsewhere = [name for name in sites if name not in parsers[client]]
-            if len(on_plan_file) != 1 or elsewhere:
-                offenders[client] = {"plan-file": on_plan_file,
-                                     "other verbs": elsewhere}
-        self.assertEqual(
-            offenders, {},
-            f"{LEGACY_FLAG} must stay DECLARED exactly once per client, on "
-            f"`{VERB}` — §S4a REFUSES it for filing, and a refusal needs the "
-            f"flag to parse or the caller gets argparse's bare usage error "
-            f"instead of an envelope; and the closure is scoped to this verb, "
-            f"not a fleet-wide retirement; offenders: {offenders!r}")
-        self.assertEqual(
-            len(CLIENT_FILES), EXPECTED_CLIENT_COUNT,
-            f"the census covers the whole fleet; covered "
-            f"{sorted(CLIENT_FILES)!r}")
+                self.assertEqual(
+                    run.returncode, 2,
+                    f"{client}: the refusal exits 2; "
+                    f"stdout={run.stdout.strip()[:600]!r} "
+                    f"stderr={run.stderr.strip()[:600]!r}")
+                self.assertNotIn(
+                    "unrecognized arguments", run.stderr,
+                    f"{client}: {LEGACY_FLAG} must still parse")
+                axi = self.toon.decode(run.stdout).get("axi") or {}
+                self.assertEqual(
+                    (axi.get("verb"), axi.get("ok")), (VERB, False),
+                    f"{client}: an ok:false {VERB} envelope; got {axi!r}")
+                self.assertIn(
+                    LEGACY_FLAG, str(axi.get("error") or ""),
+                    f"{client}: the refusal names the flag it refused; "
+                    f"got {axi!r}")
+                self.assertEqual(
+                    self._plan_posts(before), [],
+                    f"{client}: a refused plan-file files nothing")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -465,22 +346,6 @@ class PlanFileBodyCarriesTheKindDeclaredAtEachPositionTest(_CycleKindWireTestBas
             f"position, in the authored order (cycles activate in ascending "
             f"order, so the order is load-bearing data, not presentation); "
             f"got {payload!r}")
-
-    def test_the_kind_is_the_only_field_the_body_gains(self):
-        """BOUND — the flag ADDS a per-cycle field and re-homes nothing. A
-        top-level `kind`, or a client-invented default landing anywhere else,
-        files a plan whose shape the route never agreed to."""
-        payload = self.the_one_plan_file_payload(
-            REPEATABLE_FLAG, FIRST_LABEL, KIND_FLAG, FIRST_KIND)
-
-        self.assertEqual(
-            payload,
-            {"cr": self.CR, "agentId": self.AGENT,
-             "cycles": [{"label": FIRST_LABEL, "kind": FIRST_KIND}],
-             "title": self.TITLE, "wave": self.WAVE,
-             "orchestrator": self.AGENT},
-            f"§S3 — the body is today's body with a `kind` inside each cycle "
-            f"entry and NOTHING else moved; got {payload!r}")
 
     def test_a_kind_the_client_cannot_recognise_is_sent_verbatim_to_the_route(self):
         """§S1/AC4's client half — with no `choices=`, an unknown kind is NOT

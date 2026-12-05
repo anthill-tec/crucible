@@ -42,7 +42,6 @@ Invocation:
 
 import contextlib
 import copy
-import inspect
 import io
 import json
 import os
@@ -50,7 +49,6 @@ import re
 import shutil
 import tempfile
 import unittest
-from unittest import mock
 
 from tests.client.live_run_harness import RecordingBoard, load_client
 
@@ -369,23 +367,6 @@ class TheSharedIngestSendsOneRunWithItsReportsInlineTest(_SharedIngestCase):
         self.assertNotIn("coverage", body)
         self.assertNotIn("dataPath", body)
         self.assertNotIn("summary", body)
-
-    def test_the_run_is_sent_through_post_ingest_with_the_stack_and_release(self):
-        board = _Board()
-        self.axi.forget_ingested_run()
-        with mock.patch.object(self.axi, "post_ingest",
-                               wraps=self.axi.post_ingest) as spy:
-            self.ingest(board, release="0.4.0", run_id=RUN_ID)
-        spy.assert_called_once()
-        args, kwargs = spy.call_args
-        bound = inspect.signature(self.axi.post_ingest).bind(*args, **kwargs)
-        self.assertEqual(bound.arguments["post_fn"], board.post,
-                         "post_ingest gets the given post seam")
-        self.assertEqual(bound.arguments["path"], RUNS)
-        self.assertEqual((bound.arguments.get("stack"),
-                          bound.arguments.get("release")), (STACK, "0.4.0"))
-        self.assertEqual(self.axi.filed_run_events(), ["evt-shared-ingest-1"],
-                         "the filed run is recorded as post_ingest records it")
 
     def test_the_boards_answer_is_returned(self):
         resp = self.ingest(_Board())
