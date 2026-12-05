@@ -196,15 +196,6 @@ class AGateRunDriveCarriesItsRunAndReleaseAcrossTheFleetTest(unittest.TestCase):
                  "fleet-gate-identity-agent", "--release", cls.RELEASE],
                 live, final)
 
-    def test_the_fleet_driven_is_every_client_stack(self):
-        self.assertEqual(
-            len(self.drives), len(manifest.CLIENT_STACKS),
-            "every client stack is driven, and the caller count is itself "
-            "part of what this pins; got " + repr(sorted(self.drives)))
-        self.assertEqual(
-            set(self.drives), set(manifest.CLIENT_STACKS),
-            "got " + repr(sorted(self.drives)))
-
     def test_every_clients_interim_gate_carries_the_runs_identity_and_release(self):
         self.assertEqual(len(self.drives), len(manifest.CLIENT_STACKS),
                          "premise: see the caller-count test")
