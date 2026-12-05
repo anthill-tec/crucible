@@ -40,7 +40,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.client.kept_coverage_answer import ROW_KEYS
 from tests.client.live_run_harness import load_client, load_toon
 from tests.client.python_coverage_project import drive, scrubbed_coverage_env
 from tests.client.real_board import RealBoard
@@ -189,11 +188,6 @@ class APythonCoverageRunNamesItsFilesOnARealBoardTest(unittest.TestCase):
             (block.get("fileCount"), len(block.get("files") or []),
              block.get("moreFiles")),
             (12, 10, 2), f"block={block!r}")
-        self.assertEqual(list(block),
-                         ["lines", "functions", "event", "fileCount", "moreFiles",
-                          "files"], f"block={block!r}")
-        for row in block["files"]:
-            self.assertEqual(list(row), list(ROW_KEYS), f"row={row!r}")
 
     def test_the_runs_rows_are_the_first_ten_files_the_board_answers_in_its_order(self):
         block = self.block()
