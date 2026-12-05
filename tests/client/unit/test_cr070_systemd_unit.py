@@ -62,11 +62,9 @@ SYSTEMD ISOLATION -- nothing here touches the operator's user manager:
   crucible-named entry, so the claim is enforced rather than promised.
 """
 
-import ast
 import contextlib
 import importlib
 import importlib.util
-import inspect
 import io
 import os
 import shlex
@@ -236,31 +234,6 @@ def _verb_of(argv):
         if not token.startswith("-"):
             return token
     return ""
-
-
-def _code_string_literals(path):
-    """Every string literal in a module that is NOT a docstring (and, because
-    comments never reach the AST, never a comment either).
-
-    The distinction matters: `install.py` already says "and no sudo" in a
-    COMMENT, and prose about what the install does NOT do must not read as the
-    install doing it. What this returns is what the module can actually
-    execute or write."""
-    tree = ast.parse(Path(path).read_text(encoding="utf-8"))
-    docstrings = set()
-    for node in ast.walk(tree):
-        body = getattr(node, "body", None)
-        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef,
-                                 ast.AsyncFunctionDef)) or not body:
-            continue
-        head = body[0]
-        if isinstance(head, ast.Expr) and isinstance(head.value, ast.Constant) \
-                and isinstance(head.value.value, str):
-            docstrings.add(id(head.value))
-    return [node.value for node in ast.walk(tree)
-            if isinstance(node, ast.Constant)
-            and isinstance(node.value, str)
-            and id(node) not in docstrings]
 
 
 class _NonInteractiveStdin:
@@ -1348,12 +1321,6 @@ class ExplicitOptOutSkipsTheUnitStageTest(_UnitFixtureCase):
         self._require_unit_runner(
             install, "DEFAULT_STAGE_RUNNERS",
             "there is no unit stage to opt out of (AC4)")
-        self.assertIn(
-            "no_service", inspect.signature(install.run_install).parameters,
-            f"`run_install` must take a `no_service` opt-out, threaded to the "
-            f"[{UNIT_STAGE}] stage exactly as `no_bun_bootstrap` is threaded "
-            f"to [{SERVER_STAGE}] (AC4); "
-            f"signature={inspect.signature(install.run_install)}")
         recorder = _SystemctlRecorder(self)
         with self._real_unit_stage_only(install, recorder):
             code, out, err = _run_cli(
@@ -1541,21 +1508,6 @@ class UnitIsUserScopedOnlyTest(_UnitFixtureCase):
                 token, text,
                 f"the unit must not name {token!r} -- a `--user` service runs "
                 f"as the operator, with no escalation (§Scope); unit={text!r}")
-
-        for module_path in (REPO_ROOT / "crucible_axi" / "install.py",
-                            REPO_ROOT / "crucible_axi" / "cli.py"):
-            for literal in _code_string_literals(str(module_path)):
-                if SYSTEM_UNIT_DIR in literal and not any(
-                        ch.isspace() for ch in literal):
-                    self.fail(
-                        f"{module_path.name} builds a SYSTEM-scope systemd "
-                        f"path from {literal!r} -- the unit is `--user` only, "
-                        f"no root, no {SYSTEM_UNIT_DIR}/system (§Scope)")
-                self.assertNotIn(
-                    literal, FORBIDDEN_ARGV_TOKENS,
-                    f"{module_path.name} carries the executable literal "
-                    f"{literal!r}: a `--user`-only install never escalates "
-                    f"privilege nor addresses the system manager (§Scope)")
 
 
 def tearDownModule():

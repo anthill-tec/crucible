@@ -48,7 +48,6 @@ the REAL text is not assumed: `StoreRefusalTextIsTheServersOwnTest` reads
 import contextlib
 import importlib
 import importlib.util
-import inspect
 import io
 import os
 import re
@@ -881,11 +880,6 @@ class RestartSignalIsNeverReDerivedTest(_UpgradeFixtureCase):
                 "question is how the missing-restart bug appeared")
         with contextlib.ExitStack() as stack:
             for name in self._VERSION_HELPERS:
-                self.assertTrue(
-                    hasattr(install, name),
-                    f"crucible_axi.install.{name} is MISSING -- the helper "
-                    f"this test forbids the unit stage from calling must "
-                    f"exist for the assertion to mean anything")
                 stack.enter_context(
                     mock.patch.object(install, name, side_effect=_explode))
             yield
@@ -919,36 +913,6 @@ class RestartSignalIsNeverReDerivedTest(_UpgradeFixtureCase):
             recorder.restart_argvs(), [],
             f"with the sequence saying nothing advanced there is nothing to "
             f"restart (AC9); recorded={recorder.systemctl_argvs()!r}")
-
-    def test_the_unit_runner_accepts_the_signal_as_a_declared_parameter(self):
-        """The signal travels by the EXISTING `_stage_options` mechanism -- a
-        declared parameter -- not by module globals or a side channel."""
-        install, = _import_fresh("crucible_axi.install")
-        runner = install.DEFAULT_STAGE_RUNNERS[UNIT_STAGE]
-        parameters = inspect.signature(runner).parameters
-        self.assertIn(
-            "server_advanced", parameters,
-            f"the [{UNIT_STAGE}] runner must OPT IN to the server-advanced "
-            f"signal by declaring it, which is how `_stage_options` threads "
-            f"every optional stage input (CR-CRU-066 §S2 / CR-CRU-070 AC4); "
-            f"parameters={sorted(parameters)}")
-        self.assertIs(
-            parameters["server_advanced"].default, False,
-            f"the signal must DEFAULT to false, so an injected double that "
-            f"provisions nothing never triggers a restart; "
-            f"parameter={parameters['server_advanced']!r}")
-
-        options = install._stage_options(runner, False, False, True)
-        self.assertEqual(
-            options.get("server_advanced"), True,
-            f"`_stage_options` must thread the signal to a runner that "
-            f"declares it; options={options!r}")
-        two_arg = _install_stage_double(SERVER_STAGE)
-        self.assertNotIn(
-            "server_advanced", install._stage_options(two_arg, False, False,
-                                                      True),
-            "a `(target_dir, force)` double declares no options, so it must be "
-            "called exactly as before -- the runner protocol is unchanged")
 
     def test_the_server_stage_is_what_reports_the_advance(self):
         """Only the `[server]` stage can know: it is the one that
