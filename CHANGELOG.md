@@ -66,29 +66,34 @@ Releases before 0.3.0 are described only on GitHub Releases.
   keeps its one whole-suite gate. An entry with no `start_dir`, a `start_dir` that is a file, a blank `pattern`, a
   framework no stack runs or a key that is no `<tier>[/<label>]` is refused before anything runs, naming the entry;
   an entry naming another stack's framework, or none, is skipped.
-- **A scoped rust, Maven or go gate runs only the units a change reaches, with no map needed.** `pre-merge-gate --scope` on a
-  rust project reads the workspace's crates from `cargo metadata`, places each changed path in the crate whose
-  directory holds it, and runs each selected nextest profile narrowed with `-E 'rdeps(<crate>) | …'`, so a changed
-  crate's tests run together with those of every crate depending on it. Without a `[gate.scope]` table every
-  declared rust profile is selected and narrowed, so `--scope` is no longer refused there; with one, the table
-  selects the profiles, the crates narrow each, and `full` and `ignore` apply as before. A changed path no crate
-  holds, such as the root `Cargo.toml`, `Cargo.lock`, a README or CI files, runs the full gate with reason
-  `unmapped`, naming it, unless `ignore` matches it. `scopeSelection` gains `units`, mapping each narrowed profile to
-  its crates, each with the changed paths that led to it; a full gate without `--scope` states the same in
-  `wouldScope`. When the crates a change reaches hold no test a profile would run (`cargo nextest list` names none),
-  that profile runs whole instead of failing on nextest's "no tests to run", and `scopeSelection.ranWhole` names it
-  with why. A Maven project scopes the same way by its module graph: the client reads the reactor's modules, nested
-  ones included, from the root `pom.xml`'s `<modules>`, places each changed path in the deepest module whose directory
-  holds it, and runs each selected profile with `-pl <changed modules> -am -amd`, so the changed modules run with the
-  modules they depend on, which keeps the reactor building offline, and every module depending on them. The root
-  `pom.xml` is in no module, so a change to it runs the full gate as `unmapped`. A narrowed profile run that runs no
-  test runs whole, and `ranWhole` names it with why. A go project scopes the same way by its package graph: the
-  client reads every module's packages and their imports, tests' imports included, from `go list -json ./...`,
-  untagged and under each tier's build tag. A package holds the files of its own directory and of its `testdata/`
-  subtree, never `go.mod` or `go.sum`. Each selected suite runs `go test` over the changed packages and every package
-  importing them, in place of `./...`. A change to `go.mod`, `go.sum` or a file in a directory that is no package
-  runs the full gate as `unmapped`. A suite whose reached packages hold no test of its kind runs whole, and
-  `ranWhole` names it with why.
+- **A scoped rust, Maven or go gate runs only the units a change reaches, with no map needed.** On these three
+  stacks `pre-merge-gate --scope` places each changed path in the unit (crate, module or package) that holds it, and
+  runs each selected suite narrowed to those units and every unit depending on them. With no `[gate.scope]` table
+  every declared suite of the stack is selected, so `--scope` is no longer refused there; with one, the table selects
+  the suites and its `full` and `ignore` globs apply as before. A changed path no unit holds runs the full gate with
+  reason `unmapped`, naming it, unless `ignore` matches it. A project that declares no suite of the stack runs the
+  full gate with reason `no-narrowable-suite`. `scopeSelection` gains `units`, mapping each narrowed suite to its
+  units, each with the changed paths that led to it. A suite whose reached units hold no test of its kind runs whole,
+  and `scopeSelection.ranWhole` names it with why. A full gate without `--scope` reads no graph, and states the same
+  answer in `wouldScope` only when the project declares the table. The graph cannot see a test that spawns another
+  unit's binary, fixtures read across units, `build.rs`, `go:embed`, Maven resources, or config and CI files, so
+  `[gate.scope]` `full` globs cover them.
+- **rust: a scoped gate narrows by the workspace's crates.** The client reads the crates from `cargo metadata` and
+  runs each selected nextest profile with `-E 'rdeps(<crate>) | …'`. A crate at the workspace root holds only
+  `src/`, `tests/`, `benches/`, `examples/` and `build.rs`, so the root `Cargo.toml`, `Cargo.lock`, `.cargo/`,
+  toolchain files, READMEs and CI files run the full gate. A profile whose reached crates hold no test
+  (`cargo nextest list` names none) runs whole instead of failing on nextest's "no tests to run".
+- **Maven: a scoped gate narrows by the reactor's modules.** The client reads the modules, nested ones included, from
+  the root `pom.xml`'s `<modules>`, and runs each selected profile with `-pl <reached modules> -am`: the changed
+  modules and every module depending on them, with every module those depend on built and tested too, so the
+  reactor builds offline and never against a stale published copy. `scopeSelection` names those upstream modules
+  in `upstream`, beside `units`, in the same shape. The root `pom.xml` is in no module, so a change to it runs the
+  full gate. A narrowed profile run that runs no test runs whole.
+- **go: a scoped gate narrows by the package graph.** The client reads every module's packages and their imports,
+  tests' imports included, from `go list -json ./...`, untagged and under each tier's build tag, and runs `go test`
+  over the reached packages in place of `./...`. A package holds the files of its own directory and of its
+  `testdata/` subtree, a README in a root package included, but never `go.mod` or `go.sum`, so a change to either
+  runs the full gate.
 - **A gate script reports each check through the new `crucible-gate` package.** `crucible-gate` (import name
   `crucible_gate`) is a stdlib-only package for Python 3.12 and later. It exports `API_VERSION` (`1`), `__version__`,
   `check(name, ok, detail=None, *, suite=None, steps=None)` and `skip(name, reason)`; each `steps` item is
