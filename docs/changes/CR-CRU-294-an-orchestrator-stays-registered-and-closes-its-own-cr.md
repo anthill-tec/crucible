@@ -45,6 +45,8 @@ The orchestrator drove a real throwaway board through what it does in every CR:
 
 - When a cycle becomes done, or its plan is closed (or aborted), the board clears every agent's binding to that
   cycle. Each agent's registration, role and liveness are otherwise untouched.
+- A cycle that **fails** while its plan stays open keeps its agents' bindings, so its work cannot silently land
+  elsewhere. Closing the plan frees them. *(Amended before GREEN, 2026-12-05, user ruling.)*
 - The stale-binding refusal for a still-bound agent is unchanged where it can still occur, for example a binding to
   a cycle that was skipped. The refusal is not weakened. The binding simply no longer outlives the cycle.
 - `cr-close` (the plan PATCH, then the `cr-merged` milestone) succeeds for an orchestrator that was bound to the
