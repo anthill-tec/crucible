@@ -66,7 +66,7 @@ The units, per stack:
 
 - **rust:** the crates owning the changed paths, and their reverse dependencies (`rdeps`), added to the suite's
   filterset;
-- **Maven:** the modules owning the changed paths, with `-amd`;
+- **Maven:** the modules owning the changed paths, with `-am -amd`. The modules they depend on are built and tested too, so the reactor builds offline. This over-selects upstream modules but never misses a dependent. *(Amended during cycle 1161, 2026-12-05, user ruling.)*
 - **go:** the packages owning the changed paths, and the packages that import them.
 
 **When the graph cannot place a path:** a changed path that belongs to no crate, module or package forces the full
@@ -91,7 +91,7 @@ declares `[gate.scope] base`. *(Amended during GREEN, 2026-12-05, user ruling.)*
 
 - **AC1 — rust:** with `--scope`, a change in one crate runs the tests of that crate and of its reverse dependencies
   only. A change to the workspace root `Cargo.toml` or to `Cargo.lock` runs the full gate.
-- **AC2 — Maven:** with `--scope`, a change in one module runs that module and its dependents (`-amd`) only. A change
+- **AC2 — Maven:** with `--scope`, a change in one module runs that module, the modules it depends on, and its dependents (`-am -amd`), and no other module. A change
   to the root `pom.xml` runs the full gate.
 - **AC3 — go:** with `--scope`, a change in one package runs that package and its importers only. A change to
   `go.mod` or `go.sum` runs the full gate.
