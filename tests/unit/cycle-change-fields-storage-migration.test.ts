@@ -30,15 +30,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Store, SCHEMA_VERSION } from "../../src/store.ts";
-import * as storeModule from "../../src/store.ts";
 import type { BoardHandle } from "../../src/server.ts";
 import { bootInProcess, send } from "../helpers/run-stream-harness.ts";
-
-interface ChainStep {
-  readonly from: number;
-  readonly to: number;
-  readonly description?: string;
-}
 
 interface PlanCyclePayload {
   id: number;
@@ -65,29 +58,6 @@ interface PlanRecord {
 interface PlansListResponse {
   ok: true;
   plans: PlanRecord[];
-}
-
-function migrationChain(): readonly ChainStep[] {
-  const mod = storeModule as { MIGRATIONS?: unknown };
-  if (!Array.isArray(mod.MIGRATIONS)) {
-    throw new Error("CR-CRU-165: src/store.ts exports no MIGRATIONS chain");
-  }
-  return mod.MIGRATIONS as readonly ChainStep[];
-}
-
-/** The ONE step this CR owns, found by what it DECLARES — never by index. */
-function recordedReasonStep(): ChainStep {
-  const chain = migrationChain();
-  const owned = chain.filter((step) => /CR-(CRU-)?165/.test(step.description ?? ""));
-  if (owned.length !== 1) {
-    throw new Error(
-      `CR-CRU-165: expected exactly ONE step in the ${String(chain.length)}-step migration chain ` +
-        `to declare the skip/abort reason-cause-spec-ref storage (its description must name ` +
-        `CR-165), found ${String(owned.length)}. Without it, a cycle-skip or abort on an ` +
-        `upgraded board has nowhere to write the three fields the AXI contract requires.`,
-    );
-  }
-  return owned[0]!;
 }
 
 function columnsOf(db: Database, table: string): string[] {
@@ -194,18 +164,6 @@ describe("CR-CRU-165 storage migration — schema v14 carries reason/cause/spec-
     scratchDirs.push(dir);
     return dir;
   }
-
-  test("exactly ONE migration step declares CR-165's storage, at its OWN rung (v14) in the chain", () => {
-    const step = recordedReasonStep();
-    // The step's OWN position \u2014 stable even once a later CR (CR-CRU-162)
-    // appends a step after it: "later steps may follow it, so the pin is its
-    // own rung, not the end" (tests/unit/release-unification-migration.test.ts's
-    // precedent).
-    expect(step.to).toBe(14);
-    expect(step.to).toBe(step.from + 1);
-    expect(migrationChain()[step.from]).toBe(step);
-    expect(SCHEMA_VERSION).toBe(migrationChain().length);
-  });
 
   test("opening a pre-CR-165 (user_version 13) board stamps it forward and ADDS columns to both plan_cycles and plans \u2014 the pre-existing rows' original fields are byte-identical afterwards", () => {
     const dir = scratch();

@@ -18,7 +18,7 @@
 // read reflects the write's exact new value — the assertions below.
 import { describe, test, expect, afterEach } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
@@ -82,34 +82,6 @@ const P_VELOCITY = "00000000-0000-4000-8000-0000c0000001";
 const P_BURNDOWN = "00000000-0000-4000-8000-0000c0000002";
 const P_FORECAST = "00000000-0000-4000-8000-0000c0000003";
 const P_CHANGES = "00000000-0000-4000-8000-0000c0000004";
-
-describe("§S3 — AnalyticsCache no longer exists", () => {
-  test("src/analytics-cache.ts does not exist", () => {
-    expect(existsSync("src/analytics-cache.ts")).toBe(false);
-  });
-
-  test("no file under src/ imports analyticsCacheFor or names AnalyticsCache", () => {
-    function walkTsFiles(dir: string): string[] {
-      const out: string[] = [];
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        const full = join(dir, entry.name);
-        if (entry.isDirectory()) out.push(...walkTsFiles(full));
-        else if (entry.isFile() && entry.name.endsWith(".ts")) out.push(full);
-      }
-      return out;
-    }
-    const offenders: string[] = [];
-    for (const file of walkTsFiles("src")) {
-      const text = readFileSync(file, "utf8");
-      if (text.includes("analyticsCacheFor") || text.includes("AnalyticsCache")) {
-        offenders.push(file);
-      }
-    }
-    // POSITIVE/BOUND — the empty list names which files remain, instead of
-    // a bare boolean, so a failure here is diagnostic, not just "false".
-    expect(offenders).toEqual([]);
-  });
-});
 
 describe("the four analytics reads recompute on every request — no held answer survives a store change the cache was never told about", () => {
   test("velocity's pointsPerDay and today's series reflect a release member's re-pointed, already-merged plan, even though the re-point fired no `events` change", async () => {

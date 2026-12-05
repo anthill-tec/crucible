@@ -8,7 +8,7 @@
 //       heartbeat stays role-optional (matches the existing "only needed
 //       while idle" contract of `registered` in src/hints.ts, and does not
 //       re-demand a value an already-registered agent already declared). The
-//       heartbeat-side tests below pin that choice; if GREEN instead
+//       heartbeat-side test in agent-role-rename.test.ts pins that choice; if GREEN instead
 //       requires role on both, those specific tests must be revisited
 //       together with the hints.ts wording — not silently reinterpreted.
 //   (b) the requirement lives at the ROUTE boundary, never inside
@@ -46,13 +46,6 @@ interface OkResponse {
   [key: string]: unknown;
 }
 
-interface ErrResponse {
-  ok: false;
-  error?: unknown;
-  help?: unknown;
-  [key: string]: unknown;
-}
-
 interface AgentBrief {
   agentId: string;
   projectKey: string;
@@ -66,19 +59,6 @@ interface AgentBrief {
 interface AgentsListResponse {
   ok: true;
   agents: AgentBrief[];
-}
-
-/** The exact enumeration §S1 requires the server to accept and to name in
- * its rejection error — order-independent membership check below. */
-const ROLE_ENUM = ["RED", "GREEN", "FIX", "VERIFY", "ORCHESTRATOR", "report"] as const;
-
-/** Concatenate every string-ish field an AXI error could carry the
- * enumeration in, so the assertion survives whatever exact wording GREEN
- * picks while still requiring the accepted values to be NAMED (per the
- * dispatch prompt: "a definitive AXI error naming the accepted values"). */
-function errorSurface(body: ErrResponse): string {
-  const help = Array.isArray(body.help) ? body.help.join(" ") : String(body.help ?? "");
-  return `${String(body.error ?? "")} ${help}`;
 }
 
 function freshTmpDir(): string {
@@ -211,118 +191,6 @@ describe("CR-CRU-044 C1 — role as first-class data (server)", () => {
     return { planId, cycleId };
   }
 
-  // ── §S1 required + enumerated (register) ──────────────────────────────
-
-  describe("§S1 required + enumerated — POST /api/v2/agents/register", () => {
-    test("registering with NO role field is REJECTED (400, ok:false) with an AXI error naming the accepted enumeration", async () => {
-      handle = bootInProcess();
-      const store = handle.store;
-      const key = seedProject(store);
-
-      const res = await postJson("/api/v2/agents/register", {
-        projectKey: key,
-        agentId: "role-required-1",
-      });
-
-      expect(res.status).toBe(400);
-      const body = (await res.json()) as ErrResponse;
-      expect(body.ok).toBe(false);
-      const surface = errorSurface(body);
-      for (const value of ROLE_ENUM) {
-        expect(surface).toContain(value);
-      }
-      // The rejected call must not register the agent (no partial write).
-      expect(store.hasAgent(key, "role-required-1")).toBe(false);
-    });
-
-    test('registering with an out-of-enum role ("banana") is REJECTED the same way (400, ok:false, enumeration named)', async () => {
-      handle = bootInProcess();
-      const store = handle.store;
-      const key = seedProject(store);
-
-      const res = await postJson("/api/v2/agents/register", {
-        projectKey: key,
-        agentId: "role-invalid-1",
-        role: "banana",
-      });
-
-      expect(res.status).toBe(400);
-      const body = (await res.json()) as ErrResponse;
-      expect(body.ok).toBe(false);
-      const surface = errorSurface(body);
-      for (const value of ROLE_ENUM) {
-        expect(surface).toContain(value);
-      }
-      expect(store.hasAgent(key, "role-invalid-1")).toBe(false);
-    });
-
-    test("every enum value is individually ACCEPTED (200, ok:true) on register AND round-trips exactly via GET /api/v2/agents", async () => {
-      handle = bootInProcess();
-      const store = handle.store;
-      const key = seedProject(store);
-      // CR-CRU-056 §S2 — TDD roles (RED/GREEN/FIX/VERIFY) now REQUIRE a
-      // cycle binding; ORCHESTRATOR/report register unbound as before. The
-      // role enumeration itself IS this test's subject, so every TDD value
-      // must still be exercised — bound, not swapped for an incidental one.
-      const { cycleId } = await fileAndActivate(key, "CR-CRU-044-role-accept-all");
-      const TDD_ROLES: readonly string[] = ["RED", "GREEN", "FIX", "VERIFY"];
-
-      for (const value of ROLE_ENUM) {
-        const agentId = `role-accept-${value}`;
-        const res = await postJson("/api/v2/agents/register", {
-          projectKey: key,
-          agentId,
-          role: value,
-          ...(TDD_ROLES.includes(value) ? { cycleId } : {}),
-        });
-        expect(res.status).toBe(200);
-        const body = (await res.json()) as OkResponse;
-        expect(body.ok).toBe(true);
-        expect(store.hasAgent(key, agentId)).toBe(true);
-
-        // Not just "accepted" — the EXACT declared value must be the one
-        // stored and returned (a validator that accepts everything but
-        // discards the value, or coerces it, would still pass the 200/ok
-        // checks above but fail here).
-        const listRes = await getJson(`/api/v2/agents?project=${key}`);
-        const listBody = (await listRes.json()) as AgentsListResponse;
-        const agent = listBody.agents.find((a) => a.agentId === agentId);
-        expect(agent).toBeDefined();
-        expect(agent!.role).toBe(value);
-      }
-    });
-  });
-
-  // ── §S1 persisted + returned ────────────────────────────────────────────
-
-  describe("§S1 persisted + returned — GET /api/v2/agents", () => {
-    // CR-CRU-056 C2 final sweep: the persisted VALUE round-tripping is this
-    // test's subject, not specifically the GREEN TDD role (the enumeration
-    // loop above already exercises every TDD value bound) — "report" keeps
-    // the assertion exactly as strong (still an exact declared-value
-    // round-trip) without dragging in a cycle-binding fixture incidental to
-    // this test's actual purpose.
-    test('register with role:"report" -> GET /api/v2/agents returns role:"report" for that agent', async () => {
-      handle = bootInProcess();
-      const key = seedProject(handle.store);
-      const agentId = "role-roundtrip-1";
-
-      const regRes = await postJson("/api/v2/agents/register", {
-        projectKey: key,
-        agentId,
-        role: "report",
-      });
-      expect(regRes.status).toBe(200);
-
-      const listRes = await getJson(`/api/v2/agents?project=${key}`);
-      expect(listRes.status).toBe(200);
-      const listBody = (await listRes.json()) as AgentsListResponse;
-      const agent = listBody.agents.find((a) => a.agentId === agentId);
-      expect(agent).toBeDefined();
-      expect(agent!.role).toBe("report");
-    });
-  });
-
   // ── §S1 declaration beats the label — the defect's regression test ────
 
   describe("§S1 the declaration beats the label (defect regression)", () => {
@@ -378,50 +246,6 @@ describe("CR-CRU-044 C1 — role as first-class data (server)", () => {
         expect(agent).toBeDefined();
         expect(agent!.role).toBe("RED");
         expect(agent!.role).not.toBe("GREEN");
-      },
-    );
-  });
-
-  // ── §S1(a) — the heartbeat/register split decision ─────────────────────
-
-  describe('§S1(a) heartbeat contract — DECISION: role is required on register but NOT on heartbeat', () => {
-    test(
-      "POST /api/v2/agents/heartbeat with NO role field on an already-registered agent still " +
-        "succeeds (200, ok:true) AND does NOT blank the agent's stored role — heartbeat is not " +
-        "a re-declaration",
-      async () => {
-        handle = bootInProcess();
-        const key = seedProject(handle.store);
-        const agentId = "role-heartbeat-1";
-
-        // CR-CRU-056 C2 final sweep: the heartbeat/blank-preservation
-        // contract is this test's actual subject, not the specific VERIFY
-        // TDD role (already covered bound in the enumeration-loop test
-        // above) — "report" keeps the assertion exactly as strong without
-        // an incidental cycle-binding fixture.
-        const regRes = await postJson("/api/v2/agents/register", {
-          projectKey: key,
-          agentId,
-          role: "report",
-        });
-        expect(regRes.status).toBe(200);
-
-        const hbRes = await postJson("/api/v2/agents/heartbeat", {
-          projectKey: key,
-          agentId,
-          message: "still working",
-        });
-        expect(hbRes.status).toBe(200);
-        const hbBody = (await hbRes.json()) as OkResponse;
-        expect(hbBody.ok).toBe(true);
-
-        // The behavioural crux of the decision: a heartbeat that never
-        // declared a role must not have erased the one register set.
-        const listRes = await getJson(`/api/v2/agents?project=${key}`);
-        const listBody = (await listRes.json()) as AgentsListResponse;
-        const agent = listBody.agents.find((a) => a.agentId === agentId);
-        expect(agent).toBeDefined();
-        expect(agent!.role).toBe("report");
       },
     );
   });

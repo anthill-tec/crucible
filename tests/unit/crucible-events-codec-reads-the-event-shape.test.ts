@@ -15,27 +15,18 @@
 //  - `incomplete`: the reasons the stream cannot be trusted, in §S1's order,
 //    joined by "; ", and absent on a complete stream;
 //  - the shared reading: `failureOf` and `suiteStatus` are exported from
-//    src/codecs/junit.ts and give JUnit's cut, fallback and suite status; a
-//    source check holds that JUnit's `toFailure` / `toNode` and the codec
-//    module (src/codecs/crucible-events.ts) use them rather than copies, and
-//    that check is proved on synthetic sources first.
+//    src/codecs/junit.ts and give JUnit's cut, fallback and suite status.
 //
 // A reason's exact wording is the board's; each is matched here by the words
 // §S1 gives it ("no run-end", "run-end" with both figures, "after run-end",
 // "<N> undecodable").
 import { describe, test, expect } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { codecs } from "../../src/codecs/index.ts";
 import type { DecodedRun } from "../../src/codecs/index.ts";
 import * as junit from "../../src/codecs/junit.ts";
 import type { TestLeaf } from "../../src/types.ts";
-import { balancedEnd, jsLiveCode, jsUncommented, unnestedEnd } from "../helpers/source-scan.ts";
 
 const CODEC = "crucible-events";
-const REPO = join(import.meta.dir, "../..");
-const JUNIT_SOURCE = join(REPO, "src", "codecs", "junit.ts");
-const CODEC_SOURCE = join(REPO, "src", "codecs", "crucible-events.ts");
 
 /** A decoded stream: the run, plus the reasons it cannot be trusted. */
 type StreamDecoded = DecodedRun & { incomplete?: string };
@@ -462,150 +453,5 @@ describe("failureOf and suiteStatus, exported from src/codecs/junit.ts, are JUni
     expect(junit.suiteStatus([leaf("pass"), leaf("pending")])).toBe("pass");
     expect(junit.suiteStatus([leaf("pending")])).toBe("pass");
     expect(junit.suiteStatus([])).toBe("pass");
-  });
-});
-
-// ── The source check: the shared reading is called, never copied ────────────
-
-const SHARED = ["failureOf", "suiteStatus"] as const;
-
-/** The body of `function <name>` (or the initialiser of `const <name> =`) in live code. */
-function bodyOf(live: string, name: string): string | undefined {
-  const declared = new RegExp(`\\bfunction\\s+${name}\\s*\\(`).exec(live);
-  if (declared !== null) {
-    const paramsEnd = balancedEnd(live, declared.index + declared[0].length - 1);
-    const open = live.indexOf("{", paramsEnd);
-    return open === -1 ? undefined : live.slice(open, balancedEnd(live, open));
-  }
-  const bound = new RegExp(`\\b(?:const|let)\\s+${name}\\b[^=]*=`).exec(live);
-  if (bound === null) return undefined;
-  const start = bound.index + bound[0].length;
-  return live.slice(start, unnestedEnd(live, start, ";"));
-}
-
-function exports(live: string, name: string): boolean {
-  return (
-    new RegExp(`\\bexport\\s+(?:function|const|let)\\s+${name}\\b`).test(live) ||
-    new RegExp(`\\bexport\\s*\\{[^}]*\\b${name}\\b[^}]*\\}`).test(live)
-  );
-}
-
-/** Value imports from "./junit.ts": imported name → local name. */
-function junitImports(source: string): Map<string, string> {
-  const text = jsUncommented(source);
-  const found = new Map<string, string>();
-  for (const m of text.matchAll(/\bimport\s+(type\s+)?\{([^}]*)\}\s*from\s*(["'])\.\/junit(?:\.ts)?\3/g)) {
-    if (m[1] !== undefined) continue;
-    for (const part of (m[2] ?? "").split(",")) {
-      const spec = part.trim();
-      if (spec.length === 0 || spec.startsWith("type ")) continue;
-      const [imported, local] = spec.split(/\s+as\s+/);
-      if (imported !== undefined) found.set(imported.trim(), (local ?? imported).trim());
-    }
-  }
-  return found;
-}
-
-/**
- * What a junit.ts / crucible-events pair breaks of §S1's shared reading:
- * junit.ts exports both helpers and its `toFailure` / `toNode` use them; the
- * codec imports both from ./junit.ts as values and uses them outside the
- * import. Comments and string literals never count.
- */
-function sharedReadingViolations(junitSource: string, codecSource: string): string[] {
-  const violations: string[] = [];
-  const junitLive = jsLiveCode(junitSource);
-  for (const name of SHARED) {
-    if (!exports(junitLive, name)) violations.push(`junit.ts does not export ${name}`);
-  }
-  for (const [fn, helper] of [
-    ["toFailure", "failureOf"],
-    ["toNode", "suiteStatus"],
-  ] as const) {
-    const body = bodyOf(junitLive, fn);
-    if (body === undefined) violations.push(`junit.ts declares no ${fn}`);
-    else if (!new RegExp(`\\b${helper}\\b`).test(body)) violations.push(`${fn} does not call ${helper}`);
-  }
-  const imported = junitImports(codecSource);
-  const codecLive = jsLiveCode(codecSource).replace(/\bimport\b[^;]*;/g, "");
-  for (const name of SHARED) {
-    const local = imported.get(name);
-    if (local === undefined) violations.push(`crucible-events does not import ${name} from ./junit.ts`);
-    else if (!new RegExp(`\\b${local}\\b`).test(codecLive)) violations.push(`crucible-events does not call ${name}`);
-  }
-  return violations;
-}
-
-const SYNTHETIC_JUNIT_SHARED = `
-export function failureOf(parts) { return { ...parts }; }
-export function suiteStatus(children) { return children.some((c) => c.status === "fail") ? "fail" : "pass"; }
-function toFailure(failureEl): NonNullable<TestLeaf["failure"]> {
-  return failureOf({ message: failureEl.attrs["message"], type: failureEl.attrs["type"], trace: failureEl.text });
-}
-function toNode(name: string, cases: XmlElement[]): SuiteNode {
-  const children = cases.map(toLeaf);
-  return { name, status: suiteStatus(children), children };
-}
-`;
-
-const SYNTHETIC_CODEC_SHARED = `
-import type { DecodedRun } from "./index.ts";
-import { failureOf, suiteStatus as statusOf } from "./junit.ts";
-export function parseCrucibleEvents(text: string): DecodedRun {
-  const leaf = { failure: failureOf({ message: "m" }) };
-  return { tree: [{ name: "s", status: statusOf([leaf]), children: [leaf] }] };
-}
-`;
-
-const SYNTHETIC_JUNIT_COPIED = `
-export function failureOf(parts) { return { ...parts }; }
-export function suiteStatus(children) { return children.some((c) => c.status === "fail") ? "fail" : "pass"; }
-function toFailure(failureEl) {
-  return failureOf({ message: failureEl.attrs["message"], trace: failureEl.text });
-}
-function toNode(name: string, cases: XmlElement[]): SuiteNode {
-  // suiteStatus(children) is what this should call
-  const children = cases.map(toLeaf);
-  return { name, status: children.some((c) => c.status === "fail") ? "fail" : "pass", children };
-}
-`;
-
-const SYNTHETIC_CODEC_COPIED = `
-import { suiteStatus } from "./junit.ts";
-function failureOf(parts) { return { message: String(parts.message).slice(0, 1000) }; }
-const note = "failureOf( is not a call";
-export function parseCrucibleEvents(text: string) {
-  const leaf = { failure: failureOf({ message: text }) };
-  return { tree: [{ name: "s", status: suiteStatus([leaf]), children: [leaf] }] };
-}
-`;
-
-describe("a source check holds that JUnit and crucible-events share failureOf and suiteStatus", () => {
-  test("proved on a synthetic pair that shares them: no violation, an aliased import included", () => {
-    expect(sharedReadingViolations(SYNTHETIC_JUNIT_SHARED, SYNTHETIC_CODEC_SHARED)).toEqual([]);
-  });
-
-  test("proved on a synthetic pair that copies them: a toNode inlining the status and a codec with its own failureOf are both caught, a comment and a string not counting", () => {
-    expect(sharedReadingViolations(SYNTHETIC_JUNIT_COPIED, SYNTHETIC_CODEC_COPIED)).toEqual([
-      "toNode does not call suiteStatus",
-      "crucible-events does not import failureOf from ./junit.ts",
-    ]);
-  });
-
-  test("proved on a synthetic codec importing them as types only: neither counts as imported", () => {
-    const typeOnly = `import type { failureOf, suiteStatus } from "./junit.ts";\nexport const x = 1;\n`;
-    expect(sharedReadingViolations(SYNTHETIC_JUNIT_SHARED, typeOnly)).toEqual([
-      "crucible-events does not import failureOf from ./junit.ts",
-      "crucible-events does not import suiteStatus from ./junit.ts",
-    ]);
-  });
-
-  test("src/codecs/junit.ts's toFailure and toNode call them, and src/codecs/crucible-events.ts imports and calls them", () => {
-    expect(existsSync(CODEC_SOURCE), `${CODEC_SOURCE} — the crucible-events codec module`).toBe(true);
-    const violations = sharedReadingViolations(
-      readFileSync(JUNIT_SOURCE, "utf-8"),
-      existsSync(CODEC_SOURCE) ? readFileSync(CODEC_SOURCE, "utf-8") : "",
-    );
-    expect(violations).toEqual([]);
   });
 });

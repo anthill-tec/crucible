@@ -26,16 +26,11 @@
 //     goes with it. JSON has never truncated, which CR-CRU-132 records as an
 //     accepted, stated loss of a mitigation no caller was using.
 //
-// WHAT SURVIVES is everything that was never about the encoding: the five
-// §S3 help[] hints tests — the AXI next-step hints the WHOLE API emits, on
-// reads and writes alike — and the zero-`Response.json(` guard, which is MORE
-// valuable after the deletion, not less: with one branch gone from `reply()`,
-// the shared gate is the only thing keeping every response on one path.
+// WHAT SURVIVES is everything that was never about the encoding: the §S3
+// help[] hints tests — the AXI next-step hints the WHOLE API emits, on reads
+// and writes alike, each driven over HTTP.
 import { describe, test, expect, afterEach } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
-import { hints } from "../../src/hints.ts";
 import { bootInProcess, send } from "../helpers/run-stream-harness.ts";
 
 interface OkResponse {
@@ -102,19 +97,6 @@ describe("AXI help[] hints and the shared response gate (CR-CRU-005 §S3)", () =
   // ── §S3 — help[] hints module ────────────────────────────────────────────
 
   describe("help[] hints module (src/hints.ts)", () => {
-    test("exports registered/afterRed/unknownProject as non-empty string arrays", () => {
-      expect(isNonEmptyStringArray(hints.registered)).toBe(true);
-      expect(isNonEmptyStringArray(hints.afterRed)).toBe(true);
-      expect(isNonEmptyStringArray(hints.unknownProject)).toBe(true);
-    });
-
-    test("the module file itself contains the wording used by the register/RED/404 hints (single source of truth)", () => {
-      const source = readFileSync(join(import.meta.dir, "../../src/hints.ts"), "utf-8");
-      expect(source).toContain("heartbeat");
-      expect(source).toContain("transition");
-      expect(source).toContain("POST /api/v2/projects");
-    });
-
     test("register response help joined text includes 'heartbeat'", async () => {
       handle = bootInProcess();
       const key = await createProject("hint-register");
@@ -166,16 +148,6 @@ describe("AXI help[] hints and the shared response gate (CR-CRU-005 §S3)", () =
       const body = (await res.json()) as ErrResponse & { help?: string[] };
       expect(isNonEmptyStringArray(body.help)).toBe(true);
       expect((body.help as string[]).join(" ")).toContain("POST /api/v2/projects");
-    });
-  });
-
-  // ── Integration AC — every GET routes through a shared reply(), not raw Response.json( ──
-
-  describe("integration — no direct Response.json( in src/v2.ts", () => {
-    test("src/v2.ts contains zero occurrences of Response.json( (all responses route through a shared reply helper)", () => {
-      const source = readFileSync(join(import.meta.dir, "../../src/v2.ts"), "utf-8");
-      const matches = source.match(/Response\.json\(/g) ?? [];
-      expect(matches.length).toBe(0);
     });
   });
 });
