@@ -255,7 +255,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-291](CR-CRU-291-an-eda-run-leaves-no-agent-row-it-created.md) | an eda run leaves no agent row it created | fix | COMPLETED | 287 | 9 (0.5.0) |
 | [CR-CRU-292](CR-CRU-292-a-pre-merge-gate-can-be-scoped-to-the-suites-a-change-affects.md) | a pre-merge gate can be scoped to the suites a change affects | feature | COMPLETED | — | 9 (0.5.0) |
 | [CR-CRU-293](CR-CRU-293-a-scoped-gate-narrows-by-the-stacks-own-dependency-graph.md) | a scoped gate narrows by the stack's own dependency graph | feature | PENDING | 292 | 9 (0.5.0) |
-| [CR-CRU-294](CR-CRU-294-an-orchestrator-stays-registered-and-closes-its-own-cr.md) | an orchestrator stays registered and closes its own CR | fix | PENDING | — | 9 (0.5.0) |
+| [CR-CRU-294](CR-CRU-294-an-orchestrator-stays-registered-and-closes-its-own-cr.md) | an orchestrator stays registered and closes its own CR | fix | COMPLETED | — | 9 (0.5.0) |
 
 ## Deferred — post-0.2.0
 
