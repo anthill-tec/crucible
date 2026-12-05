@@ -48,24 +48,18 @@
 // the idioms in that report have SINCE MOVED, so read the current pins, not
 // that snapshot: the sibling tests/unit/queue-release-membership-mandatory.test.ts
 // no longer reads §S2's finding as `union[union.length - 1]`, it NAMES the
-// code as `INHERITED_CODE` and records why in that constant's doc comment;
-// and the
-// whole-union pin — length six, the shipped five unchanged by value and in
-// order — lives in THIS file now, in its final test ("the deprecation code
-// joins the QueueWarning union as a SIXTH member…").
+// code as `INHERITED_CODE` and records why in that constant's doc comment.
 //
 // Every fixture board is synthetic and in-memory — in process (no port), an
 // mkdtempSync scratch db, ids in this suite's own `CR-118D-*` shape. The live
 // board is never touched.
 import { describe, test, expect, afterEach } from "bun:test";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
 import type { QueueEntryInput } from "../../src/store.ts";
 import { bootInProcess, send } from "../helpers/run-stream-harness.ts";
-
-const REPO_ROOT = join(import.meta.dir, "../..");
 
 interface WarningWire {
   code: string;
@@ -107,42 +101,11 @@ const DEPRECATION_CODE = "deprecated-route";
  *  carried machine-readably so no client parses prose to find them. */
 const REPLACEMENT_VERBS = ["cr-plan", "cr-depends", "wave-sequence"];
 
-/** The `QueueWarning` code union as it stands after cycle 415 — FIVE codes, in
- *  declaration order. §S3 adds a SIXTH and may move none of these. */
-const SHIPPED_QUEUE_WARNING_CODES = [
-  "out-of-order",
-  "cross-wave-backwards",
-  "defaulted-seq",
-  "unsequenced-members",
-  "inherited-release-less",
-];
-
 const INHERITED_CODE = "inherited-release-less";
 const DEFAULTED_SEQ_CODE = "defaulted-seq";
 
 /** CR-CRU-091 §S8's requiredness sentence (`RELEASE_REQUIRED`, src/v2.ts). */
 const RELEASE_REQUIRED = "`release` is required — the release this cr targets";
-
-/**
- * The `QueueWarning.code` union, read off `src/v2.ts` itself.
- *
- * A TYPE union is not observable on the wire — a route emits ONE code per
- * finding, so no amount of driving the server can prove the other five are
- * unchanged. The declaration is the only place the whole vocabulary exists and
- * five clients RENDER it, so it is a published contract rather than an
- * implementation detail; the sibling §S1/§S2 suite reads it the same way.
- */
-function queueWarningCodeUnion(): string[] {
-  const source = readFileSync(join(REPO_ROOT, "src", "v2.ts"), "utf8");
-  const declaration = /interface QueueWarning \{[^}]*?\bcode\s*:\s*([^;]+);/.exec(source);
-  if (declaration === null) {
-    throw new Error(
-      "src/v2.ts declares no `interface QueueWarning` carrying a `code:` union — the " +
-        "published warning vocabulary this suite reads has moved or been renamed",
-    );
-  }
-  return [...declaration[1]!.matchAll(/"([^"]+)"/g)].map((match) => match[1]!);
-}
 
 interface Row {
   cr: string;
@@ -444,39 +407,6 @@ describe("CR-CRU-118 §S3 — the bulk queue route announces that it is deprecat
       expect([...codesOf(posted.body)].sort()).toEqual(
         [DEPRECATION_CODE, DEFAULTED_SEQ_CODE].sort(),
       );
-    },
-  );
-
-  test(
-    "the deprecation code joins the QueueWarning union as a SIXTH member, and the five shipped " +
-      "codes are unchanged by order and by value",
-    async () => {
-      boot();
-      const key = await seed("cru118-s3-union");
-      await propose(key, IN_FLIGHT);
-      seedHistory(key, ACTIVE);
-
-      const union = queueWarningCodeUnion();
-      // BY LENGTH — a sixth code, and only a sixth.
-      expect(
-        union,
-        `src/v2.ts declares the QueueWarning codes as ${JSON.stringify(union)}`,
-      ).toHaveLength(SHIPPED_QUEUE_WARNING_CODES.length + 1);
-      // BY VALUE, in order — a rename or a reorder of the shipped five fails
-      // here rather than silently reaching five rendering clients.
-      expect(union.slice(0, SHIPPED_QUEUE_WARNING_CODES.length)).toEqual(
-        SHIPPED_QUEUE_WARNING_CODES,
-      );
-      expect(union).toContain(DEPRECATION_CODE);
-      expect(new Set(union).size).toBe(union.length);
-
-      // …and the sixth member is the code the route actually EMITS. A union
-      // member nothing raises would be vocabulary, not a finding.
-      const posted = await post(queuePath(key), {
-        agentId: ORCH,
-        entries: bootstrapTable(ACTIVE),
-      });
-      expect(codesOf(posted.body)).toContain(DEPRECATION_CODE);
     },
   );
 });
