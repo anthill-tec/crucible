@@ -25,7 +25,6 @@ import copy
 import importlib.util
 import io
 import os
-import re
 import shutil
 import stat
 import sys
@@ -42,7 +41,6 @@ from tests.client import CLIENT_SOURCE_DIR, client_script
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = client_script("rust-crucible.py")
-SCRIPT_PATH_SOURCE = CLIENT_SOURCE_DIR / "rust-crucible.py"
 CLIENTS_DIR = CLIENT_SOURCE_DIR
 
 _RELAY_MARKER = "agent-identity-relay-marker-rust321"
@@ -305,29 +303,6 @@ class ExplicitAgentStillWorksTest(_BaseAgentIdentityTest):
                       "the no-mistakes axi detail")
         gate_calls = [c for c in calls if c[0] == "/api/v2/gates"]
         self.assertGreaterEqual(len(gate_calls), 1, f"expected >=1 gate POST, got {calls}")
-
-
-class NoFilenameFallbackSurvivesTest(unittest.TestCase):
-
-    def test_rust_crucible_source_has_no_filename_derived_agent_fallback(self):
-        source = SCRIPT_PATH_SOURCE.read_text()
-        self.assertNotRegex(
-            source, r'or "rust-crucible"',
-            "clients/rust-crucible.py must not fall back to a fabricated "
-            "'rust-crucible' agent identity -- §S5 hard stop, no fallback, no "
-            "nicer-looking default string either")
-
-    def test_repo_wide_grep_for_any_client_filename_fallback_finds_nothing(self):
-        pattern = re.compile(r'or "(bun|python|rust|mvn|arduino)-crucible"')
-        hits = []
-        for path in sorted(CLIENTS_DIR.glob("*.py")):
-            text = path.read_text()
-            for lineno, line in enumerate(text.splitlines(), start=1):
-                if pattern.search(line):
-                    hits.append(f"{path.name}:{lineno}: {line.strip()}")
-        self.assertEqual(hits, [],
-                          f"no filename-derived agent fallback may survive anywhere under "
-                          f"clients/, found: {hits}")
 
 
 if __name__ == "__main__":

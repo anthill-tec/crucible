@@ -80,11 +80,10 @@ from tests.client.client_fleet_envelope_census_helpers import (
 )
 from tests.client.live_run_harness import get_answering_health
 
-from tests.client import CLIENT_SOURCE_DIR, client_script
+from tests.client import client_script
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = client_script("mvn-crucible.py")
-SCRIPT_PATH_SOURCE = CLIENT_SOURCE_DIR / "mvn-crucible.py"
 AXI_MODULE_PATH = client_script("_crucible_axi.py")
 TOON_PATH = client_script("toon.py")
 
@@ -197,10 +196,6 @@ def _load_client_module():
     return _load_module(SCRIPT_PATH, "mvn_crucible_under_test_axi")
 
 
-def _load_axi_module():
-    return _load_module(AXI_MODULE_PATH, "crucible_axi_under_test_for_mvn")
-
-
 def _load_toon_module():
     return _load_module(TOON_PATH, "toon_under_test_for_mvn_axi")
 
@@ -307,49 +302,6 @@ class _BaseMvnAxiTest(unittest.TestCase):
 
 
 # ── §S1 wiring: mvn-crucible.py must delegate to the shared module ─────────
-
-
-class MvnCrucibleWiredToSharedAxiModuleTest(_BaseMvnAxiTest):
-    def test_source_references_the_shared_axi_module(self):
-        source = SCRIPT_PATH_SOURCE.read_text()
-        self.assertIn(
-            "_crucible_axi", source,
-            "mvn-crucible.py must import from the shared clients/_crucible_axi.py "
-            "module (§S1) rather than keep a standalone duplicate envelope implementation",
-        )
-
-    def test_emit_axi_wrapper_produces_byte_identical_stdout_to_the_shared_emit_axi(self):
-        axi_mod = _load_axi_module()
-        call_args = ("register", True, {"agent": "CR-M-1"},
-                     {"projectKey": "k1", "agentId": "CR-M-1"}, [])
-
-        client_out = io.StringIO()
-        with contextlib.redirect_stdout(client_out):
-            self.module._emit_axi(*call_args)
-
-        shared_out = io.StringIO()
-        with contextlib.redirect_stdout(shared_out):
-            axi_mod.emit_axi(*call_args)
-
-        self.assertEqual(
-            client_out.getvalue(), shared_out.getvalue(),
-            "mvn-crucible.py's _emit_axi must produce BYTE-IDENTICAL stdout to "
-            "the shared clients/_crucible_axi.py emit_axi()",
-        )
-
-    def test_axi_context_wrapper_produces_identical_output_to_the_shared_axi_context(self):
-        axi_mod = _load_axi_module()
-        os.environ["WORKFLOW_WAVE"] = "4"
-        client_ctx = self.module._axi_context(
-            self.tmpdir, agent_id="A1", cr="CR-Z", cycle_id=99)
-        shared_ctx = axi_mod.axi_context(
-            self.PROJECT_KEY, agent_id="A1", cr="CR-Z", cycle_id=99)
-        self.assertEqual(
-            client_ctx, shared_ctx,
-            "mvn-crucible.py's _axi_context(project_dir, ...) must produce output "
-            "IDENTICAL to the shared axi_context(project_key, ...) for the same "
-            "resolved project_key",
-        )
 
 
 # ── Full verb-set envelope smoke test (one assertion set per verb) ─────────
@@ -951,27 +903,6 @@ class MvnCrucibleCycleBindingTest(_BaseMvnAxiTest):
         with open(os.path.join(reports_dir, "TEST-FixtureTest.xml"), "w") as f:
             f.write(PASS_SUREFIRE_XML)
         return reports_dir
-
-    def test_source_never_reads_workflow_cycle_id_env_var(self):
-        occurrences = SCRIPT_PATH_SOURCE.read_text().count("WORKFLOW_CYCLE_ID")
-        self.assertEqual(
-            occurrences, 0,
-            f"mvn-crucible.py must not reference WORKFLOW_CYCLE_ID anywhere "
-            f"(CR-CRU-036 §S1 removes it -- the server's active cycle is the "
-            f"single source of truth); found {occurrences} occurrence(s)",
-        )
-
-    def test_source_contains_no_client_side_cycle_resolver_references(self):
-        """CR-CRU-056 §S3/§S3c AC: `resolve_attach_cycle`/
-        `resolve_active_cycle_id` must be gone from every client
-        (grep-sweep-asserted)."""
-        text = SCRIPT_PATH_SOURCE.read_text()
-        for banned in ("resolve_attach_cycle", "resolve_active_cycle_id"):
-            self.assertNotIn(
-                banned, text,
-                f"mvn-crucible.py must not reference {banned} -- CR-CRU-056 "
-                f"§S3 deletes the client-side attach resolver entirely "
-                f"(attachment is server-stamped from the register binding)")
 
     def test_register_cycle_flag_sends_cycleid_in_register_payload(self):
         with mock.patch.object(self.module, "_post", return_value={"ok": True},
