@@ -8,9 +8,10 @@ or it can fail to answer at all. Either way the CR is closed but its marker is
 not on the board, and the one envelope the command prints must say so:
 `ok: false`, exit 1, a `cr-merged-not-recorded` warning whose detail names the
 CR as closed, the missing marker and the board's own error, and a `help[]`
-whose three steps are the remedy (unregister, re-register unbound as
-ORCHESTRATOR, post the marker with `milestone`). A post that succeeds leaves
-the envelope as it is today.
+whose remedy names how to post the marker with `milestone`. Finishing a cycle
+frees the bindings to it, so neither the warning nor the remedy names an
+unregister or register step. A post that succeeds leaves the envelope as it
+is today.
 
 Every step — `cr-close` and the remedy — is the REAL python client
 (`clients/python-crucible.py`) as an OS subprocess, against a fake board
@@ -45,10 +46,10 @@ for exactly that one request.
 
 Fixture CR labels are synthetic and lowercase (`merge-post-<case>`).
 
-The remedy's `help[]` entries are matched with each value slot accepting
+The remedy's `milestone` step is matched with each value slot accepting
 either the concrete value (agent id, CR, commit) or a `<placeholder>`, since
-the remedy's wording may fill them or name them; `register` must carry no
-`--cycle` either way.
+the remedy's wording may fill them or name them. An unregister or register
+step is matched as the verb itself, wherever it appears.
 """
 
 import re
@@ -90,17 +91,15 @@ def _slot(value):
     return rf"(?:{re.escape(value)}|{_PLACEHOLDER})"
 
 
-def _remedy_patterns(agent, cr, sha):
-    """The three remedy steps, in order, as regexes over a `help[]` entry."""
-    return (
-        ("unregister",
-         re.compile(rf"(?<![\w-])unregister --agent {_slot(agent)}")),
-        ("register",
-         re.compile(rf"(?<![\w-])register --agent {_slot(agent)} --role ORCHESTRATOR\b")),
-        ("milestone",
-         re.compile(rf"(?<![\w-])milestone --type cr-merged --cr {_slot(cr)} "
-                    rf"--label {_slot(cr)} --commit {_slot(sha)} --agent {_slot(agent)}")),
-    )
+def _milestone_step(agent, cr, sha):
+    """The remedy step that posts the marker, as a regex over a `help[]` entry."""
+    return re.compile(rf"(?<![\w-])milestone --type cr-merged --cr {_slot(cr)} "
+                      rf"--label {_slot(cr)} --commit {_slot(sha)} --agent {_slot(agent)}")
+
+
+# An unregister or register step: the verb itself, not a word that merely
+# contains it (`registered`, `unregistered`).
+_REGISTRATION_STEP = re.compile(r"(?<![\w-])(?:un)?register(?![\w-])")
 
 
 def _envelope_count(stdout_text):
@@ -257,19 +256,29 @@ class CrCloseReportsItsOwnCrMergedPostTest(unittest.TestCase):
             self.assertIn(fragment, detail,
                           f"the detail must carry the board's error ({fragment!r}); "
                           f"got {detail!r}")
+        self._assert_names_no_registration_step(detail, "the warning's detail")
 
         help_steps = [str(h) for h in axi.get("help") or []]
+        self._assert_remedy_posts_the_marker_without_registration(scenario, help_steps)
+
+    def _assert_names_no_registration_step(self, text, where):
+        found = _REGISTRATION_STEP.findall(text)
+        self.assertEqual(found, [],
+                         f"{where} must name no unregister or register step; "
+                         f"got {text!r}")
+
+    def _assert_remedy_posts_the_marker_without_registration(self, scenario, help_steps):
+        """The remedy names how to post the marker, once, and no unregister
+        or register step anywhere; answers the `milestone` step's match."""
+        pattern = _milestone_step(scenario["agent"], scenario["cr"], scenario["sha"])
+        matches = [m for m in (pattern.search(h) for h in help_steps) if m]
         self.assertEqual(
-            len(help_steps), 3,
-            f"help[] must be the three-step remedy; got {help_steps!r}")
-        patterns = _remedy_patterns(scenario["agent"], scenario["cr"], scenario["sha"])
-        for index, (verb, pattern) in enumerate(patterns):
-            self.assertRegex(
-                help_steps[index], pattern,
-                f"help[{index}] must be the {verb!r} remedy step; got {help_steps!r}")
-        self.assertNotIn(
-            "--cycle", help_steps[1],
-            f"the remedy's re-register must be UNBOUND (no --cycle); got {help_steps[1]!r}")
+            len(matches), 1,
+            f"help[] must name the milestone step that posts the marker exactly "
+            f"once; got {help_steps!r}")
+        for index, step in enumerate(help_steps):
+            self._assert_names_no_registration_step(step, f"help[{index}]")
+        return matches[0]
 
     def _stale_binding_error(self, scenario):
         # The board's own refusal of a post from an agent still bound to the
@@ -288,6 +297,19 @@ class CrCloseReportsItsOwnCrMergedPostTest(unittest.TestCase):
         self._assert_reported_unrecorded(scenario, result, axi,
                                          self._stale_binding_error(scenario))
 
+    def test_a_refused_post_is_remedied_by_the_milestone_alone_with_no_registration_step(self):
+        scenario = self._scenario("no-registration")
+        result, axi = self._cr_close(scenario)
+        out = f"stdout={result.stdout!r} stderr={result.stderr[-1500:]!r}"
+        self.assertIs(axi.get("ok"), False,
+                      f"precondition: the board refused the marker; {out}")
+
+        for index, warning in enumerate(axi.get("warnings") or []):
+            detail = str((warning or {}).get("detail") or "")
+            self._assert_names_no_registration_step(detail, f"warnings[{index}]")
+        self._assert_remedy_posts_the_marker_without_registration(
+            scenario, [str(h) for h in axi.get("help") or []])
+
     def test_running_the_reported_remedy_records_the_cr_merged_milestone(self):
         scenario = self._scenario("remedy")
         result, axi = self._cr_close(scenario)
@@ -297,39 +319,29 @@ class CrCloseReportsItsOwnCrMergedPostTest(unittest.TestCase):
         help_steps = [str(h) for h in axi.get("help") or []]
         values = {"--agent": scenario["agent"], "--cr": scenario["cr"],
                   "--label": scenario["cr"], "--commit": scenario["sha"]}
-        patterns = _remedy_patterns(scenario["agent"], scenario["cr"], scenario["sha"])
-        commands = []
-        for verb, pattern in patterns:
-            match = next((pattern.search(h) for h in help_steps if pattern.search(h)), None)
-            if match is None:
-                self.fail(f"help[] must carry the {verb!r} remedy step; got {help_steps!r} "
-                          f"(cr-close stdout={result.stdout!r})")
-            tokens = shlex.split(match.group(0))
-            commands.append([values[tokens[i - 1]] if re.fullmatch(_PLACEHOLDER, tok) else tok
-                             for i, tok in enumerate(tokens)])
+        match = self._assert_remedy_posts_the_marker_without_registration(
+            scenario, help_steps)
+        tokens = shlex.split(match.group(0))
+        argv = [values[tokens[i - 1]] if re.fullmatch(_PLACEHOLDER, tok) else tok
+                for i, tok in enumerate(tokens)]
 
         before = len(self.board.posts())
-        for argv in commands:
-            step = self._drive(scenario, argv)
-            self.assertEqual(step.returncode, 0,
-                             f"remedy step {argv!r} failed: {step.stdout!r} {step.stderr!r}")
+        step = self._drive(scenario, argv)
+        self.assertEqual(step.returncode, 0,
+                         f"remedy step {argv!r} failed: {step.stdout!r} {step.stderr!r}")
 
         remedy = self.board.posts()[before:]
-        registered = [b for p, b in remedy if p == "/api/v2/agents/register"]
-        self.assertTrue(
-            registered and all(b.get("agentId") == scenario["agent"]
-                               and b.get("role") == "ORCHESTRATOR"
-                               and "cycleId" not in b for b in registered),
-            f"the remedy re-registers the agent unbound, as ORCHESTRATOR; got {registered!r}")
+        registration = [p for p, _ in remedy
+                        if p in ("/api/v2/agents/register", "/api/v2/agents/unregister")]
+        self.assertEqual(registration, [],
+                         f"the remedy neither unregisters nor registers; got {remedy!r}")
         merged = self._cr_merged_posts(scenario)
         self.assertEqual(len(merged), 2,
                          f"the remedy posts the marker exactly once more; got {merged!r}")
         self.assertEqual(merged[-1].get("commit"), scenario["sha"],
                          f"the marker carries the merge commit; got {merged[-1]!r}")
-        self.assertLess(
-            [p for p, _ in remedy].index("/api/v2/agents/register"),
-            [p for p, _ in remedy].index(MILESTONES_PATH),
-            "the marker is posted after the unbound re-registration")
+        self.assertEqual(merged[-1].get("agentId"), scenario["agent"],
+                         f"the orchestrator posts the marker itself; got {merged[-1]!r}")
 
     def test_cr_close_over_an_accepted_failing_gate_reports_the_refused_post_the_same_way(self):
         scenario = self._scenario("accepted", gate_outcome="fail")
