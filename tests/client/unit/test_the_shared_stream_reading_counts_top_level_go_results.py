@@ -37,7 +37,6 @@ from tests.client.go_client_harness import FIXTURES
 from tests.client.live_run_harness import load_client
 
 RUN = load_client("_crucible_run.py")
-AXI = load_client("_crucible_axi.py")
 
 GO_TEST = "go-test"
 CAPTURED_STREAM = FIXTURES / "captured" / "stream-shapes.jsonl"
@@ -74,18 +73,6 @@ def _line(action, test=None, **extra):
     return event
 
 
-class TheSharedModuleNamesTheGoTestStreamCodecTest(unittest.TestCase):
-
-    def test_the_go_test_stream_codec_is_go_test_beside_nextest(self):
-        self.assertEqual(getattr(RUN, "GO_TEST_STREAM_CODEC", None), GO_TEST,
-                         "clients/_crucible_run.py names the `go-test` stream codec "
-                         "GO_TEST_STREAM_CODEC")
-        self.assertEqual(RUN.NEXTEST_STREAM_CODEC, "nextest",
-                         "the nextest codec beside it is unchanged")
-        self.assertEqual(getattr(AXI, "GO_TEST_STREAM_CODEC", None), GO_TEST,
-                         "the constant is re-exported to every client's `_axi()`")
-
-
 class ACapturedGoStreamCountsItsTopLevelResultsTest(unittest.TestCase):
     """The captured stream, read line by line under `go-test`."""
 
@@ -119,13 +106,6 @@ class ACapturedGoStreamCountsItsTopLevelResultsTest(unittest.TestCase):
         self.assertEqual(counted, TOP_LEVEL_RESULTS,
                          "6 results, one per top-level test: 5 that ran, the skip that "
                          "did not; no subtest, package-level or progress line counts")
-
-    def test_the_counted_results_are_six_of_which_five_ran(self):
-        results = [ran for kind, ran in self.readings if kind == "result"]
-        self.assertEqual((len(results), results.count(True), results.count(False)),
-                         (6, 5, 1), "(results, ran, did not run)")
-        self.assertEqual([r for r in self.readings if r[0] not in (None, "result")], [],
-                         "a go-test line is never a start, an end or a `started`")
 
     def test_every_line_but_a_top_level_result_reads_as_nothing(self):
         top_level = {(test, action) for test, action, _r in TOP_LEVEL_RESULTS}

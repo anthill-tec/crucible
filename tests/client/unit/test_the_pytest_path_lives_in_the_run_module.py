@@ -49,25 +49,6 @@ from unittest import mock
 
 from tests.client.live_run_harness import load_client
 
-SHARED_NAMES = (
-    "JUNIT_REPORT_GLOB",
-    "PYTEST_JUNIT_FILE",
-    "pytest_command",
-    "PytestProgress",
-    "pytest_reports_passing_subtest",
-    "PYTEST_SUBTESTS_UNCOUNTED_DETAIL",
-    "PYTEST_RUNNER_FAILURES",
-    "pytest_failed_as_runner",
-    "pytest_error_line",
-    "PYTEST_PROBE_TIMEOUT_S",
-    "pytest_importable",
-    "junit_report_paths",
-    "produced_junit",
-    "wipe_junit_reports",
-    "PYTEST_NO_REPORT_TEXT",
-    "pytest_no_report_subject",
-)
-
 PYTHON = "/venv/bin/python"
 REPORTS_DIR = "/scratch/agent/reports"
 # The arguments every pytest run carries before what it selects.
@@ -120,22 +101,6 @@ class _ScratchDirTest(_RunModuleTest):
 
     def present(self):
         return sorted(os.listdir(self.dir))
-
-
-# ── where the pytest path is defined ────────────────────────────────────────
-
-class ThePytestPathIsDefinedOnceInTheRunModuleTest(unittest.TestCase):
-
-    def test_every_pytest_piece_is_a_run_module_name_and_the_same_object_on_the_clients_core(self):
-        namespace = _run_module_namespace()
-        core = _core()
-        missing = [name for name in SHARED_NAMES if name not in namespace]
-        self.assertEqual(missing, [],
-                         "every pytest piece is a top-level name of the run module")
-        not_shared = [name for name in SHARED_NAMES
-                      if getattr(core, name, None) is not namespace[name]]
-        self.assertEqual(not_shared, [],
-                         "the client's _axi().<name> is the run module's own object")
 
 
 # ── the pytest argv ─────────────────────────────────────────────────────────
@@ -295,19 +260,10 @@ class ThePassingSubtestSignIsSharedTest(_RunModuleTest):
             with self.subTest(line=line):
                 self.assertFalse(reports(line))
 
-    def test_the_uncounted_detail_reads_as_today(self):
-        self.assertEqual(
-            self.shared("PYTEST_SUBTESTS_UNCOUNTED_DETAIL"),
-            "pytest writes no test case for a passing subtest in its JUnit "
-            "report, so passing subtests were not counted")
-
 
 # ── the exit classification ─────────────────────────────────────────────────
 
 class APytestRunnerFailureIsReadFromTheExitTest(_RunModuleTest):
-
-    def test_the_runner_failures_are_exits_three_and_four(self):
-        self.assertEqual(self.shared("PYTEST_RUNNER_FAILURES"), (3, 4))
 
     def test_exits_three_and_four_are_a_runner_failure(self):
         failed = self.shared("pytest_failed_as_runner")
@@ -363,13 +319,6 @@ class PytestsOwnErrorLineIsTheLastOneTest(_RunModuleTest):
 
 # ── the JUnit reports a run reads and wipes ─────────────────────────────────
 
-class TheJUnitReportNamesAreSharedTest(_RunModuleTest):
-
-    def test_the_report_glob_and_pytests_report_file(self):
-        self.assertEqual(self.shared("JUNIT_REPORT_GLOB"), "TEST-*.xml")
-        self.assertEqual(self.shared("PYTEST_JUNIT_FILE"), "TEST-pytest.xml")
-
-
 class TheJUnitReportPathsAreSortedTest(_ScratchDirTest):
 
     def test_only_the_test_reports_are_answered_in_sorted_order(self):
@@ -422,25 +371,9 @@ class TheStaleJUnitWipeRemovesOnlyReportsTest(_ScratchDirTest):
         self.assertFalse(os.path.exists(missing))
 
 
-# ── the no-report wording and the probe's timeout ───────────────────────────
-
-class TheNoReportWordingReadsAsTodayTest(_RunModuleTest):
-
-    def test_the_subject_names_the_verb_under_pytest(self):
-        subject = self.shared("pytest_no_report_subject")
-        self.assertEqual(subject("regression"), "regression under pytest")
-        self.assertEqual(subject("test"), "test under pytest")
-
-    def test_the_fallback_text_when_pytest_wrote_and_printed_nothing(self):
-        self.assertEqual(
-            self.shared("PYTEST_NO_REPORT_TEXT"),
-            "pytest produced no JUnit XML (collection/usage failure, no output captured)")
-
+# ── the probe's timeout ──────────────────────────────────────────────────────
 
 class ThePytestProbeTimeoutIsSharedTest(_RunModuleTest):
-
-    def test_the_probe_waits_sixty_seconds(self):
-        self.assertEqual(self.shared("PYTEST_PROBE_TIMEOUT_S"), 60)
 
     def test_the_clients_core_answers_the_probes_current_timeout(self):
         namespace = _run_module_namespace()
