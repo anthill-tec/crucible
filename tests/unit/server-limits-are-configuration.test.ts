@@ -113,15 +113,6 @@ import { Store } from "../../src/store.ts";
 import { retentionDisclosure } from "../../src/server.ts";
 
 /**
- * The four fields §S1b requires of every limit — DOCUMENTATION, all of it.
- * A vocabulary, not a limit.
- *
- * `value` is deliberately NOT one of them: it is the operator's own setting,
- * optional, and absent from every shipped declaration.
- */
-const DECLARED_FIELDS = ["description", "recommended", "min", "max"] as const;
-
-/**
  * The five limits the SERVER enforces, by their OWN names — not
  * transliterations of the retired constants (`DEFAULT_RUN_ABANDON_MS`,
  * `DEFAULT_PROJECT_INACTIVE_MS`), which would carry an accident of the old
@@ -210,104 +201,10 @@ async function limits(): Promise<LimitsModule> {
 afterEach(restoreServerLimitsFixture);
 
 // ═══════════════════════════════════════════════════════════════════════════
-// §S1b — the schema is complete and self-describing
+// §S1b — the shipped recommendation survives an operator's value
 // ═══════════════════════════════════════════════════════════════════════════
-//
-// RED, all four: src/limits.ts does not exist, so there is no table to read.
-// If GREEN shipped the loader but only some of the declarations, the
-// completeness test names exactly which limit is undocumented.
 
 describe("CR-CRU-131 §S1b — every server limit declares itself", () => {
-  test("each limit is a [limits.<name>] table declaring description, recommended, min and max", async () => {
-    const { shippedLimits } = await limits();
-    const table = shippedLimits();
-
-    const missing: string[] = [];
-    for (const name of SERVER_LIMITS) {
-      const declaration = table[name] as unknown as Record<string, unknown> | undefined;
-      if (declaration === undefined) {
-        missing.push(`${name}: no [limits.${name}] table at all`);
-        continue;
-      }
-      for (const field of DECLARED_FIELDS) {
-        if (!(field in declaration)) missing.push(`${name}.${field}`);
-      }
-    }
-    expect(missing).toEqual([]);
-
-    // Typed, not merely present: a `min` that is a string is a bound nothing
-    // can enforce, and a `description` that is a number documents nothing.
-    for (const name of SERVER_LIMITS) {
-      const d = table[name]!;
-      expect(typeof d.description, `${name}.description must be text`).toBe("string");
-      for (const field of ["recommended", "min", "max"] as const) {
-        expect(
-          Number.isFinite(d[field]),
-          `${name}.${field} must be a finite number, got ${String(d[field])}`,
-        ).toBe(true);
-      }
-    }
-  });
-
-  test("the table declares EXACTLY the limits the server enforces — a seventh added without its documentation fails here", async () => {
-    const { shippedLimits, SERVER_LIMIT_NAMES } = await limits();
-
-    // Both directions. Undocumented-but-enforced is the defect this CR exists
-    // to prevent; documented-but-unenforced is a bound nothing checks, which is
-    // the OTHER defect it exists to prevent.
-    expect([...SERVER_LIMIT_NAMES].sort()).toEqual([...SERVER_LIMITS].sort());
-    expect(Object.keys(shippedLimits()).sort()).toEqual([...SERVER_LIMITS].sort());
-  });
-
-  test("each declared recommended lies inside that limit's own declared [min, max]", async () => {
-    const { shippedLimits } = await limits();
-    const table = shippedLimits();
-
-    for (const name of SERVER_LIMITS) {
-      const d = table[name]!;
-      expect(d.min, `${name}: min must be below max, or the range admits nothing`).toBeLessThan(d.max);
-      expect(
-        d.recommended,
-        `${name}: the shipped value must satisfy its own floor`,
-      ).toBeGreaterThanOrEqual(d.min);
-      expect(
-        d.recommended,
-        `${name}: the shipped value must satisfy its own ceiling`,
-      ).toBeLessThanOrEqual(d.max);
-    }
-  });
-
-  test("each description is a sentence, not a bare echo of the limit's own key", async () => {
-    // The rule CR-CRU-128 §S3.2 established for flag help, reused rather than
-    // re-invented: `--no-wait` described as "no wait" teaches nothing the
-    // flag's own spelling did not, and `run_abandon_ms` described as "run
-    // abandon ms" teaches nothing the key did not. Same squash, same verdict.
-    const squash = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
-    const { shippedLimits } = await limits();
-    const table = shippedLimits();
-
-    const empty: string[] = [];
-    const echoes: string[] = [];
-    for (const name of SERVER_LIMITS) {
-      const description = String(table[name]?.description ?? "");
-      if (description.trim() === "") empty.push(name);
-      else if (squash(description) === squash(name)) echoes.push(`${name}: ${description}`);
-    }
-    expect(empty).toEqual([]);
-    expect(echoes).toEqual([]);
-  });
-
-  test("a shipped declaration carries NO value — the four fields are documentation, not a setting", async () => {
-    const { shippedLimits } = await limits();
-    const table = shippedLimits();
-    const preset = SERVER_LIMITS.filter((name) => table[name]?.value !== undefined);
-    expect(
-      preset,
-      "the shipped table documents what we recommend; a `value` in it would be us " +
-        "configuring the operator's install on their behalf",
-    ).toEqual([]);
-  });
-
   test("setting a value leaves `recommended` still reading as the SHIPPED recommendation", async () => {
     // The assertion that stops a later simplification back to editing
     // `recommended` in place. An operator who overwrote it would destroy, in

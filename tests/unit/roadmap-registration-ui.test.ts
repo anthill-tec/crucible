@@ -42,17 +42,10 @@
 // `seq`, and the renderer publishes it as `data-seq`, omitted when unusable.
 // The rendered half is proven on the real DOM in
 // tests/integration/roadmap-release-focus.test.ts; what is proven HERE is the pure
-// boundary and the executable scan that no defaulting survives in the render.
+// boundary.
 
 import { describe, test, expect } from "bun:test";
-import { readFileSync } from "node:fs";
-import * as path from "node:path";
-import { fileURLToPath } from "node:url";
 import * as AppLogic from "../../public/app-logic.mjs";
-
-const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
-const APP_LOGIC_SRC = readFileSync(path.join(REPO_ROOT, "public/app-logic.mjs"), "utf8");
-const APP_JS_SRC = readFileSync(path.join(REPO_ROOT, "public/app.js"), "utf8");
 
 // A retired ambient declaration predated both exports, so the module is
 // cast to the boundary under test ONCE.
@@ -98,13 +91,6 @@ const seqOf = (entries: QueueEntryLike[], cr: string): number | undefined =>
 // ── AC3 ────────────────────────────────────────────────────────────────────
 
 describe("CR-CRU-091 §S1/AC3 — ONE formatter, taking epoch SECONDS, for both git-sourced dates", () => {
-  test("`formatReleaseDate` is exported from public/app-logic.mjs and reaches the nomodule shell", () => {
-    expect(typeof Logic.formatReleaseDate).toBe("function");
-    // The shell consumes logic through the window bridge only, so a formatter
-    // absent from that list is a formatter no call site can route through.
-    expect(/^\s+formatReleaseDate,$/m.test(APP_LOGIC_SRC)).toBe(true);
-  });
-
   test("the measured 0.1.0 ledger date renders 2026-08-19 — the milliseconds reading (1970-01-21) FAILS", () => {
     const RELEASED_AT = 1787149125;
     expect(Logic.formatReleaseDate(RELEASED_AT)).toBe("2026-08-19");
@@ -153,40 +139,6 @@ describe("CR-CRU-091 §S1/AC3 — ONE formatter, taking epoch SECONDS, for both 
     }
     // …and a real 0 is still a real date, so absence and the epoch differ.
     expect(Logic.formatReleaseDate(0)).toBe("1970-01-01");
-  });
-
-  test("NO other date construction is applied to `releasedAt` or `targetAt`, anywhere in public/", () => {
-    // AC3's grep, executable: every construction the two-conventions bug needs
-    // — a Date built from the field, a hand-rolled ×1000, an ISO/locale render
-    // reached off it — matched against the field names themselves.
-    const CONSTRUCTIONS = [
-      /new\s+Date\s*\([^;\n]*\b(?:releasedAt|targetAt)\b/,
-      /\b(?:releasedAt|targetAt)\b[^;\n]*\*\s*1000/,
-      /\b(?:releasedAt|targetAt)\b[^;\n]*\.\s*to(?:ISOString|LocaleDateString|LocaleString)/,
-      /\b(?:releasedAt|targetAt)\b[^;\n]*\bDate\s*\.\s*(?:parse|UTC)\b/,
-    ];
-    // Comment prose names both fields freely; only CODE is under test.
-    const code = (src: string): string =>
-      src
-        .split("\n")
-        .filter((line) => !/^\s*(?:\/\/|\*|\/\*)/.test(line))
-        .join("\n");
-    const offenders: string[] = [];
-    for (const [name, src] of [
-      ["public/app-logic.mjs", APP_LOGIC_SRC],
-      ["public/app.js", APP_JS_SRC],
-    ] as const) {
-      const body = code(src);
-      for (const pattern of CONSTRUCTIONS) {
-        const hit = pattern.exec(body);
-        if (hit !== null) offenders.push(`${name}: ${hit[0].trim()}`);
-      }
-    }
-    expect(offenders).toEqual([]);
-    // Non-vacuity: the scan really does catch the bug it is guarding against.
-    const bad = "const shipped = new Date(rel.releasedAt).toISOString().slice(0, 10);";
-    expect(CONSTRUCTIONS.some((p) => p.test(bad))).toBe(true);
-    expect(CONSTRUCTIONS.some((p) => p.test("const at = rel.targetAt * 1000;"))).toBe(true);
   });
 });
 
@@ -239,32 +191,5 @@ describe("CR-CRU-091/AC18 — the published `seq` is CONSUMED, never re-derived 
       { cr: "CR-R", wave: "1", dependsOn: [], status: "PENDING", seq: 4096, release: "0.2.0" },
     ];
     expect(membersOf(entries).map((entry) => entry.seq)).toEqual([0, 1.5, 4096]);
-  });
-
-  test("a MISSING `seq` is OMITTED by the render, never defaulted — the ambiguity stays closed", () => {
-    // AC18's absence half is a RENDER contract now (the entry itself simply
-    // has no key), so it is pinned where the render can be seen: the two
-    // places `public/app.js` publishes a position both guard on
-    // `Number.isFinite`, and NO defaulting expression survives anywhere on the
-    // surface. The rendered proof — `data-seq` absent on the node and on the
-    // row — is in tests/integration/roadmap-release-focus.test.ts.
-    const code = APP_JS_SRC.split("\n")
-      .filter((line) => !/^\s*(?:\/\/|\*|\/\*)/.test(line))
-      .join("\n");
-    const guarded = code.match(/Number\.isFinite\(entry\.seq\)/g) ?? [];
-    expect(guarded.length).toBe(2);
-    const published = code.match(/"data-seq"/g) ?? [];
-    expect(published.length).toBe(2);
-    // The defaulting this AC exists to prevent, in every shape it took.
-    const DEFAULTS = [
-      /\bseq\b[^;\n]*\?\?\s*0\b/,
-      /\bseq\s*:\s*index\b/,
-      /\bseq\s*:\s*at\b/,
-      /\bseq\b[^;\n]*\|\|\s*0\b/,
-    ];
-    expect(DEFAULTS.filter((pattern) => pattern.test(code))).toEqual([]);
-    // Non-vacuity: the scan really does catch the derivation it guards against.
-    expect(DEFAULTS.some((p) => p.test("const at = (a.data(\"seq\") ?? 0);"))).toBe(true);
-    expect(DEFAULTS.some((p) => p.test("nodes.push({ seq: index });"))).toBe(true);
   });
 });

@@ -82,20 +82,6 @@ describe("SPA shell — static serving (CR-CRU-006 §S1/§S2/§S5)", () => {
   });
 
   describe("Vendored app-shell assets served (§S1 — no CDN, no build step)", () => {
-    test("GET /vendor/van-1.5.5.nomodule.min.js → 200 javascript", async () => {
-      handle = bootInProcess();
-      const res = await send(handle!, `/vendor/van-1.5.5.nomodule.min.js`);
-      expect(res.status).toBe(200);
-      expect(res.headers.get("content-type") ?? "").toContain("javascript");
-    });
-
-    test("GET /vendor/daisyui-5.5.19.css → 200 text/css", async () => {
-      handle = bootInProcess();
-      const res = await send(handle!, `/vendor/daisyui-5.5.19.css`);
-      expect(res.status).toBe(200);
-      expect(res.headers.get("content-type") ?? "").toContain("css");
-    });
-
     test("GET /app.js (app shell entry) → 200 javascript", async () => {
       handle = bootInProcess();
       const res = await send(handle!, `/app.js`);
@@ -122,26 +108,32 @@ describe("SPA shell — static serving (CR-CRU-006 §S1/§S2/§S5)", () => {
     expect(cdnAttr.test(body)).toBe(false);
   });
 
-  test("index.html references exactly the 5 vendor files + app.js + styles.css as relative paths", async () => {
+  test("every asset the served index.html names in a src or href is served 200 with the content type its extension calls for", async () => {
     handle = bootInProcess();
 
     const res = await send(handle!, `/`);
     expect(res.status).toBe(200);
     const body = await res.text();
 
-    expect(body).toContain("styles.css");
-    expect(body).toContain("van-1.5.5.nomodule.min.js");
-    expect(body).toContain("van-x-0.6.3.nomodule.min.js");
-    // Tailwind's generated output is linked as a static, vendored stylesheet
-    // after the dashboard's own; the browser runtime is gone.
-    expect(body).not.toContain("tailwind-browser-4.2.4.js");
-    const hrefs = [...body.matchAll(/<link[^>]*\shref="([^"]+)"/g)].map((m) => m[1] ?? "");
-    const stylesAt = hrefs.indexOf("/styles.css");
-    expect(stylesAt).toBeGreaterThanOrEqual(0);
-    expect(hrefs.slice(stylesAt + 1).filter((h) => /^\/vendor\/tailwind[\w.-]*4\.2\.4[\w.-]*\.css$/.test(h))).toHaveLength(1);
-    expect(body).toContain("daisyui-5.5.19.css");
-    expect(body).toContain("daisyui-themes-5.5.19.css");
-    expect(body).toContain("app.js");
+    const named = [...body.matchAll(/\s(?:src|href)="([^"]+)"/g)]
+      .map((m) => m[1] ?? "")
+      .filter((ref) => ref.length > 0 && !ref.startsWith("#") && !/^[a-z]+:/i.test(ref));
+    // Non-vacuity: the shell loads its scripts and its stylesheets.
+    expect(named.some((ref) => ref.endsWith(".js"))).toBe(true);
+    expect(named.some((ref) => ref.endsWith(".css"))).toBe(true);
+
+    const KIND: Record<string, string> = { js: "javascript", mjs: "javascript", css: "css" };
+    const broken: string[] = [];
+    for (const ref of named) {
+      const path = ref.startsWith("/") ? ref : `/${ref}`;
+      const asset = await send(handle!, path);
+      const type = asset.headers.get("content-type") ?? "";
+      const wanted = KIND[path.split(".").pop() ?? ""];
+      if (asset.status !== 200 || type.includes("text/html") || (wanted !== undefined && !type.includes(wanted))) {
+        broken.push(`${ref} → ${String(asset.status)} ${type}`);
+      }
+    }
+    expect(broken).toEqual([]);
   });
 
   describe("Static path safety — no traversal outside public/ (§S1)", () => {

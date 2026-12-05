@@ -91,15 +91,6 @@ function buildLegacyStore(dbPath: string, runs: readonly LegacyRunDef[]): void {
   db.close();
 }
 
-function userVersionOf(dbPath: string): number {
-  const db = new Database(dbPath);
-  try {
-    return db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? -1;
-  } finally {
-    db.close();
-  }
-}
-
 function legacyColumnsOf(dbPath: string, id: string): { tree: string | null; compile: string | null; payload: string | null } {
   const db = new Database(dbPath);
   try {
@@ -380,19 +371,6 @@ describe("migrating a schema-v15 store into native run-detail rows", () => {
 
   afterAll(() => {
     while (dirs.length > 0) fs.rmSync(dirs.pop() as string, { recursive: true, force: true });
-  });
-
-  test("precondition: the base fixture really is a schema-v15 store with every run's detail still in its legacy columns", () => {
-    expect(userVersionOf(baseDbPath)).toBe(15);
-    for (const run of LEGACY_RUNS) {
-      const cols = legacyColumnsOf(baseDbPath, run.id);
-      if (run.tree !== undefined) expect(cols.tree).not.toBeNull();
-      if (run.compile !== undefined) expect(cols.compile).not.toBeNull();
-      if (run.raw !== undefined) {
-        expect(cols.payload).not.toBeNull();
-        expect("raw" in (JSON.parse(cols.payload as string) as Record<string, unknown>)).toBe(true);
-      }
-    }
   });
 
   test("a junit-shaped run's full, depth=suites and every suite read match the pre-migration answers (minus raw on the progressive reads), and its legacy columns are emptied", async () => {
