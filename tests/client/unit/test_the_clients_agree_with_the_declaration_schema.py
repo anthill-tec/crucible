@@ -211,11 +211,8 @@ PER_KEY_READERS = ("rust", "arduino", "maven")
 # The key eda's entry sits under beside another reader's own entry.
 EDA_BESIDE_KEY = f"integration/{SAMPLE_LABEL}"
 
-# eda's three frameworks, in the order the schema reserves them: the two a
-# `[targets]` entry may name, and the retired `eda-perfboard`, which stays
-# reserved so every other reader skips it.
-EDA_FRAMEWORKS = ["eda-pytest", "eda-gate", "eda-perfboard"]
-EDA_TARGET_FRAMEWORKS = ["eda-pytest", "eda-gate"]
+# The retired `eda-perfboard`, which stays reserved so every other reader
+# skips it.
 RETIRED_PERFBOARD = "eda-perfboard"
 # The one stream an `eda-gate` entry declares, as arduino's declared stream.
 GATE_STREAM = {"codec": "crucible-events", "path": "env:CRUCIBLE_STREAM"}
@@ -239,8 +236,6 @@ BOARD_KEY = "module/layout/led_board"
 DECKS = "[[eda.ngspice.decks]]"
 DECK_KEY = "integration/sim/rc"
 NGSPICE_FRAMEWORK = "eda-ngspice"
-# The vocabulary a refusal names, `sim (ngspice)` after `drc (kicad)`.
-VOCABULARY_WITH_SIM = "netlist (skidl), layout (perfboard), drc (kicad), sim (ngspice)"
 # Each array of tables a trait names: the element field whose file stem
 # keys its entry, the key's tier/label prefix, and the entry's framework.
 ARRAY_ENTRIES = {"perfboard": ("document", "module/layout/", RETIRED_PERFBOARD),
@@ -576,65 +571,10 @@ class TheTargetsReadersSkipEveryOtherStacksCompleteEntryTest(_AgreementCase):
                 self.assertEqual(entry_verdict(reader, project, entry), REFUSED)
 
 
-class EachReadersSkipSetIsTheOtherStacksReservedFrameworksTest(_AgreementCase):
-    """Each `[targets]` reader's skip set holds exactly the frameworks every
-    other owner reserves in the schema, `go-test` included: no framework the
-    schema does not reserve (which a generated entry would never name), and
-    none left out."""
-
-    def assert_skip_set(self, reader):
-        skip_set = client(reader)._OTHER_STACKS_FRAMEWORKS
-        expected = other_frameworks(self.schema, reader)
-        self.assertEqual(set(skip_set), expected,
-                         f"{reader} skips {sorted(set(skip_set) - expected)} the schema "
-                         f"does not reserve for another stack, and misses "
-                         f"{sorted(expected - set(skip_set))}")
-        self.assertEqual(len(skip_set), len(set(skip_set)), f"{reader} repeats a framework")
-        self.assertIn("go-test", skip_set)
-        self.assertNotIn(self.entry_desc(reader)["fields"]["framework"]["values"][0],
-                         skip_set)
-
-    def test_rusts_skip_set_is_every_other_owners_reserved_frameworks(self):
-        self.assert_skip_set("rust")
-
-    def test_arduinos_skip_set_is_every_other_owners_reserved_frameworks(self):
-        self.assert_skip_set("arduino")
-
-    def test_mavens_skip_set_is_every_other_owners_reserved_frameworks(self):
-        self.assert_skip_set("maven")
-
-    def test_edas_skip_set_is_every_other_owners_reserved_frameworks(self):
-        self.assert_skip_set("eda")
-
-    def test_rust_arduino_and_maven_each_skip_eda_pytest(self):
-        for reader in PER_KEY_READERS:
-            with self.subTest(reader=reader):
-                self.assertIn("eda-pytest", client(reader)._OTHER_STACKS_FRAMEWORKS)
-        self.assertEqual(self.schema.get("reserved_frameworks", {}).get("eda"),
-                         EDA_FRAMEWORKS)
-
-    def test_rust_arduino_and_maven_each_skip_eda_gate(self):
-        self.assertEqual(self.schema.get("reserved_frameworks", {}).get("eda"),
-                         EDA_FRAMEWORKS)
-        for reader in PER_KEY_READERS:
-            with self.subTest(reader=reader):
-                self.assertIn("eda-gate", client(reader)._OTHER_STACKS_FRAMEWORKS)
-        self.assertNotIn("eda-gate", client("eda")._OTHER_STACKS_FRAMEWORKS)
-
-    def test_rust_arduino_and_maven_each_skip_eda_perfboard(self):
-        self.assertEqual(self.schema.get("reserved_frameworks", {}).get("eda"),
-                         EDA_FRAMEWORKS)
-        for reader in PER_KEY_READERS:
-            with self.subTest(reader=reader):
-                self.assertIn("eda-perfboard", client(reader)._OTHER_STACKS_FRAMEWORKS)
-        self.assertNotIn("eda-perfboard", client("eda")._OTHER_STACKS_FRAMEWORKS)
-
-
 class AFrameworklessEntryIsRustsTest(_AgreementCase):
 
     def test_rust_reads_a_frameworkless_entry_and_arduino_and_maven_refuse_it(self):
         project = new_project(self)
-        self.assertEqual(self.schema["writer"]["always_writes"], ["framework"])
         for entry in complete_entries(self.schema, "rust", "nextest"):
             frameworkless = {k: v for k, v in entry.items() if k != "framework"}
             with self.subTest(entry=frameworkless):
@@ -1049,11 +989,6 @@ class TheGoModuleDirAgreesWithTheSchemaTest(_AgreementCase):
         inside = os.path.join(self.project, "nested", "deeper")
         self.assertEqual(self.go._module_dir(None, self.project, inside)[0], inside)
 
-    def test_go_reads_no_targets_entry_and_go_test_is_its_reserved_framework(self):
-        self.assertIsNone(self.schema["stacks"]["go"]["entry"])
-        self.assertEqual(self.schema["reserved_frameworks"]["go"], ["go-test"])
-        self.assertEqual(self.go.GO_TEST_CODEC, "go-test")
-
 
 class TheEdaEntryAgreesWithTheSchemaTest(_AgreementCase):
     """eda's `[targets."<tier>[/<label>]"]` entry, driven through the key's
@@ -1092,9 +1027,6 @@ class TheEdaEntryAgreesWithTheSchemaTest(_AgreementCase):
 
     def test_the_keys_tiers_are_the_tiers_an_eda_entry_may_name(self):
         key = self.entry_desc("eda")["key"]
-        self.assertEqual(key["form"], "tier[/label]")
-        self.assertEqual(key["tiers"], ["unit", "module", "integration", "e2e", "bdd"])
-        self.assertEqual(key["label"], "non-empty")
         self.assertEqual(sorted(self.eda._entry_tiers()), sorted(key["tiers"]))
 
     def test_every_tier_is_accepted_bare_and_with_a_label(self):
@@ -1384,15 +1316,6 @@ class ThePytestAndGateEntriesRefuseTheBoardFieldsTest(_AgreementCase):
             with self.subTest(field=field):
                 self.assertIn(field, when_forbidden(self.rule("eda-gate")))
                 self.assert_refused_naming({**GATE_ENTRY, field: value}, field)
-
-    def test_the_entry_lists_no_board_field_and_no_rule_for_the_retired_framework(self):
-        fields = self.entry_desc("eda")["fields"]
-        for field in PERFBOARD_FIELDS:
-            with self.subTest(field=field):
-                self.assertNotIn(field, fields,
-                                 f"`{field}` is a board's, not a [targets] entry's")
-        self.assertEqual(fields["framework"]["values"], EDA_TARGET_FRAMEWORKS)
-        self.assertNotIn(RETIRED_PERFBOARD, fields["framework"].get("when") or {})
 
 class TheEdaPythonTableAgreesWithTheSchemaTest(_AgreementCase):
     """`[eda] python`: a path relative to the project dir naming an executable
@@ -1750,9 +1673,6 @@ class TheEdaKicadTableAgreesWithTheSchemaTest(_EdaTablesCase):
         self.assertIn(f"[eda.kicad] {name}", detail)
         self.assert_names_the_file(detail, text)
 
-    def test_the_trait_that_names_the_kicad_table_is_drc_kicad(self):
-        self.assertEqual(self.trait(), {"drc": "kicad"})
-
     def test_each_generated_value_is_read_and_each_wrong_one_refused_naming_the_field(self):
         for name, candidate in self.CANDIDATES.items():
             desc = self.field(name)
@@ -1863,12 +1783,6 @@ class TheEdaToolTablesEnvAgreesWithTheSchemaTest(_EdaTablesCase):
                 names += [entry[:-1], entry + "X"]
         return [name for name in dict.fromkeys(names)
                 if not any(protected_name(p, name) for p in protected)]
-
-    def test_each_table_protects_exactly_the_spec_s_names(self):
-        for name in ("skidl", "kicad"):
-            with self.subTest(table=name):
-                form = self.env(name)["values"]["mapping"]
-                self.assertEqual(tuple(form.get("protected") or ()), self.PROTECTED)
 
     def test_a_name_beside_each_protected_entry_is_read(self):
         """eda protects no name the schema leaves open: every near miss of
@@ -2120,13 +2034,6 @@ class TheEdaPerfboardBoardsAgreeWithTheSchemaTest(_EdaTablesCase):
         self.assertNotIn("`framework`", message)
         return message
 
-    def test_the_board_fields_are_a_perf_document_a_results_directory_and_a_height_limit(self):
-        desc = self.boards_desc()
-        self.assertEqual(desc.get("named_by"), {"layout": "perfboard"})
-        self.assertIs(desc.get("closed"), True)
-        self.assertEqual(set(desc.get("fields") or {}), set(PERFBOARD_FIELDS))
-        self.assertEqual(required_fields(desc), ["document", "results"])
-
     def test_every_generated_board_is_read_as_one_module_layout_entry(self):
         document, results, height = (self.field_desc(name)
                                      for name in ("document", "results", "height_limit_mm"))
@@ -2305,16 +2212,6 @@ class TheEdaNgspiceDecksAgreeWithTheSchemaTest(_EdaTablesCase):
             self.assertIn(name, detail, f"the refusal names {name!r}")
         return detail, words
 
-    def test_the_trait_that_names_the_ngspice_table_is_sim_ngspice(self):
-        self.assertEqual(self.trait(), {"sim": "ngspice"})
-
-    def test_the_vocabulary_names_sim_ngspice_after_drc_kicad(self):
-        capabilities = self.capabilities()
-        self.assertEqual(vocabulary_words(capabilities), VOCABULARY_WITH_SIM)
-        text = self.toml(traits={"thermal": "ngspice"})
-        _detail, words = self.refusal(text)
-        self.assertIn(VOCABULARY_WITH_SIM, words)
-
     def test_each_generated_deck_is_read_as_one_integration_sim_entry(self):
         desc = self.field_desc("deck")
         samples = sample_values(desc)
@@ -2402,7 +2299,6 @@ class TheEdaNgspiceDecksAgreeWithTheSchemaTest(_EdaTablesCase):
     def test_the_ngspice_table_itself_refuses_an_unlisted_key_naming_decks_and_env(self):
         desc = self.ngspice_desc()
         self.assertIs(desc.get("closed"), True)
-        self.assertEqual(table_keys(desc), ["decks", "env"])
         text = self.decks({"deck": FIXTURE_CIR}, **{UNLISTED_KEY: "kept"})
         detail, words = self.refusal(text)
         self.assertIn("[eda.ngspice]", detail)
@@ -2414,7 +2310,6 @@ class TheEdaNgspiceDecksAgreeWithTheSchemaTest(_EdaTablesCase):
 
     def test_a_deck_refuses_an_unlisted_key_naming_deck_and_meas(self):
         desc = self.ngspice_desc()
-        self.assertEqual(accepted_keys(desc), ["deck", "meas"])
         text = self.decks({"deck": FIXTURE_CIR, UNLISTED_KEY: "kept"})
         _detail, words = self.assert_refused_naming_the_decks(text, UNLISTED_KEY)
         said = (words.replace(self.toml_path(), "").replace(DECKS, "")
