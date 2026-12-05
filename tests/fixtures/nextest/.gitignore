@@ -2,3 +2,6 @@
 # own cargo check of them leaves these behind, and none is a fixture.
 crates/*/target/
 crates/*/Cargo.lock
+# The graph workspace is built under /tmp by the scoped-gate tests, likewise.
+graph/target/
+graph/Cargo.lock

@@ -23,7 +23,12 @@ coverage.
 
 `--scope` is refused before anything runs or posts: with no `[gate.scope]`
 table, beside `--suites`, with an invalid table, and with a map naming a suite
-the project does not declare.
+the project does not declare. rust is the exception to the first: its crate
+graph scopes a gate with no table, so it is not refused, and a changed path no
+crate owns runs it in full, named `unmapped`. Its fake `cargo` answers
+`cargo metadata` with two crates, `app` and `shared`, whose directories are
+`app/` and `lib/`; the real graph's narrowing is proved over real cargo and
+nextest in `test_a_scoped_rust_gate_runs_the_crates_a_change_reaches`.
 
 Driven for seven clients, each against the same recording board the
 named-suites gate tests use, as an OS subprocess over a scratch project in a
@@ -396,8 +401,39 @@ def _recording_bin_dir(client, bodies=None, snippets=None):
     return bin_dir
 
 
+#: Inserted after the fake `cargo`'s log line: `cargo metadata` answers, in
+#: cargo's own format (version 1), a workspace at `--manifest-path`'s
+#: directory, else the working directory, of two crates: `app` in `app/` and
+#: `shared` in `lib/`, neither depending on the other.
+_CARGO_METADATA_SNIPPET = (
+    "if 'metadata' in _s.argv[1:]:\n"
+    "    import json as _mj\n"
+    "    _mroot = _o.getcwd()\n"
+    "    if '--manifest-path' in _s.argv[1:-1]:\n"
+    "        _mroot = _o.path.dirname(_o.path.abspath("
+    "_s.argv[_s.argv.index('--manifest-path') + 1]))\n"
+    "    _mpkgs = []\n"
+    "    for _mname, _mdir in (('app', 'app'), ('shared', 'lib')):\n"
+    "        _mhome = _o.path.join(_mroot, _mdir)\n"
+    "        _mpkgs.append({'name': _mname, 'version': '0.1.0',\n"
+    "            'id': 'path+file://' + _mhome + '#' + _mname + '@0.1.0',\n"
+    "            'source': None, 'dependencies': [], 'features': {},\n"
+    "            'manifest_path': _o.path.join(_mhome, 'Cargo.toml'),\n"
+    "            'edition': '2021', 'metadata': None, 'publish': None,\n"
+    "            'targets': [{'kind': ['lib'], 'crate_types': ['lib'],\n"
+    "                'name': _mname, 'src_path': _o.path.join(_mhome, 'src', 'lib.rs'),\n"
+    "                'edition': '2021', 'doc': True, 'doctest': True, 'test': True}]})\n"
+    "    _mids = [_p['id'] for _p in _mpkgs]\n"
+    "    _s.stdout.write(_mj.dumps({'packages': _mpkgs, 'workspace_members': _mids,\n"
+    "        'workspace_default_members': _mids, 'resolve': None,\n"
+    "        'target_directory': _o.path.join(_mroot, 'target'), 'version': 1,\n"
+    "        'workspace_root': _mroot, 'metadata': None}) + '\\n')\n"
+    "    _s.exit(0)\n"
+)
+
+
 def _rust_bin_dir():
-    return _recording_bin_dir("rust")
+    return _recording_bin_dir("rust", snippets={"cargo": _CARGO_METADATA_SNIPPET})
 
 
 class RustStack:
@@ -406,7 +442,8 @@ class RustStack:
     suite as `-P ci`. The base is declared: `main`."""
 
     CLIENT = "rust"
-    PROBES = None
+    #: `cargo metadata` reads the crate graph and runs nothing.
+    PROBES = re.compile(r"^cargo\b.*\bmetadata\b")
     FIRST, SECOND = "unit", "integration"
     FIRST_TIER = "unit"
     UNDECLARED = "module"
@@ -1426,10 +1463,6 @@ class _AGateRefusesAScopeItCannotUse(_OnTheBoard):
         self.assertIsInstance(error, str, f"envelope={envelope!r}")
         return " ".join([str(error)] + [str(h) for h in envelope.get("help") or []])
 
-    def test_scope_without_a_scope_map_is_refused_naming_the_table(self):
-        text = self.assertRefusedBeforeAnything(self.no_table)
-        self.assertIn(SCOPE_TABLE, text)
-
     def test_scope_beside_suites_is_refused_naming_both(self):
         text = self.assertRefusedBeforeAnything(self.with_suites)
         self.assertIn(SCOPE_FLAG, text)
@@ -1460,15 +1493,42 @@ class _AGateRefusesAScopeItCannotUse(_OnTheBoard):
         self.assertRegex(text, r"\bgit\b")
 
 
-class ABunGateRefusesAScopeItCannotUseTest(_AGateRefusesAScopeItCannotUse):
+class _AGateWithNoGraphRefusesAScopeWithNoMap(_AGateRefusesAScopeItCannotUse):
+    """A stack whose tooling knows no dependency graph scopes only by the
+    map, and is refused `--scope` without one."""
+
+    def test_scope_without_a_scope_map_is_refused_naming_the_table(self):
+        text = self.assertRefusedBeforeAnything(self.no_table)
+        self.assertIn(SCOPE_TABLE, text)
+
+
+class ABunGateRefusesAScopeItCannotUseTest(_AGateWithNoGraphRefusesAScopeWithNoMap):
     STACK = BunStack
 
 
 class ARustGateRefusesAScopeItCannotUseTest(_AGateRefusesAScopeItCannotUse):
     STACK = RustStack
 
+    def test_scope_without_a_scope_map_is_not_refused_and_scopes_by_the_crate_graph(self):
+        """With no map, nothing ignores the change's docs file and no crate
+        owns it: the gate runs in full, naming it."""
+        drive = self.no_table
+        envelope = self.envelope(drive)
+        self.assertEqual((envelope.get("ok"), drive["result"].returncode), (True, 0),
+                         f"--scope with no map is not refused on rust; "
+                         f"{_transcript(drive['result'])}")
+        self.assertEqual(len(self.STACK.whole_suite_runs(drive["ran"])), 1,
+                         f"invocations={drive['ran']!r}")
+        selection = envelope.get("scopeSelection")
+        self.assertIsInstance(selection, dict, f"envelope={envelope!r}")
+        selection = selection if isinstance(selection, dict) else {}
+        self.assertEqual((selection.get("scope"), selection.get("reason")),
+                         ("full", "unmapped"), f"scopeSelection={selection!r}")
+        self.assertIn("docs/guide.md", selection.get("unmapped") or [],
+                      f"scopeSelection={selection!r}")
 
-class APythonGateRefusesAScopeItCannotUseTest(_AGateRefusesAScopeItCannotUse):
+
+class APythonGateRefusesAScopeItCannotUseTest(_AGateWithNoGraphRefusesAScopeWithNoMap):
     STACK = PythonStack
 
 
@@ -1528,6 +1588,7 @@ class APythonFullGateWhereGitCannotRunTest(_AFullGateWhereGitCannotRun):
 del _AGateScopedByItsChange
 del _AGateScopedByItsChangeMeasuringCoverage
 del _AGateRefusesAScopeItCannotUse
+del _AGateWithNoGraphRefusesAScopeWithNoMap
 del _AFullGateWhereGitCannotRun
 
 

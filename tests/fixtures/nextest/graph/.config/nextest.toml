@@ -1,0 +1,24 @@
+# The gate's whole suite (`ci`) and two declared tier profiles: `unit`, the
+# library tests, and `integration`, the integration-test binaries. Each
+# writes its JUnit report.
+[profile.default]
+
+[profile.default.junit]
+path = "junit.xml"
+
+[profile.ci]
+
+[profile.ci.junit]
+path = "junit.xml"
+
+[profile.unit]
+default-filter = "kind(lib)"
+
+[profile.unit.junit]
+path = "junit.xml"
+
+[profile.integration]
+default-filter = "kind(test)"
+
+[profile.integration.junit]
+path = "junit.xml"

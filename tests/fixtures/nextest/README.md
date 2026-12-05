@@ -27,3 +27,15 @@ the three files back here. Its header states the exact commands.
 
 Rewritten: the toolchain's home directory in `list.json`, to `/home/user/`.
 Everything else is nextest's own bytes.
+
+## The dependency-graph workspace
+
+`graph/` is a workspace of three crates, each with one library test and one
+integration test: `nxb` depends on `nxa`, and `nxc` stands alone. `nxa/assets/`
+holds a file no compiled code reads, and the root holds a `README.md` no crate
+owns. Its `.config/nextest.toml` declares the gate's `ci` profile and the
+`unit` (`kind(lib)`) and `integration` (`kind(test)`) tier profiles.
+
+Nothing is captured from it: the scoped-gate tests copy it to `/tmp`, let
+cargo write its `Cargo.lock` there, commit it to a throwaway git repository,
+and drive the real rust client's gate over a change on a branch.
