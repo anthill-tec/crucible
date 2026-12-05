@@ -1,6 +1,6 @@
 # CR-CRU-295 — every verb of every client answers in an envelope
 
-**Status:** PENDING · filed 2026-12-05 on the user's ruling (found by the prune-guard-tests chore)
+**Status:** COMPLETED 2026-12-05 · filed 2026-12-05 on the user's ruling (found by the prune-guard-tests chore)
 **Type:** patch
 **Priority:** medium
 **Depends on:** CR-CRU-030 (the fleet's envelope contract), CR-CRU-064 (the no-report fallbacks)
@@ -88,3 +88,28 @@ rewrite fails on today's code, for two reasons:
 ## Estimated size
 
 3 points (2 as filed; amended after VERIFY to cover usage refusals).
+
+## Close-out (2026-12-05)
+
+Plan 308.
+
+- **Filed** on the user's ruling after the prune-guard-tests chore's fleet-census rewrite failed on today's code.
+  The orchestrator's gap analysis reproduced the bug on develop `14b536e2`: bun `auto-ingest` with no report exited 1
+  with empty stdout, while its python twin emitted an envelope. It was a misimplementation of CR-030 §S13 (missed by
+  CR-064's census), not drift.
+- **Cycle 1165, RED/GREEN:**
+  - RED `719f4616`: the `auto-ingest` test, the census helper leaving bun's `-- ARGS` empty, the fleet-wide census
+    assertion, and the five redundant guards removed. The orchestrator accepted the argv migration of three
+    `build_argv` consumers.
+  - GREEN `eff4e48f`, CHANGELOG `d5bd590e`.
+- **Cycle 1166, VERIFY:** APPROVE with N1–N3. Usage errors were out of scope. The user amended the CR to cover them
+  (§S3, AC5, AC6; `c0ac736b`; 2 → 3 points).
+- **Cycle 1167, FIX:** N1–N3 (`d840d2b3`). The census discovers `clients/*-crucible.py`, so no list is kept.
+- **Cycle 1168, RED/GREEN:**
+  - RED `72036334`: every verb of every client, plus an unknown verb, and two `--format` unit modules migrated.
+  - GREEN `ddd3d3ed`: one `UsageParser` in the shared module, used by all seven clients. CHANGELOG `0cf3924b`.
+- **Cycle 1169, VERIFY:** REQUEST CHANGES on S1, the wrong verb named.
+- **Cycle 1170, FIX:** S1, N1 and N2 (`f6a6c5c1..a41c071a`). N3 (`--format json` on a usage error) was not picked.
+- **Pre-merge gate on cycle 1170:** 16,700 passed, 0 failed, in 32m25s, with CI's unit verdict included.
+- **Debt:** `_crucible_axi.py` is 9,452 lines against a 9,120 ceiling (+33 from this CR).
+
