@@ -72,6 +72,9 @@ The orchestrator drove a real throwaway board through what it does in every CR:
 - **AC4:** the client's `cr-merged-not-recorded` remedy names no unregister or register step.
 - **AC5:** the stale-binding refusal still refuses a run bound to a cycle that is no longer active and was not
   finished by done, close or abort (if such a state exists). The tests test the behaviour, not a pinned message.
+- **AC6 (amended after VERIFY, 2026-12-05, user ruling):** on upgrade, the board clears bindings that it stored
+  before this change to a cycle that is done, or whose plan is closed or aborted. A binding to a failed cycle of an
+  open plan is kept.
 
 ## Non-goals
 
