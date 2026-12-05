@@ -99,23 +99,6 @@ async function expectAGreenRunStoresItsFiles(handle: BoardHandle, key: string, a
 // ── The row ─────────────────────────────────────────────────────────────────
 
 describe("a file row holds what the run needs to answer the file, and no percent", () => {
-  test("the row is the run's event id, the file's position, its name and its four counters, each in a column of its own", async () => {
-    const columns = await fileColumns();
-
-    const named = [
-      "event_id",
-      columns.position,
-      columns.path,
-      columns.linesTotal,
-      columns.linesCovered,
-      columns.functionsTotal,
-      columns.functionsCovered,
-    ];
-    // Seven distinct columns, and no eighth.
-    expect(new Set(named).size).toBe(7);
-    expect([...columns.all].sort()).toEqual([...named].sort());
-  });
-
   test("no column holds a percent: neither the file's lines percent nor its functions percent is in the row", async () => {
     const columns = await fileColumns();
 

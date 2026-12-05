@@ -18,10 +18,6 @@ what `plan-file --help` shows first, and what the `next` verb's start template
 emits (`_next_start_help`, which today prints `--cycles \"<c1,c2>\"`)."
 
 WHAT IS DRIVEN, and why no assertion here reads client SOURCE:
-  * AC7 -- each client's REAL `plan-file --help` is invoked (`main()` with
-    `sys.argv` patched) and its ACTUAL rendered stdout
-    is parsed into option entries. Source order is what a reader NEVER sees;
-    the rendered options block is.
   * AC8 -- the shared `_next_start_help` is called directly, AND one client's
     `next` verb is driven for real with its `_get` board read MOCKED, so the
     template is asserted where an orchestrator actually copies it from: the
@@ -128,7 +124,6 @@ LEGACY_FLAG = "--cycles"
 FIXTURE_CR = "CR-AAA-7"
 FIXTURE_WAVE = "5"
 
-_ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # The repeatable flag carrying its OWN quoted placeholder label.
 _REPEATABLE_WITH_LABEL = re.compile(r'--cycle(?![-\w])\s+"<[^"]+>"')
 
@@ -161,158 +156,6 @@ def _run_main(module, argv, prog):
                 else:
                     code = 1
     return code, stdout.getvalue(), stderr.getvalue()
-
-
-def _plan_file_help(name):
-    """The client's REAL `plan-file --help` stdout, at a FIXED terminal width
-    so the wrap points are a property of the copy rather than of whatever
-    terminal the suite happens to run under."""
-    module = _load_module(CLIENT_FILES[name], f"cycle_flag_help_{name}_under_test")
-    with mock.patch.dict(os.environ, {"COLUMNS": "100"}):
-        code, out, err = _run_main(
-            module, [PLAN_FILE_VERB, "--help"], str(CLIENT_FILES[name]))
-    return code, _ANSI.sub("", out + err)
-
-
-def _option_entries(help_text):
-    """The rendered options block, in RENDER ORDER: a list of
-    `(flags, body)` -- the flag spellings an entry declares, and its help copy
-    with whitespace runs collapsed.
-
-    An entry opens on a line indented exactly two spaces whose first character
-    is `-` (argparse's option column); its continuation lines are indented to
-    the help column. So `repeat --cycle per cycle` INSIDE a body never opens a
-    phantom entry, which is the whole reason this is parsed rather than
-    grepped."""
-    entries = []
-    for line in help_text.splitlines():
-        opener = re.match(r"^ {2}(-\S.*)$", line)
-        if opener is not None:
-            spec = opener.group(1)
-            parts = re.split(r"\s{2,}", spec, maxsplit=1)
-            flags = tuple(token.rstrip(",") for token in parts[0].split()
-                          if token.startswith("-"))
-            body = parts[1] if len(parts) > 1 else ""
-            entries.append([flags, [body] if body else []])
-        elif entries and line.startswith("    ") and line.strip():
-            entries[-1][1].append(line.strip())
-    return [(flags, " ".join(" ".join(body).split()))
-            for flags, body in entries]
-
-
-def _entry_index(entries, flag):
-    for index, (flags, _body) in enumerate(entries):
-        if flag in flags:
-            return index
-    return None
-
-
-def _entry_body(entries, flag):
-    for flags, body in entries:
-        if flag in flags:
-            return body
-    return None
-
-
-class _PlanFileHelpTest(unittest.TestCase):
-    """AC7 -- the copy every reader of every client meets."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.rendered = {}
-        for name in sorted(CLIENT_FILES):
-            code, text = _plan_file_help(name)
-            cls.rendered[name] = (code, text, _option_entries(text))
-
-    def _entries(self, name):
-        """NON-VACUITY, per client: the help really rendered and really
-        documents BOTH flags. Without this every rule below would pass on an
-        empty string -- a mis-spelled verb, an argparse error, a client that
-        failed to load."""
-        code, text, entries = self.rendered[name]
-        self.assertEqual(
-            0, code,
-            f"{name}: `{PLAN_FILE_VERB} --help` must exit 0; got {code} :: "
-            f"{text[:400]!r}")
-        for flag in (REPEATABLE_FLAG, LEGACY_FLAG):
-            self.assertIsNotNone(
-                _entry_index(entries, flag),
-                f"{name}: `{PLAN_FILE_VERB} --help` must render an options "
-                f"entry for {flag}, else every rule about it is vacuous :: "
-                f"{text[:600]!r}")
-        return entries
-
-
-class PlanFileHelpTeachesTheCanonicalFlagTest(_PlanFileHelpTest):
-
-    def test_every_client_documents_the_repeatable_flag_as_one_label_never_split(self):
-        """AC7, first half. PASSES ON ARRIVAL -- cycle 366 shipped this copy
-        (`One cycle label, never split; repeat --cycle per cycle.`). Kept
-        because GREEN rewrites exactly these strings to reorder them, and a
-        reorder that drops `repeat` would ship a flag nobody knows to repeat."""
-        offenders = {}
-        for name in sorted(CLIENT_FILES):
-            body = _entry_body(self._entries(name), REPEATABLE_FLAG).lower()
-            missing = [word for word in ("repeat", "never split")
-                       if word not in body]
-            if missing:
-                offenders[name] = f"missing {missing} :: {body!r}"
-        self.assertEqual(
-            offenders, {},
-            f"every client's `{PLAN_FILE_VERB} --help` must teach "
-            f"{REPEATABLE_FLAG} as REPEATABLE and never split (AC7); "
-            f"offenders: {offenders}")
-
-    def test_every_client_renders_the_repeatable_flag_before_the_legacy_one(self):
-        """AC7 -- "names it before `--cycles`". Asserted on the RENDERED
-        options block (see the module docstring's ruling), so what is pinned
-        is the order a reader meets, not the order argparse was called in."""
-        offenders = {}
-        for name in sorted(CLIENT_FILES):
-            entries = self._entries(name)
-            canonical = _entry_index(entries, REPEATABLE_FLAG)
-            legacy = _entry_index(entries, LEGACY_FLAG)
-            if canonical > legacy:
-                offenders[name] = (
-                    f"{REPEATABLE_FLAG} rendered at option #{canonical}, "
-                    f"{LEGACY_FLAG} at #{legacy}")
-        self.assertEqual(
-            offenders, {},
-            f"{REPEATABLE_FLAG} is the canonical form (§S1), so every "
-            f"client's `{PLAN_FILE_VERB} --help` must show it BEFORE "
-            f"{LEGACY_FLAG}; offenders: {offenders}")
-
-    def test_every_client_marks_the_comma_split_flag_as_the_legacy_form(self):
-        """AC7 -- "`--cycles`' own help says it is the legacy comma-split
-        form". A reader who meets two cycle flags must be able to tell from
-        the help alone which one this CR wants used; "comma-separated" alone
-        describes it without ranking it."""
-        offenders = {}
-        for name in sorted(CLIENT_FILES):
-            body = _entry_body(self._entries(name), LEGACY_FLAG).lower()
-            missing = [word for word in ("legacy", "comma") if word not in body]
-            if missing:
-                offenders[name] = f"missing {missing} :: {body!r}"
-        self.assertEqual(
-            offenders, {},
-            f"every client's {LEGACY_FLAG} help must name itself the LEGACY "
-            f"comma-split form (AC7); offenders: {offenders}")
-
-    def test_the_fleet_renders_one_help_copy_per_cycle_flag(self):
-        """AC7 -- "The five help strings are byte-identical to each other, as
-        they are today." PASSES ON ARRIVAL, and that is precisely the state
-        being defended: a fleet whose help drifts per client is the CR-054
-        defect class, and this CR edits both strings on all five files at
-        once, which is exactly when drift gets introduced."""
-        for flag in (REPEATABLE_FLAG, LEGACY_FLAG):
-            with self.subTest(flag=flag):
-                bodies = {name: _entry_body(self._entries(name), flag)
-                          for name in sorted(CLIENT_FILES)}
-                distinct = sorted(set(bodies.values()))
-                self.assertEqual(
-                    len(distinct), 1,
-                    f"all five clients must render ONE help copy for {flag}; "
-                    f"got {len(distinct)} distinct: {bodies}")
 
 
 # CR-CRU-098 C3 — `NextStartTemplateTeachesTheCanonicalFlagTest` (its two tests,

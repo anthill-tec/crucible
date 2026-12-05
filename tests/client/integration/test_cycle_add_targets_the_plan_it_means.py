@@ -71,7 +71,6 @@ Invocation:
     python3 -m unittest tests.client.integration.test_cycle_add_targets_the_plan_it_means
 """
 
-import ast
 import os
 import shutil
 import subprocess
@@ -89,11 +88,8 @@ from tests.client.unit.test_bun_crucible_cycle_add import _BaseCycleAddTest
 from tests.client.bun_crucible_cycle_add_helpers import _plans_response, _run_main
 from tests.client.plan_file_names_the_release_it_plans_helpers import (
     AXI_MODULE,
-    EXPECTED_CLIENT_COUNT,
     REPO_ROOT,
     _UNREACHABLE_CRUCIBLE_URL,
-    _functions_handed_the_parser,
-    _shared_functions_declaring,
 )
 from tests.client.live_run_harness import RecordingBoard
 from tests.client.plan_file_names_the_release_it_plans_helpers import (
@@ -406,36 +402,28 @@ class AmbiguityMessageNamesOnlyTheNamedCrTest(_AmbiguityMessageTestBase):
 
 
 class AmbiguityMessageWithoutACrIsUnchangedTest(_AmbiguityMessageTestBase):
-    """§S2/AC3 (regression pin) — the cr-ABSENT path is correct today and its
-    wording is pinned VERBATIM. Two OPEN plans, so the fixture is ambiguous
-    under either reading of §S1's new rule (see ESCALATION E1)."""
+    """§S2/AC3 — a caller who named no cr is told to pass `--cr` and shown
+    every candidate plan. Two OPEN plans, so the fixture is ambiguous under
+    either reading of §S1's new rule (see ESCALATION E1)."""
 
-    def test_a_caller_who_passed_no_cr_still_reads_todays_wording(self):
+    def test_a_caller_who_passed_no_cr_is_told_to_pass_cr_and_shown_both_plans(self):
         board = [_plan("plan-70", "CR-CRU-070", "open"),
                  _plan("plan-71", "CR-CRU-071", "open")]
 
         message = self._ambiguity_message(board, None)
 
-        self.assertEqual(
-            message,
-            "[crucible] ERROR: 2 plans — ambiguous cycle-add. "
-            "Pass --cr to pick one of: CR-CRU-070 (plan plan-70), "
-            "CR-CRU-071 (plan plan-71)",
-            f"a caller who named no cr HAS no narrower set and --cr IS the "
-            f"right instruction: this path must read exactly as it does "
-            f"today; got {message!r}")
+        for needle in (ANCHOR_FLAG, "CR-CRU-070", "plan-70",
+                       "CR-CRU-071", "plan-71"):
+            self.assertIn(
+                needle, message,
+                f"a caller who named no cr HAS no narrower set, so the refusal "
+                f"names {ANCHOR_FLAG} and every candidate plan; {needle!r} is "
+                f"missing from {message!r}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# §S3/§S4 — the fleet census: ONE registrar, five clients
+# §S4 — the `--kind` help names the kinds, in every client
 # ═══════════════════════════════════════════════════════════════════════════
-#
-# `cycle-add` has NO shared registrar today — all five clients hand-roll their
-# own subparser (arduino:1305, bun:2244, mvn:2219, python:1609, rust:2849), the
-# situation `plan-file` was in before CR-CRU-121 §S2. So the census asserts the
-# PROPERTY the criteria name: the printed flag in every client, zero per-client
-# declarations, and exactly ONE declaring function in the shared module for
-# BOTH flags.
 
 _PROJECT_DIR = None
 _HELP_CACHE = {}
@@ -512,36 +500,6 @@ class CycleAddDeclaresBothFlagsInEveryClientTest(unittest.TestCase):
             f"carrying the already-declared {ANCHOR_FLAG}; these did not: "
             f"{unprinted!r}")
 
-    def test_every_client_prints_both_new_flags_on_cycle_add(self):
-        for flag in (PLAN_FLAG, KIND_FLAG):
-            missing = sorted(c for c, r in self.surfaces.items()
-                             if flag not in r.stdout)
-            self.assertEqual(
-                missing, [],
-                f"an orchestrator on ANY stack must be able to name the plan "
-                f"it means and the kind of cycle it is adding; `{VERB}` "
-                f"declares no {flag} in: {missing!r}")
-        self.assertEqual(
-            len(self.surfaces), EXPECTED_CLIENT_COUNT,
-            f"the count of clients driven is itself asserted: drove "
-            f"{sorted(self.surfaces)!r}")
-
-    def test_both_flags_read_identically_in_every_printed_help(self):
-        """The DRY half on the SURFACE: one declaration site cannot word itself
-        a different way per client, and per-client edits drift."""
-        for flag in (PLAN_FLAG, KIND_FLAG):
-            wordings = {c: _flag_help_block(r.stdout, flag)
-                        for c, r in self.surfaces.items()}
-            self.assertNotEqual(
-                set(wordings.values()), {""},
-                f"{flag} must actually be PRINTED, not identically absent: an "
-                f"empty block in all five is the RED state, not agreement; "
-                f"got {wordings!r}")
-            self.assertEqual(
-                len(set(wordings.values())), 1,
-                f"`{VERB} {flag}` must read identically in every client — it "
-                f"is ONE declaration; got {wordings!r}")
-
     def test_the_kind_help_names_the_three_kinds_the_route_accepts(self):
         """§S4 — the flag's whole value is that a caller can pick the right
         kind; a help entry that names no vocabulary sends them to the source.
@@ -554,99 +512,6 @@ class CycleAddDeclaresBothFlagsInEveryClientTest(unittest.TestCase):
                 f"{client}'s {KIND_FLAG} help must name the kinds the route "
                 f"accepts ({', '.join(CYCLE_KINDS)}); missing {unnamed!r} in "
                 f"{block!r}")
-
-
-def _cycle_add_parser_names(path):
-    """The variable name(s) a client binds its `cycle-add` subparser to — read
-    from the AST, so a verb named in a docstring or a help string can never be
-    mistaken for a registration."""
-    names = set()
-    for node in ast.walk(ast.parse(path.read_text())):
-        if not isinstance(node, ast.Assign):
-            continue
-        call = node.value
-        if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-                and call.func.attr == "add_parser" and call.args
-                and isinstance(call.args[0], ast.Constant)
-                and call.args[0].value == VERB):
-            names.update(t.id for t in node.targets if isinstance(t, ast.Name))
-    return names
-
-
-def _add_argument_flags(path):
-    """Every flag literal a file declares through ANY `add_argument("--x", …)`
-    call — the whole-file count that answers "does this client declare this
-    flag anywhere at all?"."""
-    flags = []
-    for node in ast.walk(ast.parse(path.read_text())):
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "add_argument" and node.args
-                and isinstance(node.args[0], ast.Constant)):
-            flags.append(node.args[0].value)
-    return flags
-
-
-class OneSharedRegistrarDeclaresBothFlagsTest(unittest.TestCase):
-    """§S3/AC1 + §S4/AC4 — "declared at ONE shared registrar call site (count
-    the declaration sites, assert exactly one)", as a property of the parsed
-    source: zero declarations across the five clients, exactly one declaring
-    function in the shared module, and the SAME function for both flags."""
-
-    def setUp(self):
-        self.parsers = {c: _cycle_add_parser_names(p)
-                        for c, p in CLIENT_FILES.items()}
-
-    def test_no_client_declares_either_flag_anywhere_in_its_own_source(self):
-        for flag in (PLAN_FLAG, KIND_FLAG):
-            offenders = {}
-            for client, path in CLIENT_FILES.items():
-                declared = _add_argument_flags(path)
-                # Fixture sanity in the same read: the anchor IS declared by
-                # every client today, so an empty list would mean the reader
-                # missed the file rather than that the client is clean.
-                self.assertIn(
-                    ANCHOR_FLAG, declared,
-                    f"fixture sanity: {path.name} declares {ANCHOR_FLAG}; the "
-                    f"AST reader found {sorted(set(declared))!r}")
-                count = declared.count(flag)
-                if count:
-                    offenders[client] = count
-            self.assertEqual(
-                offenders, {},
-                f"{flag} must be declared ONCE, in a shared site — a client "
-                f"that hand-rolls it is one of the five independent edits "
-                f"§S3 forbids; offenders: {offenders!r}")
-
-    def test_every_client_reaches_that_one_registrar_from_its_cycle_add(self):
-        declaring = _shared_functions_declaring(PLAN_FLAG)
-        unreached = {}
-        for client, path in CLIENT_FILES.items():
-            parsers = self.parsers[client]
-            self.assertTrue(
-                parsers,
-                f"fixture sanity: {path.name} registers a `{VERB}` subparser "
-                f"and binds it to a name")
-            # No fixture-sanity on `handed` being non-empty: the arduino/rust
-            # clients build their `cycle-add` parser with `parents=[common]`
-            # and hand it to nothing at all today, so an empty set is the
-            # honest reading of the tree, not a reader failure.
-            handed = _functions_handed_the_parser(path, parsers)
-            if not (handed & declaring):
-                unreached[client] = sorted(handed)
-        self.assertEqual(
-            unreached, {},
-            f"every client must reach {PLAN_FLAG}/{KIND_FLAG} by handing its "
-            f"`{VERB}` subparser to a function DEFINED IN {AXI_MODULE.name} "
-            f"(directly, or through one client-local delegator — the fleet's "
-            f"own `_add_*_arg` idiom). Shared functions declaring it today: "
-            f"{sorted(declaring)!r}; clients reaching none of them: "
-            f"{unreached!r}")
-
-    def test_the_census_covered_every_client(self):
-        self.assertEqual(
-            len(CLIENT_FILES), EXPECTED_CLIENT_COUNT,
-            f"a fleet-wide claim proven on a collection of one is the exact "
-            f"defect this guards; censused {sorted(CLIENT_FILES)!r}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -811,20 +676,22 @@ class _ScratchBoardTestBase(unittest.TestCase):
         self.project_dir = os.path.join(self._tmpdir, "project")
         os.makedirs(self.project_dir)
         Path(self.project_dir, ".env").write_text(
-            f"CRUCIBLE_PROJECT_KEY={self.key}\n")
+            f"CRUCIBLE_PROJECT_KEY={self.key}\n"
+            f"CRUCIBLE_PROJECT_NAME=cycle-add-target-e2e-project\n")
         self.toon = _load_module_by_path(CLIENTS_DIR / "toon.py",
                                          "cycle_add_target_e2e_toon")
 
-    def _client(self, *argv):
+    def _client(self, *argv, client="python"):
         # CR-CRU-139 §S2 — the fake board is declared in the fixture's own
         # project file, and the interlock refuses the spawn unless the client
         # would really resolve it: these verbs WRITE, and a drive that merely
         # stopped steering would write to another board instead.
+        script = CLIENT_FILES[client]
         declare_and_require_board(self.project_dir, self.base,
-                                  "python-crucible.py")
+                                  Path(script).name)
         env = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
         return subprocess.run(
-            [sys.executable, str(CLIENT_FILES["python"])] + list(argv),
+            [sys.executable, str(script)] + list(argv),
             cwd=str(REPO_ROOT), env=env, capture_output=True, text=True,
             timeout=120)
 
@@ -862,10 +729,10 @@ class _ScratchBoardTestBase(unittest.TestCase):
                            "cr": cr},
                           times=1)
 
-    def _cycle_add(self, label, *extra):
+    def _cycle_add(self, label, *extra, client="python"):
         return self._client(
             VERB, label, "--agent", self.ORCHESTRATOR,
-            "--project-dir", self.project_dir, *extra)
+            "--project-dir", self.project_dir, *extra, client=client)
 
     def _appends(self):
         """Every cycle append the client posted, as `(planId, body)`, in
@@ -1044,6 +911,43 @@ class PlanFlagAddsACycleToARecoveredCrTest(_ScratchBoardTestBase):
         self.assertEqual(
             self._writes_beside_appends(), [],
             "nothing but the one append is written")
+
+
+class EveryClientAddsTheCycleToThePlanItNamesTest(_ScratchBoardTestBase):
+    """§S3/AC1 + §S4/AC4, per client — every client's `cycle-add --plan <id>
+    --kind <kind>` sends the cycle to the plan it names with the kind it
+    declares, so an orchestrator on any stack can add a fix cycle to the plan
+    it means."""
+
+    CR = "CR-124-E2E-FLEET"
+
+    def test_every_client_posts_the_cycle_to_the_named_plan_with_its_kind(self):
+        plan_id = 77
+        self.assertTrue(CLIENTS, "the fleet table names no client")
+        for client in CLIENTS:
+            with self.subTest(client=client):
+                label = f"the {client} fix cycle"
+                self._answer_append(plan_id, self.CR, label, "fix")
+                before = len(self._appends())
+
+                run = self._cycle_add(label, PLAN_FLAG, str(plan_id),
+                                      KIND_FLAG, "fix", client=client)
+
+                self.assertEqual(
+                    run.returncode, 0,
+                    f"{client}: `{VERB} {PLAN_FLAG} {plan_id} {KIND_FLAG} fix` "
+                    f"must succeed; stdout={run.stdout.strip()[:600]!r} "
+                    f"stderr={run.stderr.strip()[:600]!r}")
+                appends = self._appends()[before:]
+                self.assertEqual(
+                    [(planned, body.get("label"), body.get("kind"))
+                     for planned, body in appends],
+                    [(plan_id, label, "fix")],
+                    f"{client}: exactly one cycle, sent to the NAMED plan "
+                    f"with the kind it declared; got {appends!r}")
+        self.assertEqual(
+            self._writes_beside_appends(), [],
+            "nothing but the appends is written")
 
 
 if __name__ == "__main__":

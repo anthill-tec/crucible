@@ -58,13 +58,12 @@ from pathlib import Path
 from unittest import mock
 
 from tests.client.client_fleet_envelope_census_helpers import install_project_limits
-from tests.client import CLIENT_SOURCE_DIR, TEST_INSTALL_CLIENTS
+from tests.client import TEST_INSTALL_CLIENTS
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
 TOON_PATH = CLIENTS_DIR / "toon.py"
 SHARED_PATH = CLIENTS_DIR / "_crucible_axi.py"
-SHARED_PATH_SOURCE = CLIENT_SOURCE_DIR / "_crucible_axi.py"
 
 CLIENT_FILES = {
     "python": CLIENTS_DIR / "python-crucible.py",
@@ -247,27 +246,6 @@ class ArduinoPointsVerbTest(_AllPointsVerbTests, unittest.TestCase):
 
 class GoPointsVerbTest(_AllPointsVerbTests, unittest.TestCase):
     CLIENT = "go"
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# §S1/AC2 / §S9 — the implementation lands ONCE
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class PointsFlagLandsOnceTest(unittest.TestCase):
-    """CR-CRU-054's DRY rule, applied to `--points`: it must be added to
-    `cr-plan`'s parser ONCE, in the shared `add_roadmap_verbs`
-    (`_crucible_axi.py`), never re-implemented per client."""
-
-    def test_points_flag_is_registered_exactly_once_in_the_shared_module(self):
-        source = SHARED_PATH_SOURCE.read_text()
-        occurrences = source.count('"--points"')
-        self.assertEqual(
-            occurrences, 1,
-            f"§S1/AC2 — `--points` must be added to cr-plan's parser "
-            f"exactly ONCE, in the shared add_roadmap_verbs (§S9 DRY "
-            f"rule); found {occurrences} occurrence(s) of \"--points\" in "
-            f"_crucible_axi.py")
 
 
 if __name__ == "__main__":

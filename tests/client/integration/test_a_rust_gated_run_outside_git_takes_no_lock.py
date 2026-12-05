@@ -233,101 +233,20 @@ def _no_lock_lines(stderr):
             if "no gate lock" in line.lower() and "git" in line.lower()]
 
 
-# ── the self-containment checker, proved on synthetic sources first ──────
-
-_ALLOWED_MODULES = frozenset({"os", "subprocess"})
-_BUILTINS = frozenset(dir(builtins))
-
-
-def _function_def(source, name):
-    for node in ast.parse(source).body:
-        if isinstance(node, ast.FunctionDef) and node.name == name:
-            return node
-    raise AssertionError(f"no top-level `def {name}` in the source")
-
-
-def _outside_names(source, name, allowed=_ALLOWED_MODULES):
-    """Every name `def <name>` reads that it does not bind itself and that is
-    neither a builtin nor one of `allowed`, plus every module it imports that
-    is not in `allowed` — the names its body could not be run alone without.
-    Sorted, so a violation's message is stable."""
-    func = _function_def(source, name)
-    bound = set()
-    args = func.args
-    for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs,
-                args.vararg, args.kwarg):
-        if arg is not None:
-            bound.add(arg.arg)
-    outside = set()
-    for node in ast.walk(func):
-        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
-            bound.add(node.id)
-        elif isinstance(node, ast.ExceptHandler) and node.name:
-            bound.add(node.name)
-        elif isinstance(node, (ast.Import, ast.ImportFrom)):
-            module = getattr(node, "module", None)
-            for alias in node.names:
-                root = (module or alias.name).split(".")[0]
-                if root not in allowed:
-                    outside.add(root)
-                bound.add((alias.asname or alias.name).split(".")[0])
-    for node in ast.walk(func):
-        if (isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
-                and node.id not in bound and node.id not in _BUILTINS
-                and node.id not in allowed):
-            outside.add(node.id)
-    return sorted(outside)
-
-
-_SYNTHETIC_CLEAN = '''
-def _gate_lock_path(project_dir):
-    try:
-        gcd = subprocess.run(["git", "-C", project_dir, "rev-parse",
-                              "--path-format=absolute", "--git-common-dir"],
-                             capture_output=True, text=True).stdout.strip()
-    except Exception as exc:
-        del exc
-        return None
-    return os.path.join(os.path.dirname(gcd), "nai-gate.lock") if gcd else None
-'''
-
-_SYNTHETIC_READS_MODULE_GLOBALS = '''
-def _gate_lock_path(project_dir):
-    gcd = _git_common_dir(project_dir)
-    return os.path.join(re.sub("x", "", gcd), LOCK_NAME)
-'''
-
-_SYNTHETIC_IMPORTS_ANOTHER_MODULE = '''
-def _gate_lock_path(project_dir):
-    import shlex
-    from pathlib import Path
-    return str(Path(project_dir) / shlex.quote("nai-gate.lock"))
-'''
-
-
-class TheSelfContainmentCheckerIsProvedOnSyntheticSourcesTest(unittest.TestCase):
-    """The checker AC2's "only `os` and `subprocess`" pin is built from,
-    proved both ways on text this test builds — never on today's tree."""
-
-    def test_a_body_using_only_os_subprocess_builtins_and_its_own_locals_is_clean(self):
-        self.assertEqual(
-            _outside_names(_SYNTHETIC_CLEAN, "_gate_lock_path"), [],
-            "a body that reads only os, subprocess, builtins, its parameter "
-            "and its own locals needs nothing from outside it")
-
-    def test_a_body_reading_module_globals_and_another_module_is_flagged(self):
-        self.assertEqual(
-            _outside_names(_SYNTHETIC_READS_MODULE_GLOBALS, "_gate_lock_path"),
-            ["LOCK_NAME", "_git_common_dir", "re"],
-            "a helper, a module constant and a module other than os and "
-            "subprocess are each a name the body cannot run alone without")
-
-    def test_a_body_importing_a_module_other_than_os_or_subprocess_is_flagged(self):
-        self.assertEqual(
-            _outside_names(_SYNTHETIC_IMPORTS_ANOTHER_MODULE, "_gate_lock_path"),
-            ["pathlib", "shlex"],
-            "an import of anything but os or subprocess inside the body is "
-            "a use of that module")
+def _extracted_gate_lock_path():
+    """`_gate_lock_path` as Model B's derivation-equality gate takes it: its
+    `def` cut out of the client's source and run alone, in a namespace that
+    holds only `os`, `subprocess` and the builtins."""
+    source = RUST_CLIENT.read_text(encoding="utf-8")
+    func = next(node for node in ast.parse(source).body
+                if isinstance(node, ast.FunctionDef) and node.name == "_gate_lock_path")
+    namespace: dict[str, object] = {"os": os, "subprocess": subprocess,
+                                    "__builtins__": builtins}
+    code = compile(ast.Module(body=[func], type_ignores=[]), str(RUST_CLIENT), "exec")
+    exec(code, namespace)  # noqa: S102 -- the gate's own extraction
+    alone = namespace["_gate_lock_path"]
+    assert callable(alone)
+    return alone
 
 
 # ── AC1 / AC2: what `_gate_lock_path` resolves ────────────────────────────
@@ -452,15 +371,22 @@ class InARepositoryTheGateLockPathIsUnchangedTest(_GitFreeEnvironment):
             "AC2 — a linked worktree resolves the SAME lock as its main "
             "repository, so every worktree of one repository shares one lock")
 
-    def test_the_gate_lock_path_body_uses_only_os_and_subprocess(self):
-        """AC2 — `_gate_lock_path` stays self-contained, because Model B's
-        derivation-equality gate extracts its body and runs it alone; the
-        checker is proved on synthetic sources above."""
-        source = RUST_CLIENT.read_text()
+    def test_the_gate_lock_path_run_alone_resolves_a_repositorys_lock_and_none_outside_git(self):
+        """AC2 — Model B's derivation-equality gate extracts the body of
+        `_gate_lock_path` and runs it alone, with only `os` and `subprocess`:
+        run that way it resolves the same lock for a repository and none for
+        a directory outside git."""
+        alone = _extracted_gate_lock_path()
+        parent = _private_parent(self, "rust-gate-lock-alone-")
+        repo = os.path.join(parent, "repo")
+        _git("init", "-q", repo)
+        outside = os.path.join(parent, "outside")
+        os.mkdir(outside)
+        self.assert_outside_git(outside)
         self.assertEqual(
-            _outside_names(source, "_gate_lock_path"), [],
-            "AC2 — `_gate_lock_path` reads nothing but os, subprocess, "
-            "builtins and its own locals")
+            (alone(repo), alone(outside)),
+            (os.path.join(repo, GATE_LOCK_FILE), None),
+            "AC2 — the body run alone answers what the client answers")
 
 
 class AnOldGitsEchoedAnswerIsNoGateLockPathTest(_GitFreeEnvironment):

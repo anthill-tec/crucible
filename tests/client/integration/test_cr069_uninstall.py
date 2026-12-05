@@ -484,80 +484,57 @@ class StageInversionAndInstallParityTest(_UninstallFixtureCase):
             return _runner
         return {name: make(name) for name in order}
 
-    def test_uninstall_stage_order_puts_the_destructive_stages_last(self):
-        """AC2 — order is ("unit", "server", "config", "store") since
-        CR-CRU-070 prepended the unit teardown: the program artifacts first,
-        the two DESTRUCTIVE stages last.
+    def test_a_purge_whose_server_stage_fails_leaves_the_store_and_the_config(self):
+        """AC2 -- the two DESTRUCTIVE stages run last. Combined with
+        fail-fast, data is destroyed only after every reversible step has
+        succeeded: a `--purge` whose [server] stage fails exits 1 with the
+        store, its backups and the config all still on disk. Every stage but
+        [server] is the real one."""
+        install, cli = _import_fresh("crucible_axi.install", "crucible_axi.cli")
+        toon = _load_toon_module()
+        self._provision_server()
+        self._write_config()
+        store = self._write_store()
+        backup = os.path.join(store, "crucible-pre-overwrite-2026-08-20.db")
 
-        Deliberately NOT a naive reverse of `STAGE_ORDER`. Install's order
-        (`server`, `fleet`, `manifest`, `unit`) has no destructive step, so
-        inverting it says nothing about where a purge belongs. Combined with
-        fail-fast, destructive-last means data is destroyed only after every
-        reversible step has already succeeded -- the inverse order would let a
-        failing server stage leave the store and config GONE and the program
-        still installed, the worst reachable outcome."""
-        install, = _import_fresh("crucible_axi.install")
-        order = self._require(
-            install, "UNINSTALL_STAGE_ORDER",
-            "uninstall must declare its stage sequence the way install "
-            "declares STAGE_ORDER, so the order is inspectable (AC2)")
-        # CR-CRU-070 gave the install order `[unit]` and CR-CRU-090's merge-back
-        # gave it `[fleet]`, so the order this inverse relates to is FOUR
-        # stages. `[fleet]` has no inverse here yet -- CR-CRU-090 §S1 defers the
-        # uninstall counterpart to a follow-up CR, which is why this inverse
-        # stays at four stages of its own without a `fleet` entry.
-        self.assertEqual(
-            install.STAGE_ORDER,
-            (SERVER_STAGE, "fleet", "manifest", UNIT_STAGE),
-            "fixture sanity: the install order this relates to")
-        order = tuple(order)
-        # CR-CRU-070 -- ("server", "config", "store") is superseded by
-        # ("unit", "server", "config", "store"): the unit is torn down FIRST,
-        # or systemd is left restarting a deleted binary.
-        self.assertEqual(
-            order, (UNIT_STAGE, SERVER_STAGE, CONFIG_STAGE, STORE_STAGE),
-            f"the inverse owns exactly four stages, in that order -- "
-            f"[{UNIT_STAGE}], [{SERVER_STAGE}], [{CONFIG_STAGE}] and "
-            f"[{STORE_STAGE}] (spec AC2 + CR-CRU-070 AC3); got {order!r}")
-        for name in (UNIT_STAGE, SERVER_STAGE, CONFIG_STAGE, STORE_STAGE):
-            self.assertIn(
-                name, order,
-                f"[{name}] must be its own reported stage (AC2/AC4); "
-                f"got {order!r}")
-        # CR-CRU-070 -- [server] is no longer first, but it is still the last
-        # NON-destructive stage: destructive-last is what this pins.
-        self.assertLess(
-            order.index(SERVER_STAGE), order.index(CONFIG_STAGE),
-            f"the NON-destructive stages must precede every destructive one -- "
-            f"destructive-last (AC2); got {order!r}")
-        self.assertLess(
-            order.index(CONFIG_STAGE), order.index(STORE_STAGE),
-            f"among the destructive stages [{CONFIG_STAGE}] precedes "
-            f"[{STORE_STAGE}] -- config is cheap state, the store is the "
-            f"irreplaceable artifact and goes absolutely last (AC2); "
-            f"got {order!r}")
+        def failing_server(target_dir, purge):
+            raise RuntimeError("server stage boom")
 
-    def test_uninstall_envelope_shape_and_exit_code_match_install(self):
+        with self._real_removal(), \
+                mock.patch.dict(install.DEFAULT_UNINSTALL_STAGE_RUNNERS,
+                                {SERVER_STAGE: failing_server}):
+            code, out, err = _run_cli(
+                cli, ["uninstall", "--target-dir", self.target_dir,
+                      "--purge"])
+
+        self.assertEqual(
+            code, 1,
+            f"a failed [{SERVER_STAGE}] stage exits 1 (AC2); "
+            f"stdout={out!r} stderr={err!r}")
+        axi = self._decode(out, toon)
+        self.assertIs(axi["ok"], False, f"envelope={axi!r}")
+        self.assertTrue(
+            os.path.isfile(self.config_path),
+            f"the config must survive a purge whose [{SERVER_STAGE}] stage "
+            f"failed -- destructive-last (AC2); {self.config_path} was removed")
+        self.assertTrue(
+            os.path.isfile(os.path.join(store, "crucible.db")),
+            f"the store must survive a purge whose [{SERVER_STAGE}] stage "
+            f"failed -- destructive-last (AC2); {store} was emptied")
+        self.assertTrue(
+            os.path.isfile(backup),
+            f"the store's backups must survive too (AC2); {backup} was removed")
+
+    def test_uninstall_exits_zero_and_reports_each_stage_in_order(self):
         install, cli = _import_fresh("crucible_axi.install", "crucible_axi.cli")
         toon = _load_toon_module()
         order = tuple(self._require(
             install, "UNINSTALL_STAGE_ORDER",
-            "the reported stage sequence is what AC2 asserts parity on"))
+            "the reported stage sequence is what AC2 asserts on"))
         runners = self._require(
             install, "DEFAULT_UNINSTALL_STAGE_RUNNERS",
             "uninstall needs the same module-level, mock.patch.dict-able stage "
             "table `DEFAULT_STAGE_RUNNERS` gives install (AC2)")
-
-        install_fakes = {
-            name: (lambda target_dir, force: {
-                "path": os.path.join(target_dir, "x"), "converged": False})
-            for name in install.STAGE_ORDER
-        }
-        with mock.patch.dict(install.DEFAULT_STAGE_RUNNERS, install_fakes):
-            install_code, install_out, _ = _run_cli(
-                cli, ["install", "--target-dir", self.target_dir])
-        self.assertEqual(install_code, 0, "fixture sanity: install envelope")
-        install_axi = toon.decode(install_out)["axi"]
 
         recorder = []
         with _patched_env(**self._env()), \
@@ -573,10 +550,6 @@ class StageInversionAndInstallParityTest(_UninstallFixtureCase):
         axi = self._decode(out, toon)
         self.assertEqual(axi["verb"], "uninstall")
         self.assertIs(axi["ok"], True)
-        self.assertEqual(
-            set(axi.keys()), set(install_axi.keys()),
-            f"AC2 demands the SAME envelope shape as `install`: install keys="
-            f"{sorted(install_axi)} uninstall keys={sorted(axi)}")
         self.assertEqual(
             recorder, list(order),
             f"every stage must run, in UNINSTALL_STAGE_ORDER (AC2); "

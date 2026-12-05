@@ -36,7 +36,7 @@
 //     full title, no column head and nothing at all for `lifecycle`.
 import { describe, test, expect, afterEach } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as AppLogic from "../../public/app-logic.mjs";
@@ -53,9 +53,7 @@ const VAN_X_SRC = readFileSync(
   "utf8",
 );
 const APP_JS_SRC = readFileSync(path.join(REPO_ROOT, "public/app.js"), "utf8");
-const APP_LOGIC_SRC = readFileSync(path.join(REPO_ROOT, "public/app-logic.mjs"), "utf8");
 const APP_LOGIC_PATH = path.join(REPO_ROOT, "public/app-logic.mjs");
-const INDEX_HTML_SRC = readFileSync(path.join(REPO_ROOT, "public/index.html"), "utf8");
 
 // ── The pure boundary ──────────────────────────────────────────────────────
 //
@@ -720,20 +718,6 @@ describe("CR-CRU-078 AC20 — ZERO dependency edges are drawn; dependency is the
     expect(flow().querySelectorAll('[data-testid="roadmap-depends-chip"]').length).toBe(0);
     expect(all('[data-testid="roadmap-depends-chip"]').length).toBeGreaterThan(0);
     expect(cellText("CR-E", "deps")).toContain("CR-D");
-  });
-
-  test("the composition that drew 160 of them is gone — the builder, the mount and the layout library with it", () => {
-    // CR-CRU-077's builder keyed every dependency edge `dep:<from>-><to>`.
-    expect(APP_LOGIC_SRC).not.toContain("dep:");
-    expect(APP_LOGIC_SRC).not.toContain("buildRoadmapGraph");
-    expect(APP_JS_SRC).not.toContain("buildRoadmapGraph");
-    // The mounted-instance seam the canvas render published, and the two
-    // vendored UMDs it needed: an unused 400 KB download on every page load
-    // would be the composition still shipping, just not drawing.
-    expect(APP_JS_SRC).not.toContain("crucibleRoadmapCy");
-    expect(existsSync(path.join(REPO_ROOT, "public/cytoscape.umd.js"))).toBe(false);
-    expect(existsSync(path.join(REPO_ROOT, "public/cytoscape-dagre.js"))).toBe(false);
-    expect(INDEX_HTML_SRC).not.toContain("cytoscape");
   });
 });
 

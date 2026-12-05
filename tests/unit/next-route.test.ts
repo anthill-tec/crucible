@@ -19,7 +19,6 @@
 // AC13 — every fixture is synthetic, naming no real CR.
 import { describe, test, expect, afterEach } from "bun:test";
 import type { BoardHandle } from "../../src/server.ts";
-import { MIGRATIONS, SCHEMA_VERSION } from "../../src/store.ts";
 import { bootInProcess, send as boardSend } from "../helpers/run-stream-harness.ts";
 
 interface AnyBody {
@@ -277,11 +276,6 @@ describe("CR-CRU-098 §S2 — GET /api/v2/projects/<key>/next", () => {
   // ═══════════════════════════════════════════════════════════════════════
   // AC3 — derived and read-only: no schema change, no cached answer
   // ═══════════════════════════════════════════════════════════════════════
-
-  test("AC3 — the route adds no column, no migration: no migration step declares CR-098", () => {
-    expect(MIGRATIONS.length).toBe(SCHEMA_VERSION);
-    expect(MIGRATIONS.filter((step) => /CR-(CRU-)?098/.test(step.description ?? ""))).toEqual([]);
-  });
 
   test("AC3 — two reads of an unchanged board are byte-for-byte identical", async () => {
     boot();

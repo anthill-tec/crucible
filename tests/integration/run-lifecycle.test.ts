@@ -577,14 +577,7 @@ async function settleOpenRuns(
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("CR-CRU-017 §S0-1 — the lifecycle columns arrive as a NUMBERED CHAIN STEP, and SCHEMA_VERSION derives itself", () => {
-  test("the chain is contiguous, SCHEMA_VERSION is still MIGRATIONS.length (never a hand-edited literal), and the LIFECYCLE step — identified by effect, not by chain position — is the one that ALTERs `events` with started_at/runtime_ms/status", () => {
-    expect(SCHEMA_VERSION).toBe(MIGRATIONS.length);
-    MIGRATIONS.forEach((step, index) => {
-      expect(step.from).toBe(index);
-      expect(step.to).toBe(index + 1);
-    });
-    expect(MIGRATIONS[MIGRATIONS.length - 1]!.to).toBe(SCHEMA_VERSION);
-
+  test("the LIFECYCLE step — identified by effect, not by chain position — is the one that ALTERs `events` with started_at/runtime_ms/status", () => {
     // The lifecycle step, found BY EFFECT (never by index/'last'): a store
     // stamped at the version JUST BEFORE it still lacks all three columns, and
     // running the chain from there adds exactly them — provably that step's

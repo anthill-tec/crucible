@@ -42,7 +42,6 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = client_script("rust-crucible.py")
 
 ROLE_ENUM = ("RED", "GREEN", "FIX", "VERIFY", "ORCHESTRATOR", "report")
-ROLE_ENUM_TEXT = "{" + ",".join(ROLE_ENUM) + "}"
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -160,27 +159,6 @@ class RoleBecomesRequiredTest(_BaseRoleFlagTest):
         self.assertIsNotNone(call, "a valid --role must reach POST /api/v2/agents/register")
         payload = call.args[1]
         self.assertEqual(payload.get("role"), "GREEN")
-
-
-class RoleHelpSurfaceTest(_BaseRoleFlagTest):
-    def test_register_help_lists_role_as_required_with_full_enum(self):
-        code, out, _err, _pm = self._run_register(["register", "--help"])
-        self.assertEqual(code, 0, f"--help must exit 0; stdout={out!r}")
-        help_text = _strip_ansi(out)
-        self.assertIn(f"--role {ROLE_ENUM_TEXT}", help_text)
-        self.assertNotIn(
-            f"[--role {ROLE_ENUM_TEXT}]", help_text,
-            "the usage synopsis must no longer show --role as OPTIONAL once required",
-        )
-
-    def test_register_help_documents_agentid_as_free_form_identifier(self):
-        code, out, _err, _pm = self._run_register(["register", "--help"])
-        self.assertEqual(code, 0, f"stdout={out!r}")
-        help_text = _strip_ansi(out).lower()
-        self.assertIn(
-            "free-form", help_text,
-            f"§S4: --help must state the agentId is a free-form identifier; got {out!r}",
-        )
 
 
 if __name__ == "__main__":

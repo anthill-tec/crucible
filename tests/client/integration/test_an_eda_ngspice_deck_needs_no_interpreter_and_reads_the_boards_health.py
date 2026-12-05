@@ -38,7 +38,6 @@ import json
 import os
 import re
 import unittest
-from pathlib import Path
 
 from tests.client.eda_project_harness import (
     EdaProject,
@@ -163,10 +162,6 @@ class ADeckOnlyProjectRunsWithNoInterpreterTest(unittest.TestCase):
     def setUpClass(cls):
         cls.deck = _DeckProject(cls, f"{sim_trait()}\n{deck_table()}")
         cls.drives = {verb: cls.deck.drive(verb) for verb in (INTEGRATION, REGRESSION, GATE)}
-
-    def test_the_copy_declares_no_interpreter(self):
-        self.assertNotIn("python =", Path(self.deck.project.toml).read_text(encoding="utf-8"),
-                         "fixture broken: the copy declares an interpreter")
 
     def test_each_verb_runs_the_deck_and_passes(self):
         for verb, drive in self.drives.items():

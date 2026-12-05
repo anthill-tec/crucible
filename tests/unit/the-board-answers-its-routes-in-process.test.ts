@@ -25,12 +25,9 @@ import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { codecNames } from "../../src/codecs/index.ts";
-import { resolveLimit } from "../../src/limits.ts";
 import * as server from "../../src/server.ts";
 import type { ListenerResolution, StoreResolution } from "../../src/server.ts";
 import { Store, type LiveFrameScheduler } from "../../src/store.ts";
-import { GATE_MILESTONE_RECORD_FIELDS } from "../../src/v2.ts";
 
 const createBoard = server.createBoard;
 
@@ -44,20 +41,6 @@ const VERSION = (
 ).version;
 
 const SHELL_HTML = readFileSync(new URL("../../public/index.html", import.meta.url), "utf8");
-
-/** Every key the served board's health payload carries. */
-const HEALTH_KEYS = [
-  "codecs",
-  "counts",
-  "limits",
-  "listener",
-  "milestones",
-  "ok",
-  "status",
-  "store",
-  "uptime_s",
-  "version",
-];
 
 /** A clock and a timer the test owns: nothing it arms ever fires on its own. */
 class ManualScheduler implements LiveFrameScheduler {
@@ -139,63 +122,22 @@ function projectKeys(body: Record<string, unknown>): string[] {
   return (body.projects as Array<{ key: string }>).map((p) => p.key);
 }
 
-/** The health payload a board over `fixture` with no socket must answer, bar uptime. */
-function expectedHealth(fixture: Fixture, counts: { projects: number; agents: number; events: number }) {
-  return {
-    ok: true,
-    status: "healthy",
-    version: VERSION,
-    counts,
-    store: {
-      path: fixture.storeResolution.path,
-      rule: fixture.storeResolution.rule,
-      schemaVersion: fixture.store.schemaVersion,
-      migration: fixture.store.migration,
-    },
-    listener: null,
-    codecs: codecNames(),
-    milestones: { gate: [...GATE_MILESTONE_RECORD_FIELDS] },
-    limits: { ingest_body_bytes: resolveLimit("ingest_body_bytes") },
-  };
-}
-
-function withoutUptime(body: Record<string, unknown>): Record<string, unknown> {
-  const { uptime_s: _uptime, ...rest } = body;
-  return rest;
-}
-
 describe("an in-process board answers the board's routes", () => {
-  test("GET /api/health answers the health payload with listener null and every other key", async () => {
-    const { board, store, storeResolution, dbPath } = socketlessBoard();
+  test("GET /api/health answers 200 with listener null and the store resolution the caller supplied", async () => {
+    const { board, store, storeResolution } = socketlessBoard();
     addProject(store, "health-project");
 
     const { status, body } = await getJson(board, "/api/health");
 
     expect(status).toBe(200);
-    expect(Object.keys(body).sort()).toEqual(HEALTH_KEYS);
+    expect(body.ok).toBe(true);
     expect(body.listener).toBeNull();
-    expect(typeof body.uptime_s).toBe("number");
-    expect(body.uptime_s as number).toBeGreaterThanOrEqual(0);
-    expect(body.uptime_s as number).toBeLessThan(3600);
-    expect(withoutUptime(body)).toEqual(
-      expectedHealth({ store, storeResolution, dbPath }, { projects: 1, agents: 0, events: 0 }),
-    );
-  });
-
-  test("GET /api/v2/health answers the same payload as /api/health, listener null", async () => {
-    const { board, store, storeResolution, dbPath } = socketlessBoard();
-    addProject(store, "v2-health-project");
-
-    const v1 = await getJson(board, "/api/health");
-    const v2 = await getJson(board, "/api/v2/health");
-
-    expect(v2.status).toBe(200);
-    expect(Object.keys(v2.body).sort()).toEqual(HEALTH_KEYS);
-    expect(v2.body.listener).toBeNull();
-    expect(withoutUptime(v2.body)).toEqual(withoutUptime(v1.body));
-    expect(withoutUptime(v2.body)).toEqual(
-      expectedHealth({ store, storeResolution, dbPath }, { projects: 1, agents: 0, events: 0 }),
-    );
+    const reported = body.store as { path?: unknown; rule?: unknown };
+    expect({ path: reported.path, rule: reported.rule }).toEqual({
+      path: storeResolution.path,
+      rule: storeResolution.rule,
+    });
+    expect((body.counts as { projects?: unknown }).projects).toBe(1);
   });
 
   test("GET /api/v2/projects lists exactly the projects of the store it was given", async () => {

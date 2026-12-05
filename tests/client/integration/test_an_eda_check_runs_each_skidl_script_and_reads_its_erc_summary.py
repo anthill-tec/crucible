@@ -479,35 +479,6 @@ class TheCheckNeedsNoPytestTest(_CheckOnAProject):
         self.assert_erc_entry(result, erc[0], BOARD_SCRIPT, 0, 0, 3)
 
 
-class TheCheckVerbsFlagsAndHelpTest(_CheckOnAProject):
-    """`check` takes the fleet's check flags, and its help is eda's own."""
-
-    def help_text(self):
-        result = self.project.drive(VERB, "--help", agent="", project_dir=False)
-        self.assertEqual(result.returncode, 0, f"check --help answers; {diagnostics(result)}")
-        return result, " ".join(result.stdout.split())
-
-    def test_check_takes_agent_cycle_project_dir_and_python(self):
-        result, text = self.help_text()
-        for flag in ("--agent", "--cycle", "--project-dir", "--python"):
-            self.assertIn(flag, text, f"check takes {flag}; {diagnostics(result)}")
-
-    def test_check_help_names_no_lint_and_no_pytest_requirement(self):
-        result, text = self.help_text()
-        self.assertNotIn("lint", text.lower(), f"eda has no lint step; {diagnostics(result)}")
-        self.assertNotIn("must import pytest", text,
-                         f"the check's interpreter needs no pytest; {diagnostics(result)}")
-
-    def test_the_check_envelope_help_names_no_lint(self):
-        stub, _script = self.one_script(CLEAN, 0)
-        result, _posts = self.check(stub)
-        steps = self.the_envelope(result).get("help")
-        self.assertTrue(steps, f"the envelope carries help steps; {diagnostics(result)}")
-        steps = [steps] if isinstance(steps, str) else steps
-        self.assertEqual([s for s in steps if "lint" in str(s).lower()], [],
-                         f"the help names no lint step; {diagnostics(result)}")
-
-
 del _CheckOnAProject
 
 

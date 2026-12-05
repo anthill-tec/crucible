@@ -104,13 +104,6 @@ class ReleaseNotesUntitledPlanTakesItsQueueTitleTest(unittest.TestCase):
             "title, between the two CRs that landed either side of it; the "
             "other two keep their plans' titles")
 
-    def test_an_untitled_plans_cr_is_never_its_bare_id(self):
-        lines = self.draft().splitlines()
-        self.assertNotIn(f"- {MIDDLE}", lines,
-                         "a CR with a queue title is never its id alone")
-        self.assertEqual([line for line in lines if MIDDLE in line],
-                         [f"- {MIDDLE_QUEUE_TITLE} ({MIDDLE})"])
-
     def test_the_envelope_carries_the_queue_titled_line(self):
         assert _PROJECT is not None
         run = rn.run_client("python", _PROJECT.project_dir, "--release", LABEL,

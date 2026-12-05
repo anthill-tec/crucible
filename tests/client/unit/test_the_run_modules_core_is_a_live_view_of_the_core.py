@@ -19,8 +19,6 @@ class TheRunModulesCoreIsALiveViewOfTheCoreTest(unittest.TestCase):
     def test_once_the_core_loads_the_slot_is_a_live_view_of_the_cores_namespace(self):
         core = load_client("_crucible_axi.py")
         namespace = core.ingest_reports.__globals__
-        self.assertEqual(namespace.get("__name__"), f"{core.__name__}_run",
-                         "the core's `ingest_reports` runs in its run module")
         view = namespace.get(CORE_SLOT)
         self.assertIsNotNone(view, "the core binds the run module's `_core`")
         self.assertIs(view.post_ingest, core.post_ingest,

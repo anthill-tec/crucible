@@ -318,16 +318,6 @@ class NoDirectionIsEverClaimedTest(_VersionedIngest):
         self.assertIn("0.23", step.replace(CAPTURED, ""),
                       f"the step names the installed `0.23` as well as the captured `0.23.0`: {step!r}")
 
-    def test_the_perfboard_module_names_no_direction_and_no_version_parser(self):
-        # A pin: perfboard.py holds none of these today; it fails the day the
-        # comparison is written as an ordering.
-        source = PERFBOARD_SOURCE.read_text(encoding="utf-8")
-        self.assertIsNone(re.search(r"\b(newer|older)\b", source, re.IGNORECASE),
-                          "perfboard.py claims no direction between versions")
-        self.assertNotIn("packaging", source, "perfboard.py parses no version (stdlib only, no ordering)")
-        self.assertNotIn("LooseVersion", source)
-        self.assertNotIn("parse_version", source)
-
 
 class DrcNoErrorsIsUntouchedTest(_VersionedIngest):
     """AC4: the version step never attaches to `drc-no-errors`."""

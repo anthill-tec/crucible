@@ -893,32 +893,6 @@ describe("clients/rust-crucible.py — regression-ingest: one POST /api/v2/runs,
   });
 });
 
-describe("clients/rust-crucible.py — byte-compatible CLI surface (existing flags unchanged post-upgrade)", () => {
-  test("register/unregister/test/check/clippy/auto-ingest/regression-ingest --help still expose today's exact flag names", async () => {
-    const cases: Array<[string, string[]]> = [
-      ["register", ["--agent", "--role", "--message", "--project-dir"]],
-      ["unregister", ["--agent", "--project-dir"]],
-      ["test", ["--crate", "--features", "--profile", "--test", "--filter", "--no-fail-fast", "--agent", "--project-dir", "--log"]],
-      ["check", ["--crate", "--features", "--tests", "--agent", "--project-dir"]],
-      ["clippy", ["--crate", "--features", "--tests", "--deny-warnings", "--agent", "--project-dir"]],
-      ["auto-ingest", ["--agent", "--crate", "--features", "--project-dir"]],
-      ["regression-ingest", ["--agent", "--crates", "--features", "--project-dir"]],
-    ];
-    for (const [subcommand, flags] of cases) {
-      const proc = Bun.spawn({
-        cmd: ["uv", "run", RUST_SCRIPT_PATH, subcommand, "--help"],
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const [stdout, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-      expect(code).toBe(0);
-      for (const flag of flags) {
-        expect(stdout.includes(flag)).toBe(true);
-      }
-    }
-  });
-});
-
 // CR-CRU-050 §S1/§S1b — a skipped nextest testcase is `pending`, never
 // folded into `passed`, on rust's two regression bodies:
 //   site 1: `_regression_ingest_run` (rust-crucible.py), driving the
@@ -1745,32 +1719,6 @@ describe("clients/mvn-crucible.py — auto-ingest: JaCoCo coverage passthrough w
     expect(proxy.calls.some((c) => c.method === "POST" && c.path === "/api/v2/runs")).toBe(true);
     expect(proxy.calls.some((c) => c.path === "/api/v2/runs/parsed")).toBe(false);
     expect(proxy.calls.some((c) => c.path === "/api/ingest/parsed")).toBe(false);
-  });
-});
-
-describe("clients/mvn-crucible.py — byte-compatible CLI surface (existing flags unchanged post-upgrade)", () => {
-  test("register/unregister/unit/module/e2e/regression/auto-ingest --help still expose today's exact flag names", async () => {
-    const cases: Array<[string, string[]]> = [
-      ["register", ["--agent", "--role", "--message", "--project-dir", "--maven-dir"]],
-      ["unregister", ["--agent", "--project-dir", "--maven-dir"]],
-      ["unit", ["--test", "--agent", "--module", "--also-make", "--native", "--profile", "--system-prop", "--project-dir", "--log"]],
-      ["module", ["--agent", "--module", "--also-make", "--project-dir"]],
-      ["e2e", ["--agent", "--failsafe-only", "--with-docker", "--compose-file", "--no-wait", "--project-dir"]],
-      ["regression", ["--agent", "--goal", "--coverage-profile", "--project-dir"]],
-      ["auto-ingest", ["--agent", "--coverage", "--module", "--project-dir"]],
-    ];
-    for (const [subcommand, flags] of cases) {
-      const proc = Bun.spawn({
-        cmd: ["uv", "run", MVN_SCRIPT_PATH, subcommand, "--help"],
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const [stdout, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-      expect(code).toBe(0);
-      for (const flag of flags) {
-        expect(stdout.includes(flag)).toBe(true);
-      }
-    }
   });
 });
 

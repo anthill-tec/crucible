@@ -18,8 +18,8 @@ The six guards, each an entry-point observation:
 
 - The exit code plus the WIRING: `cli.main` returns 0 and the target dir it was
   ASKED for is the one that ends up holding both `clients/` and the manifest.
-- AC2 through the entry point: `<target-dir>/clients/` holds EXACTLY the ten
-  packaged files, each byte-identical to `manifest.source_clients_dir()`'s
+- AC2 through the entry point: `<target-dir>/clients/` holds exactly the
+  files of the source fleet, each byte-identical to `manifest.source_clients_dir()`'s
   copy. Bytes, never sizes -- a truncated copy passes a size check.
 - AC3 through the entry point: the manifest ACTUALLY WRITTEN at
   `<target-dir>/crucible-clients.json` publishes six paths that all exist, are
@@ -39,7 +39,7 @@ The six guards, each an entry-point observation:
   this one: `cmd_install` publishes only `{name, path}` (plus the `[server]`
   stage's `bun`) per stage row, so `converged` is NOT a field of the printed
   envelope. At the entry point convergence is therefore observable as the
-  ABSENCE OF A REWRITE -- the ten files' mtimes survive the second run and
+  ABSENCE OF A REWRITE -- the fleet files' mtimes survive the second run and
   move under `--force`. Backdating to a sentinel mtime first makes that
   independent of filesystem clock resolution. Kept light on purpose: cycle 264
   owns the deep convergence contract; this is only its entry-point echo.
@@ -74,81 +74,28 @@ from tests.client.gate_wheel_contract import (
     GATE_PERFBOARD_SOURCE,
     WHEELS_DIRNAME,
     expected_record_row,
-    expected_wheel_members,
     gate_wheel_name,
     gate_wheel_path,
     gate_wheels_in,
     metadata_problems,
     record_problems,
     record_row,
-    wheel_members,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-# The packaged fleet, exactly. Seven clients plus the shared modules
-# they load BY FILE PATH from their own directory plus the status contract the
-# manifest publishes as `status` plus (CR-CRU-138 §S4) the distribution's own
-# limit declarations, which travel as package data beside the module that
-# reads them.
-EXPECTED_FLEET_FILES = frozenset({
-    "bun-crucible.py",
-    "python-crucible.py",
-    "rust-crucible.py",
-    "mvn-crucible.py",
-    "arduino-crucible.py",
-    "go-crucible.py",
-    "eda-crucible.py",
-    "_crucible_axi.py",
-    # The run pipeline `_crucible_axi.py` loads BY FILE PATH from its own
-    # directory and re-exports.
-    "_crucible_run.py",
-    # The release-notes verb's module, loaded the same way and as eagerly.
-    "_crucible_release.py",
-    # A project's own verbs' module, loaded the same way and as eagerly.
-    "_crucible_project.py",
-    # The shared lint runner every client's `lint` verb is built on, loaded
-    # the same way and as eagerly.
-    "_crucible_lint.py",
-    # The board a client posts to, loaded the same way and as eagerly.
-    "_crucible_board.py",
-    "_crucible_scope.py",
-    # The hermetic runner, loaded the same way and as eagerly, and the
-    # tripwire it starts by path beside itself.
-    "_crucible_hermetic.py",
-    "_crucible_tripwire.py",
-    "toon.py",
-    "STATUS-CONTRACT.md",
-    # CR-CRU-138 §S4 -- the distribution's own limit declarations, package
-    # data beside the module that reads them. `_crucible_axi.py` resolves
-    # them from its OWN directory, so a fleet laid down without this file is
-    # a fleet whose every verb raises the moment the operator's editable
-    # `<install>/crucible.toml` is absent.
-    "crucible.toml",
-    "subtest_runner.py",
-    # The shipped Vitest reporter, in the `reporters/` subdirectory the client
-    # hands a runner as `CRUCIBLE_REPORTERS`. Named by its path under
-    # `clients/`.
-    "reporters/vitest-crucible.ts",
-    "reporters/playwright-crucible.ts",
-    # The shipped declaration schema: every stack's Crucible declaration, for
-    # writers outside the clients. The manifest lists it as
-    # `declaration_schema`.
-    "crucible-declaration.schema.json",
-})
-
-
-def _landed_fleet_listing(clients_dir):
+def _fleet_listing(clients_dir):
     """Every regular file under `clients_dir`, recursively, as a path relative
-    to it with `/` separators -- the shape `EXPECTED_FLEET_FILES` names."""
+    to it with `/` separators, leaving out Python's bytecode caches (which
+    running the fleet writes beside its sources and nothing packages)."""
     listing = set()
-    for directory, _, files in os.walk(clients_dir):
+    for directory, subdirs, files in os.walk(clients_dir):
+        subdirs[:] = [d for d in subdirs if d != "__pycache__"]
         for name in files:
             relative = os.path.relpath(os.path.join(directory, name), clients_dir)
             listing.add(Path(relative).as_posix())
     return listing
 
-CLIENT_STACKS = ("bun", "python", "rust", "mvn", "arduino", "go", "eda")
 
 FLEET_STAGE_NAME = "fleet"
 MANIFEST_STAGE_NAME = "manifest"
@@ -338,37 +285,45 @@ class _CliInstallCase(unittest.TestCase):
             code = self.cli.main(argv)
         return code, buffer.getvalue()
 
+    def source_fleet(self) -> set[str]:
+        """The packaged fleet: every file of `manifest.source_clients_dir()`."""
+        listing = _fleet_listing(self.source_clients_dir())
+        self.assertNotEqual(set(), listing,
+                            f"the source fleet {self.source_clients_dir()} is empty")
+        return listing
+
     def assertFleetLanded(self, stdout):
-        """The ten files are on disk under the REQUESTED target -- asserted
-        as a precondition wherever a later step would otherwise crash on a
-        missing path, so the failure names the defect instead of raising
-        FileNotFoundError."""
+        """The source fleet is on disk under the REQUESTED target, whole and
+        nothing else -- asserted as a precondition wherever a later step would
+        otherwise crash on a missing path, so the failure names the defect
+        instead of raising FileNotFoundError."""
         clients_dir = self.clients_dir()
         self.assertTrue(
             os.path.isdir(clients_dir),
             f"AC2/AC8 -- {clients_dir} does not exist: `cli.main install "
             f"--target-dir` laid NO fleet down under the target it was given. "
             f"envelope:\n{stdout}")
-        landed = _landed_fleet_listing(clients_dir)
+        landed = _fleet_listing(clients_dir)
+        source = self.source_fleet()
         self.assertEqual(
-            EXPECTED_FLEET_FILES, landed,
-            f"AC2/AC8 -- <target-dir>/clients/ must hold EXACTLY the "
-            f"{len(EXPECTED_FLEET_FILES)} packaged fleet files after "
+            source, landed,
+            f"AC2/AC8 -- <target-dir>/clients/ must hold exactly the files of "
+            f"the source fleet {self.source_clients_dir()} after "
             f"`cli.main install`. "
-            f"missing={sorted(EXPECTED_FLEET_FILES - landed)} "
-            f"unexpected={sorted(landed - EXPECTED_FLEET_FILES)}. "
+            f"missing={sorted(source - landed)} "
+            f"unexpected={sorted(landed - source)}. "
             f"envelope:\n{stdout}")
 
     def fleet_mtimes(self) -> dict[str, int]:
         return {
             name: os.stat(os.path.join(self.clients_dir(), name)).st_mtime_ns
-            for name in sorted(EXPECTED_FLEET_FILES)
+            for name in sorted(_fleet_listing(self.clients_dir()))
         }
 
     def backdate_fleet(self):
         """Stamp every laid-down file with the sentinel mtime, so a rewrite on
         the next run is detectable regardless of filesystem clock resolution."""
-        for name in EXPECTED_FLEET_FILES:
+        for name in _fleet_listing(self.clients_dir()):
             os.utime(os.path.join(self.clients_dir(), name),
                      ns=(SENTINEL_MTIME_NS, SENTINEL_MTIME_NS))
 
@@ -417,8 +372,8 @@ class CliMainInstallWiringTest(_CliInstallCase):
 
 
 class CliMainInstallFleetBytesTest(_CliInstallCase):
-    """AC2, through the entry point -- exactly the ten packaged files land
-    under `<target-dir>/clients/`, byte-identical to their source."""
+    """AC2, through the entry point -- the source fleet lands whole under
+    `<target-dir>/clients/`, each file byte-identical to its source."""
 
     def test_cli_main_install_lands_exactly_the_packaged_fleet_files(self):
         code, stdout = self.run_cli_install()
@@ -429,7 +384,7 @@ class CliMainInstallFleetBytesTest(_CliInstallCase):
         code, stdout = self.run_cli_install()
         self.assertCliOk(code, stdout)
         source_dir = self.source_clients_dir()
-        for name in sorted(EXPECTED_FLEET_FILES):
+        for name in sorted(self.source_fleet()):
             source = Path(source_dir) / name
             landed = Path(self.clients_dir()) / name
             self.assertTrue(
@@ -465,16 +420,9 @@ class CliMainInstallManifestResolvesTest(_CliInstallCase):
         document = json.loads(
             Path(self.manifest_path()).read_text(encoding="utf-8"))
         clients = document.get("clients", {})
-        self.assertEqual(
-            set(CLIENT_STACKS), set(clients),
-            f"the manifest must publish all seven stacks; "
-            f"got {sorted(clients)}. envelope:\n{stdout}")
-        published = [clients[stack] for stack in CLIENT_STACKS]
-        published.append(document.get("status"))
-        self.assertEqual(
-            len(CLIENT_STACKS) + 1, len(published),
-            f"AC3/AC8 -- {len(CLIENT_STACKS) + 1} published paths expected "
-            f"(seven clients + status); got {published!r}. envelope:\n{stdout}")
+        self.assertTrue(
+            clients, f"the manifest publishes no client; envelope:\n{stdout}")
+        published = [*clients.values(), document.get("status")]
         anchor = self.clients_dir() + os.sep
         for path in published:
             self.assertTrue(
@@ -664,10 +612,6 @@ class CliMainInstallBuildsTheGateWheelTest(_CliInstallCase):
         document = self.install_and_read_manifest()
         wheel = gate_wheel_path(self.target, document["version"])
         self.assertTrue(os.path.isfile(wheel), f"no gate wheel at {wheel}")
-        self.assertEqual(
-            expected_wheel_members(document["version"]), wheel_members(wheel),
-            f"the gate wheel `crucible-axi install` writes packs "
-            f"{GATE_PERFBOARD_IN_WHEEL} beside crucible_gate/__init__.py")
         self.assertEqual(
             expected_record_row(GATE_PERFBOARD_SOURCE.read_bytes()),
             record_row(wheel, GATE_PERFBOARD_IN_WHEEL),

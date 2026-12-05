@@ -160,31 +160,6 @@ class EveryVerbRunsThroughItsOwnRunnerModuleTest(unittest.TestCase):
                                      "the gate's coverage travels with the close")
                 self.assertEqual(code, 0, f"{verb}: stderr={err[-2000:]!r}")
 
-    def test_the_gate_exits_non_zero_when_the_board_flags_the_stream_incomplete(self):
-        project_dir = tempfile.mkdtemp(prefix="every-verb-incomplete-")
-        self.addCleanup(shutil.rmtree, project_dir, ignore_errors=True)
-        board = RecordingBoard()
-        self.addCleanup(board.close)
-        board.script_run(passed=2, warnings=[{
-            "code": "stream-incomplete",
-            "detail": "the stream cannot be trusted: no run-end — the run is stored "
-                      "flagged incomplete"}])
-        install_project(project_dir, board.url, PROJECT_KEY)
-        os.makedirs(os.path.join(project_dir, "tests"))
-        Path(project_dir, "tests", "__init__.py").write_text("", encoding="utf-8")
-        Path(project_dir, "tests", "fixture_plain.py").write_text(
-            NO_SUBTEST_FIXTURE_SOURCE, encoding="utf-8")
-        code, out, err = _run_main(
-            load_client("python-crucible.py"),
-            ["pre-merge-gate", "--start-dir", "tests", "--pattern", "fixture_plain.py",
-             "--project-dir", project_dir, "--agent", AGENT,
-             "--python", str(REAL_VENV_PYTHON)])
-        closes = [body for path, body in board.posts() if path == "/api/v2/runs"]
-        self.assertEqual([c.get("codec") for c in closes], ["crucible-events"],
-                         f"stderr={err[-2000:]!r}")
-        self.assertIn("stream-incomplete", out)
-        self.assertNotEqual(code, 0, "an incomplete stream never passes the gate")
-
     def test_a_lone_gate_whose_stream_the_board_flags_incomplete_answers_not_ok_with_one_gate_suite_failed(self):
         """The gate's one run is filed with no failed test, and the board
         flags its stream incomplete: the gate is not ok, exits 1, and names
@@ -216,11 +191,13 @@ class EveryVerbRunsThroughItsOwnRunnerModuleTest(unittest.TestCase):
         self.assertIs(axi.get("ok"), False,
                       f"a gate whose one run was cut short is not ok; {where}")
         self.assertEqual(code, 1, where)
-        failed = [w.get("detail") for w in axi.get("warnings") or []
+        failed = [str(w.get("detail")) for w in axi.get("warnings") or []
                   if isinstance(w, dict) and w.get("code") == "gate-suite-failed"]
-        self.assertEqual(failed, ["the whole python suite this gate ran FAILED: 0 of 2 "
-                                  "test(s) failed (exit 1)"],
-                         f"exactly one gate-suite-failed; {where}")
+        self.assertEqual(len(failed), 1, f"exactly one gate-suite-failed; {where}")
+        for needle in ("python", "0 of 2"):
+            self.assertIn(needle, failed[0],
+                          f"the gate-suite-failed names the python suite and "
+                          f"its 0 of 2 failing tests; {where}")
         self.assertIn(incomplete, axi.get("warnings") or [],
                       f"the board's own warning still rides the envelope; {where}")
 

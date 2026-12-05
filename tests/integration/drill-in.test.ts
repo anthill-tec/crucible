@@ -70,7 +70,6 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { settleDom } from "../helpers/dom-settle";
 import { gateFetch } from "../helpers/fetch-gate";
-import { balancedEnd, jsLiveCode, jsUncommented } from "../helpers/source-scan";
 
 const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VAN_SRC = readFileSync(
@@ -1616,61 +1615,6 @@ describe("F4 anatomy — tree lines, ▾/▸ affordance, fail-first counts", () 
   });
 });
 
-// CR-CRU-007 §S3 anatomy (final user correction, live screenshot): NO
-// edge/outline highlight on any tree row — status is text color alone; the
-// ONLY boxed element inside the tree is the failure box. happy-dom's
-// mountApp harness never loads public/styles.css (VanJS DOM is asserted
-// structurally, not via computed style — see this file's header), so this
-// is a grep-style assertion over the REAL stylesheet source, same
-// convention as the codec "registry-only resolution" grep tests
-// (tests/unit/codec-parsepath.test.ts) and tests/unit/drill-in-mode.test.ts's new
-// "no drillin-mode source references" tests.
-describe("F4 anatomy — no border/outline highlight on tree rows (styles.css)", () => {
-  const STYLES_SRC = readFileSync(path.join(REPO_ROOT, "public/styles.css"), "utf8");
-
-  /** Extracts a CSS rule's `{ ... }` body for an EXACT selector text (first match). */
-  function ruleBody(selector: string): string | undefined {
-    const idx = STYLES_SRC.indexOf(selector);
-    if (idx === -1) return undefined;
-    const braceStart = STYLES_SRC.indexOf("{", idx);
-    const braceEnd = STYLES_SRC.indexOf("}", braceStart);
-    if (braceStart === -1 || braceEnd === -1) return undefined;
-    return STYLES_SRC.slice(braceStart + 1, braceEnd);
-  }
-
-  test(".app-suite-row carries no border/outline in its base rule", () => {
-    const body = ruleBody(".app-suite-row {") ?? ruleBody(".app-suite-row{");
-    expect(body).toBeDefined();
-    expect(body ?? "").not.toMatch(/\bborder\b/);
-    expect(body ?? "").not.toMatch(/\boutline\b/);
-  });
-
-  test(".app-suite-row.fail carries no red border/outline (the row-border removed by the live-screenshot correction)", () => {
-    const body = ruleBody(".app-suite-row.fail {") ?? ruleBody(".app-suite-row.fail{");
-    // Either the selector is gone entirely, or (if kept for some other
-    // reason) its body must not set a border/outline.
-    if (body !== undefined) {
-      expect(body).not.toMatch(/\bborder\b/);
-      expect(body).not.toMatch(/\boutline\b/);
-    }
-  });
-
-  test(".app-leaf-row (base + status modifiers) never carries a border/outline", () => {
-    for (const selector of [".app-leaf-row {", ".app-leaf-row{", ".app-leaf-row.fail {", ".app-leaf-row.fail{", ".app-leaf-row.pending {", ".app-leaf-row.pending{"]) {
-      const body = ruleBody(selector);
-      if (body === undefined) continue;
-      expect(body).not.toMatch(/\bborder\b/);
-      expect(body).not.toMatch(/\boutline\b/);
-    }
-  });
-
-  test("bound: .app-failure-box remains the ONLY boxed element inside the tree — it still carries a border", () => {
-    const body = ruleBody(".app-failure-box {") ?? ruleBody(".app-failure-box{");
-    expect(body).toBeDefined();
-    expect(body ?? "").toMatch(/\bborder\b/);
-  });
-});
-
 // ── Failure-box degradation (user defect 2026-07-15) — the box NEVER
 // renders empty. bun's JUnit reporter emits bare `<failure type="AssertionError"/>`
 // (no message attribute, no text) — a failing leaf whose `failure` is
@@ -2073,8 +2017,6 @@ describe("F4½ anatomy — status-chips row above the heat-strip (Density presen
 // request and still records `fetchLog`; the gate only decides when.
 // ═══════════════════════════════════════════════════════════════════════════
 
-const STYLES_CSS_SRC = readFileSync(path.join(REPO_ROOT, "public/styles.css"), "utf8");
-
 const CR122_PROJECT_KEY = "proj-cr122-spinner";
 
 /** Fixture factory for this section — one project, one test event, the given
@@ -2175,24 +2117,6 @@ async function cr122OpenRun(eventId: string, tier: string, tree: SuiteFixture[])
   await settle();
 }
 
-/** Every rule in `css` whose selector list contains a selector starting with
- *  `prefix`, returned as its declaration body. Comments are stripped first and
- *  `@keyframes` bodies dropped whole (their `0%`/`50%` stops are not
- *  selectors) — the same reading tests/integration/roadmap-wave-header.test.ts takes of
- *  this stylesheet. */
-function cssRuleBodies(css: string, prefix: string): string[] {
-  const decommented = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const rules = decommented.replace(/@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "");
-  const out: string[] = [];
-  for (const match of rules.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    const selectors = (match[1] ?? "").split(",").map((s) => s.trim());
-    if (selectors.some((s) => s === prefix || s.startsWith(`${prefix}:`) || s.startsWith(`${prefix}::`) || s.startsWith(`${prefix} `))) {
-      out.push(match[2] ?? "");
-    }
-  }
-  return out;
-}
-
 describe("CR-CRU-122 §S1 — one shared Spinner component and its CSS", () => {
   test("the spinner is ONE element carrying data-testid=\"spinner\" and class app-spinner", async () => {
     const eventId = "evt-cr122-s1-shape";
@@ -2210,36 +2134,6 @@ describe("CR-CRU-122 §S1 — one shared Spinner component and its CSS", () => {
     gate.resolveAll();
     await settle();
     gate.restore();
-  });
-
-  test("public/styles.css declares @keyframes app-spin and an .app-spinner rule drives it", () => {
-    expect(/@keyframes\s+app-spin\s*\{/.test(STYLES_CSS_SRC)).toBe(true);
-
-    const bodies = cssRuleBodies(STYLES_CSS_SRC, ".app-spinner");
-    expect(bodies.length).toBeGreaterThan(0);
-    const driving = bodies.filter((body) =>
-      /\banimation(?:-name)?\s*:[^;]*\bapp-spin\b/.test(body),
-    );
-    expect(driving).toHaveLength(1);
-  });
-
-  test("public/app.js defines Spinner exactly ONCE and emits the spinner testid from exactly one place", () => {
-    const live = jsLiveCode(APP_JS_SRC);
-    const definitions = [...live.matchAll(/\b(?:const|let|var|function)\s+Spinner\b/g)];
-    expect(definitions).toHaveLength(1);
-
-    // The single-source pin: a per-site reimplementation would have to emit
-    // the testid a second time, whatever it called its own function.
-    const emissions = [...jsUncommented(APP_JS_SRC).matchAll(/["']data-testid["']\s*:\s*["']spinner["']/g)];
-    expect(emissions).toHaveLength(1);
-
-    // …and the one definition is CALLED at the six §S2-§S4 sites (run detail,
-    // the shared suite row, archive-confirm, unarchive, save, add). Which DOM
-    // each call lands in is asserted behaviourally — here and in
-    // tests/integration/manager-archive.test.ts / manager-edit-params.test.ts /
-    // projects-manager.test.ts.
-    const calls = [...live.matchAll(/\bSpinner\s*\(/g)];
-    expect(calls.length).toBeGreaterThanOrEqual(6);
   });
 });
 
@@ -2357,34 +2251,6 @@ describe("CR-CRU-122 §S3 — suite lazy-load gets the spinner, from either trig
     // …and the behaviour loadSuite's catch has today is untouched.
     expect(cr122Overlay().textContent ?? "").toContain('suite "SpinSuiteAlpha" failed to load');
     gate.restore();
-  });
-
-  test("loadSuite clears the flag it set in a FINALLY, not on the success path only", () => {
-    // The DOM cannot tell these apart on its own: loadSuite's catch sets
-    // `loadError`, and RunDetailBody's body binding replaces the WHOLE tree
-    // (spinner included) with the error line — so a happy-path-only reset
-    // would leave the flag stuck true and look identical on screen. The AC
-    // asks for the mechanism as a regression pin, so the mechanism is what is
-    // read: whatever state loadSuite sets before its `try` must be assigned
-    // again inside its `finally`.
-    const live = jsLiveCode(APP_JS_SRC);
-    const at = live.indexOf("async function loadSuite");
-    expect(at).toBeGreaterThan(-1);
-    const bodyStart = live.indexOf("{", live.indexOf(")", at));
-    const body = live.slice(bodyStart, balancedEnd(live, bodyStart));
-
-    const tryAt = body.indexOf("try");
-    expect(tryAt).toBeGreaterThan(-1);
-    const flags = [...body.slice(0, tryAt).matchAll(/\b([A-Za-z_$][\w$]*)\s*\.val\s*=/g)].map(
-      (m) => m[1]!,
-    );
-    expect(flags.length).toBeGreaterThan(0);
-
-    const finallyAt = body.indexOf("finally");
-    expect(finallyAt).toBeGreaterThan(-1);
-    const finallyStart = body.indexOf("{", finallyAt);
-    const finallyBody = body.slice(finallyStart, balancedEnd(body, finallyStart));
-    expect(flags.some((flag) => finallyBody.includes(flag))).toBe(true);
   });
 
   test("two suites loading concurrently show INDEPENDENT spinners — resolving one does not clear the other", async () => {

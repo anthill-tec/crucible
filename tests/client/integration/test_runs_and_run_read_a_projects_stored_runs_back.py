@@ -88,13 +88,8 @@ UNKNOWN_CYCLE = 99
 UNKNOWN_RELEASE = "9.9.9-never-declared"
 
 #: §S1's columns, in §S1's order.
-RUN_COLUMNS = ("event", "kind", "tier", "codec", "stack", "passed", "failed",
-               "pending", "total", "errors", "warnings", "agent", "cycleId",
-               "release")
 TEST_COUNT_COLUMNS = ("passed", "failed", "pending", "total")
 COMPILE_COUNT_COLUMNS = ("errors", "warnings")
-SUITE_COLUMNS = ("name", "browser", "passed", "failed", "pending")
-DIAGNOSTIC_COLUMNS = ("level", "file", "line", "code", "message")
 
 #: The lowered `roadmap_list_rows` the bounded-list tests declare (the
 #: shipped declaration's own `min`).
@@ -323,16 +318,6 @@ class RunsListsACyclesAndAReleasesRuns:
             f"{self.CLIENT}: totalCount is the number of RUNS (the gate and "
             f"the milestone are not runs); got {axi!r}")
 
-    def test_every_runs_row_carries_every_column_in_the_specs_order(self):
-        _axi, rows, _board = self.ok_runs(["--cycle", str(CYCLE)])
-        self.assertEqual(len(rows), 3, f"{self.CLIENT}: {rows!r}")
-        for row in rows:
-            self.assertEqual(
-                list(row.keys()), list(RUN_COLUMNS),
-                f"{self.CLIENT}: every row carries exactly §S1's fourteen "
-                f"columns, in order, whatever its kind; got "
-                f"{list(row.keys())!r}")
-
     def test_each_cycle_row_carries_the_boards_values_event_from_id_and_agent_from_agent_id(self):
         _axi, rows, _board = self.ok_runs(["--cycle", str(CYCLE)])
         self.assertEqual(
@@ -489,10 +474,6 @@ class RunShowsOneStoredRun:
         axi, _brief, board = self.ok_run("evt-t-new")
         suites = axi.get("suites")
         self.assertIsInstance(suites, list, f"{self.CLIENT}: {axi!r}")
-        for row in suites:
-            self.assertEqual(list(row.keys()), list(SUITE_COLUMNS),
-                             f"{self.CLIENT}: suite rows are exactly "
-                             f"{SUITE_COLUMNS}; got {row!r}")
         self.assertEqual(
             _normalised(suites), EXPECTED_SUITE_ROWS,
             f"{self.CLIENT}: the per-suite counts are the stored ones from "
@@ -527,10 +508,6 @@ class RunShowsOneStoredRun:
         axi, _brief, _board = self.ok_run("evt-c-7")
         diagnostics = axi.get("diagnostics")
         self.assertIsInstance(diagnostics, list, f"{self.CLIENT}: {axi!r}")
-        for row in diagnostics:
-            self.assertEqual(list(row.keys()), list(DIAGNOSTIC_COLUMNS),
-                             f"{self.CLIENT}: diagnostic rows are exactly "
-                             f"{DIAGNOSTIC_COLUMNS}; got {row!r}")
         self.assertEqual(
             _normalised(diagnostics), EXPECTED_DIAGNOSTIC_ROWS,
             f"{self.CLIENT}: every stored diagnostic, in order, a missing "

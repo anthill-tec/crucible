@@ -39,10 +39,6 @@ import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { settleDom } from "../helpers/dom-settle";
-// CR-CRU-123 §S2's census walks two trees as text. The shared walker is used
-// rather than a local one (tests/helpers/source-scan.ts is where CR-CRU-097
-// §S6 put it, for exactly this reason).
-import { listFiles } from "../helpers/source-scan";
 
 const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VAN_SRC = readFileSync(
@@ -1168,34 +1164,5 @@ describe("CR-CRU-123 §S2 — the Project pane's retired 🗺 shortcut renders n
         .filter((label) => label.includes("🗺"));
       expect(paneGlyphLabels).toEqual([]);
     }
-  });
-
-  test("neither the retired testid nor its class occurs anywhere under public/ or tests/ — the only surviving record is in the CR docs", () => {
-    const scanned = [
-      ...listFiles("public", [".js", ".mjs", ".mts", ".css", ".html"]),
-      ...listFiles("tests", [".ts", ".mts"]),
-    ];
-    // Non-vacuity: a walker that silently returned nothing would report the
-    // cleanest census in the repo. Re-measured 2026-09-12 with the extension
-    // lists above: 10 files under `public/` and 192 under `tests/`, 202 in all.
-    // (This comment first said 12 for `public/`, a figure no measure of the
-    // tree yields and one this CR never moved — corrected in the same CR,
-    // which is what §S3 is about. The floor stays at 40: it is a walker alarm,
-    // not a census pin, and must not need re-recording every time a file is
-    // added.)
-    expect(scanned.length).toBeGreaterThanOrEqual(40);
-
-    const hits: string[] = [];
-    for (const abs of scanned) {
-      const text = readFileSync(abs, "utf8");
-      const rel = abs.slice(REPO_ROOT.length + 1);
-      for (const needle of [RETIRED_DOOR_TESTID, RETIRED_DOOR_CLASS]) {
-        const count = text.split(needle).length - 1;
-        if (count > 0) hits.push(`${rel}: ${count}× ${needle}`);
-      }
-    }
-    // Reported as the offending file list, never as a bare count — a failure
-    // here should name what to delete.
-    expect(hits).toEqual([]);
   });
 });

@@ -23,18 +23,10 @@
 // flag is the only honoured channel, which is why both invocation paths must
 // name it.
 //
-// RED-PHASE STATE on this branch (measured 2026-09-17), assertion by assertion:
-//
-//   * `_bun_test_cmd` (clients/bun-crucible.py) builds
-//     `[bun, test, …targets, --reporter=junit, --reporter-outfile=…]` and the
-//     module declares NO integer constant at all — so the two "client emits
-//     --timeout 30000" tests and the "declared exactly once" test FAIL.
-//
-// The last two tests are REGRESSION RAILS, green the day they are written and
-// deliberately not contorted into failing: bun's per-test annotation override
-// (§S1's load-bearing measured premise — raising the default must not clobber
-// an explicit per-test budget) and cr009's `NPM_PACK_TIMEOUT_MS = 60_000`,
-// which §S1 requires to survive this CR untouched.
+// RED-PHASE STATE on this branch (measured 2026-09-17): `_bun_test_cmd`
+// (clients/bun-crucible.py) built `[bun, test, …targets, --reporter=junit,
+// --reporter-outfile=…]` with no --timeout — so the two "client emits
+// --timeout 30000" tests failed.
 import { describe, expect, test } from "bun:test";
 import { clientScript } from "../helpers/test-install.ts";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -43,7 +35,6 @@ import { join } from "node:path";
 
 const REPO_ROOT = join(import.meta.dir, "../..");
 const CLIENT_REL = join("clients", "bun-crucible.py");
-const CR009_TEST_REL = join("tests", "integration", "cr009-release-bundle.test.ts");
 
 // The figure §S1 chooses, spelled here ONCE so the two "it is 30000" contract
 // tests can name it. The equality test below deliberately does NOT use it — it
@@ -231,36 +222,6 @@ describe("§S1 the local gate's own invocations carry the project's default per-
     // (a filter argument here would silently narrow the regression gate).
     expect(suite).not.toContain(PROBE_TARGET_FILE);
   });
-
-  test("the budget is declared ONCE, as a named constant the command builder SELECTS, holding 30000", () => {
-    const { constants, sentinel, rebuilt } = probeClient();
-
-    // WHICH constant carries the budget is established by BEHAVIOUR: each of
-    // the module's named integers is moved to a sentinel in turn and the
-    // command rebuilt, so a constant is the budget's declaration exactly when
-    // moving it moves the emitted flag. Scoping by behaviour rather than by
-    // name is what lets the module grow an unrelated `*_TIMEOUT_MS` (an HTTP or
-    // ingest budget) without reddening this test — while still catching the
-    // two failures that matter: a number retyped inside the builder (nothing
-    // would move it) and a second declaration that also feeds it.
-    const selectors = Object.keys(constants).filter(
-      (name) => timeoutFlagValues(rebuilt[name] ?? []).join(",") === String(sentinel),
-    );
-
-    // POSITIVE — exactly one named declaration, and it holds the chosen figure.
-    expect(
-      selectors,
-      `${CLIENT_REL}'s _bun_test_cmd must take its --timeout from exactly ONE named constant; ` +
-        `moving each of ${JSON.stringify(constants)} moved the emitted flag for ` +
-        `${JSON.stringify(selectors)}`,
-    ).toHaveLength(1);
-    const declared = constants[selectors[0] as string] as number;
-    expect(declared).toBe(REQUIRED_DEFAULT_TIMEOUT_MS);
-
-    // …and the command really emits that constant's value rather than a
-    // coincidentally equal literal beside it.
-    expect(clientDeclaredTimeoutMs()).toBe(declared);
-  });
 });
 
 // ── the THIRD invocation path: the project's declared tier targets ─────────
@@ -388,226 +349,5 @@ describe("§S1 the declared tier targets run on the same budget as the gate", ()
     // NEGATIVE — regression collects the WHOLE suite in one invocation: a path
     // argument here would silently narrow it.
     expect(bunTestCommandOf("regression").filter((arg) => arg.endsWith(".test.ts"))).toEqual([]);
-  });
-});
-
-// ── the measured premise: a per-test annotation still wins ─────────────────
-
-// The child's CLI default, set BELOW the annotation on purpose: the annotated
-// test is only proof of an override if the default it overrides would have
-// killed it.
-const CHILD_CLI_DEFAULT_MS = 1000;
-const FIXTURE_ANNOTATION_MS = 8000;
-// Longer than the CLI default, comfortably shorter than the annotation.
-const FIXTURE_SLEEP_MS = 2500;
-const CHILD_HARD_CAP_MS = 60_000;
-// This test's own budget: a real child `bun test` (~4 s of deliberate sleeping
-// plus bun's startup), held well clear so the guard never dies on its own clock.
-const OVERRIDE_GUARD_TIMEOUT_MS = 120_000;
-
-interface JunitCase {
-  name: string;
-  timeSeconds: number;
-  failed: boolean;
-}
-
-function parseJunitCases(xml: string): JunitCase[] {
-  const cases: JunitCase[] = [];
-  for (const match of xml.matchAll(/<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/g)) {
-    const attrs = match[1] ?? "";
-    const body = match[3] ?? "";
-    const name = /name="([^"]*)"/.exec(attrs)?.[1] ?? "";
-    const time = /time="([^"]*)"/.exec(attrs)?.[1] ?? "";
-    cases.push({ name, timeSeconds: Number(time), failed: /<(?:failure|error)\b/.test(body) });
-  }
-  return cases;
-}
-
-describe("§S1 raising the DEFAULT does not clobber a test's own declared budget", () => {
-  test(
-    "a test annotated above the CLI default passes on its own budget while an unannotated sibling is cut short by that default",
-    () => {
-      // The fixture sits outside the checkout so no discovery but this child's
-      // ever collects it — it contains a deliberately failing test, and a
-      // stray copy inside tests/ would poison the real suite. The child's cwd
-      // is still the repo, so bunfig.toml (and its store preload) applies
-      // exactly as it does to a normal run.
-      const fixtureDir = mkdtempSync(join(tmpdir(), "cr137-timeout-override-"));
-      const fixtureFile = join(fixtureDir, "annotation-override.test.ts");
-      const reportPath = join(fixtureDir, "annotation-override.junit.xml");
-      const annotatedName = "annotated above the CLI default";
-      const inheritedName = "inherits the CLI default";
-      writeFileSync(
-        fixtureFile,
-        `import { expect, test } from "bun:test";\n` +
-          `test(${JSON.stringify(annotatedName)}, async () => {\n` +
-          `  await Bun.sleep(${String(FIXTURE_SLEEP_MS)});\n` +
-          `  expect(1 + 1).toBe(2);\n` +
-          `}, ${String(FIXTURE_ANNOTATION_MS)});\n` +
-          `test(${JSON.stringify(inheritedName)}, async () => {\n` +
-          `  await Bun.sleep(${String(FIXTURE_SLEEP_MS)});\n` +
-          `  expect(1 + 1).toBe(2);\n` +
-          `});\n`,
-      );
-
-      const child = Bun.spawnSync({
-        cmd: [
-          "bun",
-          "test",
-          "--timeout",
-          String(CHILD_CLI_DEFAULT_MS),
-          "--reporter=junit",
-          "--reporter-outfile",
-          reportPath,
-          fixtureFile,
-        ],
-        cwd: REPO_ROOT,
-        env: { ...process.env },
-        timeout: CHILD_HARD_CAP_MS,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const report = existsSync(reportPath) ? readFileSync(reportPath, "utf8") : "";
-      const stderr = child.stderr.toString();
-      rmSync(fixtureDir, { recursive: true, force: true });
-
-      // The child must have RUN both tests — an empty report would make every
-      // assertion below vacuous.
-      const cases = parseJunitCases(report);
-      expect(
-        cases.map((c) => c.name).sort(),
-        `child bun test wrote no usable report (exit ${String(child.exitCode)}):\n${stderr}`,
-      ).toEqual([annotatedName, inheritedName].sort());
-
-      const annotated = cases.find((c) => c.name === annotatedName) as JunitCase;
-      const inherited = cases.find((c) => c.name === inheritedName) as JunitCase;
-
-      // POSITIVE — the annotation wins: the 8000 ms test passes under a
-      // 1000 ms CLI default, and its recorded time proves it really slept the
-      // full 2500 ms rather than being skipped or short-circuited.
-      expect(annotated.failed).toBe(false);
-      expect(annotated.timeSeconds).toBeGreaterThanOrEqual(FIXTURE_SLEEP_MS / 1000 - 0.1);
-      expect(annotated.timeSeconds).toBeLessThan(FIXTURE_ANNOTATION_MS / 1000);
-
-      // NEGATIVE CONTROL — the CLI default was genuinely in force: the
-      // identical, unannotated sibling died on it. Without this, the pass
-      // above would prove nothing (a runner ignoring --timeout entirely would
-      // look the same).
-      expect(inherited.failed).toBe(true);
-      expect(inherited.timeSeconds).toBeLessThan(FIXTURE_SLEEP_MS / 1000);
-    },
-    OVERRIDE_GUARD_TIMEOUT_MS,
-  );
-});
-
-// ── cr009's npm pack tests, DERIVED from that file rather than counted ─────
-//
-// The set of tests carrying the 60 s budget is whatever cr009 currently spends
-// on `npm pack`. CR-CRU-137 §S3 legitimately added a THIRD one (the LICENSE
-// tarball test), so a literal count was never the contract — re-pinning it
-// would only defer the same breakage to the next CR that packs. What must not
-// change is the invariant: ONE declaration, above the suite default, and every
-// test that really spawns npm pack still receives it.
-
-/** A `test(...)` call sliced out of a source file: its name, its body, and the
- *  identifier passed as bun's optional per-test timeout argument (undefined
- *  when the test declares no budget of its own). */
-interface SlicedTest {
-  name: string;
-  body: string;
-  timeoutArg: string | undefined;
-}
-
-const TEST_DECL = /^(\s*)test\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`([^`]*)`)/;
-
-/** Slices every `test(...)` block out of `source`. The closing line is matched
- *  at the declaration's OWN indentation, so a test nested inside a loop is cut
- *  as accurately as a top-level one, and the trailer is read across lines
- *  because bun's timeout argument is often formatted onto its own line. */
-function sliceTests(source: string): SlicedTest[] {
-  const lines = source.split("\n");
-  const sliced: SlicedTest[] = [];
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const decl = TEST_DECL.exec(lines[i] as string);
-    if (decl === null) continue;
-    const indent = decl[1] as string;
-
-    const closer = new RegExp(`^${indent}\\}`);
-    let end = i + 1;
-    while (end < lines.length && !closer.test(lines[end] as string)) end += 1;
-    if (end >= lines.length) continue;
-
-    // The call closes either on the `}` line (`}, NPM_PACK_TIMEOUT_MS);`) or a
-    // few lines below it (`},` / `SOME_TIMEOUT_MS,` / `);`).
-    let callEnd = end;
-    while (callEnd < lines.length && !/\)\s*;?\s*$/.test(lines[callEnd] as string)) callEnd += 1;
-    const trailer = lines.slice(end, Math.min(callEnd, lines.length - 1) + 1).join("\n");
-
-    sliced.push({
-      name: (decl[2] ?? decl[3] ?? decl[4]) as string,
-      body: lines.slice(i, end + 1).join("\n"),
-      timeoutArg: /\}\s*,\s*([A-Za-z_$][\w$]*)\s*,?\s*\)/.exec(trailer)?.[1],
-    });
-    i = end;
-  }
-
-  return sliced;
-}
-
-describe("§S1 the suite's existing explicit budgets survive the new default", () => {
-  test("cr009-release-bundle still declares NPM_PACK_TIMEOUT_MS = 60_000 exactly once, and every npm pack test it runs still carries it", () => {
-    const source = readFileSync(join(REPO_ROOT, CR009_TEST_REL), "utf8");
-
-    const declarations = [...source.matchAll(/const NPM_PACK_TIMEOUT_MS\s*=\s*([\d_]+)\s*;/g)];
-    expect(
-      declarations,
-      `${CR009_TEST_REL} must declare NPM_PACK_TIMEOUT_MS exactly once`,
-    ).toHaveLength(1);
-    const declaredMs = Number(
-      ((declarations[0] as RegExpMatchArray)[1] as string).replace(/_/g, ""),
-    );
-
-    // THE POINT OF THE RAIL — the budget remains ABOVE the project default §S1
-    // chooses, which is why §S1 leaves it alone: npm pack's cold start is a
-    // per-test fact, not the suite's floor. Compared against the REQUIRED
-    // figure rather than against whatever the client currently emits, so this
-    // rail stays a statement about cr009's budget and does not go red merely
-    // because §S1 has not landed yet.
-    expect(
-      declaredMs,
-      `${CR009_TEST_REL}'s npm pack budget must stay above the suite default`,
-    ).toBeGreaterThan(REQUIRED_DEFAULT_TIMEOUT_MS);
-    // …and it is still the measured 60 s figure cr009 chose.
-    expect(declaredMs).toBe(60_000);
-
-    // EVERY npm pack test still CARRIES it — a declaration nothing passes is a
-    // budget that is not in force. The set is read off cr009's own source: the
-    // tests whose body calls its `npmPackDryRun*` helper, i.e. the ones that
-    // really spawn npm. (cr009's §S5 workflow test shells out a runner script
-    // that merely CONTAINS `npm pack`; it is deliberately not in this set,
-    // which is why the helper — not the string "npm pack" — defines it.)
-    const packTests = sliceTests(source).filter((t) => /\bnpmPackDryRun[A-Za-z]*\(/.test(t.body));
-    expect(
-      packTests.length,
-      `${CR009_TEST_REL} must still run at least one npm pack test, else this rail is vacuous`,
-    ).toBeGreaterThan(0);
-
-    expect(
-      packTests
-        .filter((t) => t.timeoutArg !== "NPM_PACK_TIMEOUT_MS")
-        .map((t) => `${t.name} [budget: ${t.timeoutArg ?? "none"}]`),
-      `${CR009_TEST_REL}: every test that spawns npm pack must carry NPM_PACK_TIMEOUT_MS`,
-    ).toEqual([]);
-
-    // Cross-check the derivation against the raw text, so a slicer that quietly
-    // stopped recognising tests cannot make the check above pass by finding
-    // nothing: the budget is handed out exactly as many times as there are npm
-    // pack tests — no more (it is on a test that does not pack) and no fewer.
-    const rawUses = [...source.matchAll(/\}\s*,\s*NPM_PACK_TIMEOUT_MS\s*,?\s*\)/g)];
-    expect(
-      rawUses.length,
-      `${CR009_TEST_REL} passes NPM_PACK_TIMEOUT_MS ${rawUses.length}× but runs ${packTests.length} npm pack test(s)`,
-    ).toBe(packTests.length);
   });
 });

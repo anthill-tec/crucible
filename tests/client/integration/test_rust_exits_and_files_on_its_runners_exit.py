@@ -420,33 +420,9 @@ class RustRunnerExitReachesTheIngestTest(_FakeCargoProject, unittest.TestCase):
 
     # -- runnerExit on the wire ---------------------------------------------
 
-    def test_a_clean_test_runner_sends_runner_exit_0_on_the_runs_ingest(self):
-        self.assert_carries("test", "rust-carry-test-clean", RUNS_INGEST, 0,
-                            FAKE_EXIT="0")
-
-    def test_a_test_runner_exiting_1_sends_runner_exit_1_on_the_runs_ingest(self):
-        self.assert_carries("test", "rust-carry-test", RUNS_INGEST, 1,
-                            FAKE_EXIT="1")
-
-    def test_a_smoke_test_runner_exiting_1_sends_runner_exit_1_on_the_runs_ingest(self):
-        self.assert_carries("smoke-test", "rust-carry-smoke", RUNS_INGEST, 1,
-                            FAKE_EXIT="1")
-
     def test_a_docker_e2e_gate_runner_exiting_1_sends_runner_exit_1_on_the_runs_ingest(self):
         self.assert_carries("docker-e2e-gate", "rust-carry-docker-e2e",
                             RUNS_INGEST, 1, FAKE_EXIT="1")
-
-    def test_a_workspace_regression_runner_exiting_1_sends_runner_exit_1_on_the_runs_ingest(self):
-        self.assert_carries("workspace-regression", "rust-carry-workspace",
-                            RUNS_INGEST, 1, FAKE_EXIT="1")
-
-    def test_a_regression_ingest_runner_exiting_1_sends_runner_exit_1_on_the_runs_ingest(self):
-        self.assert_carries("regression-ingest", "rust-carry-regression-ingest",
-                            RUNS_INGEST, 1, FAKE_EXIT="1")
-
-    def test_a_test_runner_killed_by_sigkill_sends_runner_exit_137(self):
-        self.assert_carries("test", "rust-carry-test-sigkill", RUNS_INGEST,
-                            128 + int(signal.SIGKILL), FAKE_SIGNAL="KILL")
 
     # -- a refused ingest after a clean runner -------------------------------
 

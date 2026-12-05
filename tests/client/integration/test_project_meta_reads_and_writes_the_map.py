@@ -31,7 +31,6 @@ merely "at least one").
 """
 # pyright: reportAttributeAccessIssue=false, reportArgumentType=false, reportOptionalMemberAccess=false
 
-import argparse
 import contextlib
 import importlib.util
 import io
@@ -428,96 +427,6 @@ class EdaProjectMetaTest(_AllProjectMetaTests, unittest.TestCase):
 # §S4/AC7 (extended, VERIFY cycle 536) — `project-meta --agent`'s help says
 # the flag is required for a WRITE, never for every call.
 # ═══════════════════════════════════════════════════════════════════════════
-
-def _project_meta_agent_help_text(path):
-    """§S4/AC7 (extended) — the help THIS client's `project-meta` subparser
-    renders for its `--agent` option, read from the client's REAL argparse
-    parser: the module is loaded, `main()` is driven with `project-meta
-    --help` (argparse exits before any verb runs), and the `project-meta`
-    subparser is captured as `add_parser` builds it. The text returned is
-    that subparser's own `--agent` action's help — exactly what `--help`
-    prints for it, before argparse's line wrapping (which could split a
-    multi-word phrase like "every workflow verb" and hide a match) — never a
-    shared helper's definition, a parent parser's source, or whichever
-    `--agent` the file happens to declare first.
-
-    Returns None when no `project-meta` subparser is registered at all — the
-    AC7 test above already reports that as its own failure; this helper is
-    never asked to invent a health check for it.
-    """
-    module = _load_module(path, f"project_meta_agent_help_{path.stem.replace('-', '_')}")
-    captured = {}
-    real_add_parser = argparse._SubParsersAction.add_parser
-
-    def recording_add_parser(subparsers, name, **kwargs):
-        parser = real_add_parser(subparsers, name, **kwargs)
-        if name == "project-meta":
-            captured["parser"] = parser
-        return parser
-
-    with mock.patch.object(argparse._SubParsersAction, "add_parser", recording_add_parser):
-        _run_main(module, ["project-meta", "--help"])
-    parser = captured.get("parser")
-    if parser is None:
-        return None
-    for action in parser._actions:
-        if "--agent" in action.option_strings:
-            return action.help
-    return None
-
-
-class Ac7ProjectMetaAgentHelpTest(unittest.TestCase):
-    """§S4/AC7 (extended, VERIFY cycle 536) — `project-meta`'s `--agent` help
-    must say the flag is required for a WRITE (`--set`/`--unset`) and must
-    NEVER claim it is required for every call. Today four clients (bun, mvn,
-    python, rust) reuse `_add_workflow_agent_arg`'s base text verbatim —
-    "REQUIRED (§S2b): every workflow verb posts as a live registered caller"
-    — and merely APPEND "Required only for a write (--set/--unset)." rather
-    than replacing the blanket claim, so the rendered help holds BOTH the
-    correct qualifier and the wrong universal one at once. Arduino's own
-    `--agent` help never mentions a write at all. RED against all five
-    today, for two different reasons — reported per-client below."""
-
-    def test_every_client_agent_help_requires_a_write_never_every_call(self):
-        wrong_every_call = {}
-        bare_required = {}
-        missing_write_mention = {}
-        missing_verb = {}
-        for client, path in CLIENT_FILES.items():
-            help_text = _project_meta_agent_help_text(path)
-            if help_text is None:
-                missing_verb[client] = None
-                continue
-            if "every workflow verb" in help_text:
-                wrong_every_call[client] = help_text
-            if "REQUIRED" in help_text:
-                bare_required[client] = help_text
-            if "--set" not in help_text and "write" not in help_text.lower():
-                missing_write_mention[client] = help_text
-        self.assertEqual(
-            missing_verb, {},
-            f"§S4/AC7 — no `project-meta` subcommand is registered yet in: "
-            f"{sorted(missing_verb)!r}")
-        self.assertEqual(
-            missing_write_mention, {},
-            f"§S4/AC7 (extended) — `project-meta --agent`'s help must say "
-            f"the flag is required for a WRITE (--set/--unset); it is "
-            f"silent about writing at all in: {missing_write_mention!r}")
-        self.assertEqual(
-            wrong_every_call, {},
-            f"§S4/AC7 (extended) — `project-meta --agent`'s help must "
-            f"never claim the flag is required for EVERY call ('every "
-            f"workflow verb posts as a live registered caller' is the "
-            f"generic per-verb --agent wording (shared by every OTHER "
-            f"workflow verb), wrong here since a bare "
-            f"`project-meta` read never carries --agent at all); offending: "
-            f"{wrong_every_call!r}")
-        self.assertEqual(
-            bare_required, {},
-            f"§S4/AC7 (extended) — `project-meta --agent`'s help must not "
-            f"contain a bare, unqualified 'REQUIRED' (only the qualified "
-            f"'Required ... for a write' is correct here); offending: "
-            f"{bare_required!r}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════

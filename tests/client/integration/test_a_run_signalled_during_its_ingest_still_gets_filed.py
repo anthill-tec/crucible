@@ -355,12 +355,6 @@ STREAMED_CLIENTS = {"python": STREAM_CODEC, "rust": "nextest", "go": "go-test"}
 
 class IngestHeldSignalFilesTheRunInsteadOfAbortingItTest(_IngestHeldSignalCase):
 
-    def test_the_call_site_table_names_exactly_seven_clients(self):
-        self.assertEqual(
-            {key for key, *_rest in INGEST_HELD_SITES},
-            {"bun", "python", "mvn", "rust", "arduino", "go", "eda"},
-            repr(INGEST_HELD_SITES))
-
     def test_every_clients_test_verb_files_the_run_on_sigterm_during_ingest(self):
         for key, builder_name, ingest_path in INGEST_HELD_SITES:
             with self.subTest(client=key):

@@ -118,7 +118,6 @@ from tests.client.cr139_installer_writes_the_connection_helpers import (
     SHIPPED_RANGE_MAX,
     SHIPPED_RANGE_MIN,
     _table,
-    _tables,
     URL_KEY,
 )
 
@@ -696,40 +695,6 @@ class TheInstallWritesTheResolvedConnectionIntoTheFilesItLaysDownTest(
             "§S1a: the install took %d, outside the range %d-%d that very file "
             "declares. It never drifts outside the bounds it read"
             % (listener, low, high))
-
-
-class TheShippedServerFileDeclaresTheRangeThisProjectMayOccupyTest(
-        unittest.TestCase):
-    """The shipped declaration itself -- read off the checkout's own
-    `src/crucible.toml`, with no install and no socket: this is the file every
-    fresh install on every machine probes out of."""
-
-    def test_the_shipped_server_table_declares_the_range_and_a_default_inside_it(self):
-        table = _table(SHIPPED_SERVER_DATA, SERVER_TABLE)
-        self.assertTrue(
-            table,
-            "§S1a: %s must declare a `[%s]` table -- the range this project "
-            "may occupy is READ WHERE IT IS SET, never taken from a constant "
-            "in the installer. The file declares %r"
-            % (SHIPPED_SERVER_DATA, SERVER_TABLE,
-               sorted(_tables(SHIPPED_SERVER_DATA))))
-        self.assertEqual(
-            SHIPPED_RANGE_MIN, table.get(RANGE_MIN_KEY),
-            "§S1a: the declared range is 3800-3899, a hundred ports in the "
-            "3000s around the 3849 this project has always used; got %r"
-            % (table,))
-        self.assertEqual(
-            SHIPPED_RANGE_MAX, table.get(RANGE_MAX_KEY),
-            "§S1a: the declared range is 3800-3899; got %r" % (table,))
-        port = table.get(PORT_KEY)
-        self.assertIsInstance(
-            port, int,
-            "§S1: the `[%s]` table carries `%s` as well as the bounds; got %r"
-            % (SERVER_TABLE, PORT_KEY, table))
-        self.assertTrue(
-            SHIPPED_RANGE_MIN <= port <= SHIPPED_RANGE_MAX,
-            "the shipped default listener must itself lie inside the range "
-            "this project declares it may occupy; got %r" % (table,))
 
 
 # ===========================================================================

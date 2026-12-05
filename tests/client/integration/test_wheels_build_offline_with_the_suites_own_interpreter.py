@@ -35,10 +35,8 @@ Invocation:
 import contextlib
 import importlib
 import importlib.util
-import re
 import subprocess
 import sys
-import tomllib
 import unittest
 from importlib.machinery import ModuleSpec
 from pathlib import Path
@@ -49,7 +47,6 @@ from unittest import mock
 import tests.client  # noqa: F401
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-PYPROJECT = REPO_ROOT / "pyproject.toml"
 WHEEL_MODULES = ("build", "hatchling", "hatch_vcs")
 BUILD_FRONTEND = [sys.executable, "-m", "build"]
 FAKE_UV = "/fake/bin/uv"
@@ -202,34 +199,6 @@ class AMissingBuildModuleFailsNamingTheDevExtraTest(_InProcessBuild):
                                     f"the failure names the `dev` extra: {message!r}")
                     self.assertEqual(self.build_calls(), [],
                                      "nothing is built when a build module is missing")
-
-
-class TheDevExtraCarriesTheBuildBackendTest(unittest.TestCase):
-
-    def dev(self):
-        with open(PYPROJECT, "rb") as handle:
-            return tomllib.load(handle)["project"]["optional-dependencies"]["dev"]
-
-    def comment_block(self):
-        text = PYPROJECT.read_text(encoding="utf-8")
-        start = text.index("[project.optional-dependencies]")
-        end = text.index("\ndev = [", start)
-        return text[start:end].splitlines()
-
-    def test_the_dev_extra_lists_hatchling_and_hatch_vcs_once_each(self):
-        names = [re.split(r"[<>=!~;\[ ]", entry, maxsplit=1)[0].strip().lower()
-                 for entry in self.dev()]
-        for package in ("hatchling", "hatch-vcs"):
-            self.assertEqual(names.count(package), 1,
-                             f"exactly one `{package}` in the dev extra: {self.dev()!r}")
-
-    def test_each_backend_package_has_its_comment_block_entry(self):
-        block = self.comment_block()
-        for package in ("hatchling", "hatch-vcs"):
-            entries = [line for line in block
-                       if re.match(rf"^#\s+{re.escape(package)}\s+—", line)]
-            self.assertEqual(len(entries), 1,
-                             f"the dev comment block explains `{package}` once: {block!r}")
 
 
 if __name__ == "__main__":

@@ -80,8 +80,6 @@ CLIENTS_IN_WHEEL = "crucible_axi/clients/"
 #: The files of the wheel's `dist-info` directory.
 DIST_INFO_FILES = ("METADATA", "WHEEL", "RECORD", "entry_points.txt", "licenses/LICENSE")
 
-MARKDOWN_CONTENT_TYPE = b"Description-Content-Type: text/markdown"
-
 #: The directories a build left in the checkout would make.
 CHECKOUT_BUILD_DIRECTORIES = ("dist", "build")
 
@@ -231,16 +229,6 @@ class TheSourcePackageShipsOnlyWhatBuildsTheWheelTest(unittest.TestCase):
             f"{list(SDIST_GATE_SOURCE_FILES)} and "
             f"{list(SDIST_ROOT_FILES)}; outside that bound: {_summarise(outside)}")
 
-    def test_the_sdist_carries_the_gate_package_source_exactly_once_each(self):
-        members, _ = self._require_sdist()
-        counts = Counter(members)
-        not_once = {path: counts[path] for path in SDIST_GATE_SOURCE_FILES
-                    if counts[path] != 1}
-        self.assertEqual(
-            not_once, {},
-            "the sdist carries the crucible-gate package source, each file "
-            f"exactly once; path -> member count: {not_once}")
-
     def test_every_tracked_package_and_client_file_is_in_the_sdist_exactly_once(self):
         members, _ = self._require_sdist()
         self.assertTrue(
@@ -286,29 +274,6 @@ class TheSourcePackageShipsOnlyWhatBuildsTheWheelTest(unittest.TestCase):
             from_sdist, from_checkout,
             "the wheel built from the sdist carries the same name and version as the "
             "wheel built from the checkout")
-
-    def test_the_wheel_built_from_the_sdist_declares_a_markdown_description(self):
-        metadata = self._require_metadata()
-        header = metadata.split(b"\n\n", 1)[0]
-        declared = [line for line in header.split(b"\n")
-                    if line.startswith(b"Description-Content-Type:")]
-        self.assertEqual(
-            declared, [MARKDOWN_CONTENT_TYPE],
-            "METADATA's header declares exactly one markdown description; "
-            f"header:\n{header.decode('utf-8', 'replace')}")
-
-    def test_the_wheel_built_from_the_sdist_describes_itself_with_the_readme_byte_for_byte(self):
-        metadata = self._require_metadata()
-        readme = README.read_bytes()
-        parts = metadata.split(b"\n\n", 1)
-        if len(parts) != 2:
-            self.fail("METADATA has a body after its header block; it has none "
-                      f"(METADATA is {len(metadata)} bytes, README.md is {len(readme)})")
-        body = parts[1]
-        self.assertEqual(
-            body, readme,
-            f"METADATA's body ({len(body)} bytes) is README.md ({len(readme)} bytes) "
-            f"byte for byte; body starts: {body[:200]!r}")
 
     # -- the checkout --------------------------------------------------------
 

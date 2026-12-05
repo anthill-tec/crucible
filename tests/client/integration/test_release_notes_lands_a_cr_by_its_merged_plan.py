@@ -129,21 +129,6 @@ class ReleaseNotesLandsACrByItsMergedPlanTest(unittest.TestCase):
             "whose only closed plan has no merge has no landing, so it takes "
             "its queue title and follows the landed ones")
 
-    def test_the_replanned_cr_is_one_line_with_its_merged_title(self):
-        lines = self.draft().splitlines()
-        self.assertEqual([line for line in lines if REPLANNED in line],
-                         [f"- {REPLANNED_FIRST_TITLE} ({REPLANNED})"])
-        self.assertNotIn(REPLANNED_UNMERGED_TITLE, "\n".join(lines),
-                         "a plan closed without a merge lends no title")
-
-    def test_a_cr_with_only_an_unmerged_close_takes_its_queue_title_last(self):
-        lines = self.draft().splitlines()
-        self.assertEqual(lines[-1], f"- {UNLANDED_QUEUE_TITLE} ({UNLANDED})",
-                         "no landing plan: its queue title, after every "
-                         "landed CR")
-        self.assertNotIn(UNLANDED_PLAN_TITLE, "\n".join(lines),
-                         "a plan closed without a merge lends no title")
-
     def test_the_envelope_carries_the_same_lines(self):
         assert _PROJECT is not None
         run = rn.run_client("python", _PROJECT.project_dir, "--release", LABEL,

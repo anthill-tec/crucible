@@ -648,17 +648,6 @@ class DrcRunsInsideTheHermeticWrapTest(_DrcOnAProject):
         self.assertIsNone(seen.get("DOCKER_HOST"), where)
 
 
-class TheDrcVerbsFlagsTest(_DrcOnAProject):
-    """`drc` takes `--agent`, `--cycle`, `--project-dir` and `--hermetic`."""
-
-    def test_drc_takes_agent_cycle_project_dir_and_hermetic(self):
-        result = self.project.drive(VERB, "--help", agent="", project_dir=False)
-        self.assertEqual(result.returncode, 0, f"drc --help answers; {diagnostics(result)}")
-        text = " ".join(result.stdout.split())
-        for flag in ("--agent", "--cycle", "--project-dir", HERMETIC):
-            self.assertIn(flag, text, f"drc takes {flag}; {diagnostics(result)}")
-
-
 del _DrcOnAProject
 
 

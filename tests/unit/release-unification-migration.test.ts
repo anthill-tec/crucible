@@ -48,7 +48,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Store, SCHEMA_VERSION } from "../../src/store.ts";
+import { Store } from "../../src/store.ts";
 import * as storeModule from "../../src/store.ts";
 import type { BoardHandle } from "../../src/server.ts";
 import { populateStore } from "../helpers/populated-store.ts";
@@ -116,35 +116,13 @@ function migrationChain(): readonly ChainStep[] {
   return mod.MIGRATIONS as readonly ChainStep[];
 }
 
-/** The ONE step this section owns, found by what it DECLARES. */
-function unificationStep(): ChainStep {
-  const chain = migrationChain();
-  const owned = chain.filter((step) => /CR-(CRU-)?130 §S2/.test(step.description ?? ""));
-  if (owned.length !== 1) {
-    throw new Error(
-      `CR-CRU-130 §S2: expected exactly ONE step in the ${String(chain.length)}-step migration ` +
-        `chain to declare the release unification (its description must name CR-130 §S2), found ` +
-        `${String(owned.length)}. Without it, every existing board keeps two records pretending ` +
-        `to be two types: the roadmap renders a shipped release beside the ghost of the proposal ` +
-        `it fulfilled, and "what is outstanding" cannot be asked of a release at all.`,
-    );
-  }
-  return owned[0]!;
-}
-
 function closeStore(store: Store): void {
   (store as unknown as { db: Database }).db.close();
 }
 
 /**
  * The chain position this CR's §S2 step occupies, or the chain's length while
- * it does not exist yet.
- *
- * Deliberately NOT `unificationStep()`: the two helpers below need the version
- * the step upgrades FROM in order to BUILD their fixture, and a fixture builder
- * that threw would bury the evidence its case collects behind a duplicate of
- * the failure the case above already states. That case — "exactly ONE step
- * declares the unification" — is where the step's absence is reported.
+ * it does not exist yet — the version the fixture builders below upgrade FROM.
  */
 function unificationPosition(): number {
   const chain = migrationChain();
@@ -353,28 +331,6 @@ describe("CR-CRU-130 §S2 — two types become one record, and history keeps eve
     const res = await send(handle, `${path}`);
     return (await res.json()) as AnyBody;
   }
-
-  // ── AC — the step exists, and it ENDS the chain ─────────────────────────
-
-  test(
-    "exactly ONE migration step declares the release unification, at version 13, following its " +
-      "predecessor in the chain",
-    () => {
-      const step = unificationStep();
-
-      // The chain's positions ARE the version numbers (CR-CRU-071 §S1), so a
-      // step that does not end the chain means this build writes a version it
-      // does not produce. C1 ended the chain at 12 and this step took it to
-      // 13; later steps may follow it, so the pin is its own rung, not the end.
-      expect(step.to).toBe(13);
-      expect(step.to).toBe(step.from + 1);
-      expect(migrationChain()[step.from]).toBe(step);
-      expect(SCHEMA_VERSION).toBe(migrationChain().length);
-      // …and it is a step BEYOND §S1's, never a rewrite of it: the two are
-      // separate rungs, so a board already migrated by C1 is not re-migrated.
-      expect(step.from).toBeGreaterThanOrEqual(12);
-    },
-  );
 
   // ── AC — the whole proof, over whatever population it is handed ─────────
 

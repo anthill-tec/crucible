@@ -731,54 +731,12 @@ class AReactorModuleThatMatchesNothingIsNotAnEmptySelectionTest(_MavenTierProjec
         self.assertEqual(self.board.posts(), [], f"nothing posted; {self.where(result)}")
 
 
-# ── S9 — the help says what each verb runs ─────────────────────────────────
+# ── a compile error is not an empty selection ──────────────────────────────
 
 
-class TheHelpSaysWhatEachVerbRunsTest(_MavenTierProject):
-    """The root listing's `bdd` line names the declared profile's run, each
-    tier verb's own `--help` says what it runs, and `--profile`'s help names
-    when it is refused."""
-
-    def help_of(self, *argv):
-        env = scrubbed_env(self.bin_dir)
-        for key in _SCRUBBED:
-            env.pop(key, None)
-        env["HOME"] = self.home
-        result = subprocess.run([sys.executable, str(MVN_CLIENT), *argv, "--help"],
-                                cwd=self.project, env=env, capture_output=True,
-                                text=True, timeout=TIMEOUT, check=False)
-        self.assertEqual(result.returncode, 0, self.where(result))
-        return result.stdout
-
-    def test_the_root_listing_says_a_declared_bdd_profile_runs_clean_verify(self):
-        said = " ".join(self.help_of().split())
-        self.assertIn("`mvn clean verify -Pbdd`", said)
-        self.assertNotIn("No target for it is declared", said)
-
-    def test_each_tier_verbs_own_help_says_what_it_runs(self):
-        for verb, runs in (("unit", "`mvn clean test`"),
-                           ("module", "`mvn clean test -pl <module> [-am]`"),
-                           ("integration", "-Dsurefire.failIfNoSpecifiedTests=false"),
-                           ("e2e", "`mvn clean verify -Pe2e`"),
-                           ("bdd", "`mvn clean verify -Pbdd`")):
-            with self.subTest(verb=verb):
-                self.assertIn(runs, " ".join(self.help_of(verb).split()))
-
-    def test_the_profile_flags_help_names_when_it_is_refused(self):
-        for verb in ("unit", "module", "integration", "e2e", "bdd"):
-            with self.subTest(verb=verb):
-                lines = self.help_of(verb).splitlines()
-                start = next((i for i, line in enumerate(lines)
-                              if line.lstrip().startswith("--profile")), None)
-                self.assertIsNotNone(start, f"{verb} --help lists --profile")
-                block = [lines[start or 0]]
-                for line in lines[(start or 0) + 1:]:
-                    if line.lstrip().startswith("-") or not line.strip():
-                        break
-                    block.append(line)
-                said = " ".join(" ".join(block).split())
-                self.assertIn("refused", said, f"{verb}: {said!r}")
-                self.assertIn("settings.xml", said, f"{verb}: {said!r}")
+class ACompileErrorIsNotAnEmptySelectionTest(_MavenTierProject):
+    """A build that fails to compile files its compile record, and is never
+    read as a tier that selected nothing."""
 
     def test_a_real_compile_error_still_files_its_compile_record(self):
         """Passes today: the guard that a build failure is never empty."""

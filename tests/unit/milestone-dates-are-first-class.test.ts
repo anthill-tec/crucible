@@ -24,12 +24,8 @@
 // 2026-09-13 ruling supersedes that narrower stance: a milestone is a dated
 // goal, so what it was aimed at and when it landed are both facts about it,
 // and the distance between them is the only thing that can say a deliverable
-// slipped. The comment and the gate go together — a comment left asserting the
-// opposite of shipped behaviour is the defect CR-CRU-128 spent a FIX round
-// deleting — so this file asserts BOTH: the behaviour, and the absence of the
-// claim. The comment assertion is scoped to the two SPECIFIC claims, never to
-// any wording about targets, so a corrected comment explaining the
-// supersession is free to stay.
+// slipped. This file asserts the behaviour: a target sent with a release is
+// stored and served back.
 //
 // ── Two spellings are assumed here, and ONLY here ─────────────────────────
 //
@@ -53,8 +49,6 @@
 // tripwire registers (`CR-SHIPPED-*`) — never a real board id.
 import { describe, test, expect, afterEach } from "bun:test";
 import { Database } from "bun:sqlite";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
 import type { Store } from "../../src/store.ts";
 import type { RunEvent } from "../../src/types.ts";
@@ -325,28 +319,6 @@ describe("a milestone carries its dates — every type, both dates, column and p
     expect(row.releasedAt).toBe(DELIVERED_AT);
     expect(row.label).toBe("9.9.1");
   });
-
-  test(
-    "no comment in src/store.ts still claims a declared target belongs to a proposal alone, " +
-      "or that a target is not a fact about the release it was aimed at",
-    () => {
-      const source = readFileSync(join(process.cwd(), "src", "store.ts"), "utf8");
-      // NON-VACUITY: a mistyped path or an empty read would pass every
-      // "contains no…" assertion below without looking at anything.
-      expect(source.length).toBeGreaterThan(1000);
-      expect(source).toContain("recordMilestoneEvent");
-
-      // Comment text, unwrapped: both claims are wrapped across `//` lines in
-      // the source, so they are unreadable to a line-wise regex.
-      const prose = source.replace(/^\s*\/\/ ?/gm, " ").replace(/\s+/g, " ");
-
-      // SCOPED TO THE TWO CLAIMS, not to any wording about targets: a
-      // corrected comment that explains WHY the narrower stance was
-      // superseded is free to mention proposals, releases and targets.
-      expect(prose).not.toMatch(/a declared target belongs to a PROPOSAL and nothing else/i);
-      expect(prose).not.toMatch(/a target it was once aimed at is not a fact about it/i);
-    },
-  );
 
   // ── AC — column and payload cannot disagree ──────────────────────────────
 

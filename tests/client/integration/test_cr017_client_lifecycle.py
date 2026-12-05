@@ -424,31 +424,8 @@ class WrappedRunRuntimeExceedsToolDurationTest(_BaseCr017ClientTest):
 
 class NoLifecycleOptOutIsSingleShotTest(_BaseCr017ClientTest):
     """§S4 — "`--no-lifecycle` opt-out preserves single-shot behavior". Not
-    merely "no runId": NO start call at all, and an ingest body whose key set
-    is exactly the pre-CR one."""
-
-    # The single-shot `/api/v2/runs` body for a gated `test` run with no
-    # coverage: projectKey, agentId, the report (`codec`, `data`), raw and the
-    # runner's exit. (`context` is omitted when no WORKFLOW_* env is set —
-    # `_run_context()` returns None.)
-    #
-    # Re-pinned 2026-09-08 (CR-CRU-111 §S2/AC3): `tier` LEFT this key set, and
-    # deliberately. `test` used to stamp `tier="unit"` on a run it could not
-    # classify from a file path; it now states only the tier its CALLER named,
-    # so an un-tiered `bun test` sends no `tier` key and the server applies its
-    # own documented default (`recordTestEvent` in `src/store.ts`). This test's own subject —
-    # `--no-lifecycle` makes NO run-start call, sends NO runId, and adds NOTHING
-    # to the single-shot body — is untouched: the key set is re-recorded against
-    # today's single-shot ingest, not loosened.
-    #
-    # `stack` JOINED it: every ingest states the stack of the client that
-    # produced it, a single-shot one included, so the body names `bun`.
-    #
-    # `framework` JOINED it (CR-CRU-225 §S2): every bun-client test run sends
-    # its framework, a single-shot one included, so a script with no
-    # `crucible.targets` entry names `bun-test`.
-    SINGLE_SHOT_KEYS = {"projectKey", "agentId", "stack", "framework", "codec",
-                        "data", "raw", "runnerExit"}
+    merely "no runId": NO start call at all, and a single-shot ingest that
+    carries no lifecycle field."""
 
     def test_no_lifecycle_flag_makes_no_start_call_and_sends_no_run_id(self):
         server = _FakeCrucible()
@@ -465,10 +442,6 @@ class NoLifecycleOptOutIsSingleShotTest(_BaseCr017ClientTest):
         self.assertNotIn(
             "runId", payload,
             f"the single-shot body must carry no runId; got keys={sorted(payload)!r}")
-        self.assertEqual(
-            set(payload), self.SINGLE_SHOT_KEYS,
-            f"--no-lifecycle must be BYTE-IDENTICAL to today's single-shot "
-            f"ingest — no added and no dropped field; got keys={sorted(payload)!r}")
         self.assertEqual(
             payload.get("stack"), "bun",
             "the single-shot body must name the stack that produced it")

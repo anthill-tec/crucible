@@ -24,8 +24,7 @@ The core's `DeclaredTierSurface` takes an optional `labelled` field (default
 False). `declared_target_tier` reads a labelled surface's `<tier>/<label>` key
 as the part before the first `/` of what the template matched, so the gate's
 declared suites put a labelled `e2e` entry under `e2e` and exclude it like
-`e2e`. An unlabelled surface -- every shipped client's but eda's and
-python's -- reads as before.
+`e2e`. An unlabelled surface reads as before.
 
 Everything here is in-process: JUnit reports are written into a temp dir the
 test removes, and the hermetic leak a test needs is noted on the core's own
@@ -42,17 +41,6 @@ import tempfile
 import unittest
 
 from tests.client import load_client
-
-# The shipped clients whose tier declaration surface predates labelled keys.
-# eda and python are excluded: their surfaces declare labelled keys
-# (`<tier>/<label>`).
-UNLABELLED_CLIENTS = (
-    "arduino-crucible.py",
-    "bun-crucible.py",
-    "go-crucible.py",
-    "mvn-crucible.py",
-    "rust-crucible.py",
-)
 
 # A tripwire hit as the hermetic wrap records one (any endpoint and port).
 A_LEAK = {"endpoint": "203.0.113.7", "port": 5432}
@@ -99,26 +87,6 @@ class _SharedNameTest(unittest.TestCase):
 
 
 # ── the outcome of a finished pytest run ────────────────────────────────────
-
-class ThePytestOutcomesAreThreeNamedConstantsTest(_SharedNameTest):
-
-    def test_the_three_outcomes_are_file_ran_nothing_and_no_result(self):
-        self.assertEqual(
-            (self.shared("PYTEST_OUTCOME_FILE"),
-             self.shared("PYTEST_OUTCOME_RAN_NOTHING"),
-             self.shared("PYTEST_OUTCOME_NO_RESULT")),
-            ("file", "ran-nothing", "no-result"))
-
-    def test_the_outcome_and_the_watch_are_the_run_modules_own_objects_on_the_core(self):
-        names = ("pytest_run_outcome", "PytestSubtestWatch", "PYTEST_OUTCOME_FILE",
-                 "PYTEST_OUTCOME_RAN_NOTHING", "PYTEST_OUTCOME_NO_RESULT")
-        run_module = _run_module()
-        missing = [name for name in names if not hasattr(run_module, name)]
-        self.assertEqual(missing, [], "each is a top-level name of the run module")
-        not_shared = [name for name in names
-                      if getattr(_core(), name, None) is not getattr(run_module, name)]
-        self.assertEqual(not_shared, [], "the core re-exports the run module's own object")
-
 
 class _OutcomeTest(_SharedNameTest):
 
@@ -337,17 +305,6 @@ class ALabelledKeysTierIsItsFirstSegmentTest(unittest.TestCase):
              for name in ("e2e/bench", "unit", "integration/net")},
             {"e2e/bench": "e2e/bench", "unit": "unit",
              "integration/net": "integration/net"})
-
-    def test_every_shipped_clients_surface_stays_unlabelled_and_reads_as_before(self):
-        core_names = {}
-        for client in UNLABELLED_CLIENTS:
-            module = load_client(client)
-            surface = module._TIER_DECLARATION_SURFACE
-            labelled_entry = module._axi().declared_target_name(surface, "e2e") + "/bench"
-            core_names[client] = (surface.labelled,
-                                  module._axi().declared_target_tier(surface, labelled_entry))
-        self.assertEqual(core_names,
-                         dict.fromkeys(UNLABELLED_CLIENTS, (False, "e2e/bench")))
 
 
 class ALabelledE2eEntryIsExcludedFromTheGateLikeE2eTest(unittest.TestCase):

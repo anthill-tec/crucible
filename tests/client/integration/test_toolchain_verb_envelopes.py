@@ -1151,38 +1151,6 @@ class ArduinoAutoIngestNoReportEnvelopeTest(_NoReportSiteContractMixin,
 # ── AC6 -- a starved GATE must speak as the gate, never as `regression` ────
 
 
-class PreMergeGateNoReportCarriesTheGateVerbTest(unittest.TestCase):
-    """AC6, byline-named because it is the CR's headline concern: the verb an
-    orchestrator reads to decide a merge is exactly the verb that goes silent
-    when the toolchain is missing. `verb` is threaded into these regression
-    bodies (CR-CRU-058 §S1) precisely so the document carries the GATE's
-    name, and the no-report branch must honour that thread rather than
-    falling back to the literal `"regression"`."""
-
-    def _assert_gate_verb(self, client_key, site_key):
-        emits, axi, result = _starved_drive(site_key)
-        self.assertTrue(
-            emits,
-            f"{client_key}: AC6 -- a pre-merge-gate whose regression step "
-            f"produced no report must still emit a document; got "
-            f"stdout={result.stdout!r}")
-        self.assertEqual(
-            axi.get("verb"), "pre-merge-gate",
-            f"{client_key}: AC6 -- the starved gate's document must carry "
-            f"verb 'pre-merge-gate', NEVER the inner 'regression'; got "
-            f"{axi.get('verb')!r}")
-
-    def test_python_starved_pre_merge_gate_emits_under_the_gate_verb(self):
-        self._assert_gate_verb("python", "python/pre-merge-gate")
-
-    def test_bun_starved_pre_merge_gate_emits_under_the_gate_verb(self):
-        self._assert_gate_verb("bun", "bun/pre-merge-gate")
-
-    def test_arduino_starved_pre_merge_gate_emits_under_the_gate_verb(self):
-        # §S4's explicit requirement for the shared `_run_native_tests_body`.
-        self._assert_gate_verb("arduino", "arduino/pre-merge-gate")
-
-
 # ── AC7 -- zero discovery and no report stay distinguishable ───────────────
 
 

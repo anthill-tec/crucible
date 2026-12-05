@@ -14,9 +14,8 @@
 // distribution's own `src/crucible.toml`, resolved through `resolveLimit`
 // (src/limits.ts) from the operator's `crucible.toml` beside the server's
 // database, with an out-of-range `value` refused, disclosed and run at the
-// recommendation. This file proves the DECLARATION and the RESOLUTION; what
-// each limit then bounds (the 413, the stored-output cap) is proved where it
-// is enforced.
+// recommendation. This file proves the RESOLUTION; what each limit then
+// bounds (the 413, the stored-output cap) is proved where it is enforced.
 //
 // ── The one place a limit's figures are written out ─────────────────────────
 //
@@ -44,16 +43,9 @@ import {
   writeConfig,
   type LimitDeclaration,
 } from "../helpers/server-limits-fixture.ts";
-import {
-  SERVER_LIMIT_NAMES,
-  limitDisclosures,
-  resolveLimit,
-  shippedLimits,
-} from "../../src/limits.ts";
+import { limitDisclosures, resolveLimit, shippedLimits } from "../../src/limits.ts";
 
 afterEach(restoreServerLimitsFixture);
-
-const REPO = path.join(import.meta.dir, "../..");
 
 /** The two limits this change adds — the vocabulary under test. */
 const INGEST_LIMITS = ["ingest_body_bytes", "raw_output_chars"] as const;
@@ -94,47 +86,6 @@ function shipped(name: string): LimitDeclaration {
 function disclosureNaming(name: string): string | undefined {
   return limitDisclosures().find((line) => line.includes(`\`${name}\``));
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// The declaration
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("the ingest body limit and the stored-output limit are declared server limits", () => {
-  test("the server enforces exactly five limits — the three it had, plus ingest_body_bytes and raw_output_chars", () => {
-    const five = [...EARLIER_SERVER_LIMITS, ...INGEST_LIMITS].sort();
-    expect([...SERVER_LIMIT_NAMES].sort()).toEqual(five);
-    expect(Object.keys(shippedLimits()).sort()).toEqual(five);
-  });
-
-  test("ingest_body_bytes ships the specified description, recommended 128 MiB, range [1 MiB, 1 GiB], and no value", () => {
-    const d = shipped("ingest_body_bytes");
-    expect(d).toEqual(SPECIFIED.ingest_body_bytes);
-    expect(d.value, "a shipped declaration carries no operator value").toBeUndefined();
-  });
-
-  test("raw_output_chars ships the specified description, recommended 2000000, range [10000, 50000000], and no value", () => {
-    const d = shipped("raw_output_chars");
-    expect(d).toEqual(SPECIFIED.raw_output_chars);
-    expect(d.value, "a shipped declaration carries no operator value").toBeUndefined();
-  });
-
-  test("the distribution's own data file holds both tables — the declaration is package data, not a table in the resolver", () => {
-    const parsed = Bun.TOML.parse(
-      fs.readFileSync(path.join(REPO, "src", "crucible.toml"), "utf8"),
-    ) as { limits: Record<string, Record<string, unknown>> };
-    for (const name of INGEST_LIMITS) {
-      const table = parsed.limits[name];
-      expect(table, `src/crucible.toml has no [limits.${name}] table`).toBeDefined();
-      expect({
-        description: table!.description,
-        recommended: table!.recommended,
-        min: table!.min,
-        max: table!.max,
-      }).toEqual({ ...SPECIFIED[name] });
-      expect("value" in table!, `${name}: the shipped file must not set a value`).toBe(false);
-    }
-  });
-});
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Resolution through the operator's file

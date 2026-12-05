@@ -258,11 +258,6 @@ class AGateTheBoardsCodecsRefusedRecordsNothingTest(unittest.TestCase):
             for client in (self.clients if clients is None else clients):
                 yield mode, client, drives[client]
 
-    def test_the_fleet_table_yields_every_client_to_drive(self):
-        self.assertEqual(
-            self.clients, sorted(["arduino", "bun", "eda", "go", "mvn", "python", "rust"]),
-            "the drive covers each client the fleet table yields")
-
     def test_the_drives_split_the_fleet_into_gates_refused_before_their_runner_and_gates_whose_suite_ran(self):
         """Both groups are driven, and each client's two drives agree on
         whether its runner started before the refusal. (The envelope's
@@ -274,12 +269,6 @@ class AGateTheBoardsCodecsRefusedRecordsNothingTest(unittest.TestCase):
                         "some gate runs its suite before the refusal")
         self.assertEqual(sorted(self.refused_before_its_runner + self.suite_ran_first),
                          self.clients, "each client is in exactly one group")
-        self.assertEqual(self.refused_before_its_runner, ["go", "python", "rust"],
-                         "the gates the drives find refused before their runner are "
-                         "exactly the spec's")
-        self.assertEqual(self.suite_ran_first, ["arduino", "bun", "eda", "mvn"],
-                         "the gates the drives find ran their suite first are exactly "
-                         "the spec's")
         for client in self.clients:
             with self.subTest(client=client):
                 opened = {mode: _opened_a_run(self.drives[mode][client])

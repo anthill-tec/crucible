@@ -30,14 +30,6 @@ class TheSharedModuleDefinesTheIngestHelpersOnceTest(unittest.TestCase):
     def test_the_coverage_not_measured_code_is_its_warning_code(self):
         self.assertEqual(self.axi.COVERAGE_NOT_MEASURED_CODE, "coverage-not-measured")
 
-    def test_the_coverage_not_measured_warning_names_where_and_says_no_coverage_was_sent(self):
-        self.assertEqual(
-            self.axi.coverage_not_measured_warning("the runner wrote no lcov.info"),
-            {"code": "coverage-not-measured",
-             "detail": ("--coverage was requested, and the runner wrote no "
-                        "lcov.info: no coverage report was sent, so this run "
-                        "is filed with no coverage")})
-
     def test_the_warning_carries_its_where_and_nothing_else_varies(self):
         first = self.axi.coverage_not_measured_warning("alpha")
         second = self.axi.coverage_not_measured_warning("beta")

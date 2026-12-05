@@ -57,8 +57,9 @@ still a legitimate RED either way.
   and the same pragmatism is extended here: every pinned verb already HAS
   `--cycle` today (so the round trip exercises the real mechanism `--release`
   extends, not a verb GREEN must also wire `--cycle` onto from scratch).
-* `--help` lists `--release` is asserted for EVERY verb §S1 names per client
-  (32 combinations) — cheap (no fixture, no board), so full coverage is kept.
+* `--release` PARSES on EVERY verb §S1 names per client — read off each
+  client's real argparse, in process (no fixture, no board), so full coverage
+  is kept.
 * The "`--release` suppresses the `no-cycle` warning" half is proven
   in-process against bun only (`BunReleaseRunSuppressesNoCycleWarningTest`,
   reusing the already-proven CR-CRU-094 preflight harness in
@@ -80,6 +81,8 @@ Invocation:
     python3 -m unittest tests.client.integration.test_verification_runs_declare_their_release -v
 """
 
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
@@ -102,7 +105,9 @@ from tests.client.live_run_harness import (
     write_fake_python,
 )
 from tests.client.client_fleet_envelope_census_helpers import (
+    CLIENT_FILES as CENSUS_CLIENT_FILES,
     EDA_PROBE_DIR,
+    enumerate_verbs,
     fake_go_body,
     write_eda_project,
     write_go_module,
@@ -142,25 +147,49 @@ HELP_VERBS = (
 )
 
 
-class ReleaseFlagHelpCensusTest(unittest.TestCase):
-    """RED — every verb §S1 names, in all five clients, must document
-    `--release` in its own `--help` (32 combinations, one assertion helper,
-    table-driven per the fleet inventory above)."""
+def _minimal_argv(subparser):
+    """Every REQUIRED option of `subparser` filled with a harmless value (the
+    first declared choice, `1` for an int, else a placeholder), and no
+    positional: the smallest call the verb's own argparse accepts."""
+    argv = []
+    for action in subparser._actions:
+        if not action.option_strings or not action.required:
+            continue
+        if action.choices:
+            value = str(list(action.choices)[0])
+        elif action.type is int:
+            value = "1"
+        else:
+            value = f"release-probe-{action.dest}"
+        argv += [action.option_strings[0], value]
+    return argv
 
-    def test_every_S1_verb_declares_release_in_its_own_help(self):
+
+class EveryS1VerbTakesTheReleaseTest(unittest.TestCase):
+    """Every verb §S1 names, in every client, PARSES `--release <label>` and
+    carries the label verbatim. Each verb's own subparser is read off the
+    client's real argparse (`enumerate_verbs`) and parsed in process; nothing
+    is dispatched."""
+
+    def test_every_S1_verb_parses_release_and_carries_it_verbatim(self):
+        parsers = {}
         for client, verb in HELP_VERBS:
             with self.subTest(client=client, verb=verb):
-                result = subprocess.run(
-                    [sys.executable, str(CLIENTS / client), verb, "--help"],
-                    capture_output=True, text=True, timeout=20)
-                self.assertEqual(
-                    result.returncode, 0,
-                    f"{client} {verb} --help must exit 0; "
-                    f"stdout={result.stdout!r} stderr={result.stderr!r}")
-                self.assertIn(
-                    "--release", result.stdout,
-                    f"{client} {verb} --help must list --release beside "
-                    f"--cycle (§S1); got stdout={result.stdout!r}")
+                key = client[: -len("-crucible.py")]
+                if key not in parsers:
+                    parsers[key] = enumerate_verbs(key, CENSUS_CLIENT_FILES[key])
+                self.assertIn(verb, parsers[key], f"{client} has no {verb!r} verb")
+                subparser = parsers[key][verb]
+                argv = _minimal_argv(subparser) + ["--release", RELEASE]
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    try:
+                        namespace = subparser.parse_args(argv)
+                    except SystemExit:
+                        self.fail(f"{client} {verb} refused {argv!r}: "
+                                  f"{err.getvalue().strip()}")
+                self.assertEqual(getattr(namespace, "release", None), RELEASE,
+                                 f"{client} {verb} carries the label verbatim")
 
 
 # ── (a) the full payload/envelope round trip — one pinned verb per client ──

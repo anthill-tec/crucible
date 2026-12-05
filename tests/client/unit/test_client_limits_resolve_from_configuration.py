@@ -134,7 +134,6 @@ Fallback:
     python3 tests/client/unit/test_client_limits_resolve_from_configuration.py
 """
 
-import ast
 import contextlib
 import importlib.util
 import io
@@ -149,6 +148,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 from tests.client import CLIENT_SOURCE_DIR
+from tests.client.fleet_client_table import fleet_clients
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CLIENTS_DIR = CLIENT_SOURCE_DIR
@@ -187,12 +187,6 @@ _SCRATCH_FLEET = (AXI_MODULE_PATH, RUN_MODULE_PATH, RELEASE_MODULE_PATH,
                   BUN_CLIENT_PATH,
                   TOON_MODULE_PATH,
                   SHIPPED_DATA_PATH)
-
-#: The four fields §S1b requires of every limit -- DOCUMENTATION, all of it.
-#: A vocabulary, not a limit. `value` is deliberately NOT one of them: it is
-#: the operator's own setting, optional, and absent from every shipped
-#: declaration.
-DECLARED_FIELDS = ("description", "recommended", "min", "max")
 
 #: The three limits a CLIENT enforces, by their OWN names -- not
 #: transliterations of the retired constants. A key spelled
@@ -422,86 +416,8 @@ class _ClientLimitsTestCase(unittest.TestCase):
 # ===========================================================================
 
 class ClientLimitSchemaTest(_ClientLimitsTestCase):
-    """RED, all four: `shipped_limits` does not exist, so there is no table to
-    read. If GREEN shipped the loader but only some of the declarations, the
-    completeness test names exactly which limit is undocumented."""
-
-    def test_each_limit_is_a_table_declaring_description_recommended_min_and_max(self):
-        table = _seam(self.axi, "shipped_limits")()
-        missing = []
-        for name in CLIENT_LIMITS:
-            declaration = table.get(name)
-            if declaration is None:
-                missing.append("%s: no [limits.%s] table at all" % (name, name))
-                continue
-            missing.extend("%s.%s" % (name, f)
-                           for f in DECLARED_FIELDS if f not in declaration)
-        self.assertEqual([], missing,
-                         "§S1b: every limit declares FOUR things, not one number: %r"
-                         % (missing,))
-
-        for name in CLIENT_LIMITS:
-            d = table[name]
-            self.assertIsInstance(d["description"], str,
-                                  "%s.description must be text" % name)
-            for field in ("recommended", "min", "max"):
-                self.assertIsInstance(
-                    d[field], int,
-                    "%s.%s must be a whole number -- a bound that is a string is a "
-                    "bound nothing can enforce" % (name, field))
-
-    def test_the_table_declares_exactly_the_limits_a_client_enforces(self):
-        """A seventh limit added without its documentation fails HERE, on the day
-        it is written, rather than shipping undocumented. Both directions:
-        undocumented-but-enforced is the defect this CR exists to prevent, and
-        documented-but-unenforced is a bound nothing checks, which is the other
-        one."""
-        names = _seam(self.axi, "CLIENT_LIMIT_NAMES")
-        self.assertEqual(sorted(CLIENT_LIMITS), sorted(names))
-        self.assertEqual(sorted(CLIENT_LIMITS),
-                         sorted(_seam(self.axi, "shipped_limits")().keys()))
-
-    def test_each_recommended_lies_inside_that_limits_own_declared_range(self):
-        for name in CLIENT_LIMITS:
-            d = self.shipped(name)
-            self.assertLess(d["min"], d["max"],
-                            "%s: min must be below max, or the range admits nothing" % name)
-            self.assertGreaterEqual(d["recommended"], d["min"],
-                                    "%s: the shipped value must satisfy its own floor" % name)
-            self.assertLessEqual(d["recommended"], d["max"],
-                                 "%s: the shipped value must satisfy its own ceiling" % name)
-
-    def test_each_description_is_a_sentence_not_a_bare_echo_of_its_key(self):
-        """The rule CR-CRU-128 §S3.2 established for flag help, reused rather
-        than re-invented: `--no-wait` described as \"no wait\" teaches nothing
-        the flag's own spelling did not, and `roadmap_list_rows` described as
-        \"roadmap list rows\" teaches nothing the key did not. Same squash,
-        same verdict."""
-        import re
-
-        def squash(text):
-            return re.sub(r"[^a-z0-9]", "", text.lower())
-
-        empty, echoes = [], []
-        for name in CLIENT_LIMITS:
-            description = str(self.shipped(name).get("description", ""))
-            if not description.strip():
-                empty.append(name)
-            elif squash(description) == squash(name):
-                echoes.append("%s: %s" % (name, description))
-        self.assertEqual([], empty, "description present but empty: %r" % (empty,))
-        self.assertEqual([], echoes,
-                         "description repeats the limit's own key: %r" % (echoes,))
-
-    def test_a_shipped_declaration_carries_no_value_of_its_own(self):
-        """The four fields are DOCUMENTATION, not a setting. A `value` in the
-        shipped table would be us configuring the operator's install on their
-        behalf -- which is the defect one layer up from the one this CR
-        deletes."""
-        table = _seam(self.axi, "shipped_limits")()
-        preset = [name for name in CLIENT_LIMITS
-                  if table.get(name, {}).get("value") is not None]
-        self.assertEqual([], preset)
+    """An operator's `value` sits beside the shipped documentation and never
+    replaces it."""
 
     def test_setting_a_value_leaves_recommended_reading_as_the_shipped_recommendation(self):
         """The assertion that stops a later simplification back to editing
@@ -1010,152 +926,84 @@ class ClientLimitDegradationTest(_ClientLimitsTestCase):
 
 
 # ===========================================================================
-# §S1 -- the seam is bound by EVERY client, not just the one with a test
+# §S1 -- every client's verb resolves its limits from its own project
 # ===========================================================================
 
-class _ProjectDirArg(str):
-    """Both call conventions in the fleet, in one object.
+class EveryClientsVerbResolvesItsLimitsFromItsProjectTest(_ClientLimitsTestCase):
+    """Each client of the fleet, driven through its own `main()` as
+    `status --project-dir <project>`, reads its limits from THAT project's
+    `crucible.toml`: a value configured there is the width the client then
+    cuts at, and a value the declaration refuses is disclosed on the verb's
+    own envelope, naming the project's file. A client that never handed its
+    resolved project to the shared module would cut at the recommendation and
+    disclose nothing about the project's file.
 
-    Four clients' project-dir resolvers take the `--project-dir` VALUE (a
-    string); arduino's takes the parsed argparse NAMESPACE and reads
-    `.project_dir` off it. A `str` carrying that attribute satisfies either,
-    so the census below drives whichever convention a client adopts without a
-    per-client table to keep in step -- which is the whole point of deriving
-    the fleet rather than typing it."""
+    The fleet is the installer's own client table; each client runs from the
+    scratch install, with only the wire (`_get`) mocked."""
 
-    @property
-    def project_dir(self):
-        return str(self)
+    #: One open plan, so `status` renders a real board answer.
+    PLANS = {"ok": True, "plans": [
+        {"planId": "plan-1", "cr": "CR-SHIPPED-001", "wave": "6",
+         "status": "open", "cycles": []},
+    ]}
 
+    def setUp(self):
+        super().setUp()
+        self.clients = fleet_clients()
+        for client in self.clients.values():
+            shutil.copyfile(CLIENTS_DIR / client.script.name,
+                            os.path.join(self.fleet_dir, client.script.name))
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for client in self.clients.values():
+            os.environ.pop(client.project_dir_variable, None)
 
-def _client_scripts():
-    """Every client in the fleet, DERIVED from the tree: `clients/*-crucible.py`.
+    def run_status(self, stack):
+        """`<stack>-crucible.py status --project-dir <project>` through the
+        client's own `main()`: the loaded client and the envelope it emitted."""
+        name = self.clients[stack].script.name
+        client = _load_module_by_path(
+            os.path.join(self.fleet_dir, name),
+            f"{stack}_limits_status_{next(_COUNTER)}")
+        with mock.patch.object(client, "_get", return_value=self.PLANS):
+            code, out, err = _run_main(client, ["status", "--project-dir", self.project_dir])
+        self.assertEqual(0, code, f"{stack}: stdout={out!r} stderr={err!r}")
+        envelope = _load_module_by_path(
+            self.toon_path, f"crucible_toon_{next(_COUNTER)}").decode(out)
+        self.assertIn("axi", envelope, f"{stack} emitted no envelope: {out!r}")
+        return client, envelope["axi"]
 
-    Typed out, this list is a sixth client's blind spot -- it would ship
-    unmeasured until somebody remembered to add it here, which is precisely
-    the failure the fleet census idiom exists to prevent. Globbed, a new client
-    is asserted the day it lands."""
-    return sorted(CLIENTS_DIR.glob("*-crucible.py"))
-
-
-def _bind_project_dir_callers(path):
-    """`(function names that call `bind_project_dir`, total call count)` for one
-    client, read off its AST -- so a mention in a docstring or a comment counts
-    for nothing and only a real call does."""
-    tree = ast.parse(path.read_text())
-    calls = [node for node in ast.walk(tree)
-             if isinstance(node, ast.Call)
-             and isinstance(node.func, ast.Attribute)
-             and node.func.attr == "bind_project_dir"]
-    callers = []
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        if any(isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
-               and c.func.attr == "bind_project_dir" for c in ast.walk(node)):
-            callers.append(node.name)
-    return callers, len(calls)
-
-
-class ClientSeamIsBoundByEveryClientTest(_ClientLimitsTestCase):
-    """"The client settings seam exists once in `clients/_crucible_axi.py` and
-    all five clients resolve through it -- asserted as a caller count per
-    client."
-
-    All five DO bind it today. Only ONE of them was proved by a test, so
-    deleting the bind from any of the other four would break that client's
-    limit resolution -- every display width silently back on the shipped
-    recommendation, every project `crucible.toml` unread -- with nothing going
-    red. This class is that proof, for the fleet as the tree defines it.
-
-    Both halves are here on purpose. The COUNT is the AC's own form and catches
-    a second bind wired somewhere else (two binds is two answers to "which
-    project am I in"). The BEHAVIOUR is what makes the count non-vacuous: a
-    call sitting in a function nothing reaches would satisfy a source census
-    and resolve nothing, so each client's own resolver is DRIVEN and the file
-    it then reads is the one asserted.
-    """
-
-    def resolver_of(self, path):
-        callers, total = _bind_project_dir_callers(path)
-        self.assertEqual(
-            1, total,
-            "%s must bind the project root EXACTLY ONCE: zero binds leaves every "
-            "limit on the shipped recommendation with the operator's file unread, "
-            "and two is two answers to which project this client is working in "
-            "(callers: %r)" % (path.name, callers))
-        self.assertEqual(
-            1, len(callers),
-            "%s: the bind belongs to the ONE function that resolves the project "
-            "root, on the client's own boot path (callers: %r)"
-            % (path.name, callers))
-        return callers[0]
-
-    def test_the_fleet_is_derived_from_the_tree_and_is_not_empty(self):
-        """Non-vacuity for every test below: a glob that matched nothing would
-        make each of them iterate an empty fleet and pass having measured no
-        client at all. FIVE is what the tree holds today; the assertion is a
-        FLOOR rather than an equality, because a sixth client must be COVERED
-        by the census when it lands, not rejected by it."""
-        scripts = _client_scripts()
-        self.assertGreaterEqual(
-            len(scripts), 5,
-            "the fleet is at least the five clients the shared module was lifted "
-            "for; found %r" % ([p.name for p in scripts],))
-        for expected in ("bun", "python", "rust", "mvn", "arduino"):
-            self.assertIn("%s-crucible.py" % expected,
-                          [p.name for p in scripts])
-
-    def test_every_client_binds_the_project_root_exactly_once(self):
-        offenders = {}
-        for path in _client_scripts():
-            callers, total = _bind_project_dir_callers(path)
-            if total != 1 or len(callers) != 1:
-                offenders[path.name] = "%d call(s) in %r" % (total, callers)
-        self.assertEqual(
-            {}, offenders,
-            "§S1: every client resolves its project root through the ONE shared "
-            "seam, once, on its own boot path: %r" % (offenders,))
-
-    def test_driving_each_clients_own_resolver_binds_the_file_its_limits_read(self):
-        """The behavioural half, per client: call the function the census just
-        identified, then ask THAT client's copy of the shared module which file
-        it now reads and what a limit configured there resolves to. A bind that
-        existed in source but was never reached would pass the count and fail
-        here."""
+    def test_a_configured_width_is_the_width_each_client_then_cuts_at(self):
         shipped = self.shipped("truncate_field_chars")
         chosen = shipped["min"]
         self.assertNotEqual(chosen, shipped["recommended"],
                             "the configured value must be distinguishable")
-        expected_file = self.write_project_config(
-            {"truncate_field_chars": _declare(shipped, chosen)})
+        self.write_project_config({"truncate_field_chars": _declare(shipped, chosen)})
+        probe = "x" * (shipped["max"] + 1_000)
+        for stack in self.clients:
+            with self.subTest(client=stack):
+                client, _envelope = self.run_status(stack)
+                cut = client._axi().truncate_field(probe)
+                self.assertNotEqual(probe, cut, f"{stack} cut nothing")
+                self.assertEqual(chosen, len(cut.split(" (truncated,")[0]),
+                                 f"{stack} cuts at the project's configured width")
 
-        offenders = {}
-        for path in _client_scripts():
-            resolver_name = self.resolver_of(path)
-            client = _load_module_by_path(
-                path, "%s_seam_%d" % (path.stem.replace("-", "_"), next(_COUNTER)))
-            getattr(client, resolver_name)(_ProjectDirArg(self.project_dir))
-
-            axi = client._axi()
-            if axi.project_config_path() != expected_file:
-                offenders[path.name] = (
-                    "%s() left the module reading %r"
-                    % (resolver_name, axi.project_config_path()))
-                continue
-            # …and the limit RESOLVES from that file, which is the behaviour the
-            # bind exists for. A path that merely matched would still leave
-            # every width on the recommendation.
-            resolved = axi.resolve_limit("truncate_field_chars")
-            if resolved != chosen:
-                offenders[path.name] = (
-                    "binds %s but resolves truncate_field_chars to %r, not the "
-                    "configured %r" % (expected_file, resolved, chosen))
-        self.assertEqual(
-            {}, offenders,
-            "§S1b: each client hands the shared module its ALREADY-RESOLVED "
-            "project root, and the limits then resolve from that project's "
-            "crucible.toml: %r" % (offenders,))
+    def test_a_refused_value_in_the_project_file_is_disclosed_on_each_clients_envelope(self):
+        shipped = self.shipped("truncate_field_chars")
+        illegal = shipped["max"] + 1
+        file = self.write_project_config(
+            {"truncate_field_chars": _declare(shipped, illegal)})
+        code = _seam(self.axi, "LIMIT_CONFIGURATION_CODE")
+        for stack in self.clients:
+            with self.subTest(client=stack):
+                _client, axi = self.run_status(stack)
+                reported = [w["detail"] for w in axi.get("warnings") or []
+                            if w.get("code") == code]
+                self.assertEqual(1, len(reported), f"{stack}: {reported!r}")
+                self.assertIn("truncate_field_chars", reported[0])
+                self.assertIn(str(illegal), reported[0])
+                self.assertIn(file, reported[0])
 
 
 # ===========================================================================

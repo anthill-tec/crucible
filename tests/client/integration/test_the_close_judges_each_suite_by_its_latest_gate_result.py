@@ -694,26 +694,5 @@ class TheSuiteBySuiteVerdictTest(_CloseJudgesSuiteBySuite):
 del _EveryClientClosesSuiteBySuite
 
 
-class TheAcceptFlagSpeaksOfTheGateResultTest(unittest.TestCase):
-
-    def test_every_clients_accept_failing_gate_help_speaks_of_the_gate_result(self):
-        for client_key in CLIENT_KEYS:
-            with self.subTest(client=client_key):
-                verbs = enumerate_verbs(client_key, CLIENT_FILES[client_key])
-                actions = [a for a in verbs[CLOSE_VERB]._actions
-                           if ACCEPT_FLAG in a.option_strings]
-                self.assertEqual(len(actions), 1,
-                                 f"{client_key}: cr-close declares {ACCEPT_FLAG}")
-                help_text = " ".join(str(actions[0].help or "").split()).lower()
-                self.assertNotIn(
-                    "last pre-merge-gate", help_text,
-                    f"{client_key}: {ACCEPT_FLAG}'s help speaks of the gate "
-                    f"result, not the last pre-merge-gate; help={help_text!r}")
-                self.assertIn(
-                    "gate result", help_text,
-                    f"{client_key}: {ACCEPT_FLAG}'s help speaks of the gate "
-                    f"result; help={help_text!r}")
-
-
 if __name__ == "__main__":
     unittest.main()

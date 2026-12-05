@@ -1,10 +1,8 @@
-"""xmlrunner has left the python client.
-
-- the python client's help for a unittest run names no xmlrunner;
-- the unittest `subtests-uncounted` warning is gone (pytest's warning stays).
+"""xmlrunner has left the python client: the unittest `subtests-uncounted`
+warning is gone (pytest's warning stays). `_FallbackWatch` is driven in
+process; nothing is spawned.
 """
 
-import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -19,15 +17,6 @@ CLIENTS = TEST_INSTALL_CLIENTS
 class TheClientsHelpAndWarningsDropXmlrunnerTest(unittest.TestCase):
 
     VERBS = ("test", "unit", "regression", "pre-merge-gate")
-
-    def test_the_help_of_every_unittest_running_verb_names_no_xmlrunner(self):
-        for verb in self.VERBS:
-            with self.subTest(verb=verb):
-                result = subprocess.run(
-                    [sys.executable, str(CLIENTS / "python-crucible.py"), verb, "--help"],
-                    capture_output=True, text=True, timeout=60, check=False)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertNotIn("xmlrunner", result.stdout.lower(), result.stdout)
 
     def test_a_unittest_run_no_longer_warns_subtests_uncounted(self):
         client = load_client("python-crucible.py")

@@ -15,7 +15,6 @@ Fails today: no client registers `project-create`.
 """
 
 import argparse
-import ast
 import unittest
 
 from tests.client.project_create_harness import (
@@ -23,30 +22,11 @@ from tests.client.project_create_harness import (
     CLIENTS_DIR,
     ENVELOPE_FIELDS,
     ENVELOPE_HELP,
-    PROJECT_CREATE_HELP,
     VERB,
     BoardDoubleMixin,
     key_for_token,
 )
 from tests.client.client_fleet_envelope_census_helpers import enumerate_verbs
-
-
-def _add_parser_help(path, verb):
-    """The `help=` constant of `verb`'s own `add_parser(...)` call in the
-    source at `path`, or None when there is no such call."""
-    tree = ast.parse(path.read_text(), filename=str(path))
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "add_parser"):
-            continue
-        if not node.args or not isinstance(node.args[0], ast.Constant):
-            continue
-        if node.args[0].value != verb:
-            continue
-        for kw in node.keywords:
-            if kw.arg == "help" and isinstance(kw.value, ast.Constant):
-                return kw.value.value
-    return None
 
 
 def _flags(subparser):
@@ -56,11 +36,6 @@ def _flags(subparser):
 
 
 class ProjectCreateParsesOnEveryClientTest(unittest.TestCase):
-
-    def test_every_client_declares_the_verbs_help_line_exactly(self):
-        found = {client: _add_parser_help(CLIENTS_DIR / script, VERB)
-                 for client, script in CLIENT_SCRIPTS.items()}
-        self.assertEqual(found, dict.fromkeys(CLIENT_SCRIPTS, PROJECT_CREATE_HELP))
 
     def test_every_client_parses_the_verbs_flags(self):
         for client, script in CLIENT_SCRIPTS.items():

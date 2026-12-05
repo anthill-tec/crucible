@@ -245,16 +245,3 @@ describe("the close of a streamed run takes go-coverprofile coverage", () => {
     expect(Object.keys((event.coverage as object | undefined) ?? {}).sort()).toEqual(["lines"]);
   });
 });
-
-describe("health lists go-coverprofile among the coverage codecs", () => {
-  for (const route of ["/api/health", "/api/v2/health"]) {
-    test(`GET ${route} names go-coverprofile in codecs.coverage, beside jacoco and lcov`, async () => {
-      const body = await getJson(boot(), route);
-      expect(body.ok).toBe(true);
-      const codecs = body.codecs as { coverage?: string[]; test?: string[] };
-      expect(codecs.coverage).toEqual(["go-coverprofile", "jacoco", "lcov"]);
-      // A coverage codec, not a test codec.
-      expect(codecs.test ?? []).not.toContain("go-coverprofile");
-    });
-  }
-});

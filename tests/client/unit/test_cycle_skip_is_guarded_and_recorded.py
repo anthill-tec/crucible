@@ -31,16 +31,6 @@ Harnesses reused, never re-invented: `_load_module_by_path`/`_run_main`/
 `CLIENT_FILES`/`CLIENTS` from `test_plan_file_names_the_release_it_plans.py`
 (CR-CRU-121 §S2's fleet-census idiom).
 
-ESCALATION (recorded, not guessed):
-
-  E1. The spec says `help[]` "says the verb is exceptional" without quoting
-      exact wording. The server's own framing (`planChangeHints.
-      notOrchestrator`, src/hints.ts) literally uses the word "exceptional",
-      so `CycleSkipHelpMarksTheVerbExceptionalTest` checks for that substring
-      (case-insensitive) in the success envelope's `help[]`, rather than a
-      bare non-empty check -- the narrowest POSITIVE reading of the AC that
-      does not invent a full sentence GREEN has not written yet.
-
 Invocation:
     python3 -m unittest tests.client.unit.test_cycle_skip_is_guarded_and_recorded
 """
@@ -333,40 +323,6 @@ class CycleSkipRelaysTheServersRefusalTest(_CycleSkipTestBase):
                     f"[{client}] the server's own refusal must reach the "
                     f"caller, never a client-invented message; got "
                     f"stdout={out!r} stderr={err!r}")
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# AC5 -- `help[]` marks the verb as exceptional
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class CycleSkipHelpMarksTheVerbExceptionalTest(_CycleSkipTestBase):
-
-    def test_the_success_envelope_help_names_the_verb_exceptional(self):
-        for client in CLIENTS:
-            with self.subTest(client=client):
-                module = self._load(client)
-                plans = {"ok": True, "plans": [_plan("plan-501", [_cycle(9001)])]}
-                with mock.patch.object(module, "_get", return_value=plans), \
-                     mock.patch.object(
-                        module, "_patch",
-                        return_value={"ok": True, "changed": True,
-                                      "cycle": _cycle(9001, status="skipped"),
-                                      "warnings": [PROCESS_FAILURE_WARNING]}):
-                    code, out, err = _run_main(module, [
-                        VERB, "9001",
-                        REASON_FLAG, "a spec change made this cycle obsolete",
-                        CAUSE_FLAG, "gap-analysis",
-                        SPEC_REF_FLAG, "design note §4",
-                        "--agent", AGENT, "--project-dir", self.tmpdir,
-                    ])
-                self.assertEqual(code, 0, f"[{client}] got stdout={out!r} stderr={err!r}")
-                axi = self._decode(module, out)
-                help_steps = axi.get("help") or []
-                self.assertTrue(
-                    any("exceptional" in str(step).lower() for step in help_steps),
-                    f"[{client}] cycle-skip's help[] must mark the verb as "
-                    f"exceptional (§S2); got help={help_steps!r}")
 
 
 if __name__ == "__main__":

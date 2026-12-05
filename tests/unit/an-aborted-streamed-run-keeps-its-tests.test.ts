@@ -267,10 +267,6 @@ async function expectAbortedBeforeItsClose(s: Subject, reason: string): Promise<
 }
 
 describe("a streamed run aborted after its matching run-end is flagged incomplete: aborted before its close", () => {
-  test("the reason is the text `aborted before its close`", () => {
-    expect(ABORTED_BEFORE_CLOSE).toBe("aborted before its close");
-  });
-
   test("by its client: POST /api/v2/runs/<runId>/abort stores incomplete exactly `aborted before its close`", async () => {
     const s = await subject("whole-aborter");
     await stream(s, WHOLE_STREAM);

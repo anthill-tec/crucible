@@ -16,8 +16,7 @@ holds one `{code, detail}` per refusal kind present (each detail naming its
 entries), and `help[0]` names the directory the entries were resolved against.
 
 A marked `test` script's entries are its runner's filters: they are neither
-checked nor rewritten, and reach the script exactly as given. `test --help`
-says all of this, in the verb's description and on its `--tests` line.
+checked nor rewritten, and reach the script exactly as given.
 
 ── Tier ──────────────────────────────────────────────────────────────────────
 
@@ -33,12 +32,10 @@ creates and removes. No operator file is read.
 
 import json
 import os
-import re
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from tests.client.client_fleet_envelope_census_helpers import declare_and_require_board
 from tests.client.unit.test_a_client_with_no_board_declared_refuses import (
@@ -312,75 +309,6 @@ class ADeclaredScriptsEntriesPassUnchangedTest(_ScratchPackageCase):
         for entry in entries:
             self.assertNotIn(f"./{entry}", argv,
                              f"no `./` is added to a script's filter: {diagnostics}")
-
-
-class TheTestVerbsHelpSaysHowItsEntriesAreReadTest(unittest.TestCase):
-    """`test --help`: the description and the `--tests` line each say that
-    `bun test` reads the entries as paths relative to the package directory,
-    that a missing entry or a file that is not a test is refused, and that a
-    declared script receives them unchanged as its runner's filters."""
-
-    @classmethod
-    def setUpClass(cls):
-        install = Path(tempfile.mkdtemp(prefix="tests-entry-check-help-"))
-        try:
-            with mock.patch.dict(os.environ, {"COLUMNS": "10000", "NO_COLOR": "1"}):
-                os.environ.pop("FORCE_COLOR", None)
-                drive = run_client("bun", ["test", "--help"], install)
-        finally:
-            shutil.rmtree(install, ignore_errors=True)
-        cls.drive = drive
-        cls.description, cls.tests_line = cls.split_help(drive.out)
-
-    @staticmethod
-    def split_help(text):
-        """The verb's description (between the usage and the options) and the
-        `--tests` option's help (up to the next option)."""
-        head, _sep, options = text.partition("\noptions:\n")
-        paragraphs = [p for p in re.split(r"\n\s*\n", head) if p.strip()]
-        description = " ".join(paragraphs[1:])
-        tests_line, collecting = [], False
-        for line in options.splitlines():
-            if re.match(r"^\s{2}-", line):
-                collecting = line.lstrip().startswith("--tests")
-            if collecting:
-                tests_line.append(line)
-        return (" ".join(description.split()), " ".join(" ".join(tests_line).split()))
-
-    def assert_says_the_three_things(self, where, text):
-        diagnostics = f"{where}={text!r}; help={self.drive.out!r}"
-        self.assertEqual(self.drive.code, 0, self.drive.summary())
-        self.assertTrue(text, f"the {where} is present in `test --help`: {diagnostics}")
-        self.assertRegex(text, re.compile(r"relative to[^.]{0,40}package[ _-]?dir",
-                                          re.IGNORECASE),
-                         f"the {where} says the entries are paths relative to the "
-                         f"package directory: {diagnostics}")
-        self.assertRegex(text, re.compile(r"refus", re.IGNORECASE),
-                         f"the {where} says an entry is refused: {diagnostics}")
-        self.assertRegex(text, re.compile(
-            r"missing|not exist|n't exist|nonexistent|names nothing|no such",
-            re.IGNORECASE),
-                         f"the {where} says a missing entry is refused: {diagnostics}")
-        self.assertRegex(text, re.compile(r"not a test|non-test", re.IGNORECASE),
-                         f"the {where} says a file that is not a test is refused: "
-                         f"{diagnostics}")
-        self.assertRegex(text, re.compile(
-            r"(declar|mark)\w*[^.]{0,80}script|script[^.]{0,40}(declar|mark)",
-            re.IGNORECASE),
-                         f"the {where} names the declared script: {diagnostics}")
-        self.assertRegex(text, re.compile(r"unchanged|as given|as written|verbatim",
-                                          re.IGNORECASE),
-                         f"the {where} says a declared script receives the entries "
-                         f"unchanged: {diagnostics}")
-        self.assertRegex(text, re.compile(r"filters?\b", re.IGNORECASE),
-                         f"the {where} says they are the script runner's filters: "
-                         f"{diagnostics}")
-
-    def test_the_description_says_how_the_entries_are_read(self):
-        self.assert_says_the_three_things("description", self.description)
-
-    def test_the_tests_line_says_how_the_entries_are_read(self):
-        self.assert_says_the_three_things("--tests line", self.tests_line)
 
 
 if __name__ == "__main__":

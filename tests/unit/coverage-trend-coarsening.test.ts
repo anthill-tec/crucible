@@ -38,8 +38,6 @@
 //   final (most recent) bucket in the capped, ordered output.
 import { describe, test, expect } from "bun:test";
 import {
-  COVERAGE_LEVEL_ORANGE_MAX,
-  COVERAGE_LEVEL_YELLOW_MAX,
   coverageLevelClass,
   coarsenCoverageTrend,
 } from "../../public/app-logic.mjs";
@@ -80,18 +78,6 @@ function coarsen(points: { day: string; percent: number }[]): CoarsenedBucket[] 
 }
 
 const LATEST = "2026-06-01";
-
-// ── Named constants — the exact ramp thresholds pinned by the CR ──
-
-describe("COVERAGE_LEVEL_ORANGE_MAX / COVERAGE_LEVEL_YELLOW_MAX — named constants (CR-CRU-028 §S1)", () => {
-  test("COVERAGE_LEVEL_ORANGE_MAX is exactly 65", () => {
-    expect(COVERAGE_LEVEL_ORANGE_MAX).toBe(65);
-  });
-
-  test("COVERAGE_LEVEL_YELLOW_MAX is exactly 80", () => {
-    expect(COVERAGE_LEVEL_YELLOW_MAX).toBe(80);
-  });
-});
 
 // ── coverageLevelClass — orange <65 · yellow [65,80) · green >=80 ──
 

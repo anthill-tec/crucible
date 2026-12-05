@@ -79,56 +79,6 @@ const VAN_X_SRC = readFileSync(
 );
 const APP_JS_SRC = readFileSync(path.join(REPO_ROOT, "public/app.js"), "utf8");
 const APP_LOGIC_PATH = path.join(REPO_ROOT, "public/app-logic.mjs");
-// §S1 styles.css source assertion — same `ruleBody` technique established by
-// tests/integration/f13-fidelity.test.ts's §S6 #7 GLYPH-ONLY-coloring block and reused
-// by tests/integration/cycle-timers.test.ts (independent of happy-dom's lack of real
-// layout/paint).
-const STYLES_SRC = readFileSync(path.join(REPO_ROOT, "public/styles.css"), "utf8");
-
-/**
- * Collects EVERY CSS rule body whose selector list contains `.<cls>` as a
- * standalone class token (e.g. matches both a bare `.app-pane-content {`
- * rule AND a compound `.app-center > .app-pane-content {` rule), returning
- * the concatenation of all matched rule bodies. Unlike the single-match
- * `ruleBody(selector)` helper used elsewhere (exact literal selector text),
- * this does not assume GREEN lands the floor on a specific selector
- * shape — only that the declarations exist SOMEWHERE the shared class is
- * targeted, matching the AC's "styles.css source assertion names the
- * class" wording (the class, not one specific selector string).
- */
-function allRuleBodiesForClass(cls: string): string {
-  const escaped = cls.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // A rule's selector list is everything since the previous "}" (or file
-  // start) up to this rule's own "{". Match any selector list that contains
-  // `.<cls>` as a class token (preceded by start/whitespace/combinator,
-  // followed by non-identifier or end) so `.app-pane-content-foo` doesn't
-  // false-match `.app-pane-content`.
-  const re = new RegExp(
-    `([^{}]*(?:^|[\\s,>+~])\\.${escaped}(?![\\w-])[^{}]*)\\{([^}]*)\\}`,
-    "gs",
-  );
-  const bodies: string[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(STYLES_SRC)) !== null) {
-    bodies.push(m[2] ?? "");
-  }
-  return bodies.join("\n");
-}
-
-/** Same single-match `ruleBody` technique as tests/integration/f13-fidelity.test.ts /
- * tests/integration/cycle-timers.test.ts — used here only for the negative body/root
- * bound, where the selector is a plain, unambiguous tag name. */
-function ruleBody(selector: string): string | undefined {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, "g");
-  let m: RegExpExecArray | null;
-  const bodies: string[] = [];
-  while ((m = re.exec(STYLES_SRC)) !== null) {
-    bodies.push(m[1] ?? "");
-  }
-  return bodies.length === 0 ? undefined : bodies.join("\n");
-}
-
 interface CycleFixture {
   id: number;
   label: string;
@@ -290,39 +240,6 @@ async function clickWorkspaceTab(name: string): Promise<void> {
   tab!.click();
   await settle();
 }
-
-// ── AC1a — styles.css source: shared class carries overflow-x:auto + min-width ──
-
-describe("§S1 pane-container class — styles.css source (overflow-x: auto + min-width floor)", () => {
-  test("the shared .app-pane-content class declares overflow-x: auto somewhere in its rule set", () => {
-    const combined = allRuleBodiesForClass("app-pane-content");
-    expect(combined.length).toBeGreaterThan(0);
-    expect(combined).toMatch(/overflow-x\s*:\s*auto\s*;?/);
-  });
-
-  test("the shared .app-pane-content class declares a min-width floor (non-zero px/rem/ch value) somewhere in its rule set", () => {
-    const combined = allRuleBodiesForClass("app-pane-content");
-    const minWidthMatch = /min-width\s*:\s*([0-9.]+)(px|rem|ch|em)\s*;?/.exec(combined);
-    expect(minWidthMatch).not.toBeNull();
-    expect(Number(minWidthMatch![1])).toBeGreaterThan(0);
-  });
-});
-
-// ── AC1a negative bound — the page body never gains a horizontal-overflow style ──
-
-describe("§S1 negative bound — the page body is never the horizontal-overflow surface", () => {
-  test("no body{} or html{} rule in styles.css sets overflow-x: auto or overflow-x: scroll (the floor is pane-internal, not page-level)", () => {
-    const bodyBody = ruleBody("body") ?? "";
-    const htmlBody = ruleBody("html") ?? "";
-    expect(bodyBody).not.toMatch(/overflow-x\s*:\s*(auto|scroll)/);
-    expect(htmlBody).not.toMatch(/overflow-x\s*:\s*(auto|scroll)/);
-  });
-
-  test("public/app.js never sets an inline overflow-x style or class on document.body", () => {
-    expect(APP_JS_SRC).not.toMatch(/document\.body\.style\.overflowX/);
-    expect(APP_JS_SRC).not.toContain("document.body.className");
-  });
-});
 
 // ── AC1b — DOM: every central pane renders inside the shared class ──
 

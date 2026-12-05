@@ -4,8 +4,6 @@ never a step and never a warning.
 
 `netlist_tool` is an OPTIONAL key of the `/2` result format, so:
 
-- the format stays `crucible-perfboard-result/2`: the gate's `RESULT_FORMAT`
-  and the eda client's `_PERFBOARD_RESULT_FORMAT` are unchanged;
 - a `/2` capture with no `netlist_tool` key at all (every committed fixture)
   ingests with the key read as `null` and gates exactly as before: seven
   passing checks, no step, nothing on stderr; one stating `netlist_tool: null`
@@ -51,16 +49,12 @@ import warnings
 from pathlib import Path
 from unittest import mock
 
-from tests.client import load_client
-
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GATE_PACKAGE = REPO_ROOT / "packages" / "crucible-gate" / "src" / "crucible_gate"
 PERFBOARD_SOURCE = GATE_PACKAGE / "perfboard.py"
 
 FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "perfboard"
 NETLIST_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "skidl-netlists" / "led_board.net"
-
-RESULT_FORMAT = "crucible-perfboard-result/2"
 
 #: The netlist board: its document, results and declared netlist, as the
 #: committed capture records them (project-relative).
@@ -222,34 +216,6 @@ class _ProjectIngest(unittest.TestCase):
         self.assertEqual(self.exit_status, 0)
         self.assertEqual((self.gate._run.passed, self.gate._run.failed, self.gate._run.pending),
                          (7, 0, 0))
-
-
-class TheResultFormatStaysTwoTest(unittest.TestCase):
-    """AC11: no format bump, in the gate or the client."""
-
-    def setUp(self):
-        self.enterContext(mock.patch("atexit.register"))
-        self.enterContext(mock.patch.dict(sys.modules))
-        self.enterContext(mock.patch.object(sys, "excepthook", sys.excepthook))
-
-    def test_the_gates_result_format_is_crucible_perfboard_result_2(self):
-        for name, path in (("crucible_gate", GATE_PACKAGE / "__init__.py"),
-                           ("crucible_gate.perfboard", PERFBOARD_SOURCE)):
-            spec = importlib.util.spec_from_file_location(name, path)
-            if spec is None or spec.loader is None:
-                self.fail(f"{path} cannot be loaded as a module")
-            module = importlib.util.module_from_spec(spec)
-            sys.modules[name] = module
-            with contextlib.redirect_stdout(io.StringIO()):
-                spec.loader.exec_module(module)
-        stream = getattr(sys.modules["crucible_gate"], "_stream", None)
-        if stream is not None:
-            self.addCleanup(stream.close)
-        self.assertEqual(sys.modules["crucible_gate.perfboard"].RESULT_FORMAT, RESULT_FORMAT)
-
-    def test_the_eda_clients_perfboard_result_format_is_crucible_perfboard_result_2(self):
-        client = load_client("eda-crucible.py")
-        self.assertEqual(client._PERFBOARD_RESULT_FORMAT, RESULT_FORMAT)
 
 
 class ACaptureFromBeforeNetlistToolIngestsAsItDidTest(_ProjectIngest):

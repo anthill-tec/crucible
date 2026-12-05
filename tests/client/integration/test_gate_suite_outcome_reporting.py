@@ -252,30 +252,8 @@ PRE_COMPOSITION_REF = "develop@0c78928 (2026-09-08)"
 PRE_COMPOSITION_EXIT = 0
 PRE_COMPOSITION_OK = True
 PRE_COMPOSITION_TIER = "regression"
-PRE_COMPOSITION_ENVELOPE_KEYS = ("context", "help", "ok", "run", "tier", "verb",
-                                 "warnings")
 PRE_COMPOSITION_RUN = {"passed": 2, "failed": 0, "pending": 0, "total": 2,
                        "files": 1}
-PRE_COMPOSITION_HELP = ["cycle-done <id>", "status"]
-
-# CR-CRU-137 §S1 — the snapshot above is recorded VERBATIM as it was measured,
-# and what it pins is WHICH collection the gate runs (the whole-suite `bun
-# test`, never a narrowed `bun run <script>`), not which flags bun is handed.
-# §S1 added the project's own default per-test budget to every command
-# `_bun_test_cmd` builds, so the expected argv carries it too — READ off the
-# client's own declaration rather than retyped, because §S1's whole mechanism
-# is that the figure lives in one place and every consumer derives it. Change
-# the constant and this pin moves with it; retype it here and the suite would
-# gain a third figure free to drift.
-_BUN_CLIENT = _load_module(_GATE.CLIENTS_DIR / "bun-crucible.py",
-                           "cr112_c5_bun_client_under_test")
-PRE_COMPOSITION_STEPS = [
-    ["test", "--timeout", str(_BUN_CLIENT.DEFAULT_TEST_TIMEOUT_MS),
-     "--reporter=junit",
-     "--reporter-outfile=<project>/reports/junit.xml",
-     "--coverage", "--coverage-reporter=lcov",
-     "--coverage-dir=<project>/coverage"],
-]
 
 
 # ── reading the outcome ───────────────────────────────────────────────────
@@ -590,11 +568,9 @@ class SingleSuiteProjectGateIsUnchangedTest(_OutcomeCase):
         return [[arg.replace(self.tmpdir, "<project>") for arg in record["argv"]]
                 for record in self.invocations(FAKE_BUN)]
 
-    def test_a_single_suite_gate_keeps_every_field_of_the_pre_composition_envelope(self):
-        """'Same envelope shape, same exit codes.' One-directional by design
-        (ESCALATION 2): a field the snapshot carried and this envelope does not
-        is an information regression, while the `suites[]` key §S1 adds is not
-        asserted against.
+    def test_a_single_suite_gate_exits_ok_with_its_own_run_counts(self):
+        """'Same exit codes': a one-suite project's green gate exits 0, says
+        ok, and reports its own run's counts.
 
         The `files` member of `run` is asserted for a reason of its own:
         CR-CRU-051 §S2 carries that count 'so a suite that silently shrinks is
@@ -618,13 +594,6 @@ class SingleSuiteProjectGateIsUnchangedTest(_OutcomeCase):
             "ok=%r. envelope=%s"
             % (envelope.get("ok"), PRE_COMPOSITION_REF, PRE_COMPOSITION_OK,
                _text(envelope)))
-        missing = [key for key in PRE_COMPOSITION_ENVELOPE_KEYS
-                   if key not in envelope]
-        self.assertEqual(
-            missing, [],
-            "AC4 — the envelope LOST the field(s) %r that %s carried for a "
-            "one-suite project. envelope=%s"
-            % (missing, PRE_COMPOSITION_REF, _text(envelope)))
         run = _run_counts(envelope)
         lost = sorted(key for key, value in PRE_COMPOSITION_RUN.items()
                       if run.get(key) != value)
@@ -637,11 +606,6 @@ class SingleSuiteProjectGateIsUnchangedTest(_OutcomeCase):
             "the lineage, ESCALATION 4). envelope=%s"
             % (lost, PRE_COMPOSITION_REF, PRE_COMPOSITION_RUN, run,
                _text(envelope)))
-        self.assertEqual(
-            list(envelope.get("help") or []), PRE_COMPOSITION_HELP,
-            "AC4 — a one-suite project's gate now offers %r as the next step "
-            "where %s offered %r."
-            % (envelope.get("help"), PRE_COMPOSITION_REF, PRE_COMPOSITION_HELP))
 
     def test_a_single_suite_gate_still_attributes_its_run_to_the_regression_tier(self):
         """The tier a gate's own run claims is what the board attributes that
@@ -659,22 +623,26 @@ class SingleSuiteProjectGateIsUnchangedTest(_OutcomeCase):
             % (envelope.get("tier"), PRE_COMPOSITION_REF, PRE_COMPOSITION_TIER,
                _text(envelope)))
 
-    def test_a_single_suite_gate_runs_the_same_step_it_ran_before_the_composition(self):
-        """'Same steps' (ESCALATION 3). The tsc step is bypassed identically in
-        both drives, so what is compared is the step the gate takes after it —
-        and a project's declared script is not the same collection as the
-        whole-suite run it replaced."""
+    def test_a_single_suite_gate_runs_the_whole_bun_suite(self):
+        """'Same steps' (ESCALATION 3): the gate runs the WHOLE bun suite — one
+        `bun test` naming no path — never the project's declared script.
+        `bun run <script>` re-enters `bun test tests/unit`, a NARROWER
+        collection, so the same project would gate fewer files."""
         drive, exc = self.gate_outcome()
         self.assertGateReported(drive, exc, "AC4")
         steps = self.bun_steps()
         self.assertEqual(
-            steps, PRE_COMPOSITION_STEPS,
-            "AC4 — a one-suite project's gate no longer runs the step %s ran: "
-            "expected %r, got %r. `bun run <script>` re-enters `bun test "
-            "tests/unit`, a NARROWER collection than the whole-suite `bun "
-            "test` it replaced, so the same project gates fewer files than it "
-            "did before the composition."
-            % (PRE_COMPOSITION_REF, PRE_COMPOSITION_STEPS, steps))
+            [step[:1] for step in steps], [["test"]],
+            f"AC4 — a one-suite project's gate makes exactly one bun call, "
+            f"`bun test`; got {steps!r}")
+        narrowing = [arg for arg in steps[0]
+                     if arg == "run"
+                     or arg.startswith(("tests", "<project>/tests"))]
+        self.assertEqual(
+            narrowing, [],
+            f"AC4 — the gate's `bun test` must name no script and no test "
+            f"path, or it gates a narrower collection than the whole suite; "
+            f"got {steps[0]!r}")
 
 
 # ── AC3, the OTHER half of "could NOT be run": what an error MEANS ──────

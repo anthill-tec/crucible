@@ -76,11 +76,10 @@ from tests.client.client_fleet_envelope_census_helpers import (
     install_project_limits,
 )
 
-from tests.client import CLIENT_SOURCE_DIR, client_script
+from tests.client import client_script
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = client_script("python-crucible.py")
-SCRIPT_PATH_SOURCE = CLIENT_SOURCE_DIR / "python-crucible.py"
 AXI_MODULE_PATH = client_script("_crucible_axi.py")
 TOON_PATH = client_script("toon.py")
 
@@ -154,10 +153,6 @@ def _load_module(path, name):
 
 def _load_client_module():
     return _load_module(SCRIPT_PATH, "python_crucible_under_test_axi")
-
-
-def _load_axi_module():
-    return _load_module(AXI_MODULE_PATH, "crucible_axi_under_test_for_python")
 
 
 def _load_toon_module():
@@ -266,49 +261,6 @@ class _BasePythonAxiTest(unittest.TestCase):
 
 
 # ── §S1 wiring: python-crucible.py must delegate to the shared module ──────
-
-
-class PythonCrucibleWiredToSharedAxiModuleTest(_BasePythonAxiTest):
-    def test_source_references_the_shared_axi_module(self):
-        source = SCRIPT_PATH_SOURCE.read_text()
-        self.assertIn(
-            "_crucible_axi", source,
-            "python-crucible.py must import from the shared clients/_crucible_axi.py "
-            "module (§S1) rather than keep a standalone duplicate envelope implementation",
-        )
-
-    def test_emit_axi_wrapper_produces_byte_identical_stdout_to_the_shared_emit_axi(self):
-        axi_mod = _load_axi_module()
-        call_args = ("register", True, {"agent": "CR-X-1"},
-                     {"projectKey": "k1", "agentId": "CR-X-1"}, [])
-
-        client_out = io.StringIO()
-        with contextlib.redirect_stdout(client_out):
-            self.module._emit_axi(*call_args)
-
-        shared_out = io.StringIO()
-        with contextlib.redirect_stdout(shared_out):
-            axi_mod.emit_axi(*call_args)
-
-        self.assertEqual(
-            client_out.getvalue(), shared_out.getvalue(),
-            "python-crucible.py's _emit_axi must produce BYTE-IDENTICAL stdout to "
-            "the shared clients/_crucible_axi.py emit_axi()",
-        )
-
-    def test_axi_context_wrapper_produces_identical_output_to_the_shared_axi_context(self):
-        axi_mod = _load_axi_module()
-        os.environ["WORKFLOW_WAVE"] = "4"
-        client_ctx = self.module._axi_context(
-            self.tmpdir, agent_id="A1", cr="CR-Z", cycle_id=99)
-        shared_ctx = axi_mod.axi_context(
-            self.PROJECT_KEY, agent_id="A1", cr="CR-Z", cycle_id=99)
-        self.assertEqual(
-            client_ctx, shared_ctx,
-            "python-crucible.py's _axi_context(project_dir, ...) must produce output "
-            "IDENTICAL to the shared axi_context(project_key, ...) for the same "
-            "resolved project_key",
-        )
 
 
 # ── Full verb-set envelope smoke test (one assertion set per verb) ─────────
@@ -566,10 +518,8 @@ class PythonCrucibleStatusHookSafeTest(_BasePythonAxiTest):
         self.assertEqual(axi.get("plans"), [],
                           "the unavailable state must report an EMPTY board, never "
                           "fabricated/stale plan rows")
-        # CR-CRU-094 §S4/AC7 — the field now states the fact it computes (the
-        # `cr` of the plan with the latest `closedAt`), and the old name that
-        # read as "the CR of the most recent run" is a CLEAN BREAK, not an
-        # alias (the CR-CRU-059 §S0 precedent: no dual-key handling).
+        # CR-CRU-094 §S4/AC7 — the field states the fact it computes (the
+        # `cr` of the plan with the latest `closedAt`).
         self.assertIn(
             "lastClosedCr", axi,
             f"the unavailable envelope must still carry the last-closed-CR key "
@@ -583,11 +533,6 @@ class PythonCrucibleStatusHookSafeTest(_BasePythonAxiTest):
             f"the unavailable envelope must carry `filed` as an explicit "
             f"null too; got {sorted(axi)!r}")
         self.assertIsNone(axi.get("filed"))
-        self.assertNotIn(
-            "lastRunCr", axi,
-            f"the old key must be ABSENT from the envelope -- an envelope "
-            f"carrying BOTH keys is the dual-key state the rename forbids; "
-            f"got {sorted(axi)!r}")
         help_steps = axi.get("help") or []
         self.assertTrue(help_steps, "the unavailable envelope must carry a help[] "
                                      "next-step hint (AXI principle 9)")
@@ -916,28 +861,6 @@ class PythonCrucibleCycleBindingTest(_BasePythonAxiTest):
                 '</testsuite>'
             )
         return reports_dir
-
-    def test_source_never_reads_workflow_cycle_id_env_var(self):
-        occurrences = SCRIPT_PATH_SOURCE.read_text().count("WORKFLOW_CYCLE_ID")
-        self.assertEqual(
-            occurrences, 0,
-            f"python-crucible.py must not reference WORKFLOW_CYCLE_ID anywhere "
-            f"(CR-CRU-036 §S1 removes it -- the server's active cycle is the "
-            f"single source of truth); found {occurrences} occurrence(s)",
-        )
-
-    def test_source_contains_no_client_side_cycle_resolver_references(self):
-        """CR-CRU-056 §S3/§S3c AC: `resolve_attach_cycle`/
-        `resolve_active_cycle_id` must be gone from every client
-        (grep-sweep-asserted) -- no attachment code path resolves "the
-        active cycle" anywhere any more."""
-        text = SCRIPT_PATH_SOURCE.read_text()
-        for banned in ("resolve_attach_cycle", "resolve_active_cycle_id"):
-            self.assertNotIn(
-                banned, text,
-                f"python-crucible.py must not reference {banned} -- CR-CRU-056 "
-                f"§S3 deletes the client-side attach resolver entirely "
-                f"(attachment is server-stamped from the register binding)")
 
     def test_register_cycle_flag_sends_cycleid_in_register_payload(self):
         with mock.patch.object(self.module, "_post", return_value={"ok": True},

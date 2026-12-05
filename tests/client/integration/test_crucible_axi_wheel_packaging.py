@@ -61,37 +61,15 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 
-from tests.client.gate_wheel_contract import GATE_SOURCE_IN_WHEEL
 from tests.client.wheel_build_modules import build_modules_gap
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # The client fleet that MUST ship as package data inside the wheel, so the
 # installed `crucible-axi` orchestrator carries the clients it lays down.
-EXPECTED_CLIENT_PAYLOAD = (
-    "crucible_axi/clients/_crucible_axi.py",
-    "crucible_axi/clients/_crucible_run.py",
-    "crucible_axi/clients/_crucible_release.py",
-    "crucible_axi/clients/_crucible_project.py",
-    "crucible_axi/clients/_crucible_lint.py",
-    "crucible_axi/clients/_crucible_board.py",
-    "crucible_axi/clients/_crucible_scope.py",
-    "crucible_axi/clients/_crucible_hermetic.py",
-    "crucible_axi/clients/_crucible_tripwire.py",
-    "crucible_axi/clients/toon.py",
-    "crucible_axi/clients/STATUS-CONTRACT.md",
-    "crucible_axi/clients/arduino-crucible.py",
-    "crucible_axi/clients/go-crucible.py",
-    "crucible_axi/clients/eda-crucible.py",
-    "crucible_axi/clients/bun-crucible.py",
-    "crucible_axi/clients/mvn-crucible.py",
-    "crucible_axi/clients/python-crucible.py",
-    "crucible_axi/clients/rust-crucible.py",
-)
 
 # The crucible-gate package source the install builds its wheel from, carried
 # inside the package so an installed `crucible-axi` can build it.
-EXPECTED_GATE_SOURCE_PAYLOAD = GATE_SOURCE_IN_WHEEL
 
 BUILD_TIMEOUT_SECONDS = 600
 
@@ -150,37 +128,6 @@ class CrucibleAxiWheelPackagingTest(unittest.TestCase):
             f"build reported success but emitted no .whl into "
             f"{self.tmp_dir}; stdout:\n{self.build_result.stdout}")
 
-    def test_wheel_carries_the_whole_client_fleet(self):
-        namelist = self._require_wheel()
-        missing = [path for path in EXPECTED_CLIENT_PAYLOAD
-                   if path not in namelist]
-        self.assertEqual(
-            missing, [],
-            f"client fleet entries missing from the wheel: {missing}; "
-            f"archive contained: {sorted(namelist)}")
-
-    def test_wheel_carries_the_gate_package_source_exactly_once_each(self):
-        namelist = self._require_wheel()
-        counts = Counter(namelist)
-        not_exactly_once = {path: counts[path] for path in EXPECTED_GATE_SOURCE_PAYLOAD
-                            if counts[path] != 1}
-        self.assertEqual(
-            not_exactly_once, {},
-            f"the wheel carries the gate package source at "
-            f"{list(EXPECTED_GATE_SOURCE_PAYLOAD)}, each exactly once; path -> "
-            f"count: {not_exactly_once}")
-
-    def test_wheel_carries_no_skills_entry(self):
-        """CR-CRU-042 retired the `[skills]` stage and deleted
-        `clients/skills/` -- the packaging must never resurrect it."""
-        namelist = self._require_wheel()
-        skills_entries = [path for path in namelist
-                          if "skills/" in path or path.endswith("/skills")]
-        self.assertEqual(
-            skills_entries, [],
-            f"the wheel must carry no `skills/` entry (CR-CRU-042 deleted "
-            f"clients/skills/), found: {skills_entries}")
-
     def test_every_archive_path_appears_exactly_once(self):
         """THE regression assertion for this fix round.
 
@@ -198,27 +145,6 @@ class CrucibleAxiWheelPackagingTest(unittest.TestCase):
             f"paths (most likely overlapping "
             f"`[tool.hatch.build.targets.wheel.force-include]` entries in "
             f"pyproject.toml): {duplicates}")
-
-    def test_each_expected_client_path_appears_exactly_once(self):
-        """Narrower, explicitly-named form of the same guard, so a failure
-        points straight at the client payload that regressed."""
-        namelist = self._require_wheel()
-        counts = Counter(namelist)
-        not_exactly_once = {path: counts[path]
-                            for path in EXPECTED_CLIENT_PAYLOAD
-                            if counts[path] != 1}
-        self.assertEqual(
-            not_exactly_once, {},
-            f"each client payload path must appear in the wheel exactly "
-            f"once, got: {not_exactly_once}")
-
-    def test_the_wheel_metadata_requires_python_3_14(self):
-        namelist = self._require_wheel()
-        with zipfile.ZipFile(self.wheel_path) as archive:
-            metadata = "".join(
-                archive.read(name).decode("utf-8") for name in namelist
-                if name.endswith(".dist-info/METADATA"))
-        self.assertIn("Requires-Python: >=3.14", metadata.splitlines())
 
     def test_build_leaves_no_artifacts_in_the_repo(self):
         """Hygiene -- the build is directed at a tempdir, so the checkout

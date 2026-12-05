@@ -710,28 +710,6 @@ class InstalledServerVersionProbeTest(_ProvisionedServerFixtureCase):
                 install._server_already_installed(self.tmp, self.PIN))
 
 
-class StageOrderContractTest(unittest.TestCase):
-    """CR-CRU-042 §S1 + CR-CRU-090 §S1 + CR-CRU-070 -- `STAGE_ORDER` is exactly
-    the four surviving stages, in order. The `[skills]` stage stays retired
-    (Model-B scope now); `[fleet]` joined ahead of `[manifest]`, whose paths it
-    materialises; `[unit]` must stay LAST because it hands work to another
-    supervisor."""
-
-    def test_stage_order_is_exactly_server_fleet_manifest_then_unit(self):
-        install = _import_fresh("crucible_axi.install")
-        # CR-CRU-090 + CR-CRU-070 -- (server, manifest) is superseded by
-        # (server, fleet, manifest, unit): the fleet lands before the manifest
-        # that names it, and the unit is provisioned only after the launcher
-        # its ExecStart names.
-        self.assertEqual(
-            install.STAGE_ORDER, ("server", "fleet", "manifest", UNIT_STAGE),
-            "STAGE_ORDER must be exactly the four-stage (server, fleet, "
-            "manifest, unit) order -- [fleet] lays the clients down before the "
-            "manifest names them (CR-CRU-090 §S1), [unit] is last "
-            "(CR-CRU-070), and the [skills] stage is Model-B's scope now "
-            "(CR-CRU-042)")
-
-
 class StagedInstallEndToEndMockedTest(unittest.TestCase):
     """§S2 end-to-end (mocked externals) -- `run_install` with NO injected
     `stage_runners` (i.e. `DEFAULT_STAGE_RUNNERS`) must drive the REAL

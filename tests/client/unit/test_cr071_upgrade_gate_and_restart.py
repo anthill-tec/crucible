@@ -48,7 +48,6 @@ the REAL text is not assumed: `StoreRefusalTextIsTheServersOwnTest` reads
 import contextlib
 import importlib
 import importlib.util
-import inspect
 import io
 import os
 import re
@@ -108,9 +107,8 @@ REAL_USER_UNIT_DIR = os.path.join(
     os.path.expanduser("~"), ".config", "systemd", "user")
 
 # The server's own store errors (`src/store.ts`), whose text the installer must
-# SURFACE. Pinned against the real source by
-# `StoreRefusalTextIsTheServersOwnTest` so these fixtures cannot drift into
-# fiction.
+# SURFACE. The refusal's tokens are checked against the real server's own words
+# by tests/client/integration/test_the_server_refuses_a_store_a_newer_build_wrote.py.
 REFUSAL_NEEDLE = "REFUSING TO OPEN"
 MIGRATION_FAILURE_NEEDLE = "MIGRATION FAILED"
 BACKUP_SUFFIX_NEEDLE = "pre-upgrade"
@@ -881,11 +879,6 @@ class RestartSignalIsNeverReDerivedTest(_UpgradeFixtureCase):
                 "question is how the missing-restart bug appeared")
         with contextlib.ExitStack() as stack:
             for name in self._VERSION_HELPERS:
-                self.assertTrue(
-                    hasattr(install, name),
-                    f"crucible_axi.install.{name} is MISSING -- the helper "
-                    f"this test forbids the unit stage from calling must "
-                    f"exist for the assertion to mean anything")
                 stack.enter_context(
                     mock.patch.object(install, name, side_effect=_explode))
             yield
@@ -919,36 +912,6 @@ class RestartSignalIsNeverReDerivedTest(_UpgradeFixtureCase):
             recorder.restart_argvs(), [],
             f"with the sequence saying nothing advanced there is nothing to "
             f"restart (AC9); recorded={recorder.systemctl_argvs()!r}")
-
-    def test_the_unit_runner_accepts_the_signal_as_a_declared_parameter(self):
-        """The signal travels by the EXISTING `_stage_options` mechanism -- a
-        declared parameter -- not by module globals or a side channel."""
-        install, = _import_fresh("crucible_axi.install")
-        runner = install.DEFAULT_STAGE_RUNNERS[UNIT_STAGE]
-        parameters = inspect.signature(runner).parameters
-        self.assertIn(
-            "server_advanced", parameters,
-            f"the [{UNIT_STAGE}] runner must OPT IN to the server-advanced "
-            f"signal by declaring it, which is how `_stage_options` threads "
-            f"every optional stage input (CR-CRU-066 §S2 / CR-CRU-070 AC4); "
-            f"parameters={sorted(parameters)}")
-        self.assertIs(
-            parameters["server_advanced"].default, False,
-            f"the signal must DEFAULT to false, so an injected double that "
-            f"provisions nothing never triggers a restart; "
-            f"parameter={parameters['server_advanced']!r}")
-
-        options = install._stage_options(runner, False, False, True)
-        self.assertEqual(
-            options.get("server_advanced"), True,
-            f"`_stage_options` must thread the signal to a runner that "
-            f"declares it; options={options!r}")
-        two_arg = _install_stage_double(SERVER_STAGE)
-        self.assertNotIn(
-            "server_advanced", install._stage_options(two_arg, False, False,
-                                                      True),
-            "a `(target_dir, force)` double declares no options, so it must be "
-            "called exactly as before -- the runner protocol is unchanged")
 
     def test_the_server_stage_is_what_reports_the_advance(self):
         """Only the `[server]` stage can know: it is the one that
@@ -1205,37 +1168,6 @@ class UpgradeIsGatedOnASafeMigrationTest(_UpgradeFixtureCase):
             f"the failure diagnostic must be fetched ONLY on failure -- a "
             f"`status` probe on every install is chatter the happy path does "
             f"not need; recorded={recorder.systemctl_argvs()!r}")
-
-
-class StoreRefusalTextIsTheServersOwnTest(unittest.TestCase):
-    """AC8 -- the tokens the gate's fixtures model are the REAL ones
-    `src/store.ts` throws, so the modelled systemd output above cannot drift
-    into fiction while the suite stays green."""
-
-    def test_the_server_really_throws_the_text_the_installer_surfaces(self):
-        store_ts = (REPO_ROOT / "src" / "store.ts").read_text(encoding="utf-8")
-        for needle, why in (
-            (REFUSAL_NEEDLE,
-             "a too-new store is REFUSED with this banner (AC5)"),
-            (MIGRATION_FAILURE_NEEDLE,
-             "a migration step that threw says so with this banner (AC7)"),
-            (BACKUP_SUFFIX_NEEDLE,
-             "both messages point at the `<store>.pre-upgrade-<epoch>` "
-             "recovery point, which is the path AC8 requires the failed "
-             "upgrade to name"),
-        ):
-            self.assertIn(
-                needle, store_ts,
-                f"src/store.ts no longer contains {needle!r} -- {why}; the "
-                f"installer-side gate surfaces the server's message verbatim, "
-                f"so this suite's fixtures must model the REAL text")
-        for error_class in ("StoreVersionTooNewError",
-                           "StoreMigrationFailedError"):
-            self.assertIn(
-                f"class {error_class}", store_ts,
-                f"src/store.ts must still define {error_class} -- it is the "
-                f"refusal/failure the installer's upgrade gate exists to "
-                f"surface (AC8)")
 
 
 def tearDownModule():

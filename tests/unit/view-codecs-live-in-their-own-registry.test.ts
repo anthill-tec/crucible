@@ -2,36 +2,21 @@
 // (CR-CRU-201 §S1, AC1). A view codec fills an open run's live state from its
 // held stream and is never the run's record.
 //
+// The view registry's own contents and health's codec lists are read by the
+// codecs they name, driven through the ingest in
+// tests/unit/health-names-the-codecs-it-decodes.test.ts.
+//
 // What is held here:
-//  - the registry: `viewCodecs` (src/codecs/index.ts) holds `bun-console`, a
-//    view codec stating its name and one method, `fill`, and no `parse`; the
-//    report registry `codecs` does not hold it;
-//  - health: `codecs.view` names `bun-console`; `codecs.test` and
-//    `codecs.coverage` are what they were, and no other list is added;
 //  - the refusals: `bun-console`, which the stream route takes as a view
 //    stream, is unknown to every report route — sent as a body report, a raw
 //    report (`dataPath`), or as a close's codec, it is a 400 naming it as an
 //    unknown codec, nothing stored and the run left open.
 //
-// INTERFACE CHOICES (the spec leaves them open; named here for the ruling):
-//  - the registry is exported as `viewCodecs: Map<string, ViewCodec>` from
-//    src/codecs/index.ts, keyed by the codec's name;
-//  - a `ViewCodec` is `{ name: string; fill(...): ... }` — see
-//    tests/integration/the-bun-console-codec-reads-bun-console-into-the-live-state.test.ts
-//    for the `fill` signature;
-//  - health's list is `codecs.view`, sorted, as `codecs.test` is.
-//
-// The registry is read through the module namespace, so a missing export
-// fails each test on its own assertion rather than failing the file's import.
-//
 // SAFETY: every board is in process (no socket) on ":memory:".
 import { describe, test, expect, afterEach } from "bun:test";
-import * as codecIndex from "../../src/codecs/index.ts";
-import { codecs } from "../../src/codecs/index.ts";
 import type { BoardHandle } from "../../src/server.ts";
 import {
   bootInProcess,
-  getJson,
   openRun,
   postJson,
   readyProject,
@@ -55,53 +40,6 @@ function boot(): BoardHandle {
 
 /** The view codec this CR registers. */
 const VIEW_CODEC = "bun-console";
-
-/** A view codec as the registry holds it (the chosen interface). */
-interface ViewCodecShape {
-  name?: unknown;
-  fill?: unknown;
-  parse?: unknown;
-}
-
-/** `viewCodecs` off the module namespace — undefined while it is not exported. */
-function viewCodecs(): Map<string, ViewCodecShape> | undefined {
-  return (codecIndex as unknown as { viewCodecs?: Map<string, ViewCodecShape> }).viewCodecs;
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("bun-console is a view codec, held in the view registry and not in the report registry", () => {
-  test("viewCodecs holds exactly bun-console then surefire-console, bun-console a codec stating its name and a fill method and no parse", () => {
-    const registry = viewCodecs();
-    expect(registry instanceof Map, "src/codecs/index.ts exports a viewCodecs Map").toBe(true);
-    expect([...(registry?.keys() ?? [])]).toEqual([VIEW_CODEC, "surefire-console"]);
-    const codec = registry?.get(VIEW_CODEC);
-    expect(codec?.name).toBe(VIEW_CODEC);
-    expect(typeof codec?.fill).toBe("function");
-    expect(codec).not.toHaveProperty("parse");
-  });
-
-  test("the report registry does not hold bun-console, and holds exactly junit, crucible-events, go-test and nextest", () => {
-    expect(viewCodecs()?.has(VIEW_CODEC)).toBe(true);
-    expect(codecs.has(VIEW_CODEC)).toBe(false);
-    expect([...codecs.keys()].sort()).toEqual(["crucible-events", "go-test", "junit", "nextest"]);
-  });
-});
-
-describe("health lists the view codecs under codecs.view", () => {
-  for (const route of ["/api/health", "/api/v2/health"]) {
-    test(`GET ${route} carries codecs {test, coverage} as before, view: [bun-console, surefire-console] and stream: [crucible-events, go-test, nextest], and no other list`, async () => {
-      const body = await getJson(boot(), route);
-      expect(body.ok).toBe(true);
-      expect(body.codecs).toEqual({
-        test: ["crucible-events", "go-test", "junit", "nextest"],
-        coverage: ["go-coverprofile", "jacoco", "lcov"],
-        view: ["bun-console", "surefire-console"],
-        stream: ["crucible-events", "go-test", "nextest"],
-      });
-    });
-  }
-});
 
 // ── The refusals ────────────────────────────────────────────────────────────
 

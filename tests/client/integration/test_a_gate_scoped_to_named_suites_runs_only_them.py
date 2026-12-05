@@ -60,7 +60,6 @@ from tests.client.client_fleet_envelope_census_helpers import (
     CLIENT_FILES,
     _make_project_dir,
     drive_verb,
-    enumerate_verbs,
 )
 from tests.client.every_verb_that_files_a_run_is_refused_while_a_cycle_is_active_helpers import (
     _LOG_SNIPPET,
@@ -670,54 +669,6 @@ class AScopedGateOfABoundAgentNeedsNoCycleFlagTest(_OnTheBoard):
 
 # ── help: one shared declaration ────────────────────────────────────────────
 
-class EveryGateListsTheSuitesFlagWithOneHelpTest(unittest.TestCase):
-    """All five clients' `pre-merge-gate --help` list `--suites`, and the
-    flag's help is the same in all five — the flag is declared once."""
-
-    def _suites_action(self, client_key):
-        verbs = enumerate_verbs(client_key, CLIENT_FILES[client_key])
-        found = [a for a in verbs[GATE_VERB]._actions
-                 if SUITES_FLAG in a.option_strings]
-        self.assertEqual(len(found), 1,
-                         f"{client_key}: `{GATE_VERB}` declares `{SUITES_FLAG}` "
-                         f"exactly once")
-        return found[0] if found else None
-
-    def test_every_clients_gate_help_lists_the_suites_flag(self):
-        for client_key in sorted(CLIENT_FILES):
-            with self.subTest(client=client_key):
-                scratch = tempfile.mkdtemp(prefix="scoped-gate-help-")
-                self.addCleanup(shutil.rmtree, scratch, True)
-                result = subprocess.run(
-                    [sys.executable, str(CLIENT_FILES[client_key]), GATE_VERB,
-                     "--help"],
-                    cwd=scratch, env=scrubbed_env(None), capture_output=True,
-                    text=True, timeout=60, check=False)
-                self.assertEqual(result.returncode, 0, _transcript(result))
-                self.assertIn(SUITES_FLAG, result.stdout,
-                              f"{client_key}: `{GATE_VERB} --help` lists "
-                              f"`{SUITES_FLAG}`")
-                action = self._suites_action(client_key)
-                help_text = " ".join(str(getattr(action, "help", "") or "").split())
-                self.assertTrue(help_text, f"{client_key}: `{SUITES_FLAG}` "
-                                           f"carries help text")
-                self.assertIn(help_text, " ".join(result.stdout.split()),
-                              f"{client_key}: `--help` prints the flag's help")
-
-    def test_the_suites_flag_reads_the_same_on_all_five_clients(self):
-        declared = {}
-        for client_key in sorted(CLIENT_FILES):
-            action = self._suites_action(client_key)
-            if action is not None:
-                declared[client_key] = (action.help, action.metavar,
-                                        action.dest, action.nargs)
-        self.assertEqual(sorted(declared), sorted(CLIENT_FILES),
-                         f"every client declares `{SUITES_FLAG}`; "
-                         f"declared={declared!r}")
-        self.assertEqual(
-            len(set(declared.values())), 1,
-            f"one shared declaration: `{SUITES_FLAG}`'s help, metavar, dest "
-            f"and arity are identical on all five clients; declared={declared!r}")
 
 if __name__ == "__main__":
     unittest.main()

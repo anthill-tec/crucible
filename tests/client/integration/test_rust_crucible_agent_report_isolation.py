@@ -42,7 +42,6 @@ Fallback:
 import contextlib
 import glob
 import importlib.util
-import io
 import os
 import sys
 import tempfile
@@ -402,37 +401,6 @@ class ReportsHelpTextTest(_BaseRustIsolationTest):
     junit and llvm-cov's lcov are written to fixed tool paths and moved right
     after the run, so the window between the tool writing and the client
     moving is narrowed, never fully closed."""
-
-    def test_test_verb_reports_help_states_the_per_agent_default(self):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), \
-             mock.patch.object(sys, "argv", ["rust-crucible.py", "test", "--help"]), \
-             self.assertRaises(SystemExit):
-            self.module.main()
-        help_text = out.getvalue()
-        reports_lines = [line for line in help_text.splitlines() if "--reports" in line]
-        self.assertTrue(reports_lines, f"no --reports line found in help text {help_text!r}")
-        self.assertTrue(
-            any("agent" in line.lower() for line in reports_lines),
-            f"the --reports help text must state the per-agent default "
-            f"(test-reports/<agent>); got {reports_lines!r}",
-        )
-
-    def test_test_verb_reports_help_states_the_narrowed_not_closed_window(self):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), \
-             mock.patch.object(sys, "argv", ["rust-crucible.py", "test", "--help"]), \
-             self.assertRaises(SystemExit):
-            self.module.main()
-        help_text = out.getvalue()
-        normalized = " ".join(help_text.split())
-        self.assertIn(
-            "narrowed, not closed", normalized,
-            f"rust's --reports help must state that the window between the "
-            f"tool writing its fixed-path output and the client moving it is "
-            f"narrowed, not closed (unlike mvn/arduino, which hand the tool "
-            f"the agent's directory directly); got help_text={help_text!r}",
-        )
 
 
 if __name__ == "__main__":

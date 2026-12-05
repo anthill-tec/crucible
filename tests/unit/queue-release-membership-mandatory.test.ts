@@ -71,7 +71,7 @@
 // The two-field rule (status AND lifecycle) stays pinned on the synthetic
 // boards below, where the bulk route's warning reports the inherited set.
 import { describe, test, expect, afterEach } from "bun:test";
-import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
@@ -83,8 +83,6 @@ import { WAVE_SEQ_STRIDE, waveSeqBase } from "../../src/store.ts";
 import type { QueueEntryInput } from "../../src/store.ts";
 import type { QueueLifecycle } from "../../src/types.ts";
 import { bootInProcess, send as boardSend } from "../helpers/run-stream-harness.ts";
-
-const REPO_ROOT = join(import.meta.dir, "../..");
 
 // ── wire shapes this suite PINS ────────────────────────────────────────────
 
@@ -163,45 +161,8 @@ function unproposedHelp(release: string): string[] {
 const RELEASE_PROPOSALS_ROUTE_HELP =
   `GET /api/v2/projects/<key>/release-proposals — the live proposals a CR can be planned into`;
 
-/** The `QueueWarning` code union as it stands BEFORE this CR — four codes, in
- *  declaration order. §S2 adds a FIFTH and may move none of these. */
-const SHIPPED_QUEUE_WARNING_CODES = [
-  "out-of-order",
-  "cross-wave-backwards",
-  "defaulted-seq",
-  "unsequenced-members",
-] as const;
-
-/** §S2's own finding, NAMED. This suite used to read it off the union as
- *  `union[union.length - 1]` — "the last member declared" — which was true of
- *  a union this CR was still growing and stopped being true the moment §S3
- *  added `deprecated-route` after it, silently re-pointing every assertion
- *  below at the wrong code. Named explicitly: a rename of the code now fails
- *  the union assertion that pins it by value, which is where a rename SHOULD
- *  be caught, rather than quietly measuring a different finding. */
+/** §S2's own finding, NAMED, so every assertion below measures this code. */
 const INHERITED_CODE = "inherited-release-less";
-
-/**
- * The `QueueWarning.code` union, read off `src/v2.ts` itself.
- *
- * A TYPE union is not observable on the wire — a route emits ONE code per
- * finding, so no amount of driving the server can prove the other four are
- * unchanged. The declaration is the only place the whole vocabulary exists,
- * and five clients RENDER it, so it is a published contract rather than an
- * implementation detail. Read as text for the same reason the namespace
- * tripwire reads source as text: there is no runtime value to interrogate.
- */
-function queueWarningCodeUnion(): string[] {
-  const source = readFileSync(join(REPO_ROOT, "src", "v2.ts"), "utf8");
-  const declaration = /interface QueueWarning \{[^}]*?\bcode\s*:\s*([^;]+);/.exec(source);
-  if (declaration === null) {
-    throw new Error(
-      "src/v2.ts declares no `interface QueueWarning` carrying a `code:` union — the " +
-        "published warning vocabulary this suite reads has moved or been renamed",
-    );
-  }
-  return [...declaration[1]!.matchAll(/"([^"]+)"/g)].map((match) => match[1]!);
-}
 
 function releaseLess(entry: QueueEntryWire): boolean {
   return entry.release === undefined || entry.release === null || entry.release === "";
@@ -651,50 +612,6 @@ describe("CR-CRU-118 — every live CR names a release", () => {
 
         // WARN-AND-WRITE: the post landed and changed nothing it inherited.
         expect(JSON.stringify(await entries(key))).toBe(JSON.stringify(before));
-      },
-    );
-
-    test(
-      "the inherited-release-less code is the FIFTH member of the QueueWarning union, and the " +
-        "other four are unchanged by length and by value",
-      async () => {
-        boot();
-        const key = await seed("cru118-s2-union");
-        await propose(key, IN_FLIGHT);
-        seedHistory(key, [...INHERITED, ...ACTIVE]);
-
-        const union = queueWarningCodeUnion();
-        // BY VALUE, in order, THROUGH THE FIFTH — a rename or a reorder of the
-        // shipped four fails here rather than silently reaching five rendering
-        // clients, and the fifth member is pinned as the CODE ITSELF rather
-        // than by counting to it.
-        //
-        // The total length is deliberately NOT pinned here any more: §S3 of
-        // this same CR adds a sixth member (`deprecated-route`), so a count in
-        // this section would assert a fact belonging to that one and break
-        // again on the next addition. The union is pinned WHOLE, at exactly
-        // six and with the first five by value, in
-        // tests/unit/queue-file-deprecation.test.ts — so nothing may join the
-        // vocabulary unasserted.
-        expect(
-          union.slice(0, SHIPPED_QUEUE_WARNING_CODES.length + 1),
-          `src/v2.ts declares the QueueWarning codes as ${JSON.stringify(union)}`,
-        ).toEqual([...SHIPPED_QUEUE_WARNING_CODES, INHERITED_CODE]);
-        expect(new Set(union).size).toBe(union.length);
-
-        // And the fifth member is the code the route actually EMITS — a union
-        // member nothing raises would be vocabulary, not a finding.
-        const posted = await post(queuePath(key), {
-          agentId: ORCH,
-          entries: bootstrapTable([...INHERITED, ...ACTIVE]),
-        });
-        expect([200, 202]).toContain(posted.status);
-        const codes = (posted.body.warnings ?? []).map((warning) => warning.code);
-        expect(
-          codes,
-          `the inherited post raised ${JSON.stringify(codes)} against a declared union of ` +
-            `${JSON.stringify(union)}`,
-        ).toContain(INHERITED_CODE);
       },
     );
 

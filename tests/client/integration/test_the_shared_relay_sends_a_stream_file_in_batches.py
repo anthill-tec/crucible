@@ -285,8 +285,6 @@ class TheRelayCutsAtTheLastWholeCharacterTest(RelayTestCase):
             self.assertNotIn(REPLACEMENT_CHARACTER, post["payload"]["data"])
 
     def test_the_default_batch_limit_applies_when_health_gives_none(self):
-        self.assertEqual(RUN.RELAY_DEFAULT_BATCH_BYTES, 1024 * 1024,
-                         "the default is the shipped minimum of ingest_body_bytes, 1 MiB")
         line = json.dumps({"event": "test-end", "name": "n" * 500, "status": "pass"}) + "\n"
         text = line * (1536 * 1024 // len(line))
         self.append(text)

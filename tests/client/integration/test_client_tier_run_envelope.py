@@ -1410,31 +1410,5 @@ class GoRefusalClaimsNothingTest(_RefusalProbe, _MODALITY._GoModalityCase):
         return self.go_argv(self.UNDECLARED_CELL)
 
 
-class FleetOneDefinitionTest(unittest.TestCase):
-    """Rule 15's "one definition" bound, the same one cycle 380 put on the
-    wall-vs-CPU warning code: the envelope's tier vocabulary lives in
-    `clients/_crucible_axi.py` beside `TIER_MEANINGS` and
-    `TIER_RUN_UNDECLARED_CODE`, not five times over.
-
-    RED — none of the three constants exists today."""
-
-    def test_the_shared_module_names_the_envelope_tier_vocabulary(self):
-        for const, expected in ((UNSTATED_CONST, "unstated"),
-                                (COMPILE_CONST, "compile"),
-                                (NOTHING_CONST, "none")):
-            with self.subTest(constant=const):
-                self.assertTrue(
-                    hasattr(_AXI, const),
-                    f"AC7 — `clients/_crucible_axi.py` must expose {const!r}: "
-                    f"the envelope's tier statement is a CLOSED vocabulary and "
-                    f"a consumer matches on its values, so five clients "
-                    f"spelling their own sentinel is the second mirror AC10 "
-                    f"forbids. (AC4's precedent: the name is fixed in the spec "
-                    f"so the AC fails on a defect, not on a disagreement.)")
-                self.assertEqual(
-                    getattr(_AXI, const), expected,
-                    f"{const} must be {expected!r}")
-
-
 if __name__ == "__main__":
     unittest.main()

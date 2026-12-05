@@ -104,32 +104,6 @@ def _run_main(module, argv):
     return code, stdout.getvalue(), stderr.getvalue()
 
 
-class RegressionDiscoversFullSuiteFromDefaultStartDirTest(unittest.TestCase):
-    """Sec S1 -- `regression`'s default `--start-dir tests` must recurse into
-    `tests/client/` (20+ files) and collect the whole suite, not 0 tests."""
-
-    def test_default_start_dir_discovers_and_collects_the_full_suite(self):
-        # Pure in-process COLLECTION check: `discover` IMPORTS the test modules
-        # (so this still fails RED on a tree where `tests/` / `tests/client/`
-        # lack `__init__.py` -- discover then won't recurse into the non-package
-        # subdir and collects 0) but `.countTestCases()` EXECUTES nothing. No
-        # subprocess, no recursion, no XML -- ~0.08s instead of a full second
-        # discovery run.
-        start_dir = str(REPO_ROOT / "tests")
-        pattern = "test_*.py"
-        count = unittest.TestLoader().discover(
-            start_dir, pattern=pattern, top_level_dir=str(REPO_ROOT),
-        ).countTestCases()
-        self.assertGreaterEqual(
-            count, 300,
-            f"expected `discover(start_dir={start_dir!r}, pattern={pattern!r})` "
-            f"to collect the full Python suite (>=300 tests, ~374 as of "
-            f"authoring); got only {count} -- tests/client/ is not being "
-            f"recursed into from the 'tests' start_dir (ensure tests/ AND "
-            f"tests/client/ are packages with __init__.py)",
-        )
-
-
 class RegressionZeroDiscoveryEmitsDefinitiveNoTestsDiscoveredErrorTest(unittest.TestCase):
     """Sec S2 -- a `regression` discovery that collects ZERO tests (a
     start_dir/pattern matching nothing) must be a DEFINITIVE

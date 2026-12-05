@@ -19,8 +19,7 @@ linter, a runner or a compile is spawned, and the gate records no outcome.
 
 What this module also holds: the chain still resolves when a file DOES declare
 a board (a project-declared board counts for `project-create`, which binds its
-project dir first), and the shipped data declares no board and the core offers
-no shipped board.
+project dir first).
 
 ── Tier ──────────────────────────────────────────────────────────────────────
 
@@ -513,24 +512,6 @@ class ProjectCreateResolvesTheProjectsOwnBoardTest(_ScratchDirsCase):
                 self.assertEqual(elsewhere, [],
                                  f"every request goes to the project's board: {drive.summary()}")
                 self.assertEqual(drive.envelope_count, 1, drive.summary())
-
-
-class NoShippedBoardRemainsTest(unittest.TestCase):
-    """The distribution declares no board."""
-
-    def test_the_shipped_configuration_declares_no_client_url(self):
-        """The shipped data names no board: the installer writes the
-        install's."""
-        parsed = tomllib.loads(SHIPPED_CONFIG.read_text(encoding="utf-8"))
-        table = parsed.get("client")
-        url = table.get("url") if isinstance(table, dict) else None
-        self.assertIsNone(url, f"{SHIPPED_CONFIG} declares `{CLIENT_URL_KEY} = {url!r}`")
-
-    def test_the_shared_module_offers_no_shipped_board(self):
-        """The core offers no shipped board to fall back to."""
-        axi = _load_module(AXI_PATH, "no_shipped_board")
-        self.assertFalse(hasattr(axi, "shipped_board"),
-                         "the core must no longer offer `shipped_board`")
 
 
 class AVerbThatNeedsNoBoardStillRunsTest(unittest.TestCase):

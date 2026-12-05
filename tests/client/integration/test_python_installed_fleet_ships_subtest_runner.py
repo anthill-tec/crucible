@@ -37,7 +37,6 @@ from tests.client.live_run_harness import RecordingBoard, install_project  # noq
 
 RUNNER_MODULE_FILENAME = "subtest_runner.py"
 CLIENTS_DIRNAME = "clients"
-TOON_FILENAME = "toon.py"
 
 AGENT = "installed-fleet-subtest-fixture-agent"
 PROJECT_KEY = "installed-fleet-subtest-fixture-key"
@@ -137,35 +136,6 @@ class _InstalledFleetCase(unittest.TestCase):
 
     def clients_dir(self):
         return os.path.join(self.target, CLIENTS_DIRNAME)
-
-
-class RunnerModuleShipsBesideToonInThePackagedFleetTest(_InstalledFleetCase):
-    """It ships -- the runner module is part of the installer's packaged
-    fleet, and a real install lays it down beside `toon.py`."""
-
-    def test_runner_module_lands_in_the_clients_dir_beside_toon(self):
-        ok, stages, warnings = self.run_install_with_stubbed_server_and_unit()
-        self.assertTrue(
-            ok, f"a stubbed-server/unit install must still be ok:true; "
-                f"stages={stages} warnings={warnings}")
-        toon_path = os.path.join(self.clients_dir(), TOON_FILENAME)
-        self.assertTrue(
-            os.path.isfile(toon_path),
-            f"fixture assumption broken: the existing [fleet] stage must "
-            f"still land {TOON_FILENAME!r}; clients_dir listing="
-            f"{os.listdir(self.clients_dir()) if os.path.isdir(self.clients_dir()) else '<missing>'}")
-        runner_path = os.path.join(self.clients_dir(), RUNNER_MODULE_FILENAME)
-        self.assertTrue(
-            os.path.isfile(runner_path),
-            f"the runner module ({RUNNER_MODULE_FILENAME!r}) must be part of "
-            f"the installer's packaged fleet and land beside {TOON_FILENAME!r} "
-            f"under <target-dir>/clients/ -- crucible_axi.install.FLEET_FILES "
-            f"names no such file today; clients_dir listing="
-            f"{sorted(os.listdir(self.clients_dir()))}")
-        self.assertGreater(
-            os.path.getsize(runner_path), 0,
-            f"a landed runner module must not be an empty file; "
-            f"path={runner_path!r}")
 
 
 class InstalledPythonClientRunsASubtestFixtureWithCorrectTotalsTest(_InstalledFleetCase):

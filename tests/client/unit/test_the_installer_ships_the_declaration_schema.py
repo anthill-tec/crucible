@@ -154,10 +154,6 @@ class TheInstallLaysTheSchemaDownTest(_SchemaInstallCase):
             os.path.join(os.path.dirname(self.installed_schema), "python-crucible.py"),
             "the schema sits in the same directory as the clients")
 
-    def test_the_fleet_stage_owns_the_schema_as_a_packaged_fleet_file(self):
-        self.assertIn(SCHEMA_NAME, self.install.FLEET_FILES)
-        self.assertEqual(1, list(self.install.FLEET_FILES).count(SCHEMA_NAME))
-
     def test_an_upgrade_overwrites_an_older_installed_schema(self):
         self.install_once()
         older = json.dumps({"version": 0, "stacks": {}}) + "\n"

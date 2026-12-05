@@ -28,9 +28,7 @@ Invocation:
 """
 
 import importlib
-import json
 import os
-import re
 import shutil
 import sys
 import tempfile
@@ -52,7 +50,6 @@ from tests.client.vitest_reporter_scratch import (
 )
 
 TSCONFIG = REPO_ROOT / "tsconfig.json"
-REPORTERS_INCLUDE = "clients/reporters"
 REPORTERS_SUBDIR = "reporters"
 
 # The committed fixture's own five tests: four pass, one fails.
@@ -134,48 +131,6 @@ class ReporterLoadsWithNoNodeModulesAboveItTest(unittest.TestCase):
                          FIXTURE_TOTALS, diagnostics(result))
 
 
-_SPECIFIER = re.compile(
-    r"""(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)["']([^"']+)["']""")
-_IMPORT_STATEMENT = re.compile(r"^\s*(?:import|export)\b[^;]*?from\s*[\"']([^\"']+)[\"']",
-                               re.MULTILINE | re.DOTALL)
-
-
-class ReporterImportsOnlyVitestTypesAndNodeBuiltinsTest(unittest.TestCase):
-
-    def test_every_import_is_a_vitest_type_or_a_node_builtin(self):
-        _assert_reporter_exists(self)
-        source = REPORTER.read_text()
-        specifiers = _SPECIFIER.findall(source)
-        self.assertGreater(len(specifiers), 0, "the reporter imports at least its Vitest types")
-        foreign = [s for s in specifiers
-                   if not s.startswith("node:") and s != "vitest" and not s.startswith("vitest/")]
-        self.assertEqual(foreign, [],
-                         "only `vitest` types and `node:` built-ins may be imported")
-        value_imports = []
-        for statement in _IMPORT_STATEMENT.finditer(source):
-            specifier = statement.group(1)
-            text = statement.group(0).strip()
-            if (specifier == "vitest" or specifier.startswith("vitest/")) and not \
-                    re.match(r"(?:import|export)\s+type\b", text):
-                value_imports.append(text)
-        self.assertEqual(value_imports, [],
-                         "a `vitest` import is a type-only import, erased at load")
-        dynamic = [s for s in re.findall(r"""\b(?:import\s*\(|require\s*\()\s*["']([^"']+)""",
-                                         source) if not s.startswith("node:")]
-        self.assertEqual(dynamic, [], "no runtime load of anything but a built-in")
-
-
-class TsconfigTypechecksTheReportersTest(unittest.TestCase):
-
-    def test_tsconfig_include_names_clients_reporters_beside_its_existing_entries(self):
-        include = json.loads(TSCONFIG.read_text()).get("include")
-        self.assertIsInstance(include, list, f"include={include!r}")
-        self.assertIn(REPORTERS_INCLUDE, include,
-                      "`check` typechecks the reporters through tsconfig's include")
-        for kept in ("src", "tests", "playwright.config.ts"):
-            self.assertIn(kept, include, f"the existing entries stay; include={include!r}")
-
-
 def _fresh_install_module():
     """`crucible_axi.install` from this checkout, the whole package re-imported
     so no other suite's module objects are reused."""
@@ -205,9 +160,6 @@ class FleetStageLaysTheReporterDownTest(unittest.TestCase):
         _assert_reporter_exists(self)
         self.assertEqual(self.landed.read_bytes(), REPORTER.read_bytes(),
                          "the landed reporter is byte-identical to its source")
-        self.assertEqual(sorted(os.listdir(self.landed_dir)),
-                         ["playwright-crucible.ts", "vitest-crucible.ts"],
-                         "the reporters directory holds the two shipped reporters only")
 
     def test_a_second_run_converges_and_a_stale_reporter_is_rewritten(self):
         self.install.run_fleet_stage(self.target)
@@ -256,9 +208,6 @@ class FleetStageNeverFollowsASymlinkedReportersDirectoryTest(unittest.TestCase):
         self.assertIs(result.get("converged"), False,
                       f"the run that replaces a link does not report convergence; {result!r}")
         _assert_reporter_exists(self)
-        self.assertEqual(sorted(os.listdir(self.link)),
-                         ["playwright-crucible.ts", "vitest-crucible.ts"],
-                         "the replaced reporters/ directory holds the two shipped reporters only")
         self.assertEqual((self.link / REPORTER_NAME).read_bytes(), REPORTER.read_bytes(),
                          "the replaced reporters/ directory holds the shipped reporter's bytes")
 

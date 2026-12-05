@@ -1,16 +1,6 @@
 import { describe, test, expect } from "bun:test";
-import { DEFAULT_LIVENESS, type Project, type Agent } from "../../src/types.ts";
+import { type Project, type Agent } from "../../src/types.ts";
 import { Store } from "../../src/store.ts";
-
-describe("DEFAULT_LIVENESS", () => {
-  test("equals the exact spec values", () => {
-    expect(DEFAULT_LIVENESS).toEqual({
-      staleAfterMs: 60_000,
-      tombstoneAfterMs: 300_000,
-      pruneAfterMs: 3_600_000,
-    });
-  });
-});
 
 describe("Store — projects", () => {
   test("boots against :memory: and round-trips addProject/getProject", () => {

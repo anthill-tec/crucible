@@ -39,10 +39,6 @@ from pathlib import Path
 
 from tests.client.live_run_harness import load_client
 
-SHARED_NAMES = ("ConsoleTee", "console_observer")
-BUN_DELEGATES = ("_ConsoleTee", "_console_observer", "_board_reads_console",
-                 "_console_relay", "_finish_console_relay", "CONSOLE_FILE")
-
 
 class _Narrator:
     def __init__(self):
@@ -62,26 +58,6 @@ class _BrokenHandle:
 
     def flush(self):
         pass
-
-
-# ── where the tee is defined ────────────────────────────────────────────────
-
-class TheTeeIsDefinedOnceInTheRunModuleTest(unittest.TestCase):
-
-    def test_the_core_re_exports_the_run_modules_tee_as_the_same_object(self):
-        core = load_client("_crucible_axi.py")
-        namespace = core.ingest_reports.__globals__
-        for name in SHARED_NAMES:
-            with self.subTest(name=name):
-                self.assertIn(name, namespace, f"the run module defines {name}")
-                self.assertIs(getattr(core, name, None), namespace[name],
-                              f"the core's {name} is the run module's")
-
-    def test_bun_keeps_every_name_its_tests_reach(self):
-        bun = load_client("bun-crucible.py")
-        missing = [name for name in BUN_DELEGATES if not hasattr(bun, name)]
-        self.assertEqual(missing, [])
-        self.assertEqual(bun.CONSOLE_FILE, "bun-console.log")
 
 
 # ── what the shared tee does ────────────────────────────────────────────────

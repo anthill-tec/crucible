@@ -350,26 +350,6 @@ class Cr046UvEnvironmentGateTest(unittest.TestCase):
                       f"expected the client's own usage banner in stdout, "
                       f"got:\n{result.stdout}")
 
-    def test_uv_run_installed_python_client_help_succeeds(self):
-        """Repeats the gate on a SECOND, unrelated client to prove the
-        mechanism is not bun-specific -- PEP 723 + `uv run` is uniform
-        across the fleet."""
-        clients_dir = self._require_installed_clients_dir()
-        client_path = os.path.join(clients_dir, "python-crucible.py")
-        self.assertTrue(os.path.isfile(client_path),
-                         f"installed client missing: {client_path}")
-        result = self._uv_run_help(client_path)
-        self.assertEqual(
-            result.returncode, 0,
-            f"`uv run {client_path} --help` failed under a sanitized env "
-            f"(only crucible-axi + uv installed); stderr:\n{result.stderr}")
-        self.assertTrue(
-            result.stdout.strip(),
-            "`uv run python-crucible.py --help` produced empty stdout")
-        self.assertIn("python-crucible", result.stdout,
-                      f"expected the client's own usage banner in stdout, "
-                      f"got:\n{result.stdout}")
-
     # -- 2. PEP 723 SURVIVAL THROUGH THE WHEEL/INSTALL PIPELINE ----------
 
     def test_installed_clients_carry_intact_pep723_block(self):

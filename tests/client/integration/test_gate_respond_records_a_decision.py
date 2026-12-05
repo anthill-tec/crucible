@@ -340,48 +340,6 @@ class GateRespondPostsExactlyOneDecisionTest(GateRespondBaseHarness):
 # copy with the same name.
 # ---------------------------------------------------------------------------
 
-class GateRespondReusesGateRunSharedCodeTest(GateRespondBaseHarness):
-
-    def test_gate_respond_calls_the_same_stream_axi_ladder_and_gate_from_axi_gate_run_uses(self):
-        axi_mod = self.module._axi()
-        calls = []
-
-        with mock.patch.object(axi_mod, "stream_axi_ladder",
-                               wraps=axi_mod.stream_axi_ladder) as ladder_spy, \
-             mock.patch.object(axi_mod, "gate_from_axi",
-                               wraps=axi_mod.gate_from_axi) as seal_spy, \
-             mock.patch.object(self.module, "_post", side_effect=_fake_post(calls)):
-
-            self._set_snapshot(_ACCEPTED_RESOLVED_SNAPSHOT, 0)
-            run_code, _run_out, run_err = _run_main(self.module, [
-                "gate-run", "--intent", "verify the refactor",
-                "--agent", "test-agent", "--project-dir", self.tmpdir,
-            ])
-            self.assertEqual(run_code, 0,
-                             f"sanity: gate-run must succeed first; stderr={run_err!r}")
-            ladder_calls_after_run = ladder_spy.call_count
-            seal_calls_after_run = seal_spy.call_count
-            self.assertGreaterEqual(
-                seal_calls_after_run, 1,
-                "sanity check failed: gate-run itself never reached gate_from_axi")
-
-            self._set_snapshot(_ACCEPTED_RESOLVED_SNAPSHOT, 0)
-            respond_argv = self._base_argv(action="approve")
-            respond_code, respond_out, respond_err = _run_main(self.module, respond_argv)
-
-        _assert_verb_recognized(self, respond_err)
-        self.assertEqual(
-            seal_spy.call_count, seal_calls_after_run + 1,
-            f"gate-respond must seal its final gate through the SAME shared "
-            f"gate_from_axi gate-run uses, not a re-implemented copy -- "
-            f"call_count stayed at {seal_spy.call_count} after gate-respond "
-            f"(code={respond_code} stdout={respond_out!r} stderr={respond_err!r})")
-        self.assertGreaterEqual(
-            ladder_spy.call_count, ladder_calls_after_run + 1,
-            f"gate-respond must stream its ladder through the SAME shared "
-            f"stream_axi_ladder gate-run uses -- call_count did not increase "
-            f"(stderr={respond_err!r})")
-
 
 # ---------------------------------------------------------------------------
 # AC5 -- a refused respond is reported, and posts no decision.

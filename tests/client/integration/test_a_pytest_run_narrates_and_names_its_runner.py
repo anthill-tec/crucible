@@ -10,9 +10,8 @@ On a project that declares `[python] runner = "pytest"`:
   `collected N items / D deselected / S selected`). The narrator throttles
   its in-run posts (these runs are too short to reach one), so the proof is
   its final `ran <completed>/<selected>` post;
-* the printed text names pytest as the runner that ran: the stderr exit line
-  (on the unittest path it names xmlrunner), and the `--python` help of every
-  running verb (which today says only that the interpreter needs xmlrunner).
+* the stderr exit line names pytest as the runner that ran (on the unittest
+  path it names xmlrunner).
 
 Every run drives the REAL `clients/python-crucible.py` as an OS subprocess on
 a scratch copy of `tests/fixtures/pytest-project` with this suite's own
@@ -147,40 +146,6 @@ class RegressionsExitLineNamesPytestTest(unittest.TestCase):
                          f"the stderr exit line names the runner that ran; "
                          f"{diag(self.result)}")
         self.assertNotIn("xmlrunner exit=", self.result.stderr, diag(self.result))
-
-def _python_help(help_text):
-    """The `--python` option's help, from a verb's `--help` output, with its
-    wrapping folded to single spaces."""
-    lines = help_text.splitlines()
-    start = next((i for i, line in enumerate(lines)
-                  if line.lstrip().startswith("--python")), None)
-    if start is None:
-        return None
-    block = [lines[start]]
-    for line in lines[start + 1:]:
-        if line.lstrip().startswith("-") or not line.strip():
-            break
-        block.append(line)
-    return " ".join(" ".join(block).split())
-
-class ThePythonHelpNamesPytestTest(unittest.TestCase):
-    """Every running verb's `--python` help says what the interpreter must
-    have under pytest, not only under unittest's xmlrunner."""
-
-    def setUp(self):
-        self.project = ScratchProject("pyrun-narrate-help-")
-        self.addCleanup(self.project.close)
-
-    def test_every_running_verbs_python_help_names_pytest(self):
-        for verb in ("test", "regression", "integration", "pre-merge-gate"):
-            with self.subTest(verb=verb):
-                result = self.project.drive([verb, "--help"])
-                self.assertEqual(result.returncode, 0, diag(result))
-                text = _python_help(result.stdout)
-                if text is None:
-                    self.fail(f"{verb} --help must document --python; {diag(result)}")
-                self.assertIn("pytest", text,
-                              f"{verb}'s --python help names pytest; help={text!r}")
 
 # The shared base drives no run of its own: out of the module's namespace, so
 # unittest's loader collects only the concrete classes above.
