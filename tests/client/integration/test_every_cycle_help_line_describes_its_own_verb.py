@@ -55,6 +55,7 @@ from tests.client.client_fleet_envelope_census_helpers import (
     build_argv,
     declare_and_require_board,
     enumerate_verbs,
+    placeholder_positional_count,
     seed_eda_run,
 )
 from tests.client.every_verb_that_files_a_run_is_refused_while_a_cycle_is_active_helpers import (
@@ -183,7 +184,7 @@ def _drive_once(client_key, verb, subparser, red, identity_path):
     try:
         extra = _seed(client_key, verb, project_dir, red)
         census = build_argv(verb, subparser, project_dir)[1:]
-        positionals = sum(1 for a in subparser._actions if not a.option_strings)
+        positionals = placeholder_positional_count(subparser)
         if positionals:
             census = census[:len(census) - positionals]
         census[census.index("--agent") + 1] = AGENT

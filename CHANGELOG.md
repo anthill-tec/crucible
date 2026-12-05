@@ -529,6 +529,17 @@ Releases before 0.3.0 are described only on GitHub Releases.
   seven clients: the bun, python and rust wording, which those three print unchanged. mvn's and arduino's help
   now says `status` is read-only and `plans` is its alias, and go's and eda's now names the route
   (`GET …/plans?status=open`). What the verb does is unchanged.
+- **bun's `auto-ingest` with no report now answers in its envelope.** When `junit.xml` is absent it printed only
+  a line on stderr and exited 1 with nothing on stdout, so an agent reading stdout saw no failure. It now prints
+  one `ok:false` envelope, as python's and arduino's `auto-ingest` do: a `no-test-reports` warning naming the
+  report it looked for, and `help[]` with the next step. The stderr line stays, it still exits 1, and nothing is
+  posted to the board.
+- **A usage error on any client now answers in an envelope.** An unknown flag, a missing required value, a stray
+  argument or an unknown verb printed argparse's usage on stderr and left stdout empty. Each now prints one
+  `ok:false` envelope naming the verb, or what was typed in its place for an unknown verb, with argparse's cause
+  as `error` and `help[]` naming the `--help` to read: `<verb> --help` for a known verb, `--help` otherwise.
+  argparse's usage text stays on stderr, it still exits 2, and nothing runs or reaches the board. `--help` is
+  unchanged.
 
 ### Stack declaration changes
 

@@ -2992,8 +2992,8 @@ _CLI_DESCRIPTION = (
 
 
 def main():
-    p = argparse.ArgumentParser(prog="mvn-crucible", description=_CLI_DESCRIPTION,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = _axi().UsageParser(prog="mvn-crucible", description=_CLI_DESCRIPTION,
+                           formatter_class=argparse.RawDescriptionHelpFormatter)
     # §S14 — subcommand is OPTIONAL: a bare invocation falls through to the
     # no-arg live dashboard, never argparse's required-subcommand error.
     sub = p.add_subparsers(dest="cmd", required=False)

@@ -11,6 +11,7 @@ module.
 """
 
 import argparse
+import http.server
 import importlib.util
 import json
 import os
@@ -20,6 +21,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from unittest import mock
 
@@ -35,14 +37,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
 TOON_PATH = CLIENTS_DIR / "toon.py"
 
+#: Every client the fleet ships, discovered from `clients/*-crucible.py` and
+#: keyed by its stack (the name before `-crucible.py`): a new client script is
+#: measured by every suite that loops this without an edit here.
+_CLIENT_SUFFIX = "-crucible.py"
 CLIENT_FILES = {
-    "bun": CLIENTS_DIR / "bun-crucible.py",
-    "rust": CLIENTS_DIR / "rust-crucible.py",
-    "mvn": CLIENTS_DIR / "mvn-crucible.py",
-    "python": CLIENTS_DIR / "python-crucible.py",
-    "arduino": CLIENTS_DIR / "arduino-crucible.py",
-    "go": CLIENTS_DIR / "go-crucible.py",
-    "eda": CLIENTS_DIR / "eda-crucible.py",
+    path.name.removesuffix(_CLIENT_SUFFIX): path
+    for path in sorted(CLIENTS_DIR.glob(f"*{_CLIENT_SUFFIX}"))
 }
 
 # An unreachable local address (nothing listens on port 1 without root) --
@@ -677,6 +678,20 @@ def _dummy_value_for(action):
 _BOOLEAN_ACTION_TYPES = (argparse._StoreTrueAction, argparse._StoreFalseAction)
 
 
+def _takes_placeholder_positional(action):
+    """True for a positional `build_argv` fills with a placeholder: every
+    positional but an `argparse.REMAINDER` passthrough, which stays empty."""
+    return not action.option_strings and action.nargs != argparse.REMAINDER
+
+
+def placeholder_positional_count(subparser):
+    """How many placeholder positionals `build_argv` appends at the END of
+    the argv it builds for `subparser` -- what a caller strips to keep only
+    the options."""
+    return sum(1 for action in subparser._actions
+               if _takes_placeholder_positional(action))
+
+
 def build_argv(verb_name, subparser, project_dir):
     """The closest-to-normal-operation argv for `verb_name`: every REQUIRED
     option filled (plus `--agent` even where the CLI itself does not
@@ -685,14 +700,22 @@ def build_argv(verb_name, subparser, project_dir):
     verb's OWN logic), `--project-dir` pointed at the fixture, and every
     positional in its declared order. Boolean flags are NEVER forced on --
     left at their argparse default, which is the normal/unadorned
-    invocation of the verb."""
+    invocation of the verb.
+
+    An `argparse.REMAINDER` positional (a passthrough such as `-- ARGS`) is
+    optional by construction and is left EMPTY: a placeholder in that slot is
+    an argument the verb never asked for, and a verb that rightly refuses it
+    as a usage error would be counted bare because of this builder, not
+    because of the verb."""
     argv = [verb_name]
     positionals = []
     for action in subparser._actions:
         if isinstance(action, argparse._HelpAction):
             continue
-        if not action.option_strings:
+        if _takes_placeholder_positional(action):
             positionals.append(_dummy_value_for(action))
+            continue
+        if not action.option_strings:
             continue
         if isinstance(action, _BOOLEAN_ACTION_TYPES):
             continue
@@ -901,3 +924,66 @@ _QUEUE_TABLE_ROWS = (
     "| [QF-CENSUS-001](./QF-CENSUS-001.md) | first queued item | 5 | — |\n"
     "| [QF-CENSUS-002](./QF-CENSUS-002.md) | second queued item | 6 | 001 |\n"
 )
+
+
+class _QueueFileStubServer:
+    """A real HTTP server accepting the ONE full-replace POST `queue-file`
+    makes, recording every request with its method, path and decoded body —
+    so "the client sent the parsed queue to the queue endpoint" is measured
+    across a genuine socket from the genuine subprocess, not inferred from the
+    envelope the same client printed."""
+
+    def __init__(self):
+        self.requests = []
+        stub = self
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"
+
+            def _answer(self, status, body):
+                encoded = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(encoded)))
+                self.end_headers()
+                self.wfile.write(encoded)
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b""
+                try:
+                    body = json.loads(raw.decode() or "null")
+                except ValueError:
+                    body = None
+                stub.requests.append(("POST", self.path, body))
+                if self.path.endswith("/queue"):
+                    self._answer(200, {"ok": True, "unknownDependencies": []})
+                else:
+                    self._answer(404, {"ok": False,
+                                       "error": f"no stub for {self.path}"})
+
+            def do_GET(self):
+                stub.requests.append(("GET", self.path, None))
+                self._answer(404, {"ok": False,
+                                   "error": f"no stub for {self.path}"})
+
+            def log_message(self, *args):
+                pass
+
+        self._httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                                      _Handler)
+        self.base_url = f"http://127.0.0.1:{self._httpd.server_address[1]}"
+        self._thread = threading.Thread(target=self._httpd.serve_forever,
+                                        daemon=True)
+        self._thread.start()
+
+    def env(self):
+        """A blanked orchestrator env so an ambient session cannot colour the
+        `context` block. The BOARD travels as `drive_verb(..., board=…)`,
+        declared in the drive's own project file."""
+        return {"WORKFLOW_ROLE": "", "WORKFLOW_WAVE": ""}
+
+    def close(self):
+        self._httpd.shutdown()
+        self._httpd.server_close()
+        self._thread.join(timeout=5)
