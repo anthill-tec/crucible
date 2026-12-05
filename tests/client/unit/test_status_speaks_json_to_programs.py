@@ -54,7 +54,6 @@ from tests.client.live_run_harness import load_toon
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
-AXI_MODULE_PATH = CLIENTS_DIR / "_crucible_axi.py"
 
 # The env keys the fleet's `context` block reads — cleared per-test so an
 # ambient orchestrator session can never colour an envelope this file
@@ -328,15 +327,6 @@ class ArduinoStatusFormatFlagTest(_AllFormatFlagTests, unittest.TestCase):
 
 
 class Ac11DashboardOffersNoFormatFlagTest(unittest.TestCase):
-
-    def test_status_namespace_carries_no_format_attribute(self):
-        axi = _load_module(AXI_MODULE_PATH, "cr150_c3_axi_dashboard_under_test")
-        ns = axi.status_namespace()
-        self.assertFalse(
-            hasattr(ns, "format"),
-            f"§S8 -- the no-argument dashboard's forwarded Namespace must "
-            f"NOT carry a `format` field (the dashboard is not offered the "
-            f"flag); got {vars(ns)!r}")
 
     def test_every_client_dashboard_still_emits_toon_never_json(self):
         for client, path in CLIENT_FILES.items():

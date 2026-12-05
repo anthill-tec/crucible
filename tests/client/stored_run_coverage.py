@@ -86,9 +86,6 @@ TWELVE_FILES = LEAST_COVERED + BEYOND_THE_TEN
 FILE_COUNT = len(TWELVE_FILES)
 COVERAGE_ROOT = "/work/project"
 
-#: The block's keys, in order, for a run with a functions axis and files.
-BLOCK_KEYS = ["lines", "functions", "event", "fileCount", "moreFiles", "files"]
-
 SUITES_EVENT_WITH_FILES = {
     **SUITES_TEST_EVENT, "id": EVENT_WITH_FILES,
     "coverage": copy.deepcopy(KEPT_COVERAGE), "coverageFileCount": FILE_COUNT,
