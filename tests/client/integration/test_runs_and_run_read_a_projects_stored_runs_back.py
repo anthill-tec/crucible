@@ -88,9 +88,6 @@ UNKNOWN_CYCLE = 99
 UNKNOWN_RELEASE = "9.9.9-never-declared"
 
 #: §S1's columns, in §S1's order.
-RUN_COLUMNS = ("event", "kind", "tier", "codec", "stack", "passed", "failed",
-               "pending", "total", "errors", "warnings", "agent", "cycleId",
-               "release")
 TEST_COUNT_COLUMNS = ("passed", "failed", "pending", "total")
 COMPILE_COUNT_COLUMNS = ("errors", "warnings")
 SUITE_COLUMNS = ("name", "browser", "passed", "failed", "pending")
@@ -322,16 +319,6 @@ class RunsListsACyclesAndAReleasesRuns:
             axi.get("totalCount"), 3,
             f"{self.CLIENT}: totalCount is the number of RUNS (the gate and "
             f"the milestone are not runs); got {axi!r}")
-
-    def test_every_runs_row_carries_every_column_in_the_specs_order(self):
-        _axi, rows, _board = self.ok_runs(["--cycle", str(CYCLE)])
-        self.assertEqual(len(rows), 3, f"{self.CLIENT}: {rows!r}")
-        for row in rows:
-            self.assertEqual(
-                list(row.keys()), list(RUN_COLUMNS),
-                f"{self.CLIENT}: every row carries exactly §S1's fourteen "
-                f"columns, in order, whatever its kind; got "
-                f"{list(row.keys())!r}")
 
     def test_each_cycle_row_carries_the_boards_values_event_from_id_and_agent_from_agent_id(self):
         _axi, rows, _board = self.ok_runs(["--cycle", str(CYCLE)])

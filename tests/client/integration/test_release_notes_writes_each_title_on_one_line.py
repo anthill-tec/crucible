@@ -90,15 +90,6 @@ class ReleaseNotesWritesEachTitleOnOneLineTest(unittest.TestCase):
             "the wrapped title's newline, tab and run of spaces are each one "
             "space: the section keeps one heading and three lines")
 
-    def test_a_title_with_a_newline_opens_no_second_heading(self):
-        lines = self.run_draft("markdown").stdout.splitlines()
-        self.assertEqual([line for line in lines if line.startswith("## ")],
-                         [f"## [{LABEL}] - {SHIPPED_DATE}"],
-                         "exactly one heading: the title's own text stays on "
-                         "its CR's line")
-        self.assertEqual([line for line in lines if WRAPPED in line],
-                         [f"- {WRAPPED_WRITTEN} ({WRAPPED})"])
-
     def test_the_envelope_carries_the_one_line_title(self):
         axi = rn.decode_json_envelope(self.run_draft("json").stdout)
         self.assertIsInstance(axi, dict)

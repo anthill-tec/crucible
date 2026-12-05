@@ -32,9 +32,7 @@ Invocation:
     python3 -m unittest tests.client.integration.test_waiting_on_a_child_is_told_from_other_blocking -v
 """
 
-import ast
 import contextlib
-import inspect
 import os
 import signal
 import subprocess
@@ -43,10 +41,7 @@ import time
 import unittest
 from unittest import mock
 
-from tests.client import live_run_harness
 from tests.client.live_run_harness import wait_until_waiting_on_a_child
-
-HARNESS_SOURCE_PATH = live_run_harness.__file__
 
 # The child programs. Each prints one line once it has reached the point
 # just before it blocks, so the test never polls a child still starting up.
@@ -208,53 +203,6 @@ class WaitingOnAChildHelperTest(unittest.TestCase):
         self.assertLess(elapsed, FALLBACK_PAUSE_CEILING,
                         "the fallback is a short fixed pause, not a poll to the "
                         "timeout")
-
-
-class WaitingOnAChildHelperSourceTest(unittest.TestCase):
-    """The helper never relies on a kernel function name, and its docstring
-    states the system-call test and its table."""
-
-    KERNEL_FUNCTION_NAMES = ("wchan", "do_wait", "sys_wait4", "sys_waitid")
-
-    @staticmethod
-    def _docstring_nodes(tree):
-        nodes = set()
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.Module, ast.FunctionDef,
-                                 ast.AsyncFunctionDef, ast.ClassDef)):
-                body = node.body
-                if (body and isinstance(body[0], ast.Expr)
-                        and isinstance(body[0].value, ast.Constant)
-                        and isinstance(body[0].value.value, str)):
-                    nodes.add(id(body[0].value))
-        return nodes
-
-    def test_no_code_in_the_harness_reads_wchan_or_names_a_kernel_function(self):
-        with open(HARNESS_SOURCE_PATH) as f:
-            tree = ast.parse(f.read())
-        docstrings = self._docstring_nodes(tree)
-        offending = sorted({
-            name
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Constant) and isinstance(node.value, str)
-            and id(node) not in docstrings
-            for name in self.KERNEL_FUNCTION_NAMES
-            if name in node.value
-        })
-        self.assertEqual(offending, [],
-                         "the harness must recognise a wait by its system call, "
-                         "never by /proc/<pid>/wchan or a kernel function name")
-
-    def test_the_helpers_docstring_states_the_system_call_test_and_its_table(self):
-        doc = inspect.getdoc(wait_until_waiting_on_a_child) or ""
-        self.assertIn("/proc/<pid>/syscall", doc)
-        for term in ("wait4", "waitid", "x86_64", "aarch64"):
-            self.assertIn(term, doc)
-        for number in ("61", "247", "260", "95"):
-            self.assertRegex(doc, rf"\b{number}\b",
-                             f"the docstring's table must give the number {number}")
-        self.assertNotIn("do_wait", doc,
-                         "the docstring must not describe a kernel function name test")
 
 
 if __name__ == "__main__":

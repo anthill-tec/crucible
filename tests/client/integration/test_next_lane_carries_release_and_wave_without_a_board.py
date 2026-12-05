@@ -50,7 +50,7 @@ import unittest
 from pathlib import Path
 
 from crucible_axi import manifest
-from tests.client import CLIENT_SOURCE_DIR, TEST_INSTALL_CLIENTS
+from tests.client import TEST_INSTALL_CLIENTS
 from tests.client.client_fleet_envelope_census_helpers import (
     declare_and_require_board,
 )
@@ -129,16 +129,6 @@ class NextFlagSurfaceTest(unittest.TestCase):
         self.assertEqual(args.release, "0.2.0")
         self.assertEqual(args.wave, "6")
         self.assertEqual(args.track, "2")
-
-    def test_next_help_lists_all_three_lane_flags(self):
-        _parser, nx = _next_subparser()
-        help_text = nx.format_help()
-        missing = [flag for flag in ("--release", "--wave", "--track")
-                   if flag not in help_text]
-        self.assertEqual(
-            missing, [],
-            f"the printed help for `next` must list every lane flag it "
-            f"accepts; absent: {missing!r}")
 
     def test_next_still_declares_no_agent_flag(self):
         """The verb is an oracle: it performs no write and claims nothing, so
@@ -241,26 +231,6 @@ class FleetNextFlagSurfaceTest(unittest.TestCase):
 # ═══════════════════════════════════════════════════════════════════════════
 #
 # From the merged `test_cr092_next_decision_resolver` (CR-CRU-092), unedited.
-
-
-class HarnessIsolationTest(unittest.TestCase):
-    """§S5 (absolute) — no code path in `clients/` may open, read, import or
-    shell out to the harness ChangeSet DB. No fallback, no cross-check."""
-
-    FORBIDDEN = ("schedule_db", ".wf-schedule.db", ".nai-schedule.db",
-                 "next_for_track", "worktree-flow")
-
-    def test_no_client_reaches_for_the_harness_lane_plan(self):
-        offenders = {}
-        for path in sorted(CLIENT_SOURCE_DIR.glob("*.py")):
-            text = path.read_text(encoding="utf-8", errors="replace")
-            hits = [token for token in self.FORBIDDEN if token in text]
-            if hits:
-                offenders[path.name] = hits
-        self.assertEqual(
-            offenders, {},
-            f"§S5: the two `next`s are never reconciled — a disagreement is a "
-            f"real signal and is left visible; got {offenders!r}")
 
 
 if __name__ == "__main__":

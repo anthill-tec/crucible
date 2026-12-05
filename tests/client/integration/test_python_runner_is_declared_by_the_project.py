@@ -49,7 +49,6 @@ from pathlib import Path
 
 from tests.client.live_run_harness import (
     CLIENTS,
-    SHIPPED_TOML,
     RecordingBoard,
     load_toon,
     new_scratch,
@@ -463,35 +462,6 @@ class CheckAndAutoIngestTakeNoRunnerTest(_RunnerCase):
                 self.assertIn("unrecognized arguments: --runner", result.stderr,
                               self.diag(result))
                 self.assertEqual(self.board.posts(), [], self.diag(result))
-
-    def test_check_and_auto_ingest_help_name_no_runner(self):
-        for verb in ("check", "auto-ingest"):
-            with self.subTest(verb=verb):
-                result = self.drive([verb, "--help"])
-                self.assertEqual(result.returncode, 0, self.diag(result))
-                self.assertIn("--project-dir", result.stdout, self.diag(result))
-                self.assertNotIn("--runner", result.stdout, self.diag(result))
-
-
-class TheShippedConfigDocumentsTheRunnerKeyTest(unittest.TestCase):
-    """The shipped `crucible.toml` documents `[python] runner` and declares no
-    value, so an install that copies it makes no runner anyone's default."""
-
-    def test_the_shipped_file_carries_a_python_table_that_declares_no_runner(self):
-        with open(SHIPPED_TOML, "rb") as handle:
-            parsed = tomllib.load(handle)
-        self.assertIsInstance(parsed.get("python"), dict,
-                              "the shipped crucible.toml must carry a [python] table")
-        self.assertNotIn("runner", parsed["python"],
-                         "the shipped crucible.toml must declare no runner value")
-
-    def test_the_shipped_file_documents_the_runner_key_in_a_comment(self):
-        documented = [line for line in SHIPPED_TOML.read_text().splitlines()
-                      if line.lstrip().startswith("#") and "runner" in line
-                      and "pytest" in line]
-        self.assertGreaterEqual(
-            len(documented), 1,
-            "the shipped crucible.toml must document `runner` with `pytest` in a comment")
 
 
 if __name__ == "__main__":

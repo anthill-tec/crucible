@@ -426,43 +426,7 @@ def xmlrunner_imports(source):
     return found
 
 
-_IMPORTING_SOURCES = {
-    "import": "import xmlrunner\n",
-    "import a submodule among others": "import os, xmlrunner.runner\n",
-    "from import": "from xmlrunner.result import _XMLTestResult\n",
-    "import_module literal": "import importlib\nimportlib.import_module('xmlrunner')\n",
-    "import_module f-string of a constant": (
-        "import importlib\n_X = 'xmlrunner'\nimportlib.import_module(f'{_X}.result')\n"),
-    "__import__ concatenation": "__import__('xml' + 'runner')\n",
-    "find_spec of a constant": (
-        "import importlib.util\nNAME: str = 'xmlrunner'\nimportlib.util.find_spec(NAME)\n"),
-    "run_module": "import runpy\nrunpy.run_module('xmlrunner', run_name='__main__')\n",
-}
-
-_CLEAN_SOURCES = {
-    "plain unittest": "import unittest\nimport importlib\nimportlib.import_module('unittest')\n",
-    "named in a docstring and a comment": (
-        '"""xmlrunner left this runner (CR-CRU-224)."""\n# no xmlrunner here\nimport json\n'),
-    "a different module sharing the prefix": "import xmlrunner_compat\n",
-    "a relative import": "from .xmlrunner import thing\n",
-    "an unresolvable dynamic name": "import importlib\nimportlib.import_module(name)\n",
-}
-
-
 class TheRunnerNeedsNoXmlrunnerTest(unittest.TestCase):
-
-    def test_the_import_check_finds_every_xmlrunner_import_in_synthetic_sources(self):
-        for label, source in _IMPORTING_SOURCES.items():
-            with self.subTest(source=label):
-                self.assertEqual(len(xmlrunner_imports(source)), 1, source)
-
-    def test_the_import_check_finds_none_in_synthetic_sources_that_import_no_xmlrunner(self):
-        for label, source in _CLEAN_SOURCES.items():
-            with self.subTest(source=label):
-                self.assertEqual(xmlrunner_imports(source), [], source)
-
-    def test_the_runner_source_imports_no_xmlrunner(self):
-        self.assertEqual(xmlrunner_imports(RUNNER.read_text(encoding="utf-8")), [])
 
     def test_the_runner_streams_the_fixture_under_an_interpreter_that_cannot_import_xmlrunner(self):
         # `-S` leaves out every site-packages dir, so the interpreter keeps

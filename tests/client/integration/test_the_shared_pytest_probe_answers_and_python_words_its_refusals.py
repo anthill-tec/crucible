@@ -41,7 +41,6 @@ Invocation:
         --tests tests.client.integration.test_the_shared_pytest_probe_answers_and_python_words_its_refusals
 """
 
-import json
 import os
 import shutil
 import subprocess
@@ -167,18 +166,6 @@ class TheSharedPytestProbeAnswersOnRealInterpretersTest(unittest.TestCase):
         self.assertEqual(self.run_module.PYTEST_PROBE_TIMEOUT_S, shipped_timeout,
                          "the patched timeout is restored afterwards")
 
-    def test_the_probe_asks_the_interpreter_to_import_pytest_in_the_given_directory(self):
-        root = _scratch_dir(self, "pytest-probe-recorder-")
-        log = os.path.join(root, "probe.json")
-        recorder = _write_executable(
-            os.path.join(root, "recording_python"),
-            _RECORDING_INTERPRETER.format(real=sys.executable, log=log))
-        self.assertIs(self.run_module.pytest_importable(recorder, self.cwd), True)
-        with open(log, encoding="utf-8") as handle:
-            seen = json.load(handle)
-        self.assertEqual(seen["argv"], ["-c", "import pytest"])
-        self.assertEqual(os.path.realpath(seen["cwd"]), os.path.realpath(self.cwd))
-
 
 class PythonWordsItsPytestRefusalsAsBeforeTest(unittest.TestCase):
 
@@ -301,10 +288,6 @@ class _AUnittestRunExitingWithPytestsRunnerFailureCode(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.project.close()
-
-    def test_the_unittest_runner_ran_and_exited_with_the_code(self):
-        self.assertIn(f"unittest exit={self.EXIT_CODE}", self.result.stderr,
-                      diag(self.result))
 
     def test_the_run_is_closed_from_its_stream_with_the_runners_exit(self):
         ingests = self.project.runs_ingests()

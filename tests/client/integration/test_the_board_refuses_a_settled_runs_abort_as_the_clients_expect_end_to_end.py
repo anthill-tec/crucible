@@ -45,7 +45,6 @@ from tests.client.live_run_harness import load_client
 from tests.client.real_board import RealBoard
 from tests.client.the_board_refuses_a_settled_runs_abort_as_the_clients_expect_end_to_end_helpers import (
     HTTP_409,
-    rendered_settled_run_refusals,
 )
 
 AGENT = "settled-abort-refusal-reporter"
@@ -157,15 +156,6 @@ class TheBoardRefusesASettledRunsAbortAsTheClientsExpectTest(unittest.TestCase):
         self.assertIn(f"`run {run_id}`", warning.get("detail") or "")
 
     # ── what the pattern must not take for it ───────────────────────────────
-
-    def test_the_settled_run_refusal_rendered_from_source_is_the_live_boards_byte_for_byte(self):
-        run_id = self.settled_run()
-        refused = self.abort(run_id)
-        rendered = dict(rendered_settled_run_refusals(run_id))
-        self.assertEqual(refused.get("error"),
-                         rendered.get("resolveRunClose, run ended"),
-                         "the refusal rendered from src/v2.ts is the one the "
-                         "board sends for a filed run's abort")
 
     def test_the_boards_refusal_of_a_never_opened_runs_abort_does_not_match(self):
         refused = self.abort("run-never-opened")

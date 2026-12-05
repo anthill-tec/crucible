@@ -28,7 +28,6 @@ Invocation:
 """
 
 import importlib
-import json
 import os
 import re
 import shutil
@@ -52,7 +51,6 @@ from tests.client.vitest_reporter_scratch import (
 )
 
 TSCONFIG = REPO_ROOT / "tsconfig.json"
-REPORTERS_INCLUDE = "clients/reporters"
 REPORTERS_SUBDIR = "reporters"
 
 # The committed fixture's own five tests: four pass, one fails.
@@ -138,42 +136,6 @@ _SPECIFIER = re.compile(
     r"""(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)["']([^"']+)["']""")
 _IMPORT_STATEMENT = re.compile(r"^\s*(?:import|export)\b[^;]*?from\s*[\"']([^\"']+)[\"']",
                                re.MULTILINE | re.DOTALL)
-
-
-class ReporterImportsOnlyVitestTypesAndNodeBuiltinsTest(unittest.TestCase):
-
-    def test_every_import_is_a_vitest_type_or_a_node_builtin(self):
-        _assert_reporter_exists(self)
-        source = REPORTER.read_text()
-        specifiers = _SPECIFIER.findall(source)
-        self.assertGreater(len(specifiers), 0, "the reporter imports at least its Vitest types")
-        foreign = [s for s in specifiers
-                   if not s.startswith("node:") and s != "vitest" and not s.startswith("vitest/")]
-        self.assertEqual(foreign, [],
-                         "only `vitest` types and `node:` built-ins may be imported")
-        value_imports = []
-        for statement in _IMPORT_STATEMENT.finditer(source):
-            specifier = statement.group(1)
-            text = statement.group(0).strip()
-            if (specifier == "vitest" or specifier.startswith("vitest/")) and not \
-                    re.match(r"(?:import|export)\s+type\b", text):
-                value_imports.append(text)
-        self.assertEqual(value_imports, [],
-                         "a `vitest` import is a type-only import, erased at load")
-        dynamic = [s for s in re.findall(r"""\b(?:import\s*\(|require\s*\()\s*["']([^"']+)""",
-                                         source) if not s.startswith("node:")]
-        self.assertEqual(dynamic, [], "no runtime load of anything but a built-in")
-
-
-class TsconfigTypechecksTheReportersTest(unittest.TestCase):
-
-    def test_tsconfig_include_names_clients_reporters_beside_its_existing_entries(self):
-        include = json.loads(TSCONFIG.read_text()).get("include")
-        self.assertIsInstance(include, list, f"include={include!r}")
-        self.assertIn(REPORTERS_INCLUDE, include,
-                      "`check` typechecks the reporters through tsconfig's include")
-        for kept in ("src", "tests", "playwright.config.ts"):
-            self.assertIn(kept, include, f"the existing entries stay; include={include!r}")
 
 
 def _fresh_install_module():

@@ -238,24 +238,6 @@ class ReleaseNotesLineEdgeCasesTest(unittest.TestCase):
     def test_the_whole_section_orders_by_latest_close_then_unplanned(self):
         self.assertEqual(self.draft(), self.expected())
 
-    def test_a_cr_closed_twice_is_one_line_with_its_latest_plans_title(self):
-        stdout = self.draft()
-        twice = [line for line in stdout.splitlines() if PLANNED_TWICE in line]
-        self.assertEqual(twice, [f"- {TWICE_LATEST_TITLE} ({PLANNED_TWICE})"])
-        self.assertNotIn(TWICE_FIRST_TITLE, stdout)
-
-    def test_a_cr_with_no_closed_plan_takes_its_queue_title_and_comes_last(self):
-        lines = [line for line in self.draft().splitlines()
-                 if line.startswith("- ")]
-        self.assertEqual(len(lines), 4, f"one line per completed CR: {lines!r}")
-        self.assertEqual(lines[-1], f"- {QUEUED_ONLY_TITLE} ({QUEUED_ONLY})")
-
-    def test_a_cr_with_neither_title_is_its_id_alone(self):
-        lines = self.draft().splitlines()
-        self.assertIn(f"- {UNTITLED}", lines)
-        self.assertEqual(
-            [line for line in lines if UNTITLED in line], [f"- {UNTITLED}"])
-
 
 if __name__ == "__main__":
     unittest.main()

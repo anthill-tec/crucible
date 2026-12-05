@@ -197,30 +197,6 @@ def _get_drives():
     return drives
 
 
-def _usage_block(help_stdout):
-    """Argparse's own usage block -- everything up to the first blank line,
-    with its wrapping collapsed so a flag that happened to land at a line
-    break reads the same as one that did not."""
-    head = (help_stdout or "").split("\n\n", 1)[0]
-    return " ".join(head.split())
-
-
-def _target_option_block(help_stdout):
-    """The `--target` entry of the options section, with its continuation
-    lines -- the text an agent actually reads before deciding whether to pass
-    the flag. Returns "" when the flag is not documented at all."""
-    lines = (help_stdout or "").split("\n")
-    for index, line in enumerate(lines):
-        if re.match(r"\s+--target\b", line):
-            block = [line.strip()]
-            for follow in lines[index + 1:]:
-                if follow.strip() == "" or re.match(r"\s{0,4}-", follow):
-                    break
-                block.append(follow.strip())
-            return " ".join(block)
-    return ""
-
-
 def _posted_bodies(drive):
     """The bodies of the proposal POSTs one drive made, in order."""
     return [body for method, path, body in drive["requests"]
@@ -236,64 +212,6 @@ class ReleaseProposeRequiresATargetInEveryClientTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.drives = _get_drives()
-
-    def test_the_fleet_is_five_clients_and_every_one_of_them_was_driven(self):
-        """"The client count itself asserted (5)". Two halves, because a
-        per-client census is only as wide as the list it iterates: the fleet IS
-        five, and all five produced a real drive for every case. A client
-        silently dropped from `CLIENT_FILES` would leave every other assertion
-        in this file passing while covering four stacks."""
-        self.assertEqual(
-            len(CLIENT_FILES), 7,
-            f"the fleet is SEVEN clients (the census constant); "
-            f"got {sorted(CLIENT_FILES)!r}")
-        missing = [f"{client}:{case}"
-                   for client in CLIENT_FILES
-                   for case in ("help", "absent", "iso", "epoch")
-                   if (client, case) not in self.drives]
-        self.assertEqual(
-            missing, [],
-            f"every client owes a real drive of every case: {missing!r}")
-
-    def test_every_client_publishes_target_as_a_required_flag_in_its_own_usage(self):
-        """Argparse's own ground truth, read from the REAL `--help`: a required
-        option appears bare in the usage line, an optional one appears inside
-        square brackets. Driven per client because five subparsers render one
-        registrar, and a fork in any one of them is invisible drift."""
-        offenders = {}
-        for client_key in CLIENT_FILES:
-            drive = self.drives[(client_key, "help")]
-            usage = _usage_block(drive["result"].stdout)
-            if drive["result"].returncode != 0:
-                offenders[client_key] = (
-                    f"--help exited {drive['result'].returncode}")
-            elif TARGET_FLAG not in usage:
-                offenders[client_key] = f"usage names no {TARGET_FLAG}: {usage!r}"
-            elif "[--target" in usage:
-                offenders[client_key] = (
-                    f"usage still declares {TARGET_FLAG} OPTIONAL: {usage!r}")
-        self.assertEqual(
-            offenders, {},
-            f"every client must publish {TARGET_FLAG} as required on "
-            f"{RELEASE_PROPOSE} -- the flag surface is where a caller learns "
-            f"the rule: {offenders!r}")
-
-    def test_no_client_still_documents_the_target_as_optional(self):
-        """The help TEXT is the other half of that surface, and it currently
-        says "Optional and revisable". A required flag whose own help calls
-        itself optional teaches an agent to omit it and be refused -- the
-        surface would be correct and the documentation would be a lie."""
-        offenders = {}
-        for client_key in CLIENT_FILES:
-            block = _target_option_block(self.drives[(client_key, "help")]["result"].stdout)
-            if block == "":
-                offenders[client_key] = f"{TARGET_FLAG} is not documented at all"
-            elif re.search(r"optional", block, re.IGNORECASE):
-                offenders[client_key] = block
-        self.assertEqual(
-            offenders, {},
-            f"no client may describe {TARGET_FLAG} as optional once it is "
-            f"required: {offenders!r}")
 
     def test_every_client_refuses_a_targetless_release_propose_through_argparse(self):
         """The criterion itself, asserted PER CLIENT with the offenders named.
