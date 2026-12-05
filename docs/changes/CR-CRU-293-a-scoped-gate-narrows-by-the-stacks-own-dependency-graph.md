@@ -67,7 +67,10 @@ The units, per stack:
 - **rust:** the crates owning the changed paths, and their reverse dependencies (`rdeps`), added to the suite's
   filterset;
 - **Maven:** the modules owning the changed paths, with `-am -amd`. The modules they depend on are built and tested too, so the reactor builds offline. This over-selects upstream modules but never misses a dependent. *(Amended during cycle 1161, 2026-12-05, user ruling.)*
+  *Amended after VERIFY (2026-12-05, user ruling):* the client computes the closure from the reactor graph it reads. It runs `-pl <changed modules ∪ their transitive dependents> -am`, without `-amd`, so every module in the closure has all its upstream modules built, and none is built against a stale published copy.
 - **go:** the packages owning the changed paths, and the packages that import them.
+  A go package is the files of exactly one directory. A changed path maps to the package whose directory is the path's own directory, or holds it under `testdata/`. `go.mod` and `go.sum` are never placed, even when the module root is a package. Any other file in a package's own directory maps to that package. *(Orchestrator's ruling during cycle 1162, recorded after VERIFY.)*
+- **A rust workspace whose root is also a package:** the root crate holds only its own sources: `src/`, `tests/`, `benches/`, `examples/` and `build.rs`. The root `Cargo.toml`, `Cargo.lock`, `.cargo/`, toolchain files, READMEs and CI files are unplaced. *(Amended after VERIFY, 2026-12-05.)*
 
 **When the graph cannot place a path:** a changed path that belongs to no crate, module or package forces the full
 gate, unless `ignore` matches it (R2). Examples are a workspace manifest, `Cargo.lock`, the root `pom.xml`, `go.mod`
@@ -84,7 +87,7 @@ declares `[gate.scope] base`. *(Amended during GREEN, 2026-12-05, user ruling.)*
 ### §S2 — stated, and reported on full gates
 
 - **On a scoped gate:** the envelope's and milestone's `scopeSelection` gains `units`, which maps each narrowed suite
-  to its derived units, each naming the changed paths that led to it.
+  to its derived units, each naming the changed paths that led to it. The board stores `units`, and a suite's run-whole reason (`ranWhole`), on the milestone and returns them when it is read. *(Amended after VERIFY, 2026-12-05.)*
 - **On a full gate:** a full gate's `wouldScope` (CR-CRU-292) includes the derived units.
 
 ## Acceptance criteria
@@ -97,7 +100,7 @@ declares `[gate.scope] base`. *(Amended during GREEN, 2026-12-05, user ruling.)*
   `go.mod` or `go.sum` runs the full gate.
 - **AC4 — stated:** the envelope and milestone name the derived units and their reasons, and a full gate's
   `wouldScope` carries them.
-- **AC5 — full by default:** without `--scope`, nothing changes on any of the three stacks.
+- **AC5 — full by default:** without `--scope`, nothing changes on any of the three stacks. A full gate reads the graph and states `wouldScope` only when the project declares a `[gate.scope]` table. *(Amended after VERIFY, 2026-12-05, user ruling.)*
 - **AC7 — no map needed:** on each of the three stacks, `--scope` with no `[gate.scope]` table scopes by the graph
   and is not refused. With a table, the table's suites are narrowed, and its `full` and `ignore` globs apply. A path
   the graph cannot place forces the full gate unless `ignore` matches it.
