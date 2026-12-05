@@ -1,7 +1,6 @@
-"""xmlrunner has left the python client.
-
-- the python client's help for a unittest run names no xmlrunner;
-- the unittest `subtests-uncounted` warning is gone (pytest's warning stays).
+"""xmlrunner has left the python client: the unittest `subtests-uncounted`
+warning is gone (pytest's warning stays). `_FallbackWatch` is driven in
+process; nothing is spawned.
 """
 
 import sys

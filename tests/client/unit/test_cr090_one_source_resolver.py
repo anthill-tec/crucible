@@ -25,33 +25,23 @@ comment string already occurs exactly once per file today, so the assertion
 passes with both resolvers still in place and nothing moved. The BEHAVIOURAL
 contract AC7 is reaching for is what this file encodes instead:
 
-1. `manifest.source_clients_dir()` exists and is THE resolver;
-2. BOTH consumers go through it -- proven by monkeypatching that one function
-   and observing BOTH behaviours change, which a private copy cannot do;
-3. neither `cli` nor `install` still defines a private candidate list or
-   resolver (`hasattr` on the imported modules -- behaviourally meaningful,
-   unlike a grep over source text: an attribute that is gone cannot be called);
-4. the resolution ORDER survives the move -- repo checkout first, wheel package
+1. `manifest.source_clients_dir()` exists and resolves the whole fleet;
+2. the resolution ORDER survives the move -- repo checkout first, wheel package
    data second, falling back to the checkout path so a failure names the
    location an operator expects.
 
-The two "gone" assertions and the two "routes through it" assertions are what
-makes this a real refactor gate rather than an additive one: adding
-`manifest.source_clients_dir()` while leaving either private copy wired up
-still fails here.
+UNIT: the resolver is called in process, with `os.path.isdir` patched over its
+two candidates; nothing is spawned and no directory is moved.
 
 NOT this cycle (owned elsewhere in plan 89): the `cli.main()` integration
 (AC8, C6) and the fleet stage's copy/convergence behaviour (C1/C2, already
 green in `test_cr090_fleet_stage.py`).
 
 Nothing here touches the real `~/.crucible`, the repo's own `clients/`, or the
-`[server]` stage -- `run_fleet_stage` is called directly, sourcing from and
-landing in `tempfile.mkdtemp` scratch dirs only.
+`[server]` stage.
 """
 
 import os
-import shutil
-import tempfile
 import unittest
 from unittest import mock
 
@@ -92,18 +82,6 @@ class OneSourceResolverTest(unittest.TestCase):
     """§S2/AC7 -- `manifest.source_clients_dir()` is the single resolver, and
     both `cli` and the `fleet` stage go through it."""
 
-    def setUp(self):
-        self._scratch = []
-
-    def tearDown(self):
-        for path in self._scratch:
-            shutil.rmtree(path, ignore_errors=True)
-
-    def _mkdtemp(self, suffix):
-        path = tempfile.mkdtemp(prefix="cr090-c5-", suffix=suffix)
-        self._scratch.append(path)
-        return path
-
     def _resolver(self):
         """The shared resolver, or a crisp failure naming what §S2 asks for.
 
@@ -117,11 +95,6 @@ class OneSourceResolverTest(unittest.TestCase):
             "as THE single source-clients-dir resolver; it has no such attribute, "
             "so `cli` and `install` each still resolve the fleet privately.")
         return manifest.source_clients_dir
-
-    def _patched_resolver(self, directory):
-        self._resolver()
-        return mock.patch.object(
-            manifest, "source_clients_dir", return_value=directory)
 
     # -- 1. the resolver exists and resolves ------------------------------
 
@@ -198,13 +171,6 @@ class OneSourceResolverTest(unittest.TestCase):
             f"to the source-checkout candidate {CHECKOUT_CANDIDATE!r} so the "
             f"error names where an operator expects the fleet; got {resolved!r}.")
 
-    # -- 3. the `fleet` stage sources through it ---------------------------
-
-    # -- 4. `cli` loads clients through it ---------------------------------
-
-    # -- 5. the private duplicates are GONE --------------------------------
-
-    # -- 6. the move must not invert the import edge -----------------------
 
 
 if __name__ == "__main__":
