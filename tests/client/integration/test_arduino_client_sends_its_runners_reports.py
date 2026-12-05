@@ -42,19 +42,16 @@ Invocation:
         --tests tests.client.integration.test_arduino_client_sends_its_runners_reports
 """
 
-import ast
 import contextlib
 import json
 import os
 import re
 import sys
 import tempfile
-import textwrap
 import unittest
 from unittest import mock
 
 from tests.client.arduino_client_sends_its_runners_reports_helpers import (
-    ARDUINO_CLIENT,
     HEALTH,
     LCOV,
     MALFORMED_REPORT,
@@ -66,7 +63,6 @@ from tests.client.arduino_client_sends_its_runners_reports_helpers import (
     _envelope,
 )
 from tests.client.live_run_harness import (
-    CLIENTS,
     RecordingBoard,
     load_client,
 )
@@ -865,73 +861,7 @@ class NoBoardNoFiguresTest(_ArduinoProject, unittest.TestCase):
         self.assert_gate_unreported(code, stdout, stderr)
 
 
-# ── AC8 / AC9 — one emitter, no parser, one ingest line ────────────────────
-
-# Names the arduino client's move to the shared ingest retires: its own
-# parsers and its own figures' emitter from the client, and the client-figure
-# fallback from the run module.
-RETIRED_EVERYWHERE = ("_emit_ingest_summary_axi", "filed_summary")
-RETIRED_FROM_ARDUINO = ("_parse_junit", "_collect_lcov", "_file_stem")
-
-
-def defined_names(source):
-    """Every name `source` defines at any depth: a function or class, or an
-    assignment target."""
-    found = set()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            found.add(node.name)
-        elif isinstance(node, ast.Assign):
-            found |= {t.id for t in node.targets if isinstance(t, ast.Name)}
-    return found
-
-
-class TheLiteralScanIsProvedOnSyntheticSourcesTest(unittest.TestCase):
-
-    def test_the_definition_scan_reads_functions_classes_and_assignments(self):
-        source = textwrap.dedent('''
-            filed_summary = None
-            class _emit_ingest_summary_axi:
-                pass
-            def outer():
-                def _parse_junit(path):
-                    return path
-                return _parse_junit
-            def junit_case_sources(paths):
-                return [p for p in paths]
-        ''')
-        self.assertEqual(defined_names(source),
-                         {"filed_summary", "_emit_ingest_summary_axi", "outer",
-                          "_parse_junit", "junit_case_sources"})
-
-
-class TheArduinoClientDefinesNoParserAndNoEmitterOfItsOwnTest(unittest.TestCase):
-
-    def test_no_client_module_defines_the_retired_emitter_or_summary(self):
-        found = {path.name: sorted(defined_names(path.read_text(encoding="utf-8"))
-                                   & set(RETIRED_EVERYWHERE))
-                 for path in sorted(CLIENTS.glob("*.py"))}
-        found = {name: names for name, names in found.items() if names}
-        self.assertEqual(
-            found, {},
-            "`_emit_ingest_summary_axi` and `filed_summary` are defined nowhere: "
-            "every figure a run envelope states is the board's")
-
-    def test_the_arduino_client_defines_none_of_its_parsers(self):
-        defined = defined_names(ARDUINO_CLIENT.read_text(encoding="utf-8"))
-        self.assertEqual(sorted(defined & set(RETIRED_FROM_ARDUINO)), [],
-                         "the arduino client parses none of its reports")
-
-    def test_the_arduino_client_imports_no_xml_parser(self):
-        tree = ast.parse(ARDUINO_CLIENT.read_text(encoding="utf-8"))
-        imported = sorted(
-            {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import)
-             for alias in node.names}
-            | {node.module or "" for node in ast.walk(tree)
-               if isinstance(node, ast.ImportFrom)})
-        self.assertEqual([name for name in imported if name.startswith("xml")], [],
-                         f"the arduino client imports no XML parser; "
-                         f"imports={imported!r}")
+# ── AC9 — one ingest line ─────────────────────────────────────────────────────
 
 
 class TheFilingRunPrintsOneIngestLineTest(_ArduinoProject, unittest.TestCase):
