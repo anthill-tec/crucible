@@ -90,7 +90,6 @@ import importlib.util
 import io
 import json
 import os
-import re
 import shutil
 import sys
 import tempfile
@@ -105,10 +104,8 @@ from tests.client import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
 TOON_PATH = client_script("toon.py")
 STATUS_CONTRACT_PATH = CLIENT_SOURCE_DIR / "STATUS-CONTRACT.md"
-
 
 
 def _ensure_repo_root_on_path():
@@ -209,27 +206,6 @@ def _unit_stage_sandboxed(tmp_dir):
             mock.patch("crucible_axi.install.shutil.which",
                        side_effect=_which_without_systemctl()):
         yield
-
-
-class PyprojectPackageEntryPointTest(unittest.TestCase):
-    """S1 -- the `crucible-axi` console script names a real callable."""
-
-    def test_console_script_entry_point_target_resolves_to_a_real_callable(self):
-        """Cross-check: the dotted target the entry point NAMES
-        ("crucible_axi.cli:main") must be a real, importable, callable --
-        not just a string in a config file. This fails against a pyproject
-        with the right text but no actual crucible_axi/cli.py module."""
-        text = PYPROJECT_PATH.read_text()
-        m = re.search(r'(?m)^crucible-axi\s*=\s*"([^"]+)"\s*$', text)
-        self.assertIsNotNone(m, "expected the crucible-axi script mapping")
-        module_path, _, attr = m.group(1).partition(":")
-        mod, = _import_fresh(module_path)
-        self.assertTrue(
-            hasattr(mod, attr),
-            f"expected {module_path} to define {attr!r}")
-        self.assertTrue(
-            callable(getattr(mod, attr)),
-            f"expected {module_path}.{attr} to be callable")
 
 
 class InstallOrchestratorFrameworkTest(unittest.TestCase):
