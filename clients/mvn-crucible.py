@@ -220,6 +220,11 @@ def _common_mvn_flags(args):
         flags += ["-pl", module]
         if getattr(args, "also_make", False):
             flags += ["-am"]
+    # A scoped gate's suite run: the modules its change placed, the modules
+    # they depend on (so the reactor builds offline) and their dependents.
+    narrowed = getattr(args, "narrowed_modules", None)
+    if narrowed:
+        flags += ["-pl", ",".join(narrowed), "-am", "-amd"]
     if getattr(args, "update_snapshots", False):
         flags += ["-U"]
     if getattr(args, "native", False):
@@ -1029,6 +1034,9 @@ def _tier_run(args, goals, label, kinds, project_dir, identity,
     # directory, so this check decides freshness, and a run without `clean`
     # (`--failsafe-only`) follows a packaging step, not a test run in that
     # same second.
+    # A narrowed reactor cleans only the modules it builds, so a report left
+    # in another module's `target` by an earlier build is not this run's.
+    fresh_only = fresh_only or bool(getattr(args, "narrowed_modules", None))
     since = int(time.time()) if fresh_only else None
     # CR-CRU-111 §S4/AC6b — the ONE child this verb spawns, bracketed: a `unit`
     # run that spends its wall clock waiting is measured here and says so in its
@@ -1192,7 +1200,16 @@ def _selection_is_empty(result, paths):
 def _refuse_empty_selection(label, kinds, args, project_dir, run_id, warnings):
     """An empty selection's answer: the run this verb opened (if any) aborted,
     and ONE `ok: false` envelope carrying `tier-selection-empty`. Nothing is
-    filed and maven is not run again. Returns the exit, 1."""
+    filed and maven is not run again. Returns the exit, 1.
+
+    A scoped gate's narrowed suite run is not refused: its run is aborted and
+    `_NarrowedSelectionEmpty` raised, so the gate runs that suite whole."""
+    if getattr(args, "narrowed_modules", None):
+        if run_id:
+            _axi().abort_run(_post, _project_key(project_dir), args.agent,
+                             run_id, f"the narrowed {label} selection ran no "
+                                     f"test; the suite runs whole")
+        raise _NarrowedSelectionEmpty(label)
     refusal = _empty_selection_refusal(label, kinds, getattr(args, "test", None),
                                        _read_declared_profile(args, label))
     closing = []
@@ -2149,7 +2166,10 @@ def cmd_pre_merge_gate(args):
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
-        project_dir=lambda: _resolve_project_dir(args.project_dir))
+        project_dir=lambda: _resolve_project_dir(args.project_dir),
+        # The reactor's modules scope a `--scope` gate, with or without a map.
+        graph=lambda: _maven_reactor_graph(_resolve_maven_dir(
+            args.maven_dir, _resolve_project_dir(args.project_dir))))
     project_dir = _resolve_project_dir(args.project_dir)
     # An unattributed gate is refused before its first step brings the stack up.
     _axi().refuse_unattributed_run(
@@ -2215,8 +2235,7 @@ def cmd_pre_merge_gate(args):
             # A profile a gate scoped by its change selected runs on its own,
             # as its tier verb runs it: `mvn clean test|verify -P<profile>`,
             # filed under its tier, without coverage.
-            run_suite=lambda suite: _run_declared_profile(
-                _gate_suite_args(args), suite.tier, suite.target),
+            run_suite=lambda suite: _run_gate_suite(args, suite),
             context=_axi_context(project_dir, agent_id=args.agent),
             crucible_url=_base_url,
             # The whole-suite run activates no profile, so a declared
@@ -2237,12 +2256,41 @@ def _gate_covered_by(suite):
             f"the `{suite.target}` profile was not activated")
 
 
-def _gate_suite_args(args):
+class _NarrowedSelectionEmpty(Exception):
+    """A scoped gate's narrowed suite run ran no test: the modules the
+    change reaches hold none of the suite's kind."""
+
+
+def _run_gate_suite(args, suite):
+    """One declared profile's run inside the gate, narrowed when the gate's
+    change placed modules for it: `-pl <modules> -am -amd`. A narrowed run
+    that runs no test is aborted, and the suite runs whole instead, the
+    gate's scope statement saying why."""
+    modules = _axi().gate_scope_units(suite.target)
+    if modules:
+        try:
+            return _run_declared_profile(_gate_suite_args(args, modules),
+                                         suite.tier, suite.target)
+        except _NarrowedSelectionEmpty:
+            _axi().gate_scope_ran_whole(
+                suite.target,
+                f"ran whole: the modules the change reaches "
+                f"({', '.join(modules)}), with the modules they depend on and "
+                f"their dependents, hold no test this suite runs, since "
+                f"`mvn -P{suite.target} -pl {','.join(modules)} -am -amd` "
+                f"ran no tests")
+    return _run_declared_profile(_gate_suite_args(args), suite.tier,
+                                 suite.target)
+
+
+def _gate_suite_args(args, modules=None):
     """The arguments one declared profile's run takes inside the gate: the
     gate's agent, cycle, release and maven directory, over the whole build,
-    with no narrowing and no profile of its own."""
+    with no profile of its own, narrowed to `modules`, the modules they
+    depend on and their dependents when the gate's change placed any."""
     return argparse.Namespace(
         project_dir=args.project_dir, maven_dir=args.maven_dir, agent=args.agent,
+        narrowed_modules=modules,
         module=None, also_make=False, update_snapshots=False, native=False,
         profile=None, system_prop=None, test=None, log=None,
         reports=getattr(args, "reports", None),
@@ -2250,6 +2298,82 @@ def _gate_suite_args(args):
         release=getattr(args, "release", None),
         # The gate's own suite runs hermetically when the gate was asked to.
         hermetic=bool(getattr(args, "hermetic", False)))
+
+
+def _maven_reactor_graph(maven_dir):
+    """The reactor's modules as a scoped gate's graph: each module, named by
+    its directory relative to `maven_dir` (the form `-pl` takes), mapped to
+    that directory and the reactor modules it depends on or inherits from.
+    Read from the root `pom.xml`'s `<modules>`, nested aggregators followed,
+    with no Maven run; the root aggregator itself is no module, so a path
+    only it holds is placed in none. Raises the core's `DeclarationRefused`
+    when a pom cannot be read."""
+    found = {}
+    pending = [(os.path.abspath(maven_dir), _read_reactor_pom(maven_dir))]
+    while pending:
+        directory, pom = pending.pop()
+        for entry in pom.findall("modules/module"):
+            child = os.path.normpath(os.path.join(directory,
+                                                  (entry.text or "").strip()))
+            if os.path.isfile(child):
+                child = os.path.dirname(child)
+            name = os.path.relpath(child, maven_dir).replace(os.sep, "/")
+            if name in found:
+                continue
+            child_pom = _read_reactor_pom(child)
+            found[name] = (child, child_pom)
+            pending.append((child, child_pom))
+    by_coordinates = {_pom_coordinates(pom): name
+                      for name, (_dir, pom) in found.items()}
+    graph = {}
+    for name, (directory, pom) in found.items():
+        refs = [_pom_reference(pom, ref) for ref in
+                [*pom.findall("dependencies/dependency"), *pom.findall("parent")]]
+        graph[name] = {"dir": directory, "deps": sorted(
+            {by_coordinates[ref] for ref in refs
+             if ref in by_coordinates and by_coordinates[ref] != name})}
+    return graph
+
+
+def _read_reactor_pom(directory):
+    """The `pom.xml` in `directory`, parsed, its namespace dropped from every
+    tag. Raises the core's `DeclarationRefused` when it cannot be read."""
+    path = os.path.join(directory, "pom.xml")
+    try:
+        # pi-lens-ignore: opengrep:python.lang.security.use-defused-xml-parse.use-defused-xml-parse, Semgrep:python.lang.security.use-defused-xml-parse.use-defused-xml-parse — parses the project's own pom.xml files; the clients are stdlib-only
+        root = ET.parse(path).getroot()  # noqa: S314
+    except (OSError, ET.ParseError) as error:
+        raise _axi().DeclarationRefused(
+            f"{path} could not be read ({error}), so the reactor's modules "
+            f"cannot be placed",
+            ["run the gate in a maven reactor whose pom.xml files parse",
+             "or drop --scope to run the full gate"]) from error
+    for element in root.iter():
+        if isinstance(element.tag, str) and "}" in element.tag:
+            element.tag = element.tag.split("}", 1)[1]
+    return root
+
+
+def _pom_coordinates(pom):
+    """(PURE) A parsed pom's own `(groupId, artifactId)`, the groupId
+    inherited from its parent when it declares none."""
+    group = (pom.findtext("groupId") or pom.findtext("parent/groupId") or "")
+    return group.strip(), (pom.findtext("artifactId") or "").strip()
+
+
+#: The properties a pom's dependency names its own groupId by.
+_OWN_GROUP_PROPERTIES = ("${project.groupId}", "${pom.groupId}", "${groupId}")
+
+
+def _pom_reference(pom, ref):
+    """(PURE) The `(groupId, artifactId)` a dependency or parent element of
+    `pom` names, its own-groupId properties resolved."""
+    group = (ref.findtext("groupId") or "").strip()
+    if group in _OWN_GROUP_PROPERTIES:
+        group = _pom_coordinates(pom)[0]
+    elif group == "${project.parent.groupId}":
+        group = (pom.findtext("parent/groupId") or "").strip()
+    return group, (ref.findtext("artifactId") or "").strip()
 
 
 def _gate_regression_args(args):
