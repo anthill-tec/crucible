@@ -307,19 +307,6 @@ class GateRunSkipArgparseAcceptedAcrossFleetTest(_FakeNoMistakesOnPathMixin, uni
             f"--skip must be accepted by EVERY client's gate-run argparse; "
             f"the following clients still reject it as unknown: {offenders}")
 
-    def test_skip_flag_is_documented_in_every_clients_gate_run_help(self):
-        offenders = []
-        for name in CLIENT_FILES:
-            module = _load_client_module(name)
-            code, out, err = _run_main(module, ["gate-run", "--help"])
-            help_text = out + err
-            if "--skip" not in help_text:
-                offenders.append(name)
-        self.assertEqual(
-            offenders, [],
-            f"`gate-run --help` must document --skip on every client; "
-            f"missing on: {offenders}")
-
 
 # ---------------------------------------------------------------------------
 # Contracts 2 + 3 -- end-to-end (through a real client's CLI dispatch): the

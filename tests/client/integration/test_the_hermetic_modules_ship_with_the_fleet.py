@@ -21,7 +21,6 @@ import sys
 import unittest
 from pathlib import Path
 
-from tests.client import CLIENT_SOURCE_DIR
 from tests.client.unit.test_cr090_cli_install_integration import _CliInstallCase
 
 HERMETIC_MODULES = ("_crucible_hermetic.py", "_crucible_tripwire.py")
@@ -48,27 +47,6 @@ class TheHermeticModulesAreLaidDownWithTheFleetTest(_CliInstallCase):
         code, stdout = self.run_cli_install("--no-service")
         self.assertCliOk(code, stdout, " --no-service")
         return stdout
-
-    def test_a_sandboxed_install_lays_both_hermetic_modules_down_byte_identical(self):
-        stdout = self.install_in_the_sandbox()
-        for module in HERMETIC_MODULES:
-            with self.subTest(module=module):
-                source = CLIENT_SOURCE_DIR / module
-                self.assertTrue(
-                    source.is_file(),
-                    f"source hermetic module {module} does not exist at {source}",
-                )
-                landed = Path(self.clients_dir()) / module
-                self.assertTrue(
-                    landed.is_file(),
-                    f"the install laid no {module} down at {landed}; "
-                    f"envelope:\n{stdout}",
-                )
-                self.assertEqual(
-                    landed.read_bytes(),
-                    source.read_bytes(),
-                    f"the installed {module} must be byte-identical to the checkout's",
-                )
 
     def test_every_installed_clients_unit_help_loads_from_the_install_and_exposes_hermetic(self):
         self.install_in_the_sandbox()

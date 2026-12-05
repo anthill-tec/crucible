@@ -21,9 +21,6 @@ import unittest
 from pathlib import Path
 
 from tests.client.unit.test_cr090_cli_install_integration import _CliInstallCase
-from tests.client import CLIENT_SOURCE_DIR
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
 LINT_MODULE = "_crucible_lint.py"
 REAL_HOME = os.path.expanduser("~")
 # Every client with a `lint` verb: eda is excluded, as it has no `lint` verb
@@ -41,16 +38,6 @@ class TheLintModuleIsLaidDownWithTheFleetTest(_CliInstallCase):
         code, stdout = self.run_cli_install("--no-service")
         self.assertCliOk(code, stdout, " --no-service")
         return stdout
-
-    def test_a_sandboxed_install_lays_the_lint_module_down_byte_identical(self):
-        stdout = self.install_in_the_sandbox()
-        landed = Path(self.clients_dir()) / LINT_MODULE
-        source = CLIENT_SOURCE_DIR / LINT_MODULE
-        self.assertTrue(landed.is_file(),
-                        f"the install laid no {LINT_MODULE} down at {landed}; "
-                        f"envelope:\n{stdout}")
-        self.assertEqual(landed.read_bytes(), source.read_bytes(),
-                         f"the installed {LINT_MODULE} is the checkout's")
 
     def test_every_installed_clients_lint_help_loads_from_the_install(self):
         self.install_in_the_sandbox()

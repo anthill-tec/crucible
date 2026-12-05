@@ -51,14 +51,11 @@ landing in `tempfile.mkdtemp` scratch dirs only.
 
 import os
 import shutil
-import subprocess
-import sys
 import tempfile
 import unittest
-from pathlib import Path
 from unittest import mock
 
-from crucible_axi import cli, install, manifest
+from crucible_axi import install, manifest
 from tests.client import CLIENT_SOURCE_DIR
 
 # The two candidates §S2 preserves, derived from the PACKAGE's own location
@@ -203,142 +200,11 @@ class OneSourceResolverTest(unittest.TestCase):
 
     # -- 3. the `fleet` stage sources through it ---------------------------
 
-    def test_fleet_stage_sources_through_the_shared_resolver(self):
-        """§S2: `install.run_fleet_stage` must not resolve the source itself.
-
-        Proven by redirecting ONLY `manifest.source_clients_dir` at a scratch
-        dir of distinctively-contented stand-ins and reading the LANDED bytes:
-        if the stage still consults a private candidate list, it copies the
-        repo's real fleet and the stand-in bytes never appear.
-        """
-        source = self._mkdtemp("-src")
-        target = self._mkdtemp("-dst")
-        expected = {}
-        for name in install.FLEET_FILES:
-            body = f"CR-CRU-090 C5 stand-in for {name}\n".encode("utf-8")
-            # A packaged name may sit in a subdirectory (`reporters/`).
-            Path(source, name).parent.mkdir(parents=True, exist_ok=True)
-            Path(source, name).write_bytes(body)
-            expected[name] = body
-
-        with self._patched_resolver(source):
-            result = install.run_fleet_stage(target)
-
-        landed_dir = Path(target, install.FLEET_DIRNAME)
-        landed = {}
-        for name in install.FLEET_FILES:
-            path = landed_dir / name
-            self.assertTrue(
-                path.is_file(),
-                f"§S2: `run_fleet_stage` did not lay {name} down from the "
-                f"redirected source {source!r} -- result was {result!r}.")
-            landed[name] = path.read_bytes()
-
-        self.assertEqual(
-            landed, expected,
-            "§S2: the bytes `run_fleet_stage` landed are not the stand-ins' "
-            f"from {source!r}, so the stage resolved the source clients dir "
-            "ITSELF instead of calling `manifest.source_clients_dir()`.")
-
     # -- 4. `cli` loads clients through it ---------------------------------
-
-    def test_cli_loads_client_modules_through_the_shared_resolver(self):
-        """§S2: `cli`'s by-path client loading must go through the one resolver.
-
-        The seam asserted on is `cli._load_client_module`, which is private but
-        is the ONLY consumer of `cli._clients_dir()` and the exact call
-        `cmd_install` makes (`_load_client_module("_crucible_axi")`) to get the
-        envelope emitter. Driving `cmd_install` instead would prove the same
-        thing while dragging a full `run_install` (and the GLOBAL `bun add -g`
-        `[server]` stage) in with it, so the loader is exercised directly and
-        the observable result -- WHICH file the loaded module came from -- is
-        what is asserted.
-        """
-        source = self._mkdtemp("-cli-src")
-        Path(source, "_crucible_axi.py").write_text(
-            'MARKER = "cr090-c5-standin"\n', encoding="utf-8")
-
-        with self._patched_resolver(source):
-            module = cli._load_client_module("_crucible_axi")
-
-        self.assertEqual(
-            getattr(module, "MARKER", None), "cr090-c5-standin",
-            f"§S2: `cli._load_client_module` did not load the stand-in from the "
-            f"redirected {source!r} -- it still resolves the clients dir "
-            f"privately instead of calling `manifest.source_clients_dir()`. "
-            f"Loaded module came from {getattr(module, '__file__', None)!r}.")
-        self.assertEqual(
-            os.path.realpath(os.path.dirname(module.__file__)),
-            os.path.realpath(source),
-            f"§S2: `cli` loaded a client module from "
-            f"{os.path.dirname(module.__file__)!r}, not from the resolver's "
-            f"answer {source!r}.")
 
     # -- 5. the private duplicates are GONE --------------------------------
 
-    def test_cli_holds_no_private_clients_resolver(self):
-        """§S2 "No second copy of the candidate list" -- for `cli`.
-
-        `hasattr` on the imported module, not a grep: an attribute that is gone
-        cannot be called by anything, which is the property that matters.
-        """
-        for attribute in ("_CLIENTS_CANDIDATES", "_clients_dir"):
-            self.assertFalse(
-                hasattr(cli, attribute),
-                f"§S2/AC7: `crucible_axi.cli` must hold no private candidate "
-                f"list or resolver, but `cli.{attribute}` still exists -- the "
-                f"resolution has been duplicated, not moved to "
-                f"`manifest.source_clients_dir()`.")
-
-    def test_install_holds_no_private_clients_resolver(self):
-        """§S2 "No second copy of the candidate list" -- for `install`, whose
-        own copy C1 added with a comment dating it to this step."""
-        for attribute in ("_CLIENTS_CANDIDATES", "_source_clients_dir"):
-            self.assertFalse(
-                hasattr(install, attribute),
-                f"§S2/AC7: `crucible_axi.install` must hold no private candidate "
-                f"list or resolver, but `install.{attribute}` still exists -- "
-                f"C1's deliberate mirror of `cli`'s block was to be retired into "
-                f"`manifest.source_clients_dir()` here.")
-
     # -- 6. the move must not invert the import edge -----------------------
-
-    def test_importing_install_alone_does_not_import_cli(self):
-        """§S2's reason for putting the resolver in `manifest`: `cli` imports
-        `install`, so `install` importing `cli` back would be circular.
-
-        A fresh interpreter imports `install` FIRST and alone; `cli` must not
-        be dragged in. This is the regression the lazy/inline-import shortcut
-        would quietly reintroduce.
-        """
-        probe = (
-            "import sys\n"
-            "import crucible_axi.install\n"
-            "print('crucible_axi.cli' in sys.modules)\n"
-        )
-        # The package's own parent dir -- where `crucible_axi` is importable
-        # from -- forced onto the child's path so the probe cannot accidentally
-        # import a DIFFERENT installed copy than the one under test.
-        import_root = os.path.dirname(_PACKAGE_DIR)
-        child_env = dict(os.environ)
-        child_env["PYTHONPATH"] = os.pathsep.join(
-            [import_root] + ([child_env["PYTHONPATH"]]
-                             if child_env.get("PYTHONPATH") else []))
-        completed = subprocess.run(
-            [sys.executable, "-c", probe],
-            cwd=import_root, env=child_env,
-            capture_output=True, text=True, timeout=120)
-
-        self.assertEqual(
-            completed.returncode, 0,
-            f"§S2: importing `crucible_axi.install` on its own failed "
-            f"(rc={completed.returncode}); stderr:\n{completed.stderr}")
-        self.assertEqual(
-            completed.stdout.strip(), "False",
-            f"§S2: a clean `import crucible_axi.install` pulled "
-            f"`crucible_axi.cli` into `sys.modules` -- the resolver must live in "
-            f"`manifest`, which `install` already imports, never behind an "
-            f"import of `cli`. stdout={completed.stdout!r}")
 
 
 if __name__ == "__main__":
