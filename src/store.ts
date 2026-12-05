@@ -3376,7 +3376,38 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
       );
     },
   },
+  {
+    description:
+      "agents: a binding stored before a finished cycle freed its agents is cleared — one to a cycle that is done, or whose plan is closed or aborted. A binding to a failed cycle of an open plan is kept; only the binding column is written",
+    apply(db) {
+      // A store missing any of the three tables holds no binding to clear;
+      // a missing table is created later in its CURRENT shape.
+      if (!FINISHED_BINDING_TABLES.every((table) => tableExists(db, table))) return;
+      // IDEMPOTENT by its own predicate: a cleared row no longer matches.
+      db.exec(`UPDATE agents SET bound_cycle_id = NULL WHERE ${BOUND_TO_A_FINISHED_CYCLE}`);
+    },
+    satisfiedBy(db) {
+      if (!FINISHED_BINDING_TABLES.every((table) => tableExists(db, table))) return true;
+      return (
+        db
+          .query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM agents WHERE ${BOUND_TO_A_FINISHED_CYCLE}`)
+          .get()!.n === 0
+      );
+    },
+  },
 ];
+
+/** The tables a binding to a finished cycle is read across. */
+const FINISHED_BINDING_TABLES = ["agents", "plan_cycles", "plans"] as const;
+
+/**
+ * An `agents` row bound to a cycle that is done, or whose plan is closed or
+ * aborted: the bindings a finished cycle frees as it finishes.
+ */
+const BOUND_TO_A_FINISHED_CYCLE = `bound_cycle_id IS NOT NULL AND EXISTS (
+  SELECT 1 FROM plan_cycles AS c JOIN plans AS p ON p.plan_id = c.plan_id
+   WHERE c.project_key = agents.project_key AND c.cycle_id = agents.bound_cycle_id
+     AND (c.status = 'done' OR p.status IN ('closed', 'aborted')))`;
 
 /** An `events` row the retired `playwright` codec filed. */
 const CODEC_RUN = "codec = 'playwright'";
