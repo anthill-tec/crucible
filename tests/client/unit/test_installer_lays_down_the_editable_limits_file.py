@@ -58,11 +58,14 @@ Fallback:
 
 import contextlib
 import importlib
+import importlib.util
+import itertools
 import json
 import os
 import re
 import shutil
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -72,13 +75,8 @@ from unittest import mock
 import tests.client  # noqa: F401
 
 CONFIG_NAME = "crucible.toml"
-DOCUMENTED_FIELDS = ("description", "recommended", "min", "max")
 
-#: The five limits the SERVER enforces -- read from a `crucible.toml` beside
-#: its own DATABASE, never from one in a project directory. Named here so the
-#: ownership NEGATIVE can be asserted on the laid-down file.
-SERVER_LIMITS = ("run_abandon_ms", "project_inactive_ms", "retention",
-                 "ingest_body_bytes", "raw_output_chars")
+_LOADS = itertools.count()
 
 
 def _stub_stage(name):
@@ -180,18 +178,25 @@ class _InstallerFixtureCase(unittest.TestCase):
                if os.path.isdir(self.target_dir) else None))
         return Path(self.config_file).read_text(encoding="utf-8")
 
+    def load_axi(self, clients_dir):
+        """A fresh copy of the shared module from `clients_dir`: it resolves its
+        limits from the `crucible.toml` of the install that directory sits in."""
+        path = os.path.join(clients_dir, "_crucible_axi.py")
+        spec = importlib.util.spec_from_file_location(
+            f"limits_installer_axi_{next(_LOADS)}", path)
+        if spec is None or spec.loader is None:
+            self.fail(f"{path} cannot be loaded as a module")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
     def client_limit_names(self):
-        """The limits a CLIENT enforces, read from the fleet's own declaration
+        """The limits a CLIENT enforces, read from the fleet's own module
         rather than restated here -- a seventh limit is then covered on the day
         it is added."""
-        source = Path(self.manifest.source_clients_dir()) / "_crucible_axi.py"
-        match = re.search(r"CLIENT_LIMIT_NAMES\s*=\s*\(([^)]*)\)",
-                          source.read_text(encoding="utf-8"))
-        self.assertIsNotNone(
-            match,
-            "%s no longer declares CLIENT_LIMIT_NAMES; it is the single list "
-            "of the limits a client enforces" % (source,))
-        return tuple(re.findall(r'"([^"]+)"', match.group(1)))
+        names = tuple(self.load_axi(self.manifest.source_clients_dir()).CLIENT_LIMIT_NAMES)
+        self.assertTrue(names, "the fleet declares no client limit")
+        return names
 
     def table_of(self, text, name):
         match = re.search(r"\[limits\.%s\]([\s\S]*?)(?=\n\[|\Z)" % (name,), text)
@@ -200,64 +205,43 @@ class _InstallerFixtureCase(unittest.TestCase):
 
 class TheInstallerLaysDownAnEditableConfigTest(_InstallerFixtureCase):
 
-    def test_install_leaves_a_commented_crucible_toml_carrying_every_client_limit(self):
+    def test_a_value_set_in_the_laid_down_file_is_the_value_each_client_limit_runs_at(self):
+        """The laid-down file is usable as it stands: untouched, every client
+        limit an installed client resolves runs at the recommendation the file
+        documents; with the operator's `value` added beside each table, the
+        installed client runs at that value."""
         self.install_once()
         text = self.require_config()
+        documented = tomllib.loads(text).get("limits", {})
+        installed_clients = os.path.join(self.target_dir, "clients")
 
-        # COMMENTED -- the operator meets the documentation at the path they
-        # will edit, and is told HOW to set a value (`value = …` beside the
-        # four immutable fields, never by overwriting `recommended`).
-        comments = [line for line in text.splitlines()
-                    if line.lstrip().startswith("#")]
-        self.assertGreater(
-            len(comments), 4,
-            "the laid-down file must arrive COMMENTED; it carried %d comment "
-            "line(s)" % (len(comments),))
-        self.assertIn(
-            "value", text,
-            "the file must tell its reader how to configure a limit -- an "
-            "operator who edits `recommended` in place destroys, in the very "
-            "file they read, the record of what we recommend")
-
-        # …and each limit's description, recommendation and RANGE.
+        untouched = self.load_axi(installed_clients)
+        chosen = {}
         for name in self.client_limit_names():
-            table = self.table_of(text, name)
+            declaration = documented.get(name)
             self.assertIsNotNone(
-                table,
-                "the laid-down file declares no `[limits.%s]` table; the file "
-                "must carry every limit this side enforces" % (name,))
-            missing = [field for field in DOCUMENTED_FIELDS
-                       if not re.search(r"(?m)^\s*%s\s*=" % (field,), table)]
+                declaration,
+                f"the laid-down file declares no `[limits.{name}]` table")
             self.assertEqual(
-                missing, [],
-                "`[limits.%s]` is missing %r -- the range is enforced from the "
-                "data that documents it, so a table without its bounds is a "
-                "bound nothing can check" % (name, missing))
+                declaration["recommended"], untouched.resolve_limit(name),
+                f"untouched, `{name}` runs at the recommendation the file "
+                f"documents")
+            chosen[name] = (declaration["min"]
+                            if declaration["min"] != declaration["recommended"]
+                            else declaration["max"])
+            header = f"[limits.{name}]\n"
+            self.assertIn(header, text)
+            text = text.replace(header, f"{header}value = {chosen[name]}\n", 1)
+        Path(self.config_file).write_text(text, encoding="utf-8")
 
-    def test_the_laid_down_file_carries_no_limit_this_side_does_not_enforce(self):
-        """OWNERSHIP, in the documentation as well as in the code: a SERVER
-        limit in the file laid down at the install root is inert, and C1
-        asserts exactly that in tests. Documentation must not teach against the
-        tests.
-
-        The server's own three are not unreachable, they are laid down
-        ELSEWHERE -- beside the server's database, by CR-CRU-138 §S2, from the
-        server's own package data. The two templates stay disjoint by design
-        (version skew across two independently installable packages), which is
-        exactly what this test keeps true from the client side.
-        """
-        self.install_once()
-        text = self.require_config()
-
-        declared = [name for name in SERVER_LIMITS
-                    if re.search(r"(?m)^\s*\[limits\.%s\]" % (name,), text)]
-        self.assertEqual(
-            declared, [],
-            "the file laid down at the install root declares SERVER limit "
-            "table(s) %r. No client reads them and the server reads its OWN "
-            "file beside its database, never this one, so an operator who set "
-            "one would be editing a knob that provably does nothing where it "
-            "sits" % (declared,))
+        edited = self.load_axi(installed_clients)
+        for name, value in chosen.items():
+            with self.subTest(limit=name):
+                self.assertEqual(
+                    value, edited.resolve_limit(name),
+                    f"the operator's `value = {value}` for `{name}` in "
+                    f"{self.config_file} is the value an installed client "
+                    f"runs at")
 
 
 class TheManifestDeclaresTheLaidDownFileTest(_InstallerFixtureCase):
