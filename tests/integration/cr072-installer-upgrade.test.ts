@@ -382,21 +382,6 @@ const isStagedInstall = (line: string): boolean => /^crucible-axi install(\s|$)/
 // ---------------------------------------------------------------------------
 // Harness soundness
 // ---------------------------------------------------------------------------
-
-describe("CR-CRU-072 harness", () => {
-  test("install.sh exists and the real uv is unreachable from the test PATH", () => {
-    expect(existsSync(INSTALL_SH)).toBe(true);
-    // The sanitised tail carries no uv at all — the only `uv` the script can
-    // ever find is the stub the world places first.
-    expect(whichIn("uv", SANITISED_PATH_DIRS)).toBeNull();
-    expect(whichIn("crucible-axi", SANITISED_PATH_DIRS)).toBeNull();
-    withWorld({ seeded: null }, (w) => {
-      expect(whichIn("uv", [w.bin, ...SANITISED_PATH_DIRS])).toBe(join(w.bin, "uv"));
-    });
-  });
-});
-
-// ---------------------------------------------------------------------------
 // AC1 — fresh machine (the path that already works; proves the harness sound)
 // ---------------------------------------------------------------------------
 

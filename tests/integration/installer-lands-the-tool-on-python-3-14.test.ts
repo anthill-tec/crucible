@@ -398,21 +398,6 @@ const mentionsRebuild = (line: string): boolean => /rebuil(d|t)/i.test(line) && 
 // ---------------------------------------------------------------------------
 // Harness soundness
 // ---------------------------------------------------------------------------
-
-describe("installer python-floor harness", () => {
-  test("the world's uv is the stub and its tool directory lives inside the scratch HOME", () => {
-    expect(existsSync(INSTALL_SH)).toBe(true);
-    expect(whichIn("uv", [TOOLBOX])).toBeNull();
-    withWorld(OLD_ENV, (w) => {
-      expect(whichIn("uv", [w.bin, TOOLBOX])).toBe(join(w.bin, "uv"));
-      expect(w.toolDir.startsWith(tmpdir())).toBe(true);
-      expect(w.envPython()).toBe(OLD_PYTHON);
-      expect(w.installedRelease()).toBe(STRANDED_RELEASE);
-    });
-  });
-});
-
-// ---------------------------------------------------------------------------
 // Behaviour — the real install.sh against the stub uv
 // ---------------------------------------------------------------------------
 

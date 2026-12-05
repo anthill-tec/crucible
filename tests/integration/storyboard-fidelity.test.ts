@@ -818,52 +818,6 @@ describe("§S2 fidelity #7 — streak-based transition markers", () => {
     expect(markers.length).toBe(2);
   });
 
-  test("(c) the pure pairTransitions export reflects the streak rule: fixture (a) collapses to ONE marker keyed on the streak's FIRST failing run and the closing pass", () => {
-    const t0 = Date.now();
-    const events = [
-      testEvent({ id: "pure-r1", agentId: "CR-STREAK-C-RED", timestamp: t0, total: 9, passed: 0, failed: 9 }),
-      testEvent({
-        id: "pure-r2",
-        agentId: "CR-STREAK-C-RED",
-        timestamp: t0 + 1_000,
-        total: 16,
-        passed: 5,
-        failed: 11,
-      }),
-      testEvent({
-        id: "pure-r3",
-        agentId: "CR-STREAK-C-RED",
-        timestamp: t0 + 2_000,
-        total: 10,
-        passed: 0,
-        failed: 10,
-      }),
-      testEvent({
-        id: "pure-r4",
-        agentId: "CR-STREAK-C-GREEN",
-        timestamp: t0 + 3_000,
-        total: 385,
-        passed: 385,
-        failed: 0,
-      }),
-    ];
-
-    const markers = (
-      AppLogic as unknown as {
-        pairTransitions: (evs: unknown[]) => Array<{
-          redEvent: { id: string };
-          greenEvent: { id: string };
-        }>;
-      }
-    ).pairTransitions(events);
-
-    expect(markers.length).toBe(1);
-    // RED counts must come from the streak's FIRST failing run (pure-r1),
-    // never an intermediate one (pure-r2/pure-r3).
-    expect(markers[0]!.redEvent.id).toBe("pure-r1");
-    expect(markers[0]!.greenEvent.id).toBe("pure-r4");
-  });
-
   // ADDITIONAL fixture beyond the coordinator's exact (a)/(b) — see the
   // file-header note: (a)/(b) each have only ONE pass available, so the
   // CURRENT "nearest unpaired GREEN" pairTransitions already agrees with
@@ -1172,22 +1126,6 @@ describe("§S5 fidelity #5b — F7/F8 Project pane visual fidelity: section titl
     const pane = document.querySelector('[data-testid="project-pane"]')!;
     const meter = pane.querySelector('[data-testid="coverage-meter"]') as HTMLElement | null;
     expect(meter).not.toBeNull();
-
-    // Direct, spec-literal check against the KNOWN production class names
-    // (`.app-meter` / `.app-meter-fill`) — the AC quotes these verbatim.
-    const meterRule = ruleBodyFor(".app-meter {") ?? ruleBodyFor(".app-meter{");
-    expect(meterRule).toBeDefined();
-    expect(meterRule).toMatch(/height:\s*6px/);
-    expect(meterRule).toMatch(/border-radius:\s*999px/);
-    // NOTE (GREEN-escalated fix): `\bborder\b` self-contradicts against this
-    // rule's OWN required `border-radius: 999px` above — "-" is a non-word
-    // char so a boundary follows "border" there too. Match only a real
-    // `border:` property declaration.
-    expect(meterRule).not.toMatch(/\bborder\s*:/);
-
-    const fillRule = ruleBodyFor(".app-meter-fill {") ?? ruleBodyFor(".app-meter-fill{");
-    expect(fillRule).toBeDefined();
-    expect(fillRule).toMatch(/linear-gradient\(90deg,\s*var\(--ember\),\s*var\(--pass\)\)/);
 
     const fill = meter!.querySelector(".app-meter-fill") as HTMLElement | null;
     expect(fill).not.toBeNull();

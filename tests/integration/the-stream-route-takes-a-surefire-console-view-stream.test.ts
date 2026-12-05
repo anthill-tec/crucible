@@ -1,7 +1,7 @@
-// `surefire-console` is a VIEW codec: held in `viewCodecs` only, never a
-// report codec or a record stream codec, and taken by
+// `surefire-console` is a VIEW codec, taken by
 // `POST /api/v2/runs/<runId>/stream` as an open run's view stream, whose live
-// state `GET /api/v2/runs/<runId>/live` reads back.
+// state `GET /api/v2/runs/<runId>/live` reads back. Its registry holding is
+// proven in tests/unit/surefire-console-is-a-view-codec.test.ts.
 //
 // The route is driven with a real `forkCount=2` capture from surefire 3.5.4
 // (tests/fixtures/surefire-console/3.5.4/forks.txt), cut mid-line, over real
@@ -12,7 +12,6 @@
 // SAFETY: every board is in process (no socket); every store is ":memory:".
 import { describe, test, expect, afterEach } from "bun:test";
 import { readFileSync } from "node:fs";
-import { codecs, isRecordStreamCodec, viewCodecs } from "../../src/codecs/index.ts";
 import type { BoardHandle } from "../../src/server.ts";
 import { bootInProcess, openRun, readyProject, sendBatch, utf8, type Answer, send } from "../helpers/run-stream-harness.ts";
 
@@ -66,17 +65,6 @@ function failuresOf(body: Record<string, unknown>): Array<{ suite: unknown; name
 const CUT = FORKS.indexOf("\n", FORKS.indexOf("Running forks.AlphaTest")) + 6;
 
 // ═══════════════════════════════════════════════════════════════════════════
-
-describe("surefire-console is a view codec, held in the view registry only", () => {
-  test("viewCodecs holds surefire-console, stating its name and a fill method and no parse; no report registry or record stream holds it", () => {
-    const codec = viewCodecs.get(VIEW_CODEC);
-    expect(codec?.name).toBe(VIEW_CODEC);
-    expect(typeof codec?.fill).toBe("function");
-    expect(codec).not.toHaveProperty("parse");
-    expect(codecs.has(VIEW_CODEC)).toBe(false);
-    expect(isRecordStreamCodec(VIEW_CODEC)).toBe(false);
-  });
-});
 
 describe("the stream route takes a surefire-console view stream into the open run's live state", () => {
   test("two batches cut mid-line, each answered 200 with the bytes held; the live read shows the closed classes and the open fork, then the whole run, and no event is stored", async () => {

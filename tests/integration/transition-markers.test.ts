@@ -5,172 +5,18 @@
 // different stems, or >24h apart render none. Marker click opens the GREEN
 // run's drill-in (route `/run/<greenEventId>`).
 //
-// Two layers: (1) `pairTransitions` as a pure function in app-logic.mjs
-// (`pairTransitions` does not exist yet — GREEN adds it; a namespace import
-// stays loadable for not-yet-exported names, so `AppLogic.pairTransitions`
-// fails at CALL time, "is not a function" — the missing-export RED signal,
-// same technique tests/unit/app-logic.test.ts uses for projectActivity/
-// orderProjects). (2) DOM render against the REAL public/app.js shell inside
-// a happy-dom window — same mountApp harness pattern as
+// Proven here on the DOM: the REAL public/app.js shell inside a happy-dom
+// window — same mountApp harness pattern as
 // tests/integration/shell-final-form.test.ts (idempotent register since ec6fe6d).
 import { describe, test, expect, afterEach } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import * as AppLogic from "../../public/app-logic.mjs";
 import { settleDom } from "../helpers/dom-settle";
 
-interface TestEventLike {
-  id: string;
-  projectKey: string;
-  agentId: string;
-  kind: "test";
-  timestamp: number;
-  total: number;
-  passed: number;
-  failed: number;
-  pending: number;
-}
-
-function testEvent(overrides: Partial<TestEventLike> & Pick<TestEventLike, "id" | "agentId" | "timestamp">): TestEventLike {
-  return {
-    projectKey: "proj-x",
-    kind: "test",
-    total: 5,
-    passed: 5,
-    failed: 0,
-    pending: 0,
-    ...overrides,
-  };
-}
-
-describe("pairTransitions — pure pairing logic (§S2)", () => {
-  test("same projectKey + same agent stem, fail(2/5) then pass(5/5) within 24h → exactly one marker", () => {
-    const t0 = Date.now();
-    const redEvt = testEvent({
-      id: "e-red",
-      agentId: "CR-X-1-RED",
-      timestamp: t0,
-      total: 5,
-      passed: 3,
-      failed: 2,
-    });
-    const greenEvt = testEvent({
-      id: "e-green",
-      agentId: "CR-X-1-GREEN",
-      timestamp: t0 + 60 * 60 * 1000, // 1h later
-      total: 5,
-      passed: 5,
-      failed: 0,
-    });
-
-    const markers = (AppLogic as unknown as {
-      pairTransitions: (events: TestEventLike[]) => Array<{
-        redEvent: TestEventLike;
-        greenEvent: TestEventLike;
-        projectKey: string;
-        stem: string;
-      }>;
-    }).pairTransitions([redEvt, greenEvt]);
-
-    expect(markers.length).toBe(1);
-    expect(markers[0]!.redEvent.id).toBe("e-red");
-    expect(markers[0]!.greenEvent.id).toBe("e-green");
-    expect(markers[0]!.projectKey).toBe("proj-x");
-    expect(markers[0]!.stem).toBe("CR-X-1");
-  });
-
-  test("pass-then-pass same stem → no marker", () => {
-    const t0 = Date.now();
-    const pass1 = testEvent({ id: "e-pass-1", agentId: "CR-Y-1-GREEN", timestamp: t0 });
-    const pass2 = testEvent({ id: "e-pass-2", agentId: "CR-Y-1-GREEN", timestamp: t0 + 1000 });
-
-    const markers = (AppLogic as unknown as {
-      pairTransitions: (events: TestEventLike[]) => unknown[];
-    }).pairTransitions([pass1, pass2]);
-
-    expect(markers.length).toBe(0);
-  });
-
-  test("fail-then-pass with DIFFERENT stems → no marker", () => {
-    const t0 = Date.now();
-    const redEvt = testEvent({
-      id: "e-diff-red",
-      agentId: "CR-Y-1-RED",
-      timestamp: t0,
-      total: 4,
-      passed: 2,
-      failed: 2,
-    });
-    const greenEvt = testEvent({
-      id: "e-diff-green",
-      agentId: "CR-Z-1-GREEN",
-      timestamp: t0 + 1000,
-      total: 4,
-      passed: 4,
-      failed: 0,
-    });
-
-    const markers = (AppLogic as unknown as {
-      pairTransitions: (events: TestEventLike[]) => unknown[];
-    }).pairTransitions([redEvt, greenEvt]);
-
-    expect(markers.length).toBe(0);
-  });
-
-  test(">24h apart → no marker", () => {
-    const t0 = Date.now();
-    const redEvt = testEvent({
-      id: "e-stale-red",
-      agentId: "CR-W-1-RED",
-      timestamp: t0,
-      total: 3,
-      passed: 1,
-      failed: 2,
-    });
-    const greenEvt = testEvent({
-      id: "e-stale-green",
-      agentId: "CR-W-1-GREEN",
-      timestamp: t0 + 25 * 60 * 60 * 1000, // 25h later
-      total: 3,
-      passed: 3,
-      failed: 0,
-    });
-
-    const markers = (AppLogic as unknown as {
-      pairTransitions: (events: TestEventLike[]) => unknown[];
-    }).pairTransitions([redEvt, greenEvt]);
-
-    expect(markers.length).toBe(0);
-  });
-
-  test("agent-stem matching is case-insensitive", () => {
-    const t0 = Date.now();
-    const redEvt = testEvent({
-      id: "e-ci-red",
-      agentId: "cr-x-1-red",
-      timestamp: t0,
-      total: 5,
-      passed: 3,
-      failed: 2,
-    });
-    const greenEvt = testEvent({
-      id: "e-ci-green",
-      agentId: "CR-x-1-GREEN",
-      timestamp: t0 + 1000,
-      total: 5,
-      passed: 5,
-      failed: 0,
-    });
-
-    const markers = (AppLogic as unknown as {
-      pairTransitions: (events: TestEventLike[]) => unknown[];
-    }).pairTransitions([redEvt, greenEvt]);
-
-    expect(markers.length).toBe(1);
-  });
-});
+// The pure `pairTransitions` pairing is proven in
+// tests/unit/transition-pairs-red-then-green-runs.test.ts.
 
 // ── DOM render (mountApp harness — same pattern as shell-final-form.test.ts) ─
 

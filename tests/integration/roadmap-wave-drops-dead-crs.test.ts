@@ -32,17 +32,15 @@
 // below asserts the opposite, that `view.members` still names every one of
 // them.
 //
-// Two harnesses, both following house pattern for this suite family
-// (tests/integration/roadmap-wave-header.test.ts, tests/integration/roadmap-wave-rows.test.ts,
-// tests/integration/roadmap-wave-rollup.test.ts, tests/unit/wave-loose-box-truthful.test.ts):
-//   • a PURE section, calling `focusedReleaseView` directly (no DOM), for
-//     exact array-level assertions on `entries`/`rows`/`soloRows`/`lanes`/
-//     `hiddenCount`/`mergedCount`/`members` — the view's own PUBLISHED
-//     surface (`public/app-logic.d.mts`);
-//   • a RENDERED-DOM section, the real `public/app.js` shell driving its own
-//     fetch chain and van.js's real reactive scheduler inside happy-dom, for
-//     the header count text, the `+N more` pointer, the roll-up line and the
-//     loose group's rendered nodes.
+// Proven here on the RENDERED DOM, following house pattern for this suite
+// family (tests/integration/roadmap-wave-header.test.ts,
+// tests/integration/roadmap-wave-rows.test.ts,
+// tests/integration/roadmap-wave-rollup.test.ts): the real `public/app.js`
+// shell driving its own fetch chain and van.js's real reactive scheduler
+// inside happy-dom, for the header count text, the `+N more` pointer, the
+// roll-up line and the loose group's rendered nodes. The pure
+// `focusedReleaseView` arrays are proven in
+// tests/unit/release-view-drops-dead-crs-from-the-wave-card.test.ts.
 //
 // RED phase — expected to FAIL against current production, which:
 //   • renders both `data-cr-count` and the `roadmap-wave-count` header text
@@ -64,7 +62,6 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import * as AppLogic from "../../public/app-logic.mjs";
 import { settleDom } from "../helpers/dom-settle";
 import { GENEROUS_WAVE_ROOM, waveBoxHeight, waveRoomRect, type WaveRoomLayout } from "../helpers/wave-room";
 
@@ -178,19 +175,6 @@ const WAVE_ONE_LIVE_ROWS = ["CR-W-1", "CR-W-2", "CR-W-3", "CR-W-4", "CR-W-5", "C
 const ROOM: WaveRoomLayout = {
   ...GENEROUS_WAVE_ROOM,
   room: waveBoxHeight(GENEROUS_WAVE_ROOM, { rollup: true, lanes: [3, 3] }) + 6,
-};
-
-/** The same room as the deal reads it, for the pure section. */
-const WAVE_ONE_METRICS = {
-  room: ROOM.room,
-  head: ROOM.boxChrome + ROOM.header + ROOM.rollup,
-  rowHeight: ROOM.rowHeight,
-  rowGap: ROOM.rowGap,
-  laneChrome: ROOM.laneChrome,
-  laneDivider: ROOM.laneDivider,
-  laneGap: ROOM.laneGap,
-  laneMinHeight: ROOM.laneLabel,
-  pointerHeight: ROOM.pointerHeight,
 };
 
 /** Three LIVE merged members — the roll-up's own count, before any dead one
@@ -377,7 +361,6 @@ const RULING5_ALL_DEAD_ENTRIES: QueueFixture[] = [
     lifecycle: { state: "SUPERSEDED", by: "CR-R5-SUCCESSOR", at: 1_700_000_000_000 },
   }),
 ];
-const RULING5_ALL_DEAD_IDS = ["CR-R5-VOID", "CR-R5-SUP"];
 
 /** A wave with exactly ONE member — running and dead. Ruling 4 beats ruling
  *  5: it still draws its box, alone, even with no live member beside it. */
@@ -392,241 +375,8 @@ const RULING5_ALL_ENTRIES: QueueFixture[] = [
   ...RULING5_RUNNING_ONLY_ENTRIES,
 ];
 
-// ═════════════════════════════════════════════════════════════════════════
-// PURE SECTION — `focusedReleaseView` called directly, no DOM.
-// ═════════════════════════════════════════════════════════════════════════
-
-interface WaveBoxLike {
-  wave: string | null;
-  entries: QueueFixture[];
-  rows: QueueFixture[];
-  hiddenCount: number;
-  mergedCount: number;
-  lanes: { track: string; rows: QueueFixture[] }[];
-  soloRows: QueueFixture[];
-}
-
-interface StripGateLike {
-  version: string;
-  kind: "shipped" | "proposed";
-  date: string;
-  dateState: "dated" | "absent" | "unusable";
-}
-
-// A retired ambient declaration predated this file's exports, so the
-// module is cast to the boundary under test ONCE — the same technique
-// tests/unit/wave-loose-box-truthful.test.ts already uses.
-const Logic = AppLogic as unknown as {
-  focusedReleaseView: (
-    gate: StripGateLike,
-    releases: unknown[],
-    entries: QueueFixture[],
-  ) => { waves: WaveBoxLike[]; members: QueueFixture[] };
-  dealWaveRows: (
-    box: { entries: QueueFixture[]; laneTracks: string[] },
-    metrics: typeof WAVE_ONE_METRICS,
-  ) => { rows: QueueFixture[]; hiddenCount: number; budget: number };
-};
-
-const PROPOSED: StripGateLike = {
-  version: RELEASE,
-  kind: "proposed",
-  date: "",
-  dateState: "absent",
-};
-
-function viewOfAll(): { waves: WaveBoxLike[]; members: QueueFixture[] } {
-  return Logic.focusedReleaseView(PROPOSED, [], ALL_ENTRIES);
-}
-
-function waveBox(wave: string | null): WaveBoxLike {
-  const box = viewOfAll().waves.find((candidate) => candidate.wave === wave);
-  if (box === undefined) throw new Error(`fixture bug: no wave box for ${String(wave)}`);
-  return box;
-}
-
-const ids = (rows: QueueFixture[]): string[] => rows.map((row) => row.cr);
-
-describe("focusedReleaseView drops dead CRs from the Wave Card (CR-CRU-147 §S1 AC3, pure view)", () => {
-  test("the waved box's whole-membership count (`entries.length`) excludes VOID/SUPERSEDED members", () => {
-    const box = waveBox("1");
-    expect(
-      box.entries.length,
-      `expected ${WAVE_ONE_LIVE_COUNT} live entries (${WAVE_ONE.length} total minus the ` +
-        `${WAVE_ONE_DEAD_IDS.length} dead ones), got ${box.entries.length}: ` +
-        `${JSON.stringify(ids(box.entries))}`,
-    ).toBe(WAVE_ONE_LIVE_COUNT);
-    for (const dead of WAVE_ONE_DEAD_IDS) {
-      expect(ids(box.entries)).not.toContain(dead);
-    }
-  });
-
-  test("the waved box's merged roll-up excludes a dead CR even when its derived status is COMPLETED", () => {
-    const box = waveBox("1");
-    expect(
-      box.mergedCount,
-      `expected mergedCount ${WAVE_ONE_MERGED_COUNT} (the three live COMPLETED/COMPLETED_UNTRACKED ` +
-        `members) — got ${box.mergedCount}, which counts CR-VOID-MERGED if it is 4`,
-    ).toBe(WAVE_ONE_MERGED_COUNT);
-  });
-
-  test("the waved box's hidden remainder (`+N more`) counts only live actionable members", () => {
-    const box = waveBox("1");
-    const laneTracks = box.lanes.map((lane) => lane.track);
-    const dealt = Logic.dealWaveRows({ entries: box.entries, laneTracks }, WAVE_ONE_METRICS);
-    expect(ids(dealt.rows)).toEqual(WAVE_ONE_LIVE_ROWS);
-    expect(dealt.hiddenCount).toBe(WAVE_ONE_HIDDEN_COUNT);
-    for (const dead of WAVE_ONE_DEAD_IDS) expect(ids(dealt.rows)).not.toContain(dead);
-  });
-
-  test("the waved box's rows, soloRows and lanes never draw a VOID or SUPERSEDED member", () => {
-    const box = waveBox("1");
-    const rowIds = ids(box.rows);
-    const soloIds = ids(box.soloRows);
-    const laneIds = box.lanes.flatMap((lane) => ids(lane.rows));
-    for (const dead of WAVE_ONE_DEAD_IDS) {
-      expect(rowIds, `box.rows must not draw ${dead}`).not.toContain(dead);
-      expect(soloIds, `box.soloRows must not draw ${dead}`).not.toContain(dead);
-      expect(laneIds, `no lane may draw ${dead}`).not.toContain(dead);
-    }
-    // The positive half: the view publishes the box's laned, UNBUDGETED order
-    // — every live PENDING member, in the published order; the room's deal is
-    // applied where the box is drawn, never here.
-    expect(rowIds).toEqual(ids(WAVE_ONE_LIVE_PENDING));
-    // Two lanes (alpha/beta), since the live rows declare both tracks.
-    expect(box.lanes.map((lane) => lane.track).sort()).toEqual(["alpha", "beta"]);
-    expect(soloIds).toEqual([]);
-  });
-
-  test("the loose (`wave: null`) group draws no dead CR — its live member only", () => {
-    const loose = waveBox(null);
-    expect(
-      ids(loose.rows),
-      `the loose group's rows must be exactly ["CR-L-1"] — CR-L-VOID is dead and must not draw`,
-    ).toEqual(["CR-L-1"]);
-    expect(ids(loose.entries)).not.toContain("CR-L-VOID");
-    expect(loose.hiddenCount).toBe(0);
-  });
-
-  test("boundary — `view.members` still names every dead CR (zone-3's table needs them, §S2)", () => {
-    const view = viewOfAll();
-    const memberIds = ids(view.members);
-    for (const dead of [...WAVE_ONE_DEAD_IDS, "CR-L-VOID"]) {
-      expect(memberIds, `view.members must still contain ${dead} for zone 3's table`).toContain(dead);
-    }
-  });
-});
-
-function ruling4View(): { waves: WaveBoxLike[]; members: QueueFixture[] } {
-  return Logic.focusedReleaseView(PROPOSED, [], RULING4_ALL_ENTRIES);
-}
-
-function ruling4Box(wave: string | null): WaveBoxLike {
-  const box = ruling4View().waves.find((candidate) => candidate.wave === wave);
-  if (box === undefined) throw new Error(`ruling-4 fixture bug: no wave box for ${String(wave)}`);
-  return box;
-}
-
-describe("ruling 4 — a RUNNING dead CR stays drawn and counted; a non-running one still drops (CR-CRU-147 §S1 AC3's carve-out, pure view)", () => {
-  test("both running dead members (VOID and SUPERSEDED-by) are drawn as rows", () => {
-    const box = ruling4Box(RULING4_WAVE);
-    const rowIds = ids(box.rows);
-    const soloIds = ids(box.soloRows);
-    const laneIds = box.lanes.flatMap((lane) => ids(lane.rows));
-    const drawnAnywhere = new Set([...rowIds, ...soloIds, ...laneIds]);
-    for (const running of RULING4_RUNNING_IDS) {
-      expect(
-        drawnAnywhere.has(running),
-        `${running} is IN_PROGRESS with a lifecycle — ruling 4 keeps it drawn ` +
-          `(rows: ${JSON.stringify(rowIds)}, soloRows: ${JSON.stringify(soloIds)}, lanes: ${JSON.stringify(laneIds)})`,
-      ).toBe(true);
-    }
-  });
-
-  test("the header count (`entries.length`) counts both running dead members and excludes the PENDING VOID one", () => {
-    const box = ruling4Box(RULING4_WAVE);
-    expect(
-      box.entries.length,
-      `expected ${RULING4_EXPECTED_COUNT} (2 live PENDING + 2 running dead), got ` +
-        `${box.entries.length}: ${JSON.stringify(ids(box.entries))}`,
-    ).toBe(RULING4_EXPECTED_COUNT);
-    for (const running of RULING4_RUNNING_IDS) {
-      expect(ids(box.entries), `entries must still count ${running} — it is running`).toContain(running);
-    }
-    expect(
-      ids(box.entries),
-      "CR-R-VOID is PENDING with a VOID lifecycle (not running) — ruling 2 drops it",
-    ).not.toContain("CR-R-VOID");
-  });
-
-  test("the loose group draws and counts a running dead member, but drops a non-running one", () => {
-    const loose = ruling4Box(null);
-    expect(
-      ids(loose.rows),
-      "CR-R-LOOSE-RUN is IN_PROGRESS — ruling 4 keeps it drawn in the loose group too",
-    ).toContain("CR-R-LOOSE-RUN");
-    expect(
-      ids(loose.rows),
-      "CR-R-LOOSE-VOID is PENDING and non-running — it must not be drawn",
-    ).not.toContain("CR-R-LOOSE-VOID");
-    expect(
-      ids(loose.entries),
-      "CR-R-LOOSE-RUN must still be counted in the loose group's own membership",
-    ).toContain("CR-R-LOOSE-RUN");
-    expect(ids(loose.entries)).not.toContain("CR-R-LOOSE-VOID");
-  });
-
-  test("regression guard — none of this file's OTHER dead fixtures is itself running (so ruling 4 never silently overlaps ruling 2's own pins)", () => {
-    const otherDead = [...WAVE_ONE_DEAD, LOOSE_DEAD];
-    for (const dead of otherDead) {
-      expect(
-        dead.status,
-        `${dead.cr} is used by this file's ruling-2 pins as a dead member; ` +
-          `if it were IN_PROGRESS, ruling 4 would keep it drawn and those pins ` +
-          `would be asserting the wrong thing`,
-      ).not.toBe("IN_PROGRESS");
-    }
-  });
-});
-
-function ruling5View(): { waves: WaveBoxLike[]; members: QueueFixture[] } {
-  return Logic.focusedReleaseView(PROPOSED, [], RULING5_ALL_ENTRIES);
-}
-
-describe("ruling 5 — a wave with no live work draws no box; ruling 4 still draws one for a running-only wave (pure view)", () => {
-  test("a wave whose every member is dead and none running has NO box in view.waves", () => {
-    const view = ruling5View();
-    const waveLabels = view.waves.map((box) => box.wave);
-    expect(
-      waveLabels,
-      `view.waves must not contain a box for "${RULING5_ALL_DEAD_WAVE}" — every member is dead ` +
-        `and none is running, so ruling 5 draws no box at all (got: ${JSON.stringify(waveLabels)})`,
-    ).not.toContain(RULING5_ALL_DEAD_WAVE);
-  });
-
-  test("the all-dead wave's members still appear in view.members for zone 3's table", () => {
-    const view = ruling5View();
-    const memberIds = view.members.map((member) => member.cr);
-    for (const dead of RULING5_ALL_DEAD_IDS) {
-      expect(
-        memberIds,
-        `view.members must still name ${dead} — ruling 5 removes the BOX, never the record`,
-      ).toContain(dead);
-    }
-  });
-
-  test("a wave holding ONE running dead member and nothing else still draws its box (ruling 4 beats ruling 5)", () => {
-    const view = ruling5View();
-    const box = view.waves.find((candidate) => candidate.wave === RULING5_RUNNING_ONLY_WAVE);
-    expect(
-      box,
-      `expected a box for "${RULING5_RUNNING_ONLY_WAVE}" — its one member is IN_PROGRESS, and ` +
-        `ruling 4 keeps a running dead member's wave drawn even with no live member beside it`,
-    ).not.toBeUndefined();
-    expect(box?.entries.map((entry) => entry.cr)).toEqual(["CR-R5-RUN"]);
-  });
-});
-
+// The pure `focusedReleaseView` section is proven in
+// tests/unit/release-view-drops-dead-crs-from-the-wave-card.test.ts.
 // ═════════════════════════════════════════════════════════════════════════
 // RENDERED-DOM SECTION — the real public/app.js shell, van.js's real
 // scheduler, inside happy-dom (house harness of tests/roadmap-wave-header.
