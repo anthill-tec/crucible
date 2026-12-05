@@ -706,11 +706,21 @@ def cmd_pre_merge_gate(args):
     of its own, under its tier; `e2e` is listed and excluded. A project that
     declares no tier has no suite, so its gate is the untagged run alone. A
     gate scoped to named suites that cannot run as asked is refused before
-    anything else."""
+    anything else. A gate scoped by its change runs each suite it selects
+    over the packages the change reaches."""
+    read = {}
+
+    def graph():
+        if "graph" not in read:
+            read["graph"] = _go_package_graph(_resolve_project_dir(args.project_dir))
+        return read["graph"]
+
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
-        project_dir=lambda: _resolve_project_dir(args.project_dir))
+        project_dir=lambda: _resolve_project_dir(args.project_dir),
+        # The module's packages scope a `--scope` gate, with or without a map.
+        graph=graph)
     verb = "pre-merge-gate"
     found = _gate_modules(verb, args)
     if isinstance(found, int):
@@ -737,6 +747,13 @@ def cmd_pre_merge_gate(args):
                              tier="regression")
 
     def run_suite(suite):
+        # A suite the change narrowed runs over the packages it reaches,
+        # unless they hold no test of the suite's kind.
+        plan = _narrowed_gate_plan(suite, project_dir, agent, modules, graph)
+        if plan is not None:
+            return _gated_go_run(verb if suite.tier is None else suite.tier,
+                                 args, project_dir, agent, plan.modules,
+                                 plan=plan)
         # `untagged` names no tier: a gate scoped by its change that selected
         # it runs the untagged whole run; a declared tier runs as its verb.
         if suite.tier is None:
@@ -751,6 +768,144 @@ def cmd_pre_merge_gate(args):
         whole_framework=GO_TEST_CODEC,
         context=_axi_context(project_dir, agent_id=agent),
         crucible_url=_base_url)
+
+
+#: The files of a module's root that no package holds, wherever they lie.
+_MODULE_FILES = ("go.mod", "go.sum")
+
+
+def _go_package_holds(relative):
+    """(PURE) Whether a package holds `relative`, a path relative to its own
+    directory: a file of that directory itself, or one under its `testdata/`
+    subtree, but never `go.mod` or `go.sum`."""
+    parts = relative.split("/")
+    if len(parts) == 1:
+        return parts[0] not in _MODULE_FILES
+    return parts[0] == "testdata"
+
+
+def _go_package_graph(project_dir):
+    """The packages of every module under `project_dir` as a scoped gate's
+    graph: each package, named by its import path, mapped to its directory,
+    its module and the packages of the graph it imports, its tests' imports
+    included. Read from `go list -json ./...`, untagged and under each tier's
+    build tag, so a package or an import only a tier's files declare is
+    kept.
+
+    A go package is the files of exactly one directory, not its
+    subdirectories. A changed path maps to the package whose directory is
+    the path's own directory, or whose directory holds the path under a
+    `testdata/` subtree, which go's tooling treats as the package's own data.
+    `go.mod` and `go.sum` are never placed, even when the module root is a
+    package itself, so a change to either runs the full gate. Any other file
+    of a package's own directory (a README, an embedded file) maps to that
+    package; a path in a directory that is no package is unplaced.
+
+    Raises the core's `DeclarationRefused` when no module is found or `go
+    list` cannot answer."""
+    modules = _discover_modules(project_dir)
+    if not modules:
+        raise _axi().DeclarationRefused(*_no_module_refusal(project_dir))
+    tags = [None, *(tier for tier in _axi().TIER_MEANINGS if tier != "regression")]
+    found = {}
+    for module in modules:
+        for tag in tags:
+            for package in _listed_packages(module, tag):
+                unit = found.setdefault(package["ImportPath"], {
+                    "dir": package["Dir"], "module": module,
+                    "holds": _go_package_holds, "imports": set()})
+                for field in ("Imports", "TestImports", "XTestImports"):
+                    unit["imports"].update(package.get(field) or ())
+    return {name: {"dir": unit["dir"], "module": unit["module"],
+                   "holds": unit["holds"],
+                   "deps": sorted(path for path in unit.pop("imports")
+                                  if path in found and path != name)}
+            for name, unit in found.items()}
+
+
+def _listed_packages(module, tags):
+    """The packages `go list -json ./...` names in `module` under `tags`
+    (None: untagged), each with its import path, directory and imports.
+    Raises the core's `DeclarationRefused` when go cannot answer."""
+    cmd = ["go", "list", *(["-tags", tags] if tags else []),
+           "-json=ImportPath,Dir,Imports,TestImports,XTestImports", "./..."]
+    unreadable = ["fix what `go list` names, then re-run the gate",
+                  "or drop --scope to run the full gate"]
+    try:
+        ran = subprocess.run(cmd, cwd=module, capture_output=True, text=True,
+                             check=False)
+    except OSError as error:
+        raise _axi().DeclarationRefused(
+            f"`{' '.join(cmd)}` could not be run in {module} ({error}), so the "
+            f"package graph cannot be read", unreadable) from error
+    if ran.returncode != 0:
+        said = (ran.stderr or ran.stdout or "").strip().splitlines()
+        raise _axi().DeclarationRefused(
+            f"`{' '.join(cmd)}` failed in {module} (exit {ran.returncode})"
+            + (f": {said[-1]}" if said else "")
+            + ", so the package graph cannot be read", unreadable)
+    return _json_objects(ran.stdout)
+
+
+def _json_objects(text):
+    """(PURE) The JSON objects `text` holds one after another."""
+    objects, decoder, at = [], json.JSONDecoder(), 0
+    while True:
+        while at < len(text) and text[at].isspace():
+            at += 1
+        if at >= len(text):
+            return objects
+        found, at = decoder.raw_decode(text, at)
+        objects.append(found)
+
+
+def _narrowed_gate_plan(suite, project_dir, agent, modules, graph):
+    """The `_TierPlan` running `suite` over the packages this scoped gate's
+    change reaches (each it placed, and every package importing one,
+    directly or not), or None when the suite runs whole: the change
+    narrowed nothing, or go's own listing finds no test of the suite's kind
+    in those packages, which the gate's scope statement then says."""
+    direct = _axi().gate_scope_units(suite.target)
+    if not direct:
+        return None
+    units = graph()
+    reached = sorted(_axi().reached_units({name: [] for name in direct}, units))
+    if suite.tier is None:
+        plan, listing = _narrowed_untagged_plan(project_dir, agent, modules,
+                                                units, reached)
+    else:
+        plan = _tier_plan(suite.tier, project_dir, agent, modules,
+                          packages=set(reached))
+        listing = f"`go list -tags {suite.tier}` names no `{suite.tier}` test file"
+    if plan is None:
+        _axi().gate_scope_ran_whole(
+            suite.target,
+            f"ran whole: the packages the change reaches ({', '.join(reached)}) "
+            f"hold no test this suite runs, since {listing} in them")
+    return plan
+
+
+def _narrowed_untagged_plan(project_dir, agent, modules, units, packages):
+    """`(plan, listing)`: the untagged run over `packages`, filed under
+    `regression` as the whole untagged run is, its total what `go test
+    -list` names in them; the plan is None when that list names no test,
+    and `listing` says what was listed."""
+    invocations, declaring, totals, warnings = [], [], [], []
+    for module in modules:
+        held = [name for name in packages if units[name]["module"] == module]
+        if not held:
+            continue
+        declaring.append(module)
+        totals.append(_listed_total(module, None, warnings, held))
+        invocations.append([module, ["go", "test", "-json", *held]])
+    for warning in warnings:
+        print(f"[crucible] {warning['detail']}", file=sys.stderr)
+    listing = "`go test -list .` names no test"
+    if all(total == 0 for total in totals):
+        return None, listing
+    total = None if None in totals else sum(totals)
+    return _TierPlan("regression", project_dir, agent, declaring, invocations,
+                     total, [], running=f"go test -json {' '.join(packages)}"), listing
 
 
 def _gate_modules(verb, args):
@@ -1014,8 +1169,9 @@ def _go_test_run(verb, args, project_dir, agent, modules, health, plan=None,
             plan = plan._replace(invocations=_with_coverprofile(plan.invocations,
                                                                 profiles))
         run_cmd, run_cwd = _tier_runner_command(plan, own_dir, project_dir)
-        running = ("go test -json ./..., then each declared tier's tests"
-                   if plan.listed else f"go test -json -tags {tier}")
+        running = plan.running or (
+            "go test -json ./..., then each declared tier's tests"
+            if plan.listed else f"go test -json -tags {tier}")
     else:
         run_cmd, run_cwd = _runner_command(modules, run, project_dir, profiles)
         running = "go test -json ./..."
@@ -1084,11 +1240,13 @@ def _go_test_run(verb, args, project_dir, agent, modules, health, plan=None,
     return exit_code
 
 
-def _listed_total(module, run, warnings):
+def _listed_total(module, run, warnings, packages=None):
     """The run-start total: the names `go test -list` prints for the run's
     tests, or None (a warning added to `warnings`) when the list cannot be
-    read. A list that exits non-zero still counts the names it printed."""
-    list_cmd = ["go", "test", "-list", _list_pattern(run), "-json", "./..."]
+    read. A list that exits non-zero still counts the names it printed.
+    `packages` (default `./...`) are the packages listed."""
+    list_cmd = ["go", "test", "-list", _list_pattern(run), "-json",
+                *(packages or ["./..."])]
     print(f"[crucible] listing: {' '.join(list_cmd)} (in {module})", file=sys.stderr)
     listed = subprocess.run(list_cmd, cwd=module, capture_output=True, text=True,
                             check=False)
@@ -1123,10 +1281,11 @@ def _start_post(total):
 # `invocations` (`[cwd, argv]`, in order), the `total` of the tier's tests and
 # the `clashes` (`(package, test)`) that cannot be run alone; `project_dir`
 # and `agent` the run is made in and filed under; the `listed` modules whose
-# untagged list adds to the start total (a `regression` run's).
+# untagged list adds to the start total (a `regression` run's); `running`,
+# what the run says it runs, when not the tier's own words.
 _TierPlan = collections.namedtuple(
     "_TierPlan", ("tier", "project_dir", "agent", "modules", "invocations",
-                  "total", "clashes", "listed"), defaults=((),))
+                  "total", "clashes", "listed", "running"), defaults=((), None))
 
 
 def _is_test_name(name, prefix):
@@ -1211,8 +1370,9 @@ def _run_patterns(names):
     return [f"^({'|'.join(chunk)})$" for chunk in chunks]
 
 
-def _module_tier(module, tier, untagged=None):
-    """`(test count, invocations, clashes)` of `tier` in `module`.
+def _module_tier(module, tier, untagged=None, packages=None):
+    """`(test count, invocations, clashes)` of `tier` in `module`, over the
+    packages whose import paths `packages` names (None: every package).
 
     A package's tier files are the test files the tagged `go list` names and
     the untagged one does not (`untagged`: that untagged list, when already
@@ -1223,6 +1383,8 @@ def _module_tier(module, tier, untagged=None):
     count, invocations, clashes = 0, [], []
     for package_dir, (path, internal, external) in sorted(
             _listed_test_files(module, tier).items()):
+        if packages is not None and path not in packages:
+            continue
         _path, base_internal, base_external = untagged.get(
             package_dir, (path, set(), set()))
         added = sorted((internal - base_internal) | (external - base_external))
@@ -1277,14 +1439,15 @@ def _read_declared_build_tag(args, tier):
     return _tier_plan(tier, project_dir, agent, _tier_modules(args, project_dir))
 
 
-def _tier_plan(tier, project_dir, agent, modules, untagged=None):
+def _tier_plan(tier, project_dir, agent, modules, untagged=None, packages=None):
     """The `_TierPlan` of `tier` over the `modules` that declare it, or None
     when none does. `untagged` maps a module to its untagged `go list`, when
-    already read. `go list` runs; no `go test` does."""
+    already read; `packages`, when given, the import paths the plan is
+    narrowed to. `go list` runs; no `go test` does."""
     declaring, invocations, clashes, total = [], [], [], 0
     for module in modules:
         count, module_invocations, module_clashes = _module_tier(
-            module, tier, (untagged or {}).get(module))
+            module, tier, (untagged or {}).get(module), packages)
         if not count:
             continue
         declaring.append(module)

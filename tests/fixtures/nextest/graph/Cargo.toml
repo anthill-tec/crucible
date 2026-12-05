@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+# Four crates and one dependency edge: `nxb` depends on `nxa`, and `nxc` and
+# `nxd` stand alone. `nxd` holds a library test and no integration test. The
+# real-runner tests copy this workspace to /tmp, commit it
+# to a throwaway git repository with the lockfile cargo writes there, and
+# build it there. Nothing is built in this tree.
+members = ["crates/nxa", "crates/nxb", "crates/nxc", "crates/nxd"]

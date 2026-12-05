@@ -23,7 +23,12 @@ coverage.
 
 `--scope` is refused before anything runs or posts: with no `[gate.scope]`
 table, beside `--suites`, with an invalid table, and with a map naming a suite
-the project does not declare.
+the project does not declare. rust is the exception to the first: its crate
+graph scopes a gate with no table, so it is not refused, and a changed path no
+crate owns runs it in full, named `unmapped`. Its fake `cargo` answers
+`cargo metadata` with two crates, `app` and `shared`, whose directories are
+`app/` and `lib/`; the real graph's narrowing is proved over real cargo and
+nextest in `test_a_scoped_rust_gate_runs_the_crates_a_change_reaches`.
 
 Driven for seven clients, each against the same recording board the
 named-suites gate tests use, as an OS subprocess over a scratch project in a
@@ -41,7 +46,9 @@ invocation:
   * arduino, whose suites are native `make` targets: a selected one run as
     `make junit-<tier>`, never as the whole suite's `make junit`;
   * go, whose suites are `untagged` (its untagged run) and each tier a build
-    tag declares: a selected tier run as `go test -tags <tier>`;
+    tag declares: a selected tier run as `go test -tags <tier>`; its fake
+    `go list` answers the packages `app`, `app/sub` and `lib`, and no package
+    at the module root;
   * eda, whose suites are its declared entries, each over its own probe file:
     a selected one run as pytest over that entry's paths alone;
   * python, whose suites are its declared `[targets]` entries of framework
@@ -396,8 +403,39 @@ def _recording_bin_dir(client, bodies=None, snippets=None):
     return bin_dir
 
 
+#: Inserted after the fake `cargo`'s log line: `cargo metadata` answers, in
+#: cargo's own format (version 1), a workspace at `--manifest-path`'s
+#: directory, else the working directory, of two crates: `app` in `app/` and
+#: `shared` in `lib/`, neither depending on the other.
+_CARGO_METADATA_SNIPPET = (
+    "if 'metadata' in _s.argv[1:]:\n"
+    "    import json as _mj\n"
+    "    _mroot = _o.getcwd()\n"
+    "    if '--manifest-path' in _s.argv[1:-1]:\n"
+    "        _mroot = _o.path.dirname(_o.path.abspath("
+    "_s.argv[_s.argv.index('--manifest-path') + 1]))\n"
+    "    _mpkgs = []\n"
+    "    for _mname, _mdir in (('app', 'app'), ('shared', 'lib')):\n"
+    "        _mhome = _o.path.join(_mroot, _mdir)\n"
+    "        _mpkgs.append({'name': _mname, 'version': '0.1.0',\n"
+    "            'id': 'path+file://' + _mhome + '#' + _mname + '@0.1.0',\n"
+    "            'source': None, 'dependencies': [], 'features': {},\n"
+    "            'manifest_path': _o.path.join(_mhome, 'Cargo.toml'),\n"
+    "            'edition': '2021', 'metadata': None, 'publish': None,\n"
+    "            'targets': [{'kind': ['lib'], 'crate_types': ['lib'],\n"
+    "                'name': _mname, 'src_path': _o.path.join(_mhome, 'src', 'lib.rs'),\n"
+    "                'edition': '2021', 'doc': True, 'doctest': True, 'test': True}]})\n"
+    "    _mids = [_p['id'] for _p in _mpkgs]\n"
+    "    _s.stdout.write(_mj.dumps({'packages': _mpkgs, 'workspace_members': _mids,\n"
+    "        'workspace_default_members': _mids, 'resolve': None,\n"
+    "        'target_directory': _o.path.join(_mroot, 'target'), 'version': 1,\n"
+    "        'workspace_root': _mroot, 'metadata': None}) + '\\n')\n"
+    "    _s.exit(0)\n"
+)
+
+
 def _rust_bin_dir():
-    return _recording_bin_dir("rust")
+    return _recording_bin_dir("rust", snippets={"cargo": _CARGO_METADATA_SNIPPET})
 
 
 class RustStack:
@@ -406,7 +444,8 @@ class RustStack:
     suite as `-P ci`. The base is declared: `main`."""
 
     CLIENT = "rust"
-    PROBES = None
+    #: `cargo metadata` reads the crate graph and runs nothing.
+    PROBES = re.compile(r"^cargo\b.*\bmetadata\b")
     FIRST, SECOND = "unit", "integration"
     FIRST_TIER = "unit"
     UNDECLARED = "module"
@@ -539,17 +578,44 @@ def _maven_profiles(line):
     return profiles
 
 
+#: maven's reactor: an aggregator over the `app` and `lib` modules, so a path
+#: under either is one the reactor places in a module, and the root `pom.xml`
+#: declares the tier profiles.
+_MAVEN_MODULES = ("app", "lib")
+
+
+def _maven_pom(artifact, body):
+    return (f"<project><modelVersion>4.0.0</modelVersion><groupId>probe</groupId>"
+            f"<artifactId>{artifact}</artifactId><version>1</version>{body}</project>")
+
+
 class MavenStack(_CensusStack):
     """maven: `unit`, `integration` and an excluded `e2e`, each a `pom.xml`
     profile; a selected one runs as `mvn ... -P<it>`, the whole suite as
-    `mvn clean verify` activating no tier profile. Its JaCoCo CSV is filed
-    as the coverage of a run that measures it."""
+    `mvn clean verify` activating no tier profile. The project is a reactor of
+    `app` and `lib`, so the paths the changes name are placed in a module.
+    Its JaCoCo CSV is filed as the coverage of a run that measures it."""
 
     CLIENT = "mvn"
     FIRST, SECOND = "unit", "integration"
     FIRST_TIER = "unit"
     COVERAGE_CODEC = "jacoco"
     BIN_SNIPPETS = {"mvn": _JACOCO_SNIPPET}
+
+    @classmethod
+    def declare_suites(cls, project):
+        profiles = "".join(f"<profile><id>{t}</id></profile>"
+                           for t in sorted(_MAVEN_TIER_PROFILES))
+        modules = "".join(f"<module>{m}</module>" for m in _MAVEN_MODULES)
+        Path(project, "pom.xml").write_text(_maven_pom(
+            "probe", f"<packaging>pom</packaging><modules>{modules}</modules>"
+                     f"<profiles>{profiles}</profiles>"))
+        parent = ("<parent><groupId>probe</groupId><artifactId>probe</artifactId>"
+                  "<version>1</version></parent>")
+        for module in _MAVEN_MODULES:
+            Path(project, module).mkdir(exist_ok=True)
+            Path(project, module, "pom.xml").write_text(
+                _maven_pom(module, parent))
 
     @classmethod
     def suite_runs(cls, ran, suite):
@@ -596,17 +662,89 @@ def _go_tag(line):
     return argv[argv.index("-tags") + 1] if "-tags" in argv[:-1] else None
 
 
+#: Inserted after the fake `go`'s log line: `go list`, answered as the real
+#: one answers `go list -json ./...` -- one JSON object per package, each
+#: directory under the working directory holding a `.go` file kept under
+#: `-tags` (hidden, `_`/`testdata` and nested-module directories skipped),
+#: with its `Dir`, `ImportPath`, `Name`, `GoFiles` and `TestGoFiles`, and no
+#: import between them.
+_GO_LIST_SNIPPET = (
+    "if _s.argv[1:2] == ['list']:\n"
+    "    import json as _lj\n"
+    "    _la = _s.argv[1:]\n"
+    "    _ltags = []\n"
+    "    if '-tags' in _la[:-1]:\n"
+    "        _ltags = [_t for _t in _la[_la.index('-tags') + 1].split(',') if _t]\n"
+    "    _lroot = _o.getcwd()\n"
+    "    _lmod = 'example.com/probe'\n"
+    "    with open(_o.path.join(_lroot, 'go.mod')) as _lh:\n"
+    "        for _ll in _lh:\n"
+    "            if _ll.startswith('module '):\n"
+    "                _lmod = _ll.split()[1]\n"
+    "                break\n"
+    "    def _lkept(_lp):\n"
+    "        with open(_lp) as _lh:\n"
+    "            _lf = _lh.readline().strip()\n"
+    "        if not _lf.startswith('//go:build '):\n"
+    "            return True\n"
+    "        _le = _lf[len('//go:build '):].strip()\n"
+    "        return (_le.lstrip('!') in _ltags) != _le.startswith('!')\n"
+    "    for _ld, _ldirs, _lfiles in _o.walk(_lroot):\n"
+    "        _ldirs[:] = sorted(_x for _x in _ldirs if not _x.startswith(('.', '_'))\n"
+    "                           and _x != 'testdata'\n"
+    "                           and not _o.path.exists(_o.path.join(_ld, _x, 'go.mod')))\n"
+    "        _lgo = [_f for _f in sorted(_lfiles) if _f.endswith('.go')\n"
+    "                and _lkept(_o.path.join(_ld, _f))]\n"
+    "        if not _lgo:\n"
+    "            continue\n"
+    "        _lrel = _o.path.relpath(_ld, _lroot)\n"
+    "        _lpkg = {'Dir': _ld, 'ImportPath': _lmod if _lrel == '.' else\n"
+    "                 _lmod + '/' + _lrel.replace(_o.sep, '/'),\n"
+    "                 'Name': _o.path.basename(_ld), 'Imports': [], 'Deps': []}\n"
+    "        _lsrc = [_f for _f in _lgo if not _f.endswith('_test.go')]\n"
+    "        _ltest = [_f for _f in _lgo if _f.endswith('_test.go')]\n"
+    "        if _lsrc:\n"
+    "            _lpkg['GoFiles'] = _lsrc\n"
+    "        if _ltest:\n"
+    "            _lpkg['TestGoFiles'] = _ltest\n"
+    "        _s.stdout.write(_lj.dumps(_lpkg, indent='\\t') + '\\n')\n"
+    "    _s.exit(0)\n"
+)
+
+#: A source file for each package of the go module: its tier tests live in
+#: `app` (the first suite's directory) and its untagged probe test in `lib`
+#: (the second's), so every path a change names under `app/` or `lib/` is
+#: held by a package, and the module root holds none.
+_GO_PACKAGE_FILES = {"app": "app.go", "app/sub": "sub.go", "lib": "lib.go"}
+
+
 class GoStack(_CensusStack):
     """go: `untagged` (its untagged `go test -json ./...`, the whole run)
     and `integration`, declared by a `//go:build integration` test file and
     run as `go test ... -tags integration`; `e2e` declared and excluded. The
+    module's packages are `app` (its tier tests), `app/sub` and `lib` (its
+    untagged test), its root no package, so the paths the changes name under
+    `app/` and `lib/` are placed in a package and the others are not. The
     gate measures no coverage."""
 
     CLIENT = "go"
     FIRST, SECOND = "integration", "untagged"
     FIRST_TIER = "integration"
-    #: The toolchain's version and `go list`, which read the declared tiers.
+    #: The toolchain's version and `go list`, which read the declared tiers
+    #: and the package graph.
     PROBES = re.compile(r"^go (list|version|env)\b")
+    BIN_SNIPPETS = {"go": _GO_LIST_SNIPPET}
+
+    @classmethod
+    def declare_suites(cls, project):
+        _declare(cls.CLIENT, project)
+        for directory, name in _GO_PACKAGE_FILES.items():
+            Path(project, directory).mkdir(parents=True, exist_ok=True)
+            Path(project, directory, name).write_text(
+                f"package {Path(directory).name}\n")
+        for test_file in sorted(Path(project).glob("*_test.go")):
+            home = "app" if test_file.read_text().startswith("//go:build") else "lib"
+            test_file.rename(Path(project, home, test_file.name))
 
     @classmethod
     def suite_runs(cls, ran, suite):
@@ -887,17 +1025,19 @@ class _OnTheBoard(unittest.TestCase):
 
     @classmethod
     def drive(cls, scenario, change, *, table: "str | None" = "standard",
-              scope=True, extra=(), board=None, path=None):
+              scope=True, extra=(), board=None, path=None, base=None):
         """One gate over a fresh project carrying `change`; `table` is the
         `[gate.scope]` text to declare (`standard` the two suites' map, None
         no table), `board` the board it runs against (the module's by
-        default) and `path`, when given, the PATH the gate runs with."""
+        default), `path`, when given, the PATH the gate runs with, and
+        `base`, when given, the branch the project's history starts on (the
+        stack's own base by default)."""
         stack, board = cls.STACK, board or cls.board()
         cr = f"scope-gate-{stack.CLIENT}-{scenario}"
         agent = f"{cr}-agent"
         project, log_dir = stack.make_project(board)
         cls._dirs += [project] if log_dir == project else [project, log_dir]
-        build_change(project, stack.BASE, CHANGES[change])
+        build_change(project, base or stack.BASE, CHANGES[change])
         if table == "standard":
             table = scope_table(cls.standard_suites(), base=stack.DECLARED_BASE)
         if table is not None:
@@ -1387,7 +1527,10 @@ class _AGateRefusesAScopeItCannotUse(_OnTheBoard):
     def setUpClass(cls):
         super().setUpClass()
         stack = cls.STACK
-        cls.no_table = cls.drive("refused-no-table", "selects-first", table=None)
+        # With no table the change is measured from `develop`, so the
+        # project's history starts there.
+        cls.no_table = cls.drive("refused-no-table", "selects-first", table=None,
+                                 base="develop")
         cls.with_suites = cls.drive("refused-with-suites", "selects-first",
                                     extra=[SUITES_FLAG, stack.FIRST])
         cls.invalid = cls.drive("refused-invalid", "selects-first", table=scope_table(
@@ -1426,10 +1569,6 @@ class _AGateRefusesAScopeItCannotUse(_OnTheBoard):
         self.assertIsInstance(error, str, f"envelope={envelope!r}")
         return " ".join([str(error)] + [str(h) for h in envelope.get("help") or []])
 
-    def test_scope_without_a_scope_map_is_refused_naming_the_table(self):
-        text = self.assertRefusedBeforeAnything(self.no_table)
-        self.assertIn(SCOPE_TABLE, text)
-
     def test_scope_beside_suites_is_refused_naming_both(self):
         text = self.assertRefusedBeforeAnything(self.with_suites)
         self.assertIn(SCOPE_FLAG, text)
@@ -1460,15 +1599,42 @@ class _AGateRefusesAScopeItCannotUse(_OnTheBoard):
         self.assertRegex(text, r"\bgit\b")
 
 
-class ABunGateRefusesAScopeItCannotUseTest(_AGateRefusesAScopeItCannotUse):
+class _AGateWithNoGraphRefusesAScopeWithNoMap(_AGateRefusesAScopeItCannotUse):
+    """A stack whose tooling knows no dependency graph scopes only by the
+    map, and is refused `--scope` without one."""
+
+    def test_scope_without_a_scope_map_is_refused_naming_the_table(self):
+        text = self.assertRefusedBeforeAnything(self.no_table)
+        self.assertIn(SCOPE_TABLE, text)
+
+
+class ABunGateRefusesAScopeItCannotUseTest(_AGateWithNoGraphRefusesAScopeWithNoMap):
     STACK = BunStack
 
 
 class ARustGateRefusesAScopeItCannotUseTest(_AGateRefusesAScopeItCannotUse):
     STACK = RustStack
 
+    def test_scope_without_a_scope_map_is_not_refused_and_scopes_by_the_crate_graph(self):
+        """With no map, nothing ignores the change's docs file and no crate
+        owns it: the gate runs in full, naming it."""
+        drive = self.no_table
+        envelope = self.envelope(drive)
+        self.assertEqual((envelope.get("ok"), drive["result"].returncode), (True, 0),
+                         f"--scope with no map is not refused on rust; "
+                         f"{_transcript(drive['result'])}")
+        self.assertEqual(len(self.STACK.whole_suite_runs(drive["ran"])), 1,
+                         f"invocations={drive['ran']!r}")
+        selection = envelope.get("scopeSelection")
+        self.assertIsInstance(selection, dict, f"envelope={envelope!r}")
+        selection = selection if isinstance(selection, dict) else {}
+        self.assertEqual((selection.get("scope"), selection.get("reason")),
+                         ("full", "unmapped"), f"scopeSelection={selection!r}")
+        self.assertIn("docs/guide.md", selection.get("unmapped") or [],
+                      f"scopeSelection={selection!r}")
 
-class APythonGateRefusesAScopeItCannotUseTest(_AGateRefusesAScopeItCannotUse):
+
+class APythonGateRefusesAScopeItCannotUseTest(_AGateWithNoGraphRefusesAScopeWithNoMap):
     STACK = PythonStack
 
 
@@ -1528,6 +1694,7 @@ class APythonFullGateWhereGitCannotRunTest(_AFullGateWhereGitCannotRun):
 del _AGateScopedByItsChange
 del _AGateScopedByItsChangeMeasuringCoverage
 del _AGateRefusesAScopeItCannotUse
+del _AGateWithNoGraphRefusesAScopeWithNoMap
 del _AFullGateWhereGitCannotRun
 
 

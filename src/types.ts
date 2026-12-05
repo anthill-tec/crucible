@@ -575,17 +575,36 @@ export interface GateMilestoneFields {
 
 /**
  * The suites a gate's scope map selects for a change, and why: `reason` is
- * null when the gate ran scoped, else why it ran in full; `suites` maps each
- * selected suite to the globs that selected it.
+ * null when the gate ran scoped, else why it ran in full (`no-narrowable-suite`
+ * when a stack's graph scoped it but the project declares no suite of that
+ * stack to narrow); `suites` maps each selected suite to the globs that
+ * selected it.
  */
 export interface GateScopeSelection {
   scope: GateScope;
-  reason: "full-glob" | "unmapped" | null;
+  reason: "full-glob" | "unmapped" | "no-narrowable-suite" | null;
   base: string;
   changedPaths: number;
   suites: Record<string, string[]>;
   full: string[];
   unmapped: string[];
+  /**
+   * Present only when the gate posted it: each suite a stack's dependency
+   * graph narrowed, mapped to the units the change reaches, each unit to the
+   * changed paths that led to it.
+   */
+  units?: Record<string, Record<string, string[]>>;
+  /**
+   * Present only when the gate posted it, in the shape of `units`: each
+   * narrowed suite mapped to the units its build also ran because the reached
+   * units depend on them, each to the changed paths that led to it.
+   */
+  upstream?: Record<string, Record<string, string[]>>;
+  /**
+   * Present only when the gate posted it: each suite that ran whole though
+   * the change narrowed it, mapped to why.
+   */
+  ranWhole?: Record<string, string>;
 }
 
 /** Whether a gate ran every declared suite or only the ones it was named. */

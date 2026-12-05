@@ -7696,7 +7696,7 @@ def _refuse_a_board_that_records_no_scope(get, full_gate_help):
 
 
 def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key,
-                                  project_dir=None):
+                                  project_dir=None, graph=None, upstream=False):
     """The first act of every client's `pre-merge-gate`: a gate scoped to
     named suites (`--suites`) that cannot run as asked raises
     `ScopedGateRefused`, before the unattributed-run refusal and before the
@@ -7718,20 +7718,20 @@ def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key,
     A `--scope` gate is refused, as a `--suites` one is, beside `--release`
     and on a board that does not state that it records a gate's scope.
     `project_dir` is a zero-argument callable answering the client's
-    resolved project directory, the one the change is measured in."""
+    resolved project directory, the one the change is measured in; `graph`
+    the stack's dependency graph reader, for a stack that reports one, and
+    `upstream` whether its narrowed run builds the units they depend on."""
     scope_asked = bool(getattr(args, "scope", False))
     if scope_asked:
         _refuse_a_scoped_release(
             args, _SCOPE.GATE_SCOPE_FLAG, "scope a cycle's gate by its change")
+    board_help = f"or run the full gate: pre-merge-gate without {_SCOPE.GATE_SCOPE_FLAG}"
     _SCOPE.resolve_gate_scope(
         args, declared=lambda: declared_gate_suites(args, surface, stack),
         project_dir=(project_dir() if project_dir is not None
                      else _PROJECT_DIR or getattr(args, "project_dir", None)
-                     or os.getcwd()))
-    if scope_asked:
-        _refuse_a_board_that_records_no_scope(
-            get, f"or run the full gate: pre-merge-gate without "
-                 f"{_SCOPE.GATE_SCOPE_FLAG}")
+                     or os.getcwd()), graph=graph, stack=stack, upstream=upstream,
+        board_check=lambda: _refuse_a_board_that_records_no_scope(get, board_help))
     targets = scoped_gate_targets(args)
     if targets is None:
         return

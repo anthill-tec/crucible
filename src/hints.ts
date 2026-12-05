@@ -428,7 +428,7 @@ export const milestoneHints = {
     "a well-formed scope and suites are welcome: scope is \"full\" or \"scoped\"; suites is a non-empty list of {target, outcome, passed?, failed?, failingTests?}",
     "each entry: target a non-empty string; outcome \"pass\" or \"fail\"; passed and failed both non-negative integers, or both absent (only on \"fail\"); failingTests a list of strings",
     "either may be left out (suites may come without scope), but neither may be null",
-    "scopeSelection and wouldScope, each optional and never null: {scope: \"full\"|\"scoped\", reason: \"full-glob\"|\"unmapped\"|null, base: a non-empty string, changedPaths: a non-negative integer, suites: {<suite>: [globs]}, full: [strings], unmapped: [strings]}",
+    "scopeSelection and wouldScope, each optional and never null: {scope: \"full\"|\"scoped\", reason: \"full-glob\"|\"unmapped\"|\"no-narrowable-suite\"|null, base: a non-empty string, changedPaths: a non-negative integer, suites: {<suite>: [globs]}, full: [strings], unmapped: [strings], units?: {<suite>: {<unit>: [changed paths]}}, upstream?: the shape of units, the units the build also ran because the reached ones depend on them, ranWhole?: {<suite>: a non-empty string}} — units, upstream and ranWhole are never null",
   ],
 };
 
