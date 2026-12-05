@@ -7552,6 +7552,9 @@ export class Store {
          WHERE project_key = ? AND cycle_id = ?`,
       )
       .run(to, activatedAt, doneAt, activeMsAccumulated, projectKey, cycleId);
+    // A cycle that becomes done frees every agent bound to it. A failed or
+    // skipped cycle keeps its bindings until its plan is closed or aborted.
+    if (to === "done") this.clearBindingsTo(projectKey, [cycleId]);
     const skip: CycleChange | undefined =
       to === "skipped" && change !== undefined ? { ...change, kind: "skip" } : undefined;
     if (skip !== undefined) this.recordCycleChange(projectKey, cycleId, skip);
@@ -7875,6 +7878,10 @@ export class Store {
           )
           .run(planId, projectKey, merge.acceptedFailingGateReason);
       }
+      this.clearBindingsTo(
+        projectKey,
+        cycleRows.map((cycle) => cycle.cycle_id),
+      );
       return boundary;
     });
     const boundary = close();
@@ -7886,6 +7893,22 @@ export class Store {
       closed_at: closedAt,
       ...boundary,
     });
+  }
+
+  /**
+   * Unbind every agent of the project bound to one of `cycleIds`. Only the
+   * binding column is written: registration, role and last-seen are untouched.
+   */
+  private clearBindingsTo(projectKey: string, cycleIds: readonly number[]): void {
+    if (cycleIds.length === 0) return;
+    const placeholders = cycleIds.map(() => "?").join(", ");
+    const result = this.db
+      .query(
+        `UPDATE agents SET bound_cycle_id = NULL
+         WHERE project_key = ? AND bound_cycle_id IN (${placeholders})`,
+      )
+      .run(projectKey, ...cycleIds);
+    if (result.changes > 0) this.emit("agents", projectKey);
   }
 
   /**
@@ -7938,6 +7961,10 @@ export class Store {
          WHERE plan_id = ?`,
       )
       .run(record.reason, record.cause, record.specRef, planId);
+    this.clearBindingsTo(
+      projectKey,
+      this.listCycleRows(projectKey, planId).map((cycle) => cycle.cycle_id),
+    );
     this.emit("events", projectKey);
     return this.toPlan({
       ...row,
@@ -9138,7 +9165,10 @@ export class Store {
       agent.projectKey,
     );
     const silence = now - agent.lastSeen;
-    if (silence >= pruneAfterMs) return "pruned";
+    // An orchestrator is never pruned for silence: it stays registered until
+    // it unregisters, and past the prune window it reads tombstoned. Both lazy
+    // prune sites (getAgent, listAgents) delete only on "pruned".
+    if (silence >= pruneAfterMs && agent.role !== "ORCHESTRATOR") return "pruned";
     if (silence >= tombstoneAfterMs) return "tombstoned";
     if (silence >= staleAfterMs) return "stale";
     return "online";
