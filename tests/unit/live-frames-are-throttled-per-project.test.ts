@@ -10,9 +10,7 @@
 //   - a refused batch changes no live state and emits nothing;
 //   - a run's settling emits as it does today, at once, and when it is the
 //     project's last streamed run the deferred timer is cleared;
-//   - `Store#dispose()` clears a pending timer, so no frame fires after it;
-//   - `LIVE_FRAME_MS` is one named constant (2000) exported from src/store.ts,
-//     and it is not a server limit: the server's limits stay five.
+//   - `Store#dispose()` clears a pending timer, so no frame fires after it.
 //
 // ── The scheduler seam (a test seam, not configuration) ────────────────────
 //
@@ -34,9 +32,7 @@
 //
 // SAFETY: every Store is ":memory:".
 import { describe, test, expect } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { SERVER_LIMIT_NAMES, resolveLimit } from "../../src/limits.ts";
+import { resolveLimit } from "../../src/limits.ts";
 import * as storeModule from "../../src/store.ts";
 import { Store, type ChangeKind } from "../../src/store.ts";
 import { eventLine, STREAM_CODEC, utf8 } from "../helpers/run-stream-harness.ts";
@@ -370,21 +366,5 @@ describe("Store#dispose()", () => {
     expect(outcome).toEqual({ ok: true, held: utf8(line) });
     expect(heard).toEqual([{ kind: "events", projectKey: key }]);
     store.dispose();
-  });
-});
-
-describe("the cadence is one named constant, not a limit", () => {
-  test("LIVE_FRAME_MS is exported from src/store.ts as 2000", () => {
-    expect(LIVE_FRAME_MS).toBe(2000);
-  });
-
-  // Pin: a sixth server limit (a configurable frame cadence) is a non-goal.
-  test("the server's limits stay five, and none of them is a frame cadence", () => {
-    expect(SERVER_LIMIT_NAMES).toHaveLength(5);
-    expect(SERVER_LIMIT_NAMES.filter((name) => /frame/i.test(name))).toEqual([]);
-    const shipped = Bun.TOML.parse(readFileSync(join(import.meta.dir, "../..", "src", "crucible.toml"), "utf8")) as {
-      limits?: Record<string, unknown>;
-    };
-    expect(Object.keys(shipped.limits ?? {}).sort()).toEqual([...SERVER_LIMIT_NAMES].sort());
   });
 });

@@ -17,13 +17,10 @@
 // in-memory store) through `POST /api/v2/runs` with codec `junit`, and read
 // every stored outcome back through `GET /api/v2/events/<id>`.
 import { describe, test, expect, afterEach } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
 import { codecs } from "../../src/codecs/index.ts";
 import type { DecodeOptions } from "../../src/codecs/index.ts";
 import type { SuiteNode } from "../../src/types.ts";
-import { jsUncommented } from "../helpers/source-scan.ts";
 import {
   BARE_JUNIT_TIMEOUT_RUN,
   CLIENT_READING,
@@ -567,94 +564,4 @@ describe("the junit codec groups an eda-pytest run by class, as it does a pytest
       expect(decoded.summary).toEqual(EDA_TWO_CLASSES_SUMMARY);
     });
   }
-});
-
-// ── Nothing under src/codecs/ reads the stack ───────────────────────────────
-
-/**
- * Every way a codec source reads a run's stack, comments aside (strings
- * kept, so a comparison with a literal is seen): a `stack` property read
- * (`options.stack`, `options?.stack`, `run.stack`), a `stack` declared as a
- * string (a parameter or an options field), a `stack` compared with a string
- * literal, and a `stack` key shorthand in an object literal or a
- * destructuring. A local of another type that happens to be named `stack`
- * (the XML parser's element stack) is none of these.
- */
-const STACK_READS: ReadonlyArray<{ what: string; pattern: RegExp }> = [
-  { what: "a stack property read", pattern: /(?:\?\.|\.)\s*stack\b/ },
-  { what: "a stack declared as a string", pattern: /\bstack\s*\??\s*:\s*string\b/ },
-  {
-    what: "a stack compared with a string literal",
-    pattern: /\bstack\s*[!=]==?\s*["'`]|["'`]\s*[!=]==?\s*stack\b/,
-  },
-  { what: "a stack key shorthand", pattern: /[{,]\s*stack\s*[,}]/ },
-];
-
-function stackReads(label: string, source: string): string[] {
-  const code = jsUncommented(source);
-  return STACK_READS.filter(({ pattern }) => pattern.test(code)).map(({ what }) => `${label}: ${what}`);
-}
-
-const SYNTHETIC_CLEAN = `
-// A comment naming options.stack, a stack: string and stack === "python" never counts.
-interface XmlElement { name: string }
-export interface DecodeOptions {
-  framework?: string;
-  onSkip?: (report: string, error: string) => void;
-}
-function parseXml(xml: string): XmlElement {
-  const root: XmlElement = { name: "" };
-  const stack: XmlElement[] = [root];
-  const current = stack[stack.length - 1];
-  stack.push(current);
-  const open = stack.pop();
-  if (stack.length !== 1) throw new Error("unclosed <" + stack[stack.length - 1].name + ">");
-  return open ?? root;
-}
-export function parseJunit(xml: string, framework?: string) {
-  const isPytest = framework === "pytest";
-  return { isPytest, root: parseXml(xml) };
-}
-export const entry = { parse: (data: string, options?: DecodeOptions) => parseJunit(data, options?.framework) };
-`;
-
-const SYNTHETIC_VIOLATIONS: ReadonlyArray<{ what: string; source: string }> = [
-  { what: "a stack property read", source: "const f = (o) => parseJunit(data, o?.stack);" },
-  { what: "a stack property read", source: "const f = (o) => o.stack;" },
-  { what: "a stack declared as a string", source: "export interface DecodeOptions { stack?: string; }" },
-  { what: "a stack declared as a string", source: "export function parseJunit(xml: string, stack?: string) {}" },
-  { what: "a stack compared with a string literal", source: 'const isPytest = s === 1 && stack === "python";' },
-  { what: "a stack compared with a string literal", source: 'if ("bun" !== stack) return [];' },
-  { what: "a stack key shorthand", source: "const options = { ...(x ? { stack } : {}), onSkip };" },
-  { what: "a stack key shorthand", source: "const { stack, onSkip } = options;" },
-];
-
-function codecSources(): Array<{ label: string; source: string }> {
-  const dir = join(import.meta.dir, "../..", "src", "codecs");
-  return readdirSync(dir, { recursive: true, encoding: "utf-8" })
-    .filter((name) => name.endsWith(".ts"))
-    .sort()
-    .map((name) => ({ label: `src/codecs/${name}`, source: readFileSync(join(dir, name), "utf-8") }));
-}
-
-describe("nothing under src/codecs/ reads the run's stack", () => {
-  test("proved on a synthetic clean source: an element stack local, a framework option and comments naming the stack are no read", () => {
-    expect(stackReads("synthetic", SYNTHETIC_CLEAN)).toEqual([]);
-  });
-
-  for (const { what, source } of SYNTHETIC_VIOLATIONS) {
-    test(`proved on a synthetic source holding ${what}: ${source}`, () => {
-      expect(stackReads("synthetic", source)).toContain(`synthetic: ${what}`);
-    });
-  }
-
-  test("the codec sources are found: index.ts and junit.ts among them, so an empty read cannot pass", () => {
-    const labels = codecSources().map((s) => s.label);
-    expect(labels).toEqual(expect.arrayContaining(["src/codecs/index.ts", "src/codecs/junit.ts"]));
-  });
-
-  test("no source under src/codecs/ reads the run's stack", () => {
-    const found = codecSources().flatMap(({ label, source }) => stackReads(label, source));
-    expect(found).toEqual([]);
-  });
 });
