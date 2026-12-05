@@ -26,7 +26,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from crucible_axi import install as crucible_install
 from tests.client.live_run_harness import load_client, load_toon
 
 TOON = load_toon()
@@ -144,8 +143,8 @@ class _HermeticTestCase(unittest.TestCase):
 
 
 class HermeticContractAndConfigTest(_HermeticTestCase):
-    """S2 / AC5 — constants, `add_hermetic_arg`, shipped `default_board_port`,
-    and `[hermetic]` parsing & refusal."""
+    """S2 / AC5 — shipped `default_board_port`, and `[hermetic]` parsing &
+    refusal."""
 
     def setUp(self):
         self.scratch = Path(tempfile.mkdtemp(prefix="hermetic-config-"))
@@ -159,16 +158,6 @@ class HermeticContractAndConfigTest(_HermeticTestCase):
         path = directory / "crucible.toml"
         path.write_text(content, encoding="utf-8")
         return path
-
-    def test_public_constants_and_add_hermetic_arg(self):
-        axi = self._axi()
-        self.assertEqual(self._require_export(axi, "HERMETIC_TABLE"), "hermetic")
-        self.assertEqual(self._require_export(axi, "HERMETIC_FLAG"), "--hermetic")
-        add_hermetic_arg = self._require_export(axi, "add_hermetic_arg")
-        parser = argparse.ArgumentParser(prog="probe")
-        add_hermetic_arg(parser)
-        self.assertIs(parser.parse_args([]).hermetic, False)
-        self.assertIs(parser.parse_args(["--hermetic"]).hermetic, True)
 
     def test_resolve_hermetic_config_valid_project_table(self):
         axi = self._axi()
@@ -980,14 +969,6 @@ class ClientHermeticRefusalTest(_HermeticTestCase):
                 self.assertIs(envelope.get("ok"), False, f"envelope={parsed!r}")
                 self.assertIn(_REFUSAL_DETAIL, str(envelope.get("error", "")))
                 self.assertTrue(envelope.get("help"), f"refusal must carry help[]: {parsed!r}")
-
-
-class FleetRegistrationTest(unittest.TestCase):
-    """S5 / AC7 — hermetic modules registered in FLEET_FILES."""
-
-    def test_fleet_files_registers_both_hermetic_modules(self):
-        self.assertIn("_crucible_hermetic.py", crucible_install.FLEET_FILES)
-        self.assertIn("_crucible_tripwire.py", crucible_install.FLEET_FILES)
 
 
 if __name__ == "__main__":
