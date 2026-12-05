@@ -37,7 +37,6 @@ from tests.client.live_run_harness import RecordingBoard, install_project  # noq
 
 RUNNER_MODULE_FILENAME = "subtest_runner.py"
 CLIENTS_DIRNAME = "clients"
-TOON_FILENAME = "toon.py"
 
 AGENT = "installed-fleet-subtest-fixture-agent"
 PROJECT_KEY = "installed-fleet-subtest-fixture-key"

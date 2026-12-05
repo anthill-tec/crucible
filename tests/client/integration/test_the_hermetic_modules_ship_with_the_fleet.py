@@ -22,8 +22,6 @@ import unittest
 from pathlib import Path
 
 from tests.client.unit.test_cr090_cli_install_integration import _CliInstallCase
-
-HERMETIC_MODULES = ("_crucible_hermetic.py", "_crucible_tripwire.py")
 REAL_HOME = os.path.expanduser("~")
 CLIENT_SCRIPTS = (
     "python-crucible.py",

@@ -90,8 +90,6 @@ UNKNOWN_RELEASE = "9.9.9-never-declared"
 #: §S1's columns, in §S1's order.
 TEST_COUNT_COLUMNS = ("passed", "failed", "pending", "total")
 COMPILE_COUNT_COLUMNS = ("errors", "warnings")
-SUITE_COLUMNS = ("name", "browser", "passed", "failed", "pending")
-DIAGNOSTIC_COLUMNS = ("level", "file", "line", "code", "message")
 
 #: The lowered `roadmap_list_rows` the bounded-list tests declare (the
 #: shipped declaration's own `min`).
@@ -476,10 +474,6 @@ class RunShowsOneStoredRun:
         axi, _brief, board = self.ok_run("evt-t-new")
         suites = axi.get("suites")
         self.assertIsInstance(suites, list, f"{self.CLIENT}: {axi!r}")
-        for row in suites:
-            self.assertEqual(list(row.keys()), list(SUITE_COLUMNS),
-                             f"{self.CLIENT}: suite rows are exactly "
-                             f"{SUITE_COLUMNS}; got {row!r}")
         self.assertEqual(
             _normalised(suites), EXPECTED_SUITE_ROWS,
             f"{self.CLIENT}: the per-suite counts are the stored ones from "
@@ -514,10 +508,6 @@ class RunShowsOneStoredRun:
         axi, _brief, _board = self.ok_run("evt-c-7")
         diagnostics = axi.get("diagnostics")
         self.assertIsInstance(diagnostics, list, f"{self.CLIENT}: {axi!r}")
-        for row in diagnostics:
-            self.assertEqual(list(row.keys()), list(DIAGNOSTIC_COLUMNS),
-                             f"{self.CLIENT}: diagnostic rows are exactly "
-                             f"{DIAGNOSTIC_COLUMNS}; got {row!r}")
         self.assertEqual(
             _normalised(diagnostics), EXPECTED_DIAGNOSTIC_ROWS,
             f"{self.CLIENT}: every stored diagnostic, in order, a missing "

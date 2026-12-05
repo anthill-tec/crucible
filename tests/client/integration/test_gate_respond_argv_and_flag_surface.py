@@ -78,10 +78,6 @@ CLIENT_FILES = {
 
 # The declared flag surface, pinned verbatim from §S1/G2 above (minus --yes,
 # which G3 forbids and gets its own dedicated-rejection test).
-DECLARED_FLAGS = (
-    "--action", "--findings", "--add-finding", "--instructions",
-    "--reason", "--step", "--wait",
-)
 
 
 def _load_module_by_path(path, cache_key):

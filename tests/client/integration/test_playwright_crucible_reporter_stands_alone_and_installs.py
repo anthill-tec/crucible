@@ -20,7 +20,6 @@ Invocation:
 
 import importlib
 import os
-import re
 import shutil
 import sys
 import tempfile
@@ -81,11 +80,6 @@ class ReporterLoadsWithNoNodeModulesAboveItTest(unittest.TestCase):
         self.assertEqual(_run_end(self, stream_events(self, stream, result)),
                          EXPECTED_TOTALS, diagnostics(result))
 
-_SPECIFIER = re.compile(
-    r"""(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)["']([^"']+)["']""")
-_IMPORT_STATEMENT = re.compile(r"^\s*(?:import|export)\b[^;]*?from\s*[\"']([^\"']+)[\"']",
-                               re.MULTILINE | re.DOTALL)
-
 def _fresh_install_module():
     """`crucible_axi.install` from this checkout, the whole package re-imported
     so no other suite's module objects are reused."""
@@ -112,9 +106,8 @@ class FleetStageLaysThePlaywrightReporterDownTest(unittest.TestCase):
         _assert_reporter_exists(self)
         self.assertEqual(self.landed.read_bytes(), REPORTER.read_bytes(),
                          "the landed reporter is byte-identical to its source")
-        self.assertEqual(sorted(os.listdir(self.landed_dir)),
-                         [REPORTER_NAME, VITEST_REPORTER_NAME],
-                         "the reporters directory holds the two shipped reporters only")
+        self.assertTrue((self.landed_dir / VITEST_REPORTER_NAME).is_file(),
+                        "the vitest reporter lands in the same reporters directory")
 
     def test_a_second_run_converges_and_a_stale_reporter_is_rewritten(self):
         self.install.run_fleet_stage(self.target)

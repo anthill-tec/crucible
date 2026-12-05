@@ -21,7 +21,6 @@ import unittest
 from pathlib import Path
 
 from tests.client.unit.test_cr090_cli_install_integration import _CliInstallCase
-LINT_MODULE = "_crucible_lint.py"
 REAL_HOME = os.path.expanduser("~")
 # Every client with a `lint` verb: eda is excluded, as it has no `lint` verb
 # yet, so an installed eda client has no `lint --help` to load the module.

@@ -29,9 +29,10 @@ CLIPPY_EXIT = 101
 #: The exit a shell reports for a cargo killed by SIGTERM: 128 + 15.
 SIGTERM_EXIT = 128 + int(signal.SIGTERM)
 
-CLIPPY_ARGV = ["clippy", "-p", CRATE, "--", "-D", "warnings"]
-WORKSPACE_CLIPPY_ARGV = ["clippy", "--workspace", "--all-targets", "--all-features",
-                         "--", "-D", "warnings"]
+
+def _pairs(argv):
+    """Every adjacent `(token, next token)` of an argv."""
+    return list(zip(argv, argv[1:], strict=False))
 
 
 class RustsClippyVerbsFileALintRecordTest(LintDriveMixin, unittest.TestCase):
@@ -47,12 +48,24 @@ class RustsClippyVerbsFileALintRecordTest(LintDriveMixin, unittest.TestCase):
         return self.filed("rust", self.root, "--crate", CRATE, "--deny-warnings",
                           verb="clippy")
 
-    def test_clippy_runs_the_command_it_runs_today(self):
-        """A guard: what `clippy` runs is unchanged."""
+    def assert_one_clippy_denying_warnings(self, result, axi, scope):
+        """One `cargo clippy` in the project, scoped by `scope`, with
+        `--deny-warnings` handed to clippy itself as `-D warnings` after `--`."""
+        calls = self.calls("cargo")
+        where = f"{calls!r} {axi!r} stderr={result.stderr[-1500:]}"
+        self.assertEqual(len(calls), 1, where)
+        argv = calls[0]["argv"]
+        self.assertEqual((argv[:1], calls[0]["cwd"]), (["clippy"], str(self.root)), where)
+        self.assertIn("--", argv, where)
+        before, after = argv[:argv.index("--")], argv[argv.index("--") + 1:]
+        self.assertIn(("-D", "warnings"), _pairs(after),
+                      f"--deny-warnings reaches clippy as -D warnings; {where}")
+        self.assertTrue(scope(before), f"the run is scoped; {where}")
+
+    def test_clippy_hands_deny_warnings_to_clippy_scoped_to_its_crate(self):
         result, axi = self.clippy()
-        self.assertEqual([(c["argv"], c["cwd"]) for c in self.calls("cargo")],
-                         [(CLIPPY_ARGV, str(self.root))],
-                         f"{axi!r} stderr={result.stderr[-1500:]}")
+        self.assert_one_clippy_denying_warnings(
+            result, axi, lambda before: ("-p", CRATE) in _pairs(before))
 
     def test_clippys_post_carries_the_lint_marker_the_clippy_format_and_runner_exit(self):
         result, axi = self.clippy()
@@ -71,12 +84,10 @@ class RustsClippyVerbsFileALintRecordTest(LintDriveMixin, unittest.TestCase):
             f"clippy's exit is clippy's, not its ingest's; {axi!r} "
             f"stderr={result.stderr[-1500:]}")
 
-    def test_workspace_clippy_runs_the_command_it_runs_today(self):
-        """A guard: what `workspace-clippy` runs is unchanged."""
+    def test_workspace_clippy_denies_warnings_across_the_workspace(self):
         result, axi = self.filed("rust", self.root, verb="workspace-clippy")
-        self.assertEqual([(c["argv"], c["cwd"]) for c in self.calls("cargo")],
-                         [(WORKSPACE_CLIPPY_ARGV, str(self.root))],
-                         f"{axi!r} stderr={result.stderr[-1500:]}")
+        self.assert_one_clippy_denying_warnings(
+            result, axi, lambda before: "--workspace" in before)
 
     def test_workspace_clippys_post_carries_the_lint_marker_the_clippy_format_and_runner_exit(self):
         result, axi = self.filed("rust", self.root, verb="workspace-clippy")

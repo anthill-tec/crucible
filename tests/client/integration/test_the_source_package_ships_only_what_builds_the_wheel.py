@@ -80,8 +80,6 @@ CLIENTS_IN_WHEEL = "crucible_axi/clients/"
 #: The files of the wheel's `dist-info` directory.
 DIST_INFO_FILES = ("METADATA", "WHEEL", "RECORD", "entry_points.txt", "licenses/LICENSE")
 
-MARKDOWN_CONTENT_TYPE = b"Description-Content-Type: text/markdown"
-
 #: The directories a build left in the checkout would make.
 CHECKOUT_BUILD_DIRECTORIES = ("dist", "build")
 
