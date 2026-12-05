@@ -54,6 +54,13 @@ TARGET_REFUSED = "target-refused"
 PLAYWRIGHT_JUNIT_ENV_ENTRY = {"framework": "playwright", "junit": f"env:{JUNIT_VAR}"}
 BUN_TEST_ENV_ENTRY = {"framework": "bun-test", "junit": f"env:{JUNIT_VAR}"}
 
+# The off-template refusal's detail as today's client gives it, read by
+# `test_a_gate_refused_before_its_suites_ran_records_nothing`.
+BUILD_OFF_TEMPLATE_DETAIL = (
+    "crucible.targets.build declares a framework other than 'bun-test' on a key "
+    "that is not a `test:` script in package.json's `scripts`, so the gate cannot "
+    "run it; nothing was run")
+
 
 def marked(entry):
     """`entry` carrying the `test` marker."""
