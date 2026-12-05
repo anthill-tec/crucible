@@ -430,7 +430,8 @@ Releases before 0.3.0 are described only on GitHub Releases.
   `cr-merged` milestone refused 409 ("bound cycle … is done" or "… is in closed plan …"), because the
   pre-merge gate's heartbeat had bound the orchestrator to the cycle it gated. A cycle that becomes done, and
   every cycle of a plan that is closed or aborted, now frees every agent bound to it, so `cr-close` completes
-  with no unregister and register in between. Only the binding is cleared: each agent's registration, role and
+  with no unregister and register in between; on upgrade, the board clears the bindings it already held to such
+  cycles. Only the binding is cleared: each agent's registration, role and
   liveness are unchanged. A cycle that fails while its plan stays open keeps its bindings, and a run from an
   agent still bound to it is refused as before. An agent registered as `ORCHESTRATOR` is also no longer
   deleted for silence: past the project's prune window it reads tombstoned but stays registered until it
