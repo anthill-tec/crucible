@@ -66,7 +66,7 @@ Releases before 0.3.0 are described only on GitHub Releases.
   keeps its one whole-suite gate. An entry with no `start_dir`, a `start_dir` that is a file, a blank `pattern`, a
   framework no stack runs or a key that is no `<tier>[/<label>]` is refused before anything runs, naming the entry;
   an entry naming another stack's framework, or none, is skipped.
-- **A scoped rust gate runs only the crates a change reaches, with no map needed.** `pre-merge-gate --scope` on a
+- **A scoped rust or Maven gate runs only the units a change reaches, with no map needed.** `pre-merge-gate --scope` on a
   rust project reads the workspace's crates from `cargo metadata`, places each changed path in the crate whose
   directory holds it, and runs each selected nextest profile narrowed with `-E 'rdeps(<crate>) | …'`, so a changed
   crate's tests run together with those of every crate depending on it. Without a `[gate.scope]` table every
@@ -77,7 +77,12 @@ Releases before 0.3.0 are described only on GitHub Releases.
   its crates, each with the changed paths that led to it; a full gate without `--scope` states the same in
   `wouldScope`. When the crates a change reaches hold no test a profile would run (`cargo nextest list` names none),
   that profile runs whole instead of failing on nextest's "no tests to run", and `scopeSelection.ranWhole` names it
-  with why. Maven and go will extend this to their own module graphs.
+  with why. A Maven project scopes the same way by its module graph: the client reads the reactor's modules, nested
+  ones included, from the root `pom.xml`'s `<modules>`, places each changed path in the deepest module whose directory
+  holds it, and runs each selected profile with `-pl <changed modules> -am -amd`, so the changed modules run with the
+  modules they depend on, which keeps the reactor building offline, and every module depending on them. The root
+  `pom.xml` is in no module, so a change to it runs the full gate as `unmapped`. A narrowed profile run that runs no
+  test runs whole, and `ranWhole` names it with why. go will extend this to its package graph.
 - **A gate script reports each check through the new `crucible-gate` package.** `crucible-gate` (import name
   `crucible_gate`) is a stdlib-only package for Python 3.12 and later. It exports `API_VERSION` (`1`), `__version__`,
   `check(name, ok, detail=None, *, suite=None, steps=None)` and `skip(name, reason)`; each `steps` item is
