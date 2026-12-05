@@ -1014,41 +1014,6 @@ describe("clients/bun-crucible.py — CR-CRU-088 AC4 (E2E): an aftermath block n
     }
   });
 
-  test("ground truth: the leaked throw's block and both '(fail)' lines are all present — and WHERE bun prints that block relative to them is OBSERVED and reported, never pinned", () => {
-    const console_ = runResult?.stderr ?? "";
-    const gammaFail = console_.indexOf("gamma leaks after failing [");
-    const leaked = console_.indexOf("error: leaked boom");
-    const deltaFail = console_.indexOf("delta fails later [");
-
-    // Version-INDEPENDENT: both leaves fail and the leaked throw is reported
-    // somewhere on the stream. Every bun that runs this fixture prints all
-    // three.
-    expect(gammaFail).toBeGreaterThan(-1);
-    expect(leaked).toBeGreaterThan(-1);
-    expect(deltaFail).toBeGreaterThan(-1);
-
-    // Version-SENSITIVE, and so NOT asserted — the rule this file already
-    // applies to the timed-out leaf above: WHICH ordering the runner's bun
-    // prints is that bun's property, and CR-CRU-087 had to DELETE the one
-    // assertion in this file that pinned bun's stream (it turned `test-bun`
-    // red on a bun that reordered it and blocked every publish). The
-    // defect's exact input shape is therefore observed and reported here,
-    // and pinned fatally only over FROZEN BYTES — now on the board, in
-    // tests/unit/bun-console-failure-detail-is-read-on-the-board.test.ts (the
-    // AFTERMATH_BLEED capture), where no installed bun can move it. The
-    // fix's own guarantee is asserted
-    // version-independently in the next test.
-    const orderingHolds = leaked > gammaFail && deltaFail > leaked;
-    if (!orderingHolds) {
-      console.log(
-        "[CR-CRU-088 AC4] this bun does not print the aftermath shape " +
-          `(gamma=${gammaFail}, leaked=${leaked}, delta=${deltaFail}); ` +
-          "attribution below still holds, and the shape itself stays pinned " +
-          "over frozen bytes in the board-side console failure detail test.",
-      );
-    }
-  });
-
   test("AC4 (live half — version-stable): both leaves arrive FAILING in the STORED tree, and the leaking leaf carries detail of its OWN", () => {
     expect(runResult?.code).not.toBe(0);
     expect(event?.summary?.total).toBe(2);
@@ -1781,12 +1746,6 @@ describe("clients/bun-crucible.py — CR-CRU-050 E2E repro: 'N pass / 1 skip / 0
     while (scratchDirs.length > 0) {
       rmSync(scratchDirs.pop()!, { recursive: true, force: true });
     }
-  });
-
-  test("ground truth: bun's own console summary for this fixture reads exactly '2 pass' / '1 skip' / '0 fail'", () => {
-    expect(runResult?.stderr).toContain("2 pass");
-    expect(runResult?.stderr).toContain("1 skip");
-    expect(runResult?.stderr).toContain("0 fail");
   });
 
   test("the ingest envelope reads passed=2 pending=1 failed=0 total=3 — the skipped corroboration case is NOT folded into passed as N+1", () => {

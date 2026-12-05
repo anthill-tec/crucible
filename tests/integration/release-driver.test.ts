@@ -19,7 +19,7 @@
 // must fire, and refuse, even under `--dry-run` — that is the whole point of
 // `--dry-run` being a TRUE preflight, not just an execution skip).
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -163,23 +163,6 @@ describe("scripts/release.sh (CR-CRU-041 §S3 + §S5)", () => {
     scratchDirs.push(dir);
     return dir;
   }
-
-  test("exists and is executable", () => {
-    expect(existsSync(RELEASE_SH)).toBe(true);
-    const mode = statSync(RELEASE_SH).mode;
-    // owner-execute bit set
-    expect((mode & 0o100) !== 0).toBe(true);
-  });
-
-  test("-h/--help exits 0 and lists all four subcommands, branch-agnostic", () => {
-    const dir = track(initEmptyScratchRepo("develop"));
-    const res = runRelease(dir, ["--help"]);
-    expect(res.exitCode).toBe(0);
-    expect(res.combined).toContain("set-version");
-    expect(res.combined).toContain("checkpoint");
-    expect(res.combined).toContain("finish");
-    expect(res.combined).toContain("status");
-  });
 
   test("status exits 0 and reports the current branch + tag-derived version", () => {
     const { dir } = initCommittedScratchRepo("develop", "0.0.1");

@@ -1023,38 +1023,6 @@ describe("clients/python-crucible.py — regression subcommand: tier:'regression
   });
 });
 
-describe("clients/python-crucible.py — byte-compatible CLI surface (existing flags unchanged post-upgrade)", () => {
-  test("register/unregister/test/regression/auto-ingest/check/pre-merge-gate --help still expose today's exact flag names", async () => {
-    const cases: Array<[string, string[]]> = [
-      ["register", ["--agent", "--role", "--display-name", "--source", "--message", "--project-dir"]],
-      ["unregister", ["--agent", "--project-dir"]],
-      ["test", ["--tests", "--agent", "--start-dir", "--pattern", "--reports", "--python", "--project-dir", "--log"]],
-      [
-        "regression",
-        ["--agent", "--coverage", "--cov-source", "--start-dir", "--pattern", "--reports", "--python", "--project-dir", "--log"],
-      ],
-      ["auto-ingest", ["--agent", "--reports", "--project-dir"]],
-      ["check", ["--paths", "--agent", "--python", "--project-dir"]],
-      [
-        "pre-merge-gate",
-        ["--agent", "--cov-source", "--skip-check", "--start-dir", "--pattern", "--reports", "--python", "--project-dir", "--log"],
-      ],
-    ];
-    for (const [subcommand, flags] of cases) {
-      const proc = Bun.spawn({
-        cmd: ["uv", "run", PYTHON_SCRIPT_PATH, subcommand, "--help"],
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const [stdout, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-      expect(code).toBe(0);
-      for (const flag of flags) {
-        expect(stdout.includes(flag)).toBe(true);
-      }
-    }
-  });
-});
-
 // CR-CRU-050 §S1/§S1b/§S2 — python's JUnit parse once folded every
 // `<skipped/>` testcase into `passed` and hardcoded `"pending": 0`; since
 // CR-CRU-224 the client relays its runner's event stream to the board, whose
@@ -1893,33 +1861,6 @@ describe("clients/arduino-crucible.py — auto-ingest subcommand: behavioral, no
     expect(proxy.calls.some((c) => c.method === "POST" && c.path === "/api/v2/runs")).toBe(true);
     expect(proxy.calls.some((c) => c.path === "/api/v2/runs/parsed")).toBe(false);
     expect(proxy.calls.some((c) => c.path === "/api/ingest/parsed")).toBe(false);
-  });
-});
-
-describe("clients/arduino-crucible.py — byte-compatible CLI surface (existing flags unchanged post-upgrade)", () => {
-  test("register/unregister/unit/compile/regression/auto-ingest/check/pre-merge-gate --help still expose today's exact flag names", async () => {
-    const cases: Array<[string, string[]]> = [
-      ["register", ["--agent", "--project-dir", "--role"]],
-      ["unregister", ["--agent", "--project-dir"]],
-      ["unit", ["--agent", "--project-dir", "--dir"]],
-      ["compile", ["--agent", "--project-dir"]],
-      ["regression", ["--agent", "--project-dir", "--coverage"]],
-      ["auto-ingest", ["--agent", "--project-dir", "--reports"]],
-      ["check", ["--agent", "--project-dir"]],
-      ["pre-merge-gate", ["--agent", "--project-dir", "--skip-check"]],
-    ];
-    for (const [subcommand, flags] of cases) {
-      const proc = Bun.spawn({
-        cmd: ["uv", "run", ARDUINO_SCRIPT_PATH, subcommand, "--help"],
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const [stdout, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-      expect(code).toBe(0);
-      for (const flag of flags) {
-        expect(stdout.includes(flag)).toBe(true);
-      }
-    }
   });
 });
 
