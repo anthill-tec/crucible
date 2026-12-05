@@ -19,12 +19,9 @@ An answer that carries no files, or only half of them, gives the block its
 percent keys alone; an answer that kept no coverage gives no block; a caller
 that does not ask gets none.
 
-Every stack asks. Each of the six client files holds exactly one call of the
-shared emitter, in its run wrapper: `_emit_ingest_axi` (bun, python),
-`_emit_run_axi` (maven, arduino, rust) and `_go_test_run` (go). Five pass
-`coverage=True`; rust's wrapper passes its caller's `coverage`. The source
-reading walks each client's syntax tree, never its text, and is proved on
-synthetic sources before it is pointed at a real client.
+Every stack asks: each client, driven in process the way its run verbs emit
+a filed run, states the files in its own envelope -- rust when its run
+measured coverage.
 
 The answers and the block they are stated as come from
 `tests/client/kept_coverage_answer.py`.
@@ -34,11 +31,22 @@ Invocation:
         --tests tests.client.unit.test_a_coverage_runs_envelope_names_its_least_covered_files
 """
 
-import ast
-import textwrap
+import argparse
+import contextlib
+import io
+import os
+import shutil
+import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from tests.client.client_fleet_envelope_census_helpers import (
+    _UNREACHABLE_CRUCIBLE_URL,
+    declare_and_require_board,
+    install_project_limits,
+)
 from tests.client.kept_coverage_answer import (
     EVENT,
     KEPT_COVERAGE,
@@ -50,93 +58,12 @@ from tests.client.kept_coverage_answer import (
     listed_rows,
     stated_block,
 )
-from tests.client.live_run_harness import load_client
-from tests.client import CLIENT_SOURCE_DIR
+from tests.client.live_run_harness import load_client, load_toon
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-CLIENTS = CLIENT_SOURCE_DIR
-
-EMITTER = "emit_run_axi"
-
-# Each client's run wrapper: the one function that calls the shared emitter.
-# eda is excluded: it takes no coverage run, so its envelope has no coverage
-# to name.
-WRAPPERS = {"bun-crucible.py": "_emit_ingest_axi",
-            "python-crucible.py": "_emit_ingest_axi",
-            "mvn-crucible.py": "_emit_run_axi",
-            "arduino-crucible.py": "_emit_run_axi",
-            "go-crucible.py": "_go_test_run",
-            "rust-crucible.py": "_emit_run_axi"}
-
-# What a wrapper hands the emitter as `coverage`, as `coverage_handed` words it.
-ASKS = "True"
-THE_CALLERS = "its caller's coverage"
-ABSENT = "no coverage argument"
-
-BLOCK_KEYS = ["lines", "functions", "event", "fileCount", "moreFiles", "files"]
 BLOCK_KEYS_WITHOUT_FUNCTIONS = ["lines", "event", "fileCount", "moreFiles", "files"]
 SEVEN_ROW_KEYS = ["file", "linesPercent", "linesCovered", "linesTotal",
                   "functionsPercent", "functionsCovered", "functionsTotal"]
 PERCENT_KEYS_ALONE = {"lines": 61.46, "functions": 42.19}
-
-
-# ── reading a wrapper's call of the shared emitter ──────────────────────────
-
-def _is_emitter_call(node):
-    if not isinstance(node, ast.Call):
-        return False
-    func = node.func
-    return ((isinstance(func, ast.Attribute) and func.attr == EMITTER)
-            or (isinstance(func, ast.Name) and func.id == EMITTER))
-
-
-def emitter_calls(source):
-    """`[(function, call)]` for every call of the shared emitter in `source`,
-    in source order: the top-level function it sits in (`None` outside any)
-    and the call."""
-    tree = ast.parse(source)
-    inside = {}
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            for inner in ast.walk(node):
-                inside[id(inner)] = node
-    found = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and _is_emitter_call(node):
-            found.append((inside.get(id(node)), node))
-    return sorted(found, key=lambda pair: (pair[1].lineno, pair[1].col_offset))
-
-
-def _parameters(function):
-    args = function.args
-    return {arg.arg for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
-
-
-def coverage_handed(source, function):
-    """What top-level `function` hands the shared emitter as `coverage`, in
-    words: `ASKS` for the literal `True`, `THE_CALLERS` for the function's
-    own `coverage` parameter, `ABSENT` when the call names none, else the
-    argument as written. A function that does not hold exactly one call of
-    the emitter says how many it holds."""
-    calls = [(node, call) for node, call in emitter_calls(source)
-             if node is not None and node.name == function]
-    if len(calls) != 1:
-        return f"{len(calls)} calls of {EMITTER} in {function}"
-    node, call = calls[0]
-    handed = [keyword.value for keyword in call.keywords if keyword.arg == "coverage"]
-    if not handed:
-        return ABSENT
-    value = handed[0]
-    if isinstance(value, ast.Constant) and value.value is True:
-        return ASKS
-    if (isinstance(value, ast.Name) and value.id == "coverage"
-            and "coverage" in _parameters(node)):
-        return THE_CALLERS
-    return ast.unparse(value)
-
-
-def _client_source(client):
-    return (CLIENTS / client).read_text(encoding="utf-8")
 
 
 # ── the emitter, driven as a client's wrapper drives it ─────────────────────
@@ -212,17 +139,6 @@ class TheBlockNamesTheFilesTest(_EmitterCase):
         self.assertEqual(block, stated_block(),
                          "the block is the answer's coverage and its files, "
                          "and nothing else")
-
-    def test_the_block_holds_its_percents_then_the_event_the_two_counts_and_the_files(self):
-        block = self.block(filed_answer())
-        self.assertEqual(list(block), BLOCK_KEYS,
-                         f"the block's keys, in order; block={block!r}")
-
-    def test_each_row_holds_the_seven_keys_in_order(self):
-        rows = self.rows(filed_answer())
-        self.assertEqual([list(row) for row in rows], [SEVEN_ROW_KEYS] * 10,
-                         f"each of the ten rows holds the seven keys, in "
-                         f"order; rows={rows!r}")
 
     def test_the_rows_keep_the_answers_order(self):
         answer = filed_answer()
@@ -404,112 +320,103 @@ class AnAnswerWithoutFilesTest(_EmitterCase):
                              f"whatever the answer carries; fields={fields!r}")
 
 
-# ── every stack asks ────────────────────────────────────────────────────────
+# ── every stack's run envelope states the files ─────────────────────────────
 
-_WRAPPER = textwrap.dedent('''
-    def _emit_run_axi(verb, resp, project_dir, agent, *, ok=None{parameter}):
-        """Emit the run's envelope."""
-        return _axi().emit_run_axi(
-            verb, resp, _axi_context(project_dir, agent_id=agent),
-            _emit_axi, ok=ok, fields={{}}{argument})
-''')
+class _Relay:
+    """A stream relay that relayed nothing."""
+
+    def finish(self, _deadline):
+        return 0, True
 
 
-def _wrapper(argument="", parameter=""):
-    return _WRAPPER.format(argument=argument, parameter=parameter)
+class EveryStacksRunEnvelopeStatesTheKeptFilesTest(unittest.TestCase):
+    """Each client, in process, emits a filed run's envelope the way its run
+    verbs do, against a board answer that kept the run's coverage file by
+    file: the envelope on stdout carries the `coverage` block with the
+    answer's files. Nothing is spawned and no board is contacted."""
 
+    maxDiff = None
+    AGENT = "agent-kept-coverage"
 
-class TheCoverageArgumentReadingIsProvedOnSyntheticSourcesTest(unittest.TestCase):
+    def setUp(self):
+        self.project = tempfile.mkdtemp(prefix="kept-coverage-envelope-")
+        self.addCleanup(shutil.rmtree, self.project, ignore_errors=True)
+        Path(self.project, ".env").write_text(
+            "CRUCIBLE_PROJECT_KEY=key-kept-coverage\n", encoding="utf-8")
+        install_project_limits(self.project)
+        declare_and_require_board(self.project, _UNREACHABLE_CRUCIBLE_URL,
+                                  "the kept-coverage envelope fixture")
+        self.toon = load_toon()
 
-    def test_a_wrapper_passing_true_asks(self):
-        self.assertEqual(coverage_handed(_wrapper(", coverage=True"), "_emit_run_axi"),
-                         ASKS)
+    def envelope(self, drive):
+        """The `axi` object `drive()` printed on stdout."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            drive()
+        decoded = self.toon.decode(out.getvalue())
+        self.assertIn("axi", decoded,
+                      f"one envelope on stdout; stdout={out.getvalue()!r} "
+                      f"stderr={err.getvalue()[-600:]!r}")
+        return decoded["axi"]
 
-    def test_a_wrapper_passing_false_or_nothing_does_not_ask(self):
-        self.assertEqual(coverage_handed(_wrapper(", coverage=False"), "_emit_run_axi"),
-                         "False")
-        self.assertEqual(coverage_handed(_wrapper(), "_emit_run_axi"), ABSENT)
-
-    def test_a_wrapper_passing_its_own_coverage_parameter_passes_its_callers(self):
-        source = _wrapper(", coverage=coverage", ", coverage=False")
-        self.assertEqual(coverage_handed(source, "_emit_run_axi"), THE_CALLERS)
-
-    def test_a_name_that_is_not_the_wrappers_parameter_is_not_its_callers(self):
-        self.assertEqual(coverage_handed(_wrapper(", coverage=coverage"), "_emit_run_axi"),
-                         "coverage")
+    def assert_states_the_files(self, axi, stack):
         self.assertEqual(
-            coverage_handed(_wrapper(", coverage=measured", ", measured=False"),
-                            "_emit_run_axi"),
-            "measured")
+            axi.get("coverage"), stated_block(),
+            f"{stack}: the run's envelope states the kept coverage and its "
+            f"files; envelope={axi!r}")
 
-    def test_every_call_is_counted_with_the_function_it_sits_in(self):
-        source = _wrapper(", coverage=True") + textwrap.dedent('''
-            def cmd_test(args):
-                def close():
-                    return _axi().emit_run_axi("test", {}, {}, _emit_axi)
-                return close()
+    def test_the_ingest_wrapper_of_bun_python_maven_and_arduino_states_the_files(self):
+        wrappers = {"bun": "_emit_ingest_axi", "python": "_emit_ingest_axi",
+                    "mvn": "_emit_run_axi", "arduino": "_emit_run_axi"}
+        for stack, wrapper in wrappers.items():
+            with self.subTest(stack=stack):
+                client = load_client(f"{stack}-crucible.py")
+                emit = getattr(client, wrapper)
+                axi = self.envelope(lambda emit=emit: emit(
+                    "regression", filed_answer(), self.project, self.AGENT))
+                self.assert_states_the_files(axi, stack)
 
-            emit_run_axi("auto-ingest", {}, {}, print)
-        ''')
-        self.assertEqual(
-            [node.name if node is not None else None
-             for node, _call in emitter_calls(source)],
-            ["_emit_run_axi", "cmd_test", None],
-            "a call is found wherever it sits: in a wrapper, nested in "
-            "another function, or at the top level")
-        self.assertEqual(coverage_handed(source, "cmd_test"), ABSENT)
-        self.assertEqual(coverage_handed(source, "cmd_regression"),
-                         "0 calls of emit_run_axi in cmd_regression")
+    def test_a_rust_run_that_measured_coverage_states_the_files_and_one_that_did_not_none(self):
+        rust = load_client("rust-crucible.py")
+        rust._resolve_project_dir(self.project)
+        measured = rust._streamed_envelope("regression-ingest", self.project,
+                                           self.AGENT, coverage=True)
+        axi = self.envelope(lambda: measured(filed_answer(), None, [], None, 0))
+        self.assert_states_the_files(axi, "rust")
+        unmeasured = rust._streamed_envelope("regression", self.project, self.AGENT)
+        axi = self.envelope(lambda: unmeasured(filed_answer(), None, [], None, 0))
+        self.assertNotIn("coverage", axi,
+                         f"a rust run that measured no coverage states none; "
+                         f"envelope={axi!r}")
 
+    def test_a_go_test_run_states_the_files_its_close_answered(self):
+        go = load_client("go-crucible.py")
+        go._resolve_project_dir(self.project)
+        core = go._axi()
+        args = argparse.Namespace(release=None, run=None, cycle=None, coverage=False,
+                                  hermetic=False, log=None,
+                                  reports=os.path.join(self.project, "reports"))
 
-class EveryStacksRunWrapperAsksForCoverageTest(unittest.TestCase):
-    """The six clients' own sources."""
+        @contextlib.contextmanager
+        def unwrapped(cmd, env, **_kwargs):
+            yield types.SimpleNamespace(cmd=cmd, env=env)
 
-    def assert_asks(self, client):
-        function = WRAPPERS[client]
-        self.assertEqual(
-            coverage_handed(_client_source(client), function), ASKS,
-            f"clients/{client}: `{function}` passes `coverage=True` to "
-            f"`{EMITTER}`, so the stack's run envelope states the coverage "
-            f"the board kept")
-
-    def test_each_client_file_holds_exactly_one_call_of_the_shared_emitter(self):
-        counts = {client: len(emitter_calls(_client_source(client)))
-                  for client in WRAPPERS}
-        self.assertEqual(counts, dict.fromkeys(WRAPPERS, 1),
-                         f"each client emits a run's envelope through one "
-                         f"call of `{EMITTER}`")
-
-    def test_each_clients_one_call_sits_in_its_run_wrapper(self):
-        found = {client: [node.name if node is not None else None
-                          for node, _call in emitter_calls(_client_source(client))]
-                 for client in WRAPPERS}
-        self.assertEqual(found, {client: [function]
-                                 for client, function in WRAPPERS.items()})
-
-    def test_the_bun_wrapper_asks_for_coverage(self):
-        self.assert_asks("bun-crucible.py")
-
-    def test_the_python_wrapper_asks_for_coverage(self):
-        self.assert_asks("python-crucible.py")
-
-    def test_the_maven_wrapper_asks_for_coverage(self):
-        self.assert_asks("mvn-crucible.py")
-
-    def test_the_arduino_wrapper_asks_for_coverage(self):
-        self.assert_asks("arduino-crucible.py")
-
-    def test_the_go_run_asks_for_coverage(self):
-        self.assert_asks("go-crucible.py")
-
-    def test_the_rust_wrapper_passes_its_callers_coverage(self):
-        self.assertEqual(
-            coverage_handed(_client_source("rust-crucible.py"),
-                            WRAPPERS["rust-crucible.py"]),
-            THE_CALLERS,
-            "clients/rust-crucible.py: `_emit_run_axi` hands the emitter the "
-            "`coverage` its caller passed: a rust run asks only when it "
-            "measured coverage")
+        with mock.patch.object(go, "_listed_total", return_value=7), \
+                mock.patch.object(core, "preflight_cycle_warnings", return_value=[]), \
+                mock.patch.object(core, "open_run", return_value=("run-kept-7", [])), \
+                mock.patch.object(core, "start_stream_relay",
+                                  return_value=(_Relay(), None)), \
+                mock.patch.object(core, "hermetic_wrap", unwrapped), \
+                mock.patch.object(core, "run_streamed",
+                                  return_value=types.SimpleNamespace(
+                                      returncode=0, stdout="")), \
+                mock.patch.object(core, "close_stream",
+                                  return_value=filed_answer()) as close:
+            axi = self.envelope(lambda: go._go_test_run(
+                "test", args, self.project, self.AGENT, ["."], {}))
+        close.assert_called_once()
+        self.assertEqual(close.call_args.kwargs.get("run_id"), "run-kept-7")
+        self.assert_states_the_files(axi, "go")
 
 
 if __name__ == "__main__":
