@@ -513,10 +513,11 @@ def resolve_gate_scope(args, *, declared, project_dir, graph=None, stack=None):
     `--suites` states neither.
 
     A stack reporting its dependency `graph` (see `place_changed_paths`) is
-    not refused `--scope` without the table: the graph scopes alone, and a
-    full gate states the graph's answer as `wouldScope`. With or without
-    the table, a changed path the graph places in no unit is unmapped, and
-    each suite run is narrowed to the units the change reaches.
+    not refused `--scope` without the table: the graph scopes alone. A full
+    gate with no table reads no graph and states no `wouldScope`. With or
+    without the table, a changed path the graph places in no unit is
+    unmapped, and each suite run is narrowed to the units the change
+    reaches.
 
     `declared` is a zero-argument callable answering the project's declared
     gate suites; `project_dir` the directory the change is measured in;
@@ -535,17 +536,16 @@ def resolve_gate_scope(args, *, declared, project_dir, graph=None, stack=None):
             return
         try:
             declaration = resolve_gate_scope_declaration()
-            statement = None
-            if declaration is not None or graph is not None:
-                statement, _narrowed = _scope_statement(
-                    declaration, declared, project_dir, graph, stack)
+            if declaration is None:
+                return
+            statement, _narrowed = _scope_statement(
+                declaration, declared, project_dir, graph, stack)
         except _core.DeclarationRefused as refusal:
             print(f"[crucible] {_core.GATE_VERB}: no {GATE_WOULD_SCOPE_FIELD} "
                   f"is stated: {refusal.detail}", file=sys.stderr)
             return
-        if statement is not None:
-            _gate_scope.update(field=GATE_WOULD_SCOPE_FIELD,
-                               statement=statement, selected=None)
+        _gate_scope.update(field=GATE_WOULD_SCOPE_FIELD,
+                           statement=statement, selected=None)
         return
     declaration = resolve_gate_scope_declaration()
     if declaration is None and graph is None:
