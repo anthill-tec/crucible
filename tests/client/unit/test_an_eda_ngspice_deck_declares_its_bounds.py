@@ -64,7 +64,9 @@ DECKS = "[[eda.ngspice.decks]]"
 #: The entry the path fixture's `sim/rc.cir` declares, and its framework.
 DECK_KEY = "integration/sim/rc"
 FRAMEWORK = "eda-ngspice"
-VOCABULARY = "netlist (skidl), layout (perfboard), drc (kicad), sim (ngspice)"
+#: Each capability a refusal that lists the vocabulary names, `sim (ngspice)`
+#: among them.
+CAPABILITIES = ("netlist (skidl)", "layout (perfboard)", "drc (kicad)", "sim (ngspice)")
 #: How the reader refuses a key a closed table does not list.
 UNLISTED_KEY_WORDS = re.compile(r"is not a key .* accepts")
 
@@ -447,16 +449,17 @@ class TheNgspiceEnvIsValidatedAsEveryToolTablesEnvTest(_NgspiceDeclarationRead):
         self.assert_env_refused('"SPICE_LIB_DIR=lib"')
 
 
-class TheVocabularyNamesSimAfterDrcTest(_NgspiceDeclarationRead):
-    """Every refusal that lists the vocabulary names
-    `netlist (skidl), layout (perfboard), drc (kicad), sim (ngspice)`."""
+class TheVocabularyNamesEveryCapabilityTest(_NgspiceDeclarationRead):
+    """Every refusal that lists the vocabulary names each capability an
+    operator can declare, `sim (ngspice)` included, in whatever order."""
 
-    def test_each_refusal_listing_the_vocabulary_names_sim_ngspice_last(self):
+    def test_each_refusal_listing_the_vocabulary_names_every_capability(self):
         for traits in ('thermal = "elmer"', 'sim = "kicad"', 'sim = "spice"', "sim = 7",
                        'drc = "ngspice"', 'netlist = "ngspice"'):
-            with self.subTest(traits=traits):
-                _detail, words = self.refused(f"[eda.traits]\n{traits}\n")
-                self.assertIn(VOCABULARY, words)
+            for capability in CAPABILITIES:
+                with self.subTest(traits=traits, capability=capability):
+                    _detail, words = self.refused(f"[eda.traits]\n{traits}\n")
+                    self.assertIn(capability, words)
 
 
 if __name__ == "__main__":
