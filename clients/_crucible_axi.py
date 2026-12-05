@@ -1003,9 +1003,12 @@ class UsageParser(argparse.ArgumentParser):
     """A client's parser: a usage error answers with one `ok:false` envelope
     on stdout, naming the verb (or what was typed for an unknown verb), with
     argparse's cause as `error` and the `--help` to read in `help[]`, then
-    argparse's own usage text on stderr and exit 2. Nothing runs, and the
-    context holds only what is known without a request. Subparsers inherit
-    the class; `--help` is argparse's, unchanged."""
+    argparse's own usage text on stderr and exit 2. The verb is the word
+    argparse put in the verb's place, the first that is not a flag; `help[]`
+    is verb-relative, like every other step: `<verb> --help` for a known
+    verb, `--help` otherwise. Nothing runs, and the context holds only what
+    is known without a request. Subparsers inherit the class; `--help` is
+    argparse's, unchanged."""
 
     _verbs = None
 
@@ -1017,16 +1020,16 @@ class UsageParser(argparse.ArgumentParser):
     def error(self, message):
         if self._verbs is None:
             verb = self.prog.rsplit(" ", 1)[-1]
-            step = f"{self.prog} --help"
+            step = f"{verb} --help"
         else:
             # The top-level parser reports a verb's unrecognized arguments,
-            # so the verb is recovered from the command line it was given.
+            # so the verb is recovered from the command line it was given:
+            # no top-level option takes a value, so the first word that is
+            # not a flag is the one argparse put in the verb's place.
             typed = sys.argv[1:]
             words = [t for t in typed if not t.startswith("-")]
-            verb = next((t for t in typed if t in self._verbs),
-                        (words or typed or [self.prog])[0])
-            step = (f"{self.prog} {verb} --help" if verb in self._verbs
-                    else f"{self.prog} --help")
+            verb = (words or typed or [self.prog])[0]
+            step = (f"{verb} --help" if verb in self._verbs else "--help")
         context = {k: v for k, v in axi_context(None).items() if v is not None}
         emit_axi(verb, False, {"error": message, "help": [step]}, context, [])
         super().error(message)
