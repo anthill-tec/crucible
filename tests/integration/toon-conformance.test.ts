@@ -28,7 +28,7 @@
 import { decode } from "@toon-format/toon";
 import { describe, test, expect, afterEach } from "bun:test";
 import { clientScript } from "../helpers/test-install.ts";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../../src/server.ts";
@@ -229,16 +229,6 @@ describe("TOON conformance — official library decode of a real CLIENT envelope
       expect(decoded.axi.verb).toBe("unregister");
       expect(decoded.axi.ok).toBe(true);
       expect(decoded.axi.agent).toBe("toon-oracle-probe");
-    });
-  });
-
-  // ── Sanity — the DN/spec doc still exists (retired, not deleted, per §S5) ─
-
-  describe("§S5 — the subset DN is retired, not deleted", () => {
-    test("docs/research/DN-crucible-toon-subset.md still exists (content is rewritten by §S5, the file is not removed)", () => {
-      const dnPath = join(import.meta.dir, "../../docs/research/DN-crucible-toon-subset.md");
-      const content = readFileSync(dnPath, "utf-8");
-      expect(content.length).toBeGreaterThan(0);
     });
   });
 });

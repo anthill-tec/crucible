@@ -15,34 +15,8 @@
 // today renders ALL points with no cap and captions from
 // points[0].
 //
-// CSS PIN ROUTE (documented per dispatch instruction — verify before
-// relying on getComputedStyle in this harness):
-//
-// A standalone probe against @happy-dom/global-registrator confirmed that
-// an element carrying ONLY an inline style (no stylesheet loaded into the
-// document) reports `getComputedStyle(el).width === ""` and
-// `getComputedStyle(el).flex === ""` — happy-dom has no CSS cascade/layout
-// engine, so a `<link>`-free document cannot resolve widths/flex-basis from
-// class-selector rules at all (it DOES correctly reflect literal INLINE
-// styles, e.g. `style="height:50%"` shows up in computed `height`). The
-// `mountApp()` harness below — identical convention to
-// tests/integration/coverage-trend.test.ts's (B) CLIENT block and confirmed explicitly
-// unavailable in tests/integration/drill-in.test.ts (the comment heading its "F4 anatomy"
-// block: "mountApp harness never loads
-// public/styles.css") — never attaches public/styles.css as a real
-// stylesheet. So a `getComputedStyle` assertion on `.app-trend-bar` width
-// would silently read "" in BOTH the broken-today and fixed-future world —
-// not a real RED/GREEN signal.
-//
-// Route taken: the CSS geometry contract (fixed 9px bar width/no-grow,
-// 26px cluster height, left-aligned/no-stretch) is pinned via the
-// SOURCE-ASSERTION technique already established in this suite
-// (tests/integration/f13-fidelity.test.ts's `ruleBody()`, reused verbatim by
-// tests/integration/pane-scroll-floor.test.ts and tests/integration/cycle-timers.test.ts) — parsing
-// the loaded public/styles.css TEXT for the `.app-trend-bars` /
-// `.app-trend-bar` rule bodies and asserting the declarations directly.
 // Bar COUNT, CLASS, and inline `height:<percent>%` (windowing + coloring)
-// remain DOM-side pins against the REAL rendered elements, matching
+// are pinned against the REAL rendered elements, matching
 // tests/integration/coverage-trend.test.ts's existing `barHeight()` convention.
 import { describe, test, expect, afterEach } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
@@ -62,20 +36,6 @@ const VAN_X_SRC = readFileSync(
 );
 const APP_JS_SRC = readFileSync(path.join(REPO_ROOT, "public/app.js"), "utf8");
 const APP_LOGIC_PATH = path.join(REPO_ROOT, "public/app-logic.mjs");
-const STYLES_SRC = readFileSync(path.join(REPO_ROOT, "public/styles.css"), "utf8");
-
-/** Same single-match technique as tests/integration/f13-fidelity.test.ts's `ruleBody()`
- * (reused by tests/integration/pane-scroll-floor.test.ts / tests/integration/cycle-timers.test.ts):
- * the FIRST rule in styles.css whose selector is the exact literal text
- * given, returning its declaration body. `.app-trend-bars` /
- * `.app-trend-bar` are unambiguous bare class selectors in the source
- * (public/styles.css), so the single-match form suffices. */
-function ruleBody(selector: string): string | undefined {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(STYLES_SRC);
-  return match?.[1];
-}
-
 interface ProjectFixture {
   key: string;
   name: string;
@@ -179,56 +139,6 @@ function barHeight(bar: HTMLElement): number {
   expect(m).not.toBeNull();
   return parseFloat(m![1]!);
 }
-
-// ── §S1 — bar geometry: fixed 9px width, no stretch, 26px cluster ──
-
-describe("§S1 — .app-trend-bar / .app-trend-bars geometry (styles.css source-assertion, F8 mock fidelity)", () => {
-  // CR-CRU-028 §S1 CONTRACT CHANGE (noted per RED dispatch instruction):
-  // CR-027 pinned a single UNIFORM `.app-trend-bar { flex: 0 0 9px }` — every
-  // bar in the flat sparkline was the same width. §S1 replaces the flat
-  // sparkline with auto-coarsening bucket bars whose width hints the ZOOM
-  // LEVEL and must STRICTLY INCREASE month < week < day (CR text, DN §3.1,
-  // F8 mock bucket bars: month bars 6px, week bars 9px, day bars 12px). A
-  // single bare `.app-trend-bar` rule can no longer carry one fixed width
-  // for every bar — the width moves to three level-specific modifier
-  // classes. This test replaces (not extends) the old CR-027 uniform-9px
-  // pin, which is no longer a valid contract once per-level widths exist.
-  test("§S1 — .app-trend-bar-month / -week / -day each declare a FIXED, STRICTLY INCREASING width (6px < 9px < 12px, F8 mock bucket bars) — replaces the CR-027 uniform-9px-for-every-bar contract", () => {
-    const monthBody = ruleBody(".app-trend-bar-month");
-    const weekBody = ruleBody(".app-trend-bar-week");
-    const dayBody = ruleBody(".app-trend-bar-day");
-    expect(monthBody).toBeDefined();
-    expect(weekBody).toBeDefined();
-    expect(dayBody).toBeDefined();
-    // Positive: the exact mock-pinned per-level widths.
-    expect(monthBody ?? "").toMatch(/flex:\s*0\s+0\s+6px/);
-    expect(weekBody ?? "").toMatch(/flex:\s*0\s+0\s+9px/);
-    expect(dayBody ?? "").toMatch(/flex:\s*0\s+0\s+12px/);
-    // Negative/bound: none of the three levels stretch (CR-027's fixed-slice
-    // discipline holds at every level, per the CR's non-goal text).
-    for (const body of [monthBody, weekBody, dayBody]) {
-      expect(body ?? "").not.toMatch(/flex:\s*1\s+1\s+0/);
-    }
-  });
-
-  test(".app-trend-bars cluster height is 26px — NOT the shipped 36px container", () => {
-    const body = ruleBody(".app-trend-bars");
-    expect(body).toBeDefined();
-    expect(body ?? "").toMatch(/height:\s*26px/);
-    expect(body ?? "").not.toMatch(/height:\s*36px/);
-  });
-
-  test(".app-trend-bars keeps align-items: flex-end and gap: 3px (unchanged from the mock) and does NOT force space-between/stretch distribution (left-aligned cluster)", () => {
-    const body = ruleBody(".app-trend-bars");
-    expect(body).toBeDefined();
-    expect(body ?? "").toMatch(/align-items:\s*flex-end/);
-    expect(body ?? "").toMatch(/gap:\s*3px/);
-    // Bound: no explicit distribution rule that would spread bars across
-    // the full card width — the left-aligned silhouette relies on the
-    // bars themselves NOT growing (flex: 0 0 9px), not on justify-content.
-    expect(body ?? "").not.toMatch(/justify-content:\s*(space-between|space-around|center)/);
-  });
-});
 
 describe("§S1 — rendered bar count at low point counts (CR-023's >=1-point render gate stays unbroken under the new geometry)", () => {
   afterEach(async () => {

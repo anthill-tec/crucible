@@ -401,28 +401,6 @@ function parseRules(css: string): CssRule[] {
   return rules;
 }
 
-/**
- * The px value the top-level rule(s) for exactly `selector` give `prop` in the
- * stylesheet `css` — the last one winning, as the cascade does for a tie. A
- * rule inside an at-rule (@media) is not top-level and is never read. Throws
- * when no top-level rule for `selector` declares `prop`, or when the value it
- * declares is not a px length, so a missing rule can never read as a number.
- */
-export function cssPxIn(css: string, selector: string, prop: string): number {
-  let value: string | undefined;
-  for (const rule of parseRules(css)) {
-    if (rule.selector === selector) value = rule.decls.get(prop) ?? value;
-  }
-  if (value === undefined) throw new Error(`live-run-harness: no top-level \`${selector}\` rule declares ${prop}`);
-  const m = /^(\d+(?:\.\d+)?)px$/.exec(value);
-  if (m === null) throw new Error(`live-run-harness: \`${selector}\` ${prop} is ${value}, not a px length`);
-  return Number(m[1]);
-}
-
-/** A live failure row's height in the stylesheet (`.app-live-failure`'s
- *  `height` in public/styles.css) — the height each row is drawn at. */
-export const LIVE_ROW_CSS_HEIGHT: number = cssPxIn(STYLES_SRC, ".app-live-failure", "height");
-
 /** Shorthands that set a longhand this resolver is asked about. */
 const SHORTHANDS: Record<string, string[]> = {
   "white-space": ["white-space"],

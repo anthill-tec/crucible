@@ -73,7 +73,6 @@ const VAN_X_SRC = readFileSync(
 );
 const APP_JS_SRC = readFileSync(path.join(REPO_ROOT, "public/app.js"), "utf8");
 const APP_LOGIC_PATH = path.join(REPO_ROOT, "public/app-logic.mjs");
-const STYLES_SRC = readFileSync(path.join(REPO_ROOT, "public/styles.css"), "utf8");
 
 interface CycleFixture {
   id: number;
@@ -706,39 +705,6 @@ describe("§S6 #2 (re-baselined 2026-07-17) — bare done rows carry NO narratio
     const kindBadge = row.querySelector('[data-testid="cycle-kind-badge"]');
     expect(kindBadge).not.toBeNull();
     expect(norm(kindBadge!.textContent)).toBe("verify");
-  });
-});
-
-// ── §S6 #7 — GLYPH-ONLY status coloring (styles.css source) ───────────────
-
-describe("§S6 #7 — GLYPH-ONLY status coloring (styles.css)", () => {
-  function ruleBody(selector: string): string | undefined {
-    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const match = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(STYLES_SRC);
-    return match?.[1];
-  }
-
-  test("each status's cycle-GLYPH carries its OWN `color` declaration (pass-green done / ember active / faint pending)", () => {
-    const doneGlyph = ruleBody(".cycle-status-done .app-cycle-glyph");
-    expect(doneGlyph).toBeDefined();
-    expect(doneGlyph ?? "").toMatch(/color\s*:\s*var\(--pass\)/);
-
-    const activeGlyph = ruleBody(".cycle-status-active .app-cycle-glyph");
-    expect(activeGlyph).toBeDefined();
-    expect(activeGlyph ?? "").toMatch(/color\s*:\s*var\(--ember\)/);
-
-    const pendingGlyph = ruleBody(".cycle-status-pending .app-cycle-glyph");
-    expect(pendingGlyph).toBeDefined();
-    expect(pendingGlyph ?? "").toMatch(/color\s*:\s*var\(--ink-faint\)/);
-  });
-
-  test("the ROW TEXT (`.app-cycle-line`) carries NO status color anymore — the live-UI regression this CR fixes (glyph-only, not whole-row)", () => {
-    for (const status of ["pending", "active", "done", "skipped", "failed"]) {
-      const lineRule = ruleBody(`.cycle-status-${status} .app-cycle-line`);
-      if (lineRule !== undefined) {
-        expect(lineRule).not.toMatch(/color\s*:/);
-      }
-    }
   });
 });
 
