@@ -1923,6 +1923,14 @@ def cmd_auto_ingest(args):
     junit_path = _junit_path(reports_dir)
     if not os.path.exists(junit_path):
         print(f"[crucible] no {junit_path} — nothing to ingest", file=sys.stderr)
+        # This verb runs no runner of its own (it ingests a pre-existing
+        # report), so there is no capture to carry: the blank-capture form
+        # is the honest detail, as in the python and arduino twins.
+        _emit_axi("auto-ingest", False,
+                  {"help": _axi().no_report_help("auto-ingest", DEFAULT_JUNIT)},
+                  _axi_context(project_dir, agent_id=args.agent),
+                  [_axi().no_report_warning("auto-ingest", DEFAULT_JUNIT, 1, "")],
+                  f"auto-ingest: ok=False — no {DEFAULT_JUNIT} in {reports_dir}")
         return 1
     # CR-CRU-094 §S3 — this verb offers no `--cycle` at all and its ingest is
     # the furthest of any from the run that produced the report, so an
