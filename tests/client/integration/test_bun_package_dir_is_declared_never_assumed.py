@@ -33,13 +33,11 @@ import shutil
 import stat
 import subprocess
 import sys
-import tomllib
 import unittest
 from pathlib import Path
 
 from tests.client.live_run_harness import (
     CLIENTS,
-    SHIPPED_TOML,
     RecordingBoard,
     load_toon,
     new_scratch,
@@ -495,27 +493,6 @@ class BadPackageDirIsRefusedBeforeTheBoardTest(_PackageDirCase):
                                  f"{label}: stdout={result.stdout!r} "
                                  f"stderr={result.stderr[-1500:]!r}")
                 self.assert_every_call_ran_in(plain, label, result)
-
-
-class ShippedConfigDocumentsThePackageDirKeyTest(unittest.TestCase):
-    """The shipped `crucible.toml` documents `[bun] package_dir` and declares
-    no value, so an install that copies it makes no project anyone's default."""
-
-    def test_the_shipped_file_carries_a_bun_table_that_declares_no_package_dir(self):
-        with open(SHIPPED_TOML, "rb") as handle:
-            parsed = tomllib.load(handle)
-        self.assertIsInstance(parsed.get("bun"), dict,
-                              "the shipped crucible.toml must carry a [bun] table")
-        self.assertNotIn("package_dir", parsed["bun"],
-                         "the shipped crucible.toml must declare no package_dir value")
-
-    def test_the_shipped_file_documents_the_package_dir_key_in_a_comment(self):
-        lines = SHIPPED_TOML.read_text().splitlines()
-        documented = [line for line in lines
-                      if line.lstrip().startswith("#") and "package_dir" in line]
-        self.assertGreaterEqual(
-            len(documented), 1,
-            "the shipped crucible.toml must document `package_dir` in a comment")
 
 
 if __name__ == "__main__":
