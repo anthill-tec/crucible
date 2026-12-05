@@ -46,7 +46,9 @@ invocation:
   * arduino, whose suites are native `make` targets: a selected one run as
     `make junit-<tier>`, never as the whole suite's `make junit`;
   * go, whose suites are `untagged` (its untagged run) and each tier a build
-    tag declares: a selected tier run as `go test -tags <tier>`;
+    tag declares: a selected tier run as `go test -tags <tier>`; its fake
+    `go list` answers the packages `app`, `app/sub` and `lib`, and no package
+    at the module root;
   * eda, whose suites are its declared entries, each over its own probe file:
     a selected one run as pytest over that entry's paths alone;
   * python, whose suites are its declared `[targets]` entries of framework
@@ -660,17 +662,89 @@ def _go_tag(line):
     return argv[argv.index("-tags") + 1] if "-tags" in argv[:-1] else None
 
 
+#: Inserted after the fake `go`'s log line: `go list`, answered as the real
+#: one answers `go list -json ./...` -- one JSON object per package, each
+#: directory under the working directory holding a `.go` file kept under
+#: `-tags` (hidden, `_`/`testdata` and nested-module directories skipped),
+#: with its `Dir`, `ImportPath`, `Name`, `GoFiles` and `TestGoFiles`, and no
+#: import between them.
+_GO_LIST_SNIPPET = (
+    "if _s.argv[1:2] == ['list']:\n"
+    "    import json as _lj\n"
+    "    _la = _s.argv[1:]\n"
+    "    _ltags = []\n"
+    "    if '-tags' in _la[:-1]:\n"
+    "        _ltags = [_t for _t in _la[_la.index('-tags') + 1].split(',') if _t]\n"
+    "    _lroot = _o.getcwd()\n"
+    "    _lmod = 'example.com/probe'\n"
+    "    with open(_o.path.join(_lroot, 'go.mod')) as _lh:\n"
+    "        for _ll in _lh:\n"
+    "            if _ll.startswith('module '):\n"
+    "                _lmod = _ll.split()[1]\n"
+    "                break\n"
+    "    def _lkept(_lp):\n"
+    "        with open(_lp) as _lh:\n"
+    "            _lf = _lh.readline().strip()\n"
+    "        if not _lf.startswith('//go:build '):\n"
+    "            return True\n"
+    "        _le = _lf[len('//go:build '):].strip()\n"
+    "        return (_le.lstrip('!') in _ltags) != _le.startswith('!')\n"
+    "    for _ld, _ldirs, _lfiles in _o.walk(_lroot):\n"
+    "        _ldirs[:] = sorted(_x for _x in _ldirs if not _x.startswith(('.', '_'))\n"
+    "                           and _x != 'testdata'\n"
+    "                           and not _o.path.exists(_o.path.join(_ld, _x, 'go.mod')))\n"
+    "        _lgo = [_f for _f in sorted(_lfiles) if _f.endswith('.go')\n"
+    "                and _lkept(_o.path.join(_ld, _f))]\n"
+    "        if not _lgo:\n"
+    "            continue\n"
+    "        _lrel = _o.path.relpath(_ld, _lroot)\n"
+    "        _lpkg = {'Dir': _ld, 'ImportPath': _lmod if _lrel == '.' else\n"
+    "                 _lmod + '/' + _lrel.replace(_o.sep, '/'),\n"
+    "                 'Name': _o.path.basename(_ld), 'Imports': [], 'Deps': []}\n"
+    "        _lsrc = [_f for _f in _lgo if not _f.endswith('_test.go')]\n"
+    "        _ltest = [_f for _f in _lgo if _f.endswith('_test.go')]\n"
+    "        if _lsrc:\n"
+    "            _lpkg['GoFiles'] = _lsrc\n"
+    "        if _ltest:\n"
+    "            _lpkg['TestGoFiles'] = _ltest\n"
+    "        _s.stdout.write(_lj.dumps(_lpkg, indent='\\t') + '\\n')\n"
+    "    _s.exit(0)\n"
+)
+
+#: A source file for each package of the go module: its tier tests live in
+#: `app` (the first suite's directory) and its untagged probe test in `lib`
+#: (the second's), so every path a change names under `app/` or `lib/` is
+#: held by a package, and the module root holds none.
+_GO_PACKAGE_FILES = {"app": "app.go", "app/sub": "sub.go", "lib": "lib.go"}
+
+
 class GoStack(_CensusStack):
     """go: `untagged` (its untagged `go test -json ./...`, the whole run)
     and `integration`, declared by a `//go:build integration` test file and
     run as `go test ... -tags integration`; `e2e` declared and excluded. The
+    module's packages are `app` (its tier tests), `app/sub` and `lib` (its
+    untagged test), its root no package, so the paths the changes name under
+    `app/` and `lib/` are placed in a package and the others are not. The
     gate measures no coverage."""
 
     CLIENT = "go"
     FIRST, SECOND = "integration", "untagged"
     FIRST_TIER = "integration"
-    #: The toolchain's version and `go list`, which read the declared tiers.
+    #: The toolchain's version and `go list`, which read the declared tiers
+    #: and the package graph.
     PROBES = re.compile(r"^go (list|version|env)\b")
+    BIN_SNIPPETS = {"go": _GO_LIST_SNIPPET}
+
+    @classmethod
+    def declare_suites(cls, project):
+        _declare(cls.CLIENT, project)
+        for directory, name in _GO_PACKAGE_FILES.items():
+            Path(project, directory).mkdir(parents=True, exist_ok=True)
+            Path(project, directory, name).write_text(
+                f"package {Path(directory).name}\n")
+        for test_file in sorted(Path(project).glob("*_test.go")):
+            home = "app" if test_file.read_text().startswith("//go:build") else "lib"
+            test_file.rename(Path(project, home, test_file.name))
 
     @classmethod
     def suite_runs(cls, ran, suite):
