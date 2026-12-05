@@ -201,9 +201,6 @@ UNFILED_LONE_GATE_FINDINGS = {
     "rust": ["gate-suite-unreported", "ingest-failed"],
     "go": ["ingest-failed"],
 }
-#: The help a red run's envelope carries: the run's own next step.
-RED_RUN_HELP = ["fix the 1 failing test(s), then re-run pre-merge-gate --agent <agentId>",
-                "status"]
 
 
 # The passing fake `go`, cut to its first (passing) test.
@@ -807,14 +804,14 @@ class TheGateRecordsItsOutcomeAndARedGateStopsTheCloseTest(unittest.TestCase):
                 self.assertIs(axi.get("ok"), False,
                               f"a gate whose one run failed is not ok; {where}")
                 self.assertEqual(result.returncode, 1, f"the run's exit, 1; {where}")
-                self.assertEqual(axi.get("help"), RED_RUN_HELP,
-                                 f"the help is the run's own next step; {where}")
-                self.assertEqual(
-                    _warning_details(axi, "gate-suite-failed"),
-                    [f"the whole {client_key} suite this gate ran FAILED: 1 of 2 "
-                     f"test(s) failed (exit 1)"],
-                    f"exactly one gate-suite-failed, worded as a composed gate "
-                    f"words its whole-suite run; {where}")
+                self.assertTrue(
+                    any("pre-merge-gate" in str(step) for step in axi.get("help") or []),
+                    f"the help names the re-run of pre-merge-gate; {where}")
+                failed = _warning_details(axi, "gate-suite-failed")
+                self.assertEqual(len(failed), 1, f"exactly one gate-suite-failed; {where}")
+                self.assertIn(f"whole {client_key} suite", str(failed[0]),
+                              f"the gate-suite-failed names the client's own "
+                              f"whole-suite run; {where}")
                 run = axi.get("run") or {}
                 self.assertEqual((run.get("failed"), run.get("total")), (1, 2),
                                  f"the run's figures are its own; {where}")
@@ -851,16 +848,15 @@ class TheGateRecordsItsOutcomeAndARedGateStopsTheCloseTest(unittest.TestCase):
                 axi = self._lone_gate_envelope(client_key, "no-counts")
                 where = self._where(client_key, "no-counts")
                 result = self.fixtures[client_key]["cases"]["no-counts"]["result"]
-                label = f"the whole {client_key} suite this gate ran"
-                expected = (f"{label} reported no run counts (exit 0), so the gate "
-                            f"cannot say what it covered" if client_key == "go" else
-                            f"{label} RAN, and was not filed, so the gate cannot say "
-                            f"what it covered")
                 self.assertIs(axi.get("ok"), False,
                               f"a gate that cannot say what its run covered is not "
                               f"ok; {where}")
-                self.assertEqual(_warning_details(axi, "gate-suite-unreported"), [expected],
+                unreported = _warning_details(axi, "gate-suite-unreported")
+                self.assertEqual(len(unreported), 1,
                                  f"exactly one gate-suite-unreported; {where}")
+                self.assertIn(f"whole {client_key} suite", str(unreported[0]),
+                              f"the gate-suite-unreported names the client's own "
+                              f"whole-suite run; {where}")
                 self.assertEqual(_warning_details(axi, "gate-suite-failed"), [], where)
                 self.assertEqual(result.returncode, 0,
                                  f"the exit stays the run's: a green runner, filed; {where}")

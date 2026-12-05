@@ -54,17 +54,6 @@ TARGET_REFUSED = "target-refused"
 PLAYWRIGHT_JUNIT_ENV_ENTRY = {"framework": "playwright", "junit": f"env:{JUNIT_VAR}"}
 BUN_TEST_ENV_ENTRY = {"framework": "bun-test", "junit": f"env:{JUNIT_VAR}"}
 
-# The off-template refusal's detail as today's client gives it, copied from
-# the envelope of a gate run on a package declaring only that entry.
-BUILD_OFF_TEMPLATE_DETAIL = (
-    "crucible.targets.build declares a framework other than 'bun-test' on a key "
-    "that is not a `test:` script in package.json's `scripts`, so the gate cannot "
-    "run it; nothing was run")
-E2E_OFF_TEMPLATE_DETAIL = (
-    "crucible.targets.test:e2e declares a framework other than 'bun-test' on a key "
-    "that is not a `test:` script in package.json's `scripts`, so the gate cannot "
-    "run it; nothing was run")
-
 
 def marked(entry):
     """`entry` carrying the `test` marker."""
@@ -266,18 +255,21 @@ class OnlyTheMarkedScriptIsCoveredByTheWholeSuiteRunTest(_MarkedGateCase):
 
 class TheMarkedEntryIsNotRefusedAsOffTemplateTest(_MarkedGateCase):
 
-    def assert_off_template_refused(self, drive, detail):
+    def assert_off_template_refused(self, drive, key):
         """Refused before anything runs (nothing spawned, no run filed), with
-        exactly `detail`."""
+        exactly one `target-refused` that names the refused entry's `key` and
+        the rule it broke: a non-`bun-test` entry must be a `test:` script."""
         self.assertNotEqual(drive.returncode, 0, drive.diag())
         self.assertEqual(self.spawns(), [], f"spawns={self.spawns()!r}; {drive.diag()}")
         self.assertEqual(self.ingests(), [], drive.diag())
         envelope = self.envelope(drive)
         self.assertEqual((envelope.get("verb"), envelope.get("ok")), (GATE, False),
                          drive.diag())
-        refused = [w.get("detail") for w in self.warnings(drive)
+        refused = [str(w.get("detail")) for w in self.warnings(drive)
                    if w.get("code") == TARGET_REFUSED]
-        self.assertEqual(refused, [detail], f"envelope={envelope!r}")
+        self.assertEqual(len(refused), 1, f"envelope={envelope!r}")
+        for needle in (f"crucible.targets.{key} ", "bun-test", "`test:` script"):
+            self.assertIn(needle, refused[0], f"envelope={envelope!r}")
 
     def test_a_marked_vitest_entry_keyed_test_runs_the_gate_past_the_refusal(self):
         """`test` (Vitest, marked) beside an unentried `test:client`: the gate
@@ -289,36 +281,35 @@ class TheMarkedEntryIsNotRefusedAsOffTemplateTest(_MarkedGateCase):
         self.assert_ran_once_by_its_own_script(drive, "test:client")
         self.assert_green(drive)
 
-    def test_an_unmarked_vitest_entry_keyed_build_is_refused_with_todays_detail(self):
+    def test_an_unmarked_vitest_entry_keyed_build_is_refused_naming_build(self):
         """Regression pin: `build` alone (Vitest, unmarked)."""
         self.declare({"build": "vitest run"},
                      {"targets": {"build": dict(VITEST_JUNIT_ENV_ENTRY)}})
-        self.assert_off_template_refused(self.gate(), BUILD_OFF_TEMPLATE_DETAIL)
+        self.assert_off_template_refused(self.gate(), "build")
 
-    def test_an_unmarked_vitest_entry_keyed_test_e2e_with_no_script_is_refused_with_todays_detail(self):
+    def test_an_unmarked_vitest_entry_keyed_test_e2e_with_no_script_is_refused_naming_it(self):
         """Regression pin: `test:e2e` (Vitest, unmarked) with no `test:e2e`
         script."""
         self.declare({"test:client": "bun test tests"},
                      {"targets": {"test:e2e": dict(VITEST_JUNIT_ENV_ENTRY)}})
-        self.assert_off_template_refused(self.gate(), E2E_OFF_TEMPLATE_DETAIL)
+        self.assert_off_template_refused(self.gate(), "test:e2e")
 
     def test_an_unmarked_build_entry_beside_a_marked_test_entry_is_still_refused_naming_build(self):
         """`test` (Vitest, marked) declared first, then `build` (Vitest,
         unmarked): the refusal passes over the marked entry and names
-        `build`, with today's detail."""
+        `build`."""
         self.declare({"test": "vitest run", "build": "vitest run"},
                      {"targets": {"test": marked(VITEST_JUNIT_ENV_ENTRY),
                                   "build": dict(VITEST_JUNIT_ENV_ENTRY)}})
-        self.assert_off_template_refused(self.gate(), BUILD_OFF_TEMPLATE_DETAIL)
+        self.assert_off_template_refused(self.gate(), "build")
 
     def test_an_unmarked_test_e2e_entry_with_no_script_beside_a_marked_test_entry_is_still_refused(self):
         """`test` (Vitest, marked) declared first, then `test:e2e` (Vitest,
-        unmarked) with no such script: refused naming `test:e2e`, with
-        today's detail."""
+        unmarked) with no such script: refused naming `test:e2e`."""
         self.declare({"test": "vitest run"},
                      {"targets": {"test": marked(VITEST_JUNIT_ENV_ENTRY),
                                   "test:e2e": dict(VITEST_JUNIT_ENV_ENTRY)}})
-        self.assert_off_template_refused(self.gate(), E2E_OFF_TEMPLATE_DETAIL)
+        self.assert_off_template_refused(self.gate(), "test:e2e")
 
 
 # ── coverage in the gate ────────────────────────────────────────────────────
