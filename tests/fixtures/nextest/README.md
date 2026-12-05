@@ -30,8 +30,10 @@ Everything else is nextest's own bytes.
 
 ## The dependency-graph workspace
 
-`graph/` is a workspace of three crates, each with one library test and one
-integration test: `nxb` depends on `nxa`, and `nxc` stands alone. `nxa/assets/`
+`graph/` is a workspace of four crates: `nxb` depends on `nxa`, and `nxc` and
+`nxd` stand alone. `nxa`, `nxb` and `nxc` each hold one library test and one
+integration test; `nxd` holds one library test and no integration test, so the
+`integration` profile finds no test of its kind in it. `nxa/assets/`
 holds a file no compiled code reads, and the root holds a `README.md` no crate
 owns. Its `.config/nextest.toml` declares the gate's `ci` profile and the
 `unit` (`kind(lib)`) and `integration` (`kind(test)`) tier profiles.

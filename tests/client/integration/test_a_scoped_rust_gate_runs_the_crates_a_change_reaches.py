@@ -20,8 +20,9 @@ full gate run without `--scope` runs exactly what it ran before, and its
 Everything is real but the board: the real `clients/rust-crucible.py`, real
 cargo, cargo-nextest (0.9.130 or later) and cargo-llvm-cov (the full gate's
 coverage run), over the workspace committed at `tests/fixtures/nextest/graph`
--- `nxb` depends on `nxa`, `nxc` stands alone, each crate with one library test
-and one integration test, and `.config/nextest.toml` declaring the `unit` and
+-- `nxb` depends on `nxa`, `nxc` and `nxd` stand alone, `nxa`, `nxb` and `nxc`
+each with one library test and one integration test, `nxd` with one library
+test and no integration test, and `.config/nextest.toml` declaring the `unit` and
 `integration` tier profiles beside the gate's `ci`. Each drive copies it to
 /tmp, lets cargo write its `Cargo.lock` there, commits it on `develop` in a
 throwaway git repository and commits the change on a `feature` branch. The
@@ -65,13 +66,15 @@ RUN_TIMEOUT = 900
 RUN_ROUTES = ("/api/v2/runs", "/api/v2/runs/parsed")
 
 #: Every crate of the fixture workspace, and how many tests it holds in all:
-#: one library test and one integration test in each of its three crates.
-ALL_CRATES = {"nxa", "nxb", "nxc"}
-WHOLE_WORKSPACE_TESTS = 6
+#: one library test and one integration test in each of `nxa`, `nxb` and
+#: `nxc`, and one library test in `nxd`.
+ALL_CRATES = {"nxa", "nxb", "nxc", "nxd"}
+WHOLE_WORKSPACE_TESTS = 7
 
 #: The changed paths the scenarios name.
 NXA_SOURCE = "crates/nxa/src/lib.rs"
 NXC_SOURCE = "crates/nxc/src/lib.rs"
+NXD_SOURCE = "crates/nxd/src/lib.rs"
 NXA_ASSET = "crates/nxa/assets/table.txt"
 ROOT_MANIFEST = "Cargo.toml"
 LOCKFILE = "Cargo.lock"
@@ -98,6 +101,7 @@ GITIGNORE = "".join(f"{line}\n" for line in (
 CHANGES = {
     "nxa-source": {"edit": [NXA_SOURCE]},
     "nxc-source": {"edit": [NXC_SOURCE]},
+    "nxd-source": {"edit": [NXD_SOURCE]},
     "nxa-asset": {"edit": [NXA_ASSET]},
     "root-manifest": {"edit": [ROOT_MANIFEST]},
     "readme": {"edit": [README]},
@@ -526,6 +530,52 @@ class AScopedRustGateOverAPathNoCrateOwnsRunsInFullTest(_RealScopedGate):
                          f"runs={self.runs_filed(name)!r}; {_transcript(self.drives[name])}")
         self.assertEqual(self.units(name),
                          {suite: {"nxc": {NXC_SOURCE}} for suite in ("unit", "integration")})
+
+
+# ── a narrowed suite that reaches no test of its kind ───────────────────────
+
+def _statements(value, path=()):
+    """Every string `value` holds, however nested, each with the keys that
+    lead to it: `(keys, text)`."""
+    if isinstance(value, str):
+        return [(path, value)]
+    if isinstance(value, dict):
+        return [found for key, inner in value.items()
+                for found in _statements(inner, path + (str(key),))]
+    if isinstance(value, (list, tuple)):
+        return [found for inner in value for found in _statements(inner, path)]
+    return []
+
+
+class AScopedRustSuiteThatReachesNoTestOfItsKindRunsWholeTest(_RealScopedGate):
+    """`nxd` holds a library test and no integration test, and no crate
+    depends on it: a change in it narrows `unit` to `nxd`, and leaves
+    `integration` no test to run, so `integration` runs whole."""
+
+    DRIVES = {"nxd": ("nxd-source", None, True)}
+
+    def test_the_suite_with_no_test_in_the_reached_crates_runs_whole_and_the_other_narrowed(self):
+        self.assertGatePassed("nxd", "scoped")
+        runs = sorted((run["tier"], sorted({_crate(t) for t in run["tests"]}),
+                       len(run["tests"]))
+                      for run in self.runs_filed("nxd") if run["tests"])
+        self.assertEqual(
+            runs, [("integration", ["nxa", "nxb", "nxc"], 3), ("unit", ["nxd"], 1)],
+            f"`unit` runs narrowed to `nxd`'s one test; `integration` runs once, "
+            f"whole: every integration test of the workspace; "
+            f"runs={self.runs_filed('nxd')!r}; {_transcript(self.drives['nxd'])}")
+        self.assertEqual(self.units("nxd").get("unit"), {"nxd": {NXD_SOURCE}},
+                         f"scopeSelection={self.selection('nxd')!r}")
+
+    def test_the_envelope_says_the_suite_ran_whole_because_it_reached_no_test(self):
+        envelope = self.envelope("nxd")
+        why = [(keys, text) for keys, text in _statements(envelope)
+               if "integration" in " ".join(keys + (text,))
+               and re.search(r"\bno tests?\b", text, re.IGNORECASE)]
+        self.assertTrue(
+            why, f"the envelope names `integration` as run whole because the "
+                 f"crates the change reaches hold no test of its kind; "
+                 f"envelope={envelope!r}; {_transcript(self.drives['nxd'])}")
 
 
 # ── with a scope map: the map's suites, narrowed ────────────────────────────

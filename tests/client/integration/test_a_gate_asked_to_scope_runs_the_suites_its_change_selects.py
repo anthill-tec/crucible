@@ -924,17 +924,19 @@ class _OnTheBoard(unittest.TestCase):
 
     @classmethod
     def drive(cls, scenario, change, *, table: "str | None" = "standard",
-              scope=True, extra=(), board=None, path=None):
+              scope=True, extra=(), board=None, path=None, base=None):
         """One gate over a fresh project carrying `change`; `table` is the
         `[gate.scope]` text to declare (`standard` the two suites' map, None
         no table), `board` the board it runs against (the module's by
-        default) and `path`, when given, the PATH the gate runs with."""
+        default), `path`, when given, the PATH the gate runs with, and
+        `base`, when given, the branch the project's history starts on (the
+        stack's own base by default)."""
         stack, board = cls.STACK, board or cls.board()
         cr = f"scope-gate-{stack.CLIENT}-{scenario}"
         agent = f"{cr}-agent"
         project, log_dir = stack.make_project(board)
         cls._dirs += [project] if log_dir == project else [project, log_dir]
-        build_change(project, stack.BASE, CHANGES[change])
+        build_change(project, base or stack.BASE, CHANGES[change])
         if table == "standard":
             table = scope_table(cls.standard_suites(), base=stack.DECLARED_BASE)
         if table is not None:
@@ -1424,7 +1426,10 @@ class _AGateRefusesAScopeItCannotUse(_OnTheBoard):
     def setUpClass(cls):
         super().setUpClass()
         stack = cls.STACK
-        cls.no_table = cls.drive("refused-no-table", "selects-first", table=None)
+        # With no table the change is measured from `develop`, so the
+        # project's history starts there.
+        cls.no_table = cls.drive("refused-no-table", "selects-first", table=None,
+                                 base="develop")
         cls.with_suites = cls.drive("refused-with-suites", "selects-first",
                                     extra=[SUITES_FLAG, stack.FIRST])
         cls.invalid = cls.drive("refused-invalid", "selects-first", table=scope_table(
