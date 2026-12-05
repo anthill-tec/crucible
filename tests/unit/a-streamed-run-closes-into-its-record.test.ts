@@ -334,7 +334,7 @@ describe("the close runs /runs' pipeline over the held stream", () => {
     await expectRefusedAndStillOpen(s, res, before, GREEN_STREAM);
   });
 
-  test("a bound agent whose cycle went done is refused as /runs refuses a report close today: the same 409 and help, nothing stored", async () => {
+  test("a bound agent whose cycle failed is refused as /runs refuses a report close today: the same 409 and help, nothing stored", async () => {
     const handle = boot();
     const key = await readyProject(handle, ["planner"]);
     const { planId, cycleId } = await fileAndActivate(handle, key, "CR-STREAM-TERMINAL");
@@ -343,7 +343,7 @@ describe("the close runs /runs' pipeline over the held stream", () => {
     const reported = await openRun(handle, key, "late-VERIFY", { stack: "bun", tier: "unit" });
     const s: Subject = { handle, key, agentId: "late-VERIFY", runId: streamed };
     await stream(s, GREEN_STREAM);
-    await transitionCycle(handle, key, planId, cycleId, "done");
+    await transitionCycle(handle, key, planId, cycleId, "failed");
     const before = eventIds(s);
 
     const viaReport = await postJson(handle, "/api/v2/runs", {
