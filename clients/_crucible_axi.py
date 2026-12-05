@@ -4718,18 +4718,37 @@ CR_MERGED_NOT_RECORDED_CODE = "cr-merged-not-recorded"
 
 def _cr_merged_not_recorded_warning(cr, board_error):
     """The warning `cr-close` carries when the plan closed but its `cr-merged`
-    post failed: the CR is closed, its marker is missing, and why."""
+    post failed: the CR is closed, its marker is missing, and why.
+
+    Why is the board's own error sentence, not its whole answer: a refusal's
+    `help` names the board's generic next steps, while this close's remedy is
+    only to post the marker again, which `help[]` already names."""
     return {"code": CR_MERGED_NOT_RECORDED_CODE,
             "detail": (f"{cr} is closed, but its cr-merged milestone is not on "
-                       f"the board: the post failed ({board_error})")}
+                       f"the board: the post failed "
+                       f"({_board_error_sentence(board_error)})")}
+
+
+def _board_error_sentence(error):
+    """An `HTTP <code>: <json body>` failure reduced to the status and the
+    body's own `error`; any other failure text is returned unchanged."""
+    status, sep, body = error.partition(": ")
+    if not (sep and status.startswith("HTTP ")):
+        return error
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        return error
+    if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
+        return f"{status}: {parsed['error']}"
+    return error
 
 
 def cr_merged_remedy_steps(agent_id, cr, commit):
-    """The three steps that record a closed CR's missing `cr-merged` marker:
-    drop the (possibly stale) binding, re-register unbound, post the marker."""
-    return [f"unregister --agent {agent_id}",
-            f"register --agent {agent_id} --role ORCHESTRATOR",
-            (f"milestone --type cr-merged --cr {cr} --label {cr} "
+    """The one step that records a closed CR's missing `cr-merged` marker:
+    post the marker again. A finished cycle frees its bindings, so the
+    orchestrator posts it as it is, with no unregister and no register."""
+    return [(f"milestone --type cr-merged --cr {cr} --label {cr} "
              f"--commit {commit} --agent {agent_id}")]
 
 
