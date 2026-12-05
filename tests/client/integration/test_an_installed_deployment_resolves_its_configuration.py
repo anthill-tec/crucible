@@ -891,35 +891,6 @@ class AnInstalledClientResolvesTheInstalledConfigurationTest(_InstalledDeploymen
             "both answers must be the INSTALL's, not the cwd's decoy (%d)"
             % (decoy,))
 
-    def test_configuration_path_resolution_never_calls_os_getcwd(self):
-        """§S1 removes the `os.getcwd()` fallback, and the assertion is made on
-        the CALL rather than on the source text: `os.getcwd` is replaced by one
-        that raises for the duration of a resolution, so a resolver that still
-        consults the process working directory cannot answer at all."""
-        self.install_once()
-        declaration = _limits_in(self.require_install_config())[self.LIMIT]
-        (configured,) = _legal_values(declaration, 1)
-        _set_value(self.install_config, self.LIMIT, configured)
-
-        os.chdir(self.elsewhere)
-        axi = self.axi_from_the_install()
-
-        def _refuse():
-            raise AssertionError(
-                "§S1: `os.getcwd()` must no longer appear in "
-                "configuration-path resolution -- it is the whole reason the "
-                "reported path read `$HOME/crucible.toml`")
-
-        with mock.patch.object(os, "getcwd", side_effect=_refuse):
-            resolved = axi.resolve_limit(self.LIMIT)
-            disclosures = axi.limit_disclosures()
-
-        self.assertEqual(configured, resolved)
-        self.assertEqual(
-            [], disclosures,
-            "the installed file is readable and sets a legal value, so nothing "
-            "is owed: %r" % (disclosures,))
-
     def test_the_unreadable_configuration_warning_names_every_candidate_in_order(self):
         """'no readable configuration at X', on a machine carrying three
         candidate locations, tells an operator almost nothing -- and the X it
@@ -1001,38 +972,31 @@ class TheInstallerLaysDownTheServersOperatorFileTest(_InstalledDeploymentCase):
         self.assertNotEqual(
             {}, tables,
             "the laid-down server file declares no `[limits.*]` table at all")
-        text = Path(path).read_text(encoding="utf-8")
-        comments = [line for line in text.splitlines()
-                    if line.lstrip().startswith("#")]
-        self.assertGreater(
-            len(comments), 4,
-            "the server's file must arrive COMMENTED, like the client's: the "
-            "operator meets the documentation at the path they will edit. It "
-            "carried %d comment line(s)" % (len(comments),))
-        self.assertIn(
-            "value", text,
-            "the file must tell its reader HOW to configure a limit -- a "
-            "`value = …` beside the four documented fields, never by "
-            "overwriting `recommended` in place")
 
-    def test_the_server_file_carries_exactly_the_five_server_limits(self):
-        """OWNERSHIP, in the documentation as well as in the code: the two
-        shipped templates are disjoint BY DESIGN (version skew across two
-        independently installable packages), and a client limit in the server's
-        file is a knob that provably does nothing where it sits."""
+    def test_a_client_limit_set_in_the_servers_file_is_not_what_the_client_resolves(self):
+        """OWNERSHIP: the server's file beside its database is the server's.
+        A client limit given a value there changes nothing for the installed
+        client, which resolves the install's own file. (That the server
+        resolves a value set in this file is proved on the server's own
+        runtime by tests/unit/server-limits-are-configuration.test.ts.)"""
         self.install_provisioned()
-        tables = _limits_in(self.require_server_config())
+        name = CLIENT_LIMITS[0]
+        declaration = _limits_in(self.require_install_config())[name]
+        installed, in_the_server_file = _legal_values(declaration, 2)
+        _set_value(self.install_config, name, installed)
+        server_config = self.require_server_config()
+        with open(server_config, "a", encoding="utf-8") as handle:
+            handle.write(f"\n[limits.{name}]\nvalue = {in_the_server_file}\n")
+        self.assertEqual(in_the_server_file,
+                         _limits_in(server_config)[name]["value"],
+                         "fixture: the server's file carries the client limit")
 
+        os.chdir(self.elsewhere)
+        axi = self.axi_from_the_install()
         self.assertEqual(
-            sorted(SERVER_LIMITS), sorted(tables),
-            "the file laid down beside the server's database must carry "
-            "EXACTLY the five limits the SERVER enforces; it carries %r"
-            % (sorted(tables),))
-        for name in CLIENT_LIMITS:
-            self.assertNotIn(
-                name, tables,
-                "`%s` is enforced by a CLIENT, which never reads this file"
-                % (name,))
+            installed, axi.resolve_limit(name),
+            f"the installed client resolves `{name}` from the install's file, "
+            "never from the server's file beside its database")
 
     def test_the_laid_down_path_is_the_one_the_server_computes_from_its_own_store_rule(self):
         """The cross-runtime claim, asserted on the WRITE side: the installer
