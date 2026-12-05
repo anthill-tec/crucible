@@ -10,12 +10,17 @@ declared own-stack suite runs, narrowed. With a table, the suites the map
 selects run, narrowed, and the map's `full` and `ignore` globs still apply. A
 changed path no crate owns (the workspace manifest, `Cargo.lock`, a README at
 the root) forces the full gate, named `unmapped` with reason `unmapped`, unless
-an `ignore` glob matches it.
+an `ignore` glob matches it. A workspace whose root is itself a package places
+in the root crate only its own sources (`src/`, `tests/`, `benches/`,
+`examples/`, `build.rs`): its `Cargo.toml`, `Cargo.lock` and README still force
+the full gate. A project declaring no tier profile has no suite to narrow, and
+its gate runs in full, saying so as reason `no-narrowable-suite`.
 
 The envelope's and milestone's `scopeSelection` gains `units`: each narrowed
 suite mapped to its crates, each naming the changed paths that led to it. A
-full gate run without `--scope` runs exactly what it ran before, and its
-`wouldScope` carries the same crates.
+full gate run without `--scope` runs exactly what it ran before. With no
+`[gate.scope]` table it reads no graph (no `cargo metadata`) and states no
+`wouldScope`; with one, its `wouldScope` carries the same crates.
 
 Everything is real but the board: the real `clients/rust-crucible.py`, real
 cargo, cargo-nextest (0.9.130 or later) and cargo-llvm-cov (the full gate's
@@ -27,7 +32,9 @@ test and no integration test, and `.config/nextest.toml` declaring the `unit` an
 /tmp, lets cargo write its `Cargo.lock` there, commits it on `develop` in a
 throwaway git repository and commits the change on a `feature` branch. The
 board is a recording one: what ran is read from the nextest streams the gate
-filed on it. Nothing builds in the repository's tree.
+filed on it. Nothing builds in the repository's tree. The root-package
+workspace committed at `tests/fixtures/nextest/root-package` is driven the same
+way: `nxuse` depends on the root crate `nxroot`, and `nxalone` stands alone.
 
 A missing toolchain FAILS every test here, naming what is missing.
 
@@ -55,6 +62,7 @@ from tests.client.live_run_harness import START, load_toon, scrubbed_env
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = REPO_ROOT / "tests" / "fixtures" / "nextest" / "graph"
+ROOT_PACKAGE_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "nextest" / "root-package"
 RUST_CLIENT = client_script("rust-crucible.py")
 TOON = load_toon()
 GATE_VERB = "pre-merge-gate"
@@ -71,6 +79,11 @@ RUN_ROUTES = ("/api/v2/runs", "/api/v2/runs/parsed")
 ALL_CRATES = {"nxa", "nxb", "nxc", "nxd"}
 WHOLE_WORKSPACE_TESTS = 7
 
+#: The root-package workspace's crates, and its tests in all: one library
+#: test and one integration test in each.
+ROOT_PACKAGE_CRATES = frozenset({"nxroot", "nxuse", "nxalone"})
+ROOT_PACKAGE_TESTS = 6
+
 #: The changed paths the scenarios name.
 NXA_SOURCE = "crates/nxa/src/lib.rs"
 NXC_SOURCE = "crates/nxc/src/lib.rs"
@@ -79,6 +92,10 @@ NXA_ASSET = "crates/nxa/assets/table.txt"
 ROOT_MANIFEST = "Cargo.toml"
 LOCKFILE = "Cargo.lock"
 README = "README.md"
+ROOT_SOURCE = "src/lib.rs"
+NXC_MANIFEST = "crates/nxc/Cargo.toml"
+NXALONE_MANIFEST = "crates/nxalone/Cargo.toml"
+NEXTEST_CONFIG = ".config/nextest.toml"
 
 #: Ambient settings that would steer the client, cargo or nextest elsewhere.
 _SCRUBBED = ("CRUCIBLE_AGENT_ID", "CRUCIBLE_PROJECT_KEY", "CRUCIBLE_URL",
@@ -93,11 +110,13 @@ _SCRUBBED = ("CRUCIBLE_AGENT_ID", "CRUCIBLE_PROJECT_KEY", "CRUCIBLE_URL",
 #: path.
 GITIGNORE = "".join(f"{line}\n" for line in (
     "/*", "!/.gitignore", f"!/{ROOT_MANIFEST}", f"!/{LOCKFILE}", f"!/{README}",
-    "!/.config/", "!/crates/"))
+    "!/.config/", "!/crates/", "!/src/", "!/tests/"))
 
 #: Each change the gate is run over, committed on the `feature` branch: the
-#: paths it edits, and whether it moves `nxc` to a new version (its manifest
-#: and the lockfile cargo writes for it).
+#: paths it edits, and the crate it moves to a new version, when it moves one
+#: (that crate's manifest and the lockfile cargo writes for it). `tiers:
+#: False` drops the declared tier profiles from the copy before its base
+#: commit, leaving the gate's `ci` alone.
 CHANGES = {
     "nxa-source": {"edit": [NXA_SOURCE]},
     "nxc-source": {"edit": [NXC_SOURCE]},
@@ -106,8 +125,16 @@ CHANGES = {
     "root-manifest": {"edit": [ROOT_MANIFEST]},
     "readme": {"edit": [README]},
     "readme-and-nxc": {"edit": [README, NXC_SOURCE]},
-    "lockfile": {"edit": [], "new_nxc_version": True},
+    "lockfile": {"edit": [], "new_version": NXC_MANIFEST},
+    "root-source": {"edit": [ROOT_SOURCE]},
+    "root-package-lockfile": {"edit": [], "new_version": NXALONE_MANIFEST},
+    "nxa-source-no-tiers": {"edit": [NXA_SOURCE], "tiers": False},
 }
+
+#: The `ci` profile alone: a project that declares no tier profile.
+CI_ONLY_NEXTEST_CONFIG = (
+    "[profile.default]\n\n[profile.default.junit]\npath = \"junit.xml\"\n\n"
+    "[profile.ci]\n\n[profile.ci.junit]\npath = \"junit.xml\"\n")
 
 #: A map ignoring the root README, both suites mapped to every crate.
 IGNORING_README_MAP = (
@@ -197,31 +224,34 @@ def _edit(project, name):
     path.write_text(path.read_text(encoding="utf-8") + marker, encoding="utf-8")
 
 
-def _new_nxc_version(project):
-    manifest = Path(project, "crates", "nxc", "Cargo.toml")
+def _new_version(project, manifest_path):
+    manifest = Path(project, manifest_path)
     manifest.write_text(manifest.read_text(encoding="utf-8").replace(
         'version = "0.1.0"', 'version = "0.2.0"'), encoding="utf-8")
     _cargo(project, "generate-lockfile", "--offline")
 
 
-def build_workspace(scenario, change):
-    """The fixture workspace copied to its own scratch directory, committed
-    on `develop` with the lockfile cargo writes, then a `feature` branch
-    carrying `change`."""
+def build_workspace(scenario, change, fixture=FIXTURE):
+    """The `fixture` workspace copied to its own scratch directory,
+    committed on `develop` with the lockfile cargo writes, then a `feature`
+    branch carrying `change`."""
     project = os.path.join(_MODULE["scratch"], scenario)
-    shutil.copytree(FIXTURE, project,
+    shutil.copytree(fixture, project,
                     ignore=shutil.ignore_patterns("target", LOCKFILE))
     Path(project, ".gitignore").write_text(GITIGNORE, encoding="utf-8")
+    spec = CHANGES[change]
+    if spec.get("tiers") is False:
+        Path(project, NEXTEST_CONFIG).write_text(CI_ONLY_NEXTEST_CONFIG,
+                                                 encoding="utf-8")
     _cargo(project, "generate-lockfile", "--offline")
     _git(project, "init", "-q", "-b", "develop")
     _git(project, "add", "-A")
     _git(project, "commit", "-q", "-m", "base")
     _git(project, "checkout", "-q", "-b", "feature")
-    spec = CHANGES[change]
     for name in spec["edit"]:
         _edit(project, name)
-    if spec.get("new_nxc_version"):
-        _new_nxc_version(project)
+    if spec.get("new_version"):
+        _new_version(project, spec["new_version"])
     _git(project, "add", "-A")
     _git(project, "commit", "-q", "-m", "change")
     return project
@@ -241,12 +271,44 @@ def _gate_envelope(stdout):
     return None
 
 
-def drive(scenario, change, *, table=None, scope=True):
-    """One real gate over a fresh workspace carrying `change`, with `table`
-    (a `[gate.scope]` text) declared when given, against the module's board."""
+def _recording_cargo(project):
+    """A directory holding a `cargo` that writes each invocation the gate
+    makes itself (not one cargo or its plugins make beneath it) to
+    `cargo-calls.log` in `project`, then runs the real cargo; and that log."""
+    shim_dir = project + "-bin"
+    os.makedirs(shim_dir, exist_ok=True)
+    log = project + "-cargo-calls.log"
+    shim = Path(shim_dir, "cargo")
+    shim.write_text(
+        "#!/bin/sh\n"
+        'if [ -z "$SCOPE_GRAPH_CARGO_NESTED" ]; then\n'
+        f'  printf "%s\\n" "$*" >> {log!r}\n'
+        "fi\n"
+        "SCOPE_GRAPH_CARGO_NESTED=1; export SCOPE_GRAPH_CARGO_NESTED\n"
+        f'exec {shutil.which("cargo")!r} "$@"\n', encoding="utf-8")
+    shim.chmod(0o755)
+    return shim_dir, log
+
+
+def _cargo_calls(log):
+    """The cargo invocations a recording cargo wrote, each its argv."""
+    try:
+        return Path(log).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+
+
+def drive(scenario, change, *, table=None, scope=True, fixture=FIXTURE):
+    """One real gate over a fresh copy of `fixture` carrying `change`, with
+    `table` (a `[gate.scope]` text) declared when given, against the
+    module's board. The cargo invocations the gate made itself are kept as
+    `cargo_calls`."""
     board = _MODULE["board"]
-    project = build_workspace(scenario, change)
+    project = build_workspace(scenario, change, fixture)
     board.install(project)
+    shim_dir, log = _recording_cargo(project)
+    env = _env(project)
+    env["PATH"] = shim_dir + os.pathsep + env.get("PATH", "")
     if table is not None:
         config = Path(project, "crucible.toml")
         config.write_text(config.read_text(encoding="utf-8").rstrip("\n") + "\n"
@@ -259,11 +321,12 @@ def drive(scenario, change, *, table=None, scope=True):
         [sys.executable, str(RUST_CLIENT), GATE_VERB, "--agent", agent,
          "--project-dir", project, "--cycle", str(cycle_id), "--min-free-g", "0",
          "--skip-lint"] + ([SCOPE_FLAG] if scope else []),
-        cwd=project, env=_env(project), capture_output=True, text=True,
+        cwd=project, env=env, capture_output=True, text=True,
         timeout=RUN_TIMEOUT, check=False)
     return {"cr": cr, "result": result,
             "posts": board.recording.posts()[before:],
-            "envelope": _gate_envelope(result.stdout)}
+            "envelope": _gate_envelope(result.stdout),
+            "cargo_calls": _cargo_calls(log)}
 
 
 def setUpModule():
@@ -330,6 +393,10 @@ class _RealScopedGate(unittest.TestCase):
 
     maxDiff = 6000
     DRIVES = {}
+    #: The workspace the class's drives copy, its crates and its tests in all.
+    FIXTURE = FIXTURE
+    ALL_CRATES = frozenset(ALL_CRATES)
+    WHOLE_TESTS = WHOLE_WORKSPACE_TESTS
 
     @classmethod
     def setUpClass(cls):
@@ -339,7 +406,7 @@ class _RealScopedGate(unittest.TestCase):
             return
         for name, (change, table, scope) in cls.DRIVES.items():
             cls.drives[name] = drive(f"{cls.__name__}-{name}", change,
-                                     table=table, scope=scope)
+                                     table=table, scope=scope, fixture=cls.FIXTURE)
 
     def setUp(self):
         gap = _MODULE.get("gap")
@@ -408,10 +475,10 @@ class _RealScopedGate(unittest.TestCase):
         self.assertGatePassed(name, "full")
         with_tests = [run for run in self.runs_filed(name) if run["tests"]]
         self.assertEqual(
-            [len(run["tests"]) for run in with_tests], [WHOLE_WORKSPACE_TESTS],
+            [len(run["tests"]) for run in with_tests], [self.WHOLE_TESTS],
             f"the whole suite ran once, every test of every crate; runs={with_tests!r}; "
             f"{_transcript(self.drives[name])}")
-        self.assertEqual(self.crates_ran(name), ALL_CRATES)
+        self.assertEqual(self.crates_ran(name), self.ALL_CRATES)
 
     def selection(self, name, field="scopeSelection"):
         """The envelope's statement, checked equal to the milestone's."""
@@ -608,20 +675,100 @@ class AScopedRustGateWithAMapNarrowsTheSuitesItSelectsTest(_RealScopedGate):
 
 class ARustGateNotAskedToScopeRunsInFullTest(_RealScopedGate):
 
-    DRIVES = {"nxa": ("nxa-source", None, False)}
+    DRIVES = {"nxa": ("nxa-source", None, False),
+              "nxa-mapped": ("nxa-source", IGNORING_README_MAP, False)}
 
     def test_it_runs_the_whole_workspace_and_states_no_selection(self):
-        self.assertRanInFull("nxa")
-        self.assertNotIn("scopeSelection", self.envelope("nxa"),
-                         f"envelope={self.drives['nxa']['envelope']!r}")
+        for name in self.DRIVES:
+            with self.subTest(drive=name):
+                self.assertRanInFull(name)
+                self.assertNotIn("scopeSelection", self.envelope(name),
+                                 f"envelope={self.drives[name]['envelope']!r}")
 
-    def test_it_states_the_crates_scope_would_narrow_each_suite_to(self):
-        would = self.selection("nxa", "wouldScope")
+    def test_with_no_scope_map_it_reads_no_crate_graph_and_states_no_would_scope(self):
+        envelope = self.envelope("nxa")
+        self.assertNotIn("wouldScope", envelope, f"envelope={envelope!r}")
+        self.assertNotIn("wouldScope", self.milestone("nxa"))
+        calls = self.drives["nxa"]["cargo_calls"]
+        self.assertTrue(calls, "the recording cargo saw the gate's own cargo runs")
+        self.assertEqual([call for call in calls if call.split()[:1] == ["metadata"]], [],
+                         f"the gate ran no `cargo metadata`; cargo calls={calls!r}")
+        self.assertNotIn("wouldScope", self.drives["nxa"]["result"].stderr,
+                         f"no notice about a scope it never read; "
+                         f"{_transcript(self.drives['nxa'])}")
+
+    def test_with_a_scope_map_it_states_the_crates_scope_would_narrow_each_suite_to(self):
+        would = self.selection("nxa-mapped", "wouldScope")
         self.assertEqual((would.get("scope"), would.get("reason")), ("scoped", None),
                          f"wouldScope={would!r}")
-        self.assertEqual(self.units("nxa", "wouldScope"),
+        self.assertEqual(self.units("nxa-mapped", "wouldScope"),
                          {suite: {"nxa": {NXA_SOURCE}, "nxb": {NXA_SOURCE}}
                           for suite in ("unit", "integration")})
+
+
+# ── a workspace whose root is itself a package ──────────────────────────────
+
+class AScopedRustGateOverAWorkspaceWhoseRootIsAPackageTest(_RealScopedGate):
+    """The root crate `nxroot` holds only its own sources; `nxuse` depends
+    on it and `nxalone` stands alone."""
+
+    FIXTURE = ROOT_PACKAGE_FIXTURE
+    ALL_CRATES = ROOT_PACKAGE_CRATES
+    WHOLE_TESTS = ROOT_PACKAGE_TESTS
+    DRIVES = {"root-source": ("root-source", None, True),
+              "root-manifest": ("root-manifest", None, True),
+              "lockfile": ("root-package-lockfile", None, True),
+              "readme": ("readme", None, True)}
+
+    def assertFellBackNaming(self, name, unmapped):
+        self.assertRanInFull(name)
+        selection = self.selection(name)
+        self.assertEqual(
+            (selection.get("scope"), selection.get("reason"), selection.get("unmapped")),
+            ("full", "unmapped", unmapped), f"scopeSelection={selection!r}")
+
+    def test_a_change_in_the_root_crates_sources_runs_it_and_its_dependents_only(self):
+        self.assertGatePassed("root-source", "scoped")
+        self.assertEqual(self.crates_ran_by_tier("root-source"),
+                         {"unit": {"nxroot", "nxuse"}, "integration": {"nxroot", "nxuse"}},
+                         f"runs={self.runs_filed('root-source')!r}; "
+                         f"{_transcript(self.drives['root-source'])}")
+        self.assertEqual(self.units("root-source"),
+                         {suite: {"nxroot": {ROOT_SOURCE}, "nxuse": {ROOT_SOURCE}}
+                          for suite in ("unit", "integration")})
+
+    def test_a_change_to_the_root_manifest_runs_the_full_gate_naming_it(self):
+        self.assertFellBackNaming("root-manifest", [ROOT_MANIFEST])
+
+    def test_a_change_to_the_lockfile_runs_the_full_gate_naming_only_it(self):
+        """The change moves `nxalone` to a new version: its manifest, which
+        `nxalone` holds, and the lockfile, which no crate holds."""
+        self.assertFellBackNaming("lockfile", [LOCKFILE])
+
+    def test_a_readme_beside_the_root_manifest_runs_the_full_gate_naming_it(self):
+        self.assertFellBackNaming("readme", [README])
+
+
+# ── a project with no suite to narrow ───────────────────────────────────────
+
+class AScopedRustGateWithNoTierProfileRunsInFullSayingSoTest(_RealScopedGate):
+    """The project declares the gate's `ci` profile and no tier profile, so
+    no suite can be narrowed, though the graph places the change."""
+
+    DRIVES = {"nxa": ("nxa-source-no-tiers", None, True)}
+
+    def test_it_runs_in_full_stating_that_no_suite_can_be_narrowed(self):
+        envelope = self.envelope("nxa")
+        self.assertEqual((envelope.get("verb"), envelope.get("ok"),
+                          self.drives["nxa"]["result"].returncode),
+                         (GATE_VERB, True, 0), _transcript(self.drives["nxa"]))
+        self.assertEqual([len(run["tests"]) for run in self.runs_filed("nxa") if run["tests"]],
+                         [self.WHOLE_TESTS],
+                         f"the whole suite ran once; runs={self.runs_filed('nxa')!r}")
+        selection = self.selection("nxa")
+        self.assertEqual(
+            (selection.get("scope"), selection.get("reason"), selection.get("unmapped")),
+            ("full", "no-narrowable-suite", []), f"scopeSelection={selection!r}")
 
 
 if __name__ == "__main__":

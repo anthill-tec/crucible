@@ -41,3 +41,12 @@ owns. Its `.config/nextest.toml` declares the gate's `ci` profile and the
 Nothing is captured from it: the scoped-gate tests copy it to `/tmp`, let
 cargo write its `Cargo.lock` there, commit it to a throwaway git repository,
 and drive the real rust client's gate over a change on a branch.
+
+## The root-package workspace
+
+`root-package/` is a workspace whose root is itself a package, `nxroot`, with
+`src/` and `tests/` of its own. `crates/nxuse` depends on `nxroot`, and
+`crates/nxalone` stands alone. Each crate holds one library test and one
+integration test. The root `README.md` sits in the root package's directory,
+but is none of its sources. Its `.config/nextest.toml` is `graph/`'s. The
+scoped-gate tests use it exactly as they use `graph/`.
