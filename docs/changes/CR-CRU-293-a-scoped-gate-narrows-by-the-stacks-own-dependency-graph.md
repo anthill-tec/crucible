@@ -74,6 +74,13 @@ gate, unless `ignore` matches it (R2). Examples are a workspace manifest, `Cargo
 / `go.sum`, a README, and CI files. The envelope names the path, as `unmapped`, with reason `unmapped`, as in
 CR-CRU-292. A `full` glob still wins.
 
+**When narrowing reaches no test of the suite's kind:** if the units a change reaches hold no test the suite would
+run (nextest's "no tests to run"), that suite runs whole instead, and the envelope says why. *(Amended during GREEN,
+2026-12-05, user ruling.)*
+
+**The base with no table** stays `develop`, as CR-CRU-292 defines it. A project whose main line is another branch
+declares `[gate.scope] base`. *(Amended during GREEN, 2026-12-05, user ruling.)*
+
 ### §S2 — stated, and reported on full gates
 
 - **On a scoped gate:** the envelope's and milestone's `scopeSelection` gains `units`, which maps each narrowed suite
