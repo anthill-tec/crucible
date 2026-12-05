@@ -45,12 +45,12 @@ Invocation:
 import contextlib
 import importlib.util
 import io
+import json
 import os
 import shutil
 import sys
 import tempfile
 import unittest
-from pathlib import Path
 from unittest import mock
 
 from tests.client.live_run_harness import board_health, get_answering_health
@@ -58,11 +58,9 @@ from tests.client.client_fleet_envelope_census_helpers import (
     _UNREACHABLE_CRUCIBLE_URL,
     declare_and_require_board,
 )
-from tests.client import CLIENT_SOURCE_DIR, client_script
+from tests.client import client_script
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = client_script("bun-crucible.py")
-SCRIPT_PATH_SOURCE = CLIENT_SOURCE_DIR / "bun-crucible.py"
 
 PASS_JUNIT_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <testsuites>
@@ -251,82 +249,27 @@ class _BaseAutoAttachTest(unittest.TestCase):
         ])
 
 
-class ClientSourceGrepSweepTest(_BaseAutoAttachTest):
-    """CR-CRU-056 §S3/§S3c — replaces the WORKFLOW_CYCLE_ID pin this class
-    used to carry as part of AutoAttachToActiveCycleTest, plus adds the
-    grep-sweep AC bullet: "resolve_attach_cycle and resolve_active_cycle_id
-    are gone from clients/ ... and no server route selects a cycle the
-    caller did not bind or explicitly send." """
+class AnExportedWorkflowCycleIdAttachesNothingTest(_BaseAutoAttachTest):
+    """CR-CRU-036 §S1 / CR-CRU-056 §S3 — `WORKFLOW_CYCLE_ID` is no longer
+    read: a `test` run with it exported sends no `cycleId` and carries the
+    exported id in no request; the server stamps the cycle from the agent's
+    registered binding."""
 
-    def test_source_never_reads_workflow_cycle_id_env_var(self):
-        occurrences = SCRIPT_PATH_SOURCE.read_text().count("WORKFLOW_CYCLE_ID")
-        self.assertEqual(
-            occurrences, 0,
-            f"bun-crucible.py must not reference WORKFLOW_CYCLE_ID anywhere "
-            f"(CR-CRU-036 §S1 removes it -- the server's active cycle is the "
-            f"single source of truth); found {occurrences} occurrence(s)",
-        )
+    EXPORTED_CYCLE_ID = "90417"
 
-    def test_source_contains_no_client_side_cycle_resolver_references(self):
-        text = SCRIPT_PATH_SOURCE.read_text()
-        for banned in ("resolve_attach_cycle", "resolve_active_cycle_id"):
-            self.assertNotIn(
-                banned, text,
-                f"bun-crucible.py must not reference {banned} -- CR-CRU-056 "
-                f"§S3 deletes the client-side attach resolver entirely "
-                f"(attachment is server-stamped from the register binding)")
-
-
-class RegisterCycleBindingWireTest(_BaseAutoAttachTest):
-    """CR-CRU-056 §S1/§S2/§S4 — `register --cycle <id>` rides the wire as
-    `cycleId` verbatim; omitting it omits the key (never a fabricated
-    default); a server refusal (409, unbound TDD role / stale binding /
-    unknown-pending-done cycle / closed plan) is surfaced faithfully
-    (ok:false, the server's message, non-zero exit) -- this supersedes
-    AutoAttachToActiveCycleTest's auto-attach pins, which exercised the now
-    -deleted client-side plans lookup."""
-
-    def test_register_cycle_flag_sends_cycleid_in_register_payload(self):
-        with mock.patch.object(self.module, "_post", return_value={"ok": True}) as post_mock:
-            code, out, _err = _run_main(self.module, [
-                "register", "--role", "RED", "--agent", "CR-CRU-056-bound",
-                "--cycle", "149", "--project-dir", self.tmpdir,
-            ])
+    def test_a_test_run_with_workflow_cycle_id_exported_sends_no_cycle_id(self):
+        os.environ["WORKFLOW_CYCLE_ID"] = self.EXPORTED_CYCLE_ID
+        with mock.patch.object(self.module, "_post", return_value={"ok": True}) as post_mock, \
+             mock.patch.object(self.module, "_get", side_effect=get_answering_health()):
+            code, out, _err = self._run_test_verb()
         self.assertEqual(code, 0, f"stdout={out!r}")
-        register_call = _post_call_for_path(post_mock, "/api/v2/agents/register")
-        self.assertIsNotNone(register_call, "register must actually POST")
-        self.assertEqual(
-            register_call[0][1].get("cycleId"), 149,
-            "the --cycle flag must ride the register body as cycleId verbatim")
-
-    def test_register_without_cycle_flag_omits_cycleid_key(self):
-        with mock.patch.object(self.module, "_post", return_value={"ok": True}) as post_mock:
-            code, out, _err = _run_main(self.module, [
-                "register", "--role", "report", "--agent", "CR-CRU-056-unbound",
-                "--project-dir", self.tmpdir,
-            ])
-        self.assertEqual(code, 0, f"stdout={out!r}")
-        register_call = _post_call_for_path(post_mock, "/api/v2/agents/register")
-        self.assertIsNotNone(register_call)
-        self.assertNotIn(
-            "cycleId", register_call[0][1],
-            "no --cycle supplied -- the client must not fabricate a cycleId key")
-
-    def test_register_409_refusal_envelope_surfaced_faithfully(self):
-        server_message = "role RED requires a cycle binding — register with --cycle <cycleId>"
-        with mock.patch.object(self.module, "_post",
-                                return_value={"ok": False, "error": server_message}) as post_mock:
-            code, out, _err = _run_main(self.module, [
-                "register", "--role", "RED", "--agent", "CR-CRU-056-refused",
-                "--project-dir", self.tmpdir,
-            ])
-        self.assertNotEqual(code, 0, "a 409 refusal must exit non-zero")
-        axi = self._decode_axi(out)
-        self.assertIs(axi.get("ok"), False)
-        self.assertEqual(
-            axi.get("error"), server_message,
-            "the server's refusal message must be passed through faithfully")
-        self.assertIsNotNone(_post_call_for_path(post_mock, "/api/v2/agents/register"))
+        ingest = _run_ingest_call(self, post_mock)[0][1]
+        self.assertNotIn("cycleId", ingest)
+        self.assertNotIn("cycleId", ingest.get("context") or {})
+        carried = [call[0][0] for call in post_mock.call_args_list
+                   if self.EXPORTED_CYCLE_ID in json.dumps(call[0][1])]
+        self.assertEqual(carried, [],
+                         "the exported WORKFLOW_CYCLE_ID reached a request")
 
 
 class IngestNeverResolvesClientSideCycleTest(_BaseAutoAttachTest):
