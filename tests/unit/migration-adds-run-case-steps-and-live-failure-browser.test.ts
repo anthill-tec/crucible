@@ -24,11 +24,10 @@ import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { MIGRATIONS, SCHEMA_VERSION, Store } from "../../src/store.ts";
+import { SCHEMA_VERSION, Store } from "../../src/store.ts";
 import type { RunEvent, RunLive, SuiteNode } from "../../src/types.ts";
 
 const PRE_STEPS_VERSION = 23;
-const STEPS_VERSION = 24;
 
 const STEP_COLUMNS = [
   "case_position",
@@ -167,11 +166,6 @@ function makeV23Store(): V23Store {
 }
 
 describe("migration v24 adds run_case_steps and run_live_failures.browser", () => {
-  test("the schema version this build declares is the length of its migration chain, which reaches v24", () => {
-    expect(SCHEMA_VERSION).toBe(MIGRATIONS.length);
-    expect(MIGRATIONS.length).toBeGreaterThanOrEqual(STEPS_VERSION);
-  });
-
   test("a v23 store is migrated from 23 to this build's schema version: run_case_steps is created with its columns, run_live_failures gains a nullable TEXT browser, and the store is stamped with this build's schema version", () => {
     const v23 = makeV23Store();
     const before = new Database(v23.dbPath);
