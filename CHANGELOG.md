@@ -533,11 +533,13 @@ Releases before 0.3.0 are described only on GitHub Releases.
   a line on stderr and exited 1 with nothing on stdout, so an agent reading stdout saw no failure. It now prints
   one `ok:false` envelope, as python's and arduino's `auto-ingest` do: a `no-test-reports` warning naming the
   report it looked for, and `help[]` with the next step. The stderr line stays, it still exits 1, and nothing is
-  posted to the board. A usage error on any client now answers in an envelope too: an unknown flag, a missing
-  required value, a stray argument or an unknown verb printed argparse's usage on stderr and left stdout empty.
-  Each now prints one `ok:false` envelope naming the verb, or what was typed for an unknown verb, with
-  argparse's cause as `error` and `help[]` naming the `--help` to read. argparse's usage text stays on stderr,
-  it still exits 2, and nothing runs or reaches the board. `--help` is unchanged.
+  posted to the board.
+- **A usage error on any client now answers in an envelope.** An unknown flag, a missing required value, a stray
+  argument or an unknown verb printed argparse's usage on stderr and left stdout empty. Each now prints one
+  `ok:false` envelope naming the verb, or what was typed in its place for an unknown verb, with argparse's cause
+  as `error` and `help[]` naming the `--help` to read: `<verb> --help` for a known verb, `--help` otherwise.
+  argparse's usage text stays on stderr, it still exits 2, and nothing runs or reaches the board. `--help` is
+  unchanged.
 
 ### Stack declaration changes
 
