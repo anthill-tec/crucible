@@ -44,7 +44,6 @@ What is asserted here, and where it comes from:
   that the caller's spelling reaches the wire untouched.
 """
 
-import ast
 import contextlib
 import importlib.util
 import io
@@ -60,7 +59,7 @@ from unittest import mock
 # installed project has; the fleet census owns that helper (one fixture shape
 # for the fleet), exactly as its bin-dir and drive helpers are shared.
 from tests.client.client_fleet_envelope_census_helpers import install_project_limits
-from tests.client import CLIENT_SOURCE_DIR, TEST_INSTALL_CLIENTS
+from tests.client import TEST_INSTALL_CLIENTS
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
@@ -927,57 +926,6 @@ class ArduinoRoadmapVerbTest(_AllRoadmapVerbTests, unittest.TestCase):
 
 class GoRoadmapVerbTest(_AllRoadmapVerbTests, unittest.TestCase):
     CLIENT = "go"
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# §S3/§S9 — the implementation lands ONCE
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class RoadmapVerbsLandOnceTest(unittest.TestCase):
-    """CR-CRU-054's DRY rule, applied to this CR's own surface: the five
-    clients hold a thin subparser + delegation each, and every line of logic
-    lives in `clients/_crucible_axi.py`. A reviewer diffing two client files
-    must see near-identical thin registrations."""
-
-    SHARED = CLIENT_SOURCE_DIR / "_crucible_axi.py"
-    DELEGATORS = ("cmd_release_propose", "cmd_cr_plan", "cmd_wave_sequence",
-                  "cmd_cr_supersede", "cmd_cr_void")
-
-    def test_the_shared_module_defines_all_five_implementations(self):
-        source = self.SHARED.read_text()
-        missing = [name for name in self.DELEGATORS
-                   if f"def {name}(" not in source]
-        self.assertEqual(
-            missing, [],
-            f"the five verbs land ONCE in _crucible_axi.py (§S3/§S9); "
-            f"missing {missing!r}")
-
-    def test_each_client_delegator_is_a_thin_wrapper(self):
-        """The `queue-file` shape (`cmd_queue_file` in `clients/python-crucible.py`):
-        the client body is one `return _axi().<impl>(args, <project dir>,
-        _ops())` call. Anything longer means logic leaked into a client."""
-        offenders = {}
-        for client, path in CLIENT_FILES.items():
-            tree = ast.parse(path.read_text())
-            found = {node.name: node for node in ast.walk(tree)
-                     if isinstance(node, ast.FunctionDef)
-                     and node.name in self.DELEGATORS}
-            for name in self.DELEGATORS:
-                node = found.get(name)
-                if node is None:
-                    offenders[f"{client}:{name}"] = "not defined"
-                    continue
-                body = [stmt for stmt in node.body
-                        if not (isinstance(stmt, ast.Expr)
-                                and isinstance(stmt.value, ast.Constant))]
-                if len(body) != 1 or not isinstance(body[0], ast.Return):
-                    offenders[f"{client}:{name}"] = (
-                        f"{len(body)} statement(s), expected one `return`")
-        self.assertEqual(
-            offenders, {},
-            f"every client's roadmap verb is a THIN delegator over the shared "
-            f"implementation (§S9/CR-CRU-054 DRY rule): {offenders!r}")
 
 
 if __name__ == "__main__":

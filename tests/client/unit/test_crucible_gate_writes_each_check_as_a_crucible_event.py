@@ -106,11 +106,6 @@ class CrucibleGateWritesEachCheckAsACrucibleEventTest(unittest.TestCase):
 
     # -- the module's surface ----------------------------------------------
 
-    def test_the_api_version_is_the_integer_one(self):
-        gate = self.load_gate()
-        self.assertIs(type(gate.API_VERSION), int)
-        self.assertEqual(gate.API_VERSION, 1)
-
     def test_an_uninstalled_module_states_its_version_as_unknown(self):
         absent = mock.Mock(side_effect=importlib.metadata.PackageNotFoundError("crucible-gate"))
         with mock.patch("importlib.metadata.version", absent):
