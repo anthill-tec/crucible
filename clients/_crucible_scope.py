@@ -67,6 +67,9 @@ GATE_SCOPE_SCOPED = "scoped"
 GATE_SCOPE_FULL = "full"
 GATE_SCOPE_REASON_FULL_GLOB = "full-glob"
 GATE_SCOPE_REASON_UNMAPPED = "unmapped"
+#: A full answer's `reason` when a stack's graph scopes alone and the project
+#: declares no gated suite of that stack to narrow.
+GATE_SCOPE_REASON_NO_NARROWABLE_SUITE = "no-narrowable-suite"
 
 _GATE_SCOPE_HELP = (
     "write it as [gate.scope] with optional `suites` (a table of suite names "
@@ -170,7 +173,9 @@ def _select(declaration, changed_paths, placed=None, every_suite=None):
     `placed`, when given, maps each changed path to the unit a stack's graph
     places it in (None for none): a path outside `full` and `ignore` that no
     unit holds is unmapped. `every_suite`, when given, names the suites every
-    placed path selects, with no glob, in place of the map's."""
+    placed path selects, with no glob, in place of the map's; when it names
+    none, the answer is full with reason `no-narrowable-suite`, and only the
+    paths no unit holds are unmapped."""
     full = []
     suites = {}
     unmapped = []
@@ -190,16 +195,30 @@ def _select(declaration, changed_paths, placed=None, every_suite=None):
             continue
         matches = _suites_selected(declaration, path, every_suite)
         if not matches:
-            unmapped.append(path)
+            if every_suite is None:
+                unmapped.append(path)
             continue
         for name, matched in matches.items():
             selected = suites.setdefault(name, [])
             selected.extend(g for g in matched if g not in selected)
             if unit is not None:
                 reached.setdefault(name, {}).setdefault(unit, []).append(path)
+    nothing_to_narrow = every_suite is not None and not every_suite
+    return _answer(full, unmapped, considered, nothing_to_narrow, suites, reached)
+
+
+def _answer(full, unmapped, considered, nothing_to_narrow, suites, reached):
+    """(PURE) `_select`'s answer from what it found over the changed paths:
+    the `full` globs they matched, the paths it left `unmapped`, how many it
+    `considered`, whether there was `nothing_to_narrow`, and the `suites`
+    selected with the units `reached` for each."""
     if full:
         return {"scope": GATE_SCOPE_FULL, "reason": GATE_SCOPE_REASON_FULL_GLOB,
                 "suites": {}, "full": full, "unmapped": unmapped, "placed": {}}
+    if nothing_to_narrow:
+        return {"scope": GATE_SCOPE_FULL,
+                "reason": GATE_SCOPE_REASON_NO_NARROWABLE_SUITE,
+                "suites": {}, "full": [], "unmapped": unmapped, "placed": {}}
     if unmapped or not considered:
         return {"scope": GATE_SCOPE_FULL, "reason": GATE_SCOPE_REASON_UNMAPPED,
                 "suites": {}, "full": [], "unmapped": unmapped, "placed": {}}
