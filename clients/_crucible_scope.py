@@ -225,12 +225,16 @@ def _suites_selected(declaration, path, every_suite):
 # workspace dependencies by name. It raises `DeclarationRefused` when the
 # graph cannot be read. The client hands it to `resolve_gate_scope`; a
 # changed path is placed in the unit whose directory holds it, the deepest
-# when units nest.
+# when units nest. A unit may also carry `"holds"`, a predicate over a path
+# relative to its directory: a path it answers False for is not that unit's
+# (go's packages hold only their own directory's files).
 
 def place_changed_paths(units, root, changed_paths):
     """(PURE) Each repository-relative changed path mapped to the unit of
     `units` whose directory holds it, or None when none does. `root` is the
-    repository's top directory; a unit outside it holds nothing."""
+    repository's top directory; a unit outside it holds nothing. A unit
+    carrying a `holds` predicate holds only the paths, relative to its
+    directory, the predicate accepts."""
     homes = []
     top = pathlib.Path(root).resolve()
     for name, unit in units.items():
@@ -238,14 +242,22 @@ def place_changed_paths(units, root, changed_paths):
             home = pathlib.Path(unit["dir"]).resolve().relative_to(top).as_posix()
         except ValueError:
             continue
-        homes.append(("" if home == "." else home, name))
+        homes.append(("" if home == "." else home, name, unit.get("holds")))
     homes.sort(key=lambda entry: len(entry[0]), reverse=True)
     placed = {}
     for path in changed_paths:
-        placed[path] = next((name for home, name in homes
-                             if not home or path == home
-                             or path.startswith(home + "/")), None)
+        placed[path] = next((name for home, name, holds in homes
+                             if _unit_holds(home, holds, path)), None)
     return placed
+
+
+def _unit_holds(home, holds, path):
+    """(PURE) Whether the unit at repository-relative `home` holds `path`:
+    it lies under `home`, and `holds`, when given, accepts it relative to
+    `home`."""
+    if home and path != home and not path.startswith(home + "/"):
+        return False
+    return holds is None or holds(path[len(home) + 1:] if home else path)
 
 
 def reached_units(direct, units):
@@ -432,16 +444,20 @@ def _scope_statement(declaration, declared, project_dir, graph=None,
     With none, `graph` scopes alone: every gated suite of `stack` the
     project declares is selected by every path the graph places. With a
     graph the answer states `units`: each narrowed suite mapped to the units
-    the change reaches, each naming the changed paths that led to it."""
+    the change reaches, each naming the changed paths that led to it.
+    With none, the change is measured before the suites are enumerated,
+    since enumerating them may run the stack's toolchain (go's)."""
     every_suite = None
-    if declaration is None:
+    graph_alone = declaration is None
+    if graph_alone:
         declaration = {"suites": {}, "full": [], "ignore": [],
                        "base": GATE_SCOPE_DEFAULT_BASE}
-        every_suite = [suite.target for suite in declared()
-                       if suite.gated and (stack is None or suite.stack == stack)]
     else:
         _checked_suite_names(declaration, declared())
     changed = gate_scope_changed_paths(declaration["base"], project_dir)
+    if graph_alone:
+        every_suite = [suite.target for suite in declared()
+                       if suite.gated and (stack is None or suite.stack == stack)]
     units = None if graph is None else graph()
     if units is None:
         answer = _select(declaration, changed)
