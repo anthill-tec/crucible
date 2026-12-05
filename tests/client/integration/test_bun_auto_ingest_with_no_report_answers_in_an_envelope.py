@@ -21,11 +21,9 @@ from tests.client.client_fleet_envelope_census_helpers import (
     _build_fake_bin_dir,
     _load_toon_module,
     _make_project_dir,
+    _QueueFileStubServer,
     classify_envelope,
     drive_verb,
-)
-from tests.client.integration.test_client_fleet_envelope_census import (
-    _QueueFileStubServer,
 )
 
 #: The report bun's `auto-ingest` reads from its reports directory.

@@ -90,6 +90,7 @@ from tests.client.client_fleet_envelope_census_helpers import (
     _FAKE_TOOLS,
     _load_toon_module,
     _make_project_dir,
+    _QueueFileStubServer,
     _UNREACHABLE_CRUCIBLE_URL,
 )
 from tests.client.client_fleet_envelope_census_helpers import (
@@ -2088,69 +2089,6 @@ _QUEUE_EXPECTED_ENTRIES = [
 ]
 
 
-class _QueueFileStubServer:
-    """A real HTTP server accepting the ONE full-replace POST `queue-file`
-    makes, recording every request with its method, path and decoded body —
-    so "the client sent the parsed queue to the queue endpoint" is measured
-    across a genuine socket from the genuine subprocess, not inferred from the
-    envelope the same client printed."""
-
-    def __init__(self):
-        self.requests = []
-        stub = self
-
-        class _Handler(http.server.BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.0"
-
-            def _answer(self, status, body):
-                encoded = json.dumps(body).encode()
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(encoded)))
-                self.end_headers()
-                self.wfile.write(encoded)
-
-            def do_POST(self):
-                length = int(self.headers.get("Content-Length") or 0)
-                raw = self.rfile.read(length) if length else b""
-                try:
-                    body = json.loads(raw.decode() or "null")
-                except ValueError:
-                    body = None
-                stub.requests.append(("POST", self.path, body))
-                if self.path.endswith("/queue"):
-                    self._answer(200, {"ok": True, "unknownDependencies": []})
-                else:
-                    self._answer(404, {"ok": False,
-                                       "error": f"no stub for {self.path}"})
-
-            def do_GET(self):
-                stub.requests.append(("GET", self.path, None))
-                self._answer(404, {"ok": False,
-                                   "error": f"no stub for {self.path}"})
-
-            def log_message(self, *args):
-                pass
-
-        self._httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
-                                                      _Handler)
-        self.base_url = f"http://127.0.0.1:{self._httpd.server_address[1]}"
-        self._thread = threading.Thread(target=self._httpd.serve_forever,
-                                        daemon=True)
-        self._thread.start()
-
-    def env(self):
-        """A blanked orchestrator env so an ambient session cannot colour the
-        `context` block. The BOARD travels as `drive_verb(..., board=…)` now
-        (CR-CRU-139 §S2), declared in the drive's own project file."""
-        return {"WORKFLOW_ROLE": "", "WORKFLOW_WAVE": ""}
-
-    def close(self):
-        self._httpd.shutdown()
-        self._httpd.server_close()
-        self._thread.join(timeout=5)
-
-
 # §S2 — the exit each drive owes. The success POST is answered `ok: true`, so
 # the fleet's `0 if ok else 1` gives 0; both failures refuse before the wire.
 CR075_EXPECTED_EXIT = {"success": 0, "unreadable": 1, "malformed": 1}
@@ -2434,15 +2372,9 @@ class Cr075QueueFileAxiConformanceTest(unittest.TestCase):
 
 
 class TheGoClientOffersTheTierVerbsTest(unittest.TestCase):
-    """The verb census records the go client's surface: the `unit`, `module`,
-    `integration`, `e2e` and `bdd` verbs each enveloped, the gate's
-    `regression` and `pre-merge-gate` enveloped, and the gate's `gate-run`,
-    `gate-respond`, `gate-report` and `milestone` verbs as the rust client
-    offers them."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.census = _get_census()
+    """The go client offers the `unit`, `integration` and `e2e` tier verbs:
+    each answers with one `ok:false` envelope naming the verb, never
+    argparse's invalid choice and never a traceback."""
 
     def test_a_tier_verb_on_the_go_client_answers_with_one_envelope_not_an_invalid_choice(self):
         # The census project declares no tier (one untagged test), so each
