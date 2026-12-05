@@ -2518,11 +2518,11 @@ function isStringList(value: unknown): value is string[] {
 /**
  * A gate's scope selection, keeping only its own keys, or the reason it is
  * ill-formed: `scope` is `full` or `scoped`; `reason` is `full-glob`,
- * `unmapped` or null; `base` a non-empty string; `changedPaths` a count;
- * `suites` maps each suite to a list of strings; `full` and `unmapped` are
- * lists of strings; `units` and `ranWhole` are optional (see
- * `gateScopeUnitsAndRanWhole`). Nothing is coerced or filtered: it reads back
- * as posted.
+ * `unmapped`, `no-narrowable-suite` or null; `base` a non-empty string;
+ * `changedPaths` a count; `suites` maps each suite to a list of strings;
+ * `full` and `unmapped` are lists of strings; `units`, `upstream` and
+ * `ranWhole` are optional (see `gateScopeGraphFacts`). Nothing is coerced or
+ * filtered: it reads back as posted.
  */
 function gateScopeSelection(value: unknown, field: string): GateScopeSelection | string {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -2530,8 +2530,13 @@ function gateScopeSelection(value: unknown, field: string): GateScopeSelection |
   }
   const sel = value as Record<string, unknown>;
   if (sel.scope !== "full" && sel.scope !== "scoped") return `${field}.scope must be "full" or "scoped"`;
-  if (sel.reason !== null && sel.reason !== "full-glob" && sel.reason !== "unmapped") {
-    return `${field}.reason must be "full-glob", "unmapped" or null`;
+  if (
+    sel.reason !== null &&
+    sel.reason !== "full-glob" &&
+    sel.reason !== "unmapped" &&
+    sel.reason !== "no-narrowable-suite"
+  ) {
+    return `${field}.reason must be "full-glob", "unmapped", "no-narrowable-suite" or null`;
   }
   const base = nonEmptyString(sel.base);
   if (base === undefined) return `${field}.base must be a non-empty string`;
@@ -2546,7 +2551,7 @@ function gateScopeSelection(value: unknown, field: string): GateScopeSelection |
   }
   if (!isStringList(sel.full)) return `${field}.full must be a list of strings`;
   if (!isStringList(sel.unmapped)) return `${field}.unmapped must be a list of strings`;
-  const derived = gateScopeUnitsAndRanWhole(sel, field);
+  const derived = gateScopeGraphFacts(sel, field);
   if (typeof derived === "string") return derived;
   return {
     scope: sel.scope,
@@ -2561,31 +2566,42 @@ function gateScopeSelection(value: unknown, field: string): GateScopeSelection |
 }
 
 /**
- * A scope selection's optional `units` and `ranWhole`, each present only when
- * posted, or the reason either is ill-formed: `units` maps each suite to a map
- * of unit name to a list of strings (the changed paths that led to the unit);
- * `ranWhole` maps each suite to a non-empty string (why it ran whole). A
- * `null` for either is ill-formed, not absent.
+ * A map of each suite to a map of unit name to a list of strings (the changed
+ * paths that led to the unit), or the reason it is ill-formed, naming `at`.
  */
-function gateScopeUnitsAndRanWhole(
+function gateScopeUnitMap(value: unknown, at: string): Record<string, Record<string, string[]>> | string {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return `${at} must be a map of suite name to a map of units`;
+  }
+  for (const [suite, byUnit] of Object.entries(value)) {
+    if (typeof byUnit !== "object" || byUnit === null || Array.isArray(byUnit)) {
+      return `${at}["${suite}"] must be a map of unit name to a list of paths`;
+    }
+    for (const [unit, paths] of Object.entries(byUnit)) {
+      if (!isStringList(paths)) return `${at}["${suite}"]["${unit}"] must be a list of strings`;
+    }
+  }
+  return value as Record<string, Record<string, string[]>>;
+}
+
+/**
+ * A scope selection's optional `units`, `upstream` and `ranWhole`, each
+ * present only when posted, or the reason one is ill-formed: `units` maps
+ * each suite to the units the change reaches, and `upstream` each suite to
+ * the units its build also ran because the reached ones depend on them, both
+ * as a `gateScopeUnitMap`; `ranWhole` maps each suite to a non-empty string
+ * (why it ran whole). A `null` for any is ill-formed, not absent.
+ */
+function gateScopeGraphFacts(
   sel: Record<string, unknown>,
   field: string,
-): Pick<GateScopeSelection, "units" | "ranWhole"> | string {
-  const out: Pick<GateScopeSelection, "units" | "ranWhole"> = {};
-  const units = sel.units;
-  if (units !== undefined) {
-    if (typeof units !== "object" || units === null || Array.isArray(units)) {
-      return `${field}.units must be a map of suite name to a map of units`;
-    }
-    for (const [suite, byUnit] of Object.entries(units)) {
-      if (typeof byUnit !== "object" || byUnit === null || Array.isArray(byUnit)) {
-        return `${field}.units["${suite}"] must be a map of unit name to a list of paths`;
-      }
-      for (const [unit, paths] of Object.entries(byUnit)) {
-        if (!isStringList(paths)) return `${field}.units["${suite}"]["${unit}"] must be a list of strings`;
-      }
-    }
-    out.units = units as Record<string, Record<string, string[]>>;
+): Pick<GateScopeSelection, "units" | "upstream" | "ranWhole"> | string {
+  const out: Pick<GateScopeSelection, "units" | "upstream" | "ranWhole"> = {};
+  for (const key of ["units", "upstream"] as const) {
+    if (sel[key] === undefined) continue;
+    const map = gateScopeUnitMap(sel[key], `${field}.${key}`);
+    if (typeof map === "string") return map;
+    out[key] = map;
   }
   const ranWhole = sel.ranWhole;
   if (ranWhole !== undefined) {
