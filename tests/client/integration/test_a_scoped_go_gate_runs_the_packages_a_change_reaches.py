@@ -9,15 +9,18 @@ them, directly or not. go needs no upstream build step, so a package a changed
 one imports is not run for it. With no `[gate.scope]` table it is not refused:
 every declared own-stack suite runs, narrowed. With a table, the suites the
 map selects run, narrowed, and the map's `full` and `ignore` globs still apply.
-A changed path no package holds (`go.mod`, `go.sum`, a README at the module
-root) forces the full gate, named `unmapped` with reason `unmapped`, unless an
-`ignore` glob matches it. A narrowed suite whose packages hold no test of its
+A go package is the files of exactly one directory, and those under its
+`testdata/`. A changed path no package holds (`go.mod` and `go.sum` always,
+even when the module root is a package; a README at a module root that is no
+package) forces the full gate, named `unmapped` with reason `unmapped`, unless
+an `ignore` glob matches it. A narrowed suite whose packages hold no test of its
 kind runs whole instead, and the envelope says why.
 
 The envelope's and milestone's `scopeSelection` gains `units`: each narrowed
 suite mapped to its packages, each naming the changed paths that led to it. A
-full gate run without `--scope` runs what it ran before, and its `wouldScope`
-carries the same packages.
+full gate run without `--scope` runs what it ran before. With no
+`[gate.scope]` table it reads no package graph (no `go list` of imports) and
+states no `wouldScope`; with one, its `wouldScope` carries the same packages.
 
 Everything is real but the board: the real `clients/go-crucible.py` and the
 real `go`, over the module committed at
@@ -29,7 +32,10 @@ the local toolchain only. Each drive copies the module to /tmp, commits it on
 `develop` in a throwaway git repository and commits the change on a `feature`
 branch. The board is a recording one: what ran is read from the `go test
 -json` stream each run filed on it, each test's package from its `Package`.
-Nothing builds in the repository's tree.
+Nothing builds in the repository's tree. The module committed at
+`tests/fixtures/go-client/root-package` is driven the same way: its root is the
+package `rootgraph`, which `user` imports, and `alone` stands alone. Every
+`go` the gate runs goes through a recording shim that runs the real one.
 
 A missing toolchain FAILS every test here, naming what is missing.
 
@@ -50,7 +56,12 @@ import unittest
 from pathlib import Path
 
 from tests.client import client_script
-from tests.client.go_client_harness import go_events, go_toolchain_gap, toolchain_env
+from tests.client.go_client_harness import (
+    go_events,
+    go_toolchain_gap,
+    toolchain_env,
+    write_go_shim,
+)
 from tests.client.integration.test_a_gate_asked_to_scope_runs_the_suites_its_change_selects import (
     GateBoard,
 )
@@ -58,6 +69,7 @@ from tests.client.live_run_harness import START, load_toon
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = REPO_ROOT / "tests" / "fixtures" / "go-client" / "package-graph"
+ROOT_FIXTURE = REPO_ROOT / "tests" / "fixtures" / "go-client" / "root-package"
 GO_CLIENT = client_script("go-crucible.py")
 TOON = load_toon()
 GATE_VERB = "pre-merge-gate"
@@ -69,6 +81,18 @@ MODULE_PATH = "example.com/pkggraph"
 PACKAGES = ("a", "b", "c")
 #: The declared suites: the untagged run and the one build-tag tier.
 SUITES = ("untagged", "integration")
+
+#: The root-package module's path; its root package is `rootgraph`, and
+#: each package's tests by package.
+ROOT_MODULE_PATH = "example.com/rootgraph"
+ROOT_PACKAGE = "rootgraph"
+ROOT_MODULE_TESTS = {
+    "rootgraph": [("rootgraph", "TestRootUnit"), ("rootgraph", "TestRootIntegration")],
+    "user": [("user", "TestUserUnit"), ("user", "TestUserIntegration")],
+    "alone": [("alone", "TestAloneUnit"), ("alone", "TestAloneIntegration")],
+}
+#: Every test of the root-package module, each once.
+WHOLE_ROOT_MODULE = sorted(test for tests in ROOT_MODULE_TESTS.values() for test in tests)
 
 
 def unit_test(package):
@@ -102,7 +126,7 @@ _SCRUBBED = ("CRUCIBLE_AGENT_ID", "CRUCIBLE_PROJECT_KEY", "CRUCIBLE_URL",
 #: gate's configuration and reports are never a changed path.
 GITIGNORE = "".join(f"{line}\n" for line in (
     "/*", "!/.gitignore", f"!/{GO_MOD}", f"!/{GO_SUM}", f"!/{README}",
-    "!/a/", "!/b/", "!/c/"))
+    "!/a/", "!/b/", "!/c/", "!/*.go", "!/user/", "!/alone/"))
 
 #: Each change the gate is run over: the paths it edits and the paths it adds
 #: (with their text), committed on the `feature` branch, and the paths the
@@ -188,11 +212,11 @@ def _edit(project, name):
     path.write_text(path.read_text(encoding="utf-8") + marker, encoding="utf-8")
 
 
-def build_module(scenario, change):
-    """The fixture module copied to its own scratch directory, committed on
-    `develop`, then a `feature` branch carrying `change`."""
+def build_module(scenario, change, fixture=FIXTURE):
+    """The `fixture` module copied to its own scratch directory, committed
+    on `develop`, then a `feature` branch carrying `change`."""
     project = os.path.join(_MODULE["scratch"], scenario)
-    shutil.copytree(FIXTURE, project)
+    shutil.copytree(fixture, project)
     Path(project, ".gitignore").write_text(GITIGNORE, encoding="utf-8")
     spec = CHANGES[change]
     for name in spec.get("drop", ()):
@@ -225,9 +249,14 @@ def _gate_envelope(stdout):
 
 
 def _package(import_path):
-    """`example.com/pkggraph/a` -> `a`; anything outside the module as is."""
-    prefix = MODULE_PATH + "/"
-    return import_path[len(prefix):] if import_path.startswith(prefix) else import_path
+    """`example.com/pkggraph/a` -> `a`, `example.com/rootgraph` ->
+    `rootgraph`; anything outside the fixture modules as is."""
+    if import_path == ROOT_MODULE_PATH:
+        return ROOT_PACKAGE
+    for module in (MODULE_PATH, ROOT_MODULE_PATH):
+        if import_path.startswith(module + "/"):
+            return import_path[len(module) + 1:]
+    return import_path
 
 
 def _runs(board, opened_before, posts):
@@ -247,12 +276,29 @@ def _runs(board, opened_before, posts):
     return runs
 
 
-def drive(scenario, change, *, table=None, scope=True):
-    """One real gate over a fresh module carrying `change`, with `table` (a
-    `[gate.scope]` text) declared when given, against the module's board."""
+def _go_calls(log):
+    """Each `go` invocation the recording shim wrote, as its argv."""
+    try:
+        lines = Path(log).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+    return [json.loads(line)["argv"] for line in lines if line.strip()]
+
+
+def drive(scenario, change, *, table=None, scope=True, fixture=FIXTURE):
+    """One real gate over a fresh copy of `fixture` carrying `change`, with
+    `table` (a `[gate.scope]` text) declared when given, against the
+    module's board. Every `go` it runs is recorded as `go_calls`."""
     board = _MODULE["board"]
-    project = build_module(scenario, change)
+    project = build_module(scenario, change, fixture)
     board.install(project)
+    shim_dir = project + "-bin"
+    os.makedirs(shim_dir)
+    write_go_shim(shim_dir)
+    log = project + "-go-calls.jsonl"
+    env = _env()
+    env.update({"PATH": shim_dir + os.pathsep + env.get("PATH", ""),
+                "GO_SHIM_REAL": _MODULE["go"], "GO_SHIM_CALLS": log})
     if table is not None:
         config = Path(project, "crucible.toml")
         config.write_text(config.read_text(encoding="utf-8").rstrip("\n") + "\n"
@@ -266,12 +312,13 @@ def drive(scenario, change, *, table=None, scope=True):
         [sys.executable, str(GO_CLIENT), GATE_VERB, "--agent", agent,
          "--project-dir", project, "--cycle", str(cycle_id), "--skip-lint"]
         + ([SCOPE_FLAG] if scope else []),
-        cwd=project, env=_env(), capture_output=True, text=True,
+        cwd=project, env=env, capture_output=True, text=True,
         timeout=RUN_TIMEOUT, check=False)
     posts = board.recording.posts()[before:]
     return {"cr": cr, "result": result, "posts": posts,
             "runs": _runs(board, opened_before, posts),
-            "envelope": _gate_envelope(result.stdout)}
+            "envelope": _gate_envelope(result.stdout),
+            "go_calls": _go_calls(log)}
 
 
 def setUpModule():
@@ -284,6 +331,7 @@ def setUpModule():
     _MODULE["gitconfig"] = os.path.join(scratch, "gitconfig")
     Path(_MODULE["gitconfig"]).write_text("", encoding="utf-8")
     _MODULE["board"] = GateBoard("scope-graph-go")
+    _MODULE["go"] = shutil.which("go")
 
 
 def tearDownModule():
@@ -339,6 +387,9 @@ class _RealScopedGate(unittest.TestCase):
 
     maxDiff = 6000
     DRIVES = {}
+    #: The module the class's drives copy, and every test it holds, once.
+    FIXTURE = FIXTURE
+    WHOLE = tuple(WHOLE_MODULE)
 
     @classmethod
     def setUpClass(cls):
@@ -348,7 +399,7 @@ class _RealScopedGate(unittest.TestCase):
             return
         for name, (change, table, scope) in cls.DRIVES.items():
             cls.drives[name] = drive(f"{cls.__name__}-{name}", change,
-                                     table=table, scope=scope)
+                                     table=table, scope=scope, fixture=cls.FIXTURE)
 
     def setUp(self):
         gap = _MODULE.get("gap")
@@ -394,7 +445,7 @@ class _RealScopedGate(unittest.TestCase):
     def assertRanInFull(self, name):
         """A passing full gate that ran every test of every package once."""
         self.assertGatePassed(name, "full")
-        self.assertEqual(self.ran_tests(name), WHOLE_MODULE,
+        self.assertEqual(self.ran_tests(name), list(self.WHOLE),
                          f"the full gate runs every test of the module once; "
                          f"runs={self.drives[name]['runs']!r}; "
                          f"{_transcript(self.drives[name])}")
@@ -486,6 +537,59 @@ class AScopedGoGateWithNoMapRunsThePackagesItsChangeReachesTest(_RealScopedGate)
              selection.get("base"), selection.get("changedPaths"),
              selection.get("unmapped")),
             ("scoped", None, "develop", 1, []), f"scopeSelection={selection!r}")
+
+
+class AScopedGoGateOverAFileUnderAPackagesTestdataScopesToThatPackageTest(_RealScopedGate):
+    """`a/testdata/` is `a`'s own data: with no map, a change under it
+    places in `a`, and runs `a` and its importer `b`."""
+
+    DRIVES = {"a": ("a-testdata", None, True)}
+
+    def test_it_runs_the_package_and_its_importers_only(self):
+        self.assertGatePassed("a", "scoped")
+        self.assertEqual(
+            self.ran_tests("a"),
+            sorted([unit_test("a"), integration_test("a"),
+                    unit_test("b"), integration_test("b")]),
+            f"runs={self.drives['a']['runs']!r}; {_transcript(self.drives['a'])}")
+        self.assertEqual(self.units("a"),
+                         {suite: {"a": {A_TESTDATA}, "b": {A_TESTDATA}} for suite in SUITES})
+
+
+# ── a module whose root is itself a package ─────────────────────────────────
+
+class AScopedGoGateOverAModuleWhoseRootIsAPackageTest(_RealScopedGate):
+    """The module root is the package `rootgraph`, which `user` imports:
+    `go.mod` and `go.sum` lie in no package even there, and the root README
+    is `rootgraph`'s."""
+
+    FIXTURE = ROOT_FIXTURE
+    WHOLE = tuple(WHOLE_ROOT_MODULE)
+    DRIVES = {"go-mod": ("go-mod", None, True),
+              "go-sum": ("go-sum", None, True),
+              "readme": ("readme", None, True)}
+
+    def assertFellBackNaming(self, name, path):
+        self.assertRanInFull(name)
+        selection = self.selection(name)
+        self.assertEqual(
+            (selection.get("scope"), selection.get("reason"), selection.get("unmapped")),
+            ("full", "unmapped", [path]), f"scopeSelection={selection!r}")
+
+    def test_a_change_to_go_mod_runs_the_full_gate_naming_it(self):
+        self.assertFellBackNaming("go-mod", GO_MOD)
+
+    def test_a_change_to_go_sum_runs_the_full_gate_naming_it(self):
+        self.assertFellBackNaming("go-sum", GO_SUM)
+
+    def test_the_root_readme_maps_to_the_root_package_and_runs_it_and_its_importers(self):
+        self.assertGatePassed("readme", "scoped")
+        self.assertEqual(self.ran_tests("readme"),
+                         sorted(ROOT_MODULE_TESTS["rootgraph"] + ROOT_MODULE_TESTS["user"]),
+                         f"runs={self.drives['readme']['runs']!r}; "
+                         f"{_transcript(self.drives['readme'])}")
+        self.assertEqual(self.units("readme"),
+                         {suite: {"rootgraph": {README}, "user": {README}} for suite in SUITES})
 
 
 # ── a path no package holds ─────────────────────────────────────────────────
@@ -598,18 +702,36 @@ class AScopedGoGateWithAMapNarrowsTheSuitesItSelectsTest(_RealScopedGate):
 
 class AGoGateNotAskedToScopeRunsInFullTest(_RealScopedGate):
 
-    DRIVES = {"a": ("a-source", None, False)}
+    DRIVES = {"a": ("a-source", None, False),
+              "a-mapped": ("a-source", IGNORING_README_MAP, False)}
 
     def test_it_runs_every_test_of_the_module_and_states_no_selection(self):
-        self.assertRanInFull("a")
-        self.assertNotIn("scopeSelection", self.envelope("a"),
-                         f"envelope={self.drives['a']['envelope']!r}")
+        for name in self.DRIVES:
+            with self.subTest(drive=name):
+                self.assertRanInFull(name)
+                self.assertNotIn("scopeSelection", self.envelope(name),
+                                 f"envelope={self.drives[name]['envelope']!r}")
 
-    def test_it_states_the_packages_scope_would_narrow_each_suite_to(self):
-        would = self.selection("a", "wouldScope")
+    def test_with_no_scope_map_it_lists_no_imports_and_states_no_would_scope(self):
+        envelope = self.envelope("a")
+        self.assertNotIn("wouldScope", envelope, f"envelope={envelope!r}")
+        self.assertNotIn("wouldScope", self.milestone("a"))
+        calls = self.drives["a"]["go_calls"]
+        self.assertTrue(calls, "the recording go saw the gate's own go runs")
+        graph_reads = [argv for argv in calls if argv[:1] == ["list"]
+                       and any("Imports" in arg.split("=", 1)[-1].split(",")
+                               for arg in argv if arg.startswith("-json="))]
+        self.assertEqual(graph_reads, [],
+                         f"no `go list` asked for a package's imports; go calls={calls!r}")
+        self.assertNotIn("wouldScope", self.drives["a"]["result"].stderr,
+                         f"no notice about a scope it never read; "
+                         f"{_transcript(self.drives['a'])}")
+
+    def test_with_a_scope_map_it_states_the_packages_scope_would_narrow_each_suite_to(self):
+        would = self.selection("a-mapped", "wouldScope")
         self.assertEqual((would.get("scope"), would.get("reason")), ("scoped", None),
                          f"wouldScope={would!r}")
-        self.assertEqual(self.units("a", "wouldScope"),
+        self.assertEqual(self.units("a-mapped", "wouldScope"),
                          {suite: {"a": {A_SOURCE}, "b": {A_SOURCE}} for suite in SUITES})
 
 
