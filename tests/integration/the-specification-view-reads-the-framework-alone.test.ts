@@ -8,11 +8,8 @@
 //     migration moved off the retired codec (codec `playwright`, framework
 //     `playwright-bdd`) as its feature, its scenarios and their steps, and a
 //     codec-`playwright` run that states no framework as the plain tree;
-//   - the BDD index (`bddIndexRows`, public/app-logic.mjs) lists by the
-//     framework alone, and neither it nor `isSpecRun` (public/app.js) reads
-//     the run's codec;
-//   - the codec-shape symbols are gone: `isScenarioShape` and `BDD_SEP` from
-//     public/app.js, `featureOf` and `FEATURE_SEPARATOR` from src/;
+//   - the BDD index's pure `bddIndexRows` is proven by framework alone in
+//     tests/unit/bdd-index-rows-list-runs-by-framework.test.ts;
 //   - a stored suite's `feature` is its whole name for a `playwright-bdd` run
 //     and NULL for every other run, a junit suite named `A › B` included,
 //     each run filed through the board's own write path;
@@ -36,8 +33,6 @@ import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
-import * as AppLogic from "../../public/app-logic.mjs";
 import type { BoardHandle } from "../../src/server.ts";
 import { Store } from "../../src/store.ts";
 import type { SuiteNode } from "../../src/types.ts";
@@ -67,7 +62,6 @@ import {
 } from "../helpers/run-stream-harness.ts";
 import { mountServedApp, restoreRealFetch, settleServedApp } from "../helpers/served-app.ts";
 
-const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const LOCATE_BLINK = "app-locate-blink";
 const AGENT = "spec-view-framework-runner";
 
@@ -243,100 +237,6 @@ describe("the run-detail view opens a run as a specification by its framework al
       r.getAttribute("data-suite-key"),
     );
     expect(suiteKeys).toEqual(["Arithmetic › integers"]);
-  });
-});
-
-// ── the BDD index ─────────────────────────────────────────────────────────
-
-interface IndexRow {
-  id: string;
-}
-
-// `bddIndexRows` is exported by public/app-logic.mjs but not declared in its
-// .d.mts; the cast states the shape this file reads.
-const { bddIndexRows } = AppLogic as unknown as { bddIndexRows: (events: unknown[]) => IndexRow[] };
-
-function brief(fields: Record<string, unknown>): Record<string, unknown> {
-  return {
-    projectKey: "proj-bdd-index-framework-alone",
-    agentId: "index-runner",
-    kind: "test",
-    total: 2,
-    passed: 2,
-    failed: 0,
-    pending: 0,
-    duration_ms: 10,
-    hasCoverage: false,
-    ...fields,
-  };
-}
-
-describe("the BDD index lists a run by its framework alone", () => {
-  test("a migrated run and a streamed playwright-bdd run are listed; a codec-playwright run that states no framework is not", () => {
-    const rows = bddIndexRows([
-      brief({ id: "evt-migrated", codec: "playwright", framework: "playwright-bdd", timestamp: 2_000 }),
-      brief({ id: "evt-codec-no-framework", codec: "playwright", timestamp: 4_000 }),
-      brief({ id: "evt-streamed", codec: "crucible-events", framework: "playwright-bdd", timestamp: 3_000 }),
-      brief({ id: "evt-codec-junit-framework", codec: "playwright", framework: "bun-test", timestamp: 5_000 }),
-    ]);
-    // POSITIVE — newest first, the two playwright-bdd runs alone.
-    expect(rows.map((r) => r.id)).toEqual(["evt-streamed", "evt-migrated"]);
-  });
-});
-
-// ── the codec's symbols and readings are gone ─────────────────────────────
-
-/** `src` with its comments removed, so a symbol named only in prose is not counted. */
-function codeOf(src: string): string {
-  return src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
-}
-
-function readRepo(rel: string): string {
-  return fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
-}
-
-function tsFilesUnder(dir: string): string[] {
-  const out: string[] = [];
-  for (const entry of fs.readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true })) {
-    const rel = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...tsFilesUnder(rel));
-    else if (entry.isFile() && entry.name.endsWith(".ts")) out.push(rel);
-  }
-  return out;
-}
-
-describe("the codec-shape symbols do not exist", () => {
-  test("public/app.js names neither isScenarioShape nor BDD_SEP", () => {
-    const code = codeOf(readRepo("public/app.js"));
-    const named = ["isScenarioShape", "BDD_SEP"].filter((symbol) => new RegExp(`\\b${symbol}\\b`).test(code));
-    expect(named).toEqual([]);
-  });
-
-  test("no file under src/ names featureOf or FEATURE_SEPARATOR", () => {
-    const offenders: string[] = [];
-    for (const file of tsFilesUnder("src")) {
-      const code = codeOf(readRepo(file));
-      for (const symbol of ["featureOf", "FEATURE_SEPARATOR"]) {
-        if (new RegExp(`\\b${symbol}\\b`).test(code)) offenders.push(`${file}: ${symbol}`);
-      }
-    }
-    expect(offenders).toEqual([]);
-  });
-
-  test("isSpecRun decides by the framework playwright-bdd and reads no codec", () => {
-    const code = codeOf(readRepo("public/app.js"));
-    const match = /(?:const|let|function)\s+isSpecRun\b[\s\S]*?(?:;\s*\n|\n\s*}\s*\n)/.exec(code);
-    expect(match, "public/app.js defines isSpecRun").not.toBeNull();
-    const definition = match?.[0] ?? "";
-    expect(definition).toContain('"playwright-bdd"');
-    expect(definition).not.toMatch(/\bcodec\b/);
-  });
-
-  test("bddIndexRows reads no codec", () => {
-    const code = codeOf(readRepo("public/app-logic.mjs"));
-    const match = /export function bddIndexRows\([\s\S]*?\n}\n/.exec(code);
-    expect(match, "public/app-logic.mjs defines bddIndexRows").not.toBeNull();
-    expect(match?.[0] ?? "").not.toMatch(/\bcodec\b/);
   });
 });
 

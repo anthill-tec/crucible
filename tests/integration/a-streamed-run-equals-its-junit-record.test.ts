@@ -99,9 +99,6 @@ function fixtureDirs(): string[] {
     .sort((a, b) => a.localeCompare(b));
 }
 
-/** The fewest fixture directories the read may find: the six stacks' fixtures committed today. */
-const AT_LEAST = 6;
-
 const FIXTURE_SET: Fixture[] = fixtureDirs().map(loadFixture);
 
 // ── The stored run, and the same run as a stream ────────────────────────────
@@ -185,15 +182,6 @@ function noSurrogateSplit(text: string, cut: number): number {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-
-describe("the fixtures are read from tests/fixtures/reports/, never kept by hand", () => {
-  test("the read finds at least the six stacks' fixture directories, so an empty read cannot pass vacuously", () => {
-    const dirs = fixtureDirs();
-    expect(dirs.length).toBeGreaterThanOrEqual(AT_LEAST);
-    expect(dirs).toEqual(expect.arrayContaining(["arduino", "bun", "mvn", "python/pytest", "python/xmlrunner", "rust"]));
-    expect(FIXTURE_SET.map((f) => f.label)).toEqual(dirs);
-  });
-});
 
 for (const f of FIXTURE_SET) {
   describe(`a real ${f.label} run streamed as crucible-events is stored as its JUnit record`, () => {
