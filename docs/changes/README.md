@@ -258,6 +258,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-294](CR-CRU-294-an-orchestrator-stays-registered-and-closes-its-own-cr.md) | an orchestrator stays registered and closes its own CR | fix | COMPLETED | — | 9 (0.5.0) |
 | [CR-CRU-295](CR-CRU-295-every-verb-of-every-client-answers-in-an-envelope.md) | every verb of every client answers in an envelope | patch | COMPLETED | 030, 064 | 9 (0.5.0) |
 | [CR-CRU-296](CR-CRU-296-a-scoped-gate-says-why-it-ran-in-full-and-which-tiers-it-ran.md) | a scoped gate says why it ran in full and which tiers it ran | patch | COMPLETED | 292, 111 | 9 (0.5.0) |
+| [CR-CRU-297](CR-CRU-297-each-clients-gate-help-names-the-stages-it-runs.md) | each client's gate help names the stages it runs | patch | PENDING | 274, 292 | 9 (0.5.0) |
 
 ## Deferred — post-0.2.0
 
