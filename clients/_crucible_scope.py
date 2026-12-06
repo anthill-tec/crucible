@@ -178,8 +178,9 @@ def _select(declaration, changed_paths, placed=None, every_suite=None):
     places it in (None for none): a path outside `full` and `ignore` that no
     unit holds is unmapped. `every_suite`, when given, names the suites every
     placed path selects, with no glob, in place of the map's; when it names
-    none, the answer is full with reason `no-narrowable-suite`, and only the
-    paths no unit holds are unmapped."""
+    none, the answer is full with reason `no-narrowable-suite`, unless every
+    changed path is ignored, and only the paths no unit holds are
+    unmapped."""
     full = []
     suites = {}
     unmapped = []
@@ -221,14 +222,14 @@ def _answer(full, unmapped, counted, nothing_to_narrow, suites, reached):
     if full:
         return {"scope": GATE_SCOPE_FULL, "reason": GATE_SCOPE_REASON_FULL_GLOB,
                 "suites": {}, "full": full, "unmapped": unmapped, "placed": {}}
-    if nothing_to_narrow:
-        return {"scope": GATE_SCOPE_FULL,
-                "reason": GATE_SCOPE_REASON_NO_NARROWABLE_SUITE,
-                "suites": {}, "full": [], "unmapped": unmapped, "placed": {}}
     changed, considered = counted
     if changed and not considered:
         return {"scope": GATE_SCOPE_FULL, "reason": GATE_SCOPE_REASON_ALL_IGNORED,
                 "suites": {}, "full": [], "unmapped": [], "placed": {}}
+    if nothing_to_narrow:
+        return {"scope": GATE_SCOPE_FULL,
+                "reason": GATE_SCOPE_REASON_NO_NARROWABLE_SUITE,
+                "suites": {}, "full": [], "unmapped": unmapped, "placed": {}}
     if unmapped or not considered:
         return {"scope": GATE_SCOPE_FULL, "reason": GATE_SCOPE_REASON_UNMAPPED,
                 "suites": {}, "full": [], "unmapped": unmapped, "placed": {}}
@@ -476,20 +477,84 @@ GATE_TIER_MIXED = "regression"
 
 def gate_row_tier(declared, stated):
     """(PURE) The tier a gate's `suites` row states: the tier its declared
-    target names, else the tier its run's envelope stated."""
+    target names first, else the tier its run's envelope stated.
+
+    Declared first because the row states its SUITE's tier: what the
+    project named the suite, which holds whether or not its run happened.
+    The gate's own `tier` reads the other way (`GateRuns`), so a target
+    whose name gives one tier but whose command runs another states the
+    name's tier on its row while the gate counts the run's."""
     return declared if declared is not None else stated
 
 
+def gate_run_tier(envelope):
+    """(PURE) The tier a run's `envelope` stated, or None when the run
+    printed no envelope or its envelope states none."""
+    tier = envelope.get("tier") if isinstance(envelope, dict) else None
+    return tier if isinstance(tier, str) and tier else None
+
+
 def gate_tier_field(full, run_tiers):
-    """(PURE) The top-level `tier` a gate's envelope states over the tiers of
-    the runs it drove, in run order: `regression` for a `full` gate, else the
-    tier every run shares, else `regression`. `{}` when no run happened, so
-    the envelope keeps the tier it would state without one."""
+    """(PURE) The top-level `tier` a gate's envelope states over the tiers its
+    runs stated, in run order: `regression` for a `full` gate, else the tier
+    every run shares, else `regression`. `{}` when no run stated one, so the
+    envelope keeps the tier it would state without a run."""
     if not run_tiers:
         return {}
     if full or len(set(run_tiers)) > 1:
         return {"tier": GATE_TIER_MIXED}
     return {"tier": run_tiers[0]}
+
+
+class GateRuns:
+    """What the runs one gate drove stated in their envelopes, in run order:
+    the `coverageRuns` row of each that carried a coverage block, and the
+    tier of each that stated one; and the tier each `suites` row states.
+
+    The gate's `tier` takes each run's STATED tier, and only that: it says
+    what the gate ran, so a run counts with the tier it was filed under,
+    through whichever client filed it, whatever its target is named. A run
+    that never started, or printed no envelope, filed nothing and adds no
+    tier, so a gate none of whose runs stated one keeps the tier it states
+    with no run, scoped or full, never `null` and never a `regression` that
+    did not run. A row takes its DECLARED tier first (`gate_row_tier`)."""
+
+    def __init__(self):
+        self.coverage, self.tiers, self.whole = [], [], None
+
+    @staticmethod
+    def row(suite):
+        """The `suites` row of a declared `suite`, stating its declared
+        tier."""
+        return {"suite": suite.target, "stack": suite.stack,
+                "gated": suite.gated, "tier": suite.tier}
+
+    def ran(self, label, stack, envelope, row=None, whole=False):
+        """Note one run by the `envelope` it printed (None for none): its
+        coverage row under `label` and `stack`, and its tier when it stated
+        one. A `row` the run made, whose suite declares no tier, states the
+        run's; the `whole`-suite run's tier is kept for the rows it
+        covered."""
+        _core.add_coverage_run(self.coverage, label, stack, envelope)
+        tier = gate_run_tier(envelope)
+        if tier is not None:
+            self.tiers.append(tier)
+        if whole:
+            self.whole = tier
+        if row is not None:
+            row["tier"] = gate_row_tier(row["tier"], tier)
+
+    def covered(self, row):
+        """A `row` the whole-suite run covered, whose suite declares no
+        tier, states that run's."""
+        row["tier"] = gate_row_tier(row["tier"], self.whole)
+
+    def fields(self, full):
+        """The gate envelope's fields from its runs: its `tier`
+        (`gate_tier_field`), then `coverageRuns` when a run carried a
+        coverage block."""
+        return {**gate_tier_field(full, self.tiers),
+                **({"coverageRuns": self.coverage} if self.coverage else {})}
 
 
 def _checked_suite_names(declaration, declared):
