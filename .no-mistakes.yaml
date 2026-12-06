@@ -1,5 +1,0 @@
----
-# Release gate only: measure release/0.5.0 against master (the last
-# release) so the gate reviews the whole release. Removed before finish.
-pr:
-  base_branch: master
