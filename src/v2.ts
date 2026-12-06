@@ -2518,7 +2518,7 @@ function isStringList(value: unknown): value is string[] {
 /**
  * A gate's scope selection, keeping only its own keys, or the reason it is
  * ill-formed: `scope` is `full` or `scoped`; `reason` is `full-glob`,
- * `unmapped`, `no-narrowable-suite` or null; `base` a non-empty string;
+ * `unmapped`, `all-ignored`, `no-narrowable-suite` or null; `base` a non-empty string;
  * `changedPaths` a count; `suites` maps each suite to a list of strings;
  * `full` and `unmapped` are lists of strings; `units`, `upstream` and
  * `ranWhole` are optional (see `gateScopeGraphFacts`). Nothing is coerced or
@@ -2534,9 +2534,10 @@ function gateScopeSelection(value: unknown, field: string): GateScopeSelection |
     sel.reason !== null &&
     sel.reason !== "full-glob" &&
     sel.reason !== "unmapped" &&
+    sel.reason !== "all-ignored" &&
     sel.reason !== "no-narrowable-suite"
   ) {
-    return `${field}.reason must be "full-glob", "unmapped", "no-narrowable-suite" or null`;
+    return `${field}.reason must be "full-glob", "unmapped", "all-ignored", "no-narrowable-suite" or null`;
   }
   const base = nonEmptyString(sel.base);
   if (base === undefined) return `${field}.base must be a non-empty string`;

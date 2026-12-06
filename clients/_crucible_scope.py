@@ -67,6 +67,9 @@ GATE_SCOPE_SCOPED = "scoped"
 GATE_SCOPE_FULL = "full"
 GATE_SCOPE_REASON_FULL_GLOB = "full-glob"
 GATE_SCOPE_REASON_UNMAPPED = "unmapped"
+#: A full answer's `reason` when the change has paths and every one of them
+#: matches an `ignore` glob.
+GATE_SCOPE_REASON_ALL_IGNORED = "all-ignored"
 #: A full answer's `reason` when a stack's graph scopes alone and the project
 #: declares no gated suite of that stack to narrow.
 GATE_SCOPE_REASON_NO_NARROWABLE_SUITE = "no-narrowable-suite"
@@ -155,8 +158,9 @@ def select_gate_scope(declaration, changed_paths):
     `ignore` selects a suite, at least one does, and no path matches a
     `full` glob; `full` otherwise. `suites` maps each selected suite to the
     globs that selected it, `full` lists the `full` globs a path matched, and
-    a full answer's `reason` is `full-glob` when one did and `unmapped`
-    otherwise. Either full answer's `unmapped` names the paths that match no
+    a full answer's `reason` is `full-glob` when one did, `all-ignored` when
+    the change has paths and every one is ignored, and `unmapped` otherwise.
+    Any full answer's `unmapped` names the paths that match no
     `full` glob, no suite and no `ignore` glob, so a `full-glob` answer still
     shows the map's gaps. An ignored path selects nothing and forces nothing, unless a `full`
     glob also matches it: a `full` glob wins over `ignore`."""
@@ -204,14 +208,16 @@ def _select(declaration, changed_paths, placed=None, every_suite=None):
             if unit is not None:
                 reached.setdefault(name, {}).setdefault(unit, []).append(path)
     nothing_to_narrow = every_suite is not None and not every_suite
-    return _answer(full, unmapped, considered, nothing_to_narrow, suites, reached)
+    return _answer(full, unmapped, (len(changed_paths), considered),
+                   nothing_to_narrow, suites, reached)
 
 
-def _answer(full, unmapped, considered, nothing_to_narrow, suites, reached):
+def _answer(full, unmapped, counted, nothing_to_narrow, suites, reached):
     """(PURE) `_select`'s answer from what it found over the changed paths:
-    the `full` globs they matched, the paths it left `unmapped`, how many it
-    `considered`, whether there was `nothing_to_narrow`, and the `suites`
-    selected with the units `reached` for each."""
+    the `full` globs they matched, the paths it left `unmapped`, how many
+    paths changed and how many of them it considered (`counted`), whether
+    there was `nothing_to_narrow`, and the `suites` selected with the units
+    `reached` for each."""
     if full:
         return {"scope": GATE_SCOPE_FULL, "reason": GATE_SCOPE_REASON_FULL_GLOB,
                 "suites": {}, "full": full, "unmapped": unmapped, "placed": {}}
@@ -219,6 +225,10 @@ def _answer(full, unmapped, considered, nothing_to_narrow, suites, reached):
         return {"scope": GATE_SCOPE_FULL,
                 "reason": GATE_SCOPE_REASON_NO_NARROWABLE_SUITE,
                 "suites": {}, "full": [], "unmapped": unmapped, "placed": {}}
+    changed, considered = counted
+    if changed and not considered:
+        return {"scope": GATE_SCOPE_FULL, "reason": GATE_SCOPE_REASON_ALL_IGNORED,
+                "suites": {}, "full": [], "unmapped": [], "placed": {}}
     if unmapped or not considered:
         return {"scope": GATE_SCOPE_FULL, "reason": GATE_SCOPE_REASON_UNMAPPED,
                 "suites": {}, "full": [], "unmapped": unmapped, "placed": {}}
@@ -457,6 +467,29 @@ def carry_gate_scope(axi):
         for field, statement in gate_scope_fields().items():
             axi.setdefault(field, statement)
     return axi
+
+
+#: The tier a gate states when it ran in full, or when the runs it was
+#: scoped to were filed under different tiers.
+GATE_TIER_MIXED = "regression"
+
+
+def gate_row_tier(declared, stated):
+    """(PURE) The tier a gate's `suites` row states: the tier its declared
+    target names, else the tier its run's envelope stated."""
+    return declared if declared is not None else stated
+
+
+def gate_tier_field(full, run_tiers):
+    """(PURE) The top-level `tier` a gate's envelope states over the tiers of
+    the runs it drove, in run order: `regression` for a `full` gate, else the
+    tier every run shares, else `regression`. `{}` when no run happened, so
+    the envelope keeps the tier it would state without one."""
+    if not run_tiers:
+        return {}
+    if full or len(set(run_tiers)) > 1:
+        return {"tier": GATE_TIER_MIXED}
+    return {"tier": run_tiers[0]}
 
 
 def _checked_suite_names(declaration, declared):
