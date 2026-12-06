@@ -63,7 +63,10 @@ Subcommands:
                         maven (when the caller already ran mvn). Compile fallback.
   docker-up/docker-down docker compose up -d --wait / down -v (compose + services
                         from flags / env / .env; nothing hardcoded).
-  pre-merge-gate        docker-up → regression → docker-down (always). One-shot.
+  pre-merge-gate        fail-fast lint → unit-check → docker-up → regression, plus
+                        each of the declared suites it does not run, as a run of
+                        its own → docker-down (always, once docker-up has run).
+                        One-shot.
 
 Project + Crucible endpoint:
   Reads CRUCIBLE_PROJECT_KEY (a UUID) from <project-dir>/.env.
@@ -2159,7 +2162,9 @@ def _docker_down(args, project_dir):
 
 
 def cmd_pre_merge_gate(args):
-    """ORCHESTRATOR one-shot: docker-up → regression → docker-down (always)."""
+    """ORCHESTRATOR one-shot: fail-fast lint → unit-check → docker-up →
+    regression, plus each of the declared suites it does not run, as a run of
+    its own → docker-down (always, once docker-up has run)."""
     # The regression's `[targets.regression]` declaration is checked before
     # anything else: any board call, docker or maven.
     _check_console_declaration(args, "regression")
@@ -3152,14 +3157,16 @@ def main():
     _add_project_args(dd)
     dd.set_defaults(func=cmd_docker_down)
 
+    stages, stages_description = _axi().gate_stages_help(
+        tests=_axi().GATE_TESTS_WHOLE_SUITE, regression="regression",
+        before_tests=("docker-up",), after_tests=("docker-down",),
+        notes="The [lint] table runs mvn checkstyle:check, say; a failing lint or "
+              "unit-check stops the gate before docker-up, so it starts no "
+              "container, and docker-down runs once docker-up has.")
     pmg = sub.add_parser(
         "pre-merge-gate",
-        help="ORCHESTRATOR: fail-fast lint → docker-up → regression → docker-down.",
-        description="The gate's stages, in order: fail-fast lint → docker-up → regression → "
-                    "docker-down. The lint stage runs the project's [lint] table (mvn "
-                    "checkstyle:check, say); with none it is skipped with a lint-not-declared "
-                    "warning, and a failing lint stops the gate before docker-up, so it starts "
-                    "no container. --skip-lint skips the lint stage.")
+        help=f"ORCHESTRATOR: {stages}.",
+        description=stages_description)
     pmg.add_argument("--agent", required=True,
                      help="Agent id to ingest under — REQUIRED. A free-form identifier that "
                           "must already be registered (`register --agent <id> --role <role>`); "

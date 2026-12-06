@@ -50,7 +50,9 @@ Subcommands:
                         reports to /api/v2/runs.
   check                 python -m py_compile over given paths (default app/ + tests/);
                         ingest any errors to /api/v2/runs/compile. Syntax gate.
-  pre-merge-gate        ORCHESTRATOR gate: fail-fast check → lint → regression --coverage.
+  pre-merge-gate        ORCHESTRATOR gate: fail-fast check → lint → unit-check →
+                        the declared suites, each its own run, or the regression
+                        WITH coverage.py when none is declared.
   plan-file             File a cycle plan → the assigned NUMERIC cycle ids.
   plan-backfill         Backfill a plan's wave (PATCH wave-only; open OR closed).
   cycle-activate <id>   Transition a cycle to active.
@@ -1591,10 +1593,11 @@ def _check_gate(args, project_dir):
 
 def cmd_pre_merge_gate(args):
     """ORCHESTRATOR pre-merge gate — the ONLY path that measures coverage. Steps:
-    check → lint → regression: fail-fast `check` (py_compile), the fail-fast
-    lint stage, then the regression. A project that declares its suites (its
-    python `[targets]` entries) runs each on its own, under its tier, with
-    coverage; one that declares none runs the whole `regression --coverage`.
+    check → lint → unit-check → the tests: fail-fast `check` (py_compile), the
+    fail-fast lint and unit-check stages, then the tests. A project that
+    declares its suites (its python `[targets]` entries) runs each on its own,
+    under its tier, with coverage.py; one that declares none runs the
+    regression WITH coverage.py.
     A gate scoped by its change (`--scope`) runs only the suites it selects,
     and measures no coverage."""
     # A gate scoped to named suites (`--suites`) or by its change (`--scope`)
@@ -2481,15 +2484,15 @@ def main():
     c.set_defaults(func=cmd_check)
     _axi().add_lint_verb(sub, cmd_lint, add_args=(_add_project_dir_arg,))
 
+    stages, stages_description = _axi().gate_stages_help(
+        check="py_compile check", tests=_axi().GATE_TESTS_SUITES_ELSE_REGRESSION,
+        regression="regression WITH coverage.py",
+        notes="--skip-check skips the check stage only, never lint.")
     pmg = sub.add_parser(
         "pre-merge-gate",
-        help="ORCHESTRATOR pre-merge: fail-fast py_compile check → lint → regression WITH "
-             "coverage.py (always measured here; regression --coverage measures it too).",
-        description="The gate's stages, in order: fail-fast py_compile check → lint → "
-                    "regression WITH coverage.py. The lint stage runs the project's [lint] "
-                    "table; with none it is skipped with a lint-not-declared warning, and a "
-                    "failing lint stops the gate before the tests. --skip-lint skips the lint "
-                    "stage; --skip-check skips the check stage only, never lint.",
+        help=f"ORCHESTRATOR pre-merge: {stages} (coverage.py is measured on an "
+             f"unscoped gate; regression --coverage measures it too).",
+        description=stages_description,
     )
     pmg.add_argument("--agent", required=True, help="Agent id (typically the orchestrator)")
     pmg.add_argument("--cov-source", default=None, help=_COV_SOURCE_HELP)

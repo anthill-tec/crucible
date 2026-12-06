@@ -451,6 +451,17 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Fixed
 
+- **Each client's `pre-merge-gate --help` names the stages its gate runs, in order.** The help described the
+  gate as it ran before the unit-check stage and declared suites: no client named `unit-check`, the bun, python,
+  rust, Maven and arduino helps described one regression with coverage, and the eda client had no stage
+  description at all. Every client's help now names its gate's stages in the order they run: its check stage
+  where it has one (python's py_compile check, bun's tsc check, arduino's `arduino-cli compile`, eda's ERC check),
+  `lint`, `unit-check`, Maven's `docker-up` and eda's `drc`, then its tests and Maven's `docker-down`. The tests
+  read as the gate runs them: python runs the declared suites, each its own run, or its regression with
+  coverage.py when none is declared; bun, rust, Maven and arduino run their whole-suite regression plus each
+  declared suite it does not run; go runs its untagged regression, then its declared suites; eda runs only its
+  declared suites. Each help also says that `--scope` narrows the tests to the suites a change selects. The skip
+  flags' help, and what each gate runs, are unchanged.
 - **An orchestrator stays registered and closes its own CR.** `cr-close` closed the plan and then had its
   `cr-merged` milestone refused 409 ("bound cycle … is done" or "… is in closed plan …"), because the
   pre-merge gate's heartbeat had bound the orchestrator to the cycle it gated. A cycle that becomes done, and

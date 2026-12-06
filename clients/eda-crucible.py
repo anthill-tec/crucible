@@ -4027,17 +4027,20 @@ def _add_tier_verbs(sub):
 def _add_gate_verbs(sub):
     """`pre-merge-gate`: its ERC check stage first, then its drc stage, then
     one suite per eda entry, its outcome the gate's milestone."""
+    stages, stages_description = _axi().gate_stages_help(
+        check="ERC check", lint=False, unit_check=False,
+        before_tests=("drc",), tests=_axi().GATE_TESTS_SUITES_ONLY,
+        notes=("The ERC check runs every [eda.skidl] scripts script, when "
+               "[eda.traits] maps netlist = \"skidl\"; drc runs kicad-cli "
+               "over every [eda.kicad] pcb and sch file, when it maps drc = "
+               "\"kicad\". Each eda entry is one of the declared suites, "
+               "e2e entries listed and excluded; a project with no eda "
+               "entry gates on its stages alone."))
     g = sub.add_parser("pre-merge-gate",
-                       help=("ORCHESTRATOR pre-merge gate: the ERC check over "
-                             "every [eda.skidl] scripts script first, when "
-                             "[eda.traits] maps netlist = \"skidl\", then the "
-                             "drc over every [eda.kicad] file, when it maps "
-                             "drc = \"kicad\" (a failing stage stops the "
-                             "gate), then one suite per eda "
-                             "entry (e2e entries listed and excluded); a "
-                             "project with no eda entry gates on its stages "
-                             "alone. Its outcome is posted as the "
-                             "pre-merge-gate milestone."))
+                       help=(f"ORCHESTRATOR pre-merge gate: {stages}. Its "
+                             "outcome is posted as the pre-merge-gate "
+                             "milestone."),
+                       description=stages_description)
     _add_run_args(g)
     _add_python_arg(g)
     _add_gate_cycle_arg(g)

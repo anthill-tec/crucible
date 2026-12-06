@@ -35,7 +35,9 @@ Subcommands:
   check                 `tsc --noEmit` typecheck gate over the package; ingest any errors to
                         /api/v2/runs/compile. (Most TS RED failures are runtime, but a type
                         error should still surface.)
-  pre-merge-gate        ORCHESTRATOR gate: fail-fast `check` (tsc) → `regression --coverage`.
+  pre-merge-gate        ORCHESTRATOR gate: fail-fast `check` (tsc) → lint → unit-check →
+                        `regression --coverage`, plus each of the declared suites
+                        it does not run, as a run of its own.
   plan-file             File a cycle plan: --cr, --title, one --cycle "<label>" per cycle →
                         POST /api/v2/projects/<key>/plans. Prints the assigned NUMERIC
                         cycle ids on stdout (never guess ids — the plan-7 incident).
@@ -3088,22 +3090,22 @@ def main():
     _axi().add_lint_verb(sub, cmd_lint,
                          add_args=(_add_package_dir_arg, _add_project_dir_arg))
 
+    stages, stages_description = _axi().gate_stages_help(
+        check="tsc check", tests=_axi().GATE_TESTS_WHOLE_SUITE,
+        regression="regression WITH coverage",
+        notes="Lint and unit-check run in the package directory, where check "
+              "runs. The whole-suite regression is skipped when every declared "
+              "bun suite runs under a framework of its own and none is marked "
+              "the whole-suite run. --skip-check skips the check stage only, "
+              "never lint.")
     pmg = sub.add_parser("pre-merge-gate",
-                         help="ORCHESTRATOR pre-merge: fail-fast tsc check → lint → "
-                              "regression WITH "
-                              "coverage, measured for a `bun-test` flag whole-suite run "
+                         help=f"ORCHESTRATOR pre-merge: {stages}. Coverage is "
+                              "measured for a `bun-test` flag whole-suite run "
                               "(regression --coverage measures it too); a marked "
                               "whole-suite run of another framework, or any other marked "
                               "run bun's coverage flags do not reach, carries a "
                               "`coverage-not-measured` warning instead.",
-                         description="The gate's stages, in order: fail-fast tsc check → "
-                                     "lint → regression WITH coverage. The lint stage runs "
-                                     "the project's [lint] table in the package directory, "
-                                     "where check runs; with none it is skipped with a "
-                                     "lint-not-declared warning, and a failing lint stops "
-                                     "the gate before the tests. --skip-lint skips the lint "
-                                     "stage; --skip-check skips the check stage only, never "
-                                     "lint.")
+                         description=stages_description)
     pmg.add_argument("--agent", required=True, help="Agent id (typically the orchestrator)")
     pmg.add_argument("--skip-check", action="store_true", help="Bypass the fail-fast tsc check")
     _axi().add_skip_lint_arg(pmg)

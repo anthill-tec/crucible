@@ -1,11 +1,11 @@
 # CR-CRU-297 — each client's gate help names the stages it runs
 
-**Status:** PENDING · filed 2026-12-06 as a 0.5.0 release fix, on the user's ruling (doc review finding 22,
+**Status:** COMPLETED 2026-12-06 · filed 2026-12-06 on the user's ruling, before the 0.5.0 release branch is cut (doc review finding 22,
 `test-reports/work/reports/rel050-doc-review-report.md`)
-**Type:** patch (release fix)
+**Type:** patch
 **Priority:** high (blocks the 0.5.0 tag)
 **Depends on:** CR-CRU-274 (the unit-check stage), CR-CRU-292 (declared and scoped suites)
-**Release:** 0.5.0, wave 9; committed on `release/0.5.0`
+**Release:** 0.5.0, wave 9; a normal CR on `feature/CR-CRU-297`, landed before the release branch is cut (user ruling 2026-12-06)
 
 ## Context
 
@@ -49,3 +49,18 @@ An agent reads the help to know what a gate ran. Today it learns the wrong thing
 ## Estimated size
 
 2 points.
+
+## Close-out (2026-12-06)
+
+Plan 310.
+
+- **Filed** from finding 22 of the 0.5.0 doc review. First filed as a release fix; then, on the user's ruling, run
+  as a normal CR off develop before the release branch is cut.
+- **Cycle 1174, RED/GREEN:**
+  - RED `e7c2cb71`. RED learns each client's stages from a real gate and pins no wording.
+  - GREEN `3eeefb84`: `gate_stages_help` in `_crucible_lint.py`. CHANGELOG `0381b53c`.
+- **Cycle 1175, VERIFY:** APPROVE, limited to the ACs, with no whole tier run (user rule, 2026-12-06).
+- **Cycle 1176, FIX:** S1–S4, N1 and N3 (`b5866fa5`, `5662f553`).
+- **Pre-merge gate on cycle 1176:** run with `--scope`, the first scoped CR gate. It selected bun integration and both
+  client suites and passed 13,717/0 in 31m49s.
+

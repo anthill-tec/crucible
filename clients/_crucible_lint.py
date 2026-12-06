@@ -30,6 +30,10 @@ The clients' `runs` and `run` read a lint record back through `lint_brief`,
 `lint_run_row` and `compile_run_line`: it stays `kind: "compile"`, carries
 `lint`, and its line names `lint` and the tool, never `compile`.
 
+Every client's `pre-merge-gate` help names its gate's stages through
+`gate_stages_help`, the one stage list, in run order, built here beside the
+gate's lint and unit-check stages.
+
 No client loads this module. The core, `_crucible_axi.py`, loads it by file
 path from its own directory, under a name derived from its own, and
 re-exports every name it defines, so a client reaches `_axi().cmd_lint`. Every
@@ -563,6 +567,81 @@ def _emit_gate_unit_check_abort(ops, project_dir, agent_id, verb, spec,
              f"{verb}: ok=False exit={exit_code} -- aborted at the unit-check "
              f"stage")
     return exit_code or 1
+
+
+# ── a gate's stages, as its `pre-merge-gate` help names them ────────────────
+#
+# The stage list is built here once, in run order, from what every gate runs:
+# its check stage, where it has one, then lint and unit-check, then any stage
+# of the stack's own before the tests, then the tests, then any stage after
+# them. A client supplies only its own stack's terms. How the tests run is one
+# of four shapes, each the shape `gate_regression` gives that client's gate.
+
+#: The whole-suite regression always runs, and each declared suite it does
+#: not run is a run of its own.
+GATE_TESTS_WHOLE_SUITE = "whole-suite"
+#: The whole-suite regression runs first, then every declared suite.
+GATE_TESTS_REGRESSION_FIRST = "regression-first"
+#: The declared suites run, each on its own; the whole-suite regression runs
+#: only when no suite is declared.
+GATE_TESTS_SUITES_ELSE_REGRESSION = "suites-else-regression"
+#: Only the declared suites run: the stack has no whole-suite regression.
+GATE_TESTS_SUITES_ONLY = "suites-only"
+
+_GATE_TESTS = {
+    GATE_TESTS_WHOLE_SUITE: "{regression}, plus each of the declared suites "
+                            "it does not run, as a run of its own",
+    GATE_TESTS_REGRESSION_FIRST: "{regression} → the declared suites, each "
+                                 "its own run",
+    GATE_TESTS_SUITES_ELSE_REGRESSION: "the declared suites, each its own "
+                                       "run, or {regression} when none is "
+                                       "declared",
+    GATE_TESTS_SUITES_ONLY: "the declared suites, each its own run",
+}
+
+_GATE_SCOPE_NOTE = ("With --scope, only the declared suites the change's "
+                    "scope map selects run, each on its own.")
+
+
+def gate_stages_help(*, tests, regression=None, check=None, lint=True,
+                     unit_check=True, before_tests=(), after_tests=(),
+                     lint_default=None, notes=""):
+    """A gate's stages, in run order, as `(line, description)`: `line` the
+    stages alone, for the verb's one-line help, and `description` the verb's
+    description, opening with that line.
+
+    `tests` is one of the `GATE_TESTS_*` shapes and `regression` the stack's
+    whole-suite regression, in its own terms. `check` names the stack's check
+    stage, where it has one; `lint` and `unit_check` say whether the gate runs
+    those stages. `before_tests` and `after_tests` are the stack's own stages
+    around the tests. `lint_default` is what lint runs when no `[lint]` table
+    is declared, else the stage is skipped. `notes` closes the description."""
+    stages = [check] if check else []
+    if lint:
+        stages.append(LINT_GATE_STAGE)
+    if unit_check:
+        stages.append(UNIT_CHECK_GATE_STAGE)
+    stages.extend(before_tests)
+    stages.append(_GATE_TESTS[tests].format(regression=regression))
+    stages.extend(after_tests)
+    line = "fail-fast " + " → ".join(stages)
+    sentences = [f"The gate's stages, in order: {line}."]
+    if lint:
+        sentences.append(
+            f"The {LINT_GATE_STAGE} stage runs the project's [lint] table, "
+            f"else {lint_default}." if lint_default else
+            f"The {LINT_GATE_STAGE} stage runs the project's [lint] table; "
+            f"with none it is skipped with a {LINT_NOT_DECLARED} warning.")
+    if unit_check:
+        sentences.append(
+            f"The {UNIT_CHECK_GATE_STAGE} stage runs the project's "
+            f"[{UNIT_CHECK_TABLE}] command; with none it is skipped with a "
+            f"{UNIT_CHECK_NOT_DECLARED} warning.")
+    sentences.append("A failing stage before the tests stops the gate there.")
+    sentences.append(_GATE_SCOPE_NOTE)
+    if notes:
+        sentences.append(notes)
+    return line, " ".join(sentences)
 
 
 # ── a lint record read back by `runs` and `run` ─────────────────────────────
