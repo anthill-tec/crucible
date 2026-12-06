@@ -50,7 +50,9 @@ Subcommands:
                         reports to /api/v2/runs.
   check                 python -m py_compile over given paths (default app/ + tests/);
                         ingest any errors to /api/v2/runs/compile. Syntax gate.
-  pre-merge-gate        ORCHESTRATOR gate: fail-fast check → lint → regression --coverage.
+  pre-merge-gate        ORCHESTRATOR gate: fail-fast check → lint → unit-check →
+                        the declared suites, each its own run, or the regression
+                        WITH coverage.py when none is declared.
   plan-file             File a cycle plan → the assigned NUMERIC cycle ids.
   plan-backfill         Backfill a plan's wave (PATCH wave-only; open OR closed).
   cycle-activate <id>   Transition a cycle to active.
@@ -1591,10 +1593,11 @@ def _check_gate(args, project_dir):
 
 def cmd_pre_merge_gate(args):
     """ORCHESTRATOR pre-merge gate — the ONLY path that measures coverage. Steps:
-    check → lint → regression: fail-fast `check` (py_compile), the fail-fast
-    lint stage, then the regression. A project that declares its suites (its
-    python `[targets]` entries) runs each on its own, under its tier, with
-    coverage; one that declares none runs the whole `regression --coverage`.
+    check → lint → unit-check → the tests: fail-fast `check` (py_compile), the
+    fail-fast lint and unit-check stages, then the tests. A project that
+    declares its suites (its python `[targets]` entries) runs each on its own,
+    under its tier, with coverage.py; one that declares none runs the
+    regression WITH coverage.py.
     A gate scoped by its change (`--scope`) runs only the suites it selects,
     and measures no coverage."""
     # A gate scoped to named suites (`--suites`) or by its change (`--scope`)
@@ -2487,8 +2490,8 @@ def main():
         notes="--skip-check skips the check stage only, never lint.")
     pmg = sub.add_parser(
         "pre-merge-gate",
-        help=f"ORCHESTRATOR pre-merge: {stages} (coverage.py always measured here; "
-             f"regression --coverage measures it too).",
+        help=f"ORCHESTRATOR pre-merge: {stages} (coverage.py is measured on an "
+             f"unscoped gate; regression --coverage measures it too).",
         description=stages_description,
     )
     pmg.add_argument("--agent", required=True, help="Agent id (typically the orchestrator)")

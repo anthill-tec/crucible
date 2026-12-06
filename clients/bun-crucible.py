@@ -35,7 +35,9 @@ Subcommands:
   check                 `tsc --noEmit` typecheck gate over the package; ingest any errors to
                         /api/v2/runs/compile. (Most TS RED failures are runtime, but a type
                         error should still surface.)
-  pre-merge-gate        ORCHESTRATOR gate: fail-fast `check` (tsc) → `regression --coverage`.
+  pre-merge-gate        ORCHESTRATOR gate: fail-fast `check` (tsc) → lint → unit-check →
+                        `regression --coverage`, plus each of the declared suites
+                        it does not run, as a run of its own.
   plan-file             File a cycle plan: --cr, --title, one --cycle "<label>" per cycle →
                         POST /api/v2/projects/<key>/plans. Prints the assigned NUMERIC
                         cycle ids on stdout (never guess ids — the plan-7 incident).

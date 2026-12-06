@@ -63,7 +63,10 @@ Subcommands:
                         maven (when the caller already ran mvn). Compile fallback.
   docker-up/docker-down docker compose up -d --wait / down -v (compose + services
                         from flags / env / .env; nothing hardcoded).
-  pre-merge-gate        docker-up → regression → docker-down (always). One-shot.
+  pre-merge-gate        fail-fast lint → unit-check → docker-up → regression, plus
+                        each of the declared suites it does not run, as a run of
+                        its own → docker-down (always, once docker-up has run).
+                        One-shot.
 
 Project + Crucible endpoint:
   Reads CRUCIBLE_PROJECT_KEY (a UUID) from <project-dir>/.env.
@@ -2159,7 +2162,9 @@ def _docker_down(args, project_dir):
 
 
 def cmd_pre_merge_gate(args):
-    """ORCHESTRATOR one-shot: docker-up → regression → docker-down (always)."""
+    """ORCHESTRATOR one-shot: fail-fast lint → unit-check → docker-up →
+    regression, plus each of the declared suites it does not run, as a run of
+    its own → docker-down (always, once docker-up has run)."""
     # The regression's `[targets.regression]` declaration is checked before
     # anything else: any board call, docker or maven.
     _check_console_declaration(args, "regression")

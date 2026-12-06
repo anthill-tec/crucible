@@ -38,9 +38,11 @@ Subcommands:
                         Pre-cleans stale bind-mounts per rust-orchestration.md (Disk hygiene — bind-mounts).
   docker-down           docker compose down -v. Always runs even on error so the
                         stack doesn't leak between gates.
-  pre-merge-gate        Full pre-merge: cargo clean → docker-up → workspace-
-                        regression --all-features → docker-down → ingest.
-                        ORCHESTRATOR one-shot for CRs that touch e2e features.
+  pre-merge-gate        ORCHESTRATOR pre-merge, docker-FREE: fail-fast lint →
+                        unit-check → workspace-regression --all-features -P ci
+                        with coverage, plus each of the declared suites it does
+                        not run, as a run of its own. The docker-infra tests
+                        run via docker-e2e-gate.
   regression            The regression tier: cargo nextest run --workspace,
                         coverage-free; --coverage runs the workspace-regression
                         llvm-cov pass instead.

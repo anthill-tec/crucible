@@ -599,8 +599,8 @@ _GATE_TESTS = {
     GATE_TESTS_SUITES_ONLY: "the declared suites, each its own run",
 }
 
-_GATE_SCOPE_NOTE = ("With --scope, a change its scope map narrows runs only "
-                    "the declared suites it selects.")
+_GATE_SCOPE_NOTE = ("With --scope, only the declared suites the change's "
+                    "scope map selects run, each on its own.")
 
 
 def gate_stages_help(*, tests, regression=None, check=None, lint=True,
