@@ -284,8 +284,9 @@ class AFullGateRunsEachEntryAsItsOwnSuiteTest(_EdaGateOnARealBoard):
             with self.subTest(suite=suite):
                 self.assertEqual(rows.get(suite),
                                  {"suite": suite, "stack": "eda", "gated": False,
-                                  "excluded": E2E_EXCLUDED},
-                                 f"listed, excluded, with the reason; {self.drive.diag()}")
+                                  "excluded": E2E_EXCLUDED, "tier": "e2e"},
+                                 f"listed, excluded, with the reason and its "
+                                 f"tier; {self.drive.diag()}")
         self.assertNotIn(("tests/bench",), [tuple(s) for s in self.selections()],
                          f"no e2e entry runs; calls={self.drive.calls!r}")
 

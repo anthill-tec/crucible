@@ -16,10 +16,10 @@ carries:
 - `suites`: on a scoped answer, each selected suite mapped to the globs that
   selected it (a suite no path matched is absent);
 - `full`: the `full` globs a changed path matched (empty when none did);
-- `reason`: on a full answer, `"full-glob"` when a `full` glob matched, and
-  `"unmapped"` otherwise: a changed path matches no suite and no `ignore`
-  glob, or the change has no path outside `ignore` (an empty change
-  included);
+- `reason`: on a full answer, `"full-glob"` when a `full` glob matched;
+  `"all-ignored"` when the change has paths and every one of them matches
+  an `ignore` glob; and `"unmapped"` otherwise: a changed path matches no
+  suite and no `ignore` glob, or the change is empty;
 - `unmapped`: on a full answer, the changed paths that match no `full`
   glob, no suite and no `ignore` glob (empty when there are none).
 
@@ -38,6 +38,7 @@ from tests.client import load_client
 
 SCOPED, FULL = "scoped", "full"
 FULL_GLOB, UNMAPPED = "full-glob", "unmapped"
+ALL_IGNORED = "all-ignored"
 
 
 def _declaration(suites=None, full=None, ignore=None, base="develop"):
@@ -199,9 +200,9 @@ class AnIgnoredPathSelectsNothingTest(_SelectCase):
         self.assert_scoped(answer, {"bun": ["src/**"],
                                     "integration/fleet": ["tests/client/integration/**"]})
 
-    def test_a_change_whose_every_path_is_ignored_answers_full_as_unmapped(self):
+    def test_a_change_whose_every_path_is_ignored_answers_full_as_all_ignored(self):
         answer = self.select(IGNORING, ["docs/changes/a-note.md", "README.md"])
-        self.assert_full(answer, UNMAPPED)
+        self.assert_full(answer, ALL_IGNORED)
         self.assertEqual(answer.get("suites", {}), {},
                          f"an ignored path selects no suite: {answer!r}")
         self.assertEqual(answer["unmapped"], [],
