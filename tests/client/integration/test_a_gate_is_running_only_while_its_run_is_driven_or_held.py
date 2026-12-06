@@ -1,6 +1,6 @@
 """CR-CRU-176 §S1/AC1 — a gate is running only while the run that posts it is
-alive: `gate-run` and `gate-respond` (`drive_axi_run`, shared by all five
-clients) must post every snapshot — interim AND seal — under a RUN IDENTITY
+alive: `gate-run` and `gate-respond` (`drive_axi_run`, shared by every
+client) must post every snapshot — interim AND seal — under a RUN IDENTITY
 of their own (the caller's id with a `·gate·<run>` suffix, `<run>` the
 no-mistakes run id's first 8 characters), opened BEFORE the first snapshot, heartbeated on the poll loop's own cadence while the run is driven,
 and removed on EVERY exit: a seal, a held (unsealed) run, a refusal, or an
@@ -19,7 +19,7 @@ exit, fails against the CURRENT fleet — never on an import/fixture error.
 
 Driven the same way the sibling fleet harness does
 (`test_a_gate_posted_by_the_fleet_carries_its_run_and_release.py`): the REAL
-argparse `main()` of each of the five clients, against a fake `no-mistakes`
+argparse `main()` of every client, against a fake `no-mistakes`
 on PATH answering `axi status`/`axi run`/`axi respond` from scripted TOON
 snapshot files, with every `POST` the drive makes recorded (not just the
 gates, as the sibling file does — this file needs every agent-lifecycle POST
@@ -117,11 +117,11 @@ def _wire_index(posts, predicate):
     return None
 
 
-# The poll cadence `stream_axi_ladder` uses, read off the shared module
-# itself rather than hard-coded here — the dispatch's own instruction (use
-# the client's own cadence constants, not a wall-clock guess).
+# The poll cadence `stream_axi_ladder` uses, read off the client's own
+# settings instance rather than hard-coded here — the dispatch's own
+# instruction (use the client's own cadence, not a wall-clock guess).
 def _cadence(module):
-    return module._axi()._GATE_POLL_CADENCE_S
+    return module._axi().SETTINGS.gate_poll_cadence_seconds
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -156,11 +156,6 @@ class AGateRunPostsEverySnapshotUnderItsOwnRunIdentityTest(unittest.TestCase):
                 ["gate-run", "--intent", "drive the run identity", "--agent",
                  cls.CALLER],
                 live, final, run_seconds)
-
-    def test_the_fleet_this_cr_wires_is_exactly_five_clients(self):
-        self.assertEqual(
-            set(self.drives), {"bun", "python", "mvn", "rust", "arduino"},
-            f"AC1 names five clients; got {sorted(self.drives)!r}")
 
     def test_every_clients_posted_gates_carry_the_run_identity_not_the_callers(self):
         offenders = {}

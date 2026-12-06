@@ -30,6 +30,10 @@ The clients' `runs` and `run` read a lint record back through `lint_brief`,
 `lint_run_row` and `compile_run_line`: it stays `kind: "compile"`, carries
 `lint`, and its line names `lint` and the tool, never `compile`.
 
+Every client's `pre-merge-gate` help names its gate's stages through
+`gate_stages_help`, the one stage list, in run order, built here beside the
+gate's lint and unit-check stages.
+
 No client loads this module. The core, `_crucible_axi.py`, loads it by file
 path from its own directory, under a name derived from its own, and
 re-exports every name it defines, so a client reaches `_axi().cmd_lint`. Every
@@ -246,9 +250,11 @@ def cmd_lint(args, project_dir, ops, *, stack, run_dir=None, default=None):
         return _emit_lint_refusal(ops, project_dir, agent_id, warnings, refusal)
     marker = lint_marker(spec)
     errors = lints = event = None
+    echoed = _core.AXI_UNSET
     if agent_id:
         resp = _file_lint(ops, project_dir, agent_id, cycle_id, stack, spec,
                           marker, output, exit_code)
+        echoed = _core.echoed_cycle_id(resp)
         if resp.get("ok"):
             errors, lints, event = (resp.get("errors"), resp.get("warnings"),
                                     resp.get("event"))
@@ -259,7 +265,7 @@ def cmd_lint(args, project_dir, ops, *, stack, run_dir=None, default=None):
              {"linter": marker, "declared": declared, "exit": exit_code,
               "errors": errors, "lints": lints, "event": event,
               "events": [event] if event else [], "help": _lint_help(ok)},
-             ops.context(project_dir, agent_id=agent_id), warnings,
+             ops.context(project_dir, agent_id=agent_id, cycle_id=echoed), warnings,
              f"{LINT_VERB}: ok={ok} linter={marker} exit={exit_code}")
     return 0 if ok else 1
 
@@ -323,7 +329,7 @@ def gate_lint_stage(args, project_dir, ops, *, stack, agent_id, verb,
                           f"no cycle, so nothing ran and nothing was posted")
         return _core.emit_release_run_refused_hard_stop(
             verb, refusal, ops.context(project_dir, agent_id=agent_id))
-    marker, errors, lints = None, None, None
+    marker, errors, lints, echoed = None, None, None, _core.AXI_UNSET
     try:
         spec, _declared = resolve_lint_declaration(default)
         if spec is None:
@@ -338,12 +344,13 @@ def gate_lint_stage(args, project_dir, ops, *, stack, agent_id, verb,
     except LintRefused as refusal:
         return _emit_gate_lint_abort(
             ops, project_dir, agent_id, verb, marker or LINT_VERB, 1,
-            {"error": str(refusal)}, carried_warnings)
+            {"error": str(refusal)}, carried_warnings, echoed)
     print(f"[crucible] {verb}: lint stage {marker} exit={exit_code}",
           file=sys.stderr)
     if agent_id:
         resp = _file_lint(ops, project_dir, agent_id, cycle_id,
                           stack, spec, marker, output, exit_code)
+        echoed = _core.echoed_cycle_id(resp)
         if resp.get("ok"):
             errors, lints = resp.get("errors"), resp.get("warnings")
             if resp.get("event"):
@@ -355,17 +362,20 @@ def gate_lint_stage(args, project_dir, ops, *, stack, agent_id, verb,
         return None
     sys.stderr.write(output)
     return _emit_gate_lint_abort(ops, project_dir, agent_id, verb, marker, exit_code,
-                                 {"errors": errors, "lints": lints}, carried_warnings)
+                                 {"errors": errors, "lints": lints}, carried_warnings,
+                                 echoed)
 
 
 def _emit_gate_lint_abort(ops, project_dir, agent_id, verb, marker, exit_code,
-                          fields, carried_warnings):
+                          fields, carried_warnings, echoed):
+    """The gate's one envelope, stopped at its lint stage; its context states
+    `echoed`, the cycle the board answered the lint run with."""
     ops.emit(verb, False,
              {"stage": LINT_GATE_STAGE, "exit": exit_code, "linter": marker,
               **fields,
               "help": _core.gate_step_abort_help(
                   verb, f"fix what {marker} reported (or --skip-lint to bypass)")},
-             ops.context(project_dir, agent_id=agent_id),
+             ops.context(project_dir, agent_id=agent_id, cycle_id=echoed),
              [*carried_warnings,
               {"code": LINT_GATE_ABORT,
                "detail": (f"{verb} stopped at its fail-fast lint stage -- "
@@ -373,6 +383,265 @@ def _emit_gate_lint_abort(ops, project_dir, agent_id, verb, marker, exit_code,
                           f"says NOTHING about the test suite")}],
              f"{verb}: ok=False exit={exit_code} -- aborted at the lint stage")
     return exit_code or 1
+
+
+# ── the gate's unit-check stage ─────────────────────────────────────────────
+#
+# A project's declared check of its unit tiers, run by every gate after its
+# lint stage, in the directory lint ran in. The `[unit-check]` table of
+# crucible.toml, read by the same configuration walk as `[lint]`:
+#
+# - `command`, a non-empty list of non-empty strings, required;
+# - `name`, the stage's name in the envelope, optional; the basename of the
+#   command's first word when absent.
+#
+# The command runs with the gate process's environment as it is: the client
+# adds no variable and loads no hook. Its exit is the verdict; nothing is
+# filed on the board.
+
+UNIT_CHECK_TABLE = "unit-check"
+UNIT_CHECK_GATE_STAGE = "unit-check"
+UNIT_CHECK_GATE_ABORT = "unit-check-gate-abort"
+UNIT_CHECK_NOT_DECLARED = "unit-check-not-declared"
+
+_SKIP_UNIT_CHECK_HELP = "Skip the gate's unit-check stage."
+
+
+def add_skip_unit_check_arg(parser):
+    """Register `--skip-unit-check` on a gate."""
+    parser.add_argument("--skip-unit-check", dest="skip_unit_check",
+                        action="store_true", help=_SKIP_UNIT_CHECK_HELP)
+
+
+def _unit_check_refusal(path, detail):
+    return LintRefused(
+        f"{path} declares a [{UNIT_CHECK_TABLE}] table whose {detail} -- write "
+        f"it as `command = [\"scripts/unit-check.sh\"]`, with an optional "
+        f"string `name`")
+
+
+def resolve_unit_check_declaration():
+    """The declared unit-check as `{"command", "name"}`, or None when no
+    `unit-check` key is declared at all. Raises `LintRefused`, naming the
+    file and the field, for a malformed table -- an empty table, or a
+    `unit-check` key that is not a table, is declared and so refused."""
+    path, table = _core._read_project_config(UNIT_CHECK_TABLE, raw=True)
+    if table is None:
+        return None
+    if not isinstance(table, dict):
+        raise LintRefused(
+            f"in {path}, `{UNIT_CHECK_TABLE}` is {table!r}, not a table "
+            f"-- write it as a [{UNIT_CHECK_TABLE}] table with `command = "
+            f"[\"scripts/unit-check.sh\"]`, and an optional string `name`")
+    command = table.get("command")
+    if not isinstance(command, list):
+        raise _unit_check_refusal(path, f"`command` is {command!r}, not a list")
+    if not command:
+        raise _unit_check_refusal(path, "`command` is an empty list")
+    if not all(isinstance(word, str) and word for word in command):
+        raise _unit_check_refusal(path, f"`command` {command!r} holds an empty "
+                                        f"or non-string entry")
+    name = table.get("name")
+    if "name" in table and not (isinstance(name, str) and name):
+        raise _unit_check_refusal(path, f"`name` is {name!r}, not a non-empty "
+                                        f"string")
+    return {"command": list(command),
+            "name": name or os.path.basename(command[0])}
+
+
+def run_unit_check_command(spec, run_dir):
+    """Run the declared command in `run_dir` with this process's environment
+    unchanged, stdout and stderr captured as one ordered stream. Returns
+    `(output, exit)`, the exit by the clients' runner exit convention."""
+    word = spec["command"][0]
+    try:
+        executable = resolve_lint_command(word, run_dir, os.environ.get("PATH"))
+    except LintRefused as refusal:
+        raise LintRefused(f"the unit-check command {word!r} was not found "
+                          f"-- {refusal}") from refusal
+    try:
+        result = subprocess.run(
+            [executable, *spec["command"][1:]], cwd=run_dir,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            check=False)
+    except OSError as error:
+        raise LintRefused(f"the unit-check command {word!r} could not be "
+                          f"run: {error}") from error
+    return result.stdout or "", lint_exit_code(result.returncode)
+
+
+def _run_unit_check_hermetic(spec, run_dir, project_dir):
+    """Run the declared unit-check command inside the hermetic namespace and
+    tripwire, returning `(output, exit_code, leaks)`."""
+    word = spec["command"][0]
+    try:
+        executable = resolve_lint_command(word, run_dir, os.environ.get("PATH"))
+    except LintRefused as refusal:
+        raise LintRefused(f"the unit-check command {word!r} was not found "
+                          f"-- {refusal}") from refusal
+    cmd = [executable, *spec["command"][1:]]
+    with _core.hermetic_wrap(cmd, os.environ, enabled=True,
+                             project_dir=project_dir, record=False) as wrapped:
+        try:
+            result = subprocess.run(
+                wrapped.cmd, cwd=run_dir, env=wrapped.env,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                check=False)
+        except OSError as error:
+            raise LintRefused(f"the unit-check command {word!r} could not be "
+                              f"run: {error}") from error
+    return result.stdout or "", lint_exit_code(result.returncode), wrapped.leaks
+
+
+def gate_unit_check_stage(args, project_dir, ops, *, agent_id, verb,
+                          run_dir=None, carried_warnings=()):
+    """A gate's fail-fast unit-check stage, run right after its lint stage in
+    the same `run_dir`. Returns None when the gate goes on -- the command
+    exited 0, the stage was skipped by `--skip-unit-check`, or no table is
+    declared (warned `unit-check-not-declared`) -- else emits the gate's one
+    envelope, stopped at `stage: unit-check` with `unit-check-gate-abort`,
+    and returns its exit. A malformed table or a command not found stops the
+    gate the same way, with the `error` naming it; nothing runs."""
+    if getattr(args, "skip_unit_check", False):
+        return None
+    hermetic = bool(getattr(args, "hermetic", False))
+    spec = None
+    leaks = []
+    try:
+        spec = resolve_unit_check_declaration()
+        if spec is None:
+            _gate_carry["warnings"].append({
+                "code": UNIT_CHECK_NOT_DECLARED,
+                "detail": (f"{verb} skipped its unit-check stage: nothing is "
+                           f"declared in a [{UNIT_CHECK_TABLE}] table")})
+            return None
+        if hermetic:
+            output, exit_code, leaks = _run_unit_check_hermetic(
+                spec, run_dir or project_dir, project_dir)
+        else:
+            output, exit_code = run_unit_check_command(
+                spec, run_dir or project_dir)
+    except LintRefused as refusal:
+        return _emit_gate_unit_check_abort(
+            ops, project_dir, agent_id, verb, spec, 1,
+            {"error": str(refusal)}, carried_warnings)
+    print(f"[crucible] {verb}: unit-check stage {spec['name']} exit={exit_code}",
+          file=sys.stderr)
+    if exit_code == 0 and not leaks:
+        return None
+    sys.stderr.write(output)
+    extra_fields = {"leaks": leaks} if leaks else {}
+    return _emit_gate_unit_check_abort(ops, project_dir, agent_id, verb,
+                                       spec, exit_code or _core.HERMETIC_EXIT_HIT,
+                                       extra_fields, carried_warnings)
+
+
+def _unit_check_remedy(spec):
+    """The abort's first `help` line: what to fix, naming the stage and its
+    command. A stage named by the command's basename already names it; a
+    declared `name` has the command's first word beside it. A declaration
+    refused before it named a command names the table."""
+    if spec is None:
+        named = UNIT_CHECK_TABLE
+    else:
+        word = spec["command"][0]
+        named = spec["name"]
+        if named != os.path.basename(word):
+            named = f"{named} (`{word}`)"
+    return f"fix what {named} reported, or pass --skip-unit-check"
+
+
+def _emit_gate_unit_check_abort(ops, project_dir, agent_id, verb, spec,
+                                exit_code, fields, carried_warnings):
+    name = spec["name"] if spec else UNIT_CHECK_TABLE
+    ops.emit(verb, False,
+             {"stage": UNIT_CHECK_GATE_STAGE, "exit": exit_code,
+              "unitCheck": name, **fields,
+              "help": _core.gate_step_abort_help(verb, _unit_check_remedy(spec))},
+             ops.context(project_dir, agent_id=agent_id),
+             [*carried_warnings,
+              {"code": UNIT_CHECK_GATE_ABORT,
+               "detail": (f"{verb} stopped at its fail-fast unit-check stage "
+                          f"-- {name} failed; the tests never ran, so this "
+                          f"gate says NOTHING about the test suite")}],
+             f"{verb}: ok=False exit={exit_code} -- aborted at the unit-check "
+             f"stage")
+    return exit_code or 1
+
+
+# ── a gate's stages, as its `pre-merge-gate` help names them ────────────────
+#
+# The stage list is built here once, in run order, from what every gate runs:
+# its check stage, where it has one, then lint and unit-check, then any stage
+# of the stack's own before the tests, then the tests, then any stage after
+# them. A client supplies only its own stack's terms. How the tests run is one
+# of four shapes, each the shape `gate_regression` gives that client's gate.
+
+#: The whole-suite regression always runs, and each declared suite it does
+#: not run is a run of its own.
+GATE_TESTS_WHOLE_SUITE = "whole-suite"
+#: The whole-suite regression runs first, then every declared suite.
+GATE_TESTS_REGRESSION_FIRST = "regression-first"
+#: The declared suites run, each on its own; the whole-suite regression runs
+#: only when no suite is declared.
+GATE_TESTS_SUITES_ELSE_REGRESSION = "suites-else-regression"
+#: Only the declared suites run: the stack has no whole-suite regression.
+GATE_TESTS_SUITES_ONLY = "suites-only"
+
+_GATE_TESTS = {
+    GATE_TESTS_WHOLE_SUITE: "{regression}, plus each of the declared suites "
+                            "it does not run, as a run of its own",
+    GATE_TESTS_REGRESSION_FIRST: "{regression} → the declared suites, each "
+                                 "its own run",
+    GATE_TESTS_SUITES_ELSE_REGRESSION: "the declared suites, each its own "
+                                       "run, or {regression} when none is "
+                                       "declared",
+    GATE_TESTS_SUITES_ONLY: "the declared suites, each its own run",
+}
+
+_GATE_SCOPE_NOTE = ("With --scope, only the declared suites the change's "
+                    "scope map selects run, each on its own.")
+
+
+def gate_stages_help(*, tests, regression=None, check=None, lint=True,
+                     unit_check=True, before_tests=(), after_tests=(),
+                     lint_default=None, notes=""):
+    """A gate's stages, in run order, as `(line, description)`: `line` the
+    stages alone, for the verb's one-line help, and `description` the verb's
+    description, opening with that line.
+
+    `tests` is one of the `GATE_TESTS_*` shapes and `regression` the stack's
+    whole-suite regression, in its own terms. `check` names the stack's check
+    stage, where it has one; `lint` and `unit_check` say whether the gate runs
+    those stages. `before_tests` and `after_tests` are the stack's own stages
+    around the tests. `lint_default` is what lint runs when no `[lint]` table
+    is declared, else the stage is skipped. `notes` closes the description."""
+    stages = [check] if check else []
+    if lint:
+        stages.append(LINT_GATE_STAGE)
+    if unit_check:
+        stages.append(UNIT_CHECK_GATE_STAGE)
+    stages.extend(before_tests)
+    stages.append(_GATE_TESTS[tests].format(regression=regression))
+    stages.extend(after_tests)
+    line = "fail-fast " + " → ".join(stages)
+    sentences = [f"The gate's stages, in order: {line}."]
+    if lint:
+        sentences.append(
+            f"The {LINT_GATE_STAGE} stage runs the project's [lint] table, "
+            f"else {lint_default}." if lint_default else
+            f"The {LINT_GATE_STAGE} stage runs the project's [lint] table; "
+            f"with none it is skipped with a {LINT_NOT_DECLARED} warning.")
+    if unit_check:
+        sentences.append(
+            f"The {UNIT_CHECK_GATE_STAGE} stage runs the project's "
+            f"[{UNIT_CHECK_TABLE}] command; with none it is skipped with a "
+            f"{UNIT_CHECK_NOT_DECLARED} warning.")
+    sentences.append("A failing stage before the tests stops the gate there.")
+    sentences.append(_GATE_SCOPE_NOTE)
+    if notes:
+        sentences.append(notes)
+    return line, " ".join(sentences)
 
 
 # ── a lint record read back by `runs` and `run` ─────────────────────────────

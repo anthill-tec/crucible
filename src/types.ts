@@ -239,6 +239,15 @@ export interface PackageRef {
   version: string;
 }
 
+export interface LeakRecord {
+  endpoint: string;
+  port: number;
+  test?: string;
+  pid?: string;
+  cmd?: string;
+  request?: string;
+}
+
 export interface RunEvent {
   id: string;
   projectKey: string;
@@ -402,6 +411,13 @@ export interface RunEvent {
   scope?: GateScope;
   suites?: GateSuiteEntry[];
   /**
+   * A `pre-merge-gate` milestone's scope selection: what a gate asked to
+   * scope itself selected (`scopeSelection`), and what a full gate would have
+   * selected (`wouldScope`). ABSENT when the gate did not post them.
+   */
+  scopeSelection?: GateScopeSelection;
+  wouldScope?: GateScopeSelection;
+  /**
    * A `cr-merged` milestone's record that the CR closed over a gate that was
    * not green, and the reason its closer gave. ABSENT on an ordinary close.
    */
@@ -440,6 +456,11 @@ export interface RunEvent {
    * record. ABSENT — never null — on every compile record and every other kind.
    */
   lint?: string;
+  /**
+   * Outbound connection leaks caught by a hermetic run's tripwire. ABSENT —
+   * never empty or null — when the run recorded no leaks.
+   */
+  leaks?: LeakRecord[];
 }
 
 /** CR-CRU-162 §G2 — the three answers `no-mistakes axi respond` accepts. */
@@ -546,6 +567,45 @@ export interface GateMilestoneFields {
   scope?: GateScope;
   /** Present only when the gate posted it; never an empty list. */
   suites?: GateSuiteEntry[];
+  /** Present only when the gate posted it. */
+  scopeSelection?: GateScopeSelection;
+  /** Present only when the gate posted it. */
+  wouldScope?: GateScopeSelection;
+}
+
+/**
+ * The suites a gate's scope map selects for a change, and why: `reason` is
+ * null when the gate ran scoped, else why it ran in full (`all-ignored` when
+ * every changed path matched an `ignore` glob, `no-narrowable-suite`
+ * when a stack's graph scoped it but the project declares no suite of that
+ * stack to narrow); `suites` maps each selected suite to the globs that
+ * selected it.
+ */
+export interface GateScopeSelection {
+  scope: GateScope;
+  reason: "full-glob" | "unmapped" | "all-ignored" | "no-narrowable-suite" | null;
+  base: string;
+  changedPaths: number;
+  suites: Record<string, string[]>;
+  full: string[];
+  unmapped: string[];
+  /**
+   * Present only when the gate posted it: each suite a stack's dependency
+   * graph narrowed, mapped to the units the change reaches, each unit to the
+   * changed paths that led to it.
+   */
+  units?: Record<string, Record<string, string[]>>;
+  /**
+   * Present only when the gate posted it, in the shape of `units`: each
+   * narrowed suite mapped to the units its build also ran because the reached
+   * units depend on them, each to the changed paths that led to it.
+   */
+  upstream?: Record<string, Record<string, string[]>>;
+  /**
+   * Present only when the gate posted it: each suite that ran whole though
+   * the change narrowed it, mapped to why.
+   */
+  ranWhole?: Record<string, string>;
 }
 
 /** Whether a gate ran every declared suite or only the ones it was named. */

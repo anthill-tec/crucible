@@ -124,13 +124,6 @@ const PARITY_CASES: LifecycleCase[] = [
 ];
 
 describe("dead-CR rule parity — src/types.ts isDeadCr vs public/app-logic.mjs isDeadCr (CR-CRU-147 §S1 AC5)", () => {
-  test("public/app-logic.mjs exports a function named isDeadCr", () => {
-    expect(
-      typeof Logic.isDeadCr,
-      "public/app-logic.mjs exports no isDeadCr — AC5's state-based browser mirror does not exist yet",
-    ).toBe("function");
-  });
-
   for (const { label, entry, expectedDead } of PARITY_CASES) {
     test(`server and browser isDeadCr agree on ${label} (both should answer ${expectedDead})`, () => {
       // The `state` field is deliberately widened to `string` on the fixture

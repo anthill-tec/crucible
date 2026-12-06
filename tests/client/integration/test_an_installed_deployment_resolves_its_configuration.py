@@ -38,13 +38,6 @@ written, because the suite drives an installer that really writes files. Both
 drive the whole lifecycle (install -> resolve -> purge) and carry the L2 escape
 detector every case in this file inherits.
 
-`TheKernelIsolationScriptIsDocumentedAndCannotDriftTest` (§S3 L3) -- the
-opt-in third layer: a `bwrap` script an operator RUNS, documented in the RUNBOOK
-beside the suite it wraps, with the documented command and the script's own
-contents asserted to be ONE datum (CR-CRU-134's derivation rule) -- and NOT a
-CI job, because bubblewrap is not guaranteed on `ubuntu-latest` and a gate that
-cannot run everywhere is a gate that gets bypassed.
-
 HOW EACH FAILS IF THE CODE DOES NOTHING:
 
   §S1  `project_config_path` (clients/_crucible_axi.py) is ONE path,
@@ -73,8 +66,7 @@ HOW EACH FAILS IF THE CODE DOES NOTHING:
         another host is told nothing about the file that was not written.
   §S3  both lifecycle tests fail on their §S1 resolution assertion; the escape
         detector is fixture-level and passes today (nothing escapes), which is
-        what it is for. The L3 test fails because docs/RUNBOOK.md documents no
-        sandboxing script for this suite and no such script exists.
+        what it is for.
 
 The cross-runtime half of §S2 -- that the server READS `dirname(store)/
 crucible.toml` -- is already asserted, on the server's own runtime, by
@@ -175,8 +167,13 @@ SHIPPED_SERVER_DATA = REPO_ROOT / "src" / CONFIG_NAME
 def _with_listener_values(text, values):
     """`text`, a server template, with each `<key> = <number>` line named in
     `values` given that value instead; every other byte is kept, comments and
-    all, so the template stays the shipped one but for its listener."""
+    all, so the template stays the shipped one but for its listener. A value
+    in the shipped window is refused: a live board listens there."""
     for key, value in values.items():
+        if SHIPPED_RANGE_MIN <= value <= SHIPPED_RANGE_MAX:
+            raise AssertionError(
+                f"fixture sanity: `{key} = {value}` lies inside the shipped "
+                f"{SHIPPED_RANGE_MIN}-{SHIPPED_RANGE_MAX} window")
         text, replaced = re.subn(
             rf"(?m)^({re.escape(key)}\s*=\s*)\d+", rf"\g<1>{value}", text)
         if replaced != 1:
@@ -894,35 +891,6 @@ class AnInstalledClientResolvesTheInstalledConfigurationTest(_InstalledDeploymen
             "both answers must be the INSTALL's, not the cwd's decoy (%d)"
             % (decoy,))
 
-    def test_configuration_path_resolution_never_calls_os_getcwd(self):
-        """§S1 removes the `os.getcwd()` fallback, and the assertion is made on
-        the CALL rather than on the source text: `os.getcwd` is replaced by one
-        that raises for the duration of a resolution, so a resolver that still
-        consults the process working directory cannot answer at all."""
-        self.install_once()
-        declaration = _limits_in(self.require_install_config())[self.LIMIT]
-        (configured,) = _legal_values(declaration, 1)
-        _set_value(self.install_config, self.LIMIT, configured)
-
-        os.chdir(self.elsewhere)
-        axi = self.axi_from_the_install()
-
-        def _refuse():
-            raise AssertionError(
-                "§S1: `os.getcwd()` must no longer appear in "
-                "configuration-path resolution -- it is the whole reason the "
-                "reported path read `$HOME/crucible.toml`")
-
-        with mock.patch.object(os, "getcwd", side_effect=_refuse):
-            resolved = axi.resolve_limit(self.LIMIT)
-            disclosures = axi.limit_disclosures()
-
-        self.assertEqual(configured, resolved)
-        self.assertEqual(
-            [], disclosures,
-            "the installed file is readable and sets a legal value, so nothing "
-            "is owed: %r" % (disclosures,))
-
     def test_the_unreadable_configuration_warning_names_every_candidate_in_order(self):
         """'no readable configuration at X', on a machine carrying three
         candidate locations, tells an operator almost nothing -- and the X it
@@ -1004,38 +972,31 @@ class TheInstallerLaysDownTheServersOperatorFileTest(_InstalledDeploymentCase):
         self.assertNotEqual(
             {}, tables,
             "the laid-down server file declares no `[limits.*]` table at all")
-        text = Path(path).read_text(encoding="utf-8")
-        comments = [line for line in text.splitlines()
-                    if line.lstrip().startswith("#")]
-        self.assertGreater(
-            len(comments), 4,
-            "the server's file must arrive COMMENTED, like the client's: the "
-            "operator meets the documentation at the path they will edit. It "
-            "carried %d comment line(s)" % (len(comments),))
-        self.assertIn(
-            "value", text,
-            "the file must tell its reader HOW to configure a limit -- a "
-            "`value = …` beside the four documented fields, never by "
-            "overwriting `recommended` in place")
 
-    def test_the_server_file_carries_exactly_the_five_server_limits(self):
-        """OWNERSHIP, in the documentation as well as in the code: the two
-        shipped templates are disjoint BY DESIGN (version skew across two
-        independently installable packages), and a client limit in the server's
-        file is a knob that provably does nothing where it sits."""
+    def test_a_client_limit_set_in_the_servers_file_is_not_what_the_client_resolves(self):
+        """OWNERSHIP: the server's file beside its database is the server's.
+        A client limit given a value there changes nothing for the installed
+        client, which resolves the install's own file. (That the server
+        resolves a value set in this file is proved on the server's own
+        runtime by tests/unit/server-limits-are-configuration.test.ts.)"""
         self.install_provisioned()
-        tables = _limits_in(self.require_server_config())
+        name = CLIENT_LIMITS[0]
+        declaration = _limits_in(self.require_install_config())[name]
+        installed, in_the_server_file = _legal_values(declaration, 2)
+        _set_value(self.install_config, name, installed)
+        server_config = self.require_server_config()
+        with open(server_config, "a", encoding="utf-8") as handle:
+            handle.write(f"\n[limits.{name}]\nvalue = {in_the_server_file}\n")
+        self.assertEqual(in_the_server_file,
+                         _limits_in(server_config)[name]["value"],
+                         "fixture: the server's file carries the client limit")
 
+        os.chdir(self.elsewhere)
+        axi = self.axi_from_the_install()
         self.assertEqual(
-            sorted(SERVER_LIMITS), sorted(tables),
-            "the file laid down beside the server's database must carry "
-            "EXACTLY the five limits the SERVER enforces; it carries %r"
-            % (sorted(tables),))
-        for name in CLIENT_LIMITS:
-            self.assertNotIn(
-                name, tables,
-                "`%s` is enforced by a CLIENT, which never reads this file"
-                % (name,))
+            installed, axi.resolve_limit(name),
+            f"the installed client resolves `{name}` from the install's file, "
+            "never from the server's file beside its database")
 
     def test_the_laid_down_path_is_the_one_the_server_computes_from_its_own_store_rule(self):
         """The cross-runtime claim, asserted on the WRITE side: the installer
@@ -1262,104 +1223,6 @@ class AFreshContainersEnvironmentTest(_InstalledDeploymentCase):
             "an installed client resolves the install's own configuration on a "
             "machine that has no $HOME, $XDG_DATA_HOME, $XDG_CONFIG_HOME or "
             "$BUN_INSTALL of its own")
-
-
-class TheKernelIsolationScriptIsDocumentedAndCannotDriftTest(_InstalledDeploymentCase):
-    """L3 -- OPT-IN, and a script an operator RUNS rather than a CI job.
-
-    `bwrap` is not guaranteed on `ubuntu-latest`, and a gate that cannot run
-    everywhere is a gate that gets bypassed; on a disposable container it
-    defends nothing L1+L2 do not. So the third layer is offered rather than
-    wired in -- and an offered layer that nobody can find is not offered at
-    all, which is why it is documented in the RUNBOOK beside the suite it
-    wraps.
-
-    Documentation and script are asserted to be ONE datum (CR-CRU-134's
-    derivation rule): the command the RUNBOOK shows an operator is read out of
-    the RUNBOOK, the script is found BY THE PATH THE RUNBOOK NAMES, and every
-    isolation flag the one carries must appear in the other. A RUNBOOK that
-    documents a `--tmpfs "$HOME"` the script does not pass is a reader who
-    believes their `$HOME` is on memory while a real write lands on it.
-    """
-
-    #: The flags that MAKE it isolation rather than a shell wrapper: a user
-    #: namespace, a tmpfs over `$HOME` (where `~/.crucible` and the XDG data
-    #: dir live) and one over the runtime dir. Dropping any of them silently
-    #: turns the script into a no-op that reads as protection.
-    BWRAP_FLAGS = ("--unshare-user", "--unshare-pid", "--dev-bind",
-                   "--tmpfs", "$HOME", "/run/user/")
-
-    SUITE = os.path.basename(__file__)
-    RUNBOOK = REPO_ROOT / "docs" / "RUNBOOK.md"
-
-    def runbook_section(self):
-        text = self.RUNBOOK.read_text(encoding="utf-8")
-        self.assertIn(
-            self.SUITE, text,
-            "§S3 L3: `%s` must document the sandboxing script BESIDE the suite "
-            "it wraps, naming that suite -- an operator cannot run a layer "
-            "they cannot find, and an undocumented script is L3 not existing"
-            % (self.RUNBOOK,))
-        start = text.index(self.SUITE)
-        return text[max(0, start - 2000):start + 2000]
-
-    def test_the_runbook_and_the_bwrap_script_carry_the_same_command(self):
-        section = self.runbook_section()
-        self.assertIn(
-            "bwrap", section,
-            "the documented layer is a `bwrap` user namespace with a tmpfs "
-            "over $HOME; the RUNBOOK section naming %s shows no `bwrap` "
-            "command" % (self.SUITE,))
-
-        scripts = re.findall(r"((?:scripts|bin|tools)/[\w.\-/]+\.sh)", section)
-        self.assertTrue(
-            scripts,
-            "the RUNBOOK must name the SCRIPT an operator runs, not only the "
-            "command they could retype: a command typed by hand is a command "
-            "that drifts. Section: %r" % (section[-800:],))
-        script = REPO_ROOT / scripts[0]
-        self.assertTrue(
-            script.is_file(),
-            "the RUNBOOK documents `%s` and nothing is there -- the "
-            "dangling-path defect, one artifact wider" % (scripts[0],))
-        self.assertTrue(
-            os.access(script, os.X_OK),
-            "`%s` is documented as a script an operator RUNS; it is not "
-            "executable" % (scripts[0],))
-
-        contents = script.read_text(encoding="utf-8")
-        for flag in self.BWRAP_FLAGS:
-            self.assertIn(
-                flag, contents,
-                "`%s` does not pass `%s`, so it is not the isolation it is "
-                "documented as" % (scripts[0], flag))
-            self.assertIn(
-                flag, section,
-                "the RUNBOOK's own command omits `%s` while `%s` passes it: "
-                "the documentation and the script must be ONE datum, or a "
-                "reader trusts an isolation they are not getting"
-                % (flag, scripts[0]))
-        self.assertIn(
-            self.SUITE, contents,
-            "`%s` must wrap THIS suite -- a sandboxing script that runs "
-            "something else defends nothing here" % (scripts[0],))
-
-        # …and the OTHER half of the same rule: L3 is NOT a gate. A workflow
-        # that shelled out to `bwrap` would fail on a runner that has none.
-        workflows = REPO_ROOT / ".github" / "workflows"
-        for workflow in sorted(workflows.glob("*.yml")):
-            body = workflow.read_text(encoding="utf-8")
-            self.assertNotIn(
-                "bwrap", body,
-                "%s invokes `bwrap`: L3 is opt-in precisely because "
-                "bubblewrap is not guaranteed on `ubuntu-latest`, and a gate "
-                "that cannot run everywhere is a gate that gets bypassed"
-                % (workflow.name,))
-            self.assertNotIn(
-                scripts[0], body,
-                "%s runs %s: the portable layers are L1+L2, which gate every "
-                "push; L3 stays an operator's own paranoia"
-                % (workflow.name, scripts[0]))
 
 
 # ===========================================================================

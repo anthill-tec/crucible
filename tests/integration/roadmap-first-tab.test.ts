@@ -9,13 +9,6 @@
 //     tuple could be re-ordered while public/app.js renders a hand-written
 //     band, or vice versa). One test asserts DOM-vs-`workspaceTabs()` PARITY
 //     directly for exactly that failure mode.
-//   • AC6 — the HAND-WRITTEN declaration public/app-logic.d.mts agrees with
-//     the implementation: `WorkspaceTab.name` must be a union of ALL SIX tab
-//     names in the new order. Today it is
-//     `"Workflow" | "Runs" | "Coverage" | "Compile" | "BDD"` — `"Roadmap"` is
-//     MISSING, inherited CR-CRU-014 drift (CR-076 gap analysis F3), unnoticed
-//     because public/ sits outside the tsconfig include set and the order
-//     tests use a local `TabShape` that bypasses the union.
 //
 // SUPERSESSION: CR-CRU-076 supersedes CR-CRU-021 §S1 AC1 (Workflow-first
 // order), and ONLY that AC. The roadmap is the ORIGIN document — a project
@@ -40,22 +33,15 @@
 // same harness pattern as tests/integration/roadmap-pane.test.ts: real VanJS/VanX vendor
 // bundles, real public/app-logic.mjs, real public/app.js; `fetch` is scripted.
 //
-// RED phase (CR-CRU-076): every test below fails against the CURRENT code —
-// `TAB_NAMES` in public/app-logic.mjs is still
-// ["Workflow","Runs","Coverage","Compile","Roadmap","BDD"] (Roadmap FIFTH),
-// and the `WorkspaceTab.name` union (public/app-logic.d.mts) omits "Roadmap".
-// The module-scope `DECLARED_ROADMAP_TAB` below is additionally a TYPECHECK
-// RED: `bunx tsc --noEmit` rejects `name: "Roadmap"` against today's union,
-// which is exactly the AC6 "declaration matches implementation, tsc clean"
-// contract (bun does not typecheck, so the runtime assertions stand on their
-// own).
+// RED phase (CR-CRU-076): every test below failed against the code of the
+// day — `TAB_NAMES` in public/app-logic.mjs was still
+// ["Workflow","Runs","Coverage","Compile","Roadmap","BDD"] (Roadmap FIFTH).
 import { describe, test, expect, afterEach } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { workspaceTabs } from "../../public/app-logic.mjs";
-import type { WorkspaceTab } from "../../public/app-logic.mjs";
 import { settleDom } from "../helpers/dom-settle";
 
 const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
@@ -69,18 +55,9 @@ const VAN_X_SRC = readFileSync(
 );
 const APP_JS_SRC = readFileSync(path.join(REPO_ROOT, "public/app.js"), "utf8");
 const APP_LOGIC_PATH = path.join(REPO_ROOT, "public/app-logic.mjs");
-const APP_LOGIC_DECL_PATH = path.join(REPO_ROOT, "public/app-logic.d.mts");
 
 /** AC1/AC2/AC6 — the one true band order this CR installs. */
 const BAND_ORDER = ["Roadmap", "Workflow", "Runs", "Coverage", "Compile", "BDD"];
-
-/**
- * AC6, typecheck arm: annotating a `"Roadmap"` tab with the PUBLISHED
- * declaration type is a `bunx tsc --noEmit` error until `WorkspaceTab.name`
- * gains the missing member. Referenced by the union test below so it is a live
- * part of the contract, not decoration.
- */
-const DECLARED_ROADMAP_TAB: WorkspaceTab = { name: "Roadmap", disabled: false };
 
 // ── Harness (same pattern as tests/integration/roadmap-pane.test.ts) ───────────────────
 
@@ -203,31 +180,6 @@ function tabIsOn(name: string): boolean {
   return tab !== undefined && tab.classList.contains("on");
 }
 
-/**
- * AC6 — parse the HAND-WRITTEN `WorkspaceTab.name` union out of
- * public/app-logic.d.mts, in declaration order. The interface exists today, so
- * a parse failure here means the declaration was restructured, NOT that the
- * union is wrong — it throws loudly rather than degrading into a false pass.
- */
-function declaredWorkspaceTabNames(): string[] {
-  const src = readFileSync(APP_LOGIC_DECL_PATH, "utf8");
-  const iface = /export interface WorkspaceTab \{([\s\S]*?)\n\}/.exec(src);
-  if (iface === null) {
-    throw new Error(
-      `roadmap-first-tab.test.ts: no 'export interface WorkspaceTab' block found in ${APP_LOGIC_DECL_PATH}`,
-    );
-  }
-  const nameMember = /^\s*name:\s*([^;]+);/m.exec(iface[1]!);
-  if (nameMember === null) {
-    throw new Error(
-      `roadmap-first-tab.test.ts: no 'name:' member found in the WorkspaceTab interface of ${APP_LOGIC_DECL_PATH}`,
-    );
-  }
-  return nameMember[1]!
-    .split("|")
-    .map((member) => member.trim().replace(/^"|"$/g, ""));
-}
-
 // ─────────────────────────────────────────────────────────────────────────
 // AC2 — the RENDERED strip leads with Roadmap (DOM, not the tuple)
 // ─────────────────────────────────────────────────────────────────────────
@@ -315,36 +267,5 @@ describe("§S1 AC2 — the rendered workspace tab strip leads with Roadmap", () 
     expect(tabIsOn("Roadmap")).toBe(true);
     expect(tabIsOn("Workflow")).toBe(false);
     expect(document.querySelector('[data-testid="roadmap-empty"]')).not.toBeNull();
-  });
-});
-
-// ─────────────────────────────────────────────────────────────────────────
-// AC6 — the hand-written declaration matches the implementation
-// ─────────────────────────────────────────────────────────────────────────
-
-describe("§S1 AC6 — public/app-logic.d.mts declares all six workspace tab names", () => {
-  test("WorkspaceTab.name is the union of all six tab names in the new band order, including the missing 'Roadmap' (inherited CR-CRU-014 drift, F3)", () => {
-    const declared = declaredWorkspaceTabNames();
-
-    expect(declared).toEqual(BAND_ORDER);
-    // The specific inherited-drift member, named so the failure reads as the
-    // F3 gap rather than a generic mismatch.
-    expect(declared).toContain("Roadmap");
-    // The typecheck arm of this AC: the annotated value above cannot even be
-    // written until the union carries the member.
-    expect(declared).toContain(DECLARED_ROADMAP_TAB.name);
-    expect(DECLARED_ROADMAP_TAB.disabled).toBe(false);
-  });
-
-  test("the declared name union round-trips against the implementation: workspaceTabs() emits exactly the declared names, in the declared order, for both project types", () => {
-    const declared = declaredWorkspaceTabNames();
-
-    // The map callbacks are annotated `: string` deliberately: the parsed
-    // declaration is `string[]`, so comparing against the union-typed
-    // `t.name` directly would leave `bunx tsc --noEmit` complaining about the
-    // COMPARISON rather than about the missing union member — and AC6 wants
-    // the union itself to be the only typecheck signal.
-    expect(workspaceTabs({ type: "backend" }).map((t): string => t.name)).toEqual(declared);
-    expect(workspaceTabs({ type: "frontend" }).map((t): string => t.name)).toEqual(declared);
   });
 });

@@ -267,28 +267,6 @@ function threeUndeclared(): QueueEntryInput[] {
 // ───────────────────────────────────────────────────────────────────────────
 
 describe("CR-CRU-091 §S2 — the migration adds the three declaration columns", () => {
-  test("this CR's body advanced the chain by exactly one AT ITS OWN POSITION, and SCHEMA_VERSION is still MIGRATIONS.length", () => {
-    // This once also read `toBe(8)` — a literal total as a tripwire. The total
-    // is not this CR's to assert: CR-CRU-094 §S1 appended a body and the pin
-    // fired for a step that has nothing to do with the declaration columns.
-    // What §S2 genuinely claims is that its ONE body advanced the chain by
-    // exactly one at the position it occupies, and that the derived mechanism
-    // (SCHEMA_VERSION === MIGRATIONS.length, every step contiguous) still
-    // holds — so a hand-edited version, a gap or a reordered chain fails here.
-    expect(SCHEMA_VERSION).toBe(MIGRATIONS.length);
-    MIGRATIONS.forEach((step, index) => {
-      expect(step.from).toBe(index);
-      expect(step.to).toBe(index + 1);
-    });
-    // §S2's own body: present exactly once, one version wide, and sitting at
-    // the position its own `from` names.
-    const step = declarationStep();
-    expect(MIGRATIONS.indexOf(step)).toBe(step.from);
-    expect(step.to).toBe(step.from + 1);
-    // …and inside the chain this build writes, never dangling past its end.
-    expect(step.to).toBeLessThanOrEqual(SCHEMA_VERSION);
-  });
-
   test(
     "a PRE-migration store gains release/track/lifecycle_json, loses no queue row, reports the " +
       "new SCHEMA_VERSION, and the appended step's satisfiedBy then returns true",

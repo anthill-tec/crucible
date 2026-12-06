@@ -27,13 +27,6 @@ src/v2.ts::handleQueuePost + src/store.ts::replaceQueue, already merged):
     than silently mis-registering — the §S1 API is the contract, the parser is
     a convenience (CR Risk section).
 
-ESCALATION (AC vs source-of-truth): the AC text says "CR-CRU-009's five
-dependencies", but this repo's docs/changes/README.md line for CR-CRU-009 today
-carries SIX depends-on entries (`007, 008, 011, 012, 013, 016`). Per the
-dispatch ("read them from docs/changes/README.md so the fixture is real") the
-spot-assert below pins the REAL six-entry value read from README, and flags the
-count discrepancy for the orchestrator.
-
 RED: `queue-file` is NOT a subcommand of clients/python-crucible.py today
 (confirmed by grepping the source: no `queue-file` / `cmd_queue_file` / `queue`
 parser), so argparse raises `SystemExit(2)` ("invalid choice: 'queue-file'")
@@ -47,19 +40,15 @@ import contextlib
 import importlib.util
 import io
 import os
-import re
 import shutil
 import sys
 import tempfile
 import unittest
-from pathlib import Path
 from unittest import mock
 from tests.client import client_script
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = client_script("python-crucible.py")
 TOON_PATH = client_script("toon.py")
-REAL_README = REPO_ROOT / "docs" / "changes" / "README.md"
 
 
 def _load_module(path, name):
@@ -89,40 +78,6 @@ def _run_main(module, argv):
                 else:
                     code = 1
     return code, stdout.getvalue(), stderr.getvalue()
-
-
-# ── Independent README-table parser (the test's own source of truth) ────────
-# Deliberately re-derives the expected rows straight from the Markdown so the
-# assertions are grounded in the REAL file, not a copy that could drift.
-
-_ROW_RE = re.compile(r"^\|\s*\[(CR-CRU-\d+)\]\([^)]*\)\s*\|")
-
-
-def _parse_readme_table(text):
-    """Return {cr: {"title": str, "wave": str, "dependsOn": [cr…]}} for every
-    CR row of the queue table."""
-    rows = {}
-    for line in text.splitlines():
-        m = _ROW_RE.match(line)
-        if not m:
-            continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        # cr | title | type | status | depends on | wave  → 6 data cells
-        assert len(cells) == 6, f"unexpected column count in row: {line!r}"
-        cr = m.group(1)
-        title = cells[1]
-        depends_cell = cells[4]
-        wave_cell = cells[5]
-        wave = re.match(r"\s*(\d+)", wave_cell).group(1)
-        deps = []
-        if depends_cell and depends_cell != "—":
-            for tok in depends_cell.split(","):
-                tok = tok.strip()
-                if not tok:
-                    continue
-                deps.append("CR-CRU-" + tok)
-        rows[cr] = {"title": title, "wave": wave, "dependsOn": deps}
-    return rows
 
 
 class _QueueFileTestBase(unittest.TestCase):
@@ -189,21 +144,32 @@ class _QueueFileTestBase(unittest.TestCase):
         return decoded["axi"]
 
 
-class QueueFileAgainstRealReadmeTest(_QueueFileTestBase):
-    """Drives `queue-file --from-file <this repo's docs/changes/README.md>`."""
+class QueueFileRegistersEveryRowOfATableTest(_QueueFileTestBase):
+    """Drives `queue-file --from-file <a scratch queue table>` whose cells
+    carry the shapes a real queue table holds: no dependency, one, several
+    (with and without spaces after the commas), and Wave cells with a
+    parenthetical after the number."""
 
-    def setUp(self):
-        super().setUp()
-        self.expected = _parse_readme_table(REAL_README.read_text())
-        self.assertGreater(
-            len(self.expected), 20,
-            "sanity: the README queue table must have many CR rows")
+    _TABLE = (
+        "# Queue\n\n"
+        "| CR | Title | Type | Status | Depends on | Wave |\n"
+        "|---|---|---|---|---|---|\n"
+        "| [CR-CRU-701](CR-CRU-701-a.md) | Base layer | feature | MERGED | — | 3 |\n"
+        "| [CR-CRU-702](CR-CRU-702-b.md) | Middle layer | feature | PENDING | 701 "
+        "| 4 (after 701) |\n"
+        "| [CR-CRU-703](CR-CRU-703-c.md) | Release 9.9.9: the whole stack together "
+        "| feature | PENDING | 701, 702 | 5 (0.9.0) |\n"
+        "| [CR-CRU-704](CR-CRU-704-d.md) | Loose end | chore | PENDING | 701,702,703 | 6 |\n"
+    )
 
-    def _run_real(self):
-        return self._run_queue_file(["--from-file", str(REAL_README)])
+    def _run_table(self):
+        source = os.path.join(self.tmpdir, "queue-table.md")
+        with open(source, "w") as f:
+            f.write(self._TABLE)
+        return self._run_queue_file(["--from-file", source])
 
-    def test_posts_full_entries_array_to_the_S1_queue_endpoint_once(self):
-        code, out, _err, post_mock, _g, patch_mock = self._run_real()
+    def test_posts_every_row_to_the_queue_endpoint_in_one_full_replace(self):
+        code, out, _err, post_mock, _g, patch_mock = self._run_table()
         self.assertEqual(code, 0, f"queue-file must succeed; stdout={out!r}")
         entries = self._posted_entries(post_mock)
         self.assertEqual(
@@ -212,56 +178,37 @@ class QueueFileAgainstRealReadmeTest(_QueueFileTestBase):
             "the queue is a FULL REPLACE — exactly one POST to the queue endpoint")
         patch_mock.assert_not_called()
         self.assertEqual(
-            len(entries), len(self.expected),
-            f"every CR row must be registered: posted {len(entries)} entries, "
-            f"README table has {len(self.expected)} rows")
+            [e["cr"] for e in entries],
+            ["CR-CRU-701", "CR-CRU-702", "CR-CRU-703", "CR-CRU-704"],
+            "every row of the table is registered, once")
         axi = self._decode_axi(out)
         self.assertEqual(axi.get("verb"), "queue-file")
         self.assertIs(axi.get("ok"), True)
 
-    def test_every_row_carries_correct_wave_and_dependsOn(self):
-        _code, _out, _err, post_mock, _g, _p = self._run_real()
+    def test_each_depends_on_cell_becomes_its_full_cr_ids_in_order(self):
+        _c, _o, _e, post_mock, _g, _p = self._run_table()
         posted = self._by_cr(self._posted_entries(post_mock))
-        self.assertEqual(
-            set(posted), set(self.expected),
-            "the posted CR set must equal the README table's CR set exactly")
-        for cr, want in self.expected.items():
-            got = posted[cr]
-            self.assertEqual(
-                str(got.get("wave")), want["wave"],
-                f"{cr}: wave must be the leading integer of its Wave cell")
-            self.assertEqual(
-                list(got.get("dependsOn", [])), want["dependsOn"],
-                f"{cr}: dependsOn must match the README (normalized to full CR ids)")
+        self.assertEqual(list(posted["CR-CRU-701"].get("dependsOn", [])), [])
+        self.assertEqual(list(posted["CR-CRU-702"].get("dependsOn", [])),
+                         ["CR-CRU-701"])
+        self.assertEqual(list(posted["CR-CRU-703"].get("dependsOn", [])),
+                         ["CR-CRU-701", "CR-CRU-702"])
+        self.assertEqual(list(posted["CR-CRU-704"].get("dependsOn", [])),
+                         ["CR-CRU-701", "CR-CRU-702", "CR-CRU-703"])
 
-    def test_spot_assert_cr009_dependencies_title_and_wave(self):
-        """AC spot-assert. NOTE (ESCALATION): the AC says "five dependencies";
-        README today carries SIX for CR-CRU-009 — the fixture uses the real
-        value read from README."""
-        _c, _o, _e, post_mock, _g, _p = self._run_real()
+    def test_a_wave_cell_with_a_parenthetical_yields_its_leading_integer(self):
+        _c, _o, _e, post_mock, _g, _p = self._run_table()
         posted = self._by_cr(self._posted_entries(post_mock))
-        self.assertIn("CR-CRU-009", posted)
-        entry = posted["CR-CRU-009"]
         self.assertEqual(
-            list(entry.get("dependsOn", [])),
-            ["CR-CRU-007", "CR-CRU-008", "CR-CRU-011",
-             "CR-CRU-012", "CR-CRU-013", "CR-CRU-016"],
-            "CR-CRU-009's dependsOn must be its exact README depends-on list")
-        self.assertEqual(
-            entry.get("title"),
-            "Release 0.1.0: distro-agnostic installer + multi-harness skill bundle")
-        self.assertEqual(str(entry.get("wave")), "4")
+            {cr: str(entry.get("wave")) for cr, entry in posted.items()},
+            {"CR-CRU-701": "3", "CR-CRU-702": "4", "CR-CRU-703": "5",
+             "CR-CRU-704": "6"})
 
-    def test_wave_cell_with_parenthetical_yields_leading_integer(self):
-        """CR-CRU-008's Wave cell is `4 (after 011)` → wave must be `4`."""
-        _c, _o, _e, post_mock, _g, _p = self._run_real()
+    def test_a_title_holding_a_colon_reaches_the_board_verbatim(self):
+        _c, _o, _e, post_mock, _g, _p = self._run_table()
         posted = self._by_cr(self._posted_entries(post_mock))
-        self.assertIn("CR-CRU-008", posted)
-        self.assertEqual(str(posted["CR-CRU-008"].get("wave")), "4")
-        # and its dependsOn is the normalized 3-id list
-        self.assertEqual(
-            list(posted["CR-CRU-008"].get("dependsOn", [])),
-            ["CR-CRU-005", "CR-CRU-007", "CR-CRU-011"])
+        self.assertEqual(posted["CR-CRU-703"].get("title"),
+                         "Release 9.9.9: the whole stack together")
 
 
 class QueueFileSourceSelectionTest(_QueueFileTestBase):

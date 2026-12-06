@@ -33,6 +33,7 @@
 import { describe, test, expect, afterEach, setSystemTime } from "bun:test";
 import type { BoardHandle } from "../../src/server.ts";
 import { bootInProcess, send } from "../helpers/run-stream-harness.ts";
+import { declareQueueTracks } from "../helpers/declared-tracks.ts";
 
 interface CyclePayload {
   id: number;
@@ -131,8 +132,12 @@ describe("GET \u2026/plans status filter + filed/lastClosedCr (\u00a7S1/\u00a7S2
     return `/api/v2/projects/${key}/plans${suffix}`;
   }
 
-  async function filePlan(key: string, cr: string): Promise<PlanFileResponse> {
-    const res = await postJson(scopedPlansPath(key), { cr, cycles: [{ label: "solo" }] });
+  async function filePlan(key: string, cr: string, track?: string): Promise<PlanFileResponse> {
+    const res = await postJson(scopedPlansPath(key), {
+      cr,
+      ...(track === undefined ? {} : { track }),
+      cycles: [{ label: "solo" }],
+    });
     expect(res.status).toBe(201);
     return (await res.json()) as PlanFileResponse;
   }
@@ -206,11 +211,14 @@ describe("GET \u2026/plans status filter + filed/lastClosedCr (\u00a7S1/\u00a7S2
     abortedCr: string;
   }> {
     const key = await createProject(`plans-status-${crypto.randomUUID()}`);
-    const openPlan = await filePlan(key, "CR-T-OPEN");
+    // One lane holds one open cr, and these three plans are open at once:
+    // the queue declares three tracks and each plan files on its own.
+    declareQueueTracks(handle!.store, key, ["track-1", "track-2", "track-3"]);
+    const openPlan = await filePlan(key, "CR-T-OPEN", "track-1");
     // File order: LATE-to-close first, EARLY-to-close second — the reverse of
     // close order (below) — so planId order and closedAt order disagree.
-    const closedLatePlan = await filePlan(key, "CR-T-CLOSED-LATE");
-    const closedEarlyPlan = await filePlan(key, "CR-T-CLOSED-EARLY");
+    const closedLatePlan = await filePlan(key, "CR-T-CLOSED-LATE", "track-2");
+    const closedEarlyPlan = await filePlan(key, "CR-T-CLOSED-EARLY", "track-3");
     // Close order: EARLY first, LATE second, with a real time gap so their
     // closed_at values can never collide — the "latest closedAt wins"
     // assertion must be decided by actual ordering, not a tie.
@@ -389,20 +397,20 @@ describe("GET \u2026/plans status filter + filed/lastClosedCr (\u00a7S1/\u00a7S2
   test("tie-break: two plans on the SAME board closed at the IDENTICAL closedAt — lastClosedCr is the one with the HIGHER planId, not simply the first/last row found", async () => {
     handle = bootInProcess();
     const key = await createProject(`plans-status-tie-${crypto.randomUUID()}`);
-    const lowPlan = await filePlan(key, "CR-T-TIE-LOW");
-    const highPlan = await filePlan(key, "CR-T-TIE-HIGH");
-    expect(Number(highPlan.planId)).toBeGreaterThan(Number(lowPlan.planId));
-
     // System-clock injection (bun:test's setSystemTime, the idiom
     // tests/unit/commit-boundary-derivation.test.ts and siblings use): the store
     // stamps `closed_at` from `Date.now()` with no injectable clock of its
     // own, so pinning the SAME instant across both closes — never advancing
     // it between them — is the only honest way to force a genuine tie
     // (rather than a real-clock race that could pass for the wrong reason).
+    // Each plan is filed and closed in turn: one lane holds one open cr.
     setSystemTime(new Date("2026-09-20T12:00:00.000Z"));
+    const lowPlan = await filePlan(key, "CR-T-TIE-LOW");
     await closeFiledPlan(key, lowPlan, "tie-low-sha");
+    const highPlan = await filePlan(key, "CR-T-TIE-HIGH");
     await closeFiledPlan(key, highPlan, "tie-high-sha");
     setSystemTime();
+    expect(Number(highPlan.planId)).toBeGreaterThan(Number(lowPlan.planId));
 
     const res = await getJson(scopedPlansPath(key));
     expect(res.status).toBe(200);

@@ -543,15 +543,6 @@ class BunBootstrapOptOutTest(_BunFixtureCase):
             "the provision must use the resolved absolute Bun path")
         self.assertEqual(result.get("bun"), "/usr/bin/bun")
 
-    def test_cli_parser_accepts_no_bun_bootstrap_flag(self):
-        cli, = _import_fresh("crucible_axi.cli")
-        args = cli._build_parser().parse_args(
-            ["install", "--no-bun-bootstrap", "--target-dir", self.tmp])
-        self.assertTrue(
-            getattr(args, "no_bun_bootstrap", False),
-            "`crucible-axi install --no-bun-bootstrap` must parse into a "
-            "truthy `no_bun_bootstrap` flag (AC4)")
-
     def test_cli_no_bun_bootstrap_flag_fails_install_without_invoking_bootstrap(self):
         """The flag must THREAD from argparse into the [server] stage: a
         missing Bun fails the install (exit 1, envelope carries the remedy)

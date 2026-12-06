@@ -65,6 +65,7 @@ from tests.client.a_scoped_gate_refuses_what_it_cannot_run_helpers import (
 )
 from tests.client.client_fleet_envelope_census_helpers import (
     CLIENT_FILES,
+    _append_to_config,
     _build_fake_bin_dir,
     _load_toon_module,
     _make_project_dir,
@@ -84,10 +85,7 @@ GATE_TYPE = "pre-merge-gate"
 CLOSE_VERB = "cr-close"
 ACCEPT_FLAG = "--accept-failing-gate"
 UNUSED_REASON_CODE = "accept-failing-gate-unused"
-CLIENT_KEYS = ("bun", "python", "rust", "mvn", "arduino", "go")
-#: The clients whose surface enumerates no suite declaration at all: a red
-#: suite is never undeclared on them, and they cannot run a scoped gate.
-NO_SUITE_CLIENTS = ("python",)
+CLIENT_KEYS = ("bun", "python", "rust", "mvn", "arduino", "go", "eda")
 #: go's two gated suites on a module that declares the `integration` and
 #: `bdd` tiers by build tag: the untagged run, and one declared tier.
 GO_GATED = ("untagged", "integration")
@@ -176,8 +174,7 @@ class _CloseJudgesSuiteBySuite(unittest.TestCase):
             if cls.GO_DECLARES_TIERS:
                 for name, text in _GO_TIER_FILES.items():
                     (cls.project_dir / name).write_text(text)
-        elif cls.CLIENT not in NO_SUITE_CLIENTS:
-            # python's surface enumerates no declaration at all.
+        else:
             _declare(cls.CLIENT, cls.project_dir)
 
     @classmethod
@@ -187,8 +184,7 @@ class _CloseJudgesSuiteBySuite(unittest.TestCase):
 
     @property
     def gated(self):
-        """The fixture's two declared gated targets (python: two names it
-        cannot declare)."""
+        """The fixture's two declared gated targets."""
         return TARGETS[self.CLIENT]["gated"]
 
     # ── the board: plan, gate history, reads ────────────────────────────────
@@ -412,11 +408,7 @@ class _EveryClientClosesSuiteBySuite(_CloseJudgesSuiteBySuite):
         result, axi = self._close(cr, "feedc0de0011")
         error, help_ = self.assertRefused(cr, plan_id, result, axi)
         self.assertNamesRedSuites(error, [red])
-        if self.CLIENT in NO_SUITE_CLIENTS:
-            # python and go declare no suites, so the red one is not declared here.
-            self.assertHelpNamesAFullGate(help_)
-        else:
-            self.assertHelpRerunsExactly(help_, [red])
+        self.assertHelpRerunsExactly(help_, [red])
 
 
 class BunClosesSuiteBySuiteTest(_EveryClientClosesSuiteBySuite):
@@ -424,31 +416,24 @@ class BunClosesSuiteBySuiteTest(_EveryClientClosesSuiteBySuite):
 
 
 class PythonClosesSuiteBySuiteTest(_EveryClientClosesSuiteBySuite):
-    CLIENT = "python"
+    """A python project declaring its red suite, `unit`, as a `[targets]`
+    entry, so a scoped gate can re-run it."""
 
-    def test_the_full_gate_help_says_this_client_cannot_run_a_scoped_gate(self):
-        """python enumerates no declaration, so the red suite is not
-        undeclared: the help gives the real cause \u2014 this client cannot run
-        a scoped gate \u2014 and names a full gate."""
-        red, other = self.gated
-        cr = "close-python-cannot-scope"
-        plan_id = self._history(
-            cr,
-            full(entry(red, "fail"), entry(other, "pass")),
-            scoped(entry(other, "pass")))
-        result, axi = self._close(cr, "feedc0de0012")
-        _error, help_ = self.assertRefused(cr, plan_id, result, axi)
-        self.assertHelpNamesAFullGate(help_)
-        self.assertTrue(
-            any(GATE_TYPE in line and re.search(r"\bfull\b", line)
-                and re.search(r"cannot run a scoped gate", line)
-                for line in help_),
-            f"python: the full-gate help says this client cannot run a "
-            f"scoped gate; help={help_!r}")
-        self.assertFalse(
-            any(re.search(r"no longer declared", line) for line in help_),
-            f"python: the red suite was never undeclared, so the help does "
-            f"not say it is; help={help_!r}")
+    CLIENT = "python"
+    #: The red suite the fixture declares, and a second one the gate ran.
+    GATED = ("unit", "integration")
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        (cls.project_dir / "tests" / "unit").mkdir(parents=True, exist_ok=True)
+        _append_to_config(cls.project_dir,
+                          '[targets."unit"]\nframework = "unittest"\n'
+                          'start_dir = "tests/unit"\n')
+
+    @property
+    def gated(self):
+        return self.GATED
 
 
 class GoClosesSuiteBySuiteTest(_EveryClientClosesSuiteBySuite):
@@ -505,6 +490,14 @@ class MvnClosesSuiteBySuiteTest(_EveryClientClosesSuiteBySuite):
 
 class ArduinoClosesSuiteBySuiteTest(_EveryClientClosesSuiteBySuite):
     CLIENT = "arduino"
+
+
+class EdaClosesSuiteBySuiteTest(_EveryClientClosesSuiteBySuite):
+    """An eda project declaring a `unit`, an `integration` and an `e2e`
+    entry: its gate's suites are the entries, so a red one is re-run by a
+    gate scoped to it."""
+
+    CLIENT = "eda"
 
 
 class TheSuiteBySuiteVerdictTest(_CloseJudgesSuiteBySuite):
@@ -699,27 +692,6 @@ class TheSuiteBySuiteVerdictTest(_CloseJudgesSuiteBySuite):
 
 # The per-client base is a template, not a test class of its own.
 del _EveryClientClosesSuiteBySuite
-
-
-class TheAcceptFlagSpeaksOfTheGateResultTest(unittest.TestCase):
-
-    def test_every_clients_accept_failing_gate_help_speaks_of_the_gate_result(self):
-        for client_key in CLIENT_KEYS:
-            with self.subTest(client=client_key):
-                verbs = enumerate_verbs(client_key, CLIENT_FILES[client_key])
-                actions = [a for a in verbs[CLOSE_VERB]._actions
-                           if ACCEPT_FLAG in a.option_strings]
-                self.assertEqual(len(actions), 1,
-                                 f"{client_key}: cr-close declares {ACCEPT_FLAG}")
-                help_text = " ".join(str(actions[0].help or "").split()).lower()
-                self.assertNotIn(
-                    "last pre-merge-gate", help_text,
-                    f"{client_key}: {ACCEPT_FLAG}'s help speaks of the gate "
-                    f"result, not the last pre-merge-gate; help={help_text!r}")
-                self.assertIn(
-                    "gate result", help_text,
-                    f"{client_key}: {ACCEPT_FLAG}'s help speaks of the gate "
-                    f"result; help={help_text!r}")
 
 
 if __name__ == "__main__":

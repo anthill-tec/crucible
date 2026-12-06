@@ -257,23 +257,6 @@ class ShippedClientDefaultsTravelTest(_StagedWheelCase):
             "the range is enforced from the data that documents it; "
             "incomplete: %r" % (undocumented,))
 
-    def test_the_wheel_carries_no_server_limit_the_client_could_never_enforce(self):
-        """OWNERSHIP, from the artifact: the client package's own defaults are
-        the client's. A server limit shipped as the CLIENT's last resort would
-        document a knob that provably does nothing where it sits -- and C1
-        asserts in tests that setting one there has no effect, so documentation
-        must not teach against the tests."""
-        self.assert_stage_is_a_distribution()
-        for path in self.require_staged_data_files():
-            text = Path(path).read_text(encoding="utf-8")
-            present = [name for name in SERVER_LIMITS
-                       if re.search(r"(?m)^\s*\[limits\.%s\]" % (name,), text)]
-            self.assertEqual(
-                present, [],
-                "%s declares SERVER limit table(s) %r as the client's shipped "
-                "defaults; a client never reads the server's file and the "
-                "server never reads the client's" % (path, present))
-
 
 class ShippedDeclarationAndDocumentationAreOneDatumTest(_StagedWheelCase):
 

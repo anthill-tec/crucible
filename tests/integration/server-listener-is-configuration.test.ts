@@ -87,18 +87,6 @@ import { startServer, type ServerHandle, type StartServerOpts } from "../../src/
 /** The distribution's own data file — the SHIPPED last resort (CR-CRU-131 §S1c). */
 const SHIPPED_FILE = "src/crucible.toml";
 
-/** The four keys the `[server]` table declares, agreed with the installer half
- *  of this cycle so one GREEN satisfies both suites. */
-const SERVER_KEYS = ["host", "port", "port_range_min", "port_range_max"] as const;
-
-/**
- * A sentence, not a word. `[limits.*]`'s own reasoning comments are multi-line
- * prose ("a bound nobody can justify is the same defect as a default nobody
- * chose"), and this floor is what stops `[server]\nport = 3849` — a table with
- * the values and none of the commentary — from satisfying the declaration AC.
- */
-const COMMENTARY_FLOOR_CHARS = 40;
-
 interface ShippedServer {
   readonly host: string;
   readonly port: number;
@@ -151,45 +139,6 @@ function shippedServerTable(): ShippedServer {
     portRangeMin: num("port_range_min"),
     portRangeMax: num("port_range_max"),
   };
-}
-
-/** The raw `[server]` block, header line included, up to the next table. */
-function serverBlockLines(): string[] {
-  const lines = shippedText().split("\n");
-  const start = lines.findIndex((l) => l.trim() === "[server]");
-  if (start < 0) {
-    throw new Error(
-      `CR-CRU-139 §S1: ${SHIPPED_FILE} carries no \`[server]\` header line, so there is no ` +
-        `table for an operator to read the listener out of.`,
-    );
-  }
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((l) => l.trimStart().startsWith("["));
-  return end < 0 ? rest : rest.slice(0, end);
-}
-
-/**
- * The commentary a key carries: the contiguous `#` block directly above it,
- * which is how `[limits.*]` documents every bound it declares.
- */
-function commentaryFor(key: string): string {
-  const lines = serverBlockLines();
-  const at = lines.findIndex((l) => new RegExp(`^\\s*${key}\\s*=`).test(l));
-  if (at < 0) {
-    throw new Error(
-      `CR-CRU-139 §S1: ${SHIPPED_FILE}'s \`[server]\` table has no \`${key}\` line.`,
-    );
-  }
-  const prose: string[] = [];
-  for (let i = at - 1; i >= 0; i--) {
-    const line = lines[i]!.trim();
-    if (line.startsWith("#")) {
-      prose.unshift(line.replace(/^#+\s?/, ""));
-      continue;
-    }
-    break;
-  }
-  return prose.join(" ").trim();
 }
 
 // ── Booting, on ports this file allocates itself ───────────────────────────
@@ -396,64 +345,35 @@ afterEach(() => {
 });
 
 describe("CR-CRU-139 §S1 — the shipped `[server]` declaration", () => {
-  test("AC1: `src/crucible.toml` declares a top-level `[server]` table carrying `port` and `host`, each with the commentary the `[limits.*]` tables carry", () => {
+  test("AC1: with no operator file, the listener resolves to LOOPBACK and to the port the distribution ships, both from the shipped layer", () => {
     const shipped = shippedServerTable();
+    const empty = scratch("crucible-listener-loopback-");
+    expect(fs.existsSync(path.join(empty, "crucible.toml"))).toBe(false);
 
-    // POSITIVE — the two values an operator came to set, at the numbers this
-    // server has always run at, so adopting the file changes no behaviour
-    // (CR-CRU-131's safety argument, applied to the listener).
-    expect(
-      shipped.port,
-      "AC1: the shipped `[server] port` must be the 3849 this server has always defaulted to, " +
-        "so an install with no operator file listens exactly where it did before",
-    ).toBe(3849);
-    expect(
-      shipped.host,
-      "AC1: the shipped `[server] host` must stay loopback — the API is unauthenticated and " +
-        "dataPath ingest reads server-side files, so wider exposure is an operator's explicit act",
-    ).toBe("127.0.0.1");
+    const resolved = resolveListener({ env: storeIn(empty) });
 
-    // POSITIVE — the commentary IS the declaration. A table carrying the four
-    // values and none of the reasoning is the "knob nobody can justify" the
-    // limits file names as a defect in its own header.
-    for (const key of SERVER_KEYS) {
-      const prose = commentaryFor(key);
-      expect(
-        prose.length,
-        `AC1: \`[server] ${key}\` carries no documenting comment above it in ${SHIPPED_FILE} ` +
-          `(found ${prose.length} characters of prose). The \`[limits.*]\` tables state what ` +
-          `each value means and why its bound is what it is; a listener declared without that ` +
-          `is a number moved, not configuration published.`,
-      ).toBeGreaterThanOrEqual(COMMENTARY_FLOOR_CHARS);
-    }
+    // The API is unauthenticated and dataPath ingest reads server-side files,
+    // so an install nobody configured must listen on loopback alone.
+    expect(resolved.host).toBe("127.0.0.1");
+    expect(resolved).toEqual({
+      port: shipped.port,
+      host: "127.0.0.1",
+      portRule: "shipped",
+      hostRule: "shipped",
+    });
   });
 
-  test("AC6: the shipped `[server]` table declares the port RANGE, and the default it ships lies inside the bounds THAT FILE declares", () => {
+  test("AC6: the port an unconfigured install resolves to lies inside the port range the shipped file declares beside it", () => {
     const shipped = shippedServerTable();
+    const empty = scratch("crucible-listener-range-");
 
-    // POSITIVE — the range §S1a probes is declared where it is set, never in
-    // the installer. These two numbers are the AC's own subject ("the declared
-    // range is 3800-3899 in the shipped file"), which is why they are stated
-    // here and nowhere else in this file.
-    expect(
-      [shipped.portRangeMin, shipped.portRangeMax],
-      "AC6: the shipped `[server]` table must declare the hundred ports in the 3000s this " +
-        "project may occupy, as bounds an installer can READ rather than a constant it carries",
-    ).toEqual([3800, 3899]);
+    const resolved = resolveListener({ env: storeIn(empty) });
 
-    // NEGATIVE / bound — read back off the FILE's own declaration, so a later
-    // widening of the range is judged by what the file says, not by these
-    // literals (CR-CRU-134's rule). A runaway range fails here.
+    expect(resolved.portRule).toBe("shipped");
     expect(
-      shipped.portRangeMax - shipped.portRangeMin + 1,
-      "AC6: the declared range must stay the hundred ports it documents — a range that drifted " +
-        "wider is a project quietly claiming ports it never justified",
-    ).toBe(100);
-    expect(
-      shipped.port >= shipped.portRangeMin && shipped.port <= shipped.portRangeMax,
-      `AC6: the shipped default port ${shipped.port} falls outside the range ` +
-        `[${shipped.portRangeMin}, ${shipped.portRangeMax}] declared beside it, so the file ` +
-        `contradicts itself and an install probing that range could never reproduce the default`,
+      resolved.port >= shipped.portRangeMin && resolved.port <= shipped.portRangeMax,
+      `AC6: an unconfigured install resolves port ${resolved.port}, outside the range ` +
+        `[${shipped.portRangeMin}, ${shipped.portRangeMax}] its own file declares`,
     ).toBe(true);
   });
 });

@@ -86,6 +86,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
 import type { QueueEntryInput } from "../../src/store.ts";
+import { HOLD_TRIGGER_KINDS } from "../../src/next.ts";
 import { bootInProcess, send as boardSend } from "../helpers/run-stream-harness.ts";
 
 // ── wire shapes this suite PINS ───────────────────────────────────────────
@@ -134,6 +135,9 @@ interface AnyBody {
   wave?: string;
   cycles?: CycleWire[];
   plan?: PlanWire;
+  /** The lane guard's refusal names the cr holding the lane and its plan. */
+  openCr?: string;
+  openPlanId?: number;
 }
 
 /** The two codes `CycleTransitionError` already declares. §S1's census
@@ -248,11 +252,13 @@ describe("CR-CRU-116 §S1/§S2/§S3 — one active wave, ascending, refused acti
     key: string,
     cr: string,
     wave?: string,
+    track?: string,
   ): Promise<{ status: number; body: AnyBody }> {
     return send("POST", `/api/v2/projects/${key}/plans`, {
       agentId: ORCH,
       cr,
       ...(wave === undefined ? {} : { wave }),
+      ...(track === undefined ? {} : { track }),
       cycles: [{ label: `${cr} — cycle 1`, kind: "red-green" }],
     });
   }
@@ -260,8 +266,8 @@ describe("CR-CRU-116 §S1/§S2/§S3 — one active wave, ascending, refused acti
   /** File a plan that MUST be accepted, and return it. Used only where the
    *  guard itself must permit the write — a fixture that the shipped guard
    *  would refuse is a fixture that lies. */
-  async function openPlan(key: string, cr: string, wave?: string): Promise<AnyBody> {
-    const filed = await postPlan(key, cr, wave);
+  async function openPlan(key: string, cr: string, wave?: string, track?: string): Promise<AnyBody> {
+    const filed = await postPlan(key, cr, wave, track);
     expect(filed.status).toBe(201);
     expect(filed.body.status).toBe("open");
     return filed.body;
@@ -347,8 +353,8 @@ describe("CR-CRU-116 §S1/§S2/§S3 — one active wave, ascending, refused acti
     );
 
     test(
-      "with an open plan for a wave-6 cr, a plans POST for a SECOND wave-6 cr SUCCEEDS — the " +
-        "constraint is one active WAVE, never one open plan",
+      "with an open plan for a wave-6 cr, a plans POST for a SECOND wave-6 cr is REFUSED 409 " +
+        "in-flight — the wave scope admits it, and the one lane of a Solo project holds one open cr",
       async () => {
         boot();
         const key = await seed("cru116-s1-second-in-wave");
@@ -356,19 +362,23 @@ describe("CR-CRU-116 §S1/§S2/§S3 — one active wave, ascending, refused acti
           { cr: SIX_OPEN, title: "the open one", wave: "6", dependsOn: [] },
           { cr: SIX_SIBLING, title: "its wave sibling", wave: "6", dependsOn: [] },
         ]);
-        await openPlan(key, SIX_OPEN);
+        const open = await openPlan(key, SIX_OPEN);
 
+        // Superseded: this write used to SUCCEED ("one active WAVE, never one
+        // open plan"). The wave scope still admits it — same wave — and the
+        // lane guard behind it refuses it, in `next`'s own in-flight word.
         const second = await postPlan(key, SIX_SIBLING);
-        expect(second.status).toBe(201);
-        expect(second.body.ok).toBe(true);
-        expect(second.body.cr).toBe(SIX_SIBLING);
-        expect(second.body.status).toBe("open");
-        // Both crs are in flight, in the SAME wave — two open plans is not the
-        // shape this CR refuses.
+        expect(second.status).toBe(409);
+        expect(second.body.ok).toBe(false);
+        expect(second.body.code).toBe(HOLD_TRIGGER_KINDS[0]);
+        expect(second.body.code).toBe("in-flight");
+        expect(second.body.openCr).toBe(SIX_OPEN);
+        expect(second.body.openPlanId).toBe(open.planId!);
+        // Nothing written: the sibling gained no plan and is still PENDING.
+        expect(await plansOf(key, SIX_SIBLING)).toEqual([]);
         const entries = await queueEntries(key);
         expect(entry(entries, SIX_OPEN).status).toBe("IN_PROGRESS");
-        expect(entry(entries, SIX_SIBLING).status).toBe("IN_PROGRESS");
-        expect(second.body.code).toBeUndefined();
+        expect(entry(entries, SIX_SIBLING).status).toBe("PENDING");
       },
     );
 
@@ -431,14 +441,17 @@ describe("CR-CRU-116 §S1/§S2/§S3 — one active wave, ascending, refused acti
       async () => {
         boot();
         const key = await seed("cru116-s1-queue-wave-wins");
+        // Two declared tracks, so the wave-5 sibling below files on a lane of
+        // its own: the mirror half asks only whether the WAVE scope admits it,
+        // and one lane holds one open cr.
         await queue(key, [
-          { cr: FIVE_OPEN, title: "queue says five", wave: "5", dependsOn: [] },
-          { cr: FIVE_SIBLING, title: "its wave sibling", wave: "5", dependsOn: [] },
+          { cr: FIVE_OPEN, title: "queue says five", wave: "5", dependsOn: [], track: "track-1" },
+          { cr: FIVE_SIBLING, title: "its wave sibling", wave: "5", dependsOn: [], track: "track-2" },
           { cr: SIX_TARGET, title: "a genuinely later wave", wave: "6", dependsOn: [] },
         ]);
         // THE DISAGREEMENT, asserted as a fixture precondition: the plan says
         // 6, the queue says 5 (live: plan 95 vs CR-CRU-092).
-        const open = await openPlan(key, FIVE_OPEN, "6");
+        const open = await openPlan(key, FIVE_OPEN, "6", "track-1");
         expect(open.wave).toBe("6");
         expect(entry(await queueEntries(key), FIVE_OPEN).wave).toBe("5");
 
@@ -453,7 +466,7 @@ describe("CR-CRU-116 §S1/§S2/§S3 — one active wave, ascending, refused acti
         // …and the mirror: reading plan.wave would make a wave-5 write the
         // cross-wave one and refuse it. The queue's wave says it is the SAME
         // wave as the open work, so it lands.
-        const sibling = await postPlan(key, FIVE_SIBLING);
+        const sibling = await postPlan(key, FIVE_SIBLING, undefined, "track-2");
         expect(sibling.status).toBe(201);
         expect(sibling.body.ok).toBe(true);
       },

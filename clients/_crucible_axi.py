@@ -301,7 +301,7 @@ def shipped_limits():
             for name in CLIENT_LIMIT_NAMES}
 
 
-def _read_project_config(table=LIMITS_TABLE):
+def _read_project_config(table=LIMITS_TABLE, *, raw=False):
     """One walk of the chain, at the point of use -- never cached.
 
     Returns `(path, tables)` for the FIRST candidate that read: a file that is
@@ -309,6 +309,12 @@ def _read_project_config(table=LIMITS_TABLE):
     rather than degrading on the spot. `tables` is None only when NONE of the
     candidates read, and `path` is then the first of them -- the file an
     operator should create.
+
+    With `raw`, `tables` is the key's value exactly as the file holds it --
+    None when the key is absent, and whatever it is otherwise, a table or
+    not -- for a caller that refuses a key present in the wrong shape rather
+    than reading it as undeclared. Without it a value that is not a table
+    reads as an empty one.
 
     `table` names the TOP-LEVEL table wanted -- `[limits]` for the three a
     client enforces, `[gate]` for the skip list. CR-CRU-139's `[client]` is
@@ -328,6 +334,8 @@ def _read_project_config(table=LIMITS_TABLE):
             # DEGRADE, never take a client's verb down with it.
             continue
         tables = parsed.get(table)
+        if raw:
+            return path, tables
         return path, tables if isinstance(tables, dict) else {}
     return candidates[0], None
 
@@ -691,6 +699,59 @@ def forget_unknown_project_refusal():
     _unknown_project_help = None
 
 
+# Whether this invocation wrote a refusal in place of running before any of
+# its suites ran (`refuse_before_suites`); cleared once per verb dispatch.
+_refused_before_suites = False
+
+
+def refuse_before_suites(code):
+    """Mark this invocation refused before any of its suites ran: its refusal
+    envelope is written in place of running, so a gate stopped here records
+    nothing (`run_verb`), as a raised refusal does. Returns `code`, the
+    refusal's exit. Never for a refusal that comes after a suite ran."""
+    global _refused_before_suites
+    _refused_before_suites = True
+    return code
+
+
+def forget_refusal_before_suites():
+    """Clear the mark `refuse_before_suites` set. Called once per verb
+    dispatch (`run_verb`), so no verb inherits an earlier one's refusal."""
+    global _refused_before_suites
+    _refused_before_suites = False
+
+
+# Whether this invocation's gate already posted its outcome milestone itself
+# (`record_gate_outcome_in_bracket`); cleared once per verb dispatch.
+_gate_outcome_recorded = False
+
+
+def record_gate_outcome_in_bracket(args, code, project_dir, ops):
+    """Post a finished gate's outcome milestone (`record_gate_outcome`) from
+    inside its own identity bracket, so the identity the gate opened is the
+    one the milestone is posted under and is removed once, after it. Marks
+    the milestone posted, so `run_verb` does not post a second one. A board
+    that does not declare the project is reported on stderr only, as
+    `run_verb` reports it, since the gate's envelope is already out. Returns
+    the gate's exit code: `code`, or 1 when that refusal turned a pass."""
+    global _gate_outcome_recorded
+    _gate_outcome_recorded = True
+    try:
+        record_gate_outcome(args, code, project_dir, ops)
+    except BoardUndeclared as refusal:
+        report_board_undeclared(refusal)
+        return code or 1
+    return code
+
+
+def forget_gate_outcome_recorded():
+    """Clear the mark `record_gate_outcome_in_bracket` set. Called once per
+    verb dispatch (`run_verb`), so no verb inherits an earlier one's
+    milestone."""
+    global _gate_outcome_recorded
+    _gate_outcome_recorded = False
+
+
 def unknown_project_warning():
     """The warning an unknown-project refusal carries: the `.env` the key was
     read from, which is where the operator corrects it."""
@@ -873,6 +934,7 @@ def axi_object(verb, ok, result_fields, context, warnings):
     axi = {"verb": verb, "ok": ok, "tier": ingested_tier(),
            "events": filed_run_events()}
     axi.update(result_fields)
+    _SCOPE.carry_gate_scope(axi)
     axi["context"] = context
     axi["warnings"] = list(warnings) + limit_disclosure_warnings()
     return _LINT.carry_gate_lint(axi)
@@ -917,6 +979,11 @@ def emit_axi(verb, ok, result_fields, context, warnings, legacy_line=None,
     refused = take_refused_ingest_warnings()
     ok = False if refused else ok
     warnings = list(warnings) + refused
+    hermetic_leaks = current_hermetic_leaks()
+    if hermetic_leaks:
+        ok = False
+        if "leaks" not in result_fields:
+            result_fields = {**result_fields, "leaks": hermetic_leaks}
     board_help = take_unknown_project_help()
     if board_help is not None and not ok:
         result_fields = {**result_fields, "help": board_help}
@@ -930,6 +997,42 @@ def emit_axi(verb, ok, result_fields, context, warnings, legacy_line=None,
     write_to_pipe("stdout", envelope)
     if legacy_line is not None:
         write_to_pipe("stderr", legacy_line + "\n")
+
+
+class UsageParser(argparse.ArgumentParser):
+    """A client's parser: a usage error answers with one `ok:false` envelope
+    on stdout, naming the verb (or what was typed for an unknown verb), with
+    argparse's cause as `error` and the `--help` to read in `help[]`, then
+    argparse's own usage text on stderr and exit 2. The verb is the word
+    argparse put in the verb's place, the first that is not a flag; `help[]`
+    is verb-relative, like every other step: `<verb> --help` for a known
+    verb, `--help` otherwise. Nothing runs, and the context holds only what
+    is known without a request. Subparsers inherit the class; `--help` is
+    argparse's, unchanged."""
+
+    _verbs = None
+
+    def add_subparsers(self, **kwargs):
+        action = super().add_subparsers(**kwargs)
+        self._verbs = action.choices
+        return action
+
+    def error(self, message):
+        if self._verbs is None:
+            verb = self.prog.rsplit(" ", 1)[-1]
+            step = f"{verb} --help"
+        else:
+            # The top-level parser reports a verb's unrecognized arguments,
+            # so the verb is recovered from the command line it was given:
+            # no top-level option takes a value, so the first word that is
+            # not a flag is the one argparse put in the verb's place.
+            typed = sys.argv[1:]
+            words = [t for t in typed if not t.startswith("-")]
+            verb = (words or typed or [self.prog])[0]
+            step = (f"{verb} --help" if verb in self._verbs else "--help")
+        context = {k: v for k, v in axi_context(None).items() if v is not None}
+        emit_axi(verb, False, {"error": message, "help": [step]}, context, [])
+        super().error(message)
 
 
 def write_to_pipe(name, text):
@@ -1384,7 +1487,7 @@ GATE_SUITES_HELP = (
     "runs its whole suite, which covers every one of its own targets. The "
     "outcome is recorded as a scoped gate. Refused before anything runs for "
     "an undeclared or excluded target, an empty, padded or repeated item, "
-    "beside --release, with no cycle (no --cycle and no binding), on a "
+    "beside --release or --scope, with no cycle (no --cycle and no binding), on a "
     "board that does not record a gate's scope and suites, and on a project "
     "that declares no suites. Omit it for a full gate.")
 
@@ -1420,6 +1523,12 @@ REGRESSION_COVERAGE_LLVM_COV_HELP = (
     REGRESSION_COVERAGE_HELP + " With it, the run is `cargo llvm-cov nextest` "
     "and its lcov is sent to /api/v2/runs with its results, on a red run as "
     "on a green one; the board discards a red run's coverage.")
+REGRESSION_COVERAGE_COVERPROFILE_HELP = (
+    REGRESSION_COVERAGE_HELP + " With it, each invocation's coverprofile "
+    "(go test -coverprofile) is written in the run's reports dir, merged into "
+    "one (a block covered when any covered it) and sent with the run's close "
+    "as go-coverprofile; a profile that was not written leaves the run with "
+    "no coverage.")
 
 
 # CR-CRU-121 §S2 — the ONE `--release` help text for `plan-file`, so all five
@@ -2349,6 +2458,28 @@ def emit_cycle_selection_hard_stop(verb, refusal, context=None):
 
 TIER_RUN_UNDECLARED_CODE = "tier-run-undeclared"
 
+#: The code of a tier run whose selection holds no test: refused, and nothing
+#: filed. One code for every client that checks its selection.
+TIER_SELECTION_EMPTY_CODE = "tier-selection-empty"
+
+#: The `run:` block of a run that was not filed: no figures.
+UNFILED_RUN = dict.fromkeys(("passed", "failed", "pending", "total", "files"))
+
+
+def refuse_tier_run(emit_fn, verb, context, refusal, code=None, warnings=()):
+    """A tier run refused before anything was filed: ONE `ok: false` envelope
+    through the client's `emit_fn`, its `run` unfiled, naming why (`refusal`)
+    and its `code` when it has one (`TIER_SELECTION_EMPTY_CODE`, say), with
+    the caller's `warnings`. Returns the exit, 1."""
+    print(f"[crucible] ERROR: {refusal}", file=sys.stderr)
+    fields = {"run": dict(UNFILED_RUN), "error": refusal}
+    if code:
+        fields["code"] = code
+    fields["help"] = [f"fix what the error names, then re-run {verb}", "status"]
+    emit_fn(verb, False, fields, context, list(warnings),
+            f"{verb}: ok=False \u2014 {refusal}")
+    return 1
+
 
 def tier_run_undeclared_help(tier, declared, surface):
     """§S1/§S3 — the next moves for a tier with no declared target: declare one
@@ -2697,10 +2828,20 @@ def run_verb(func, args, project_key_fn=None, ops_fn=None, project_dir_fn=None):
     A `pre-merge-gate` that RAN (it returned, pass or fail) then posts its
     one outcome milestone (`record_gate_outcome`), through the client's own
     `ops_fn()` and project dir. A gate that a hard stop refused before its
-    runner started ran nothing, so it records nothing."""
+    runner started ran nothing, so it records nothing; nor does one whose
+    client wrote its refusal before any suite ran (`refuse_before_suites`)."""
     forget_ingested_run()
     forget_unknown_project_refusal()
+    forget_hermetic_leaks()
+    forget_refusal_before_suites()
+    forget_gate_outcome_recorded()
     try:
+        # A `--hermetic` verb is refused here, before anything runs or is
+        # opened on the board, when it cannot be honoured.
+        if getattr(args, "hermetic", False):
+            hermetic_preflight(
+                args, project_dir_fn(args) if project_dir_fn is not None
+                else getattr(args, "project_dir", None))
         code = func(args)
     except AgentIdentityRequired:
         return emit_agent_identity_hard_stop(
@@ -2747,6 +2888,11 @@ def run_verb(func, args, project_key_fn=None, ops_fn=None, project_dir_fn=None):
             getattr(args, "cmd", None), refusal,
             _hard_stop_context(args, project_key_fn,
                                getattr(args, "agent", None)))
+    except HermeticRefused as refusal:
+        return emit_hermetic_refused_hard_stop(
+            getattr(args, "cmd", None), refusal,
+            _hard_stop_context(args, project_key_fn,
+                               getattr(args, "agent", None)))
     except RunAbandoned as abandoned:
         # A signal that escaped a gated-run bracket: the bracket already
         # aborted its open run and removed its identity.
@@ -2765,7 +2911,8 @@ def run_verb(func, args, project_key_fn=None, ops_fn=None, project_dir_fn=None):
             _hard_stop_context(args, project_key_fn,
                                getattr(args, "agent", None)))
     if (getattr(args, "cmd", None) == GATE_VERB and ops_fn is not None
-            and project_dir_fn is not None):
+            and project_dir_fn is not None and not _refused_before_suites
+            and not _gate_outcome_recorded):
         try:
             record_gate_outcome(args, code, project_dir_fn(args), ops_fn())
         except BoardUndeclared as refusal:
@@ -2982,6 +3129,12 @@ class ClientOps:
         return self._base_url() if callable(self._base_url) else self._base_url
 
 
+STATUS_HELP = ("Read the open plans, the work in flight (GET …/plans?status=open), "
+               "as a TOON-AXI table + lastClosedCr (the last CR to close) and filed "
+               "(the project's plan count). Read-only; `plans` is an alias of "
+               "`status`; --format json writes one JSON object.")
+
+
 def cmd_status(args, project_dir, ops):
     """§S3/§S4 — the work-in-flight READ verb (alias `plans`, no --agent).
 
@@ -3068,6 +3221,12 @@ def build_landings_rows(plans):
         commit = merge.get("commit") if isinstance(merge, dict) else None
         rows.append({"cr": plan.get("cr"), "mergeCommit": commit})
     return rows
+
+
+LANDINGS_HELP = ("The closed plans and the merge commit each recorded — for "
+                 "programs such as the release ceremony (GET "
+                 "…/plans?status=closed). Read-only; --format json "
+                 "writes one JSON object.")
 
 
 def cmd_landings(args, project_dir, ops):
@@ -3236,6 +3395,12 @@ def _history_label_is_held(ops, project_key, label):
     proposals = ops.get(release_proposals_path(project_key)) or {}
     return bool(proposals.get("ok")) and any(
         p["label"] == label for p in proposal_candidates(proposals))
+
+
+HISTORY_HELP = ("A project's releases, their states, waves, gate runs "
+                "and verification (GET …/history) as a TOON-AXI table; "
+                "--release <label> lists that release's gate runs. "
+                "Read-only; --format json writes one JSON object.")
 
 
 def cmd_history(args, project_dir, ops):
@@ -3742,6 +3907,11 @@ def cr_merged_crs(records):
     set — silently, which is the failure class this CR exists to remove."""
     return sorted({r.get("label") for r in records or []
                    if r.get("type") == MERGED_MILESTONE_TYPE and r.get("label")})
+
+
+QUEUE_HELP = ("Read the registered CR queue (GET …/queue) plus the "
+              "cr-merged milestone ids as a TOON-AXI table. Read-only; "
+              "--format json writes one JSON object.")
 
 
 def cmd_queue(args, project_dir, ops):
@@ -4584,18 +4754,37 @@ CR_MERGED_NOT_RECORDED_CODE = "cr-merged-not-recorded"
 
 def _cr_merged_not_recorded_warning(cr, board_error):
     """The warning `cr-close` carries when the plan closed but its `cr-merged`
-    post failed: the CR is closed, its marker is missing, and why."""
+    post failed: the CR is closed, its marker is missing, and why.
+
+    Why is the board's own error sentence, not its whole answer: a refusal's
+    `help` names the board's generic next steps, while this close's remedy is
+    only to post the marker again, which `help[]` already names."""
     return {"code": CR_MERGED_NOT_RECORDED_CODE,
             "detail": (f"{cr} is closed, but its cr-merged milestone is not on "
-                       f"the board: the post failed ({board_error})")}
+                       f"the board: the post failed "
+                       f"({_board_error_sentence(board_error)})")}
+
+
+def _board_error_sentence(error):
+    """An `HTTP <code>: <json body>` failure reduced to the status and the
+    body's own `error`; any other failure text is returned unchanged."""
+    status, sep, body = error.partition(": ")
+    if not (sep and status.startswith("HTTP ")):
+        return error
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        return error
+    if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
+        return f"{status}: {parsed['error']}"
+    return error
 
 
 def cr_merged_remedy_steps(agent_id, cr, commit):
-    """The three steps that record a closed CR's missing `cr-merged` marker:
-    drop the (possibly stale) binding, re-register unbound, post the marker."""
-    return [f"unregister --agent {agent_id}",
-            f"register --agent {agent_id} --role ORCHESTRATOR",
-            (f"milestone --type cr-merged --cr {cr} --label {cr} "
+    """The one step that records a closed CR's missing `cr-merged` marker:
+    post the marker again. A finished cycle frees its bindings, so the
+    orchestrator posts it as it is, with no unregister and no register."""
+    return [(f"milestone --type cr-merged --cr {cr} --label {cr} "
              f"--commit {commit} --agent {agent_id}")]
 
 
@@ -4978,6 +5167,9 @@ def cmd_plan_file(args, project_dir, ops):
         refusal_code = server_failure_code(resp)
         if refusal_code:
             fields["code"] = refusal_code
+        # A lane already held by an open plan: name the CR and plan that hold
+        # it, so the caller can close or abort that plan without a second read.
+        fields.update(plan_lane_holder_fields(server_failure_body(resp)))
         ops.emit("plan-file", False, fields,
                  ops.context(project_dir, agent_id=agent_id, cr=args.cr),
                  warnings, legacy)
@@ -4992,6 +5184,28 @@ def cmd_plan_file(args, project_dir, ops):
              ops.context(project_dir, agent_id=agent_id, cr=resp.get("cr") or args.cr),
              warnings, legacy)
     return 0
+
+
+def plan_lane_holder_fields(body):
+    """The open plan that holds the lane, lifted from a plan-file refusal
+    body (PURE) — `openCr`, `openPlanId` and `lane`, each ONLY when the server
+    declared it, so a refusal that names no holder gets none invented.
+
+    `lane` is lifted on the key's PRESENCE, not its truthiness: `null` is the
+    server's statement that the Solo/Mainline lane is the one held, and it
+    rides the envelope as `lane: null` rather than vanishing."""
+    if not isinstance(body, dict):
+        return {}
+    fields = {}
+    open_cr = body.get("openCr")
+    if isinstance(open_cr, str) and open_cr:
+        fields["openCr"] = open_cr
+    open_plan_id = body.get("openPlanId")
+    if isinstance(open_plan_id, int) and not isinstance(open_plan_id, bool):
+        fields["openPlanId"] = open_plan_id
+    if "lane" in body:
+        fields["lane"] = body["lane"]
+    return fields
 
 
 def milestone_help(ok, mtype, base_url):
@@ -6358,13 +6572,10 @@ def add_queue_file_verb(sub, func, *, parents=(), add_args=()):
 #
 # PROVENANCE: the server DECLARES this vocabulary as the `Tier` union in
 # `src/types.ts`, and that declaration is authoritative. The dict below is the
-# client side's ONLY copy of it: `tests/client/integration/test_client_tier_surface.py`
-# parses that union out by SYMBOL and asserts the two are the same set, so a
-# seventh server-side value fails a test rather than quietly narrowing five
-# clients. Reading `src/types.ts` at client RUNTIME is not the requirement and
-# cannot be — an installed wheel ships no `src/` — so this is the
-# mirror-plus-guard pattern `canonical_track` already uses for `normalizeTrack`
-# above. What is forbidden is a SECOND mirror: no client carries its own copy
+# client side's ONLY copy of it. Reading `src/types.ts` at client RUNTIME is
+# not the requirement and cannot be — an installed wheel ships no `src/` — so
+# this is a mirror, as `canonical_track` mirrors `normalizeTrack` above.
+# What is forbidden is a SECOND mirror: no client carries its own copy
 # of the six, they take them from here through `add_tier_verbs`.
 #
 # The VALUE is what the tier means: the DEPENDENCY a run of it takes. That is
@@ -6399,9 +6610,8 @@ TIER_MEANINGS = {
 # tell a decision from an oversight (§S1).
 #
 # That sentence NAMES the open question and cites no CR id, and the omission is
-# deliberate: the value is EMITTED into `suites[].excluded`, and a project
-# namespace literal at a position a client EMITS is what this project's own
-# tripwire forbids. The lineage belongs in this comment, where it already is;
+# deliberate: the value is EMITTED into `suites[].excluded`, and what a client
+# EMITS carries no project's CR namespace. The lineage belongs in this comment, where it already is;
 # the reader of the envelope needs the REASON, which is the unanswered
 # question, not the number of the CR that declined to answer it.
 GATE_UNCOVERED_TIERS = {
@@ -6487,6 +6697,9 @@ _emitted_run_counts = None
 # The per-suite results a gate's composition reported (`run_gate_suites`), for
 # the outcome milestone to carry; None while no composition ran.
 _gate_suite_results = None
+# The stack of the gate whose lone whole-suite call is running, None otherwise:
+# the filed-run emitter gives that run the gate's verdict (`_lone_gate_verdict`).
+_lone_gate_stack = None
 
 
 def forget_ingested_run():
@@ -6494,8 +6707,9 @@ def forget_ingested_run():
     verb dispatch (`run_verb`), so an envelope can only ever state the ingest
     of the invocation it belongs to."""
     global _ingested_run_tier, _ingested_compile
-    global _emitted_run_counts
+    global _emitted_run_counts, _lone_gate_stack
     _ingested_run_tier = AXI_UNSET
+    _lone_gate_stack = None
     _ingested_compile = False
     _refused_ingest_runs.clear()
     _refused_ingest_warnings.clear()
@@ -6503,6 +6717,7 @@ def forget_ingested_run():
     _emitted_run_counts = None
     forget_gate_suite_results()
     _LINT.forget_gate_lint()
+    _SCOPE.forget_gate_scope()
 
 
 def forget_gate_suite_results():
@@ -6552,6 +6767,11 @@ def post_ingest(post_fn, path, payload, *, stack, release=None, framework=None):
                if framework else {}), **({"release": release} if release else {})}
     if path in RUN_INGEST_PATHS:
         _ingested_run_tier = (payload or {}).get("tier")
+        # A run files only the hits its own hermetic run caught, once: the
+        # next run in this process starts with none.
+        hermetic_leaks = take_hermetic_run_leaks()
+        if hermetic_leaks and "leaks" not in payload:
+            payload = {**payload, "leaks": hermetic_leaks}
     elif path == COMPILE_INGEST_PATH:
         _ingested_compile = True
     run_id = (payload or {}).get("runId")
@@ -6631,13 +6851,18 @@ def ingested_tier():
     return ENVELOPE_TIER_COMPILE if _ingested_compile else ENVELOPE_TIER_NONE
 
 
-def tier_verb_help(tier, meaning, wired):
+def tier_verb_help(tier, meaning, wired, declares=None):
     """§S1 — the one line a tier verb prints in its client's help: what the
     tier MEANS (from the mirror, so all five clients teach one vocabulary) and
     what THIS client does with it — the run it performs, or the refusal it
-    answers with while the project has declared no target for it."""
+    answers with while the project has declared no target for it. A declared
+    cell whose surface (`declares`) says what its declaration runs says that
+    instead of the generic refusal."""
     if wired is not None:
         return f"{tier.upper()} tier — {meaning}. {wired.runs}"
+    runs = declared_tier_runs_line(declares, tier) if declares is not None else None
+    if runs:
+        return f"{tier.upper()} tier — {meaning}. {runs}"
     return (f"{tier.upper()} tier — {meaning}. No target for it is declared on "
             f"this stack: the verb refuses (ok:false, exit 1) naming what to "
             f"declare, and never falls back to another target.")
@@ -6684,10 +6909,46 @@ def tier_verb_help(tier, meaning, wired):
 #               `None` says this surface cannot enumerate a project's
 #               declaration at all (python, whose declaration IS the
 #               invocation — CR-CRU-111 ruling 1).
+#   `runs`      optional: what a declared cell runs, with `<target>` filled
+#               from the template, said by that cell's help line in place of
+#               the generic refusal. Unset, the help line is the refusal.
+#   `runnable`  optional: `(args) -> tiers`, the tier verbs this client runs
+#               on this project, named by a declared cell's refusal. Unset,
+#               the refusal names the tiers the client wires.
+#   `labelled`  optional: True for a stack whose declared names take a label
+#               after the tier (`<tier>/<label>`), so the `<tier>` slot is
+#               read up to its first `/`. Unset (False), the whole slot is
+#               the name's tier, as every other stack reads it.
 DeclaredTierSurface = collections.namedtuple(
     "DeclaredTierSurface",
-    ("target", "names", "read", "run", "add_args", "suites"),
-    defaults=((), None))
+    ("target", "names", "read", "run", "add_args", "suites", "runs",
+     "runnable", "labelled"),
+    defaults=((), None, None, None, False))
+
+
+#: The test frameworks each stack reserves in a project's `[targets]` table,
+#: by stack: the ONE copy every `[targets]` reader derives the frameworks it
+#: skips from (`other_stacks_frameworks`), as the shipped declaration
+#: schema's `reserved_frameworks` states them.
+RESERVED_FRAMEWORKS = {
+    "bun": ("bun-test", "vitest", "playwright", "playwright-bdd"),
+    "rust": ("nextest",),
+    "python": ("pytest", "unittest"),
+    "maven": ("surefire",),
+    "arduino": ("arduino-native",),
+    "go": ("go-test",),
+    "eda": ("eda-pytest", "eda-gate", "eda-perfboard"),
+}
+
+
+def other_stacks_frameworks(stack):
+    """The frameworks every stack but `stack` (a `RESERVED_FRAMEWORKS` key)
+    reserves: a `[targets]` entry naming one is another stack's, skipped
+    rather than refused."""
+    if stack not in RESERVED_FRAMEWORKS:
+        raise KeyError(f"no stack {stack!r} reserves frameworks")
+    return tuple(framework for owner, frameworks in RESERVED_FRAMEWORKS.items()
+                 if owner != stack for framework in frameworks)
 
 
 def declared_target_name(surface, tier):
@@ -6701,6 +6962,14 @@ def declared_tier_surface_line(surface, tier):
     `declared_target_name` would find."""
     return surface.names.replace("<target>",
                                  declared_target_name(surface, tier))
+
+
+def declared_tier_runs_line(surface, tier):
+    """What a declared cell runs, as its surface's `runs` says it, with
+    `<target>` filled; None when the surface does not say."""
+    if not surface.runs:
+        return None
+    return surface.runs.replace("<target>", declared_target_name(surface, tier))
 
 
 def declared_tier_run(tier, funcs, surface):
@@ -6724,7 +6993,9 @@ def declared_tier_run(tier, funcs, surface):
         target = declared_target_name(surface, tier)
         found = surface.read(args, target)
         if not found:
-            raise TierRunUndeclared(tier, declared,
+            runnable = (surface.runnable(args) if surface.runnable is not None
+                        else declared)
+            raise TierRunUndeclared(tier, runnable,
                                     declared_tier_surface_line(surface, tier))
         return surface.run(args, tier, found)
 
@@ -6769,7 +7040,7 @@ def add_tier_verbs(sub, funcs, *, declares, parents=(), add_args=()):
     for tier, meaning in TIER_MEANINGS.items():
         wired = funcs.get(tier)
         tp = sub.add_parser(tier, parents=list(parents),
-                            help=tier_verb_help(tier, meaning, wired))
+                            help=tier_verb_help(tier, meaning, wired, declares))
         for adder in add_args:
             adder(tp)
         # §S6 ruling 4 — a DECLARED cell takes its client's declared-cell flag
@@ -6778,6 +7049,7 @@ def add_tier_verbs(sub, funcs, *, declares, parents=(), add_args=()):
         # inert, and a refusal naming a flag its own verb rejects (AC14b).
         for adder in (wired.add_args if wired is not None else declares.add_args):
             adder(tp)
+        add_hermetic_arg(tp)
         tp.set_defaults(func=(wired.func if wired is not None
                               else declared_tier_run(tier, funcs, declares)))
 
@@ -6893,7 +7165,8 @@ def _python_suite_argv(tokens):
 _SUITE_ARGV_BY_STACK = {"python": _python_suite_argv}
 
 
-def sibling_client_argv(stack, command, agent=None, *, release=None, cycle=None):
+def sibling_client_argv(stack, command, agent=None, *, release=None, cycle=None,
+                        hermetic=False):
     """§S1's DISPATCH — the invocation of `stack`'s OWN client that runs what
     `command` declares, or None when this declaration cannot be dispatched.
 
@@ -6933,6 +7206,8 @@ def sibling_client_argv(stack, command, agent=None, *, release=None, cycle=None)
         argv += ["--release", release]
     if argv and cycle is not None:
         argv += ["--cycle", str(cycle)]
+    if argv and hermetic:
+        argv += [HERMETIC_FLAG]
     return argv
 
 
@@ -6975,11 +7250,15 @@ def declared_target_tier(surface, target):
 
     It is not necessarily a TIER: `test:client` fits `test:<tier>` and names no
     tier of the vocabulary, which is why every caller checks the answer against
-    `TIER_MEANINGS` rather than assuming it."""
+    `TIER_MEANINGS` rather than assuming it.
+
+    A labelled surface's slot holds `<tier>/<label>`, and its tier is the
+    part before the first `/`."""
     head, _, tail = surface.target.partition("<tier>")
     if not target.startswith(head) or not target.endswith(tail):
         return None
-    return target[len(head):len(target) - len(tail) if tail else None]
+    slot = target[len(head):len(target) - len(tail) if tail else None]
+    return slot.partition("/")[0] if surface.labelled else slot
 
 
 def template_declared_suites(args, surface):
@@ -7171,7 +7450,8 @@ def _adopt_suite_warnings(gate_warnings, envelope):
 
 def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
                     crucible_url, warnings=(), named=None, run_suite=None,
-                    whole_framework=None, whole_script=None):
+                    whole_framework=None, whole_script=None, covered_by=None,
+                    alone=False):
     """§S2 — the ADDITIVE composition: this stack's OWN whole-suite regression,
     plus one dispatched run for every declared suite another stack owns, in ONE
     envelope naming them all.
@@ -7210,7 +7490,15 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
     them, excluded ones included, is such a suite, the whole-suite run is
     skipped, and the envelope says so. When `whole_script` names the script
     the whole-suite run is, that run is never skipped, only that script's
-    suite is covered by it, and every other own-stack suite is `run_suite`'s."""
+    suite is covered by it, and every other own-stack suite is `run_suite`'s.
+
+    `covered_by`, when given, is `(suite) -> text`: what a rule-3 row's
+    `coveredBy` says, for a stack whose whole-suite run does not run a
+    declared target the way that target declares it. Unset, the row names
+    the whole-suite run (`whole_suite_label`).
+
+    `alone` (a gate scoped by its change) runs every named own-stack suite
+    through `run_suite`, on its own, in place of rule 3's whole-suite run."""
     rows, gate_warnings = [], list(warnings)
     ok, worst = True, 0
     scope = GATE_SCOPE_FULL if named is None else GATE_SCOPE_SCOPED
@@ -7218,6 +7506,8 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
     def own_run(suite):
         if run_suite is None or suite.stack != stack:
             return False
+        if alone:
+            return True
         if whole_script is not None:
             return suite.target != whole_script
         return (suite.framework is not None
@@ -7226,7 +7516,7 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
     own = [suite for suite in suites if suite.stack == stack]
     run_whole = whole_script is not None or not (
         own and all(own_run(suite) for suite in own))
-    extra = {} if run_whole else {"wholeSuite": (
+    extra = {} if run_whole or alone else {"wholeSuite": (
         f"the whole {stack} suite was skipped: every declared {stack} suite "
         f"runs under a framework of its own")}
     if named is not None:
@@ -7247,13 +7537,12 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
                     and not own_run(suite))
     totals = {"passed": 0, "failed": 0, "pending": 0, "total": 0}
     whole_counts, whole_outcome, whole_events = None, None, []
-    # One row per run whose envelope stated its coverage, in run order.
-    coverage_runs = []
+    # What each run's envelope stated, in run order: its coverage and tier.
+    runs = _SCOPE.GateRuns()
     if run_whole:
         code, out, error = _captured_suite_run(whole_suite)
         envelope = _suite_envelope(out)
-        _RUN.add_coverage_run(coverage_runs, whole_suite_label(stack), stack,
-                              envelope)
+        runs.ran(whole_suite_label(stack), stack, envelope, whole=True)
         whole_counts = _suite_counts(envelope)
         _adopt_suite_warnings(gate_warnings, envelope)
         totals.update(whole_counts or {})
@@ -7274,7 +7563,7 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
                                           whole_events))
 
     for suite in suites:
-        row = {"suite": suite.target, "stack": suite.stack, "gated": suite.gated}
+        row = runs.row(suite)
         if not suite.gated:
             # §S1 — declared and OUT, with the reason, so an omission by
             # silence cannot pass for a decision.
@@ -7285,8 +7574,10 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
             # Rule 3 — covered by the run that already happened, and SAYING so
             # rather than collecting the same files a second time. The counts
             # are that run's, and they are NOT added to the union again.
-            row["coveredBy"] = whole_suite_label(stack)
+            row["coveredBy"] = (covered_by(suite) if covered_by is not None
+                                else whole_suite_label(stack))
             row.update(whole_counts or {})
+            runs.covered(row)
             row["outcome"] = whole_outcome
             rows.append(row)
             results.append(_gate_suite_result(suite.target, whole_outcome,
@@ -7327,7 +7618,7 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
                 sys.stderr.write(result.stderr or "")
                 code, out, error = result.returncode, result.stdout or "", None
         envelope = _suite_envelope(out)
-        _RUN.add_coverage_run(coverage_runs, suite.target, suite.stack, envelope)
+        runs.ran(suite.target, suite.stack, envelope, row)
         counts = _suite_counts(envelope)
         if counts:
             row.update(counts)
@@ -7350,9 +7641,13 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
         worst = worst or (code or 0)
     global _gate_suite_results
     _gate_suite_results = results
+    # The cycle the board answered this process's last filed run with.
+    echoed = echoed_cycle_id({"context": _filed_runs[-1]} if _filed_runs else None)
+    if echoed is not AXI_UNSET:
+        context = {**context, "cycleId": echoed}
     emit_axi(verb, ok,
              {"run": totals, "suites": rows, "events": events, "scope": scope,
-              **extra, **({"coverageRuns": coverage_runs} if coverage_runs else {}),
+              **extra, **runs.fields(scope == GATE_SCOPE_FULL),
               "help": run_help(verb, ok, totals["failed"], crucible_url)},
              context, gate_warnings,
              f"{verb}: ok={ok} suites={len(rows)} passed={totals['passed']} "
@@ -7398,7 +7693,46 @@ def _backticked(targets):
     return ", ".join(f"`{target}`" for target in targets)
 
 
-def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key):
+def _refuse_a_scoped_release(args, flag, purpose):
+    """Refuse a gate scoped by `flag` (`--suites` or `--scope`) beside
+    `--release`: a release gate runs in full. `purpose` is what the gate is
+    for without `--release`."""
+    if getattr(args, "release", None):
+        raise ScopedGateRefused(
+            f"{flag} is refused beside --release: a release gate runs in "
+            f"full; refused before anything ran",
+            [f"drop {flag} to gate the release in full",
+             f"or drop --release to {purpose}"])
+
+
+def _refuse_a_board_that_records_no_scope(get, full_gate_help):
+    """Refuse a scoped gate on a board whose `/api/health` could not be
+    read, or does not state that it records a gate's scope and suites, so
+    that a scoped gate is never recorded as a full one."""
+    health = get("/api/health")
+    if isinstance(health, dict) and health.get("ok") is False:
+        raise ScopedGateRefused(
+            f"the board's /api/health could not be read "
+            f"({health.get('error') or 'no error was given'}), so nothing "
+            f"shows that it records a gate's scope and suites; refused before "
+            f"anything ran",
+            ["check that the board is reachable and answers /api/health, "
+             "then re-run", full_gate_help])
+    milestones = health.get("milestones") if isinstance(health, dict) else None
+    recorded = milestones.get("gate") if isinstance(milestones, dict) else None
+    if not (isinstance(recorded, list)
+            and all(field in recorded for field in GATE_RECORD_CAPABILITY)):
+        raise ScopedGateRefused(
+            "the board does not state that it records a gate's scope and "
+            "suites (its /api/health names no milestones.gate with both), so "
+            "a scoped gate would be recorded as a full one; refused before "
+            "anything ran",
+            ["upgrade the board to one whose /api/health states "
+             "milestones.gate, then re-run", full_gate_help])
+
+
+def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key,
+                                  project_dir=None, graph=None, upstream=False):
     """The first act of every client's `pre-merge-gate`: a gate scoped to
     named suites (`--suites`) that cannot run as asked raises
     `ScopedGateRefused`, before the unattributed-run refusal and before the
@@ -7412,7 +7746,28 @@ def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key):
     declares excluded; a board whose health could not be read, or does not
     state that it records a gate's scope and suites; and a gate no cycle resolves for (no `--cycle`,
     and the agent bound to none). `project_key` is a zero-argument callable,
-    asked only once the board has to be."""
+    asked only once the board has to be.
+
+    First of all, the gate's scope is settled (`resolve_gate_scope`): a
+    `--scope` gate is refused here too when it cannot scope, and its answer,
+    or a full gate's `wouldScope`, is kept for its envelope and milestone.
+    A `--scope` gate is refused, as a `--suites` one is, beside `--release`
+    and on a board that does not state that it records a gate's scope.
+    `project_dir` is a zero-argument callable answering the client's
+    resolved project directory, the one the change is measured in; `graph`
+    the stack's dependency graph reader, for a stack that reports one, and
+    `upstream` whether its narrowed run builds the units they depend on."""
+    scope_asked = bool(getattr(args, "scope", False))
+    if scope_asked:
+        _refuse_a_scoped_release(
+            args, _SCOPE.GATE_SCOPE_FLAG, "scope a cycle's gate by its change")
+    board_help = f"or run the full gate: pre-merge-gate without {_SCOPE.GATE_SCOPE_FLAG}"
+    _SCOPE.resolve_gate_scope(
+        args, declared=lambda: declared_gate_suites(args, surface, stack),
+        project_dir=(project_dir() if project_dir is not None
+                     else _PROJECT_DIR or getattr(args, "project_dir", None)
+                     or os.getcwd()), graph=graph, stack=stack, upstream=upstream,
+        board_check=lambda: _refuse_a_board_that_records_no_scope(get, board_help))
     targets = scoped_gate_targets(args)
     if targets is None:
         return
@@ -7449,12 +7804,8 @@ def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key):
             f"--suites repeats {_backticked(repeated)}: name each suite once; "
             f"refused before anything ran",
             [name_help, FULL_GATE_HELP])
-    if getattr(args, "release", None):
-        raise ScopedGateRefused(
-            "--suites is refused beside --release: a release gate runs in "
-            "full; refused before anything ran",
-            ["drop --suites to gate the release in full",
-             "or drop --release to re-run named suites of a cycle's gate"])
+    _refuse_a_scoped_release(
+        args, "--suites", "re-run named suites of a cycle's gate")
     for item in targets:
         if item in excluded:
             raise ScopedGateRefused(
@@ -7466,26 +7817,7 @@ def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key):
                 f"the project does not declare `{item}`, so a gate cannot be "
                 f"scoped to it; refused before anything ran",
                 [name_help, FULL_GATE_HELP])
-    health = get("/api/health")
-    if isinstance(health, dict) and health.get("ok") is False:
-        raise ScopedGateRefused(
-            f"the board's /api/health could not be read "
-            f"({health.get('error') or 'no error was given'}), so nothing "
-            f"shows that it records a gate's scope and suites; refused before "
-            f"anything ran",
-            ["check that the board is reachable and answers /api/health, "
-             "then re-run", FULL_GATE_HELP])
-    milestones = health.get("milestones") if isinstance(health, dict) else None
-    recorded = milestones.get("gate") if isinstance(milestones, dict) else None
-    if not (isinstance(recorded, list)
-            and all(field in recorded for field in GATE_RECORD_CAPABILITY)):
-        raise ScopedGateRefused(
-            "the board does not state that it records a gate's scope and "
-            "suites (its /api/health names no milestones.gate with both), so "
-            "a scoped gate would be recorded as a full one; refused before "
-            "anything ran",
-            ["upgrade the board to one whose /api/health states "
-             "milestones.gate, then re-run", FULL_GATE_HELP])
+    _refuse_a_board_that_records_no_scope(get, FULL_GATE_HELP)
     if getattr(args, "cycle", None) is not None:
         return
     agent_id = getattr(args, "agent", None)
@@ -7505,8 +7837,9 @@ def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key):
 
 def gate_regression(args, *, surface, stack, verb, whole_suite, dispatch,
                     context, crucible_url, whole_suite_alone=None,
-                    run_suite=None, whole_framework=None, whole_script=None):
-    """§S1/§S2 — the GATE's regression step: the one composition all five gates
+                    run_suite=None, whole_framework=None, whole_script=None,
+                    covered_by=None):
+    """§S1/§S2 — the GATE's regression step: the one composition all six gates
     run, so "the gate covers every declared suite" is a property of the fleet
     and not of one client.
 
@@ -7519,17 +7852,30 @@ def gate_regression(args, *, surface, stack, verb, whole_suite, dispatch,
     `whole_suite_alone`, when given, is that same run as the gate's WHOLE
     answer: its envelope is the gate's, so it names its own run unreported
     when that run was not filed. The composition names it itself, so a
-    composed gate takes `whole_suite` and never this one."""
+    composed gate takes `whole_suite` and never this one. It marks its lone
+    call while that call runs: `_lone_gate_stack` names `stack`.
+
+    A gate `--scope` scoped runs only the suites its change selects, an
+    own-stack one alone through `run_suite`, never the whole suite."""
+    global _lone_gate_stack
+    selected = _SCOPE.gate_scope_selected()
     suites = declared_gate_suites(args, surface, stack)
     if not suites:
-        return (whole_suite_alone or whole_suite)()
+        _lone_gate_stack = stack
+        try:
+            return (whole_suite_alone or whole_suite)()
+        finally:
+            _lone_gate_stack = None
     return run_gate_suites(suites, stack=stack, verb=verb,
                            whole_suite=whole_suite, dispatch=dispatch,
                            context=context, crucible_url=crucible_url,
-                           named=scoped_gate_targets(args),
+                           named=(scoped_gate_targets(args) if selected is None
+                                  else selected),
+                           alone=selected is not None,
                            run_suite=run_suite,
                            whole_framework=whole_framework,
-                           whole_script=whole_script)
+                           whole_script=whole_script,
+                           covered_by=covered_by)
 
 
 # ── the run and ingest pipeline lives in `_crucible_run.py` ─────────────────
@@ -7582,12 +7928,13 @@ def _reexport_run_module(module):
     on this module, as the same object: the names this module uses itself by
     name, then the rest, so a client's `_axi().<name>` reaches each."""
     global RunAbandoned, abandon_trap, abort_run, emit_bracket_abandoned
-    global narration_poster
+    global narration_poster, SETTINGS
     RunAbandoned = module.RunAbandoned
     abandon_trap = module.abandon_trap
     abort_run = module.abort_run
     emit_bracket_abandoned = module.emit_bracket_abandoned
     narration_poster = module.narration_poster
+    SETTINGS = module.SETTINGS
     _reexport_module(module)
 
 
@@ -7609,6 +7956,14 @@ _reexport_module(_load_sibling_module("_crucible_release.py", "_release"))
 _reexport_module(_load_sibling_module("_crucible_project.py", "_project"))
 # The shared lint runner, loaded the same way; `runs` and `run` read it.
 _reexport_module(_LINT := _load_sibling_module("_crucible_lint.py", "_lint"))
+# A gate's scope map, read and validated, and what a change selects from it.
+# The names this module uses itself are bound by name; the scope module holds
+# their one definition.
+_SCOPE = _load_sibling_module("_crucible_scope.py", "_scope")
+GATE_SCOPE_FULL = _SCOPE.GATE_SCOPE_FULL
+GATE_SCOPE_SCOPED = _SCOPE.GATE_SCOPE_SCOPED
+gate_scope_selected = _SCOPE.gate_scope_selected
+_reexport_module(_SCOPE)
 # The board a client posts to and the refusal when none is declared, loaded
 # the same way; the names this module uses itself are bound by name.
 _BOARD = _load_sibling_module("_crucible_board.py", "_board")
@@ -7620,6 +7975,18 @@ _machine_board = _BOARD._machine_board
 emit_board_undeclared_hard_stop = _BOARD.emit_board_undeclared_hard_stop
 report_board_undeclared = _BOARD.report_board_undeclared
 _reexport_module(_BOARD)
+_HERMETIC = _load_sibling_module("_crucible_hermetic.py", "_hermetic")
+HERMETIC_FLAG = _HERMETIC.HERMETIC_FLAG
+HermeticRefused = _HERMETIC.HermeticRefused
+add_hermetic_arg = _HERMETIC.add_hermetic_arg
+emit_hermetic_refused_hard_stop = _HERMETIC.emit_hermetic_refused_hard_stop
+forget_hermetic_leaks = _HERMETIC.forget_hermetic_leaks
+hermetic_preflight = _HERMETIC.hermetic_preflight
+refuse_hermetic_with_docker = _HERMETIC.refuse_hermetic_with_docker
+current_hermetic_leaks = _HERMETIC.current_hermetic_leaks
+pending_hermetic_run_leaks = _HERMETIC.pending_hermetic_run_leaks
+take_hermetic_run_leaks = _HERMETIC.take_hermetic_run_leaks
+_reexport_module(_HERMETIC)
 
 
 # The gated-run bracket in flight in this process (`gated_run`): its trap, and
@@ -7639,6 +8006,15 @@ def _gated_held():
     if _gated_trap is None:
         return contextlib.nullcontext()
     return _gated_trap.held()
+
+
+def note_gated_signal_reported():
+    """Record that the exit's one interrupted envelope was written from inside
+    the in-flight gated bracket's body (a client that reports its own
+    signalled run), so a signal landing on the bracket's closing removal is
+    dropped rather than reported a second time. Inert outside a bracket."""
+    if _gated_trap is not None:
+        _gated_trap.reported = True
 
 
 def _note_gated_run(post_fn, project_key, agent_id, run_id):
@@ -7883,10 +8259,6 @@ GATE_MILESTONE_TYPE = "pre-merge-gate"
 # pi-lens-ignore: S105 — "pass" is the gate outcome the board records, not a credential
 GATE_OUTCOME_PASS = "pass"  # noqa: S105
 GATE_OUTCOME_FAIL = "fail"
-# A gate that ran every declared suite.
-GATE_SCOPE_FULL = "full"
-GATE_SCOPE_SCOPED = "scoped"
-
 
 def head_commit(project_dir):
     """The HEAD commit sha of the repo at `project_dir`, or None when it is not
@@ -8006,7 +8378,9 @@ def record_gate_outcome(args, code, project_dir, ops):
     It runs AFTER the gate's own envelope, so it reports on stderr only and
     never on stdout. The gate's identity bracket has already closed, so it
     opens the same kind of identity for the one post and removes it again only
-    when it created it. A gate with no `--agent` has no caller to post as."""
+    when it created it; or, called from inside the gate's own bracket
+    (`record_gate_outcome_in_bracket`), its heartbeat finds that identity and
+    removes nothing. A gate with no `--agent` has no caller to post as."""
     agent_id = getattr(args, "agent", None)
     if not agent_id:
         print("[crucible] pre-merge-gate: no --agent, so no pre-merge-gate "
@@ -8024,7 +8398,9 @@ def record_gate_outcome(args, code, project_dir, ops):
     fields = {"outcome": GATE_OUTCOME_FAIL if code or failed else GATE_OUTCOME_PASS,
               "passed": passed, "failed": failed,
               "scope": (GATE_SCOPE_FULL if scoped_gate_targets(args) is None
-                        else GATE_SCOPE_SCOPED)}
+                        and _SCOPE.gate_scope_selected() is None
+                        else GATE_SCOPE_SCOPED),
+              **_SCOPE.gate_scope_fields()}
     # The suites the composition ran, each with its own result; a gate that
     # composed none records none.
     entries = (_gate_suite_entries(ops, _gate_suite_results)
@@ -8136,6 +8512,8 @@ def add_gate_suites_arg(p):
     runs anything."""
     p.add_argument("--suites", metavar="TARGETS", dest="suites",
                    help=GATE_SUITES_HELP)
+    # `--scope`, its sibling, is declared beside it on every gate.
+    _SCOPE.add_gate_scope_arg(p)
 
 
 def add_filing_cycle_arg(p):
@@ -8181,6 +8559,11 @@ def _add_llvm_cov_coverage_arg(p):
                    help=REGRESSION_COVERAGE_LLVM_COV_HELP)
 
 
+def _add_coverprofile_coverage_arg(p):
+    p.add_argument("--coverage", action="store_true",
+                   help=REGRESSION_COVERAGE_COVERPROFILE_HELP)
+
+
 # Each coverage tool's `--coverage` declaration. A help text is a module
 # constant, never assembled from a parameter, so every flag's help reads
 # whole from source.
@@ -8189,6 +8572,7 @@ _REGRESSION_COVERAGE_DECLARERS = {
     "coverage.py": _add_coverage_py_coverage_arg,
     "JaCoCo": _add_jacoco_coverage_arg,
     "llvm-cov": _add_llvm_cov_coverage_arg,
+    "coverprofile": _add_coverprofile_coverage_arg,
 }
 
 
@@ -8196,8 +8580,8 @@ def add_regression_coverage_arg(p, tool):
     """Declare `--coverage` on a client's `regression`: the one switch that
     makes the run measure coverage. Every client states the same sentence
     (`REGRESSION_COVERAGE_HELP`), then names its own stack's coverage `tool`
-    (`lcov`, `coverage.py`, `JaCoCo` or `llvm-cov`) in a sentence of its
-    own."""
+    (`lcov`, `coverage.py`, `JaCoCo`, `llvm-cov` or `coverprofile`) in a
+    sentence of its own."""
     declare = _REGRESSION_COVERAGE_DECLARERS.get(tool)
     if declare is None:
         raise ValueError(
@@ -8291,9 +8675,9 @@ def cmd_gate_report(args, project_dir, ops):
 
 
 # §S8 — how often `gate-run` posts an INTERIM snapshot while the proxied run is
-# in flight, and how often it wakes to check. One cadence for the whole fleet.
-_GATE_POLL_CADENCE_S = 2.0
-_GATE_POLL_TICK_S = 0.4
+# in flight, and how often it wakes to check, are the settings
+# `SETTINGS.gate_poll_cadence_seconds` and `SETTINGS.gate_poll_tick_seconds`,
+# read on each iteration of `stream_axi_ladder`.
 
 # A driven gate run posts its snapshots under a RUN IDENTITY of its own: the
 # caller's id, this suffix and the run it drives \u2014 `<caller>\u00b7gate\u00b7<run>`,
@@ -8485,7 +8869,8 @@ def stream_axi_ladder(proc, no_mistakes_path, intent, project_dir, agent_id,
     posted_interim = False
     while proc.poll() is None:
         now = time.monotonic()
-        if last_poll is None or (now - last_poll) >= _GATE_POLL_CADENCE_S:
+        if (last_poll is None
+                or (now - last_poll) >= SETTINGS.gate_poll_cadence_seconds):
             last_poll = now
             if heartbeat is not None:
                 heartbeat(GATE_RUN_DRIVING_MESSAGE)
@@ -8502,7 +8887,7 @@ def stream_axi_ladder(proc, no_mistakes_path, intent, project_dir, agent_id,
                                   release)
                     last_ladder = ladder
                     posted_interim = True
-        time.sleep(_GATE_POLL_TICK_S)
+        time.sleep(SETTINGS.gate_poll_tick_seconds)
     return posted_interim
 
 
@@ -8697,28 +9082,27 @@ def _drive_axi_run(verb, run_argv, intent, project_dir, agent_id, run,
     `agent_id` (the caller) still names the envelope."""
     axi_verb = " ".join(run_argv[1:3])
     context = fleet_context()
-    try:
-        proc = subprocess.Popen(
-            run_argv,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        )
-    except OSError as e:
-        print(f"{verb}: ERROR: could not launch `no-mistakes {axi_verb}`: {e}",
-              file=sys.stderr)
-        return 1
+    # The tool's output goes where it can never fill (`launched_axi_tool`,
+    # in `_crucible_run.py`).
+    with contextlib.ExitStack() as launch:
+        try:
+            proc, read_output = launch.enter_context(
+                _RUN.launched_axi_tool(run_argv))
+        except OSError as e:
+            print(f"{verb}: ERROR: could not launch `no-mistakes {axi_verb}`: "
+                  f"{e}", file=sys.stderr)
+            return 1
 
-    # Stream the ladder while the run is in flight (`stream_axi_ladder` owns
-    # the cadence, the terminality guard and the ladder dedup). Whether it
-    # actually POSTED is remembered here, because the envelope below states
-    # which gate this exit put on the board and the sealing decision cannot see
-    # the loop.
-    posted_interim = stream_axi_ladder(proc, run_argv[0], intent, project_dir,
-                                       agent_id, context, ops, release,
-                                       heartbeat=run.heartbeat,
-                                       poster_for=run.poster_for,
-                                       observe=on_snapshot)
-
-    out, _err = proc.communicate()
+        # Stream the ladder while the run is in flight (`stream_axi_ladder`
+        # owns the cadence, the terminality guard and the ladder dedup).
+        # Whether it actually POSTED is remembered here, because the envelope
+        # below states which gate this exit put on the board and the sealing
+        # decision cannot see the loop.
+        posted_interim = stream_axi_ladder(
+            proc, run_argv[0], intent, project_dir, agent_id, context, ops,
+            release, heartbeat=run.heartbeat, poster_for=run.poster_for,
+            observe=on_snapshot)
+        out = read_output()
     # Proxy role: relay the axi detail to the caller's OWN stdout. A closed
     # stdout silences the relay, never the run: the seal below still happens.
     if out:

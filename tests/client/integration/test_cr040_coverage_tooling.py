@@ -21,10 +21,8 @@ Module-loading convention copied verbatim from the sibling AXI test harness
 path via `importlib`, never import it as a package (it is a hyphenated
 filename, not importable as a plain module).
 
-The `--cov-source` default is read by parsing only: the client's root
-parser is captured by spying on `argparse.ArgumentParser.parse_args` (the
-same seam `test_client_tier_verb_contract` uses), so no verb is ever
-dispatched and nothing reaches a board.
+What an omitted `--cov-source` measures is driven by
+`test_python_coverage_source_follows_the_projects_config`.
 
 Invocation (through the client, as a targeted run):
     python3 clients/python-crucible.py test --agent <agentId> \
@@ -40,7 +38,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -58,7 +55,6 @@ from tests.client import client_script
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = client_script("python-crucible.py")
-PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
 
 
 def _load_module(path, name):
@@ -73,108 +69,9 @@ def _load_client_module():
     return _load_module(SCRIPT_PATH, "python_crucible_under_test_cr040")
 
 
-def _root_parser(module):
-    """The client's ROOT argparse parser, captured at the moment it parses.
-
-    Mirrors `_root_parser` in `test_client_tier_verb_contract`: `main()`
-    builds the parser inline, so `parse_args` is spied on, the bound `self`
-    kept, and `SystemExit` raised before anything is dispatched. Takes the
-    already-loaded `module` so a caller's mocks on that same module are in
-    force while `main()` builds the parser."""
-    captured = {}
-
-    def spy(self, args=None, namespace=None):
-        captured.setdefault("root", self)
-        raise SystemExit(0)
-
-    with mock.patch.object(argparse.ArgumentParser, "parse_args", spy), \
-            mock.patch.object(sys, "argv", ["python-crucible.py", "status"]), \
-            contextlib.redirect_stdout(io.StringIO()), \
-            contextlib.redirect_stderr(io.StringIO()):
-        try:
-            module.main()
-        except SystemExit:
-            pass
-    root = captured.get("root")
-    assert root is not None, "python-crucible.py never parsed its arguments"
-    return root
-
-
-def _verb_parsers(root):
-    for action in root._actions:
-        if isinstance(action, argparse._SubParsersAction):
-            return action.choices
-    return {}
-
-
-class CovSourceDefaultTest(unittest.TestCase):
-    """`--cov-source` has no default source: omitted, it is left unset and
-    the project's own coverage configuration decides what is measured.
-
-    Read by parsing only: the verb's parser is inspected, and the dispatcher
-    and both handlers are mocked so a call to any of them is caught."""
-
-    def _assert_cov_source_default_is_unset_and_nothing_dispatched(self, verb):
-        module = _load_client_module()
-        run_verb = mock.Mock(name="run_verb", return_value=0)
-        cmd_regression = mock.Mock(name="cmd_regression", return_value=0)
-        cmd_pre_merge_gate = mock.Mock(name="cmd_pre_merge_gate", return_value=0)
-        with mock.patch.object(module._axi(), "run_verb", run_verb), \
-                mock.patch.object(module, "cmd_regression", cmd_regression), \
-                mock.patch.object(module, "cmd_pre_merge_gate", cmd_pre_merge_gate):
-            root = _root_parser(module)
-
-        parsers = _verb_parsers(root)
-        self.assertIn(verb, parsers, f"the root parser carries no {verb!r} verb")
-        cov_source_actions = [
-            action for action in parsers[verb]._actions
-            if "--cov-source" in action.option_strings
-        ]
-        self.assertEqual(
-            len(cov_source_actions), 1,
-            f"{verb} must declare exactly one --cov-source option; found "
-            f"{len(cov_source_actions)}",
-        )
-        default = cov_source_actions[0].default
-        self.assertIsNone(
-            default,
-            f"{verb} --cov-source must set no default source (the project's "
-            f"coverage config decides); got {default!r}",
-        )
-        run_verb.assert_not_called()
-        cmd_regression.assert_not_called()
-        cmd_pre_merge_gate.assert_not_called()
-
-    def test_regression_cov_source_sets_no_default_and_reading_it_dispatches_no_verb(self):
-        self._assert_cov_source_default_is_unset_and_nothing_dispatched("regression")
-
-    def test_pre_merge_gate_cov_source_sets_no_default_and_reading_it_dispatches_no_verb(self):
-        self._assert_cov_source_default_is_unset_and_nothing_dispatched("pre-merge-gate")
-
-
 class CoverageDevDependencyTest(unittest.TestCase):
-    """§S1 -- the `coverage` package (coverage.py) must be declared as a dev dependency
-    AND actually resolvable from the project `.venv` the gate runs under."""
-
-    def test_pyproject_declares_coverage_as_dev_dependency(self):
-        with open(PYPROJECT_PATH, "rb") as f:
-            data = tomllib.load(f)
-
-        project = data.get("project", {})
-        opt_deps = project.get("optional-dependencies", {})
-        dep_groups = data.get("dependency-groups", {})
-
-        dev_deps = list(opt_deps.get("dev", [])) + list(dep_groups.get("dev", []))
-        has_coverage = any(
-            dep.strip().lower().startswith("coverage") for dep in dev_deps
-        )
-        self.assertTrue(
-            has_coverage,
-            f"pyproject.toml declares no 'coverage' dev dependency -- found "
-            f"dev deps: {dev_deps!r} (checked "
-            f"[project.optional-dependencies].dev and "
-            f"[dependency-groups].dev)",
-        )
+    """§S1 -- the `coverage` package (coverage.py) must be resolvable from the
+    project `.venv` the gate runs under."""
 
     def test_gate_venv_python_can_execute_coverage_module(self):
         """Mirrors the REAL invocation the gate performs

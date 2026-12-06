@@ -259,15 +259,16 @@ export interface FocusedReleaseWave<Entry = unknown> {
   entries: Entry[];
   /** CR-CRU-096 §S5 — the members this box DRAWS, in the server's published
    *  order. A window on `entries`, never a re-ordering of it. For a wave box
-   *  that is the top of the scheduled queue (five by default) union every
-   *  running member; for the `wave: null` LOOSE group it is ALL of `entries`,
-   *  because AC18a leaves that group untrimmed. */
+   *  it is UNBUDGETED: every running or actionable member, in published
+   *  order. The box's measured room is applied by `dealWaveRows`, in the
+   *  box's own binding, so the view never holds the room. For the
+   *  `wave: null` LOOSE group it is ALL of `entries`, because that group is
+   *  never trimmed. */
   rows: Entry[];
-  /** CR-CRU-096 §S5.4 — the SCHEDULED remainder the `+N more` pointer states:
-   *  actionable members minus actionable rows shown, so merged members
-   *  (rolled up) are never counted here as well. `0` for the `wave: null`
-   *  loose group, which hides nothing and has no header to anchor a pointer
-   *  on (AC18a). */
+  /** Always `0` in the view: the SCHEDULED remainder the `+N more` pointer
+   *  states is the box's own deal's (`dealWaveRows`' `hiddenCount`), which
+   *  depends on the measured room. The loose group hides nothing and has no
+   *  header to anchor a pointer on. */
   hiddenCount: number;
   /** CR-CRU-096 §S3/AC6 — merged members (`COMPLETED` or
    *  `COMPLETED_UNTRACKED`, AC6a) over the WHOLE wave, the count the roll-up
@@ -277,12 +278,18 @@ export interface FocusedReleaseWave<Entry = unknown> {
   /** CR-CRU-085 §S2 — the box's track swimlanes, in the tracks'
    *  first-appearance order. The lane SET is the WHOLE membership's distinct
    *  declared `track` labels (`roadmapTableColumns`' rule, AC7), so a lane
-   *  whose every member is merged or beyond the row cap is still published,
-   *  with no `rows`; a lane's `rows` are a subset of the box's own `rows`, in
-   *  the same published order. EMPTY unless more than one track is reported
-   *  (AC2/AC4) — one track, or none, draws no lane chrome at all — and always
-   *  EMPTY for the `wave: null` loose group, which has no box to lane and
-   *  draws its rows flat (AC18a). */
+   *  whose every member is merged is still published, with no `rows`; a
+   *  lane's `rows` are a subset of the box's own unbudgeted `rows`, in the
+   *  same published order. A lane is one bucket of `dealWaveRows`' even
+   *  deal: what it draws is its head of queue first, then its share of the
+   *  room. In a MULTI-TRACK project (`projectTracks` holds more than one
+   *  track) every wave publishes one lane per track its
+   *  live members declare — ONE lane or more — so a single-track wave still
+   *  names its track. Otherwise it is EMPTY unless the wave itself reports
+   *  more than one track — one track, or none, draws no lane chrome. It is
+   *  EMPTY for a wave whose members declare no track, and always EMPTY for
+   *  the `wave: null` loose group, which has no box to lane and draws its
+   *  rows flat (AC18a). */
   lanes: FocusedReleaseWaveLane<Entry>[];
   /** CR-CRU-085 §S3/AC9 — the rows drawn in the wave BODY, OUTSIDE the lane
    *  grid: the IMPLICIT SOLO LANE (`DN-model-b-language.md`, LOCKED:
@@ -293,6 +300,11 @@ export interface FocusedReleaseWave<Entry = unknown> {
    *  drawn nowhere. With no lanes published this is ALL of `rows`, which is
    *  the flat list CR-CRU-078 draws. */
   soloRows: Entry[];
+  /** The drawn rows that carry the `no track` marker: in a multi-track
+   *  project, each of `rows` that declares no track and is not merged, the
+   *  loose group's included, in the published order. ALWAYS EMPTY in a
+   *  project declaring one track or none (the implicit solo lane). */
+  untrackedRows: Entry[];
 }
 
 /** CR-CRU-085 §S2 — ONE track's swimlane inside a wave box: the declared
@@ -326,7 +338,13 @@ export interface FocusedReleaseView<Entry = unknown> {
   packages: ReleasePackage[] | undefined;
   /** `empty` (delivered none) and `absent` (pre-CR-CRU-084) stay distinct. */
   packagesState: "listed" | "empty" | "absent";
+  /** The distinct declared tracks of this release's members. */
   tracks: string[];
+  /** The PROJECT's distinct declared tracks, read over the whole queue the
+   *  view was given — every release, status and lifecycle — by the same rule
+   *  as `declaredTracks` (src/store.ts), in first-appearance order. More than
+   *  one makes the project multi-track. */
+  projectTracks: string[];
 }
 
 /** §S1 AC5 — the browser's state-based mirror of `isDeadCr` in
@@ -342,6 +360,66 @@ export declare function focusedReleaseView<Entry = unknown>(
   entries: readonly Entry[] | null | undefined,
 ): FocusedReleaseView<Entry>;
 
+/** A wave box's measured inputs, all pixels. */
+export interface WaveDealMetrics {
+  /** The room the box may fill. */
+  room: number;
+  /** The box's own chrome, its header and its roll-up. */
+  head: number;
+  /** One row. */
+  rowHeight: number;
+  /** The gap between two rows, in the body and in a lane. */
+  rowGap: number;
+  /** An empty lane cell's padding, without its divider. */
+  laneChrome: number;
+  /** The divider every lane but the last draws. */
+  laneDivider: number;
+  /** The lane grid's gap between two lanes. */
+  laneGap: number;
+  /** A lane's minimum height: its tallest label. */
+  laneMinHeight: number;
+  /** The `+N more` pointer's own line. */
+  pointerHeight: number;
+}
+
+/** Which of a wave box's members it draws, how many scheduled members it
+ *  leaves to the `+N more` pointer, and how many scheduled rows it dealt. */
+export interface WaveDeal<Entry = unknown> {
+  rows: Entry[];
+  hiddenCount: number;
+  budget: number;
+}
+
+/** The even deal of ONE wave box's rows within its measured room — pure.
+ *  `box.entries` is the wave's members in published order; `box.laneTracks`
+ *  its lanes in drawn order (`[]` for an unlaned box). A member's bucket is
+ *  its lane when its declared track is one of `laneTracks`, else the
+ *  untracked bucket; an unlaned box is one bucket.
+ *
+ *  Any metric missing, non-finite or negative, or a `room` or `rowHeight`
+ *  not above zero, is unmeasured: `{ rows: [], hiddenCount: 0, budget: 0 }`.
+ *
+ *  Height with every drawn row counted, each gap once where the layout draws
+ *  it, with `stack(k, h, g) = k·h + max(k − 1, 0)·g`: a lane cell i of L
+ *  holding n rows is `laneChrome + (i < L ? laneDivider : 0) +
+ *  stack(n, rowHeight, rowGap)`; the grid `Σ max(laneMinHeight, cell) +
+ *  (L − 1)·laneGap`; the body's children are the grid (laned only), each row
+ *  outside a lane (`rowHeight`) and the pointer (`pointerHeight`), with a
+ *  `rowGap` between each; the box is `head` + the body. A box fits when its
+ *  height ≤ `room`; the pointer's line is always reserved.
+ *
+ *  Every running member is drawn and uses room. Scheduled members are the
+ *  actionable ones (pending, not dead); every bucket holding one draws its
+ *  head even past the room, then the deal goes round-robin — lanes in
+ *  `laneTracks` order, untracked last — stopping at the first row that does
+ *  not fit. Merged and dead members are never drawn nor counted. `rows` is
+ *  the drawn members in published order; `budget` the scheduled rows dealt;
+ *  `hiddenCount` the scheduled members left undealt. */
+export declare function dealWaveRows<Entry = unknown>(
+  box: { entries: readonly Entry[]; laneTracks: readonly string[] } | null | undefined,
+  metrics: Partial<WaveDealMetrics> | null | undefined,
+): WaveDeal<Entry>;
+
 /** CR-CRU-096 §S7/AC22/AC22a/AC22b — a set of wave labels as the delivered
  *  summary states it: ascending by leading-integer reading, maximal
  *  consecutive runs compressed to `first–last` (U+2013), a label with no
@@ -352,8 +430,14 @@ export declare function compressWaveRuns(
 ): string[];
 
 /** CR-CRU-078 §S5/AC12 — the columns zone 3 shows for the rows it was given:
- *  `wave` only across waves, `track` only across reported tracks. */
-export declare function roadmapTableColumns(entries: readonly unknown[] | null | undefined): string[];
+ *  `wave` only across waves, `track` only across reported tracks. Given the
+ *  project's declared tracks (`FocusedReleaseView.projectTracks`) and more
+ *  than one of them, `track` shows when the rows declare one track or more,
+ *  and never when they declare none. `track` is always the last column. */
+export declare function roadmapTableColumns(
+  entries: readonly unknown[] | null | undefined,
+  projectTracks?: readonly string[] | null,
+): string[];
 
 /** CR-CRU-078 §S5/AC11 — the CR's own H1 without the leading id the row
  *  already carries; `""` for an absent title, and never truncated. */
@@ -418,6 +502,21 @@ export declare function pairTransitions<T extends TransitionEventLike>(
 
 /** A run is a test run; every other event kind is never drawn or counted as one. */
 export declare function isTestRun(e: { kind: string }): boolean;
+
+/** One chip of folded runs: the latest run of a sequence of consecutive
+ *  repeats (the very object passed in) and how many runs the sequence holds. */
+export interface FoldedRunChip<T> {
+  run: T;
+  count: number;
+}
+
+/** Folds consecutive repeated settled runs (oldest first) into chips, in
+ *  input order. Two consecutive runs repeat when they share an `agentId` and
+ *  either neither is aborted and their `passed`/`failed`/`total` are all
+ *  equal, or both are aborted (whatever their figures). Pure; non-array
+ *  input gives `[]`. */
+export declare function foldRepeatedRuns<T>(runs: readonly T[]): FoldedRunChip<T>[];
+export declare function foldRepeatedRuns(runs: unknown): FoldedRunChip<unknown>[];
 
 // CR-CRU-011 C4 — §S0b timeline plan integration + §S3 history lens (pure).
 export interface LensRunLike {

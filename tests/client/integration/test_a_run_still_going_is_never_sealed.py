@@ -77,10 +77,16 @@ from collections import namedtuple
 from pathlib import Path
 from unittest import mock
 from tests.client import TEST_INSTALL_CLIENTS
+from tests.client.a_run_still_going_is_never_sealed_helpers import (
+    _HOLD_SNAPSHOT,
+    _RESOLVED_SNAPSHOT,
+    HOLD_ERROR,
+    RESOLVED_WITH_SKIPS,
+    _resolved_as,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
-AXI_MODULE_PATH = CLIENTS_DIR / "_crucible_axi.py"
 BUN_CLIENT_PATH = CLIENTS_DIR / "bun-crucible.py"
 
 GATES_PATH = "/api/v2/gates"
@@ -93,9 +99,6 @@ RELEASE_LABEL = "0.2.0"
 ENV_KEYS = ("WORKFLOW_WAVE", "WORKFLOW_ROLE", "WORKFLOW_CYCLE_ID",
             "WORKFLOW_CYCLE", "CRUCIBLE_AGENT_ID", "CRUCIBLE_PROJECT_KEY")
 
-# The bounded hold's own words, from the return documented for `axi run`'s
-# `--wait` (default 8m).
-HOLD_ERROR = "wait of 8m0s elapsed while driving the run"
 
 # THE REATTACH MOVE IS THE TOOL'S, NOT THIS FILE'S. Read off `no-mistakes axi
 # run --help` on this machine: "--wait bounds this hold (default 8m) so an
@@ -132,7 +135,6 @@ IN_FLIGHT_FIELD = "inFlight"
 # what the tool actually resolved — the fact the fallback destroys.
 RAW_OUTCOME_FIELD = "rawOutcome"
 
-RESOLVED_WITH_SKIPS = "passed-with-skips"
 # An outcome no vocabulary has and none ever will: the point is a value the
 # fleet does not understand, which must never become green.
 UNRECOGNISED_OUTCOME = "reticulating"
@@ -142,57 +144,8 @@ UNRECOGNISED_OUTCOME = "reticulating"
 # THE FIXTURES — captured from the real tool, on this machine
 # ════════════════════════════════════════════════════════════════════════════
 
-# `no-mistakes axi status` on this repository's own release run, 2026-09-10:
-# nine rows, two of them genuinely `skipped`, and an outcome string in no
-# vocabulary the fleet has.
-_RESOLVED_SNAPSHOT = (
-    'run:\n'
-    '  id: "01M2270SJ5PQW4KBBBV3XCPMM5"\n'
-    '  branch: release/0.2.0\n'
-    '  status: completed\n'
-    '  head: a5ad0134\n'
-    '  head_sha: a5ad01346d028653be14854f1573562d8769d4b0\n'
-    '  findings: 1 info\n'
-    '  steps[9]{step,status,findings,duration_ms}:\n'
-    '    intent,completed,0,2\n'
-    '    rebase,completed,0,1410\n'
-    '    review,completed,1,1222511\n'
-    '    test,completed,0,977426\n'
-    '    document,completed,0,879816\n'
-    '    lint,completed,0,6\n'
-    '    push,completed,0,4374\n'
-    '    pr,skipped,0,752\n'
-    '    ci,skipped,0,715\n'
-    'outcome: ' + RESOLVED_WITH_SKIPS + '\n'
-)
 
 SNAPSHOT_HEAD = "a5ad0134"
-
-# The BOUNDED HOLD: the captured ladder above, carrying the documented
-# `--wait`-elapsed return instead of a terminus. Its facts are the ones the
-# 2026-09-09 run really had — no `outcome` key at all, `review` still
-# `awaiting_approval` with four findings, the unrun steps `pending`, and the
-# tool's own `error` line. Nothing else about the shape is changed.
-_HOLD_SNAPSHOT = (
-    'run:\n'
-    '  id: "01M2270SJ5PQW4KBBBV3XCPMM5"\n'
-    '  branch: release/0.2.0\n'
-    '  status: running\n'
-    '  head: a5ad0134\n'
-    '  head_sha: a5ad01346d028653be14854f1573562d8769d4b0\n'
-    '  findings: 4\n'
-    '  steps[9]{step,status,findings,duration_ms}:\n'
-    '    intent,completed,0,2\n'
-    '    rebase,completed,0,1410\n'
-    '    review,awaiting_approval,4,1222511\n'
-    '    test,pending,0,0\n'
-    '    document,pending,0,0\n'
-    '    lint,pending,0,0\n'
-    '    push,pending,0,0\n'
-    '    pr,pending,0,0\n'
-    '    ci,pending,0,0\n'
-    'error: ' + HOLD_ERROR + '\n'
-)
 
 
 # THE SHORT IN-FLIGHT LADDER — what `axi status` returns EARLY in a run, before
@@ -225,33 +178,6 @@ _SHORT_IN_FLIGHT_SNAPSHOT = (
 INTERIM_OUTCOME = "checks-passed"
 
 
-def _resolved_as(outcome):
-    """The captured resolved snapshot with its outcome line replaced — the ONE
-    fact under test in each sealing case, changed on the real shape rather than
-    written from scratch beside it."""
-    return _RESOLVED_SNAPSHOT.replace(
-        "outcome: " + RESOLVED_WITH_SKIPS, "outcome: " + outcome)
-
-
-def _snapshot_with_unrun_steps_at(state):
-    """The captured HOLD shape with every not-yet-finished row at `state`. The
-    completed rows stay completed: a real held run has history behind it, and a
-    ladder of nothing but one status would not be the shape the fallback reads.
-    """
-    return (_HOLD_SNAPSHOT
-            .replace(",awaiting_approval,", "," + state + ",")
-            .replace(",pending,", "," + state + ","))
-
-
-# A run that FAILED is not a run that is still going: the failure is itself a
-# resolved fact, so it seals even though the tool's snapshot carries no
-# top-level outcome. The wait-elapsed line is dropped with it — a failed run is
-# not a held one.
-_FAILED_STEP_SNAPSHOT = (_HOLD_SNAPSHOT
-                         .replace(",awaiting_approval,", ",failed,")
-                         .replace("error: " + HOLD_ERROR + "\n", ""))
-
-
 def _load_module(path, name):
     """Load a hyphen-named client (or the shared module) by file path — the
     fleet harness idiom. A missing file raises rather than skipping."""
@@ -260,9 +186,6 @@ def _load_module(path, name):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-_AXI = _load_module(AXI_MODULE_PATH, "axi_under_test_never_sealed")
 
 
 def _run_main(module, argv):
@@ -278,126 +201,6 @@ def _run_main(module, argv):
             except SystemExit as e:
                 code = 0 if e.code is None else (e.code if isinstance(e.code, int) else 1)
     return code, stdout.getvalue(), stderr.getvalue()
-
-
-# ════════════════════════════════════════════════════════════════════════════
-# §S3 — the sealing decision itself, driven straight through `gate_from_axi`
-# ════════════════════════════════════════════════════════════════════════════
-
-
-class _SealingTestBase(unittest.TestCase):
-
-    def seal(self, snapshot):
-        """Decode a snapshot the way the proxy does and take the SEALING gate
-        from it. The decode and the row count are asserted first: a fixture
-        that stopped parsing, or a ladder that lost rows, would fail these
-        tests for a reason that is not the defect under test."""
-        decoded = _AXI._decode_axi_snapshot(snapshot)
-        self.assertIsInstance(
-            decoded, dict,
-            "harness: the captured snapshot must decode through the client's "
-            "own TOON reader before anything can be asserted about the seal "
-            "it produces; got " + repr(decoded))
-        gate, nsteps = _AXI.gate_from_axi(decoded, INTENT, final=True)
-        self.assertEqual(
-            nsteps, 9,
-            "harness: the real tool always emits NINE rows and the whole "
-            "defect lives in what is inferred from them; got " + repr(nsteps))
-        return gate
-
-
-class ARunWithNoResolvedOutcomeIsNeverSealedPassedTest(_SealingTestBase):
-    """§S3 — a snapshot with NO `outcome` key seals nothing green, in every
-    state an unfinished step can be in.
-
-    Four states, four TESTS rather than four assertions in one method: a
-    partial fix — one that special-cases `awaiting_approval` and leaves
-    `pending` inferring green, say — then shows as two reds beside two greens
-    instead of hiding behind the first assertion to fire.
-
-    The bound is `passed` OR `checks-passed`, not `passed` alone: the
-    renderer's `workflowLens` flips a wave to `gated` on either, from a set
-    nothing ever removes from, so both are a false green and only the absence
-    of a verdict is honest."""
-
-    FALSE_GREENS = ("passed", "checks-passed")
-
-    def outcome_with_unrun_steps_at(self, state):
-        return self.seal(_snapshot_with_unrun_steps_at(state)).get("outcome")
-
-    def test_a_run_whose_unrun_steps_are_pending_is_not_sealed_green(self):
-        outcome = self.outcome_with_unrun_steps_at("pending")
-        self.assertNotIn(
-            outcome, self.FALSE_GREENS,
-            "PENDING: a run whose steps have not been reached has not passed — "
-            "the absence of a failure is not a verdict, and this is the exact "
-            "state the nine-row ladder sits in while a run is still going; "
-            "got " + repr(outcome))
-
-    def test_a_run_whose_unrun_steps_are_running_is_not_sealed_green(self):
-        outcome = self.outcome_with_unrun_steps_at("running")
-        self.assertNotIn(
-            outcome, self.FALSE_GREENS,
-            "RUNNING: a step still executing cannot have produced a verdict; "
-            "sealing here claims an outcome the run has not reached; "
-            "got " + repr(outcome))
-
-    def test_a_run_whose_unrun_steps_are_fixing_is_not_sealed_green(self):
-        outcome = self.outcome_with_unrun_steps_at("fixing")
-        self.assertNotIn(
-            outcome, self.FALSE_GREENS,
-            "FIXING: a run repairing its own findings is mid-flight by "
-            "definition, and its findings are precisely what a green seal "
-            "would hide; got " + repr(outcome))
-
-    def test_a_run_whose_unrun_steps_are_awaiting_approval_is_not_sealed_green(self):
-        outcome = self.outcome_with_unrun_steps_at("awaiting_approval")
-        self.assertNotIn(
-            outcome, self.FALSE_GREENS,
-            "AWAITING_APPROVAL: the state the 2026-09-09 run was really in — "
-            "held at review with four findings — when it was sealed green. "
-            "A run waiting on a human decision has not decided; "
-            "got " + repr(outcome))
-
-
-class ARealVerdictStillSealsTest(_SealingTestBase):
-    """PASS-SIDE — every test here passes BEFORE the fix and must pass after
-    it. They are the measurement behind "the fix narrows the fallback without
-    changing a real verdict": remove the green inference and these four are
-    what must be left standing."""
-
-    def test_a_resolved_passed_snapshot_still_seals_passed(self):
-        self.assertEqual(
-            self.seal(_resolved_as("passed")).get("outcome"), "passed",
-            "a run that resolved `passed` seals `passed`: the run's OWN "
-            "outcome is the verdict, and narrowing the fallback must not "
-            "touch it")
-
-    def test_a_failed_step_still_seals_failed(self):
-        self.assertEqual(
-            self.seal(_FAILED_STEP_SNAPSHOT).get("outcome"), "failed",
-            "a FAILED step is a resolved fact, not a hold: a run that broke "
-            "seals `failed` even though this snapshot carries no top-level "
-            "outcome. Only the GREEN half of the fallback is the defect")
-
-    def test_checks_passed_still_seals_verbatim(self):
-        self.assertEqual(
-            self.seal(_resolved_as("checks-passed")).get("outcome"),
-            "checks-passed",
-            "`checks-passed` is one of the four values the server accepts; a "
-            "resolved one travels verbatim rather than being re-derived")
-
-    def test_cancelled_still_seals_verbatim(self):
-        self.assertEqual(
-            self.seal(_resolved_as("cancelled")).get("outcome"), "cancelled",
-            "`cancelled` is the fourth legal value, and the one a fallback "
-            "keyed on failure would most easily lose: a cancelled run has no "
-            "failed step, so the green inference would have called it passed")
-
-    # The seal's `push` commit is NOT re-asserted here: the wire-seam test
-    # below drives the same fact one seam further out, where the gate that
-    # really reached the server is read, and a builder that dropped `push`
-    # fails it identically. Two seams, one fact, and no ruling asks for both.
 
 
 # ════════════════════════════════════════════════════════════════════════════

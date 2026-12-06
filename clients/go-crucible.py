@@ -92,8 +92,7 @@ Examples:
 """
 
 # pi-lens-ignore: I001 — pi-lens lints with its own ruff configuration, which sets no target version, so ruff files `tomllib` as third-party whatever the declared floor
-import argparse  # noqa: I001
-import collections
+import collections  # noqa: I001
 import importlib.util
 import json
 import os
@@ -248,9 +247,13 @@ def _post(path, payload, timeout=None):
     return _request("POST", path, payload, timeout=timeout)
 
 
-def _get(path, timeout=10):
+def _get(path, timeout=None):
     # The read path is bounded by a SHORT hook-safe timeout so an unreachable
     # board can't hang a session-start hook forever.
+    # The bound is the `read_timeout_seconds` setting, read at each call; an
+    # explicit `timeout` wins.
+    if timeout is None:
+        timeout = _axi().SETTINGS.read_timeout_seconds
     return _request("GET", path, timeout=timeout)
 
 
@@ -583,13 +586,15 @@ def cmd_check(args):
             exit_code = exit_code or result.returncode
             failed.append(result.stdout)
     ok = exit_code == 0
+    echoed = _AXI_UNSET
     if not ok:
         output = _merged_diagnostics(failed) if len(commands) > 1 else failed[0]
         sys.stderr.write(output)
         if agent:
-            _ingest_go_compile(project_dir, agent, output, cycle)
+            echoed = _axi().echoed_cycle_id(
+                _ingest_go_compile(project_dir, agent, output, cycle))
     _emit_axi(verb, ok, {"exit": exit_code, "help": _axi().HELP_STEPS["check"]},
-              _axi_context(project_dir, agent_id=agent), warnings,
+              _axi_context(project_dir, agent_id=agent, cycle_id=echoed), warnings,
               f"check: ok={ok} exit={exit_code}")
     return exit_code
 
@@ -700,24 +705,39 @@ def cmd_pre_merge_gate(args):
     of its own, under its tier; `e2e` is listed and excluded. A project that
     declares no tier has no suite, so its gate is the untagged run alone. A
     gate scoped to named suites that cannot run as asked is refused before
-    anything else."""
+    anything else. A gate scoped by its change runs each suite it selects
+    over the packages the change reaches."""
+    read = {}
+
+    def graph():
+        if "graph" not in read:
+            read["graph"] = _go_package_graph(_resolve_project_dir(args.project_dir))
+        return read["graph"]
+
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
-        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)))
+        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
+        project_dir=lambda: _resolve_project_dir(args.project_dir),
+        # The module's packages scope a `--scope` gate, with or without a map.
+        graph=graph)
     verb = "pre-merge-gate"
     found = _gate_modules(verb, args)
     if isinstance(found, int):
-        return found
+        return _axi().refuse_before_suites(found)
     project_dir, agent, modules = found
     # The board's codec health is read before the lint stage, as the rust gate
     # reads it: a gate the board cannot file runs no linter and posts nothing.
     refused = _codec_refusal(verb, args, project_dir, agent, _get("/api/v2/health"))
     if refused is not None:
-        return refused
+        return _axi().refuse_before_suites(refused)
     # The lint stage comes next: a failing linter stops the gate here.
     stopped = _axi().gate_lint_stage(args, project_dir, _ops(), stack=_STACK,
                                      agent_id=agent, verb=verb,
                                      default=_go_vet_default(modules))
+    if stopped is None:
+        # The declared unit-check stage follows lint, in lint's directory.
+        stopped = _axi().gate_unit_check_stage(
+            args, project_dir, _ops(), agent_id=agent, verb=verb)
     if stopped is not None:
         return stopped
 
@@ -725,14 +745,166 @@ def cmd_pre_merge_gate(args):
         return _gated_go_run(verb, args, project_dir, agent, modules,
                              tier="regression")
 
+    def run_suite(suite):
+        # A suite the change narrowed runs over the packages it reaches,
+        # unless they hold no test of the suite's kind.
+        plan = _narrowed_gate_plan(suite, project_dir, agent, modules, graph)
+        if plan is not None:
+            return _gated_go_run(verb if suite.tier is None else suite.tier,
+                                 args, project_dir, agent, plan.modules,
+                                 plan=plan)
+        # `untagged` names no tier: a gate scoped by its change that selected
+        # it runs the untagged whole run; a declared tier runs as its verb.
+        if suite.tier is None:
+            return whole_suite()
+        return _axi().declared_tier_run(
+            suite.tier, (), _TIER_DECLARATION_SURFACE)(args)
+
     return _axi().gate_regression(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, verb=verb,
         whole_suite=whole_suite, whole_suite_alone=whole_suite, dispatch=None,
-        run_suite=lambda suite: _axi().declared_tier_run(
-            suite.tier, (), _TIER_DECLARATION_SURFACE)(args),
+        run_suite=run_suite,
         whole_framework=GO_TEST_CODEC,
         context=_axi_context(project_dir, agent_id=agent),
         crucible_url=_base_url)
+
+
+#: The files of a module's root that no package holds, wherever they lie.
+_MODULE_FILES = ("go.mod", "go.sum")
+
+
+def _go_package_holds(relative):
+    """(PURE) Whether a package holds `relative`, a path relative to its own
+    directory: a file of that directory itself, or one under its `testdata/`
+    subtree, but never `go.mod` or `go.sum`."""
+    parts = relative.split("/")
+    if len(parts) == 1:
+        return parts[0] not in _MODULE_FILES
+    return parts[0] == "testdata"
+
+
+def _go_package_graph(project_dir):
+    """The packages of every module under `project_dir` as a scoped gate's
+    graph: each package, named by its import path, mapped to its directory,
+    its module and the packages of the graph it imports, its tests' imports
+    included. Read from `go list -json ./...`, untagged and under each tier's
+    build tag, so a package or an import only a tier's files declare is
+    kept.
+
+    A go package is the files of exactly one directory, not its
+    subdirectories. A changed path maps to the package whose directory is
+    the path's own directory, or whose directory holds the path under a
+    `testdata/` subtree, which go's tooling treats as the package's own data.
+    `go.mod` and `go.sum` are never placed, even when the module root is a
+    package itself, so a change to either runs the full gate. Any other file
+    of a package's own directory (a README, an embedded file) maps to that
+    package; a path in a directory that is no package is unplaced.
+
+    Raises the core's `DeclarationRefused` when no module is found or `go
+    list` cannot answer."""
+    modules = _discover_modules(project_dir)
+    if not modules:
+        raise _axi().DeclarationRefused(*_no_module_refusal(project_dir))
+    tags = [None, *(tier for tier in _axi().TIER_MEANINGS if tier != "regression")]
+    found = {}
+    for module in modules:
+        for tag in tags:
+            for package in _listed_packages(module, tag):
+                unit = found.setdefault(package["ImportPath"], {
+                    "dir": package["Dir"], "module": module,
+                    "holds": _go_package_holds, "imports": set()})
+                for field in ("Imports", "TestImports", "XTestImports"):
+                    unit["imports"].update(package.get(field) or ())
+    return {name: {"dir": unit["dir"], "module": unit["module"],
+                   "holds": unit["holds"],
+                   "deps": sorted(path for path in unit.pop("imports")
+                                  if path in found and path != name)}
+            for name, unit in found.items()}
+
+
+def _listed_packages(module, tags):
+    """The packages `go list -json ./...` names in `module` under `tags`
+    (None: untagged), each with its import path, directory and imports.
+    Raises the core's `DeclarationRefused` when go cannot answer."""
+    cmd = ["go", "list", *(["-tags", tags] if tags else []),
+           "-json=ImportPath,Dir,Imports,TestImports,XTestImports", "./..."]
+    unreadable = ["fix what `go list` names, then re-run the gate",
+                  "or drop --scope to run the full gate"]
+    try:
+        ran = subprocess.run(cmd, cwd=module, capture_output=True, text=True,
+                             check=False)
+    except OSError as error:
+        raise _axi().DeclarationRefused(
+            f"`{' '.join(cmd)}` could not be run in {module} ({error}), so the "
+            f"package graph cannot be read", unreadable) from error
+    if ran.returncode != 0:
+        said = (ran.stderr or ran.stdout or "").strip().splitlines()
+        raise _axi().DeclarationRefused(
+            f"`{' '.join(cmd)}` failed in {module} (exit {ran.returncode})"
+            + (f": {said[-1]}" if said else "")
+            + ", so the package graph cannot be read", unreadable)
+    return _json_objects(ran.stdout)
+
+
+def _json_objects(text):
+    """(PURE) The JSON objects `text` holds one after another."""
+    objects, decoder, at = [], json.JSONDecoder(), 0
+    while True:
+        while at < len(text) and text[at].isspace():
+            at += 1
+        if at >= len(text):
+            return objects
+        found, at = decoder.raw_decode(text, at)
+        objects.append(found)
+
+
+def _narrowed_gate_plan(suite, project_dir, agent, modules, graph):
+    """The `_TierPlan` running `suite` over the packages this scoped gate's
+    change reaches (each it placed, and every package importing one,
+    directly or not), or None when the suite runs whole: the change
+    narrowed nothing, or go's own listing finds no test of the suite's kind
+    in those packages, which the gate's scope statement then says."""
+    direct = _axi().gate_scope_units(suite.target)
+    if not direct:
+        return None
+    units = graph()
+    reached = sorted(_axi().reached_units({name: [] for name in direct}, units))
+    if suite.tier is None:
+        plan, listing = _narrowed_untagged_plan(project_dir, agent, modules,
+                                                units, reached)
+    else:
+        plan = _tier_plan(suite.tier, project_dir, agent, modules,
+                          packages=set(reached))
+        listing = f"`go list -tags {suite.tier}` names no `{suite.tier}` test file"
+    if plan is None:
+        _axi().gate_scope_ran_whole(
+            suite.target,
+            f"ran whole: the packages the change reaches ({', '.join(reached)}) "
+            f"hold no test this suite runs, since {listing} in them")
+    return plan
+
+
+def _narrowed_untagged_plan(project_dir, agent, modules, units, packages):
+    """`(plan, listing)`: the untagged run over `packages`, filed under
+    `regression` as the whole untagged run is, its total what `go test
+    -list` names in them; the plan is None when that list names no test,
+    and `listing` says what was listed."""
+    invocations, declaring, totals, warnings = [], [], [], []
+    for module in modules:
+        held = [name for name in packages if units[name]["module"] == module]
+        if not held:
+            continue
+        declaring.append(module)
+        totals.append(_listed_total(module, None, warnings, held))
+        invocations.append([module, ["go", "test", "-json", *held]])
+    for warning in warnings:
+        print(f"[crucible] {warning['detail']}", file=sys.stderr)
+    listing = "`go test -list .` names no test"
+    if all(total == 0 for total in totals):
+        return None, listing
+    total = None if None in totals else sum(totals)
+    return _TierPlan("regression", project_dir, agent, declaring, invocations,
+                     total, [], running=f"go test -json {' '.join(packages)}"), listing
 
 
 def _gate_modules(verb, args):
@@ -996,8 +1168,9 @@ def _go_test_run(verb, args, project_dir, agent, modules, health, plan=None,
             plan = plan._replace(invocations=_with_coverprofile(plan.invocations,
                                                                 profiles))
         run_cmd, run_cwd = _tier_runner_command(plan, own_dir, project_dir)
-        running = ("go test -json ./..., then each declared tier's tests"
-                   if plan.listed else f"go test -json -tags {tier}")
+        running = plan.running or (
+            "go test -json ./..., then each declared tier's tests"
+            if plan.listed else f"go test -json -tags {tier}")
     else:
         run_cmd, run_cwd = _runner_command(modules, run, project_dir, profiles)
         running = "go test -json ./..."
@@ -1014,9 +1187,12 @@ def _go_test_run(verb, args, project_dir, agent, modules, health, plan=None,
                 listed_total=total)
             print(f"[crucible] running: {running} (in {', '.join(modules)})",
                   file=sys.stderr)
-            result = _axi().run_streamed(run_cmd, run_cwd, dict(os.environ),
-                                         getattr(args, "log", None),
-                                         capture=True, stdout_path=stream_path)
+            with _axi().hermetic_wrap(run_cmd, dict(os.environ),
+                                      enabled=bool(getattr(args, "hermetic", False)),
+                                      project_dir=project_dir) as wrapped:
+                result = _axi().run_streamed(wrapped.cmd, run_cwd, wrapped.env,
+                                             getattr(args, "log", None),
+                                             capture=True, stdout_path=stream_path)
     except _axi().RunAbandoned as abandoned:
         # What the run streamed before the signal reaches the board first.
         if relay is not None:
@@ -1063,11 +1239,13 @@ def _go_test_run(verb, args, project_dir, agent, modules, health, plan=None,
     return exit_code
 
 
-def _listed_total(module, run, warnings):
+def _listed_total(module, run, warnings, packages=None):
     """The run-start total: the names `go test -list` prints for the run's
     tests, or None (a warning added to `warnings`) when the list cannot be
-    read. A list that exits non-zero still counts the names it printed."""
-    list_cmd = ["go", "test", "-list", _list_pattern(run), "-json", "./..."]
+    read. A list that exits non-zero still counts the names it printed.
+    `packages` (default `./...`) are the packages listed."""
+    list_cmd = ["go", "test", "-list", _list_pattern(run), "-json",
+                *(packages or ["./..."])]
     print(f"[crucible] listing: {' '.join(list_cmd)} (in {module})", file=sys.stderr)
     listed = subprocess.run(list_cmd, cwd=module, capture_output=True, text=True,
                             check=False)
@@ -1102,10 +1280,11 @@ def _start_post(total):
 # `invocations` (`[cwd, argv]`, in order), the `total` of the tier's tests and
 # the `clashes` (`(package, test)`) that cannot be run alone; `project_dir`
 # and `agent` the run is made in and filed under; the `listed` modules whose
-# untagged list adds to the start total (a `regression` run's).
+# untagged list adds to the start total (a `regression` run's); `running`,
+# what the run says it runs, when not the tier's own words.
 _TierPlan = collections.namedtuple(
     "_TierPlan", ("tier", "project_dir", "agent", "modules", "invocations",
-                  "total", "clashes", "listed"), defaults=((),))
+                  "total", "clashes", "listed", "running"), defaults=((), None))
 
 
 def _is_test_name(name, prefix):
@@ -1190,8 +1369,9 @@ def _run_patterns(names):
     return [f"^({'|'.join(chunk)})$" for chunk in chunks]
 
 
-def _module_tier(module, tier, untagged=None):
-    """`(test count, invocations, clashes)` of `tier` in `module`.
+def _module_tier(module, tier, untagged=None, packages=None):
+    """`(test count, invocations, clashes)` of `tier` in `module`, over the
+    packages whose import paths `packages` names (None: every package).
 
     A package's tier files are the test files the tagged `go list` names and
     the untagged one does not (`untagged`: that untagged list, when already
@@ -1202,6 +1382,8 @@ def _module_tier(module, tier, untagged=None):
     count, invocations, clashes = 0, [], []
     for package_dir, (path, internal, external) in sorted(
             _listed_test_files(module, tier).items()):
+        if packages is not None and path not in packages:
+            continue
         _path, base_internal, base_external = untagged.get(
             package_dir, (path, set(), set()))
         added = sorted((internal - base_internal) | (external - base_external))
@@ -1256,14 +1438,15 @@ def _read_declared_build_tag(args, tier):
     return _tier_plan(tier, project_dir, agent, _tier_modules(args, project_dir))
 
 
-def _tier_plan(tier, project_dir, agent, modules, untagged=None):
+def _tier_plan(tier, project_dir, agent, modules, untagged=None, packages=None):
     """The `_TierPlan` of `tier` over the `modules` that declare it, or None
     when none does. `untagged` maps a module to its untagged `go list`, when
-    already read. `go list` runs; no `go test` does."""
+    already read; `packages`, when given, the import paths the plan is
+    narrowed to. `go list` runs; no `go test` does."""
     declaring, invocations, clashes, total = [], [], [], 0
     for module in modules:
         count, module_invocations, module_clashes = _module_tier(
-            module, tier, (untagged or {}).get(module))
+            module, tier, (untagged or {}).get(module), packages)
         if not count:
             continue
         declaring.append(module)
@@ -1634,6 +1817,7 @@ def _add_lifecycle_verbs(sub):
     _add_gate_cycle_arg(t)
     _axi().add_run_release_arg(t)
     _add_project_dir_arg(t)
+    _axi().add_hermetic_arg(t)
     t.set_defaults(func=cmd_test)
 
     c = sub.add_parser(
@@ -1683,16 +1867,6 @@ def _add_run_args(p):
     p.add_argument("--reports", help=_REPORTS_HELP)
 
 
-def _add_regression_coverage_arg(p):
-    p.add_argument("--coverage", action="store_true",
-                   help="Write each invocation's coverprofile (go test "
-                        "-coverprofile) in the run's reports dir, merge them "
-                        "into one (a block covered when any covered it) and "
-                        "send it with the run's close as go-coverprofile; a "
-                        "profile that was not written leaves the run with no "
-                        "coverage.")
-
-
 def _add_declared_tier_args(p):
     """The flags a declared tier verb takes: the run's, and `--module-dir`."""
     _add_run_args(p)
@@ -1735,7 +1909,7 @@ def _add_tier_verbs(sub):
     tier_verb = _axi().TierVerb
     _axi().add_tier_verbs(
         sub,
-        # pi-lens-ignore: C408 — the keyword form keeps the tier names out of a string-keyed literal, which the tier-mirror guard reads as a copy of the tier vocabulary
+        # pi-lens-ignore: C408 — the keyword form keeps the tier names out of a string-keyed literal, so the shared module holds the one copy of the tier vocabulary
         dict(regression=tier_verb(  # noqa: C408
             cmd_regression,
             "Runs `go test -json ./...` in every module under the project dir "
@@ -1743,8 +1917,9 @@ def _add_tier_verbs(sub):
             "each declared tier's tests, into one run filed under regression "
             "and streamed to the board; --coverage adds one coverprofile, "
             "merged from every invocation's.",
-            (_add_run_args, _add_regression_coverage_arg, _add_gate_cycle_arg,
-             _axi().add_run_release_arg))),
+            (_add_run_args,
+             lambda p: _axi().add_regression_coverage_arg(p, "coverprofile"),
+             _add_gate_cycle_arg, _axi().add_run_release_arg))),
         declares=_TIER_DECLARATION_SURFACE,
         add_args=(_add_project_dir_arg,))
     meanings = _axi().TIER_MEANINGS
@@ -1759,27 +1934,25 @@ def _add_gate_verbs(sub):
     """`pre-merge-gate`: the untagged run over every module under the project
     dir plus each declared tier as a suite of its own, its outcome the gate's
     milestone."""
+    stages, stages_description = _axi().gate_stages_help(
+        tests=_axi().GATE_TESTS_REGRESSION_FIRST,
+        regression="the untagged run over every module, filed under regression",
+        lint_default="go's default, `go vet ./...` in each module, joined into "
+                     "one lint record",
+        notes="Each declared tier is one of the declared suites.")
     g = sub.add_parser("pre-merge-gate",
-                       help=("ORCHESTRATOR pre-merge gate: fail-fast lint → "
-                             "the untagged run "
-                             "over every module, filed under regression, and "
-                             "each declared tier as a suite of its own, its "
+                       help=(f"ORCHESTRATOR pre-merge gate: {stages}, its "
                              "outcome posted as the pre-merge-gate "
                              "milestone."),
-                       description=("The gate's stages, in order: fail-fast lint → "
-                                    "the untagged run over every module, filed under "
-                                    "regression, and each declared tier as a suite of "
-                                    "its own. The lint stage runs the project's [lint] "
-                                    "table, else go's default, `go vet ./...` in each "
-                                    "module, joined into one lint record; a failing "
-                                    "lint stops the gate before the tests. --skip-lint "
-                                    "skips the lint stage."))
+                       description=stages_description)
     _add_run_args(g)
     _axi().add_skip_lint_arg(g)
+    _axi().add_skip_unit_check_arg(g)
     _add_gate_cycle_arg(g)
     _axi().add_run_release_arg(g)
     _axi().add_gate_suites_arg(g)
     _add_project_dir_arg(g)
+    _axi().add_hermetic_arg(g)
     g.set_defaults(func=cmd_pre_merge_gate)
 
 
@@ -1947,12 +2120,7 @@ def _add_plan_verbs(sub):
     ab.set_defaults(func=cmd_abort)
 
     for name in ("status", "plans"):
-        sv = sub.add_parser(name,
-                            help="Read the open plans, the work in flight, as a TOON-AXI "
-                                 "table + lastClosedCr (the last CR to close) and filed "
-                                 "(the project's plan count). Read-only; `plans` is "
-                                 "an alias of `status`; --format json writes one JSON "
-                                 "object.")
+        sv = sub.add_parser(name, help=_axi().STATUS_HELP)
         sv.add_argument("--fields",
                         help="Comma-separated EXTRA columns to add to the minimal "
                              "cr,wave,status,activeCycleId set.")
@@ -1960,34 +2128,24 @@ def _add_plan_verbs(sub):
         _axi().add_status_format_arg(sv)
         sv.set_defaults(func=cmd_status)
 
-    qv = sub.add_parser("queue",
-                        help="Read the registered CR queue plus the cr-merged milestone "
-                             "ids as a TOON-AXI table. Read-only.")
+    qv = sub.add_parser("queue", help=_axi().QUEUE_HELP)
     _add_project_dir_arg(qv)
     _axi().add_queue_view_args(qv)
     qv.set_defaults(func=cmd_queue)
 
-    lv = sub.add_parser("landings",
-                        help="The closed plans and the merge commit each recorded. "
-                             "Read-only.")
+    lv = sub.add_parser("landings", help=_axi().LANDINGS_HELP)
     _add_project_dir_arg(lv)
     _axi().add_status_format_arg(lv)
     lv.set_defaults(func=cmd_landings)
 
-    hv = sub.add_parser("history",
-                        help="A project's releases, their states, waves, gate runs and "
-                             "verification, as a TOON-AXI table. Read-only.")
+    hv = sub.add_parser("history", help=_axi().HISTORY_HELP)
     _add_project_dir_arg(hv)
     _axi().add_history_args(hv)
     hv.set_defaults(func=cmd_history)
 
-    pmv = sub.add_parser("project-meta",
-                         help="A project's metadata map. No flags reads it; --set "
-                              "KEY=VALUE / --unset KEY write it (requires --agent).")
+    pmv = sub.add_parser("project-meta", help=_axi().PROJECT_META_HELP)
     _axi().add_project_meta_args(pmv)
-    pmv.add_argument("--agent",
-                     help="Registered agent id — required only for a write "
-                          "(--set/--unset).")
+    pmv.add_argument("--agent", help=_axi().PROJECT_META_AGENT_HELP)
     _add_project_dir_arg(pmv)
     pmv.set_defaults(func=cmd_project_meta)
 
@@ -2017,7 +2175,7 @@ def _add_plan_verbs(sub):
 
 
 def main():
-    p = argparse.ArgumentParser(prog="go-crucible", description=_CLI_DESCRIPTION)
+    p = _axi().UsageParser(prog="go-crucible", description=_CLI_DESCRIPTION)
     # The subcommand is OPTIONAL: a bare invocation falls through to the live
     # dashboard, never argparse's required-subcommand error.
     sub = p.add_subparsers(dest="cmd", required=False)

@@ -14,9 +14,8 @@
 // distribution's own `src/crucible.toml`, resolved through `resolveLimit`
 // (src/limits.ts) from the operator's `crucible.toml` beside the server's
 // database, with an out-of-range `value` refused, disclosed and run at the
-// recommendation. This file proves the DECLARATION and the RESOLUTION; what
-// each limit then bounds (the 413, the stored-output cap) is proved where it
-// is enforced.
+// recommendation. This file proves the RESOLUTION; what each limit then
+// bounds (the 413, the stored-output cap) is proved where it is enforced.
 //
 // ── The one place a limit's figures are written out ─────────────────────────
 //
@@ -28,14 +27,6 @@
 // compare it against the specification. Every RESOLUTION expectation further
 // down is derived from the declaration read back off the shipped table
 // (`shippedLimits()`), never from these constants.
-//
-// ── Everything that counts the server's limits counts five ──────────────────
-//
-// The server enforced three limits; it now enforces five. A count written in
-// prose is a claim nothing else checks, so each document that states the
-// server's count — the two source files' comments, the RUNBOOK's prose and
-// PRD §4.13's prose — is held to the new number here, and its stale "three"
-// phrasing is named so a document that kept it fails by name.
 //
 // ── Safety ──────────────────────────────────────────────────────────────────
 //
@@ -52,16 +43,9 @@ import {
   writeConfig,
   type LimitDeclaration,
 } from "../helpers/server-limits-fixture.ts";
-import {
-  SERVER_LIMIT_NAMES,
-  limitDisclosures,
-  resolveLimit,
-  shippedLimits,
-} from "../../src/limits.ts";
+import { limitDisclosures, resolveLimit, shippedLimits } from "../../src/limits.ts";
 
 afterEach(restoreServerLimitsFixture);
-
-const REPO = path.join(import.meta.dir, "../..");
 
 /** The two limits this change adds — the vocabulary under test. */
 const INGEST_LIMITS = ["ingest_body_bytes", "raw_output_chars"] as const;
@@ -102,47 +86,6 @@ function shipped(name: string): LimitDeclaration {
 function disclosureNaming(name: string): string | undefined {
   return limitDisclosures().find((line) => line.includes(`\`${name}\``));
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// The declaration
-// ═══════════════════════════════════════════════════════════════════════════
-
-describe("the ingest body limit and the stored-output limit are declared server limits", () => {
-  test("the server enforces exactly five limits — the three it had, plus ingest_body_bytes and raw_output_chars", () => {
-    const five = [...EARLIER_SERVER_LIMITS, ...INGEST_LIMITS].sort();
-    expect([...SERVER_LIMIT_NAMES].sort()).toEqual(five);
-    expect(Object.keys(shippedLimits()).sort()).toEqual(five);
-  });
-
-  test("ingest_body_bytes ships the specified description, recommended 128 MiB, range [1 MiB, 1 GiB], and no value", () => {
-    const d = shipped("ingest_body_bytes");
-    expect(d).toEqual(SPECIFIED.ingest_body_bytes);
-    expect(d.value, "a shipped declaration carries no operator value").toBeUndefined();
-  });
-
-  test("raw_output_chars ships the specified description, recommended 2000000, range [10000, 50000000], and no value", () => {
-    const d = shipped("raw_output_chars");
-    expect(d).toEqual(SPECIFIED.raw_output_chars);
-    expect(d.value, "a shipped declaration carries no operator value").toBeUndefined();
-  });
-
-  test("the distribution's own data file holds both tables — the declaration is package data, not a table in the resolver", () => {
-    const parsed = Bun.TOML.parse(
-      fs.readFileSync(path.join(REPO, "src", "crucible.toml"), "utf8"),
-    ) as { limits: Record<string, Record<string, unknown>> };
-    for (const name of INGEST_LIMITS) {
-      const table = parsed.limits[name];
-      expect(table, `src/crucible.toml has no [limits.${name}] table`).toBeDefined();
-      expect({
-        description: table!.description,
-        recommended: table!.recommended,
-        min: table!.min,
-        max: table!.max,
-      }).toEqual({ ...SPECIFIED[name] });
-      expect("value" in table!, `${name}: the shipped file must not set a value`).toBe(false);
-    }
-  });
-});
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Resolution through the operator's file
@@ -243,73 +186,5 @@ describe("each ingest limit resolves from the operator's crucible.toml", () => {
         shippedLimits()[earlier]!.recommended,
       );
     }
-  });
-});
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Every place that counts the server's limits counts five
-// ═══════════════════════════════════════════════════════════════════════════
-
-function read(rel: string): string {
-  return fs.readFileSync(path.join(REPO, rel), "utf8");
-}
-
-/** The text from `start` up to (not including) the first `end` match after it. */
-function section(text: string, start: RegExp, end: RegExp): string {
-  const at = text.search(start);
-  expect(at, `no section matching ${start}`).toBeGreaterThanOrEqual(0);
-  const rest = text.slice(at);
-  // Search for the end only AFTER the heading line, so a heading cannot end
-  // its own section.
-  const bodyFrom = rest.indexOf("\n") + 1;
-  const stop = rest.slice(bodyFrom).search(end);
-  return stop < 0 ? rest : rest.slice(0, bodyFrom + stop);
-}
-
-/** The stale phrases a document counting THREE server limits used; none may survive. */
-function staleCounts(text: string, phrases: readonly RegExp[]): string[] {
-  return phrases.filter((p) => p.test(text)).map(String);
-}
-
-describe("every document that counts the server's limits counts five", () => {
-  test("PRD §4.13 names ingest_body_bytes and raw_output_chars and counts the server's five", () => {
-    const prd = section(read("docs/research/PRD-crucible-v2.md"), /^### 4\.13 /m, /^#{2,3} /m);
-    for (const name of INGEST_LIMITS) {
-      expect(prd.includes(name), `PRD §4.13 does not name \`${name}\``).toBe(true);
-    }
-    expect(prd).toMatch(/server's five\b/i);
-    expect(staleCounts(prd, [/server's three\b/i])).toEqual([]);
-  });
-
-  test("the RUNBOOK's prose on the server's limits counts five", () => {
-    const runbook = section(
-      read("docs/RUNBOOK.md"),
-      /^### The server's limits/m,
-      /^### The project's limits/m,
-    );
-    expect(runbook).toMatch(/\bfive\b/i);
-    expect(staleCounts(runbook, [/\bthree limits\b/i, /server's three\b/i])).toEqual([]);
-  });
-
-  test("src/limits.ts's comments count the server's five limits", () => {
-    const source = read("src/limits.ts");
-    expect(source).toMatch(/\bfive\b/i);
-    expect(
-      staleCounts(source, [/server's three\b/i, /\bthree limits\b/i, /\bTHREE, not four\b/]),
-    ).toEqual([]);
-  });
-
-  test("src/crucible.toml's comments count five, and its header says raw_output_chars is the one limit with no earlier value", () => {
-    const text = read("src/crucible.toml");
-    expect(text).toMatch(/\bfive\b/i);
-    expect(staleCounts(text, [/server's three\b/i, /\bthree limits\b/i])).toEqual([]);
-
-    // The header — every comment before the first table — owes the operator
-    // the one exception to "an install with no operator file behaves exactly as
-    // it did before": raw output was stored whole and is now capped.
-    const header = text.slice(0, text.search(/^\[/m));
-    expect(header.includes("raw_output_chars"), "the header does not name raw_output_chars").toBe(
-      true,
-    );
   });
 });

@@ -21,11 +21,10 @@ the field being added rides in the same payload as `context`, built by the
 same composer that assembles `gate`, so the tests pinning the untouched parts
 are what make "additive" a measured claim rather than an intention.
 
-No board here: the flag surface is each client's printed help, and the wire is
-taken at the transport seam. The end-to-end retirement at insert, which no
-mock can hold, is the live-board module
-`test_gate_names_the_release_it_gates`. Integration: the help drives and the
-proxied gate run start processes.
+No real board here: every client's gate verbs are driven as subprocesses
+against a recording board double, and the wire detail is taken at the
+transport seam. The end-to-end retirement at insert, which no mock can hold,
+is the live-board module `test_gate_names_the_release_it_gates`.
 
 Invocation:
     python3 -m unittest tests.client.integration.test_gate_names_the_release_it_gates_without_a_board
@@ -45,33 +44,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.client import TEST_INSTALL_CLIENTS
 from tests.client.client_fleet_envelope_census_helpers import (
     declare_and_require_board,
 )
+from tests.client.fleet_client_table import client_files
+from tests.client.live_run_harness import RecordingBoard
 
-CLIENTS_DIR = TEST_INSTALL_CLIENTS
-
-CLIENT_FILES = {
-    "bun": CLIENTS_DIR / "bun-crucible.py",
-    "rust": CLIENTS_DIR / "rust-crucible.py",
-    "mvn": CLIENTS_DIR / "mvn-crucible.py",
-    "python": CLIENTS_DIR / "python-crucible.py",
-    "arduino": CLIENTS_DIR / "arduino-crucible.py",
-}
+#: Every client stack -> its script, from the fleet's one client table.
+CLIENT_FILES = client_files()
 CLIENTS = tuple(CLIENT_FILES)
-
-# The criterion asserts the flag PER CLIENT *and* asserts the count of clients
-# it drove. A loop over a collection is satisfied by a collection of one, and
-# a fleet-wide claim proven on one client is the exact defect this constant
-# exists to prevent.
-EXPECTED_CLIENT_COUNT = 5
-
-# The two verbs that gain the flag, each paired with a flag it ALREADY
-# declares in all five clients. The existing flag is the non-vacuity anchor:
-# a `--help` drive that failed to run at all would report the NEW flag missing
-# for a harness reason, and would look identical to the defect under test.
-GATE_VERBS = {"gate-run": "--intent", "gate-report": "--outcome"}
 
 RELEASE_FLAG = "--release"
 GATES_PATH = "/api/v2/gates"
@@ -86,11 +67,6 @@ UNRECOGNISED_LABEL = "9.9.9-rc.1"
 # an ambient orchestrator session can never colour a payload asserted on here.
 ENV_KEYS = ("WORKFLOW_WAVE", "WORKFLOW_ROLE", "WORKFLOW_CYCLE_ID",
             "WORKFLOW_CYCLE", "CRUCIBLE_AGENT_ID", "CRUCIBLE_PROJECT_KEY")
-
-# Nothing listens on port 1 without root — the fleet's own help-drive idiom.
-# `--help` never reaches the wire, but a drive that somehow did must refuse
-# instantly rather than touch a live board.
-_UNREACHABLE_CRUCIBLE_URL = "http://127.0.0.1:1"
 
 
 def _load_client(name, module_name):
@@ -120,88 +96,73 @@ def _run_main(module, argv):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# §S1 — the flag surface, in every client that ships the verbs
+# §S1 — every client's gate verbs send the release they gate
 # ═══════════════════════════════════════════════════════════════════════════
 
-_PROJECT_DIR = None
-_HELP_CACHE = {}
 
+class EveryClientsGateVerbsSendTheReleaseTest(unittest.TestCase):
+    """§S1 — `gate-run` and `gate-report --release <label>`, run as a real
+    subprocess of EACH client against a recording board double, post the label
+    as the gate event's top-level `version`. Each client hand-rolls its own
+    gate subparser block, so "the fleet sends the release" is one fact per
+    client and any one of them can be forgotten silently."""
 
-def setUpModule():
-    global _PROJECT_DIR
-    _PROJECT_DIR = tempfile.mkdtemp(prefix="gate-release-surface-")
-    (Path(_PROJECT_DIR) / ".env").write_text(
-        "CRUCIBLE_PROJECT_KEY=gate-release-surface-key\n"
-        "CRUCIBLE_PROJECT_NAME=gate-release-surface-project\n")
-    # CR-CRU-139 §S2 — the board is DECLARED in the project file the help
-    # drives run against, never exported. A `--help` never reaches the wire;
-    # one that somehow did refuses instantly instead of touching a live board.
-    declare_and_require_board(_PROJECT_DIR, _UNREACHABLE_CRUCIBLE_URL,
-                              "a help drive")
+    AGENT = "gate-release-fleet-agent"
 
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="gate-release-fleet-")
+        self.addCleanup(shutil.rmtree, self.tmpdir, True)
+        self.board = RecordingBoard()
+        self.addCleanup(self.board.close)
+        (Path(self.tmpdir) / ".env").write_text(
+            "CRUCIBLE_PROJECT_KEY=gate-release-fleet-key\n"
+            "CRUCIBLE_PROJECT_NAME=gate-release-fleet-project\n")
+        self.fake_bin_dir = Path(self.tmpdir) / "bin"
+        self.fake_bin_dir.mkdir()
+        fake = self.fake_bin_dir / "no-mistakes"
+        fake.write_text(f"#!{sys.executable}\n" + _FAKE_NO_MISTAKES_BODY)
+        fake.chmod(fake.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
 
-def tearDownModule():
-    if _PROJECT_DIR:
-        shutil.rmtree(_PROJECT_DIR, ignore_errors=True)
-
-
-def _drive_gate_help(client, verb):
-    """A genuine subprocess dispatch of a real client script's own
-    `<verb> --help`, cached per (client, verb) for this process."""
-    if (client, verb) not in _HELP_CACHE:
+    def _drive(self, client, argv):
+        script = CLIENT_FILES[client]
+        declare_and_require_board(self.tmpdir, self.board.url, Path(script).name)
         env = {k: v for k, v in os.environ.items() if k not in ENV_KEYS}
-        _HELP_CACHE[(client, verb)] = subprocess.run(
-            [sys.executable, str(CLIENT_FILES[client]), verb, "--help"],
-            cwd=_PROJECT_DIR, env=env, capture_output=True, text=True,
-            timeout=60)
-    return _HELP_CACHE[(client, verb)]
+        env["PATH"] = str(self.fake_bin_dir) + os.pathsep + env.get("PATH", "")
+        return subprocess.run(
+            [sys.executable, str(script)] + argv + [
+                "--agent", self.AGENT, "--project-dir", self.tmpdir,
+                RELEASE_FLAG, RELEASE_LABEL],
+            cwd=self.tmpdir, env=env, capture_output=True, text=True,
+            timeout=120)
 
+    def _assert_every_client_sends_the_release(self, argv):
+        self.assertTrue(CLIENTS, "the fleet table names no client")
+        for client in CLIENTS:
+            with self.subTest(client=client, verb=argv[0]):
+                before = len(self.board.posts())
 
-class FleetGateReleaseFlagSurfaceTest(unittest.TestCase):
-    """§S1 — both gate verbs LIST `--release`, in all five clients, proven by
-    driving each client's own printed help as a real subprocess.
+                run = self._drive(client, argv)
 
-    Each client hand-rolls its own gate subparser block, so "the fleet has the
-    flag" is five separate facts and any one of them can be forgotten
-    silently. The printed help is the only surface that answers per client
-    without the test re-deriving how that client builds its parser."""
+                self.assertEqual(
+                    run.returncode, 0,
+                    f"{client}: `{argv[0]} {RELEASE_FLAG}` must succeed; "
+                    f"stdout={run.stdout.strip()[:600]!r} "
+                    f"stderr={run.stderr.strip()[:600]!r}")
+                gates = [body for path, body in self.board.posts()[before:]
+                         if path == GATES_PATH]
+                self.assertEqual(
+                    [body.get("version") for body in gates], [RELEASE_LABEL],
+                    f"{client}: exactly one gate POST, carrying the declared "
+                    f"release as its top-level `version`; got {gates!r}")
 
-    def _assert_help_lists_the_release_flag(self, verb):
-        anchor = GATE_VERBS[verb]
-        surfaces = {client: _drive_gate_help(client, verb) for client in CLIENTS}
+    def test_every_clients_gate_report_sends_the_release_it_gates(self):
+        self._assert_every_client_sends_the_release(
+            ["gate-report", "--outcome", "passed", "--commit", "abc1234",
+             "--steps", "review:passed,test:passed"])
 
-        # Non-vacuity FIRST — the anchor flag is declared TODAY by every
-        # client, so its presence proves the help was really printed and read.
-        unprinted = {c: (r.returncode, r.stderr.strip()[:200])
-                     for c, r in surfaces.items() if anchor not in r.stdout}
-        self.assertEqual(
-            unprinted, {},
-            f"every client must print its own `{verb} --help` carrying the "
-            f"already-declared {anchor}; these did not: {unprinted!r}")
-
-        missing = sorted(c for c, r in surfaces.items()
-                         if RELEASE_FLAG not in r.stdout)
-        self.assertEqual(
-            missing, [],
-            f"`{verb}` must declare {RELEASE_FLAG} in EVERY client — a gate "
-            f"that cannot name its release can never be retired by one; "
-            f"missing from: {missing!r}")
-
-        # The count is asserted on the surfaces DRIVEN, not on the declaring
-        # dict: `len(CLIENT_FILES)` compares two constants of this same file
-        # and can only disagree with the line below after someone has already
-        # broken it — the driven count catches that case and answers the
-        # criterion ("the count of clients driven is itself asserted") too.
-        self.assertEqual(
-            len(surfaces), EXPECTED_CLIENT_COUNT,
-            f"the count of clients driven is itself asserted: drove "
-            f"{sorted(surfaces)!r}")
-
-    def test_every_client_lists_release_in_its_gate_run_help(self):
-        self._assert_help_lists_the_release_flag("gate-run")
-
-    def test_every_client_lists_release_in_its_gate_report_help(self):
-        self._assert_help_lists_the_release_flag("gate-report")
+    def test_every_clients_gate_run_seals_with_the_release_it_gates(self):
+        self._assert_every_client_sends_the_release(
+            ["gate-run", "--intent", "ship the release"])
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -413,41 +374,6 @@ class TodaysGatePayloadSurvivesTest(_GateWireTestBase):
             f"an empty context is OMITTED, never sent as an empty object — "
             f"the same absent-key rule the release itself follows; got "
             f"{without_env!r}")
-
-    def test_the_gate_object_keeps_its_shape(self):
-        payload = self.the_one_gate_payload(self.report_argv())
-
-        self.assertEqual(
-            payload.get("gate"),
-            {"intent": "passed gate", "outcome": "passed",
-             "steps": [{"name": "review", "status": "passed"},
-                       {"name": "test", "status": "passed"}],
-             "push": {"commit": "abc1234"}},
-            f"the gate object is composed exactly as it is today — intent, "
-            f"outcome, steps and push, and nothing else: the release is a "
-            f"sibling of this object, so no key of it may move or appear; "
-            f"got {payload.get('gate')!r}")
-        self.assertEqual(
-            payload.get("agentId"), self.AGENT,
-            f"the identity the gate is posted under is untouched; got {payload!r}")
-        self.assertEqual(
-            payload.get("projectKey"), self.PROJECT_KEY,
-            f"the project the gate is posted to is untouched; got {payload!r}")
-
-    def test_gate_report_still_raises_its_prefer_gate_run_discouragement(self):
-        code, out, err, payloads = self.drive(self.report_argv())
-
-        self.assertEqual((code, len(payloads)), (0, 1),
-                         f"the ordinary report path still posts and succeeds; "
-                         f"stderr={err.strip()[:400]!r}")
-        self.assertIn(
-            "prefer-gate-run", err,
-            f"the discouragement is a property of USING this verb at all, and "
-            f"is unaffected by any flag it gained; stderr={err!r}")
-        self.assertIn(
-            "prefer-gate-run", out,
-            f"the same warning rides the machine envelope, not stderr alone; "
-            f"stdout={out!r}")
 
 
 

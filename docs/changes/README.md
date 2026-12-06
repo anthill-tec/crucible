@@ -195,7 +195,18 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-263](CR-CRU-263-ci-runs-the-suites-hermetically-behind-a-tripwire.md) | CI runs the suites hermetically behind a tripwire | fix | COMPLETED | 262, 264 | 8 (0.4.0) |
 | [CR-CRU-264](CR-CRU-264-a-bun-route-test-reaches-the-board-in-process.md) | a bun route test reaches the board in process | fix | COMPLETED | 262 | 8 (0.4.0) |
 | [CR-CRU-265](CR-CRU-265-a-test-run-refuses-a-path-that-does-not-exist.md) | a test run refuses a path that does not exist | fix | COMPLETED | — | 8 (0.4.0) |
-| [CR-CRU-255](CR-CRU-255-a-gate-whose-only-run-fails-answers-not-ok.md) | a gate whose only run fails answers not ok | fix | PENDING | — | 9 (0.5.0) |
+| [CR-CRU-255](CR-CRU-255-a-gate-whose-only-run-fails-answers-not-ok.md) | a gate whose only run fails answers not ok | fix | COMPLETED | — | 9 (0.5.0) |
+| [CR-CRU-258](CR-CRU-258-a-gate-drive-never-stalls-on-the-tools-own-output.md) | a gate drive never stalls on the tool's own output | fix | COMPLETED | — | 9 (0.5.0) |
+| [CR-CRU-266](CR-CRU-266-the-source-package-ships-only-what-builds-the-wheel.md) | the source package ships only what builds the wheel | maintenance | COMPLETED | — | 9 (0.5.0) |
+| [CR-CRU-267](CR-CRU-267-a-rust-tier-verb-runs-the-tests-its-kind-names.md) | a rust tier verb runs the tests its kind names | maintenance | COMPLETED | — | 9 (0.5.0) |
+| [CR-CRU-268](CR-CRU-268-a-maven-tier-verb-runs-the-tests-its-plugin-names.md) | a maven tier verb runs the tests its plugin names | maintenance | COMPLETED | 267 | 9 (0.5.0) |
+| [CR-CRU-269](CR-CRU-269-an-arduino-tier-verb-runs-host-or-target-tests-by-its-tier.md) | an arduino tier verb runs host or target tests by its tier | maintenance | COMPLETED | 267 | 9 (0.5.0) |
+| [CR-CRU-270](CR-CRU-270-a-run-can-be-hermetic-behind-a-tripwire.md) | a run can be hermetic, behind a tripwire | feature | COMPLETED | 267, 268, 269, 274 | 9 (0.5.0) |
+| [CR-CRU-271](CR-CRU-271-the-testpypi-version-check-derives-the-version-it-checks.md) | the TestPyPI version check derives the version it checks | maintenance | COMPLETED | 266 | 9 (0.5.0) |
+| [CR-CRU-272](CR-CRU-272-the-board-ui-and-clients-take-their-intervals-as-settings.md) | the board UI and the clients take their intervals as settings | maintenance | COMPLETED | — | 9 (0.5.0) |
+| [CR-CRU-273](CR-CRU-273-time-ordered-reads-break-ties-by-insertion-order.md) | time-ordered reads break ties by insertion order | bugfix | COMPLETED | — | 9 (0.5.0) |
+| [CR-CRU-274](CR-CRU-274-the-local-gate-checks-the-unit-tiers-as-ci-does.md) | the local gate checks the unit tiers as CI does | maintenance | COMPLETED | — | 9 (0.5.0) |
+| [CR-CRU-275](CR-CRU-275-a-multi-track-projects-waves-always-show-their-track.md) | a multi-track project's waves always show their track | feature | COMPLETED | — | 9 (0.5.0) |
 | [CR-CRU-200](CR-CRU-200-an-open-run-takes-its-test-stream-and-shows-it-live.md) | an open run takes its test stream and shows it live | feature | COMPLETED | 152, 206 | 8 (0.4.0) |
 | [CR-CRU-201](CR-CRU-201-a-bun-project-streams-its-tests-declared-in-one-table.md) | a bun project streams its tests, declared in one table per script | feature | COMPLETED | 200 | 8 (0.4.0) |
 | [CR-CRU-202](CR-CRU-202-a-rust-run-streams-its-tests-through-nextest.md) | a rust run streams its tests through nextest | feature | COMPLETED | 200 | 8 (0.4.0) |
@@ -216,7 +227,38 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-212](CR-CRU-212-every-clients-regression-runs-the-whole-suite-without-coverage-unless-asked.md) | every client's regression runs the whole suite without coverage unless asked | feature | COMPLETED | — | 8 (0.4.0) |
 | [CR-CRU-204](CR-CRU-204-the-bun-and-python-clients-send-their-reports.md) | the bun and python clients send their runners' reports and parse nothing | feature | COMPLETED | 152, 207, 208 | 8 (0.4.0) |
 | [CR-CRU-206](CR-CRU-206-the-maven-rust-and-arduino-clients-send-their-reports.md) | the maven, rust and arduino clients send their runners' reports and parse nothing | feature | COMPLETED | 204, 208 | 8 (0.4.0) |
-| [CR-CRU-209](CR-CRU-209-repeated-runs-on-the-active-cycle-fold-into-one-chip.md) | repeated runs on the active cycle fold into one chip | fix | PENDING | — | 9 (0.5.0) |
+| [CR-CRU-209](CR-CRU-209-repeated-runs-on-the-active-cycle-fold-into-one-chip.md) | repeated runs on the active cycle fold into one chip | fix | COMPLETED | — | 9 (0.5.0) |
+| [CR-CRU-241](CR-CRU-241-pytest-path-lives-once-in-the-run-module.md) | the python client's pytest path lives once in the shared run module | maintenance | COMPLETED | 196 | 9 (0.5.0) |
+| [CR-CRU-242](CR-CRU-242-an-eda-project-runs-a-pytest-tier-and-files-it.md) | an EDA project runs a pytest tier and files it | feature | COMPLETED | 241 | 9 (0.5.0) |
+| [CR-CRU-243](CR-CRU-243-the-fleet-installs-declares-and-counts-the-eda-client.md) | the fleet installs, declares and counts the eda client | feature | COMPLETED | 242 | 9 (0.5.0) |
+| [CR-CRU-244](CR-CRU-244-an-eda-gate-script-reports-each-check-through-crucible-gate.md) | the crucible-gate package ships with the fleet | feature | COMPLETED | 243 | 9 (0.5.0) |
+| [CR-CRU-276](CR-CRU-276-the-eda-client-runs-declared-gate-scripts.md) | the eda client runs declared gate scripts | feature | COMPLETED | 244 | 9 (0.5.0) |
+| [CR-CRU-245](CR-CRU-245-an-eda-projects-skidl-erc-is-its-check.md) | an EDA project's SKiDL ERC is its check, and a failing ERC reaches the board | feature | COMPLETED | 243 | 9 (0.5.0) |
+| [CR-CRU-246](CR-CRU-246-an-eda-perfboard-layout-is-captured-once-and-gated-from-its-results.md) | an EDA project's Perfboard Studio layout is captured once into committed results | feature | COMPLETED | 276 | 9 (0.5.0) |
+| [CR-CRU-277](CR-CRU-277-an-eda-perfboard-layout-is-gated-from-its-committed-results.md) | an EDA project's Perfboard Studio layout is gated from its committed results | feature | COMPLETED | 246 | 9 (0.5.0) |
+| [CR-CRU-278](CR-CRU-278-an-eda-project-declares-its-capabilities-and-each-tools-settings.md) | an EDA project declares its capabilities and each tool's settings | feature | COMPLETED | 245, 277 | 9 (0.5.0) |
+| [CR-CRU-248](CR-CRU-248-an-eda-projects-kicad-drc-runs-through-drc.md) | an EDA project's KiCad DRC and ERC run through drc and reach the board | feature | COMPLETED | 245, 278 | 9 (0.5.0) |
+| [CR-CRU-279](CR-CRU-279-an-eda-tools-declared-environment-survives-hermetic-runs.md) | an EDA tool's runs get the environment its tool table declares | feature | COMPLETED | 278, 248 | 9 (0.5.0) |
+| [CR-CRU-280](CR-CRU-280-a-perfboard-layout-is-checked-against-its-current-netlist.md) | a Perfboard layout is checked against its current netlist | feature | COMPLETED | 278, 279 | 9 (0.5.0) |
+| [CR-CRU-281](CR-CRU-281-an-eda-capture-and-run-record-their-tool-versions.md) | an EDA capture and run record their tool versions | feature | COMPLETED | 278, 280 | 9 (0.5.0) |
+| [CR-CRU-283](CR-CRU-283-a-perfboard-capture-compares-the-components-a-netlist-names.md) | a Perfboard capture compares the components a netlist names, and a stale gate wheel is named as such | feature | COMPLETED | 280, 281 | 9 (0.5.0) |
+| [CR-CRU-247](CR-CRU-247-every-fleet-census-names-every-client.md) | every fleet census names every client, or says why it does not | maintenance | COMPLETED | 243, 244, 245, 248 | 9 (0.5.0) |
+| [CR-CRU-282](CR-CRU-282-a-second-cr-is-refused-while-one-is-open-on-its-track.md) | a second CR is refused while one is open on its lane | feature | COMPLETED | — | 9 (0.5.0) |
+| [CR-CRU-249](CR-CRU-249-an-eda-projects-ngspice-decks-run-as-integration-entries-against-declared-bounds.md) | an EDA project's ngspice decks run as integration entries against declared bounds | feature | COMPLETED | 278, 279, 248 | 9 (0.5.0) |
+| [CR-CRU-284](CR-CRU-284-a-wave-box-draws-as-many-crs-as-it-has-room-for.md) | a wave box draws as many CRs as it has room for, in every lane | patch | COMPLETED | 085, 096 | 9 (0.5.0) |
+| [CR-CRU-285](CR-CRU-285-the-go-clients-coverage-help-says-coverage-is-opt-in.md) | the go client's coverage help says coverage is opt-in, like every other client's | fix | COMPLETED | 247 | 9 (0.5.0) |
+| [CR-CRU-286](CR-CRU-286-the-go-and-eda-clients-project-meta-help-says-the-map-is-openly-readable.md) | the go and eda clients' project-meta help says the map is openly readable | fix | COMPLETED | 247 | 9 (0.5.0) |
+| [CR-CRU-287](CR-CRU-287-the-behaviour-the-deleted-fleet-censuses-described-is-proven-by-running-it.md) | the behaviour the deleted fleet censuses described is proven by running it | test + fix | COMPLETED | 247, 286 | 9 (0.5.0) |
+| [CR-CRU-288](CR-CRU-288-the-plan-guard-and-next-agree-on-a-crs-lane.md) | the plan guard and `next` agree on a CR's lane | feature | COMPLETED | 282 | 9 (0.5.0) |
+| [CR-CRU-289](CR-CRU-289-a-gate-refused-before-its-suites-ran-records-what-refused-it.md) | a gate refused before its suites ran records nothing | fix | COMPLETED | — | 9 (0.5.0) |
+| [CR-CRU-290](CR-CRU-290-every-ui-suite-waits-for-the-boards-reads-before-it-asserts.md) | every UI suite waits for the board's reads before it asserts | fix | COMPLETED | 285 | 9 (0.5.0) |
+| [CR-CRU-291](CR-CRU-291-an-eda-run-leaves-no-agent-row-it-created.md) | an eda run leaves no agent row it created | fix | COMPLETED | 287 | 9 (0.5.0) |
+| [CR-CRU-292](CR-CRU-292-a-pre-merge-gate-can-be-scoped-to-the-suites-a-change-affects.md) | a pre-merge gate can be scoped to the suites a change affects | feature | COMPLETED | — | 9 (0.5.0) |
+| [CR-CRU-293](CR-CRU-293-a-scoped-gate-narrows-by-the-stacks-own-dependency-graph.md) | a scoped gate narrows by the stack's own dependency graph | feature | COMPLETED | 292 | 9 (0.5.0) |
+| [CR-CRU-294](CR-CRU-294-an-orchestrator-stays-registered-and-closes-its-own-cr.md) | an orchestrator stays registered and closes its own CR | fix | COMPLETED | — | 9 (0.5.0) |
+| [CR-CRU-295](CR-CRU-295-every-verb-of-every-client-answers-in-an-envelope.md) | every verb of every client answers in an envelope | patch | COMPLETED | 030, 064 | 9 (0.5.0) |
+| [CR-CRU-296](CR-CRU-296-a-scoped-gate-says-why-it-ran-in-full-and-which-tiers-it-ran.md) | a scoped gate says why it ran in full and which tiers it ran | patch | COMPLETED | 292, 111 | 9 (0.5.0) |
+| [CR-CRU-297](CR-CRU-297-each-clients-gate-help-names-the-stages-it-runs.md) | each client's gate help names the stages it runs | patch | COMPLETED | 274, 292 | 9 (0.5.0) |
 
 ## Deferred — post-0.2.0
 

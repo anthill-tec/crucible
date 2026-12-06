@@ -14,30 +14,48 @@ Java sibling of rust-crucible.py. Tool-specific (Maven / Surefire / Failsafe /
 JUnit-XML / JaCoCo), NOT project-specific — the project path + maven dir are
 parameterizable, nothing is hardcoded.
 
-The four test tiers (the differentiation this script encodes):
-  unit        Targeted surefire run of ONE class/method — the RED/GREEN cycle
-              level. `mvn clean test -Dtest=<pattern>`. No coverage.
-  module      A whole module's surefire suite (reactor `-pl <module> [-am]`),
-              or the single-module service's full unit suite. `mvn clean test`.
-              No coverage.
-  e2e         Failsafe integration tests (`*IT.java` / @QuarkusIntegrationTest),
-              optionally `-Dnative`. `mvn clean verify` (or `failsafe:integration-
-              test` against a prebuilt package). No coverage.
+The test tiers (the differentiation this script encodes). A `pom.xml` profile
+whose id is the tier takes its verb over: `mvn clean test -P<tier>` for unit
+and module, `mvn clean verify -P<tier>` for the rest, filing every surefire
+and failsafe report the run wrote. None takes coverage.
+  unit        Surefire's tests — the RED/GREEN cycle level. `mvn clean test`,
+              with `-Dtest=<pattern>` only under --test.
+  module      One reactor module's surefire suite, `mvn clean test -pl
+              <module> [-am]`. With neither --module nor a declared `module`
+              profile it refuses (tier-run-undeclared).
+  integration Failsafe's integration tests alone: `mvn clean verify
+              -Dtest='!*' -Dsurefire.failIfNoSpecifiedTests=false`, filing only
+              failsafe's reports.
+  e2e, bdd    Declared-only: the tier's profile runs, `mvn clean verify
+              -P<tier>`, and with none the verb refuses (tier-run-undeclared).
+              `e2e --failsafe-only` runs `failsafe:integration-test
+              failsafe:verify -Pe2e` against a prebuilt package, filing only
+              the failsafe reports that run wrote.
   regression  Full reactor suite, coverage-free unless --coverage adds JaCoCo.
               `mvn clean verify` → surefire + failsafe reports (+ jacoco.csv
               with --coverage) sent to /api/v2/runs for the board to decode.
               pre-merge-gate always runs it with coverage.
 
+On unit, module, integration, e2e and bdd, `--profile` is refused before maven
+runs on a tier with a declared profile, and for an id that no pom.xml under
+the maven dir and no ~/.m2/settings.xml declares. A selection that ran no test
+is refused (tier-selection-empty) after maven exits, and nothing is filed.
+
 Subcommands:
   register, unregister  Agent lifecycle (heartbeat / remove).
-  unit                  mvn clean test -Dtest=<pattern> [-pl m]. Surefire ingest.
-                        Compile-fail → mvn test-compile → /api/v2/runs/compile.
-  module                mvn clean test [-pl <module> [-am]]. Surefire ingest.
+  unit                  mvn clean test [-Dtest=<pattern>] [-pl m]. Surefire
+                        ingest. Compile-fail → mvn test-compile →
+                        /api/v2/runs/compile.
+  module                mvn clean test -pl <module> [-am]. Surefire ingest.
+  integration           mvn clean verify -Dtest='!*'
+                        -Dsurefire.failIfNoSpecifiedTests=false. Failsafe ingest.
   compile               mvn clean test-compile [-pl m]. Ingest output to
                         /api/v2/runs/compile (RED-as-compile-fail path).
-  e2e                   mvn clean verify [-Dnative] [-pl m]  (or, with
-                        --failsafe-only, mvn failsafe:integration-test). Ingests
-                        failsafe (and surefire) results. No coverage. Optional docker.
+  e2e                   The declared `e2e` profile: mvn clean verify -Pe2e
+                        [-Dnative] [-pl m] (or, with --failsafe-only, mvn
+                        failsafe:integration-test failsafe:verify -Pe2e).
+                        Ingests failsafe and surefire results. Optional docker.
+  bdd                   The declared `bdd` profile: mvn clean verify -Pbdd.
   regression            mvn clean verify (whole reactor) → surefire + failsafe
                         (+ jacoco coverage only with --coverage) →
                         /api/v2/runs.
@@ -45,7 +63,10 @@ Subcommands:
                         maven (when the caller already ran mvn). Compile fallback.
   docker-up/docker-down docker compose up -d --wait / down -v (compose + services
                         from flags / env / .env; nothing hardcoded).
-  pre-merge-gate        docker-up → regression → docker-down (always). One-shot.
+  pre-merge-gate        fail-fast lint → unit-check → docker-up → regression, plus
+                        each of the declared suites it does not run, as a run of
+                        its own → docker-down (always, once docker-up has run).
+                        One-shot.
 
 Project + Crucible endpoint:
   Reads CRUCIBLE_PROJECT_KEY (a UUID) from <project-dir>/.env.
@@ -72,7 +93,7 @@ Examples:
   # Compile-only (ingest RED compile failure)
   mvn-crucible.py compile --module runtime --agent CR-SU-8-C1-RED
 
-  # E2E (failsafe / @QuarkusIntegrationTest, JVM)
+  # E2E (the pom.xml's `e2e` profile: failsafe / @QuarkusIntegrationTest, JVM)
   mvn-crucible.py e2e --agent CR-ES-12-VERIFY --system-prop api.version=1.4.2
   # E2E native (package already built): just run failsafe
   mvn-crucible.py e2e --failsafe-only --native --agent CR-ES-12-VERIFY
@@ -82,7 +103,7 @@ Examples:
 
   # Override maven dir (monorepo backend) / project
   mvn-crucible.py unit --maven-dir backend --test FooTest --agent X
-  MVN_CRUCIBLE_PROJECT_DIR=/path/to/repo mvn-crucible.py module --agent X
+  MVN_CRUCIBLE_PROJECT_DIR=/path/to/repo mvn-crucible.py module --module runtime --agent X
 """
 
 # pi-lens-ignore: I001 — pi-lens lints with its own ruff configuration, which sets no target version, so ruff files `tomllib` as third-party whatever the declared floor
@@ -191,7 +212,7 @@ def _common_mvn_flags(args):
     Maven's own pipe detection in `_run_logged`. Placed on the SHARED flags
     rather than at the two narrated call sites because the console-text readers
     it also reaches are provably indifferent to it: the compile-output path
-    (`_compile_fallback`, `cmd_compile`, `cmd_check` → `_ingest_compile`) keys
+    (`_compile_fallback`, `cmd_compile`, `cmd_check` → `_file_compile`) keys
     on `[ERROR]` prefixes, which batch mode preserves verbatim, and the only
     other `stdout.splitlines()` reader (`_docker_clean_check`) parses
     `docker ps`, not Maven. Measured inert on the report-file side.
@@ -202,6 +223,13 @@ def _common_mvn_flags(args):
         flags += ["-pl", module]
         if getattr(args, "also_make", False):
             flags += ["-am"]
+    # A scoped gate's suite run: the modules its change reaches (those it
+    # placed and every module depending on them), and every module they
+    # depend on, so the reactor builds offline and never against a stale
+    # published copy.
+    narrowed = getattr(args, "narrowed_modules", None)
+    if narrowed:
+        flags += ["-pl", ",".join(narrowed), "-am"]
     if getattr(args, "update_snapshots", False):
         flags += ["-U"]
     if getattr(args, "native", False):
@@ -251,9 +279,13 @@ def _post(path, payload):
     return _request("POST", path, payload)
 
 
-def _get(path, timeout=10):
+def _get(path, timeout=None):
     # §S1 — the read path (status/plans) is bounded by a SHORT hook-safe timeout
     # so an unreachable/slow server can't hang a session-start hook forever.
+    # The bound is the `read_timeout_seconds` setting, read at each call; an
+    # explicit `timeout` wins.
+    if timeout is None:
+        timeout = _axi().SETTINGS.read_timeout_seconds
     return _request("GET", path, timeout=timeout)
 
 
@@ -473,13 +505,15 @@ def _xml_total_for(maven_dir, module, kinds, reports_dir):
     return _xml_total
 
 
-def _run_logged(cmd, cwd, env, log_path, narrator=None):
+def _run_logged(cmd, cwd, env, log_path, narrator=None, capture=False):
     """Run `cmd` on the shared run path (`run_streamed`): the combined output
     streams live to stderr and `log_path` while maven works, the optional
     `narrator` observes every line, and the returned capture stays
     byte-identical to a capture-after-exit (lets an agent read a long mvn run
-    back from a file instead of re-running it)."""
-    return _axi().run_streamed(cmd, cwd, env, log_path, narrator)
+    back from a file instead of re-running it). `capture` tees and captures
+    the console even with neither a log nor a narrator."""
+    return _axi().run_streamed(cmd, cwd, env, log_path, narrator,
+                               capture=capture)
 
 
 # --------------------------------------------------------------------------- #
@@ -556,8 +590,12 @@ def _ran_nothing(result, dirs):
     """Whether the runner exited non-zero while the reports in `dirs` hold no
     results — the shared `ran_nothing` over every `TEST-*.xml` the run wrote.
     `dirs` holding no report at all is the compile fallback's case, not this."""
-    reports = sorted(path for d in dirs
-                     for path in glob.glob(os.path.join(d, "TEST-*.xml")))
+    return _reports_ran_nothing(result, sorted(
+        path for d in dirs for path in glob.glob(os.path.join(d, "TEST-*.xml"))))
+
+
+def _reports_ran_nothing(result, reports):
+    """`_ran_nothing` over the report paths `reports` themselves."""
     return bool(reports) and _axi().ran_nothing(
         result.returncode, _axi().junit_testcase_count(reports))
 
@@ -620,12 +658,13 @@ def _run_read_dirs(maven_dir, module, kinds, reports_dir):
     return dirs
 
 
-def _claim_pinned_reports(maven_dir, module, kinds, reports_dir):
+def _claim_pinned_reports(maven_dir, module, kinds, reports_dir, since=None):
     """A POM that pins surefire's/failsafe's own `reportsDirectory` in its
     plugin configuration overrides the `-D` location, so Maven wrote to its
     `target/<kind>-reports` instead. When the run's own directory holds no
     TEST-*.xml after the run but those dirs do, move them in and return one
-    warning per plugin that was overridden; nothing to do otherwise."""
+    warning per plugin that was overridden; nothing to do otherwise. With
+    `since`, only the reports written at or after it are this run's."""
     if reports_dir is None or glob.glob(os.path.join(reports_dir, "TEST-*.xml")):
         return []
     warnings = []
@@ -633,6 +672,7 @@ def _claim_pinned_reports(maven_dir, module, kinds, reports_dir):
         written = []
         for d in _report_dirs(maven_dir, module, kind):
             written += glob.glob(os.path.join(d, "TEST-*.xml"))
+        written = _fresh(written, since)
         for path in written:
             shutil.move(path, os.path.join(reports_dir, os.path.basename(path)))
         if written:
@@ -708,8 +748,18 @@ def _file_reports(project_dir, agent_id, report_paths, *, raw=None,
 
 def _ingest_compile(project_dir, agent, output, context=None, run_id=None,
                     release=None):
+    """Ingest Maven/javac build output (`_file_compile`); 0 when the board
+    took it, else 1."""
+    resp = _file_compile(project_dir, agent, output, context=context,
+                         run_id=run_id, release=release)
+    return 0 if resp.get("ok") else 1
+
+
+def _file_compile(project_dir, agent, output, context=None, run_id=None,
+                  release=None):
     """Ingest Maven/javac build output. Crucible parses `[ERROR] /path/File.java:
     [line,col] message` into structured per-file errors; raw output kept as fallback.
+    Returns the board's answer, `{}` when there was none.
     """
     err_count = output.count("[ERROR]")
     payload = {
@@ -725,7 +775,7 @@ def _ingest_compile(project_dir, agent, output, context=None, run_id=None,
     resp = _axi().post_ingest(_post, "/api/v2/runs/compile", payload, stack=_STACK,
                               release=release)
     print(f"ingest compile: ok={resp.get('ok')} error_lines={err_count}", file=sys.stderr)
-    return 0 if resp.get("ok") else 1
+    return resp or {}
 
 
 def _compile_fallback(maven_dir, project_dir, agent, common_flags, run_id=None,
@@ -735,16 +785,19 @@ def _compile_fallback(maven_dir, project_dir, agent, common_flags, run_id=None,
 
     CR-CRU-064 §S1/AC2 — returns `(rc, output)`: the captured build output is
     the ONLY cause this path has, and discarding it left the no-report
-    warning's `detail` prefix-only. Callers that need just the exit code
-    unpack and drop the second element."""
+    warning's `detail` prefix-only. A third element follows them: the cycle
+    the board answered the compile record with (`echoed_cycle_id`), which the
+    envelope states. Callers that need just the exit code unpack and drop
+    the rest."""
     base = _mvn_base(maven_dir)
     cmd = base + ["clean", "test-compile"] + common_flags
     print(f"[crucible] no reports — capturing compile: {' '.join(cmd)}",
           file=sys.stderr)
     result = subprocess.run(cmd, cwd=maven_dir, capture_output=True, text=True)
     output = (result.stdout or "") + (result.stderr or "")
-    return (_ingest_compile(project_dir, agent, output, context=context,
-                            run_id=run_id, release=release), output)
+    resp = _file_compile(project_dir, agent, output, context=context,
+                         run_id=run_id, release=release)
+    return (0 if resp.get("ok") else 1), output, _axi().echoed_cycle_id(resp)
 
 
 # --------------------------------------------------------------------------- #
@@ -758,9 +811,7 @@ _CONSOLE_CODEC = "surefire-console"
 _TARGETS_REFUSED_FIELDS = ("junit", "stream", "coverage")
 #: The frameworks other stacks declare in the same `[targets.*]` table: an
 #: entry naming one is another stack's, skipped rather than refused.
-_OTHER_STACKS_FRAMEWORKS = ("nextest", "arduino-native", "unittest", "pytest",
-                            "bun-test", "vitest", "playwright", "playwright-bdd",
-                            "go-test")
+_OTHER_STACKS_FRAMEWORKS = _axi().other_stacks_frameworks("maven")
 
 
 def _check_console_declaration(args, key):
@@ -915,10 +966,29 @@ class _RunConsole:
 # --------------------------------------------------------------------------- #
 # Test-tier commands
 # --------------------------------------------------------------------------- #
-def _run_surefire_tier(args, goal_extra, label):
-    """Shared body for `unit` and `module`: mvn clean test [...], then ingest
-    surefire. On no-reports, compile fallback. Surefire only, NEVER coverage.
-    The run's `[targets.<label>]` declaration is checked first."""
+#: The plugins whose reports a tier run reads: surefire's (`*Test`), failsafe's
+#: (`*IT`), or both; and the two `reportsDirectory` flags a failsafe run passes.
+_SUREFIRE = ("surefire",)
+_FAILSAFE = ("failsafe",)
+_BOTH_PLUGINS = ("failsafe", "surefire")
+_BOTH_PLUGINS_FLAGS = ("surefire", "failsafe")
+#: The lifecycle a tier verb hands maven: surefire's `test` phase, or the
+#: `verify` phase failsafe's own verification is bound to.
+_TEST_PHASE = ("clean", "test")
+_VERIFY_PHASE = ("clean", "verify")
+#: What an undeclared `integration` adds to `clean verify`, so surefire selects
+#: no test and failsafe runs alone.
+_SKIP_SUREFIRE = ("-Dtest=!*", "-Dsurefire.failIfNoSpecifiedTests=false")
+#: The console line surefire and failsafe fail with when a pattern selects
+#: nothing.
+_NO_TESTS_MATCHING = "No tests matching pattern"
+
+
+def _run_surefire_tier(args, goal_extra, label, kinds=None):
+    """Shared body for `unit` and `module`: `mvn clean test [...]`, then the
+    run's `kinds` reports filed under `label`: surefire's by default, or every
+    surefire and failsafe report a declared profile's run wrote. NEVER
+    coverage. The run's `[targets.<label>]` declaration is checked first."""
     _check_console_declaration(args, label)
     project_dir = _resolve_project_dir(args.project_dir)
     with _axi().gated_run(project_dir, getattr(args, "agent", None),
@@ -926,17 +996,30 @@ def _run_surefire_tier(args, goal_extra, label):
                           f"gated {label} run starting",
                           open_fn=_open_gate_identity,
                           close_fn=_close_gate_identity) as identity:
-        return _surefire_tier_run(args, goal_extra, label, project_dir, identity)
+        return _tier_run(args, [*_TEST_PHASE, *goal_extra], label,
+                         kinds or _SUREFIRE, project_dir, identity)
 
 
-def _surefire_tier_run(args, goal_extra, label, project_dir, identity):
-    """`_run_surefire_tier`'s run body, inside its gated-identity bracket."""
+def _tier_run(args, goals, label, kinds, project_dir, identity,
+              fresh_only=False):
+    """The run body every tier verb but `regression` shares, inside its
+    gated-identity bracket: maven handed `goals`, then the `kinds` reports
+    this run wrote filed under `label`.
+
+    A selection that ran no test is refused after maven exits and before
+    anything is filed, on both paths (`_selection_is_empty`): the opened run
+    is aborted, no compile record is filed and maven is not run again. A run
+    with no report that is not such a selection is a build failure and takes
+    the compile fallback. `fresh_only` reads only the reports written after
+    the run started, for a run made without `clean`."""
     maven_dir = _resolve_maven_dir(args.maven_dir, project_dir)
+    module = getattr(args, "module", None)
     common = _common_mvn_flags(args)
     reports_dir = _run_reports_dir(args, project_dir)
     _prepare_reports_dir(reports_dir)
-    cmd = (_mvn_base(maven_dir) + ["clean", "test"] + goal_extra + common
-           + _reports_dir_flags(reports_dir, ("surefire",)))
+    flag_kinds = _BOTH_PLUGINS_FLAGS if "failsafe" in kinds else _SUREFIRE
+    cmd = (_mvn_base(maven_dir) + list(goals) + common
+           + _reports_dir_flags(reports_dir, flag_kinds))
     env = os.environ.copy()
     # §S1 — the release this run is filed under (None: a cycle's run).
     release = getattr(args, "release", None)
@@ -950,14 +1033,23 @@ def _surefire_tier_run(args, goal_extra, label, project_dir, identity):
     print(f"[{label}] running: {' '.join(cmd)}  (cwd={maven_dir})", file=sys.stderr)
     narrator, run_id, run_warnings = None, None, []
     console = _RunConsole(args, label, reports_dir)
+    # Reports older than this were not written by this run. Whole seconds,
+    # rounded down, so a report written in the second before the run started
+    # can still count: real surefire and failsafe ignore the `-D` reports
+    # directory, so this check decides freshness, and a run without `clean`
+    # (`--failsafe-only`) follows a packaging step, not a test run in that
+    # same second.
+    # A narrowed reactor cleans only the modules it builds, so a report left
+    # in another module's `target` by an earlier build is not this run's.
+    fresh_only = fresh_only or bool(getattr(args, "narrowed_modules", None))
+    since = int(time.time()) if fresh_only else None
     # CR-CRU-111 §S4/AC6b — the ONE child this verb spawns, bracketed: a `unit`
     # run that spends its wall clock waiting is measured here and says so in its
-    # own envelope. `module` runs this same body and is left alone, because the
-    # shared check is scoped to `unit` by the tier it is handed.
-    # A signal while the run is open is trapped and the open run disclosed.
-    # The run opens before the `try`, so a signal during its opening reaches
-    # the gated bracket; the relay starts inside it, so any exception after
-    # the relay starts finishes it.
+    # own envelope; the shared check is scoped to `unit` by the tier it is
+    # handed. A signal while the run is open is trapped and the open run
+    # disclosed. The run opens before the `try`, so a signal during its opening
+    # reaches the gated bracket; the relay starts inside it, so any exception
+    # after the relay starts finishes it.
     if args.agent:
         # The shared run path: open the run BEFORE maven is spawned so the
         # board shows it running, relay a declared console to it, and
@@ -970,19 +1062,24 @@ def _surefire_tier_run(args, goal_extra, label, project_dir, identity):
         if args.agent:
             console.start(project_dir, args.agent, run_id)
             narrator = _narrator(project_dir, args.agent,
-                                 _xml_total_for(maven_dir,
-                                                getattr(args, "module", None),
-                                                ("surefire",), reports_dir),
+                                 _xml_total_for(maven_dir, module, kinds,
+                                                reports_dir),
                                  identity, console.poster)
             run_warnings = list(preflight_warnings) + run_warnings
             # §S1 — a release run's note rides ahead of the run's own
             # warnings, where the pre-flight's would.
             if release:
                 run_warnings = [_axi().release_run_note(release)] + run_warnings
-        with _axi().ChildRunTiming() as timing, _axi().abandon_trap(run_id), \
-                console.observer(narrator) as observer:
-            result = _run_logged(cmd, maven_dir, env, getattr(args, "log", None),
-                                 observer)
+        with (_axi().ChildRunTiming() as timing, _axi().abandon_trap(run_id),
+              _axi().hermetic_wrap(cmd, env,
+                                   enabled=bool(getattr(args, "hermetic", False)),
+                                   project_dir=project_dir) as wrapped,
+              console.observer(narrator) as observer):
+            # The console is captured on both paths: an empty selection is
+            # read from it, and stdout carries the envelope alone.
+            result = _run_logged(wrapped.cmd, maven_dir, wrapped.env,
+                                 getattr(args, "log", None),
+                                 observer, capture=True)
     except _axi().RunAbandoned as abandoned:
         # What maven wrote before the signal reaches the board before the run
         # is aborted.
@@ -998,25 +1095,40 @@ def _surefire_tier_run(args, goal_extra, label, project_dir, identity):
     console.finish(_CONSOLE_FINISH_SECONDS)
     print(f"[{label}] mvn exit={result.returncode}", file=sys.stderr)
     if not args.agent:
+        if _selection_is_empty(result, _written_reports(maven_dir, module, kinds,
+                                                        reports_dir, since)):
+            return _refuse_empty_selection(label, kinds, args, project_dir,
+                                           None, [])
         return result.returncode
     runner_exit = _axi().runner_exit_code(result.returncode)
     # The final count, then `ingesting…`, both ahead of the ingest below.
     _axi().close_narration(narrator)
     pinned_warnings = run_warnings + _claim_pinned_reports(
-        maven_dir, getattr(args, "module", None), ("surefire",), reports_dir)
-    dirs = _dirs_with_xml(_run_read_dirs(maven_dir, getattr(args, "module", None),
-                                         ("surefire",), reports_dir))
-    if not dirs:
-        rc, build_output = _compile_fallback(maven_dir, project_dir,
-                                             args.agent, common, run_id=run_id,
-                                             release=release)
+        maven_dir, module, kinds, reports_dir, since)
+    dirs = _dirs_with_xml(_run_read_dirs(maven_dir, module, kinds, reports_dir))
+    paths = _fresh(_report_paths(dirs), since)
+    # A run that caught a tripwire hit is filed whatever it wrote: its reports
+    # when it wrote any, else the hits alone.
+    leaked = bool(_axi().pending_hermetic_run_leaks())
+    if leaked and not paths:
+        return _leaked_run_exit(label, result, project_dir, args.agent, run_id,
+                                tier=label, release=release,
+                                framework=console.framework,
+                                warnings=pinned_warnings)
+    if not leaked and _selection_is_empty(result, paths):
+        return _refuse_empty_selection(label, kinds, args, project_dir, run_id,
+                                       pinned_warnings)
+    if not paths:
+        rc, build_output, echoed = _compile_fallback(
+            maven_dir, project_dir, args.agent, common, run_id=run_id,
+            release=release)
         _emit_compile_fallback_axi(label, rc, build_output, project_dir,
-                                   args.agent, run_warnings)
+                                   args.agent, run_warnings, cycle_id=echoed)
         # No report: a runner that exited non-zero exits non-zero whatever
         # the compile ingest answered.
         return _axi().verb_exit(runner_exit, {"ok": rc == 0})
     _warn_if_stale(dirs)
-    if _ran_nothing(result, dirs):
+    if not leaked and _reports_ran_nothing(result, paths):
         return _axi().emit_ran_nothing(
             label, "surefire reports", result.returncode,
             getattr(result, "stdout", None) or "", run_id, pinned_warnings,
@@ -1024,7 +1136,7 @@ def _surefire_tier_run(args, goal_extra, label, project_dir, identity):
             agent_id=args.agent)
     # No client-side cycle resolution: a bound agent's run is server-stamped
     # with its registered cycle. The subcommand name IS the tier.
-    resp = _file_reports(project_dir, args.agent, _report_paths(dirs),
+    resp = _file_reports(project_dir, args.agent, paths,
                          raw=getattr(result, "stdout", None), tier=label,
                          context=_run_context(), run_id=run_id,
                          release=release, runner_exit=runner_exit,
@@ -1038,6 +1150,97 @@ def _surefire_tier_run(args, goal_extra, label, project_dir, identity):
     # The exit carries the runner's verdict and the filed run's, and a
     # refused ingest is never green.
     return _axi().verb_exit(runner_exit, resp)
+
+
+def _leaked_run_exit(verb, result, project_dir, agent, run_id, *, tier, release,
+                     framework, warnings, artifact="surefire reports"):
+    """The exit of a run whose runner wrote no report this client can file:
+    when its hermetic run caught a tripwire hit, the run is filed with its
+    leaks through the shared `emit_leaked_run` and its envelope written, so
+    the leak is never lost. None when it caught none (nothing is sent)."""
+    return _axi().emit_leaked_run(
+        result, post_fn=_post, stack=_STACK,
+        project_key=_project_key(project_dir),
+        agent_id=agent, run_id=run_id, tier=tier, context=_run_context(),
+        release=release, framework=framework, warnings=warnings,
+        no_report=_axi().no_report_warning(
+            verb, artifact, result.returncode,
+            getattr(result, "stdout", None) or ""),
+        emit_ingest=lambda resp, found: _emit_run_axi(
+            verb, resp, project_dir, agent, ok=False, warnings=found))
+
+
+def _fresh(paths, since):
+    """The reports in `paths` written at or after `since`; all of them when
+    `since` is None."""
+    if since is None:
+        return list(paths)
+    return [path for path in paths if os.path.getmtime(path) >= since]
+
+
+def _written_reports(maven_dir, module, kinds, reports_dir, since):
+    """The `kinds` reports a run with no agent wrote, read where they lie and
+    moved nowhere: the run's own directory, else maven's `target` dirs."""
+    paths = _report_paths(_dirs_with_xml(_run_read_dirs(maven_dir, module, kinds,
+                                                        reports_dir)))
+    if not paths and reports_dir is not None:
+        paths = _report_paths(_dirs_with_xml(_run_read_dirs(maven_dir, module,
+                                                            kinds, None)))
+    return _fresh(paths, since)
+
+
+def _selection_is_empty(result, paths):
+    """Whether a tier run's selection ran no test: the reports the verb reads
+    (`paths`) hold no test case, and either maven exited 0 or it failed with
+    surefire's or failsafe's "No tests matching pattern". A reactor whose one
+    module matches nothing fails with that message after another module ran
+    its tests, so the message alone never makes a run empty. A report whose
+    count cannot be read is never an empty selection."""
+    if _axi().junit_testcase_count(paths) != 0:
+        return False
+    return (result.returncode == 0
+            or _NO_TESTS_MATCHING in (getattr(result, "stdout", None) or ""))
+
+
+def _refuse_empty_selection(label, kinds, args, project_dir, run_id, warnings):
+    """An empty selection's answer: the run this verb opened (if any) aborted,
+    and ONE `ok: false` envelope carrying `tier-selection-empty`. Nothing is
+    filed and maven is not run again. Returns the exit, 1.
+
+    A scoped gate's narrowed suite run is not refused: its run is aborted and
+    `_NarrowedSelectionEmpty` raised, so the gate runs that suite whole."""
+    if getattr(args, "narrowed_modules", None):
+        if run_id:
+            _axi().abort_run(_post, _project_key(project_dir), args.agent,
+                             run_id, f"the narrowed {label} selection ran no "
+                                     f"test; the suite runs whole")
+        raise _NarrowedSelectionEmpty(label)
+    refusal = _empty_selection_refusal(label, kinds, getattr(args, "test", None),
+                                       _read_declared_profile(args, label))
+    closing = []
+    if run_id:
+        closing = [_axi().abort_run(_post, _project_key(project_dir), args.agent,
+                                    run_id, f"the {label} selection ran no test")]
+    return _axi().refuse_tier_run(
+        _emit_axi, label,
+        _axi_context(project_dir, agent_id=getattr(args, "agent", None)),
+        refusal, code=_axi().TIER_SELECTION_EMPTY_CODE,
+        warnings=list(warnings) + closing)
+
+
+def _empty_selection_refusal(label, kinds, test_pattern, declared=None):
+    """(PURE) What a selection that ran no test says. Declaring the tier's
+    profile is advised only when the tier has no `declared` profile."""
+    declare = "" if declared else f", or declare a `{label}` profile in pom.xml"
+    if kinds == _FAILSAFE:
+        return (f"`{label}` runs failsafe's integration tests and this run's "
+                f"failsafe reports hold no test: the project binds no "
+                f"failsafe, or failsafe found no test to run; nothing was "
+                f"filed — bind maven-failsafe-plugin and add an `*IT` "
+                f"test{declare}")
+    narrowed = f" `-Dtest={test_pattern}`" if test_pattern else ""
+    return (f"the `{label}` run's selection{narrowed} ran no test; nothing "
+            f"was filed — widen the selection{declare}")
 
 
 def _emit_tier_run_axi(verb, resp, project_dir, agent, warnings=()):
@@ -1106,7 +1309,7 @@ def _select_maven_no_report_cause(output: str) -> str | None:
 
 
 def _emit_compile_fallback_axi(verb, rc, build_output, project_dir, agent,
-                               warnings=None):
+                               warnings=None, cycle_id=_AXI_UNSET):
     """CR-CRU-058 §S1 — the envelope for the RED-as-compile path: the run
     produced no reports at all, so there is no `run:` block to carry and the
     §S2 next step is the build error, never the verb's successor.
@@ -1123,14 +1326,15 @@ def _emit_compile_fallback_axi(verb, rc, build_output, project_dir, agent,
     helper owns the composition; this site never pre-composes a detail.
 
     CR-CRU-094 §S3 — `warnings` carries the caller's pre-flight finding ahead
-    of the no-report one, so this exit says what every other exit says."""
+    of the no-report one, so this exit says what every other exit says.
+    `cycle_id` is the cycle the board answered the compile record with."""
     _emit_axi(verb, False,
               {"stage": "compile",
                "help": _axi().no_report_help(
                    verb, "surefire reports",
                    "fix the build/test-compile errors ingested to Crucible "
                    "(and echoed on stderr)")},
-              _axi_context(project_dir, agent_id=agent),
+              _axi_context(project_dir, agent_id=agent, cycle_id=cycle_id),
               list(warnings or [])
               + [_axi().no_report_warning(
                   verb, "surefire reports", rc, build_output,
@@ -1139,35 +1343,44 @@ def _emit_compile_fallback_axi(verb, rc, build_output, project_dir, agent,
 
 
 def cmd_unit(args):
-    """UNIT tier — targeted single class/method (RED/GREEN cycle level)."""
+    """UNIT tier — surefire's tests, `mvn clean test [-Dtest=<pattern>]`
+    (RED/GREEN cycle level). A declared `unit` profile takes the verb over."""
+    declared = _read_declared_profile(args, "unit")
+    if declared:
+        return _run_declared_profile(args, "unit", declared)
+    refused = _refuse_profile_flag(args, "unit", None)
+    if refused is not None:
+        return refused
     extra = [f"-Dtest={args.test}"] if args.test else []
     return _run_surefire_tier(args, extra, "unit")
 
 
 def cmd_module(args):
-    """MODULE tier — a whole module's surefire suite (reactor -pl)."""
+    """MODULE tier — one reactor module's surefire suite (`-pl <module>`). A
+    declared `module` profile takes the verb over; with neither, the verb has
+    nothing to run and refuses (`tier-run-undeclared`)."""
+    declared = _read_declared_profile(args, "module")
+    if declared:
+        return _run_declared_profile(args, "module", declared)
+    if not getattr(args, "module", None):
+        raise _undeclared_tier(
+            args, "module",
+            "run `module --module <m>` to run one reactor module's surefire "
+            "tests (`mvn clean test -pl <m>`), or declare a `module` profile "
+            "in pom.xml")
+    refused = _refuse_profile_flag(args, "module", None)
+    if refused is not None:
+        return refused
     return _run_surefire_tier(args, [], "module")
 
 
-def _run_failsafe_tier(args, goals, label):
-    """CR-CRU-111 §S3/AC6 — the shared body for the two cells maven's FAILSAFE
-    half serves, exactly as `_run_surefire_tier` is the shared body for the two
-    its surefire half serves.
-
-    Maven's own lifecycle separates failsafe (`*IT`) from surefire, so
-    `integration` and `e2e` are TOOLCHAIN-SPLIT cells: asking the project to
-    declare a target for either would invent a second description of a
-    distinction the build already makes. What differs between them is the
-    GOALS the caller hands in — `integration` runs the `integration-test`
-    phase, `e2e` the `verify` phase failsafe binds its IT verification to (or
-    the two failsafe goals directly, under `--failsafe-only`) — and the tier
-    each ingests under, which is the verb's own name.
-
-    Both ingest failsafe (the IT results) AND surefire (the unit tests the
-    lifecycle runs on the way to that phase) together, because both were
-    produced by this one run; on no reports at all the run is a build failure
-    and takes the compile fallback, like every other tier verb here. The
-    run's `[targets.<label>]` declaration is checked first."""
+def _run_failsafe_tier(args, goals, label, kinds=None, fresh_only=False):
+    """The shared body for the cells maven's FAILSAFE
+    half serves, exactly as `_run_surefire_tier` is the shared body for the
+    two its surefire half serves: maven handed `goals`, then the run's `kinds`
+    reports (failsafe's and surefire's by default) filed under `label`, the
+    verb's own name. `fresh_only` files only the reports written after the run
+    started. The run's `[targets.<label>]` declaration is checked first."""
     _check_console_declaration(args, label)
     project_dir = _resolve_project_dir(args.project_dir)
     with _axi().gated_run(project_dir, getattr(args, "agent", None),
@@ -1175,112 +1388,111 @@ def _run_failsafe_tier(args, goals, label):
                           f"gated {label} run starting",
                           open_fn=_open_gate_identity,
                           close_fn=_close_gate_identity) as identity:
-        return _failsafe_tier_run(args, goals, label, project_dir, identity)
-
-
-def _failsafe_tier_run(args, goals, label, project_dir, identity):
-    """`_run_failsafe_tier`'s run body, inside its gated-identity bracket."""
-    maven_dir = _resolve_maven_dir(args.maven_dir, project_dir)
-    common = _common_mvn_flags(args)
-    reports_dir = _run_reports_dir(args, project_dir)
-    _prepare_reports_dir(reports_dir)
-    cmd = (_mvn_base(maven_dir) + goals + common
-           + _reports_dir_flags(reports_dir, ("surefire", "failsafe")))
-    env = os.environ.copy()
-    # §S3 — human narration on stderr; stdout carries the §S1 envelope alone.
-    print(f"[{label}] running: {' '.join(cmd)}  (cwd={maven_dir})", file=sys.stderr)
-    module = getattr(args, "module", None)
-    # §S1 — the release this run is filed under (None: a cycle's run).
-    release = getattr(args, "release", None)
-    # The pre-flight, as `_surefire_tier_run` makes it, before maven spawns.
-    preflight_warnings = [] if release else _axi().preflight_cycle_warnings(
-        _get, _project_key(project_dir), args.agent,
-        cycle_id=getattr(args, "cycle", None), context=_run_context())
-    narrator, run_id, run_warnings = None, None, []
-    console = _RunConsole(args, label, reports_dir)
-    # The run opens before the `try`, so a signal during its opening reaches
-    # the gated bracket; the relay starts inside it, so any exception after
-    # the relay starts finishes it.
-    if args.agent:
-        # The shared run path, as `_run_surefire_tier` walks it.
-        run_id, run_warnings = _start_run(project_dir, args.agent, tier=label,
-                                          context=_run_context(),
-                                          release=release,
-                                          framework=console.framework)
-    try:
-        if args.agent:
-            console.start(project_dir, args.agent, run_id)
-            narrator = _narrator(project_dir, args.agent,
-                                 _xml_total_for(maven_dir, module,
-                                                ("failsafe", "surefire"),
-                                                reports_dir),
-                                 identity, console.poster)
-            run_warnings = list(preflight_warnings) + run_warnings
-            # §S1 — the release run's note, as `_run_surefire_tier` carries it.
-            if release:
-                run_warnings = [_axi().release_run_note(release)] + run_warnings
-        with _axi().abandon_trap(run_id), console.observer(narrator) as observer:
-            result = _run_logged(cmd, maven_dir, env, getattr(args, "log", None),
-                                 observer)
-    except _axi().RunAbandoned as abandoned:
-        console.finish(_INTERRUPTED_FINISH_SECONDS)
-        return _axi().emit_run_abandoned(label, _project_key(project_dir),
-                                         args.agent, run_id, abandoned,
-                                         run_warnings,
-                                         post_fn=_post)
-    except BaseException:
-        console.finish(0)
-        raise
-    console.finish(_CONSOLE_FINISH_SECONDS)
-    print(f"[{label}] mvn exit={result.returncode}", file=sys.stderr)
-    if not args.agent:
-        return result.returncode
-    runner_exit = _axi().runner_exit_code(result.returncode)
-    _axi().close_narration(narrator)
-    pinned_warnings = run_warnings + _claim_pinned_reports(
-        maven_dir, module, ("failsafe", "surefire"), reports_dir)
-    dirs = _dirs_with_xml(_run_read_dirs(maven_dir, module, ("failsafe", "surefire"),
-                                         reports_dir))
-    if not dirs:
-        rc, build_output = _compile_fallback(maven_dir, project_dir,
-                                             args.agent, common, run_id=run_id,
-                                             release=release)
-        _emit_compile_fallback_axi(label, rc, build_output, project_dir,
-                                   args.agent, run_warnings)
-        # No report: the runner's exit decides, never the compile ingest's 0.
-        return _axi().verb_exit(runner_exit, {"ok": rc == 0})
-    _warn_if_stale(dirs)
-    if _ran_nothing(result, dirs):
-        return _axi().emit_ran_nothing(
-            label, "surefire reports", result.returncode,
-            getattr(result, "stdout", None) or "", run_id, pinned_warnings,
-            post_fn=_post, project_key=_project_key(project_dir),
-            agent_id=args.agent)
-    # The subcommand name IS the tier, as it is for `unit`/`module`: a tier
-    # PARAMETER, never a literal this body asserts about a run it did not name.
-    resp = _file_reports(project_dir, args.agent, _report_paths(dirs),
-                         raw=getattr(result, "stdout", None), tier=label,
-                         context=_run_context(), run_id=run_id,
-                         release=release, runner_exit=runner_exit,
-                         framework=console.framework)
-    # The run this body measured rides a real envelope, as the board filed it.
-    _emit_tier_run_axi(label, resp, project_dir, args.agent,
-                       warnings=pinned_warnings)
-    # The exit carries the runner's verdict and the filed run's, and a
-    # refused ingest is never green.
-    return _axi().verb_exit(runner_exit, resp)
+        return _tier_run(args, goals, label, kinds or _BOTH_PLUGINS,
+                         project_dir, identity, fresh_only=fresh_only)
 
 
 def cmd_integration(args):
-    """INTEGRATION tier — maven's `integration-test` phase, which is where
-    failsafe runs the `*IT` suites the lifecycle keeps apart from surefire's.
+    """INTEGRATION tier — failsafe's integration tests alone: `mvn clean
+    verify -Dtest='!*' -Dsurefire.failIfNoSpecifiedTests=false`, so surefire
+    selects nothing, failsafe runs the `*IT` suites and its own `verify`
+    decides the verdict. Only failsafe's reports are filed. A declared
+    `integration` profile takes the verb over."""
+    declared = _read_declared_profile(args, "integration")
+    if declared:
+        return _run_declared_profile(args, "integration", declared)
+    refused = _refuse_profile_flag(args, "integration", None)
+    if refused is None:
+        refused = _refuse_test_property(args)
+    if refused is not None:
+        return refused
+    return _run_failsafe_tier(args, [*_VERIFY_PHASE, *_SKIP_SUREFIRE],
+                              "integration", _FAILSAFE)
 
-    The `verify` phase is `e2e`'s (it adds failsafe's post-run verification of
-    the assembled artifact); this cell stops at the phase that RUNS the ITs, so
-    the two failsafe cells are distinguishable in the invocation and not only
-    in the tier they report. The verdict is read from the reports either way,
-    so a failing IT is a failing run here regardless of the phase's own exit."""
-    return _run_failsafe_tier(args, ["clean", "integration-test"], "integration")
+
+def _refuse_test_property(args):
+    """An undeclared `integration` owns surefire's `-Dtest`: a
+    `--system-prop` setting `test` is refused before anything runs. Returns
+    the exit, or None when there is none."""
+    for prop in getattr(args, "system_prop", None) or []:
+        if prop.split("=", 1)[0].strip() != "test":
+            continue
+        return _axi().refuse_tier_run(
+            _emit_axi, "integration",
+            _axi_context(_resolve_project_dir(args.project_dir),
+                         agent_id=getattr(args, "agent", None)),
+            f"`integration` hands surefire `-Dtest=!*` so that failsafe runs "
+            f"alone, and `--system-prop {prop}` would replace that selection; "
+            f"nothing was run — select integration tests with failsafe's own "
+            f"`--system-prop it.test=<pattern>`, or run `unit --test <pattern>`")
+    return None
+
+
+#: The `--profile` ids maven resolves itself: optional (`?id`), deactivated
+#: (`!id`, or maven's older `-id`) and activated (`+id`) ones are passed
+#: through unchecked.
+_UNCHECKED_PROFILE_PREFIXES = ("?", "!", "-", "+")
+
+
+def _refuse_profile_flag(args, tier, declared):
+    """`--profile`, checked before anything runs: refused on a tier with a
+    `declared` profile, and refused for an id no pom.xml under the maven
+    directory and no `~/.m2/settings.xml` declares. Returns the exit of the
+    refusal, or None when there is none."""
+    refusal = _profile_flag_refusal(args, tier, declared)
+    if refusal is None:
+        return None
+    return _axi().refuse_tier_run(
+        _emit_axi, tier,
+        _axi_context(_resolve_project_dir(args.project_dir),
+                     agent_id=getattr(args, "agent", None)),
+        refusal)
+
+
+def _profile_flag_refusal(args, tier, declared):
+    """What a refused `--profile` says, or None when it is accepted."""
+    requested = getattr(args, "profile", None) or []
+    if not requested:
+        return None
+    project_dir = _resolve_project_dir(args.project_dir)
+    maven_dir = _resolve_maven_dir(args.maven_dir, project_dir)
+    if declared:
+        return (f"`{tier}` is declared by the `{declared}` profile in "
+                f"{os.path.join(maven_dir, 'pom.xml')}, and a declared tier "
+                f"always runs its own profile, so `--profile "
+                f"{','.join(requested)}` is refused; nothing was run — drop "
+                f"--profile, or remove the `{declared}` profile")
+    known = _declared_profile_ids(maven_dir)
+    for wanted in (part.strip() for value in requested for part in value.split(",")):
+        if not wanted or wanted.startswith(_UNCHECKED_PROFILE_PREFIXES) \
+                or wanted in known:
+            continue
+        return (f"`--profile {wanted}` names a profile that no pom.xml under "
+                f"{maven_dir} and no ~/.m2/settings.xml declares; nothing was "
+                f"run — declare the `{wanted}` profile, or pass `?{wanted}` to "
+                f"let maven skip it when it is missing")
+    return None
+
+
+def _undeclared_tier(args, tier, *first_steps):
+    """The shared `tier-run-undeclared` refusal for a maven tier with nothing
+    to run, its help led by `first_steps`."""
+    refusal = _axi().TierRunUndeclared(
+        tier, _runnable_tiers(args),
+        _axi().declared_tier_surface_line(_TIER_DECLARATION_SURFACE, tier))
+    refusal.help = [*first_steps, *refusal.help]
+    return refusal
+
+
+#: The tiers maven's own lifecycle runs with no declared profile.
+_LIFECYCLE_TIERS = ("unit", "integration", "regression")
+
+
+def _runnable_tiers(args):
+    """The tier verbs that run on this project: the lifecycle's, and every
+    tier whose profile the project declares."""
+    return [tier for tier in _axi().TIER_MEANINGS
+            if tier in _LIFECYCLE_TIERS or _read_declared_profile(args, tier)]
 
 
 def cmd_compile(args):
@@ -1304,8 +1516,9 @@ def cmd_compile(args):
     print(f"[compile] mvn exit={result.returncode}", file=sys.stderr)
     if not args.agent:
         return result.returncode
-    rc = _ingest_compile(project_dir, args.agent, output,
+    resp = _file_compile(project_dir, args.agent, output,
                          context=_axi().cycle_context(_run_context(), cycle))
+    rc = 0 if resp.get("ok") else 1
     ok = result.returncode == 0
     # CR-CRU-058 §S1/§S2 — the compile verb reached only a plain-print ingest
     # helper before this; its envelope names the build outcome, and its help[]
@@ -1319,7 +1532,8 @@ def cmd_compile(args):
                         ["fix the compile error(s) ingested to Crucible (and "
                          "echoed on stderr), then re-run compile "
                          "--agent <agentId>", "status"])},
-              _axi_context(project_dir, agent_id=args.agent), warnings,
+              _axi_context(project_dir, agent_id=args.agent,
+                           cycle_id=_axi().echoed_cycle_id(resp)), warnings,
               f"compile: ok={ok} exit={result.returncode}")
     return rc
 
@@ -1345,8 +1559,18 @@ def _docker_clean_check(maven_dir):
 
 
 def cmd_e2e(args):
-    """E2E tier — failsafe integration tests (*IT.java / @QuarkusIntegrationTest),
-    optionally native. No coverage. Optional docker compose lifecycle."""
+    """E2E tier — the project's declared `e2e` profile, `mvn clean verify
+    -Pe2e` (failsafe IT / @QuarkusIntegrationTest), optionally native. No
+    coverage. Optional docker compose lifecycle. With no declared profile the
+    verb has nothing to run and refuses (`tier-run-undeclared`)."""
+    # Also refused at dispatch (`run_verb`); repeated here for a direct call.
+    _axi().refuse_hermetic_with_docker(args)
+    declared = _read_declared_profile(args, "e2e")
+    if not declared:
+        raise _undeclared_tier(args, "e2e")
+    refused = _refuse_profile_flag(args, "e2e", declared)
+    if refused is not None:
+        return refused
     # The `[targets.e2e]` declaration is checked before any board call or
     # docker.
     _check_console_declaration(args, "e2e")
@@ -1386,11 +1610,16 @@ def cmd_e2e(args):
     e2e_rc = 1
     try:
         if args.failsafe_only:
-            # Package assumed already built (e.g. native package step done in CI).
-            goals = ["failsafe:integration-test", "failsafe:verify"]
+            # Package assumed already built (e.g. native package step done in
+            # CI): no `clean`, so only failsafe's reports this run wrote are
+            # filed.
+            e2e_rc = _run_failsafe_tier(
+                args, ["failsafe:integration-test", "failsafe:verify",
+                       f"-P{declared}"],
+                "e2e", _FAILSAFE, fresh_only=True)
         else:
-            goals = ["clean", "verify"]
-        e2e_rc = _run_failsafe_tier(args, goals, "e2e")
+            e2e_rc = _run_failsafe_tier(args, [*_VERIFY_PHASE, f"-P{declared}"],
+                                        "e2e")
     finally:
         if docker_up:
             # STEP form — the teardown must not put a second document on stdout.
@@ -1400,7 +1629,7 @@ def cmd_e2e(args):
     return e2e_rc
 
 
-def cmd_regression(args, verb="regression"):
+def cmd_regression(args, verb="regression", name_unfiled=False):
     """Gated regression run — an opening heartbeat DECLARES the run's identity
     (binding it when `--cycle` is given), and the ingest body is wrapped in an
     anti-ghost silent cleanup (CR-CRU-008 §S4): even a failed/raising run tears
@@ -1410,7 +1639,10 @@ def cmd_regression(args, verb="regression"):
 
     CR-CRU-058 §S1 — `verb` names the envelope this run belongs to:
     `pre-merge-gate` runs this body AS its regression step, so the gate's stdout
-    must carry ONE document under the GATE's own verb, not the inner one's."""
+    must carry ONE document under the GATE's own verb, not the inner one's.
+
+    `name_unfiled` is set only by a gate whose whole answer is this run: an
+    unfiled run then names its suite unreported, as a composed gate does."""
     # A coverage-only flag on a coverage-free run is refused first, before the
     # project, the board, a lock, docker or maven is touched.
     _axi().refuse_coverage_only_flags(
@@ -1430,11 +1662,12 @@ def cmd_regression(args, verb="regression"):
                 _get, _project_key(project_dir), args.agent,
                 cycle_id=getattr(args, "cycle", None),
                 context=_run_context(), release=getattr(args, "release", None))
-        return _regression_run(args, identity, verb, preflight_warnings)
+        return _regression_run(args, identity, verb, preflight_warnings,
+                               name_unfiled)
 
 
 def _regression_run(args, identity=None, verb="regression",
-                    preflight_warnings=()):
+                    preflight_warnings=(), name_unfiled=False):
     """REGRESSION tier — full reactor suite, coverage-free unless `--coverage`
     adds JaCoCo (the pre-merge gate always asks for it). Sends the surefire +
     failsafe reports (+ every jacoco.csv with coverage) to /api/v2/runs for
@@ -1498,9 +1731,13 @@ def _regression_run(args, identity=None, verb="regression",
                                                 reports_dir),
                                  identity, console.poster)
             preflight_warnings += run_warnings
-        with _axi().abandon_trap(run_id), console.observer(narrator) as observer:
-            result = _run_logged(cmd, maven_dir, env, getattr(args, "log", None),
-                                 observer)
+        with (_axi().abandon_trap(run_id),
+              _axi().hermetic_wrap(cmd, env,
+                                   enabled=bool(getattr(args, "hermetic", False)),
+                                   project_dir=project_dir) as wrapped,
+              console.observer(narrator) as observer):
+            result = _run_logged(wrapped.cmd, maven_dir, wrapped.env,
+                                 getattr(args, "log", None), observer)
     except _axi().RunAbandoned as abandoned:
         console.finish(_INTERRUPTED_FINISH_SECONDS)
         return _axi().emit_run_abandoned(verb, _project_key(project_dir),
@@ -1519,19 +1756,28 @@ def _regression_run(args, identity=None, verb="regression",
                                                 reports_dir)
     dirs = _dirs_with_xml(_run_read_dirs(maven_dir, None, ("surefire", "failsafe"),
                                          reports_dir))
+    # A run that caught a tripwire hit is filed whatever it wrote: its reports
+    # when it wrote any, else the hits alone.
+    leaked = bool(_axi().pending_hermetic_run_leaks())
+    if leaked and not dirs:
+        return _leaked_run_exit(verb, result, project_dir, args.agent, run_id,
+                                tier="regression", release=release,
+                                framework=console.framework,
+                                warnings=preflight_warnings)
     if not dirs:
         print("[regression] no surefire/failsafe reports — capturing compile output",
               file=sys.stderr)
-        rc, build_output = _compile_fallback(maven_dir, project_dir,
-                                             args.agent, common, run_id=run_id,
-                                             release=release)
+        rc, build_output, echoed = _compile_fallback(
+            maven_dir, project_dir, args.agent, common, run_id=run_id,
+            release=release)
         _emit_compile_fallback_axi(verb, rc, build_output, project_dir,
-                                   args.agent, preflight_warnings)
+                                   args.agent, preflight_warnings,
+                                   cycle_id=echoed)
         # No report: the runner's exit decides, never the compile ingest's 0.
         return _axi().verb_exit(runner_exit, {"ok": rc == 0})
 
     _warn_if_stale(dirs)
-    if _ran_nothing(result, dirs):
+    if not leaked and _ran_nothing(result, dirs):
         return _axi().emit_ran_nothing(
             verb, "surefire reports", result.returncode,
             getattr(result, "stdout", None) or "", run_id, preflight_warnings,
@@ -1562,8 +1808,9 @@ def _regression_run(args, identity=None, verb="regression",
                                   _base_url())
                   if gate else None)
     # A gate whose one whole-suite run was not filed cannot say what it
-    # covered: it names that suite unreported, as a composed gate does.
-    if gate:
+    # covered: it names that suite unreported, as a composed gate does. A
+    # composed gate's whole-suite run leaves that to the composition.
+    if name_unfiled:
         preflight_warnings += _axi().whole_suite_unreported_warnings(_STACK, resp)
     _emit_run_axi(verb, resp, project_dir, args.agent, help_steps=help_steps,
                   warnings=preflight_warnings)
@@ -1637,9 +1884,13 @@ def _test_run(args, tier, project_dir, identity):
                                                 ("surefire",), reports_dir),
                                  identity, console.poster)
             preflight_warnings = list(preflight_warnings) + run_warnings
-        with _axi().abandon_trap(run_id), console.observer(narrator) as observer:
-            result = _run_logged(cmd, maven_dir, env, getattr(args, "log", None),
-                                 observer)
+        with (_axi().abandon_trap(run_id),
+              _axi().hermetic_wrap(cmd, env,
+                                   enabled=bool(getattr(args, "hermetic", False)),
+                                   project_dir=project_dir) as wrapped,
+              console.observer(narrator) as observer):
+            result = _run_logged(wrapped.cmd, maven_dir, wrapped.env,
+                                 getattr(args, "log", None), observer)
     except _axi().RunAbandoned as abandoned:
         console.finish(_INTERRUPTED_FINISH_SECONDS)
         return _axi().emit_run_abandoned("test", _project_key(project_dir),
@@ -1659,14 +1910,27 @@ def _test_run(args, tier, project_dir, identity):
         maven_dir, getattr(args, "module", None), ("surefire",), reports_dir)
     dirs = _dirs_with_xml(_run_read_dirs(maven_dir, getattr(args, "module", None),
                                          ("surefire",), reports_dir))
+    # A run that caught a tripwire hit is filed whatever it wrote: its reports
+    # when it wrote any, else the hits alone.
+    leaked = bool(_axi().pending_hermetic_run_leaks())
+    if leaked and not dirs:
+        return _leaked_run_exit("test", result, project_dir, args.agent, run_id,
+                                tier=tier, release=release,
+                                framework=console.framework,
+                                warnings=preflight_warnings)
     if not dirs:
-        # No reports → tests didn't compile. Ingest the build output as compile.
-        rc, _ = _compile_fallback(maven_dir, project_dir, args.agent, common,
-                                  run_id=run_id, release=release)
+        # No reports → tests didn't compile. Ingest the build output as
+        # compile, and say so in the no-report envelope the tier verbs print.
+        rc, build_output, echoed = _compile_fallback(
+            maven_dir, project_dir, args.agent, common, run_id=run_id,
+            release=release)
+        _emit_compile_fallback_axi("test", rc, build_output, project_dir,
+                                   args.agent, preflight_warnings,
+                                   cycle_id=echoed)
         # The runner's exit decides, never the compile ingest's 0.
         return _axi().verb_exit(runner_exit, {"ok": rc == 0})
     _warn_if_stale(dirs)
-    if _ran_nothing(result, dirs):
+    if not leaked and _ran_nothing(result, dirs):
         return _axi().emit_ran_nothing(
             "test", "surefire reports", result.returncode,
             getattr(result, "stdout", None) or "", run_id,
@@ -1705,14 +1969,16 @@ def cmd_check(args):
     sys.stderr.write(output)
     print(f"[check] mvn exit={result.returncode}", file=sys.stderr)
     ok = result.returncode == 0
+    echoed = _AXI_UNSET
     if not ok and args.agent:
-        _ingest_compile(project_dir, args.agent, output,
-                        context=_axi().cycle_context(
-                            _run_context(), getattr(args, "cycle", None)))
+        echoed = _axi().echoed_cycle_id(_file_compile(
+            project_dir, args.agent, output,
+            context=_axi().cycle_context(
+                _run_context(), getattr(args, "cycle", None))))
     legacy = f"check: ok={ok} exit={result.returncode}"
     _emit_axi("check", ok,
               {"exit": result.returncode, "help": _axi().HELP_STEPS["check"]},
-              _axi_context(project_dir, agent_id=args.agent),
+              _axi_context(project_dir, agent_id=args.agent, cycle_id=echoed),
               preflight_warnings, legacy)
     return 0 if ok else (result.returncode or 1)
 
@@ -1738,7 +2004,7 @@ def cmd_auto_ingest(args):
     dirs = su + fs
     if not dirs:
         print("[auto-ingest] no reports found", file=sys.stderr)
-        rc, _ = _compile_fallback(maven_dir, project_dir, args.agent,
+        rc, _, _ = _compile_fallback(maven_dir, project_dir, args.agent,
                                   _common_mvn_flags(args), context=ctx)
         return rc
     _warn_if_stale(dirs)
@@ -1896,15 +2162,29 @@ def _docker_down(args, project_dir):
 
 
 def cmd_pre_merge_gate(args):
-    """ORCHESTRATOR one-shot: docker-up → regression → docker-down (always)."""
+    """ORCHESTRATOR one-shot: fail-fast lint → unit-check → docker-up →
+    regression, plus each of the declared suites it does not run, as a run of
+    its own → docker-down (always, once docker-up has run)."""
     # The regression's `[targets.regression]` declaration is checked before
     # anything else: any board call, docker or maven.
     _check_console_declaration(args, "regression")
+    read = {}
+
+    def graph():
+        if "graph" not in read:
+            read["graph"] = _maven_reactor_graph(_resolve_maven_dir(
+                args.maven_dir, _resolve_project_dir(args.project_dir)))
+        return read["graph"]
+
     # A gate scoped to named suites that cannot run as asked is refused before
     # anything else.
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
-        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)))
+        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
+        project_dir=lambda: _resolve_project_dir(args.project_dir),
+        # The reactor's modules scope a `--scope` gate, with or without a map;
+        # `-am` builds and tests the modules they depend on too.
+        graph=graph, upstream=True)
     project_dir = _resolve_project_dir(args.project_dir)
     # An unattributed gate is refused before its first step brings the stack up.
     _axi().refuse_unattributed_run(
@@ -1914,6 +2194,12 @@ def cmd_pre_merge_gate(args):
     # The lint stage comes first: a failing linter starts no container.
     stopped = _axi().gate_lint_stage(args, project_dir, _ops(), stack=_STACK,
                                      agent_id=args.agent, verb="pre-merge-gate")
+    if stopped is None:
+        # The declared unit-check stage follows lint, in lint's directory,
+        # before any container starts.
+        stopped = _axi().gate_unit_check_stage(
+            args, project_dir, _ops(), agent_id=args.agent,
+            verb="pre-merge-gate")
     if stopped is not None:
         return stopped
     up_args = argparse.Namespace(
@@ -1958,14 +2244,156 @@ def cmd_pre_merge_gate(args):
             dispatch=None,
             whole_suite=lambda: cmd_regression(_gate_regression_args(args),
                                                verb="pre-merge-gate"),
+            whole_suite_alone=lambda: cmd_regression(
+                _gate_regression_args(args), verb="pre-merge-gate",
+                name_unfiled=True),
+            # A profile a gate scoped by its change selected runs on its own,
+            # as its tier verb runs it: `mvn clean test|verify -P<profile>`,
+            # filed under its tier, without coverage.
+            run_suite=lambda suite: _run_gate_suite(args, suite, graph),
             context=_axi_context(project_dir, agent_id=args.agent),
-            crucible_url=_base_url)
+            crucible_url=_base_url,
+            # The whole-suite run activates no profile, so a declared
+            # profile's row says so rather than claiming the profile ran.
+            covered_by=_gate_covered_by)
     finally:
         # STEP form — the teardown must not put a second document on stdout.
         _docker_down(argparse.Namespace(
             project_dir=args.project_dir, compose_file=args.compose_file,
             maven_dir=args.maven_dir), project_dir)
     return reg_rc
+
+
+def _gate_covered_by(suite):
+    """What the gate's row for a declared profile says covered it: the
+    whole-suite run, which activated no profile."""
+    return (f"{_axi().whole_suite_label(_STACK)}, with no profile activated: "
+            f"the `{suite.target}` profile was not activated")
+
+
+class _NarrowedSelectionEmpty(Exception):
+    """A scoped gate's narrowed suite run ran no test: the modules the
+    change reaches hold none of the suite's kind."""
+
+
+def _run_gate_suite(args, suite, graph):
+    """One declared profile's run inside the gate, narrowed when the gate's
+    change placed modules for it: `-pl <reached> -am`, where the reached
+    modules are those placed and every module depending on them, directly
+    or not, read from the reactor's `graph`, and `-am` builds and tests
+    every module they depend on. A narrowed run that runs no test is
+    aborted, and the suite runs whole instead, the gate's scope statement
+    saying why."""
+    placed = _axi().gate_scope_units(suite.target)
+    if placed:
+        modules = sorted(_axi().reached_units({name: [] for name in placed},
+                                              graph()))
+        try:
+            return _run_declared_profile(_gate_suite_args(args, modules),
+                                         suite.tier, suite.target)
+        except _NarrowedSelectionEmpty:
+            _axi().gate_scope_ran_whole(
+                suite.target,
+                f"ran whole: the modules the change reaches "
+                f"({', '.join(modules)}), with the modules they depend on, "
+                f"hold no test this suite runs, since "
+                f"`mvn -P{suite.target} -pl {','.join(modules)} -am` "
+                f"ran no tests")
+    return _run_declared_profile(_gate_suite_args(args), suite.tier,
+                                 suite.target)
+
+
+def _gate_suite_args(args, modules=None):
+    """The arguments one declared profile's run takes inside the gate: the
+    gate's agent, cycle, release and maven directory, over the whole build,
+    with no profile of its own, narrowed to `modules` and the modules they
+    depend on when the gate's change placed any."""
+    return argparse.Namespace(
+        project_dir=args.project_dir, maven_dir=args.maven_dir, agent=args.agent,
+        narrowed_modules=modules,
+        module=None, also_make=False, update_snapshots=False, native=False,
+        profile=None, system_prop=None, test=None, log=None,
+        reports=getattr(args, "reports", None),
+        cycle=getattr(args, "cycle", None),
+        release=getattr(args, "release", None),
+        # The gate's own suite runs hermetically when the gate was asked to.
+        hermetic=bool(getattr(args, "hermetic", False)))
+
+
+def _maven_reactor_graph(maven_dir):
+    """The reactor's modules as a scoped gate's graph: each module, named by
+    its directory relative to `maven_dir` (the form `-pl` takes), mapped to
+    that directory and the reactor modules it depends on or inherits from.
+    Read from the root `pom.xml`'s `<modules>`, nested aggregators followed,
+    with no Maven run; the root aggregator itself is no module, so a path
+    only it holds is placed in none. Raises the core's `DeclarationRefused`
+    when a pom cannot be read."""
+    found = {}
+    pending = [(os.path.abspath(maven_dir), _read_reactor_pom(maven_dir))]
+    while pending:
+        directory, pom = pending.pop()
+        for entry in pom.findall("modules/module"):
+            child = os.path.normpath(os.path.join(directory,
+                                                  (entry.text or "").strip()))
+            if os.path.isfile(child):
+                child = os.path.dirname(child)
+            name = os.path.relpath(child, maven_dir).replace(os.sep, "/")
+            if name in found:
+                continue
+            child_pom = _read_reactor_pom(child)
+            found[name] = (child, child_pom)
+            pending.append((child, child_pom))
+    by_coordinates = {_pom_coordinates(pom): name
+                      for name, (_dir, pom) in found.items()}
+    graph = {}
+    for name, (directory, pom) in found.items():
+        refs = [_pom_reference(pom, ref) for ref in
+                [*pom.findall("dependencies/dependency"), *pom.findall("parent")]]
+        graph[name] = {"dir": directory, "deps": sorted(
+            {by_coordinates[ref] for ref in refs
+             if ref in by_coordinates and by_coordinates[ref] != name})}
+    return graph
+
+
+def _read_reactor_pom(directory):
+    """The `pom.xml` in `directory`, parsed, its namespace dropped from every
+    tag. Raises the core's `DeclarationRefused` when it cannot be read."""
+    path = os.path.join(directory, "pom.xml")
+    try:
+        # pi-lens-ignore: opengrep:python.lang.security.use-defused-xml-parse.use-defused-xml-parse, Semgrep:python.lang.security.use-defused-xml-parse.use-defused-xml-parse — parses the project's own pom.xml files; the clients are stdlib-only
+        root = ET.parse(path).getroot()  # noqa: S314
+    except (OSError, ET.ParseError) as error:
+        raise _axi().DeclarationRefused(
+            f"{path} could not be read ({error}), so the reactor's modules "
+            f"cannot be placed",
+            ["run the gate in a maven reactor whose pom.xml files parse",
+             "or drop --scope to run the full gate"]) from error
+    for element in root.iter():
+        if isinstance(element.tag, str) and "}" in element.tag:
+            element.tag = element.tag.split("}", 1)[1]
+    return root
+
+
+def _pom_coordinates(pom):
+    """(PURE) A parsed pom's own `(groupId, artifactId)`, the groupId
+    inherited from its parent when it declares none."""
+    group = (pom.findtext("groupId") or pom.findtext("parent/groupId") or "")
+    return group.strip(), (pom.findtext("artifactId") or "").strip()
+
+
+#: The properties a pom's dependency names its own groupId by.
+_OWN_GROUP_PROPERTIES = ("${project.groupId}", "${pom.groupId}", "${groupId}")
+
+
+def _pom_reference(pom, ref):
+    """(PURE) The `(groupId, artifactId)` a dependency or parent element of
+    `pom` names, its own-groupId properties resolved."""
+    group = (ref.findtext("groupId") or "").strip()
+    if group in _OWN_GROUP_PROPERTIES:
+        group = _pom_coordinates(pom)[0]
+    elif group == "${project.parent.groupId}":
+        group = (pom.findtext("parent/groupId") or "").strip()
+    return group, (ref.findtext("artifactId") or "").strip()
 
 
 def _gate_regression_args(args):
@@ -1983,7 +2411,9 @@ def _gate_regression_args(args):
         # The gate's declaration check, and the health it read, carry over:
         # the regression it runs reads neither again.
         console_checked=getattr(args, "console_checked", None),
-        console_health=getattr(args, "console_health", None))
+        console_health=getattr(args, "console_health", None),
+        # The gate's own suite runs hermetically when the gate was asked to.
+        hermetic=bool(getattr(args, "hermetic", False)))
 
 
 # --------------------------------------------------------------------------- #
@@ -2332,14 +2762,33 @@ def _add_workflow_agent_arg(p, extra=""):
     )
 
 
-def _add_mvn_flags(p):
+def _add_mvn_flags(p, profile_help="Maven profile -P<P> (repeatable)"):
     p.add_argument("--module", help="Reactor module to scope to (mvn -pl <module>)")
     p.add_argument("--also-make", action="store_true", help="Add -am (build required upstream modules)")
     p.add_argument("--update-snapshots", action="store_true", help="Add -U (force snapshot update)")
     p.add_argument("--native", action="store_true", help="Add -Dnative (GraalVM native build path)")
-    p.add_argument("--profile", action="append", help="Maven profile -P<P> (repeatable)")
+    p.add_argument("--profile", action="append", help=profile_help)
     p.add_argument("--system-prop", action="append", metavar="K=V",
                    help="System property -DK=V (repeatable), e.g. api.version=1.4.2")
+
+
+#: What `--profile` says on a tier verb, where it is checked before maven runs.
+_TIER_PROFILE_HELP = (
+    "Maven profile -P<P> (repeatable; a comma list is checked id by id). "
+    "It is refused before maven runs on a tier with a declared profile, "
+    "and for an id that no pom.xml under the maven dir and no "
+    "~/.m2/settings.xml declares; ?id, !id, -id and +id pass through "
+    "unchecked.")
+
+
+def _add_tier_mvn_flags(p):
+    """Maven's own flags on a test tier verb, its `--profile` help naming
+    when the flag is refused."""
+    _add_mvn_flags(p, profile_help=_TIER_PROFILE_HELP)
+
+
+#: The test tier verbs whose own help says what they run.
+_TEST_TIER_VERBS = ("unit", "module", "integration", "e2e")
 
 
 def _add_log_arg(p):
@@ -2379,13 +2828,14 @@ def _add_integration_tier_args(p):
     """CR-CRU-111 §S3/AC6 — `integration`'s own flags: the failsafe half of
     maven's lifecycle, without `e2e`'s packaging/docker options (this cell runs
     the ITs; it does not stand the assembled system up)."""
-    p.add_argument("--agent", help="If set, send the failsafe+surefire reports to the board (no coverage)")
+    p.add_argument("--agent", help="If set, send the failsafe reports to the board (no coverage)")
 
 
 def _add_e2e_tier_args(p):
     p.add_argument("--agent", help="If set, send the failsafe+surefire reports to the board (no coverage)")
     p.add_argument("--failsafe-only", action="store_true",
-                   help="Run only failsafe:integration-test+verify (package assumed already built, e.g. native)")
+                   help="Run only failsafe:integration-test+verify -Pe2e (package assumed already "
+                        "built, e.g. native); only the failsafe reports this run wrote are sent")
     p.add_argument("--with-docker", action="store_true", help="docker compose up/down around the run")
     p.add_argument("--compose-file", default=None, help="Compose file (rel to project root); else .env/auto-discovery")
     p.add_argument("--no-wait", action="store_true", help="docker-up without --wait")
@@ -2402,49 +2852,84 @@ def _add_declared_tier_args(p):
     """§S6 ruling 4 — a DECLARED cell's flag surface: the one its test-running
     siblings already take (`--agent`, maven's own flags, `--log`), so the
     instruction a refusal gives can actually be typed (AC14b)."""
-    p.add_argument("--agent", help="If set, ingest surefire (compile-fail → /api/v2/runs/compile)")
+    p.add_argument("--agent", help="If set, ingest the surefire+failsafe reports "
+                                    "(compile-fail → /api/v2/runs/compile)")
     _add_gate_cycle_arg(p)
     _add_run_release_arg(p)
-    _add_mvn_flags(p)
+    _add_tier_mvn_flags(p)
     _add_log_arg(p)
 
 
 def _read_declared_profile(args, target):
-    """§S6, maven's READ — a profile in `pom.xml` whose id IS the tier. Parsed
-    rather than pattern-matched, and namespace-agnostic (a POM's default
-    namespace decorates every tag), so what is detected is a real profile
-    declaration and never the word appearing in a comment."""
+    """§S6, maven's READ — a profile in the maven directory's `pom.xml` whose
+    id IS the tier (`_profile_ids`)."""
     project_dir = _resolve_project_dir(args.project_dir)
     maven_dir = _resolve_maven_dir(args.maven_dir, project_dir)
-    pom = os.path.join(maven_dir, "pom.xml")
+    return target if target in _profile_ids(os.path.join(maven_dir, "pom.xml")) else None
+
+
+def _profile_ids(path):
+    """Every `<profile><id>` declared in the POM or `settings.xml` at `path`;
+    empty when there is no such file. Parsed rather than pattern-matched, and
+    namespace-agnostic (a POM's default namespace decorates every tag), so
+    what is read is a real profile declaration and never the word appearing
+    in a comment."""
     try:
-        # pi-lens-ignore: opengrep:python.lang.security.use-defused-xml-parse.use-defused-xml-parse, Semgrep:python.lang.security.use-defused-xml-parse.use-defused-xml-parse — parses the project's own pom.xml from the working tree; the clients are stdlib-only
-        root = ET.parse(pom).getroot()  # noqa: S314
+        # pi-lens-ignore: opengrep:python.lang.security.use-defused-xml-parse.use-defused-xml-parse, Semgrep:python.lang.security.use-defused-xml-parse.use-defused-xml-parse — parses the project's own pom.xml or the user's settings.xml; the clients are stdlib-only
+        root = ET.parse(path).getroot()  # noqa: S314
     except OSError:
-        return None
+        return set()
     except ET.ParseError as error:
-        print(f"[crucible] WARN: {pom} does not parse ({error}) — no declared "
-              f"tier profile can be read from it", file=sys.stderr)
-        return None
+        print(f"[crucible] WARN: {path} does not parse ({error}) — no profile "
+              f"can be read from it", file=sys.stderr)
+        return set()
 
     def local(tag):
         return tag.rsplit("}", 1)[-1]
 
-    for element in root.iter():
-        if local(element.tag) != "profile":
-            continue
-        for child in element:
-            if local(child.tag) == "id" and (child.text or "").strip() == target:
-                return target
-    return None
+    return {(child.text or "").strip()
+            for element in root.iter() if local(element.tag) == "profile"
+            for child in element if local(child.tag) == "id"}
+
+
+def _declared_profile_ids(maven_dir):
+    """Every profile id a `--profile` may name: one declared in any pom.xml
+    under `maven_dir` (nothing under a `target`, `node_modules` or hidden
+    directory counts), or in the user's `~/.m2/settings.xml`. A parent POM
+    outside the project is not read."""
+    ids = set()
+    for root, dirs, files in os.walk(maven_dir):
+        dirs[:] = sorted(d for d in dirs if d not in _UNREAD_POM_DIRS
+                         and not d.startswith("."))
+        if "pom.xml" in files:
+            ids |= _profile_ids(os.path.join(root, "pom.xml"))
+    return ids | _profile_ids(os.path.join(os.path.expanduser("~"), ".m2",
+                                           "settings.xml"))
+
+
+#: The directories whose pom.xml files declare no `--profile` id: build
+#: output and vendored packages (hidden directories are skipped as well).
+_UNREAD_POM_DIRS = ("target", "node_modules")
 
 
 def _run_declared_profile(args, tier, profile):
-    """§S6, maven's RUN — maven under that profile, ingested under the tier of
-    the VERB that asked for it. The body is the one maven's own surefire cells
-    already run: a declared profile binds the executions, and which they are is
-    the project's decision, never this client's."""
-    return _run_surefire_tier(args, [f"-P{profile}"], tier)
+    """§S5/§S6, maven's RUN — maven under the tier's declared profile, filed
+    under the tier of the VERB that asked for it: `clean test -P<tier>` for
+    `unit` and `module`, `clean verify -P<tier>` for the rest. The profile
+    decides what runs, so every surefire and failsafe report the run wrote is
+    filed, and a `--profile` beside it is refused."""
+    refused = _refuse_profile_flag(args, tier, profile)
+    if refused is not None:
+        return refused
+    if tier in _SUREFIRE_PHASE_TIERS:
+        extra = [f"-Dtest={args.test}"] if getattr(args, "test", None) else []
+        return _run_surefire_tier(args, [*extra, f"-P{profile}"], tier,
+                                  _BOTH_PLUGINS)
+    return _run_failsafe_tier(args, [*_VERIFY_PHASE, f"-P{profile}"], tier)
+
+
+#: The tiers whose declared profile runs maven's `test` phase.
+_SUREFIRE_PHASE_TIERS = ("unit", "module")
 
 
 _TIER_DECLARATION_SURFACE = _axi().DeclaredTierSurface(
@@ -2458,6 +2943,13 @@ _TIER_DECLARATION_SURFACE = _axi().DeclaredTierSurface(
     # vocabulary itself, so the enumeration is the lookup above asked for each
     # tier: the same parse, without the single-name filter.
     suites=_axi().template_declared_suites,
+    # Only `bdd` is a declared cell here (the other five verbs are wired), and
+    # its declared profile runs maven's `verify` phase.
+    runs="Runs the project's declared `<target>` profile, `mvn clean verify "
+         "-P<target>`, and files every surefire and failsafe report the run "
+         "wrote under `<target>`. With no `<target>` profile in pom.xml it "
+         "refuses (tier-run-undeclared).",
+    runnable=_runnable_tiers,
 )
 
 
@@ -2480,8 +2972,9 @@ def _add_regression_tier_args(p):
 _CLI_DESCRIPTION = (
     "Maven + Quarkus Crucible CLI — one entry point for the orchestrator and for the\n"
     "java RED/GREEN/FIX/VERIFY agent lifecycle, and for running Maven test tiers\n"
-    "(surefire unit, module reactor, failsafe e2e, full regression) with the result\n"
-    "ingested to Crucible. Regression coverage is opt-in: --coverage adds JaCoCo.\n"
+    "(surefire unit, module reactor, failsafe integration, declared e2e and bdd\n"
+    "profiles, full regression) with the result ingested to Crucible. Regression\n"
+    "coverage is opt-in: --coverage adds JaCoCo.\n"
     "\n"
     "Tool-specific (Maven / Surefire / Failsafe / JUnit-XML / JaCoCo), never\n"
     "project-specific: the project path and the maven dir are parameterizable,\n"
@@ -2504,8 +2997,8 @@ _CLI_DESCRIPTION = (
 
 
 def main():
-    p = argparse.ArgumentParser(prog="mvn-crucible", description=_CLI_DESCRIPTION,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = _axi().UsageParser(prog="mvn-crucible", description=_CLI_DESCRIPTION,
+                           formatter_class=argparse.RawDescriptionHelpFormatter)
     # §S14 — subcommand is OPTIONAL: a bare invocation falls through to the
     # no-arg live dashboard, never argparse's required-subcommand error.
     sub = p.add_subparsers(dest="cmd", required=False)
@@ -2569,40 +3062,54 @@ def main():
     # live in ONE place (the shared module's mirror) and a client dict keyed
     # by tier NAMES would be the second copy that is forbidden.
     tier_verb = _axi().TierVerb
-    _axi().add_tier_verbs(
-        sub,
-        # pi-lens-ignore: C408 — the keyword form keeps the tier names out of a string-keyed literal, which the tier-mirror guard reads as a copy of the tier vocabulary
-        dict(unit=tier_verb(  # noqa: C408
+    # pi-lens-ignore: C408 — the keyword form keeps the tier names out of a string-keyed literal, so the shared module holds the one copy of the tier vocabulary
+    wired = dict(unit=tier_verb(  # noqa: C408
                  cmd_unit,
-                 "Runs `mvn clean test -Dtest=<pattern>` and ingests surefire.",
+                 "Runs `mvn clean test` (with `-Dtest=<pattern>` only under "
+                 "--test) and ingests surefire; a declared `unit` profile "
+                 "runs `mvn clean test -Punit` instead.",
                  (_add_unit_tier_args, _add_gate_cycle_arg, _add_run_release_arg,
-                  _add_mvn_flags, _add_log_arg, _add_reports_arg)),
+                  _add_tier_mvn_flags, _add_log_arg, _add_reports_arg)),
              module=tier_verb(
                  cmd_module,
-                 "Runs `mvn clean test [-pl <module> -am]` — maven's own "
-                 "reactor scoping — and ingests surefire.",
+                 "Runs `mvn clean test -pl <module> [-am]` — maven's own "
+                 "reactor scoping — and ingests surefire; a declared "
+                 "`module` profile runs `mvn clean test -Pmodule` instead. "
+                 "With neither --module nor the profile it refuses.",
                  (_add_module_tier_args, _add_gate_cycle_arg, _add_run_release_arg,
-                  _add_mvn_flags, _add_log_arg, _add_reports_arg)),
+                  _add_tier_mvn_flags, _add_log_arg, _add_reports_arg)),
              integration=tier_verb(
                  cmd_integration,
-                 "Runs `mvn clean integration-test` — the failsafe half of "
-                 "maven's own lifecycle — and ingests failsafe+surefire.",
+                 "Runs `mvn clean verify -Dtest='!*' "
+                 "-Dsurefire.failIfNoSpecifiedTests=false` — failsafe's "
+                 "integration tests alone — and ingests failsafe; a declared "
+                 "`integration` profile runs `mvn clean verify -Pintegration` "
+                 "instead.",
                  (_add_integration_tier_args, _add_gate_cycle_arg,
-                  _add_run_release_arg, _add_mvn_flags, _add_log_arg,
+                  _add_run_release_arg, _add_tier_mvn_flags, _add_log_arg,
                   _add_reports_arg)),
              e2e=tier_verb(
                  cmd_e2e,
-                 "Runs failsafe IT / @QuarkusIntegrationTest. No coverage.",
+                 "Runs the declared `e2e` profile, `mvn clean verify -Pe2e` "
+                 "(failsafe IT / @QuarkusIntegrationTest), and refuses with "
+                 "none. No coverage.",
                  (_add_e2e_tier_args, _add_gate_cycle_arg, _add_run_release_arg,
-                  _add_mvn_flags, _add_log_arg, _add_reports_arg)),
+                  _add_tier_mvn_flags, _add_log_arg, _add_reports_arg)),
              regression=tier_verb(
                  cmd_regression,
                  "Runs the full reactor `mvn clean verify`, reports sent; "
                  "coverage-free unless --coverage adds JaCoCo.",
                  (_add_regression_tier_args, _add_mvn_flags, _add_log_arg,
-                  _add_reports_arg))),
-        declares=_TIER_DECLARATION_SURFACE,
-        add_args=(_add_project_args,))
+                  _add_reports_arg)))
+    _axi().add_tier_verbs(sub, wired, declares=_TIER_DECLARATION_SURFACE,
+                          add_args=(_add_project_args,))
+    # Each test tier verb's own help says what it runs, as its line in the
+    # root listing does; `bdd`, maven's one declared-only cell, says what its
+    # declaration runs.
+    for tier in _TEST_TIER_VERBS:
+        sub.choices[tier].description = wired[tier].runs
+    sub.choices["bdd"].description = _axi().declared_tier_runs_line(
+        _TIER_DECLARATION_SURFACE, "bdd")
 
     co = sub.add_parser("compile", help="mvn clean test-compile → ingest /api/v2/runs/compile (RED compile path).")
     co.add_argument("--agent", help="If set, ingest the build output as a compile result")
@@ -2650,14 +3157,16 @@ def main():
     _add_project_args(dd)
     dd.set_defaults(func=cmd_docker_down)
 
+    stages, stages_description = _axi().gate_stages_help(
+        tests=_axi().GATE_TESTS_WHOLE_SUITE, regression="regression",
+        before_tests=("docker-up",), after_tests=("docker-down",),
+        notes="The [lint] table runs mvn checkstyle:check, say; a failing lint or "
+              "unit-check stops the gate before docker-up, so it starts no "
+              "container, and docker-down runs once docker-up has.")
     pmg = sub.add_parser(
         "pre-merge-gate",
-        help="ORCHESTRATOR: fail-fast lint → docker-up → regression → docker-down.",
-        description="The gate's stages, in order: fail-fast lint → docker-up → regression → "
-                    "docker-down. The lint stage runs the project's [lint] table (mvn "
-                    "checkstyle:check, say); with none it is skipped with a lint-not-declared "
-                    "warning, and a failing lint stops the gate before docker-up, so it starts "
-                    "no container. --skip-lint skips the lint stage.")
+        help=f"ORCHESTRATOR: {stages}.",
+        description=stages_description)
     pmg.add_argument("--agent", required=True,
                      help="Agent id to ingest under — REQUIRED. A free-form identifier that "
                           "must already be registered (`register --agent <id> --role <role>`); "
@@ -2673,10 +3182,12 @@ def main():
                           "The gate always measures coverage, so it always applies here; "
                           "on regression it applies only with --coverage.")
     _axi().add_skip_lint_arg(pmg)
+    _axi().add_skip_unit_check_arg(pmg)
     _add_gate_cycle_arg(pmg)
     _add_run_release_arg(pmg)
     _axi().add_gate_suites_arg(pmg)
     _add_project_args(pmg)
+    _axi().add_hermetic_arg(pmg)
     pmg.set_defaults(func=cmd_pre_merge_gate)
 
     # ── CR-CRU-030 fleet-uniform verbs ──────────────────────────────────────
@@ -2690,6 +3201,7 @@ def main():
     _add_project_args(te)
     _add_log_arg(te)
     _add_reports_arg(te)
+    _axi().add_hermetic_arg(te)
     te.set_defaults(func=cmd_test)
 
     ck = sub.add_parser("check", help="CHECK gate: mvn clean test-compile → ingest /api/v2/runs/compile on failure (§S2).")
@@ -2791,12 +3303,7 @@ def main():
     ab.set_defaults(func=cmd_abort)
 
     for _name in ("status", "plans"):
-        sv = sub.add_parser(_name,
-                            help="Read the open plans, the work in flight (GET "
-                                 "…/plans?status=open), as a TOON-AXI table + "
-                                 "lastClosedCr (the last CR to close) and filed "
-                                 "(the project's plan count); --format json "
-                                 "writes one JSON object.")
+        sv = sub.add_parser(_name, help=_axi().STATUS_HELP)
         sv.add_argument("--fields",
                         help="Comma-separated EXTRA columns to add to the minimal "
                              "cr,wave,status,activeCycleId set (§S10).")
@@ -2805,47 +3312,27 @@ def main():
         sv.set_defaults(func=cmd_status)
 
     # ── CR-CRU-081 §S2 — the landing-record READ verb (no --agent) ──
-    qv = sub.add_parser("queue",
-                        help="Read the registered CR queue (GET …/queue) plus the "
-                             "cr-merged milestone ids as a TOON-AXI table. Read-only; "
-                             "--format json writes one JSON object.")
+    qv = sub.add_parser("queue", help=_axi().QUEUE_HELP)
     _add_project_args(qv)
     _axi().add_queue_view_args(qv)
     qv.set_defaults(func=cmd_queue)
 
     # §S9 — the closed plans' landing commits READ verb (no --agent)
-    lv = sub.add_parser("landings",
-                        help="The closed plans and the merge commit each recorded — for "
-                             "programs such as the release ceremony (GET "
-                             "…/plans?status=closed). Read-only; --format json "
-                             "writes one JSON object.")
+    lv = sub.add_parser("landings", help=_axi().LANDINGS_HELP)
     _add_project_args(lv)
     _axi().add_status_format_arg(lv)
     lv.set_defaults(func=cmd_landings)
 
     # §S4 — a project's release history READ verb (no --agent)
-    hv = sub.add_parser("history",
-                        help="A project's releases, their states, waves, gate runs "
-                             "and verification (GET …/history) as a TOON-AXI table; "
-                             "--release <label> lists that release's gate runs. "
-                             "Read-only; --format json writes one JSON object.")
+    hv = sub.add_parser("history", help=_axi().HISTORY_HELP)
     _add_project_args(hv)
     _axi().add_history_args(hv)
     hv.set_defaults(func=cmd_history)
 
     # §S4 — the project metadata map: read, or write with --set/--unset
-    pmv = sub.add_parser("project-meta",
-                         help="A project's metadata map (a copy of its .env facts). "
-                              "Readable by anything that reaches the board: "
-                              "non-secret facts only. No flags reads it; "
-                              "--set KEY=VALUE / --unset KEY write it (requires "
-                              "--agent); --format json writes one JSON object.")
+    pmv = sub.add_parser("project-meta", help=_axi().PROJECT_META_HELP)
     _axi().add_project_meta_args(pmv)
-    pmv.add_argument("--agent",
-                     help="Registered agent id — required only for a write "
-                          "(--set/--unset), which posts as a live registered "
-                          "ORCHESTRATOR caller; a read (no --set/--unset) needs "
-                          "none. An unregistered id is refused by the server (409).")
+    pmv.add_argument("--agent", help=_axi().PROJECT_META_AGENT_HELP)
     _add_project_args(pmv)
     pmv.set_defaults(func=cmd_project_meta)
 

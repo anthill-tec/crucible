@@ -8,6 +8,664 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each re
 also the body of its [GitHub Release](https://github.com/anthill-tec/crucible/releases).
 Releases before 0.3.0 are described only on GitHub Releases.
 
+## [0.5.0] - 2026-12-06
+
+### Upgrading
+
+- **Re-run the install after upgrading.** Upgrade as the README's
+  [Upgrade](https://github.com/anthill-tec/crucible/blob/master/README.md#upgrade) section shows. Upgrading the
+  package alone leaves the 0.4.0 client fleet in place: only the install lays down what 0.5.0 adds, the eda client,
+  three new shared modules, the shipped `crucible.toml`'s `[hermetic]` table, the declaration schema at version 13
+  and the `crucible-gate` wheel. The RUNBOOK's "Upgrading TO 0.5.0" section lists them.
+- **The board's store moves from schema version 25 to 26 on its first start, by itself.** The
+  migration clears each agent's binding to a cycle that has finished (done, or in a plan that is closed
+  or aborted); a binding to a failed cycle of an open plan is kept. No table or column changes, and no
+  run, plan or milestone record is touched. Before migrating, the server writes its usual recovery
+  point beside the store, `<store>.pre-upgrade-<epoch>`. A 0.4.0 server refuses a version-26 store and
+  touches nothing, so going back to 0.4.0 means restoring that recovery point.
+- **A second CR's plan on a lane is now refused.** The board used to accept a plan for a CR while
+  another CR's plan was open in the same wave; it now answers HTTP 409 with `code: in-flight` and
+  stores nothing. A Solo project (its queue declares at most one track) has one lane; a multi-track
+  project's lanes are its tracks, and a plan with no track is on the Mainline lane. Model B's
+  orchestrators act on `code: in-flight`: close or abort the CR the refusal names (`openCr`), then
+  file again. Plans already open on a board are left as they are.
+- **A gate whose only run fails now answers `ok: false`.** A `pre-merge-gate` on a project that
+  declares no suites runs one whole-suite regression, and that run's envelope is the gate's answer.
+  When that run fails, the gate now answers `ok: false` with a `gate-suite-failed` warning, in every
+  client, as a gate that composes declared suites already did. Its exit and its help are unchanged.
+  A stack file that reads the gate's exit sees no difference; one that reads `ok` now sees the
+  failure. A lone run that is filed with no counts now also answers `ok: false`, with a
+  `gate-suite-unreported` warning, while its exit stays 0.
+- **Stack files that run some tier verbs must declare the tier.** rust `e2e` now runs only with `[profile.e2e]`
+  declared, and `e2e --profile` is now a usage error (exit 2). Maven `e2e` needs a declared profile, and `module`
+  needs `--module` or a declared profile. Without one, each answers `tier-run-undeclared`. A rust, Maven or arduino
+  tier run that selects no test is now refused with `tier-selection-empty`. See Changed.
+
+### Added
+
+- **A pre-merge gate can be scoped to the suites a change affects.** A project may declare a `[gate.scope]` table in
+  its `crucible.toml`: `suites` maps each declared suite name to the path globs that affect it, `full` lists globs
+  that force the full gate, `ignore` lists globs of paths that affect no suite (`docs/**`, `**/*.md`), and `base` is
+  the git ref a change is measured from (default `develop`). Globs are git-style and anchored at the repository root:
+  `*.md` matches top-level files only, and `**/*.md` every markdown file. An absolute glob (`/src/**`) or one ending
+  in `/` (`docs/`) could never match a path, and is refused as malformed, naming it. A `full` glob wins over
+  `ignore`. A change is every path that differs between the working tree and the merge base of `base` and `HEAD`,
+  plus the untracked files git does not ignore. Every client's `pre-merge-gate` takes `--scope`: the gate then runs
+  only the suites the change selects, each on its own as its declared target rather than the stack's whole suite,
+  filed under its own tier and without coverage, and records itself as `scope: scoped`. A changed path matching a
+  `full` glob, a changed path that matches no suite and no `ignore` glob, or a change with no path outside `ignore`
+  runs the full gate instead. A `--scope` gate's envelope and milestone carry `scopeSelection`,
+  `{scope, reason, base, changedPaths, suites, full, unmapped}`: `reason` is null when scoped, and when the gate
+  runs in full it is `full-glob` (a path matched a `full` glob), `unmapped` (a path matched no suite and no `ignore`
+  glob), `all-ignored` (every changed path matched an `ignore` glob) or `no-narrowable-suite` (below);
+  `changedPaths` is the count of changed paths, `suites` each selected suite with the globs that selected it, `full`
+  the matched `full` globs and `unmapped` the unmapped paths, which a `full-glob` answer lists too. `--scope` is refused before anything runs or posts beside `--suites` or `--release`
+  (a release gate runs in full), with no `[gate.scope]` table, with an invalid one, with a map naming a suite the
+  project does not declare or declares excluded, on a board whose `/api/health` does not state that it records a
+  gate's scope, and when git cannot be run. Without `--scope` the gate runs in full exactly as before; when the
+  project declares the table it also carries `wouldScope`, the same object `--scope` would have stated, and no
+  `scopeSelection`. When the change cannot be measured (git cannot be run, say), it states no `wouldScope` and says
+  why on stderr. The board stores both on the gate milestone and names them in `/api/health`'s `milestones.gate`.
+  The RUNBOOK's new "Scoped gates — `[gate.scope]` and `--scope`" section describes it.
+- **A python project declares its gate's suites.** One `[targets."<tier>"]` or `[targets."<tier>/<label>"]` entry
+  each, naming `framework = "unittest"` or `"pytest"`, a `start_dir` and optionally a `pattern`. Its
+  `pre-merge-gate` composes them, each run alone under its own runner and its key's tier, `e2e` excluded, and
+  `--suites` and `--scope` select among them. A python project that declares none keeps its one whole-suite gate.
+  An entry with no `start_dir`, a `start_dir` that is a file, a blank `pattern`, a framework no stack runs or a key
+  that is no `<tier>[/<label>]` is refused before anything runs, naming the entry; an entry naming another stack's
+  framework, or none, is skipped. The RUNBOOK's new "Python declared suites" section describes it.
+- **A scoped rust, Maven or go gate runs only the units a change reaches, with no map needed.** On these three
+  stacks `pre-merge-gate --scope` places each changed path in the unit (crate, module or package) that holds it, and
+  runs each selected suite narrowed to those units and every unit depending on them. With no `[gate.scope]` table
+  every declared suite of the stack is selected, so `--scope` is no longer refused there; with one, the table selects
+  the suites and its `full` and `ignore` globs apply as before. A changed path no unit holds runs the full gate with
+  reason `unmapped`, naming it, unless `ignore` matches it. A project that declares no suite of the stack runs the
+  full gate with reason `no-narrowable-suite`. `scopeSelection` gains `units`, mapping each narrowed suite to its
+  units, each with the changed paths that led to it. A suite whose reached units hold no test of its kind runs whole,
+  and `scopeSelection.ranWhole` names it with why. A full gate without `--scope` reads no graph when the project
+  declares no `[gate.scope]` table; with one, it states the narrowed answer in `wouldScope`. The graph cannot see a test that spawns another
+  unit's binary, fixtures read across units, `build.rs`, `go:embed`, Maven resources, or config and CI files, so
+  `[gate.scope]` `full` globs cover them.
+- **rust: a scoped gate narrows by the workspace's crates.** The client reads the crates from `cargo metadata` and
+  runs each selected nextest profile with `-E 'rdeps(<crate>) | …'`. A crate at the workspace root holds only
+  `src/`, `tests/`, `benches/`, `examples/` and `build.rs`, so the root `Cargo.toml`, `Cargo.lock`, `.cargo/`,
+  toolchain files, READMEs and CI files run the full gate. A profile whose reached crates hold no test
+  (`cargo nextest list` names none) runs whole instead of failing on nextest's "no tests to run".
+- **Maven: a scoped gate narrows by the reactor's modules.** The client reads the modules, nested ones included, from
+  the root `pom.xml`'s `<modules>`, and runs each selected profile with `-pl <reached modules> -am`: the changed
+  modules and every module depending on them, with every module those depend on built and tested too, so the
+  reactor builds offline and never against a stale published copy. `scopeSelection` names those upstream modules
+  in `upstream`, beside `units`, in the same shape. The root `pom.xml` is in no module, so a change to it runs the
+  full gate. A narrowed profile run that runs no test runs whole.
+- **go: a scoped gate narrows by the package graph.** The client reads every module's packages and their imports,
+  tests' imports included, from `go list -json ./...`, untagged and under each tier's build tag, and runs `go test`
+  over the reached packages in place of `./...`. A package holds the files of its own directory and of its
+  `testdata/` subtree, a README in a root package included, but never `go.mod` or `go.sum`, so a change to either
+  runs the full gate.
+- **A gate script reports each check through the new `crucible-gate` package.** `crucible-gate` (import name
+  `crucible_gate`) is a stdlib-only package for Python 3.12 and later. It exports `API_VERSION` (`1`), `__version__`,
+  `check(name, ok, detail=None, *, suite=None, steps=None)` and `skip(name, reason)`; each `steps` item is
+  `(name, ok[, detail])`; a name, detail, reason, suite or step name that is not a string raises `TypeError`. Every
+  call prints `PASS <name>`, `FAIL <name>: <detail or name>` or `SKIP <name>: <reason>`, and with `CRUCIBLE_STREAM`
+  unset that is all it does (by hand). With it set, each check is also written to that file as a `crucible-events`
+  stream (`run-start`, one `test-end` per check, `run-end`). A failed check, or an exception that escapes the script,
+  exits 1 through `os._exit`, so exit handlers the script registered before importing `crucible_gate` do not run
+  (exit handlers run newest first). A check made from such a handler after the module's exit hook has run only
+  prints: it is not streamed, does not decide the exit, and is reported once on stderr.
+  `crucible-axi install`'s `fleet` stage builds the wheel as
+  `<target-dir>/wheels/crucible_gate-<version>-py3-none-any.whl` (one wheel; an upgrade replaces the old one), and
+  the manifest lists it under `gate_helper` as `{path, version}`. Install it into a project's venv as the README's
+  [EDA projects](https://github.com/anthill-tec/crucible/blob/master/README.md#eda-projects) section shows, and do
+  not pin the wheel by its path. The eda client runs such a script as an `eda-gate` entry (below). The README
+  and the RUNBOOK's "EDA tier verbs" section describe it.
+- **A Perfboard Studio layout's checks are captured once into committed result files.** The `crucible-gate` wheel
+  now also carries `crucible_gate.perfboard`. `python -m crucible_gate.perfboard capture <document> <results>
+  [--height-limit-mm N] [--agent ID] [--project-dir DIR]`, run in the project venv, starts `perfboard-studio-mcp`
+  headless (`QT_QPA_PLATFORM=offscreen`, no `DISPLAY` or `WAYLAND_DISPLAY`) and drives it through a small built-in
+  stdio MCP client, standard library only, so no `mcp` SDK is needed. It opens the document, calls `run_lvs`,
+  `run_drc`, `run_erc` and `check_heights` (through `set_height_limit` when `--height-limit-mm` is given), and writes
+  five files to `<results>`: `open_document.json`, `run_lvs.json`, `run_drc.json`, `run_erc.json` and
+  `check_heights.json`. Each is in the format `crucible-perfboard-result/2` (below), with sorted keys: the tool, its
+  arguments, `perfboard_studio_version`, the document and its sha256, `captured_at`, `captured_by` (`--agent`, else
+  `$CRUCIBLE_AGENT_ID`) and the tool's answer verbatim. The server runs in the project dir and opens the document by
+  its project-relative path, so no file holds the capturer's absolute path. The files replace `<results>` all at
+  once (the earlier set is moved aside first), so a failed capture leaves an earlier set as it was. It exits 0 on
+  success, 2 for a missing or unreadable document or an unknown sub-command, 3 when `open_document` does not answer
+  `ok`, and 5 when the server cannot be found or started, answers an incompatible protocol version, errors on a
+  call, refuses the height limit or exits mid-call, or when the results dir cannot be written. The results are
+  committed beside the `.perf`; the board designer and FIX run the capture after any layout change, VERIFY never
+  re-captures, and no client verb captures. A declared `[[eda.perfboard.boards]]` board gates the committed results
+  (below). The README and the RUNBOOK's "EDA tier verbs" section describe it.
+- **The eda client gates a Perfboard Studio layout from its committed results.** A project that maps
+  `layout = "perfboard"` in `[eda.traits]` declares each board as one `[[eda.perfboard.boards]]` table, naming a
+  `document` (an existing `.perf` file), a `results` directory (which may not exist yet, but is never an existing
+  file), each relative to the project dir or absolute, and an optional `height_limit_mm`, a finite number above 0
+  (see "The eda declaration" below). Each board is its own eda entry, keyed `module/layout/<stem>` (`<stem>` the
+  document's file name without `.perf`). The client
+  runs `<interpreter> -m crucible_gate.perfboard ingest --document <document> --results <results>
+  [--height-limit-mm N]` in the project dir with absolute arguments, headless, relaying its stream to one run
+  opened under `module`, framework `eda-perfboard`; before any run opens it also probes that
+  `crucible_gate.perfboard` imports, refusing with the same install help when it does not. No MCP runs at gate
+  time: the ingest reads the committed result files only. It files seven checks: `lvs-matches-schematic`,
+  `lvs-no-opens`, `lvs-no-shorts`, `lvs-no-floating-copper`, `drc-no-errors`, `erc-no-errors` and
+  `heights-under-limit`, each failure naming its offenders (an `unrouted-net` issue is one of the opens
+  `lvs-no-opens` names, as Perfboard Studio counts it). A DRC warning never fails: each is a passing step of
+  `drc-no-errors`, named by its rule and message. When the board declares `height_limit_mm`, the results must have
+  been captured with the same limit; a capture with none, or with another, fails `heights-under-limit`, naming
+  both. A declared board whose results are missing or stale (captured for another sha256 of the `.perf`) fails
+  every check that reads them, naming the capture command to re-run: with no results dir, every check fails with
+  "no captured results; run `python -m crucible_gate.perfboard capture <document> <results>`". A result file of
+  another format also fails every check that reads it, naming the file and the command. A file that does not
+  parse fails the checks that need it, naming the file; one that lacks a key, or holds a count that is not a
+  number or a height list that is not a list, fails the checks that need that key, naming the file and the key.
+  A declared board is never SKIP, and a stale result fails only its own board's row. `module` and `--entry` run it as
+  its own run; `regression` files one run per board under `regression`, keyed by its entry, beside the pytest union
+  run (only when an `eda-pytest` entry exists) and the `eda-gate` runs; `pre-merge-gate` runs each as its own suite
+  with a row of its own, `--suites` selecting one by key. A project of only boards needs no pytest. The README and
+  the RUNBOOK's "Gating a Perfboard Studio layout" section describe it.
+- **A Perfboard layout is checked against its current netlist, and `check` keeps each netlist fresh.** A KiCad
+  netlist is compared by its canonical form, never as bytes: its components (`ref`, `value`, `footprint`,
+  `libsource` lib and part) and its nets (name → set of `REF.PIN`), ignoring `date`, `source`, `tool`, the fields
+  (`SKiDL Line` among them), `tstamps` and `sheet`; its digest is the sha256 of that form in a fixed order. The eda
+  client and `crucible_gate.perfboard` each carry the reader, standard library only, and a text that is not a KiCad
+  netlist is reported naming the file. `[eda.skidl] netlists` lists the `.net` files the scripts write: `check`
+  (and the gate's check stage, `--hermetic` too) reads each before the scripts run and compares it after. An
+  unchanged circuit has the bytes it read written back, so a `check` leaves no date-only change; a changed circuit
+  fails naming the netlist, and the regenerated file is left to commit; a declared netlist no script rewrote fails
+  naming `[eda.skidl] scripts`. With `--agent` each failing netlist is filed as a message-only `skidl` compile run.
+  A board's optional `netlist` names the `.net` file its layout was imported from. `python -m
+  crucible_gate.perfboard capture <document> <results> [--netlist NET]`, once the five answers are in, calls
+  `get_nets`, `import_netlist` on the open document and `get_nets` again, never saving the document, and writes
+  the comparison as a sixth file, `netlist_import.json` (`{matches, missing, extra, changed}`); it exits 2 for a
+  netlist it cannot read or parse, and 5 for an `import_netlist` error or a `get_nets` answer that is not nets.
+  The result format is `crucible-perfboard-result/2`, every file recording `netlist` (project-relative) and
+  `netlist_digest`, both `null` without `--netlist`. A board declaring `netlist` runs the ingest with `--netlist`:
+  a capture made without that netlist, from another path or with another digest fails all seven checks as stale,
+  naming the re-import through Perfboard Studio and the re-capture with `--netlist`; a comment-only change to the
+  `.net` passes; a `netlist_import.json` recording `matches: false` fails `lvs-matches-schematic`, naming the
+  differing nets and the re-import. The ingest also compares the `.perf` document's parts with the declared
+  netlist's components: a part the netlist names that the document lacks, leaves unplaced, or holds at another
+  value fails `lvs-matches-schematic`, naming it and the edit to make in Perfboard Studio, then the re-capture (a part
+  both missing and on a differing net is one failure), and a `ref` the document holds more than once fails it too,
+  naming it; a part the netlist does not name is a passing step naming it. Values compare as plain strings, never
+  normalised, and footprints are not compared. It reads the committed `.perf`. A board without a netlist keeps the
+  checks above. For every perfboard board, with or without `netlist`, the client's probe refuses a
+  `crucible_gate.perfboard` whose result format is not the client's (`/2`, compared by equality) before any post,
+  naming the format it reads, so that wheel's ingest never runs; the help names the wheel's install commands.
+  The README and the RUNBOOK's "Capturing a Perfboard Studio layout", "Gating a Perfboard Studio layout" and "SKiDL
+  ERC" sections describe it; see "Stack declaration changes".
+- **The eda client runs declared gate scripts.** An eda entry with `framework = "eda-gate"` names a `script` (an
+  existing `.py` file, relative to the project dir or absolute) and `stream = { codec = "crucible-events", path =
+  "env:CRUCIBLE_STREAM" }`. The client runs `<interpreter> <script>` in the script's own directory (resolve paths
+  from `__file__`), headless, with `CRUCIBLE_STREAM` naming a fresh stream file it relays to one run opened under the
+  entry's tier, framework `eda-gate`. A script that streamed its checks is filed from the stream; one that wrote no
+  event is filed as a compile record when it exited non-zero, and aborted as having run nothing when it exited 0; a
+  SIGTERM aborts the run, keeping the checks it streamed. Before any run opens, an interpreter whose `crucible_gate`
+  is missing or states another `API_VERSION` than the client's is refused with `ok: false`, the help naming
+  the install commands with the wheel's path from the manifest's `gate_helper`; a board that decodes no `crucible-events` stream is refused the same
+  way. The envelope states `gateHelper: {apiVersion, version}`, the `verdict` and `skipped[]` with each skip's reason.
+  pytest is probed only when an `eda-pytest` entry runs, so a project of only gate scripts needs no pytest. The tier
+  verbs and `--entry` run a gate entry as its own run; `regression` files one run per gate entry beside the pytest
+  union run (filed only when an `eda-pytest` entry exists, keyed `regression` in `entries[]`), all under
+  `regression`, and sums them; `pre-merge-gate` runs each gate entry as its own suite, with `--suites` scoping it and
+  `e2e` excluded.
+- **The eda client checks a project's SKiDL netlists with `check`.** A project that maps `netlist = "skidl"` in
+  `[eda.traits]` lists its SKiDL scripts in `[eda.skidl] scripts` (see "The eda declaration" below and "Stack
+  declaration changes"), and `check` runs each one as `<interpreter> <script>`, in the
+  script's own directory, headless, in the client's child environment with `[eda.skidl] env` set over it (below),
+  every script run even after one fails. The interpreter is the eda client's own resolver, and it is not probed for pytest. SKiDL's `ERC()` exits 0
+  even when it finds errors, so `check` reads the ERC summary line each script prints: a script fails when it
+  exits non-zero, when its `ERC INFO: <N> errors found while running ERC.` line states N > 0, or when it prints
+  neither that line nor `ERC INFO: No errors or warnings found while running ERC.` (then ERC did not run). The
+  `No errors or warnings found` line reads as 0 errors and 0 warnings, and warnings never fail a script. The
+  envelope carries `erc: [{script, exit, errors, warnings}]`, with `null` where no summary line was found. With
+  `--agent`, every failing script is filed as one compile run in the new `skidl` format, carrying its stderr; a
+  clean check files nothing. The board decodes each `ERC ERROR:` line as an error and each `ERC WARNING:` line as a
+  warning, decodes a crashed script's traceback as the `python` format does, and never stores a `skidl` report as
+  clean: a report with no error line is stored as one error. Without `netlist = "skidl"`, an explicit `check` is
+  refused, `ok: false`, naming `[eda.traits] netlist`, before anything is posted. With it, `pre-merge-gate` runs
+  `check` first, on every gate, scoped by `--suites` or not: a failing ERC stops it at `stage: check` with the
+  shared step-abort help and warning, and no suite runs; `--skip-check` skips the stage. Without it the gate has no
+  check stage and gives no warning. A project that maps `netlist = "skidl"` and declares no eda entry gates on its
+  check alone; one with no stage and no entry is refused, naming the eda entries, `[eda.traits]`, `--skip-check` and
+  `--skip-drc`. The project declares `KICAD8_SYMBOL_DIR` in `[eda.skidl] env`, or the script sets it before it
+  imports `skidl`.
+- **An eda tool's runs get the environment its tool table declares.** `[eda.skidl]` and `[eda.kicad]` each accept an
+  optional `env`, a table of names to string values: `[eda.skidl] env = { KICAD8_SYMBOL_DIR =
+  "/usr/share/kicad/symbols" }`. A name matches `[A-Za-z_][A-Za-z0-9_]*`; a value is read literally (no `~`, no
+  `$VAR`, no resolution against the project dir), and an empty string is allowed. `[eda.skidl] env` is set over the
+  client's child environment on every script `check` and the gate's check stage run, and `[eda.kicad] env` on every
+  kicad-cli run of `drc` and the gate's drc stage. A declared value wins over the same name in the caller's
+  environment, and it is set before the hermetic wrap, which keeps it, so a run sees it with and without
+  `--hermetic`. No other child gets it: `eda-pytest` runs, `eda-gate` scripts and the perfboard ingest run as before.
+  `env` that is not a table, a name off the pattern, a value that is not a string and a protected name (`PATH`,
+  `HOME`, `DOCKER_HOST`, `XDG_*`, `LD_*`, `PYTHON*`, `CRUCIBLE_*`, `HERMETIC_*`, `EDA_CRUCIBLE_*`,
+  `QT_QPA_PLATFORM`, `DISPLAY`, `WAYLAND_DISPLAY` and the operator-registry names the hermetic wrap removes) are
+  refused when the declaration is read, before anything is posted, naming the file, the table, `env` and the name.
+  `env` names no file, so an `[eda.kicad]` holding only `env` is still refused naming `pcb` and `sch`. An absolute
+  path in a value is host-specific. The `--hermetic` help now says what the wrap does: it keeps the caller's
+  environment less the four XDG base-directory variables (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`,
+  `XDG_STATE_HOME`) and the operator-registry names, with an empty `HOME` and an unreachable `DOCKER_HOST`.
+  The README's "The eda declaration" and the RUNBOOK's "The eda declaration" and "Hermetic runs" sections describe
+  it; under `--hermetic` KiCad's global library tables are hidden, and a project's tables belong beside its
+  `.kicad_pro`. See "Stack declaration changes".
+- **The eda client runs KiCad's DRC and ERC with `drc`.** A project that maps `drc = "kicad"` in `[eda.traits]` names
+  its KiCad files in `[eda.kicad]`: `pcb` (`.kicad_pcb` files) and `sch` (`.kicad_sch` files), at least one a
+  non-empty list (see "Stack declaration changes"). `drc` runs `kicad-cli pcb drc` on each `pcb` file, then
+  `kicad-cli sch erc` on each `sch` file, with `--format json --severity-error --exit-code-violations`, in the
+  project dir, headless, every file run even after one fails. Each report is numbered,
+  `<reports>/<i>-<stem>.drc.json` or `.erc.json`, so two files of the same stem keep both. kicad-cli is found on the
+  PATH every eda child gets, the declared interpreter's venv `bin/` first; with none there, `drc` is refused naming
+  it, before anything is posted. `drc` needs no interpreter. Exit 0 passes a file and anything else fails it; exit 5
+  means kicad-cli found errors. The envelope carries `drc: [{file, command, exit}]`. With `--agent`, each failing
+  file is filed as one compile run in the new `kicad` format: an exit 5's report as written, otherwise the line
+  `kicad-cli <command> exited <n> on <path> (error)` and kicad-cli's output without its wx Debug lines. The compile
+  post takes an optional `source`, the checked file's declared path, under which the board files each `kicad`
+  diagnostic; any value but a non-empty string is refused, nothing stored. The board decodes a kicad-cli JSON
+  report's violations, unconnected items and schematic-parity items (a sub-sheet's under `<file>:<sheet path>`), and never stores a `kicad`
+  report as clean. The project's `.kicad_pro` is the policy: what it ignores never fails `drc`. Without
+  `drc = "kicad"`, an explicit `drc` is refused naming `[eda.traits] drc`, before anything is posted. With it,
+  `pre-merge-gate` runs its drc stage after its check stage and before any suite, scoped by `--suites` or not: a
+  failing file, or no kicad-cli, stops it at `stage: drc` with the shared step-abort help and warning, and no suite
+  runs; `--skip-drc` skips the stage. Without the capability the gate has no drc stage and gives no warning. A
+  project that declares no eda entry gates on its stages alone (a drc-only gate needs no interpreter); one left with
+  no stage and no entry is refused, naming the eda entries, `[eda.traits]`, `--skip-check` and `--skip-drc`.
+- **An electronics project runs its pytest gates through its own client.** The new `clients/eda-crucible.py`
+  (stack `eda`) runs each `[targets."<tier>"]` or `[targets."<tier>/<label>"]` entry with
+  `framework = "eda-pytest"` as its own pytest run, in the project's own interpreter: `--python`, then
+  `$EDA_CRUCIBLE_PYTHON`, then `[eda] python`. A verb that runs the interpreter with none of the three is refused
+  naming them and posts nothing (on `pre-merge-gate`, no outcome milestone); no interpreter is ever substituted,
+  neither a `<project-dir>/.venv/bin/python` nor the client's own. When the interpreter sits in a venv (its
+  directory's parent holds `pyvenv.cfg`), every eda child runs with that venv's `bin/` first on `PATH`,
+  `--hermetic` included; an interpreter in no venv leaves `PATH` as it is. The key comes from `<project-dir>/.env`
+  only, so a sub-project such as `hardware/` reports under its own key. Every eda child runs headless
+  (`QT_QPA_PLATFORM=offscreen`, no `DISPLAY` or `WAYLAND_DISPLAY`).
+  Each run's envelope carries a `verdict` (`pass`, `fail` or `skip`), and a tier verb's one envelope lists its
+  `entries[]`, a `tier-skipped` warning for an entry whose tests were all skipped, and `skipped[]` with each
+  skipped test's node id and reason (20 listed, the rest counted in `skippedNotListed`). The tier verbs,
+  `test`, `regression` and `pre-merge-gate` take `--hermetic`; the gate runs each entry as its own suite, with
+  `e2e` entries excluded. The board groups an `eda-pytest` run's cases by class, as it does a pytest run. Each
+  run streams live under an agent the board has not seen: the verb opens its agent identity before its first run
+  and, once the run is over, removes it only when this run created it, so an agent you registered first keeps its
+  row and its cycle binding. `--cycle` binds the identity. A SIGTERM or SIGINT during the run aborts the open run
+  and removes the identity, exiting 128+signal with one envelope. The installer lays the client down with the fleet, and the schema
+  declares its `eda` stack (see "Stack declaration changes").
+- **The eda declaration: an eda project declares its capabilities and each tool's settings.** `[eda.traits]` maps
+  each capability the project uses to the tool that provides it, and each tool's settings live in its own table:
+  `netlist = "skidl"` with `[eda.skidl] scripts` (`check` and the gate's check stage), `layout = "perfboard"`
+  with `[[eda.perfboard.boards]]` (one `module/layout/<stem>` entry per board), and `drc = "kicad"` with
+  `[eda.kicad]` `pcb` and `sch` (`drc` and the gate's drc stage). A capability the project does not
+  map adds no step, no gate stage and no warning, and a project with no traits runs its `[targets]` entries and
+  nothing else; pytest entries and gate scripts need no capability. An unknown capability or tool is refused naming
+  the vocabulary (`netlist (skidl), layout (perfboard), drc (kicad), sim (ngspice)`). A trait whose table is missing or empty is refused naming
+  the key to declare, and a tool table no trait names is refused naming the trait to add. Two boards whose
+  documents share a file name, or a board whose key equals a `[targets]` key, are refused naming both. `[eda]`,
+  `[eda.traits]`, `[eda.skidl]`, `[eda.perfboard]`, `[eda.kicad]` and each board are closed: an unknown key is refused naming the
+  keys they accept. `[eda] erc` and a `[targets]` entry of framework `eda-perfboard` are retired names, refused
+  naming their new homes (`[eda.skidl] scripts` with `netlist = "skidl"`; a `[[eda.perfboard.boards]]` table with
+  `layout = "perfboard"`). Every refusal is made when the declaration is read, before anything is posted. The
+  README's "The eda declaration" and the RUNBOOK's "The eda declaration" sections describe it, with a full example
+  for a perfboard project.
+- **A gate runs the project's declared unit check.** A project may declare a `[unit-check]` table in its
+  `crucible.toml` (`command`, a non-empty list of non-empty strings, and an optional `name`). Every client's
+  `pre-merge-gate` runs it right after its lint stage, in lint's directory, with the gate's environment
+  unchanged. A non-zero exit stops the gate at `stage: unit-check` with a `unit-check-gate-abort` warning, the
+  command's output on stderr, and no regression run. With no table the gate goes on, warning
+  `unit-check-not-declared`; `--skip-unit-check` skips the stage, and a malformed table is refused, naming the
+  file and the field. Crucible's own new `scripts/hermetic/unit-check.sh [bun|python]...` runs each unit tier
+  with its recording hooks and judges the logs with `unit-verdict.py`; CI now runs that script for each tier,
+  so the local gate can check the unit tiers as CI does. The RUNBOOK has a new "Unit check" section.
+- **A run can be hermetic, behind a tripwire.** Every client takes `--hermetic` on its six tier verbs,
+  `test` and `pre-merge-gate`, and eda's `drc` takes it too. The flag runs the test runner in an unprivileged Linux
+  user and network namespace: only `lo` is up, every capability is dropped, `HOME` is empty, the four XDG
+  base-directory variables (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME`) and the operator
+  registry variables are unset, and `DOCKER_HOST` points nowhere. A tripwire guards the board ports: the project's and the install's
+  `[client] url` port, the shipped `default_board_port` 3849, and any `[hermetic] tripwires`. Each connection it
+  catches is filed on the run as a leak record, naming the endpoint, the port and, when the runner names it, the test.
+  The record adds a failing `tripwire` suite, so the run goes red, and the envelope carries `leaks` and exits
+  non-zero.
+
+  `[hermetic] allow_env` passes extra variables through, and a malformed `[hermetic]` table is refused, naming the
+  file and the field. Under `pre-merge-gate --hermetic`, `[unit-check]` and every test suite run hermetically, and
+  `check` and `[lint]` do not. `--hermetic` is Linux-only. Without `unshare`, `setpriv` and `ip`, or when the kernel
+  refuses the namespace, it is refused before anything runs or is filed. Maven refuses `--with-docker --hermetic`.
+
+  The wrapper ships with the client fleet; it also runs board-free. The RUNBOOK has a new "Hermetic runs" section.
+- **A Perfboard capture and run record the tool versions they ran with.** The ingest compares each capture's
+  `perfboard_studio_version` with the installed `perfboard-studio` distribution's, as plain strings, never ordered.
+  A difference adds one passing step to `lvs-matches-schematic` naming the captured version, the installed one and
+  the re-capture command; a capture that recorded no version (`null`) adds one passing step saying so and naming the
+  re-capture, whatever is installed. No verdict changes, the run still reports seven checks, and `drc-no-errors` is
+  untouched. Equal versions, and no installed `perfboard-studio` beside a recorded version (the usual CI case), add
+  no step: there is nothing to compare. The capture now falls back to `open_document`'s `status.version` when the server's
+  `serverInfo` states no version; before, such a server recorded `null`. When the running server's version is not
+  the capture interpreter's own `perfboard-studio`, the capture says so on stderr, naming both, and still writes
+  every file and exits 0. With `--netlist` every result file records the netlist header's tool string verbatim as
+  `netlist_tool` (`"SKiDL (3.0.0)"`, `"Eeschema 8.0.4"`); without it, `null`. `netlist_tool` is a record only. It
+  never enters the canonical form, so no `netlist_digest` moves, and a SKiDL difference is never a step or a warning.
+  It is an optional key, so the result format stays `crucible-perfboard-result/2`: a capture made before it ingests
+  unchanged, and nothing needs re-capturing. A perfboard run's envelope states `tools: {perfboardStudio, skidl}`, the
+  installed versions (each `null` when absent), beside `gateHelper`, read by the existing perfboard probe. The board
+  is sent no tool versions. The RUNBOOK's perfboard sections describe it.
+- **An eda project's ngspice decks run as `integration` entries against declared bounds.** `sim = "ngspice"` in
+  `[eda.traits]` names `[[eda.ngspice.decks]]`: each deck is an existing `.cir` file (`deck`) with optional
+  `meas` bounds (`vmax = { min = 4.9, max = 5.0 }`, one side may be open), and `[eda.ngspice]` takes an optional
+  `env`, set on ngspice's runs and no other child's. Each deck is the entry `integration/sim/<stem>`, framework
+  `eda-ngspice`, so it runs under `integration`, `integration --entry`, `regression` (its own run beside the pytest
+  run) and the gate (its own suite, which `--suites` can name); there is no `sim` verb. A run holds a `runs` case,
+  passing when `ngspice -b` exits 0, then one case per bound, read from the first exponent-form `<name> = <value>`
+  line of ngspice's stdout, names compared lowercased, inclusive, to 6 significant digits; a miss fails as
+  `<name> = <value> outside [<min>, <max>]` or `<name> was not measured`. No passing value reaches the board, and a
+  run's `raw` is ngspice's stderr. A project whose only entries are decks needs no interpreter and its envelope
+  carries no `gateHelper`. `ngspice` must be on the PATH every eda child gets (venv `bin/` first): with none, every
+  verb that would run a deck is refused naming it before any run opens, in the gate after its check and drc stages.
+  Under `--hermetic` ngspice gets a scratch `HOME`, so a user `~/.spiceinit` is not read. The vocabulary every
+  refusal names is now `netlist (skidl), layout (perfboard), drc (kicad), sim (ngspice)`, and the declaration schema
+  gains the `ngspice` table (version 12). The README's "The eda declaration" and the RUNBOOK's "ngspice decks"
+  sections describe it.
+
+### Changed
+
+- **One lane holds at most one open CR.** `POST /api/v2/projects/<key>/plans` (`plan-file`) refuses a
+  plan while another CR has an open plan on the lane it would take, in any wave, whether or not either
+  CR is in the queue, and stores nothing. In a Solo project every plan is on the one lane. In a
+  multi-track project a plan's lane is its track normalised to `track-<n>` (`2`, `track-2` and
+  `Track 2` are one lane), and a plan with no track, or with `mainline`, is on the Mainline lane. The
+  refusal is HTTP 409 with `code: in-flight` (the word `next`'s `HOLD` uses), `openCr`, `openPlanId`
+  and `lane` (`track-<n>`, or `null` for the Solo and the Mainline lane), naming the lowest plan id
+  when a lane already holds more than one, and a `help` that names `cr-close` and `abort` for that CR
+  and `next`. Every client's `plan-file` answers `ok: false` with the same `code`, `openCr`,
+  `openPlanId`, `lane` and `help`, with `cr` still the requested CR. The wave guard still answers
+  first (`already-active`, `out-of-order`), and re-filing a CR whose own plan is open is still refused
+  400. `already-active`'s help no longer suggests filing another CR of the active wave in a Solo
+  project; in a multi-track project it suggests another track. This replaces CR-CRU-116's rule that
+  one active wave, never one open plan, is the limit.
+- **`next` and the lane guard agree.** `next`'s `in-flight` `HOLD` now names the CR whose open plan holds
+  the lane asked about (the `--track` value, or no track), by the guard's own rule: every open plan counts
+  by its own track, in any wave or release, queued or not. `next` holds exactly when the lane refusal (409
+  `in-flight`) would refuse `plan-file` for the CR it names. The wave guard answers first and is not what `next`
+  reports: where it refuses (`already-active`, `out-of-order`), `plan-file` is refused 400 instead. A queue entry reading `IN_PROGRESS` no longer holds `next` by
+  itself, so a CR whose plan sits on another lane leaves this one free. `next`'s target, its `DRAINED`
+  reasons, its scopes and its multi-track `needs: [track]` refusal are unchanged.
+- **A trackless plan's roadmap lane reads `no track`.** The roadmap's lane badge for an open plan
+  filed with no track read `undefined ▶`; it now reads `no track ▶`, with the cycle position after it
+  as before. A tracked plan's badge is unchanged.
+
+- **A run repeated back-to-back on the active cycle folds into one chip.** In the Workflow tab's Now pane,
+  the active cycle's line folds consecutive settled runs by one agent with equal passed, failed and total figures
+  into one chip, `<agent> <passed>/<total> ×<n> <time>`, so a re-run no longer reads as a duplicate. The chip is
+  the latest run: its id, colour and click, with `<time>` its clock time (dated when it is from another UTC day).
+  Back-to-back aborted runs by one agent fold the same way (`aborted ×<n> <time>`), and an aborted run never
+  folds with a finished one. A run that differs breaks the fold, running entries never fold, and a run that
+  repeats nothing is drawn as before. The earlier runs stay reachable through the cycle's `→ Runs` badge.
+
+- **A multi-track project's waves always show their track.** A project whose queue declares more than one
+  track, in any release, status or lifecycle, now lanes every wave on the roadmap by its own CRs' tracks. A
+  wave on one track draws that one lane, and its header reads `· 1 track`. A CR that declares no track in such a
+  project carries a `no track` marker in place of its `deps` annotation, because it falls to Mainline until it
+  is given one. The table's `track` column shows in such a project too, for any release that declares a track.
+  A project declaring one track or none is unchanged.
+
+- **A wave box draws as many CRs as its room holds.** On the roadmap, a wave box used to draw at most
+  five scheduled CRs. It now draws as many as fit its room, which is a share of the viewport's height
+  (`40dvh`). The box re-deals when the window is resized. Every track's head of queue is drawn first, and
+  the remaining rows are dealt evenly across the lanes, so no lane goes without its next CR. A running CR
+  is still always drawn, but it now takes a scheduled row's room instead of extending the list. The
+  `+N more — see the table below` pointer counts what the room left out. The dashed divider under a
+  lane's label now spans the label instead of the whole lane, and in a lane taller than its label the
+  track name now sits at the lane's top instead of its middle. Wave boxes that wrap onto more than one
+  line each take the whole room, so together they can exceed it.
+
+- **A rust tier verb runs the tests its kind names.** The rust client's `unit` now runs the lib, bin and
+  proc-macro tests (`-E "kind(lib) | kind(bin) | kind(proc-macro)"`), and `integration` only the `tests/`
+  targets (`-E "kind(test)"`), instead of `--lib` and `--tests`. A declared `[profile.unit]` or
+  `[profile.integration]` is run instead, and an explicit `--profile` against it is refused. An undeclared tier
+  runs `--profile`, else a declared `ci`, else nextest's `default`; an undeclared `--profile` and an unparseable
+  `.config/nextest.toml` are refused. A selection that lists no test is refused with `tier-selection-empty`.
+  **`e2e` is now declared-only and loses `--profile`:** it runs only with `[profile.e2e]` declared, answers
+  `tier-run-undeclared` otherwise, and `e2e --profile <p>` is now an argparse error (exit 2). The RUNBOOK has a
+  new "Rust tier verbs" section.
+- **A maven tier verb runs the tests its plugin names.** The maven client's `integration` now runs
+  `mvn clean verify -Dtest='!*' -Dsurefire.failIfNoSpecifiedTests=false` and files only failsafe's reports,
+  instead of `clean integration-test` filing surefire's too; a `--system-prop` setting `test` on it is refused.
+  A `pom.xml` profile whose id is the tier now takes the verb over (`clean test -P<tier>` for `unit` and
+  `module`, `clean verify -P<tier>` for the rest) and files every report its run wrote. **`e2e` is now
+  declared-only, and `module` needs `--module` or a declared profile:** otherwise each answers
+  `tier-run-undeclared`. `e2e --failsafe-only` files only the reports its run wrote. A `--profile` on a declared
+  tier, or naming an id no project `pom.xml` and no `~/.m2/settings.xml` declares, is refused before Maven runs
+  (`?id`, `!id`, `-id` and `+id` pass through). A selection that ran no test is refused with `tier-selection-empty`: the run
+  is aborted, and no compile record is filed. A tier run with no `--agent` now sends Maven's console to
+  stderr, so stdout carries only an envelope. The gate's row for a declared profile says the profile was not
+  activated. The RUNBOOK has a new "Maven tier verbs" section.
+- **An arduino tier verb runs host or target tests by its tier.** The arduino client's `integration` now runs
+  `make junit` in `tests/sim` and `e2e` in `tests/hil`, beside `unit` in `tests/native`, instead of refusing
+  without a declared target. A `junit-<tier>` target declared in `tests/native/Makefile` runs instead, on `unit`
+  too, and `--dir` names another directory whose Makefile alone is read. `integration` and `e2e` with neither a
+  place nor a declaration answer `tier-run-undeclared`, naming both. **A `unit`, `integration` or `e2e` run whose
+  reports hold no case, or only skipped ones, is now refused** with `tier-selection-empty` and files nothing; a
+  narrowed `unit` run that matched nothing takes this refusal too. `regression` and the gate are unchanged. The RUNBOOK has a new "Arduino tier verbs" section.
+- **The source package carries only what builds the wheel.** The `crucible-axi` sdist now holds the
+  `crucible_axi` package and the client fleet, plus the project metadata (`pyproject.toml`, the
+  README, the licence and this changelog), instead of the whole repository. The wheel built from it
+  is unchanged. The package's PyPI page now shows the README as its description.
+
+### Fixed
+
+- **Each client's `pre-merge-gate --help` names the stages its gate runs, in order.** The help described the
+  gate as it ran before the unit-check stage and declared suites: no client named `unit-check`, the bun, python,
+  rust, Maven and arduino helps described one regression with coverage, and the eda client had no stage
+  description at all. Every client's help now names its gate's stages in the order they run: its check stage
+  where it has one (python's py_compile check, bun's tsc check, arduino's `arduino-cli compile`, eda's ERC check),
+  `lint`, `unit-check`, Maven's `docker-up` and eda's `drc`, then its tests and Maven's `docker-down`. The tests
+  read as the gate runs them: python runs the declared suites, each its own run, or its regression with
+  coverage.py when none is declared; bun, rust, Maven and arduino run their whole-suite regression plus each
+  declared suite it does not run; go runs its untagged regression, then its declared suites; eda runs only its
+  declared suites. Each help also says that `--scope` narrows the tests to the suites a change selects. The skip
+  flags' help, and what each gate runs, are unchanged.
+- **An orchestrator stays registered and closes its own CR.** `cr-close` closed the plan and then had its
+  `cr-merged` milestone refused 409 ("bound cycle … is done" or "… is in closed plan …"), because the
+  pre-merge gate's heartbeat had bound the orchestrator to the cycle it gated. A cycle that becomes done, and
+  every cycle of a plan that is closed or aborted, now frees every agent bound to it, so `cr-close` completes
+  with no unregister and register in between; on upgrade, the board clears the bindings it already held to such
+  cycles. Only the binding is cleared: each agent's registration, role and
+  liveness are unchanged. A cycle that fails while its plan stays open keeps its bindings, and a run from an
+  agent still bound to it is refused as before. An agent registered as `ORCHESTRATOR` is also no longer
+  deleted for silence: past the project's prune window it reads tombstoned but stays registered until it
+  unregisters, so its next verb succeeds. Every other role is pruned as before. When the board still refuses the
+  marker, the close's remedy no longer asks for a re-registration: it names only the `milestone --type cr-merged`
+  step that posts the marker again.
+- **rust's `docker-e2e-gate` leaves no agent row behind.** It now does the same as its `smoke-test`: it opens its
+  agent identity after its refusals, `--cycle` binds it, and once the run is over it removes the agent row it
+  created, and only that one.
+- **A gate refused before its suites ran records no outcome.** A `pre-merge-gate` refused before any of its suites
+  ran posted a `pre-merge-gate` milestone with `outcome: fail` and no counts, and so turned `cr-close`'s verdict
+  red. That happened when python, rust and go found that the board decodes none of the gate's codecs, when rust found
+  a cargo-nextest it cannot run or a `[targets]` entry at fault, when go found
+  no usable toolchain or module, when bun found a non-`bun-test` target it cannot run, and when eda refused an
+  interpreter, `crucible_gate` or the board's stream before its suites. Such a gate now posts no milestone, and no
+  heartbeat or unregister for one, as a raised refusal already did, so `cr-close` finds no result for it. Its
+  envelope and exit are unchanged. A gate whose step or suite ran keeps its milestone: bun, mvn, arduino and eda run
+  their suite before a board's codec refusal and still post `fail`.
+- **A gate drive no longer hangs on the tool's own output.** `gate-run` and `gate-respond` no
+  longer hang when no-mistakes prints more than 64 KiB. Its output is read once it exits, and its
+  snapshot is sealed and relayed as before, whatever its size.
+- **Agents seen in the same millisecond now list newest-registered first.** The agent list put
+  agents last seen in the same millisecond oldest-registered first, or in agent-id order within one
+  project, although it lists every other agent most recently seen first. Such agents now list newest-registered
+  first. A heartbeat does not move an agent in this order. The project list, the open-run list and
+  the stale-run sweep also keep a fixed order now when two rows share a millisecond: the order they
+  were written in.
+- **The go client's `regression --coverage` help now says coverage is opt-in.** It opens with the
+  sentence every other client's does: without the switch the whole suite runs coverage-free, and no
+  coverage is measured or filed. Its own wording about the merged coverprofile follows. What the
+  switch does is unchanged.
+- **The go client's `project-meta` help now says the map is openly readable.** It now reads
+  "Readable by anything that reaches the board: non-secret facts only", as every other client's does,
+  and names `--format json`; its `--agent` help says a read needs no agent and an unregistered id is
+  refused (409). The help of `project-meta`, its `--agent`, `history`, `landings` and `queue` is now one
+  shared text that every client composes, so go's `history`, `landings` and `queue` help now
+  name the route and `--format json`, and `history`'s names `--release <label>`. The other five
+  clients' help is unchanged, and so is what each verb does.
+- **Filing verbs now state the cycle the board attached their filing to, a failing compile included.** `lint`
+  on the six clients that have it, rust's `clippy` and `workspace-clippy`, mvn's `compile`, go's and eda's
+  `check`, eda's `drc` and eda's `pre-merge-gate` filed their run and left `context.cycleId` out of their
+  envelope. Each now states, as `context.cycleId`, the cycle the board answered the filing with; a run that
+  filed nothing still states none. A gate stopped at its lint stage, or at eda's check or drc stage, states it
+  too, and so does a gate that composed declared suites in this process. A gate whose suites were all run by
+  another client still states none.
+- **A failing compile states the cycle its compile record was attached to.** `check` on bun, python, rust and
+  mvn, arduino's `check` and `compile`, and the check step that stops bun's, python's and arduino's
+  `pre-merge-gate` filed the compile failure and stated no cycle; each now states the one the board answered.
+  So does a test run whose tests do not compile and whose run is closed by a compile record: python's `test`,
+  `regression` and tier verbs (under unittest and pytest), bun's `test`, every rust verb that builds its tests
+  (`test`, the tier verbs, `regression`, `workspace-regression`, `regression-ingest`, `smoke-test`,
+  `docker-e2e-gate` and the gate), and mvn's `test`, tier verbs, `regression` and gate. mvn's `test` in that
+  case printed no envelope at all; it now prints the no-report envelope its tier verbs print.
+- **The board's answer to a compile or lint record states its cycle.** `POST /api/v2/runs/compile` now states,
+  as `context.cycleId`, the cycle the record was attached to, as its run answer does, so the verbs above can
+  echo it against a real board; a record attached to no cycle answers no `context`.
+- **Every client prints one `status` help.** `status` and its alias `plans` now print one shared text on all
+  seven clients: the bun, python and rust wording, which those three print unchanged. mvn's and arduino's help
+  now says `status` is read-only and `plans` is its alias, and go's and eda's now names the route
+  (`GET …/plans?status=open`). What the verb does is unchanged.
+- **bun's `auto-ingest` with no report now answers in its envelope.** When `junit.xml` is absent it printed only
+  a line on stderr and exited 1 with nothing on stdout, so an agent reading stdout saw no failure. It now prints
+  one `ok:false` envelope, as python's and arduino's `auto-ingest` do: a `no-test-reports` warning naming the
+  report it looked for, and `help[]` with the next step. The stderr line stays, it still exits 1, and nothing is
+  posted to the board.
+- **A usage error on any client now answers in an envelope.** An unknown flag, a missing required value, a stray
+  argument or an unknown verb printed argparse's usage on stderr and left stdout empty. Each now prints one
+  `ok:false` envelope naming the verb, or what was typed in its place for an unknown verb, with argparse's cause
+  as `error` and `help[]` naming the `--help` to read: `<verb> --help` for a known verb, `--help` otherwise.
+  argparse's usage text stays on stderr, it still exits 2, and nothing runs or reaches the board. `--help` is
+  unchanged.
+- **A gate that runs several suites states the tier it ran.** A `pre-merge-gate` that composed declared suites
+  stated the tier of the last run its own client filed: `compile` from its type check when the only suite ran
+  through another stack's client, or one suite's tier when suites of several tiers ran. A full gate now states
+  `regression`. A scoped gate states the tier every suite it ran shares, or `regression` when they differ, and a
+  suite run through another client counts with the tier its own run was filed under. Each row of the gate's
+  `suites` table now states its suite's tier too. A gate that ran no suite states its tier as before, and so does
+  every other verb.
+
+### Stack declaration changes
+
+The stack declaration schema:
+
+- **Version 4 adds the `eda` stack.** `crucible-declaration.schema.json` gains an `eda` stack: an entry is a
+  `[targets."<tier>"]` or `[targets."<tier>/<label>"]` table in `crucible.toml` with `framework = "eda-pytest"`
+  and `paths`, and the stack's own `[eda]` table declares `python`. `reserved_frameworks.eda` is
+  `["eda-pytest"]`, and `skip_rule.readers` names `eda`.
+- **The new vocabulary.** A field's `values` can be a `list` (`{list: {min, items}}`), and a `path` can say it must
+  `exist` (`exists: true`) and may carry a pytest node id after a separator (`node_id: "::"`). A path can also be
+  required to be an executable file (`{path: {is: "executable"}}`). An entry's `key` can name its `tiers` and its
+  `label` rule (`"non-empty"`), for a key of the form `tier[/label]`. An entry's `frameworkless` says what its
+  reader does with an entry that names no framework (`"skipped"` for eda, which leaves such an entry to rust).
+- **Version 5 adds the `eda-gate` framework.** `stacks.eda` gains `script` and `stream`, and its `framework` field
+  states each framework's rules; `reserved_frameworks.eda` is `["eda-pytest", "eda-gate"]`.
+- **Its vocabulary.** A field's `when` rule for one framework value may now carry `excludes` (fields that framework
+  refuses as belonging to the other one) and `refused` (fields it refuses outright) beside `requires`. A path can be
+  required to be a file with a given suffix (`{"path": {"is": "file", "suffix": ".py"}}`).
+- **Version 8 adds the eda capability declaration.** The eda `stack_table` (`[eda]`) is `closed`, its only field is
+  `python`, and its `tables` are `traits`, a capability `map` (`{"netlist": ["skidl"], "layout": ["perfboard"]}`),
+  `skidl` (`scripts`, a list of at least one existing `.py` file, `{"list": {"min": 1, "items": {"path": {"is":
+  "file", "suffix": ".py"}}}}`, required) and `perfboard`, an array of tables (`array: "boards"`) whose elements hold
+  `document` (`{"path": {"is": "file", "suffix": ".perf"}}`, required), `results` (required) and `height_limit_mm`.
+  `named_by` ties `skidl` to `netlist = "skidl"` and `perfboard` to `layout = "perfboard"`. The stack table's
+  `retired` names `erc`, whose new home is `skidl`'s `scripts` with `netlist = "skidl"`, and the entry's `framework`
+  field's `retired` names `eda-perfboard`, whose new home is `perfboard` with `layout = "perfboard"`. The entry's
+  `framework` values are `eda-pytest` and `eda-gate`; `reserved_frameworks.eda` is
+  `["eda-pytest", "eda-gate", "eda-perfboard"]`, so every other reader keeps skipping a retired `eda-perfboard` entry.
+- **Its vocabulary: the new forms.** A `stack_table` may carry `tables`, its sub-tables, each written
+  `[<table>.<name>]`: either a capability `map` (`{<capability>: [<tool>, ...]}`) or a table with its own `fields`.
+  A sub-table with `array` is an array of tables, written `[[<table>.<name>.<array>]]` once per element. A
+  sub-table's `named_by` (`{<capability>: <tool>}`) is the agreement: the table is declared exactly when the map
+  names that pair. `retired` lists the fields a table no longer reads, and a `framework` field's `retired` the
+  frameworks, each naming its new home. A `closed` table or element refuses a key it does not list, naming the keys
+  it accepts. A path can be a directory that may not exist yet (`{"path": {"is": "directory", "exists":
+  "optional"}}`), and a value can be a positive number (`{"number": {"above": 0}}`).
+- **Version 9 adds `drc` → `kicad` and `[eda.kicad]`.** The `traits` map gains `"drc": ["kicad"]`, and the eda
+  `[eda]` table gains the `kicad` table, `closed`, `named_by` `{"drc": "kicad"}`, with `pcb` (a list of existing
+  `.kicad_pcb` files) and `sch` (a list of existing `.kicad_sch` files), neither required, at least one a non-empty
+  list.
+- **Version 10 adds `env` on `skidl` and `kicad`.** Both tables gain `env`, not required, in the new `mapping` form:
+  `{"mapping": {"names": "[A-Za-z_][A-Za-z0-9_]*", "protected": [...], "values": "string"}}`, a table of names to
+  literal string values, each name matching `names` and none matching a `protected` entry (an entry ending in `*`
+  is a prefix). `kicad`'s `requires.one_of` is still `["pcb", "sch"]`.
+- **Version 11 adds the netlists.** `skidl` gains `netlists`, not required, a list of at least one existing `.net`
+  file (`{"list": {"min": 1, "items": {"path": {"is": "file", "suffix": ".net"}}}}`), and each `perfboard` board
+  gains `netlist`, not required, an existing `.net` file (`{"path": {"is": "file", "suffix": ".net"}}`). The
+  `eda-pytest` and `eda-gate` `when` rules add `netlist` to the board fields they refuse.
+- **Version 12 adds `sim` → `ngspice` and `[eda.ngspice]`.** The `traits` map gains `"sim": ["ngspice"]`, and the
+  eda `[eda]` table gains the `ngspice` table, `closed`, `named_by` `{"sim": "ngspice"}`, an array of tables
+  (`array: "decks"`) whose elements hold `deck` (an existing `.cir` file, required) and `meas` (optional), with
+  `env` as a field of the table itself.
+- **Its vocabulary: the new value forms.** A `mapping` may list `reserved` names it refuses and say its names must
+  be `distinct` once lowercased. A value can be `bounds`, a table of the listed `keys` (`min`, `max`) each holding
+  its `items` form, and a number can be required to be `finite`. A sub-table's `table_fields` lists the fields of
+  the table itself, beside its array's elements.
+- **Version 13 adds `[gate.scope]` and python's `[targets]` entry.** The schema documents the project's gate scope
+  map: `suites` (suite names to lists of path globs), `full` and `ignore` (lists of path globs) and `base` (a git
+  ref, default `develop`), each optional. An unknown key, a field of the wrong shape or a blank glob is refused,
+  naming the table and the entry. The `python` stack's entry is now a
+  `[targets."<tier>[/<label>]"]` table (`location` `targets.<key>`) with `framework` (`unittest` or `pytest`,
+  required), `start_dir` (a directory, required) and `pattern` (optional), and `skip_rule.readers` names `python`.
+
+For the rust, arduino, maven and python stacks (`crucible.toml`):
+
+- **`eda-pytest`, `eda-gate` and the retired `eda-perfboard` join the skip set.** An `eda-pytest`, `eda-gate` or
+  `eda-perfboard` entry is another stack's entry to each of them: it is skipped, and nothing in it is refused.
+
+For the eda stack (`crucible.toml`):
+
+- **The `eda-gate` framework.** An entry `[targets."<tier>"]` or `[targets."<tier>/<label>"]` with
+  `framework = "eda-gate"` requires `script` (an existing `.py` file) and `stream = { codec = "crucible-events",
+  path = "env:CRUCIBLE_STREAM" }`, and refuses `paths`, `junit`, `console` and `coverage`. An `eda-pytest` entry
+  now refuses `script` and `stream`.
+- **`[eda.traits]`.** The capability map: `netlist = "skidl"`, `layout = "perfboard"`, `drc = "kicad"` and
+  `sim = "ngspice"`. An
+  unknown capability or tool (`drc = "perfboard"`) is refused naming the vocabulary. It is optional; a capability not mapped adds no step and no warning.
+- **`[eda.skidl] scripts`.** The SKiDL scripts `check` runs, declared exactly when `netlist = "skidl"` is mapped: a
+  non-empty list of `.py` paths, relative to the project dir or absolute, each of which must exist. A missing path, a
+  path that is not `.py`, an empty list or a value that is not a list is refused, naming `[eda.skidl] scripts` and
+  the file.
+- **`[[eda.perfboard.boards]]`.** One table per Perfboard Studio board, declared exactly when
+  `layout = "perfboard"` is mapped: `document` (an existing `.perf` file) and `results` (a directory, which may not
+  exist yet) are required, `height_limit_mm` (a number above 0) and `netlist` (an existing `.net` file, the netlist
+  the layout was imported from) are optional. Each board runs as the eda entry `module/layout/<stem>`. An
+  `eda-pytest` or `eda-gate` entry refuses `document`, `results`, `height_limit_mm` and `netlist`.
+- **`[eda.skidl] netlists`.** Optional: the `.net` files the scripts write, whose freshness `check` confirms; a
+  non-empty list of existing `.net` files, relative to the project dir or absolute. A missing file, a wrong suffix,
+  an empty list or a value that is not a list is refused, naming `[eda.skidl] netlists` and the file. A board's
+  `netlist` need not be listed in it, and two boards may share one.
+- **`[eda.kicad]`.** The KiCad files `drc` checks, declared exactly when `drc = "kicad"` is mapped: `pcb`, a list of
+  `.kicad_pcb` files, and `sch`, a list of root `.kicad_sch` files, each relative to the project dir or absolute and
+  each of which must exist; at least one of the two is a non-empty list. A missing file, a wrong suffix or a value
+  that is not a list is refused, naming the field; an unknown key is refused naming `pcb`, `sch` and `env`.
+- **`[[eda.ngspice.decks]]`.** One table per ngspice deck, declared exactly when `sim = "ngspice"` is mapped:
+  `deck` (an existing `.cir` file, relative to the project dir or absolute) is required, and `meas` is optional, a
+  `[eda.ngspice.decks.meas]` sub-table mapping each measurement name to its bounds, `min` and/or `max`, each a
+  finite number, `min` at most `max`. A name holds no whitespace or `=`, is never `runs` in any case, and equals
+  no other name once lowercased. Each deck runs as the eda entry `integration/sim/<deck stem>`. Two decks whose
+  files share a stem, or a deck whose key equals a `[targets]` key, are refused naming both. `[eda.ngspice] env` is
+  optional, as for the other tools.
+- **`[eda.skidl] env` and `[eda.kicad] env`.** Optional: the environment that tool's runs get, a table of names to
+  literal string values, set over the client's child environment before any hermetic wrap. A bad name, a value that
+  is not a string and a protected name are refused, naming the file, the table, `env` and the name. `env` never
+  counts toward `[eda.kicad]`'s `pcb` or `sch`.
+- **The agreement and the closed tables.** A trait whose tool table is missing or empty is refused naming the key to
+  declare; a tool table no trait names is refused naming the trait to add. `[eda]` (`python`, `traits`, `skidl`,
+  `perfboard`, `kicad`, `ngspice`), `[eda.traits]`, `[eda.skidl]` (`scripts`, `env`, `netlists`), `[eda.perfboard]`,
+  `[eda.kicad]`, `[eda.ngspice]` (`decks`, `env`), each board (`document`, `results`, `height_limit_mm`, `netlist`),
+  each deck (`deck`, `meas`) and each bound (`min`, `max`) refuse a key they do not list.
+- **Retired names.** `[eda] erc` is refused at any value, naming `[eda.skidl] scripts` and `netlist = "skidl"`; a
+  `[targets]` entry of framework `eda-perfboard` is refused, naming `[[eda.perfboard.boards]]` and
+  `layout = "perfboard"`. Each refusal names the table, the field and the file.
+- **`[eda] python`** is the interpreter's third source, after `--python` and `$EDA_CRUCIBLE_PYTHON`; no
+  `.venv/bin/python` is ever substituted for it.
+
+- **No board field carries ERC, DRC or LVS counts.** A project's gates assert them, and a failing gate's message
+  names them; the board files the gate as a test like any other.
+
 ## [0.4.0] - 2026-11-21
 
 ### Upgrading
@@ -670,5 +1328,6 @@ For the go stack (`crucible.toml`):
   - the e2e drive counts the phone feature once per browser engine;
   - the WebKit phone tap is engine-neutral.
 
+[0.5.0]: https://github.com/anthill-tec/crucible/compare/0.4.0...0.5.0
 [0.4.0]: https://github.com/anthill-tec/crucible/compare/0.3.0...0.4.0
 [0.3.0]: https://github.com/anthill-tec/crucible/compare/0.2.2...0.3.0

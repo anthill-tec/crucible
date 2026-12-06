@@ -51,7 +51,6 @@ import {
 } from "../helpers/run-stream-harness.ts";
 
 const PRE_MIGRATION_VERSION = 24;
-const SCENARIO_SHAPE_VERSION = 25;
 
 const AGENT = "scenario-shape-runner";
 
@@ -417,17 +416,13 @@ async function readsOf(
 // ── the tests ────────────────────────────────────────────────────────────
 
 describe("a v24 store's playwright-codec runs migrate to the playwright-bdd scenario shape at v25", () => {
-  test("the schema version this build declares is 25", () => {
-    expect(SCHEMA_VERSION).toBe(SCENARIO_SHAPE_VERSION);
-  });
-
   test("a v24 store holding codec runs is migrated 24 → 25 and stamped 25", () => {
     const v24 = makeV24Store();
     const store = open(v24.dbPath);
     expect(store.migration?.from).toBe(PRE_MIGRATION_VERSION);
-    expect(store.migration?.to).toBe(SCENARIO_SHAPE_VERSION);
-    expect(store.schemaVersion).toBe(SCENARIO_SHAPE_VERSION);
-    expect(rawUserVersion(dbOf(store))).toBe(SCENARIO_SHAPE_VERSION);
+    expect(store.migration?.to).toBe(SCHEMA_VERSION);
+    expect(store.schemaVersion).toBe(SCHEMA_VERSION);
+    expect(rawUserVersion(dbOf(store))).toBe(SCHEMA_VERSION);
   });
 
   test("every codec run, and the two-scenario run's runs row, reads framework playwright-bdd with its codec still playwright", () => {
@@ -641,7 +636,7 @@ describe("a v24 store's playwright-codec runs migrate to the playwright-bdd scen
     expect(v24.before.stream.steps).toHaveLength(2);
 
     const store = open(v24.dbPath);
-    expect(store.migration?.to).toBe(SCENARIO_SHAPE_VERSION);
+    expect(store.migration?.to).toBe(SCHEMA_VERSION);
     expect(rowsOfRun(dbOf(store), v24.ids.stream)).toEqual(v24.before.stream);
   });
 
@@ -652,7 +647,7 @@ describe("a v24 store's playwright-codec runs migrate to the playwright-bdd scen
     ]);
 
     const store = open(v24.dbPath);
-    expect(store.migration?.to).toBe(SCENARIO_SHAPE_VERSION);
+    expect(store.migration?.to).toBe(SCHEMA_VERSION);
     expect(rollupsOf(dbOf(store))).toEqual(v24.rollupsBefore);
   });
 
@@ -672,7 +667,7 @@ describe("a v24 store's playwright-codec runs migrate to the playwright-bdd scen
 
     const v24 = makeV24Store();
     const migrated = boot(v24.dbPath);
-    expect(migrated.store.migration?.to).toBe(SCENARIO_SHAPE_VERSION);
+    expect(migrated.store.migration?.to).toBe(SCHEMA_VERSION);
     expect(await readsOf(migrated, v24.ids.twoScenario, { name: "Checkout", browser: "chromium" })).toEqual(expected);
   });
 
@@ -692,7 +687,7 @@ describe("a v24 store's playwright-codec runs migrate to the playwright-bdd scen
 
     const v24 = makeV24Store();
     const migrated = boot(v24.dbPath);
-    expect(migrated.store.migration?.to).toBe(SCENARIO_SHAPE_VERSION);
+    expect(migrated.store.migration?.to).toBe(SCHEMA_VERSION);
     expect(await readsOf(migrated, v24.ids.noStep, { name: "Login", browser: "firefox" })).toEqual(expected);
   });
 });
@@ -748,8 +743,8 @@ describe("a v24 store with no playwright-codec run", () => {
 
     const migrated = open(dbPath);
     expect(migrated.migration?.from).toBe(PRE_MIGRATION_VERSION);
-    expect(migrated.migration?.to).toBe(SCENARIO_SHAPE_VERSION);
-    expect(rawUserVersion(dbOf(migrated))).toBe(SCENARIO_SHAPE_VERSION);
+    expect(migrated.migration?.to).toBe(SCHEMA_VERSION);
+    expect(rawUserVersion(dbOf(migrated))).toBe(SCHEMA_VERSION);
     expect(wholeStoreRows(dbOf(migrated))).toEqual(before);
   });
 
@@ -801,8 +796,8 @@ describe("a v24 store with no playwright-codec run", () => {
 
     const migrated = open(dbPath);
     expect(migrated.migration?.from).toBe(PRE_MIGRATION_VERSION);
-    expect(migrated.migration?.to).toBe(SCENARIO_SHAPE_VERSION);
-    expect(rawUserVersion(dbOf(migrated))).toBe(SCENARIO_SHAPE_VERSION);
+    expect(migrated.migration?.to).toBe(SCHEMA_VERSION);
+    expect(rawUserVersion(dbOf(migrated))).toBe(SCHEMA_VERSION);
     const junitAfter = rowsOfRun(dbOf(migrated), junit);
     expect(junitAfter.suites.map((s) => s.feature)).toEqual([null]);
     expect(junitAfter).toEqual({

@@ -320,16 +320,37 @@ export const cycleHints = {
 };
 
 /**
+ * The `in-flight` refusal's help[]: one lane holds one open CR, so free the
+ * lane by closing or aborting the holder, and read `next` for what the board
+ * holds.
+ */
+export const laneHints = {
+  inFlight: (openCr: string): string[] => [
+    `close ${openCr}'s plan: cr-close --cr ${openCr} --commit <sha> --agent <agentId>`,
+    `or abort it: abort --cr ${openCr} --user-approved --agent <agentId>`,
+    `run next to see what the board holds`,
+  ],
+};
+
+/**
  * CR-CRU-116 §S3 — the WAVE-scope refusals' help[], in the same shape and the
  * same wording style `cycleHints` uses one container down: name the concrete
  * move that would make the write legal, then the alternative. Parameterized by
  * the wave and the cr the refusal names, both read off the QUEUE entry.
  */
 export const waveHints = {
-  /** §S1 — another wave holds the open work; offer the plan-closing move. */
-  alreadyActive: (wave: string, cr: string): string[] => [
+  /**
+   * §S1 — another wave holds the open work; offer the plan-closing move. A
+   * Solo project has one lane, so a second CR of the active wave is refused
+   * too and is never offered. A multi-track project may file a plan for a CR
+   * of the active wave on a free track; the requested CR is in another wave,
+   * so it is refused on every track and is never offered.
+   */
+  alreadyActive: (wave: string, cr: string, multiTrack: boolean): string[] => [
     `close or abort ${cr}'s open plan first — wave ${wave} holds the open work, and one wave is active at a time`,
-    `or file this plan for a cr in wave ${wave}, the active wave`,
+    ...(multiTrack
+      ? [`or file a plan for a CR of wave ${wave} on a free track — wave ${wave} is active and one lane holds one open CR`]
+      : []),
   ],
   /** §S2 — an earlier wave is still unfinished; land it or declare it dead. */
   outOfOrder: (wave: string, cr: string): string[] => [
@@ -401,12 +422,13 @@ export const milestoneHints = {
     "nothing was declared: re-send PATCH /api/v2/projects/<key> {milestoneTypes: […]} without the reserved name — the whole declaration is refused, so a legitimate type beside it is not left half-applied",
     "a reserved type stays recordable by every project — it never has to be declared to be used",
   ],
-  /** A gate milestone whose `scope` or `suites` is ill-formed: nothing was recorded. */
+  /** A gate milestone whose `scope`, `suites` or a scope selection is ill-formed: nothing was recorded. */
   gateShape: (): string[] => [
-    "nothing was recorded: the whole milestone is refused when its scope or suites is ill-formed",
+    "nothing was recorded: the whole milestone is refused when its scope, suites, scopeSelection or wouldScope is ill-formed",
     "a well-formed scope and suites are welcome: scope is \"full\" or \"scoped\"; suites is a non-empty list of {target, outcome, passed?, failed?, failingTests?}",
     "each entry: target a non-empty string; outcome \"pass\" or \"fail\"; passed and failed both non-negative integers, or both absent (only on \"fail\"); failingTests a list of strings",
     "either may be left out (suites may come without scope), but neither may be null",
+    "scopeSelection and wouldScope, each optional and never null: {scope: \"full\"|\"scoped\", reason: \"full-glob\"|\"unmapped\"|\"all-ignored\"|\"no-narrowable-suite\"|null, base: a non-empty string, changedPaths: a non-negative integer, suites: {<suite>: [globs]}, full: [strings], unmapped: [strings], units?: {<suite>: {<unit>: [changed paths]}}, upstream?: the shape of units, the units the build also ran because the reached ones depend on them, ranWhole?: {<suite>: a non-empty string}} — units, upstream and ranWhole are never null",
   ],
 };
 

@@ -1,0 +1,1 @@
+A data file inside `nxa`'s directory that no compiled code reads.

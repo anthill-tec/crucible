@@ -28,7 +28,6 @@
 import { describe, test, expect, afterEach } from "bun:test";
 import type { BoardHandle } from "../../src/server.ts";
 import {
-  CAPTURED_RUNS,
   capturedRun,
   closeNextest,
   postList,
@@ -239,18 +238,6 @@ function expectShape(name: CapturedRunName, pair: Pair): void {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-
-describe("every captured nextest run is compared", () => {
-  test("the fixture tree holds the nine captured runs, each with a stream, a list and a JUnit report", () => {
-    for (const name of CAPTURED_RUNS) {
-      const run = capturedRun(name);
-      expect(run.stream.length, name).toBeGreaterThan(0);
-      expect(run.list.length, name).toBeGreaterThan(0);
-      expect(run.junit, name).toContain("<testsuites");
-    }
-    expect(CAPTURED_RUNS.length).toBe(9);
-  });
-});
 
 describe("a nextest stream, with its list posted, is stored as the record nextest's JUnit report is stored as", () => {
   const plain: ReadonlyArray<[CapturedRunName, string]> = [

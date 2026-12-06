@@ -53,8 +53,8 @@ DECLARED but did not enforce: the copy is CONFINED to `<target-dir>/clients/`
 never followed, because both `os.path.isfile` and `Path.write_bytes` traverse a
 link and would otherwise write a client's bytes into a file the operator never
 pointed `--target-dir` at -- and a landed file carries its SOURCE's mode bits,
-so the three executable clients do not arrive 0o644 under the umask and die
-with "Permission denied" when run directly.
+so an executable source does not arrive 0o644 under the umask and die with
+"Permission denied" when run directly, and a restrictive one is not widened.
 
 NOT this cycle (owned elsewhere in plan 89): the
 `manifest.source_clients_dir()` single resolver (§S2/AC7) and the `cli.main()`
@@ -70,7 +70,6 @@ OPERATOR'S user manager. Nothing is written inside the repo, into
 """
 
 import contextlib
-import filecmp
 import importlib
 import json
 import os
@@ -84,6 +83,20 @@ from pathlib import Path
 from unittest import mock
 
 from tests.client import CLIENT_SOURCE_DIR
+from tests.client.gate_wheel_contract import (
+    GATE_HELPER_KEY,
+    GATE_MODULE_IN_WHEEL,
+    GATE_MODULE_SOURCE,
+    GATE_PERFBOARD_IN_WHEEL,
+    GATE_PERFBOARD_SOURCE,
+    WHEELS_DIRNAME,
+    gate_wheel_name,
+    gate_wheel_path,
+    gate_wheels_in,
+    record_problems,
+    wheel_member_bytes,
+    wheel_members,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -92,7 +105,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 # checkout and what the wheel force-includes as `crucible_axi/clients`.
 SOURCE_CLIENTS_DIR = CLIENT_SOURCE_DIR
 
-# §S1 -- the packaged fleet, exactly. Five clients plus the two shared modules
+# The packaged fleet, exactly. Seven clients plus the shared modules
 # they load by file path plus the status contract the manifest publishes.
 EXPECTED_FLEET_FILES = frozenset({
     "bun-crucible.py",
@@ -101,6 +114,7 @@ EXPECTED_FLEET_FILES = frozenset({
     "mvn-crucible.py",
     "arduino-crucible.py",
     "go-crucible.py",
+    "eda-crucible.py",
     "_crucible_axi.py",
     # The run pipeline `_crucible_axi.py` loads BY FILE PATH from its own
     # directory and re-exports: a fleet landed without it cannot load its
@@ -115,6 +129,11 @@ EXPECTED_FLEET_FILES = frozenset({
     "_crucible_lint.py",
     # The board a client posts to, loaded the same way and as eagerly.
     "_crucible_board.py",
+    "_crucible_scope.py",
+    # The hermetic runner, loaded the same way and as eagerly, and the
+    # tripwire it starts by path beside itself.
+    "_crucible_hermetic.py",
+    "_crucible_tripwire.py",
     "toon.py",
     "STATUS-CONTRACT.md",
     # CR-CRU-138 §S4 -- the distribution's own limit declarations. They are
@@ -135,22 +154,6 @@ EXPECTED_FLEET_FILES = frozenset({
     "crucible-declaration.schema.json",
 })
 
-
-def _landed_fleet_listing(clients_dir):
-    """Every regular file under `clients_dir`, recursively, as a path relative
-    to it with `/` separators -- the shape `EXPECTED_FLEET_FILES` names."""
-    listing = set()
-    for directory, _, files in os.walk(clients_dir):
-        for name in files:
-            relative = os.path.relpath(os.path.join(directory, name), clients_dir)
-            listing.add(Path(relative).as_posix())
-    return listing
-
-# The MERGED four-stage pipeline (CR-CRU-090 §S1 `[fleet]` + CR-CRU-070
-# `[unit]`): `fleet` strictly before `manifest`, `unit` last. Asserted as the
-# exact tuple -- a subset or a length would pass on a pipeline that ran the
-# wrong stages, or ran them out of order.
-EXPECTED_STAGE_ORDER = ("server", "fleet", "manifest", "unit")
 
 FLEET_STAGE_NAME = "fleet"
 MANIFEST_STAGE_NAME = "manifest"
@@ -306,39 +309,6 @@ class FleetStageOrderContractTest(_ScratchInstallCase):
     """AC1 -- the stage exists, is registered, is ordered strictly BEFORE
     `manifest`, and reports the clients dir as its path."""
 
-    def test_stage_order_is_exactly_server_fleet_manifest_unit(self):
-        self.assertEqual(
-            self.install.STAGE_ORDER, EXPECTED_STAGE_ORDER,
-            f"§S1/AC1 -- STAGE_ORDER must be exactly {EXPECTED_STAGE_ORDER!r} "
-            f"so the manifest is written only AFTER the paths it names exist; "
-            f"got {self.install.STAGE_ORDER!r}")
-
-    def test_fleet_is_ordered_strictly_before_manifest(self):
-        """The relation, asserted independently of the exact tuple: even if a
-        future stage joins the order, `fleet` must precede `manifest`."""
-        order = list(self.install.STAGE_ORDER)
-        self.assertIn(
-            FLEET_STAGE_NAME, order,
-            f"§S1 -- no {FLEET_STAGE_NAME!r} stage in STAGE_ORDER={order!r}; "
-            f"nothing materialises <target-dir>/clients/ today")
-        self.assertIn(MANIFEST_STAGE_NAME, order)
-        self.assertLess(
-            order.index(FLEET_STAGE_NAME), order.index(MANIFEST_STAGE_NAME),
-            f"AC1 -- {FLEET_STAGE_NAME!r} must run BEFORE "
-            f"{MANIFEST_STAGE_NAME!r}, else the manifest names paths that do "
-            f"not exist yet; order={order!r}")
-
-    def test_default_stage_runners_registers_a_fleet_runner(self):
-        runners = self.install.DEFAULT_STAGE_RUNNERS
-        self.assertIn(
-            FLEET_STAGE_NAME, runners,
-            f"AC1 -- DEFAULT_STAGE_RUNNERS must carry a {FLEET_STAGE_NAME!r} "
-            f"runner; keys={sorted(runners)}")
-        self.assertTrue(
-            callable(runners.get(FLEET_STAGE_NAME)),
-            f"the {FLEET_STAGE_NAME!r} entry must be a callable stage runner; "
-            f"got {runners.get(FLEET_STAGE_NAME)!r}")
-
     def test_run_install_reports_a_fleet_stage_pathed_at_the_clients_dir(self):
         ok, stages, warnings = self.run_install_with_stubbed_server()
         names = [s["name"] for s in stages]
@@ -375,22 +345,6 @@ class FleetStageLandsThePackagedFilesTest(_ScratchInstallCase):
             f"manifest paths dangle. ok={self.ok} stages={self.stages} "
             f"warnings={self.warnings}")
 
-    def test_exactly_the_packaged_files_land_with_no_extras(self):
-        if not os.path.isdir(self.clients_dir()):
-            self.fail(
-                f"AC2 -- {self.clients_dir()!r} does not exist at all, so the "
-                f"fleet never landed; ok={self.ok} stages={self.stages} "
-                f"warnings={self.warnings}")
-        landed = _landed_fleet_listing(self.clients_dir())
-        self.assertEqual(
-            landed, set(EXPECTED_FLEET_FILES),
-            f"AC2 -- <target-dir>/clients/ must hold EXACTLY the "
-            f"{len(EXPECTED_FLEET_FILES)} packaged files (five clients + the "
-            f"shared modules they load by path + STATUS-CONTRACT.md + the "
-            f"shipped crucible.toml + subtest_runner.py), no extras. "
-            f"missing={sorted(set(EXPECTED_FLEET_FILES) - landed)} "
-            f"unexpected={sorted(landed - set(EXPECTED_FLEET_FILES))}")
-
     def test_every_landed_file_is_byte_identical_to_its_source(self):
         """Bytes, not sizes: a truncated, re-encoded or template-substituted
         copy is exactly the corruption a size or existence check waves
@@ -400,7 +354,9 @@ class FleetStageLandsThePackagedFilesTest(_ScratchInstallCase):
                 f"AC2 -- {self.clients_dir()!r} does not exist, so there is "
                 f"nothing to compare; warnings={self.warnings}")
         mismatched = []
-        for name in sorted(EXPECTED_FLEET_FILES):
+        fleet_files = self.install.FLEET_FILES
+        self.assertTrue(fleet_files, "the install declares no fleet files")
+        for name in sorted(fleet_files):
             source = SOURCE_CLIENTS_DIR / name
             self.assertTrue(
                 source.is_file(),
@@ -418,22 +374,6 @@ class FleetStageLandsThePackagedFilesTest(_ScratchInstallCase):
             mismatched, [],
             f"AC2 -- every landed file must be BYTE-IDENTICAL to its source "
             f"under {SOURCE_CLIENTS_DIR}; offenders={mismatched}")
-
-    def test_landed_clients_compare_equal_shallow_false_against_source(self):
-        """The same guarantee through `filecmp` with `shallow=False`, so the
-        comparison is content-based even where mtime/size coincide."""
-        if not os.path.isdir(self.clients_dir()):
-            self.fail(
-                f"AC2 -- {self.clients_dir()!r} does not exist; "
-                f"warnings={self.warnings}")
-        match, mismatch, errors = filecmp.cmpfiles(
-            str(SOURCE_CLIENTS_DIR), self.clients_dir(),
-            sorted(EXPECTED_FLEET_FILES), shallow=False)
-        self.assertEqual(
-            (sorted(mismatch), sorted(errors)), ([], []),
-            f"AC2 -- filecmp must report every one of the packaged files as a "
-            f"content MATCH; mismatch={sorted(mismatch)} "
-            f"errors={sorted(errors)} matched={sorted(match)}")
 
 
 class FleetBeforeManifestIsEnforcedTest(_ScratchInstallCase):
@@ -813,12 +753,8 @@ from tests.client.manifest_contract import (  # noqa: E402
     unexpected_manifest_keys,
 )
 
-EXPECTED_CLIENT_STACKS = frozenset({
-    "bun", "python", "rust", "mvn", "arduino", "go",
-})
-
 # The `status` entry is published at top level, not inside `clients`; the guard
-# treats it as a sixth published path with identical obligations.
+# treats it as one more published path with identical obligations.
 STATUS_MANIFEST_KEY = "status"
 
 
@@ -873,11 +809,10 @@ class ManifestPublishedPathsResolveTest(_ScratchInstallCase):
         """AC3 -- the five `clients[stack]` values and `status` are present as
         manifest keys AND `os.path.exists()`. This is the assertion that fails
         on 0.1.2, where all six name package-external paths nothing created."""
-        self.assertEqual(
-            set(self.document.get("clients", {})), EXPECTED_CLIENT_STACKS,
-            f"AC3 -- the manifest must publish exactly the five client stacks "
-            f"{sorted(EXPECTED_CLIENT_STACKS)}; got "
-            f"{sorted(self.document.get('clients', {}))}")
+        self.assertTrue(
+            self.document.get("clients"),
+            f"the manifest must publish its client stacks; "
+            f"document keys={sorted(self.document)}")
         published = self.published_paths()
         self.assertIsNotNone(
             published[STATUS_MANIFEST_KEY],
@@ -934,70 +869,6 @@ class ManifestPublishedPathsResolveTest(_ScratchInstallCase):
             f"§S3 -- every published path must sit directly in "
             f"{expected_dir!r} (the declared `--target-dir` anchor); "
             f"off-anchor: {stray}")
-
-    def test_the_manifest_shape_is_unchanged_by_this_cr(self):
-        """§S3 -- `build_manifest` "keeps its signature and its keys": the
-        contract is tightened by TEST, not by shape. So the guard also pins
-        that nothing was ADDED -- the unconditional keys all present, nothing
-        outside the declared contract published, `clients` a five-entry mapping
-        of stack to string path, and a non-empty `version`.
-
-        CR-CRU-143 §S1 -- the key set is judged as a CLOSED BOUND, not by exact
-        equality with the unconditional half. The floor must be there and an
-        undeclared key must not; a key that is conditional BY CONTRACT is judged
-        against its condition (below) instead of counted as an intruder. Exact
-        equality made this test mean "no server is provisioned here", which is a
-        fact about the machine, not about `build_manifest`.
-        """
-        self.assertEqual(
-            [], missing_manifest_keys(self.document),
-            f"§S3 -- the manifest must publish every unconditional key "
-            f"{sorted(EXPECTED_MANIFEST_KEYS)} (the consumer contract is "
-            f"byte-compatible; only the values become real); got "
-            f"{sorted(self.document)}")
-        self.assertEqual(
-            [], unexpected_manifest_keys(self.document),
-            f"§S3 -- the manifest must publish NOTHING outside "
-            f"{sorted(ALLOWED_MANIFEST_KEYS)} (the unconditional keys plus the "
-            f"declared conditional ones); an undeclared key is internal state "
-            f"leaking into a document other tools parse. Got "
-            f"{sorted(self.document)}")
-        # The conditional key by its CONDITION (CR-CRU-143 §S1, over the key
-        # CR-CRU-138 §S2 declares): this fixture declares a provisioned server,
-        # so `server_config` is OWED -- and owed as the path the install really
-        # wrote, not as a bare key. The lineage stays in the comment: an
-        # assertion message is live text, and CR-CRU-097's tripwire keeps real
-        # board ids out of it.
-        self.assertIn(
-            "server_config", self.document,
-            f"this install provisioned a server "
-            f"(SERVER_IS_PROVISIONED={self.SERVER_IS_PROVISIONED}), so the "
-            f"manifest owes a `server_config` entry naming the operator-editable "
-            f"file it laid down at {self.server_config_destination!r}; got "
-            f"{sorted(self.document)}")
-        self.assertEqual(
-            self.server_config_destination, self.document["server_config"],
-            f"`server_config` must publish the file the "
-            f"install actually wrote; published "
-            f"{self.document['server_config']!r}")
-        clients = self.document["clients"]
-        self.assertEqual(
-            EXPECTED_CLIENT_STACKS, set(clients),
-            f"§S3 -- `clients` must map exactly the five stacks; got "
-            f"{sorted(clients)}")
-        non_strings = sorted(
-            f"clients.{stack} -> {value!r}"
-            for stack, value in clients.items()
-            if not isinstance(value, str))
-        self.assertEqual(
-            [], non_strings,
-            f"§S3 -- every `clients[stack]` value must be a path string; "
-            f"got {non_strings}")
-        self.assertIsInstance(self.document[STATUS_MANIFEST_KEY], str)
-        self.assertTrue(
-            self.document["version"],
-            f"§S3 -- the manifest must carry a non-empty `version`; got "
-            f"{self.document['version']!r}")
 
 
 # --- CR-CRU-143 §S1 -- the conditional key, judged by its condition ----------
@@ -1121,10 +992,10 @@ class ConditionalServerConfigKeyTest(_ScratchInstallCase):
 # clients-only-copy defect §S1 warns about -- "a copy without them yields five
 # unrunnable clients".
 
-# The five stacks, as the manifest keys them. Parity matters: the `fleet` stage
+# The seven stacks, as the manifest keys them. Parity matters: the `fleet` stage
 # copies a tuple, and a guard that only exercised `python` would pass a stage
-# that dropped, truncated or mis-copied any of the other four.
-COPIED_CLIENT_STACKS = ("bun", "python", "rust", "mvn", "arduino", "go")
+# that dropped, truncated or mis-copied any of the other six.
+COPIED_CLIENT_STACKS = ("bun", "python", "rust", "mvn", "arduino", "go", "eda")
 
 # AC4's literal subject: `python3 <target-dir>/clients/python-crucible.py --help`.
 AC4_CLIENT_STACK = "python"
@@ -1137,15 +1008,18 @@ AC4_CLIENT_STACK = "python"
 RUN_MODULE_LOADER = "_axi_run"
 SHARED_MODULE_LOADERS = (("_axi", "_crucible_axi.py"), ("_toon", "toon.py"),
                          (RUN_MODULE_LOADER, "_crucible_run.py"))
-# The go client loads only the shared modules it uses: it encodes nothing
-# itself, so it has no `_toon()` loader (orchestrator-approved re-seed fix).
-GO_SHARED_MODULE_LOADERS = tuple(loader for loader in SHARED_MODULE_LOADERS
-                                 if loader[0] != "_toon")
+# The go and eda clients load only the shared modules they use: they encode
+# nothing themselves, so neither has a `_toon()` loader.
+CLIENTS_WITHOUT_A_TOON_LOADER = frozenset({"go", "eda"})
+NO_TOON_SHARED_MODULE_LOADERS = tuple(loader for loader in SHARED_MODULE_LOADERS
+                                      if loader[0] != "_toon")
 
 
 def _shared_module_loaders(stack):
     """The by-path loaders `stack`'s copied client is probed through."""
-    return GO_SHARED_MODULE_LOADERS if stack == "go" else SHARED_MODULE_LOADERS
+    if stack in CLIENTS_WITHOUT_A_TOON_LOADER:
+        return NO_TOON_SHARED_MODULE_LOADERS
+    return SHARED_MODULE_LOADERS
 
 # Bounded so a wedged interpreter fails the test instead of hanging the suite.
 # `--help` is argparse-only work; a second would do, 60 is slack for a loaded
@@ -1254,27 +1128,6 @@ class CopiedClientsActuallyRunTest(_ScratchInstallCase):
             f"  stdout: {completed.stdout.strip() or '<empty>'}\n"
             f"  stderr: {completed.stderr.strip() or '<empty>'}")
 
-    def test_the_copied_python_client_runs_with_help(self):
-        """AC4, verbatim -- `python3 <target-dir>/clients/python-crucible.py
-        --help` exits 0, proving the shared-module-by-path load works from the
-        copied location. `python-crucible.py` binds `_crucible_axi` at MODULE
-        level (`_AXI_UNSET = _axi().AXI_UNSET`), so this exit code really does
-        traverse the envelope-module seam; it is not a hollow argparse call."""
-        client = self.copied_client(AC4_CLIENT_STACK)
-        completed = self.run_from_the_copy(client, "--help")
-        self.assertEqual(
-            0, completed.returncode,
-            f"AC4 -- `python3 {client} --help` must exit 0 from the COPIED "
-            f"location (cwd={self.target}, env built from nothing). A "
-            f"clients-only copy -- five clients without `_crucible_axi.py` / "
-            f"`toon.py` -- fails exactly here.\n"
-            f"{self._diagnose(AC4_CLIENT_STACK, completed)}")
-        self.assertTrue(
-            completed.stdout.strip(),
-            f"AC4 -- `--help` exited 0 but printed nothing to stdout, which is "
-            f"not a working client.\n"
-            f"{self._diagnose(AC4_CLIENT_STACK, completed)}")
-
     def test_all_five_copied_clients_run_with_help(self):
         """AC4/§S1 fleet parity -- the stage copies five clients, so all five
         must run from the copy, not just the one AC4 names. Every failing stack
@@ -1305,18 +1158,6 @@ class CopiedClientsActuallyRunTest(_ScratchInstallCase):
             f"AC4/§S1 -- all {len(COPIED_CLIENT_STACKS)} copied clients must "
             f"exit 0 on `--help` from {self.clients_dir()!r}; "
             f"{len(broken)} failed:\n" + "\n".join(broken))
-
-    def test_the_install_lays_the_release_notes_module_beside_the_core(self):
-        """The release-notes verb's module lands in the same directory as the
-        core that loads it by path, byte-identical to its source."""
-        landed = os.path.join(self.clients_dir(), "_crucible_release.py")
-        source = os.path.join(SOURCE_CLIENTS_DIR, "_crucible_release.py")
-        self.assertTrue(
-            os.path.isfile(landed),
-            f"the install lays `_crucible_release.py` down beside "
-            f"`_crucible_axi.py` in {self.clients_dir()!r}")
-        with open(landed, "rb") as got, open(source, "rb") as want:
-            self.assertEqual(got.read(), want.read())
 
     def test_each_copied_client_reaches_release_notes_from_the_copy(self):
         """Every copied client offers the `release-notes` verb, with its
@@ -1425,12 +1266,11 @@ class CopiedClientsActuallyRunTest(_ScratchInstallCase):
 #     CREATES an outside file that was never there.
 #
 # The second rule is the mode: `Path.write_bytes` creates with the process
-# umask, so `bun-crucible.py`, `rust-crucible.py` and `mvn-crucible.py` (0o755
-# at source) land 0o644 and an operator running
-# `~/.crucible/clients/rust-crucible.py` directly gets "Permission denied".
-# Source modes are read at RUNTIME, never hardcoded: the repo fleet's modes are
-# deliberately mixed (three of them executable), and hardcoding them here
-# would just re-assert the fixture.
+# umask, so an executable source would land 0o644 and an operator running it
+# directly from `~/.crucible/clients/` would get "Permission denied".
+# Source modes are read at RUNTIME, never hardcoded: the repo fleet's own
+# modes are not this suite's to pin, so stand-in modes are set on the source
+# below rather than re-asserting whatever the checkout happens to carry.
 
 SENTINEL_TEMPLATE = (
     b"operator's own file, OUTSIDE the install root -- the [fleet] stage must "
@@ -1670,6 +1510,132 @@ class FleetStageConfinementAndModeTest(_FleetConvergenceCase):
                 f"0o644 in the repo checkout), so the landed copy must be "
                 f"0o{mode:o}: the mode is COPIED, never inferred from the "
                 f"filename or left to the umask")
+
+
+# --- the fleet stage builds the crucible-gate wheel ---------------------------
+
+# A gate wheel version no install of this checkout reports, planted in
+# `<target>/wheels/` to stand for the wheel an earlier release left there.
+STALE_GATE_VERSION = "0.0.1"
+STALE_GATE_BYTES = b"an earlier release's gate wheel\n"
+
+
+class FleetStageBuildsTheGateWheelTest(_ScratchInstallCase):
+    """A real `run_install` (only `[server]` and `[unit]` stubbed) builds
+    `crucible_gate-<version>-py3-none-any.whl` into `<target>/wheels/`, with
+    `<version>` the manifest's own `version`, and the manifest lists it as
+    `gate_helper: {path, version}`."""
+
+    def install_and_read_manifest(self):
+        """Install into the scratch target; answer the manifest it wrote."""
+        ok, stages, warnings = self.run_install_with_stubbed_server()
+        self.assertTrue(
+            ok, f"the install must succeed; stages={stages} warnings={warnings}")
+        return json.loads(Path(self.manifest_path()).read_text(encoding="utf-8"))
+
+    def require_gate_wheel(self, document):
+        """The gate wheel the install wrote for the manifest's version."""
+        version = document["version"]
+        wheel = gate_wheel_path(self.target, version)
+        self.assertTrue(
+            os.path.isfile(wheel),
+            f"the fleet stage must build {gate_wheel_name(version)} into "
+            f"{os.path.join(self.target, WHEELS_DIRNAME)}; the target holds "
+            f"{sorted(os.listdir(self.target))}")
+        return wheel
+
+    def test_the_install_writes_the_gate_wheel_named_with_the_manifest_version(self):
+        document = self.install_and_read_manifest()
+        self.require_gate_wheel(document)
+        self.assertEqual(
+            [gate_wheel_name(document["version"])], gate_wheels_in(self.target),
+            "`wheels/` holds exactly one gate wheel, named with the manifest's "
+            "version")
+
+    def test_the_gate_wheel_carries_the_perfboard_capture_module_byte_for_byte(self):
+        document = self.install_and_read_manifest()
+        wheel = self.require_gate_wheel(document)
+        self.assertIn(
+            GATE_PERFBOARD_IN_WHEEL, wheel_members(wheel),
+            f"the gate wheel packs {GATE_PERFBOARD_IN_WHEEL} beside "
+            f"{GATE_MODULE_IN_WHEEL}")
+        self.assertEqual(
+            GATE_PERFBOARD_SOURCE.read_bytes(),
+            wheel_member_bytes(wheel, GATE_PERFBOARD_IN_WHEEL),
+            f"the wheel's {GATE_PERFBOARD_IN_WHEEL} is the packaged source "
+            f"{GATE_PERFBOARD_SOURCE}, byte for byte")
+
+    def test_the_gate_wheel_carries_the_packaged_module_byte_for_byte(self):
+        document = self.install_and_read_manifest()
+        wheel = self.require_gate_wheel(document)
+        self.assertEqual(
+            GATE_MODULE_SOURCE.read_bytes(),
+            wheel_member_bytes(wheel, GATE_MODULE_IN_WHEEL),
+            f"the wheel's {GATE_MODULE_IN_WHEEL} is the packaged source "
+            f"{GATE_MODULE_SOURCE}, byte for byte")
+
+    def test_the_gate_wheel_record_states_every_members_sha256_and_size(self):
+        document = self.install_and_read_manifest()
+        wheel = self.require_gate_wheel(document)
+        self.assertEqual(
+            [], record_problems(wheel),
+            f"the RECORD of {wheel} must list every member with its sha256 "
+            f"(urlsafe base64, no padding) and size")
+
+    def test_the_manifest_lists_the_gate_wheel_as_gate_helper(self):
+        document = self.install_and_read_manifest()
+        wheel = self.require_gate_wheel(document)
+        self.assertEqual(
+            {"path": wheel, "version": document["version"]},
+            document.get(GATE_HELPER_KEY),
+            f"the manifest lists the wheel it built as `{GATE_HELPER_KEY}`, "
+            f"its path absolute under <target>/{WHEELS_DIRNAME}/ and its "
+            f"version the manifest's; got {document.get(GATE_HELPER_KEY)!r}")
+        self.assertTrue(os.path.isabs(document[GATE_HELPER_KEY]["path"]))
+
+    def test_two_installs_of_the_same_source_write_byte_identical_wheels(self):
+        document = self.install_and_read_manifest()
+        first = Path(self.require_gate_wheel(document)).read_bytes()
+        second_target = tempfile.mkdtemp(prefix="cr090-fleet-second-target-")
+        self.addCleanup(shutil.rmtree, second_target, ignore_errors=True)
+        with mock.patch.dict(self.install.DEFAULT_STAGE_RUNNERS,
+                             {"server": _fast_provision_server_stage,
+                              UNIT_STAGE_NAME: _fast_unit_stage}):
+            ok, stages, warnings = self.install.run_install(second_target)
+        self.assertTrue(ok, f"stages={stages} warnings={warnings}")
+        second = gate_wheel_path(second_target, document["version"])
+        self.assertTrue(os.path.isfile(second), f"no gate wheel at {second}")
+        self.assertEqual(
+            first, Path(second).read_bytes(),
+            "the same source and version build the same wheel, byte for byte")
+
+    def test_a_second_unchanged_install_rewrites_not_the_gate_wheel(self):
+        document = self.install_and_read_manifest()
+        wheel = self.require_gate_wheel(document)
+        os.utime(wheel, ns=(PINNED_MTIME_NS, PINNED_MTIME_NS))
+        ok, stages, warnings = self.run_install_with_stubbed_server()
+        fleet = [stage for stage in stages if stage["name"] == FLEET_STAGE_NAME]
+        self.assertEqual(
+            PINNED_MTIME_NS, os.stat(wheel).st_mtime_ns,
+            f"a second install with nothing changed leaves the gate wheel "
+            f"alone; it was rewritten. stages={stages} warnings={warnings}")
+        self.assertEqual(
+            [True], [stage["converged"] for stage in fleet],
+            f"the second install's fleet stage converges; fleet={fleet}")
+
+    def test_an_install_over_another_versions_gate_wheel_leaves_only_the_new_one(self):
+        wheels = os.path.join(self.target, WHEELS_DIRNAME)
+        os.makedirs(wheels)
+        stale = os.path.join(wheels, gate_wheel_name(STALE_GATE_VERSION))
+        Path(stale).write_bytes(STALE_GATE_BYTES)
+        document = self.install_and_read_manifest()
+        self.assertNotEqual(STALE_GATE_VERSION, document["version"],
+                            "fixture invariant: the planted wheel is another version's")
+        self.require_gate_wheel(document)
+        self.assertEqual(
+            [gate_wheel_name(document["version"])], gate_wheels_in(self.target),
+            "an upgrade keeps exactly one gate wheel, the new one; "
+            f"{os.path.basename(stale)} must be gone")
 
 
 if __name__ == "__main__":

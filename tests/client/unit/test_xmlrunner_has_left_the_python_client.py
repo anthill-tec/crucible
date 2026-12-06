@@ -1,0 +1,39 @@
+"""xmlrunner has left the python client: the unittest `subtests-uncounted`
+warning is gone (pytest's warning stays). `_FallbackWatch` is driven in
+process; nothing is spawned.
+"""
+
+import sys
+import unittest
+from pathlib import Path
+from tests.client import TEST_INSTALL_CLIENTS
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from tests.client.live_run_harness import load_client
+
+CLIENTS = TEST_INSTALL_CLIENTS
+
+
+class TheClientsHelpAndWarningsDropXmlrunnerTest(unittest.TestCase):
+
+    VERBS = ("test", "unit", "regression", "pre-merge-gate")
+
+    def test_a_unittest_run_no_longer_warns_subtests_uncounted(self):
+        client = load_client("python-crucible.py")
+        fallback_line = ("[subtest-runner] subtests-uncounted: xmlrunner offers no "
+                         "result class to extend (xmlrunner version: 4.0.0)\n")
+        watch = client._FallbackWatch(None, client._UNITTEST)
+        watch.observe(fallback_line)
+        watch.observe("test_one (tests.test_x.Case.test_one) ... ok\n")
+        self.assertEqual(watch.warnings(), [],
+                         "the unittest subtests-uncounted warning is removed")
+
+    def test_a_pytest_run_still_warns_subtests_uncounted(self):
+        client = load_client("python-crucible.py")
+        watch = client._FallbackWatch(None, client._PYTEST)
+        watch.observe("tests/test_x.py::test_loop [i=0] SUBPASSED\n")
+        self.assertEqual([w["code"] for w in watch.warnings()], ["subtests-uncounted"])
+
+
+if __name__ == "__main__":
+    unittest.main()

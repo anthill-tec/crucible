@@ -1,0 +1,18 @@
+{
+  "arguments": {},
+  "captured_at": "2026-11-30T23:40:33.976098+00:00",
+  "captured_by": "led-board-fixture",
+  "document": "layout/led_board.perf",
+  "document_sha256": "08fbd71f3926c2e76f2fb25fa893dbc1d8649fe20fb939b1de0d5dc601f907b7",
+  "format": "crucible-perfboard-result/2",
+  "netlist": null,
+  "netlist_digest": null,
+  "perfboard_studio_version": "0.23.0",
+  "result": {
+    "errors": 0,
+    "ok": true,
+    "violations": [],
+    "warnings": 0
+  },
+  "tool": "run_drc"
+}

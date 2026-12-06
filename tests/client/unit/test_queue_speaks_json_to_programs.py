@@ -229,8 +229,22 @@ class _QueueFormatFlagIsDeclaredTests:
             code, 2,
             f"{self.CLIENT}: an unknown --format value must be a usage "
             f"refusal (exit 2); stdout={out!r} stderr={err!r}")
-        self.assertEqual(out, "", f"{self.CLIENT}: a usage refusal writes "
-                                  f"nothing to stdout; got {out!r}")
+        self.assertTrue(
+            out.lstrip().startswith("axi:"),
+            f"{self.CLIENT}: a usage refusal answers with an envelope on "
+            f"stdout; got {out!r}")
+        axi = self.decode_toon_axi(out)
+        self.assertEqual(
+            (axi.get("verb"), axi.get("ok")), ("queue", False),
+            f"{self.CLIENT}: a usage refusal answers with one ok:false "
+            f"envelope naming the verb; got {out!r}")
+        self.assertIn(
+            "--format", str(axi.get("error") or ""),
+            f"{self.CLIENT}: the envelope's error names the refused flag; "
+            f"got {axi!r}")
+        self.assertTrue(
+            any("queue --help" in str(step) for step in axi.get("help") or []),
+            f"{self.CLIENT}: help[] names `queue --help`; got {axi!r}")
         self.assertEqual(paths, [], f"{self.CLIENT}: a refused invocation "
                                     f"must read nothing; got {paths!r}")
         lowered = err.lower()

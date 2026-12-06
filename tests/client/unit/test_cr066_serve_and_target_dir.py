@@ -207,21 +207,6 @@ class ServeSubcommandExistsTest(_ServeFixtureCase):
     """AC5 (surface) -- `serve` is a real subcommand of the one `crucible-axi`
     console script."""
 
-    def test_serve_is_a_registered_subcommand(self):
-        cli, = _import_fresh("crucible_axi.cli")
-        parser = cli._build_parser()
-        try:
-            args = parser.parse_args(["serve"])
-        except SystemExit as exc:
-            self.fail(
-                f"`crucible-axi serve` must be a REGISTERED subcommand (§S3 "
-                f"AC5) -- argparse rejected it with SystemExit({exc.code}); "
-                f"only `install` is registered today")
-        self.assertEqual(
-            getattr(args, "command", None), "serve",
-            "the `serve` subparser must set the same `command` dest `install` "
-            "uses, so `main` can dispatch it")
-
     def test_serve_is_dispatched_by_main_not_rejected_or_helped(self):
         """`main(["serve"])` must reach the run command: not argparse's exit 2,
         and not the print-help-and-return-1 fall-through."""

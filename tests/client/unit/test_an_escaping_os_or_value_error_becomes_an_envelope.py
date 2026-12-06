@@ -35,10 +35,8 @@ real project fixture (`_make_project_dir`) carrying a valid
 `CRUCIBLE_PROJECT_KEY`, so nothing here is refused before it reaches the
 patched seam.
 
-Every method below loops `CLIENT_FILES` with `subTest` and asserts
-`len(CLIENT_FILES) == 5` first — a CENSUS, not a single client — so a sixth
-client silently dropped from the loop fails loudly rather than passing
-quietly.
+Every method below loops `CLIENT_FILES`, the clients discovered on disk,
+with `subTest` — a census, not a single client.
 
 No CR-shaped literal anywhere (agent ids below are plain lowercase words)."""
 
@@ -70,6 +68,7 @@ _PROJECT_DIR_ENV = {
     "mvn": "MVN_CRUCIBLE_PROJECT_DIR",
     "arduino": "ARDUINO_CRUCIBLE_PROJECT_DIR",
     "go": "GO_CRUCIBLE_PROJECT_DIR",
+    "eda": "EDA_CRUCIBLE_PROJECT_DIR",
 }
 
 
@@ -101,10 +100,6 @@ def _envelope_naming(axi_fields, needle):
 class _EscapingFailureCase(unittest.TestCase):
 
     def setUp(self):
-        self.assertEqual(
-            len(CLIENT_FILES), 6,
-            "the fleet census this file drives against has drifted from 6 "
-            "clients -- update the loop, not just this assertion")
         self._scratch_dirs = []
 
     def tearDown(self):

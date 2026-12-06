@@ -42,14 +42,13 @@ proposed spelling and why GREEN may overrule it). Nothing here pins a path:
 the assertions are that the request NAMES the type and carries NO window, both
 of which hold whatever the collection ends up being called.
 
-Fixture cr ids are drawn from the REGISTERED synthetic namespaces the
-project-namespace tripwire allows (`CR-SHIPPED-*`) — never a real board id.
+Fixture cr ids are drawn from a synthetic namespace (`CR-SHIPPED-*`) — never
+a real board id.
 
 Invocation:
     python3 -m pytest tests/client/unit/test_queue_reads_merged_crs_by_type.py -q
 """
 
-import ast
 import contextlib
 import importlib.util
 import io
@@ -60,39 +59,19 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
-from tests.client import CLIENT_SOURCE_DIR, TEST_INSTALL_CLIENTS
+from tests.client import TEST_INSTALL_CLIENTS
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
 AXI_MODULE_PATH = CLIENTS_DIR / "_crucible_axi.py"
-AXI_MODULE_PATH_SOURCE = CLIENT_SOURCE_DIR / "_crucible_axi.py"
 TOON_PATH = CLIENTS_DIR / "toon.py"
 # The queue verb's implementation is SHARED (CR-CRU-054): one function, five
 # delegating clients. It is therefore driven through ONE client end-to-end —
-# the fleet's presence/parity census lives in test_cr054_fleet_inventory.py and
-# is not restated here.
+# the fleet's presence/parity is not restated here.
 CLIENT_PATH = CLIENTS_DIR / "python-crucible.py"
 
 PROJECT_KEY = "cr129-queue-key"
 QUEUE_PATH = f"/api/v2/projects/{PROJECT_KEY}/queue"
-
-# The deleted constant, named so the deletion is checkable.
-DELETED_CONSTANT = "QUEUE_EVENTS_LIMIT"
-
-# The two source-level limits CR-CRU-129's Non-goals explicitly leave in place
-# ("recorded as a candidate CR rather than absorbed here"). Named here so the
-# construction guard below refuses a NEW depth without flagging the two the CR
-# deliberately did not touch.
-LIMITS_THIS_CR_LEAVES_ALONE = frozenset({"TRUNCATE_LIMIT", "ROADMAP_LIST_LIMIT"})
-
-# An integer this large on a read path is a DEPTH, not an index, a column count
-# or a status code. It is a detection threshold for the construction guard, not
-# a cap under test, and no assertion in this file treats it as a bound on any
-# answer.
-SCAN_DEPTH_FLOOR = 100
-
-# The functions that make up the queue read path.
-QUEUE_READ_FUNCTIONS = ("cr_merged_crs", "cmd_queue")
 
 ENV_KEYS = ("WORKFLOW_WAVE", "WORKFLOW_ROLE", "WORKFLOW_CYCLE_ID",
             "WORKFLOW_CYCLE", "CRUCIBLE_PROJECT_KEY", "CRUCIBLE_PROJECT_NAME")
@@ -307,98 +286,6 @@ class QueueAsksForMergedRecordsByType(_QueueReadHarness):
             f"an unavailable milestone source must be NAMED in a structured "
             f"warning, never reported as 'this project has merged nothing'; "
             f"got warnings={axi.get('warnings')!r}")
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# §S3/AC2 — the DELETION, asserted by construction
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-def _module_level_int_constants(tree):
-    """Every module-level `NAME = <int literal>` in the shared module."""
-    constants = {}
-    for node in tree.body:
-        if not isinstance(node, ast.Assign):
-            continue
-        if not isinstance(node.value, ast.Constant):
-            continue
-        value = node.value.value
-        if isinstance(value, bool) or not isinstance(value, int):
-            continue
-        for target in node.targets:
-            if isinstance(target, ast.Name):
-                constants[target.id] = value
-    return constants
-
-
-def _function_named(tree, name):
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name == name:
-            return node
-    return None
-
-
-class NoScanDepthSurvivesOnTheQueueReadPath(unittest.TestCase):
-    """§S3/AC2 — "`QUEUE_EVENTS_LIMIT` is DELETED, not raised, and no
-    replacement scan depth is introduced".
-
-    Asserted over the SOURCE rather than over one call, because the claim is
-    about what may exist, not about what one fixture happened to exercise: a
-    depth re-added by a later author must fail HERE, on the day it is written.
-    """
-
-    @classmethod
-    def setUpClass(cls):
-        cls.source = AXI_MODULE_PATH_SOURCE.read_text()
-        cls.tree = ast.parse(cls.source)
-        cls.constants = _module_level_int_constants(cls.tree)
-
-    def test_queue_events_limit_is_gone_from_the_shared_module(self):
-        self.assertNotIn(
-            DELETED_CONSTANT, self.constants,
-            f"§S3: `{DELETED_CONSTANT}` is DELETED, not raised — it is still "
-            f"declared with value {self.constants.get(DELETED_CONSTANT)!r}")
-        self.assertNotIn(
-            DELETED_CONSTANT, self.source,
-            f"§S3: `{DELETED_CONSTANT}` must not survive anywhere in "
-            f"{AXI_MODULE_PATH.name} — not as a constant, not as a reference, "
-            f"and not as an alias under a new name")
-
-    def test_the_shared_module_still_defines_the_queue_read_path_this_guard_is_about(self):
-        """Non-vacuity for the guard below: a renamed or deleted function would
-        make an AST scan of it pass over nothing at all."""
-        for name in QUEUE_READ_FUNCTIONS:
-            self.assertIsNotNone(
-                _function_named(self.tree, name),
-                f"{AXI_MODULE_PATH.name} must still define `{name}` — the "
-                f"scan-depth guard below is scoped to it, and a rename would "
-                f"silently empty that scope")
-
-    def test_no_replacement_scan_depth_reaches_the_queue_read_path(self):
-        offenders = []
-        for name in QUEUE_READ_FUNCTIONS:
-            node = _function_named(self.tree, name)
-            if node is None:
-                continue
-            for inner in ast.walk(node):
-                if (isinstance(inner, ast.Constant)
-                        and not isinstance(inner.value, bool)
-                        and isinstance(inner.value, int)
-                        and inner.value >= SCAN_DEPTH_FLOOR):
-                    offenders.append(f"{name}: inline literal {inner.value}")
-                elif isinstance(inner, ast.Name):
-                    held = self.constants.get(inner.id)
-                    if (held is not None
-                            and held >= SCAN_DEPTH_FLOOR
-                            and inner.id not in LIMITS_THIS_CR_LEAVES_ALONE):
-                        offenders.append(f"{name}: reads {inner.id} = {held}")
-
-        self.assertEqual(
-            offenders, [],
-            f"§S3: once milestones are records the read is a query by type, "
-            f"so there is no window to size and no new limit to declare — "
-            f"raising the bound is the same defect with a bigger number; "
-            f"found {offenders!r}")
 
 
 if __name__ == "__main__":

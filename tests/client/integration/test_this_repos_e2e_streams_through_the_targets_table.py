@@ -30,7 +30,6 @@ Interface choices (the spec leaves these open):
   not asserted here.
 """
 
-import json
 import os
 import sys
 import unittest
@@ -199,30 +198,6 @@ class AStreamTargetKeepsPlaywrightsReportsInItsReportsDirTest(TargetsCase):
         self.assert_inside_the_reports_dir(spawn["env"].get(JUNIT_VAR), JUNIT_VAR, spawn)
         self.assert_handed_no_json_path(spawn)
         self.assertFalse(stale_junit.exists(), "the caller's JUnit path is not written")
-
-
-class ThisRepoDeclaresItsE2eTargetInTheTableTest(unittest.TestCase):
-    """This repo's `package.json` declares `test:e2e` in `crucible.targets`."""
-
-    def setUp(self):
-        self.manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-        self.crucible = self.manifest.get("crucible") or {}
-
-    def test_this_repos_e2e_target_is_a_playwright_bdd_stream_in_the_targets_table(self):
-        self.assertEqual((self.manifest.get("scripts") or {}).get(E2E), E2E_BODY,
-                         "the e2e script itself is unchanged")
-        targets = self.crucible.get("targets") or {}
-        self.assertEqual(targets.get(E2E), E2E_STREAM_ENTRY,
-                         f"crucible.targets[{E2E!r}] declares a {FRAMEWORK} target "
-                         f"streamed in {STREAM_CODEC} through {STREAM_PATH_DECLARATION}; "
-                         f"crucible={self.crucible!r}")
-
-    def test_this_repos_e2e_target_is_declared_nowhere_but_the_targets_table(self):
-        for older in ("reportPath", "rawReport"):
-            with self.subTest(declaration=f"crucible.{older}"):
-                self.assertNotIn(E2E, self.crucible.get(older) or {},
-                                 f"crucible.{older} no longer names {E2E}: a script is "
-                                 f"declared in one place; crucible={self.crucible!r}")
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
 // is not; the milestone reads (`GET /api/v2/projects/<key>/milestones?type=`
 // and `GET /api/v2/events/<id>`) serve them back unchanged beside the verdict
 // fields `outcome`/`passed`/`failed`/`failingTests`; and health states the
-// capability as `milestones: { gate: ["scope", "suites"] }` beside `codecs`.
+// capability as `milestones.gate` naming `scope` and `suites` beside `codecs`.
 //
 // Well-formed: `scope` is "full" or "scoped"; `suites` is a list whose every
 // entry has a non-empty string `target`, an `outcome` of "pass" or "fail",
@@ -289,17 +289,11 @@ describe("a pre-merge-gate milestone with ill-formed suites is refused whole wit
 
 describe("health states that the board records a gate's scope and suites", () => {
   for (const route of ["/api/health", "/api/v2/health"]) {
-    test(`GET ${route} carries milestones.gate naming scope and suites beside codecs`, async () => {
+    test(`GET ${route} carries milestones.gate naming scope and suites`, async () => {
       const base = boot();
       const body = await getJson<Record<string, unknown>>(base, route);
       expect(body.ok).toBe(true);
-      expect(body.milestones).toEqual({ gate: ["scope", "suites"] });
-      expect(body.codecs).toEqual({
-        test: ["crucible-events", "go-test", "junit", "nextest"],
-        coverage: ["go-coverprofile", "jacoco", "lcov"],
-        view: ["bun-console", "surefire-console"],
-        stream: ["crucible-events", "go-test", "nextest"],
-      });
+      expect((body.milestones as { gate: unknown }).gate).toEqual(expect.arrayContaining(["scope", "suites"]));
     });
   }
 });

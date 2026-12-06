@@ -38,9 +38,11 @@ Subcommands:
                         Pre-cleans stale bind-mounts per rust-orchestration.md (Disk hygiene — bind-mounts).
   docker-down           docker compose down -v. Always runs even on error so the
                         stack doesn't leak between gates.
-  pre-merge-gate        Full pre-merge: cargo clean → docker-up → workspace-
-                        regression --all-features → docker-down → ingest.
-                        ORCHESTRATOR one-shot for CRs that touch e2e features.
+  pre-merge-gate        ORCHESTRATOR pre-merge, docker-FREE: fail-fast lint →
+                        unit-check → workspace-regression --all-features -P ci
+                        with coverage, plus each of the declared suites it does
+                        not run, as a run of its own. The docker-infra tests
+                        run via docker-e2e-gate.
   regression            The regression tier: cargo nextest run --workspace,
                         coverage-free; --coverage runs the workspace-regression
                         llvm-cov pass instead.
@@ -84,6 +86,7 @@ import atexit
 import contextlib
 import glob
 import importlib.util
+import json
 import os
 import re
 import shlex
@@ -244,9 +247,13 @@ def _post(path, payload, timeout=None):
     return _request("POST", path, payload, timeout=timeout)
 
 
-def _get(path, timeout=10):
+def _get(path, timeout=None):
     # §S1 — the read path (status/plans) is bounded by a SHORT hook-safe timeout
     # so an unreachable/slow server can't hang a session-start hook forever.
+    # The bound is the `read_timeout_seconds` setting, read at each call; an
+    # explicit `timeout` wins.
+    if timeout is None:
+        timeout = _axi().SETTINGS.read_timeout_seconds
     return _request("GET", path, timeout=timeout)
 
 
@@ -647,6 +654,12 @@ _STREAM_FLAGS = ("--message-format", "libtest-json-plus",
 #: Where a run keeps its stream and its list, in its own reports directory.
 _STREAM_FILE = "nextest-stream.jsonl"
 _LIST_FILE = "nextest-list.json"
+#: Where the list that decides an ignored test's place in a selection is
+#: kept: beside the run's own list, never posted in its place.
+_RUN_IGNORED_LIST_FILE = "nextest-list-run-ignored.json"
+#: Where a scoped gate keeps the list that decides whether a suite narrowed
+#: to the crates its change reaches still holds a test.
+_SCOPE_LIST_FILE = "nextest-list-scope.json"
 #: The instrumented build's own target directory, under the target root.
 _COVERAGE_TARGET_DIR = "llvm-cov-target"
 #: How long the relay's `finish` may take once the runner exited, and once a
@@ -662,9 +675,7 @@ _TARGETS_REFUSED_FIELDS = ("junit", "console", "coverage")
 #: The frameworks other stacks declare in the same `[targets.*]` table: an
 #: entry naming one is another stack's, skipped rather than refused. An entry
 #: with no framework is still the rust entry.
-_OTHER_STACKS_FRAMEWORKS = ("arduino-native", "surefire", "unittest", "pytest",
-                            "bun-test", "vitest", "playwright", "playwright-bdd",
-                            "go-test")
+_OTHER_STACKS_FRAMEWORKS = _axi().other_stacks_frameworks("rust")
 
 
 def _nextest_refusal(args, verb, project_dir, profile, coverage=False, gate=False):
@@ -691,16 +702,12 @@ def _nextest_refusal(args, verb, project_dir, profile, coverage=False, gate=Fals
     warnings = (_axi().whole_suite_unreported_warnings(
         _STACK, {"ok": False, "error": refusal}) if gate else [])
     _emit_axi(verb, False,
-              {"run": _UNFILED_RUN, "error": refusal,
+              {"run": _axi().UNFILED_RUN, "error": refusal,
                "help": [f"fix what the error names, then re-run {verb} "
                         f"--agent <agentId>", "status"]},
               _axi_context(project_dir, agent_id=args.agent), warnings,
               f"{verb}: ok=False — {refusal}")
     return 1
-
-
-#: The `run:` block of a run that was not filed: no figures.
-_UNFILED_RUN = dict.fromkeys(("passed", "failed", "pending", "total", "files"))
 
 
 def _health_unreadable(health):
@@ -894,13 +901,17 @@ def _streamed_envelope(verb, project_dir, agent, *, run_help=True,
 
 def _nextest_run(verb, args, project_dir, identity, *, selection, env, tier,
                  context, release, warnings, envelope, coverage_output=None,
-                 log_path=None, gate=False, measure_wall=False):
+                 log_path=None, gate=False, measure_wall=False, listed=None,
+                 list_timing=None):
     """A streamed run with an agent: list, post the list, run with the stream
     relayed, close from the stream. `selection` is the run's profile, crates,
     targets, features and filter; `coverage_output` the lcov path of a
     coverage run; `envelope` the body's `_streamed_envelope`. A list that
     exits non-zero is a build failure filed as one, closing the run, and no
-    run follows. Returns the verb's exit code."""
+    run follows. A body that already listed the selection hands its list on
+    (`listed`, written to the run's own list file) with the bracket it was
+    timed in (`list_timing`), and the crate is not listed again. Returns the
+    verb's exit code."""
     agent = args.agent
     key = _project_key(project_dir)
     warnings = list(warnings)
@@ -935,9 +946,10 @@ def _nextest_run(verb, args, project_dir, identity, *, selection, env, tier,
     # A signal while the run is open is trapped and the open run disclosed.
     try:
         with _axi().ChildRunTiming() as timing, _axi().abandon_trap(run_id):
-            print(f"[crucible] listing: {' '.join(list_cmd)}", file=sys.stderr)
-            listed = _run_logged(list_cmd, project_dir, run_env, None, capture=True,
-                                 stdout_path=os.path.join(own_dir, _LIST_FILE))
+            if listed is None:
+                print(f"[crucible] listing: {' '.join(list_cmd)}", file=sys.stderr)
+                listed = _run_logged(list_cmd, project_dir, run_env, None, capture=True,
+                                     stdout_path=os.path.join(own_dir, _LIST_FILE))
             if listed.returncode != 0:
                 return _list_build_failure(verb, project_dir, agent, listed,
                                            run_id, release, warnings, unfiled)
@@ -951,8 +963,11 @@ def _nextest_run(verb, args, project_dir, identity, *, selection, env, tier,
                     agent, run_id, stream_path, NEXTEST_CODEC,
                     _axi()._ingest_body_limit(health), listed_total)
             print(f"[crucible] running: {' '.join(run_cmd)}", file=sys.stderr)
-            result = _run_logged(run_cmd, project_dir, {**run_env, _STREAM_SWITCH: "1"},
-                                 log_path, capture=True, stdout_path=stream_path)
+            with _axi().hermetic_wrap(run_cmd, {**run_env, _STREAM_SWITCH: "1"},
+                                      enabled=bool(getattr(args, "hermetic", False)),
+                                      project_dir=project_dir) as wrapped:
+                result = _run_logged(wrapped.cmd, project_dir, wrapped.env,
+                                     log_path, capture=True, stdout_path=stream_path)
     except _axi().RunAbandoned as abandoned:
         # What the run streamed before the signal reaches the board first.
         _finish_relay(relay, _INTERRUPTED_FINISH_SECONDS)
@@ -962,6 +977,11 @@ def _nextest_run(verb, args, project_dir, identity, *, selection, env, tier,
         _finish_relay(relay, 0)
         raise
     held = _finish_relay(relay, _STREAM_FINISH_SECONDS)
+    if list_timing is not None:
+        # The list this run was handed was its own first child, timed in its
+        # own bracket: its figures are the run's too.
+        timing.wall += list_timing.wall
+        timing.cpu += list_timing.cpu
     print(f"[crucible] cargo nextest exit={result.returncode}", file=sys.stderr)
     _claim_leftover_junit(project_dir, target, selection, own_dir, started)
     runner_exit = _axi().runner_exit_code(result.returncode)
@@ -974,7 +994,7 @@ def _nextest_run(verb, args, project_dir, identity, *, selection, env, tier,
         agent_id=agent, tier=tier, context=context, release=release,
         warnings=warnings,
         emit=lambda ok, fields, found, line: _emit_axi(
-            verb, ok, {"run": _UNFILED_RUN, **fields},
+            verb, ok, {"run": _axi().UNFILED_RUN, **fields},
             _axi_context(project_dir, agent_id=agent), found, line),
         emit_ingest=lambda resp, help_steps, found, ok: envelope(
             resp, help_steps, found, ok, _axi().verb_exit(runner_exit, resp)),
@@ -996,16 +1016,19 @@ def _list_build_failure(verb, project_dir, agent, listed, run_id, release,
     board did not open), and ONE `ok: false` envelope says so."""
     print(f"[crucible] cargo nextest list exit={listed.returncode} — the tests "
           f"did not build; no run follows", file=sys.stderr)
-    fields = {"run": _UNFILED_RUN,
+    fields = {"run": _axi().UNFILED_RUN,
               "help": _axi().no_report_help(
                   verb, _STREAM_FILE,
                   remedy="fix the build errors `cargo nextest list` reported")}
+    echoed = _AXI_UNSET
     if run_id:
-        _ingest_rustc_stderr(project_dir, agent, listed.stdout or "",
-                             kind="test-compile", run_id=run_id, release=release)
+        echoed = _axi().echoed_cycle_id(_ingest_rustc_stderr(
+            project_dir, agent, listed.stdout or "", kind="test-compile",
+            run_id=run_id, release=release))
     else:
         fields["error"] = unfiled
-    _emit_axi(verb, False, fields, _axi_context(project_dir, agent_id=agent),
+    _emit_axi(verb, False, fields,
+              _axi_context(project_dir, agent_id=agent, cycle_id=echoed),
               warnings, f"{verb}: ok=False — the tests did not build")
     return listed.returncode or 1
 
@@ -1318,7 +1341,8 @@ def _ingest_rustc_stderr(project_dir, agent_id, stderr_text, kind="check", run_i
     """Helper: ingest rustc / clippy stderr to /api/v2/runs/compile. `run_id` is
     the OPEN run a test verb's compile fallback closes; `cycle_id` a `--cycle`
     the result is filed under. A `clippy` kind is a lint record: it carries
-    the `clippy` format, the lint marker and clippy's exit (`runner_exit`)."""
+    the `clippy` format, the lint marker and clippy's exit (`runner_exit`).
+    Returns the board's answer, `{}` when there was none."""
     err_count = stderr_text.count("error[E") + stderr_text.count("error: ")
     warn_count = stderr_text.count("warning:")
     payload = {
@@ -1342,13 +1366,13 @@ def _ingest_rustc_stderr(project_dir, agent_id, stderr_text, kind="check", run_i
         f"errors={err_count} warnings={warn_count}",
         file=sys.stderr,
     )
-    return 0 if resp.get("ok") else 1
+    return resp or {}
 
 
-def cmd_test(args, tier=None, select=(), profile=None):
-    """cargo nextest run -p <crate> [target selection] [--features ...]
-    [--filter EXPR] -P <profile>. With --agent the run streams through
-    nextest and is closed from its stream (`_nextest_run`).
+def cmd_test(args, tier=None, kinds=None, profile=None):
+    """cargo nextest run -p <crate> [--features ...] [-E EXPR] -P <profile>.
+    With --agent the run streams through nextest and is closed from its
+    stream (`_nextest_run`).
 
     §S6 — `profile` is a DECLARED nextest profile detected for a tier verb; it
     overrides `--profile` because on a declared cell the profile IS the
@@ -1362,16 +1386,27 @@ def cmd_test(args, tier=None, select=(), profile=None):
     selected tests take, so absent a stated tier this run claims none and the
     server applies its own documented default.
 
-    CR-CRU-111 §S3/AC6 — `select` is cargo's OWN target selection for the tier
-    the caller named (`--lib` for `unit`, `--tests`/`--test <t>` for
+    `kinds` is the nextest kind filter of a split tier (`unit`,
     `integration`), passed by the tier verb rather than flagged here: which
-    cargo targets a tier means is a property of the tier, not of the call.
+    binaries a tier means is a property of the tier, not of the call. With
+    `kinds`, the profile the run takes is resolved here, before anything
+    runs and on both paths (`_resolve_tier_profile`): a declared
+    `[profile.<tier>]` replaces the kind filter, and an undeclared tier runs
+    an explicit `--profile`, else a declared `ci`, else nextest's `default`.
     `--crate` stays OPTIONAL for those verbs — absent one the run is
     `--workspace`, cargo's own way to say "every crate" — so a tier verb never
     fails on argparse where cargo itself would have run."""
     project_dir = _resolve_project_dir(args.project_dir)
-    refused = _nextest_refusal(args, tier or "test", project_dir,
-                               profile or args.profile)
+    if kinds is not None:
+        profile, kinds, refusal = _resolve_tier_profile(args, tier, kinds,
+                                                        project_dir)
+        if refusal is not None:
+            return _axi().refuse_tier_run(
+                _emit_axi, tier,
+                _axi_context(project_dir, agent_id=getattr(args, "agent", None)),
+                refusal)
+    profile = profile or args.profile
+    refused = _nextest_refusal(args, tier or "test", project_dir, profile)
     if refused is not None:
         return refused
     with _axi().gated_run(project_dir, getattr(args, "agent", None),
@@ -1379,36 +1414,67 @@ def cmd_test(args, tier=None, select=(), profile=None):
                           "gated test run starting",
                           open_fn=_open_gate_identity,
                           close_fn=_close_gate_identity) as identity:
-        return _test_run(args, tier, select, profile, project_dir, identity)
+        return _test_run(args, tier, kinds, profile, project_dir, identity)
 
 
-def _test_run(args, tier, select, profile, project_dir, identity):
+def _test_run(args, tier, kinds, profile, project_dir, identity):
     """`cmd_test`'s run body, inside its gated-identity bracket. With an
     agent the run streams (`_nextest_run`); without one it runs `cargo
-    nextest run` with nextest's human output on the terminal, lists nothing
-    and files nothing."""
+    nextest run` with nextest's human output on the terminal and files
+    nothing.
+
+    A kind-filter selection (`kinds`) is listed first, on both paths and
+    before any run is opened: a list naming no test it selects is refused
+    (`tier-selection-empty`), and the list is handed on to the streamed run,
+    so the crate is listed once. Only a list whose sole tests are ignored is
+    followed by a second, deciding one (`_selection_empty`). A list that
+    fails is never an empty selection: the run goes on as before."""
     # §S1's one-document rule, as `_smoke_test` already applies it: a tier verb
     # runs THIS body, so the envelope must carry the verb the caller actually
     # invoked (`unit`, `integration`, `e2e`) and not the body's own name.
     verb = tier or "test"
-    profile = profile or args.profile
     crate_selection = ["-p", args.crate] if args.crate else ["--workspace"]
-    selection = crate_selection + list(select) + ["-P", profile]
+    selection = crate_selection + ["-P", profile]
     if args.features:
         selection += ["--features", args.features]
     if getattr(args, "test", None):
         selection += ["--test", args.test]
-    if args.filter:
-        selection += ["-E", args.filter]
+    expression = _selection_expression(kinds, args.filter)
+    if expression:
+        selection += ["-E", expression]
     env = os.environ.copy()
     env.setdefault("CARGO_BUILD_JOBS", "12")
+    listed, list_timing = None, None
+    if kinds is not None:
+        own_dir = _run_reports_dir(args, project_dir) or os.path.join(project_dir, "target")
+        os.makedirs(own_dir, exist_ok=True)
+        try:
+            with _axi().abandon_trap(None):
+                listed, list_timing = _list_selection(project_dir, selection, env,
+                                                      own_dir)
+                empty = (listed.returncode == 0
+                         and _selection_empty(project_dir, selection, env,
+                                              own_dir, list_timing))
+        except _axi().RunAbandoned as abandoned:
+            return _axi().emit_run_abandoned(verb, _project_key(project_dir),
+                                             args.agent, None, abandoned, [],
+                                             post_fn=_post)
+        if empty:
+            return _axi().refuse_tier_run(
+                _emit_axi, verb, _axi_context(project_dir, agent_id=args.agent),
+                _empty_selection_refusal(tier, kinds, args.filter),
+                code=_axi().TIER_SELECTION_EMPTY_CODE)
     if not args.agent:
         cmd = (["cargo", "nextest", "run"] + selection
                + (["--no-fail-fast"] if args.no_fail_fast else []))
         print(f"[crucible] running: {' '.join(cmd)}", file=sys.stderr)
         try:
-            with _axi().abandon_trap(None):
-                result = _run_logged(cmd, project_dir, env, getattr(args, "log", None))
+            with (_axi().abandon_trap(None),
+                  _axi().hermetic_wrap(cmd, env,
+                                       enabled=bool(getattr(args, "hermetic", False)),
+                                       project_dir=project_dir) as wrapped):
+                result = _run_logged(wrapped.cmd, project_dir, wrapped.env,
+                                     getattr(args, "log", None))
         except _axi().RunAbandoned as abandoned:
             return _axi().emit_run_abandoned(verb, _project_key(project_dir), None,
                                              None, abandoned, [], post_fn=_post)
@@ -1432,46 +1498,192 @@ def _test_run(args, tier, select, profile, project_dir, identity):
         tier=tier, context=_run_context(), release=release,
         warnings=preflight_warnings,
         envelope=_streamed_envelope(verb, project_dir, args.agent, run_help=False),
-        log_path=getattr(args, "log", None), measure_wall=True)
+        log_path=getattr(args, "log", None), measure_wall=True,
+        listed=listed, list_timing=list_timing)
 
 
-# ── CR-CRU-111 §S3/AC6 — cargo's own tier split, reachable from a tier verb ─
+# ── cargo's own tier split, reachable from a tier verb ──────────────────────
 #
-# Cargo makes the split itself: `--lib` compiles and runs the in-crate `#[test]`
-# functions, `tests/*.rs` are separate integration TARGETS selected by
-# `--tests`/`--test <name>`, and nextest PROFILES (`.config/nextest.toml`) carve
-# out the docker-infra tier. Before this the split was real in the toolchain and
-# unreachable from the client: `--lib` appeared nowhere in this file, and
-# `--test` shipped only on the untiered `test` verb. These three verbs are that
-# reach — no project declaration is asked for, because asking would invent a
-# second description of a distinction cargo already makes.
+# Nextest names the kind of every test binary: `lib`, `bin` and `proc-macro`
+# hold a crate's in-crate `#[test]` functions, and `test` is a `tests/*.rs`
+# integration target. A split tier selects its kinds with ONE `-E` element,
+# composed `&` with the user's `--filter` (a second `-E` would widen the run,
+# since nextest unions them). Cargo's target flags are not used: `--tests`
+# also builds the lib and bins in test mode, and `--lib` misses bin and
+# proc-macro tests. A project that declares `[profile.<tier>]` in
+# `.config/nextest.toml` replaces the kind filter with its own declaration.
+
+#: The kind filter of each split tier, one `-E` element each.
+UNIT_KINDS = "kind(lib) | kind(bin) | kind(proc-macro)"
+INTEGRATION_KINDS = "kind(test)"
+#: The profile an undeclared tier runs when the project declares it, and
+#: nextest's own profiles, which need no declaration (the first is the one an
+#: undeclared tier falls back to).
+_CI_PROFILE = "ci"
+_NEXTEST_BUILTIN_PROFILES = ("default", "default-miri")
 
 
 def cmd_unit(args):
-    """UNIT tier — cargo's in-crate `--lib` target.
-
-    `--lib` is cargo's OWN unit selection, and it is the whole point of the
-    cell: a run over the crate's every target would sweep in `tests/`, whose
-    integration targets are by definition not `unit`."""
-    return cmd_test(args, tier="unit", select=["--lib"])
+    """UNIT tier — the crate's in-crate tests: its lib, bin and proc-macro
+    binaries, unless `[profile.unit]` declares the tier."""
+    return cmd_test(args, tier="unit", kinds=UNIT_KINDS)
 
 
 def cmd_integration(args):
-    """INTEGRATION tier — cargo's `tests/` targets.
-
-    `--test <name>` selects ONE of them (the flag this verb carries); with none
-    named the cell is every integration target, which cargo spells `--tests`."""
-    select = [] if args.test else ["--tests"]
-    return cmd_test(args, tier="integration", select=select)
+    """INTEGRATION tier — the crate's `tests/` targets, unless
+    `[profile.integration]` declares the tier. `--test <name>` narrows the
+    run to ONE of them."""
+    return cmd_test(args, tier="integration", kinds=INTEGRATION_KINDS)
 
 
-def cmd_e2e(args):
-    """E2E tier — the nextest PROFILE that carves this tier out
-    (`.config/nextest.toml`), `--profile e2e` by default here.
+def _nextest_config(project_dir):
+    """(PURE) Where a project declares its nextest profiles."""
+    return os.path.join(project_dir, ".config", "nextest.toml")
 
-    The profile is the selection: it is where a project states which tests need
-    the assembled system, and `-P` is how cargo-nextest is told."""
-    return cmd_test(args, tier="e2e")
+
+def _declared_nextest_profiles(project_dir):
+    """The profiles `.config/nextest.toml` declares, as `(names, None)`, or
+    `(None, why)` when the file cannot be read, does not parse, or holds a
+    `profile` key that is not a table. A project with no file declares
+    none."""
+    config = _nextest_config(project_dir)
+    try:
+        with open(config, "rb") as handle:
+            profiles = tomllib.load(handle).get("profile", {})
+    except FileNotFoundError:
+        return set(), None
+    except OSError as error:
+        return None, (f"{config} cannot be read ({error}), so the profile this "
+                      f"run takes cannot be resolved; nothing was run — fix "
+                      f"{config}")
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+        return None, (f"{config} does not parse ({error}), so the profile this "
+                      f"run takes cannot be resolved; nothing was run — fix "
+                      f"{config}")
+    if not isinstance(profiles, dict):
+        return None, (f"{config} sets `profile` to a {type(profiles).__name__}, "
+                      f"not the `[profile]` table nextest reads its profiles "
+                      f"from, so the profile this run takes cannot be "
+                      f"resolved; nothing was run — fix {config}")
+    return {name for name, body in profiles.items() if isinstance(body, dict)}, None
+
+
+def _resolve_tier_profile(args, tier, kinds, project_dir):
+    """The profile a split tier's run takes and the kind filter it keeps, as
+    `(profile, kinds, None)`, or `(None, None, why)` when the run is refused.
+
+    A declared `[profile.<tier>]` is the selection: the run takes `-P <tier>`
+    and no kind filter, and an explicit `--profile` against it is refused. An
+    undeclared tier keeps its kind filter and takes an explicit `--profile`
+    the project declares or nextest builds in, else a declared `ci`, else
+    nextest's `default`, always passed explicitly so a `NEXTEST_PROFILE` in
+    the environment changes nothing."""
+    declared, unreadable = _declared_nextest_profiles(project_dir)
+    if declared is None:
+        return None, None, unreadable
+    config = _nextest_config(project_dir)
+    explicit = getattr(args, "profile", None)
+    if tier in declared:
+        if explicit is not None:
+            return None, None, (
+                f"`{tier}` is declared by `[profile.{tier}]` in {config}, and a "
+                f"declared tier always runs its declaration, so `--profile "
+                f"{explicit}` is refused; nothing was run — drop --profile, or "
+                f"remove `[profile.{tier}]`")
+        return tier, None, None
+    if explicit is None:
+        fallback = _CI_PROFILE if _CI_PROFILE in declared else _NEXTEST_BUILTIN_PROFILES[0]
+        return fallback, kinds, None
+    if explicit in declared or explicit in _NEXTEST_BUILTIN_PROFILES:
+        return explicit, kinds, None
+    return None, None, (
+        f"`--profile {explicit}` names a profile the project does not declare "
+        f"and nextest does not build in; nothing was run — add "
+        f"`[profile.{explicit}]` to {config}, or pass one of nextest's own: "
+        f"{', '.join(_NEXTEST_BUILTIN_PROFILES)}")
+
+
+def _selection_expression(kinds, user_filter):
+    """(PURE) The run's one `-E` element: the kind filter narrowed by the
+    user's `--filter`, either alone, or None for neither."""
+    if kinds and user_filter:
+        return f"({kinds}) & ({user_filter})"
+    return kinds or user_filter or None
+
+
+def _list_selection(project_dir, selection, env, own_dir, list_file=_LIST_FILE):
+    """`cargo nextest list` over `selection`, its JSON written to
+    `list_file` in the run's own directory (by default the run's own list
+    file), inside a `ChildRunTiming` bracket whose figures the run folds into
+    its own: `(listed, timing)`."""
+    list_cmd = ["cargo", "nextest", "list", "--message-format", "json", *selection]
+    with _axi().ChildRunTiming() as timing:
+        print(f"[crucible] listing: {' '.join(list_cmd)}", file=sys.stderr)
+        listed = _run_logged(list_cmd, project_dir, env, None, capture=True,
+                             stdout_path=os.path.join(own_dir, list_file))
+    return listed, timing
+
+
+def _selection_empty(project_dir, selection, env, own_dir, list_timing):
+    """Whether the run's own list (already written, and built) names no
+    test its selection holds.
+
+    nextest lists an ignored test as `ignored` before it reads the
+    selection's expression, so a list with no match but an ignored test
+    cannot say whether the selection holds it. Only then the selection is
+    listed once more with `--run-ignored all`, which lists every test by the
+    selection alone. That list only decides: it is kept in its own file and
+    never handed on, and its time is folded into `list_timing`. A list that
+    fails or cannot be read is never an empty selection."""
+    named = _listed_tests(os.path.join(own_dir, _LIST_FILE))
+    if named != (False, True):
+        return named == (False, False)
+    again, timing = _list_selection(project_dir, [*selection, "--run-ignored", "all"],
+                                    env, own_dir, _RUN_IGNORED_LIST_FILE)
+    list_timing.wall += timing.wall
+    list_timing.cpu += timing.cpu
+    if again.returncode != 0:
+        return False
+    named = _listed_tests(os.path.join(own_dir, _RUN_IGNORED_LIST_FILE))
+    return named is not None and not named[0]
+
+
+def _listed_tests(list_path):
+    """What the nextest list at `list_path` names, as `(matching, ignored)`:
+    whether a testcase's `filter-match` is `matches`, and whether one is a
+    mismatch for its `#[ignore]` alone. None when the list cannot be read."""
+    try:
+        with open(list_path, encoding="utf-8") as handle:
+            listed = json.load(handle)
+    except (OSError, ValueError) as error:
+        print(f"[crucible] WARN: the test list {list_path} could not be read "
+              f"({error}); the selection is not checked for emptiness",
+              file=sys.stderr)
+        return None
+    matches = list(_filter_matches(listed))
+    return (any(m.get("status") == "matches" for m in matches),
+            any(m.get("status") == "mismatch" and m.get("reason") == "ignored"
+                for m in matches))
+
+
+def _filter_matches(listed):
+    """(PURE) Each testcase's `filter-match` in a parsed nextest list, `{}`
+    for one that carries none."""
+    suites = listed.get("rust-suites") if isinstance(listed, dict) else None
+    for suite in suites.values() if isinstance(suites, dict) else ():
+        cases = suite.get("testcases") if isinstance(suite, dict) else None
+        for case in cases.values() if isinstance(cases, dict) else ():
+            match = case.get("filter-match") if isinstance(case, dict) else None
+            yield match if isinstance(match, dict) else {}
+
+
+def _empty_selection_refusal(tier, kinds, user_filter):
+    """(PURE) What a kind-filter selection that lists no test says."""
+    narrowed = f", narrowed by --filter `{user_filter}`," if user_filter else ""
+    return (f"`{tier}` selects its tests with the kind filter `{kinds}`"
+            f"{narrowed} and `cargo nextest list` names no test it selects; "
+            f"nothing was run — declare `[profile.{tier}]` in "
+            f".config/nextest.toml to state this tier's tests yourself")
 
 
 def cmd_check(args):
@@ -1499,14 +1711,17 @@ def cmd_check(args):
           f"errors={err_count} warnings={warn_count}", file=sys.stderr)
     ok = result.returncode == 0
     # §S2/§S13/§S15 — the compile gate returns the §S1 envelope on BOTH clean and
-    # error compile; a failing check ingests the rustc errors (with run context).
+    # error compile; a failing check ingests the rustc errors (with run context)
+    # and states the cycle the board answered them with.
+    echoed = _AXI_UNSET
     if args.agent and not ok:
-        _ingest_rustc_stderr(project_dir, args.agent, result.stderr, kind="check",
-                             cycle_id=getattr(args, "cycle", None))
+        echoed = _axi().echoed_cycle_id(_ingest_rustc_stderr(
+            project_dir, args.agent, result.stderr, kind="check",
+            cycle_id=getattr(args, "cycle", None)))
     legacy = f"check: ok={ok} exit={result.returncode}"
     _emit_axi("check", ok,
               {"exit": result.returncode, "help": _axi().HELP_STEPS["check"]},
-              _axi_context(project_dir, agent_id=args.agent),
+              _axi_context(project_dir, agent_id=args.agent, cycle_id=echoed),
               preflight_warnings, legacy)
     return 0 if ok else (result.returncode or 1)
 
@@ -1541,11 +1756,13 @@ def cmd_clippy(args):
     warnings = list(preflight_warnings)
     # A cargo killed by a signal exits, posts and reports `128 + <signal>`.
     rc = _axi().lint_exit_code(result.returncode)
+    echoed = _AXI_UNSET
     if args.agent:
-        ingest_rc = _ingest_rustc_stderr(
+        resp = _ingest_rustc_stderr(
             project_dir, args.agent, result.stderr, kind="clippy", cycle_id=cycle,
             runner_exit=rc)
-        if ingest_rc != 0:
+        echoed = _axi().echoed_cycle_id(resp)
+        if not resp.get("ok"):
             warnings.append(_axi().ingest_failed_warning("clippy", _base_url()))
     # §S1 — the lint WARNING count is `lints`, never `warnings`: `emit_axi`
     # unconditionally overwrites `axi["warnings"]` with the STRUCTURED warnings
@@ -1553,7 +1770,7 @@ def cmd_clippy(args):
     _emit_axi("clippy", ok,
               {"exit": rc, "errors": err_count, "lints": warn_count,
                "help": _clippy_help(ok, err_count, warn_count, args.crate)},
-              _axi_context(project_dir, agent_id=args.agent), warnings,
+              _axi_context(project_dir, agent_id=args.agent, cycle_id=echoed), warnings,
               f"clippy: ok={ok} exit={rc} "
               f"errors={err_count} warnings={warn_count}")
     return rc
@@ -1574,7 +1791,7 @@ def cmd_workspace_clippy(args):
     _emit_axi("workspace-clippy", ok,
               {"exit": gate["exit"], "errors": gate["errors"], "lints": gate["lints"],
                "help": _clippy_help(ok, gate["errors"], gate["lints"], "the workspace")},
-              _axi_context(project_dir, agent_id=args.agent),
+              _axi_context(project_dir, agent_id=args.agent, cycle_id=gate["cycleId"]),
               list(preflight_warnings) + gate["warnings"],
               f"workspace-clippy: ok={ok} exit={gate['exit']} "
               f"errors={gate['errors']} warnings={gate['lints']}")
@@ -1595,7 +1812,8 @@ def _clippy_workspace_gate(project_dir, agent, cycle_id=None):
     CR-CRU-058 §S1 — this helper NEVER emits: it is a STEP of two envelope-owning
     verbs (`workspace-clippy` standalone, and `pre-merge-gate`'s fail-fast step 0),
     and each must put exactly ONE document on stdout. It returns the measured
-    state — `{exit, errors, lints, warnings}` — and its caller emits.
+    state — `{exit, errors, lints, warnings, cycleId}`, `cycleId` the cycle
+    the board answered the filing with — and its caller emits.
     `cycle_id` is a `--cycle` the lint result is filed under.
     """
     env = os.environ.copy()
@@ -1611,15 +1829,20 @@ def _clippy_workspace_gate(project_dir, agent, cycle_id=None):
     warnings = []
     # A cargo killed by a signal is `128 + <signal>` in the post and the exit.
     exit_code = _axi().lint_exit_code(result.returncode)
-    if agent and _ingest_rustc_stderr(project_dir, agent, result.stderr, kind="clippy",
-                                      cycle_id=cycle_id, runner_exit=exit_code) != 0:
-        warnings.append(_axi().ingest_failed_warning("workspace clippy", _base_url()))
+    echoed = _AXI_UNSET
+    if agent:
+        resp = _ingest_rustc_stderr(project_dir, agent, result.stderr, kind="clippy",
+                                    cycle_id=cycle_id, runner_exit=exit_code)
+        echoed = _axi().echoed_cycle_id(resp)
+        if not resp.get("ok"):
+            warnings.append(_axi().ingest_failed_warning("workspace clippy",
+                                                         _base_url()))
     if result.returncode != 0:
         tail = "\n".join(result.stderr.strip().splitlines()[-25:])
         print(f"[crucible:clippy-gate] ⛔ ABORT — clippy -D warnings failed:\n{tail}",
               file=sys.stderr)
     return {"exit": exit_code, "errors": err_count, "lints": warn_count,
-            "warnings": warnings}
+            "warnings": warnings, "cycleId": echoed}
 
 
 def _disk_free_g(mount="/home"):
@@ -1736,16 +1959,23 @@ def _smoke_run_tier(verb, profile):
 def _smoke_test(args, verb):
     """The smoke run, refusals then body, for `docker-e2e-gate` (CR-CRU-058
     §S1): `verb` names the envelope this run belongs to, so the wrapper's stdout
-    carries ONE document under its OWN verb rather than the inner verb's. It
-    opens no gated identity, so its narration observes none, and its
-    `--cycle` rides the run's context instead."""
+    carries ONE document under its OWN verb rather than the inner verb's. As
+    `cmd_smoke_test` does, it opens its gated identity only after the
+    refusals, so a refused run posts nothing; `--cycle` binds that identity,
+    and its narration observes it. The identity is removed at the end only
+    when this run's heartbeat created the agent row."""
     project_dir = _resolve_project_dir(args.project_dir)
     _refuse_unattributed(args, project_dir)
     refused = (_nextest_refusal(args, verb, project_dir, args.profile)
                or _smoke_refusal(args, verb, project_dir))
     if refused is not None:
         return refused
-    return _smoke_run(args, verb, project_dir)
+    with _axi().gated_run(project_dir, getattr(args, "agent", None),
+                          getattr(args, "cycle", None),
+                          f"gated {verb} run starting",
+                          open_fn=_open_gate_identity,
+                          close_fn=_close_gate_identity) as identity:
+        return _smoke_run(args, verb, project_dir, identity)
 
 
 def _refuse_unattributed(args, project_dir):
@@ -1841,8 +2071,8 @@ def _smoke_run(args, verb, project_dir, identity=None):
         tier = _smoke_run_tier(verb, args.profile)
         # §S1 — the release this run is filed under (None: a cycle's run).
         release = getattr(args, "release", None)
-        # A gated identity carries `--cycle` as its binding; without one (the
-        # docker-e2e-gate) the run's own context carries it.
+        # A gated identity carries `--cycle` as its binding; without one the
+        # run's own context carries it.
         context = _axi().cycle_context(
             _run_context(), None if identity is not None else getattr(args, "cycle", None))
         # This body makes no pre-flight, so a release run's note rides
@@ -2156,7 +2386,10 @@ def cmd_pre_merge_gate(args):
     # anything else.
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
-        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)))
+        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
+        project_dir=lambda: _resolve_project_dir(args.project_dir),
+        # The workspace's crates scope a `--scope` gate, with or without a map.
+        graph=lambda: _cargo_crate_graph(_resolve_project_dir(args.project_dir)))
     project_dir = _resolve_project_dir(args.project_dir)
     # The gate files from its first step on (lint files a lint result), so an
     # unattributed gate is refused before that step.
@@ -2165,14 +2398,19 @@ def cmd_pre_merge_gate(args):
         cycle_id=getattr(args, "cycle", None),
         release=getattr(args, "release", None), context=_run_context())
     # The streamed run's checks come before the lint stage: a gate that
-    # cannot stream runs nothing.
+    # cannot stream runs nothing, and so records nothing.
     refused = _nextest_refusal(args, "pre-merge-gate", project_dir, args.profile,
                                coverage=True, gate=True)
     if refused is not None:
-        return refused
+        return _axi().refuse_before_suites(refused)
     stopped = _axi().gate_lint_stage(args, project_dir, _ops(), stack=_STACK,
                                      agent_id=args.agent, verb="pre-merge-gate",
                                      default=_workspace_lint_default())
+    if stopped is None:
+        # The declared unit-check stage follows lint, in lint's directory.
+        stopped = _axi().gate_unit_check_stage(
+            args, project_dir, _ops(), agent_id=args.agent,
+            verb="pre-merge-gate")
     if stopped is not None:
         return stopped
 
@@ -2188,6 +2426,8 @@ def cmd_pre_merge_gate(args):
         keep_target=getattr(args, "keep_target", False),
         release=getattr(args, "release", None),
         cycle=getattr(args, "cycle", None),
+        # The gate's own suite runs hermetically when the gate was asked to.
+        hermetic=bool(getattr(args, "hermetic", False)),
     )
     # CR-CRU-112 §S1/§S2 — ADDITIVE: this client's own workspace regression
     # always runs, and every declared profile it covers is a SUBSET of that run
@@ -2208,8 +2448,136 @@ def cmd_pre_merge_gate(args):
         # unreported when it was not filed (the composition names it itself).
         whole_suite_alone=lambda: cmd_workspace_regression(
             ws_args, verb="pre-merge-gate", name_unfiled=True),
+        # A profile a gate scoped by its change selected runs on its own, as
+        # its tier verb runs it: `cargo nextest run -P <profile>`, filed under
+        # its tier, without coverage, narrowed to the crates the change
+        # reaches.
+        run_suite=lambda suite: _run_declared_nextest_profile(
+            _gate_suite_args(args, _narrowed_suite_crates(args, suite.target)),
+            suite.tier, suite.target),
         context=_axi_context(project_dir, agent_id=args.agent),
         crucible_url=_base_url)
+
+
+def _gate_suite_args(args, crates=None):
+    """The arguments one declared profile's run takes inside the gate: the
+    gate's agent, cycle, release, reports and checked board health, over the
+    whole workspace, narrowed by `-E` to `crates` and every crate depending
+    on them when the gate's change placed any."""
+    return argparse.Namespace(
+        project_dir=args.project_dir, agent=args.agent, crate=None,
+        features=None, filter=_rdeps_filter(crates), test=None,
+        no_fail_fast=False, log=None,
+        profile=None, reports=getattr(args, "reports", None),
+        nextest_health=getattr(args, "nextest_health", None),
+        cycle=getattr(args, "cycle", None),
+        release=getattr(args, "release", None),
+        hermetic=bool(getattr(args, "hermetic", False)))
+
+
+def _narrowed_suite_crates(args, profile):
+    """The crates a scoped gate narrows the suite run by `profile` to, or
+    None when it runs whole.
+
+    A narrowing is listed first (`cargo nextest list -E <rdeps> -P
+    <profile>`): when nextest names no test it would run there, the suite
+    runs whole rather than fail on nextest's "no tests to run", and the
+    gate's scope statement says why. A list that fails or cannot be read
+    keeps the narrowing, so the run itself reports what went wrong."""
+    crates = _axi().gate_scope_units(profile)
+    expression = _rdeps_filter(crates)
+    if expression is None:
+        return None
+    project_dir = _resolve_project_dir(args.project_dir)
+    own_dir = (_run_reports_dir(_gate_suite_args(args), project_dir)
+               or os.path.join(project_dir, "target"))
+    os.makedirs(own_dir, exist_ok=True)
+    selection = ["--workspace", "-P", profile, "-E", expression]
+    env = os.environ.copy()
+    env.setdefault("CARGO_BUILD_JOBS", "12")
+    listed, _timing = _list_selection(project_dir, selection, env, own_dir,
+                                      _SCOPE_LIST_FILE)
+    if listed.returncode != 0:
+        return crates
+    named = _listed_tests(os.path.join(own_dir, _SCOPE_LIST_FILE))
+    if named is None or named[0]:
+        return crates
+    _axi().gate_scope_ran_whole(
+        profile,
+        f"ran whole: the crates the change reaches ({', '.join(crates)}) and "
+        f"their dependents hold no test this suite runs, since `cargo nextest "
+        f"list -E '{expression}' -P {profile}` names none, so narrowing it "
+        f"would fail on nextest's \"no tests to run\"")
+    return None
+
+
+def _rdeps_filter(crates):
+    """(PURE) The filterset selecting the tests of `crates` and of every
+    crate depending on them, or None for none."""
+    if not crates:
+        return None
+    return " | ".join(f"rdeps({crate})" for crate in crates)
+
+
+def _cargo_crate_graph(project_dir):
+    """The workspace's crates as a scoped gate's graph: each member's name
+    mapped to its directory and the members it depends on, read from
+    `cargo metadata --format-version 1 --no-deps`. A crate at the workspace
+    root holds only its own sources (`_ROOT_CRATE_SOURCES`), so the root
+    `Cargo.toml`, `Cargo.lock`, `.cargo/`, toolchain files, READMEs and CI
+    files lie in no crate. Raises the core's `DeclarationRefused` when cargo
+    cannot answer it."""
+    cmd = ["cargo", "metadata", "--format-version", "1", "--no-deps",
+           "--manifest-path", os.path.join(project_dir, "Cargo.toml")]
+    unreadable = ["run the gate in a cargo workspace cargo can read",
+                  "or drop --scope to run the full gate"]
+    try:
+        done = subprocess.run(cmd, cwd=project_dir, capture_output=True,
+                              text=True, check=False)
+    except OSError as error:
+        raise _axi().DeclarationRefused(
+            f"cargo could not be run ({error}), so the workspace's crates "
+            f"cannot be read", unreadable) from error
+    if done.returncode != 0:
+        raise _axi().DeclarationRefused(
+            f"`{' '.join(cmd)}` failed: {done.stderr.strip()[-500:]}",
+            unreadable)
+    try:
+        metadata = json.loads(done.stdout)
+        members = set(metadata["workspace_members"])
+        packages = [p for p in metadata["packages"] if p["id"] in members]
+        root = os.path.realpath(metadata.get("workspace_root") or project_dir)
+    except (ValueError, KeyError, TypeError) as error:
+        raise _axi().DeclarationRefused(
+            f"`{' '.join(cmd)}` answered no workspace cargo describes "
+            f"({error})", unreadable) from error
+    names = {package["name"] for package in packages}
+    graph = {}
+    for package in packages:
+        directory = os.path.dirname(package["manifest_path"])
+        graph[package["name"]] = {
+            "dir": directory,
+            "deps": sorted({dep["name"] for dep in package.get("dependencies") or ()
+                            if dep.get("name") in names and dep.get("source") is None}),
+        }
+        if os.path.realpath(directory) == root:
+            graph[package["name"]]["holds"] = _root_crate_holds
+    return graph
+
+
+#: The directories and file a crate at the workspace root holds: its own
+#: sources, never the workspace's files beside them.
+_ROOT_CRATE_SOURCES = ("src", "tests", "benches", "examples")
+
+
+def _root_crate_holds(relative):
+    """(PURE) Whether the crate at the workspace root holds `relative`, a
+    path relative to the root: one under `src/`, `tests/`, `benches/` or
+    `examples/`, or `build.rs`."""
+    parts = relative.split("/")
+    if len(parts) == 1:
+        return parts[0] == "build.rs"
+    return parts[0] in _ROOT_CRATE_SOURCES
 
 
 def cmd_docker_e2e_gate(args):
@@ -2666,15 +3034,14 @@ def _add_reports_arg(p):
 # BDD form, so those cells are DECLARED, and the surface a cargo project has
 # for naming a run of its own is a nextest profile.
 def _add_declared_tier_args(p):
-    """§S6 ruling 4 — a DECLARED cell's flag surface: the one its test-running
-    siblings (`unit`/`integration`/`e2e`) already take, so the instruction a
+    """§S6 ruling 4 — a DECLARED cell's flag surface: the cargo run flags its
+    test-running siblings (`unit`/`integration`) take, so the instruction a
     refusal gives can actually be typed (AC14b).
 
-    `--profile` is deliberately NOT here where those three carry it: on a
-    declared cell the profile IS the declaration, read from
-    `.config/nextest.toml` by the tier's own name, and a flag that could point
-    somewhere else would be a second source of truth for the one fact this
-    cell exists to detect."""
+    It takes no `--profile`: on a declared cell the profile IS the
+    declaration, read from `.config/nextest.toml` by the tier's own name, and
+    a flag that could point somewhere else would be a second source of truth
+    for the one fact this cell exists to detect."""
     _add_cargo_tier_run_args(p)
 
 
@@ -2804,23 +3171,24 @@ def _add_cargo_tier_run_args(p):
     _add_reports_arg(p)
 
 
+_SPLIT_TIER_PROFILE_HELP = (
+    "Nextest profile for an undeclared tier: one `.config/nextest.toml` "
+    "declares, or nextest's built-in `default`/`default-miri` (default: a "
+    "declared `ci`, else `default`). Refused when the tier declares its own "
+    "`[profile.<tier>]`.")
+
+
 def _add_unit_tier_args(p):
     _add_cargo_tier_run_args(p)
-    p.add_argument("--profile", default="ci", help="Nextest profile (default: ci)")
+    p.add_argument("--profile", default=None, help=_SPLIT_TIER_PROFILE_HELP)
 
 
 def _add_integration_tier_args(p):
     _add_cargo_tier_run_args(p)
-    p.add_argument("--profile", default="ci", help="Nextest profile (default: ci)")
+    p.add_argument("--profile", default=None, help=_SPLIT_TIER_PROFILE_HELP)
     p.add_argument("--test",
                    help="A single `tests/<name>.rs` integration target (cargo --test <name>); "
-                        "default: every integration target (cargo --tests)")
-
-
-def _add_e2e_tier_args(p):
-    _add_cargo_tier_run_args(p)
-    p.add_argument("--profile", default="e2e",
-                   help="Nextest profile carving out this tier (default: e2e)")
+                        "default: every integration target")
 
 
 # CR-CRU-097 §S2/AC2 — the ROOT help's description, and deliberately NOT
@@ -2848,7 +3216,7 @@ _CLI_DESCRIPTION = (
 
 
 def main():
-    p = argparse.ArgumentParser(prog="rust-crucible", description=_CLI_DESCRIPTION)
+    p = _axi().UsageParser(prog="rust-crucible", description=_CLI_DESCRIPTION)
     # §S14 — subcommand is OPTIONAL: a bare invocation falls through to the
     # no-arg live dashboard (below), never argparse's required-subcommand error.
     sub = p.add_subparsers(dest="cmd", required=False)
@@ -2966,6 +3334,7 @@ def main():
     _add_project_dir_arg(t)
     _add_log_arg(t)
     _add_reports_arg(t)
+    _axi().add_hermetic_arg(t)
     t.set_defaults(func=cmd_test)
 
     c = sub.add_parser(
@@ -3135,19 +3504,19 @@ def main():
     _add_project_dir_arg(dd)
     dd.set_defaults(func=cmd_docker_down)
 
+    stages, stages_description = _axi().gate_stages_help(
+        tests=_axi().GATE_TESTS_WHOLE_SUITE,
+        regression="workspace-regression --all-features -P ci with coverage",
+        lint_default="rust's default, cargo clippy --workspace --all-targets "
+                     "--all-features -- -D warnings with CARGO_BUILD_JOBS",
+        notes="The lint stage was formerly the gate's clippy stage, and "
+              "--skip-clippy is an alias of --skip-lint.")
     pmg = sub.add_parser(
         "pre-merge-gate",
-        help="ORCHESTRATOR pre-merge (docker-FREE): fail-fast lint (by default cargo clippy "
-             "--workspace --all-targets --all-features -- -D warnings; --skip-lint to bypass) → "
-             "workspace-regression "
-             "--all-features -P ci (excludes the docker-infra tier, keeps in-process full-boot e2e) + ingest. "
-             "Docker-infra tests run via docker-e2e-gate.",
-        description="The gate's stages, in order: fail-fast lint (formerly the gate's clippy "
-                    "stage) → workspace-regression -P ci → coverage. The lint stage runs the "
-                    "project's [lint] table, else rust's default, cargo clippy --workspace "
-                    "--all-targets --all-features -- -D warnings with CARGO_BUILD_JOBS; a "
-                    "failing lint stops the gate before the tests. --skip-lint skips the lint "
-                    "stage, and --skip-clippy is an alias of --skip-lint.",
+        help=f"ORCHESTRATOR pre-merge (docker-FREE): {stages}. The workspace-regression "
+             "excludes the docker-infra tier and keeps in-process full-boot e2e; "
+             "docker-infra tests run via docker-e2e-gate.",
+        description=stages_description,
     )
     pmg.add_argument("--agent", required=True, help="Agent id (typically vidushi)")
     pmg.add_argument("--profile", default="ci", help="Nextest profile (default: ci)")
@@ -3171,10 +3540,12 @@ def main():
     # backlog teaches every user of this client the wrong thing. The gate's
     # clippy step is its lint stage, so its old flag names it too.
     _axi().add_skip_lint_arg(pmg, "--skip-clippy")
+    _axi().add_skip_unit_check_arg(pmg)
     _add_gate_cycle_arg(pmg)
     _add_run_release_arg(pmg)
     _axi().add_gate_suites_arg(pmg)
     _add_project_dir_arg(pmg)
+    _axi().add_hermetic_arg(pmg)
     pmg.set_defaults(func=cmd_pre_merge_gate)
 
     e2e = sub.add_parser(
@@ -3213,7 +3584,7 @@ def main():
         "--min-free-g", type=int, default=80,
         help="Disk-guard floor in GB before the gate (default: 80).",
     )
-    _axi().add_filing_cycle_arg(e2e)
+    _add_gate_cycle_arg(e2e)
     _add_run_release_arg(e2e)
     _add_project_dir_arg(e2e)
     e2e.set_defaults(func=cmd_docker_e2e_gate)
@@ -3322,13 +3693,7 @@ def main():
     ab.set_defaults(func=cmd_abort)
 
     for _name in ("status", "plans"):
-        sv = sub.add_parser(_name,
-                            help="Read the open plans, the work in flight (GET "
-                                 "…/plans?status=open), as a TOON-AXI table + "
-                                 "lastClosedCr (the last CR to close) and filed "
-                                 "(the project's plan count). Read-only; `plans` "
-                                 "is an alias of `status`; --format json writes "
-                                 "one JSON object.")
+        sv = sub.add_parser(_name, help=_axi().STATUS_HELP)
         sv.add_argument("--fields",
                         help="Comma-separated EXTRA columns to add to the minimal "
                              "cr,wave,status,activeCycleId set (§S10).")
@@ -3337,47 +3702,27 @@ def main():
         sv.set_defaults(func=cmd_status)
 
     # ── CR-CRU-081 §S2 — the landing-record READ verb (no --agent) ──
-    qv = sub.add_parser("queue",
-                        help="Read the registered CR queue (GET …/queue) plus the "
-                             "cr-merged milestone ids as a TOON-AXI table. Read-only; "
-                             "--format json writes one JSON object.")
+    qv = sub.add_parser("queue", help=_axi().QUEUE_HELP)
     _add_project_dir_arg(qv)
     _axi().add_queue_view_args(qv)
     qv.set_defaults(func=cmd_queue)
 
     # §S9 — the closed plans' landing commits READ verb (no --agent)
-    lv = sub.add_parser("landings",
-                        help="The closed plans and the merge commit each recorded — for "
-                             "programs such as the release ceremony (GET "
-                             "…/plans?status=closed). Read-only; --format json "
-                             "writes one JSON object.")
+    lv = sub.add_parser("landings", help=_axi().LANDINGS_HELP)
     _add_project_dir_arg(lv)
     _axi().add_status_format_arg(lv)
     lv.set_defaults(func=cmd_landings)
 
     # §S4 — a project's release history READ verb (no --agent)
-    hv = sub.add_parser("history",
-                        help="A project's releases, their states, waves, gate runs "
-                             "and verification (GET …/history) as a TOON-AXI table; "
-                             "--release <label> lists that release's gate runs. "
-                             "Read-only; --format json writes one JSON object.")
+    hv = sub.add_parser("history", help=_axi().HISTORY_HELP)
     _add_project_dir_arg(hv)
     _axi().add_history_args(hv)
     hv.set_defaults(func=cmd_history)
 
     # §S4 — the project metadata map: read, or write with --set/--unset
-    pmv = sub.add_parser("project-meta",
-                         help="A project's metadata map (a copy of its .env facts). "
-                              "Readable by anything that reaches the board: "
-                              "non-secret facts only. No flags reads it; "
-                              "--set KEY=VALUE / --unset KEY write it (requires "
-                              "--agent); --format json writes one JSON object.")
+    pmv = sub.add_parser("project-meta", help=_axi().PROJECT_META_HELP)
     _axi().add_project_meta_args(pmv)
-    pmv.add_argument("--agent",
-                     help="Registered agent id — required only for a write "
-                          "(--set/--unset), which posts as a live registered "
-                          "ORCHESTRATOR caller; a read (no --set/--unset) needs "
-                          "none. An unregistered id is refused by the server (409).")
+    pmv.add_argument("--agent", help=_axi().PROJECT_META_AGENT_HELP)
     _add_project_dir_arg(pmv)
     pmv.set_defaults(func=cmd_project_meta)
 
@@ -3425,32 +3770,34 @@ def main():
 
     # ── CR-CRU-111 §S1/§S3 — the SIX tier verbs, from the fleet's own
     # registrar. rust is the one client with no pre-existing tier-named verb,
-    # so nothing migrates here. Cargo splits three of them itself (`--lib`,
-    # the `tests/` targets, a nextest profile) and those three RUN; `regression`
-    # runs the workspace regression this client already ships (§S6 ruling 3);
-    # `module` and `bdd` are cells cargo describes no distinction for, so they
+    # so nothing migrates here. Nextest's binary kinds split two of them
+    # (`unit`, `integration`) and those two RUN; `regression` runs the
+    # workspace regression this client already ships (§S6 ruling 3); `module`,
+    # `bdd` and `e2e` are cells cargo describes no distinction for, so they
     # DETECT a declared nextest profile and refuse only while there is none. A `dict(...)`
     # rather than a `{...}` literal, deliberately: a client dict keyed by tier
     # NAMES would be the second copy of the vocabulary AC10 forbids.
     tier_verb = _axi().TierVerb
     _axi().add_tier_verbs(
         sub,
-        # pi-lens-ignore: C408 — the keyword form keeps the tier names out of a string-keyed literal, which the tier-mirror guard reads as a copy of the tier vocabulary
+        # pi-lens-ignore: C408 — the keyword form keeps the tier names out of a string-keyed literal, so the shared module holds the one copy of the tier vocabulary
         dict(unit=tier_verb(  # noqa: C408
                  cmd_unit,
-                 "Runs `cargo nextest run --lib` — cargo's own in-crate unit "
-                 "target — and streams the run.",
+                 "Runs the crate's in-crate tests (`-E 'kind(lib) | kind(bin) | "
+                 "kind(proc-macro)'`, narrowed by --filter), or a declared "
+                 "`[profile.unit]` instead, and streams the run. An undeclared "
+                 "tier runs --profile, else a declared `ci`, else `default`; a "
+                 "selection that lists no test is refused (tier-selection-empty).",
                  (_add_unit_tier_args,)),
              integration=tier_verb(
                  cmd_integration,
-                 "Runs cargo's `tests/` integration targets "
-                 "(`--test <name>`, else `--tests`) and streams the run.",
+                 "Runs the crate's `tests/` targets (`-E 'kind(test)'`, "
+                 "narrowed by --filter and --test), or a declared "
+                 "`[profile.integration]` instead, and streams the run. An "
+                 "undeclared tier runs --profile, else a declared `ci`, else "
+                 "`default`; a selection that lists no test is refused "
+                 "(tier-selection-empty).",
                  (_add_integration_tier_args,)),
-             e2e=tier_verb(
-                 cmd_e2e,
-                 "Runs the nextest profile that carves out this tier "
-                 "(`-P e2e`) and streams the run.",
-                 (_add_e2e_tier_args,)),
              regression=tier_verb(
                  cmd_regression,
                  "Runs the workspace regression (`cargo nextest run "

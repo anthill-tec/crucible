@@ -68,6 +68,8 @@ orchestrator decides how many tracks exist; Crucible neither sets nor caps that 
 `+N more`; lanes PARTITION those shown rows. The lane count comes from the wave's WHOLE membership,
 so a track whose members are all beyond the cap still draws its lane, with its label and no rows.
 
+*Revised by CR-CRU-284:* the box draws the rows its measured room holds, every track's head of queue first and then dealt evenly across the lanes, so the lanes no longer partition a fixed cap.
+
 ### §S3 Degenerate cases render nothing, not an error
 
 One track → no lane chrome. No track data → no lanes. A single wave in a single release → no wave
@@ -104,6 +106,7 @@ report, through the one derivation AC7 names.
   the whole-membership count in its header, its merged roll-up, its row cap and its single
   `+N more` all render exactly as they do today. *Amended 2026-09-06 (user ruling)* — the header's
   new track-count segment (AC8) is this CR's, and is the only header change it may make.
+  *Revised by CR-CRU-284:* the row cap is the box's measured room, dealt evenly across the lanes; no `+N more` inside a lane still stands.
 - **AC5** — laning is a partition over the members that DECLARE a track, asserted on the rendered
   DOM: every `roadmap-node` of a declared-track member in a laned wave is a descendant of exactly
   ONE lane, lanes are siblings in the design's grid form (label cell then row), and the wave's node
@@ -113,6 +116,7 @@ report, through the one derivation AC7 names.
   grid, which cannot overlap by construction.
   *Narrowed 2026-09-06 (user ruling):* the partition is over declared-track nodes because an
   untracked member belongs to the implicit solo lane, which draws no lane at all (AC9).
+  *Revised by CR-CRU-284:* the node count and `+N more` are each render's own deal in the same room; laning changes both, through the even deal and the lane chrome.
 - **AC6** — CR-078's behaviour is unchanged when this chrome is absent: removing track data from
   the fixture reproduces exactly the CR-078 render.
 - **AC7** — the table's `track` column is UNCHANGED: it already appears under exactly the lanes'
@@ -135,6 +139,7 @@ report, through the one derivation AC7 names.
   removed. *Added 2026-09-06 (user ruling), rewritten the same day against the locked ontology* —
   GREEN surfaced that the first implementation drew such a member nowhere; the first remedy drew it
   in a labelled residual lane, which is the UI noise the ontology forbids.
+  *Revised by CR-CRU-284:* the node total and `+N more` are the laned render's own deal, not the un-laned render's; the untracked members are one bucket of that deal, last.
 
 ## Estimated size
 
@@ -146,6 +151,7 @@ M — nested containers plus lane assignment, and the layout verification that g
 the cytoscape graph with plain DOM, and the lanes are the design's CSS grid. The remaining risk is
 the row cap: a lane must partition the rows the wave already shows, never widen or re-derive them
 (§S2's ruling), or the box's count, `+N more` and AC6's identical-render guarantee all break.
+*Revised by CR-CRU-284:* the lanes now deal the box's measured room evenly, re-deriving its rows from the room; the deal is a pure function of the measured inputs. The measured box can leave up to one lane gap, one divider and one row gap per lane unused (22px at four lanes).
 
 Second risk: this CR is unobservable on Crucible's own board (single-track), so it must be proven
 against multi-track fixtures rather than by looking at the live dog-food instance.

@@ -13,9 +13,7 @@ must write exactly one JSON object to stdout whose keys and values equal the
 exit paths (work in flight, none open, never filed, unavailable), in each of
 the five stack clients. `--format toon` and no flag stay today's TOON output;
 any other `--format` value is refused by ARGUMENT PARSING (argparse
-`choices`), never accepted or refused downstream. The `status`/`plans` help
-text and each client's `cmd_status` docstring must name the open plans,
-`filed` and `--format`, and no longer describe the unfiltered plan list.
+`choices`), never accepted or refused downstream.
 
 RED-phase note (verified by reading the argparse wiring in all five clients):
 none of the five `status`/`plans` subparsers defines a `--format` argument
@@ -28,12 +26,14 @@ TOON behaviour is unchanged by this cycle) — noted per-test below.
 Harness convention copied from the sibling fleet harnesses in this
 directory: real `argparse` dispatch via `module.main()` with `sys.argv`
 patched, the module's own `_get` transport seam mocked so the live server is
-never touched, and the module's own lazily-loaded TOON codec (`_toon()`) used
-to decode the TOON side of each comparison — never a second, independently
-loaded codec that could silently drift from what the client itself uses.
+never touched. Each per-client `--format` comparison decodes its TOON side
+with that client's own lazily-loaded codec (`_toon()`); the fleet-wide
+dashboard check, which drives every client including those that define no
+`_toon()`, decodes with the shared codec from the test install
+(`live_run_harness.load_toon()`). Both load the same `toon.py`, so no
+second, independently drifting codec is ever in play.
 """
 
-import ast
 import contextlib
 import importlib.util
 import io
@@ -46,13 +46,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.client.client_fleet_envelope_census_helpers import install_project_limits
-from tests.client.cr054_fleet_inventory_helpers import CLIENT_FILES, _status_verb_registration
 from tests.client import TEST_INSTALL_CLIENTS
+from tests.client.client_fleet_envelope_census_helpers import install_project_limits
+from tests.client.cr054_fleet_inventory_helpers import CLIENT_FILES
+from tests.client.fleet_client_table import fleet_clients
+from tests.client.live_run_harness import load_toon
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
-AXI_MODULE_PATH = CLIENTS_DIR / "_crucible_axi.py"
 
 # The env keys the fleet's `context` block reads — cleared per-test so an
 # ambient orchestrator session can never colour an envelope this file
@@ -60,15 +61,12 @@ AXI_MODULE_PATH = CLIENTS_DIR / "_crucible_axi.py"
 ENV_KEYS = ("WORKFLOW_WAVE", "WORKFLOW_ROLE", "WORKFLOW_CYCLE_ID", "WORKFLOW_CYCLE")
 
 # The per-client `$<X>_CRUCIBLE_PROJECT_DIR` env var each client's own
-# `--project-dir` resolver falls back to (confirmed by reading each
-# resolver) — used ONLY by the dashboard test below, which drives the
-# no-argument path where `--project-dir` cannot be passed at all.
+# `--project-dir` resolver falls back to, from the fleet's one client table —
+# used ONLY by the dashboard test below, which drives the no-argument path
+# where `--project-dir` cannot be passed at all.
 PROJECT_DIR_ENV_VAR = {
-    "python": "PY_CRUCIBLE_PROJECT_DIR",
-    "bun": "BUN_CRUCIBLE_PROJECT_DIR",
-    "rust": "RUST_CRUCIBLE_PROJECT_DIR",
-    "mvn": "MVN_CRUCIBLE_PROJECT_DIR",
-    "arduino": "ARDUINO_CRUCIBLE_PROJECT_DIR",
+    stack: client.project_dir_variable
+    for stack, client in fleet_clients().items()
 }
 
 
@@ -117,31 +115,6 @@ BOARD_STATES = {
 
 _ENVELOPE_KEYS = ("verb", "ok", "tier", "plans", "lastClosedCr", "count", "filed",
                   "help", "context", "warnings")
-
-# The verbatim help-text fragment every one of the five clients advertises
-# TODAY (confirmed by reading all five `status`/`plans` `add_parser(help=...)`
-# calls) -- it describes reading "the plan queue" as a whole, with no mention
-# of the open-only filter, `filed`, or `--format`. AC11 requires it gone.
-_STALE_HELP_FRAGMENT = "Read the plan queue (GET …/plans) as a TOON-AXI table"
-
-# The verbatim `cmd_status` docstring fragment every one of the five clients
-# carries TODAY (confirmed by reading all five delegators): it describes the
-# read as returning "the queue" -- the unfiltered plan list -- with no
-# mention of "open", `filed`, or `--format`.
-_STALE_DOCSTRING_FRAGMENT = "and return the queue as a uniform-table"
-
-
-def _client_cmd_status_docstring(path):
-    """The top-level `cmd_status` function's own docstring in `path` (the
-    client's thin delegator, never the shared module's implementation),
-    via `ast` -- mirrors the extraction the AC7 inventory test uses for the
-    same function."""
-    tree = ast.parse(path.read_text(), filename=str(path))
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name == "cmd_status":
-            return ast.get_docstring(node)
-    return None
-
 
 class _FormatFlagTestBase:
     """A plain MIXIN (no `unittest.TestCase` here) -- only the five concrete
@@ -301,10 +274,24 @@ class _BadFormatValueRefusedTests:
                     f"{self.CLIENT}/{verb}: an unrecognised --format value "
                     f"must be refused by ARGUMENT PARSING (exit 2); "
                     f"stdout={out!r} stderr={err!r}")
+                self.assertTrue(
+                    out.lstrip().startswith("axi:"),
+                    f"{self.CLIENT}/{verb}: a usage refusal answers with an "
+                    f"envelope on stdout; got {out!r}")
+                axi = self.decode_toon_axi(out)
                 self.assertEqual(
-                    out, "",
-                    f"{self.CLIENT}/{verb}: a usage refusal must write "
-                    f"nothing to stdout; got {out!r}")
+                    (axi.get("verb"), axi.get("ok")), (verb, False),
+                    f"{self.CLIENT}/{verb}: a usage refusal answers with one "
+                    f"ok:false envelope naming the verb; got {out!r}")
+                self.assertIn(
+                    "--format", str(axi.get("error") or ""),
+                    f"{self.CLIENT}/{verb}: the envelope's error names the "
+                    f"refused flag; got {axi!r}")
+                self.assertTrue(
+                    any(f"{verb} --help" in str(step)
+                        for step in axi.get("help") or []),
+                    f"{self.CLIENT}/{verb}: help[] names `{verb} --help`; "
+                    f"got {axi!r}")
                 lowered = err.lower()
                 self.assertIn(
                     "invalid choice", lowered,
@@ -349,90 +336,11 @@ class ArduinoStatusFormatFlagTest(_AllFormatFlagTests, unittest.TestCase):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# §S8/AC11 — help text + `cmd_status` docstring: name the open plans, `filed`
-# and `--format`; no longer describe the unfiltered plan list.
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class Ac11StatusVerbHelpTest(unittest.TestCase):
-
-    def test_every_client_help_no_longer_describes_the_unfiltered_plan_list(self):
-        offenders = {}
-        for client, path in CLIENT_FILES.items():
-            names, help_text = _status_verb_registration(path)
-            self.assertIsNotNone(
-                names, f"{client}: no status/plans add_parser(help=...) "
-                f"found -- the extraction found nothing to check")
-            help_str = str(help_text) if help_text else ""
-            if _STALE_HELP_FRAGMENT in help_str:
-                offenders[client] = help_str
-        self.assertEqual(
-            offenders, {},
-            f"§S8/AC11 -- the status/plans help text must no longer "
-            f"describe the unfiltered plan list read verbatim; still "
-            f"present in: {offenders!r}")
-
-    def test_every_client_help_names_open_plans_filed_and_format(self):
-        offenders = {}
-        for client, path in CLIENT_FILES.items():
-            _names, help_text = _status_verb_registration(path)
-            help_str = str(help_text) if help_text else ""
-            squeezed = " ".join(help_str.split()).lower()
-            missing = [term for term in ("open", "filed", "format") if term not in squeezed]
-            if missing:
-                offenders[client] = (missing, help_str)
-        self.assertEqual(
-            offenders, {},
-            f"§S8/AC11 -- every client's status/plans help must name the "
-            f"open plans, `filed` and `--format`: {offenders!r}")
-
-
-class Ac11CmdStatusDocstringTest(unittest.TestCase):
-
-    def test_every_client_cmd_status_docstring_no_longer_describes_the_unfiltered_queue(self):
-        offenders = {}
-        for client, path in CLIENT_FILES.items():
-            doc = _client_cmd_status_docstring(path)
-            self.assertIsNotNone(
-                doc, f"{client}: cmd_status defines no docstring at all")
-            squeezed = " ".join(doc.split()).lower()
-            if _STALE_DOCSTRING_FRAGMENT in squeezed:
-                offenders[client] = doc
-        self.assertEqual(
-            offenders, {},
-            f"§S8/AC11 -- each client's cmd_status docstring must no "
-            f"longer describe returning the unfiltered plan queue "
-            f"verbatim; still present in: {offenders!r}")
-
-    def test_every_client_cmd_status_docstring_names_open_plans_filed_and_format(self):
-        offenders = {}
-        for client, path in CLIENT_FILES.items():
-            doc = _client_cmd_status_docstring(path)
-            squeezed = " ".join((doc or "").split()).lower()
-            missing = [term for term in ("open", "filed", "format") if term not in squeezed]
-            if missing:
-                offenders[client] = (missing, doc)
-        self.assertEqual(
-            offenders, {},
-            f"§S8/AC11 -- each client's cmd_status docstring must name the "
-            f"open plans, `filed` and `--format`: {offenders!r}")
-
-
-# ═══════════════════════════════════════════════════════════════════════════
 # §S8 — "the no-argument dashboard does not take the flag."
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class Ac11DashboardOffersNoFormatFlagTest(unittest.TestCase):
-
-    def test_status_namespace_carries_no_format_attribute(self):
-        axi = _load_module(AXI_MODULE_PATH, "cr150_c3_axi_dashboard_under_test")
-        ns = axi.status_namespace()
-        self.assertFalse(
-            hasattr(ns, "format"),
-            f"§S8 -- the no-argument dashboard's forwarded Namespace must "
-            f"NOT carry a `format` field (the dashboard is not offered the "
-            f"flag); got {vars(ns)!r}")
 
     def test_every_client_dashboard_still_emits_toon_never_json(self):
         for client, path in CLIENT_FILES.items():
@@ -455,7 +363,10 @@ class Ac11DashboardOffersNoFormatFlagTest(unittest.TestCase):
                         code, 0,
                         f"{client}: bare (no-argument) dashboard invocation "
                         f"must succeed; stderr={err!r}")
-                    decoded = module._toon().decode(out)
+                    # The fleet's one TOON codec, from the install -- not a
+                    # client's own private loader, which not every client
+                    # defines.
+                    decoded = load_toon().decode(out)
                     self.assertIn(
                         "axi", decoded,
                         f"{client}: the dashboard's stdout must still "

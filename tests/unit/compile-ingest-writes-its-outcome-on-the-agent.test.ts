@@ -199,7 +199,7 @@ describe("a compile ingest writes its outcome or its refusal onto the agent", ()
     expect((await agentById(handle, key, agentId))!.message).toBe("compile · 1 error · ingested");
   });
 
-  test("a REFUSED compile ingest (the bound cycle went done while the run was open) writes the refusal onto the agent, not `ingesting…`", async () => {
+  test("a REFUSED compile ingest (the bound cycle failed while the run was open) writes the refusal onto the agent, not `ingesting…`", async () => {
     const handle = boot();
     const key = seedProject(handle);
     const { planId, cycleId } = await fileAndActivateCycle(handle, key, "compile-outcome-refuse");
@@ -208,12 +208,13 @@ describe("a compile ingest writes its outcome or its refusal onto the agent", ()
     const runId = await startRun(handle, key, agentId);
     await sayIngesting(handle, key, agentId);
 
-    const done = await patchJson(
+    // A failed cycle keeps its bindings (a done one frees them).
+    const failed = await patchJson(
       handle,
       `/api/v2/projects/${key}/plans/${planId}/cycles/${cycleId}`,
-      { status: "done", agentId: FIXTURE_ORCH },
+      { status: "failed", agentId: FIXTURE_ORCH },
     );
-    expect(done.status).toBe(200);
+    expect(failed.status).toBe(200);
 
     const res = await postJson(handle, "/api/v2/runs/compile", {
       projectKey: key,
@@ -226,7 +227,7 @@ describe("a compile ingest writes its outcome or its refusal onto the agent", ()
 
     const agent = await agentById(handle, key, agentId);
     expect(agent).toBeDefined();
-    expect(agent!.message).toBe(`ingest refused — cycle ${cycleId} is done`);
+    expect(agent!.message).toBe(`ingest refused — cycle ${cycleId} is failed`);
     expect(agent!.message).not.toContain("ingesting");
   });
 });

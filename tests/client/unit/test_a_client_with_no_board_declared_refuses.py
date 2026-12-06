@@ -19,10 +19,7 @@ linter, a runner or a compile is spawned, and the gate records no outcome.
 
 What this module also holds: the chain still resolves when a file DOES declare
 a board (a project-declared board counts for `project-create`, which binds its
-project dir first), the shipped data declares no board and the core offers no
-shipped board, no client code or string literal spells the server's packaged
-port, and the RUNBOOK and the shipped `[client]` comment describe no shipped
-last-resort board.
+project dir first).
 
 ── Tier ──────────────────────────────────────────────────────────────────────
 
@@ -35,7 +32,6 @@ binds a port, opens a socket or starts a process.
 """
 
 import argparse
-import ast
 import contextlib
 import importlib.util
 import io
@@ -52,17 +48,16 @@ from pathlib import Path
 from unittest import mock
 from tests.client import CLIENT_SOURCE_DIR, TEST_INSTALL_CLIENTS
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
 AXI_PATH = CLIENTS_DIR / "_crucible_axi.py"
 TOON_PATH = CLIENTS_DIR / "toon.py"
 SHIPPED_CONFIG = CLIENT_SOURCE_DIR / "crucible.toml"
-RUNBOOK = REPO_ROOT / "docs" / "RUNBOOK.md"
 CONFIG_NAME = "crucible.toml"
 
 CLIENT_FILES = {
     "arduino": CLIENTS_DIR / "arduino-crucible.py",
     "bun": CLIENTS_DIR / "bun-crucible.py",
+    "eda": CLIENTS_DIR / "eda-crucible.py",
     "go": CLIENTS_DIR / "go-crucible.py",
     "mvn": CLIENTS_DIR / "mvn-crucible.py",
     "python": CLIENTS_DIR / "python-crucible.py",
@@ -71,10 +66,6 @@ CLIENT_FILES = {
 
 #: The key a board is declared under, exactly as an operator writes it.
 CLIENT_URL_KEY = "[client] url"
-
-#: The server's packaged port. No client may spell it: a client that knows
-#: it is a client that can fall back to it.
-PACKAGED_PORT = "3849"
 
 PROJECT_KEY = "6f1c3a52-0d0e-4c41-9a51-1f2b3c4d5e6f"
 AGENT = "no-board-agent"
@@ -109,7 +100,8 @@ ESCAPED_FAILURE_HELP = "fix the cause this error names, then re-run the verb"
 SCRUBBED_ENV = ("WORKFLOW_WAVE", "WORKFLOW_ROLE", "WORKFLOW_CYCLE_ID",
                 "WORKFLOW_CYCLE", "CRUCIBLE_URL", "CRUCIBLE_BASE",
                 "PY_CRUCIBLE_PYTHON", "BUN_CRUCIBLE_PACKAGE_DIR",
-                "GO_CRUCIBLE_MODULE_DIR", "AGENT_ID", "CRUCIBLE_STREAM")
+                "GO_CRUCIBLE_MODULE_DIR", "EDA_CRUCIBLE_PYTHON", "AGENT_ID",
+                "CRUCIBLE_STREAM")
 
 _LOADS = itertools.count()
 
@@ -522,112 +514,6 @@ class ProjectCreateResolvesTheProjectsOwnBoardTest(_ScratchDirsCase):
                 self.assertEqual(drive.envelope_count, 1, drive.summary())
 
 
-class NoShippedBoardRemainsTest(unittest.TestCase):
-    """The distribution declares no board and spells no packaged port."""
-
-    def test_the_shipped_configuration_declares_no_client_url(self):
-        """The shipped data names no board: the installer writes the
-        install's."""
-        parsed = tomllib.loads(SHIPPED_CONFIG.read_text(encoding="utf-8"))
-        table = parsed.get("client")
-        url = table.get("url") if isinstance(table, dict) else None
-        self.assertIsNone(url, f"{SHIPPED_CONFIG} declares `{CLIENT_URL_KEY} = {url!r}`")
-
-    def test_the_shared_module_offers_no_shipped_board(self):
-        """The core offers no shipped board to fall back to."""
-        axi = _load_module(AXI_PATH, "no_shipped_board")
-        self.assertFalse(hasattr(axi, "shipped_board"),
-                         "the core must no longer offer `shipped_board`")
-
-    def test_no_client_code_or_string_literal_spells_the_packaged_port(self):
-        """No client spells the server's packaged port. Comments are not
-        code or string literals and are not read here; every Python string
-        literal (docstrings included) and every numeric literal is, and the
-        reporters' and the schema's text outside `//` comment lines."""
-        offenders = []
-        for path in sorted(CLIENT_SOURCE_DIR.rglob("*.py")):
-            if "__pycache__" in path.parts:
-                continue
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Constant) and (
-                        (isinstance(node.value, str) and PACKAGED_PORT in node.value)
-                        or (isinstance(node.value, int) and str(node.value) == PACKAGED_PORT)):
-                    offenders.append(f"{path.relative_to(REPO_ROOT)} line {node.lineno}")
-        for path in sorted(itertools.chain(CLIENT_SOURCE_DIR.rglob("*.ts"), CLIENT_SOURCE_DIR.rglob("*.json"))):
-            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                if PACKAGED_PORT in line and not line.lstrip().startswith(("//", "*", "/*")):
-                    offenders.append(f"{path.relative_to(REPO_ROOT)} line {number}")
-        self.assertEqual(offenders, [],
-                         f"no client code or string literal may spell {PACKAGED_PORT}")
-
-
-def _board_section_of_shipped_config(text):
-    """The shipped file's board section: from the `# ──` banner that precedes
-    its `[client]` header (live or commented out) to the next live table
-    header, or the end of the file."""
-    lines = text.split("\n")
-    header = next((i for i, line in enumerate(lines)
-                   if re.match(r"^\s*#?\s*\[client\]\s*(#.*)?$", line)), None)
-    if header is None:
-        return None
-    start = header
-    for i in range(header - 1, -1, -1):
-        if lines[i].lstrip().startswith("# ──"):
-            start = i
-            break
-        if re.match(r"^\s*\[", lines[i]):
-            break
-    end = next((i for i in range(header + 1, len(lines))
-                if re.match(r"^\s*\[[^\]]+\]\s*(#.*)?$", lines[i])), len(lines))
-    return "\n".join(lines[start:end])
-
-
-def _runbook_client_section(text):
-    lines = text.split("\n")
-    start = next((i for i, line in enumerate(lines)
-                  if line.startswith("#") and "`[client]`" in line), None)
-    if start is None:
-        return None
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("#")),
-               len(lines))
-    return "\n".join(lines[start:end])
-
-
-#: The ways a text describes a shipped board as the chain's last resort.
-SHIPPED_BOARD_WORDING = re.compile(
-    r"last\s+resort|shipped\s+(?:one|default|declaration|address|board|value|url)"
-    r"|always\s+defaulted", re.IGNORECASE)
-
-
-class TheDocsDescribeNoShippedBoardTest(unittest.TestCase):
-    """The two places an operator reads the board's rule."""
-
-    def test_the_runbook_board_section_says_a_client_refuses_and_names_no_last_resort(self):
-        """The RUNBOOK's board section says a client with no board declared
-        refuses, and describes no shipped last resort."""
-        section = _runbook_client_section(RUNBOOK.read_text(encoding="utf-8"))
-        if section is None:
-            self.fail(f"{RUNBOOK} keeps a section headed with `[client]`")
-        normal = re.sub(r"\s+", " ", section)
-        self.assertIsNone(SHIPPED_BOARD_WORDING.search(normal),
-                          f"the RUNBOOK's board section describes a shipped board: {normal!r}")
-        self.assertRegex(normal, re.compile(r"refus", re.IGNORECASE),
-                         f"the section says a client with no board declared refuses: {normal!r}")
-
-    def test_the_shipped_client_comment_says_the_installer_writes_the_url_and_names_no_last_resort(self):
-        """The shipped `[client]` comment says the installer writes the url,
-        and describes no shipped last resort."""
-        section = _board_section_of_shipped_config(SHIPPED_CONFIG.read_text(encoding="utf-8"))
-        if section is None:
-            self.fail(f"{SHIPPED_CONFIG} keeps a `[client]` section")
-        normal = re.sub(r"\s+", " ", section)
-        self.assertIsNone(SHIPPED_BOARD_WORDING.search(normal),
-                          f"the `[client]` comment describes a shipped board: {normal!r}")
-        self.assertRegex(normal, re.compile(r"\binstall", re.IGNORECASE),
-                         f"the comment says the installer writes the url: {normal!r}")
-
-
 class AVerbThatNeedsNoBoardStillRunsTest(unittest.TestCase):
     """`--help` resolves no board on any client."""
 
@@ -650,6 +536,12 @@ LINTER_MARKER = "no-board-marker-linter"
 LINT_TABLE = (f'[lint]\ncommand = ["{sys.executable}", "-c", '
               f'"print(\'{LINTER_MARKER}\')"]\nname = "{LINTER_MARKER}"\n')
 
+#: One eda entry over the probe's tests, so eda's gate has a suite to run.
+EDA_ENTRY = '\n[targets."unit"]\nframework = "eda-pytest"\npaths = ["tests"]\n'
+
+#: The clients with a `lint` verb. eda is excluded: it has no `lint` verb.
+LINT_CLIENTS = tuple(client for client in CLIENT_FILES if client != "eda")
+
 PROBE_TEST = (
     "import unittest\n\n\n"
     "class ProbeTest(unittest.TestCase):\n"
@@ -664,7 +556,7 @@ class ABoardReachingRunRefusesBeforeItSpawnsAnythingTest(_ScratchDirsCase):
 
     def setUp(self):
         super().setUp()
-        self.project_config.write_text(LINT_TABLE, encoding="utf-8")
+        self.project_config.write_text(LINT_TABLE + EDA_ENTRY, encoding="utf-8")
         (self.project_dir / "package.json").write_text('{"name": "no-board-fixture"}\n')
         tests = self.project_dir / "tests"
         tests.mkdir()
@@ -680,7 +572,7 @@ class ABoardReachingRunRefusesBeforeItSpawnsAnythingTest(_ScratchDirsCase):
     def test_lint_with_an_agent_refuses_before_the_declared_linter_is_spawned_on_every_client(self):
         """The pre-flight is the run's first board contact, so the refusal
         comes before the linter is spawned and nothing is posted."""
-        for client in CLIENT_FILES:
+        for client in LINT_CLIENTS:
             with self.subTest(client=client):
                 drive = run_client(
                     client, ["lint", "--agent", AGENT, "--project-dir", str(self.project_dir)],
@@ -717,7 +609,7 @@ class ABoardReachingRunRefusesBeforeItSpawnsAnythingTest(_ScratchDirsCase):
         """A `--cycle` attributes the run, so the pre-flight has no binding to
         ask about; it is still the run's first board contact, and with no
         board declared it refuses there, before the linter is spawned."""
-        for client in CLIENT_FILES:
+        for client in LINT_CLIENTS:
             with self.subTest(client=client):
                 drive = run_client(
                     client,
@@ -758,6 +650,11 @@ class ABoardReachingRunRefusesBeforeItSpawnsAnythingTest(_ScratchDirsCase):
         """`e2e --with-docker --agent` refuses an unattributable run before it
         touches docker; with `--cycle` and no board declared it refuses at the
         same point, so neither docker nor maven is spawned."""
+        # `e2e` runs only a declared profile.
+        (self.project_dir / "pom.xml").write_text(
+            '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0'
+            '</modelVersion><profiles><profile><id>e2e</id></profile></profiles>'
+            '</project>\n')
         drive = run_client(
             "mvn",
             ["e2e", "--with-docker", "--agent", AGENT, "--cycle", "1",

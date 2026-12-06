@@ -172,17 +172,19 @@ describe("CR-CRU-116 §S1/§S2 — the guard's edges: outside the constraint, an
   async function postPlan(
     key: string,
     cr: string,
+    track?: string,
   ): Promise<{ status: number; body: AnyBody }> {
     return send("POST", `/api/v2/projects/${key}/plans`, {
       agentId: ORCH,
       cr,
+      ...(track === undefined ? {} : { track }),
       cycles: [{ label: `${cr} — cycle 1`, kind: "red-green" }],
     });
   }
 
   /** File a plan that MUST be accepted, and return it. */
-  async function openPlan(key: string, cr: string): Promise<AnyBody> {
-    const filed = await postPlan(key, cr);
+  async function openPlan(key: string, cr: string, track?: string): Promise<AnyBody> {
+    const filed = await postPlan(key, cr, track);
     expect(filed.status).toBe(201);
     expect(filed.body.status).toBe("open");
     return filed.body;
@@ -241,11 +243,14 @@ describe("CR-CRU-116 §S1/§S2 — the guard's edges: outside the constraint, an
     async () => {
       boot();
       const key = await seed("cru116-edges-unqueued");
+      // Two declared tracks, so the unqueued cr files on a lane of its own:
+      // this test asks only whether the WAVE scope admits it, and one lane
+      // holds one open cr.
       await queue(key, [
-        { cr: SIX_OPEN, title: "the open one", wave: "6", dependsOn: [] },
-        { cr: SEVEN_NEXT, title: "the successor", wave: "7", dependsOn: [] },
+        { cr: SIX_OPEN, title: "the open one", wave: "6", dependsOn: [], track: "track-1" },
+        { cr: SEVEN_NEXT, title: "the successor", wave: "7", dependsOn: [], track: "track-2" },
       ]);
-      await openPlan(key, SIX_OPEN);
+      await openPlan(key, SIX_OPEN, "track-1");
       // ARMED, on this board, in this test: wave 6 holds open work, so a
       // wave-7 write IS refused. The success below is therefore permission,
       // not the absence of a guard.
@@ -256,7 +261,7 @@ describe("CR-CRU-116 §S1/§S2 — the guard's edges: outside the constraint, an
       // The cr the queue does not hold: membership is DECLARED, and a guard
       // that refused an undeclared cr would be inventing it.
       expect((await queueEntries(key)).map((e) => e.cr)).not.toContain(UNQUEUED);
-      const filed = await postPlan(key, UNQUEUED);
+      const filed = await postPlan(key, UNQUEUED, "track-2");
       expect(filed.status).toBe(201);
       expect(filed.body.ok).toBe(true);
       expect(filed.body.cr).toBe(UNQUEUED);
@@ -282,22 +287,25 @@ describe("CR-CRU-116 §S1/§S2 — the guard's edges: outside the constraint, an
     async () => {
       boot();
       const key = await seed("cru116-edges-empty-wave");
+      // Two declared tracks, so the unwaved cr files on a lane of its own:
+      // this test asks only what the WAVE scope does, and one lane holds one
+      // open cr.
       const declared = await queue(key, [
-        { cr: LOOSE, title: "declares no wave", wave: "", dependsOn: [] },
-        { cr: SIX_OPEN, title: "the open one", wave: "6", dependsOn: [] },
-        { cr: SEVEN_NEXT, title: "the successor", wave: "7", dependsOn: [] },
+        { cr: LOOSE, title: "declares no wave", wave: "", dependsOn: [], track: "track-2" },
+        { cr: SIX_OPEN, title: "the open one", wave: "6", dependsOn: [], track: "track-1" },
+        { cr: SEVEN_NEXT, title: "the successor", wave: "7", dependsOn: [], track: "track-1" },
       ]);
       // The wire really carries an EMPTY wave — not absent, not "0".
       expect(entry(declared, LOOSE).wave).toBe("");
 
       // HALF ONE — NEVER BLOCKED. Wave 6 is active (a wave-7 write is refused
       // on this very board), and the unwaved cr is written regardless.
-      const sixPlan = await openPlan(key, SIX_OPEN);
+      const sixPlan = await openPlan(key, SIX_OPEN, "track-1");
       const refused = await postPlan(key, SEVEN_NEXT);
       expect(refused.status).toBe(400);
       expect(refused.body.code).toBe("already-active");
 
-      const loose = await postPlan(key, LOOSE);
+      const loose = await postPlan(key, LOOSE, "track-2");
       expect(loose.status).toBe(201);
       expect(loose.body.ok).toBe(true);
       expect(loose.body.status).toBe("open");
@@ -313,7 +321,7 @@ describe("CR-CRU-116 §S1/§S2 — the guard's edges: outside the constraint, an
       // that declares no wave confers activeness on nothing, so there is no
       // active wave for `already-active` to name and no unfinished EARLIER
       // wave for `out-of-order` to name either.
-      const behind = await postPlan(key, SIX_OPEN);
+      const behind = await postPlan(key, SIX_OPEN, "track-1");
       expect(behind.status).toBe(201);
       expect(behind.body.ok).toBe(true);
       expect(behind.body.status).toBe("open");

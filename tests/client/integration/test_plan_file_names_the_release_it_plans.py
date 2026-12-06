@@ -182,22 +182,35 @@ class PlanFileRegistersTheCrOnTheBoardTest(unittest.TestCase):
         body = _http(self.base, f"/api/v2/projects/{self.key}/queue")
         return {entry.get("cr"): entry for entry in body.get("entries") or []}
 
-    def test_a_plan_filed_with_a_release_shows_the_cr_registered_on_the_board(self):
-        declared = self._file_plan(self.WITH_RELEASE, RELEASE_FLAG, RELEASE_LABEL)
-        self.assertEqual(
-            declared.returncode, 0,
-            f"the client must file a plan declaring release {RELEASE_LABEL!r}; "
-            f"exit={declared.returncode} stdout={declared.stdout.strip()[:600]!r} "
-            f"stderr={declared.stderr.strip()[:600]!r}")
+    def _abort(self, run):
+        """Abort the plan `run` (a successful `plan-file`) filed, so the lane
+        is free for the next CR: one lane holds one open CR."""
+        plan_id = self.toon.decode(run.stdout)["axi"].get("planId")
+        aborted = _http(self.base, f"/api/v2/projects/{self.key}/plans/{plan_id}/abort",
+                        {"agentId": self.ORCHESTRATOR, "userApproved": True,
+                         "reason": "frees the lane for the next plan",
+                         "cause": "spec-design", "specRef": "fixture"})
+        self.assertTrue(aborted.get("ok"), f"plan {plan_id} abort failed: {aborted!r}")
 
+    def test_a_plan_filed_with_a_release_shows_the_cr_registered_on_the_board(self):
         # The sibling that declares NO release — the control that proves the
         # registration below came from the DECLARATION and not from filing.
+        # Filed first and aborted, so the declared plan below is filed on a
+        # free lane and stays open.
         silent = self._file_plan(self.WITHOUT_RELEASE)
         self.assertEqual(
             silent.returncode, 0,
             f"a release-less plan-file must still succeed (the backward-"
             f"compatibility constraint); exit={silent.returncode} "
             f"stderr={silent.stderr.strip()[:600]!r}")
+        self._abort(silent)
+
+        declared = self._file_plan(self.WITH_RELEASE, RELEASE_FLAG, RELEASE_LABEL)
+        self.assertEqual(
+            declared.returncode, 0,
+            f"the client must file a plan declaring release {RELEASE_LABEL!r}; "
+            f"exit={declared.returncode} stdout={declared.stdout.strip()[:600]!r} "
+            f"stderr={declared.stderr.strip()[:600]!r}")
 
         rows = self._queue_rows_through_the_client()
         self.assertIn(

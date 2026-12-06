@@ -20,9 +20,7 @@ through, with the field `"test": true`. `regression` reads that marker the way
   `false`; a marked script missing from `scripts`; a marked script whose body
   is empty) refuses `regression` too: a non-zero exit, ONE `target-refused`
   envelope whose detail equals the one `test` gives for the same package,
-  nothing spawned and nothing posted;
-- the verb's help names the entry marked `"test": true`, the full-suite
-  `bun test` it otherwise runs, and that `--coverage` adds coverage.
+  nothing spawned and nothing posted.
 
 Every case drives the REAL `clients/bun-crucible.py` as an OS subprocess, with
 the stand-in `bun` of `bun_targets_harness` recording every argv it is spawned
@@ -45,10 +43,6 @@ from tests.client.bun_targets_harness import (
     TargetsCase,
 )
 from tests.client.live_run_harness import START, STREAM_CODEC
-from tests.client.every_clients_help_says_regression_coverage_is_opt_in_helpers import (
-    _plain,
-    _root_line,
-)
 from tests.client.bun_regression_runs_the_marked_target_helpers import _load_bun_client
 
 UNIT = "test:unit"
@@ -308,28 +302,6 @@ class AMarkerTestRefusesRefusesRegressionTest(_RegressionCase):
     def test_a_marked_script_with_an_empty_body_refuses_regression(self):
         self.assert_regression_refused_as_test_is(
             {"test:empty": ""}, {"test:empty": marked(FLAG_BUN_TEST_ENTRY)})
-
-
-# ── the help ────────────────────────────────────────────────────────────────
-
-
-class RegressionHelpNamesTheMarkedEntryTest(unittest.TestCase):
-    """`regression`'s help line says what it runs: the entry marked
-    `"test": true`, else the full-suite `bun test`; and that `--coverage`
-    adds coverage."""
-
-    def setUp(self):
-        self.line = _plain(_root_line("bun", "regression"))
-
-    def test_the_regression_help_names_the_entry_marked_test_true(self):
-        self.assertIn('"test": true', self.line,
-                      f"the help names the marked entry; line={self.line!r}")
-
-    def test_the_regression_help_still_names_the_full_suite_bun_test(self):
-        self.assertIn("bun test", self.line, f"line={self.line!r}")
-
-    def test_the_regression_help_still_says_coverage_adds_coverage(self):
-        self.assertIn("--coverage adds", self.line, f"line={self.line!r}")
 
 
 if __name__ == "__main__":

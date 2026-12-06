@@ -3,23 +3,15 @@
 // run. The index keys on the run's FRAMEWORK: a `crucible-events` run of
 // another framework is no BDD run.
 //
-// Three proofs:
-//   - `bddIndexRows` (public/app-logic.mjs) over event briefs, directly;
-//   - the brief type `CrucibleEventBrief` carries `framework` in the module's
-//     declaration (public/app-logic.d.mts), read as source — a declaration
-//     carries no runtime;
-//   - the BDD tab of the production shell, mounted against a real board
-//     (tests/helpers/served-app.ts) holding the runs as each path stores them:
-//     two streamed playwright-bdd runs, a JUnit run and a streamed run of
-//     another framework.
+// Proven here on the BDD tab of the production shell, mounted against a real
+// board (tests/helpers/served-app.ts) holding the runs as each path stores
+// them: two streamed playwright-bdd runs, a JUnit run and a streamed run of
+// another framework. The pure `bddIndexRows` is proven in
+// tests/unit/bdd-index-rows-list-runs-by-framework.test.ts.
 //
 // SAFETY: every board is in process (no socket) on ":memory:".
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import * as path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { BoardHandle } from "../../src/server.ts";
-import * as AppLogic from "../../public/app-logic.mjs";
 import {
   bootInProcess,
   closeStream,
@@ -30,93 +22,6 @@ import {
   sendBatch,
 } from "../helpers/run-stream-harness.ts";
 import { mountServedApp, restoreRealFetch, settleServedApp } from "../helpers/served-app.ts";
-
-const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
-
-interface IndexRow {
-  id: string;
-  timestamp: number;
-  agentId: string;
-  cycle: string | null;
-  verdict: "pass" | "fail" | "pending";
-  passed: number;
-  failed: number;
-  pending: number;
-}
-
-// `bddIndexRows` is exported by public/app-logic.mjs but not declared in its
-// .d.mts; the cast states the shape this file reads.
-const { bddIndexRows } = AppLogic as unknown as { bddIndexRows: (events: unknown[]) => IndexRow[] };
-
-function brief(fields: Record<string, unknown>): Record<string, unknown> {
-  return {
-    projectKey: "proj-bdd-index-framework",
-    agentId: "index-runner",
-    kind: "test",
-    total: 3,
-    passed: 3,
-    failed: 0,
-    pending: 0,
-    duration_ms: 10,
-    hasCoverage: false,
-    ...fields,
-  };
-}
-
-describe("bddIndexRows lists the playwright-bdd runs", () => {
-  test("two crucible-events runs of framework playwright-bdd are listed newest first; a junit run and a crucible-events run of another framework are not", () => {
-    const rows = bddIndexRows([
-      brief({ id: "evt-stream-bdd-older", codec: "crucible-events", framework: "playwright-bdd", tier: "e2e", timestamp: 2_000 }),
-      brief({ id: "evt-junit", codec: "junit", framework: "bun-test", tier: "unit", timestamp: 4_000 }),
-      brief({
-        id: "evt-stream-bdd",
-        codec: "crucible-events",
-        framework: "playwright-bdd",
-        tier: "e2e",
-        timestamp: 3_000,
-        total: 7,
-        passed: 5,
-        failed: 2,
-        context: { cycleId: 77, cycle: "checkout" },
-      }),
-      brief({ id: "evt-stream-vitest", codec: "crucible-events", framework: "vitest", timestamp: 5_000 }),
-    ]);
-
-    expect(rows.map((r) => r.id)).toEqual(["evt-stream-bdd", "evt-stream-bdd-older"]);
-    expect(rows[0]).toEqual({
-      id: "evt-stream-bdd",
-      timestamp: 3_000,
-      agentId: "index-runner",
-      cycle: "cycle 77 · checkout",
-      verdict: "fail",
-      passed: 5,
-      failed: 2,
-      pending: 0,
-    });
-  });
-
-  test("a playwright-bdd run that is not a test run is not listed", () => {
-    const rows = bddIndexRows([
-      brief({ id: "evt-bdd-compile", kind: "compile", codec: "crucible-events", framework: "playwright-bdd", timestamp: 1_000 }),
-      brief({ id: "evt-bdd-test", codec: "crucible-events", framework: "playwright-bdd", timestamp: 900 }),
-    ]);
-    expect(rows.map((r) => r.id)).toEqual(["evt-bdd-test"]);
-  });
-});
-
-/** The body of `interface CrucibleEventBrief { … }` in a declaration file. */
-function briefInterfaceOf(relPath: string): string {
-  const src = readFileSync(path.join(REPO_ROOT, relPath), "utf8");
-  const match = /interface CrucibleEventBrief \{([\s\S]*?)\n\s*\}/.exec(src);
-  if (match === null) throw new Error(`${relPath} declares no CrucibleEventBrief interface`);
-  return match[1]!;
-}
-
-describe("CrucibleEventBrief carries the run's framework in the module's declaration", () => {
-  test("public/app-logic.d.mts declares an optional string framework on the brief", () => {
-    expect(briefInterfaceOf("public/app-logic.d.mts")).toMatch(/^\s*framework\?:\s*string;/m);
-  });
-});
 
 // ── The BDD tab on a real board ───────────────────────────────────────────
 

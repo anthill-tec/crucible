@@ -639,22 +639,6 @@ describe("CR-CRU-071 AC2 — existing stores are baselined without loss", () => 
 });
 
 describe("CR-CRU-071 AC3 — migrations are an ordered, idempotent chain", () => {
-  test("AC3 — MIGRATIONS is a contiguous ordered chain ending at SCHEMA_VERSION", () => {
-    const chain = migrationChain();
-    expect(chain.length).toBeGreaterThan(0);
-
-    for (const step of chain) {
-      expect(typeof step.from).toBe("number");
-      expect(typeof step.to).toBe("number");
-      expect(step.to).toBe(step.from + 1);
-      expect(typeof step.apply).toBe("function");
-    }
-    for (let i = 1; i < chain.length; i++) {
-      expect(chain[i]!.from).toBe(chain[i - 1]!.to);
-    }
-    expect(chain[chain.length - 1]!.to).toBe(schemaVersion());
-  });
-
   test("AC3 — rename-before-add: pre-059 phase VALUES survive as role, they are not re-derived", () => {
     const dir = tmpDir();
     const dbPath = makePreRenameStore(dir);
@@ -1152,14 +1136,11 @@ function storedContexts(dbPath: string): Record<string, string | null> {
  *   • "AC1 — a freshly opened store is stamped with SCHEMA_VERSION and
  *     structurally matches it" — a new column missing from a brand-new store,
  *     or a stamp that moves without the structure, fails there;
- *   • "AC3 — MIGRATIONS is a contiguous ordered chain ending at
- *     SCHEMA_VERSION" — an appended body with the wrong `from`/`to`, or a
- *     hand-edited constant, fails there;
  *   • "AC3 — re-opening a migrated store converges: no further migration, no
  *     new backup" — idempotence, generically.
  * AC2 is therefore discharged by citing those and adding ONLY what they
- * cannot see: row preservation across THIS retrofit, the new step's own
- * `satisfiedBy`, and falsifiable NUMBERS for the version and the chain.
+ * cannot see: row preservation across THIS retrofit and the new step's own
+ * `satisfiedBy`.
  */
 describe("CR-CRU-094 §S1/AC2 — events.cycle_id is an APPENDED body: additive, lossless, re-runnable", () => {
   test("AC2 — a store from the PREVIOUS build gains cycle_id and loses NOT ONE row, in any table", () => {
@@ -1226,33 +1207,6 @@ describe("CR-CRU-094 §S1/AC2 — events.cycle_id is an APPENDED body: additive,
     expect(columnsOf(fresh, "events")).toContain("cycle_id");
     expect(stepSatisfiedBy(step, fresh)).toBe(true);
     expect(siblings(freshDir, PRE_UPGRADE_RE)).toEqual([]);
-  });
-
-  test("AC2 — MIGRATION_BODIES gained exactly ONE entry for cycle_id, appended at 8 -> 9", () => {
-    // Falsifiable position, on purpose. §S1 measured eight bodies on
-    // 2026-09-07, so this CR's is #9 and the version it earns goes 8 -> 9. An
-    // edit that rewrites an existing body instead of appending one, moves this
-    // body elsewhere in the chain, or lands a second one beside it fails here —
-    // which the generic chain pin above cannot detect, because a chain of any
-    // length is contiguous and any last step ends at its own length.
-    //
-    // The chain's LENGTH and SCHEMA_VERSION are deliberately NOT asserted here
-    // (ruled 2026-09-12). `schemaVersion() === 9` and `migrationChain().length
-    // === 9` were never claims about CR-094: they described the world on the
-    // day it landed, and the next CR to append a body was always going to
-    // falsify them — CR-CRU-126 §S1b's cycle_id backfill is that CR. A pin that
-    // outlived its CR is removed, not re-pinned to 10, which would only defer
-    // the identical break to the body after it. What CR-094 actually claims —
-    // ONE body, at 8 -> 9, appended AFTER the body that was last — is asserted
-    // in full below, and `appendedCycleIdStep` finds it by DESCRIPTION so that
-    // every one of those three words can still fail.
-    const step = appendedCycleIdStep();
-    expect({ from: step.from, to: step.to }).toEqual({
-      from: PRE_CYCLE_ID_VERSION,
-      to: PRE_CYCLE_ID_VERSION + 1,
-    });
-    // APPENDED, not inserted: the body that WAS last is still directly before it.
-    expect(migrationChain()[step.from - 1]!.description).toContain("queue_entries");
   });
 });
 

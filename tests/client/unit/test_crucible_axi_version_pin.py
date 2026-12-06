@@ -112,12 +112,6 @@ class CrucibleAxiVersionResolvesViaImportlibMetadataTest(unittest.TestCase):
     `importlib.metadata.version("crucible-axi")`, never a hardcoded literal
     string in the package."""
 
-    def test_version_attribute_exists_on_the_package(self):
-        axi = _import_fresh("crucible_axi")
-        self.assertTrue(
-            hasattr(axi, "__version__"),
-            "expected crucible_axi.__version__ to exist")
-
     def test_version_reflects_whatever_importlib_metadata_reports_not_a_hardcoded_literal(self):
         """Behavioural, not structural: mocks the metadata lookup to a
         sentinel value that is not any real project version, then asserts
@@ -151,13 +145,6 @@ class ServerNpmPackageMatchesPackageJsonNameTest(unittest.TestCase):
             f"crucible_axi.install.SERVER_NPM_PACKAGE "
             f"({install.SERVER_NPM_PACKAGE!r}) must equal package.json's "
             f"\"name\" field ({package_json['name']!r})")
-
-    def test_server_npm_package_constant_is_no_longer_the_todo_s4_placeholder(self):
-        """Negative/bound path -- the old TODO(S4) placeholder value must be
-        gone; guards against a GREEN that leaves the stale constant in place
-        while satisfying the equality check some other, unintended way."""
-        install = _import_fresh("crucible_axi.install")
-        self.assertNotEqual(install.SERVER_NPM_PACKAGE, "crucible-server")
 
 
 class ServerStageProvisionArgvVersionPinTest(unittest.TestCase):

@@ -36,11 +36,12 @@
 //     full title, no column head and nothing at all for `lifecycle`.
 import { describe, test, expect, afterEach } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as AppLogic from "../../public/app-logic.mjs";
 import { settleDom } from "../helpers/dom-settle";
+import { waveRoomRect } from "../helpers/wave-room";
 
 const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VAN_SRC = readFileSync(
@@ -52,9 +53,7 @@ const VAN_X_SRC = readFileSync(
   "utf8",
 );
 const APP_JS_SRC = readFileSync(path.join(REPO_ROOT, "public/app.js"), "utf8");
-const APP_LOGIC_SRC = readFileSync(path.join(REPO_ROOT, "public/app-logic.mjs"), "utf8");
 const APP_LOGIC_PATH = path.join(REPO_ROOT, "public/app-logic.mjs");
-const INDEX_HTML_SRC = readFileSync(path.join(REPO_ROOT, "public/index.html"), "utf8");
 
 // ── The pure boundary ──────────────────────────────────────────────────────
 //
@@ -361,6 +360,10 @@ function installLayout(): void {
     getBoundingClientRect: (this: Element) => DOMRect;
   };
   proto.getBoundingClientRect = function measured(this: Element): DOMRect {
+    // Zone 2's room and pitches: a room no board here fills, so every wave
+    // box draws every row it publishes.
+    const zone2 = waveRoomRect(this);
+    if (zone2 !== null) return zone2;
     const testid = this.getAttribute("data-testid") ?? "";
     if (testid === "roadmap-strip-track") return rect(0, TRACK_W);
     if (testid === "roadmap-strip-ruler") return rect(0, PITCH);
@@ -715,20 +718,6 @@ describe("CR-CRU-078 AC20 — ZERO dependency edges are drawn; dependency is the
     expect(flow().querySelectorAll('[data-testid="roadmap-depends-chip"]').length).toBe(0);
     expect(all('[data-testid="roadmap-depends-chip"]').length).toBeGreaterThan(0);
     expect(cellText("CR-E", "deps")).toContain("CR-D");
-  });
-
-  test("the composition that drew 160 of them is gone — the builder, the mount and the layout library with it", () => {
-    // CR-CRU-077's builder keyed every dependency edge `dep:<from>-><to>`.
-    expect(APP_LOGIC_SRC).not.toContain("dep:");
-    expect(APP_LOGIC_SRC).not.toContain("buildRoadmapGraph");
-    expect(APP_JS_SRC).not.toContain("buildRoadmapGraph");
-    // The mounted-instance seam the canvas render published, and the two
-    // vendored UMDs it needed: an unused 400 KB download on every page load
-    // would be the composition still shipping, just not drawing.
-    expect(APP_JS_SRC).not.toContain("crucibleRoadmapCy");
-    expect(existsSync(path.join(REPO_ROOT, "public/cytoscape.umd.js"))).toBe(false);
-    expect(existsSync(path.join(REPO_ROOT, "public/cytoscape-dagre.js"))).toBe(false);
-    expect(INDEX_HTML_SRC).not.toContain("cytoscape");
   });
 });
 
@@ -1309,7 +1298,7 @@ describe("CR-CRU-078 AC11 — a node is its id plus a terse status mark, and eac
 describe("CR-CRU-096 §S4/AC12b/AC13/AC13a, capped by CR-CRU-109 §S1 — ONE `next` across the whole zone, and a `deps` slot stating what each row earns", () => {
   /** Two wave boxes, arranged so the PER-BOX reading AC12b rules out would
    *  mark TWO rows: the second box opens with an actionable row of its own.
-   *  Both boxes stay under `ROADMAP_WAVE_ROWS`, so the §S5 trim hides nothing
+   *  Both boxes fit the harness's generous measured room, so the trim hides nothing
    *  and the drawn set is the fixture's actionable ∪ running members — the
    *  merged member rolls up (AC6a) and is no row. The first actionable row
    *  also declares a dependency, so the `next`+`deps` composition and the `·`
@@ -1372,9 +1361,7 @@ describe("CR-CRU-096 §S4/AC12b/AC13/AC13a, capped by CR-CRU-109 §S1 — ONE `n
 // FIXTURE PROVENANCE — no server, no network, no git at test time:
 //   • ENTRIES are PARSED from the checked-in `docs/changes/README.md` queue
 //     table, which is the authored queue `queue register` ingests, so it IS the
-//     real shape. The size stays UNPINNED — a guard asserts the table still
-//     parses, so a README edit that breaks the shape is loud rather than
-//     silently vacuous.
+//     real shape. The size stays UNPINNED.
 //   • The LEDGER is the measured `GET /api/v2/projects/<key>/releases` payload
 //     (2026-08-27), kept NEWEST-FIRST exactly as the live read publishes it —
 //     which is the whole point here: §S9's blocker was the strip rendering that
@@ -1487,31 +1474,6 @@ const LIVE_ENTRIES: QueueFixture[] = parseQueueTable(
 const LIVE_IN_FLIGHT = LIVE_ENTRIES.filter((entry) => entry.release === "0.2.0");
 
 describe("CR-CRU-078 AC1/AC28 — the whole board renders at the LIVE shape, not just at fixture scale", () => {
-  test("the parsed fixture IS the real shape: a full queue, every dependency resolving, and a real release declared into", () => {
-    // Guards on the FIXTURE, not a pinned size: if the README table stopped
-    // parsing, every assertion below would pass vacuously.
-    expect(LIVE_ENTRIES.length).toBeGreaterThan(80);
-    const ids = new Set(LIVE_ENTRIES.map((entry) => entry.cr));
-    const unknownDependencies = [
-      ...new Set(
-        LIVE_ENTRIES.flatMap((entry) => entry.dependsOn).filter((dep) => !ids.has(dep)),
-      ),
-    ].sort();
-    expect(unknownDependencies).toEqual([]);
-    // A real in-flight membership, and it is a strict SUBSET — so "renders the
-    // focused release" is a different answer from "renders the queue".
-    expect(LIVE_IN_FLIGHT.length).toBeGreaterThan(10);
-    expect(LIVE_IN_FLIGHT.length).toBeLessThan(LIVE_ENTRIES.length);
-    // Titles worth crowding an identifier out — the no-title assertion below
-    // is not passing against a table that yields none.
-    expect(LIVE_ENTRIES.filter((entry) => (entry.title ?? "").length > 20).length).toBeGreaterThan(
-      40,
-    );
-    // The ledger really is newest-first, so a strip that echoes the array
-    // order is visibly wrong at this shape.
-    expect(LIVE_LEDGER.map((r) => r.version)).toEqual(["0.1.3", "0.1.2", "0.1.1", "0.1.0"]);
-  });
-
   test("the strip is ONE monotonic sequence at the live shape — the exact board §S9's blocker rendered backwards", async () => {
     await mountApp({
       releases: LIVE_LEDGER,

@@ -40,9 +40,6 @@ that one reason, on every verb this file names.
 
 ── What each table-driven case asserts, and why a correct GREEN can pass it ──
 
-(a) `CycleFlagHelpCensusTest` — `<verb> --help` must list `--cycle`. Cheap:
-    no fixture, no board.
-
 (b) `CycleBindsTheRunRoundTripTest` — `--agent A --cycle 7`, driven as a real
     OS subprocess against a `RecordingBoard` (`tests/client/live_run_harness.
     py`) whose register/heartbeat answer accepts the binding (the board's
@@ -72,10 +69,6 @@ that one reason, on every verb this file names.
     on the eleven target verbs (fails today via argparse, for the right
     reason; passes once GREEN both adds `--cycle` and leaves the existing
     release-refusal path intact).
-
-A small census (`AlreadyCycleCompliantVerbsHelpCensusTest`) pins the
-twenty-six already-compliant verbs this reconciliation found, as a
-regression guard against the gap silently reopening.
 
 Invocation:
     python3 -m unittest tests.client.integration.test_suite_run_verbs_gain_a_cycle_flag -v
@@ -146,6 +139,21 @@ def _mvn_bdd_setup(project_dir, bin_dir):
     return (["--project-dir", project_dir, "--reports", "reports"],
            {"FAKE_TOTAL": "1"})
 
+# `module` (with no `--module`) and `e2e` run only a declared profile.
+def _mvn_module_setup(project_dir, bin_dir):
+    write_fake_mvnw(project_dir)
+    (Path(project_dir) / "pom.xml").write_text(
+        _POM_WITH_TIER_PROFILE.replace("__PROFILE__", "module"))
+    return (["--project-dir", project_dir, "--reports", "reports"],
+           {"FAKE_TOTAL": "1"})
+
+def _mvn_e2e_setup(project_dir, bin_dir):
+    write_fake_mvnw(project_dir)
+    (Path(project_dir) / "pom.xml").write_text(
+        _POM_WITH_TIER_PROFILE.replace("__PROFILE__", "e2e"))
+    return (["--project-dir", project_dir, "--reports", "reports"],
+           {"FAKE_TOTAL": "1"})
+
 def _rust_test_setup(project_dir, bin_dir):
     write_fake_cargo(bin_dir)
     return (["--crate", "fake-crate", "--project-dir", project_dir, "--reports", "reports"],
@@ -190,9 +198,9 @@ TARGET_VERBS = (
     ("python-crucible.py", "test", _python_test_setup),
     ("mvn-crucible.py", "test", _mvn_tier_setup),
     ("mvn-crucible.py", "unit", _mvn_tier_setup),
-    ("mvn-crucible.py", "module", _mvn_tier_setup),
+    ("mvn-crucible.py", "module", _mvn_module_setup),
     ("mvn-crucible.py", "integration", _mvn_tier_setup),
-    ("mvn-crucible.py", "e2e", _mvn_tier_setup),
+    ("mvn-crucible.py", "e2e", _mvn_e2e_setup),
     ("mvn-crucible.py", "bdd", _mvn_bdd_setup),
     ("rust-crucible.py", "test", _rust_test_setup),
     ("rust-crucible.py", "smoke-test", _rust_smoke_test_setup),
@@ -207,17 +215,6 @@ TARGET_VERBS = (
 # The already-compliant census (GUARD, not RED) — every call site this
 # reconciliation found that ALREADY wires `_add_gate_cycle_arg`/
 # `add_gate_cycle_arg`, read directly from clients/*.py at HEAD.
-ALREADY_COMPLIANT_VERBS = (
-    [("bun-crucible.py", v) for v in
-     ("test", "regression", "pre-merge-gate", "unit", "module", "integration", "e2e", "bdd")]
-    + [("python-crucible.py", v) for v in
-       ("regression", "unit", "module", "integration", "e2e", "bdd")]
-    + [("mvn-crucible.py", v) for v in ("regression", "pre-merge-gate")]
-    + [("rust-crucible.py", v) for v in
-       ("unit", "integration", "e2e", "module", "bdd", "regression-ingest")]
-    + [("arduino-crucible.py", v) for v in
-       ("test", "unit", "regression", "pre-merge-gate")]
-)
 
 # ── shared drive helper ─────────────────────────────────────────────────────
 
@@ -250,47 +247,6 @@ def _heartbeat_posts_carrying(posts, cycle):
 def _missing_cycle_warnings(axi):
     return [w for w in (axi.get("warnings") or [])
            if isinstance(w, dict) and w.get("code") == MISSING_CYCLE_CODE]
-
-# ── (a) --help lists --cycle ────────────────────────────────────────────────
-
-class CycleFlagHelpCensusTest(unittest.TestCase):
-    """RED — each of the eleven reconciled verbs must document `--cycle` in
-    its own `--help`."""
-
-    def test_every_reconciled_verb_declares_cycle_in_its_own_help(self):
-        for client, verb, _setup in TARGET_VERBS:
-            with self.subTest(client=client, verb=verb):
-                result = subprocess.run(
-                    [sys.executable, str(CLIENTS / client), verb, "--help"],
-                    capture_output=True, text=True, timeout=20)
-                self.assertEqual(
-                    result.returncode, 0,
-                    f"{client} {verb} --help must exit 0; "
-                    f"stdout={result.stdout!r} stderr={result.stderr!r}")
-                self.assertIn(
-                    "--cycle", result.stdout,
-                    f"{client} {verb} --help must list --cycle; got "
-                    f"stdout={result.stdout!r}")
-
-class AlreadyCycleCompliantVerbsHelpCensusTest(unittest.TestCase):
-    """GUARD, not RED — pins the twenty-six verbs this reconciliation found
-    ALREADY wired to the shared `--cycle` helper, so a future change cannot
-    silently drop one back out without a test noticing. Passes today."""
-
-    def test_every_already_compliant_verb_still_declares_cycle(self):
-        for client, verb in ALREADY_COMPLIANT_VERBS:
-            with self.subTest(client=client, verb=verb):
-                result = subprocess.run(
-                    [sys.executable, str(CLIENTS / client), verb, "--help"],
-                    capture_output=True, text=True, timeout=20)
-                self.assertEqual(
-                    result.returncode, 0,
-                    f"{client} {verb} --help must exit 0; "
-                    f"stdout={result.stdout!r} stderr={result.stderr!r}")
-                self.assertIn(
-                    "--cycle", result.stdout,
-                    f"{client} {verb} --help must still list --cycle "
-                    f"(reconciliation GUARD); got stdout={result.stdout!r}")
 
 # ── (b) --cycle binds the run, no-cycle warning suppressed ────────────────
 

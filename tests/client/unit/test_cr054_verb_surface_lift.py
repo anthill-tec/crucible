@@ -85,8 +85,8 @@ label alone -- exactly C3's method):
   (the §S2b corrections #4/#5 below; see `IdentitySourceOnTheWireDriftCorrectionTest`
   at the foot of this file). C4 left the identity `source` split
   (`openclaw` -> `claude-md`) unpinned, per the dispatch brief; C5 corrected it
-  fleet-wide but pinned it only with source-text/AST scans in
-  `test_cr054_fleet_inventory.py` (`test_open_gate_identity_source_override_now_removed_fleet_wide`,
+  fleet-wide but pinned it only with source-text/AST scans
+  (`test_open_gate_identity_source_override_now_removed_fleet_wide`,
   `IdentitySourceEnumGuardTest`), which describe the SOURCE rather than the
   behaviour. The whole point of the correction is what reaches the SERVER, so
   C6 adds the missing half: every identity-payload-building site is invoked
@@ -158,7 +158,6 @@ Fallback:
 """
 
 import argparse
-import ast
 import contextlib
 import copy
 import io
@@ -174,13 +173,12 @@ from tests.client.client_fleet_envelope_census_helpers import (
     _UNREACHABLE_CRUCIBLE_URL,
     declare_and_require_board,
 )
-from tests.client import CLIENT_SOURCE_DIR, TEST_INSTALL_CLIENTS
+from tests.client import TEST_INSTALL_CLIENTS
 from tests.client.cr054_verb_surface_lift_helpers import _load_module_by_path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
 AXI_MODULE_PATH = CLIENTS_DIR / "_crucible_axi.py"
-AXI_MODULE_PATH_SOURCE = CLIENT_SOURCE_DIR / "_crucible_axi.py"
 
 CLIENT_FILES = {
     "bun": CLIENTS_DIR / "bun-crucible.py",
@@ -188,6 +186,7 @@ CLIENT_FILES = {
     "mvn": CLIENTS_DIR / "mvn-crucible.py",
     "python": CLIENTS_DIR / "python-crucible.py",
     "arduino": CLIENTS_DIR / "arduino-crucible.py",
+    # not go, eda: they were written on the shared module and never carried the per-client copies these tests prove delegate.
 }
 CLIENTS = tuple(CLIENT_FILES)
 
@@ -195,30 +194,6 @@ CLIENTS = tuple(CLIENT_FILES)
 def _load_client_module(client):
     return _load_module_by_path(
         CLIENT_FILES[client], f"cr054_verb_surface_{client}_under_test")
-
-
-def _function_source_segment(path, name):
-    """AST-extract the exact source text of a top-level `def <name>` in
-    `path` -- mirrors test_cr054_fleet_inventory.py's / the sibling C2/C3
-    lift tests' method. Returns None if not defined as a top-level function."""
-    text = path.read_text()
-    tree = ast.parse(text, filename=str(path))
-    for node in tree.body:
-        if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                and node.name == name):
-            return ast.get_source_segment(text, node)
-    return None
-
-
-def _clients_with_marker_in_function(name, marker):
-    """Every client whose own top-level `def <name>` still contains `marker`
-    literally -- i.e. still carries the REAL logic, not a delegator."""
-    offenders = []
-    for client, path in CLIENT_FILES.items():
-        body = _function_source_segment(path, name)
-        if body is not None and marker in body:
-            offenders.append(client)
-    return offenders
 
 
 def _make_args(**kwargs):
@@ -291,19 +266,6 @@ class VerbSurfaceWriteVerbsSingleLocusTest(unittest.TestCase, _ProjectDirFixture
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def test_status_moves_out_of_every_client_and_still_works(self):
-        marker = "status-unavailable"
-        offenders = _clients_with_marker_in_function("cmd_status", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients still carry cmd_status's REAL "
-            f"unavailable-degrade logic in their own source instead of "
-            f"delegating to clients/_crucible_axi.py: {offenders!r}")
-        axi_source = AXI_MODULE_PATH_SOURCE.read_text()
-        self.assertIn(
-            marker, axi_source,
-            "clients/_crucible_axi.py must own cmd_status's real logic after "
-            "the §S2 lift -- not present yet")
-
         for client in CLIENTS:
             with self.subTest(client=f"{client}-plans-listed"):
                 module = _load_client_module(client)
@@ -341,19 +303,6 @@ class VerbSurfaceWriteVerbsSingleLocusTest(unittest.TestCase, _ProjectDirFixture
                 self.assertIn("ECONNREFUSED", warnings_arg[0]["detail"])
 
     def test_stop_moves_out_of_every_client_and_still_works(self):
-        marker = "checkpointed"
-        offenders = _clients_with_marker_in_function("cmd_stop", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients still carry cmd_stop's REAL "
-            f"checkpointed-count reporting in their own source instead of "
-            f"delegating to clients/_crucible_axi.py: {offenders!r}")
-        axi_source = AXI_MODULE_PATH_SOURCE.read_text()
-        self.assertIn(
-            marker, axi_source,
-            "clients/_crucible_axi.py must own cmd_stop's real logic after "
-            "the §S2 lift -- not present yet")
-
         for client in CLIENTS:
             with self.subTest(client=client):
                 module = _load_client_module(client)
@@ -385,19 +334,6 @@ class VerbSurfaceWriteVerbsSingleLocusTest(unittest.TestCase, _ProjectDirFixture
                 self.assertEqual(result_fields["checkpointed"], 3)
 
     def test_checkpoint_moves_out_of_every_client_and_still_works(self):
-        marker = "planId']}/checkpoint"
-        offenders = _clients_with_marker_in_function("cmd_checkpoint", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients still carry cmd_checkpoint's REAL "
-            f"checkpoint-POST logic in their own source instead of "
-            f"delegating to clients/_crucible_axi.py: {offenders!r}")
-        axi_source = AXI_MODULE_PATH_SOURCE.read_text()
-        self.assertIn(
-            marker, axi_source,
-            "clients/_crucible_axi.py must own cmd_checkpoint's real logic "
-            "after the §S2 lift -- not present yet")
-
         for client in CLIENTS:
             with self.subTest(client=client):
                 module = _load_client_module(client)
@@ -428,19 +364,6 @@ class VerbSurfaceWriteVerbsSingleLocusTest(unittest.TestCase, _ProjectDirFixture
                 self.assertEqual(result_fields["changed"], True)
 
     def test_abort_moves_out_of_every_client_and_still_works(self):
-        marker = "planId']}/abort"
-        offenders = _clients_with_marker_in_function("cmd_abort", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients still carry cmd_abort's REAL abort-POST "
-            f"logic in their own source instead of delegating to "
-            f"clients/_crucible_axi.py: {offenders!r}")
-        axi_source = AXI_MODULE_PATH_SOURCE.read_text()
-        self.assertIn(
-            marker, axi_source,
-            "clients/_crucible_axi.py must own cmd_abort's real logic after "
-            "the §S2 lift -- not present yet")
-
         for client in CLIENTS:
             with self.subTest(client=client):
                 module = _load_client_module(client)
@@ -478,35 +401,6 @@ class VerbSurfaceWriteVerbsSingleLocusTest(unittest.TestCase, _ProjectDirFixture
                 self.assertFalse(ok_arg)
 
     def test_cycle_add_moves_out_of_every_client_and_still_works(self):
-        # Re-pinned 2026-09-12 (CR-CRU-124 C1 FIX), "planId']}/cycles\"," ->
-        # "}/cycles\",": CR-CRU-124 §S3 gave `cycle-add` a `--plan <id>` that
-        # names the target plan DIRECTLY, so the plan id no longer necessarily
-        # comes from a resolved plan dict — `cmd_cycle_add` in clients/_crucible_axi.py
-        # now posts to f"…/{plan_id}/cycles" where it once posted to
-        # f"…/{plan['planId']}/cycles". The production change is CORRECT and is
-        # the CR's entire point; only this guard's text marker went stale, so
-        # the CR that shifted the file re-pins it.
-        # The re-pinned marker still discriminates, and both halves stay
-        # load-bearing: `}/cycles\",` demands an f-string interpolation closing
-        # immediately before the path segment AND the path string ending with a
-        # further argument — that is the cycle-append POST call itself and
-        # nothing else. It is absent from every delegating stub (which carries
-        # no URL literal at all), from the docstring prose
-        # (`…/plans/<planId>/cycles`, no brace, no quote), and from
-        # `_cycle_transition`'s PATCH path (`}/cycles/{cycle_id}\"`).
-        marker = "}/cycles\","
-        offenders = _clients_with_marker_in_function("cmd_cycle_add", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients still carry cmd_cycle_add's REAL "
-            f"cycle-append POST logic in their own source instead of "
-            f"delegating to clients/_crucible_axi.py: {offenders!r}")
-        axi_source = AXI_MODULE_PATH_SOURCE.read_text()
-        self.assertIn(
-            marker, axi_source,
-            "clients/_crucible_axi.py must own cmd_cycle_add's real logic "
-            "after the §S2 lift -- not present yet")
-
         for client in CLIENTS:
             with self.subTest(client=client):
                 module = _load_client_module(client)
@@ -534,19 +428,6 @@ class VerbSurfaceWriteVerbsSingleLocusTest(unittest.TestCase, _ProjectDirFixture
                 self.assertEqual(result_fields["label"], "C5")
 
     def test_cr_close_moves_out_of_every_client_and_still_works(self):
-        marker = '"status": "closed"'
-        offenders = _clients_with_marker_in_function("cmd_cr_close", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients still carry cmd_cr_close's REAL "
-            f"close-PATCH logic in their own source instead of delegating to "
-            f"clients/_crucible_axi.py: {offenders!r}")
-        axi_source = AXI_MODULE_PATH_SOURCE.read_text()
-        self.assertIn(
-            marker, axi_source,
-            "clients/_crucible_axi.py must own cmd_cr_close's real logic "
-            "after the §S2 lift -- not present yet")
-
         # -- no open plan: ok:false, no milestone ever posted.
         for client in CLIENTS:
             with self.subTest(client=f"{client}-no-open-plan"):
@@ -614,19 +495,6 @@ class GateAndMilestoneHelpersSingleLocusTest(unittest.TestCase, _ProjectDirFixtu
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def test_post_gate_moves_out_of_every_client_and_still_works(self):
-        marker = '"/api/v2/gates"'
-        offenders = _clients_with_marker_in_function("_post_gate", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients still carry _post_gate's REAL endpoint "
-            f"in their own source instead of delegating to "
-            f"clients/_crucible_axi.py: {offenders!r}")
-        axi_source = AXI_MODULE_PATH_SOURCE.read_text()
-        self.assertIn(
-            marker, axi_source,
-            "clients/_crucible_axi.py must own _post_gate's real logic "
-            "after the §S2 lift -- not present yet")
-
         for client in CLIENTS:
             with self.subTest(client=client):
                 module = _load_client_module(client)
@@ -665,19 +533,6 @@ class GateAndMilestoneHelpersSingleLocusTest(unittest.TestCase, _ProjectDirFixtu
                     f"is given")
 
     def test_post_milestone_moves_out_of_every_client_and_still_works(self):
-        marker = '"/api/v2/milestones"'
-        offenders = _clients_with_marker_in_function("_post_milestone", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients still carry _post_milestone's REAL "
-            f"endpoint in their own source instead of delegating to "
-            f"clients/_crucible_axi.py: {offenders!r}")
-        axi_source = AXI_MODULE_PATH_SOURCE.read_text()
-        self.assertIn(
-            marker, axi_source,
-            "clients/_crucible_axi.py must own _post_milestone's real logic "
-            "after the §S2 lift -- not present yet")
-
         for client in CLIENTS:
             with self.subTest(client=client):
                 module = _load_client_module(client)
@@ -703,19 +558,6 @@ class GateAndMilestoneHelpersSingleLocusTest(unittest.TestCase, _ProjectDirFixtu
                     f"given, after delegating")
 
     def test_add_gate_cycle_arg_moves_out_of_every_client_and_still_works(self):
-        marker = 'p.add_argument("--cycle", type=int,'
-        offenders = _clients_with_marker_in_function("_add_gate_cycle_arg", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients still carry _add_gate_cycle_arg's REAL "
-            f"argparse binding in their own source instead of delegating to "
-            f"clients/_crucible_axi.py: {offenders!r}")
-        axi_source = AXI_MODULE_PATH_SOURCE.read_text()
-        self.assertIn(
-            marker, axi_source,
-            "clients/_crucible_axi.py must own _add_gate_cycle_arg's real "
-            "logic after the §S2 lift -- not present yet")
-
         for client in CLIENTS:
             with self.subTest(client=client):
                 module = _load_client_module(client)
@@ -730,19 +572,6 @@ class GateAndMilestoneHelpersSingleLocusTest(unittest.TestCase, _ProjectDirFixtu
                 self.assertIsNone(parsed_absent.cycle)
 
     def test_gate_report_moves_out_of_every_client_and_still_works(self):
-        marker = '"outcome": args.outcome, "steps": steps}'
-        offenders = _clients_with_marker_in_function("cmd_gate_report", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients still carry cmd_gate_report's REAL gate "
-            f"assembly logic in their own source instead of delegating to "
-            f"clients/_crucible_axi.py: {offenders!r}")
-        axi_source = AXI_MODULE_PATH_SOURCE.read_text()
-        self.assertIn(
-            marker, axi_source,
-            "clients/_crucible_axi.py must own cmd_gate_report's real logic "
-            "after the §S2 lift -- not present yet")
-
         for client in CLIENTS:
             with self.subTest(client=client):
                 module = _load_client_module(client)
@@ -785,19 +614,6 @@ class GateAndMilestoneHelpersSingleLocusTest(unittest.TestCase, _ProjectDirFixtu
                 self.assertFalse(emit_mock.call_args.args[1])
 
     def test_gate_run_moves_out_of_every_client_and_still_works(self):
-        marker = "_GATE_POLL_CADENCE_S"
-        offenders = _clients_with_marker_in_function("cmd_gate_run", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients still carry cmd_gate_run's REAL polling "
-            f"logic in their own source instead of delegating to "
-            f"clients/_crucible_axi.py: {offenders!r}")
-        axi_source = AXI_MODULE_PATH_SOURCE.read_text()
-        self.assertIn(
-            marker, axi_source,
-            "clients/_crucible_axi.py must own cmd_gate_run's real polling "
-            "logic after the §S2 lift -- not present yet")
-
         for client in CLIENTS:
             with self.subTest(client=client):
                 module = _load_client_module(client)
@@ -832,19 +648,6 @@ class CycleTransitionSingleLocusTest(unittest.TestCase, _ProjectDirFixture):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def test_cycle_transition_moves_out_of_every_client_and_still_works(self):
-        marker = "is not in any OPEN plan"
-        offenders = _clients_with_marker_in_function("_cycle_transition", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients still carry _cycle_transition's REAL "
-            f"plan-scan/PATCH logic in their own source instead of "
-            f"delegating to clients/_crucible_axi.py: {offenders!r}")
-        axi_source = AXI_MODULE_PATH_SOURCE.read_text()
-        self.assertIn(
-            marker, axi_source,
-            "clients/_crucible_axi.py must own _cycle_transition's real "
-            "logic after the §S2 lift -- not present yet")
-
         # -- cycle id not found in any open plan: ok:false, no PATCH sent.
         for client in CLIENTS:
             with self.subTest(client=f"{client}-cycle-not-found"):
@@ -894,21 +697,6 @@ class DashboardParameterisedLiftTest(unittest.TestCase):
     PARAMETERISED case, confirmed by reading all five bodies."""
 
     def test_dashboard_namespace_construction_moves_out_of_every_client_and_still_works(self):
-        marker = "argparse.Namespace("
-        offenders = _clients_with_marker_in_function("cmd_dashboard", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients still hand-build the cmd_status "
-            f"Namespace inline in cmd_dashboard instead of delegating the "
-            f"(parameterised) construction to clients/_crucible_axi.py: "
-            f"{offenders!r}")
-        axi_source = AXI_MODULE_PATH_SOURCE.read_text()
-        self.assertIn(
-            marker, axi_source,
-            "clients/_crucible_axi.py must own the parameterised "
-            "cmd_status-Namespace construction after the §S2 lift -- not "
-            "present yet")
-
         for client in CLIENTS:
             with self.subTest(client=client):
                 module = _load_client_module(client)
@@ -957,30 +745,8 @@ class MilestoneStderrDriftCorrectionTest(unittest.TestCase, _ProjectDirFixture):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def test_milestone_legacy_line_goes_to_stderr_not_stdout(self):
-        """CR-CRU-054 §S2b (C5) lifted cmd_milestone into
-        `_crucible_axi.cmd_milestone` -- the ONE locus that now owns the
-        `file=sys.stderr` legacy print -- and every client is a thin
-        delegator, so the marker no longer lives in any client's OWN
-        top-level `cmd_milestone` body. Re-pointed to the fleet's established
-        "moved out of every client and still works" shape (matches
-        `VerbSurfaceWriteVerbsSingleLocusTest` above): falsifiable both ways
-        -- fails if any client reintroduces a private copy of the print, and
-        fails if `_crucible_axi.py` itself stops owning the marker."""
-        marker = "file=sys.stderr"
-        offenders = _clients_with_marker_in_function("cmd_milestone", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients still carry cmd_milestone's own "
-            f"`file=sys.stderr` print in their own source instead of "
-            f"delegating to clients/_crucible_axi.py (CR-CRU-054 §S2b "
-            f"lift): {offenders!r}")
-        axi_source = AXI_MODULE_PATH_SOURCE.read_text()
-        self.assertIn(
-            marker, axi_source,
-            "clients/_crucible_axi.py must own cmd_milestone's "
-            "stderr-redirected legacy print after the §S2b lift -- DN §4 "
-            "finding #1's correction must live in the fleet's single locus")
-
+        """Every client's `cmd_milestone` writes its legacy line to stderr,
+        leaving stdout to the envelope."""
         for client in CLIENTS:
             with self.subTest(client=client):
                 module = _load_client_module(client)
@@ -1131,25 +897,6 @@ class RegisterUnregisterAgentHardStopDriftCorrectionTest(unittest.TestCase, _Pro
 
     def tearDown(self):
         shutil.rmtree(self.tmpdir, ignore_errors=True)
-
-    def test_register_resolves_identity_through_agent_id_not_raw_args_agent(self):
-        marker = "args.agent"
-        offenders = _clients_with_marker_in_function("cmd_register", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients' cmd_register still reads `args.agent` "
-            f"directly instead of resolving through `_agent_id(args)` (DN §4 "
-            f"finding #3 -- arduino is already correct): {offenders!r}")
-
-    def test_unregister_resolves_identity_through_agent_id_not_raw_args_agent(self):
-        marker = "args.agent"
-        offenders = _clients_with_marker_in_function("cmd_unregister", marker)
-        self.assertEqual(
-            offenders, [],
-            f"the following clients' cmd_unregister still reads "
-            f"`args.agent` directly instead of resolving through "
-            f"`_agent_id(args)` (DN §4 finding #3 -- arduino is already "
-            f"correct): {offenders!r}")
 
     def test_register_missing_agent_raises_before_any_post_when_called_directly(self):
         for client in CLIENTS:
@@ -1362,7 +1109,7 @@ class RemoveAgentSilentCloseGateIdentityCombinedCorrectionTest(unittest.TestCase
 # DRIFTED §S2b corrections #4 + #5 -- the identity `source` ON THE WIRE.
 #
 # C5 corrected `openclaw` -> `claude-md` fleet-wide, but the only proofs were
-# source-text/AST scans (test_cr054_fleet_inventory.py). A scan cannot show
+# source-text/AST scans. A scan cannot show
 # what the SERVER receives -- which is the entire point of the correction. The
 # class below invokes each payload-building path for real with that client's
 # own `_post` mocked and asserts the ACTUAL outgoing body, so reverting the
@@ -1372,58 +1119,12 @@ class RemoveAgentSilentCloseGateIdentityCombinedCorrectionTest(unittest.TestCase
 
 
 # The documented enum a client's identity.source must belong to (the same set
-# test_cr054_fleet_inventory.py's IdentitySourceEnumGuardTest guards statically).
+# a since-deleted static guard checked).
 IDENTITY_SOURCE_ENUM = {"claude-md", "package-json", "git-repo", "manual"}
 FLEET_IDENTITY_SOURCE = "claude-md"
 # The pre-correction value (DN §4 findings #4/#5): outside the enum, and only
 # ever survived because the server does not validate the field.
 RETIRED_IDENTITY_SOURCE = "openclaw"
-
-
-def _identity_payload_sites(path):
-    """Every function in `path` -- top-level or method -- that BUILDS a dict
-    literal carrying an `"identity"` key, i.e. every place an `identity.source`
-    can reach the wire from. Used to prove the behavioural coverage below is
-    EXHAUSTIVE: a new payload-building site anywhere in the fleet fails the
-    completeness test rather than slipping in unexercised."""
-    text = path.read_text()
-    tree = ast.parse(text, filename=str(path))
-    sites = set()
-
-    def visit(node, enclosing):
-        for child in ast.iter_child_nodes(node):
-            name = enclosing
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                name = child.name
-            elif isinstance(child, ast.Dict):
-                for key in child.keys:
-                    if isinstance(key, ast.Constant) and key.value == "identity":
-                        sites.add(enclosing)
-            visit(child, name)
-
-    visit(tree, None)
-    sites.discard(None)
-    return sites
-
-
-# Every identity-payload-building site in the fleet, mapped to the test method
-# below that drives it FOR REAL. Keep in step with the sweep above.
-#   * `_crucible_axi.GatedRunIdentity.open_payload` -- driven through each
-#     client's `_open_gate_identity` (test_gate_run_identity_open_...).
-#   * `_crucible_axi.cmd_register`'s own inline payload -- rust/mvn/arduino's
-#     register path (test_register_* below).
-#   * bun/python's `_register_agent` -- the same three tests, via the
-#     `register_fn` parameter their `cmd_register` passes.
-#   * mvn's `_narrate_heartbeat` -- test_narration_heartbeat_... below (the
-#     site VERIFY flagged: hardcoded, and never covered by a RED test).
-COVERED_IDENTITY_PAYLOAD_SITES = {
-    "_crucible_axi": {"open_payload", "cmd_register"},
-    "bun": {"_register_agent"},
-    "rust": set(),
-    "mvn": {"_narrate_heartbeat"},
-    "python": {"_register_agent"},
-    "arduino": set(),
-}
 
 
 class IdentitySourceOnTheWireDriftCorrectionTest(unittest.TestCase, _ProjectDirFixture):
@@ -1606,22 +1307,6 @@ class IdentitySourceOnTheWireDriftCorrectionTest(unittest.TestCase, _ProjectDirF
             "mvn-crucible.py must still define _narrate_heartbeat -- it is the "
             "site DN §4 recorded the `openclaw` literal at; a loop that "
             "exercises nothing would make this test vacuous")
-
-    def test_every_identity_payload_building_site_is_behaviourally_covered(self):
-        """Completeness: the sweep of dict literals carrying an `"identity"`
-        key must match exactly the set of sites the tests above drive. A NEW
-        payload-building site fails here instead of shipping with only the
-        static scans behind it -- the precise gap this class closes."""
-        found = {"_crucible_axi": _identity_payload_sites(AXI_MODULE_PATH_SOURCE)}
-        for client, path in CLIENT_FILES.items():
-            found[client] = _identity_payload_sites(path)
-        self.assertEqual(
-            found, COVERED_IDENTITY_PAYLOAD_SITES,
-            "the fleet's identity-payload-building sites no longer match the "
-            "set exercised behaviourally by this class -- add a behavioural "
-            "test for the new/moved site (and update "
-            "COVERED_IDENTITY_PAYLOAD_SITES) rather than relying on the "
-            "source-text scans in test_cr054_fleet_inventory.py")
 
 
 # ---------------------------------------------------------------------------

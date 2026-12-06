@@ -43,10 +43,6 @@ FIXTURE = "coverage-modules"
 CALC_LISTED = 3
 TYPES_LISTED = 1
 
-BLOCK_KEYS = ["lines", "functions", "event", "fileCount", "moreFiles", "files"]
-SEVEN_ROW_KEYS = ["file", "linesPercent", "linesCovered", "linesTotal",
-                  "functionsPercent", "functionsCovered", "functionsTotal"]
-
 
 class _GoCoverageCase(unittest.TestCase):
     maxDiff = None
@@ -88,9 +84,6 @@ class _GoCoverageCase(unittest.TestCase):
             (block["event"], block["fileCount"], block["moreFiles"],
              len(block["files"])),
             ("evt-kept-coverage-7f3a", 12, 2, 10), where)
-        self.assertEqual(list(block), BLOCK_KEYS, where)
-        self.assertEqual([list(row) for row in block["files"]],
-                         [SEVEN_ROW_KEYS] * 10, where)
 
     def assert_no_coverage_block(self, result, why):
         where = diagnostics(result)

@@ -35,7 +35,9 @@ Subcommands:
   check                 `tsc --noEmit` typecheck gate over the package; ingest any errors to
                         /api/v2/runs/compile. (Most TS RED failures are runtime, but a type
                         error should still surface.)
-  pre-merge-gate        ORCHESTRATOR gate: fail-fast `check` (tsc) → `regression --coverage`.
+  pre-merge-gate        ORCHESTRATOR gate: fail-fast `check` (tsc) → lint → unit-check →
+                        `regression --coverage`, plus each of the declared suites
+                        it does not run, as a run of its own.
   plan-file             File a cycle plan: --cr, --title, one --cycle "<label>" per cycle →
                         POST /api/v2/projects/<key>/plans. Prints the assigned NUMERIC
                         cycle ids on stdout (never guess ids — the plan-7 incident).
@@ -264,9 +266,13 @@ def _post(path, payload):
     return _request("POST", path, payload)
 
 
-def _get(path, timeout=10):
+def _get(path, timeout=None):
     # §S1 — the read path (status/plans) is bounded by a SHORT hook-safe timeout
     # so an unreachable/slow server can't hang a session-start hook forever.
+    # The bound is the `read_timeout_seconds` setting, read at each call; an
+    # explicit `timeout` wins.
+    if timeout is None:
+        timeout = _axi().SETTINGS.read_timeout_seconds
     return _request("GET", path, timeout=timeout)
 
 
@@ -1005,7 +1011,8 @@ def _file_reports(project_dir, agent_id, *, codec, report_paths, raw=None,
 def _ingest_compile(project_dir, agent_id, errors_text, run_id=None, release=None,
                     cycle_id=None, framework=None):
     """File `errors_text` to /api/v2/runs/compile, closing `run_id` when
-    given; a test run's compile close states its `framework`, `check` none."""
+    given; a test run's compile close states its `framework`, `check` none.
+    Returns the board's answer, `{}` when there was none."""
     payload = {
         "projectKey": _project_key(project_dir),
         "format": "typescript",
@@ -1028,7 +1035,7 @@ def _ingest_compile(project_dir, agent_id, errors_text, run_id=None, release=Non
     print(f"ingest compile (typescript): ok={resp.get('ok')}"
           + (f" error={resp['error']}" if resp.get("error") else ""),
           file=sys.stderr)
-    return 0 if resp.get("ok") else 1
+    return resp or {}
 
 
 # ── CR-CRU-017 §S4 — the RUN LIFECYCLE bracket around a wrapped run ─────────
@@ -1127,6 +1134,24 @@ def _emit_run_abandoned(verb, project_dir, agent_id, run_id, abandoned,
                                      run_id, abandoned, warnings, post_fn=_post)
 
 
+def _leaked_run_exit(verb, result, project_dir, agent_id, run_id, *, tier,
+                     release, framework, warnings, no_report, name=None,
+                     script=None):
+    """The exit of a run whose runner wrote no report this client can file:
+    when its hermetic run caught a tripwire hit, the run is filed with its
+    leaks through the shared `emit_leaked_run` and its envelope written, so
+    the leak is never lost. None when it caught none (nothing is sent)."""
+    return _axi().emit_leaked_run(
+        result, post_fn=_post, stack=_STACK,
+        project_key=_project_key(project_dir),
+        agent_id=agent_id, run_id=run_id, tier=tier, context=_run_context(),
+        release=release, framework=framework, warnings=warnings,
+        no_report=no_report,
+        emit_ingest=lambda resp, found: _emit_ingest_axi(
+            verb, resp, project_dir, agent_id, warnings=found, run_id=run_id,
+            name=name, script=script, ok=False))
+
+
 def _emit_filter_ran_nothing(project_dir, agent_id, run_id, pattern,
                              warnings=(), script=None):
     """The exit of a `test --name` run in which nothing passed and nothing
@@ -1208,6 +1233,17 @@ def _marked_test_script(package_dir):
     return script, targets[script].get("framework"), None
 
 
+def _hermetic_bun_cmd(cmd, *, is_bun_test=False):
+    """Prevent bun from auto-loading the working tree's `.env` during a
+    hermetic run so operator registry variables are not re-injected."""
+    if not cmd:
+        return cmd
+    out = [cmd[0], "--no-env-file", *cmd[1:]]
+    if is_bun_test and len(cmd) >= 2 and cmd[1] == "run":
+        out.append("--no-env-file")
+    return out
+
+
 def cmd_test(args, tier=None):
     """Targeted/whole-suite `bun test` → junit → ingest.
 
@@ -1265,6 +1301,8 @@ def cmd_test(args, tier=None):
     # only be opened once the identity heartbeat above has landed.
     run_id, run_warnings, preflight_warnings = None, [], []
     cmd = _bun_test_cmd(bun, tests, junit_path, False, None, name=name)
+    if getattr(args, "hermetic", False):
+        cmd = _hermetic_bun_cmd(cmd, is_bun_test=True)
     env = os.environ.copy()
     print(f"[crucible] running: {' '.join(cmd)}  (cwd={package_dir})", file=sys.stderr)
     # Capture output whenever an ingest may be needed: bun's JUnit reporter
@@ -1325,9 +1363,12 @@ def cmd_test(args, tier=None):
         try:
             with _axi().ChildRunTiming() as timing, _abandon_trap(run_id), \
                     _run_scoped_tmpdir(env) as run_env, \
+                    _axi().hermetic_wrap(cmd, run_env,
+                                         enabled=bool(getattr(args, "hermetic", False)),
+                                         project_dir=project_dir) as wrapped, \
                     _console_observer(relay, reports_dir, narrator) as observer:
-                result = _run_logged(cmd, package_dir, run_env, log_path,
-                                     observer)
+                result = _run_logged(wrapped.cmd, package_dir, wrapped.env,
+                                     log_path, observer)
         except _axi().RunAbandoned as abandoned:
             # What the runner wrote before the signal reaches the board
             # before the run is aborted.
@@ -1352,15 +1393,17 @@ def cmd_test(args, tier=None):
             # The client decides two things locally, from the runner's exit
             # and two counts over its JUnit report; everything else is the
             # board's.
-            if _axi().ran_nothing(result.returncode,
-                                  _axi().junit_testcase_count([junit_path])):
+            # A run that caught a tripwire hit is filed whatever it ran.
+            leaked = bool(_axi().pending_hermetic_run_leaks())
+            if not leaked and _axi().ran_nothing(
+                    result.returncode, _axi().junit_testcase_count([junit_path])):
                 return _axi().emit_ran_nothing(
                     "test", "junit.xml", result.returncode,
                     getattr(result, "stdout", None) or "", run_id,
                     run_warnings, post_fn=_post,
                     project_key=_project_key(project_dir),
                     agent_id=args.agent)
-            if (name is not None
+            if (not leaked and name is not None
                     and _axi().junit_non_skipped_count([junit_path]) == 0):
                 return _emit_filter_ran_nothing(project_dir, args.agent, run_id,
                                                 name, run_warnings)
@@ -1381,26 +1424,38 @@ def cmd_test(args, tier=None):
             # The exit carries the runner's verdict and the filed run's, and
             # a refused ingest is never green.
             return _axi().verb_exit(runner_exit, resp)
+        tail = (getattr(result, "stdout", None) or "")[-4000:]
+        # A hermetic run that caught a tripwire hit is filed with its leaks.
+        leaked_exit = _leaked_run_exit(
+            "test", result, project_dir, args.agent, run_id, tier=tier,
+            release=release, framework=DEFAULT_FRAMEWORK,
+            warnings=run_warnings,
+            no_report=_axi().no_report_warning("test", "junit.xml",
+                                               result.returncode, tail),
+            name=name)
+        if leaked_exit is not None:
+            return leaked_exit
         # No XML → a hard collection/compile failure. Ingest as a FAILING compile:
         # one synthetic tsc-format diagnostic (so errorCount=1 and the card reads
         # red — never a misleading clean '0 errors') + the captured output as raw.
-        tail = (getattr(result, "stdout", None) or "")[-4000:]
         synthetic = ("bun-test(1,1): error TS0000: "
                      "bun test produced no JUnit XML (collection/compile failure)")
-        rc = _ingest_compile(project_dir, args.agent,
-                             synthetic + ("\n\n" + tail if tail else ""),
-                             run_id=run_id, release=release,
-                             framework=DEFAULT_FRAMEWORK)
+        resp = _ingest_compile(project_dir, args.agent,
+                               synthetic + ("\n\n" + tail if tail else ""),
+                               run_id=run_id, release=release,
+                               framework=DEFAULT_FRAMEWORK)
         # CR-CRU-064 §S3 — the synthetic TS0000 ingest above is UNCHANGED
-        # (errorCount=1, red card); the envelope is additive. A runner that
-        # exited non-zero exits non-zero whatever the compile ingest answered.
+        # (errorCount=1, red card); the envelope is additive and states the
+        # cycle the board answered it with. A runner that exited non-zero
+        # exits non-zero whatever the compile ingest answered.
         _emit_axi("test", False,
                   {"help": _axi().no_report_help("test", "junit.xml")},
-                  _axi_context(project_dir, agent_id=args.agent),
+                  _axi_context(project_dir, agent_id=args.agent,
+                               cycle_id=_axi().echoed_cycle_id(resp)),
                   run_warnings + [_axi().no_report_warning("test", "junit.xml",
                                                            result.returncode, tail)],
                   "[crucible] ERROR: no JUnit XML produced — ingested as compile")
-        return _axi().verb_exit(runner_exit, {"ok": rc == 0})
+        return _axi().verb_exit(runner_exit, {"ok": bool(resp.get("ok"))})
 
 
 def cmd_regression(args, verb="regression", tier: str | None = "regression",
@@ -1559,9 +1614,15 @@ def cmd_regression(args, verb="regression", tier: str | None = "regression",
             run_warnings = preflight_warnings + run_warnings
         try:
             with _abandon_trap(run_id), _run_scoped_tmpdir(env) as run_env, \
+                    _axi().hermetic_wrap(
+                        _hermetic_bun_cmd(cmd, is_bun_test=(framework == DEFAULT_FRAMEWORK))
+                        if getattr(args, "hermetic", False) else cmd,
+                        run_env,
+                        enabled=bool(getattr(args, "hermetic", False)),
+                        project_dir=project_dir) as wrapped, \
                     _console_observer(relay, reports_dir, narrator) as observer:
-                result = _run_logged(cmd, package_dir, run_env, log_path,
-                                     observer)
+                result = _run_logged(wrapped.cmd, package_dir, wrapped.env,
+                                     log_path, observer)
         except _axi().RunAbandoned as abandoned:
             _finish_console_relay(relay, _INTERRUPTED_FINISH_SECONDS)
             return _emit_run_abandoned(verb, project_dir, args.agent,
@@ -1583,6 +1644,17 @@ def cmd_regression(args, verb="regression", tier: str | None = "regression",
         # The report this run ingests is the JUnit XML it wrote.
         ingest_path = junit_path
         ingest_name = os.path.basename(ingest_path)
+        # A run that caught a tripwire hit is filed whatever it wrote.
+        leaked = bool(_axi().pending_hermetic_run_leaks())
+        if leaked and not os.path.exists(ingest_path):
+            _axi().close_narration(narrator)
+            return _leaked_run_exit(
+                verb, result, project_dir, args.agent, run_id, tier=tier,
+                release=release, framework=framework, warnings=run_warnings,
+                no_report=_axi().no_report_warning(
+                    verb, ingest_name, result.returncode,
+                    getattr(result, "stdout", None) or ""),
+                name=name, script=named_script)
         if not os.path.exists(ingest_path):
             print(f"[crucible] ERROR: no {ingest_name} produced — nothing to "
                   f"ingest", file=sys.stderr)
@@ -1624,7 +1696,7 @@ def cmd_regression(args, verb="regression", tier: str | None = "regression",
         # exited non-zero, is a run that never ran: it takes the no-report
         # exit above, never a `total: 0` ingest.
         result_count = _axi().junit_testcase_count([junit_path])
-        if _axi().ran_nothing(result.returncode, result_count):
+        if not leaked and _axi().ran_nothing(result.returncode, result_count):
             return _axi().emit_ran_nothing(
                 verb, ingest_name, result.returncode,
                 getattr(result, "stdout", None) or "", run_id, run_warnings,
@@ -1636,7 +1708,7 @@ def cmd_regression(args, verb="regression", tier: str | None = "regression",
         _axi().close_narration(narrator)
         # A filtered run in which nothing passed and nothing failed ran
         # nothing: it is aborted, exactly as on `test`'s own path.
-        if (name is not None
+        if (not leaked and name is not None
                 and _axi().junit_non_skipped_count([junit_path]) == 0):
             return _emit_filter_ran_nothing(project_dir, args.agent, run_id,
                                             name, run_warnings,
@@ -1784,8 +1856,15 @@ def _stream_target_run(args, verb, tier, script, target, passthrough, name,
                     _project_key(project_dir), agent, run_id, stream_path,
                     codec, _axi()._ingest_body_limit(health))
         try:
-            with _abandon_trap(run_id), _run_scoped_tmpdir(env) as run_env:
-                result = _run_logged(cmd, package_dir, run_env, log_path)
+            with _abandon_trap(run_id), _run_scoped_tmpdir(env) as run_env, \
+                    _axi().hermetic_wrap(
+                        _hermetic_bun_cmd(cmd, is_bun_test=(framework == DEFAULT_FRAMEWORK))
+                        if getattr(args, "hermetic", False) else cmd,
+                        run_env,
+                        enabled=bool(getattr(args, "hermetic", False)),
+                        project_dir=project_dir) as wrapped:
+                result = _run_logged(wrapped.cmd, package_dir, wrapped.env,
+                                     log_path)
         except _axi().RunAbandoned as abandoned:
             _finish_console_relay(relay, _INTERRUPTED_FINISH_SECONDS)
             return _emit_run_abandoned(verb, project_dir, agent, run_id,
@@ -1798,11 +1877,13 @@ def _stream_target_run(args, verb, tier, script, target, passthrough, name,
               file=sys.stderr)
         if not agent:
             return result.returncode
+        # A run that caught a tripwire hit is closed by its stream, which
+        # files the hits, whatever it ran.
         if (name is not None and run_id
+                and not _axi().pending_hermetic_run_leaks()
                 and _axi().stream_counts(stream_path)[3] == 0):
             return _emit_filter_ran_nothing(project_dir, agent, run_id, name,
                                             warnings, script=named_script)
-        context = _axi_context(project_dir, agent_id=agent)
         named = {**({"name": name} if name is not None else {}),
                  **({"script": named_script} if named_script else {})}
         return _axi().close_streamed_run(
@@ -1810,8 +1891,10 @@ def _stream_target_run(args, verb, tier, script, target, passthrough, name,
             stack=_STACK, framework=framework, post_fn=_post,
             project_key=_project_key(project_dir), agent_id=agent, tier=tier,
             context=_run_context(), release=release, warnings=warnings,
-            emit=lambda ok, fields, found, line: _emit_axi(
-                verb, ok, {**fields, **named}, context, found, line),
+            emit=lambda ok, fields, found, line, cycle_id=_AXI_UNSET: _emit_axi(
+                verb, ok, {**fields, **named},
+                _axi_context(project_dir, agent_id=agent, cycle_id=cycle_id),
+                found, line),
             emit_ingest=lambda resp, help_steps, found, ok: _emit_ingest_axi(
                 verb, resp, project_dir, agent, help_steps=help_steps,
                 warnings=found, run_id=run_id, name=name, script=named_script,
@@ -1842,6 +1925,14 @@ def cmd_auto_ingest(args):
     junit_path = _junit_path(reports_dir)
     if not os.path.exists(junit_path):
         print(f"[crucible] no {junit_path} — nothing to ingest", file=sys.stderr)
+        # This verb runs no runner of its own (it ingests a pre-existing
+        # report), so there is no capture to carry: the blank-capture form
+        # is the honest detail, as in the python and arduino twins.
+        _emit_axi("auto-ingest", False,
+                  {"help": _axi().no_report_help("auto-ingest", DEFAULT_JUNIT)},
+                  _axi_context(project_dir, agent_id=args.agent),
+                  [_axi().no_report_warning("auto-ingest", DEFAULT_JUNIT, 1, "")],
+                  f"auto-ingest: ok=False — no {DEFAULT_JUNIT} in {reports_dir}")
         return 1
     # CR-CRU-094 §S3 — this verb offers no `--cycle` at all and its ingest is
     # the furthest of any from the run that produced the report, so an
@@ -1885,7 +1976,8 @@ def cmd_check(args):
     legacy = f"check: ok={state['ok']} exit={state['exit']}"
     _emit_axi("check", state["ok"],
               {"exit": state["exit"], "help": _HELP_STEPS["check"]},
-              _axi_context(project_dir, agent_id=args.agent),
+              _axi_context(project_dir, agent_id=args.agent,
+                           cycle_id=state["cycleId"]),
               preflight_warnings, legacy)
     return 0 if state["ok"] else 1
 
@@ -1894,7 +1986,9 @@ def _check_gate(args, project_dir):
     """The tsc typecheck itself — CR-CRU-058 §S1: this helper NEVER emits, so
     the two envelope-owning verbs that run it (`check` standalone, and
     `pre-merge-gate`'s fail-fast step 0) each put exactly ONE document on
-    stdout. Returns the measured state — `{exit, ok}` — and its caller emits."""
+    stdout. Returns the measured state — `{exit, ok, cycleId}`, `cycleId` the
+    cycle the board answered a filed compile record with (`AXI_UNSET` when
+    nothing was filed) — and its caller emits."""
     package_dir = _resolve_package_dir(args.package_dir, project_dir)
     bun = _resolve_bun(args.bun)
     # Prefer the package's local tsc via `bun x tsc`; falls back to a tsc on PATH.
@@ -1908,12 +2002,14 @@ def _check_gate(args, project_dir):
     print(f"[crucible] tsc exit={result.returncode}", file=sys.stderr)
     out = (result.stdout or "") + (result.stderr or "")
     ok = result.returncode == 0
+    echoed = _AXI_UNSET
     if not ok:
         sys.stderr.write(out)
         if args.agent:
-            _ingest_compile(project_dir, args.agent, out,
-                            cycle_id=getattr(args, "cycle", None))
-    return {"exit": result.returncode, "ok": ok}
+            echoed = _axi().echoed_cycle_id(_ingest_compile(
+                project_dir, args.agent, out,
+                cycle_id=getattr(args, "cycle", None)))
+    return {"exit": result.returncode, "ok": ok, "cycleId": echoed}
 
 
 def cmd_pre_merge_gate(args):
@@ -1924,7 +2020,8 @@ def cmd_pre_merge_gate(args):
     # anything else.
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
-        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)))
+        project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
+        project_dir=lambda: _resolve_project_dir(args.project_dir))
     project_dir = _resolve_project_dir(args.project_dir)
     # A package dir that cannot be run in is refused before the board is asked
     # anything.
@@ -1936,15 +2033,15 @@ def cmd_pre_merge_gate(args):
     # cannot run is refused here too, before anything runs or is posted.
     marked = _gate_marked_script(package_dir)
     # A non-`bun-test` entry the gate cannot enumerate is refused before
-    # anything runs.
+    # anything runs, so the gate records nothing.
     hidden = _off_template_target(args, _TIER_DECLARATION_SURFACE)
     if hidden is not None:
-        return _emit_target_refused(
+        return _axi().refuse_before_suites(_emit_target_refused(
             "pre-merge-gate", project_dir, args.agent,
             f"{TARGETS_DECLARATION}.{hidden} declares a framework other than "
             f"{DEFAULT_FRAMEWORK!r} on a key that is not a `test:` script in "
             f"package.json's `scripts`, so the gate cannot run it; nothing "
-            f"was run")
+            f"was run"))
     # The gate files from its first step on (a failing tsc files a compile
     # result), so an unattributed gate is refused before that step.
     _axi().refuse_unattributed_run(
@@ -1971,7 +2068,8 @@ def cmd_pre_merge_gate(args):
                            "pre-merge-gate",
                            "fix the tsc type error(s) reported on stderr "
                            "(or --skip-check to bypass)")},
-                      _axi_context(project_dir, agent_id=args.agent),
+                      _axi_context(project_dir, agent_id=args.agent,
+                                   cycle_id=state["cycleId"]),
                       [_axi().gate_step_abort_warning(
                           "pre-merge-gate", "tsc typecheck",
                           "the package does not typecheck")],
@@ -1982,6 +2080,11 @@ def cmd_pre_merge_gate(args):
     stopped = _axi().gate_lint_stage(args, project_dir, _ops(), stack=_STACK,
                                      agent_id=args.agent, verb="pre-merge-gate",
                                      run_dir=package_dir)
+    if stopped is None:
+        # The declared unit-check stage follows lint, in lint's directory.
+        stopped = _axi().gate_unit_check_stage(
+            args, project_dir, _ops(), agent_id=args.agent,
+            verb="pre-merge-gate", run_dir=package_dir)
     if stopped is not None:
         return stopped
     # CR-CRU-112 §S1/§S2 — the gate's scope is this stack's whole suite PLUS
@@ -2008,8 +2111,9 @@ def cmd_pre_merge_gate(args):
         whole_suite_alone=lambda: cmd_regression(
             _gate_regression_args(args), verb="pre-merge-gate",
             script=marked, name_unfiled=True),
-        # A suite of another framework runs here, by its own script, filed
-        # under the tier its name names, and measures no coverage.
+        # A suite of another framework, or one a gate scoped by its change
+        # selected, runs here, by its own script, filed under the tier its
+        # name names, and measures no coverage.
         run_suite=lambda suite: cmd_regression(
             argparse.Namespace(**{**vars(_gate_regression_args(args)),
                                   "coverage": False}),
@@ -2061,6 +2165,7 @@ def _gate_regression_args(args):
         # CR-CRU-017 §S4 — the gate's own opt-out decision carries into the
         # regression it runs; the step must never re-decide it.
         no_lifecycle=getattr(args, "no_lifecycle", True),
+        hermetic=bool(getattr(args, "hermetic", False)),
     )
 
 
@@ -2077,7 +2182,8 @@ def _dispatch_gate_suite(args, suite):
     return (_axi().sibling_client_argv(suite.stack, suite.command,
                                        agent=args.agent,
                                        release=getattr(args, "release", None),
-                                       cycle=getattr(args, "cycle", None)),
+                                       cycle=getattr(args, "cycle", None),
+                                       hermetic=bool(getattr(args, "hermetic", False))),
             package_dir)
 
 
@@ -2847,8 +2953,8 @@ _CLI_DESCRIPTION = (
 
 
 def main():
-    p = argparse.ArgumentParser(prog="bun-crucible", description=_CLI_DESCRIPTION,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = _axi().UsageParser(prog="bun-crucible", description=_CLI_DESCRIPTION,
+                           formatter_class=argparse.RawDescriptionHelpFormatter)
     # §S14 — subcommand is OPTIONAL: a bare invocation falls through to the
     # no-arg live dashboard (below), never argparse's required-subcommand error.
     sub = p.add_subparsers(dest="cmd", required=False)
@@ -2935,6 +3041,7 @@ def main():
     _add_project_dir_arg(t)
     _add_log_arg(t)
     _add_no_lifecycle_arg(t)
+    _axi().add_hermetic_arg(t)
     t.set_defaults(func=cmd_test)
 
     # ── CR-CRU-111 §S1 — the SIX tier verbs, from the fleet's own registrar ─
@@ -2948,7 +3055,7 @@ def main():
     tier_verb = _axi().TierVerb
     _axi().add_tier_verbs(
         sub,
-        # pi-lens-ignore: C408 — the keyword form keeps the tier names out of a string-keyed literal, which the tier-mirror guard reads as a copy of the tier vocabulary
+        # pi-lens-ignore: C408 — the keyword form keeps the tier names out of a string-keyed literal, so the shared module holds the one copy of the tier vocabulary
         dict(regression=tier_verb(  # noqa: C408
             cmd_regression,
             "Runs the entry marked `\"test\": true` when one is marked, else "
@@ -2983,25 +3090,26 @@ def main():
     _axi().add_lint_verb(sub, cmd_lint,
                          add_args=(_add_package_dir_arg, _add_project_dir_arg))
 
+    stages, stages_description = _axi().gate_stages_help(
+        check="tsc check", tests=_axi().GATE_TESTS_WHOLE_SUITE,
+        regression="regression WITH coverage",
+        notes="Lint and unit-check run in the package directory, where check "
+              "runs. The whole-suite regression is skipped when every declared "
+              "bun suite runs under a framework of its own and none is marked "
+              "the whole-suite run. --skip-check skips the check stage only, "
+              "never lint.")
     pmg = sub.add_parser("pre-merge-gate",
-                         help="ORCHESTRATOR pre-merge: fail-fast tsc check → lint → "
-                              "regression WITH "
-                              "coverage, measured for a `bun-test` flag whole-suite run "
+                         help=f"ORCHESTRATOR pre-merge: {stages}. Coverage is "
+                              "measured for a `bun-test` flag whole-suite run "
                               "(regression --coverage measures it too); a marked "
                               "whole-suite run of another framework, or any other marked "
                               "run bun's coverage flags do not reach, carries a "
                               "`coverage-not-measured` warning instead.",
-                         description="The gate's stages, in order: fail-fast tsc check → "
-                                     "lint → regression WITH coverage. The lint stage runs "
-                                     "the project's [lint] table in the package directory, "
-                                     "where check runs; with none it is skipped with a "
-                                     "lint-not-declared warning, and a failing lint stops "
-                                     "the gate before the tests. --skip-lint skips the lint "
-                                     "stage; --skip-check skips the check stage only, never "
-                                     "lint.")
+                         description=stages_description)
     pmg.add_argument("--agent", required=True, help="Agent id (typically the orchestrator)")
     pmg.add_argument("--skip-check", action="store_true", help="Bypass the fail-fast tsc check")
     _axi().add_skip_lint_arg(pmg)
+    _axi().add_skip_unit_check_arg(pmg)
     _add_gate_cycle_arg(pmg)
     _add_run_release_arg(pmg)
     _axi().add_gate_suites_arg(pmg)
@@ -3011,6 +3119,7 @@ def main():
     _add_project_dir_arg(pmg)
     _add_log_arg(pmg)
     _add_no_lifecycle_arg(pmg)
+    _axi().add_hermetic_arg(pmg)
     pmg.set_defaults(func=cmd_pre_merge_gate)
 
     pf = sub.add_parser("plan-file",
@@ -3119,13 +3228,7 @@ def main():
 
     # ── CR-CRU-030 §S6 — the plan/status READ verb (alias `plans`, no --agent) ──
     for _name in ("status", "plans"):
-        sv = sub.add_parser(_name,
-                            help="Read the open plans, the work in flight (GET "
-                                 "…/plans?status=open), as a TOON-AXI table + "
-                                 "lastClosedCr (the last CR to close) and filed "
-                                 "(the project's plan count). Read-only; `plans` "
-                                 "is an alias of `status`; --format json writes "
-                                 "one JSON object.")
+        sv = sub.add_parser(_name, help=_axi().STATUS_HELP)
         sv.add_argument("--fields",
                         help="Comma-separated EXTRA columns to add to the minimal "
                              "cr,wave,status,activeCycleId set (§S10), e.g. "
@@ -3135,47 +3238,27 @@ def main():
         sv.set_defaults(func=cmd_status)
 
     # ── CR-CRU-081 §S2 — the landing-record READ verb (no --agent) ──
-    qv = sub.add_parser("queue",
-                        help="Read the registered CR queue (GET …/queue) plus the "
-                             "cr-merged milestone ids as a TOON-AXI table. Read-only; "
-                             "--format json writes one JSON object.")
+    qv = sub.add_parser("queue", help=_axi().QUEUE_HELP)
     _add_project_dir_arg(qv)
     _axi().add_queue_view_args(qv)
     qv.set_defaults(func=cmd_queue)
 
     # §S9 — the closed plans' landing commits READ verb (no --agent)
-    lv = sub.add_parser("landings",
-                        help="The closed plans and the merge commit each recorded — for "
-                             "programs such as the release ceremony (GET "
-                             "…/plans?status=closed). Read-only; --format json "
-                             "writes one JSON object.")
+    lv = sub.add_parser("landings", help=_axi().LANDINGS_HELP)
     _add_project_dir_arg(lv)
     _axi().add_status_format_arg(lv)
     lv.set_defaults(func=cmd_landings)
 
     # §S4 — a project's release history READ verb (no --agent)
-    hv = sub.add_parser("history",
-                        help="A project's releases, their states, waves, gate runs "
-                             "and verification (GET …/history) as a TOON-AXI table; "
-                             "--release <label> lists that release's gate runs. "
-                             "Read-only; --format json writes one JSON object.")
+    hv = sub.add_parser("history", help=_axi().HISTORY_HELP)
     _add_project_dir_arg(hv)
     _axi().add_history_args(hv)
     hv.set_defaults(func=cmd_history)
 
     # §S4 — the project metadata map: read, or write with --set/--unset
-    pmv = sub.add_parser("project-meta",
-                         help="A project's metadata map (a copy of its .env facts). "
-                              "Readable by anything that reaches the board: "
-                              "non-secret facts only. No flags reads it; "
-                              "--set KEY=VALUE / --unset KEY write it (requires "
-                              "--agent); --format json writes one JSON object.")
+    pmv = sub.add_parser("project-meta", help=_axi().PROJECT_META_HELP)
     _axi().add_project_meta_args(pmv)
-    pmv.add_argument("--agent",
-                     help="Registered agent id — required only for a write "
-                          "(--set/--unset), which posts as a live registered "
-                          "ORCHESTRATOR caller; a read (no --set/--unset) needs "
-                          "none. An unregistered id is refused by the server (409).")
+    pmv.add_argument("--agent", help=_axi().PROJECT_META_AGENT_HELP)
     _add_project_dir_arg(pmv)
     pmv.set_defaults(func=cmd_project_meta)
 

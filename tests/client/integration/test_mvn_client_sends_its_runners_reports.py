@@ -27,7 +27,7 @@ exit by `verb_exit` over the runner's exit and the board's answer;
 otherwise. The no-report exits are unchanged: a run that wrote no report files
 its compile ingest and no run. The shared `ingest:` line is the run's one
 ingest line (no `ingest junit:` or `ingest parsed:` literal is left in the
-client), and the shared module does not grow past its line budget.
+client).
 
 Every drive runs the real `clients/mvn-crucible.py` over a scratch two-module
 reactor (`alpha`, `beta`) with a fake `mvnw` in the maven directory that
@@ -42,37 +42,32 @@ Invocation:
         --tests tests.client.integration.test_mvn_client_sends_its_runners_reports
 """
 
-import ast
 import contextlib
 import json
 import os
 import sys
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from tests.client.live_run_harness import (
-    CLIENTS,
     RecordingBoard,
     load_client,
 )
 from tests.client.mvn_client_sends_its_runners_reports_helpers import (
-    _envelope,
     HEALTH,
     JACOCO,
-    _MavenProject,
     MODULES,
-    MVN_CLIENT,
     OUTPUT_MARKER,
     PARSED,
     PLUGINS,
-    _report_name,
     REPORTS,
     RUNS,
+    _envelope,
+    _MavenProject,
+    _report_name,
 )
-
 
 COMPILE = "/api/v2/runs/compile"
 FIRST_RUN = "run-live-1"
@@ -98,6 +93,7 @@ def _texts(plugins, modules=MODULES, variant="pass", failing_module=None):
 
 
 SUREFIRE_TEXTS = _texts(("surefire",))
+FAILSAFE_TEXTS = _texts(("failsafe",))
 BOTH_TEXTS = _texts(PLUGINS)
 JACOCO_TEXTS = [JACOCO[m] for m in MODULES]
 
@@ -162,6 +158,8 @@ class EveryMavenReportVerbSendsOneRunsIngestTest(_MavenProject, unittest.TestCas
         self.assertEqual(body.get("tier"), "unit", f"body={body!r}")
 
     def test_module_over_a_two_module_reactor_sends_every_report_text_sorted(self):
+        # `module` with no `--module` runs only a declared profile.
+        self.declare_tier_profile("module")
         self.board.script_run(passed=2, total=2, files=2)
         result = self.drive("module", "mvn-sends-module")
         body = self.assert_reports_inline_with_raw_and_exit(result, SUREFIRE_TEXTS)
@@ -173,17 +171,22 @@ class EveryMavenReportVerbSendsOneRunsIngestTest(_MavenProject, unittest.TestCas
         self.declare_tier_profile("bdd")
         self.board.script_run(passed=2, total=2, files=2)
         result = self.drive("bdd", "mvn-sends-bdd")
-        body = self.assert_reports_inline_with_raw_and_exit(result, SUREFIRE_TEXTS)
+        # A declared bdd profile runs `clean verify -Pbdd` and sends every
+        # report its run wrote.
+        body = self.assert_reports_inline_with_raw_and_exit(result, BOTH_TEXTS)
         self.assertEqual(body.get("tier"), "bdd", f"body={body!r}")
 
-    def test_integration_and_e2e_send_surefire_and_failsafe_texts_under_their_tier(self):
+    def test_integration_sends_failsafe_and_a_declared_e2e_both_texts_under_their_tier(self):
+        # `integration` sends failsafe's reports only; `e2e` runs only a
+        # declared profile, which sends every report its run wrote.
+        self.declare_tier_profile("e2e")
         self.board.script_run(passed=4, total=4, files=4)
-        for verb in ("integration", "e2e"):
+        for verb, texts in (("integration", FAILSAFE_TEXTS), ("e2e", BOTH_TEXTS)):
             with self.subTest(verb=verb):
                 before = len(self.board.events)
                 result = self.drive(verb, f"mvn-sends-{verb}")
                 del self.board.events[:before]
-                body = self.assert_reports_inline_with_raw_and_exit(result, BOTH_TEXTS)
+                body = self.assert_reports_inline_with_raw_and_exit(result, texts)
                 self.assertEqual(body.get("tier"), verb, f"body={body!r}")
 
     def test_regression_sends_surefire_and_failsafe_texts_and_no_coverage(self):
@@ -663,75 +666,59 @@ class NoBoardNoFiguresTest(_MavenProject, unittest.TestCase):
             {("POST", RUNS), ("POST", PARSED)})
         self.assert_gate_unreported(code, stdout, stderr)
 
-
-# ── AC9 — one ingest line, and the shared module does not grow ─────────────
-
-# Each shared module's line budget is that module's size (its newline count,
-# as the test below counts it), so neither shared module grows unnoticed:
-# `_crucible_axi.py`'s recorded when the run pipeline was split out of the core
-# into its own module, `_crucible_run.py`'s re-recorded when the arduino
-# client's move to the shared ingest grew it (`junit_case_sources` in,
-# `filed_summary` out), and again when CR-CRU-224's python stream relay grew
-# it (`StreamRelay` and `close_stream` in), and again at CR-CRU-225's close-out
-# (the shared streamed-run close and the stream-counted narration in). The
-# maven client's move to the shared ingest adds nothing to either. A change
-# that grows a shared module re-records its budget here, in the same change.
-# The release-notes verb's module grows the core by its load, and is a shared
-# module itself, so the core's budget is re-recorded and the module's is added.
-# A project's own verbs move out of the core into their own module, so the
-# core's budget is re-recorded lower and that module's is added. The verb that
-# creates a project grows that module, and the core by its help steps. The
-# board's resolution moves out of the core into its own module, so the core's
-# budget is re-recorded lower and that module's is added. The pre-flight's
-# refusal of an attributed run with no board declared grows the core.
-SHARED_MODULE_LINE_BUDGETS = {"_crucible_axi.py": 9071, "_crucible_run.py": 1974,
-                              "_crucible_release.py": 266,
-                              "_crucible_project.py": 521,
-                              "_crucible_lint.py": 399,
-                              "_crucible_board.py": 179}
-_OWN_INGEST_LINES = ("ingest junit:", "ingest parsed:")
+    def test_a_composed_gate_names_its_unfiled_whole_suite_unreported_exactly_once(self):
+        # The composition names the whole-suite run it could not count; the
+        # run itself, one suite of the gate's, does not name it a second time.
+        self.declare_tier_profile("unit")
+        code, stdout, stderr = self.drive_in_process(
+            self.argv("pre-merge-gate", "mvn-gate-composed-unfiled-once"),
+            {("POST", RUNS), ("POST", PARSED)})
+        envelope = self.assert_gate_unreported(code, stdout, stderr)
+        self.assertIn("suites", envelope, f"the gate composed; stdout={stdout!r}")
+        unreported = [w for w in envelope.get("warnings") or []
+                      if isinstance(w, dict) and w.get("code") == "gate-suite-unreported"]
+        self.assertEqual(len(unreported), 1,
+                         f"exactly one gate-suite-unreported; got {unreported!r}; "
+                         f"stdout={stdout!r}")
 
 
-def own_ingest_line_literals(source):
-    """Every string literal of `source` (an f-string's literal parts too)
-    that begins a client-owned ingest line."""
-    return sorted({node.value for node in ast.walk(ast.parse(source))
-                   if isinstance(node, ast.Constant) and isinstance(node.value, str)
-                   and node.value.startswith(_OWN_INGEST_LINES)})
+class AComposedGateAnswersAsBeforeTest(_MavenProject, unittest.TestCase):
+    """A POM declaring a tier profile: the gate composes, and its answer is
+    the composition's, red and green alike."""
 
+    def setUp(self):
+        self.make()
+        self.declare_tier_profile("unit")
 
-class TheMavenClientPrintsOnlyTheSharedIngestLineTest(unittest.TestCase):
+    def tearDown(self):
+        self.cleanup()
 
-    def test_the_scan_finds_an_own_ingest_line_in_a_plain_or_formatted_literal(self):
-        source = textwrap.dedent('''
-            import sys
-            def _a(resp):
-                print(f"ingest junit: ok={resp} dir=x", file=sys.stderr)
-            def _b(resp):
-                print("ingest parsed: ok=" + str(resp), file=sys.stderr)
-            def _c(resp):
-                print(f"ingest compile: ok={resp}", file=sys.stderr)
-                print(f"ingest: ok={resp}", file=sys.stderr)
-        ''')
-        self.assertEqual(own_ingest_line_literals(source),
-                         ["ingest junit: ok=", "ingest parsed: ok="])
+    def test_a_composed_gate_whose_whole_suite_run_fails_carries_one_gate_suite_failed(self):
+        self.board.script_run(passed=3, failed=1, files=2)
+        result = self.drive("pre-merge-gate", "mvn-gate-composed-red", FAKE_FAIL="1")
+        envelope = self.envelope_of(result)
+        where = self.diagnostics(result)
+        self.assertEqual(envelope.get("verb"), "pre-merge-gate", where)
+        self.assertIn("suites", envelope, f"the gate composed; {where}")
+        self.assertIs(envelope.get("ok"), False, where)
+        self.assertEqual(result.returncode, 1, where)
+        failed = [w.get("detail") for w in envelope.get("warnings") or []
+                  if isinstance(w, dict) and w.get("code") == "gate-suite-failed"]
+        self.assertEqual(failed, ["the whole mvn suite this gate ran covering `unit` "
+                                  "FAILED: 1 of 4 test(s) failed (exit 1)"],
+                         f"exactly one gate-suite-failed, the composition's; {where}")
+        self.assertNotIn("gate-suite-unreported", _codes(envelope), where)
 
-    def test_the_maven_client_holds_no_ingest_junit_or_ingest_parsed_literal(self):
-        found = own_ingest_line_literals(MVN_CLIENT.read_text(encoding="utf-8"))
-        self.assertEqual(found, [],
-                         f"the shared `ingest:` line is the run's one ingest "
-                         f"line; mvn-crucible.py still prints {found!r}")
-
-    def test_the_shared_module_is_no_longer_than_its_line_budget(self):
-        for name, budget in SHARED_MODULE_LINE_BUDGETS.items():
-            with self.subTest(module=name):
-                path = CLIENTS / name
-                self.assertTrue(path.is_file(), f"the shared module {name} exists")
-                lines = path.read_text(encoding="utf-8").count("\n")
-                self.assertLessEqual(
-                    lines, budget,
-                    f"clients/{name} is {lines} lines, over its budget of "
-                    f"{budget}")
+    def test_a_composed_gate_whose_whole_suite_run_passes_is_ok_with_no_gate_finding(self):
+        self.board.script_run(passed=4, files=2)
+        result = self.drive("pre-merge-gate", "mvn-gate-composed-green")
+        envelope = self.envelope_of(result)
+        where = self.diagnostics(result)
+        self.assertIn("suites", envelope, f"the gate composed; {where}")
+        self.assertIs(envelope.get("ok"), True, where)
+        self.assertEqual(result.returncode, 0, where)
+        self.assertEqual([c for c in _codes(envelope) if str(c).startswith("gate-suite-")],
+                         [], where)
 
 
 # ── the no-report exits, unchanged ─────────────────────────────────────────

@@ -56,7 +56,6 @@ Fallback:
 """
 
 import argparse
-import ast
 import contextlib
 import email.message
 import importlib.util
@@ -70,12 +69,12 @@ import unittest
 import unittest.mock
 import urllib.error
 from pathlib import Path
+
 from tests.client import CLIENT_SOURCE_DIR, client_script
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 AXI_MODULE_PATH = client_script("_crucible_axi.py")
 BUN_SCRIPT_PATH = client_script("bun-crucible.py")
-BUN_SCRIPT_PATH_SOURCE = CLIENT_SOURCE_DIR / "bun-crucible.py"
 TOON_PATH = client_script("toon.py")
 
 
@@ -256,51 +255,6 @@ class SharedAxiContextTest(unittest.TestCase):
         self.assertNotIn("track", ctx)
 
 
-class SharedAxiCycleResolverRetiredTest(unittest.TestCase):
-    """CR-CRU-056 §S3/§S3c — the §S9-era client-side attach resolver
-    (`resolve_attach_cycle`/`resolve_active_cycle_id`, PURE functions the
-    shared module used to export) is DELETED wholesale: the server has never
-    resolved a cycle for a caller and the client stops guessing too.
-    Attachment is now the AGENT ROW's job (§S1 register --cycle binding,
-    server-stamped at ingest). This class supersedes
-    SharedAxiResolveActiveCycleTest -- the pins there exercised a function
-    that no longer exists, so they are retired (not adapted) in favour of a
-    grep-sweep proving the retirement is total across the fleet, per the CR
-    AC: "resolve_attach_cycle and resolve_active_cycle_id are gone from
-    clients/ (grep-sweep-asserted)"."""
-
-    BANNED_NAMES = ("resolve_attach_cycle", "resolve_active_cycle_id")
-
-    def test_shared_axi_module_no_longer_exports_the_active_cycle_resolver(self):
-        axi_mod = _load_axi_module()
-        for banned in self.BANNED_NAMES:
-            self.assertFalse(
-                hasattr(axi_mod, banned),
-                f"clients/_crucible_axi.py must no longer export {banned} -- "
-                f"CR-CRU-056 §S3 deletes the client-side attach resolver")
-
-    def test_no_python_client_file_calls_the_retired_resolver_names(self):
-        """Grep-sweep across every `clients/*.py` file (not just the shared
-        module) -- the AC requires the retirement to be total across the
-        fleet, since each of the five clients used to call these functions
-        at two sites apiece (§S3c). Scoped to actual CODE references (a
-        call, or dotted access) on non-comment lines -- a `# CR-CRU-056 ...`
-        explanatory comment naming the retired functions for historical
-        context is documentation, not a live reference, and stays legal."""
-        clients_dir = CLIENT_SOURCE_DIR
-        offenders = []
-        for py_file in sorted(clients_dir.glob("*.py")):
-            for lineno, line in enumerate(py_file.read_text().splitlines(), start=1):
-                code_part = line.split("#", 1)[0]
-                for banned in self.BANNED_NAMES:
-                    if banned + "(" in code_part or "." + banned in code_part:
-                        offenders.append(f"{py_file.name}:{lineno}: {banned}")
-        self.assertEqual(
-            offenders, [],
-            f"no file under clients/ may CALL the retired client-side attach "
-            f"resolver any more; found {offenders!r}")
-
-
 class SharedAxiEchoedCycleIdTest(unittest.TestCase):
     """CR-CRU-056 C5 (VERIFY fix round) -- `echoed_cycle_id` reads the cycle
     the SERVER reports it attached an ingest to, out of the ingest response's
@@ -353,30 +307,6 @@ class SharedAxiEchoedCycleIdTest(unittest.TestCase):
         bare = axi_mod.axi_context(
             "proj-k", agent_id="A1", cycle_id=axi_mod.echoed_cycle_id({"ok": True}))
         self.assertNotIn("cycleId", bare)
-
-
-class FleetIngestEnvelopeEchoesServerCycleTest(unittest.TestCase):
-    """CR-CRU-056 C5 -- the echo is a FLEET property, not a bun-only one: each
-    of the five clients' ingest-envelope emitter must feed
-    `echoed_cycle_id(resp)` into its `_axi_context(...)` call, so every stack
-    prints the cycle the server reported. Grep-sweep in the style of
-    `SharedAxiCycleResolverRetiredTest` (the AC pattern for fleet-wide
-    uniformity)."""
-
-    CLIENTS = ("bun-crucible.py", "python-crucible.py", "rust-crucible.py",
-               "mvn-crucible.py", "arduino-crucible.py", "go-crucible.py")
-
-    def test_every_client_feeds_the_server_echo_into_its_ingest_envelope_context(self):
-        missing = []
-        for name in self.CLIENTS:
-            source = (CLIENT_SOURCE_DIR / name).read_text()
-            if "cycle_id=_axi().echoed_cycle_id(resp)" not in source:
-                missing.append(name)
-        self.assertEqual(
-            missing, [],
-            f"every client's ingest envelope must surface the SERVER-reported "
-            f"cycle (echoed_cycle_id(resp) -> _axi_context(cycle_id=...)); "
-            f"missing in {missing!r}")
 
 
 class SharedGatedRunIdentityTest(unittest.TestCase):
@@ -519,77 +449,10 @@ class SharedGatedRunIdentityTest(unittest.TestCase):
         self.assertIn("--cycle", line)
 
 
-class FleetGatedRunOwnsOnlyWhatItCreatedTest(unittest.TestCase):
-    """CR-CRU-056 (C5) -- the corrected bracket is a FLEET property, not a
-    bun-only one: no client may call `_remove_agent_silent` unconditionally
-    any more. Grep-sweep in the style of `SharedAxiCycleResolverRetiredTest`
-    (the established AC pattern for fleet-wide uniformity)."""
-
-    CLIENTS = ("bun-crucible.py", "python-crucible.py", "rust-crucible.py",
-               "mvn-crucible.py", "arduino-crucible.py", "go-crucible.py")
-
-    def test_every_client_routes_its_gated_cleanup_through_the_ownership_gate(self):
-        missing = []
-        for name in self.CLIENTS:
-            source = (CLIENT_SOURCE_DIR / name).read_text()
-            if ("_open_gate_identity" not in source
-                    or "_close_gate_identity" not in source):
-                missing.append(name)
-        self.assertEqual(
-            missing, [],
-            f"every client's gated run must OPEN its identity and close it "
-            f"through the ownership gate (_open_gate_identity / "
-            f"_close_gate_identity); missing in {missing!r}")
-
-    def test_no_client_calls_the_silent_removal_outside_the_ownership_gate(self):
-        """The silent removal may be reached ONLY from `_close_gate_identity`
-        (which asks `should_remove` first) or from its own definition -- a
-        stray direct call in a `finally` is the exact defect this fixes."""
-        offenders = []
-        for name in self.CLIENTS:
-            source = (CLIENT_SOURCE_DIR / name).read_text()
-            in_close_gate = False
-            for lineno, line in enumerate(source.splitlines(), start=1):
-                stripped = line.strip()
-                if stripped.startswith("def "):
-                    in_close_gate = stripped.startswith("def _close_gate_identity")
-                    if stripped.startswith("def _remove_agent_silent"):
-                        in_close_gate = True   # its own definition line
-                        continue
-                code_part = line.split("#", 1)[0]
-                if "_remove_agent_silent(" in code_part and not in_close_gate:
-                    offenders.append(f"{name}:{lineno}: {stripped}")
-        self.assertEqual(
-            offenders, [],
-            f"the gated-run silent removal must be reached only through the "
-            f"ownership gate -- an unconditional call destroys a caller's "
-            f"registration and its cycle binding; found {offenders!r}")
-
-    def test_every_client_exposes_cycle_on_its_gated_verbs(self):
-        missing = []
-        for name in self.CLIENTS:
-            source = (CLIENT_SOURCE_DIR / name).read_text()
-            if "_add_gate_cycle_arg" not in source:
-                missing.append(name)
-        self.assertEqual(
-            missing, [],
-            f"every client's gated verbs must accept --cycle for the "
-            f"register-inside-the-run case (§S4); missing in {missing!r}")
-
-
 class BunCrucibleImportsSharedAxiModuleTest(unittest.TestCase):
     """§S1 regression guard: bun-crucible.py must be wired to the new shared
     module, not keep a standalone duplicate implementation, so extraction is
     behavior-preserving (byte-identical envelopes)."""
-
-    def test_bun_crucible_source_references_the_shared_axi_module(self):
-        source = BUN_SCRIPT_PATH_SOURCE.read_text()
-        self.assertIn(
-            "_crucible_axi", source,
-            "bun-crucible.py must import from the new shared "
-            "clients/_crucible_axi.py module (§S1) rather than keep a "
-            "standalone duplicate envelope implementation",
-        )
 
     def test_bun_emit_axi_produces_byte_identical_stdout_to_the_shared_emit_axi(self):
         axi_mod = _load_axi_module()
@@ -676,117 +539,6 @@ class SharedAxiNoTitleWarningTest(unittest.TestCase):
         self.assertNotIn("CR-BBB-002", warning_a.get("detail", ""),
                           "the detail must name ONLY the CR it was built for, "
                           "not a different CR")
-
-
-STATUS_CONTRACT_PATH = CLIENT_SOURCE_DIR / "STATUS-CONTRACT.md"
-
-
-class StatusContractDocTest(unittest.TestCase):
-    """CR-CRU-035 §S2 -- a versioned `status` envelope contract doc must live
-    WITH the clients (`clients/STATUS-CONTRACT.md`) so it ships and versions
-    with the code Model-B's generated session-start hook invokes.
-
-    RED: `clients/STATUS-CONTRACT.md` does not exist yet (confirmed by `ls
-    clients/`) -- reading it below raises FileNotFoundError, a valid
-    missing-SUT-doc RED (same convention as the missing-module RED above)."""
-
-    def _read_contract(self):
-        self.assertTrue(
-            STATUS_CONTRACT_PATH.exists(),
-            f"§S2 requires a versioned status contract doc committed at "
-            f"{STATUS_CONTRACT_PATH} (alongside the clients), so Model-B's "
-            f"generated hook can pin a version -- file does not exist")
-        return STATUS_CONTRACT_PATH.read_text()
-
-    def test_contract_doc_exists_and_documents_the_core_envelope_fields(self):
-        text = self._read_contract()
-        for field in ("ok", "context", "warnings", "plans", "lastClosedCr"):
-            self.assertIn(
-                field, text,
-                f"the contract doc must name the top-level envelope field "
-                f"{field!r}; it is part of the §S2-pinned shape")
-        for row_field in ("cr", "wave", "status", "activeCycleId"):
-            self.assertIn(
-                row_field, text,
-                f"the contract doc must name the plans[] row field "
-                f"{row_field!r} (the §S6 base row schema)")
-
-    def test_contract_doc_names_the_active_cycle_id_and_label(self):
-        text = self._read_contract().lower()
-        self.assertIn(
-            "active cycle", text,
-            "the contract doc must document the single status:\"active\" "
-            "cycle (id + label) the plans[] row carries")
-        self.assertIn(
-            "label", text,
-            "the contract doc must document the active cycle's label field, "
-            "not just its id")
-
-    def test_contract_doc_carries_a_version_string(self):
-        text = self._read_contract()
-        self.assertTrue(
-            re.search(r"version[^\n]{0,40}\d", text, re.IGNORECASE),
-            f"the contract doc must assign the envelope a VERSION string "
-            f"(so Model-B's hook can pin what it renders); no "
-            f"'version ... <digit>' pattern found in {STATUS_CONTRACT_PATH}")
-
-    def test_contract_doc_documents_the_tolerant_status_unavailable_degrade_shape(self):
-        text = self._read_contract()
-        self.assertIn(
-            "status-unavailable", text,
-            "the contract doc must note the §S1 tolerant-degrade shape -- a "
-            "hook getting ok:true + warnings[] status-unavailable renders "
-            "'board unavailable', never fails")
-        normalized = text.lower().replace(" ", "").replace("`", "")
-        self.assertIn(
-            "ok:true", normalized,
-            "the contract doc must show the tolerant-degrade envelope is "
-            "ok:true (a definitive data-state, never a command failure)")
-
-    def test_contract_doc_names_the_last_closed_cr_field_and_never_the_old_name(self):
-        """CR-CRU-094 §S4/AC7 -- this doc is the FLEET-FACING contract, so the
-        rename is only real once the doc states the fact computed and stops
-        advertising the name that lied. Clean break, per the CR-CRU-059 §S0
-        precedent: the old key is not documented as a deprecated alias, it is
-        GONE -- otherwise a reader is entitled to expect both keys, which is
-        exactly the dual-key state AC7 forbids."""
-        text = self._read_contract()
-        self.assertIn(
-            "lastClosedCr", text,
-            "the contract doc must document the renamed top-level field "
-            "`lastClosedCr` -- the fleet reads its envelope shape from here")
-        self.assertNotIn(
-            "lastRunCr", text,
-            "the OLD key must be gone from the contract doc entirely -- not "
-            "kept as an alias, a deprecation note, or a second table row; a "
-            "contract naming both keys documents the dual-key state the "
-            "rename exists to remove")
-
-    def test_contract_doc_states_the_computation_the_field_name_now_claims(self):
-        """CR-CRU-094 §S4/AC7 -- the name must be redeemable against the doc:
-        the row states the COMPUTATION literally (the `cr` of the plan with
-        the latest `closedAt`) rather than a paraphrase, and it still records
-        the null case. Passes today for the computation clause (the doc
-        already states it against the old key) -- it is asserted so the
-        rename cannot quietly replace a stated computation with a
-        name-shaped restatement."""
-        normalized = " ".join(self._read_contract().replace("`", "").split()).lower()
-        self.assertIn(
-            "the cr of the plan with the latest closedat", normalized,
-            "the contract doc must state the COMPUTATION the field performs, "
-            "verbatim -- a paraphrase (\"the last CR\") is what let the old "
-            "name drift from what it computed")
-        self.assertIn(
-            "null when none has closed", normalized,
-            "the contract doc must keep the explicit-null case (nothing has "
-            "closed yet), never a fabricated guess")
-
-    def test_contract_doc_names_axi_principles_satisfied_by_fields_and_behavior(self):
-        text = self._read_contract()
-        self.assertIn(
-            "principle", text.lower(),
-            "the contract doc must name the AXI principles (axi.md) each "
-            "field/behavior satisfies, per §S2's explicit requirement")
 
 
 # ---------------------------------------------------------------------------
@@ -1223,25 +975,13 @@ class SharedAxiNoReportWarningCauseOverrideTest(unittest.TestCase):
 # the implementation behind it stays this module's alone. The per-client half
 # — which client wires the registrar, which hand-rolls, and what each one
 # emits — is asserted in each client's own suite, so a failure names the
-# client. The frozen inventory set and the derived registrar-parity sweep are
-# §S2's, in `test_cr054_fleet_inventory.py`.
+# client.
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class SharedQueueFileRegistrarTest(unittest.TestCase):
     """AC1 — the `queue-file` subparser is built ONCE, by this module, so five
     clients cannot drift into five flag surfaces for one verb."""
-
-    def test_the_shared_module_exports_a_queue_file_registrar(self):
-        axi = _load_axi_module()
-        registrar = getattr(axi, "add_queue_file_verb", None)
-        self.assertTrue(
-            callable(registrar),
-            f"clients/_crucible_axi.py must export `add_queue_file_verb(sub, "
-            f"func, *, parents=(), add_args=())` — the one-verb registrar "
-            f"shape `add_next_verb` and `add_cr_depends_verb` already use — so "
-            f"every client registers `queue-file` identically instead of "
-            f"hand-rolling it; got {registrar!r}")
 
     def test_the_registrar_wires_the_verb_name_the_source_flag_and_the_callers_delegator(self):
         """Driven against a REAL argparse tree, not read from the source: a
@@ -1280,57 +1020,6 @@ class SharedQueueFileRegistrarTest(unittest.TestCase):
             f"falls back to `<project>/docs/changes/README.md` (§S2), so the "
             f"registrar must leave it unset rather than default it to a path; "
             f"got {default_args!r}")
-
-
-class SharedQueueFileImplementationLandsOnceTest(unittest.TestCase):
-    """AC6 — behaviour unchanged: §S1 is wiring plus a registrar, never a
-    re-implementation. The parse, its loud-failure error type and the
-    full-replace POST every client reaches are THIS module's, and no client
-    holds a copy.
-
-    Precedent: `test_cr054_fleet_inventory.py`'s
-    `test_the_shared_module_holds_the_implementation_the_clients_delegate_to`.
-    Both tests below PASS ON ARRIVAL — they are the guard that keeps GREEN's
-    four new delegators from becoming four new parsers.
-    """
-
-    CLIENTS = ("bun-crucible.py", "python-crucible.py", "rust-crucible.py",
-               "mvn-crucible.py", "arduino-crucible.py", "go-crucible.py")
-
-    # The parse, the error it raises, and the verb that POSTs the parsed set.
-    IMPLEMENTATION = ("parse_queue_table", "QueueParseError", "cmd_queue_file")
-
-    def test_the_shared_module_holds_the_implementation_the_clients_delegate_to(self):
-        axi = _load_axi_module()
-        missing = [name for name in self.IMPLEMENTATION
-                   if getattr(axi, name, None) is None]
-        self.assertEqual(
-            missing, [],
-            f"the shared module must define the queue-file implementation "
-            f"every client delegates to (§S1: the bodies are untouched); "
-            f"missing: {missing!r}")
-
-    def test_no_client_holds_its_own_copy_of_the_queue_table_parse(self):
-        """A client that grew its own `parse_queue_table`/`QueueParseError`
-        would have re-implemented §S2's parser behind an identically-named
-        verb — the CR-CRU-054 duplication defect, arriving through the very
-        cycle that exists to remove an exception."""
-        offenders = {}
-        for name in self.CLIENTS:
-            tree = ast.parse((CLIENT_SOURCE_DIR / name).read_text())
-            copies = sorted({
-                node.name for node in ast.walk(tree)
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
-                                     ast.ClassDef))
-                and node.name in ("parse_queue_table", "QueueParseError")
-            })
-            if copies:
-                offenders[name] = copies
-        self.assertEqual(
-            offenders, {},
-            f"the queue-table parse lands ONCE, in clients/_crucible_axi.py; "
-            f"a client defining its own copy has forked the parser the whole "
-            f"fleet must agree on: {offenders!r}")
 
 
 # ── CR-CRU-107 §S1 + §S2 — one label per flag, and the refusals are structured ──

@@ -111,6 +111,8 @@ OTHER_STACKS = (
     'framework = "bun-test"\njunit = "flag"\nconsole = "bun-console"\ncoverage = "lcov"\n',
     'framework = "unittest"\nstream = { codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }\n',
     'framework = "pytest"\nstream = { codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }\n',
+    'framework = "go-test"\nstream = { codec = "go-test", path = "stdout" }\n',
+    'framework = "eda-pytest"\npaths = ["tests"]\ncoverage = "lcov"\n',
 )
 
 _SCRUBBED = ("CRUCIBLE_AGENT_ID", "CRUCIBLE_PROJECT_KEY", "CRUCIBLE_COVERAGE_PROFILE",
@@ -176,12 +178,14 @@ with open(os.environ["FAKE_DOCKER_LOG"], "a") as log:
 sys.exit(0)
 '''
 
-# A POM declaring the `bdd` profile, so `bdd` reaches its declared-profile cell.
+# A POM declaring the verb's own profile, so `bdd`, `e2e` and `module` (run
+# with no `--module`) reach their declared-profile cell.
 _POM = ('<?xml version="1.0" encoding="UTF-8"?>\n'
         '<project xmlns="http://maven.apache.org/POM/4.0.0">\n'
         '  <modelVersion>4.0.0</modelVersion>\n'
-        '  <profiles><profile><id>bdd</id></profile></profiles>\n'
+        '  <profiles><profile><id>{tier}</id></profile></profiles>\n'
         '</project>\n')
+_DECLARED_VERBS = ("bdd", "e2e", "module")
 
 
 def _write_script(path, body):
@@ -280,8 +284,8 @@ class _MavenProject(unittest.TestCase):
 
     def drive(self, verb, *extra):
         pom = Path(self.project, "pom.xml")
-        if verb == "bdd":
-            pom.write_text(_POM)
+        if verb in _DECLARED_VERBS:
+            pom.write_text(_POM.format(tier=verb))
         else:
             pom.unlink(missing_ok=True)
         argv = [sys.executable, self.client, verb, "--agent", AGENT,

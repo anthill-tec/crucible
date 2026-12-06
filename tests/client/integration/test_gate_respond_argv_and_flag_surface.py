@@ -73,14 +73,11 @@ CLIENT_FILES = {
     "python": CLIENTS_DIR / "python-crucible.py",
     "arduino": CLIENTS_DIR / "arduino-crucible.py",
     "go": CLIENTS_DIR / "go-crucible.py",
+    "eda": CLIENTS_DIR / "eda-crucible.py",
 }
 
 # The declared flag surface, pinned verbatim from §S1/G2 above (minus --yes,
 # which G3 forbids and gets its own dedicated-rejection test).
-DECLARED_FLAGS = (
-    "--action", "--findings", "--add-finding", "--instructions",
-    "--reason", "--step", "--wait",
-)
 
 
 def _load_module_by_path(path, cache_key):
@@ -269,54 +266,6 @@ class GateRespondFlagSurfaceAcrossFleetTest(_FakeNoMistakesOnPathMixin, unittest
             offenders, {},
             f"gate-respond --action approve must be accepted on EVERY client; "
             f"rejected on: {offenders}")
-
-    def test_gate_respond_help_documents_every_declared_flag_on_every_client(self):
-        offenders = {}
-        for name in CLIENT_FILES:
-            module = _load_client_module(name)
-            _code, out, err = _run_main(module, ["gate-respond", "--help"])
-            help_text = out + err
-            missing = [f for f in DECLARED_FLAGS if f not in help_text]
-            if missing:
-                offenders[name] = missing
-        self.assertEqual(
-            offenders, {},
-            f"gate-respond --help must document every declared flag "
-            f"{DECLARED_FLAGS} on every client; missing: {offenders}")
-
-    def test_gate_respond_help_never_documents_yes_on_any_client(self):
-        """G3 -- `gate-respond` offers no `--yes` at all (it would let
-        no-mistakes resolve LATER gates itself, silently, which is the exact
-        loss this feature exists to close). A client that still documents
-        `--yes` on `gate-respond --help` has copied `axi respond`'s full flag
-        set instead of the deliberately narrower one the spec requires.
-
-        A bare "no --yes substring" check would ALSO pass vacuously today --
-        `gate-respond --help` isn't even a registered subcommand yet, so its
-        output is argparse's own "invalid choice" usage error, which
-        obviously never mentions --yes either. Requiring the verb to be
-        RECOGNIZED first is what makes this a genuine absence check instead
-        of an accident of the verb not existing."""
-        offenders = []
-        unrecognized = []
-        for name in CLIENT_FILES:
-            module = _load_client_module(name)
-            _code, out, err = _run_main(module, ["gate-respond", "--help"])
-            help_text = out + err
-            if "invalid choice" in help_text:
-                unrecognized.append(name)
-                continue
-            if "--yes" in help_text:
-                offenders.append(name)
-        self.assertEqual(
-            unrecognized, [],
-            f"gate-respond must be a recognized subcommand on every client "
-            f"for this absence check to mean anything; unrecognized on: "
-            f"{unrecognized}")
-        self.assertEqual(
-            offenders, [],
-            f"gate-respond --help must NEVER document --yes (G3); "
-            f"documented on: {offenders}")
 
     def test_gate_respond_rejects_yes_as_an_unrecognized_argument_on_every_client(self):
         """The stronger half of G3: not merely undocumented, but genuinely

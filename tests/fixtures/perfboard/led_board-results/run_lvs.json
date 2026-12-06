@@ -1,0 +1,22 @@
+{
+  "arguments": {},
+  "captured_at": "2026-11-30T23:40:33.976098+00:00",
+  "captured_by": "led-board-fixture",
+  "document": "layout/led_board.perf",
+  "document_sha256": "08fbd71f3926c2e76f2fb25fa893dbc1d8649fe20fb939b1de0d5dc601f907b7",
+  "format": "crucible-perfboard-result/2",
+  "netlist": null,
+  "netlist_digest": null,
+  "perfboard_studio_version": "0.23.0",
+  "result": {
+    "issues": [],
+    "matched_nets": 3,
+    "matches_schematic": true,
+    "ok": true,
+    "opens": 0,
+    "physical_nets": 3,
+    "schematic_nets": 3,
+    "shorts": 0
+  },
+  "tool": "run_lvs"
+}

@@ -128,8 +128,8 @@ happened to the work, `lifecycle` says whether the work is still wanted, and nei
 other. A `VOID` or `SUPERSEDED` CR keeps its derived status, so **any consumer keyed on `status`
 alone will offer abandoned work as live** — the trap CR-CRU-092's gap analysis caught before RED.
 
-**`HOLD` always names a cause**, one of: `in-flight` (the lane already holds an `IN_PROGRESS`
-entry — evaluated first, since an occupied lane holds everything behind it) · `dependency` (a
+**`HOLD` always names a cause**, one of: `in-flight` (another CR has an open plan on the lane —
+evaluated first, since an occupied lane holds everything behind it) · `dependency` (a
 `dependsOn` CR is unmerged and still alive — waiting resolves it) · `dead-dependency` (a
 `dependsOn` CR is `VOID`/`SUPERSEDED` — waiting NEVER resolves it; the roadmap must be re-pointed)
 · `unknown-dependency` (a `dependsOn` CR the queue does not hold — reported, never rejected).
@@ -190,6 +190,15 @@ between `status` and `lifecycle`:
 WAVE   grouping     → which CRs belong together      → answers "is this wave complete?"
 TRACK  scheduling   → which lane executes, in what order → answers "what do I do next?"
 ```
+
+**One lane holds at most one open CR** (user rule 2026-11-30, CR-CRU-282). Scheduling is the
+track's, so the board enforces it per lane: a plan for a CR is refused (HTTP 409, `code: in-flight`,
+the trigger `next`'s `HOLD` already names) while another CR has an open plan on its lane, in any
+wave, in or out of the queue. A Solo project (its queue declares at most one track) has one lane; a
+multi-track project's lanes are its normalised tracks, and a plan with no track, or with
+`mainline`, is on the Mainline lane. This supersedes CR-CRU-116's "one active WAVE, never one open
+plan": the one-active-wave rule stands and answers first, and within the active wave a lane now
+holds one open CR.
 
 ### D2 — what shipped instead: a scheduling attribute deciding a membership question
 

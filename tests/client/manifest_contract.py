@@ -61,9 +61,13 @@ Not named `test_*`, so unittest discovery never collects it as a suite.
 #: `{"path", "version"}`, the version read from the packaged source copy the
 #: fleet stage lays down. Declared UNCONDITIONALLY, like `shipped_config`: the
 #: fleet stage lays it down on every install.
+#:
+#: `gate_helper` joined with the `crucible-gate` wheel the fleet stage builds
+#: into `<install>/wheels/`: published as `{"path", "version"}`, the version
+#: the install's own. Declared UNCONDITIONALLY: every install builds it.
 EXPECTED_MANIFEST_KEYS = frozenset({
     "version", "clients", "status", "config", "shipped_config",
-    "declaration_schema",
+    "declaration_schema", "gate_helper",
 })
 
 #: The manifest's CONDITIONAL top-level keys, with the condition each is

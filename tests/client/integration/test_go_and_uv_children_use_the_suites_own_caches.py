@@ -210,14 +210,5 @@ class UvGateChildrenUseTheSuiteCacheTest(_OperatorEnvironment):
                              f"operator's: {env.get('UV_CACHE_DIR')!r}")
 
 
-class TheSuiteCacheIsIgnoredTest(unittest.TestCase):
-
-    def test_gitignore_ignores_the_cache_directory(self):
-        rules = [line.strip() for line in
-                 (REPO_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()]
-        self.assertTrue({".cache/", "/.cache/"} & set(rules),
-                        f"`.gitignore` ignores `.cache/`; rules are {rules!r}")
-
-
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0]])

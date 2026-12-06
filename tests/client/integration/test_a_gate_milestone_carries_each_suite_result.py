@@ -283,7 +283,23 @@ class _GateScenario(unittest.TestCase):
                           {"status": status, "agentId": cls.orchestrator},
                           method="PATCH")
             assert moved.get("ok"), f"cycle {status} failed: {moved!r}"
+        # Every scenario shares the module board's one project, and one lane
+        # holds one open CR: the scenario's plan is closed once the class is
+        # done, so the next scenario can file its own.
+        cls.addClassCleanup(cls._close_plan, plan_id)
         return plan_id, cycle_id
+
+    @classmethod
+    def _close_plan(cls, plan_id):
+        board = cls.board
+        reg = board.http("/api/v2/agents/register",
+                         {"projectKey": board.key, "agentId": cls.orchestrator,
+                          "role": "ORCHESTRATOR"})
+        assert reg.get("ok"), f"orchestrator re-registration failed: {reg!r}"
+        closed = _call(board.base, f"/api/v2/projects/{board.key}/plans/{plan_id}",
+                       {"status": "closed", "agentId": cls.orchestrator},
+                       method="PATCH")
+        assert closed.get("ok"), f"plan {plan_id} close failed: {closed!r}"
 
     @classmethod
     def _register_the_gates_agent(cls):

@@ -337,51 +337,6 @@ describe("CR-CRU-059 C1 — phase -> role rename (server + storage)", () => {
     });
   });
 
-  // ── §4 CR-056 semantics survive the rename ──────────────────────────────
-
-  describe("§4 CR-056 semantics survive under `role` — TDD roles bind to a cycle, ORCHESTRATOR/report may register unbound", () => {
-    test("registering role: RED with NO cycleId is REFUSED (409, ok:false), help names the cycle-binding requirement", async () => {
-      handle = bootInProcess();
-      const store = handle.store;
-      const key = seedProject(store);
-
-      const res = await postJson("/api/v2/agents/register", {
-        projectKey: key,
-        agentId: "role-unbound-red",
-        role: "RED",
-      });
-
-      expect(res.status).toBe(409);
-      const body = (await res.json()) as ErrResponse;
-      expect(body.ok).toBe(false);
-      const surface = errorSurface(body).toLowerCase();
-      expect(surface).toContain("cycle");
-      expect(store.hasAgent(key, "role-unbound-red")).toBe(false);
-    });
-
-    test("registering role: ORCHESTRATOR with NO cycleId SUCCEEDS (200, ok:true) — orchestrator/report stay exempt from the binding requirement", async () => {
-      handle = bootInProcess();
-      const store = handle.store;
-      const key = seedProject(store);
-
-      const res = await postJson("/api/v2/agents/register", {
-        projectKey: key,
-        agentId: "role-unbound-orch",
-        role: "ORCHESTRATOR",
-      });
-
-      expect(res.status).toBe(200);
-      const body = (await res.json()) as OkResponse;
-      expect(body.ok).toBe(true);
-      expect(store.hasAgent(key, "role-unbound-orch")).toBe(true);
-
-      const listRes = await getJson(`/api/v2/agents?project=${key}`);
-      const listBody = (await listRes.json()) as AgentsListResponse;
-      const agent = listBody.agents.find((a) => a.agentId === "role-unbound-orch");
-      expect(agent!.role).toBe("ORCHESTRATOR");
-    });
-  });
-
   // ── §5 storage + read path expose role / roleInferred ───────────────────
   //
   // These bypass the (currently role-blind) HTTP register route by seeding

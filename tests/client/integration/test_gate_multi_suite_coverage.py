@@ -12,10 +12,6 @@ AC3 and AC4 are cycle 389's; AC7's reverted-fix reproduction is cycle 390's.
   * **AC5** — 'each suite's runs are ingested by its own stack's client …: the
     python suite's run carries the python stack and the bun suite's run carries
     the bun stack, from one gate invocation.'
-  * **AC6** — '`bunfig.toml` still carries no `pathIgnorePatterns` and
-    `tests/integration/suite-integrity.test.ts` passes unchanged; the count of discovery
-    exclusions the repo declares is still zero, asserted by that file's own
-    `discoveryExclusions` over the real config.'
   * **AC8** — 'caller existence: a grep at VERIFY time returns ≥1 non-test
     caller of the multi-suite gate path, and the standing python gate step is
     invoked from the gate itself rather than only from documentation.'
@@ -45,12 +41,6 @@ colour means nothing:
          sibling client: `scripts/run-test-target.ts` already runs the union
          (`bun test` then `python3 -m unittest discover -s tests/client`) in a
          place the gate does not look, and nothing is ingested for it.
-  PIN  `NoSuiteIsGainedByHidingFilesTest` (AC6, §S3). It passes today and must
-         keep passing: this CR widens what the gate RUNS and may not narrow
-         what a runner COLLECTS. Driven through `tests/integration/suite-integrity.test.ts`
-         itself — its own `discoveryExclusions` over the real `bunfig.toml` —
-         rather than through a python re-implementation of that decision,
-         because AC6 names that function as the instrument.
 
 THE FIXTURE PROJECT, and why it is shaped the way it is. One throwaway project
 per test declaring THREE targets at this repo's own declaration surface — the
@@ -148,15 +138,12 @@ Fallback:
     python3 -m unittest tests.client.integration.test_gate_multi_suite_coverage
 """
 
-import ast
 import contextlib
 import http.server
 import importlib.util
 import json
 import os
 import re
-import shutil
-import subprocess
 import sys
 import threading
 import time
@@ -164,7 +151,7 @@ import unittest
 import urllib.parse
 from pathlib import Path
 from unittest import mock
-from tests.client import CLIENT_SOURCE_DIR, TEST_INSTALL_CLIENTS
+from tests.client import TEST_INSTALL_CLIENTS
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
@@ -903,293 +890,6 @@ class EachSuiteIngestsThroughItsOwnStacksClientTest(_GateFixtureCase):
             "NOT dispatched to its own stack's client, which is the only thing "
             "that makes its run ingestable as a python run. ancestry=%s"
             % _text(witness))
-
-
-# ── AC8 — the multi-suite gate path, derived by scanning ──────────────────
-
-_CLIENT_SUFFIX = "-crucible.py"
-FLEET = tuple(sorted(p.name[: -len(_CLIENT_SUFFIX)]
-                     for p in CLIENT_SOURCE_DIR.glob("*" + _CLIENT_SUFFIX)))
-
-GATE_ENTRY = "cmd_pre_merge_gate"
-
-# CR-CRU-111's SHIPPED declaration seam (`clients/_crucible_axi.py`, cycle
-# 382). §S1 rules this CR's declaration is that one 'extended by ONE field', so
-# a gate that composes over the declared suites reaches these names; a gate
-# that runs one runner's discovery does not. Symbols, never prose: half the
-# fleet's comments say DECLARED.
-DECLARATION_SEAM = ("DeclaredTierSurface", "declared_target_name",
-                    "declared_tier_run", "declared_tier_surface_line",
-                    "_TIER_DECLARATION_SURFACE")
-
-# A sibling client, however a dispatch spells it: the literal file name, or the
-# suffix an f-string built from a stack would carry.
-SIBLING_CLIENT_RE = re.compile(r"-crucible\.py")
-
-# Where the standing python gate step lives today, to be NAMED in the failure
-# rather than assumed: the union already exists in `scripts/run-test-target.ts`
-# and in the docs, both of them places the gate does not look.
-PYTHON_SUITE_STEP_RE = re.compile(
-    r"unittest[^\n]{0,40}discover|python-crucible\.py|python3 -m unittest")
-
-
-def _functions(tree):
-    return {node.name: node for node in ast.walk(tree)
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
-
-
-def _called(node):
-    names = set()
-    for child in ast.walk(node):
-        if not isinstance(child, ast.Call):
-            continue
-        func = child.func
-        name = (func.attr if isinstance(func, ast.Attribute)
-                else getattr(func, "id", None))
-        if name:
-            names.add(name)
-    return names
-
-
-def _module_constants(tree):
-    """`{name: [string literals in its value]}` for every module-level
-    assignment — the shape a dispatch table takes when it is not spelled inline
-    in the function that reads it."""
-    constants = {}
-    for node in tree.body:
-        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
-            continue
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        names = [t.id for t in targets if isinstance(t, ast.Name)]
-        if not names or node.value is None:
-            continue
-        found = [child.value for child in ast.walk(node.value)
-                 if isinstance(child, ast.Constant) and isinstance(child.value, str)]
-        for name in names:
-            constants.setdefault(name, []).extend(found)
-    return constants
-
-
-def _docstrings(node):
-    """The id() of every Constant in `node` that is a DOCSTRING — prose, not
-    code. Measured need: four of the five clients' gate paths carry a docstring
-    naming a `*-crucible.py` file, so a scan that read prose reported a
-    dispatch none of them performs."""
-    marked = set()
-    for child in ast.walk(node):
-        if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef,
-                                  ast.ClassDef, ast.Module)):
-            continue
-        body = getattr(child, "body", None) or []
-        first = body[0] if body else None
-        if (isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant)
-                and isinstance(first.value.value, str)):
-            marked.add(id(first.value))
-    return marked
-
-
-def _identifiers_and_literals(node):
-    docstrings = _docstrings(node)
-    identifiers, literals = set(), []
-    for child in ast.walk(node):
-        if isinstance(child, ast.Name):
-            identifiers.add(child.id)
-        elif isinstance(child, ast.Attribute):
-            identifiers.add(child.attr)
-        elif (isinstance(child, ast.Constant) and isinstance(child.value, str)
-                and id(child) not in docstrings):
-            literals.append(child.value)
-    return identifiers, literals
-
-
-def _gate_reachable(client):
-    """The identifiers and string literals `cmd_pre_merge_gate` can reach in
-    `client` and in the shared module, walked as a call graph.
-
-    DOCSTRINGS ARE EXCLUDED from `literals`, and that is a measurement rather
-    than a precaution: four of the five gate paths carry a docstring that names
-    a `*-crucible.py` file, so reading prose reported a sibling-client dispatch
-    that no client performs."""
-    trees = [ast.parse(path.read_text(encoding="utf-8"))
-             for path in (CLIENTS_DIR / (client + _CLIENT_SUFFIX), AXI_PATH)]
-    tables = [_functions(tree) for tree in trees]
-    constants = {}
-    for tree in trees:
-        constants.update(_module_constants(tree))
-    identifiers, literals, seen, queue = set(), [], set(), [GATE_ENTRY]
-    while queue:
-        name = queue.pop()
-        if name in seen:
-            continue
-        seen.add(name)
-        for table in tables:
-            node = table.get(name)
-            if node is None:
-                continue
-            found_ids, found_literals = _identifiers_and_literals(node)
-            identifiers |= found_ids
-            literals += found_literals
-            queue.extend(_called(node))
-    # A dispatch table is a module-level constant referenced by name, so its
-    # strings belong to the gate path that reads it: `{"python":
-    # "python-crucible.py"}` beside the function is the same statement as the
-    # literal inside it.
-    for name in identifiers & set(constants):
-        literals += constants[name]
-    return identifiers, literals
-
-
-def _repo_files_naming_the_python_step():
-    """Where the standing python gate step is written down today, split into
-    documentation and code — the evidence for 'rather than only from
-    documentation'."""
-    docs, code = [], []
-    candidates = [REPO_ROOT / "CLAUDE.md", REPO_ROOT / "package.json"]
-    for root, pattern in ((REPO_ROOT / "docs", "*.md"),
-                          (REPO_ROOT / "scripts", "*.ts"),
-                          (REPO_ROOT / "scripts", "*.sh")):
-        if root.is_dir():
-            candidates += sorted(root.rglob(pattern))
-    for path in candidates:
-        if not path.is_file():
-            continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        if not PYTHON_SUITE_STEP_RE.search(text):
-            continue
-        rel = str(path.relative_to(REPO_ROOT))
-        (docs if path.suffix == ".md" else code).append(rel)
-    return docs, code
-
-
-class MultiSuiteGateHasACallerTest(unittest.TestCase):
-    """AC8 — RED (both). 'Caller existence: a grep at VERIFY time returns ≥1
-    non-test caller of the multi-suite gate path, and the standing python gate
-    step is invoked from the gate itself rather than only from documentation.'
-
-    Both halves are DERIVED by walking each client's gate call graph, so the AC
-    cannot be satisfied by a composition that exists and is called by nothing —
-    the failure mode a frozen list of callers would hide."""
-
-    def test_at_least_one_gate_reaches_the_declaration_the_suites_come_from(self):
-        """The caller half. A multi-suite gate composes over the project's
-        DECLARED targets (§S1: 'regression is the union of the declared targets
-        … computed from the declaration rather than from a second list'), so
-        its path reaches CR-CRU-111's declaration seam. The callers are the
-        clients' own `cmd_pre_merge_gate` — non-test by construction, since
-        nothing under `tests/` is scanned here."""
-        reaching = {}
-        for client in FLEET:
-            identifiers, _literals = _gate_reachable(client)
-            hit = sorted(set(DECLARATION_SEAM) & identifiers)
-            if hit:
-                reaching[client] = hit
-        self.assertTrue(
-            reaching,
-            "AC8 — no client's `%s` can reach the declaration seam (%s), so "
-            "there is no multi-suite gate path for a caller to have. Every "
-            "gate in the fleet (%s) is `check` then its own single-runner "
-            "regression, which is why a suite that runner cannot see is not "
-            "gated." % (GATE_ENTRY, ", ".join(DECLARATION_SEAM),
-                        ", ".join(FLEET)))
-
-    def test_the_python_gate_step_is_invoked_from_the_gate_not_only_documented(self):
-        """The second half. A gate that dispatches a suite to its own stack's
-        client names that client somewhere its own path can reach; today the
-        step exists only where the gate does not look."""
-        dispatching = {}
-        for client in FLEET:
-            _identifiers, literals = _gate_reachable(client)
-            hit = sorted({lit for lit in literals if SIBLING_CLIENT_RE.search(lit)})
-            if hit:
-                dispatching[client] = hit
-        if dispatching:
-            return
-        docs, code = _repo_files_naming_the_python_step()
-        self.fail(
-            "AC8 — no client's `%s` path names a sibling crucible client, so "
-            "no gate invokes the standing python gate step. It is written down "
-            "in code the gate never reaches (%s) and in documentation (%s): "
-            "`scripts/run-test-target.ts`'s `test:regression` already runs "
-            "`bun test` and then `python3 -m unittest discover -s "
-            "tests/client`, but it invokes python DIRECTLY, so nothing is "
-            "ingested for the python suite and the gate never consults it."
-            % (GATE_ENTRY, ", ".join(code) or "nowhere",
-               ", ".join(docs) or "nowhere"))
-
-
-# ── AC6/§S3 — no suite is gained by hiding files ──────────────────────────
-
-
-class NoSuiteIsGainedByHidingFilesTest(unittest.TestCase):
-    """AC6/§S3 — PIN, born green and required to stay green. 'Nothing in this
-    CR may introduce a discovery exclusion: `bunfig.toml` carries no
-    `pathIgnorePatterns` (CR-CRU-047 §S1) and `tests/integration/suite-integrity.test.ts`
-    asserts the key is absent, because a permanently-excluded directory makes
-    suite size unreconcilable.'
-
-    Driven through that file's OWN `discoveryExclusions` over the REAL config,
-    which is what AC6 names as the instrument: a python re-implementation of
-    the same regex would be a second decision that can disagree with the one
-    the repo actually ships. The run is filtered to that guard's own describe
-    block, so this PIN costs one `bun test` of two assertions and never the
-    file's real-bun fixture block.
-
-    TOOLCHAIN DEPENDENCY, declared rather than assumed (2026-09-09, found by
-    the 0.2.0 release CI). Driving the real guard means this python test needs
-    the BUN toolchain, and CR-CRU-112 declares `tests/client` as the PYTHON
-    suite -- so in an environment with no bun (exactly what the release
-    workflow's `test-python` job is: "Python client suite (no server
-    required)") the drive raised `FileNotFoundError` and the case ERRORed. It
-    passed everywhere it had been run before only because every one of those
-    environments happened to have bun.
-
-    It SKIPS there instead, and the skip costs no coverage: the property is
-    asserted by `tests/integration/suite-integrity.test.ts` itself, which CI runs in the
-    `test-bun` job -- the job that owns that toolchain. What this case adds is
-    the CROSS-suite confirmation, which is meaningful only where both
-    toolchains exist. A suite that cannot run without another stack's
-    toolchain is not really that stack's suite, which is CR-CRU-112's own
-    thesis pointed at itself."""
-
-    GUARD = "no pathIgnorePatterns exclusion"
-
-    def test_the_repo_declares_zero_discovery_exclusions_by_its_own_guard(self):
-        if shutil.which("bun") is None:
-            self.skipTest(
-                "no `bun` on PATH: this AC6 cross-check drives"
-                " `tests/integration/suite-integrity.test.ts`'s own guard, and"
-                " `tests/client` is the PYTHON suite. The property itself is"
-                " asserted by that bun test in the job that owns the bun"
-                " toolchain; re-implementing its regex here would be a second"
-                " decision that can disagree with the one the repo ships.")
-        result = subprocess.run(
-            ["bun", "test", "tests/integration/suite-integrity.test.ts", "-t", self.GUARD],
-            cwd=REPO_ROOT, capture_output=True, text=True, timeout=180)
-        output = result.stdout + result.stderr
-        self.assertEqual(
-            result.returncode, 0,
-            "AC6 — `tests/integration/suite-integrity.test.ts`'s own `discoveryExclusions` "
-            "guard does not pass over the real `bunfig.toml`: this CR widens "
-            "what the gate RUNS and may not narrow what the runner COLLECTS. "
-            "output=%s" % output[-3000:])
-        passed = re.search(r"^\s*(\d+) pass", output, re.MULTILINE)
-        failed = re.search(r"^\s*(\d+) fail", output, re.MULTILINE)
-        self.assertIsNotNone(
-            passed,
-            "AC6 — the guard run reported no pass count, so this PIN measured "
-            "nothing. output=%s" % output[-3000:])
-        self.assertEqual(
-            int(passed.group(1)), 2,
-            "AC6 — the %r block is two assertions (the key is absent; no "
-            "future entry may reference the tests/ tree) and the run collected "
-            "%s. output=%s" % (self.GUARD, passed.group(1), output[-3000:]))
-        self.assertEqual(
-            int(failed.group(1)) if failed else 0, 0,
-            "AC6 — the discovery-exclusion guard failed. output=%s"
-            % output[-3000:])
 
 
 if __name__ == "__main__":

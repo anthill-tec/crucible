@@ -1,0 +1,48 @@
+{
+  "arguments": {
+    "path": "layout/led_board.perf"
+  },
+  "captured_at": "2026-11-30T23:40:33.976098+00:00",
+  "captured_by": "led-board-fixture",
+  "document": "layout/led_board.perf",
+  "document_sha256": "08fbd71f3926c2e76f2fb25fa893dbc1d8649fe20fb939b1de0d5dc601f907b7",
+  "format": "crucible-perfboard-result/2",
+  "netlist": null,
+  "netlist_digest": null,
+  "perfboard_studio_version": "0.23.0",
+  "result": {
+    "ok": true,
+    "opened": "layout/led_board.perf",
+    "status": {
+      "board": "12x8 FR4",
+      "components": 3,
+      "conductors": 3,
+      "document": "led-board",
+      "drc": {
+        "errors": 0,
+        "warnings": 0
+      },
+      "erc": {
+        "errors": 0,
+        "warnings": 0
+      },
+      "lvs": {
+        "matched_nets": 3,
+        "opens": 0,
+        "schematic_nets": 3,
+        "shorts": 0
+      },
+      "parts_not_placed": 0,
+      "path": "layout/led_board.perf",
+      "recent_history": [],
+      "schematic_nets": 3,
+      "snapshots": [],
+      "stale_conductors": 0,
+      "undo_depth": 0,
+      "unrouted_connections": 0,
+      "version": "0.23.0"
+    },
+    "warnings": []
+  },
+  "tool": "open_document"
+}

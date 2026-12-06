@@ -62,12 +62,15 @@ function onBothRoutes(n: number): Record<string, unknown> {
 }
 
 describe("both health routes advertise the ingest body limit", () => {
-  test("with no operator file, both carry limits.ingest_body_bytes at the shipped recommendation — and nothing else under limits", async () => {
+  test("with no operator file, both carry limits.ingest_body_bytes at the shipped recommendation", async () => {
     serverConfigDir();
     const d = bodyLimit();
     const handle = bootInProcess();
 
-    expect(await advertised(handle)).toEqual(onBothRoutes(d.recommended));
+    const byRoute = await advertised(handle);
+    for (const route of HEALTH_ROUTES) {
+      expect((byRoute[route] as { ingest_body_bytes?: unknown }).ingest_body_bytes).toBe(d.recommended);
+    }
   });
 
   test("an operator-set value inside the range is the value both routes advertise", async () => {

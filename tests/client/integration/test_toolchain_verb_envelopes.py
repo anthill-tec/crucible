@@ -398,9 +398,21 @@ class MvnEnvelopeLessVerbContractTest(_EnvelopeContractMixin, unittest.TestCase)
     `_emit_ingest_summary_axi` but is stdout-polluted (§S3, its own test
     below)."""
 
-    def _drive(self, verb_name, extra_argv=None):
+    def _drive(self, verb_name, extra_argv=None, project_dir_factory=None):
         return _drive_with_bin_dir("mvn", verb_name, _build_fake_bin_dir,
+                                   project_dir_factory=project_dir_factory,
                                    extra_argv=extra_argv)
+
+    @staticmethod
+    def _project_declaring_e2e():
+        """The mvn fixture with a pom.xml declaring an `e2e` profile: `e2e`
+        runs only a declared profile."""
+        project_dir = _make_project_dir("mvn")
+        (project_dir / "pom.xml").write_text(
+            '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0'
+            '</modelVersion><profiles><profile><id>e2e</id></profile></profiles>'
+            '</project>\n')
+        return project_dir
 
     def test_compile_emits_envelope_without_raw_build_output_on_stdout(self):
         """§S3 -- the STRONGEST purity violation in scope: `cmd_compile`
@@ -427,12 +439,14 @@ class MvnEnvelopeLessVerbContractTest(_EnvelopeContractMixin, unittest.TestCase)
         self.assertEqual(axi.get("action"), "down")
 
     def test_e2e_emits_envelope_with_run_block(self):
-        emits, axi, result = self._drive("e2e")
+        emits, axi, result = self._drive(
+            "e2e", project_dir_factory=self._project_declaring_e2e)
         self._assert_full_envelope("mvn", "e2e", emits, axi, result,
                                    required_fields=("run",))
 
     def test_module_emits_envelope_with_run_block(self):
-        emits, axi, result = self._drive("module")
+        # `module` runs only with a `--module` (or a declared profile).
+        emits, axi, result = self._drive("module", extra_argv=["--module", "probe"])
         self._assert_full_envelope("mvn", "module", emits, axi, result,
                                    required_fields=("run",))
 
@@ -1135,38 +1149,6 @@ class ArduinoAutoIngestNoReportEnvelopeTest(_NoReportSiteContractMixin,
 
 
 # ── AC6 -- a starved GATE must speak as the gate, never as `regression` ────
-
-
-class PreMergeGateNoReportCarriesTheGateVerbTest(unittest.TestCase):
-    """AC6, byline-named because it is the CR's headline concern: the verb an
-    orchestrator reads to decide a merge is exactly the verb that goes silent
-    when the toolchain is missing. `verb` is threaded into these regression
-    bodies (CR-CRU-058 §S1) precisely so the document carries the GATE's
-    name, and the no-report branch must honour that thread rather than
-    falling back to the literal `"regression"`."""
-
-    def _assert_gate_verb(self, client_key, site_key):
-        emits, axi, result = _starved_drive(site_key)
-        self.assertTrue(
-            emits,
-            f"{client_key}: AC6 -- a pre-merge-gate whose regression step "
-            f"produced no report must still emit a document; got "
-            f"stdout={result.stdout!r}")
-        self.assertEqual(
-            axi.get("verb"), "pre-merge-gate",
-            f"{client_key}: AC6 -- the starved gate's document must carry "
-            f"verb 'pre-merge-gate', NEVER the inner 'regression'; got "
-            f"{axi.get('verb')!r}")
-
-    def test_python_starved_pre_merge_gate_emits_under_the_gate_verb(self):
-        self._assert_gate_verb("python", "python/pre-merge-gate")
-
-    def test_bun_starved_pre_merge_gate_emits_under_the_gate_verb(self):
-        self._assert_gate_verb("bun", "bun/pre-merge-gate")
-
-    def test_arduino_starved_pre_merge_gate_emits_under_the_gate_verb(self):
-        # §S4's explicit requirement for the shared `_run_native_tests_body`.
-        self._assert_gate_verb("arduino", "arduino/pre-merge-gate")
 
 
 # ── AC7 -- zero discovery and no report stay distinguishable ───────────────

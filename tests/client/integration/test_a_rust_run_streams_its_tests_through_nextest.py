@@ -40,6 +40,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from tests.client.client_cadence_settings import SHORT_RELAY
 from tests.client.live_run_harness import RecordingBoard
 from tests.client.rust_stream_harness import (
     AGENT,
@@ -48,7 +49,6 @@ from tests.client.rust_stream_harness import (
     IGNORE_RUN_FAIL_VERBS,
     RUN_ID,
     START,
-    TIMEOUT,
     VERBS,
     StreamedRustProject,
     diagnostics,
@@ -69,6 +69,13 @@ DISTINCT_LCOV = "SF:src/streamed.rs\nDA:7,1\nLF:1\nLH:1\nend_of_record\n"
 # with `--cycle` as its binding.
 GATED_VERBS = ("test", "regression-ingest", "smoke-test",
                "workspace-regression", "pre-merge-gate")
+# Every drive runs the client through the test-only launcher with the relay
+# and stream tick and the narrator throttle at 0.2 s (`SHORT_RELAY`), a tenth
+# of production's 2 s, and each drive is bounded by `TIMEOUT`.
+TIMEOUT = 20
+# How long a drive waits for the relay to land what the runner wrote: twenty-five of
+# its 0.2 s ticks.
+RELAY_WAIT = 5.0
 
 
 def _flag_pair(argv, pair):
@@ -88,7 +95,7 @@ class _Streamed(unittest.TestCase):
     maxDiff = 4000
 
     def project(self, **options):
-        return StreamedRustProject(self, **options)
+        return StreamedRustProject(self, settings=SHORT_RELAY, timeout=TIMEOUT, **options)
 
     def index(self, found, where):
         """`found`, an index that must exist."""
@@ -345,12 +352,24 @@ class EachStateOnEveryVerbTest(_Streamed):
                 self.assertGreaterEqual(len(named), 1, f"a warning names the untaken list; {where}")
                 self.assertLessEqual(len(named), 1, where)
 
-    def test_a_list_with_no_match_and_a_stream_with_no_result_ran_nothing(self):
+    def test_a_list_with_no_match_refuses_a_split_tier_and_otherwise_ran_nothing(self):
+        """A split tier (`unit`, `integration`) refuses an empty selection
+        before any run opens; every other verb opens its run, posts the empty
+        list and aborts the run that ran nothing."""
         for label in VERBS:
             with self.subTest(verb=label):
                 p = self.project()
                 result = p.drive(label, FAKE_TOTAL="0")
                 where = f"{label}: {diagnostics(result)}"
+                if label in ("unit", "integration"):
+                    axi = envelope(result.stdout) or {}
+                    self.assertIs(axi.get("ok"), False, where)
+                    self.assertEqual(axi.get("code"), "tier-selection-empty", where)
+                    self.assertEqual(p.starts(), [], f"no run is opened; {where}")
+                    self.assertEqual(p.board.list_posts(), [], f"no list is posted; {where}")
+                    self.assertEqual(p.board.aborts(), [], f"nothing is aborted; {where}")
+                    self.assertEqual(p.compiles(), [], f"no compile failure; {where}")
+                    continue
                 self.assertEqual(len(p.board.list_posts()), 1, f"the empty list is posted; {where}")
                 self.assertEqual([path for path, _b in p.board.aborts()],
                                  [f"/api/v2/runs/{RUN_ID}/abort"],
@@ -400,7 +419,8 @@ class EachStateOnEveryVerbTest(_Streamed):
                     proc = subprocess.Popen(p.argv(label), cwd=p.dir, env=env,
                                             stdout=subprocess.PIPE, stderr=err, text=True)
                     try:
-                        relayed = wait_until(lambda: len(results(p.held(), "ok")) == 2, 8)
+                        relayed = wait_until(
+                            lambda p=p: len(results(p.held(), "ok")) == 2, RELAY_WAIT)
                         if relayed:
                             proc.send_signal(signal.SIGTERM)
                         stdout, _ = proc.communicate(timeout=TIMEOUT)
@@ -460,10 +480,10 @@ class EachStateOnEveryVerbTest(_Streamed):
                 p.board.script_list_total(5)
                 result = p.drive(label, FAKE_TOTAL="3", FAKE_HUMAN_TOTAL="99")
                 messages = p.board.messages()
-                closing = [m for m in messages if re.match(r"^ran \d+/\d+", m)]
+                closing = [m for m in messages if m and re.match(r"^ran \d+/\d+", m)]
                 self.assertEqual(closing, ["ran 3/5"],
                                  f"{label}: messages={messages!r} {diagnostics(result)}")
-                self.assertEqual([m for m in messages if "/99" in m], [],
+                self.assertEqual([m for m in messages if m and "/99" in m], [],
                                  f"{label}: nextest's human total is never narrated")
 
     def test_ignore_run_fail_is_refused_on_each_verb_that_accepted_it(self):
@@ -496,7 +516,8 @@ class EachStateOnEveryVerbTest(_Streamed):
             with self.subTest(verb=label):
                 board = RecordingBoard()
                 board.refuse_cycle_binding(refused, active)
-                p = StreamedRustProject(self, board=board)
+                p = StreamedRustProject(self, board=board, settings=SHORT_RELAY,
+                                        timeout=TIMEOUT)
                 result = p.drive(label, "--cycle", str(refused), FAKE_TOTAL="2")
                 where = f"{label}: {diagnostics(result)}"
                 posts = p.posts()
@@ -537,16 +558,24 @@ class EachStateOnEveryVerbTest(_Streamed):
                                   json.dumps(axi, ensure_ascii=False),
                                   f"the envelope names the refused start; {where}")
 
-    def test_a_run_without_an_agent_posts_nothing_lists_nothing_and_runs_without_the_stream(self):
+    def test_a_run_without_an_agent_posts_nothing_lists_only_a_split_tier_and_runs_without_the_stream(self):
+        """A split tier (`unit`, `integration`) lists its selection once, to
+        check it is not empty; every other verb lists nothing."""
         for label in AGENT_OPTIONAL_VERBS:
             with self.subTest(verb=label):
                 p = self.project()
                 result = p.drive(label, agent=None, FAKE_TOTAL="2")
                 where = f"{label}: calls={[c['argv'] for c in p.calls()]!r} {diagnostics(result)}"
                 self.assertEqual(p.posts(), [], f"nothing is posted; {where}")
-                self.assertEqual(p.calls_of("nextest", "list"), [], f"nothing is listed; {where}")
+                lists = p.calls_of("nextest", "list")
                 runs = p.calls_of("nextest", "run")
                 self.assertEqual(len(runs), 1, where)
+                if label in ("unit", "integration"):
+                    self.assertEqual(len(lists), 1, f"one list; {where}")
+                    self.assertEqual(selection(lists[0]["argv"]), selection(runs[0]["argv"]),
+                                     f"the list carries the run's selection; {where}")
+                else:
+                    self.assertEqual(lists, [], f"nothing is listed; {where}")
                 self.assertNotIn("--message-format", runs[0]["argv"], where)
                 self.assertIn("PASS [", result.stdout + result.stderr,
                               f"nextest's human output reaches the terminal; {where}")

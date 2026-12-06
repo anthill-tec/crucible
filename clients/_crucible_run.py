@@ -4,9 +4,7 @@ Every suite-running verb of every stack client opens a run on the board, runs
 its runner with the output streamed and narrated, files the runner's reports
 through one ingest, and settles the run however it ends (filed, aborted, or
 left to the server's sweep after a signal). That pipeline lives here, beside
-`_crucible_axi.py`, the core every client loads, so the core stays under the
-size the citation guard can read (`BARE_LINE_IMPLAUSIBLE_THRESHOLD` in
-`tests/unit/citations-cite-by-symbol.test.ts`).
+`_crucible_axi.py`, the core every client loads.
 
 No client loads this module. The core loads it by file path from its own
 directory, eagerly, under a name derived from its own (`f"{__name__}_run"`),
@@ -22,6 +20,8 @@ It imports only the standard library.
 """
 
 import contextlib
+import fnmatch
+import glob
 import json
 import os
 import re
@@ -29,6 +29,7 @@ import resource
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -41,6 +42,38 @@ from typing import Any
 #: name is read through it at call time, never copied. It is typed `Any` so a
 #: type checker resolves the core's names through it.
 _core: Any = None
+
+
+class ClientSettings:
+    """The intervals the fleet's clients run on, held on ONE mutable instance,
+    `SETTINGS`, which the core re-exports as the same object.
+
+    Each reader reads its attribute at the point of use: the relay and the
+    stream tick when they wake, the narrator when it is built, the gate-run
+    ladder on each iteration and each client's `_get` when it is called. So an
+    attribute set on the instance reaches code built before it was set. A
+    caller sets attributes on it and never rebinds the name.
+
+    Nothing a user sets reaches it: no environment variable, configuration key
+    or flag. Its values are the production intervals.
+    """
+
+    def __init__(self) -> None:
+        #: How often the relay's and the stream tick's threads wake (the
+        #: board's LIVE_FRAME_MS and the narrator's cadence).
+        self.relay_seconds: float = 2.0
+        #: The narrator's throttle between two posted updates.
+        self.narrator_seconds: float = 2.0
+        #: How often `gate-run` asks for an interim snapshot of its run.
+        self.gate_poll_cadence_seconds: float = 2.0
+        #: How long `gate-run` sleeps between two checks of its run.
+        self.gate_poll_tick_seconds: float = 0.4
+        #: The bound on each client's board read (`_get`).
+        self.read_timeout_seconds: float = 10
+
+
+#: The one settings instance every client reads its intervals from.
+SETTINGS = ClientSettings()
 
 
 # ── CR-CRU-111 §S4 — a `unit` run that WAITS says so (AC6b) ───────────────
@@ -225,12 +258,13 @@ class RunNarrator:
     was ever known)."""
 
     def __init__(self, post, recognise, total: "int | Callable[[], int]" = 0,
-                 min_seconds=2.0, min_completions=10, unit=None):
+                 min_seconds=None, min_completions=10, unit=None):
         self._post = post
         self._recognise = recognise
         self._total = total
         self._unit_suffix = f" {unit}" if unit else ""
-        self._min_seconds = min_seconds
+        self._min_seconds = (SETTINGS.narrator_seconds if min_seconds is None
+                             else min_seconds)
         self._min_completions = min_completions
         self._count = 0
         self._label = None
@@ -419,6 +453,11 @@ def run_may_be_filed_warning(run_id, error):
                    f"`run {run_id}` or `runs --cycle <id>`. This envelope's "
                    f"figures are null because the client never saw the answer"),
     }
+
+
+#: The reason a run a signal interrupted is aborted with, its `{signame}`
+#: the signal's name (`SIGTERM`).
+SIGNAL_ABORT_REASON = "{signame} interrupted the wrapped run"
 
 
 def run_abort_path(run_id):
@@ -908,7 +947,8 @@ def emit_run_axi(verb, resp, context, emit_fn, *, ok=None, help_steps=None,
     them, absent when the board kept none (it discards a red run's coverage)
     and for a caller that does not ask. The answer's `warnings[]` join the
     caller's `warnings`, after them. `ok` overrides the envelope's verdict
-    (default: the answer's `ok`).
+    (default: the answer's `ok`); a gate's lone run takes the gate's verdict
+    (`_lone_gate_verdict`).
 
     The client builds `context`, so the cycle it echoes (`echoed_cycle_id`)
     stays the client's."""
@@ -930,8 +970,32 @@ def emit_run_axi(verb, resp, context, emit_fn, *, ok=None, help_steps=None,
         result_fields["error"] = err
     board_warnings = [w for w in (resp.get("warnings") or [])
                       if isinstance(w, dict)]
-    return emit_fn(verb, bool(resp.get("ok")) if ok is None else ok,
-                   result_fields, context, list(warnings or []) + board_warnings)
+    ok, all_warnings = _lone_gate_verdict(
+        resp, bool(resp.get("ok")) if ok is None else ok,
+        list(warnings or []) + board_warnings)
+    return emit_fn(verb, ok, result_fields, context, all_warnings)
+
+
+def _lone_gate_verdict(resp, ok, warnings):
+    """Answer the `(ok, warnings)` of a run's envelope. Most runs keep them as
+    they are. A gate's lone whole-suite call is the gate's whole answer: the
+    core's `_lone_gate_stack` names the gate's stack while it runs. When that
+    run was filed and fails the composed gate's rule (`_run_outcome`, read at
+    the exit `verb_exit(0, resp)`), it answers not ok. It also carries that
+    rule's warning, in the composed gate's words, unless it already carries a
+    warning with that code. A run that was not filed is left as it is."""
+    stack = _core._lone_gate_stack
+    if stack is None or not resp.get("ok"):
+        return ok, warnings
+    passed, code, detail = _core._run_outcome(
+        verb_exit(0, resp), _core._suite_counts(resp), None)
+    if passed:
+        return ok, warnings
+    if not any(isinstance(warning, dict) and warning.get("code") == code
+               for warning in warnings):
+        warnings = warnings + [
+            _core._whole_suite_warning(code, stack, (), detail)]
+    return False, warnings
 
 
 COVERAGE_NOT_MEASURED_CODE = "coverage-not-measured"
@@ -991,8 +1055,59 @@ def verb_exit(runner_exit, response):
     return 0
 
 
+#: The route a run whose runner wrote no report it could file is filed on
+#: when it caught a tripwire hit: its counts and tree are stated outright.
+PARSED_INGEST_PATH = "/api/v2/runs/parsed"
+
+
+def file_leaked_run(post_fn, *, stack, project_key, agent_id, run_id=None,
+                    raw=None, runner_exit=None, tier=None, context=None,
+                    release=None, framework=None):
+    """File a hermetic run that caught a tripwire hit but has no report to
+    file, so the leak is never lost: ONE `POST /api/v2/runs/parsed` through
+    `post_ingest`, with zero counts and an empty tree, closing `run_id` when
+    given, carrying `raw`, `runnerExit`, `tier`, `context`, `release` and
+    `framework` when given, and the run's `leaks` (stamped by `post_ingest`).
+    The board appends the failing `tripwire` suite, so the run is red.
+
+    Returns the board's answer, or None (nothing sent) when this run caught
+    no hit: a run without one keeps its own no-report exit."""
+    if not _core.pending_hermetic_run_leaks():
+        return None
+    payload = {"projectKey": project_key, "agentId": agent_id,
+               "summary": {"total": 0, "passed": 0, "failed": 0,
+                           "pending": 0, "duration_ms": 0},
+               "tree": []}
+    optional = (("raw", raw), ("tier", tier), ("context", context),
+                ("runId", run_id), ("runnerExit", runner_exit))
+    payload.update({key: value for key, value in optional if value is not None})
+    resp = _core.post_ingest(post_fn, PARSED_INGEST_PATH, payload, stack=stack,
+                             release=release, **_framework_kwarg(framework))
+    _print_ingest_line(resp, "parsed")
+    return resp
+
+
+def emit_leaked_run(result, *, post_fn, emit_ingest, warnings=(), no_report=None,
+                    **filing):
+    """The exit of a hermetic run whose runner (its `CompletedProcess`
+    `result`) wrote no report it could file, when it caught a tripwire hit:
+    the run is filed through `post_fn` (`file_leaked_run`, `filing` its
+    keywords but `raw` and `runner_exit`, read off `result`) and its envelope
+    written through `emit_ingest(resp, warnings)`, `no_report` (the no-report
+    warning, when given) after the caller's `warnings`. Returns the verb's
+    exit code, or None when this run caught no hit and nothing was filed."""
+    runner_exit = runner_exit_code(result.returncode)
+    resp = file_leaked_run(post_fn, raw=getattr(result, "stdout", None) or None,
+                           runner_exit=runner_exit, **filing)
+    if resp is None:
+        return None
+    emit_ingest(resp, list(warnings) + ([no_report] if no_report else []))
+    return verb_exit(runner_exit, resp)
+
+
 def emit_ran_nothing(verb, artifact, exit_code, output, run_id, warnings=(),
-                     *, post_fn, project_key, agent_id, subject=None):
+                     *, post_fn, project_key, agent_id, subject=None,
+                     emit=None):
     """The exit of a run `ran_nothing` describes \u2014 the no-report exit, never
     an ingest: the run this client opened is aborted
     (`no_report_left_open_warnings`: `run-aborted`, or `run-left-open` when
@@ -1002,16 +1117,24 @@ def emit_ran_nothing(verb, artifact, exit_code, output, run_id, warnings=(),
 
     `subject` is what the warning's detail says produced no report, when it
     is more than the verb (a client that runs one of several runners names
-    the one that ran); unset, it is the verb."""
+    the one that ran); unset, it is the verb.
+
+    `emit(ok, fields, warnings, legacy_line)`, when given, is handed the
+    envelope instead of it being written here: a caller that states several
+    runs in one envelope of its own keeps this run's part of it."""
     closing = no_report_left_open_warnings(
         run_id, artifact, post_fn=post_fn, project_key=project_key,
         agent_id=agent_id)
-    _core.emit_axi(verb, False, {"help": _core.no_report_help(verb, artifact)},
-             _core.axi_context(project_key, agent_id=agent_id),
-             list(warnings) + closing
-             + [_core.no_report_warning(subject or verb, artifact, exit_code, output)],
-             f"[crucible] ERROR: the {verb} runner exited {exit_code} and its "
-             f"{artifact} holds no results \u2014 nothing was filed")
+    fields = {"help": _core.no_report_help(verb, artifact)}
+    found = (list(warnings) + closing
+             + [_core.no_report_warning(subject or verb, artifact, exit_code, output)])
+    line = (f"[crucible] ERROR: the {verb} runner exited {exit_code} and its "
+            f"{artifact} holds no results \u2014 nothing was filed")
+    if emit is not None:
+        emit(False, fields, found, line)
+        return exit_code or 1
+    _core.emit_axi(verb, False, fields,
+             _core.axi_context(project_key, agent_id=agent_id), found, line)
     return exit_code or 1
 
 
@@ -1174,7 +1297,7 @@ def emit_run_abandoned(verb, project_key, agent_id, run_id, abandoned,
     if run_id is not None:
         signame = signal.Signals(abandoned.signum).name
         closing = abort_run(post_fn, project_key, agent_id, run_id,
-                            f"{signame} interrupted the wrapped run")
+                            SIGNAL_ABORT_REASON.format(signame=signame))
     return _emit_abandoned(verb, _core.axi_context(project_key, agent_id=agent_id),
                            run_id, abandoned.signum, warnings, closing)
 
@@ -1347,6 +1470,30 @@ def run_streamed(cmd, cwd, env, log_path, narrator=None, capture=False,
     return subprocess.CompletedProcess(cmd, returncode, stdout=out)
 
 
+@contextlib.contextmanager
+def launched_axi_tool(argv):
+    """Launch no-mistakes (`argv`) so nothing it writes can block it, and
+    yield `(proc, read_output)`.
+
+    Its stdout goes to an unnamed temporary file, which has no fixed capacity
+    the way a pipe does, and its stderr to `DEVNULL`. `read_output()` waits for
+    the tool's exit before it reads the file once from offset 0, as text
+    decoded the way `Popen(text=True)` decodes: the locale encoding, strict
+    errors, universal newlines. The file is closed on every exit, an interrupt
+    included; the tool keeps the caller's process group and, on an interrupt,
+    is never signalled, killed or waited for. Creating the file or launching
+    the tool raises `OSError` to the caller (`drive_axi_run` reports it)."""
+    with tempfile.TemporaryFile(mode="w+") as sink:
+        proc = subprocess.Popen(argv, stdout=sink, stderr=subprocess.DEVNULL)
+
+        def read_output():
+            proc.wait()
+            sink.seek(0)
+            return sink.read()
+
+        yield proc, read_output
+
+
 # ── CR-CRU-224 §S2 — the shared stream relay ────────────────────────────────
 #
 # A runner that writes Crucible's event stream to a file (`CRUCIBLE_STREAM`)
@@ -1356,9 +1503,6 @@ def run_streamed(cmd, cwd, env, log_path, narrator=None, capture=False,
 
 #: The stream route of one open run.
 RELAY_STREAM_PATH = "/api/v2/runs/{run_id}/stream"
-#: How often the relay's thread wakes to send (P3: the board's LIVE_FRAME_MS
-#: and the narrator's cadence).
-RELAY_SECONDS = 2.0
 #: The timeout of each stream post, and the bound on `finish`'s join.
 RELAY_POST_TIMEOUT_SECONDS = 10.0
 #: How many times `finish` tries one batch before it gives up on it.
@@ -1431,7 +1575,8 @@ class StreamRelay:
     """Follows the stream file at `path` and sends it, as written, to `POST
     /api/v2/runs/<runId>/stream` through `post_fn(path, payload, timeout=)`.
 
-    `start()` runs a background thread that wakes every `RELAY_SECONDS` and
+    `start()` runs a background thread that wakes every
+    `SETTINGS.relay_seconds`, read at each wake, and
     sends what lies past `held`, the bytes the board has acknowledged, cut at
     the last complete UTF-8 character into batches whose encoded body stays
     within `batch_limit` (`RELAY_DEFAULT_BATCH_BYTES` when health gave none).
@@ -1504,7 +1649,7 @@ class StreamRelay:
         return self.held, self.stopped
 
     def _follow(self):
-        while not self._halt.wait(RELAY_SECONDS):
+        while not self._halt.wait(SETTINGS.relay_seconds):
             self._tick()
 
     def _tick(self):
@@ -1669,7 +1814,8 @@ class StreamTicks:
     `run-start`'s, when the stream states one. `post(message)` delivers each
     message; the relay's `LandingPoster.withhold_ticks` wraps it.
 
-    `start()` runs a background thread that wakes every `RELAY_SECONDS`, reads
+    `start()` runs a background thread that wakes every
+    `SETTINGS.relay_seconds` (read at each wake), reads
     the whole lines written since its last reading, and moves the narrator on
     to the `test-end`s read so far (`RunNarrator.reach`). `finish(timeout)`
     stops it and joins it within `timeout`."""
@@ -1698,7 +1844,7 @@ class StreamTicks:
             self._thread.join(timeout=timeout)
 
     def _follow(self):
-        while not self._halt.wait(RELAY_SECONDS):
+        while not self._halt.wait(SETTINGS.relay_seconds):
             self._read()
             self.narrator.reach(self._ends)
 
@@ -1880,18 +2026,20 @@ def close_streamed_run(verb, result, *, run_id, held, stream_path, stack,
                        collect_coverage=None, narrator=None, unfiled=None,
                        gate=False, codec=STREAM_RECORD_CODEC,
                        coverage_codec=None, base_url=None, close_warnings=(),
-                       listed_total=None):
+                       listed_total=None, ran_nothing_through_emit=False):
     """Close a streamed run once its runner exited and its relay finished:
     `result` is the runner's `CompletedProcess`, `held` the bytes of the
     stream the board confirmed, `stream_path` the stream file. Returns the
     verb's exit code.
 
     The client's own facts arrive as hooks: `emit(ok, fields, warnings,
-    legacy_line)` writes its envelope, `emit_ingest(resp, help_steps,
-    warnings, ok)` its filed run's envelope, `ingest_compile(result)` files
-    the runner's output as a compile failure closing `run_id` (None for a
-    runner whose compile failure is filed before it runs: its stream is then
-    closed), `no_report_warning(result)` names a run that wrote no test, and
+    legacy_line)` writes its envelope (on the compile close also given
+    `cycle_id=`, the cycle the board answered the compile record with),
+    `emit_ingest(resp, help_steps, warnings, ok)` its filed run's envelope,
+    `ingest_compile(result)` files the runner's output as a compile failure
+    closing `run_id` and returns the board's answer (None for a runner whose
+    compile failure is filed before it runs: its stream is then closed),
+    `no_report_warning(result)` names a run that wrote no test, and
     `zero_discovery(result)` (None for a runner with no such reading) answers
     `(warning, help_step)` for an honest empty discovery, else None.
 
@@ -1907,7 +2055,9 @@ def close_streamed_run(verb, result, *, run_id, held, stream_path, stack,
     derives its help from the run state (`run_help`, at `base_url`) and adds
     the whole-suite-unreported warning. The stream is counted through
     `codec`; `listed_total`, the board's answer to the run's test list, is
-    the closing narration's total when known."""
+    the closing narration's total when known. `ran_nothing_through_emit`
+    hands the ran-nothing envelope to `emit` too, rather than writing it
+    (a caller that states several runs in one envelope of its own)."""
     artifact = os.path.basename(stream_path)
     warnings = list(warnings)
     if run_id is None:
@@ -1916,8 +2066,14 @@ def close_streamed_run(verb, result, *, run_id, held, stream_path, stack,
             artifact=artifact, emit=emit, no_report_warning=no_report_warning,
             zero_discovery=zero_discovery, stack=stack, gate=gate)
     count, total, stated, _ran = stream_counts(stream_path, codec)
+    # A hermetic run's tripwire hits are never lost: a run that caught one is
+    # always filed, by its stream when the board holds one, else with its hits
+    # alone (`file_leaked_run`), even when its runner reported nothing. Only
+    # this run's own hits count.
+    leaked = bool(_core.pending_hermetic_run_leaks())
     zero = (zero_discovery(result)
-            if count == 0 and zero_discovery is not None else None)
+            if count == 0 and zero_discovery is not None and not leaked
+            else None)
     if zero is not None:
         warning, help_step = zero
         emit(False, {"help": [help_step]},
@@ -1925,17 +2081,20 @@ def close_streamed_run(verb, result, *, run_id, held, stream_path, stack,
                  run_id, artifact, post_fn=post_fn, project_key=project_key,
                  agent_id=agent_id), None)
         return 1
-    if ran_nothing(result.returncode, count if total is not None else None):
+    if not leaked and ran_nothing(result.returncode,
+                                  count if total is not None else None):
         return emit_ran_nothing(
             verb, artifact, result.returncode, result.stdout or "", run_id,
             warnings, post_fn=post_fn, project_key=project_key,
-            agent_id=agent_id)
+            agent_id=agent_id,
+            emit=emit if ran_nothing_through_emit else None)
     # A failed runner that wrote no `test-end` is the no-report failure, and
     # its envelope says so whichever close follows. The compile path needs
     # nothing of the stream held by the board too; a stream the board holds
     # (a `run-start` the runner wrote before it died) is closed as a stream.
     no_test_end = bool(result.returncode) and count == 0
-    wrote_no_test = no_test_end and held == 0 and ingest_compile is not None
+    wrote_no_test = (no_test_end and held == 0 and ingest_compile is not None
+                     and not leaked)
     coverage_paths = []
     if collect_coverage is not None and not wrote_no_test:
         coverage_paths, missing = collect_coverage()
@@ -1947,21 +2106,31 @@ def close_streamed_run(verb, result, *, run_id, held, stream_path, stack,
         narrator.say(f"ran {count}/{narrated}")
         narrator.say(INGESTING_MESSAGE)
     if wrote_no_test and ingest_compile is not None:
-        # Its captured output is filed as a compile failure, closing the run.
-        ingest_compile(result)
+        # Its captured output is filed as a compile failure, closing the run,
+        # and the envelope states the cycle the board answered it with.
+        answer = ingest_compile(result)
         emit(False, {"help": _core.no_report_help(verb, artifact)},
              warnings + [no_report_warning(result)],
-             f"{verb}: ok=False — no {artifact} test, ingested as compile")
+             f"{verb}: ok=False — no {artifact} test, ingested as compile",
+             cycle_id=_core.echoed_cycle_id(answer))
         return result.returncode or 1
     if no_test_end:
         warnings.append(no_report_warning(result))
     runner_exit = runner_exit_code(result.returncode)
-    resp = close_stream(
-        post_fn, stack=stack, project_key=project_key, agent_id=agent_id,
-        run_id=run_id, codec=codec, raw=result.stdout,
-        coverage_codec=coverage_codec if coverage_paths else None,
-        coverage_paths=coverage_paths, tier=tier, context=context,
-        release=release, runner_exit=runner_exit, framework=framework)
+    if leaked and held == 0:
+        # The board holds no stream to close, so the run is filed with its
+        # hits alone.
+        resp = file_leaked_run(
+            post_fn, stack=stack, project_key=project_key, agent_id=agent_id,
+            run_id=run_id, raw=result.stdout or None, runner_exit=runner_exit,
+            tier=tier, context=context, release=release, framework=framework)
+    else:
+        resp = close_stream(
+            post_fn, stack=stack, project_key=project_key, agent_id=agent_id,
+            run_id=run_id, codec=codec, raw=result.stdout,
+            coverage_codec=coverage_codec if coverage_paths else None,
+            coverage_paths=coverage_paths, tier=tier, context=context,
+            release=release, runner_exit=runner_exit, framework=framework)
     exit_code = verb_exit(runner_exit, resp)
     warnings += list(close_warnings)
     help_steps = None
@@ -1972,3 +2141,215 @@ def close_streamed_run(verb, result, *, run_id, held, stream_path, stack,
     # A no-report run is a failure envelope whichever close filed it.
     emit_ingest(resp, help_steps, warnings, False if no_test_end else None)
     return exit_code
+
+
+# ── the pytest path: its command, its output, its reports ───────────────────
+
+#: The file name every JUnit report a run ingests matches.
+JUNIT_REPORT_GLOB = "TEST-*.xml"
+
+#: The one JUnit report pytest is told to write into the reports dir.
+PYTEST_JUNIT_FILE = "TEST-pytest.xml"
+
+
+def pytest_command(python, reports_dir, selection, *, pattern=None):
+    """The pytest invocation: `python` running pytest verbosely, writing one
+    JUnit report into `reports_dir` in the xunit1 family (the one that stamps
+    `file=` on each test case) with its suite name pinned to `pytest`, then
+    `-o python_files=<pattern>` when a pattern is given, then every item of
+    `selection` (node ids, or a start dir). An empty selection and no pattern
+    leave discovery to the project's own pytest configuration."""
+    argv = [python, "-m", "pytest", "-v",
+            "-o", "junit_family=xunit1", "-o", "junit_suite_name=pytest",
+            f"--junitxml={os.path.join(reports_dir, PYTEST_JUNIT_FILE)}"]
+    if pattern:
+        argv += ["-o", f"python_files={pattern}"]
+    return argv + list(selection)
+
+
+# pytest's `-v` lines: the line ending collection (`collected N items`, maybe
+# `/ D deselected / S selected`, maybe after `collecting ... `), and one verdict
+# line per finished test (`<nodeid> PASSED [ 33%]`). A subtest's `SUB...`
+# verdict and the short summary's `FAILED <nodeid> - ...` are no finished test.
+_PYTEST_COLLECTED_LINE = re.compile(
+    r"^(?:collecting \.\.\. )?collected (\d+) items?\b(.*)$")
+_PYTEST_SELECTED = re.compile(r"/ (\d+) selected\b")
+_PYTEST_VERDICT_LINE = re.compile(
+    r"^\S+::\S+.*\s(?:PASSED|FAILED|SKIPPED|ERROR|XFAIL|XPASS)(?:\s|$)")
+
+
+class PytestProgress:
+    """pytest's half of the shared narration: reads the selected total from
+    the line ending collection and counts one completion per verdict line."""
+
+    def __init__(self):
+        self.selected = 0
+
+    def recognise(self, line):
+        """True when `line` is one finished test; records the selected total."""
+        text = line.rstrip("\r\n")
+        collected = _PYTEST_COLLECTED_LINE.match(text)
+        if collected:
+            stated = _PYTEST_SELECTED.search(collected.group(2))
+            self.selected = int(stated.group(1) if stated else collected.group(1))
+            return False
+        return _PYTEST_VERDICT_LINE.match(text) is not None
+
+
+# pytest's report of a passing subtest: a `SUBPASSED` verdict line, or the
+# closing summary's `N subtests passed`.
+_PYTEST_SUBTESTS_PASSED = re.compile(r"\sSUBPASSED\b|\b[1-9]\d* subtests? passed\b")
+
+#: The detail of the warning that passing subtests went uncounted.
+PYTEST_SUBTESTS_UNCOUNTED_DETAIL = (
+    "pytest writes no test case for a passing subtest in its JUnit report, "
+    "so passing subtests were not counted")
+
+
+def pytest_reports_passing_subtest(line):
+    """Whether `line` is pytest reporting a passing subtest: a `SUBPASSED`
+    verdict line, or a summary of one or more passed subtests."""
+    return _PYTEST_SUBTESTS_PASSED.search(line) is not None
+
+
+class PytestSubtestWatch:
+    """Watches a pytest run's output for a passing subtest, which pytest's
+    JUnit report leaves uncounted, passing every line on to the run's
+    narrator (if any). What it saw rides every envelope the run produces as
+    one `subtests-uncounted` warning."""
+
+    def __init__(self, narrator=None):
+        self._narrator = narrator
+        self._watching = True
+
+    def observe(self, line):
+        """Feed one line of pytest's output."""
+        if self._watching and pytest_reports_passing_subtest(line):
+            self._watching = False
+        if self._narrator is not None:
+            self._narrator.observe(line)
+
+    def warnings(self):
+        """`[{code: subtests-uncounted, detail}]` once a passing subtest was
+        seen, else `[]`."""
+        if self._watching:
+            return []
+        return [{"code": "subtests-uncounted",
+                 "detail": PYTEST_SUBTESTS_UNCOUNTED_DETAIL}]
+
+
+#: pytest's exit codes for a run it could not carry out as a runner: an
+#: internal error (3) and a usage error (4: a node id it cannot find, a
+#: conftest it cannot load). Whatever JUnit it wrote then is no test result.
+PYTEST_RUNNER_FAILURES = (3, 4)
+
+# pytest's own report of why it failed as a runner (under `-v` it may follow
+# the `collecting ... ` it printed on the same line).
+_PYTEST_ERROR_LINE = re.compile(
+    r"^(?:collecting \.\.\. )?"
+    r"(?P<error>(?:ERROR:|INTERNALERROR|ImportError while loading conftest).*)")
+
+
+def pytest_failed_as_runner(returncode):
+    """Whether a pytest exit code says pytest failed as a runner, not with a
+    result."""
+    return returncode in PYTEST_RUNNER_FAILURES
+
+
+def pytest_error_line(output):
+    """pytest's own error line in its captured output (the last one), or
+    None when it printed none."""
+    found = [m.group("error").strip()
+             for m in map(_PYTEST_ERROR_LINE.match, (output or "").splitlines())
+             if m]
+    return found[-1] if found else None
+
+
+#: How long the pytest import probe may take before it is given up on.
+PYTEST_PROBE_TIMEOUT_S = 60
+
+
+def pytest_probe_timeout():
+    """How many seconds the pytest import probe waits for an answer before it
+    gives up: the timeout `pytest_importable` uses when called now."""
+    return PYTEST_PROBE_TIMEOUT_S
+
+
+def pytest_importable(python, cwd, env=None):
+    """Whether `python` can import pytest, probed in `cwd`: True when it
+    imports, False when it cannot or the interpreter cannot be started, and
+    None when the probe does not answer within `PYTEST_PROBE_TIMEOUT_S`.
+
+    With `env` (even an empty one) the probe's child runs in exactly that
+    environment; without it the child inherits this process's."""
+    try:
+        probe = subprocess.run([python, "-c", "import pytest"],
+                               cwd=cwd, env=env, capture_output=True, text=True,
+                               check=False, timeout=PYTEST_PROBE_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return None
+    except OSError:
+        return False
+    return probe.returncode == 0
+
+
+def junit_report_paths(reports_dir):
+    """Every JUnit report in `reports_dir`, in sorted path order; none for a
+    missing directory."""
+    return sorted(glob.glob(os.path.join(reports_dir, JUNIT_REPORT_GLOB)))
+
+
+def _is_junit_report(entry):
+    """Whether the directory entry `entry` is named as a JUnit report."""
+    return fnmatch.fnmatchcase(entry, JUNIT_REPORT_GLOB)
+
+
+def produced_junit(reports_dir):
+    """Whether `reports_dir` exists and holds at least one JUnit report."""
+    return os.path.isdir(reports_dir) and any(
+        _is_junit_report(e) for e in os.listdir(reports_dir))
+
+
+#: The outcomes of a finished pytest run (`pytest_run_outcome`): its JUnit is
+#: filed, it ran nothing, or it left no result to file.
+PYTEST_OUTCOME_FILE = "file"
+PYTEST_OUTCOME_RAN_NOTHING = "ran-nothing"
+PYTEST_OUTCOME_NO_RESULT = "no-result"
+
+
+def pytest_run_outcome(returncode, reports_dir):
+    """What a client does with a finished pytest run, read from its exit and
+    the JUnit reports in `reports_dir`; each client files it its own way.
+
+    `PYTEST_OUTCOME_NO_RESULT` when pytest failed as a runner (whatever JUnit
+    it left) or left no JUnit report; `PYTEST_OUTCOME_RAN_NOTHING` when its
+    report holds no test case, `ran_nothing` says so and no hermetic leak is
+    pending; otherwise `PYTEST_OUTCOME_FILE`. A pending leak is only read
+    here, never taken: the filing that carries it takes it."""
+    if pytest_failed_as_runner(returncode) or not produced_junit(reports_dir):
+        return PYTEST_OUTCOME_NO_RESULT
+    if (not _core.pending_hermetic_run_leaks()
+            and ran_nothing(returncode,
+                            junit_testcase_count(junit_report_paths(reports_dir)))):
+        return PYTEST_OUTCOME_RAN_NOTHING
+    return PYTEST_OUTCOME_FILE
+
+
+def wipe_junit_reports(reports_dir):
+    """Remove the stale JUnit reports in `reports_dir` a run is about to
+    rewrite, and nothing else; a missing directory is left alone."""
+    if os.path.isdir(reports_dir):
+        for entry in os.listdir(reports_dir):
+            if _is_junit_report(entry):
+                with contextlib.suppress(OSError):
+                    os.remove(os.path.join(reports_dir, entry))
+
+
+#: The fallback text when pytest wrote no JUnit report and printed nothing.
+PYTEST_NO_REPORT_TEXT = ("pytest produced no JUnit XML "
+                         "(collection/usage failure, no output captured)")
+
+
+def pytest_no_report_subject(verb):
+    """What a no-report detail says produced no report under pytest."""
+    return f"{verb} under pytest"

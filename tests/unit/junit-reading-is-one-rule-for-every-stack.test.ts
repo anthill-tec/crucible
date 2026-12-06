@@ -155,6 +155,7 @@ function reportDir(files: Record<string, string>): string {
 }
 
 /** Every stack the tree, failure-text and duration rules hold for — none included. */
+// not go, eda: the stack is only the run's label and the board reads every stack's JUnit the same way; go sends no JUnit at all.
 const EVERY_STACK: Array<string | undefined> = [undefined, "bun", "python", "mvn", "rust", "arduino"];
 
 function stackLabel(stack: string | undefined): string {

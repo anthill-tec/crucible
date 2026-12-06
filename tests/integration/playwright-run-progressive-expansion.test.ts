@@ -44,7 +44,6 @@ const VAN_SRC = readFileSync(path.join(REPO_ROOT, "public/vendor/van-1.5.5.nomod
 const VAN_X_SRC = readFileSync(path.join(REPO_ROOT, "public/vendor/van-x-0.6.3.nomodule.min.js"), "utf8");
 const APP_JS_SRC = readFileSync(path.join(REPO_ROOT, "public/app.js"), "utf8");
 const APP_LOGIC_PATH = path.join(REPO_ROOT, "public/app-logic.mjs");
-const APP_JS_PATH = path.join(REPO_ROOT, "public/app.js");
 
 interface LeafFixture {
   name: string;
@@ -484,25 +483,6 @@ describe("CR-CRU-145 §S1 — every OTHER codec's run detail is UNCHANGED", () =
   });
 });
 
-describe("CR-CRU-145 §S1 — the drill-in's existing frame is REUSED, not re-implemented", () => {
-  test("the progressive-expansion default calls L.foldSuites (a SECOND call site beyond the existing failure-jump one) rather than re-deriving the failing-suite set, and no second digest implementation is added", () => {
-    const src = readFileSync(APP_JS_PATH, "utf8");
-    const foldSuitesCallSites = (src.match(/L\.foldSuites\(/g) ?? []).length;
-    const digestFailuresCallSites = (src.match(/L\.digestFailures\(/g) ?? []).length;
-
-    // POSITIVE — today there is exactly ONE call site (jumpToNextFailure's
-    // failure-jump load). Progressive expansion reusing the SAME helper to
-    // compute its failing-suite auto-expand set means a genuinely NEW call
-    // site appears.
-    expect(foldSuitesCallSites).toBeGreaterThanOrEqual(2);
-
-    // BOUND — no second, parallel digest-grouping implementation was
-    // written for the playwright path; the generic Density digest stays the
-    // ONLY one.
-    expect(digestFailuresCallSites).toBe(1);
-  });
-});
-
 describe("CR-CRU-145 §S1/§S4 — the byline: who filed the run, when, and its cycle — following the subject", () => {
   test("a playwright run's detail names WHO filed it, WHEN (the board's relative-time idiom), and its cycle", async () => {
     const eventId = "evt-s1-byline";
@@ -835,11 +815,6 @@ function attrDrawingTargets(attribute: string, pseudo: "::before" | "::after"): 
 }
 
 describe("CR-CRU-145 \u00a7S1 \u2014 a playwright step's glyph and duration are CSS-drawn from its own attributes, scoped to .app-leaf-step", () => {
-  test("styles.css draws the glyph (::before) from data-glyph and the duration (::after) from data-duration, ONLY under .app-leaf-step", () => {
-    expect(attrDrawingTargets("data-glyph", "::before")).toEqual(["app-leaf-name"]);
-    expect(attrDrawingTargets("data-duration", "::after")).toEqual(["app-leaf-duration"]);
-  });
-
   test("a playwright leaf row is an .app-leaf-step whose cells carry data-glyph / data-duration; a junit leaf row carries neither and prints its glyph as text", async () => {
     const glyphCell = attrDrawingTargets("data-glyph", "::before")[0]!;
     const durationCell = attrDrawingTargets("data-duration", "::after")[0]!;

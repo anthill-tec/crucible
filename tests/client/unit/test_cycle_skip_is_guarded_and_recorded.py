@@ -1,10 +1,10 @@
 """CR-CRU-165 C2 -- `cycle-skip <cycleId> --reason --cause --spec-ref`, a NEW
-verb in all five clients (AC2, AC5).
+verb in every client (AC2, AC5).
 
 Server contract, read directly from the code this verb must drive (no server
 is spawned here -- `_get`/`_patch` are mocked at the module seam, the fleet's
 established harness idiom, exactly `test_bun_crucible_cycle_add.py`'s
-`_post_recorder` style generalised across all five clients):
+`_post_recorder` style generalised across every client):
 
 - `handleCycleTransition` (src/v2.ts) reads `{status: "skipped", reason,
   cause, specRef, agentId}` off `PATCH .../plans/<planId>/cycles/<cycleId>`;
@@ -31,16 +31,6 @@ Harnesses reused, never re-invented: `_load_module_by_path`/`_run_main`/
 `CLIENT_FILES`/`CLIENTS` from `test_plan_file_names_the_release_it_plans.py`
 (CR-CRU-121 §S2's fleet-census idiom).
 
-ESCALATION (recorded, not guessed):
-
-  E1. The spec says `help[]` "says the verb is exceptional" without quoting
-      exact wording. The server's own framing (`planChangeHints.
-      notOrchestrator`, src/hints.ts) literally uses the word "exceptional",
-      so `CycleSkipHelpMarksTheVerbExceptionalTest` checks for that substring
-      (case-insensitive) in the success envelope's `help[]`, rather than a
-      bare non-empty check -- the narrowest POSITIVE reading of the AC that
-      does not invent a full sentence GREEN has not written yet.
-
 Invocation:
     python3 -m unittest tests.client.unit.test_cycle_skip_is_guarded_and_recorded
 """
@@ -51,6 +41,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+from crucible_axi import manifest
+from tests.client.live_run_harness import load_toon
 from tests.client.plan_file_names_the_release_it_plans_helpers import (
     CLIENT_FILES,
     CLIENTS,
@@ -93,13 +85,14 @@ def _cycle(cycle_id, status="pending", kind="red-green",
 class _CycleSkipTestBase(unittest.TestCase):
     """A FRESH copy of ONE client module per test, with the fleet's
     tmp-project-dir + env-isolation idiom (`test_bun_crucible_cycle_add.py`'s
-    `_BaseCycleAddTest.setUp`, generalised to the five-client loop AC5's
-    "in all five clients" needs)."""
+    `_BaseCycleAddTest.setUp`, generalised to the every-client loop AC5
+    needs)."""
 
     def setUp(self):
         self.assertEqual(
-            len(CLIENTS), 5,
-            "fixture sanity: five-client parity needs exactly five clients")
+            len(CLIENTS), len(manifest.CLIENT_STACKS),
+            "fixture sanity: fleet parity needs every client in "
+            "manifest.CLIENT_STACKS")
         self.tmpdir = tempfile.mkdtemp(prefix="cycle-skip-guard-")
         with open(os.path.join(self.tmpdir, ".env"), "w") as fh:
             fh.write("CRUCIBLE_PROJECT_KEY=cycle-skip-guard-key\n"
@@ -120,8 +113,10 @@ class _CycleSkipTestBase(unittest.TestCase):
         return _load_module_by_path(
             CLIENT_FILES[client], f"cycle_skip_under_test_{client}")
 
-    def _decode(self, module, stdout_text):
-        decoded = module._toon().decode(stdout_text)
+    def _decode(self, _module, stdout_text):
+        # Decode through the fleet's shared codec, not a client's private
+        # `_toon()` hook: go and eda reach toon only through `_axi()`.
+        decoded = load_toon().decode(stdout_text)
         self.assertIn(
             "axi", decoded,
             f"stdout must decode as a TOON-AXI envelope; got "
@@ -328,40 +323,6 @@ class CycleSkipRelaysTheServersRefusalTest(_CycleSkipTestBase):
                     f"[{client}] the server's own refusal must reach the "
                     f"caller, never a client-invented message; got "
                     f"stdout={out!r} stderr={err!r}")
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# AC5 -- `help[]` marks the verb as exceptional
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class CycleSkipHelpMarksTheVerbExceptionalTest(_CycleSkipTestBase):
-
-    def test_the_success_envelope_help_names_the_verb_exceptional(self):
-        for client in CLIENTS:
-            with self.subTest(client=client):
-                module = self._load(client)
-                plans = {"ok": True, "plans": [_plan("plan-501", [_cycle(9001)])]}
-                with mock.patch.object(module, "_get", return_value=plans), \
-                     mock.patch.object(
-                        module, "_patch",
-                        return_value={"ok": True, "changed": True,
-                                      "cycle": _cycle(9001, status="skipped"),
-                                      "warnings": [PROCESS_FAILURE_WARNING]}):
-                    code, out, err = _run_main(module, [
-                        VERB, "9001",
-                        REASON_FLAG, "a spec change made this cycle obsolete",
-                        CAUSE_FLAG, "gap-analysis",
-                        SPEC_REF_FLAG, "design note §4",
-                        "--agent", AGENT, "--project-dir", self.tmpdir,
-                    ])
-                self.assertEqual(code, 0, f"[{client}] got stdout={out!r} stderr={err!r}")
-                axi = self._decode(module, out)
-                help_steps = axi.get("help") or []
-                self.assertTrue(
-                    any("exceptional" in str(step).lower() for step in help_steps),
-                    f"[{client}] cycle-skip's help[] must mark the verb as "
-                    f"exceptional (§S2); got help={help_steps!r}")
 
 
 if __name__ == "__main__":

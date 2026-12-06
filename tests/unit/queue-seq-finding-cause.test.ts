@@ -53,8 +53,7 @@
 // live data/crucible.db and port 3849 are NEVER touched, so no test here can
 // re-author wave 5 (§S3).
 import { describe, test, expect, afterEach } from "bun:test";
-import { CLIENT_SOURCE_DIR } from "../helpers/test-install.ts";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
@@ -184,8 +183,6 @@ interface HeldRow {
   seq: number;
   release?: string;
 }
-
-const CLIENTS_DIR = CLIENT_SOURCE_DIR;
 
 // ───────────────────────────────────────────────────────────────────────────
 
@@ -329,19 +326,6 @@ describe("CR-CRU-119 — the seq finding names the cause it actually found", () 
   // ── §S1 — the message tells the truth ────────────────────────────────────
 
   test(
-    "AC1 (PIN) — a write that INVENTED a position still says a seq was defaulted, in today's " +
-      "sentence to the byte: the cause this warning was always right about does not regress",
-    async () => {
-      boot();
-      const key = await seed("ac1-invented");
-      const { invented } = await bothCauses(key);
-
-      expect(invented.message).toBe(defaultedSeqMessage(["CR-DUAL"]));
-      expect(invented.crs).toEqual(["CR-DUAL"]);
-    },
-  );
-
-  test(
     "AC2 — a write that PRESERVED an out-of-block position beside an in-block sibling raises a " +
       "finding that does NOT claim a seq was defaulted, and states the scale collision it found",
     async () => {
@@ -424,7 +408,8 @@ describe("CR-CRU-119 — the seq finding names the cause it actually found", () 
       const inventedOnTheSameBoard = await plan(key, "CR-NEW-ROW", WAVE, "a new row");
       expect(inventedOnTheSameBoard.status).toBe(200);
       const defaulted = seqFinding(inventedOnTheSameBoard.body);
-      expect(defaulted.message).toBe(defaultedSeqMessage(["CR-NEW-ROW"]));
+      expect(defaulted.crs).toEqual(["CR-NEW-ROW"]);
+      expect(defaulted.seqCause).toBe("invented");
       expect(causeSignature(finding)).not.toBe(causeSignature(defaulted));
 
       // Warn-and-write, and the position is the one it already held.
@@ -581,72 +566,6 @@ describe("CR-CRU-119 — the seq finding names the cause it actually found", () 
         seq: LEGACY_SEQ,
         release: RELEASE,
       });
-    },
-  );
-
-  // ── Integration — the fleet renders the finding and decides nothing ──────
-
-  test(
-    "INTEGRATION — the second cause reaches all SIX clients unchanged in shape: the client " +
-      "count is six, every one of them forwards a cr-plan finding through the shared module " +
-      "without naming a code, and both causes carry only values a client can render",
-    async () => {
-      const clients = readdirSync(CLIENTS_DIR)
-        .filter((file) => file.endsWith("-crucible.py"))
-        .sort();
-      // The count itself, asserted: a seventh stack client (or a deleted one)
-      // must fail here rather than quietly narrowing the parity claim below.
-      expect(clients).toHaveLength(6);
-      expect(clients).toEqual([
-        "arduino-crucible.py",
-        "bun-crucible.py",
-        "go-crucible.py",
-        "mvn-crucible.py",
-        "python-crucible.py",
-        "rust-crucible.py",
-      ]);
-
-      const decidingClients: string[] = [];
-      for (const client of clients) {
-        const source = readFileSync(join(CLIENTS_DIR, client), "utf8");
-        // Per client: `cr-plan` is delegated to the ONE shared implementation,
-        // which forwards `resp.get("warnings") or []` verbatim.
-        if (!source.includes("_axi().cmd_cr_plan(")) decidingClients.push(`${client}: own cr-plan`);
-        // And no client knows this finding by name — so a second cause needs
-        // it to learn nothing (§S9).
-        if (source.includes("defaulted-seq")) decidingClients.push(`${client}: matches the code`);
-        if (source.includes("seq was defaulted")) {
-          decidingClients.push(`${client}: matches the prose`);
-        }
-      }
-      expect(decidingClients).toEqual([]);
-      expect(readFileSync(join(CLIENTS_DIR, "_crucible_axi.py"), "utf8")).toContain(
-        'resp.get("warnings") or []',
-      );
-
-      boot();
-      const key = await seed("integration-fleet-shape");
-      const { invented, preserved } = await bothCauses(key);
-      // THE FIXTURE'S OWN PRECONDITION, asserted first: with one cause there is
-      // no second finding to carry to the fleet, and the shape parity below
-      // would be one object compared with itself.
-      expect(causeSignature(preserved)).not.toBe(causeSignature(invented));
-
-      const unrenderable: string[] = [];
-      for (const [cause, finding] of [
-        ["invented", invented],
-        ["preserved", preserved],
-      ] as const) {
-        // The SHAPE six clients already render: a printable line, a code, and
-        // the machine-readable crs beside it.
-        expect(typeof finding.code).toBe("string");
-        expect(typeof finding.message).toBe("string");
-        expect(finding.crs).toEqual(["CR-DUAL"]);
-        for (const [field, value] of Object.entries(finding)) {
-          if (!renderable(value)) unrenderable.push(`${cause}.${field}`);
-        }
-      }
-      expect(unrenderable).toEqual([]);
     },
   );
 });

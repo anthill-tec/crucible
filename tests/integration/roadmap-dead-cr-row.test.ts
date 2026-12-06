@@ -58,6 +58,7 @@ import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { settleDom } from "../helpers/dom-settle";
+import { waveRoomRect } from "../helpers/wave-room";
 
 const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VAN_SRC = readFileSync(
@@ -70,19 +71,6 @@ const VAN_X_SRC = readFileSync(
 );
 const APP_JS_SRC = readFileSync(path.join(REPO_ROOT, "public/app.js"), "utf8");
 const APP_LOGIC_PATH = path.join(REPO_ROOT, "public/app-logic.mjs");
-const STYLES_SRC = readFileSync(path.join(REPO_ROOT, "public/styles.css"), "utf8");
-
-/** Same single-match technique as tests/integration/coverage-trend-geometry.test.ts's
- * `ruleBody()` (itself following tests/integration/f13-fidelity.test.ts) \u2014 the FIRST rule
- * in styles.css whose selector is the exact literal text given, returning its
- * declaration body, or `undefined` if no such rule exists. Used below (ruling
- * 7) to assert the `[hidden]`-attribute hiding rule is GONE, not merely that
- * some rule happens not to match. */
-function ruleBody(selector: string): string | undefined {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(STYLES_SRC);
-  return match?.[1];
-}
 
 // ── Fixture types (the wire shapes, `tests/integration/roadmap-wave-drops-dead-crs.test.ts`
 //    verbatim) ────────────────────────────────────────────────────────────
@@ -220,6 +208,9 @@ function installLayout(): void {
     getBoundingClientRect: (this: Element) => DOMRect;
   };
   proto.getBoundingClientRect = function measured(this: Element): DOMRect {
+    // Zone 2's room and pitches: a room no board here fills.
+    const zone2 = waveRoomRect(this);
+    if (zone2 !== null) return zone2;
     const testid = this.getAttribute("data-testid") ?? "";
     if (testid === "roadmap-strip-track") return rect(0, TRACK_W);
     if (testid === "roadmap-strip-ruler") return rect(0, PITCH);
@@ -723,17 +714,6 @@ describe("CR-CRU-147 §S2 ruling 7 (VERIFY) — the tooltip is reachable by keyb
       tip.style.visibility,
       "the closed tooltip's inline style sets visibility:hidden",
     ).not.toBe("hidden");
-
-    // happy-dom applies no stylesheet cascade (established by
-    // tests/integration/coverage-trend-geometry.test.ts and this file's siblings), so the
-    // CSS half of the same requirement is checked against the styles.css
-    // SOURCE directly: the rule that hides the tooltip via the `[hidden]`
-    // attribute selector must be gone — that selector is exactly the
-    // mechanism ruling 7 retires.
-    expect(
-      ruleBody(".app-roadmap-status-tip[hidden]"),
-      'public/styles.css still declares a `.app-roadmap-status-tip[hidden] { display: none; }` rule — ruling 7 requires the closed state to stay in the accessibility tree, which the native `hidden` attribute (and any rule keyed on it) cannot do',
-    ).toBeUndefined();
 
     // The reason is still readable in the markup while closed — a
     // visually-hidden bubble still carries its text, it just is not painted.

@@ -410,12 +410,34 @@ registry** translating each tool's native output into one **canonical RunSchema*
     stored record against that total.
   - **The rust client streams on every verb** (CR-CRU-233): the stream rides stdout, the list is posted once cargo has
     built, and the JUnit path goes once the stored record is shown equal to JUnit's.
+- **Capability-based stack declarations: the eda stack (CR-CRU-278).** An electronics project belongs to one of two
+  families: a **perfboard** project uses SKiDL for its netlist and its ERC and Perfboard Studio for its layout, and a
+  **custom manufactured PCB** project uses the KiCad tool set; simulation is ngspice in both. So the eda declaration
+  is built on capabilities, not on a field per tool. `[eda.traits]` maps each capability the project uses to the tool
+  that provides it (`netlist = "skidl"`, `layout = "perfboard"`; KiCad and ngspice have since joined the vocabulary as
+  `drc = "kicad"` (CR-CRU-248) and `sim = "ngspice"` (CR-CRU-249)), and each tool's settings live in its own table
+  (`[eda.skidl] scripts`, one `[[eda.perfboard.boards]]` table per board, `[eda.kicad]`, one `[[eda.ngspice.decks]]`
+  table per deck). A trait and its table are declared together, the tables are closed, and a capability the project does
+  not map adds no step, no gate stage and no warning. The installed declaration schema (version 12) states these
+  forms. Model B's `init` and `migrate` are the writer: they choose the project's EDA family and write its capability
+  map and tool tables from the installed schema. The eda client is the reader: it reads the map and the tables and
+  configures itself from them, deciding which verbs and gate stages run, with which tool and which settings.
 
 ### 4.5 Compile ingest
 - Structured parsers per format: `rustc` (`error[EXXXX]` + `--> file:line:col`), java/
   maven (`[ERROR] /File.java:[line,col] msg`), `python` (traceback / SyntaxError),
   `typescript` (`file.ts(line,col): error TSxxxx`), `gcc` (`file:line:col: error|warning: msg`
-  and `undefined reference to …` link errors; a report with no error falls back to raw).
+  and `undefined reference to …` link errors; a report with no error falls back to raw),
+  `go` (`file:line[:col]: msg`, a tab-indented line continuing the one before; a report with
+  no positioned diagnostic is one message-only error), `skidl` (each `ERC ERROR:` line an
+  error and each `ERC WARNING:` line a warning, a crashed script's traceback decoded as
+  `python` decodes it; a report with no error is one error) and `kicad` (a kicad-cli
+  `pcb drc` or `sch erc` JSON report: its violations, unconnected items and schematic-parity
+  items, a sub-sheet's filed under `<file>:<sheet path>`; text that is not JSON, or a report
+  not in that shape, is one message-only error, and a report with no error gains one, so it
+  is never clean). A compile post may name the checked file in `source`, a non-empty string
+  (anything else is refused with a 400, nothing stored); a `kicad` report files each
+  diagnostic under it.
   Unknown/absent format → best-effort detect → raw fallback (never reject).
 - Two lint decoders: `ruff` (`file:line:col: CODE message`, the fixable `[*]` mark dropped, the summary lines never a
   finding) and `clippy` (rustc's shape, each lint coded `clippy::<name>` from its help URL, rustc lints coded by

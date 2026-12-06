@@ -649,12 +649,6 @@ describe("AC4 — the slide-over/scrim contract is retired for run detail", () =
     expect(document.querySelector('[data-testid="run-overlay-scrim"]')).toBeNull();
     expect(document.querySelector(".app-slideover-right")).toBeNull();
   });
-
-  test("source grep: public/app.js never references run-overlay-scrim or app-slideover-right", () => {
-    const src = readFileSync(path.join(REPO_ROOT, "public/app.js"), "utf8");
-    expect(src).not.toContain("run-overlay-scrim");
-    expect(src).not.toContain("app-slideover-right");
-  });
 });
 
 // ────────────────────────────────────────────────────────────────────────

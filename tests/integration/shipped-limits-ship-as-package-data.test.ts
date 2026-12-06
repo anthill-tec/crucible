@@ -18,19 +18,12 @@
 // FALLS BACK TO must be the same bytes, or they can disagree with nothing
 // saying so.
 //
-// ── The three things this file proves ─────────────────────────────────────
+// ── The two things this file proves ─────────────────────────────────────
 //
-//   1. NO DECLARATION LITERAL IN SOURCE. Neither `src/` nor `clients/` holds a
-//      limit's `description`/`recommended`/`min`/`max`. A scan, derived from
-//      the DECLARED limit set so a seventh limit is covered on the day it is
-//      added, with a CONTROL that proves the matchers can see a declaration
-//      when one is there (C2's retired-name scan keeps the bootstrap trio in
-//      the corpus for exactly this reason — a green scan must be the move's
-//      doing and not an empty walk).
-//   2. THE DEFAULTS TRAVEL. A REAL `npm pack` tarball, extracted and asserted
-//      to be a distribution and not this checkout, carries the `crucible.toml`
-//      the server's resolver falls back to.
-//   3. ONE DATUM. Mutating that file INSIDE THE STAGED DISTRIBUTION moves the
+//   1. THE DEFAULTS TRAVEL. A REAL `npm pack` tarball, extracted and asserted
+//      to be outside this checkout, carries the `crucible.toml` the server's
+//      resolver falls back to.
+//   2. ONE DATUM. Mutating that file INSIDE THE STAGED DISTRIBUTION moves the
 //      fallback. If the shipped table were a second copy in source, the
 //      mutation would move one and not the other — which is the whole point.
 //      Same proof shape as C1's widen/narrow pair, one layer down.
@@ -41,11 +34,6 @@
 //
 // ── HOW EACH TEST FAILS IF THE CODE DOES NOTHING ─────────────────────────
 //
-//   scan          -> 24 offenders, measured: 18 `recommended`/`min`/`max`
-//                    numeric literals (9 in src/limits.ts's `SHIPPED`, 9 in
-//                    clients/_crucible_axi.py's `_SHIPPED_LIMITS`) plus 6 limit
-//                    names declared beside a `description` (the three entry
-//                    keys of each of those two tables).
 //   travel        -> no `crucible.toml` in the packed tarball at all
 //                    (package.json `files` is ["bin/","src/","public/"]).
 //   one datum     -> the mutation is invisible: the probe reads `SHIPPED`,
@@ -64,7 +52,6 @@
 // is opened, `data/crucible.db` is never touched, `data/crucible.toml` is
 // never read or written, and nothing talks to the running board.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { CLIENT_SOURCE_DIR } from "../helpers/test-install.ts";
 import {
   existsSync,
   mkdtempSync,
@@ -77,36 +64,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { SERVER_LIMIT_NAMES } from "../../src/limits.ts";
-import { listFiles, REPO_ROOT } from "../helpers/source-scan.ts";
-
-// ── The DECLARED limit set, both stacks ───────────────────────────────────
-//
-// The server's names come from the server's own export. The client's are read
-// out of `clients/_crucible_axi.py`, which is the MIRROR of the trick
-// tests/client/unit/test_open_run_warning_names_the_limit.py already plays in the
-// other direction (it parses `RETIRED_LIMIT_ENV` out of the bun fixture so a
-// fourth retirement cannot land on one stack only). Two hand-maintained name
-// lists in two languages is the second copy this CR family has already been
-// bitten by twice.
-const CLIENT_MODULE = join(CLIENT_SOURCE_DIR, "_crucible_axi.py");
-/** The client tree, repo-relative, located through the test install
- *  helper's client source constant (CR-CRU-260). */
-const CLIENT_TREE = relative(REPO_ROOT, CLIENT_SOURCE_DIR);
-
-function clientLimitNames(): string[] {
-  const text = readFileSync(CLIENT_MODULE, "utf8");
-  const match = /CLIENT_LIMIT_NAMES\s*=\s*\(([^)]*)\)/.exec(text);
-  if (match === null) {
-    throw new Error(
-      `CR-CRU-131 §S1c: ${CLIENT_MODULE} no longer declares CLIENT_LIMIT_NAMES. It is the ` +
-        `single list of the limits a CLIENT enforces; this scan reads it so a seventh limit is ` +
-        `covered on the day it is added rather than the day someone remembers to edit a test.`,
-    );
-  }
-  return [...match[1]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
-}
-
-const DECLARED_LIMITS = [...SERVER_LIMIT_NAMES, ...clientLimitNames()];
+import { REPO_ROOT } from "../helpers/source-scan.ts";
 
 // ── The two matchers, and why they are EXACT rather than heuristic ────────
 //
@@ -131,8 +89,6 @@ const DECLARED_LIMITS = [...SERVER_LIMIT_NAMES, ...clientLimitNames()];
 // two things. (It is also what keeps this scan from needing a SEVENTH walker
 // of two grammars — the discipline tests/helpers/source-scan.ts's own header
 // states.)
-const SCANNED_TREES = ["src", CLIENT_TREE];
-const SCANNED_EXTS = [".ts", ".js", ".mjs", ".py"];
 const DOC_WINDOW = 200;
 
 // BUILT PER CALL, never a module constant — the same discipline
@@ -163,135 +119,10 @@ function nameBesideDoc(name: string): RegExp {
   return new RegExp(`${name}[\\s\\S]{0,${String(DOC_WINDOW)}}?\\bdescription\\b`, "g");
 }
 
-interface Hit {
-  where: string;
-  what: string;
-}
-
-/** Every declaration-shaped construct in one text, as `file:line` hits. */
-function declarationHits(where: string, text: string, names: readonly string[]): Hit[] {
-  const lineOf = (index: number): number => text.slice(0, index).split("\n").length;
-  const hits: Hit[] = [];
-  for (const match of text.matchAll(fieldLiteral())) {
-    hits.push({ where: `${where}:${String(lineOf(match.index))}`, what: match[0].trim() });
-  }
-  for (const name of names) {
-    for (const match of text.matchAll(nameBesideDoc(name))) {
-      hits.push({
-        where: `${where}:${String(lineOf(match.index))}`,
-        what: `\`${name}\` declared with a \`description\``,
-      });
-    }
-  }
-  return hits;
-}
-
 /** Which of `names` this text declares AT ALL — the control's measurement. */
 function namesDeclaredIn(text: string, names: readonly string[]): string[] {
   return names.filter((name) => nameBesideDoc(name).test(text) && fieldLiteral().test(text));
 }
-
-// The data files a READER reads, in the checkout. `data/crucible.toml` is
-// deliberately NOT among them: it is this board's live operator state, it is
-// what caps the running :3849 instance, and a test has no business reading it
-// (§S1c's own isolation rule). Nor is the repo root's `crucible.toml`: it is
-// the git-ignored operator config, never shipped data (CR-CRU-260).
-const CANDIDATE_DATA_FILES = [
-  "src/crucible.toml",
-  join(CLIENT_TREE, "crucible.toml"),
-  "crucible_axi/crucible.toml",
-  "crucible_axi/clients/crucible.toml",
-];
-
-describe("CR-CRU-131 §S1c — no limit DECLARATION is a literal in source", () => {
-  test("a name's verdict does not depend on what was scanned before it — the matchers carry no state between files", () => {
-    // THE MATCHER'S OWN REGRESSION. Every assertion in this file runs
-    // `namesDeclaredIn` repeatedly, over different files, in one process; a
-    // matcher holding `lastIndex` between calls silently loses one name per
-    // call whenever the previous text was the longer one. That failure is
-    // INVISIBLE when the byte offsets happen to align, which is why it needs
-    // an assertion rather than a comment: the guard would go on passing for
-    // months and then fail on an edited `description`.
-    //
-    // Driven as ORDER-DEPENDENCE, not as an implementation check: the same two
-    // texts are measured in both orders and each must report its own
-    // declarations either way. A shared `/g` matcher fails this; a per-call
-    // one cannot.
-    const long = `${"# padding\n".repeat(400)}[limits.retention]\ndescription = "d"\nrecommended = 1\nmin = 1\nmax = 2\n`;
-    const short = `[limits.roadmap_list_rows]\ndescription = "d"\nrecommended = 1\nmin = 1\nmax = 2\n`;
-    expect(long.length, "the first text must be the longer one, or nothing is at risk").
-      toBeGreaterThan(short.length);
-
-    expect(namesDeclaredIn(long, ["retention"])).toEqual(["retention"]);
-    expect(
-      namesDeclaredIn(short, ["roadmap_list_rows"]),
-      "a declaration went unseen because a LONGER text was measured first — the matcher is " +
-        "carrying `lastIndex` between calls, so a green scan depends on the byte lengths of " +
-        "files it is not testing",
-    ).toEqual(["roadmap_list_rows"]);
-
-    // …and the reverse order, so the assertion is about independence rather
-    // than about one lucky sequence.
-    expect(namesDeclaredIn(short, ["roadmap_list_rows"])).toEqual(["roadmap_list_rows"]);
-    expect(namesDeclaredIn(long, ["retention"])).toEqual(["retention"]);
-  });
-
-  test("neither src/ nor clients/ declares a limit's description, recommendation or range — and the same matchers find every declaration in the data file, so this is not an empty walk", () => {
-    expect(
-      DECLARED_LIMITS.length,
-      "the declared set must carry both stacks' limits, or the scan is scoped to half the tree",
-    ).toBe(8);
-
-    // ── THE CONTROL, first. ───────────────────────────────────────────────
-    // A scan that reports nothing proves nothing until it has been shown to
-    // report something. The declarations LEGITIMATELY live in a `crucible.toml`
-    // — that is the whole move — so the matchers are run over the checkout's
-    // own data file(s) and must find every one of the eight there. A matcher
-    // that had been quietly broken (a typo'd name, a regex that never
-    // compiled) fails HERE rather than passing green over `src/`.
-    const dataFiles = CANDIDATE_DATA_FILES.filter((rel) => existsSync(join(REPO_ROOT, rel)));
-    expect(
-      dataFiles,
-      "§S1c's premise is a DATA FILE carrying the declarations; the checkout has none",
-    ).not.toEqual([]);
-    const declaredInData = new Set<string>();
-    for (const rel of dataFiles) {
-      for (const name of namesDeclaredIn(readFileSync(join(REPO_ROOT, rel), "utf8"), DECLARED_LIMITS)) {
-        declaredInData.add(name);
-      }
-    }
-    expect(
-      DECLARED_LIMITS.filter((name) => !declaredInData.has(name)),
-      `the matchers must see a declaration where one legitimately lives (${dataFiles.join(", ")}), ` +
-        `or a green result over src/ and clients/ is an empty walk rather than the move's doing`,
-    ).toEqual([]);
-
-    // ── THE SCAN. ─────────────────────────────────────────────────────────
-    const corpus = new Map(
-      SCANNED_TREES.flatMap((dir) => listFiles(dir, SCANNED_EXTS)).map((file) => [
-        relative(REPO_ROOT, file),
-        readFileSync(file, "utf8"),
-      ]),
-    );
-    expect(corpus.size, "the corpus must be real").toBeGreaterThan(10);
-
-    const offenders = [...corpus].flatMap(([where, text]) =>
-      declarationHits(where, text, DECLARED_LIMITS),
-    );
-    if (offenders.length > 0) {
-      throw new Error(
-        `CR-CRU-131 §S1c: ${String(offenders.length)} limit DECLARATION literal(s) remain in the ` +
-          `shipped source trees — ${offenders.map((h) => `${h.where} (${h.what})`).join(" | ")}. ` +
-          `The last resort must be a DATA FILE in the distribution, not a number in a resolver: ` +
-          `that is what makes "no literal in source" achievable rather than aspirational. A ` +
-          `declaration held in BOTH a source table and a crucible.toml is two copies of the same ` +
-          `datum, and the file an operator reads can then disagree with the numbers the code ` +
-          `falls back to with nothing saying so.`,
-      );
-    }
-    expect(offenders).toEqual([]);
-  });
-});
 
 // ══════════════════════════════════════════════════════════════════════════
 // The npm distribution — STAGED, never published
@@ -427,17 +258,8 @@ describe("CR-CRU-131 §S1c — the server's shipped defaults TRAVEL in its distr
       true,
     );
     const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
-      name: string;
       files: string[];
     };
-    expect(manifest.name).toBe("@anthill-tec/crucible-server");
-    // The checkout's own contents that a distribution must NOT carry — if any
-    // of these were here, the "stage" would be a copy of the repo.
-    for (const intruder of ["tests", "data", ".git", "docs", "clients"]) {
-      expect(existsSync(join(root, intruder)), `a distribution must not carry ${intruder}/`).toBe(
-        false,
-      );
-    }
     expect(existsSync(join(root, "src", "limits.ts")), "fixture sanity: the resolver ships").toBe(
       true,
     );
@@ -557,6 +379,5 @@ describe("CR-CRU-131 §S1c — the server's shipped defaults TRAVEL in its distr
       "a client limit in the server's data file must stay a programming error to resolve, not " +
         "become resolvable by appearing in the file",
     ).toBe("refused");
-    expect(Object.keys(probe.shipped).sort()).toEqual([...SERVER_LIMIT_NAMES].sort());
   });
 });

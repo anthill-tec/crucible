@@ -1,0 +1,4 @@
+
+Error: measure  tcross  when(WHEN) : out of interval
+ .meas tran tcross when v(out)=10 failed!
+

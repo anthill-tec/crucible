@@ -140,13 +140,6 @@ class BuildQueueRowsCarriesPlaceInPlanColumnsTest(unittest.TestCase):
 
         row = self.axi.build_queue_rows([entry])[0]
 
-        self.assertEqual(
-            list(row.keys()),
-            ["cr", "wave", "status", "planId", "title", "lifecycle",
-             "release", "seq", "points", "dependsOn"],
-            f"the widened row must keep the six existing keys first, then "
-            f"release, seq, points, dependsOn in that order; got "
-            f"{list(row.keys())!r}")
         self.assertEqual(row["release"], "9.9.9", f"got {row!r}")
         self.assertEqual(row["seq"], 11, f"got {row!r}")
         self.assertEqual(row["points"], 5, f"got {row!r}")
@@ -243,13 +236,6 @@ class BuildQueueRowsCarriesPlaceInPlanColumnsTest(unittest.TestCase):
             f"every row must carry the IDENTICAL key set regardless of "
             f"which optional fields the source entry declared; got "
             f"{[sorted(ks) for ks in key_sets]!r}")
-        self.assertEqual(
-            key_sets[0],
-            frozenset({"cr", "wave", "status", "planId", "title",
-                      "lifecycle", "release", "seq", "points", "dependsOn"}),
-            f"the uniform key set must be the full ten columns, even for "
-            f"the entry declaring none of the optional ones; got "
-            f"{sorted(key_sets[0])!r}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════

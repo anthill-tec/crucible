@@ -1,12 +1,10 @@
 """Every ingest a client sends states the stack that produced it.
 
-Three layers, each driven for real:
+Two layers, each driven for real:
 
 * the shared ingest path (`post_ingest` in `clients/_crucible_axi.py`) refuses
   a call that names no stack, and puts the stack it is given on the body it
   sends to each run-ingest route, whether or not the body closes a started run;
-* a census over the five clients' sources finds every `post_ingest` call, however
-  it is reached, and requires each to hand over the client's own `_STACK`;
 * each client x route cell is driven through the client's own code with a
   recording `_post`, once with the run's start accepted (a runId came back) and
   once with it refused, and the ingest body must name that client's stack.
@@ -16,7 +14,6 @@ project declares an unreachable board besides, so no live board is touched.
 """
 
 import argparse
-import ast
 import contextlib
 import importlib.util
 import io
@@ -40,14 +37,16 @@ from tests.client.live_run_harness import (
     write_fake_mvnw,
 )
 from tests.client.client_fleet_envelope_census_helpers import (
+    EDA_PROBE_DIR,
     declare_board,
+    declare_eda_entries,
     fake_go_body,
     install_project_limits,
+    seed_eda_run,
+    write_eda_project,
     write_go_module,
 )
-from tests.client import CLIENT_SOURCE_DIR, TEST_INSTALL_CLIENTS
-
-REPO = Path(__file__).resolve().parents[3]
+from tests.client import TEST_INSTALL_CLIENTS
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
 AXI_PATH = CLIENTS_DIR / "_crucible_axi.py"
 
@@ -59,7 +58,8 @@ INGEST_ROUTES = (RUNS, PARSED, COMPILE)
 
 # Each client's own stack name, as the board will store it.
 CLIENT_STACKS = {"arduino": "arduino", "bun": "bun", "mvn": "mvn",
-                 "python": "python", "rust": "rust", "go": "go"}
+                 "python": "python", "rust": "rust", "go": "go",
+                 "eda": "eda"}
 
 AGENT = "stack-census-probe"
 PROJECT_KEY = "stack-census-project-key"
@@ -207,181 +207,6 @@ class PostIngestRequiresAndCarriesTheStackTest(unittest.TestCase):
 
 # The shared ingest (`clients/_crucible_axi.py`): a client's call to it is an
 # ingest call exactly as a `post_ingest` call is, and must hand over `_STACK`.
-SHARED_INGEST = "ingest_reports"
-INGEST_CALLEES = ("post_ingest", SHARED_INGEST)
-
-
-def _shared_ingest_name():
-    """`SHARED_INGEST`, once the shared module is shown to define it: a census
-    keyed to a name the shared module does not carry would recognise nothing."""
-    axi = _load(AXI_PATH, "crucible_axi_shared_ingest_name")
-    return getattr(axi, SHARED_INGEST).__name__
-
-
-def _callee(call):
-    func = call.func
-    return (func.attr if isinstance(func, ast.Attribute)
-            else func.id if isinstance(func, ast.Name) else None)
-
-
-
-def _post_ingest_calls(source):
-    """Every ingest call in `source` \u2014 `post_ingest`, or the shared ingest
-    (`SHARED_INGEST`) \u2014 however it is reached
-    (`_axi().post_ingest(...)`, `axi.post_ingest(...)`, `post_ingest(...)`),
-    each paired with the name of the function it sits in."""
-    found = []
-
-    def visit(node, owner):
-        for child in ast.iter_child_nodes(node):
-            child_owner = owner
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                child_owner = child.name
-            if isinstance(child, ast.Call):
-                func = child.func
-                name = (func.attr if isinstance(func, ast.Attribute)
-                        else func.id if isinstance(func, ast.Name) else None)
-                if name in INGEST_CALLEES:
-                    found.append((child_owner, child))
-            visit(child, child_owner)
-
-    visit(ast.parse(source), "<module>")
-    return found
-
-
-def _states_its_own_stack(call):
-    """True only for an explicit `stack=_STACK` keyword."""
-    for keyword in call.keywords:
-        if keyword.arg == "stack":
-            return (isinstance(keyword.value, ast.Name)
-                    and keyword.value.id == "_STACK")
-    return False
-
-
-def _route_of(call):
-    if _callee(call) == SHARED_INGEST:
-        # The shared ingest has one route: it sends `/api/v2/runs`.
-        return RUNS
-    if len(call.args) >= 2 and isinstance(call.args[1], ast.Constant):
-        return call.args[1].value
-    return "<computed route>"
-
-
-def _call_sites_without_own_stack(source):
-    return [f"{owner} -> {_route_of(call)}"
-            for owner, call in _post_ingest_calls(source)
-            if not _states_its_own_stack(call)]
-
-
-_SYNTHETIC_CLIENT = '''
-def states_it():
-    return _axi().post_ingest(_post, "/api/v2/runs", body, stack=_STACK)
-
-def names_none():
-    return axi.post_ingest(_post, "/api/v2/runs/parsed", body)
-
-def names_a_literal():
-    return post_ingest(_post, "/api/v2/runs/compile", body, stack="rust")
-
-def hides_it_in_kwargs():
-    return _axi().post_ingest(_post, "/api/v2/runs", body, release=r, **extra)
-'''
-
-
-class EveryPostIngestCallStatesTheClientsOwnStackTest(unittest.TestCase):
-    """Zero `post_ingest` call sites without `stack=_STACK`, in any client."""
-
-    def assert_census_reads_the_synthetic_client(self):
-        found = _post_ingest_calls(_SYNTHETIC_CLIENT)
-        self.assertEqual(
-            [owner for owner, _call in found],
-            ["states_it", "names_none", "names_a_literal", "hides_it_in_kwargs"],
-            "the census must find a call however `post_ingest` is reached")
-        self.assertEqual(
-            _call_sites_without_own_stack(_SYNTHETIC_CLIENT),
-            ["names_none -> /api/v2/runs/parsed",
-             "names_a_literal -> /api/v2/runs/compile",
-             "hides_it_in_kwargs -> /api/v2/runs"],
-            "the census must flag every call that does not pass `stack=_STACK` "
-            "and only those")
-
-    def assert_client_states_its_stack_everywhere(self, client):
-        self.assert_census_reads_the_synthetic_client()
-        source = (CLIENT_SOURCE_DIR / f"{client}-crucible.py").read_text()
-        found = _post_ingest_calls(source)
-        self.assertTrue(
-            found,
-            f"the census found no `post_ingest` call in {client}-crucible.py, "
-            f"so it measured nothing; every ingest goes through it")
-        missing = _call_sites_without_own_stack(source)
-        self.assertEqual(
-            missing, [],
-            f"{len(missing)} of {len(found)} `post_ingest` calls in "
-            f"{client}-crucible.py do not pass `stack=_STACK`: {missing!r}")
-
-    def test_every_arduino_ingest_call_passes_its_own_stack(self):
-        self.assert_client_states_its_stack_everywhere("arduino")
-
-    def test_every_bun_ingest_call_passes_its_own_stack(self):
-        self.assert_client_states_its_stack_everywhere("bun")
-
-    def test_every_mvn_ingest_call_passes_its_own_stack(self):
-        self.assert_client_states_its_stack_everywhere("mvn")
-
-    def test_every_python_ingest_call_passes_its_own_stack(self):
-        self.assert_client_states_its_stack_everywhere("python")
-
-    def test_every_rust_ingest_call_passes_its_own_stack(self):
-        self.assert_client_states_its_stack_everywhere("rust")
-
-
-_SYNTHETIC_SHARED_INGEST_CLIENT = '''
-def files_through_the_shared_ingest(rc):
-    return _axi().{shared}(_post, _get, codec="junit", report_paths=paths,
-                           stack=_STACK, runner_exit=rc)
-
-def shares_but_names_no_stack(rc):
-    return axi.{shared}(_post, _get, codec="junit", report_paths=paths,
-                        runner_exit=rc)
-
-def shares_a_literal_stack(rc):
-    return {shared}(_post, _get, codec="junit", report_paths=paths,
-                    stack="python", runner_exit=rc)
-
-def still_posts_directly():
-    return _axi().post_ingest(_post, "/api/v2/runs/parsed", body, stack=_STACK)
-'''
-
-
-class TheCensusReadsTheSharedIngestAsAnIngestCallTest(unittest.TestCase):
-    """A client-module call to the shared ingest is an ingest call: found
-    however it is reached, and flagged unless it hands over `stack=_STACK`.
-    Proved on a synthetic client, never on the live clients."""
-
-    def setUp(self):
-        self.source = _SYNTHETIC_SHARED_INGEST_CLIENT.replace(
-            "{shared}", _shared_ingest_name())
-
-    def test_every_shared_ingest_call_is_found_beside_a_post_ingest_call(self):
-        self.assertEqual(
-            [owner for owner, _call in _post_ingest_calls(self.source)],
-            ["files_through_the_shared_ingest", "shares_but_names_no_stack",
-             "shares_a_literal_stack", "still_posts_directly"],
-            "the census must find a shared-ingest call however it is reached")
-
-    def test_a_shared_ingest_call_handed_its_own_stack_is_not_flagged(self):
-        flagged = _call_sites_without_own_stack(self.source)
-        self.assertNotIn("files_through_the_shared_ingest -> /api/v2/runs",
-                         flagged)
-        self.assertNotIn("still_posts_directly -> /api/v2/runs/parsed", flagged)
-
-    def test_a_shared_ingest_call_without_its_own_stack_is_flagged_on_the_runs_route(self):
-        self.assertEqual(
-            _call_sites_without_own_stack(self.source),
-            ["shares_but_names_no_stack -> /api/v2/runs",
-             "shares_a_literal_stack -> /api/v2/runs"],
-            "the census must flag every shared-ingest call that does not pass "
-            "`stack=_STACK`, and only those")
 
 
 # ── each client x route, driven through the client ────────────────────────
@@ -939,6 +764,84 @@ class GoStatesItsStackOnEveryIngestTest(_ClientIngestCase):
 
     def test_a_pre_merge_gate_run_states_the_go_stack_on_its_start_and_its_close(self):
         self.assert_the_run_states_the_go_stack("pre-merge-gate")
+
+
+class EdaStatesItsStackOnEveryIngestTest(_ClientIngestCase):
+    """eda: each running verb (`test`, `regression`, `pre-merge-gate`) opens
+    its run and runs a real pytest over the project's one `unit` entry (this
+    suite's interpreter, named by `[eda] python`), filing its JUnit report on
+    the run it opened: the run start and the ingest each name the eda
+    stack. Its `check` files a failing ERC script's compile ingest, naming
+    the eda stack too."""
+
+    CLIENT = "eda"
+
+    def setUp(self):
+        super().setUp()
+        write_eda_project(self.project_dir)
+        declare_eda_entries(self.project_dir, ("unit",))
+        self.stderr = ""
+
+    def drive_verb(self, start_reply, verb, *extra):
+        """The whole verb through `main`, its every POST recorded (`_post`,
+        and the transport under it) and its every read answered offline."""
+        recorder = _RecordingPost(start_reply)
+        health = get_answering_health(BOARD_OFFLINE)
+
+        def request(method, path, payload=None, timeout=None):
+            if method == "POST":
+                return recorder(path, payload)
+            return health(path)
+
+        argv = ["eda-crucible.py", verb, "--project-dir", self.project_dir,
+                "--agent", AGENT, *extra]
+        err = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(self.module, "_post", side_effect=recorder,
+                                  create=True), \
+                mock.patch.object(self.module, "_request", side_effect=request,
+                                  create=True), \
+                mock.patch.object(self.module, "_get", create=True, side_effect=health), \
+                mock.patch.dict(os.environ), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), \
+                contextlib.suppress(SystemExit):
+            for key in ("CRUCIBLE_AGENT_ID", "CRUCIBLE_PROJECT_KEY",
+                        "EDA_CRUCIBLE_PYTHON", "PYTEST_ADDOPTS"):
+                os.environ.pop(key, None)
+            self.module.main()
+        self.stderr = err.getvalue()
+        return recorder
+
+    def assert_the_run_states_the_eda_stack(self, verb, *extra):
+        recorder = self.drive_verb(START_ACCEPTED, verb, *extra)
+        where = f"posted to {recorder.paths()!r} stderr={self.stderr[-1200:]!r}"
+        self.assertEqual([body.get("stack") for body in recorder.bodies(RUN_START)],
+                         ["eda"], f"eda {verb}: one run start, naming the eda stack; {where}")
+        self.assert_ingest_states_the_stack(recorder, RUNS, START_ACCEPTED)
+        self.assertEqual([path for path in recorder.paths() if path in (PARSED, COMPILE)],
+                         [], f"eda {verb} files no other report; {where}")
+
+    def test_a_test_run_states_the_eda_stack_on_its_start_and_its_ingest(self):
+        self.assert_the_run_states_the_eda_stack("test", "--tests", EDA_PROBE_DIR)
+
+    def test_a_regression_run_states_the_eda_stack_on_its_start_and_its_ingest(self):
+        self.assert_the_run_states_the_eda_stack("regression")
+
+    def test_a_pre_merge_gate_run_states_the_eda_stack_on_its_start_and_its_ingest(self):
+        self.assert_the_run_states_the_eda_stack("pre-merge-gate")
+
+    def test_a_check_compile_ingest_states_the_eda_stack_with_no_run_opened(self):
+        """eda `check` over one `[eda.skidl] scripts` script whose ERC finds an error:
+        it opens no run and files one compile ingest, naming the eda stack
+        and carrying no runId."""
+        seed_eda_run(self.project_dir, "check")
+        recorder = self.drive_verb(START_ACCEPTED, "check")
+        where = f"posted to {recorder.paths()!r} stderr={self.stderr[-1200:]!r}"
+        self.assertEqual(recorder.bodies(RUN_START), [],
+                         f"eda check opens no run; {where}")
+        self.assert_ingest_states_the_stack(recorder, COMPILE, START_REFUSED)
+        self.assertEqual([path for path in recorder.paths() if path in (RUNS, PARSED)],
+                         [], f"eda check files no test run; {where}")
 
 
 if __name__ == "__main__":

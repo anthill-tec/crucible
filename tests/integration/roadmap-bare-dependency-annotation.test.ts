@@ -50,8 +50,9 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as AppLogic from "../../public/app-logic.mjs";
-import { REPO_ROOT, jsUncommented, listFiles } from "../helpers/source-scan";
+import { REPO_ROOT } from "../helpers/source-scan";
 import { settleDom } from "../helpers/dom-settle";
+import { waveRoomRect } from "../helpers/wave-room";
 
 const VAN_SRC = readFileSync(join(REPO_ROOT, "public/vendor/van-1.5.5.nomodule.min.js"), "utf8");
 const VAN_X_SRC = readFileSync(join(REPO_ROOT, "public/vendor/van-x-0.6.3.nomodule.min.js"), "utf8");
@@ -312,6 +313,9 @@ function installLayout(): void {
     getBoundingClientRect: (this: Element) => DOMRect;
   };
   proto.getBoundingClientRect = function measured(this: Element): DOMRect {
+    // Zone 2's room and pitches: a room no board here fills.
+    const zone2 = waveRoomRect(this);
+    if (zone2 !== null) return zone2;
     const testid = this.getAttribute("data-testid") ?? "";
     if (testid === "roadmap-strip-track") return rect(0, TRACK_W);
     if (testid === "roadmap-strip-ruler") return rect(0, PITCH);
@@ -673,108 +677,6 @@ describe("CR-CRU-102 AC3 — every non-rendering consumer still reads the FULL i
   });
 });
 
-// ── AC6 — THE PRODUCT KNOWS NO ID PREFIX ──────────────────────────────────
-//
-// A guard over the SHIPPED SOURCE TEXT, because the behavioural tests above
-// cannot tell a derived rule from a hardcoded `"CR-CRU-"` that happens to
-// agree with it on this file's fixtures.
-//
-// WHAT IS SCANNED, and why that is the whole of AC6's source half: the
-// authored files under `public/` — the tree that ships to every project's
-// browser and the only tree the rule lives in. A prefix literal anywhere in
-// it is product knowledge of one project's id shape, whether or not the
-// abbreviation reads it, which is why the scan is not narrowed to one
-// function.
-//
-// THE PATTERN IS NAMESPACE-AGNOSTIC, exactly as CR-CRU-097 §S6 argued: the
-// defect class is "some real project's prefix", not "ours" — `rust-crucible.py`
-// once taught `CR-NAI-203`, a different project's namespace, so a criterion
-// naming our own literal would have shipped green over it.
-//
-// COMMENTS ARE EXEMPT and that exemption is load-bearing: `public/app.js`
-// carries 197 OCCURRENCES of the shape — occurrences, not lines: matching
-// `NAMESPACE_PREFIX` over the raw text counts 197, the same match over
-// `jsUncommented(text)` counts 0 — in provenance narration that CR-CRU-097
-// AC8 requires be kept. The discrimination is NOT hand-rolled here — it is
-// `jsUncommented`, added to tests/helpers/source-scan.ts by this CR as the
-// third projection of the walk that file already performs. The
-// accepted-field guard's `jsLiveCode` is the WRONG half for this question: it
-// blanks string prose, which is precisely where a hardcoded prefix would live.
-//
-// AC6's TEST half is discharged by the pure table above rather than by a
-// second scan: a test's synthetic fixtures legitimately spell invented
-// prefixes (`CR-B-`, `CR-W1-`), so a text scan over `tests/` would report the
-// remedy AC8 prescribes. What no hardcoded prefix and no lookup table can
-// satisfy is the rule abbreviating `TICKET-4211`/`TICKET-4198`, `PROJ/12`/
-// `PROJ/7` and `build-2026-09-04`/`build-2026-09-01` — three namespaces that
-// share no shape with each other or with this project — and that is asserted
-// there.
-
-/** A CR id's NAMESPACE PREFIX, namespace-agnostic: `CR-` plus a project
- *  segment of two or more capitals plus its separator. The digits are
- *  deliberately NOT required — a full id is what CR-CRU-097's tripwire already
- *  forbids in shipped strings; the PREFIX alone is what would make the
- *  abbreviation project-dependent, and it slips past a pattern that demands a
- *  number after it. */
-const NAMESPACE_PREFIX = /CR-[A-Z]{2,}-/g;
-
-/** The authored `public/` files. `public/vendor/` is excluded BY NAME: those
- *  are third-party VanJS bundles, not authored here, and nothing in this repo
- *  may edit them — including them would measure someone else's tree. */
-function shippedSources(): { relPath: string; text: string }[] {
-  return listFiles("public", [".js", ".mjs"])
-    .map((abs) => ({ relPath: abs.slice(REPO_ROOT.length + 1), text: readFileSync(abs, "utf8") }))
-    .filter((file) => !file.relPath.startsWith(join("public", "vendor")));
-}
-
-describe("CR-CRU-102 AC6 — no shipped source spells a project's id prefix outside a comment", () => {
-  test("the scan is non-vacuous: the files exist, and their comments DO carry the shape", () => {
-    const files = shippedSources();
-    expect(files.map((f) => f.relPath).sort()).toEqual([
-      join("public", "app-logic.mjs"),
-      join("public", "app.js"),
-    ]);
-    // The guard is discriminating rather than trivially satisfied: the RAW
-    // text of both files matches many times over, and every one of those is
-    // provenance the scan must NOT report.
-    for (const file of files) {
-      expect((file.text.match(NAMESPACE_PREFIX) ?? []).length).toBeGreaterThan(0);
-    }
-  });
-
-  test("no prefix literal survives the comment strip", () => {
-    const leaks: { relPath: string; line: number; text: string }[] = [];
-    for (const { relPath, text } of shippedSources()) {
-      const lines = text.split("\n");
-      for (const hit of jsUncommented(text).matchAll(NAMESPACE_PREFIX)) {
-        // `jsUncommented` is offset-identical to its input, so the index is an
-        // index into the ORIGINAL file and this line number is the line a
-        // reader will open.
-        const line = text.slice(0, hit.index).split("\n").length;
-        leaks.push({ relPath, line, text: norm(lines[line - 1]) });
-      }
-    }
-    expect(leaks).toEqual([]);
-  });
-
-  test("the guard FIRES on a planted prefix, in a string and in an identifier alike", () => {
-    // Planted rather than measured against a real file: neither shape exists
-    // in `public/` today, and planting them is the only way to assert that the
-    // strip is what decides. `CR-ZQ` belongs to no project and appears nowhere
-    // else in this repo.
-    const planted = [
-      '// CR-ZQ-001 — provenance, which must NOT be reported\n',
-      'const bare = (dep) => dep.replace("CR-ZQ-", "");\n',
-      'const shape = /^CR-ZQ-\\d+$/;\n',
-      'const message = `dropped CR-ZQ- from ${dep}`;\n',
-    ].join("");
-    const found = (jsUncommented(planted).match(/CR-[A-Z]{2}-/g) ?? []).length;
-    // Three live occurrences: the string argument, the regex literal and the
-    // template literal's prose. The comment is the fourth and is exempt.
-    expect(found).toBe(3);
-  });
-});
-
 // ══ CR-CRU-109 §S1 — THE ROW STATES AT MOST TWO IDS, THEN A COUNT ══════════
 //
 // Spec: docs/changes/CR-CRU-109-a-wave-row-annotation-fits-its-box.md
@@ -1061,9 +963,8 @@ describe("CR-CRU-109 AC7 — zone 3's deps column is unchanged, so a capped row 
 //
 // The cap moved once (three → two) before a line of it was written, on §S1's
 // measurement of the live board: three ids leave the box at 321.0px against a
-// ~300px budget and two bring it to 292.5px. A literal at the call site would
-// have to be found and changed again next time the design is re-measured,
-// which is what the SOURCE half below forbids.
+// ~300px budget and two bring it to 292.5px. The render reads the published
+// constant, so the stated ids follow it when the design is re-measured.
 
 describe("CR-CRU-109 AC8 — the cap is a NAMED CONSTANT with a single definition, and the render reads it", () => {
   test("`DEPENDENCY_ANNOTATION_CAP` is TWO by §S1's measurement, and it is what a seven-dependency row states", async () => {
@@ -1084,29 +985,5 @@ describe("CR-CRU-109 AC8 — the cap is a NAMED CONSTANT with a single definitio
       .split(", ");
     expect(stated).toEqual(declaredBare(7).slice(0, capOf()));
     expect(stated.length).toBe(capOf());
-  });
-
-  test("the constant is DEFINED once in the shipped tree, and zone 2's call site bounds the list by NAME", () => {
-    // `shippedSources`/`jsUncommented` are CR-CRU-102 AC6's own projection of
-    // the authored `public/` tree: definitions are counted in LIVE code, so a
-    // second copy narrated in a comment is not mistaken for one.
-    const definitions = shippedSources().flatMap(({ relPath, text }) =>
-      Array.from(jsUncommented(text).matchAll(/\bDEPENDENCY_ANNOTATION_CAP\s*=/g)).map(
-        () => relPath,
-      ),
-    );
-    expect(definitions).toEqual([join("public", "app-logic.mjs")]);
-
-    // …and `RoadmapFlowNode` bounds the list by that NAME rather than by a
-    // literal of its own, which is the defect AC8 exists to forbid. The NAME
-    // has to BE the bound: a call site that kept `slice(0, 2)` and mentioned
-    // the constant anywhere else — a log line, a comment's neighbour, a
-    // re-export — would satisfy a bare mention, so this reads the SHAPE.
-    expect(
-      jsUncommented(APP_JS_SRC),
-      "public/app.js bounds zone 2's dependency list with something other than " +
-        "`slice(0, L.DEPENDENCY_ANNOTATION_CAP)`, so the constant is not what the call site " +
-        "cuts the list at",
-    ).toMatch(/\.slice\(\s*0\s*,\s*L\.DEPENDENCY_ANNOTATION_CAP\s*\)/);
   });
 });

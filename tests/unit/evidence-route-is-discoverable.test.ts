@@ -11,138 +11,16 @@
 // listed four routes and this was not one of them, and `cycleId=` appeared
 // in no document and no client hint.
 //
-// NOTHING HERE RETYPES A PATH THE CODE DECLARES. The CR's own Risk says a
-// hint that drifts is worse than no hint, so every expectation below is READ
-// OUT OF `src/v2.ts` at test time:
-//
-//   the dispatch table       every `req.method === "<M>" && pathname ===
-//                            "<p>"` guard in `handleV2`, paired with the
-//                            handler it returns;
-//   the cycle-evidence       the ONE GET route in that table whose handler
-//   route                    branches on a `searchParams.get("…")` key
-//                            spelled with "cycle". Its PATH and its QUERY
-//                            KEYS both come back from the source, so a
-//                            renamed route moves the expectation with it and
-//                            a stale hint fails HERE rather than in a
-//                            filer's hands.
-//
-// `handleV2` is an if-chain, not a data structure, so there is no runtime
-// route table to enumerate and no registry to import: the chain IS the route
-// table. Parsing it — over `jsUncommented`, so a commented-out route can
-// never count — is the strongest derivation available. If the dispatch ever
-// becomes a real table, `dispatchTable()` is the one thing to replace.
+// NOTHING HERE RETYPES A PATH THE PRODUCT ANSWERS. The CR's own Risk says a
+// hint that drifts is worse than no hint, so every route below is READ OUT OF
+// the board's own replies and called, never typed here.
 //
 // SAFETY. Every server here is `bootInProcess()`
 // — an ephemeral in-process board (no port). The live
 // board is never contacted, and `data/crucible.db` is never opened.
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
-import { REPO_ROOT, jsUncommented } from "../helpers/source-scan.ts";
 import { bootInProcess, send } from "../helpers/run-stream-harness.ts";
-
-// ── the route table, read off the chain that declares it ──────────────────
-
-const V2_CODE = jsUncommented(readFileSync(join(REPO_ROOT, "src", "v2.ts"), "utf8"));
-const RUNBOOK = readFileSync(join(REPO_ROOT, "docs", "RUNBOOK.md"), "utf8");
-
-interface DispatchRoute {
-  method: string;
-  path: string;
-  handler: string;
-}
-
-/** Every exact-pathname guard in `handleV2`, with the handler it dispatches. */
-function dispatchTable(): DispatchRoute[] {
-  const re =
-    /req\.method === "([A-Z]+)"\s*&&\s*pathname === "(\/api\/v2[^"]*)"\s*\)\s*\{\s*return\s+(\w+)\(/g;
-  return [...V2_CODE.matchAll(re)].map((m) => ({
-    method: m[1]!,
-    path: m[2]!,
-    handler: m[3]!,
-  }));
-}
-
-/** The PREFIX guards (`pathname.startsWith("…")`) — sub-trees, not leaves. */
-function dispatchPrefixes(): string[] {
-  const re = /pathname\.startsWith\("(\/api\/v2[^"]*)"\)/g;
-  return [...new Set([...V2_CODE.matchAll(re)].map((m) => m[1]!))];
-}
-
-/** A top-level handler's body, bounded by the next top-level function. */
-function handlerBody(name: string): string {
-  const start = V2_CODE.search(new RegExp(`(?:async\\s+)?function\\s+${name}\\s*\\(`));
-  if (start < 0) return "";
-  const rest = V2_CODE.slice(start + 1);
-  const next = rest.search(/\n(?:async\s+)?function\s+\w+\s*\(/);
-  return next < 0 ? rest : rest.slice(0, next);
-}
-
-interface CycleEvidenceRoute {
-  /** The served path, as the dispatch chain spells it. */
-  path: string;
-  /** The query key that anchors the fetch to one cycle, as the code spells it. */
-  cycleKey: string;
-  /** Every query key the anchored branch needs — cycle AND project scope. */
-  queryKeys: string[];
-}
-
-/**
- * The route that answers "what did this cycle record", DERIVED: the GET route
- * whose handler branches on a cycle-spelled search parameter. Exactly one may
- * match — two would make "the" route a lie, and none means the read the whole
- * CR is about has been removed or renamed out from under its own hints.
- */
-function cycleEvidenceRoute(): CycleEvidenceRoute {
-  const found: CycleEvidenceRoute[] = [];
-  for (const route of dispatchTable()) {
-    if (route.method !== "GET") continue;
-    const keys = [
-      ...new Set(
-        [...handlerBody(route.handler).matchAll(/searchParams\.get\("([^"]+)"\)/g)].map(
-          (m) => m[1]!,
-        ),
-      ),
-    ];
-    const cycleKey = keys.find((k) => /cycle/i.test(k));
-    if (cycleKey === undefined) continue;
-    found.push({
-      path: route.path,
-      cycleKey,
-      queryKeys: keys.filter((k) => /cycle/i.test(k) || /project/i.test(k)),
-    });
-  }
-  expect(found.map((f) => f.path)).toHaveLength(1);
-  return found[0]!;
-}
-
-/**
- * Does this line of prose name THIS route — the route itself, not one of its
- * children? A plain `includes` is wrong here and was measured wrong: the
- * RED-ingest help already says `GET /api/v2/events/<id> — full failure
- * detail`, and `"/api/v2/events/<id>".includes("/api/v2/events")` is true, so
- * a substring test would count the single-event DETAIL route as the
- * cycle-evidence FEED and report a hint that is not there. The path must end
- * where the path ends: the next character may not continue it.
- */
-function namesRoute(text: string, path: string): boolean {
-  return new RegExp(`${path.replaceAll("/", "\\/")}(?![A-Za-z0-9_\\-\\/])`).test(text);
-}
-
-/** The `/api/v2…` paths a block of prose names, query strings stripped. */
-function pathsNamedIn(text: string): string[] {
-  return [...new Set([...text.matchAll(/\/api\/v2[A-Za-z0-9_\-<>\/]*/g)].map((m) => m[0]))];
-}
-
-/** Does the dispatch chain actually serve this path (leaf or sub-tree)? */
-function isServed(path: string): boolean {
-  const normalized = path.replace(/\/$/, "");
-  return (
-    dispatchTable().some((r) => r.path === normalized) ||
-    dispatchPrefixes().some((prefix) => path.startsWith(prefix))
-  );
-}
 
 // ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -267,39 +145,62 @@ describe("CR-CRU-140 §S1 — the cycle-evidence route is discoverable", () => {
 
   // ── AC1 ─────────────────────────────────────────────────────────────────
 
-  test("GET /api/v2's help[] names the cycle-evidence route AND its cycle query, at the path the dispatch chain actually serves — and names no path the server does not serve", async () => {
-    const route = cycleEvidenceRoute();
-    // Control: the parser found a real chain, so a silent regex miss cannot
-    // make this test pass by measuring nothing.
-    expect(dispatchTable().length).toBeGreaterThan(9);
-    expect(route.queryKeys.length).toBeGreaterThan(1);
-
+  test("every route GET /api/v2's help[] names is served by this board, and its cycle hint, followed, reaches the cycle's recorded run", async () => {
     handle = bootInProcess();
-    const body = await readJson(await send(handle!, `/api/v2`));
-    const help = body.help as string[];
+    const projectKey = await createProject("cr140-orientation");
+    await register(projectKey, "fixture-orch");
+    const cycleId = await activeCycle(projectKey, "CR-CRU-140-ORIENTATION");
+    await register(projectKey, "orientation-red", { role: "RED", cycleId });
+    const ingest = await readJson(
+      await postJson("/api/v2/runs", {
+        projectKey,
+        agentId: "orientation-red",
+        codec: "junit",
+        data: JUNIT_ONE_FAIL,
+      }),
+    );
+    const eventId = ingest.event as string;
+    expect(typeof eventId).toBe("string");
 
-    // POSITIVE — exactly ONE entry advertises the route, and it carries the
-    // anchoring query; a path with no `cycleId` beside it sends the reader to
-    // the recent-N feed, which is the wrong answer to this question.
-    const naming = help.filter((entry) => namesRoute(entry, route.path));
-    expect(naming).toHaveLength(1);
-    for (const key of route.queryKeys) {
-      expect(naming[0]!).toContain(key);
+    const orientation = await readJson(await send(handle!, `/api/v2`));
+    const help = orientation.help as string[];
+
+    // NEGATIVE — call every route the orientation names, by the method it
+    // names, with its placeholders filled from what a caller holds. None may
+    // answer the board's route-missing 404: a hint that drifts is worse than
+    // no hint (CR Risk).
+    const named = help
+      .map((entry) => /^(GET|POST|PATCH|PUT|DELETE)\s+(\/api\/v2\S*)/.exec(entry))
+      .filter((m): m is RegExpExecArray => m !== null);
+    expect(named.length).toBeGreaterThan(0);
+    const missing: string[] = [];
+    for (const [, method, rawPath] of named) {
+      const path = rawPath!.replaceAll("<key>", projectKey).replaceAll("<id>", String(cycleId));
+      const res = await send(handle!, path, {
+        method: method!,
+        ...(method === "GET" ? {} : { headers: { "content-type": "application/json" }, body: "{}" }),
+      });
+      const body = await readJson(res);
+      if (res.status === 404 && String(body.error).startsWith("unknown route:")) {
+        missing.push(`${method!} ${rawPath!}`);
+      }
     }
+    expect(missing).toEqual([]);
 
-    // NEGATIVE — no orientation entry may name a path this build does not
-    // serve. A hint that drifts is worse than no hint (CR Risk).
-    const unserved = pathsNamedIn(help.join("\n")).filter((path) => !isServed(path));
-    expect(unserved).toEqual([]);
+    // POSITIVE — the orientation's cycle hint, followed with only what the
+    // caller holds, answers exactly the cycle's recorded run.
+    const answer = await followCycleHint(orientation, { projectKey, cycleId });
+    expect(answer.ok).toBe(true);
+    const events = answer.events as Array<{ id: string }>;
+    expect(events.map((e) => e.id)).toEqual([eventId]);
+    expect((answer.cycle as { id: number }).id).toBe(cycleId);
   });
 
-  // ── AC2 ─────────────────────────────────────────────────────────────────
+  // ── the evidence-returning routes ─────────────────────────────────────────
   //
   // Every route that hands back an `event: <id>` must, in the same reply, say
-  // how to read that evidence back. The five below were MEASURED (2026-09-17)
-  // as the flat POST routes whose success body carries `event`; the sixth
-  // test in this block re-measures the whole flat POST surface so a new one
-  // cannot appear unhinted and unnoticed.
+  // how to read that evidence back. The five below answer with `event`; the
+  // §S3 tests drive each one and follow its own hint back to the evidence.
 
   interface IngestFixture {
     path: string;
@@ -351,98 +252,6 @@ describe("CR-CRU-140 §S1 — the cycle-evidence route is discoverable", () => {
       }),
     },
   ];
-
-  for (const fixture of INGEST_ROUTES) {
-    test(`POST ${fixture.path} answers with an event id AND a help[] entry naming the cycle-evidence route to read it back`, async () => {
-      const route = cycleEvidenceRoute();
-      // This route really is one the chain dispatches as a POST — the list
-      // above is checked against the code, never trusted.
-      expect(
-        dispatchTable().some((r) => r.method === "POST" && r.path === fixture.path),
-      ).toBe(true);
-
-      handle = bootInProcess();
-      const projectKey = await createProject(`cr140-${fixture.path.replaceAll("/", "-")}`);
-      const agentId = "evidence-poster";
-      await register(projectKey, agentId);
-
-      const res = await postJson(fixture.path, fixture.body(projectKey, agentId));
-      const body = await readJson(res);
-
-      // Precondition: this really is an evidence-returning route.
-      expect(res.ok).toBe(true);
-      expect(typeof body.event).toBe("string");
-
-      // POSITIVE — the reply that hands back the id says how to read it back,
-      // at the derived path, with the query that scopes it to one cycle.
-      const help = (body.help ?? []) as string[];
-      const naming = help.filter((entry) => namesRoute(entry, route.path));
-      expect(naming).toHaveLength(1);
-      for (const key of route.queryKeys) {
-        expect(naming[0]!).toContain(key);
-      }
-    });
-  }
-
-  test("no OTHER flat POST route answers with an event id — the five hinted above are the whole evidence-returning surface", async () => {
-    const hinted = new Set(INGEST_ROUTES.map((f) => f.path));
-    const others = dispatchTable()
-      .filter((r) => r.method === "POST" && !hinted.has(r.path))
-      .map((r) => r.path);
-    // Measured 2026-09-17: project create, and the three agent verbs, plus
-    // the run-lifecycle opener. None stores evidence under an event id.
-    expect(others.length).toBeGreaterThan(3);
-
-    handle = bootInProcess();
-    const projectKey = await createProject("cr140-other-posts");
-
-    const bodies: Record<string, JsonBody> = {
-      "/api/v2/projects": { name: "cr140-second-project" },
-      "/api/v2/agents/register": { projectKey, agentId: "other-post", role: "ORCHESTRATOR" },
-      "/api/v2/agents/heartbeat": { projectKey, agentId: "other-post" },
-      "/api/v2/runs/start": { projectKey, agentId: "other-post" },
-      // CR-CRU-162 §G4 — a gate decision answers with `decision:<id>`, never an
-      // event id: a decision is not an event (orchestrator ruling, C1 GREEN).
-      "/api/v2/gate-decisions": {
-        projectKey,
-        agentId: "other-post",
-        decision: { runId: "cr162-other-post-run", action: "approve" },
-      },
-      "/api/v2/agents/unregister": { projectKey, agentId: "other-post" },
-    };
-    // Every unhinted POST route must be exercised here, or a new one could
-    // start returning evidence with nobody the wiser.
-    expect([...others].sort()).toEqual(Object.keys(bodies).sort());
-
-    const carryingEvent: string[] = [];
-    for (const path of Object.keys(bodies)) {
-      const res = await postJson(path, bodies[path]!);
-      const body = await readJson(res);
-      if (res.ok && typeof body.event === "string") carryingEvent.push(path);
-    }
-    expect(carryingEvent).toEqual([]);
-  });
-
-  // ── AC3 ─────────────────────────────────────────────────────────────────
-
-  test("docs/RUNBOOK.md documents the cycle-evidence route at the path the server actually serves, with its cycle query — and names no /api/v2 path the server does not serve", () => {
-    const route = cycleEvidenceRoute();
-
-    // POSITIVE — a documented line names the DERIVED path and every query key
-    // the anchored read needs. Derivation rule (CR-CRU-134): the document may
-    // not retype what the code declares, so the expectation comes from the
-    // dispatch chain and the doc is measured against it.
-    const documenting = RUNBOOK.split("\n").filter(
-      (line) =>
-        namesRoute(line, route.path) && route.queryKeys.every((key) => line.includes(key)),
-    );
-    expect(documenting.length).toBeGreaterThan(0);
-
-    // NEGATIVE — and nothing in the RUNBOOK sends an operator at a path this
-    // build does not serve.
-    const unserved = pathsNamedIn(RUNBOOK).filter((path) => !isServed(path));
-    expect(unserved).toEqual([]);
-  });
 
   // ── AC4 ─────────────────────────────────────────────────────────────────
 
@@ -597,28 +406,6 @@ describe("CR-CRU-140 §S1 — the cycle-evidence route is discoverable", () => {
       expect(after).toBe(before);
     });
   }
-
-  // ── §S3 / AC3 ───────────────────────────────────────────────────────────
-
-  test("§S3 — every stamped ingest surface resolves its attachment through the ONE `resolveIngestAttach` seam, and none reads the binding for itself", () => {
-    // Read off `src/v2.ts`: the five evidence-returning POST routes this file
-    // already exercises, matched to the handlers the dispatch chain names. A
-    // second, parallel resolution path is a defect (§S3/AC3), so it fails HERE
-    // rather than drifting out of step with its siblings later.
-    const stamped = dispatchTable().filter(
-      (r) => r.method === "POST" && INGEST_ROUTES.some((f) => f.path === r.path),
-    );
-    expect(stamped).toHaveLength(INGEST_ROUTES.length);
-    for (const route of stamped) {
-      const body = handlerBody(route.handler);
-      // Control: the parser really found this handler's body.
-      expect(body.length).toBeGreaterThan(0);
-      expect(body).toContain("resolveIngestAttach(");
-      // NEGATIVE — the agent row is read ONCE, inside the seam. A handler
-      // reaching for the binding itself is the parallel path.
-      expect(body).not.toContain("boundCycleId");
-    }
-  });
 
   // ── §S3 / AC4 ───────────────────────────────────────────────────────────
 

@@ -3,8 +3,10 @@
 // C1 GREEN, merged — POST /api/v2/agents/register {cycleId} validates and
 // stores `boundCycleId`). A BOUND agent's ingest is stamped SERVER-side from
 // its row — the client sends NO resolved cycle at all — re-validated LIVE:
-// if the bound cycle is no longer active (done/plan closed), the ingest
-// gets a 409 definitive error and never spills into another cycle. An
+// a cycle that is done, or whose plan is closed or aborted, frees its
+// bindings, so the next ingest is stored unattributed; a binding that still
+// outlives its cycle (one that failed in an open plan) gets a 409 definitive
+// error. Either way nothing spills into another cycle. An
 // UNBOUND `report`-role agent's runs attach ONLY via explicit
 // `context.cycleId` (§S7, CR-CRU-024, unchanged) or are stored cycle-less
 // with the existing envelope warning. §S2's consumer sweep names the
@@ -43,6 +45,7 @@ import type { BoardHandle } from "../../src/server.ts";
 import { Store } from "../../src/store.ts";
 import type { RunSummary, SuiteNode } from "../../src/types.ts";
 import { bootInProcess, send } from "../helpers/run-stream-harness.ts";
+import { declareQueueTracks } from "../helpers/declared-tracks.ts";
 
 interface ErrResponse {
   ok: false;
@@ -161,9 +164,17 @@ async function ensureFixtureOrchestrator(key: string): Promise<void> {
 }
 
 /** Files a one-cycle plan and activates it via the real PATCH transition route. */
-async function fileAndActivate(key: string, cr: string): Promise<{ planId: number; cycleId: number }> {
+async function fileAndActivate(
+  key: string,
+  cr: string,
+  track?: string,
+): Promise<{ planId: number; cycleId: number }> {
   await ensureFixtureOrchestrator(key);
-  const res = await postJson(plansPath(key), { cr, cycles: [{ label: "solo" }] });
+  const res = await postJson(plansPath(key), {
+    cr,
+    ...(track === undefined ? {} : { track }),
+    cycles: [{ label: "solo" }],
+  });
   expect(res.status).toBe(201);
   const body = (await res.json()) as PlanFileResponse;
   const planId = body.planId;
@@ -318,8 +329,11 @@ describe("§S3.3 — a BOUND agent's ingest with a CONFLICTING explicit context.
   test("run ingest whose explicit context.cycleId names a DIFFERENT (but real, active) cycle than the agent's binding -> 409, ok:false, help names BOTH the binding and the conflicting id, run NOT stored", async () => {
     const handle_ = boot();
     const key = seedProject(handle_.store);
-    const { cycleId: boundCycleId } = await fileAndActivate(key, "CR-CRU-056-C2-conflict-bound");
-    const { cycleId: conflictingCycleId } = await fileAndActivate(key, "CR-CRU-056-C2-conflict-other");
+    // One lane holds one open cr, and both plans stay open: the queue
+    // declares two tracks and each plan files on its own.
+    declareQueueTracks(handle_.store, key, ["track-1", "track-2"]);
+    const { cycleId: boundCycleId } = await fileAndActivate(key, "CR-CRU-056-C2-conflict-bound", "track-1");
+    const { cycleId: conflictingCycleId } = await fileAndActivate(key, "CR-CRU-056-C2-conflict-other", "track-2");
     const agentId = "stamp-bound-conflict-1";
     await registerBound(key, agentId, "FIX", boundCycleId);
 
@@ -342,12 +356,15 @@ describe("§S3.3 — a BOUND agent's ingest with a CONFLICTING explicit context.
   });
 });
 
-describe("§S3.4 — a BOUND agent's ingest AFTER its cycle is done is REFUSED (409), with no spill into another project's active cycle", () => {
-  test("two-plans-two-cycles fixture (2026-08-01 mis-attach scenario, inverted): binding cycle A transitions to done while cycle B (a SIBLING plan) stays active -> ingest against the now-done binding -> 409, run NOT stored anywhere, and cycle B's own event feed stays EMPTY (no silent spill)", async () => {
+describe("a bound agent's ingest after its cycle has ended never spills into a sibling plan's active cycle", () => {
+  test("two-plans-two-cycles fixture: bound cycle A transitions to done while sibling cycle B stays active -> the done cycle freed the binding, so the context-less ingest is stored unattributed (200), and cycle B's own event feed stays EMPTY (no silent spill)", async () => {
     const handle_ = boot();
     const key = seedProject(handle_.store);
-    const { planId: planA, cycleId: cycleA } = await fileAndActivate(key, "CR-CRU-056-C2-done-A");
-    const { cycleId: cycleB } = await fileAndActivate(key, "CR-CRU-056-C2-done-B");
+    // One lane holds one open cr, and both plans stay open: the queue
+    // declares two tracks and each plan files on its own.
+    declareQueueTracks(handle_.store, key, ["track-1", "track-2"]);
+    const { planId: planA, cycleId: cycleA } = await fileAndActivate(key, "CR-CRU-056-C2-done-A", "track-1");
+    const { cycleId: cycleB } = await fileAndActivate(key, "CR-CRU-056-C2-done-B", "track-2");
     const agentId = "stamp-bound-done-1";
     await registerBound(key, agentId, "VERIFY", cycleA);
 
@@ -357,19 +374,41 @@ describe("§S3.4 — a BOUND agent's ingest AFTER its cycle is done is REFUSED (
 
     const res = await postParsedRun(key, agentId, undefined);
 
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as RunsPostResponse;
+    expect(body.ok).toBe(true);
+
+    // POSITIVE — exactly one event in the project, attached to no cycle...
+    const projectEvents = await testEventsForProject(key);
+    expect(projectEvents.length).toBe(1);
+    expect(projectEvents[0]!.context?.cycleId).toBeUndefined();
+    // ...and specifically NOT silently attributed to the sibling's still-
+    // active cycle B.
+    const cycleBEvents = await eventsForCycle(key, cycleB);
+    expect(cycleBEvents.length).toBe(0);
+  });
+
+  test("two-plans-two-cycles fixture: bound cycle A FAILS while sibling cycle B stays active -> the binding outlives it, so the ingest is refused (409), run NOT stored anywhere, and cycle B's own event feed stays EMPTY (no silent spill)", async () => {
+    const handle_ = boot();
+    const key = seedProject(handle_.store);
+    declareQueueTracks(handle_.store, key, ["track-1", "track-2"]);
+    const { planId: planA, cycleId: cycleA } = await fileAndActivate(key, "failed-binding-a", "track-1");
+    const { cycleId: cycleB } = await fileAndActivate(key, "failed-binding-b", "track-2");
+    const agentId = "stamp-bound-failed-1";
+    await registerBound(key, agentId, "VERIFY", cycleA);
+
+    await transitionCycle(key, planA, cycleA, "failed");
+
+    const res = await postParsedRun(key, agentId, undefined);
+
     expect(res.status).toBe(409);
     const body = (await res.json()) as ErrResponse;
     expect(body.ok).toBe(false);
-    expect(Array.isArray(body.help)).toBe(true);
-    expect((body.help as unknown[]).length).toBeGreaterThan(0);
+    expect(String(body.error)).toContain(String(cycleA));
 
-    // NEGATIVE — no event anywhere in the project...
-    const projectEvents = await testEventsForProject(key);
-    expect(projectEvents.length).toBe(0);
-    // ...and specifically NOT silently attributed to the sibling's still-
-    // active cycle B (the exact failure mode this CR closes).
-    const cycleBEvents = await eventsForCycle(key, cycleB);
-    expect(cycleBEvents.length).toBe(0);
+    // NEGATIVE — no event anywhere in the project, cycle B's feed included.
+    expect((await testEventsForProject(key)).length).toBe(0);
+    expect((await eventsForCycle(key, cycleB)).length).toBe(0);
   });
 });
 
@@ -550,5 +589,139 @@ describe("§S3.7 (C5) — the ingest RESPONSE echoes the cycle the server attach
     const body = (await res.json()) as RunsPostResponse;
     expect(body.ok).toBe(true);
     expect(body.context?.cycleId).toBeUndefined();
+  });
+});
+
+// ── The compile route's answer echoes the cycle its record was attached to ──
+//
+// A compile or lint record is stamped through the same attach seam as a run,
+// so its 200 answer names the attached cycle on the same `context.cycleId`
+// path the run and gate answers use, read off the stored event — and carries
+// no `context` key at all when the record was filed cycle-less.
+
+const ONE_TSC_ERROR = "src/a.ts(1,1): error TS2304: Cannot find name 'x'.";
+
+/** A compile record body; `lint` turns it into a lint record (stating the linter's exit). */
+function compileBody(overrides: {
+  projectKey: string;
+  agentId: string;
+  lint?: string;
+  context?: Record<string, unknown>;
+}) {
+  return {
+    projectKey: overrides.projectKey,
+    agentId: overrides.agentId,
+    format: "tsc",
+    errors: ONE_TSC_ERROR,
+    ...(overrides.lint !== undefined ? { lint: overrides.lint, runnerExit: 1 } : {}),
+    ...(overrides.context !== undefined ? { context: overrides.context } : {}),
+  };
+}
+
+async function postCompile(body: ReturnType<typeof compileBody>): Promise<Response> {
+  return postJson("/api/v2/runs/compile", body);
+}
+
+/** Compile-kind events only (lint records are compile-kind), without the registration noise. */
+async function compileEventsForProject(key: string): Promise<EventBrief[]> {
+  return (await eventsForProject(key)).filter((e) => e.kind === "compile");
+}
+
+describe("the compile route's answer echoes the cycle the board attached the record to", () => {
+  test("BOUND agent, compile record with no context -> the 200 answer carries context.cycleId === the binding, matching the STORED event", async () => {
+    const handle_ = boot();
+    const key = seedProject(handle_.store);
+    const { cycleId } = await fileAndActivate(key, "compile-echo-bound");
+    const agentId = "compile-echo-bound-1";
+    await registerBound(key, agentId, "RED", cycleId);
+
+    const res = await postCompile(compileBody({ projectKey: key, agentId }));
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as RunsPostResponse;
+    expect(body.ok).toBe(true);
+    // POSITIVE — the answer names the cycle the board attached the record to.
+    expect(body.context).toEqual({ cycleId });
+
+    // ...a faithful read-back of the ONE stored record, never a guess.
+    const events = await compileEventsForProject(key);
+    expect(events.length).toBe(1);
+    expect(events[0]!.id).toBe(body.event!);
+    expect(events[0]!.context?.cycleId).toBe(cycleId);
+    expect(body.context?.cycleId).toBe(events[0]!.context!.cycleId!);
+    // Additive: the compile answer's own fields are untouched.
+    expect(body.changed).toBe(true);
+    expect(body.errors).toBe(1);
+    expect(body.warnings).toBe(0);
+    expect(body.verdict).toBe("COMPILE FAILED — 1 errors, 0 warnings");
+  });
+
+  test("BOUND agent, lint record with no context -> the 200 answer carries context.cycleId === the binding, matching the STORED lint record", async () => {
+    const handle_ = boot();
+    const key = seedProject(handle_.store);
+    const { cycleId } = await fileAndActivate(key, "compile-echo-bound-lint");
+    const agentId = "compile-echo-bound-lint-1";
+    await registerBound(key, agentId, "GREEN", cycleId);
+
+    const res = await postCompile(compileBody({ projectKey: key, agentId, lint: "eslint" }));
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as RunsPostResponse;
+    expect(body.ok).toBe(true);
+    expect(body.context).toEqual({ cycleId });
+
+    const events = await compileEventsForProject(key);
+    expect(events.length).toBe(1);
+    expect(events[0]!.id).toBe(body.event!);
+    expect(events[0]!.lint).toBe("eslint");
+    expect(events[0]!.context?.cycleId).toBe(cycleId);
+    expect(body.context?.cycleId).toBe(events[0]!.context!.cycleId!);
+    expect(body.verdict).toBe("LINT FAILED — 1 errors, 0 warnings");
+  });
+
+  test("UNBOUND report-role agent, compile record with an explicit VALID context.cycleId -> the answer echoes THAT id, matching the STORED record", async () => {
+    const handle_ = boot();
+    const key = seedProject(handle_.store);
+    const { cycleId } = await fileAndActivate(key, "compile-echo-explicit");
+    const agentId = "compile-echo-unbound-explicit-1";
+    await registerUnbound(key, agentId, "report");
+
+    const res = await postCompile(compileBody({ projectKey: key, agentId, context: { cycleId } }));
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as RunsPostResponse;
+    expect(body.ok).toBe(true);
+    expect(body.context).toEqual({ cycleId });
+
+    const events = await compileEventsForProject(key);
+    expect(events.length).toBe(1);
+    expect(events[0]!.id).toBe(body.event!);
+    expect(events[0]!.context?.cycleId).toBe(cycleId);
+  });
+
+  test("UNBOUND report-role agent, cycle-less compile record -> the answer has NO context key at all, even with an active cycle on the board", async () => {
+    const handle_ = boot();
+    const key = seedProject(handle_.store);
+    // An active cycle the record is NOT attached to: an answer that guessed
+    // the board's active cycle would name it.
+    await fileAndActivate(key, "compile-echo-cycleless");
+    const agentId = "compile-echo-unbound-1";
+    await registerUnbound(key, agentId, "report");
+
+    const res = await postCompile(compileBody({ projectKey: key, agentId }));
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as RunsPostResponse;
+    expect(body.ok).toBe(true);
+    // NEGATIVE — absence is stated by omission: no key, no null, no guess.
+    // `help` is left out of the scan: it names the evidence route's
+    // `cycleId` query, which is prose about a route, not an echoed value.
+    expect(Object.hasOwn(body, "context")).toBe(false);
+    expect(JSON.stringify({ ...body, help: undefined })).not.toContain("cycleId");
+
+    const events = await compileEventsForProject(key);
+    expect(events.length).toBe(1);
+    expect(events[0]!.id).toBe(body.event!);
+    expect(events[0]!.context?.cycleId).toBeUndefined();
   });
 });

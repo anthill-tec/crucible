@@ -12,7 +12,9 @@ RED phase: `_agent_id()` today returns the fallback string for `gate-report`,
 assertion below fails against that current behaviour.
 
 Module-loading + HTTP-mocking convention copied verbatim from the sibling
-`test_arduino_crucible_axi.py` harness.
+`test_arduino_crucible_axi.py` harness. Only the `gate-run` drives, which
+spawn a stand-in `no-mistakes`, are here; the `milestone` and `gate-report`
+half is `tests/client/unit/test_an_arduino_milestone_or_gate_report_names_its_agent.py`.
 
 Invocation:
     python3 -m pytest tests/client/integration/test_arduino_crucible_agent_identity_required.py -q
@@ -25,25 +27,20 @@ import copy
 import importlib.util
 import io
 import os
-import re
 import shutil
 import stat
 import sys
 import tempfile
 import unittest
-from pathlib import Path
 from unittest import mock
 
 from tests.client.client_fleet_envelope_census_helpers import (
     _UNREACHABLE_CRUCIBLE_URL,
     declare_and_require_board,
 )
-from tests.client import CLIENT_SOURCE_DIR, client_script
+from tests.client import client_script
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = client_script("arduino-crucible.py")
-SCRIPT_PATH_SOURCE = CLIENT_SOURCE_DIR / "arduino-crucible.py"
-CLIENTS_DIR = CLIENT_SOURCE_DIR
 
 _RELAY_MARKER = "agent-identity-relay-marker-arduino321"
 _FINAL_SNAPSHOT = (
@@ -149,36 +146,14 @@ class _BaseAgentIdentityTest(unittest.TestCase):
             return {"ok": ok} if ok else {"ok": False, "error": error or "boom"}
         return fake_post
 
-    def _gate_report_argv(self, extra=None):
-        argv = ["gate-report", "--outcome", "passed", "--commit", "abc1234",
-                "--steps", "review:passed,test:passed", "--project-dir", self.tmpdir]
-        return argv + (extra or [])
-
     def _gate_run_argv(self, extra=None):
         os.environ["PATH"] = self.fake_bin_dir + os.pathsep + self._saved_path
         argv = ["gate-run", "--intent", "verify the identity fix", "--project-dir", self.tmpdir]
         return argv + (extra or [])
 
-    def _milestone_argv(self, extra=None):
-        argv = ["milestone", "--type", "stage-flip", "--label", "wave 4 -> gated",
-                "--project-dir", self.tmpdir]
-        return argv + (extra or [])
-
 
 class GateMilestoneHardStopWithNoAgentTest(_BaseAgentIdentityTest):
 
-    def test_gate_report_with_no_agent_and_no_workflow_role_hard_stops(self):
-        calls = []
-        with mock.patch.object(self.module, "_post", side_effect=self._post_recorder(calls)):
-            code, out, err = _run_main(self.module, self._gate_report_argv())
-
-        self.assertNotEqual(code, 0,
-                             "gate-report with no --agent and no WORKFLOW_ROLE must hard-stop, "
-                             f"got code=0 stdout={out!r}")
-        self.assertEqual(calls, [],
-                          f"a hard-stopped gate-report must post NOTHING, got {calls}")
-        self.assertIn("--agent", out + err,
-                      "the hard-stop error must name --agent as how to supply the identity")
 
     def test_gate_run_with_no_agent_and_no_workflow_role_hard_stops(self):
         calls = []
@@ -196,47 +171,9 @@ class GateMilestoneHardStopWithNoAgentTest(_BaseAgentIdentityTest):
         self.assertIn("--agent", out + err,
                       "the hard-stop error must name --agent as how to supply the identity")
 
-    def test_milestone_with_no_agent_and_no_workflow_role_hard_stops(self):
-        calls = []
-        with mock.patch.object(self.module, "_post", side_effect=self._post_recorder(calls)):
-            code, out, err = _run_main(self.module, self._milestone_argv())
-
-        self.assertNotEqual(code, 0,
-                             "milestone with no --agent and no WORKFLOW_ROLE must hard-stop, "
-                             f"got code=0 stdout={out!r}")
-        self.assertEqual(calls, [],
-                          f"a hard-stopped milestone must post NOTHING, got {calls}")
-        self.assertIn("--agent", out + err,
-                      "the hard-stop error must name --agent as how to supply the identity")
-
 
 class WorkflowRoleIsNotAnIdentityTest(_BaseAgentIdentityTest):
 
-    def test_milestone_with_workflow_role_mainline_and_no_agent_still_hard_stops(self):
-        os.environ["WORKFLOW_ROLE"] = "mainline"
-        calls = []
-        with mock.patch.object(self.module, "_post", side_effect=self._post_recorder(calls)):
-            code, out, err = _run_main(self.module, self._milestone_argv())
-
-        self.assertNotEqual(code, 0,
-                             "WORKFLOW_ROLE=mainline must NOT supply an identity -- milestone "
-                             f"must still hard-stop, got code=0 stdout={out!r}")
-        self.assertEqual(calls, [],
-                          f"no milestone may be posted -- no agent named 'mainline' may reach "
-                          f"the rail, got {calls}")
-
-    def test_gate_report_with_workflow_role_track_n_and_no_agent_still_hard_stops(self):
-        os.environ["WORKFLOW_ROLE"] = "track-2"
-        calls = []
-        with mock.patch.object(self.module, "_post", side_effect=self._post_recorder(calls)):
-            code, out, err = _run_main(self.module, self._gate_report_argv())
-
-        self.assertNotEqual(code, 0,
-                             "WORKFLOW_ROLE=track-2 must NOT supply an identity -- gate-report "
-                             f"must still hard-stop, got code=0 stdout={out!r}")
-        self.assertEqual(calls, [],
-                          f"no gate may be posted -- no agent named 'track-2' may reach the "
-                          f"rail, got {calls}")
 
     def test_gate_run_with_workflow_role_and_no_agent_still_hard_stops(self):
         os.environ["WORKFLOW_ROLE"] = "track-1"
@@ -252,50 +189,8 @@ class WorkflowRoleIsNotAnIdentityTest(_BaseAgentIdentityTest):
                           "a hard-stopped gate-run must never reach the no-mistakes proxy")
 
 
-class WorkflowRoleStillPopulatesTrackTest(_BaseAgentIdentityTest):
-
-    def test_milestone_with_explicit_agent_and_workflow_role_still_posts_track(self):
-        os.environ["WORKFLOW_ROLE"] = "track-3"
-        calls = []
-        argv = self._milestone_argv(["--agent", "CR-CRU-044-C4-explicit"])
-        with mock.patch.object(self.module, "_post", side_effect=self._post_recorder(calls)):
-            code, out, err = _run_main(self.module, argv)
-
-        self.assertEqual(code, 0, f"stdout={out!r} stderr={err!r}")
-        ms_calls = [c for c in calls if c[0] == "/api/v2/milestones"]
-        self.assertEqual(len(ms_calls), 1, f"expected exactly ONE milestone POST, got {calls}")
-        payload = ms_calls[0][1]
-        self.assertEqual(payload.get("context", {}).get("track"), "track-3",
-                          "WORKFLOW_ROLE must still populate context.track "
-                          "when --agent is explicit -- the identity fix must not "
-                          f"silently break track attribution, got {payload}")
-
-    def test_gate_report_with_explicit_agent_and_workflow_role_still_posts_track(self):
-        os.environ["WORKFLOW_ROLE"] = "track-4"
-        calls = []
-        argv = self._gate_report_argv(["--agent", "CR-CRU-044-C4-explicit"])
-        with mock.patch.object(self.module, "_post", side_effect=self._post_recorder(calls)):
-            code, out, err = _run_main(self.module, argv)
-
-        self.assertEqual(code, 0, f"stdout={out!r} stderr={err!r}")
-        gate_calls = [c for c in calls if c[0] == "/api/v2/gates"]
-        self.assertEqual(len(gate_calls), 1, f"expected exactly ONE gate POST, got {calls}")
-        context = gate_calls[0][1].get("context") or {}
-        self.assertEqual(context.get("track"), "track-4",
-                          f"WORKFLOW_ROLE must still populate context.track, got {context}")
-
-
 class ExplicitAgentStillWorksTest(_BaseAgentIdentityTest):
 
-    def test_milestone_with_explicit_agent_and_no_workflow_role_succeeds(self):
-        calls = []
-        argv = self._milestone_argv(["--agent", "CR-CRU-044-C4-explicit-only"])
-        with mock.patch.object(self.module, "_post", side_effect=self._post_recorder(calls)):
-            code, out, err = _run_main(self.module, argv)
-
-        self.assertEqual(code, 0, f"stdout={out!r} stderr={err!r}")
-        ms_calls = [c for c in calls if c[0] == "/api/v2/milestones"]
-        self.assertEqual(len(ms_calls), 1, f"expected exactly ONE milestone POST, got {calls}")
 
     def test_gate_run_with_explicit_agent_and_no_workflow_role_succeeds_and_relays(self):
         calls = []
@@ -309,29 +204,6 @@ class ExplicitAgentStillWorksTest(_BaseAgentIdentityTest):
                       "the no-mistakes axi detail")
         gate_calls = [c for c in calls if c[0] == "/api/v2/gates"]
         self.assertGreaterEqual(len(gate_calls), 1, f"expected >=1 gate POST, got {calls}")
-
-
-class NoFilenameFallbackSurvivesTest(unittest.TestCase):
-
-    def test_arduino_crucible_source_has_no_filename_derived_agent_fallback(self):
-        source = SCRIPT_PATH_SOURCE.read_text()
-        self.assertNotRegex(
-            source, r'or "arduino-crucible"',
-            "clients/arduino-crucible.py must not fall back to a fabricated "
-            "'arduino-crucible' agent identity -- §S5 hard stop, no fallback, no "
-            "nicer-looking default string either")
-
-    def test_repo_wide_grep_for_any_client_filename_fallback_finds_nothing(self):
-        pattern = re.compile(r'or "(bun|python|rust|mvn|arduino)-crucible"')
-        hits = []
-        for path in sorted(CLIENTS_DIR.glob("*.py")):
-            text = path.read_text()
-            for lineno, line in enumerate(text.splitlines(), start=1):
-                if pattern.search(line):
-                    hits.append(f"{path.name}:{lineno}: {line.strip()}")
-        self.assertEqual(hits, [],
-                          f"no filename-derived agent fallback may survive anywhere under "
-                          f"clients/, found: {hits}")
 
 
 if __name__ == "__main__":

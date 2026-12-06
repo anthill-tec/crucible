@@ -30,10 +30,10 @@
 //   live-passed-row        the one passed row
 // The header is the run detail's existing `.app-drillin-head`.
 import { describe, test, expect, afterEach } from "bun:test";
+import { chromium } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
-  cssPxIn,
-  jsConstIn,
-  LIVE_ROW_CSS_HEIGHT,
   LIVE_ROW_HEIGHT,
   liveFrom,
   liveReads,
@@ -556,32 +556,46 @@ describe("the live drill-in's window follows the pane's scroll", () => {
   });
 });
 
-describe("a live failure row is as tall in the script as in the stylesheet", () => {
-  test("LIVE_ROW_HEIGHT in public/app.js equals `.app-live-failure`'s height in public/styles.css — the window divides scrollTop by the height each row is drawn at", () => {
-    expect(LIVE_ROW_CSS_HEIGHT).toBe(LIVE_ROW_HEIGHT);
-  });
+describe("a live failure row is drawn at the height the window divides by", () => {
+  test("in a real browser, with 5,000 failures, the row under the pane's top edge is the failure at floor(scrollTop / LIVE_ROW_HEIGHT) wherever the window is scrolled to", async () => {
+    // The window the script mounts for a pane scrolled into row 200, captured
+    // from the real shell; Chromium then draws it under the real stylesheet,
+    // which is where a row's height lives.
+    await mountLive(bulkFixture(5000));
+    const windowAt = 200 * LIVE_ROW_HEIGHT + 17;
+    await scrollPaneTo(windowAt);
+    const list = document.querySelector('[data-testid="live-failure-list"]');
+    expect(list).not.toBeNull();
+    const listHtml = list!.outerHTML;
+    expect(failureRows().length).toBeGreaterThan(100);
+    await unmountLive();
 
-  test("the two readers, on a synthetic script and stylesheet: an equal pair reads equal, an unequal pair reads unequal, and a decoy or an @media rule is never read", () => {
-    const script = "const VIRT_ROW_HEIGHT = 28;\nconst LIVE_ROW_HEIGHT = 40;\n";
-    const equalCss = [
-      ".app-live-failure-head { height: 99px; }",
-      ".app-live-failure {\n  box-sizing: border-box;\n  height: 40px;\n}",
-      "@media (width <= 640px) { .app-live-failure { height: 56px; } }",
-    ].join("\n");
-    const unequalCss = ".app-live-failure { height: 44px; padding: 3px 0; }";
-
-    expect(jsConstIn(script, "LIVE_ROW_HEIGHT")).toBe(40);
-    expect(cssPxIn(equalCss, ".app-live-failure", "height")).toBe(40);
-    expect(cssPxIn(unequalCss, ".app-live-failure", "height")).toBe(44);
-    expect(cssPxIn(equalCss, ".app-live-failure", "height")).toBe(jsConstIn(script, "LIVE_ROW_HEIGHT"));
-    expect(cssPxIn(unequalCss, ".app-live-failure", "height")).not.toBe(jsConstIn(script, "LIVE_ROW_HEIGHT"));
-    // Nothing to read is an error, never a number.
-    expect(() => jsConstIn(script, "LIVE_ROW_GAP")).toThrow("const LIVE_ROW_GAP not found");
-    expect(() => cssPxIn(".app-live-failure-head { height: 40px; }", ".app-live-failure", "height")).toThrow(
-      "no top-level `.app-live-failure` rule declares height",
-    );
-    expect(() => cssPxIn(".app-live-failure { height: 2.5rem; }", ".app-live-failure", "height")).toThrow(
-      "not a px length",
-    );
-  });
+    const styles = readFileSync(join(import.meta.dir, "../../public/styles.css"), "utf8");
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+      await page.setContent(
+        `<!doctype html><html data-theme="forge"><head><style>${styles}</style>` +
+          `<style>body{margin:0}#pane{height:600px;overflow-y:auto;position:relative}</style></head>` +
+          `<body><div id="pane">${listHtml}</div></body></html>`,
+      );
+      // Row 200 + j sits under the pane's top edge exactly when every row is
+      // drawn LIVE_ROW_HEIGHT tall: a row drawn any other height drifts the
+      // rows away from the positions the window computed for them.
+      for (const j of [0, 5, 37, 100]) {
+        const scrollTop = windowAt + j * LIVE_ROW_HEIGHT;
+        const under = await page.evaluate((top: number) => {
+          const pane = document.getElementById("pane")!;
+          pane.scrollTop = top;
+          const box = pane.getBoundingClientRect();
+          const hit = document.elementFromPoint(box.left + 20, box.top + 1);
+          const row = hit?.closest('[data-testid="live-failure-row"]');
+          return row?.querySelector('[data-testid="live-failure-name"]')?.textContent?.trim() ?? null;
+        }, scrollTop);
+        expect({ j, under }).toEqual({ j, under: bulkName(Math.floor(scrollTop / LIVE_ROW_HEIGHT)) });
+      }
+    } finally {
+      await browser.close();
+    }
+  }, 120_000);
 });

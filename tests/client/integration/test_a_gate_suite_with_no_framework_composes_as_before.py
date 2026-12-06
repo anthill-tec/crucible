@@ -9,7 +9,10 @@ before:
 - a suite another stack owns is dispatched to that stack's client, and its
   row carries its own counts and `client`;
 - an `e2e` suite is listed excluded, with the reason;
-- `regression` is never a member.
+- `regression` is never a member;
+- every row states its suite's tier: an own-stack suite's the tier its
+  target names, the dispatched suite's the tier its run's envelope states,
+  and the excluded `e2e` suite's `e2e`.
 
 The python surface enumerates nothing, so a python gate is still its one
 whole-suite run alone.
@@ -50,14 +53,21 @@ WHOLE_COUNTS = {"passed": 4, "failed": 0, "pending": 0, "total": 4, "files": 2}
 DISPATCHED_COUNTS = {"passed": 2, "failed": 0, "pending": 0, "total": 2}
 
 
-def _envelope_text(verb, counts):
+#: The tier the dispatched suite's run states in its envelope: a discovery
+#: whose start dir names no tier runs as the python client's `regression`.
+DISPATCHED_TIER = "regression"
+
+
+def _envelope_text(verb, counts, tier=None):
     lines = [f"    {key}: {value}" for key, value in counts.items()]
-    return "\n".join(["axi:", f"  verb: {verb}", "  ok: true", "  run:", *lines,
-                      "  warnings: []"]) + "\n"
+    stated = [f"  tier: {tier}"] if tier else []
+    return "\n".join(["axi:", f"  verb: {verb}", "  ok: true", *stated, "  run:",
+                      *lines, "  warnings: []"]) + "\n"
 
 
 # The dispatched suite: a child process printing its run's envelope.
-DISPATCHED_PROGRAM = f"import sys; sys.stdout.write({_envelope_text('regression', DISPATCHED_COUNTS)!r})"
+DISPATCHED_PROGRAM = ("import sys; sys.stdout.write("
+                      f"{_envelope_text('regression', DISPATCHED_COUNTS, DISPATCHED_TIER)!r})")
 
 
 def _surface(template, enumerates=True):
@@ -125,14 +135,15 @@ class AGateOfAStackWithNoFrameworkComposesAsBeforeTest(unittest.TestCase):
             target = surface.target.replace("<tier>", tier)
             if tier in AXI.GATE_UNCOVERED_TIERS:
                 rows.append({"suite": target, "stack": stack, "gated": False,
-                             "excluded": AXI.GATE_UNCOVERED_TIERS[tier]})
+                             "excluded": AXI.GATE_UNCOVERED_TIERS[tier],
+                             "tier": tier})
             else:
                 rows.append({"suite": target, "stack": stack, "gated": True,
                              "coveredBy": AXI.whole_suite_label(stack),
-                             **WHOLE_COUNTS, "outcome": "pass"})
+                             **WHOLE_COUNTS, "outcome": "pass", "tier": tier})
         rows.append({"suite": DISPATCHED, "stack": "python", "gated": True,
                      "client": "python-crucible.py", **DISPATCHED_COUNTS,
-                     "outcome": "pass"})
+                     "outcome": "pass", "tier": DISPATCHED_TIER})
         return rows
 
     def assert_composed_as_before(self, template, stack):
@@ -171,6 +182,20 @@ class AGateOfAStackWithNoFrameworkComposesAsBeforeTest(unittest.TestCase):
         """Arduino (`junit-<tier>` make targets): framework unset; rows
         unchanged."""
         self.assert_composed_as_before("junit-<tier>", "arduino")
+
+    def test_a_composed_full_gate_states_the_regression_tier(self):
+        """A full gate's envelope states `regression`, whatever tier the
+        last run it drove was filed under."""
+        for template, stack in (("<tier>", "mvn"), ("<tier>", "rust"),
+                                ("junit-<tier>", "arduino")):
+            with self.subTest(stack=stack):
+                code, out, _calls = self.gate(_surface(template), stack)
+                decoded = TOON.decode(out)
+                axi = decoded.get("axi") if isinstance(decoded, dict) else None
+                envelope = axi if isinstance(axi, dict) else {}
+                self.assertEqual(code, 0, out)
+                self.assertEqual(envelope.get("verb"), GATE, out)
+                self.assertEqual(envelope.get("tier"), "regression", out)
 
     def test_a_python_gate_is_still_its_one_whole_suite_run(self):
         """Python's surface enumerates nothing: the gate is its whole-suite

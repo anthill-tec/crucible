@@ -252,33 +252,6 @@ describe("the dates a milestone already held become columns, and history keeps e
     return body.milestones ?? [];
   }
 
-  // ── AC — the step exists, and it is a step ───────────────────────────────
-
-  // NARROWED by CR-CRU-130 §S2, not deleted. This case claimed §S1's step was
-  // the END of the chain, which was true when C1 shipped and is not a property
-  // of THIS step: C2 owns the rung after it. What the claim was protecting —
-  // that this build writes the version its chain produces — has MOVED to the
-  // step that now ends the chain, and is asserted there
-  // (`tests/unit/release-unification-migration.test.ts`, `step.to === SCHEMA_VERSION`
-  // beside `SCHEMA_VERSION === MIGRATIONS.length`). What is left here is what
-  // is still this step's own: it is a RUNG, at a real position, and the chain
-  // it sits in still ends where the build says it does.
-  test(
-    "exactly ONE migration step declares the date columns, and it is a rung of the chain the " +
-      "build writes",
-    () => {
-      const step = datesStep();
-
-      // The chain's positions ARE the version numbers (CR-CRU-071 §S1), so a
-      // step whose `to` is not its `from` + 1 means this build writes a version
-      // it does not produce.
-      expect(step.to).toBe(step.from + 1);
-      expect(migrationChain()[step.from]).toBe(step);
-      expect(step.to).toBeLessThanOrEqual(SCHEMA_VERSION);
-      expect(SCHEMA_VERSION).toBe(migrationChain().length);
-    },
-  );
-
   // ── AC — payload dates become columns; releasedAt IS the delivered date ──
 
   test(

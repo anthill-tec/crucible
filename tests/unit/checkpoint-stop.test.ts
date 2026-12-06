@@ -52,6 +52,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
 import { bootInProcess, send } from "../helpers/run-stream-harness.ts";
+import { declareQueueTracks } from "../helpers/declared-tracks.ts";
 
 interface CyclePayload {
   id: number;
@@ -195,8 +196,13 @@ async function fileSingleCycle(
   handle: BoardHandle,
   key: string,
   cr: string,
+  track?: string,
 ): Promise<{ planId: number | string; cycleId: number }> {
-  const res = await postJson(handle, plansPath(key), { cr, cycles: [{ label: "solo" }] });
+  const res = await postJson(handle, plansPath(key), {
+    cr,
+    ...(track === undefined ? {} : { track }),
+    cycles: [{ label: "solo" }],
+  });
   const body = (await res.json()) as PlanFileResponse;
   return { planId: body.planId, cycleId: body.cycles[0]!.id };
 }
@@ -351,8 +357,11 @@ describe("§S5.3 — project stop: POST /api/v2/projects/<key>/stop", () => {
     const server1 = boot(dbPath);
     const key = await createProject(server1);
 
-    const { planId: planA, cycleId: cycleA } = await fileSingleCycle(server1, key, "CR-STOP-A");
-    const { planId: planB, cycleId: cycleB } = await fileSingleCycle(server1, key, "CR-STOP-B");
+    // One lane holds one open cr, and both plans stay open: the queue
+    // declares two tracks and each plan files on its own.
+    declareQueueTracks(server1.store, key, ["track-1", "track-2"]);
+    const { planId: planA, cycleId: cycleA } = await fileSingleCycle(server1, key, "CR-STOP-A", "track-1");
+    const { planId: planB, cycleId: cycleB } = await fileSingleCycle(server1, key, "CR-STOP-B", "track-2");
 
     setSystemTime(T0);
     await activate(server1, key, planA, cycleA);

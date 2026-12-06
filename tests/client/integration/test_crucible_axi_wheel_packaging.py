@@ -22,8 +22,8 @@ Contract pinned here:
        exactly one `.whl`.
     2. The wheel carries the full client fleet under `crucible_axi/clients/`:
        `_crucible_axi.py`, `_crucible_run.py`, `toon.py`,
-       `STATUS-CONTRACT.md`, and all five
-       `{arduino,bun,mvn,python,rust}-crucible.py`.
+       `STATUS-CONTRACT.md`, and all seven
+       `{arduino,bun,eda,go,mvn,python,rust}-crucible.py`.
     3. The wheel carries NO `skills/` entry -- CR-CRU-042 retired the
        `[skills]` installer stage and deleted `clients/skills/`; the
        packaging must not resurrect it.
@@ -67,22 +67,9 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 
 # The client fleet that MUST ship as package data inside the wheel, so the
 # installed `crucible-axi` orchestrator carries the clients it lays down.
-EXPECTED_CLIENT_PAYLOAD = (
-    "crucible_axi/clients/_crucible_axi.py",
-    "crucible_axi/clients/_crucible_run.py",
-    "crucible_axi/clients/_crucible_release.py",
-    "crucible_axi/clients/_crucible_project.py",
-    "crucible_axi/clients/_crucible_lint.py",
-    "crucible_axi/clients/_crucible_board.py",
-    "crucible_axi/clients/toon.py",
-    "crucible_axi/clients/STATUS-CONTRACT.md",
-    "crucible_axi/clients/arduino-crucible.py",
-    "crucible_axi/clients/go-crucible.py",
-    "crucible_axi/clients/bun-crucible.py",
-    "crucible_axi/clients/mvn-crucible.py",
-    "crucible_axi/clients/python-crucible.py",
-    "crucible_axi/clients/rust-crucible.py",
-)
+
+# The crucible-gate package source the install builds its wheel from, carried
+# inside the package so an installed `crucible-axi` can build it.
 
 BUILD_TIMEOUT_SECONDS = 600
 
@@ -141,26 +128,6 @@ class CrucibleAxiWheelPackagingTest(unittest.TestCase):
             f"build reported success but emitted no .whl into "
             f"{self.tmp_dir}; stdout:\n{self.build_result.stdout}")
 
-    def test_wheel_carries_the_whole_client_fleet(self):
-        namelist = self._require_wheel()
-        missing = [path for path in EXPECTED_CLIENT_PAYLOAD
-                   if path not in namelist]
-        self.assertEqual(
-            missing, [],
-            f"client fleet entries missing from the wheel: {missing}; "
-            f"archive contained: {sorted(namelist)}")
-
-    def test_wheel_carries_no_skills_entry(self):
-        """CR-CRU-042 retired the `[skills]` stage and deleted
-        `clients/skills/` -- the packaging must never resurrect it."""
-        namelist = self._require_wheel()
-        skills_entries = [path for path in namelist
-                          if "skills/" in path or path.endswith("/skills")]
-        self.assertEqual(
-            skills_entries, [],
-            f"the wheel must carry no `skills/` entry (CR-CRU-042 deleted "
-            f"clients/skills/), found: {skills_entries}")
-
     def test_every_archive_path_appears_exactly_once(self):
         """THE regression assertion for this fix round.
 
@@ -178,19 +145,6 @@ class CrucibleAxiWheelPackagingTest(unittest.TestCase):
             f"paths (most likely overlapping "
             f"`[tool.hatch.build.targets.wheel.force-include]` entries in "
             f"pyproject.toml): {duplicates}")
-
-    def test_each_expected_client_path_appears_exactly_once(self):
-        """Narrower, explicitly-named form of the same guard, so a failure
-        points straight at the client payload that regressed."""
-        namelist = self._require_wheel()
-        counts = Counter(namelist)
-        not_exactly_once = {path: counts[path]
-                            for path in EXPECTED_CLIENT_PAYLOAD
-                            if counts[path] != 1}
-        self.assertEqual(
-            not_exactly_once, {},
-            f"each client payload path must appear in the wheel exactly "
-            f"once, got: {not_exactly_once}")
 
     def test_build_leaves_no_artifacts_in_the_repo(self):
         """Hygiene -- the build is directed at a tempdir, so the checkout

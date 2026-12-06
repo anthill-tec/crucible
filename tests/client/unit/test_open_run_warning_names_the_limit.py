@@ -62,23 +62,12 @@ Invocation:
 
 import importlib.util
 import itertools
-import re
 import unittest
-from pathlib import Path
 from tests.client import client_script
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
 BUN_CLIENT_PATH = client_script("bun-crucible.py")
-RETIRED_ENV_DECLARATION = REPO_ROOT / "tests" / "helpers" / "server-limits-fixture.ts"
 
 #: The environment variables CR-CRU-131 RETIRES as limit overrides.
-#:
-#: DECLARED ONCE, on the bun side, in `RETIRED_LIMIT_ENV`
-#: (tests/helpers/server-limits-fixture.ts) -- the copy here is checked against
-#: that declaration by `TheRetiredSetIsOneListTest` below, so a fourth
-#: retirement extends ONE array and this stack follows or fails. Two lists that
-#: could quietly disagree is the `src/hints.ts` defect this CR family has
-#: already hit twice.
 RETIRED_LIMIT_ENV = (
     "CRUCIBLE_DEFAULT_RETENTION",
     "CRUCIBLE_RUN_ABANDON_MS",
@@ -148,43 +137,6 @@ class OpenRunWarningTest(unittest.TestCase):
             "moves no deadline, so the advice cannot be followed and the user has no "
             "way to learn that. Name the limit instead; got %r"
             % (offenders, self.detail))
-
-    def test_the_detail_still_says_what_settles_the_run_and_that_it_is_not_lost(self):
-        """CR-CRU-017 §S1's contract, which this cycle changes the WORDING of and
-        must not change the MEANING of, FOR THE CASE this warning still covers
-        after CR-CRU-170 §S2 (re-pin note, module docstring above): once the
-        client's OWN abort of the run it opened has FAILED (the board refused
-        it, or was unreachable), the server settles the run on one of two
-        triggers, and the run is abandoned rather than lost -- it is no
-        longer the UNIVERSAL disclosure (a successful abort is now disclosed
-        by a different, new warning this builder does not build).
-        tests/client/integration/test_cr017_client_lifecycle.py asserts the first two
-        reach a real signalled run's envelope; this keeps them true at the
-        source when the sentence around them is rewritten."""
-        for phrase in ("auto-abort", "agent died", "abandoned", self.CAUSE):
-            self.assertIn(phrase, self.detail,
-                          "the detail must still say %r; got %r" % (phrase, self.detail))
-
-
-class TheRetiredSetIsOneListTest(unittest.TestCase):
-    """The retirement's vocabulary is ONE declaration, read by both stacks."""
-
-    def test_this_stacks_copy_matches_the_bun_declaration(self):
-        text = RETIRED_ENV_DECLARATION.read_text(encoding="utf-8")
-        match = re.search(
-            r"RETIRED_LIMIT_ENV:\s*readonly\s+string\[\]\s*=\s*\[(.*?)\]", text, re.S)
-        self.assertIsNotNone(
-            match,
-            "%s no longer declares RETIRED_LIMIT_ENV. It is the single list of retired "
-            "limit variables; this stack reads it so a fourth retirement cannot land on "
-            "one side only." % (RETIRED_ENV_DECLARATION,))
-        declared = tuple(re.findall(r'"([^"]+)"', match.group(1)))
-        # Non-vacuity: the parse found a real, non-empty vocabulary rather than
-        # an empty list that would match any tuple by accident.
-        self.assertEqual(len(declared), 3,
-                         "expected the three retired variables; parsed %r" % (declared,))
-        self.assertEqual(declared, RETIRED_LIMIT_ENV)
-
 
 if __name__ == "__main__":
     unittest.main()

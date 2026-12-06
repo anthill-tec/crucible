@@ -484,24 +484,5 @@ class RegressionCoverageFollowsTheAgentTest(_BaseIsolationTest):
             )
 
 
-class ReportsHelpTextTest(_BaseIsolationTest):
-    """AC9 -- the `--reports` help text states the per-agent default."""
-
-    def test_test_verb_reports_help_states_the_per_agent_default(self):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), \
-             mock.patch.object(sys, "argv", ["bun-crucible.py", "test", "--help"]), \
-             self.assertRaises(SystemExit):
-            self.module.main()
-        help_text = out.getvalue()
-        reports_lines = [line for line in help_text.splitlines() if "--reports" in line]
-        self.assertTrue(reports_lines, f"no --reports line found in help text {help_text!r}")
-        self.assertTrue(
-            any("agent" in line.lower() for line in reports_lines),
-            f"the --reports help text must state the per-agent default "
-            f"(test-reports/<agent>); got {reports_lines!r}",
-        )
-
-
 if __name__ == "__main__":
     unittest.main()

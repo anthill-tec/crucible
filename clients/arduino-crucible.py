@@ -168,9 +168,13 @@ def _post(path, payload, timeout=None):
     return _request("POST", path, payload, timeout=timeout)
 
 
-def _get(path, timeout=10):
+def _get(path, timeout=None):
     # §S1 — the read path (status/plans) is bounded by a SHORT hook-safe timeout
     # so an unreachable/slow server can't hang a session-start hook forever.
+    # The bound is the `read_timeout_seconds` setting, read at each call; an
+    # explicit `timeout` wins.
+    if timeout is None:
+        timeout = _axi().SETTINGS.read_timeout_seconds
     return _request("GET", path, timeout=timeout)
 
 
@@ -414,9 +418,7 @@ _TARGETS_STREAM = {"codec": _STREAM_CODEC, "path": "env:CRUCIBLE_STREAM"}
 _TARGETS_REFUSED_FIELDS = ("junit", "console", "coverage")
 #: The frameworks other stacks declare in the same `[targets.*]` table: an
 #: entry naming one is another stack's, skipped rather than refused.
-_OTHER_STACKS_FRAMEWORKS = ("nextest", "surefire", "unittest", "pytest",
-                            "bun-test", "vitest", "playwright", "playwright-bdd",
-                            "go-test")
+_OTHER_STACKS_FRAMEWORKS = _axi().other_stacks_frameworks("arduino")
 #: The stream file `make` is handed in CRUCIBLE_STREAM, in the run's own
 #: reports dir, and how long the relay may take to finish once `make` exited
 #: and once a signal interrupted the run.
@@ -617,7 +619,7 @@ def _start_run(pd, agent_id, tier=None, context=None, release=None, framework=No
 
 
 def _run_native_tests(args, verb, tier, want_coverage, target="junit",
-                      name_unfiled=False):
+                      name_unfiled=False, refuse_empty=False):
     """§S2/§S3 fleet-uniform native-test workhorse — run native host tests
     (`make <target>`) → their TEST-*.xml sent to /api/v2/runs, for the board
     to decode, under the given `tier`; a
@@ -638,6 +640,10 @@ def _run_native_tests(args, verb, tier, want_coverage, target="junit",
     `name_unfiled` is set when this run IS the gate's whole answer (a gate
     that composes no declared suites): its envelope then names the run
     unreported when it was not filed. A composing gate names it itself.
+
+    `refuse_empty` is set by the place-run tier verbs (`unit`, `integration`,
+    `e2e`): a run whose reports hold no case that ran is refused
+    (`tier-selection-empty`) rather than filed.
 
     The run's `[targets.*]` declaration is checked next, before any board
     call (`_check_stream_declaration`)."""
@@ -670,7 +676,8 @@ def _run_native_tests(args, verb, tier, want_coverage, target="junit",
                 context=_run_context(), release=getattr(args, "release", None))
         return _run_native_tests_body(args, verb, tier, want_coverage, pd,
                                       preflight_warnings, target, identity,
-                                      name_unfiled=name_unfiled)
+                                      name_unfiled=name_unfiled,
+                                      refuse_empty=refuse_empty)
 
 
 def _run_reports_dir(args, pd):
@@ -899,7 +906,7 @@ def _ignored_narrowing_warnings(args, cases, native_dir):
 
 def _run_native_tests_body(args, verb, tier, want_coverage, pd,
                            preflight_warnings=(), target="junit", identity=None,
-                           *, name_unfiled=False):
+                           *, name_unfiled=False, refuse_empty=False):
     """CR-CRU-094 §S3 — `preflight_warnings` is the caller's pre-flight
     finding, decided BEFORE the runner spawned; it rides every envelope this
     body can emit, ahead of whatever the run itself discovers.
@@ -954,8 +961,11 @@ def _run_native_tests_body(args, verb, tier, want_coverage, pd,
     # ingest's `raw` read it.
     # A signal while the run is open is trapped and the open run disclosed.
     try:
-        with _axi().ChildRunTiming() as timing, _axi().abandon_trap(run_id):
-            run = _axi().run_streamed(["make", target], native_dir, make_env,
+        with (_axi().ChildRunTiming() as timing, _axi().abandon_trap(run_id),
+              _axi().hermetic_wrap(["make", target], make_env,
+                                   enabled=bool(getattr(args, "hermetic", False)),
+                                   project_dir=pd) as wrapped):
+            run = _axi().run_streamed(wrapped.cmd, native_dir, wrapped.env,
                                       getattr(args, "log", None), narrator,
                                       capture=True)
     except _axi().RunAbandoned as abandoned:
@@ -984,6 +994,20 @@ def _run_native_tests_body(args, verb, tier, want_coverage, pd,
             narrator = None
             if reports and not narrowed:
                 preflight_warnings.append(_stream_not_held_warning(stream_key))
+    # A run that caught a tripwire hit is filed whatever it wrote: its reports
+    # when it wrote any, else the hits alone.
+    leaked = bool(_axi().pending_hermetic_run_leaks())
+    if leaked and agent_id and not reports and not held:
+        return _axi().emit_leaked_run(
+            run, post_fn=_post, stack=_STACK, project_key=_project_key(pd),
+            agent_id=agent_id,
+            run_id=run_id, tier=tier, context=_run_context(), release=release,
+            framework=_STREAM_FRAMEWORK if stream_key else None,
+            warnings=preflight_warnings,
+            no_report=_axi().no_report_warning(verb, "TEST-*.xml",
+                                               run.returncode, run.stdout or ""),
+            emit_ingest=lambda resp, found: _emit_run_axi(
+                verb, resp, pd, agent_id, ok=False, warnings=found))
     if not reports and not held:
         # CR-CRU-064 §S4 — was `sys.exit(<message>)`, which wrote the message to
         # stderr and exited 1 with EMPTY stdout. The runner's own output already
@@ -1010,11 +1034,17 @@ def _run_native_tests_body(args, verb, tier, want_coverage, pd,
         preflight_warnings += _ignored_narrowing_warnings(
             args, _axi().junit_case_sources(reports), native_dir)
     total = _axi().junit_testcase_count(reports)
+    # A place-run tier verb whose reports hold no case that ran (none, or only
+    # skipped ones) is refused before the ran-nothing check, narrowed or not.
+    # A report that could not be counted is never an empty run.
+    if not leaked and refuse_empty and _ran_no_case(reports, total):
+        return _refuse_no_case_run(verb, pd, agent_id, run_id, preflight_warnings)
     # A narrowed run whose reports hold zero cases ran nothing whatever
     # `make`'s exit: Unity with a `-f` that matches nothing exits 0. So does a
     # narrowed declared run whose stream the board holds no `test-end` of.
-    if not held and (_axi().ran_nothing(run.returncode, total)
-                     or (narrowed and (total == 0 or relay is not None))):
+    if not held and not leaked and (
+            _axi().ran_nothing(run.returncode, total)
+            or (narrowed and (total == 0 or relay is not None))):
         return _axi().emit_ran_nothing(
             verb, "TEST-*.xml", run.returncode, run.stdout or "", run_id,
             preflight_warnings, post_fn=_post, project_key=_project_key(pd),
@@ -1024,8 +1054,8 @@ def _run_native_tests_body(args, verb, tier, want_coverage, pd,
     # coverage. A coverage run that left none is filed with no coverage, and
     # says so.
     coverage_paths = []
+    lcov = os.path.join(_coverage_dir(native_dir, own_dir), "lcov.info")
     if want_coverage:
-        lcov = os.path.join(_coverage_dir(native_dir, own_dir), "lcov.info")
         if os.path.exists(lcov):
             coverage_paths = [lcov]
         else:
@@ -1107,19 +1137,131 @@ def cmd_test(args):
 
     CR-CRU-111 §S2/AC3/AC13 — this verb's name is not a tier, so it earns none:
     it ran the native host build over whatever `--dir` pointed at, which says
-    nothing about the dependency those tests take. It stated `unit`
-    POSITIONALLY here (the spelling cycle 378's keyword-only census could not
-    see), and its printed help claimed no tier at all — help and wire now agree,
-    in both directions. A caller who knows the tier says so with the `unit` verb
+    nothing about the dependency those tests take. It once stated `unit`
+    here while its printed help claimed no tier at all — help and wire now
+    agree, in both directions. A caller who knows the tier says so with the `unit` verb
     beside it; absent that the run carries none and the server's own documented
     default applies."""
     return _run_native_tests(args, "test", None, False)
 
 
+def _ran_no_case(reports, total):
+    """Whether a run's `reports` (holding `total` cases) hold no case that
+    ran: none, or only skipped ones. An uncounted report (`total` None) and
+    a run with no report are never this shape."""
+    if not reports or total is None:
+        return False
+    return total == 0 or _axi().junit_non_skipped_count(reports) == 0
+
+
+def _refuse_no_case_run(verb, pd, agent_id, run_id, warnings):
+    """A place-run tier run in which no case ran: the run this verb opened (if
+    any) aborted, and ONE `ok: false` envelope carrying
+    `tier-selection-empty`. Nothing is filed. Returns the exit, 1."""
+    closing = []
+    if run_id:
+        closing = [_axi().abort_run(_post, _project_key(pd), agent_id, run_id,
+                                    f"the {verb} run ran no case")]
+    refusal = (f"no case ran in the `{verb}` run: its reports hold no case, or "
+               f"only skipped ones, so no board or simulator may have answered; "
+               f"nothing was filed \u2014 check the rig answers, or widen the "
+               f"selection")
+    return _axi().refuse_tier_run(
+        _emit_axi, verb, _axi_context(pd, agent_id=agent_id), refusal,
+        code=_axi().TIER_SELECTION_EMPTY_CODE, warnings=list(warnings) + closing)
+
+
+# Where each place-run tier verb runs `make junit` when no `junit-<tier>` is
+# declared: the native host tests, the tests under a simulator, the tests on
+# the board.
+_NATIVE_PLACE = "tests/native"
+_TIER_PLACES = {"unit": _NATIVE_PLACE, "integration": "tests/sim",
+                "e2e": "tests/hil"}
+
+
+def _resolve_tier_place(args, tier):
+    """`(dir, target)` a place-run tier verb runs, or None when neither is
+    found. With `--dir`, only that directory's Makefile is read: its
+    `junit-<tier>` when declared, else `make junit` there. Without it,
+    `junit-<tier>` declared in `tests/native/Makefile` runs there, else
+    `make junit` runs in the tier's place: always for `unit` (the native host
+    tests), and for `integration`/`e2e` only when the place has a Makefile."""
+    pd = _project_dir(args)
+    declared = _axi().declared_target_name(_TIER_DECLARATION_SURFACE, tier)
+    given = getattr(args, "dir", None)
+    if given:
+        sub = given.replace("\\", "/")
+        return sub, (declared if _makefile_declares(pd, sub, declared) else "junit")
+    if _makefile_declares(pd, _NATIVE_PLACE, declared):
+        return _NATIVE_PLACE, declared
+    place = _TIER_PLACES[tier]
+    if tier == "unit" or _makefile_declares(pd, place, "junit") is not None:
+        return place, "junit"
+    return None
+
+
+def _runnable_tiers(args):
+    """The tier verbs that run on this project: `unit` and `regression`,
+    `integration`/`e2e` when their place or declaration is found, and
+    `module`/`bdd` when declared under `tests/native`."""
+    pd = _project_dir(args)
+    runnable = []
+    for tier in _axi().TIER_MEANINGS:
+        declared = _axi().declared_target_name(_TIER_DECLARATION_SURFACE, tier)
+        if (tier in ("unit", "regression")
+                or _makefile_declares(pd, _NATIVE_PLACE, declared)
+                or (tier in _TIER_PLACES
+                    and _makefile_declares(pd, _TIER_PLACES[tier], "junit")
+                    is not None)):
+            runnable.append(tier)
+    return runnable
+
+
+def _run_tier_place(args, tier):
+    """The place-run tier verbs' one body: resolve the place and target
+    (`_resolve_tier_place`), run them under the verb's tier, and refuse a run
+    in which no case ran. Neither found is `tier-run-undeclared`, its help
+    naming both ways out: the `junit-<tier>` declaration in the Makefile the
+    client reads (`--dir`'s, else `tests/native/Makefile`), and the place's
+    Makefile."""
+    resolved = _resolve_tier_place(args, tier)
+    if resolved is None:
+        read_from = (getattr(args, "dir", None) or _NATIVE_PLACE).replace("\\", "/")
+        surface = _TIER_DECLARATION_SURFACE._replace(
+            names=f"a native-host `make` target for it in {read_from}/Makefile "
+                  f"(e.g. `make <target>`)")
+        refusal = _axi().TierRunUndeclared(
+            tier, _runnable_tiers(args),
+            _axi().declared_tier_surface_line(surface, tier))
+        refusal.help.insert(
+            1, f"or add {_TIER_PLACES[tier]}/Makefile with a `junit` target, "
+               f"the {tier} tests' own place, then re-run `{tier}`; or name "
+               f"another directory with --dir")
+        raise refusal
+    # The run's stream key is `<dir>/<target>`, so the resolved place rides
+    # as the run's --dir.
+    args.dir, target = resolved
+    return _run_native_tests(args, tier, tier, False, target=target,
+                             refuse_empty=True)
+
+
 def cmd_unit(args):
-    """§S3 fleet-uniform `unit` verb — native host tests (`make junit`) → tier
-    `unit`. The RED/GREEN workhorse; identical toolchain to `test`."""
-    return _run_native_tests(args, "unit", "unit", False)
+    """§S3 fleet-uniform `unit` verb — the native host tests (`make junit` in
+    tests/native, or a declared `junit-unit`) → tier `unit`. The RED/GREEN
+    workhorse; a run in which no case ran is refused."""
+    return _run_tier_place(args, "unit")
+
+
+def cmd_integration(args):
+    """`integration` — the tests under a simulator (`make junit` in
+    tests/sim, or a declared `junit-integration`) → tier `integration`."""
+    return _run_tier_place(args, "integration")
+
+
+def cmd_e2e(args):
+    """`e2e` — the tests on the board (`make junit` in tests/hil, or a
+    declared `junit-e2e`) → tier `e2e`."""
+    return _run_tier_place(args, "e2e")
 
 
 def cmd_regression(args):
@@ -1149,7 +1291,7 @@ def _compile_gate(args, verb):
     legacy = f"{verb}: ok={state['ok']} exit={state['exit']}"
     _emit_axi(verb, state["ok"],
               {"exit": state["exit"], "help": _axi().HELP_STEPS.get(verb, ["status"])},
-              _axi_context(pd, agent_id=state["agent_id"]),
+              _axi_context(pd, agent_id=state["agent_id"], cycle_id=state["cycleId"]),
               preflight_warnings, legacy)
     return 0 if state["ok"] else (state["exit"] or 1)
 
@@ -1158,7 +1300,9 @@ def _compile_run(args, pd):
     """The arduino-cli compile itself — CR-CRU-058 §S1: this helper NEVER emits,
     so the envelope-owning verbs that run it (`check`/`compile` via
     `_compile_gate`, and `pre-merge-gate`'s fail-fast step 0) each put exactly
-    ONE document on stdout. Returns `{exit, ok, agent_id}`; its caller emits."""
+    ONE document on stdout. Returns `{exit, ok, agent_id, cycleId}`, `cycleId`
+    the cycle the board answered a filed compile record with (`AXI_UNSET`
+    when nothing was filed); its caller emits."""
     key = _load_env(pd)
     # CR-CRU-044 §S5 — the gate only INGESTS when an identity was declared, so
     # the id is optional here (omitted from the envelope context when absent)
@@ -1169,18 +1313,20 @@ def _compile_run(args, pd):
          "--build-path", os.path.join(pd, "build"), pd],
         capture_output=True, text=True, env=_child_env(args))
     ok = run.returncode == 0
+    echoed = _AXI_UNSET
     if not ok:
         errors = re.sub(r"\x1b\[[0-9;]*m", "", (run.stdout + run.stderr).strip())
         if args.agent:
             agent_id = _agent_id(args)
-            _ingest_compile(pd, key, agent_id, errors,
-                            context=_axi().cycle_context(
-                                _run_context(), getattr(args, "cycle", None)))
+            echoed = _axi().echoed_cycle_id(_ingest_compile(
+                pd, key, agent_id, errors,
+                context=_axi().cycle_context(
+                    _run_context(), getattr(args, "cycle", None))))
         else:
             sys.stderr.write(errors + "\n")
     else:
         print("[crucible] compile OK", file=sys.stderr)
-    return {"exit": run.returncode, "ok": ok, "agent_id": agent_id}
+    return {"exit": run.returncode, "ok": ok, "agent_id": agent_id, "cycleId": echoed}
 
 
 def cmd_check(args):
@@ -1256,7 +1402,8 @@ def cmd_pre_merge_gate(args):
     _check_stream_declaration(args, "junit", True)
     _axi().refuse_unrunnable_scoped_gate(
         args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
-        project_key=lambda: _project_key(_project_dir(args)))
+        project_key=lambda: _project_key(_project_dir(args)),
+        project_dir=lambda: _project_dir(args))
     pd = _project_dir(args)
     # The gate files from its first step on (a failing compile files a compile
     # result), so an unattributed gate is refused before that step.
@@ -1283,7 +1430,8 @@ def cmd_pre_merge_gate(args):
                            "pre-merge-gate",
                            "fix the arduino-cli compile error(s) reported on "
                            "stderr (or --skip-check to bypass)")},
-                      _axi_context(pd, agent_id=state["agent_id"]),
+                      _axi_context(pd, agent_id=state["agent_id"],
+                                   cycle_id=state["cycleId"]),
                       [_axi().gate_step_abort_warning(
                           "pre-merge-gate", "arduino-cli compile",
                           "the firmware does not compile")],
@@ -1294,6 +1442,11 @@ def cmd_pre_merge_gate(args):
     stopped = _axi().gate_lint_stage(args, pd, _ops(), stack=_STACK,
                                      agent_id=_axi().optional_agent_id(args),
                                      verb="pre-merge-gate")
+    if stopped is None:
+        # The declared unit-check stage follows lint, in lint's directory.
+        stopped = _axi().gate_unit_check_stage(
+            args, pd, _ops(), agent_id=_axi().optional_agent_id(args),
+            verb="pre-merge-gate")
     if stopped is not None:
         return stopped
     reg_args = argparse.Namespace(
@@ -1302,7 +1455,9 @@ def cmd_pre_merge_gate(args):
         cycle=getattr(args, "cycle", None),
         release=getattr(args, "release", None),
         stream_checked=True, stream_key=args.stream_key,
-        stream_health=args.stream_health)
+        stream_health=args.stream_health,
+        # The gate's own suite runs hermetically when the gate was asked to.
+        hermetic=bool(getattr(args, "hermetic", False)))
     # CR-CRU-112 §S1/§S2 — ADDITIVE: this client's own native regression always
     # runs, and every declared target it covers is a SUBSET of that run rather
     # than a replacement for it, so the gate's `suites[]` names them beside it.
@@ -1321,8 +1476,26 @@ def cmd_pre_merge_gate(args):
         # unreported when it was not filed (the composition names it itself).
         whole_suite_alone=lambda: _run_native_tests(
             reg_args, "pre-merge-gate", "regression", True, name_unfiled=True),
+        # A target a gate scoped by its change selected runs on its own, as
+        # its tier verb runs it: `make junit-<tier>`, filed under its tier,
+        # without coverage.
+        run_suite=lambda suite: _run_declared_make_target(
+            _gate_suite_args(args), suite.tier, suite.target),
         context=_axi_context(pd, agent_id=args.agent),
         crucible_url=_base_url)
+
+
+def _gate_suite_args(args):
+    """The arguments one declared target's run takes inside the gate: the
+    gate's agent, cycle, release and native directory, with no narrowing and
+    no coverage. The target's own `[targets.*]` entry is checked by its run."""
+    return argparse.Namespace(
+        agent=args.agent, project_dir=args.project_dir,
+        dir=getattr(args, "dir", None), coverage=False,
+        cycle=getattr(args, "cycle", None),
+        release=getattr(args, "release", None),
+        # The gate's own suite runs hermetically when the gate was asked to.
+        hermetic=bool(getattr(args, "hermetic", False)))
 
 
 # ── CR-CRU-030 §S4/§S6/§S7/§S8 — plan / cycle / status / gate verbs ──────────
@@ -1672,17 +1845,41 @@ def _add_native_dir_arg(p):
     p.add_argument("--dir", default="tests/native", help=_DIR_HELP)
 
 
+_PLACE_DIR_HELP = ("run in this test-target subdir under the project instead of "
+                   "the tier's place; only its Makefile is read: its "
+                   "`junit-<tier>` runs when declared, else `make junit`")
+
+
+def _add_place_dir_arg(p):
+    """A place-run tier verb's `--dir`: no default, so a run that names no
+    directory is resolved to the tier's place (`_resolve_tier_place`)."""
+    p.add_argument("--dir", default=None, help=_PLACE_DIR_HELP)
+
+
+def _place_tier_verb(func, tier, *extra_adders):
+    """The `TierVerb` of a place-run tier: its help names the place, `--dir`
+    and the `junit-<tier>` override."""
+    place = _TIER_PLACES[tier]
+    return _axi().TierVerb(
+        func,
+        f"Runs `make junit` in {place} -> /api/v2/runs; a `junit-{tier}` "
+        f"target declared in tests/native/Makefile runs instead, and --dir "
+        f"names another directory, whose Makefile alone is read. A run in "
+        f"which no case ran is refused (tier-selection-empty).",
+        (_add_place_dir_arg, _add_gate_cycle_arg, _add_run_release_arg,
+         _add_reports_arg, _add_log_arg, *extra_adders))
+
+
 def _add_native_coverage_arg(p):
     _axi().add_regression_coverage_arg(p, "lcov")
 
 
 # CR-CRU-111 §S3/AC6a — WHERE this stack declares a tier, in one line, carried
-# by every refusal the shared registrar builds here. This client's ONE
-# toolchain split is the native host build (`make junit` under --dir), which
-# `unit` and `regression` already run; every other cell is a DECLARED cell, and
-# the surface that can carry it is that native Makefile's own target list. Two
-# directories behind one `--dir` flag is not a split this client can READ, so
-# `integration` is declared here rather than invented.
+# by every refusal the shared registrar builds here. This client's tiers run
+# by PLACE: `unit` in tests/native, `integration` in tests/sim and `e2e` in
+# tests/hil (`_TIER_PLACES`), `regression` the native suite under --dir;
+# `module` and `bdd` are DECLARED cells, and the surface that carries a
+# declaration is the native Makefile's own target list.
 def _add_declared_tier_args(p):
     """§S6 ruling 4 — a DECLARED cell's flag surface: the one its test-running
     siblings (`unit`/`regression`) already take, so the instruction a refusal
@@ -1720,15 +1917,20 @@ def _read_declared_make_target(args, target):
     Makefile under `--dir`. A make RULE is a line beginning with the target
     name and a colon, so a target merely mentioned in a recipe or a comment is
     not a declaration."""
-    pd = _project_dir(args)
     sub = (getattr(args, "dir", None) or "tests/native").replace("\\", "/")
-    makefile = os.path.join(pd, *sub.split("/"), "Makefile")
+    return target if _makefile_declares(_project_dir(args), sub, target) else None
+
+
+def _makefile_declares(pd, sub, target):
+    """Whether the Makefile in `sub` (relative to `pd`) declares a `target`
+    rule: None when there is no Makefile there to read."""
+    makefile = os.path.join(pd, *sub.strip("/").split("/"), "Makefile")
     try:
         with open(makefile, encoding="utf-8") as handle:
             text = handle.read()
     except OSError:
         return None
-    return target if re.search(rf"^{re.escape(target)}\s*:", text, re.M) else None
+    return re.search(rf"^{re.escape(target)}\s*:", text, re.M) is not None
 
 
 def _run_declared_make_target(args, tier, target):
@@ -1751,6 +1953,9 @@ _TIER_DECLARATION_SURFACE = _axi().DeclaredTierSurface(
     # above asked for each tier: the same Makefile read, without the
     # single-name filter.
     suites=_axi().template_declared_suites,
+    # A `module`/`bdd` refusal names the tier verbs that run on this
+    # project, as the place verbs' refusal does.
+    runnable=_runnable_tiers,
 )
 
 
@@ -1758,9 +1963,13 @@ _TIER_DECLARATION_SURFACE = _axi().DeclaredTierSurface(
 # so the make contract keeps one variable per line and its Makefile snippet
 # keeps its shape.
 _CLI_DESCRIPTION = (
-    "Arduino-firmware Crucible stack script: runs a project's native host tests\n"
-    "through its own Makefile (`make junit`) and ingests the JUnit result to\n"
-    "Crucible; `check` compiles the sketch with arduino-cli.\n"
+    "Arduino-firmware Crucible stack script: runs a project's tests through its\n"
+    "own Makefile (`make junit`) and ingests the JUnit result to Crucible;\n"
+    "`check` compiles the sketch with arduino-cli.\n"
+    "Each tier verb runs in its own place: `unit` in tests/native (the native\n"
+    "host tests), `integration` in tests/sim (under a simulator), `e2e` in\n"
+    "tests/hil (on the board). A `junit-<tier>` target declared in\n"
+    "tests/native/Makefile runs instead, and --dir names another directory.\n"
     "Run `<verb> --help` for a verb's own flags.\n"
     "\n"
     "The make contract: the variables a native run hands the Makefile under --dir.\n"
@@ -1823,7 +2032,7 @@ _CLI_DESCRIPTION = (
 
 
 def main():
-    common = argparse.ArgumentParser(add_help=False)
+    common = _axi().UsageParser(add_help=False)
     common.add_argument("--agent",
                         help="Agent id — a free-form identifier. Nothing derives one: "
                              "there is no filename default and no env fallback, so any "
@@ -1833,7 +2042,7 @@ def main():
     common.add_argument("--project-dir",
                         help="subproject dir with .env + tests/native "
                              "(default: $ARDUINO_CRUCIBLE_PROJECT_DIR or CWD)")
-    p = argparse.ArgumentParser(
+    p = _axi().UsageParser(
         description=_CLI_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter)
     # §S14 — subcommand is OPTIONAL: a bare invocation falls through to the
@@ -1848,13 +2057,14 @@ def main():
     _add_reports_arg(t)
     _add_log_arg(t)
     _add_narrowing_args(t)
+    _axi().add_hermetic_arg(t)
     t.set_defaults(func=cmd_test)
 
     # ── CR-CRU-111 §S1 — the SIX tier verbs, from the fleet's own registrar ─
     #
-    # `unit` and `regression` migrate onto it and keep their handlers, their
-    # flags and their behaviour; the four cells this stack declares no target
-    # for answer their help and refuse. The help each verb prints says what it
+    # `unit`, `integration` and `e2e` run in their own place; `regression`
+    # keeps its handler, flags and behaviour; `module` and `bdd` run a
+    # declared target or refuse. The help each verb prints says what it
     # RUNS and no longer what tier the run claims — this client sends no tier
     # yet, and help that says otherwise contradicts the board. `common` is the
     # parent for the reason the other registrars take it: these verbs write,
@@ -1862,14 +2072,11 @@ def main():
     tier_verb = _axi().TierVerb
     _axi().add_tier_verbs(
         sub,
-        # pi-lens-ignore: C408 — the keyword form keeps the tier names out of a string-keyed literal, which the tier-mirror guard reads as a copy of the tier vocabulary
-        dict(unit=tier_verb(  # noqa: C408
-                 cmd_unit,
-                 "Runs the native host tests (`make junit`) under --dir -> "
-                 "/api/v2/runs.",
-                 (_add_native_dir_arg, _add_gate_cycle_arg,
-                  _add_run_release_arg, _add_reports_arg, _add_log_arg,
-                  _add_narrowing_args)),
+        # pi-lens-ignore: C408 — the keyword form keeps the tier names out of a string-keyed literal, so the shared module holds the one copy of the tier vocabulary
+        dict(unit=_place_tier_verb(cmd_unit, "unit",  # noqa: C408
+                                   _add_narrowing_args),
+             integration=_place_tier_verb(cmd_integration, "integration"),
+             e2e=_place_tier_verb(cmd_e2e, "e2e"),
              regression=tier_verb(
                  cmd_regression,
                  "Runs the full native suite under --dir -> "
@@ -1899,22 +2106,22 @@ def main():
     _axi().add_filing_cycle_arg(cpl)
     cpl.set_defaults(func=cmd_compile)
 
+    stages, stages_description = _axi().gate_stages_help(
+        check="arduino-cli compile", tests=_axi().GATE_TESTS_WHOLE_SUITE,
+        regression="regression --coverage over the native host tests",
+        notes="The [lint] table runs clang-tidy, say. --skip-check skips the "
+              "compile stage only, never lint.")
     pmg = sub.add_parser("pre-merge-gate", parents=[common],
-                         help="fail-fast compile -> lint -> regression --coverage",
-                         description="The gate's stages, in order: fail-fast arduino-cli "
-                                     "compile -> lint -> regression --coverage over the native "
-                                     "host tests. The lint stage runs the project's [lint] "
-                                     "table (clang-tidy, say); with none it is skipped with a "
-                                     "lint-not-declared warning, and a failing lint stops the "
-                                     "gate before the tests. --skip-lint skips the lint stage; "
-                                     "--skip-check skips the compile stage only, never lint.")
+                         help=stages, description=stages_description)
     pmg.add_argument("--dir", default="tests/native", help=_DIR_HELP)
     pmg.add_argument("--skip-check", action="store_true",
                      help="skip the fail-fast arduino-cli compile step")
     _axi().add_skip_lint_arg(pmg)
+    _axi().add_skip_unit_check_arg(pmg)
     _add_gate_cycle_arg(pmg)
     _add_run_release_arg(pmg)
     _axi().add_gate_suites_arg(pmg)
+    _axi().add_hermetic_arg(pmg)
     pmg.set_defaults(func=cmd_pre_merge_gate)
 
     r = sub.add_parser("register", parents=[common],
@@ -2014,12 +2221,7 @@ def main():
     ab.set_defaults(func=cmd_abort)
 
     for _name in ("status", "plans"):
-        sv = sub.add_parser(_name, parents=[common],
-                            help="Read the open plans, the work in flight (GET "
-                                 "…/plans?status=open), as a TOON-AXI table + "
-                                 "lastClosedCr (the last CR to close) and filed "
-                                 "(the project's plan count); --format json "
-                                 "writes one JSON object.")
+        sv = sub.add_parser(_name, parents=[common], help=_axi().STATUS_HELP)
         sv.add_argument("--fields",
                         help="Comma-separated EXTRA columns to add to the minimal "
                              "cr,wave,status,activeCycleId set (§S10).")
@@ -2027,46 +2229,26 @@ def main():
         sv.set_defaults(func=cmd_status)
 
     # ── CR-CRU-081 §S2 — the landing-record READ verb (no --agent) ──
-    qv = sub.add_parser("queue", parents=[common],
-                        help="Read the registered CR queue (GET …/queue) plus the "
-                             "cr-merged milestone ids as a TOON-AXI table. Read-only; "
-                             "--format json writes one JSON object.")
+    qv = sub.add_parser("queue", parents=[common], help=_axi().QUEUE_HELP)
     _axi().add_queue_view_args(qv)
     qv.set_defaults(func=cmd_queue)
 
     # §S9 — the closed plans' landing commits READ verb (no --agent)
-    lv = sub.add_parser("landings", parents=[common],
-                        help="The closed plans and the merge commit each recorded — for "
-                             "programs such as the release ceremony (GET "
-                             "…/plans?status=closed). Read-only; --format json "
-                             "writes one JSON object.")
+    lv = sub.add_parser("landings", parents=[common], help=_axi().LANDINGS_HELP)
     _axi().add_status_format_arg(lv)
     lv.set_defaults(func=cmd_landings)
 
     # §S4 — a project's release history READ verb (no --agent)
-    hv = sub.add_parser("history", parents=[common],
-                        help="A project's releases, their states, waves, gate runs "
-                             "and verification (GET …/history) as a TOON-AXI table; "
-                             "--release <label> lists that release's gate runs. "
-                             "Read-only; --format json writes one JSON object.")
+    hv = sub.add_parser("history", parents=[common], help=_axi().HISTORY_HELP)
     _axi().add_history_args(hv)
     hv.set_defaults(func=cmd_history)
 
     # §S4 — the project metadata map: read, or write with --set/--unset.
     # Not `common`'s child: its `--agent` is required only for a write, so the
     # verb declares its own, beside the project-dir flag alone.
-    pmv = sub.add_parser("project-meta",
-                         help="A project's metadata map (a copy of its .env facts). "
-                              "Readable by anything that reaches the board: "
-                              "non-secret facts only. No flags reads it; "
-                              "--set KEY=VALUE / --unset KEY write it (requires "
-                              "--agent); --format json writes one JSON object.")
+    pmv = sub.add_parser("project-meta", help=_axi().PROJECT_META_HELP)
     _axi().add_project_meta_args(pmv)
-    pmv.add_argument("--agent",
-                     help="Registered agent id — required only for a write "
-                          "(--set/--unset), which posts as a live registered "
-                          "ORCHESTRATOR caller; a read (no --set/--unset) needs "
-                          "none. An unregistered id is refused by the server (409).")
+    pmv.add_argument("--agent", help=_axi().PROJECT_META_AGENT_HELP)
     _add_project_dir_arg(pmv)
     pmv.set_defaults(func=cmd_project_meta)
 

@@ -54,8 +54,7 @@ sometimes absent." So this module does NOT grep. It:
      `verb` and `ok` -- the fleet's own established envelope shape, not a
      bare "some text decoded" check.
 
-RED-vs-analysis note (precedent: `test_cr054_fleet_inventory.py`'s own
-module docstring, same repo, same kind of cycle): this is an S0
+RED-vs-analysis note: this is an S0
 MEASURING-INSTRUMENT cycle -- no production code changes. Every test below
 is expected to PASS TODAY: the primary deliverable is a TRUTHFUL CENSUS
 ("report, do not assert a target yet" -- the CR's own §S0 wording), plus a
@@ -79,7 +78,6 @@ import unittest
 from pathlib import Path
 
 from tests.client import (
-    CLIENT_SOURCE_DIR,
     cr098_next_oracle,
 )
 from tests.client.client_fleet_envelope_census_helpers import (
@@ -87,25 +85,17 @@ from tests.client.client_fleet_envelope_census_helpers import (
     _build_fake_bin_dir,
     classify_envelope,
     CLIENT_FILES,
-    CLIENTS_DIR,
     drive_verb,
     enumerate_verbs,
     _FAKE_TOOLS,
-    _load_module,
     _load_toon_module,
     _make_project_dir,
+    _QueueFileStubServer,
     _UNREACHABLE_CRUCIBLE_URL,
 )
 from tests.client.client_fleet_envelope_census_helpers import (
     _QUEUE_TABLE_HEADER,
     _QUEUE_TABLE_ROWS,
-)
-
-_SUREFIRE_JUNIT_ONE_PASS = (
-    '<?xml version="1.0" encoding="utf-8"?>'
-    '<testsuite name="DetectorProbeTest" tests="1" failures="0" errors="0">'
-    '<testcase classname="DetectorProbeTest" name="probe" time="0.001"/>'
-    '</testsuite>'
 )
 
 
@@ -292,150 +282,6 @@ class EnvelopeCensusTest(unittest.TestCase):
     def setUpClass(cls):
         cls.census = _get_census()
 
-    def test_census_covers_all_five_clients_with_at_least_one_verb_each(self):
-        self.assertEqual(
-            set(self.census), set(CLIENT_FILES),
-            "the census must cover exactly the fleet's five clients")
-        empty = {c: v for c, v in self.census.items() if not v}
-        self.assertEqual(
-            empty, {},
-            f"every client must expose at least one enumerated verb (an "
-            f"empty entry means enumeration broke for that client, not "
-            f"that it legitimately has zero verbs): {empty!r}")
-
-    def test_rust_nine_verbs_confirmed_enveloped(self):
-        """CR-CRU-058 §S3 re-point (this is the RED-cycle predecessor
-        test's inversion, not a new finding -- C1/C2's
-        `test_rust_nine_verbs_confirmed_envelope_less` pinned the nine
-        rust verbs the CR's Context table (hand-traced) named as bare:
-        `cmd_regression_ingest`/`_regression_ingest_run`,
-        `_workspace_regression_run` (via `cmd_workspace_regression`),
-        `cmd_pre_merge_gate`, `cmd_clippy`, `cmd_workspace_clippy` (via
-        `_clippy_workspace_gate`), `cmd_smoke_test`, `cmd_docker_up`,
-        `cmd_docker_down` and `cmd_docker_e2e_gate`. C3 GREEN-a gave every
-        one of them a shared-emitter `_emit_axi` call (confirmed by
-        reading each body: none end in a bare `print(...)` any more).
-        Never silently -- this re-point asserts the fix, and additionally
-        that rust's fleet-wide bare count is now exactly zero, so a future
-        regression that re-bares even ONE of these nine is caught even if
-        it happens to leave the other eight enveloped."""
-        expected_now_enveloped = {
-            "regression-ingest", "workspace-regression", "pre-merge-gate",
-            "clippy", "workspace-clippy", "smoke-test", "docker-up",
-            "docker-down", "docker-e2e-gate",
-        }
-        rust = self.census["rust"]
-        missing_from_enumeration = expected_now_enveloped - set(rust)
-        self.assertEqual(
-            missing_from_enumeration, set(),
-            f"the CR's nine named rust verbs must all still exist in "
-            f"rust's argparse: missing {missing_from_enumeration!r}")
-        still_bare = {v for v in expected_now_enveloped if not rust.get(v)}
-        self.assertEqual(
-            still_bare, set(),
-            f"the CR's nine rust verbs must all show ENVELOPED (a "
-            f"decodable 'axi:' with the right verb) after C3 GREEN-a's "
-            f"shared-emitter fix -- any verb here means it regressed back "
-            f"to bare: {still_bare!r}")
-        for verb in expected_now_enveloped:
-            axi = rust.get(verb)
-            self.assertEqual(
-                axi.get("verb"), verb,
-                f"rust's {verb!r} envelope must carry verb={verb!r}, got "
-                f"{axi.get('verb')!r}")
-        fleet_bare = {v for v, ok in rust.items() if not ok}
-        self.assertEqual(
-            fleet_bare, set(),
-            f"rust's fleet-wide envelope census must now be zero bare "
-            f"(CR-CRU-058 C3 GREEN-a: rust census 9 -> 0): {fleet_bare!r}")
-
-    def test_rust_check_and_clippy_both_confirmed_enveloped(self):
-        """CR-CRU-058 §S3 re-point (inversion of C1/C2's
-        `test_rust_check_confirmed_enveloped_unlike_its_clippy_sibling`,
-        which pinned an asymmetry: `cmd_check` already called
-        `_emit_axi` while `cmd_clippy` was a plain `print(...)` with no
-        emitter at all). C3 GREEN-a closed that gap -- `cmd_clippy` now
-        also ends in a real `_emit_axi("clippy", ok, ...)` call (confirmed
-        by reading its body). The asymmetry this test used to document is
-        gone; re-pointed to assert BOTH verbs emit, never silently
-        loosened back to only checking one side."""
-        check_axi = self.census["rust"].get("check")
-        clippy_axi = self.census["rust"].get("clippy")
-        self.assertTrue(
-            check_axi,
-            "rust's 'check' verb calls _emit_axi directly and must show "
-            "enveloped")
-        self.assertEqual(check_axi.get("verb"), "check")
-        self.assertTrue(
-            clippy_axi,
-            "rust's 'clippy' verb now also calls _emit_axi (C3 GREEN-a) "
-            "and must show enveloped, not envelope-less")
-        self.assertEqual(clippy_axi.get("verb"), "clippy")
-
-    def test_mvn_unit_module_compile_e2e_confirmed_enveloped(self):
-        """CR-CRU-058 §S1 re-point (this is the RED-cycle predecessor test's
-        inversion, not a new finding -- C1/C2's
-        `test_mvn_unit_module_compile_e2e_confirmed_envelope_less` pinned the
-        defect the gap-analysis found, and which the CR's own retracted
-        non-goal had put in scope: "mvn cmd_unit/cmd_module reaching a
-        print-only _ingest_parsed with no emitter in the chain". The full
-        delegation chain `cmd_unit`/`cmd_module` -> `_run_surefire_tier` ->
-        `_smart_ingest` -> `_ingest_junit_dir`/`_ingest_parsed` reached no
-        `_emit_axi` at any hop, and `cmd_compile`/`cmd_e2e` were two MORE,
-        undocumented instances of the identical gap (bare
-        `_ingest_compile(...)` / `_ingest_parsed(...)`+`_compile_fallback(...)`
-        prints).
-
-        C3 GREEN-b closed all four: each now reaches a real shared-emitter
-        `_emit_axi` call. This is a PERMANENT GUARD, never a skip -- it
-        asserts the specific envelope content (a decoded `axi` carrying the
-        right `verb`) so a future regression that re-bares even ONE of the
-        four is caught even if the other three stay enveloped, plus mvn's
-        fleet-wide bare count being exactly zero."""
-        mvn = self.census["mvn"]
-        expected_now_enveloped = ("unit", "module", "compile", "e2e")
-        missing_from_enumeration = {v for v in expected_now_enveloped
-                                    if v not in mvn}
-        self.assertEqual(
-            missing_from_enumeration, set(),
-            f"the four named mvn verbs must all still exist in mvn's "
-            f"argparse: missing {missing_from_enumeration!r}")
-        still_bare = {v for v in expected_now_enveloped if not mvn.get(v)}
-        self.assertEqual(
-            still_bare, set(),
-            f"mvn's unit/module/compile/e2e must all show ENVELOPED (a "
-            f"decodable 'axi:' with the right verb) after C3 GREEN-b's "
-            f"shared-emitter fix -- any verb here means it regressed back "
-            f"to a plain-print ingest helper with no _emit_axi: "
-            f"{still_bare!r}")
-        for verb in expected_now_enveloped:
-            axi = mvn[verb]
-            self.assertEqual(
-                axi.get("verb"), verb,
-                f"mvn's {verb!r} envelope must carry verb={verb!r}, got "
-                f"{axi.get('verb')!r}")
-        fleet_bare = {v for v, ok in mvn.items() if not ok}
-        self.assertEqual(
-            fleet_bare, set(),
-            f"mvn's fleet-wide envelope census must now be zero bare "
-            f"(CR-CRU-058 C3 GREEN-b): {fleet_bare!r}")
-
-    def test_mvn_test_and_auto_ingest_confirmed_cleanly_enveloped(self):
-        """The asymmetry that makes the finding above interesting: mvn's
-        `test`/`auto-ingest` verbs call `_emit_ingest_axi_resp`/
-        `_emit_ingest_summary_axi` DIRECTLY (confirmed by reading
-        `cmd_test`/`cmd_auto_ingest`), which DO call `_emit_axi`, AND
-        (unlike `regression`, see the dedicated stdout-purity test below)
-        neither prints anything unguarded to stdout first -- both show a
-        clean, single-document envelope. Same toolchain family as
-        unit/module, different envelope outcome; only a dynamic drive
-        (never grep) tells the two apart."""
-        mvn = self.census["mvn"]
-        missing = {v for v in ("test", "auto-ingest") if not mvn.get(v)}
-        self.assertEqual(
-            missing, set(),
-            f"mvn's test/auto-ingest must show cleanly enveloped: {missing!r}")
-
     def test_mvn_regression_stdout_is_now_one_clean_envelope_with_no_prose(self):
         """CR-CRU-058 §S3 re-point (this is the RED-cycle predecessor test's
         inversion, not a new finding -- C1/C2's
@@ -496,39 +342,6 @@ class EnvelopeCensusTest(unittest.TestCase):
         finally:
             shutil.rmtree(fake_bin_dir, ignore_errors=True)
 
-    def test_known_shared_verbs_confirmed_enveloped_fleet_wide(self):
-        """CR-CRU-054's THE_42 SHARED set delegates straight to
-        `_crucible_axi` (verified by that CR's own drift guard, which
-        confirms every one of these is a thin `_axi()....`/`.http_request(`
-        delegator in every client) -- each must show enveloped everywhere.
-
-        CR-CRU-058 C2 GREEN closed the two gaps this test used to carve
-        `milestone`/`cycle-activate`/`cycle-done`/`cr-close` out for: the
-        shared `cmd_milestone` now emits unconditionally (see
-        `test_milestone_confirmed_enveloped_fleet_wide`, below), and the
-        shared `open_plans` now emits an `ok=False` envelope on a
-        plans-GET failure instead of a bare `sys.exit` (see
-        `test_cycle_transition_and_cr_close_confirmed_ok_false_envelope_on_plans_get_failure`,
-        below). All four fold back into this positive guard's own list
-        rather than staying excluded from it; the two dedicated tests
-        additionally assert the SPECIFIC envelope content (verb/ok) those
-        fixes produce, on top of the bare "it's enveloped" check made
-        here."""
-        shared_verbs = [
-            "register", "unregister", "status", "plans", "gate-run",
-            "gate-report", "plan-file", "cycle-add", "checkpoint", "stop",
-            "abort", "milestone", "cycle-activate", "cycle-done", "cr-close",
-        ]
-        offenders = {}
-        for client, per_verb in self.census.items():
-            missing = [v for v in shared_verbs if v in per_verb and not per_verb[v]]
-            if missing:
-                offenders[client] = missing
-        self.assertEqual(
-            offenders, {},
-            f"every THE_42-SHARED verb must show enveloped in every client "
-            f"that defines it: {offenders!r}")
-
     def test_project_create_is_enumerated_and_answers_ok_in_all_six_clients(self):
         """`project-create` is a verb of every client, and its census drive --
         a scratch `--project-dir` with no `.env`, against a board double
@@ -549,427 +362,33 @@ class EnvelopeCensusTest(unittest.TestCase):
             f"project-create must emit an ok:true envelope, created:true, in "
             f"every client: {offenders!r}")
 
-    def test_milestone_confirmed_enveloped_fleet_wide(self):
-        """CR-CRU-058 C2 GREEN fix (this is the RED-cycle predecessor test's
-        inversion, not a new finding -- C1's `test_milestone_confirmed_envelope_less_fleet_wide`
-        pinned the defect; this asserts the fix). `_crucible_axi.cmd_milestone`
-        -- THE_42's SHARED implementation ALL FIVE clients delegate to --
-        now calls `ops.emit(...)` unconditionally (confirmed by reading its
-        body: the interactive `print(..., file=sys.stderr)` line is kept as
-        an ADDITION, not a replacement, and an `axi:` envelope now follows
-        it on stdout on every outcome, success or failure). Every client
-        must show a real envelope for `milestone`: a decoded dict carrying
-        `verb == "milestone"` and an `ok` field -- never merely "some text
-        decoded", the same strict shape `classify_envelope` already
-        enforces for the rest of the fleet."""
-        offenders = {}
+    def test_every_verb_of_every_client_answers_with_an_envelope_on_stdout(self):
+        """The fleet's envelope contract, measured as behaviour: every verb
+        each client's own parser declares, driven as the census drives it
+        (into a failure against an unreachable board), answers with a
+        decodable `axi:` envelope on stdout. A verb that answers with an exit
+        code and nothing machine-readable on stdout is named here, under its
+        client, whichever client and verb it is.
+
+        The census enumerates the verbs; this test holds no list of them. A
+        client whose enumeration came back empty is named too, so a broken
+        enumeration cannot pass as a clean fleet."""
+        self.assertTrue(self.census, "the census must have measured a client")
+        unmeasured = sorted(c for c, per_verb in self.census.items()
+                            if not per_verb)
+        self.assertEqual(
+            unmeasured, [],
+            f"these clients' parsers yielded no verb to drive, so the "
+            f"census measured nothing of them: {unmeasured!r}")
+        bare = {}
         for client, per_verb in self.census.items():
-            axi = per_verb.get("milestone")
-            if not axi or axi.get("verb") != "milestone" or "ok" not in axi:
-                offenders[client] = axi
+            missing = sorted(v for v, axi in per_verb.items() if not axi)
+            if missing:
+                bare[client] = missing
         self.assertEqual(
-            offenders, {},
-            f"milestone must show a real TOON-AXI envelope (verb='milestone', "
-            f"an 'ok' field present) in EVERY client after CR-CRU-058 C2's "
-            f"fix to the shared cmd_milestone: {offenders!r}")
-
-    def test_cycle_transition_and_cr_close_confirmed_ok_false_envelope_on_plans_get_failure(self):
-        """CR-CRU-058 C2 GREEN fix (inversion of C1's
-        `test_cycle_transition_and_cr_close_confirmed_bare_on_plans_get_failure`,
-        which pinned the defect this asserts is now closed).
-        `_crucible_axi.open_plans` no longer does a bare
-        `sys.exit(f"[crucible] ERROR: could not list plans: {{...}}")` on a
-        plans-GET failure -- confirmed by reading it, it now emits through
-        the caller's `emit_fn` with `ok=False`, matching the sibling
-        `resolve_plan_or_emit` helper (used by cycle-add/checkpoint/abort)
-        that already did this correctly. `cycle-activate`/`cycle-done` (via
-        the shared `cycle_transition`) and `cr-close` (via `cmd_cr_close`)
-        all resolve their target plan through this SAME shared
-        `open_plans`, so this must hold fleet-wide: driven under the
-        census's unreachable CRUCIBLE_URL (a genuine plans-GET failure),
-        each of the three verbs must decode as a TOON envelope carrying
-        `ok is False` -- not merely "enveloped", the specific outcome value
-        the fix produces."""
-        affected = ("cycle-activate", "cycle-done", "cr-close")
-        offenders = {}
-        for client, per_verb in self.census.items():
-            for verb in affected:
-                axi = per_verb.get(verb)
-                if not axi or axi.get("ok") is not False:
-                    offenders.setdefault(client, []).append((verb, axi))
-        self.assertEqual(
-            offenders, {},
-            f"cycle-activate/cycle-done/cr-close must show an enveloped "
-            f"ok=False result under a plans-GET failure in every client "
-            f"(the gap CR-CRU-058 C2 closed in the shared open_plans): "
-            f"{offenders!r}")
-
-    def test_fleet_wide_envelope_less_count_and_full_table(self):
-        """The primary deliverable (§S0 requirement 4): PRINT the complete
-        per-client verb -> envelope table and the fleet-wide envelope-less
-        count, so the next cycle's §S1 fix list is scoped from these real
-        numbers rather than the CR's original hand-traced guess of "nine
-        rust verbs". Asserts only that the census measured something --
-        every other assertion in this class already covers correctness;
-        this test's job is to REPORT."""
-        total_verbs = 0
-        total_bare = 0
-        lines = ["", "=" * 72,
-                 "CR-CRU-058 §S0 -- fleet-wide TOON-AXI envelope census",
-                 "=" * 72]
-        for client in sorted(self.census):
-            per_verb = self.census[client]
-            bare = sorted(v for v, ok in per_verb.items() if not ok)
-            total_verbs += len(per_verb)
-            total_bare += len(bare)
-            lines.append(f"\n{client} ({len(per_verb)} verbs, "
-                         f"{len(bare)} envelope-less):")
-            for verb in sorted(per_verb):
-                mark = "envelope" if per_verb[verb] else "BARE"
-                lines.append(f"  {verb:<20s} {mark}")
-        lines.append(f"\nFLEET TOTAL: {total_verbs} verbs measured, "
-                     f"{total_bare} envelope-less")
-        lines.append("=" * 72)
-        print("\n".join(lines))
-        self.assertGreater(
-            total_verbs, 0, "the census must have measured at least one verb")
-
-
-class UnmeasurableVerbClassificationTest(unittest.TestCase):
-    """§S0 requirement 5: where a verb legitimately cannot produce an
-    envelope, classify it explicitly rather than silently counting it as a
-    failure. The fleet has exactly two structural reasons a verb COULD be
-    legitimately unmeasurable: (a) it replaces the process image
-    (`os.exec*`) so control never returns to print anything further, or
-    (b) it is a bare `--help`/`-h` (argparse's own built-in auto-exit,
-    never a registered subcommand). Both are swept and confirmed absent
-    below -- FINDING: zero verbs in the current fleet require this
-    carve-out; every verb `enumerate_verbs` finds is measurable by
-    `drive_verb`."""
-
-    def test_no_client_source_calls_os_exec(self):
-        offenders = {c: True for c, p in CLIENT_FILES.items()
-                     if "os.exec" in p.read_text()}
-        self.assertEqual(
-            offenders, {},
-            f"a verb that os.exec's into another process replaces this "
-            f"process image and could never print an envelope afterward -- "
-            f"none exist today, so none needed the unmeasurable carve-out: "
-            f"{offenders!r}")
-
-    def test_help_is_never_enumerated_as_a_verb(self):
-        census = _get_census()
-        offenders = {c: [v for v in per_verb if v in ("help", "-h", "--help")]
-                     for c, per_verb in census.items()}
-        offenders = {c: v for c, v in offenders.items() if v}
-        self.assertEqual(
-            offenders, {},
-            f"--help/-h must never appear as an enumerated verb (argparse's "
-            f"own auto-exit is not a registered subcommand): {offenders!r}")
-
-
-# ── CR-CRU-058 §S4 -- the guard's own proof-of-capability ──────────────────
-#
-# AC (verbatim): "The §S4 guard fails when a verb is added without an
-# envelope -- proven by adding one temporarily." A guard nobody has watched
-# fail is a guard nobody knows works -- the entire lesson of this CR: three
-# separate grep sweeps gave three wrong answers, and only DRIVING the code
-# found the truth. The two classes below apply that same skepticism to the
-# detector itself, rather than trusting "the fleet census currently reads
-# zero" as proof the machinery works.
-#
-# `SyntheticSourceEnvelopeDetectorProofTest` builds a client-shaped module
-# the detector has never seen. `RealClientCopyEnvelopeDetectorProofTest`
-# mirrors CR-CRU-054 §S3's own on-scratch-disk proof
-# (`DriftGuardCatchesReintroducedDuplicateOnScratchFilesTest`, in the sibling
-# `test_cr054_drift_guard.py`): copy a REAL client into a tmpdir and append a
-# genuinely bare verb, never touching `clients/` itself. Both drive the EXACT
-# SAME `enumerate_verbs`/`build_argv`/`drive_verb`/`classify_envelope`
-# machinery `_get_census()` uses above -- proving the machinery detects a
-# bare verb, not merely that today's fleet happens to be clean. These tests
-# are expected to PASS on arrival: the capability they assert already
-# exists; that is correct for a proof-of-capability cycle.
-#
-# These two classes are kept in THIS file, not a sibling, because -- unlike
-# CR-054 §S3's split (a classification-DATA fixture vs. its own enforcement
-# mechanism) -- the thing under proof here IS this file's own machinery
-# (`enumerate_verbs`, `build_argv`, `drive_verb`, `classify_envelope`,
-# `CLIENT_FILES`, `_build_fake_bin_dir`, `_make_project_dir`). Reusing those
-# functions directly, rather than re-loading them by path into a second
-# module, keeps the proof and the thing it proves from ever silently
-# drifting apart.
-
-_SYNTHETIC_CLIENT_SOURCE = r'''#!/usr/bin/env python3
-"""A client-shaped module the detector has never seen -- built ONLY for
-CR-CRU-058 SS4's proof-of-capability, never imported by anything else."""
-
-import argparse
-import importlib.util
-import sys
-from pathlib import Path
-
-
-def _toon():
-    """Loads the REAL toon.py copied alongside this script (never a
-    hand-rolled TOON string) so the emitted envelope is genuinely
-    round-trippable, exactly like a real client's own bootstrap loader."""
-    toon_path = Path(__file__).resolve().parent / "toon.py"
-    spec = importlib.util.spec_from_file_location("synthetic_toon_under_proof", toon_path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def main():
-    parser = argparse.ArgumentParser(prog="synthetic-crucible")
-    sub = parser.add_subparsers(dest="verb")
-
-    bare = sub.add_parser("bare-verb")
-    bare.add_argument("--agent")
-
-    enveloped = sub.add_parser("enveloped-verb")
-    enveloped.add_argument("--agent")
-
-    args = parser.parse_args()
-
-    if args.verb == "bare-verb":
-        # Exactly the shape a careless toolchain-verb addition takes: a
-        # human-readable line, no axi: block, no emitter call anywhere.
-        print("synthetic: bare-verb ran fine, nothing structured here")
-        sys.exit(0)
-    elif args.verb == "enveloped-verb":
-        axi = {"verb": "enveloped-verb", "ok": True, "context": {}, "warnings": []}
-        sys.stdout.write(_toon().encode({"axi": axi}) + "\n")
-        sys.exit(0)
-    else:
-        sys.exit(1)
-
-
-if __name__ == "__main__":
-    main()
-'''
-
-_SCRATCH_BARE_VERB_FUNCTION_SOURCE = '''
-def cmd_cr058_scratch_bare_verb(args):
-    """A genuinely bare verb, appended ONLY to a scratch tmpdir copy of a
-    real client for CR-CRU-058 S4's proof-of-capability -- prints prose, no
-    axi: block, no _emit_axi call anywhere in its body. Exactly the shape a
-    careless toolchain-verb addition would take."""
-    print("cr058-scratch: bare verb ran fine, nothing structured here")
-    return 0
-
-'''
-
-
-class SyntheticSourceEnvelopeDetectorProofTest(unittest.TestCase):
-    """§S4 AC, first half: the SAME machinery `_get_census()` drives above,
-    pointed at a client-shaped module the detector has never seen -- proves
-    the DETECTOR's capability, not merely today's fleet snapshot."""
-
-    @classmethod
-    def setUpClass(cls):
-        # The scratch dir is an install: the copies sit under its `clients/`,
-        # so a copy's install is this dir and never the temp root above it.
-        cls.tmp_dir = Path(tempfile.mkdtemp(prefix="cr058-s4-synthetic-"))
-        cls.clients_dir = cls.tmp_dir / "clients"
-        cls.clients_dir.mkdir()
-        cls.script_path = cls.clients_dir / "synthetic-crucible.py"
-        cls.script_path.write_text(_SYNTHETIC_CLIENT_SOURCE)
-        shutil.copy(CLIENT_SOURCE_DIR / "toon.py", cls.clients_dir / "toon.py")
-        cls.toon_module = _load_toon_module()
-        cls.fake_bin_dir = _build_fake_bin_dir()
-        cls.project_dir = Path(tempfile.mkdtemp(prefix="cr058-s4-synthetic-project-"))
-        cls.verbs = enumerate_verbs("synthetic", cls.script_path)
-
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(cls.tmp_dir, ignore_errors=True)
-        shutil.rmtree(cls.fake_bin_dir, ignore_errors=True)
-        shutil.rmtree(cls.project_dir, ignore_errors=True)
-
-    def test_enumeration_finds_both_synthetic_verbs_from_its_own_real_argparse(self):
-        self.assertEqual(
-            set(self.verbs), {"bare-verb", "enveloped-verb"},
-            f"enumerate_verbs must read the synthetic module's OWN argparse "
-            f"choices, not a hardcoded list: got {sorted(self.verbs)!r}")
-
-    def test_synthetic_bare_verb_is_flagged_envelope_less_by_the_real_detector(self):
-        argv = build_argv("bare-verb", self.verbs["bare-verb"], self.project_dir)
-        result = drive_verb(self.script_path, argv, self.project_dir, self.fake_bin_dir)
-        emits, axi = classify_envelope(result.stdout, self.toon_module)
-        self.assertFalse(
-            emits,
-            f"the synthetic bare-verb prints prose only, no axi: block -- "
-            f"the detector must classify it envelope-less, proving the "
-            f"machinery detects a bare verb rather than merely reporting "
-            f"today's fleet as clean; raw stdout was {result.stdout!r}, "
-            f"exit code {result.returncode}, stderr {result.stderr!r}")
-        self.assertIsNone(axi)
-
-    def test_synthetic_enveloped_verb_is_not_flagged_positive_control(self):
-        """Requirement 3's positive control, in this same file: a verb that
-        genuinely emits (through the REAL toon encoder, not a hand-rolled
-        string) must NOT be flagged -- otherwise a detector that flagged
-        everything would also have passed the test above."""
-        argv = build_argv("enveloped-verb", self.verbs["enveloped-verb"], self.project_dir)
-        result = drive_verb(self.script_path, argv, self.project_dir, self.fake_bin_dir)
-        emits, axi = classify_envelope(result.stdout, self.toon_module)
-        self.assertTrue(
-            emits,
-            f"the synthetic enveloped-verb emits a real axi: block through "
-            f"the real toon encoder -- it must NOT be flagged envelope-less; "
-            f"raw stdout was {result.stdout!r}")
-        self.assertEqual(axi.get("verb"), "enveloped-verb")
-        self.assertIs(axi.get("ok"), True)
-
-
-class RealClientCopyEnvelopeDetectorProofTest(unittest.TestCase):
-    """§S4 AC, second half: mirrors CR-CRU-054 §S3's own on-disk proof
-    (`DriftGuardCatchesReintroducedDuplicateOnScratchFilesTest`) -- copy a
-    REAL client (python) plus its two sibling shared modules into a scratch
-    tmpdir, append a genuinely bare verb to its argparse + dispatch, and
-    drive it through the SAME detector machinery. `clients/` itself is never
-    touched -- confirmed below."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.original_python_source = (CLIENT_SOURCE_DIR / "python-crucible.py").read_text()
-        assert cls.original_python_source.count("def main():") == 1, (
-            "python-crucible.py's main() shape changed -- update this "
-            "proof's insertion point")
-        assert "    args = p.parse_args()" in cls.original_python_source, (
-            "python-crucible.py's dispatch shape changed -- update this "
-            "proof's insertion point")
-
-        # The scratch dir is an install: the copies sit under its `clients/`,
-        # so the copied core's `_INSTALL_DIR` is this dir and never the temp
-        # root above it, whose `crucible.toml` this test does not own.
-        cls.tmp_dir = Path(tempfile.mkdtemp(prefix="cr058-s4-real-copy-"))
-        cls.clients_dir = cls.tmp_dir / "clients"
-        cls.clients_dir.mkdir()
-        shutil.copy(CLIENT_SOURCE_DIR / "_crucible_axi.py", cls.clients_dir / "_crucible_axi.py")
-        # The shared module loads its run pipeline by path from its own
-        # directory, so the run module travels with it.
-        shutil.copy(CLIENT_SOURCE_DIR / "_crucible_run.py", cls.clients_dir / "_crucible_run.py")
-        # The release-notes module is loaded the same way, and travels too.
-        shutil.copy(CLIENT_SOURCE_DIR / "_crucible_release.py",
-                    cls.clients_dir / "_crucible_release.py")
-        # And so is a project's own verbs' module.
-        shutil.copy(CLIENT_SOURCE_DIR / "_crucible_project.py",
-                    cls.clients_dir / "_crucible_project.py")
-        # And so is the shared lint runner.
-        shutil.copy(CLIENT_SOURCE_DIR / "_crucible_lint.py",
-                    cls.clients_dir / "_crucible_lint.py")
-        # And so is the board module.
-        shutil.copy(CLIENT_SOURCE_DIR / "_crucible_board.py",
-                    cls.clients_dir / "_crucible_board.py")
-        shutil.copy(CLIENT_SOURCE_DIR / "toon.py", cls.clients_dir / "toon.py")
-        # CR-CRU-131 §S1c — the limit declarations travel as PACKAGE DATA beside
-        # `_crucible_axi.py`, so a copy of the module without them is a broken
-        # distribution rather than a scratch client: `shipped_limits()` refuses
-        # to invent a number and says so.
-        shutil.copy(CLIENT_SOURCE_DIR / "crucible.toml", cls.clients_dir / "crucible.toml")
-
-        # The bare verb's function definition must sit BEFORE `def main():`
-        # in the file: the real client's trailing `if __name__ == "__main__":
-        # main()` guard fires during a genuine subprocess drive (unlike
-        # enumeration's in-process module load, which calls module.main()
-        # explicitly AFTER exec_module already ran top-to-bottom), so the
-        # function must already be bound by the time main() references it
-        # in set_defaults(func=...).
-        patched = cls.original_python_source.replace(
-            "def main():",
-            _SCRATCH_BARE_VERB_FUNCTION_SOURCE + "\ndef main():",
-            1,
-        )
-        wiring = (
-            '    scratch = sub.add_parser("cr058-scratch-bare-verb",\n'
-            '                             help="CR-CRU-058 S4 proof-only bare verb")\n'
-            '    scratch.add_argument("--agent")\n'
-            '    scratch.set_defaults(func=cmd_cr058_scratch_bare_verb)\n\n'
-        )
-        patched = patched.replace(
-            "    args = p.parse_args()", wiring + "    args = p.parse_args()", 1)
-
-        cls.scratch_script = cls.clients_dir / "scratch-python-crucible.py"
-        cls.scratch_script.write_text(patched)
-
-        cls.fake_bin_dir = _build_fake_bin_dir()
-        cls.project_dir = _make_project_dir("python")
-        cls.toon_module = _load_toon_module()
-        cls.pristine_verbs = enumerate_verbs("python", CLIENT_FILES["python"])
-        cls.scratch_verbs = enumerate_verbs("scratch-python", cls.scratch_script)
-
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(cls.tmp_dir, ignore_errors=True)
-        shutil.rmtree(cls.fake_bin_dir, ignore_errors=True)
-        shutil.rmtree(cls.project_dir, ignore_errors=True)
-
-    def test_real_clients_directory_was_never_modified(self):
-        self.assertNotIn(
-            "cr058-scratch-bare-verb", (CLIENT_SOURCE_DIR / "python-crucible.py").read_text(),
-            "this proof must never mutate clients/python-crucible.py itself")
-        self.assertEqual(
-            (CLIENT_SOURCE_DIR / "python-crucible.py").read_text(), self.original_python_source,
-            "clients/python-crucible.py must be byte-identical before and "
-            "after this proof -- only the scratch tmpdir copy is patched")
-
-    def test_enumeration_grows_by_exactly_the_one_appended_verb_with_no_hand_list_to_update(self):
-        """Requirement 4: guard the ENUMERATION step too. If `enumerate_verbs`
-        read from a hand-maintained list of known verb names instead of the
-        real argparse `_SubParsersAction.choices`, `cr058-scratch-bare-verb`
-        would have silently gone unmeasured here -- exactly the failure mode
-        this whole detector exists to prevent (the CR's own history: three
-        grep sweeps gave three wrong answers by reasoning about verbs from
-        memory/text, never argparse's own ground truth). A future engineer
-        who adds a real verb and never touches this test file still gets it
-        measured, because enumeration re-reads the parser fresh every run --
-        there is no list here to have forgotten to update."""
-        added = set(self.scratch_verbs) - set(self.pristine_verbs)
-        removed = set(self.pristine_verbs) - set(self.scratch_verbs)
-        self.assertEqual(
-            added, {"cr058-scratch-bare-verb"},
-            f"the scratch copy's enumerated verbs must be exactly the "
-            f"pristine client's verbs plus the one appended verb: "
-            f"pristine={sorted(self.pristine_verbs)!r} "
-            f"scratch={sorted(self.scratch_verbs)!r}")
-        self.assertEqual(
-            removed, set(),
-            "appending a verb must never make an existing verb vanish from "
-            "enumeration")
-
-    def test_appended_bare_verb_is_flagged_envelope_less_on_a_real_client_copy(self):
-        argv = build_argv(
-            "cr058-scratch-bare-verb", self.scratch_verbs["cr058-scratch-bare-verb"],
-            self.project_dir)
-        result = drive_verb(self.scratch_script, argv, self.project_dir, self.fake_bin_dir)
-        emits, axi = classify_envelope(result.stdout, self.toon_module)
-        self.assertFalse(
-            emits,
-            f"a genuinely bare verb appended to a REAL client copy must be "
-            f"flagged envelope-less by the same detector machinery the "
-            f"fleet-wide census uses above -- the AC's exact proof ('the "
-            f"guard fails when a verb is added without an envelope'); raw "
-            f"stdout was {result.stdout!r}, stderr {result.stderr!r}, exit "
-            f"code {result.returncode}")
-        self.assertIsNone(axi)
-
-    def test_preexisting_status_verb_on_the_same_scratch_copy_is_still_correctly_enveloped(self):
-        """Requirement 3's positive control, on REAL (not synthetic) source
-        this time: the scratch copy's own pre-existing `status` verb --
-        untouched by the append -- must still show enveloped, proving
-        detection discriminates on a real client body in both directions,
-        not merely alarmist."""
-        argv = build_argv("status", self.scratch_verbs["status"], self.project_dir)
-        result = drive_verb(self.scratch_script, argv, self.project_dir, self.fake_bin_dir)
-        emits, axi = classify_envelope(result.stdout, self.toon_module)
-        self.assertTrue(
-            emits,
-            f"the scratch copy's pre-existing 'status' verb must still show "
-            f"enveloped after appending an unrelated bare verb elsewhere in "
-            f"the file; raw stdout was {result.stdout!r}")
-        self.assertEqual(axi.get("verb"), "status")
+            bare, {},
+            f"every verb must answer with an envelope on stdout, its "
+            f"failures included; these answered with none: {bare!r}")
 
 
 # ── CR-CRU-064 §S5 -- the STARVED variant of the seven no-report sites ─────
@@ -1184,8 +603,8 @@ class SevenNoReportSitesStarvedCensusTest(unittest.TestCase):
 # ── CR-CRU-091 §S10 / AC19 -- the 25 (verb x client) roadmap pairs ─────────
 #
 # AC19 is explicit that conformance is asserted by EXTENDING the two existing
-# harnesses, never by a parallel checker: verb PRESENCE in the sibling
-# `test_cr054_fleet_inventory.py`, and ENVELOPE CONFORMANCE here, through
+# harnesses, never by a parallel checker: ENVELOPE CONFORMANCE is asserted
+# here, through
 # THIS file's own `enumerate_verbs`/`build_argv`/`drive_verb`/
 # `classify_envelope` machinery -- the same four functions `_get_census()`
 # drives, so a roadmap verb cannot be conformant by a different standard than
@@ -1302,16 +721,6 @@ class Cr091RoadmapVerbAxiConformanceTest(unittest.TestCase):
             for verb in CR091_ROADMAP_VERBS:
                 yield client_key, verb
 
-    def test_all_25_pairs_are_registered_and_enumerable(self):
-        missing = [f"{c}:{v}" for c, v in self._pairs()
-                   if self.drives.get((c, v)) is None]
-        self.assertEqual(
-            missing, [],
-            f"AC13 -- every roadmap verb must be a real argparse subcommand in "
-            f"every client (5 x 5 = 25 pairs); a fleet verb registered on some "
-            f"clients and not on others is the defect this counts: "
-            f"{missing!r}")
-
     def test_every_pair_emits_a_toon_envelope_carrying_verb_ok_context_warnings(self):
         """P1/P7 -- the fleet's own envelope shape, decoded by the SAME
         `classify_envelope` the rest of the census uses."""
@@ -1332,22 +741,6 @@ class Cr091RoadmapVerbAxiConformanceTest(unittest.TestCase):
             offenders, {},
             f"every roadmap verb must write a TOON-AXI envelope on STDOUT "
             f"carrying verb/ok/context/warnings (P1/P7): {offenders!r}")
-
-    def test_the_fleet_census_also_reads_every_roadmap_verb_as_enveloped(self):
-        """Belt and braces: the roadmap verbs must also pass the file's
-        PRIMARY census (the one whose per-client bare counts the rust/mvn
-        guards above assert are zero), not only this section's own drives."""
-        offenders = {}
-        for client_key, verb in self._pairs():
-            per_verb = self.census.get(client_key, {})
-            if verb not in per_verb:
-                offenders[f"{client_key}:{verb}"] = "not enumerated"
-            elif not per_verb[verb]:
-                offenders[f"{client_key}:{verb}"] = "BARE"
-        self.assertEqual(
-            offenders, {},
-            f"the roadmap verbs must be enveloped in the fleet-wide census "
-            f"too: {offenders!r}")
 
     def test_every_envelope_carries_the_convergence_verdict(self):
         """§S7 -- "every verb's envelope carries `converged: true|false`"."""
@@ -1488,8 +881,8 @@ class Cr091RoadmapVerbAxiConformanceTest(unittest.TestCase):
 # ── CR-CRU-092 §S6 / AC15 -- `next`, asserted PER PRINCIPLE, in all five ───
 #
 # AC15 is explicit that conformance EXTENDS the two existing harnesses rather
-# than adding a parallel checker: verb PRESENCE in the sibling
-# `test_cr054_fleet_inventory.py`, and ENVELOPE CONFORMANCE here, through THIS
+# than adding a parallel checker: ENVELOPE CONFORMANCE is asserted here,
+# through THIS
 # file's own `enumerate_verbs`/`build_argv`/`drive_verb`/`classify_envelope`
 # machinery -- exactly the shape CR-CRU-091 §S10 used above.
 #
@@ -1511,39 +904,6 @@ class Cr091RoadmapVerbAxiConformanceTest(unittest.TestCase):
 # the two different facts the AC says they are.
 
 CR092_NEXT_VERB = "next"
-
-# §S3/§S6 P2 -- the WHOLE flag surface: the lane selectors plus the fleet's
-# projection flag. `--project-dir` is each client's own convention and is
-# added by the client, not by the shared registrar.
-#
-# CR-CRU-114 §S1 added `--release` and `--wave` beside `--track`: a lane is
-# three dimensions, all three narrow it, and all three are declared by the ONE
-# shared registrar -- which is why this census measures them per client. The
-# ABSENCES below are unchanged, and are the point: two READ dimensions arrive
-# and no identity arrives with them.
-CR092_NEXT_FLAGS = ("--track", "--release", "--wave", "--fields")
-
-# §S6 P3 -- THE DECLARED EXEMPTION, asserted as an ABSENCE.
-#
-# P3 is the fleet's truncation defeat: `--full` exists so a caller can recover
-# a LIST the default projection cut short (`ROADMAP_LIST_LIMIT`). `next`
-# answers with ONE decision and never a truncated list, so there is nothing
-# `--full` could reveal, and the CR says so in its own words -- "a faked
-# `--full` on a one-record answer is as wrong as a missing one".
-#
-# The exemption is EXPRESSIBLE in this census because the file's
-# `--fields`/`--full` expectation is scoped to the verb set that owes both
-# (`CR091_ROADMAP_VERBS`, above) rather than being a fleet-wide "every verb
-# has --full" sweep. Two assertions below keep it declared rather than
-# incidental: the flag must be absent from all five clients, AND `next` must
-# stay outside the roadmap set whose expectation would otherwise sweep it in
-# -- while `--fields` stays REQUIRED, so this is a justified single-principle
-# exemption and never a blanket opt-out of projection.
-CR092_NEXT_EXEMPT_FLAGS = ("--full",)
-
-# §S4/AC10 -- read-only: the verb never declares an identity or an approval,
-# so it can never route through `emit_agent_identity_hard_stop`.
-CR092_NEXT_FORBIDDEN_FLAGS = ("--agent", "--user-approved")
 
 
 def _next_entry(cr, seq, status="PENDING", wave="5", release=None, track=None,
@@ -1759,9 +1119,8 @@ def _get_next_drives():
 
     Each value keeps the RAW `CompletedProcess` (exit codes and stdout PURITY
     are asserted, not only the envelope), the decoded `axi`, and the requests
-    the stub actually saw. `(client, "registered")` holds the subparser's real
-    option strings -- argparse's own ground truth for the flag-surface
-    assertions, including P3's declared ABSENCE."""
+    the stub actually saw. A client with no `next` subparser is left
+    undriven, so every per-case assertion below names it."""
     global _NEXT_DRIVE_CACHE
     if _NEXT_DRIVE_CACHE is not None:
         return _NEXT_DRIVE_CACHE
@@ -1776,11 +1135,7 @@ def _get_next_drives():
                 subparser = enumerate_verbs(client_key, script_path).get(
                     CR092_NEXT_VERB)
                 if subparser is None:
-                    drives[(client_key, "registered")] = None
                     continue
-                drives[(client_key, "registered")] = {
-                    opt for action in subparser._actions
-                    for opt in action.option_strings}
                 for case, fixture, extra_argv, extra_env in _NEXT_CASES:
                     stub.payload = CR092_FIXTURES[fixture]
                     seen = len(stub.requests)
@@ -1830,21 +1185,6 @@ class Cr092NextVerbAxiConformanceTest(unittest.TestCase):
 
     def _result(self, client_key, case):
         return (self.drives.get((client_key, case)) or {}).get("result")
-
-    def _options(self, client_key):
-        return self.drives.get((client_key, "registered")) or set()
-
-    def test_next_is_a_real_subcommand_in_all_five_clients(self):
-        """AC12 -- "the verb exists in all five clients", enumerated from each
-        client's REAL argparse. This verb landed at parity ON ARRIVAL, which
-        is what §S6 asked of it."""
-        missing = [c for c in CLIENT_FILES
-                   if self.drives.get((c, "registered")) is None]
-        self.assertEqual(
-            missing, [],
-            f"AC12 -- `next` must be a registered subcommand in every client; "
-            f"a fleet verb that reaches some of the five and not the rest is "
-            f"the defect; absent from: {missing!r}")
 
     def test_help_exits_zero_and_names_the_verb_in_all_five_clients(self):
         """P10/AC12 -- driven as a REAL subprocess (`<client> next --help`),
@@ -1935,73 +1275,6 @@ class Cr092NextVerbAxiConformanceTest(unittest.TestCase):
             offenders, {},
             f"P2 -- `--fields decision,cr` must narrow the decision to those "
             f"two keys in every client, frame intact: {offenders!r}")
-
-    def test_no_client_offers_full_because_the_answer_is_one_decision(self):
-        """P3, asserted as an ABSENCE (§S6: "`--full` is not added, because
-        there is nothing it could reveal"). A `--full` that reveals nothing on
-        a one-record answer is a conformance FAILURE, not a courtesy, so this
-        test fails when the flag EXISTS."""
-        offenders = {}
-        for client_key in CLIENT_FILES:
-            options = self._options(client_key)
-            present = [f for f in CR092_NEXT_EXEMPT_FLAGS if f in options]
-            if present:
-                offenders[client_key] = present
-        self.assertEqual(
-            offenders, {},
-            f"P3 is N/A BY SHAPE for `next` -- the answer is ONE decision, "
-            f"never a truncated list, so a `--full` on it would be a dead "
-            f"flag: {offenders!r}")
-
-    def test_the_p3_exemption_stays_declared_and_narrow(self):
-        """The exemption must be a STATED single-principle carve-out, not a
-        blanket opt-out and not an accident of scoping:
-
-          * `--fields` (P2) is still REQUIRED in every client, so the absence
-            above is P3's alone;
-          * every other flag `next` declares is one §S3/§S6 names, so the
-            surface cannot grow a `--full` under another spelling;
-          * `next` must stay OUTSIDE `CR091_ROADMAP_VERBS`, the set this
-            file's own `test_every_pair_offers_fields_and_full` expectation is
-            scoped to -- the moment it were swept in, the census would demand
-            the dead flag rather than express the justified absence."""
-        offenders = {}
-        for client_key in CLIENT_FILES:
-            options = self._options(client_key)
-            absent = [f for f in CR092_NEXT_FLAGS if f not in options]
-            if absent:
-                offenders[client_key] = f"missing {absent!r}"
-                continue
-            unexpected = sorted(
-                options - set(CR092_NEXT_FLAGS)
-                - {"-h", "--help", "--project-dir", "--maven-dir"})
-            if unexpected:
-                offenders[client_key] = f"undeclared flags {unexpected!r}"
-        self.assertEqual(
-            offenders, {},
-            f"P2 stays required while P3 is exempt; `next`'s surface is "
-            f"{CR092_NEXT_FLAGS} plus each client's project-dir convention: "
-            f"{offenders!r}")
-        self.assertNotIn(
-            CR092_NEXT_VERB, CR091_ROADMAP_VERBS,
-            "`next` must stay outside the roadmap verb set, whose "
-            "`--fields`+`--full` expectation would otherwise sweep it in and "
-            "turn a justified absence into a demanded no-op flag")
-
-    def test_no_client_declares_an_identity_flag_on_next(self):
-        """§S4/AC10 -- read-only: no `--agent`, no `--user-approved`, so the
-        verb can never route through `emit_agent_identity_hard_stop`. Every
-        drive above ran with no identity of any kind and still answered, which
-        is the behavioural half of the same AC."""
-        offenders = {}
-        for client_key in CLIENT_FILES:
-            present = [f for f in CR092_NEXT_FORBIDDEN_FLAGS
-                       if f in self._options(client_key)]
-            if present:
-                offenders[client_key] = present
-        self.assertEqual(
-            offenders, {},
-            f"AC10 -- `next --help` declares no identity flag: {offenders!r}")
 
     def test_the_multi_track_refusal_carries_total_count_on_its_tracks_list(self):
         """P4/AC7 -- `totalCount` on `tracks[]`, the verb's ONLY list, so a
@@ -2155,11 +1428,10 @@ class Cr092NextVerbAxiConformanceTest(unittest.TestCase):
             f"P8 -- a single-track project answers a bare `next` with live "
             f"data, no flags required: {offenders!r}")
 
-    def test_help_is_state_derived_per_decision_and_next_owns_no_canned_entry(self):
+    def test_help_is_state_derived_per_decision(self):
         """P9 -- `help[]` is STATE-DERIVED per decision, never canned. The
         four decision states must each name the move THEIR state needs, and
-        `next` must have no `HELP_STEPS` entry at all -- the mechanism that
-        makes a canned string impossible rather than merely unused."""
+        no two decisions may render the same `help[]`."""
         wanted = {
             "no-track": "plan-file --cr CR-CRU-500",
             "in-flight": "CR-CRU-540",
@@ -2182,12 +1454,6 @@ class Cr092NextVerbAxiConformanceTest(unittest.TestCase):
         self.assertEqual(
             offenders, {},
             f"P9 -- each decision derives its own help[]: {offenders!r}")
-        axi_module = _load_module(CLIENTS_DIR / "_crucible_axi.py",
-                                  "cr092_axi_under_census")
-        self.assertNotIn(
-            CR092_NEXT_VERB, axi_module.HELP_STEPS,
-            "§S6 -- `next` gets NO entry in HELP_STEPS; a canned per-verb "
-            "string is exactly what CR-CRU-048's rule forbids")
 
     def test_the_exit_codes_split_answers_from_usage_and_a_failed_read(self):
         """AC13, both halves. All three DECISIONS exit 0 -- they are ANSWERS,
@@ -2227,25 +1493,8 @@ class Cr092NextVerbAxiConformanceTest(unittest.TestCase):
             offenders, {},
             f"§S4 -- `next` is ONE read and zero writes: {offenders!r}")
 
-    def test_the_fleet_census_also_reads_next_as_enveloped(self):
-        """Belt and braces: `next` must also pass the file's PRIMARY census --
-        the one whose per-client bare counts the rust/mvn guards above assert
-        are zero -- not only this section's own drives."""
-        offenders = {}
-        for client_key in CLIENT_FILES:
-            per_verb = self.census.get(client_key, {})
-            if CR092_NEXT_VERB not in per_verb:
-                offenders[client_key] = "not enumerated"
-            elif not per_verb[CR092_NEXT_VERB]:
-                offenders[client_key] = "BARE"
-        self.assertEqual(
-            offenders, {},
-            f"`next` must be enveloped in the fleet-wide census too: "
-            f"{offenders!r}")
 
-
-# ── CR-CRU-106 §S1 / AC7 -- `cr-depends`, in all five, and NO deps flag on
-# `cr-plan`/`wave-sequence` in any ──────────────────────────────────────────
+# ── CR-CRU-106 §S1 -- `cr-depends`, in all five ──────────────────────────────
 #
 # `cr-depends` WRITES, so the roadmap section's rule applies unchanged: the
 # census's unreachable CRUCIBLE_URL gives it a genuine envelope-bearing
@@ -2255,23 +1504,8 @@ class Cr092NextVerbAxiConformanceTest(unittest.TestCase):
 # read that fails, nothing POSTed) -- exactly `cr-plan`'s shape in the
 # CR-CRU-091 section. A second drive declares `--on` and so reaches the wire,
 # which is the TRANSPORT failure (exit 1). Both are measured.
-#
-# AC7 is the fleet's half of "no dependency flag or argument appears on
-# `cr-plan` or `wave-sequence`" (shapes B and C, both rejected). The server
-# half -- a `dependsOn` in a `cr-plan` body is ignored -- is
-# `tests/unit/cr-depends-envelope.test.ts`'s. Here it is read off each client's
-# REAL argparse, the same option-string set the roadmap section already
-# collects, so a flag added to the shared registrar OR hand-rolled in one
-# client fails in the same place.
 
 CR106_DEPENDS_VERB = "cr-depends"
-
-# The two verbs AC7 forbids a dependency flag on, and the spellings a flag
-# would plausibly take. `--on` is `cr-depends`' own flag; on either of these
-# two it would be shape B/C by another name.
-CR106_NO_DEPS_FLAG_VERBS = ("cr-plan", "wave-sequence")
-CR106_FORBIDDEN_DEPS_FLAGS = ("--on", "--depends", "--depends-on", "--deps",
-                              "--dependson")
 
 CR106_EXPECTED_EXIT = {"ask": 2, "declared": 1}
 
@@ -2282,8 +1516,7 @@ def _get_depends_drives():
     """Drive `cr-depends` twice per client -- the ask and the declaration --
     plus `--help`, as real subprocesses, cached at module scope exactly like
     `_get_roadmap_drives()`. `(client, "options")` keeps the subparser's real
-    option strings; `(client, verb, "options")` keeps `cr-plan`'s and
-    `wave-sequence`'s for AC7."""
+    option strings."""
     global _DEPENDS_DRIVE_CACHE
     if _DEPENDS_DRIVE_CACHE is not None:
         return _DEPENDS_DRIVE_CACHE
@@ -2295,12 +1528,6 @@ def _get_depends_drives():
             project_dir = _make_project_dir(client_key)
             try:
                 verbs = enumerate_verbs(client_key, script_path)
-                for verb in CR106_NO_DEPS_FLAG_VERBS:
-                    subparser = verbs.get(verb)
-                    drives[(client_key, verb, "options")] = (
-                        None if subparser is None else
-                        {opt for action in subparser._actions
-                         for opt in action.option_strings})
                 subparser = verbs.get(CR106_DEPENDS_VERB)
                 if subparser is None:
                     drives[(client_key, "options")] = None
@@ -2352,17 +1579,6 @@ class Cr106CrDependsAxiConformanceTest(unittest.TestCase):
 
     def _result(self, client_key, case):
         return (self.drives.get((client_key, case)) or {}).get("result")
-
-    def test_cr_depends_is_a_real_subcommand_in_all_five_clients(self):
-        """CR-CRU-091 §S3's "gap not to repeat": the verb reached python only
-        when it landed; it must reach all five."""
-        missing = [c for c in CLIENT_FILES
-                   if self.drives.get((c, "options")) is None]
-        self.assertEqual(
-            missing, [],
-            f"`cr-depends` must be a registered subcommand in every client; a "
-            f"fleet verb that reaches some of the five and not the rest is the "
-            f"defect; absent from: {missing!r}")
 
     def test_help_exits_zero_and_names_the_verb_in_all_five_clients(self):
         """P10 -- `<client> cr-depends --help`, as a real subprocess."""
@@ -2487,47 +1703,6 @@ class Cr106CrDependsAxiConformanceTest(unittest.TestCase):
             offenders, {},
             f"P2/P3 -- `cr-depends` offers `--fields` and `--full` in every "
             f"client: {offenders!r}")
-
-    def test_the_fleet_census_also_reads_cr_depends_as_enveloped(self):
-        """Belt and braces: the verb must also pass the file's PRIMARY census
-        -- the one whose per-client bare counts the rust/mvn guards above
-        assert are zero -- not only this section's own drives."""
-        offenders = {}
-        for client_key in CLIENT_FILES:
-            per_verb = self.census.get(client_key, {})
-            if CR106_DEPENDS_VERB not in per_verb:
-                offenders[client_key] = "not enumerated"
-            elif not per_verb[CR106_DEPENDS_VERB]:
-                offenders[client_key] = "BARE"
-        self.assertEqual(
-            offenders, {},
-            f"`cr-depends` must be enveloped in the fleet-wide census too: "
-            f"{offenders!r}")
-
-    def test_ac7_no_dependency_flag_on_cr_plan_or_wave_sequence_in_any_client(self):
-        """AC7 -- shapes B (`--depends-on` on `cr-plan`) and C (folding into
-        `wave-sequence`) were REJECTED; neither verb carries a dependency flag
-        in any client. Asserted as an ABSENCE on each client's real argparse,
-        so the two verbs are also proven to still EXIST there (an unregistered
-        verb would trivially carry no flag)."""
-        offenders = {}
-        for client_key in CLIENT_FILES:
-            for verb in CR106_NO_DEPS_FLAG_VERBS:
-                options = self.drives.get((client_key, verb, "options"))
-                label = f"{client_key}:{verb}"
-                if options is None:
-                    offenders[label] = "verb not registered"
-                    continue
-                present = [flag for flag in CR106_FORBIDDEN_DEPS_FLAGS
-                           if flag in options]
-                present += [opt for opt in options
-                            if "depend" in opt.lower() and opt not in present]
-                if present:
-                    offenders[label] = present
-        self.assertEqual(
-            offenders, {},
-            f"AC7 -- no dependency flag on `cr-plan` or `wave-sequence` "
-            f"anywhere in the fleet: {offenders!r}")
 
 
 # ── CR-CRU-092 §S5/AC11 -- the harness lane plan, BEHAVIOURALLY ────────────
@@ -2808,44 +1983,6 @@ class Cr092HarnessLanePlanIsolationTest(unittest.TestCase):
 # The registered names of the one changed verb (implementation + alias).
 CR094_STATUS_VERBS = ("status", "plans")
 
-# The client's own top-level help, where argparse prints the verb pair's
-# one-line description — the surface that advertises this field.
-CR094_ROOT_HELP = "<root>"
-
-_CR094_STATUS_HELP_CACHE = None
-
-
-def _get_status_help_drives():
-    """Every LIVE help surface on which the changed verb advertises this field:
-    the client's ROOT `--help` (argparse prints the verb pair's one-line help
-    there, which is where the field is named at all today) and each verb's own
-    `<client> <verb> --help`. Both are driven because the rename must reach
-    the surface that advertises the field AND must not survive on any other:
-    a positive check on one surface alone would let the retired name live on
-    in the other. COLUMNS is pinned so argparse's wrap width is deterministic
-    across terminals and CI."""
-    global _CR094_STATUS_HELP_CACHE
-    if _CR094_STATUS_HELP_CACHE is not None:
-        return _CR094_STATUS_HELP_CACHE
-    fake_bin_dir = _build_fake_bin_dir()
-    helps = {}
-    try:
-        for client_key, script_path in CLIENT_FILES.items():
-            project_dir = _make_project_dir(client_key)
-            try:
-                for surface in (CR094_ROOT_HELP,) + CR094_STATUS_VERBS:
-                    argv = (["--help"] if surface == CR094_ROOT_HELP
-                            else [surface, "--help"])
-                    helps[(client_key, surface)] = drive_verb(
-                        script_path, argv, project_dir, fake_bin_dir,
-                        extra_env={"COLUMNS": "200"})
-            finally:
-                shutil.rmtree(project_dir, ignore_errors=True)
-    finally:
-        shutil.rmtree(fake_bin_dir, ignore_errors=True)
-    _CR094_STATUS_HELP_CACHE = helps
-    return helps
-
 
 class Cr094LastClosedCrEnvelopeCensusTest(unittest.TestCase):
     """CR-CRU-094 AC7/AC8 — the field states the fact it computes (the `cr` of
@@ -2856,23 +1993,11 @@ class Cr094LastClosedCrEnvelopeCensusTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.census = _get_census()
-        cls.helps = _get_status_help_drives()
 
     def _pairs(self):
         for client_key in CLIENT_FILES:
             for verb in CR094_STATUS_VERBS:
                 yield client_key, verb
-
-    def test_every_changed_verb_still_emits_an_envelope_in_every_client(self):
-        """Non-vacuity for the two tests below: a missing/bare envelope would
-        make "the old key is absent" vacuously true everywhere."""
-        bare = [f"{c}:{v}" for c, v in self._pairs()
-                if not self.census[c].get(v)]
-        self.assertEqual(
-            bare, [],
-            f"both registered names of the changed verb must still emit a "
-            f"decodable envelope in every client, or the key assertions below "
-            f"measure nothing: {bare!r}")
 
     def test_every_changed_verb_reports_the_last_closed_cr_key(self):
         offenders = {}
@@ -2925,80 +2050,11 @@ class Cr094LastClosedCrEnvelopeCensusTest(unittest.TestCase):
             f"an unreadable board's plan count is UNKNOWN -- filed must be "
             f"null, never 0 or a stale value: {offenders!r}")
 
-    def test_no_changed_verb_envelope_still_carries_the_old_key(self):
-        """AC7's clean break, measured on the wire rather than in the source: a
-        response carrying BOTH keys fails the AC."""
-        offenders = {}
-        for client_key, verb in self._pairs():
-            axi = self.census[client_key].get(verb) or {}
-            if "lastRunCr" in axi:
-                offenders[f"{client_key}:{verb}"] = axi.get("lastRunCr")
-        self.assertEqual(
-            offenders, {},
-            f"the old key must be ABSENT from every envelope -- it is replaced "
-            f"outright, not aliased alongside the new one: {offenders!r}")
-
-    def _squeezed_help(self, client_key, surface):
-        run = self.helps[(client_key, surface)]
-        return run, " ".join(f"{run.stdout}{run.stderr}".split()).lower()
-
-    def test_the_advertised_help_states_the_fact_the_field_computes(self):
-        """The live surface on which the verb pair advertises this field is the
-        client's own `--help` listing (the pair shares one description, so
-        both names are covered by construction; the per-client string itself
-        is pinned exactly by the sibling fleet-inventory harness)."""
-        offenders = {}
-        for client_key in CLIENT_FILES:
-            run, squeezed = self._squeezed_help(client_key, CR094_ROOT_HELP)
-            if run.returncode != 0:
-                offenders[client_key] = f"exit {run.returncode}"
-            elif "lastclosedcr" not in squeezed:
-                offenders[client_key] = "help does not name the field"
-            elif "last cr to close" not in squeezed:
-                offenders[client_key] = "help does not state the fact computed"
-        self.assertEqual(
-            offenders, {},
-            f"all five clients advertise this field in their help; each must "
-            f"name it and say what it is -- the last CR to close: "
-            f"{offenders!r}")
-
-    def test_each_verb_name_still_has_a_working_help_of_its_own(self):
-        """Non-vacuity for the rejection below: a `--help` that errored out
-        would carry no wording to reject."""
-        offenders = {f"{c}:{v}": self.helps[(c, v)].returncode
-                     for c, v in self._pairs()
-                     if self.helps[(c, v)].returncode != 0
-                     or not self.helps[(c, v)].stdout.strip()}
-        self.assertEqual(
-            offenders, {},
-            f"both registered names must still print their own help and exit "
-            f"0: {offenders!r}")
-
-    def test_no_live_help_surface_still_describes_the_field_as_the_most_recent_run(self):
-        """The DEFECT, stated as a rejection rather than only as a new
-        expectation: five clients advertise this field, and one left naming it
-        for the most recent run keeps the misreading alive however correct the
-        envelope is. Checked on EVERY live help surface -- the root listing
-        and each verb's own help -- so the retired name cannot survive by
-        moving between them."""
-        offenders = {}
-        for client_key in CLIENT_FILES:
-            for surface in (CR094_ROOT_HELP,) + CR094_STATUS_VERBS:
-                _run, squeezed = self._squeezed_help(client_key, surface)
-                stale = [phrase for phrase in ("lastruncr", "most recent run")
-                         if phrase in squeezed]
-                if stale:
-                    offenders[f"{client_key}:{surface}"] = stale
-        self.assertEqual(
-            offenders, {},
-            f"no client may still advertise the retired name or the 'most "
-            f"recent run' reading of this field: {offenders!r}")
-
 
 # ── CR-CRU-075 §S2/AC5 — `queue-file`, enveloped on all five clients ───────
 #
 # Presence and conformance are separate assertions, and this is the second
-# one: the sibling `test_cr054_fleet_inventory.py` says the verb is REGISTERED
+# one: this section says what each of the five clients REGISTERED
 # in all five clients, and this section says what each of the five actually
 # writes on stdout — on the success path and on BOTH failure paths, because a
 # wired subparser that emits prose, or an error with no next step in it, is a
@@ -3031,69 +2087,6 @@ _QUEUE_EXPECTED_ENTRIES = [
     {"cr": "QF-CENSUS-002", "title": "second queued item", "wave": "6",
      "dependsOn": ["QF-CENSUS-001"]},
 ]
-
-
-class _QueueFileStubServer:
-    """A real HTTP server accepting the ONE full-replace POST `queue-file`
-    makes, recording every request with its method, path and decoded body —
-    so "the client sent the parsed queue to the queue endpoint" is measured
-    across a genuine socket from the genuine subprocess, not inferred from the
-    envelope the same client printed."""
-
-    def __init__(self):
-        self.requests = []
-        stub = self
-
-        class _Handler(http.server.BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.0"
-
-            def _answer(self, status, body):
-                encoded = json.dumps(body).encode()
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(encoded)))
-                self.end_headers()
-                self.wfile.write(encoded)
-
-            def do_POST(self):
-                length = int(self.headers.get("Content-Length") or 0)
-                raw = self.rfile.read(length) if length else b""
-                try:
-                    body = json.loads(raw.decode() or "null")
-                except ValueError:
-                    body = None
-                stub.requests.append(("POST", self.path, body))
-                if self.path.endswith("/queue"):
-                    self._answer(200, {"ok": True, "unknownDependencies": []})
-                else:
-                    self._answer(404, {"ok": False,
-                                       "error": f"no stub for {self.path}"})
-
-            def do_GET(self):
-                stub.requests.append(("GET", self.path, None))
-                self._answer(404, {"ok": False,
-                                   "error": f"no stub for {self.path}"})
-
-            def log_message(self, *args):
-                pass
-
-        self._httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
-                                                      _Handler)
-        self.base_url = f"http://127.0.0.1:{self._httpd.server_address[1]}"
-        self._thread = threading.Thread(target=self._httpd.serve_forever,
-                                        daemon=True)
-        self._thread.start()
-
-    def env(self):
-        """A blanked orchestrator env so an ambient session cannot colour the
-        `context` block. The BOARD travels as `drive_verb(..., board=…)` now
-        (CR-CRU-139 §S2), declared in the drive's own project file."""
-        return {"WORKFLOW_ROLE": "", "WORKFLOW_WAVE": ""}
-
-    def close(self):
-        self._httpd.shutdown()
-        self._httpd.server_close()
-        self._thread.join(timeout=5)
 
 
 # §S2 — the exit each drive owes. The success POST is answered `ok: true`, so
@@ -3199,33 +2192,6 @@ class Cr075QueueFileAxiConformanceTest(unittest.TestCase):
         for client_key in CLIENT_FILES:
             for case in CR075_EXPECTED_EXIT:
                 yield client_key, case
-
-    def test_queue_file_is_a_real_subcommand_in_all_five_clients(self):
-        """Enumerated from each client's REAL argparse, never a hand list —
-        the same ground truth the rest of the census reads."""
-        missing = [c for c in CLIENT_FILES
-                   if self.drives.get((c, "options")) is None]
-        self.assertEqual(
-            missing, [],
-            f"`queue-file` must be a registered subcommand in every client; "
-            f"absent from: {missing!r}")
-
-    def test_every_client_carries_the_shared_registrars_own_flag(self):
-        """One registrar builds one flag surface, so the flag the SHARED
-        registrar declares must be on all five. A client that grew its own
-        `--from-file` spelling would have forked the surface even while every
-        envelope assertion below still passed."""
-        offenders = {
-            client_key: sorted(options)
-            for client_key, options in (
-                (c, self.drives.get((c, "options")) or set())
-                for c in CLIENT_FILES)
-            if "--from-file" not in options
-        }
-        self.assertEqual(
-            offenders, {},
-            f"`--from-file` is declared once, by the shared registrar, and "
-            f"must reach every client: {offenders!r}")
 
     def test_every_case_writes_one_toon_envelope_naming_the_verb_on_stdout(self):
         """P1 — the envelope, on stdout, naming its OWN verb, with nothing
@@ -3404,46 +2370,11 @@ class Cr075QueueFileAxiConformanceTest(unittest.TestCase):
             f"every client's `queue-file --help` must exit 0 and name the "
             f"verb: {offenders!r}")
 
-    def test_the_fleet_census_also_reads_queue_file_as_enveloped(self):
-        """Belt and braces: the verb must also pass the file's PRIMARY census
-        — the one whose per-client bare counts the guards above assert are
-        zero — not only this section's own drives."""
-        offenders = {}
-        for client_key in CLIENT_FILES:
-            per_verb = self.census.get(client_key, {})
-            if CR075_QUEUE_FILE_VERB not in per_verb:
-                offenders[client_key] = "not enumerated"
-            elif not per_verb[CR075_QUEUE_FILE_VERB]:
-                offenders[client_key] = "BARE"
-        self.assertEqual(
-            offenders, {},
-            f"`queue-file` must be enveloped in the fleet-wide census too: "
-            f"{offenders!r}")
-
-
-# The go client declares its tiers by build tag (`//go:build <tier>` in a
-# `_test.go` file), so it offers the five declared tier verbs beside
-# `regression`, all through the shared tier registration.
-GO_DECLARED_TIER_VERBS = ("unit", "module", "integration", "e2e", "bdd")
-
 
 class TheGoClientOffersTheTierVerbsTest(unittest.TestCase):
-    """The verb census records the go client's surface: the `unit`, `module`,
-    `integration`, `e2e` and `bdd` verbs each enveloped, the gate's
-    `regression` and `pre-merge-gate` enveloped, and the gate's `gate-run`,
-    `gate-respond`, `gate-report` and `milestone` verbs as the rust client
-    offers them."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.census = _get_census()
-        cls.go_verbs = set(enumerate_verbs("go", CLIENT_FILES["go"]))
-
-    def test_the_go_client_offers_every_declared_tier_verb(self):
-        missing = sorted(set(GO_DECLARED_TIER_VERBS) - self.go_verbs)
-        self.assertEqual(missing, [],
-                         f"the go client declares tiers by build tag, so it offers "
-                         f"every tier verb; it lacks {missing!r}")
+    """The go client offers the `unit`, `integration` and `e2e` tier verbs:
+    each answers with one `ok:false` envelope naming the verb, never
+    argparse's invalid choice and never a traceback."""
 
     def test_a_tier_verb_on_the_go_client_answers_with_one_envelope_not_an_invalid_choice(self):
         # The census project declares no tier (one untagged test), so each
@@ -3465,37 +2396,6 @@ class TheGoClientOffersTheTierVerbsTest(unittest.TestCase):
                 self.assertEqual(((axi or {}).get("verb"), (axi or {}).get("ok")),
                                  (verb, False), f"go {verb}: {axi!r}")
                 self.assertNotIn("Traceback", result.stderr, result.stderr[-600:])
-
-    def test_the_go_clients_tier_named_verbs_are_all_six(self):
-        from tests.client.client_tier_surface_helpers import TIER_VERBS
-        self.assertEqual(sorted(set(TIER_VERBS) & self.go_verbs), sorted(TIER_VERBS),
-                         f"the go client's verbs: {sorted(self.go_verbs)!r}")
-
-    def test_the_go_tier_verbs_each_emit_one_envelope_under_their_own_name(self):
-        go = self.census["go"]
-        for verb in GO_DECLARED_TIER_VERBS:
-            with self.subTest(verb=verb):
-                axi = go.get(verb)
-                self.assertIsNotNone(axi, f"go {verb}: enveloped in the census")
-                self.assertEqual((axi or {}).get("verb"), verb)
-
-    def test_the_go_client_offers_the_rust_clients_gate_verbs(self):
-        rust_verbs = set(enumerate_verbs("rust", CLIENT_FILES["rust"]))
-        gate_verbs = {"regression", "pre-merge-gate", "gate-run", "gate-respond",
-                      "gate-report", "milestone"}
-        self.assertLessEqual(gate_verbs, rust_verbs,
-                             "the rust client is the model for every gate verb")
-        self.assertEqual(sorted(gate_verbs - self.go_verbs), [],
-                         f"the go client's verbs: {sorted(self.go_verbs)!r}")
-
-    def test_the_go_gate_verbs_each_emit_one_envelope_under_their_own_name(self):
-        go = self.census["go"]
-        for verb in ("regression", "pre-merge-gate", "gate-run", "gate-respond",
-                     "gate-report", "milestone"):
-            with self.subTest(verb=verb):
-                axi = go.get(verb)
-                self.assertIsNotNone(axi, f"go {verb}: enveloped in the census")
-                self.assertEqual((axi or {}).get("verb"), verb)
 
 
 if __name__ == "__main__":

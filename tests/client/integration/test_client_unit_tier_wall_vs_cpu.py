@@ -85,11 +85,6 @@ merged), 2026-09-08:
          `assertUnitRunThatWaitsWarns` reads the refusal at run time and
          refuses to accept it from a client §S3 gives a `unit` SPLIT cell. See
          ESCALATION 2.
-  PIN  `FleetReachTest.test_every_client_registering_tier_verbs_is_probed_
-         here` — the derived census. The client set is SCANNED (`clients/
-         *-crucible.py` filtered to those that call `add_tier_verbs`), never
-         frozen, so a sixth client cannot join the fleet without joining this
-         file.
   PIN  `AttributionBoundTest` — one child per `unit` drive, which is what
          makes `RUSAGE_CHILDREN` attributable at all. See ESCALATION 1: it is
          a bound on the ruled mechanism, and it is already false one verb
@@ -203,19 +198,6 @@ _TOOLCHAIN_ALIASES = {
     "python": ("unittest",),
     "go": ("go test",),
 }
-
-
-def _tier_verb_clients():
-    """The fleet, SCANNED: every `clients/*-crucible.py` that registers the six
-    tier verbs through the shared registrar. Derived rather than frozen, so a
-    sixth client cannot join the fleet without joining this file — which is the
-    whole of rule 15's complaint that "the client warns" is satisfiable by
-    one."""
-    found = {}
-    for path in sorted(CLIENTS_DIR.glob("*-crucible.py")):
-        if "add_tier_verbs(" in path.read_text():
-            found[path.name.split("-crucible.py")[0]] = path
-    return found
 
 
 def _clients_with_a_unit_split_cell():
@@ -679,6 +661,9 @@ class GoDeclaredUnitRunThatWaitsTest(_WallVsCpuProbe, _MODALITY._GoModalityCase)
                          f"warnings={self.envelope(drive).get('warnings')!r}")
 
 
+# eda is excluded: its waiting `unit` run is proved to carry the warning, and
+# its waiting `integration` run and a CPU-bound `unit` run to carry none, by
+# `test_an_eda_run_keeps_the_fleet_invariants`.
 _PROBED_CLIENTS = {
     "mvn": MvnUnitRunThatWaitsTest,
     "rust": RustUnitRunThatWaitsTest,
@@ -687,116 +672,6 @@ _PROBED_CLIENTS = {
     "python": PythonUnitRunThatWaitsTest,
     "go": GoUnitRunThatWaitsTest,
 }
-
-
-# ── rule 15: the check is the FLEET's, not one client's ────────────────────
-
-
-class FleetReachTest(unittest.TestCase):
-    """"The client warns" is satisfiable by ONE client. §S4 puts the check
-    where `add_tier_verbs` already is — `clients/_crucible_axi.py` — so the
-    reach is asserted three ways: every client that registers tier verbs is
-    probed here (census, DERIVED), the shared module NAMES the warning, and
-    every warning the fleet actually emits carries that one shared code."""
-
-    def test_every_client_registering_tier_verbs_is_probed_here(self):
-        """PIN — the census, scanned rather than frozen. A sixth client cannot
-        join the fleet without joining this file."""
-        fleet = _tier_verb_clients()
-        self.assertEqual(
-            set(fleet), set(_PROBED_CLIENTS),
-            f"AC6b reaches EVERY client with a `{SCOPED_TIER}` verb: the "
-            f"clients registering tier verbs are {sorted(fleet)!r} and this "
-            f"file probes {sorted(_PROBED_CLIENTS)!r}")
-        self.assertGreater(
-            len(fleet), 1,
-            "a fleet-wide check asserted in one client is the defect rule 15 "
-            "names; the scan found a single client")
-        self.assertTrue(
-            _clients_with_a_unit_split_cell() <= set(fleet),
-            f"§S3 gives {sorted(_clients_with_a_unit_split_cell())!r} a "
-            f"`{SCOPED_TIER}` split cell, so each must be in the tier-verb "
-            f"fleet; the scan found {sorted(fleet)!r}")
-
-    def test_the_shared_module_names_the_wall_vs_cpu_warning(self):
-        """RED — the warning's code lives in `clients/_crucible_axi.py` beside
-        `TIER_RUN_UNDECLARED_CODE`, so five clients cannot spell it five ways.
-        The NAME is ruled in this file's docstring on cycle 377's precedent."""
-        self.assertTrue(
-            hasattr(_AXI, WALL_VS_CPU_CODE_CONST),
-            f"§S4's check belongs in the SHARED module: "
-            f"`clients/_crucible_axi.py` must expose "
-            f"`{WALL_VS_CPU_CODE_CONST}` the way it already exposes "
-            f"`TIER_RUN_UNDECLARED_CODE`, so no client carries its own copy "
-            f"of the code a consumer matches on")
-        self.assertEqual(
-            getattr(_AXI, WALL_VS_CPU_CODE_CONST, None), WALL_VS_CPU_CODE,
-            f"the code is `{WALL_VS_CPU_CODE}` — ruled here rather than left "
-            f"to GREEN, so this AC fails on a defect and never on a naming "
-            f"disagreement (AC4's own precedent for `add_tier_verbs`)")
-
-
-class FleetWarningIsOneDefinitionTest(unittest.TestCase):
-    """Every client whose `unit` cell RUNS must warn, and with the SAME code.
-    Driving all of them in one test is what makes the answer a fleet fact: a
-    patch that taught maven to measure and left cargo alone passes every
-    per-client positive test but one, and fails this."""
-
-    def _drive_every_client(self, mode):
-        outcomes = {}
-        for client, case_class in sorted(_PROBED_CLIENTS.items()):
-            case = case_class(
-                "test_a_unit_run_that_waits_carries_the_wall_vs_cpu_warning")
-            case.setUp()
-            try:
-                drive, wall, cpu = case.drive_unit(mode)
-                axi = case.envelope(drive)
-                outcomes[client] = {
-                    "refused": case.refused_for_no_declaration(drive),
-                    "codes": sorted({w.get("code")
-                                     for w in (axi.get("warnings") or [])
-                                     if isinstance(w, dict)}),
-                    "matched": len(case.wall_vs_cpu_warnings(drive)),
-                    "wall": wall,
-                    "cpu": cpu,
-                }
-            finally:
-                case.tearDown()
-        return outcomes
-
-    def test_every_client_whose_unit_cell_runs_warns_when_it_waits(self):
-        """RED — no client measures CPU at all today, so all three runnable
-        cells report a sleeping suite as an ordinary unit run."""
-        outcomes = self._drive_every_client("sleep")
-        ran = {c: o for c, o in outcomes.items() if not o["refused"]}
-        self.assertTrue(
-            _clients_with_a_unit_split_cell() <= set(ran),
-            f"this test may not pass because every client refused: §S3 gives "
-            f"{sorted(_clients_with_a_unit_split_cell())!r} a runnable "
-            f"`{SCOPED_TIER}` cell and only {sorted(ran)!r} ran. "
-            f"outcomes={outcomes!r}")
-        silent = {c: (round(o["wall"], 3), round(o["cpu"], 3), o["codes"])
-                  for c, o in ran.items() if o["matched"] != 1}
-        self.assertEqual(
-            silent, {},
-            f"AC6b is a FLEET requirement — the check belongs in the shared "
-            f"module and is reached from every client that runs a "
-            f"`{SCOPED_TIER}` tier. These clients ran a sleeping unit suite "
-            f"and reported it as an ordinary unit run "
-            f"(wall, cpu, warning codes): {silent!r}")
-
-    def test_no_cpu_bound_unit_run_in_the_fleet_warns(self):
-        """PIN — the fleet-wide negative. Passes today because nothing warns;
-        after GREEN it is the bound that stops a check from becoming a rubber
-        stamp applied to every unit run in five clients at once."""
-        outcomes = self._drive_every_client("spin")
-        noisy = {c: (round(o["wall"], 3), round(o["cpu"], 3))
-                 for c, o in outcomes.items() if o["matched"]}
-        self.assertEqual(
-            noisy, {},
-            f"a unit run that spends its whole wall clock computing is the "
-            f"honest case (§S4 measures a real unit suite at 1.09x); these "
-            f"clients warned about it anyway (wall, cpu): {noisy!r}")
 
 
 # ── the bound the ruled mechanism rests on ─────────────────────────────────

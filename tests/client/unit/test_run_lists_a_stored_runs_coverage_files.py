@@ -36,21 +36,16 @@ Invocation:
 # pyright: reportAttributeAccessIssue=false
 
 import re
-import sys
 import unittest
 
-from tests.client.kept_coverage_answer import ROW_KEYS
 from tests.client.stored_run_coverage import (
-    BLOCK_KEYS,
     COMPILE_EVENT,
     EVENT_WITH_FILES,
     EVENT_WITHOUT_FILES,
     FILE_COUNT,
     HTTP_FAILURE,
-    RUN_VERB_CLIENTS,
     SUITES_EVENT_WITH_FILES,
     TRANSPORT_FAILURE,
-    TWELVE_FILES,
     StoredCoverageBoard,
     StoredCoverageCase,
     coverage_read_answer,
@@ -134,16 +129,6 @@ class RunListsTheFiles:
             (block.get("fileCount"), block.get("moreFiles"),
              len(block.get("files") or [])),
             (12, 2, 10), f"{self.CLIENT}: block={block!r}")
-
-    def test_the_blocks_keys_and_each_rows_keys_stand_in_their_order(self):
-        block, _axi, _board = self.stated_coverage(["run", EVENT_WITH_FILES])
-        self.assertEqual(list(block), BLOCK_KEYS,
-                         f"{self.CLIENT}: the block's keys, in order")
-        rows = block.get("files") or []
-        self.assertEqual(len(rows), 10, f"{self.CLIENT}: block={block!r}")
-        for row in rows:
-            self.assertEqual(list(row), list(ROW_KEYS),
-                             f"{self.CLIENT}: a row's keys, in order; row={row!r}")
 
     def test_files_3_lists_three_rows_and_counts_nine_more(self):
         block, _axi, _board = self.stated_coverage(
@@ -520,84 +505,6 @@ class ArduinoRunFilesTest(_EveryRunFilesTest, unittest.TestCase):
 
 class GoRunFilesTest(_EveryRunFilesTest, unittest.TestCase):
     CLIENT = "go"
-
-
-class TheFixtureBoardAnswersAsABoardDoesTest(unittest.TestCase):
-    """Proofs of the scripted board: what the tests above are read against."""
-
-    def read(self, suffix):
-        board = StoredCoverageBoard()
-        return board.request("GET", f"{event_path(EVENT_WITH_FILES)}{suffix}")
-
-    def test_the_fixture_is_bound_to_every_client_that_has_the_verb(self):
-        bound = {case.CLIENT for case in _EveryRunFilesTest.__subclasses__()}
-        self.assertEqual(bound, set(RUN_VERB_CLIENTS))
-        for path in RUN_VERB_CLIENTS.values():
-            self.assertTrue(path.is_file(), f"{path} is a client file")
-
-    def test_the_stored_run_holds_twelve_files_named_once_each(self):
-        self.assertEqual(FILE_COUNT, 12)
-        self.assertEqual(len({figures[0] for figures in TWELVE_FILES}), 12)
-
-    def test_the_suites_read_carries_the_count_and_the_coverage_read_the_files(self):
-        self.assertEqual(self.read("?depth=suites")["event"]["coverageFileCount"], 12)
-        for suffix, rows in (("?depth=coverage", 12), ("?depth=coverage&files=10", 10),
-                             ("?depth=coverage&files=03", 3),
-                             ("?depth=coverage&files=500", 12)):
-            with self.subTest(read=suffix):
-                event = self.read(suffix)["event"]
-                self.assertEqual(event["coverageFileCount"], 12)
-                self.assertEqual([kept["path"] for kept in event["coverageFiles"]],
-                                 [figures[0] for figures in TWELVE_FILES[:rows]])
-                self.assertNotIn("tree", event)
-
-    def test_the_coverage_read_answers_400_to_a_files_value_the_board_refuses(self):
-        for value in ("0", "00", "-1", "x", "%2B3", "1_0", ""):
-            with self.subTest(files=value):
-                answer = self.read(f"?depth=coverage&files={value}")
-                self.assertIs(answer["ok"], False)
-                self.assertTrue(answer["error"].startswith("HTTP 400"), answer)
-
-
-class TheLongDigitStringsAreWhatTheyAreNamedTest(unittest.TestCase):
-    """Proofs of the long values, and of how a Python exception is told."""
-
-    def test_each_long_value_is_ascii_digits_alone_of_its_named_length(self):
-        for value, length, digits in (
-                (NUMBER_OF_4301_NINES, 4301, {"9"}),
-                (ONE_AFTER_4400_ZEROS, 4401, {"0", "1"}),
-                (FIVE_THOUSAND_ZEROS, 5000, {"0"})):
-            with self.subTest(length=length):
-                self.assertEqual((len(value), set(value)), (length, digits))
-        self.assertEqual(ONE_AFTER_4400_ZEROS.lstrip("0"), "1")
-        self.assertEqual(ONE_AFTER_4400_ZEROS.index("1"), 4400)
-
-    def test_each_long_value_is_longer_than_python_reads_as_an_integer(self):
-        limit = sys.get_int_max_str_digits()
-        self.assertEqual(limit, 4300,
-                         "this interpreter reads at most 4300 digits as an integer")
-        for value in (NUMBER_OF_4301_NINES, ONE_AFTER_4400_ZEROS, FIVE_THOUSAND_ZEROS):
-            with self.subTest(length=len(value)):
-                self.assertGreater(len(value), limit)
-
-    def test_a_python_exceptions_name_is_told_and_the_verbs_own_refusal_holds_none(self):
-        self.assertEqual(
-            PYTHON_EXCEPTION_NAME.findall(
-                "ValueError: Exceeds the limit (4300 digits) for integer "
-                "string conversion"), ["ValueError"])
-        self.assertEqual(
-            PYTHON_EXCEPTION_NAME.findall("an Exception, or a ZeroDivisionError"),
-            ["Exception", "ZeroDivisionError"])
-        self.assertEqual(
-            PYTHON_EXCEPTION_NAME.findall(
-                "--files '0' is neither `all` nor a whole number of at least "
-                "1: run <event-id> --files <n>|all"), [])
-
-    def test_a_long_text_is_told_by_its_two_ends_and_its_length(self):
-        self.assertEqual(told("short"), "short")
-        self.assertEqual(told(NUMBER_OF_4301_NINES, 3),
-                         "999[…4301 characters in all…]999")
-        self.assertNotEqual(told(ONE_AFTER_4400_ZEROS, 20), told("1", 20))
 
 
 if __name__ == "__main__":

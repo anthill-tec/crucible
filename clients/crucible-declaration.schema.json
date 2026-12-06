@@ -1,6 +1,6 @@
 {
-  "version": 3,
-  "description": "Crucible's stack declaration: how each stack declares how its tests run. A plain JSON descriptor, readable with any runtime's standard library; it is not a JSON Schema and no JSON Schema validator reads it. Under each stack: `location` names the file and table its declaration lives in; `entry` describes one declared target (null where the stack reads no target entry); `fields` lists each field with the `values` it may take, its `default` and whether it is `required`. A `values` is a list of the exact values, a {\"pattern\": [...]} of templates in which <NAME> stands for any non-blank name, a {\"board-listed\": \"codecs.<kind>\"} codec name the board must list at run time, or a {\"path\": {\"holds\": \"<file>\"}} directory that must hold that file. `requires` names a field that must be present (true) or must hold one of the listed values; `excludes` names the fields that may not appear beside it; `when` is a rule for one value. An `open` entry accepts fields it does not list; `refused` names the fields it never accepts.",
+  "version": 13,
+  "description": "Crucible's stack declaration: how each stack declares how its tests run. A plain JSON descriptor, readable with any runtime's standard library; it is not a JSON Schema and no JSON Schema validator reads it. Under each stack: `location` names the file and table its declaration lives in; `entry` describes one declared target (null where the stack reads no target entry); `fields` lists each field with the `values` it may take, its `default` and whether it is `required`. A `values` is a list of the exact values, a {\"pattern\": [...]} of templates in which <NAME> stands for any non-blank name, a {\"board-listed\": \"codecs.<kind>\"} codec name the board must list at run time, a {\"path\": {\"holds\": \"<file>\"}} directory that must hold that file, a {\"list\": {\"min\": <n>, \"items\": <values>}} list of at least `min` items each of the `items` form, a {\"path\": {\"exists\": true, \"node_id\": \"::\"}} path, relative to the project dir or absolute, that `exists`, optionally followed by the `node_id` separator and a node id, where the part before it must exist, a {\"path\": {\"is\": \"executable\"}} path, relative to the project dir or absolute, naming an `executable` file, a {\"path\": {\"is\": \"file\", \"suffix\": \".py\"}} path, relative to the project dir or absolute, naming an existing file whose name ends with the `suffix`, a {\"path\": {\"is\": \"directory\", \"exists\": \"optional\"}} path, relative to the project dir or absolute, naming a `directory` that may not exist yet (its existence is `optional`), a {\"number\": {\"above\": 0}} `number`, an integer or a float and never a boolean, greater than `above`, a {\"number\": {\"finite\": true}} `number` that is `finite` (never NaN or an infinity) and of any sign, an integer or a float and never a boolean, a {\"bounds\": {\"keys\": [\"min\", \"max\"], \"items\": <values>}} `bounds` table holding at least one of its two `keys` and no other key, each value of the `items` form and, both present, the first at most the second, a {\"mapping\": {\"names\": \"<pattern>\", \"reserved\": [...], \"distinct\": \"lowercased\", \"values\": {\"bounds\": ...}}} `mapping` of names to bounds tables, each name matching the pattern in full, none of them a `reserved` name in any case, and, with `distinct`: `lowercased`, no two of them equal once lowercased, or a {\"mapping\": {\"names\": \"<pattern>\", \"protected\": [...], \"values\": \"string\"}} `mapping`, a table of names to values, each of its `names` matching the pattern in full and none of them `protected` (a protected entry ending in * protects every name it prefixes), each value a `string` read literally (no ~, no $VAR, never resolved against the project dir; an empty string is a value); an `env` that is not a table, a name off the pattern or protected, and a value that is not a string are refused naming the table, the field and the name. A `key` may carry `tiers`, the allowed first segment, and `label`: \"non-empty\", meaning the /<label> part, when present, is non-empty. An entry's `frameworkless`: \"skipped\" means the reader skips an entry with no framework; an entry that omits it reads such an entry as rust's. `requires` names a field that must be present (true) or must hold one of the listed values; `excludes` names the fields that may not appear beside it; `when` is a rule for one value, and may carry `requires`, `excludes` (listed fields that may not appear when the field holds that value) and `refused` (unlisted fields that may not appear when it does). An `open` entry accepts fields it does not list; `refused` names the fields it never accepts. A `stack_table` may be `closed`: it refuses a key it does not list, naming the keys it accepts (its fields, then its tables). Its `tables` are its sub-tables, each written [<table>.<name>] in the file, and each either a capability `map` ({<capability>: [<tool>, ...]}: its keys are the only capabilities, and each value one of that capability's tools; an unknown capability or tool is refused naming the vocabulary, each capability followed by its tools in brackets) or a table with its own `fields`. A sub-table with `array` (\"boards\") is an array of tables: written [[<table>.<name>.<array>]] once per element, each element holding the sub-table's `fields`; `closed` closes each element, and the table is declared empty when it holds no element. An element's field whose values are a `mapping` is written as the element's own sub-table, [<table>.<name>.<array>.<field>], just below it. An array sub-table's `table_fields` are the fields the sub-table itself holds beside its array, written in [<table>.<name>]; a `closed` array sub-table accepts its array and its `table_fields`, and refuses any other key naming them. A sub-table's `named_by` ({<capability>: <tool>}) is the agreement: the table is declared exactly when the map names that pair, so the pair without the table, or the table without the pair, is refused naming what to add. A sub-table's `requires` ({\"one_of\": [<field>, ...]}) is the at-least-one rule: at least one of the listed fields is declared, a list only when it is non-empty, so a table that declares none of them is refused naming the table and each listed field. `retired` lists the fields the table no longer reads, each refused at any value naming its new home: the sub-table `table`'s `field`, and the `trait` ({<capability>: <tool>}) that names it. An entry's `framework` field may carry `retired` ({<value>: {table, trait}}): a framework the stack no longer reads from [targets], kept in `reserved_frameworks` so every other reader skips it, and refused naming its new home (the sub-table `table`) and the `trait` ({<capability>: <tool>}) to add. The top-level `tables` are the crucible.toml tables every client reads whatever its stack, keyed by how the file writes them: `[gate.scope]`, a gate's scope map, its `suites` a {\"mapping\": {\"names\": \"<pattern>\", \"values\": <values>}} of suite names to values of the `values` form. A `closed` table refuses a key it does not list, and its `shape` says what a value that is not a table (`table_not_a_table`) and a file that does not parse (`file_does_not_parse`) are read as.",
   "stacks": {
     "bun": {
       "description": "A bun project declares its targets in package.json under crucible.targets, one entry per script.",
@@ -196,9 +196,45 @@
       }
     },
     "python": {
-      "description": "A python project reads no [targets] entry; it declares its runner in crucible.toml [python].",
-      "location": {"file": "crucible.toml", "table": "python"},
-      "entry": null,
+      "description": "A python project declares its suites in crucible.toml, one [targets.\"<tier>[/<label>]\"] entry per suite naming framework unittest or pytest, its discovery start_dir and optionally its pattern, and its default runner in [python]. A project that declares no suite runs one whole-suite discovery.",
+      "location": {"file": "crucible.toml", "table": "targets.<key>"},
+      "entry": {
+        "key": {
+          "form": "tier[/label]",
+          "tiers": ["unit", "module", "integration", "e2e", "bdd"],
+          "label": "non-empty",
+          "description": "the tier, optionally followed by / and a non-empty label"
+        },
+        "open": true,
+        "other_stacks": "skipped",
+        "frameworkless": "skipped",
+        "refused": [],
+        "fields": {
+          "framework": {
+            "description": "the runner the suite runs under",
+            "values": ["unittest", "pytest"],
+            "default": null,
+            "required": true
+          },
+          "start_dir": {
+            "description": "the directory the suite's discovery starts from, relative to the project dir or absolute; unittest discovers from it and pytest is given it",
+            "values": {"path": {"is": "directory", "exists": "optional"}},
+            "default": null,
+            "required": true
+          },
+          "pattern": {
+            "description": "the file name pattern the suite's test files match: unittest's -p, pytest's python_files; unset, the runner's own",
+            "values": {"pattern": ["<PATTERN>"]},
+            "default": null,
+            "required": false
+          }
+        },
+        "shape": {
+          "targets_not_a_table": "undeclared",
+          "entry_not_a_table": "skipped",
+          "file_does_not_parse": "refused"
+        }
+      },
       "stack_table": {
         "file": "crucible.toml",
         "table": "python",
@@ -231,6 +267,260 @@
         },
         "shape": {"file_does_not_parse": "undeclared"}
       }
+    },
+    "eda": {
+      "description": "An eda project declares its pytest targets and its gate scripts in crucible.toml, one [targets.\"<tier>[/<label>]\"] entry per run, may name its interpreter in [eda], and maps its capabilities to their tools in [eda.traits], each tool's settings in its own table; each Perfboard Studio board in [[eda.perfboard.boards]] runs as its own module/layout/<document stem> entry.",
+      "location": {"file": "crucible.toml", "table": "targets.<key>"},
+      "entry": {
+        "key": {
+          "form": "tier[/label]",
+          "tiers": ["unit", "module", "integration", "e2e", "bdd"],
+          "label": "non-empty",
+          "description": "the tier, optionally followed by / and a non-empty label"
+        },
+        "open": true,
+        "other_stacks": "skipped",
+        "frameworkless": "skipped",
+        "refused": [],
+        "fields": {
+          "framework": {
+            "description": "the eda pytest runner, or one gate script run on its own",
+            "values": ["eda-pytest", "eda-gate"],
+            "default": null,
+            "required": true,
+            "when": {
+              "eda-pytest": {
+                "requires": {"paths": true},
+                "excludes": ["script", "stream"],
+                "refused": ["document", "results", "height_limit_mm", "netlist"]
+              },
+              "eda-gate": {
+                "requires": {"script": true, "stream": true},
+                "excludes": ["paths"],
+                "refused": ["junit", "console", "coverage", "document", "results", "height_limit_mm", "netlist"]
+              }
+            },
+            "retired": {
+              "eda-perfboard": {
+                "description": "a Perfboard Studio layout once declared as an eda-perfboard [targets] entry is now one [[eda.perfboard.boards]] table, with layout = \"perfboard\" in [eda.traits]",
+                "table": "perfboard",
+                "trait": {"layout": "perfboard"}
+              }
+            }
+          },
+          "paths": {
+            "description": "pytest paths or path::node ids relative to the project dir; an eda-pytest entry requires it",
+            "values": {"list": {"min": 1, "items": {"path": {"exists": true, "node_id": "::"}}}},
+            "default": null,
+            "required": false
+          },
+          "script": {
+            "description": "the gate script an eda-gate entry runs, relative to the project dir or absolute; an eda-gate entry requires it",
+            "values": {"path": {"is": "file", "suffix": ".py"}},
+            "default": null,
+            "required": false
+          },
+          "stream": {
+            "description": "the gate script writes crucible events to the file CRUCIBLE_STREAM names; an eda-gate entry requires it",
+            "default": null,
+            "required": false,
+            "open": true,
+            "fields": {
+              "codec": {"values": ["crucible-events"], "default": null, "required": true},
+              "path": {"values": ["env:CRUCIBLE_STREAM"], "default": null, "required": true}
+            }
+          }
+        },
+        "shape": {
+          "targets_not_a_table": "undeclared",
+          "entry_not_a_table": "skipped",
+          "file_does_not_parse": "refused"
+        }
+      },
+      "stack_table": {
+        "file": "crucible.toml",
+        "table": "eda",
+        "closed": true,
+        "fields": {
+          "python": {
+            "description": "the interpreter, relative to the project dir, that runs the eda-pytest entries, the eda-gate scripts, the [eda.skidl] scripts, each [[eda.perfboard.boards]] board's ingest and the probes (whether it imports pytest, crucible_gate and crucible_gate.perfboard); no interpreter is ever substituted, so a verb that spawns it is refused, before anything is posted, when no --python, $EDA_CRUCIBLE_PYTHON or [eda] python names one; when it sits in a venv (the parent of its directory holds pyvenv.cfg), that venv's bin/ comes first on the PATH of every child it runs",
+            "values": {"path": {"is": "executable"}},
+            "default": null,
+            "required": false,
+            "overridden_by": "--python, then $EDA_CRUCIBLE_PYTHON"
+          }
+        },
+        "tables": {
+          "traits": {
+            "description": "the capability map: each capability the project uses, mapped to the tool that provides it; a project with no traits runs its [targets] entries and nothing else",
+            "closed": true,
+            "map": {"netlist": ["skidl"], "layout": ["perfboard"], "drc": ["kicad"], "sim": ["ngspice"]}
+          },
+          "skidl": {
+            "description": "SKiDL's settings, declared exactly when [eda.traits] maps netlist = \"skidl\"; check and the gate's check stage run its scripts",
+            "closed": true,
+            "named_by": {"netlist": "skidl"},
+            "fields": {
+              "scripts": {
+                "description": "the SKiDL scripts whose electrical rules check is the project's check, each a .py file relative to the project dir or absolute; a tier verb never runs them",
+                "values": {"list": {"min": 1, "items": {"path": {"is": "file", "suffix": ".py"}}}},
+                "default": null,
+                "required": true
+              },
+              "netlists": {
+                "description": "the KiCad netlists SKiDL's scripts write, each a .net file relative to the project dir or absolute; check and the gate's check stage read each before the scripts run and compare its circuit after: an unchanged circuit has its committed bytes written back, a changed circuit or a netlist no script rewrote fails the check",
+                "values": {"list": {"min": 1, "items": {"path": {"is": "file", "suffix": ".net"}}}},
+                "default": null,
+                "required": false
+              },
+              "env": {
+                "description": "the environment SKiDL's scripts run with: each name set, over the client's own child environment and before any hermetic wrap, on every script check and the gate's check stage run; a declared value wins over the same name in the caller's environment, and no other child gets it",
+                "values": {"mapping": {"names": "[A-Za-z_][A-Za-z0-9_]*",
+                                        "protected": ["PATH", "HOME", "DOCKER_HOST", "XDG_*", "LD_*", "PYTHON*", "CRUCIBLE_*", "HERMETIC_*", "EDA_CRUCIBLE_*", "QT_QPA_PLATFORM", "DISPLAY", "WAYLAND_DISPLAY", "SANDESH_PROJECT", "SANDESH_ADDRESS", "WORKFLOW_ORCHESTRATOR", "PROJECT_TOKEN", "PROJECT_STACKS", "KNOWLEDGE_CATEGORY"],
+                                        "values": "string"}},
+                "default": null,
+                "required": false
+              }
+            }
+          },
+          "perfboard": {
+            "description": "Perfboard Studio's boards, declared exactly when [eda.traits] maps layout = \"perfboard\"; each [[eda.perfboard.boards]] table is one module/layout/<document stem> entry of framework eda-perfboard, gated from its committed results; [eda.perfboard] itself accepts only boards, and any other key in it is refused; two boards whose documents share a file name (and so a key) are refused naming both, as is a board whose key equals a [targets] key",
+            "closed": true,
+            "named_by": {"layout": "perfboard"},
+            "array": "boards",
+            "fields": {
+              "document": {
+                "description": "the Perfboard Studio .perf document the board gates, relative to the project dir or absolute; its file name without .perf is the entry's stem",
+                "values": {"path": {"is": "file", "suffix": ".perf"}},
+                "default": null,
+                "required": true
+              },
+              "results": {
+                "description": "the directory holding the document's captured results, relative to the project dir or absolute; it may not exist yet",
+                "values": {"path": {"is": "directory", "exists": "optional"}},
+                "default": null,
+                "required": true
+              },
+              "height_limit_mm": {
+                "description": "the height limit, in millimetres, that the board's captured heights must stay under",
+                "values": {"number": {"above": 0}},
+                "default": null,
+                "required": false
+              },
+              "netlist": {
+                "description": "the KiCad netlist the layout was imported from, a .net file relative to the project dir or absolute, which need not be listed in [eda.skidl] netlists; the ingest fails all seven checks when the capture recorded another netlist path or circuit, and lvs-matches-schematic when the capture's import of it did not match the document",
+                "values": {"path": {"is": "file", "suffix": ".net"}},
+                "default": null,
+                "required": false
+              }
+            }
+          },
+          "kicad": {
+            "description": "KiCad's files, declared exactly when [eda.traits] maps drc = \"kicad\"; drc runs kicad-cli pcb drc on each pcb file, then kicad-cli sch erc on each sch file; at least one of pcb and sch is a non-empty list, so a table whose lists are both absent or empty is refused naming [eda.kicad], pcb and sch",
+            "closed": true,
+            "named_by": {"drc": "kicad"},
+            "requires": {"one_of": ["pcb", "sch"]},
+            "fields": {
+              "pcb": {
+                "description": "the KiCad boards whose design rules check drc runs, each a .kicad_pcb file relative to the project dir or absolute",
+                "values": {"list": {"min": 0, "items": {"path": {"is": "file", "suffix": ".kicad_pcb"}}}},
+                "default": null,
+                "required": false
+              },
+              "sch": {
+                "description": "the KiCad schematics whose electrical rules check drc runs, each a root .kicad_sch file relative to the project dir or absolute",
+                "values": {"list": {"min": 0, "items": {"path": {"is": "file", "suffix": ".kicad_sch"}}}},
+                "default": null,
+                "required": false
+              },
+              "env": {
+                "description": "the environment kicad-cli runs with: each name set, over the client's own child environment and before any hermetic wrap, on every run drc and the gate's drc stage make; a declared value wins over the same name in the caller's environment, no other child gets it, and env names no file, so it never meets the one_of rule",
+                "values": {"mapping": {"names": "[A-Za-z_][A-Za-z0-9_]*",
+                                        "protected": ["PATH", "HOME", "DOCKER_HOST", "XDG_*", "LD_*", "PYTHON*", "CRUCIBLE_*", "HERMETIC_*", "EDA_CRUCIBLE_*", "QT_QPA_PLATFORM", "DISPLAY", "WAYLAND_DISPLAY", "SANDESH_PROJECT", "SANDESH_ADDRESS", "WORKFLOW_ORCHESTRATOR", "PROJECT_TOKEN", "PROJECT_STACKS", "KNOWLEDGE_CATEGORY"],
+                                        "values": "string"}},
+                "default": null,
+                "required": false
+              }
+            }
+          },
+          "ngspice": {
+            "description": "ngspice's decks, declared exactly when [eda.traits] maps sim = \"ngspice\"; each [[eda.ngspice.decks]] table is one integration/sim/<deck stem> entry of framework eda-ngspice; [eda.ngspice] itself accepts only decks and env, and any other key in it is refused; two decks whose files share a stem (and so a key) are refused naming both, as is a deck whose key equals a [targets] key",
+            "closed": true,
+            "named_by": {"sim": "ngspice"},
+            "array": "decks",
+            "fields": {
+              "deck": {
+                "description": "the ngspice deck the entry runs, a .cir file relative to the project dir or absolute; its file name without .cir is the entry's stem",
+                "values": {"path": {"is": "file", "suffix": ".cir"}},
+                "default": null,
+                "required": true
+              },
+              "meas": {
+                "description": "the deck's measurements, each name (as its .meas line names it: no whitespace, no =, never runs in any case, none equal to another once lowercased) mapped to its bounds, min and/or max, each a finite number of any sign, min at most max; written as the deck's [eda.ngspice.decks.meas] sub-table; a deck with none checks only that it runs",
+                "values": {"mapping": {"names": "[^\\s=]+",
+                                        "reserved": ["runs"],
+                                        "distinct": "lowercased",
+                                        "values": {"bounds": {"keys": ["min", "max"], "items": {"number": {"finite": true}}}}}},
+                "default": null,
+                "required": false
+              }
+            },
+            "table_fields": {
+              "env": {
+                "description": "the environment ngspice runs with: each name set, over the client's own child environment and before any hermetic wrap, on every deck's run; a declared value wins over the same name in the caller's environment, and no other child gets it",
+                "values": {"mapping": {"names": "[A-Za-z_][A-Za-z0-9_]*",
+                                        "protected": ["PATH", "HOME", "DOCKER_HOST", "XDG_*", "LD_*", "PYTHON*", "CRUCIBLE_*", "HERMETIC_*", "EDA_CRUCIBLE_*", "QT_QPA_PLATFORM", "DISPLAY", "WAYLAND_DISPLAY", "SANDESH_PROJECT", "SANDESH_ADDRESS", "WORKFLOW_ORCHESTRATOR", "PROJECT_TOKEN", "PROJECT_STACKS", "KNOWLEDGE_CATEGORY"],
+                                        "values": "string"}},
+                "default": null,
+                "required": false
+              }
+            }
+          }
+        },
+        "retired": {
+          "erc": {
+            "description": "the SKiDL scripts once named in [eda] erc now live in [eda.skidl] scripts, with netlist = \"skidl\" in [eda.traits]",
+            "table": "skidl",
+            "field": "scripts",
+            "trait": {"netlist": "skidl"}
+          }
+        },
+        "shape": {"table_not_a_table": "refused", "file_does_not_parse": "refused"}
+      }
+    }
+  },
+  "tables": {
+    "gate.scope": {
+      "description": "A gate's scope map: the suites each changed path affects, the paths that force the full gate, the paths that affect no suite, and the git ref a change is measured from. Every client reads it through the shared core; an invalid table is refused naming the table and the entry.",
+      "location": {"file": "crucible.toml", "table": "gate.scope"},
+      "closed": true,
+      "fields": {
+        "suites": {
+          "description": "Each declared suite name mapped to the path globs that affect it; a suite is selected when a changed path matches one of its globs. Globs are git-style, anchored at the repository root.",
+          "values": {"mapping": {"names": "\\S+", "values": {"list": {"min": 0, "items": {"pattern": ["<NAME>"]}}}}},
+          "default": {},
+          "required": false
+        },
+        "full": {
+          "description": "Path globs that force the full gate when any changed path matches one.",
+          "values": {"list": {"min": 0, "items": {"pattern": ["<NAME>"]}}},
+          "default": [],
+          "required": false
+        },
+        "ignore": {
+          "description": "Path globs of paths that affect no suite: a changed path they match neither selects a suite nor forces the full gate.",
+          "values": {"list": {"min": 0, "items": {"pattern": ["<NAME>"]}}},
+          "default": [],
+          "required": false
+        },
+        "base": {
+          "description": "The git ref a change is measured from: the changed paths are those between its merge base with HEAD and the working tree, plus untracked files git does not ignore.",
+          "values": {"pattern": ["<NAME>"]},
+          "default": "develop",
+          "required": false
+        }
+      },
+      "shape": {"table_not_a_table": "refused", "file_does_not_parse": "undeclared"}
     }
   },
   "reserved_frameworks": {
@@ -239,11 +529,12 @@
     "python": ["pytest", "unittest"],
     "maven": ["surefire"],
     "arduino": ["arduino-native"],
-    "go": ["go-test"]
+    "go": ["go-test"],
+    "eda": ["eda-pytest", "eda-gate", "eda-perfboard"]
   },
   "skip_rule": {
-    "description": "crucible.toml [targets.<key>] is one flat namespace: a key holds one stack's entry. The rust, arduino and maven clients skip an entry that names another stack's framework, and refuse nothing in it; the skip is decided on framework before any other field is checked. An entry with no framework is rust's.",
-    "readers": ["rust", "arduino", "maven"],
+    "description": "crucible.toml [targets.<key>] is one flat namespace: a key holds one stack's entry. The rust, arduino, maven, eda and python clients skip an entry that names another stack's framework, and refuse nothing in it; the skip is decided on framework before any other field is checked. An entry with no framework is rust's, and eda and python skip it.",
+    "readers": ["rust", "arduino", "maven", "eda", "python"],
     "decided_on": "framework"
   },
   "writer": {

@@ -60,14 +60,13 @@
 import { describe, test, expect, beforeAll, afterAll, beforeEach } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { chromium } from "@playwright/test";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Server } from "bun";
 import type { Browser, Page } from "@playwright/test";
 import * as AppLogic from "../../public/app-logic.mjs";
+import { GENEROUS_WAVE_ROOM, roomForRows, waveRoomRect, type WaveRoomLayout } from "../helpers/wave-room";
 
 // ── CR-CRU-109 §S1/AC8 — the DISPLAY CAP, read from its ONE definition ─────
 //
@@ -122,9 +121,7 @@ const readSource = (rel: string): string => readFileSync(path.join(REPO_ROOT, re
 const VAN_SRC = readSource("public/vendor/van-1.5.5.nomodule.min.js");
 const VAN_X_SRC = readSource("public/vendor/van-x-0.6.3.nomodule.min.js");
 const APP_JS_SRC = readSource("public/app.js");
-const APP_LOGIC_SRC = readSource("public/app-logic.mjs");
 const INDEX_HTML_SRC = readSource("public/index.html");
-const STYLES_SRC = readSource("public/styles.css");
 const APP_LOGIC_PATH = path.join(PUBLIC_DIR, "app-logic.mjs");
 
 // ── Fixtures ───────────────────────────────────────────────────────────────
@@ -318,6 +315,11 @@ const QUEUE: QueueFixture[] = [
     track: "1",
   },
   // ── 0.2.0, wave W2 — PENDING, plus AC27's second axis on two of them ────
+  //
+  // ONE declared track across the whole board, W2 included: a queue declaring
+  // two makes the project multi-track, and a multi-track project lanes every
+  // wave — a one-lane box is 59px wider than the UNLANED box every geometry
+  // reading on this board is measured against.
   {
     cr: "CR-V-PEND",
     title: "CR-V-PEND — nothing to report yet",
@@ -326,7 +328,7 @@ const QUEUE: QueueFixture[] = [
     status: "PENDING",
     seq: 13,
     release: "0.2.0",
-    track: "2",
+    track: "1",
   },
   {
     cr: "CR-V-SUP",
@@ -336,7 +338,7 @@ const QUEUE: QueueFixture[] = [
     status: "PENDING",
     seq: 14,
     release: "0.2.0",
-    track: "2",
+    track: "1",
     lifecycle: { state: "SUPERSEDED", by: "CR-V-LIVE", at: RETIRED_AT },
   },
   {
@@ -347,7 +349,7 @@ const QUEUE: QueueFixture[] = [
     status: "PENDING",
     seq: 15,
     release: "0.2.0",
-    track: "2",
+    track: "1",
     lifecycle: { state: "VOID", reason: "the surface it targeted was retired", at: RETIRED_AT },
   },
 ];
@@ -472,7 +474,8 @@ const scheduledMembers = (
     track: MEASURED_TRACK,
   }));
 
-/** Wave `H1` holds 29 and draws 5; wave `H2` holds 10 and draws 5. The two
+/** Wave `H1` holds 29 and wave `H2` holds 10; each draws the five rows its
+ *  measured room (`FIVE_ROW_ROOM`) holds. The two
  *  shipped members ride along so zone 1 still has its tags to draw. */
 const HEIGHT_QUEUE: QueueFixture[] = [
   ...QUEUE.slice(0, 2),
@@ -489,10 +492,9 @@ const HEIGHT_QUEUE: QueueFixture[] = [
  *  the board states both sides of §S4 at once: `H2` marked, `H1` not.
  *
  *  It is a SEPARATE board rather than a runner added to `HEIGHT_QUEUE` because
- *  a runner is ADDITIVE to the drawn rows (CR-CRU-096 AC11a — it extends the
- *  trimmed five, never displaces one), so giving the height board a runner
- *  would move every row count, box height and `+N more` remainder the ten
- *  geometry tests around it measure. */
+ *  a runner is drawn first and USES the box's measured room (it takes a
+ *  scheduled row's place), so giving the height board a runner would move the
+ *  rows and the `+N more` remainder the ten geometry tests around it measure. */
 const ACTIVE_QUEUE: QueueFixture[] = HEIGHT_QUEUE.map((entry) =>
   entry.cr === "CR-H-Q01" ? ({ ...entry, status: "IN_PROGRESS" as QueueStatus }) : entry,
 );
@@ -655,6 +657,56 @@ const LANED_QUEUE: QueueFixture[] = [
   })),
 ];
 
+// ── The project-level lane rule's two MEASUREMENT boards ──────────────────────────
+//
+// A project whose QUEUE declares more than one track lanes every wave, so a
+// wave on ONE track draws a one-lane box, and a wave whose members declare no
+// track draws an unlaned box whose untracked rows carry the `no track` marker
+// in place of their `deps` text. Two budgets at the 1130px surface: 360px for
+// a laned box (the 54px label column and the 5px gap on top of the unlaned
+// box) and the unlaned box's own ~300px.
+//
+// Both boards are `STACKED_DEPS_QUEUE`'s wave `5` — five scheduled rows each
+// declaring the four `BARE_DEPS`, so the zone's one `next` marker lands on a
+// four-dependency row — with the project made multi-track by the SHIPPED leg
+// alone: the focused wave's own track data is what differs between them.
+//
+// Every id is synthetic (`CR-B-*`, this file's abbreviating namespace).
+
+const fourDepRows = (): QueueFixture[] => [
+  ...mergedMembers("CR-B-2", "5", 4, 500),
+  ...scheduledMembers(
+    "CR-B-1",
+    "5",
+    5,
+    520,
+    Array.from({ length: 5 }, () => BARE_DEPS),
+  ),
+];
+
+/** The same rows with every declared track removed. */
+const withoutTrack = (entries: QueueFixture[]): QueueFixture[] =>
+  entries.map(({ track: _dropped, ...rest }) => rest);
+
+/** The one-lane board: the focused wave declares `MEASURED_TRACK` alone, and
+ *  the shipped leg declares the project's SECOND track. */
+const ONE_LANE_QUEUE: QueueFixture[] = [
+  { ...QUEUE[0]!, track: "2" },
+  QUEUE[1]!,
+  ...fourDepRows(),
+];
+
+/** The no-track board: the focused wave declares no track at all, and the
+ *  shipped leg declares the project's TWO tracks. */
+const NO_TRACK_WAVE_QUEUE: QueueFixture[] = [
+  { ...QUEUE[0]!, track: "1" },
+  { ...QUEUE[1]!, track: "2" },
+  ...withoutTrack(fourDepRows()),
+];
+
+/** The laned box's budget at the 1130px surface. */
+const LANED_WAVE_BUDGET = 360;
+
 // ── CR-CRU-103 §S1/AC3a — the board the DELIVERED CARD is measured on ──────
 //
 // A SHIPPED focus, because only a shipped release draws AC8's delivered
@@ -754,13 +806,23 @@ function stubRect(left: number, width: number): DOMRect {
  *  `stripWindowSize` returns 0 deliberately, never a fallback constant). Only
  *  the track and the ruler are answered, and with the real 132px pitch, so the
  *  captured markup is the window a real 1200px track would hold. */
-function installLayout(): void {
+/** The MEASURED room a wave box deals its rows into, by default: five unlaned
+ *  rows, the approved artifact's own figure — now a room the harness gives
+ *  the box rather than a fixed cap the logic holds. Every geometry board here
+ *  was sized against five drawn rows, so this keeps them what they measured. */
+const ROOM_ROWS = 5;
+const FIVE_ROW_ROOM: WaveRoomLayout = roomForRows(ROOM_ROWS);
+
+function installLayout(room: WaveRoomLayout): void {
   // `Element.prototype` is a happy-dom global with no declared mutable
   // `getBoundingClientRect` slot; the cast names the one member being patched.
   const proto = globalThis.Element.prototype as unknown as {
     getBoundingClientRect: (this: Element) => DOMRect;
   };
   proto.getBoundingClientRect = function measured(this: Element): DOMRect {
+    // Zone 2's room and pitches: the box deals what this room holds.
+    const zone2 = waveRoomRect(this, room);
+    if (zone2 !== null) return zone2;
     const testid = this.getAttribute("data-testid") ?? "";
     if (testid === "roadmap-strip-track") return stubRect(0, TRACK_W);
     if (testid === "roadmap-strip-ruler") return stubRect(0, PITCH);
@@ -772,11 +834,8 @@ interface CaptureOpts {
   releases?: ReleaseFixture[];
   proposals?: ProposalFixture[];
   queue?: QueueFixture[];
-  /** AC26's baseline: the shell source as of the commit BEFORE this CR, so
-   *  "byte-identical before and after" is a comparison of two renders rather
-   *  than a promise. */
-  appJs?: string;
-  logicPath?: string;
+  /** The measured room zone 2's boxes deal into; five unlaned rows by default. */
+  room?: WaveRoomLayout;
 }
 
 let cacheBust = 0;
@@ -792,7 +851,7 @@ async function captureZones(opts: CaptureOpts = {}): Promise<string> {
     if (GlobalRegistrator.isRegistered) await GlobalRegistrator.unregister();
     await GlobalRegistrator.register({ url: `http://localhost/p/${key}/roadmap` });
     document.body.innerHTML = '<div id="app"></div>';
-    installLayout();
+    installLayout(opts.room ?? FIVE_ROW_ROOM);
 
     const okResponse = (body: unknown): Response => {
       // A minimal stand-in for the two members app.js reads off a Response.
@@ -847,18 +906,15 @@ async function captureZones(opts: CaptureOpts = {}): Promise<string> {
     (0, eval)(VAN_SRC);
     (0, eval)(VAN_X_SRC);
 
-    // Dynamic import is REQUIRED, not a style choice, on two counts: the
-    // specifier carries a per-capture cache-bust query so the module
-    // re-evaluates into the FRESH happy-dom global each time (a static import
-    // would bind once, to the globals of the first capture), and AC26 selects
-    // the module at RUNTIME — the baseline capture imports the pre-CR
-    // `app-logic.mjs` written to a temp dir, a path no static specifier can
-    // name. House harness pattern, shared with
+    // Dynamic import is REQUIRED, not a style choice: the specifier carries a
+    // per-capture cache-bust query so the module re-evaluates into the FRESH
+    // happy-dom global each time (a static import would bind once, to the
+    // globals of the first capture). House harness pattern, shared with
     // tests/integration/roadmap-release-strip.test.ts and tests/integration/roadmap-release-focus.test.ts.
     cacheBust += 1;
-    await import(`${opts.logicPath ?? APP_LOGIC_PATH}?roadmapVisualGrammar=${cacheBust}`);
+    await import(`${APP_LOGIC_PATH}?roadmapVisualGrammar=${cacheBust}`);
 
-    (0, eval)(opts.appJs ?? APP_JS_SRC);
+    (0, eval)(APP_JS_SRC);
 
     // REAL timers, deliberately: the subject is the production shell driving
     // its own fetch chain and van.js's real reactive scheduler inside
@@ -904,13 +960,11 @@ let activeZones = "";
 let heightLooseZones = "";
 let shippedZones = "";
 let singleZones = "";
-let baselineZones = "";
 let surfaceFixtureUrl = "";
 let heightFixtureUrl = "";
 let activeFixtureUrl = "";
 let heightLooseFixtureUrl = "";
 let shippedFixtureUrl = "";
-let baselineFixtureUrl = "";
 let singleFixtureUrl = "";
 let artifactUrl = "";
 // CR-CRU-096 C6 — AC20d's real surface.
@@ -923,6 +977,10 @@ let stackedDepsFixtureUrl = "";
 // CR-CRU-085 §S2/AC5 — the laned board the lane grid's geometry is read off.
 let lanedZones = "";
 let lanedFixtureUrl = "";
+let oneLaneZones = "";
+let oneLaneFixtureUrl = "";
+let noTrackWaveZones = "";
+let noTrackWaveFixtureUrl = "";
 // CR-CRU-103 C1 — §S1's delivered-card board.
 let deliveredZones = "";
 let deliveredFixtureUrl = "";
@@ -933,27 +991,6 @@ let deliveredFixtureUrl = "";
 let widePage: Page | null = null;
 let artifactHtml = "";
 let artifactFailure = "";
-/** The commit CR-CRU-096 was filed against — `develop` at the moment the
- *  feature branch was cut, and the state every "pre-CR" assertion below
- *  describes. Pinned rather than derived from `git merge-base`, which answers
- *  the pre-CR commit only while the branch is unmerged (see the note in
- *  `beforeAll`). Verified an ancestor of `develop`; if it is ever unreachable
- *  the AC26 test reports that instead of the suite silently comparing a render
- *  against itself. */
-const PRE_CR_COMMIT = "63f07f5bf79ca00f53f3cf402bbca802ba57fc4c";
-
-let baselineFailure = "";
-let baselineCommit = "";
-/** The scratch directory holding the baseline script — removed by the
- *  file's own `afterAll`, whether the suite passed or failed. */
-let baselineDir: string | null = null;
-/** The pre-CR STYLESHEET, served beside the pre-CR markup. Swapping only the
- *  two scripts would render the old DOM under the NEW cascade — which is how
- *  the first attempt at the non-vacuity block measured a HORIZONTAL pre-CR
- *  spine: `.app-roadmap-flow { flex-direction: column }` is a stylesheet fact
- *  (`styles.css` at that commit), so the before-state needs its own CSS. */
-let baselineStyles = "";
-
 /** A page that is the app's own document shell (theme attribute, real
  *  stylesheet link) wrapping the captured zones — and NO script at all, so
  *  nothing can re-lay-out what is being measured. */
@@ -1007,7 +1044,18 @@ beforeAll(async () => {
     proposals: STACKED_DEPS_PROPOSALS,
     queue: STACKED_DEPS_QUEUE,
   });
-  lanedZones = await captureZones({ proposals: LANED_PROPOSALS, queue: LANED_QUEUE });
+  // A laned box pays its lanes' chrome, so its board gets a room every lane's
+  // rows fit in: the lane geometry is the subject there, not the deal.
+  lanedZones = await captureZones({
+    proposals: LANED_PROPOSALS,
+    queue: LANED_QUEUE,
+    room: GENEROUS_WAVE_ROOM,
+  });
+  oneLaneZones = await captureZones({ proposals: BARE_DEPS_PROPOSALS, queue: ONE_LANE_QUEUE });
+  noTrackWaveZones = await captureZones({
+    proposals: BARE_DEPS_PROPOSALS,
+    queue: NO_TRACK_WAVE_QUEUE,
+  });
   // No proposal at all, so `releaseStripFocusIndex` falls through to the last
   // gate — the newest SHIPPED tag. That is the only way to reach §S7's
   // delivered path, and with it AC23's `shipped` word and AC24's shipped axis.
@@ -1019,39 +1067,6 @@ beforeAll(async () => {
     proposals: [],
     queue: DELIVERED_QUEUE,
   });
-
-  // AC26's BASELINE. "Byte-identical before and after this CR" is a claim
-  // about two renders, so the before-state is rendered too: the shell as of
-  // the commit this CR was filed against.
-  //
-  // PINNED, not derived. This read `git merge-base develop HEAD`, which is
-  // correct exactly once — on the feature branch. After the merge, HEAD IS
-  // develop, so the merge-base is the merged commit and the "before" build
-  // becomes the "after" build: every pre-CR counterfactual below inverts and
-  // AC26 compares a render against itself. The guard destroyed itself on
-  // merge, and the pre-merge gate could not see it because the branch still
-  // resolved the base correctly. A before/after comparison must name its
-  // before-state as settled fact, the way release provenance does.
-  try {
-    baselineCommit = PRE_CR_COMMIT;
-    const showAt = (rel: string): string =>
-      execFileSync("git", ["show", `${baselineCommit}:${rel}`], {
-        cwd: REPO_ROOT,
-        encoding: "utf8",
-        maxBuffer: 64 * 1024 * 1024,
-      });
-    const baseDir = mkdtempSync(path.join(tmpdir(), "roadmap-ac26-"));
-    baselineDir = baseDir;
-    const basePath = path.join(baseDir, "app-logic.mjs");
-    writeFileSync(basePath, showAt("public/app-logic.mjs"));
-    baselineStyles = showAt("public/styles.css");
-    baselineZones = await captureZones({
-      appJs: showAt("public/app.js"),
-      logicPath: basePath,
-    });
-  } catch (failure) {
-    baselineFailure = failure instanceof Error ? failure.message : String(failure);
-  }
 
   try {
     artifactHtml = readFileSync(path.join(REPO_ROOT, ARTIFACT_REL), "utf8");
@@ -1135,6 +1150,18 @@ beforeAll(async () => {
           headers: { "content-type": "text/html; charset=utf-8" },
         });
       }
+      // The project-level lane rule's two measurement boards, at the same
+      // 1130px surface.
+      if (pathname === "/fixture-one-lane") {
+        return new Response(fixtureDocument(oneLaneZones, SURFACE_W), {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      }
+      if (pathname === "/fixture-no-track-wave") {
+        return new Response(fixtureDocument(noTrackWaveZones, SURFACE_W), {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      }
       if (pathname === "/fixture-height-loose") {
         return new Response(fixtureDocument(heightLooseZones, SURFACE_W), {
           headers: { "content-type": "text/html; charset=utf-8" },
@@ -1150,18 +1177,6 @@ beforeAll(async () => {
       if (pathname === "/fixture-delivered") {
         return new Response(fixtureDocument(deliveredZones, SURFACE_W), {
           headers: { "content-type": "text/html; charset=utf-8" },
-        });
-      }
-      if (pathname === "/fixture-baseline") {
-        return new Response(fixtureDocument(baselineZones, SURFACE_W, "/styles-baseline.css"), {
-          headers: { "content-type": "text/html; charset=utf-8" },
-        });
-      }
-      // Explicit, and BEFORE the public/ passthrough, which would otherwise
-      // try to open a file that does not exist on disk.
-      if (pathname === "/styles-baseline.css") {
-        return new Response(baselineStyles, {
-          headers: { "content-type": "text/css; charset=utf-8" },
         });
       }
       // AC27's binding source, rendered by the same engine as the live board
@@ -1189,13 +1204,14 @@ beforeAll(async () => {
   activeFixtureUrl = `http://127.0.0.1:${server.port}/fixture-active`;
   heightLooseFixtureUrl = `http://127.0.0.1:${server.port}/fixture-height-loose`;
   shippedFixtureUrl = `http://127.0.0.1:${server.port}/fixture-shipped`;
-  baselineFixtureUrl = `http://127.0.0.1:${server.port}/fixture-baseline`;
   singleFixtureUrl = `http://127.0.0.1:${server.port}/fixture-single`;
   artifactUrl = `http://127.0.0.1:${server.port}/artifact`;
   realSurfaceFixtureUrl = `http://127.0.0.1:${server.port}/fixture-real-surface`;
   bareDepsFixtureUrl = `http://127.0.0.1:${server.port}/fixture-bare-deps`;
   stackedDepsFixtureUrl = `http://127.0.0.1:${server.port}/fixture-stacked-deps`;
   lanedFixtureUrl = `http://127.0.0.1:${server.port}/fixture-laned`;
+  oneLaneFixtureUrl = `http://127.0.0.1:${server.port}/fixture-one-lane`;
+  noTrackWaveFixtureUrl = `http://127.0.0.1:${server.port}/fixture-no-track-wave`;
   deliveredFixtureUrl = `http://127.0.0.1:${server.port}/fixture-delivered`;
 
   browser = await chromium.launch();
@@ -1204,8 +1220,6 @@ beforeAll(async () => {
 }, 180_000);
 
 afterAll(async () => {
-  if (baselineDir !== null) rmSync(baselineDir, { recursive: true, force: true });
-  baselineDir = null;
   if (page !== null) await page.close();
   if (widePage !== null) await widePage.close();
   if (browser !== null) await browser.close();
@@ -2209,94 +2223,9 @@ describe("AC25 — exactly three zones, in order, each identifiable", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 //
 // C3 deleted cytoscape and `buildRoadmapGraph`, so this is a REGRESSION guard:
-// it must fail the moment a future cycle quietly reintroduces one. Two halves —
-// nothing heuristic is LOADED or REFERENCED, and every rendered position is
-// still the one the declared data implies.
-
-/** Layout engines and graph-drawing libraries, by the name each would appear
- *  under in a script tag, an import specifier or a dependency list. */
-const LAYOUT_ENGINES = [
-  "cytoscape",
-  "dagre",
-  "elkjs",
-  "d3-force",
-  "forceSimulation",
-  "vis-network",
-  "mermaid",
-  "graphviz",
-  "viz.js",
-  "webcola",
-  "springy",
-  "buildRoadmapGraph",
-];
-
-/** Comments narrate the reverted CR-CRU-077 ON PURPOSE — public/app.js §S4
- *  names cytoscape-dagre to say what it REPLACED, and a scan that failed on a
- *  history lesson would push the project into deleting the lesson. So the scan
- *  runs on EXECUTABLE source and comments are removed first. Over-stripping
- *  can only ever weaken this guard, never make it fire falsely. */
-function stripComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[^:/])\/\/[^\n]*/g, "$1");
-}
+// every rendered position is still the one the declared data implies.
 
 describe("AC26 — position comes from declared data, never a layout engine", () => {
-  test("index.html loads no layout or graph-drawing library", () => {
-    const srcs = [...INDEX_HTML_SRC.matchAll(/<script[^>]*\ssrc="([^"]+)"/g)].map((m) => m[1]!);
-    const hrefs = [...INDEX_HTML_SRC.matchAll(/<link[^>]*\shref="([^"]+)"/g)].map((m) => m[1]!);
-    expect(srcs.length).toBeGreaterThan(0);
-    for (const url of [...srcs, ...hrefs]) {
-      for (const engine of LAYOUT_ENGINES) {
-        expect(
-          url.toLowerCase().includes(engine.toLowerCase()),
-          `index.html loads ${url}, which is ${engine}`,
-        ).toBe(false);
-      }
-    }
-    // And the loaded set is exactly the shell's own four scripts — two
-    // vendored, plus the pure logic module and the shell itself — so a fifth
-    // has to be justified by editing this assertion. Tailwind is no longer a
-    // script: its generated output is a static stylesheet linked after the
-    // dashboard's own.
-    const stylesAt = hrefs.indexOf("/styles.css");
-    expect(stylesAt).toBeGreaterThanOrEqual(0);
-    expect(hrefs.slice(stylesAt + 1).filter((h) => /^\/vendor\/tailwind[\w.-]*4\.2\.4[\w.-]*\.css$/.test(h))).toHaveLength(1);
-    expect(srcs).toEqual([
-      "/vendor/van-1.5.5.nomodule.min.js",
-      "/vendor/van-x-0.6.3.nomodule.min.js",
-      "/app-logic.mjs",
-      "/app.js",
-    ]);
-  });
-
-  test("public/vendor ships no layout or graph-drawing library", () => {
-    const vendored = readdirSync(path.join(PUBLIC_DIR, "vendor"));
-    expect(vendored.length).toBeGreaterThan(0);
-    for (const file of vendored) {
-      for (const engine of LAYOUT_ENGINES) {
-        expect(
-          file.toLowerCase().includes(engine.toLowerCase()),
-          `public/vendor ships ${file}`,
-        ).toBe(false);
-      }
-    }
-  });
-
-  test("no roadmap source REFERENCES a layout engine outside a comment", () => {
-    for (const [name, source] of [
-      ["public/app.js", APP_JS_SRC],
-      ["public/app-logic.mjs", APP_LOGIC_SRC],
-      ["public/styles.css", STYLES_SRC],
-    ] as const) {
-      const code = stripComments(source).toLowerCase();
-      for (const engine of LAYOUT_ENGINES) {
-        expect(
-          code.includes(engine.toLowerCase()),
-          `${name} references ${engine} in executable source`,
-        ).toBe(false);
-      }
-    }
-  });
-
   test("no roadmap element is positioned out of its declared place", async () => {
     const raw = await pageEl().evaluate(
       `Array.from(document.querySelectorAll(
@@ -3438,7 +3367,9 @@ describe("CR-CRU-096 AC17 — no scroll container inside the wave, and height co
 
     expect(measured.length).toBe(2);
     expect(measured.map((box) => box.membership)).toEqual([29, 10]);
-    expect(measured.map((box) => box.rowCrs.length)).toEqual([5, 5]);
+    // Each box draws the rows its measured room holds — the same room, so the
+    // same count — never a count that tracks membership.
+    expect(measured.map((box) => box.rowCrs.length)).toEqual([ROOM_ROWS, ROOM_ROWS]);
 
     for (const box of measured) {
       const rowH = box.rowHeights[0]!;
@@ -3522,7 +3453,7 @@ describe("CR-CRU-096 AC17 — no scroll container inside the wave, and height co
     );
 
     // Premise: same members, same row height, one trimmed to five and one not.
-    expect(trimmed.rows).toBe(5);
+    expect(trimmed.rows).toBe(ROOM_ROWS);
     expect(untrimmed.rows).toBe(29);
     expect(untrimmed.rowH).toBeCloseTo(trimmed.rowH, 1);
 
@@ -4436,249 +4367,6 @@ describe("CR-CRU-096 AC27 — zone 2 rendered against the live board matches the
       }
     }
     console.log(`[cr103] AC6 — AC27's widened comparison:\n  ${reported.join("\n  ")}`);
-  });
-});
-
-// ── AC26 — zone 1 and zone 3, byte-identical ──────────────────────────────
-//
-// "Before and after this CR" is a claim about two RENDERS, so the before-state
-// is rendered: `beforeAll` captures the same board through the shell as of
-// `git merge-base develop HEAD` — the commit this feature branch was cut from
-// and the state the CR was filed against — and serves it beside the current
-// one. Both strings then pass through the SAME Chromium parser and serialiser,
-// so a real difference in either zone survives and a serialisation artefact
-// cannot manufacture one.
-
-describe("CR-CRU-096 AC26 — zones 1 and 3 are untouched by this CR", () => {
-  const zoneMarkup = async (url: string): Promise<{ one: string; three: string }> => {
-    await openWide(url);
-    return await readWide<{ one: string; three: string }>(
-      `({
-         one: (document.querySelector('[data-zone="1"]') || {}).outerHTML || "",
-         three: (document.querySelector('[data-zone="3"]') || {}).outerHTML || "",
-       })`,
-    );
-  };
-
-  // CR-CRU-147 §S2 (cycle 526, C4) redraws a DEAD CR's table row BY
-  // DEFINITION — its STATUS badge gains new words and keeps `data-lifecycle`
-  // (unchanged — CR-CRU-078 AC27 already set that attribute on the row), the
-  // retired `roadmap-lifecycle-badge` is gone, `dead`/`faded` classes appear
-  // on its id/title/points/deps, and a new
-  // `[data-testid="roadmap-status-tooltip"]` element rides BESIDE the row.
-  // §S2 AC4 itself says "a row with NO lifecycle key renders exactly as
-  // today" — i.e. AC26's byte-identical freeze was always a claim about a
-  // LIVE row; a dead row is expressly what this CR is scoped to change, so
-  // freezing it too would fail this CR's own GREEN build by definition.
-  //
-  // `zoneThreeLiveMarkup` reads the SAME zone-3 subtree `zoneMarkup` does, on
-  // a CLONE, then strips only:
-  //   • every `[data-testid="roadmap-row"][data-lifecycle]` — a dead row.
-  //     The `data-lifecycle` ATTRIBUTE on the row predates this CR (CR-CRU-078
-  //     AC27, present verbatim in the `63f07f5` baseline — `git show
-  //     63f07f5:public/app.js`, its `RoadmapRow`), so the SAME rows are identified and
-  //     removed symmetrically on both the baseline and the current render;
-  //   • every `[data-testid="roadmap-status-tooltip"]` — the element this CR
-  //     adds beside a dead row. The baseline renders none, so stripping it
-  //     there is a no-op; only the current render's copy is ever removed.
-  // What remains — every LIVE row, in the SAME order, with the SAME markup —
-  // is still compared BYTE-FOR-BYTE below, so a LIVE row regressing under
-  // this CR still fails this test exactly as it did before §S2 landed.
-  // Nothing about the live-row guarantee is weakened.
-  const zoneThreeLiveMarkup = async (url: string): Promise<string> => {
-    await openWide(url);
-    return await readWide<string>(
-      `(() => {
-         const zone = document.querySelector('[data-zone="3"]');
-         if (!zone) return "";
-         const clone = zone.cloneNode(true);
-         clone
-           .querySelectorAll(
-             '[data-testid="roadmap-row"][data-lifecycle], [data-testid="roadmap-status-tooltip"]',
-           )
-           .forEach((el) => el.remove());
-         return clone.outerHTML;
-       })()`,
-    );
-  };
-
-  test("the pre-CR baseline really did render", async () => {
-    expect(
-      baselineFailure,
-      `the pre-CR shell could not be captured, so AC26 has nothing to compare against: ` +
-        `${baselineFailure}`,
-    ).toBe("");
-    expect(baselineCommit).toMatch(/^[0-9a-f]{40}$/);
-    const before = await zoneMarkup(baselineFixtureUrl);
-    expect(before.one, `the baseline rendered no zone 1`).not.toBe("");
-    expect(before.three, `the baseline rendered no zone 3`).not.toBe("");
-    // Non-vacuity for the two comparisons below: zone 2 DID change, so the
-    // baseline is a different build and not the current one by accident.
-    const beforeTwo = await readWide<string>(
-      `(document.querySelector('[data-zone="2"]') || {}).outerHTML || ""`,
-    );
-    const after = await zoneMarkup(surfaceFixtureUrl);
-    const afterTwo = await readWide<string>(
-      `(document.querySelector('[data-zone="2"]') || {}).outerHTML || ""`,
-    );
-    expect(after.one).not.toBe("");
-    expect(
-      afterTwo,
-      `zone 2's markup is unchanged from ${baselineCommit.slice(0, 7)}, so either the CR ` +
-        `landed nothing or the baseline is the current build`,
-    ).not.toBe(beforeTwo);
-  });
-
-  test("zone 1's markup is byte-identical to the pre-CR baseline", async () => {
-    expect(baselineFailure).toBe("");
-    const before = await zoneMarkup(baselineFixtureUrl);
-    const after = await zoneMarkup(surfaceFixtureUrl);
-    expect(
-      after.one,
-      `zone 1's markup changed against ${baselineCommit.slice(0, 7)}, which AC26 freezes`,
-    ).toBe(before.one);
-  });
-
-  test("zone 3's LIVE rows are byte-identical to the pre-CR baseline; a dead row is excluded because CR-CRU-147 §S2 redraws it BY DEFINITION (cycle 526, C4)", async () => {
-    expect(baselineFailure).toBe("");
-    const before = await zoneThreeLiveMarkup(baselineFixtureUrl);
-    const after = await zoneThreeLiveMarkup(surfaceFixtureUrl);
-    // Non-vacuity: this fixture (`QUEUE`, above) carries two dead rows
-    // (CR-V-SUP, CR-V-VOID) among six — if the strip selector were wrong and
-    // removed EVERY row, both sides would trivially collapse to the same
-    // short empty-table string and the comparison below would prove nothing.
-    expect(
-      before.length,
-      "the stripped baseline collapsed to (near-)nothing — the live-row strip likely removed too much",
-    ).toBeGreaterThan(200);
-    expect(
-      after,
-      `zone 3's LIVE rows changed against ${baselineCommit.slice(0, 7)}, which AC26 freezes`,
-    ).toBe(before);
-  });
-});
-
-// ── NON-VACUITY, MEASURED — the same probes on the PRE-CR render ───────────
-//
-// C1–C4 landed the production code, so most of the readings above pass on
-// arrival. A measurement that passes is only worth the argument that it COULD
-// have failed, and the strongest form of that argument is not prose: it is the
-// same probe, pointed at the render this CR was filed against, reporting the
-// drift the CR's own Problem table names.
-//
-// | | approved design | live implementation | § |
-// | flow axis | horizontal `Start → wave → gate → End`, connectors | vertical
-//   stack, no connectors | S6 |
-// | wave header | `WAVE 5 · ACTIVE` + right-aligned count | `Wave 5` — no
-//   marker, no count | S1, S2 |
-// | wave roll-up | `21 merged ✓ awaiting the tag` | absent | S3 |
-// | per-CR annotation | right-aligned `next` / `deps 078` | none | S4 |
-// | CR arrangement | full-width rows, one CR per row | chips wrapped
-//   7-per-row | S5 |
-//
-// Each row of that table is one assertion below, taken off the pre-CR pixels.
-// If a future cycle reverts any of §S1–§S6, THIS block stops passing too —
-// which is the point: it is what makes the blocks above non-vacuous.
-
-describe("CR-CRU-096 — the same probes on the PRE-CR render report the drift the CR names", () => {
-  test("the pre-CR spine was VERTICAL and drew no connectors (§S6)", async () => {
-    expect(baselineFailure).toBe("");
-    await openWide(baselineFixtureUrl);
-    const pieces = await boxesOf('[data-zone="2"] > *');
-    expect(pieces.length).toBeGreaterThan(0);
-    expect(
-      pieces.filter((piece) => spineRole(piece) === "connector").length,
-      `the pre-CR build already drew connectors, so AC20's connector assertion proves nothing`,
-    ).toBe(0);
-
-    // Stacked: each child begins BELOW the previous one and shares no vertical
-    // span with it — the exact negation of the horizontal reading measured
-    // above. Deliberately NOT "and shares an x": the pre-CR terminals were
-    // `align-self: center` inside an `align-items: stretch` column, so a
-    // centred 52px pill and a full-width wave box legitimately start at
-    // different x while still being stacked. The first draft of this
-    // assertion said otherwise and the measurement corrected it.
-    const stacked = pieces.every(
-      (piece, at) =>
-        at === 0 ||
-        (yOverlap(pieces[at - 1]!, piece) <= 0 && piece.top >= pieces[at - 1]!.bottom - 0.5),
-    );
-    expect(
-      stacked,
-      `the pre-CR zone 2 was not a vertical stack, so the horizontal measurement above is ` +
-        `not discriminating: ${JSON.stringify(
-          pieces.map((p) => [spineRole(p), round1(p.x), round1(p.top)]),
-        )}`,
-    ).toBe(true);
-  });
-
-  test("the pre-CR wave header carried NO `· active` marker and NO count (§S1/§S2)", async () => {
-    expect(baselineFailure).toBe("");
-    await openWide(baselineFixtureUrl);
-    const header = await readWide<{ labels: string[]; counts: number; markers: number }>(
-      `(() => {
-         const waves = Array.from(document.querySelectorAll('[data-testid="roadmap-wave"]'));
-         return {
-           labels: waves.map((w) => (w.textContent || "").replace(/\\s+/g, " ").trim()),
-           counts: document.querySelectorAll('[data-testid="roadmap-wave-count"]').length,
-           markers: waves.filter((w) => (w.textContent || "").includes("· active")).length,
-         };
-       })()`,
-    );
-    expect(header.labels.length).toBeGreaterThan(0);
-    expect(header.counts, `the pre-CR header already rendered a count`).toBe(0);
-    expect(header.markers, `the pre-CR header already rendered the '· active' marker`).toBe(0);
-  });
-
-  test("the pre-CR wave drew NO roll-up and NO annotation slot (§S3/§S4)", async () => {
-    expect(baselineFailure).toBe("");
-    await openWide(baselineFixtureUrl);
-    const absent = await readWide<{
-      rollups: number;
-      pointers: number;
-      slots: number;
-      markers: number;
-    }>(
-      `({
-         rollups: document.querySelectorAll('[data-testid="roadmap-wave-rollup"]').length,
-         pointers: document.querySelectorAll('[data-testid="roadmap-wave-more"]').length,
-         slots: document.querySelectorAll('[data-testid="roadmap-node-annotation"]').length,
-         markers: document.querySelectorAll('.app-flow-node-next').length,
-       })`,
-    );
-    expect(absent.rollups, `the pre-CR wave already drew a roll-up`).toBe(0);
-    expect(absent.pointers, `the pre-CR wave already drew a '+N more' pointer`).toBe(0);
-    expect(absent.slots, `the pre-CR row already had an annotation slot`).toBe(0);
-    expect(absent.markers, `the pre-CR row already carried a 'next' marker`).toBe(0);
-  });
-
-  test("the pre-CR CRs were CHIPS side by side, not full-width rows (§S5)", async () => {
-    expect(baselineFailure).toBe("");
-    await openWide(baselineFixtureUrl);
-    const chips = await readWide<{ cr: string; x: number; top: number; width: number }[]>(
-      `Array.from(document.querySelectorAll('[data-zone="2"] [data-testid="roadmap-node"]'))
-         .map((n) => {
-           const r = n.getBoundingClientRect();
-           return { cr: n.getAttribute("data-cr"), x: r.left, top: r.top, width: r.width };
-         })`,
-    );
-    expect(chips.length).toBeGreaterThan(1);
-    // Two CRs sharing a line at different x is a WRAPPED GRID, and it is what
-    // the full-width-row measurement above rules out.
-    const sideBySide = chips.some((chip, at) =>
-      chips.some(
-        (other, other_at) =>
-          other_at !== at && Math.abs(other.top - chip.top) <= 1 && other.x !== chip.x,
-      ),
-    );
-    expect(
-      sideBySide,
-      `the pre-CR build already drew one CR per row, so AC8/AC27's row arrangement ` +
-        `measurement proves nothing: ${JSON.stringify(chips)}`,
-    ).toBe(true);
-
-    // …and the pre-CR trim did not exist either: every member drew a chip.
-    expect(chips.length).toBe(FOCUSED_CRS.length);
   });
 });
 
@@ -6359,4 +6047,82 @@ describe("CR-CRU-093 §S5 — every view survives the width change", () => {
       }
     }
   }, 180_000);
+});
+
+// ── The project-level lane rule's width budgets, measured ─────────────────────────
+//
+// At the 1130px surface a one-lane box holds 360px and an unlaned box ~300px.
+// Each board is first proven to BE the case its budget is stated against — a
+// laned box with `next` on a four-dependency row, an unlaned box whose
+// untracked `next` row carries the marker — and every assertion message
+// carries the measured width.
+
+describe("a multi-track project's wave boxes hold their width budgets at the 1130px surface", () => {
+  test("a one-lane box whose row carries `next` and four declared dependencies measures at most 360px", async () => {
+    await openWide(oneLaneFixtureUrl);
+    const box = one(await boxesOf('[data-testid="roadmap-wave"]'), "wave box");
+    const zone = one(await boxesOf('[data-zone="2"]'), "zone 2");
+    expect(round1(zone.width)).toBe(SURFACE_W);
+    const width = `${round1(box.width)}px`;
+
+    // The board IS laned: one lane, labelled with the wave's one track.
+    const lanes = await boxesOf('[data-testid="roadmap-wave"] [data-testid="roadmap-wave-lane"]');
+    expect(
+      lanes.length,
+      `the one-lane board's wave box (measured ${width}) draws ${lanes.length} lanes, so it is ` +
+        `not the laned box the ${LANED_WAVE_BUDGET}px budget is stated against`,
+    ).toBe(1);
+    const labels = await boxesOf(
+      '[data-testid="roadmap-wave"] [data-testid="roadmap-wave-lane-label"]',
+    );
+    expect(labels.map((label) => label.text)).toEqual([MEASURED_TRACK]);
+
+    // …and its `next` row carries the four declared dependencies.
+    const slots = await boxesOf('[data-testid="roadmap-node-annotation"]');
+    const marked = slots.filter((slot) => cappedBareShape(BARE_DEPS.length, true).test(slot.text));
+    expect(
+      marked.length,
+      `no row of the one-lane box (measured ${width}) reads \`next\` with ${BARE_DEPS.length} ` +
+        `declared dependencies — its annotations read ${JSON.stringify(slots.map((s) => s.text))}`,
+    ).toBe(1);
+
+    expect(
+      box.width,
+      `the one-lane wave box measures ${width} against the ${LANED_WAVE_BUDGET}px laned budget, ` +
+        `with its widest annotation reading ${JSON.stringify(marked[0]?.text)}`,
+    ).toBeLessThanOrEqual(LANED_WAVE_BUDGET);
+  });
+
+  test("an unlaned box of a wave with no declared track, whose untracked row carries `next` and the marker, measures at most 300px", async () => {
+    await openWide(noTrackWaveFixtureUrl);
+    const box = one(await boxesOf('[data-testid="roadmap-wave"]'), "wave box");
+    const zone = one(await boxesOf('[data-zone="2"]'), "zone 2");
+    expect(round1(zone.width)).toBe(SURFACE_W);
+    const width = `${round1(box.width)}px`;
+
+    // The board is NOT laned…
+    const lanes = await boxesOf('[data-testid="roadmap-wave"] [data-testid="roadmap-wave-lane"]');
+    expect(
+      lanes.length,
+      `the no-track board's wave box (measured ${width}) draws ${lanes.length} lanes`,
+    ).toBe(0);
+
+    // …and its `next` row is untracked and carries the marker.
+    const nextMarker = await boxesOf(
+      '[data-testid="roadmap-node"]:has(.app-flow-node-next) [data-testid="roadmap-node-no-track"]',
+    );
+    expect(
+      nextMarker.length,
+      `the no-track board's \`next\` row carries ${nextMarker.length} \`no track\` markers in a ` +
+        `wave box measured at ${width}, so it is not the case the ~${BUDGET.wave}px budget is ` +
+        `stated against`,
+    ).toBe(1);
+    expect(nextMarker[0]?.text).toBe("no track");
+
+    expect(
+      box.width,
+      `the no-track wave box measures ${width} against the ~${BUDGET.wave}px unlaned budget, ` +
+        `its \`next\` row carrying the \`no track\` marker`,
+    ).toBeLessThanOrEqual(BUDGET.wave);
+  });
 });

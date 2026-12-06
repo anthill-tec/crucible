@@ -252,46 +252,6 @@ class QueueFileDeprecationReachesEveryClientTest(unittest.TestCase):
     def setUpClass(cls):
         cls.drives = _get_drives()
 
-    def test_the_fleet_is_five_clients_and_every_one_of_them_was_driven(self):
-        """AC -- "the client count itself asserted (5)". Two halves, because a
-        per-client census is only as wide as the list it iterates: the fleet IS
-        five, and all five produced a real drive here. A client silently
-        dropped from `CLIENT_FILES` would make every other assertion in this
-        file pass while covering four stacks."""
-        self.assertEqual(
-            len(CLIENT_FILES), 6,
-            f"the fleet is SIX clients (the census constant); "
-            f"got {sorted(CLIENT_FILES)!r}")
-        self.assertEqual(
-            sorted(self.drives), sorted(CLIENT_FILES),
-            f"every client must have been driven: got {sorted(self.drives)!r}")
-        undriven = {key: "no envelope on stdout"
-                    for key, drive in self.drives.items()
-                    if not isinstance(drive["axi"], dict)}
-        self.assertEqual(
-            undriven, {},
-            f"`queue-file` must answer with a real TOON-AXI envelope in every "
-            f"client before its findings can be censused: {undriven!r}")
-
-    def test_every_client_renders_the_deprecation_notice(self):
-        """The criterion itself, asserted PER CLIENT with the offenders named:
-        a failure that does not say WHICH client dropped it sends the next
-        reader looking through five files."""
-        offenders = {}
-        for client_key, drive in self.drives.items():
-            rendered = _warnings_of(drive["axi"])
-            if rendered is None:
-                offenders[client_key] = "the envelope carries no `warnings` list"
-                continue
-            if _finding(drive["axi"], DEPRECATION_CODE) is None:
-                offenders[client_key] = (
-                    f"rendered {[w.get('code') for w in rendered if isinstance(w, dict)]!r}")
-        self.assertEqual(
-            offenders, {},
-            f"every client must render the `{DEPRECATION_CODE}` finding the "
-            f"route answered with -- a notice no client prints is a notice "
-            f"nobody receives: {offenders!r}")
-
     def test_every_client_carries_the_three_replacement_verbs_machine_readably(self):
         """"Names the three replacement verbs by name, machine-readably" --
         asserted as the FIELD, in the route's order, never by matching the

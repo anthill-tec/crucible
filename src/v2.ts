@@ -10,12 +10,13 @@ import { parseNextestList } from "./codecs/nextest.ts";
 import type { CompileReport } from "./codecs/compile.ts";
 import { resolveLimit } from "./limits.ts";
 import { burndown, forecast, planChanges, seededRandom, velocity } from "./analytics.ts";
-import { resolveNext } from "./next.ts";
+import { IN_FLIGHT, resolveNext } from "./next.ts";
 import {
   authHints,
   hints,
   cycleHints,
   identityHints,
+  laneHints,
   milestoneHints,
   planChangeHints,
   projectDeleteHints,
@@ -65,7 +66,9 @@ import type {
   GateDecisionAction,
   GateMilestoneFields,
   GateScope,
+  GateScopeSelection,
   GateSuiteEntry,
+  LeakRecord,
   LivenessConfig,
   PackageRef,
   Plan,
@@ -126,8 +129,12 @@ interface V2Body {
   context?: unknown;
   // the exit code of the runner that produced a run ingest
   runnerExit?: unknown;
+  // outbound connection leaks caught by a hermetic run's tripwire
+  leaks?: unknown;
   // the linter a compile post names, which makes it a lint record
   lint?: unknown;
+  // the project-relative path a compile post's report was checked from
+  source?: unknown;
   // CR-CRU-011 §S0 — cycle-plan routes
   cr?: unknown;
   // CR-CRU-021 §S6.11 — optional CR title captured at plan filing
@@ -165,6 +172,8 @@ interface V2Body {
   failingTests?: unknown;
   scope?: unknown;
   suites?: unknown;
+  scopeSelection?: unknown;
+  wouldScope?: unknown;
   acceptedFailingGateReason?: unknown;
   // CR-CRU-008 §S4 — silent unregister + guarded run deletion
   silent?: unknown;
@@ -228,7 +237,7 @@ function json(body: unknown, status = 200): Response {
  * all 16 call sites for no behavioural gain, and it is precisely this
  * signature's sameness that makes "no payload moved" trivially checkable.
  */
-function reply(req: Request, url: URL, payload: Record<string, unknown>, status = 200): Response {
+function reply(_req: Request, _url: URL, payload: Record<string, unknown>, status = 200): Response {
   return json(payload, status);
 }
 
@@ -1080,6 +1089,93 @@ function fileRunnerExit(run: RunSchema, runnerExit: unknown): RunSchema {
   };
 }
 
+const OPTIONAL_LEAK_FIELDS = ["test", "pid", "cmd", "request"] as const;
+
+function parseLeakItem(item: unknown, index: number): { leak?: LeakRecord; error?: string } {
+  if (typeof item !== "object" || item === null || Array.isArray(item)) {
+    return { error: `leaks[${index}] must be an object — run NOT stored` };
+  }
+  const rec = item as Record<string, unknown>;
+  if (typeof rec.endpoint !== "string" || rec.endpoint.trim().length === 0) {
+    return { error: `leaks[${index}].endpoint must be a non-empty string — run NOT stored` };
+  }
+  if (
+    typeof rec.port !== "number" ||
+    !Number.isInteger(rec.port) ||
+    rec.port < 1 ||
+    rec.port > 65535
+  ) {
+    return { error: `leaks[${index}].port must be an integer in 1..65535 — run NOT stored` };
+  }
+  const leak: LeakRecord = { endpoint: rec.endpoint, port: rec.port };
+  for (const field of OPTIONAL_LEAK_FIELDS) {
+    const value = rec[field];
+    if (value !== undefined) {
+      if (typeof value !== "string") {
+        return { error: `leaks[${index}].${field} must be a string — run NOT stored` };
+      }
+      leak[field] = value;
+    }
+  }
+  return { leak };
+}
+
+/**
+ * Validate optional `leaks` on a run ingest before any store write.
+ * Absent or empty `leaks` returns `{}`; a malformed payload returns a 400
+ * naming `leaks` and `run NOT stored`.
+ */
+function parseLeaks(body: V2Body): { leaks?: LeakRecord[]; fail?: Response } {
+  const raw = body.leaks;
+  if (raw === undefined) return {};
+  if (!Array.isArray(raw)) {
+    return { fail: fail(400, "leaks must be an array of { endpoint, port, ... } — run NOT stored") };
+  }
+  if (raw.length === 0) return {};
+  const leaks: LeakRecord[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const parsed = parseLeakItem(raw[i], i);
+    if (parsed.error !== undefined) return { fail: fail(400, parsed.error) };
+    leaks.push(parsed.leak!);
+  }
+  return { leaks };
+}
+
+/**
+ * When a hermetic run recorded tripwire leaks, append one failing `tripwire`
+ * suite holding one failing case per leak and increment total/failed counts.
+ * Applied before `fileRunnerExit` so a tripwire hit turns the run red first
+ * without triggering a redundant `runner` suite on a non-zero exit.
+ */
+function fileTripwireLeaks(run: RunSchema, leaks: LeakRecord[] | undefined): RunSchema {
+  if (!leaks || leaks.length === 0) return run;
+  const suite: SuiteNode = {
+    name: "tripwire",
+    status: "fail",
+    children: leaks.map((leak) => {
+      const parts = [`outbound connection to ${leak.endpoint}`];
+      if (leak.test) parts.push(`test: ${leak.test}`);
+      else if (leak.cmd) parts.push(`cmd: ${leak.cmd}`);
+      if (leak.request) parts.push(`request: ${leak.request}`);
+      return {
+        name: leak.test ? `${leak.endpoint} — ${leak.test}` : leak.endpoint,
+        status: "fail" as const,
+        duration_ms: 0,
+        failure: { message: parts.join(" · ") },
+      };
+    }),
+  };
+  return {
+    ...run,
+    summary: {
+      ...run.summary,
+      total: run.summary.total + leaks.length,
+      failed: run.summary.failed + leaks.length,
+    },
+    tree: [...run.tree, suite],
+  };
+}
+
 /**
  * CR-CRU-024 §S7 — validate a run ingest's `context.cycleId` against stored
  * plan state (Crucible is the source of truth, not the client). Returns:
@@ -1128,8 +1224,9 @@ function validateCycleRef(
  *    STAMP it into the stored context (the client sends no resolved cycle);
  *  - BOUND, explicit id equal to the binding → belt-and-braces, accepted;
  *  - BOUND, explicit id differing → 409 naming BOTH ids, nothing stored;
- *  - BOUND but the cycle is no longer active (done / plan closed) → 409,
- *    nothing stored — a stale binding never spills into a sibling cycle;
+ *  - BOUND by a binding that outlived its cycle (one that failed in an open
+ *    plan, or a row stored before the upgrade) → 409, nothing stored — a
+ *    stale binding never spills into a sibling cycle;
  *  - UNBOUND (or unknown poster) → behavior unchanged: §S7 explicit-context
  *    validation where the surface already ran it (`validateUnbound: true` —
  *    the run routes), verbatim pass-through otherwise (gates).
@@ -1380,6 +1477,7 @@ function runResponse(
           : summary,
       verdict: runVerdict(summary),
       ...attachEcho(event),
+      ...(event.leaks && event.leaks.length > 0 ? { leaks: event.leaks } : {}),
       ...(warnings !== undefined ? { warnings } : {}),
     },
     { help },
@@ -1760,6 +1858,8 @@ async function handleRuns(store: Store, req: Request): Promise<Response> {
   if (badStack !== null) return badStack;
   const badExit = refuseBadRunnerExit(body);
   if (badExit !== null) return badExit;
+  const parsedLeaks = parseLeaks(body);
+  if (parsedLeaks.fail !== undefined) return parsedLeaks.fail;
   const badStreamUse = refuseStreamCodecUse(codec, codecName, body);
   if (badStreamUse !== null) return badStreamUse;
 
@@ -1793,7 +1893,7 @@ async function handleRuns(store: Store, req: Request): Promise<Response> {
   if (close.fail !== undefined) return close.fail;
 
   const fileRun = (decoded: { run: RunSchema; warnings: IngestWarning[]; files: number }, incomplete?: string) => {
-    const run = fileRunnerExit(decoded.run, body.runnerExit);
+    const run = fileRunnerExit(fileTripwireLeaks(decoded.run, parsedLeaks.leaks), body.runnerExit);
     const event = store.recordTestEvent(pk.key, agentId, run, {
       codec: codecName,
       // The ingest's stack/tier when stated, else the start's.
@@ -1805,6 +1905,7 @@ async function handleRuns(store: Store, req: Request): Promise<Response> {
       ...(close.lifecycle !== undefined ? { lifecycle: close.lifecycle } : {}),
       ...(releaseRef.release !== undefined ? { release: releaseRef.release } : {}),
       ...(incomplete !== undefined ? { incomplete } : {}),
+      ...(parsedLeaks.leaks !== undefined ? { leaks: parsedLeaks.leaks } : {}),
     });
     // The run is settled by the event that closed it — recorded after the write,
     // so a failed ingest leaves the run OPEN (and sweepable) rather than lost.
@@ -1956,6 +2057,8 @@ async function handleRunsParsed(store: Store, req: Request): Promise<Response> {
   if (badStack !== null) return badStack;
   const badExit = refuseBadRunnerExit(body);
   if (badExit !== null) return badExit;
+  const parsedLeaks = parseLeaks(body);
+  if (parsedLeaks.fail !== undefined) return parsedLeaks.fail;
 
   if (typeof body.summary !== "object" || body.summary === null) {
     return fail(400, "summary is required");
@@ -1970,14 +2073,17 @@ async function handleRunsParsed(store: Store, req: Request): Promise<Response> {
 
   const hasCoverage = typeof body.coverage === "object" && body.coverage !== null;
   const run = fileRunnerExit(
-    {
-      summary: body.summary as RunSummary,
-      tree: body.tree as SuiteNode[],
-      // §S4 (CR-CRU-001) discard-on-fail is applied by the store; pass coverage through.
-      ...(hasCoverage ? { coverage: body.coverage as Coverage } : {}),
-      // CR-CRU-038 §S2b — run-level raw output; retained even on a failing ingest.
-      ...(typeof body.raw === "string" ? { raw: body.raw } : {}),
-    },
+    fileTripwireLeaks(
+      {
+        summary: body.summary as RunSummary,
+        tree: body.tree as SuiteNode[],
+        // Discard-on-fail is applied by the store; pass coverage through.
+        ...(hasCoverage ? { coverage: body.coverage as Coverage } : {}),
+        // Run-level raw output; retained even on a failing ingest.
+        ...(typeof body.raw === "string" ? { raw: body.raw } : {}),
+      },
+      parsedLeaks.leaks,
+    ),
     body.runnerExit,
   );
   const summary = run.summary;
@@ -2014,6 +2120,7 @@ async function handleRunsParsed(store: Store, req: Request): Promise<Response> {
     ...(attach.role !== undefined ? { role: attach.role } : {}),
     ...(close.lifecycle !== undefined ? { lifecycle: close.lifecycle } : {}),
     ...(releaseRef.release !== undefined ? { release: releaseRef.release } : {}),
+    ...(parsedLeaks.leaks !== undefined ? { leaks: parsedLeaks.leaks } : {}),
   });
   if (close.runId !== undefined && close.lifecycle !== undefined) {
     store.endRun(close.runId, event.id, close.lifecycle.startedAt + close.lifecycle.runtimeMs);
@@ -2059,8 +2166,16 @@ async function handleRunsCompile(store: Store, req: Request): Promise<Response> 
     return fail(400, "errors must be a non-empty string");
   }
 
+  // A post naming the checked file in `source` files its diagnostics under it;
+  // any other value than a non-empty string is refused before anything is stored.
+  const source = body.source;
+  if (source !== undefined && (typeof source !== "string" || source.length === 0)) {
+    return fail(400, "source must be a non-empty string when present — compile NOT stored");
+  }
+
   const format = typeof body.format === "string" ? body.format : undefined;
-  const report = fileLinterExit(parseCompile(body.errors, format, lintGuards(lintExit)), lintExit);
+  const guards = { ...lintGuards(lintExit), ...(source !== undefined ? { source } : {}) };
+  const report = fileLinterExit(parseCompile(body.errors, format, guards), lintExit);
   // CR-CRU-056 §S3b — ingest ONLY from a live registered caller (refused
   // BEFORE recordCompileEvent's touchAgent — no row created or resurrected).
   const caller = requireRegisteredCaller(store, pk.key, body);
@@ -2111,6 +2226,7 @@ async function handleRunsCompile(store: Store, req: Request): Promise<Response> 
       errors: report.errorCount,
       warnings: report.warningCount,
       verdict,
+      ...attachEcho(event),
     },
     // §S3 — panel-routing reminder after a compile ingest.
     // A lint record's reminder names the Lint group instead.
@@ -2384,12 +2500,121 @@ function countOf(value: unknown): number | undefined {
  * verdict, counts and failing tests. Health states this list, so a client can
  * tell a board that keeps them before it posts them.
  */
-export const GATE_MILESTONE_RECORD_FIELDS = ["scope", "suites"] as const;
+export const GATE_MILESTONE_RECORD_FIELDS = ["scope", "suites", "scopeSelection", "wouldScope"] as const;
 
-/** A gate's scope and suites, each present only when posted and well-formed. */
+/** A gate's scope, suites and scope selections, each present only when posted and well-formed. */
 interface GateScopeAndSuites {
   scope?: GateScope;
   suites?: GateSuiteEntry[];
+  scopeSelection?: GateScopeSelection;
+  wouldScope?: GateScopeSelection;
+}
+
+/** Whether a value is a list whose every member is a string. */
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((t: unknown) => typeof t === "string");
+}
+
+/**
+ * A gate's scope selection, keeping only its own keys, or the reason it is
+ * ill-formed: `scope` is `full` or `scoped`; `reason` is `full-glob`,
+ * `unmapped`, `all-ignored`, `no-narrowable-suite` or null; `base` a non-empty string;
+ * `changedPaths` a count; `suites` maps each suite to a list of strings;
+ * `full` and `unmapped` are lists of strings; `units`, `upstream` and
+ * `ranWhole` are optional (see `gateScopeGraphFacts`). Nothing is coerced or
+ * filtered: it reads back as posted.
+ */
+function gateScopeSelection(value: unknown, field: string): GateScopeSelection | string {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return `${field} must be an object {scope, reason, base, changedPaths, suites, full, unmapped}`;
+  }
+  const sel = value as Record<string, unknown>;
+  if (sel.scope !== "full" && sel.scope !== "scoped") return `${field}.scope must be "full" or "scoped"`;
+  if (
+    sel.reason !== null &&
+    sel.reason !== "full-glob" &&
+    sel.reason !== "unmapped" &&
+    sel.reason !== "all-ignored" &&
+    sel.reason !== "no-narrowable-suite"
+  ) {
+    return `${field}.reason must be "full-glob", "unmapped", "all-ignored", "no-narrowable-suite" or null`;
+  }
+  const base = nonEmptyString(sel.base);
+  if (base === undefined) return `${field}.base must be a non-empty string`;
+  const changedPaths = countOf(sel.changedPaths);
+  if (changedPaths === undefined) return `${field}.changedPaths must be a non-negative integer`;
+  const suites = sel.suites;
+  if (typeof suites !== "object" || suites === null || Array.isArray(suites)) {
+    return `${field}.suites must be a map of suite name to a list of globs`;
+  }
+  for (const [name, globs] of Object.entries(suites)) {
+    if (!isStringList(globs)) return `${field}.suites["${name}"] must be a list of strings`;
+  }
+  if (!isStringList(sel.full)) return `${field}.full must be a list of strings`;
+  if (!isStringList(sel.unmapped)) return `${field}.unmapped must be a list of strings`;
+  const derived = gateScopeGraphFacts(sel, field);
+  if (typeof derived === "string") return derived;
+  return {
+    scope: sel.scope,
+    reason: sel.reason,
+    base,
+    changedPaths,
+    suites: suites as Record<string, string[]>,
+    full: sel.full,
+    unmapped: sel.unmapped,
+    ...derived,
+  };
+}
+
+/**
+ * A map of each suite to a map of unit name to a list of strings (the changed
+ * paths that led to the unit), or the reason it is ill-formed, naming `at`.
+ */
+function gateScopeUnitMap(value: unknown, at: string): Record<string, Record<string, string[]>> | string {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return `${at} must be a map of suite name to a map of units`;
+  }
+  for (const [suite, byUnit] of Object.entries(value)) {
+    if (typeof byUnit !== "object" || byUnit === null || Array.isArray(byUnit)) {
+      return `${at}["${suite}"] must be a map of unit name to a list of paths`;
+    }
+    for (const [unit, paths] of Object.entries(byUnit)) {
+      if (!isStringList(paths)) return `${at}["${suite}"]["${unit}"] must be a list of strings`;
+    }
+  }
+  return value as Record<string, Record<string, string[]>>;
+}
+
+/**
+ * A scope selection's optional `units`, `upstream` and `ranWhole`, each
+ * present only when posted, or the reason one is ill-formed: `units` maps
+ * each suite to the units the change reaches, and `upstream` each suite to
+ * the units its build also ran because the reached ones depend on them, both
+ * as a `gateScopeUnitMap`; `ranWhole` maps each suite to a non-empty string
+ * (why it ran whole). A `null` for any is ill-formed, not absent.
+ */
+function gateScopeGraphFacts(
+  sel: Record<string, unknown>,
+  field: string,
+): Pick<GateScopeSelection, "units" | "upstream" | "ranWhole"> | string {
+  const out: Pick<GateScopeSelection, "units" | "upstream" | "ranWhole"> = {};
+  for (const key of ["units", "upstream"] as const) {
+    if (sel[key] === undefined) continue;
+    const map = gateScopeUnitMap(sel[key], `${field}.${key}`);
+    if (typeof map === "string") return map;
+    out[key] = map;
+  }
+  const ranWhole = sel.ranWhole;
+  if (ranWhole !== undefined) {
+    if (typeof ranWhole !== "object" || ranWhole === null || Array.isArray(ranWhole)) {
+      return `${field}.ranWhole must be a map of suite name to a reason`;
+    }
+    for (const [suite, why] of Object.entries(ranWhole)) {
+      if (nonEmptyString(why) === undefined) return `${field}.ranWhole["${suite}"] must be a non-empty string`;
+    }
+    out.ranWhole = ranWhole as Record<string, string>;
+  }
+  return out;
 }
 
 /** The non-empty strings of a list, or nothing when any member is not a string. */
@@ -2441,7 +2666,8 @@ function gateSuiteEntry(value: unknown, index: number): GateSuiteEntry | string 
  * A gate's `scope` and `suites`, or the reason either is ill-formed. Each is
  * optional, but a posted one is never coerced: `scope` is `full` or `scoped`,
  * and `suites` is a non-empty list of well-formed entries. A `null` for either
- * is ill-formed, not absent.
+ * is ill-formed, not absent. `scopeSelection` and `wouldScope` are held to
+ * the same rule.
  */
 function gateScopeAndSuites(body: V2Body): GateScopeAndSuites | string {
   const out: GateScopeAndSuites = {};
@@ -2460,6 +2686,12 @@ function gateScopeAndSuites(body: V2Body): GateScopeAndSuites | string {
       suites.push(entry);
     }
     out.suites = suites;
+  }
+  for (const field of ["scopeSelection", "wouldScope"] as const) {
+    if (body[field] === undefined) continue;
+    const selection = gateScopeSelection(body[field], field);
+    if (typeof selection === "string") return selection;
+    out[field] = selection;
   }
   return out;
 }
@@ -2488,6 +2720,8 @@ function gateMilestoneFields(body: V2Body, scoped: GateScopeAndSuites): GateMile
     ...(failed > 0 && failingTests !== undefined ? { failingTests } : {}),
     ...(scoped.scope !== undefined ? { scope: scoped.scope } : {}),
     ...(scoped.suites !== undefined ? { suites: scoped.suites } : {}),
+    ...(scoped.scopeSelection !== undefined ? { scopeSelection: scoped.scopeSelection } : {}),
+    ...(scoped.wouldScope !== undefined ? { wouldScope: scoped.wouldScope } : {}),
   };
 }
 
@@ -2772,9 +3006,28 @@ async function handlePlanFile(store: Store, key: string, req: Request): Promise<
       code: waveScope.code,
       help:
         waveScope.code === "already-active"
-          ? waveHints.alreadyActive(waveScope.waveRef, waveScope.crRef)
+          ? waveHints.alreadyActive(waveScope.waveRef, waveScope.crRef, store.isMultiTrack(pk.key))
           : waveHints.outOfOrder(waveScope.waveRef, waveScope.crRef),
     });
+  }
+  // One lane holds one open CR: after the wave scope (its answers keep their
+  // precedence) and before any write, so a refusal stores nothing — neither
+  // the plan nor a release's queue row. The requested cr's own open plan is
+  // not counted; `filePlan` answers a re-file.
+  const holder = store.openLaneHolder(pk.key, body.cr, track);
+  if (holder !== undefined) {
+    return fail(
+      409,
+      `${holder.cr} has an open plan (plan ${holder.planId}) on ${holder.lane === null ? "this plan's lane" : `lane ${holder.lane}`} — ` +
+        `one lane holds one open CR at a time`,
+      {
+        code: IN_FLIGHT,
+        openCr: holder.cr,
+        openPlanId: holder.planId,
+        lane: holder.lane,
+        help: laneHints.inFlight(holder.cr),
+      },
+    );
   }
   const planInput = {
     cr: body.cr,
@@ -3843,18 +4096,24 @@ function handleQueueGet(store: Store, key: string, req: Request, url: URL): Resp
  * validated like every other project read; the inputs are the two facts the
  * queue read publishes — `listQueue`'s entries in their published order and
  * `declaredTracks` over them — and the answer is `resolveNext`'s, verbatim.
+ * The `in-flight` holder is the plan guard's own: the open plan holding the
+ * lane asked about (`openLaneHolder`, by `planLane`), handed in. It is read
+ * only for a request `resolveNext` answers: the first resolve, without it,
+ * decides the multi-track refusal; a held lane is then resolved with it.
  * Derived and read-only: nothing is stored and nothing cached.
  */
 function handleNextGet(store: Store, key: string, req: Request, url: URL): Response {
   const missing = requireHeldProject(store, key);
   if (missing !== null) return missing;
   const entries = store.listQueue(key);
+  const tracks = declaredTracks(entries);
   const param = (name: string): string | undefined => url.searchParams.get(name) ?? undefined;
-  const result = resolveNext(entries, declaredTracks(entries), {
-    track: param("track"),
-    release: param("release"),
-    wave: param("wave"),
-  });
+  const scope = { track: param("track"), release: param("release"), wave: param("wave") };
+  let result = resolveNext(entries, tracks, scope);
+  if (result.ok) {
+    const holder = store.openLaneHolder(key, undefined, scope.track);
+    if (holder !== undefined) result = resolveNext(entries, tracks, { ...scope, holder });
+  }
   if (!result.ok) {
     return fail(
       400,
@@ -4066,8 +4325,7 @@ async function handleQueuePost(store: Store, key: string, req: Request): Promise
       // moved here because CR-CRU-078's e2e scenario declares through THIS
       // route). `release` and `track` are the values the membership gate
       // VETTED and returned; a property one literal deeper than these would
-      // store nothing under its name at all, which the AC11 half of
-      // tests/unit/queue-accepted-field-guard.test.ts now fires on.
+      // store nothing under its name at all.
       ...(release !== undefined ? { release } : {}),
       ...(track !== undefined ? { track } : {}),
       ...(lifecycle !== undefined ? { lifecycle } : {}),

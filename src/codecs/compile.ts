@@ -4,6 +4,12 @@
 // Never rejects: unrecognized input falls back to format "raw"; so does a gcc report
 // holding no error diagnostic, so a failed build is never shown as clean. A go report
 // holding no positioned diagnostic is one message-only error, for the same reason.
+// A skidl report (a SKiDL netlist script's stderr) reads its ERC ERROR / ERC WARNING lines,
+// decodes a crashed script's traceback as python does (beside those ERC lines), and is
+// never clean: with no error diagnostic it is one message-only error.
+// A kicad report (kicad-cli's `pcb drc` / `sch erc` JSON) is selected by its hint only and
+// is never clean: a failure text, a shape fault or a report with no error item each store
+// one message-only error.
 
 export interface CompileDiagnostic {
   file?: string;
@@ -42,6 +48,8 @@ const HINT_ALIASES: Record<string, string> = {
   clippy: "clippy",
   "go vet": "go",
   "clang-tidy": "gcc",
+  skidl: "skidl",
+  kicad: "kicad",
 };
 
 const RUSTC_HEAD = /^(error|warning)(?:\[(E\d+)\])?:\s*(.*)$/;
@@ -87,6 +95,17 @@ const GO_TOOL_LINE = /^go: /;
 const GO_TOO_MANY = "too many errors";
 // Lines that are never a go diagnostic: package headers, `go:` lines, the test compile's status lines.
 const GO_NOT_DIAGNOSTIC = /^(?:# |go: |(?:ok|\?|FAIL)(?:\s|$))/;
+// SKiDL's ERC lines; every other line (ERC INFO, the netlist's INFO / WARNING) is not a diagnostic.
+const SKIDL_ERC = /^ERC (ERROR|WARNING): (.*)$/;
+const SKIDL_ERC_INFO = /^ERC INFO:/;
+// A kicad report's item lists; each sheet of a schematic report holds its own `violations`.
+const KICAD_ARRAYS = ["violations", "unconnected_items", "schematic_parity"] as const;
+// wxWidgets' debug log line kicad-cli prints (`09:18:05 AM IST: Debug: …`).
+const WX_DEBUG = /^(?:\d{1,2}:\d{2}:\d{2}[^:]*: )?Debug: /;
+const KICAD_NO_ERROR = "kicad report holds no error item";
+const KICAD_NOT_IN_SHAPE = "kicad report is not in the expected shape";
+// The longest message a message-only compile error keeps.
+const COMPILE_MESSAGE_LIMIT = 1000;
 
 export function detectFormat(errors: string, hint?: string): string {
   if (hint !== undefined) {
@@ -335,6 +354,30 @@ function goMessageOnly(lines: string[]): CompileDiagnostic {
   return { message, level: "error" };
 }
 
+function parseSkidl(lines: string[]): CompileDiagnostic[] {
+  const diagnostics: CompileDiagnostic[] = [];
+  for (const line of lines) {
+    const match = line.match(SKIDL_ERC);
+    if (!match) continue;
+    diagnostics.push({ message: match[2] ?? "", level: match[1] === "ERROR" ? "error" : "warning" });
+  }
+  return diagnostics;
+}
+
+/**
+ * A skidl report with no error diagnostic: one error whose message is the report's
+ * ERC INFO lines, or its last non-blank line when it holds none.
+ */
+function skidlMessageOnly(lines: string[]): CompileDiagnostic {
+  const info = lines.filter((line) => SKIDL_ERC_INFO.test(line));
+  if (info.length > 0) return { message: info.join("\n"), level: "error" };
+  let message = "";
+  for (const line of lines) {
+    if (line.trim() !== "") message = line;
+  }
+  return { message, level: "error" };
+}
+
 /** Counts from conventional markers for unstructured ("raw") input. */
 function rawCounts(errors: string): { errorCount: number; warningCount: number } {
   return {
@@ -354,6 +397,95 @@ function rawReport(errors: string): CompileReport {
   };
 }
 
+type JsonRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is JsonRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A kicad item as a diagnostic; `undefined` for an excluded item, `null` for a shape fault. */
+function kicadItem(item: unknown, file: string | undefined, units: string): CompileDiagnostic | undefined | null {
+  if (!isRecord(item) || !Array.isArray(item.items)) return null;
+  const parts: string[] = [String(item.description)];
+  for (const sub of item.items) {
+    if (!isRecord(sub) || !isRecord(sub.pos)) return null;
+    parts.push(`${String(sub.description)} @ (${String(sub.pos.x)}, ${String(sub.pos.y)})${units}`);
+  }
+  let level: CompileDiagnostic["level"];
+  if (item.severity === "error") level = "error";
+  else if (item.severity === "warning") level = "warning";
+  else return undefined;
+  return {
+    ...(file !== undefined ? { file } : {}),
+    ...(typeof item.type === "string" ? { code: item.type } : {}),
+    message: parts.join("; "),
+    level,
+  };
+}
+
+/** A kicad item list's diagnostics, appended to `into`; `false` on a shape fault. */
+function kicadItems(
+  list: unknown,
+  file: string | undefined,
+  units: string,
+  into: CompileDiagnostic[],
+): boolean {
+  if (!Array.isArray(list)) return false;
+  for (const item of list) {
+    const diagnostic = kicadItem(item, file, units);
+    if (diagnostic === null) return false;
+    if (diagnostic !== undefined) into.push(diagnostic);
+  }
+  return true;
+}
+
+/** A parsed kicad report's diagnostics, in report order; `null` on any shape fault. */
+function kicadDiagnostics(report: unknown, source: string | undefined): CompileDiagnostic[] | null {
+  if (!isRecord(report)) return null;
+  if (![...KICAD_ARRAYS, "sheets"].some((key) => report[key] !== undefined)) return null;
+  const file = source ?? (typeof report.source === "string" ? report.source : undefined);
+  const units = typeof report.coordinate_units === "string" ? ` ${report.coordinate_units}` : "";
+  const diagnostics: CompileDiagnostic[] = [];
+  for (const key of KICAD_ARRAYS) {
+    if (report[key] !== undefined && !kicadItems(report[key], file, units, diagnostics)) return null;
+  }
+  if (report.sheets !== undefined) {
+    if (!Array.isArray(report.sheets)) return null;
+    for (const sheet of report.sheets) {
+      if (!isRecord(sheet)) return null;
+      // An item on a sheet other than the root is filed under the file, a colon and the sheet's path.
+      const path = typeof sheet.path === "string" && sheet.path !== "/" ? sheet.path : undefined;
+      const sheetFile = path !== undefined && file !== undefined ? `${file}:${path}` : file;
+      if (!kicadItems(sheet.violations, sheetFile, units, diagnostics)) return null;
+    }
+  }
+  return diagnostics;
+}
+
+/**
+ * A kicad-cli JSON report (`pcb drc` or `sch erc`). It is never clean: a text that
+ * is not JSON is one message-only error naming its first line that is not a wx
+ * Debug line, a shape fault is one message-only error saying so, and a report with
+ * no error diagnostic gains one message-only error saying that.
+ */
+function parseKicad(errors: string, source: string | undefined): CompileDiagnostic[] {
+  let report: unknown;
+  try {
+    report = JSON.parse(errors);
+  } catch {
+    // Not JSON: kicad-cli's own failure output, named by its first meaningful line.
+    const line = errors.split("\n").find((text) => text.trim() !== "" && !WX_DEBUG.test(text));
+    const message = line === undefined ? KICAD_NO_ERROR : line.trim().slice(0, COMPILE_MESSAGE_LIMIT);
+    return [{ message, level: "error" }];
+  }
+  const diagnostics = kicadDiagnostics(report, source);
+  if (diagnostics === null) return [{ message: KICAD_NOT_IN_SHAPE, level: "error" }];
+  if (!diagnostics.some((d) => d.level === "error")) {
+    diagnostics.push({ message: KICAD_NO_ERROR, level: "error" });
+  }
+  return diagnostics;
+}
+
 /**
  * Which decoders' "a failed build is never shown as clean" guards apply. Each
  * defaults to on; a caller that knows the run succeeded (a linter that exited
@@ -364,6 +496,8 @@ export interface CompileGuards {
   gccNoErrorToRaw?: boolean;
   /** go: a report with no positioned diagnostic becomes one message-only error. */
   goMessageOnly?: boolean;
+  /** kicad: the checked file's declared path, filed as each diagnostic's file. */
+  source?: string;
 }
 
 export function parseCompile(
@@ -408,6 +542,19 @@ export function parseCompile(
         if (guards.goMessageOnly !== false && diagnostics.length === 0) {
           diagnostics = [goMessageOnly(lines)];
         }
+        break;
+      case "skidl": {
+        // A crashed script's traceback decodes as python decodes it, kept beside the
+        // ERC findings printed before the crash.
+        diagnostics = [...parseSkidl(lines), ...parsePython(lines)];
+        // A skidl report is never shown as clean.
+        if (!diagnostics.some((d) => d.level === "error")) {
+          diagnostics.push(skidlMessageOnly(lines));
+        }
+        break;
+      }
+      case "kicad":
+        diagnostics = parseKicad(errors, guards.source);
         break;
       default:
         return rawReport(errors);

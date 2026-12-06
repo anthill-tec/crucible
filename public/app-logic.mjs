@@ -887,6 +887,38 @@ export function isTestRun(e) {
 }
 
 /**
+ * Folds consecutive repeated settled runs into chips `{ run, count }`, in
+ * input order (oldest first). Two consecutive runs repeat when they share an
+ * `agentId` and either neither is aborted and their `passed`, `failed` and
+ * `total` are all equal, or both are aborted (whatever their figures). A chip
+ * carries the LATEST run of its sequence (the object passed in) and the
+ * sequence's length. Pure: the input is never mutated; non-array input
+ * reads as no runs.
+ */
+export function foldRepeatedRuns(runs) {
+  if (!Array.isArray(runs)) return [];
+  const isAborted = (run) => run.status === "aborted";
+  const repeats = (previous, run) => {
+    if (previous.agentId !== run.agentId) return false;
+    if (isAborted(previous) || isAborted(run)) return isAborted(previous) && isAborted(run);
+    return (
+      previous.passed === run.passed && previous.failed === run.failed && previous.total === run.total
+    );
+  };
+  const chips = [];
+  for (const run of runs) {
+    const open = chips[chips.length - 1];
+    if (open !== undefined && repeats(open.run, run)) {
+      open.run = run;
+      open.count += 1;
+    } else {
+      chips.push({ run, count: 1 });
+    }
+  }
+  return chips;
+}
+
+/**
  * §S3 — the history lens tree (pure): Wave → [Track] → CR → Cycle.
  * Declared-plan first — where a plan exists the tree IS the plan; inferred
  * fallback (context.wave + agent stem + context.cycle) where none does;
@@ -1408,19 +1440,23 @@ const ROADMAP_BASE_COLUMNS = ["cr", "title", "deps", "status"];
  *
  * The decision is made from the ROWS, once, so the head and every cell cannot
  * disagree about which columns exist.
+ *
+ * `projectTracks` is the PROJECT's declared track list (`focusedReleaseView`'s
+ * `projectTracks`). In a multi-track project — more than one — the `track`
+ * column goes with the lanes: it shows when the rows declare ONE track or
+ * more, and a release whose rows declare none has no lanes, so it has no
+ * column either. Absent, or one track or none, the rows' own rule stands.
+ * `track` is always the last column.
  */
-export function roadmapTableColumns(entries) {
+export function roadmapTableColumns(entries, projectTracks) {
   const rows = Array.isArray(entries) ? entries : [];
   const columns = [...ROADMAP_BASE_COLUMNS];
   if (distinctLabels(rows, "wave").length > 1) columns.push("wave");
-  if (distinctLabels(rows, "track").length > 1) columns.push("track");
+  const rowTracks = distinctLabels(rows, "track").length;
+  const multiTrackProject = Array.isArray(projectTracks) && projectTracks.length > 1;
+  if (rowTracks > 1 || (multiTrackProject && rowTracks > 0)) columns.push("track");
   return columns;
 }
-
-/** CR-CRU-096 §S5.2 — how many SCHEDULED rows a wave box draws by default.
- *  The approved artifact's `div.crs` holds exactly five (`.lavish/
- *  crucible-workflow-flowchart.html` §1) out of its wave's seven scheduled. */
-const ROADMAP_WAVE_ROWS = 5;
 
 /**
  * §S1 AC5 — the browser's ONE dead-CR rule, a state-based mirror of
@@ -1629,6 +1665,7 @@ export function focusedReleaseView(gate, releases, entries) {
         mergedCount: 0,
         lanes: [],
         soloRows: [],
+        untrackedRows: [],
       };
       boxOf.set(wave, box);
       waves.push(box);
@@ -1654,6 +1691,17 @@ export function focusedReleaseView(gate, releases, entries) {
     if (wave !== null && entry?.status === "IN_PROGRESS") box.active = true;
   }
 
+  // The PROJECT's declared tracks, read over the WHOLE queue this view was
+  // handed — every release, status and lifecycle — through the same
+  // `distinctLabels` rule that mirrors `declaredTracks` (src/store.ts), the
+  // count `next` uses to ask for `--track`. A project declaring more than one
+  // is multi-track: every wave is laned by its own live members' tracks (one
+  // lane or more), and an untracked row is flagged, because in such a project
+  // it falls to Mainline. A project declaring one track or none keeps the
+  // per-wave rule and flags nothing (the implicit solo lane, DN §4).
+  const projectTracks = distinctLabels(rows, "track");
+  const multiTrack = projectTracks.length > 1;
+
   // CR-CRU-096 §S5.2/§S5.3 + AC11a — what each box DRAWS, decided beside the
   // membership it is a window on so the two cannot drift. `entries` stays the
   // WHOLE LIVE membership (a dead member that is not running was never
@@ -1676,29 +1724,23 @@ export function focusedReleaseView(gate, releases, entries) {
   // group (and AC9b's lifecycle badge there) only while it is `IN_PROGRESS`;
   // otherwise it never entered `entries` (§S1 AC3, above).
   //
-  // AC11a — a running CR outside the top five EXTENDS the list; it never
-  // displaces a scheduled row. So the rows are re-projected by ONE filter over
-  // `entries`, which is the server's published order (`compareQueueOrder`,
-  // CR-CRU-095 §S1) consumed verbatim: no sort, no `seq` read, nothing that
-  // could answer a different order than the payload's own (CR-CRU-091 AC18).
-  //
-  // `hiddenCount` is `actionable total − actionable rows shown`, never
-  // membership − shown: the latter would count the merged members twice, once
-  // in the roll-up and once in the remainder.
+  // A wave box publishes its UNBUDGETED drawn order: every running and every
+  // actionable member, re-projected by ONE filter over `entries`, which is the
+  // server's published order (`compareQueueOrder`) consumed verbatim: no
+  // sort, no `seq` read, nothing that could answer a different order than the
+  // payload's own. How many of them the box
+  // draws is its measured room's answer, not this view's: the renderer deals
+  // them with `dealWaveRows`, which also answers the `+N more` remainder, so
+  // the view's `hiddenCount` is `0` for every box.
   for (const box of waves) {
     if (box.wave === null) {
       box.rows = box.entries.slice();
-      box.hiddenCount = 0;
     } else {
-      const actionable = box.entries.filter(roadmapActionable);
-      const scheduled = actionable.slice(0, ROADMAP_WAVE_ROWS);
-      const drawn = new Set(scheduled);
-      for (const entry of box.entries) {
-        if (entry?.status === "IN_PROGRESS") drawn.add(entry);
-      }
-      box.rows = box.entries.filter((entry) => drawn.has(entry));
-      box.hiddenCount = actionable.length - scheduled.length;
+      box.rows = box.entries.filter(
+        (entry) => entry?.status === "IN_PROGRESS" || roadmapActionable(entry),
+      );
     }
+    box.hiddenCount = 0;
     // §S3/AC6 — the merged work the roll-up states: counted over the WHOLE
     // live membership, independently of the trim, so it is never the merged rows
     // shown (zero, by AC9) and never the project total.
@@ -1742,13 +1784,27 @@ export function focusedReleaseView(gate, releases, entries) {
     // nothing draws, so what it publishes is no lanes and `soloRows` entire —
     // the shape always describes what is actually drawn.
     const laneTracks = box.wave === null ? [] : distinctLabels(box.entries, "track");
-    const laned = laneTracks.length > 1 ? laneTracks : [];
+    //
+    // In a MULTI-TRACK project (`projectTracks` above) the chrome's floor
+    // drops to ONE track: a wave whose live members all sit on one track
+    // still draws that lane, so it never reads as Mainline's own work. A wave
+    // whose members declare no track still publishes no lanes.
+    const laneFloor = multiTrack ? 1 : 2;
+    const laned = laneTracks.length >= laneFloor ? laneTracks : [];
     const laneRows = new Map(laned.map((track) => [track, []]));
     box.soloRows = [];
     for (const entry of box.rows) {
       (laneRows.get(declaredLabel(entry, "track")) ?? box.soloRows).push(entry);
     }
     box.lanes = laned.map((track) => ({ track, rows: laneRows.get(track) }));
+    // The drawn rows that carry the `no track` marker: in a multi-track
+    // project, every drawn row declaring no track that is not merged, the
+    // loose group's included. A solo project flags none.
+    box.untrackedRows = multiTrack
+      ? box.rows.filter(
+          (entry) => declaredLabel(entry, "track") === undefined && !roadmapMerged(entry),
+        )
+      : [];
   }
 
   // CR-CRU-096 §S4/AC12b — `nextCr` is a VIEW-level fact, not a per-box one:
@@ -1797,6 +1853,158 @@ export function focusedReleaseView(gate, releases, entries) {
     packagesState:
       packages === undefined ? "absent" : packages.length === 0 ? "empty" : "listed",
     tracks: distinctLabels(members, "track"),
+    projectTracks,
+  };
+}
+
+/** The nine measured inputs a wave box's deal reads, all pixels. */
+const WAVE_DEAL_METRICS = [
+  "room",
+  "head",
+  "rowHeight",
+  "rowGap",
+  "laneChrome",
+  "laneDivider",
+  "laneGap",
+  "laneMinHeight",
+  "pointerHeight",
+];
+
+/** Whether every metric is a finite, non-negative number and the room and
+ *  the row are above zero. */
+function waveMetricsMeasured(metrics) {
+  const each = WAVE_DEAL_METRICS.every((key) => {
+    const value = metrics?.[key];
+    return typeof value === "number" && Number.isFinite(value) && value >= 0;
+  });
+  return each && metrics.room > 0 && metrics.rowHeight > 0;
+}
+
+/** `count` items of height `size` with a gap `gap` between each. */
+function stackHeight(count, size, gap) {
+  return count * size + Math.max(count - 1, 0) * gap;
+}
+
+/**
+ * A wave box's height under its measured `metrics`, every gap counted once
+ * where the layout draws it: `laneRows` the rows in each lane, in drawn
+ * order (`[]` for an unlaned box), `looseRows` the rows outside any lane.
+ *   a lane cell i of L   laneChrome + (i < L ? laneDivider : 0)
+ *                          + stack(n, rowHeight, rowGap)
+ *   the grid             Σ max(laneMinHeight, cell) + (L − 1)·laneGap
+ *   the body             its children — the grid (laned only), each loose
+ *                          row (rowHeight), the pointer (pointerHeight,
+ *                          always reserved) — plus a rowGap between each
+ *   the box              head + body
+ */
+function waveBoxHeight(metrics, laneRows, looseRows) {
+  const { head, rowHeight, rowGap, laneChrome, laneDivider, laneGap, laneMinHeight } = metrics;
+  const children = [];
+  if (laneRows.length > 0) {
+    const cells = laneRows.map((rows, index) => {
+      const divider = index < laneRows.length - 1 ? laneDivider : 0;
+      return Math.max(laneMinHeight, laneChrome + divider + stackHeight(rows, rowHeight, rowGap));
+    });
+    children.push(cells.reduce((sum, cell) => sum + cell, 0) + (cells.length - 1) * laneGap);
+  }
+  for (let row = 0; row < looseRows; row += 1) children.push(rowHeight);
+  children.push(metrics.pointerHeight);
+  return head + children.reduce((sum, child) => sum + child, 0) + (children.length - 1) * rowGap;
+}
+
+/** The untracked bucket's key: below every lane, never a declared track. */
+const WAVE_UNTRACKED = Symbol("untracked");
+
+/**
+ * A box's members sorted into its buckets — each lane's track in
+ * `laneTracks` order, then the untracked bucket — as the running members
+ * each bucket draws (`running`) and the scheduled members it queues
+ * (`queued`), both in published order. An unlaned box is the untracked bucket
+ * alone.
+ */
+function waveBuckets(entries, laneTracks) {
+  const keys = [...laneTracks, WAVE_UNTRACKED];
+  const buckets = new Map(keys.map((key) => [key, { running: [], queued: [] }]));
+  for (const entry of entries) {
+    const track = laneTracks.length > 0 ? declaredLabel(entry, "track") : undefined;
+    const bucket = buckets.get(laneTracks.includes(track) ? track : WAVE_UNTRACKED);
+    if (entry?.status === "IN_PROGRESS") bucket.running.push(entry);
+    else if (roadmapActionable(entry)) bucket.queued.push(entry);
+  }
+  return keys.map((key) => buckets.get(key));
+}
+
+/**
+ * The even deal — which of ONE wave box's members it draws within its
+ * measured room. Pure: the box (`entries` in the server's published order,
+ * `laneTracks` the box's lanes in drawn order, `[]` for an unlaned box) and
+ * the box's measured `metrics` (`room`, `head`, `rowHeight`, `rowGap`,
+ * `laneChrome`, `laneDivider`, `laneGap`, `laneMinHeight`, `pointerHeight`).
+ *
+ * UNMEASURED — any metric missing, not a finite number or negative, or a
+ * `room` or `rowHeight` that is not above zero — answers no row and no
+ * pointer: `{ rows: [], hiddenCount: 0, budget: 0 }`.
+ *
+ * The height is `waveBoxHeight`'s, with every drawn row (running and
+ * scheduled) counted. A box fits when its height ≤ room; the pointer's line
+ * is always reserved.
+ *
+ * A member's bucket is its lane when its declared track is one of
+ * `laneTracks`, else the untracked bucket; an unlaned box is one bucket.
+ * Every `IN_PROGRESS` member is drawn and uses room. The scheduled members
+ * are the actionable ones (`roadmapActionable`); a bucket holding one is
+ * served, and every served bucket draws its head even past the room. The
+ * deal then goes round-robin over the served buckets — lanes in
+ * `laneTracks` order, the untracked bucket last — and stops at the first
+ * row that would not fit. Merged and dead members are never drawn.
+ *
+ * `rows` is the drawn members in published order, `budget` the scheduled
+ * rows dealt and `hiddenCount` the scheduled members left undealt.
+ */
+export function dealWaveRows(box, metrics) {
+  if (!waveMetricsMeasured(metrics)) return { rows: [], hiddenCount: 0, budget: 0 };
+  const entries = Array.isArray(box?.entries) ? box.entries : [];
+  const laneTracks = Array.isArray(box?.laneTracks) ? box.laneTracks : [];
+  const buckets = waveBuckets(entries, laneTracks);
+  const lanes = buckets.slice(0, laneTracks.length);
+  const untracked = buckets[buckets.length - 1];
+
+  // Every running member is drawn; `dealt` counts each bucket's scheduled rows.
+  const drawn = new Set(buckets.flatMap((bucket) => bucket.running));
+  const dealt = new Map(buckets.map((bucket) => [bucket, 0]));
+  const rowsIn = (bucket) => bucket.running.length + dealt.get(bucket);
+  const height = () => waveBoxHeight(metrics, lanes.map(rowsIn), rowsIn(untracked));
+  const take = (bucket) => {
+    drawn.add(bucket.queued[dealt.get(bucket)]);
+    dealt.set(bucket, dealt.get(bucket) + 1);
+  };
+
+  // The floor: every served bucket draws its head of queue, room or not.
+  const served = buckets.filter((bucket) => bucket.queued.length > 0);
+  for (const bucket of served) take(bucket);
+
+  // Round-robin from round two, stopping at the first row that does not fit.
+  dealing: for (let round = 1; ; round += 1) {
+    let dealtThisRound = false;
+    for (const bucket of served) {
+      if (round >= bucket.queued.length) continue;
+      take(bucket);
+      if (height() > metrics.room) {
+        drawn.delete(bucket.queued[round]);
+        dealt.set(bucket, round);
+        break dealing;
+      }
+      dealtThisRound = true;
+    }
+    if (!dealtThisRound) break;
+  }
+
+  const budget = served.reduce((sum, bucket) => sum + dealt.get(bucket), 0);
+  const scheduledTotal = buckets.reduce((sum, bucket) => sum + bucket.queued.length, 0);
+  return {
+    rows: entries.filter((entry) => drawn.has(entry)),
+    hiddenCount: scheduledTotal - budget,
+    budget,
   };
 }
 
@@ -1839,6 +2047,7 @@ if (typeof window !== "undefined") {
     focusedReleaseView,
     compressWaveRuns,
     roadmapTableColumns,
+    dealWaveRows,
     briefCrTitle,
     lifecycleBadge,
     crStatusMark,
@@ -1853,6 +2062,7 @@ if (typeof window !== "undefined") {
     planCycleIndex,
     timelineRows,
     isTestRun,
+    foldRepeatedRuns,
     workflowLens,
     gateDecisionSummaryText,
     waveLatestSealedGate,
@@ -1867,5 +2077,15 @@ if (typeof window !== "undefined") {
     unfoldCoverageBucket,
     unfoldCoverageSubset,
     coverageHeatSlices,
+    // The shell's timer intervals (ms), built fresh on every evaluation so a
+    // mount can replace them without touching any exported constant.
+    intervals: {
+      pollMs: 5000,
+      cycleTickMs: 10_000,
+      runTickMs: 1000,
+      watchdogMs: 5000,
+      silenceMs: 20_000,
+      reconnectMs: 5000,
+    },
   };
 }

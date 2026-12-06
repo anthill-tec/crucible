@@ -11,6 +11,7 @@ module.
 """
 
 import argparse
+import http.server
 import importlib.util
 import json
 import os
@@ -20,6 +21,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from unittest import mock
 
@@ -28,18 +30,20 @@ from tests.client import (
     TEST_INSTALL_CLIENTS,
 )
 from tests.client.fake_nextest import private_fake_prelude
+from tests.client.kicad_cli_stub import ARDUINO_PCB_DRC as _KICAD_FAILING_PCB_CAPTURE
+from tests.client.skidl_erc_interpreter import ONE_ERROR as _SKIDL_ONE_ERROR_CAPTURE
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
 TOON_PATH = CLIENTS_DIR / "toon.py"
 
+#: Every client the fleet ships, discovered from `clients/*-crucible.py` and
+#: keyed by its stack (the name before `-crucible.py`): a new client script is
+#: measured by every suite that loops this without an edit here.
+_CLIENT_SUFFIX = "-crucible.py"
 CLIENT_FILES = {
-    "bun": CLIENTS_DIR / "bun-crucible.py",
-    "rust": CLIENTS_DIR / "rust-crucible.py",
-    "mvn": CLIENTS_DIR / "mvn-crucible.py",
-    "python": CLIENTS_DIR / "python-crucible.py",
-    "arduino": CLIENTS_DIR / "arduino-crucible.py",
-    "go": CLIENTS_DIR / "go-crucible.py",
+    path.name.removesuffix(_CLIENT_SUFFIX): path
+    for path in sorted(CLIENTS_DIR.glob(f"*{_CLIENT_SUFFIX}"))
 }
 
 # An unreachable local address (nothing listens on port 1 without root) --
@@ -357,6 +361,123 @@ def write_go_module(directory, module=GO_PROBE_MODULE):
         "func Test_alpha_behaviour_passes(t *testing.T) {}\n")
 
 
+# An eda project the census drives: one passing pytest test in `EDA_PROBE_DIR`
+# and `[eda] python` naming this suite's own interpreter, which has pytest, so
+# an eda run verb resolves its interpreter. It declares no eda entry, as the
+# other stacks' census projects declare no tier: a drive that needs one
+# declares it (`declare_eda_entries`, `seed_eda_run`).
+EDA_PROBE_DIR = "eda_probe"
+EDA_FRAMEWORK = "eda-pytest"
+EDA_TIERS = ("unit", "module", "integration", "e2e", "bdd")
+
+
+def _append_to_config(directory, text):
+    config = Path(directory) / "crucible.toml"
+    config.write_text(config.read_text(encoding="utf-8").rstrip("\n") + "\n\n" + text,
+                      encoding="utf-8")
+
+
+def write_eda_project(directory):
+    """Lay the eda probe down at `directory` and name the interpreter in the
+    `crucible.toml` already there."""
+    directory = Path(directory)
+    probe = directory / EDA_PROBE_DIR
+    probe.mkdir(parents=True, exist_ok=True)
+    (probe / "test_probe.py").write_text(
+        "def test_alpha_behaviour_passes():\n    assert 1 == 1\n")
+    _append_to_config(directory, f"[eda]\npython = {json.dumps(sys.executable)}\n")
+    return directory
+
+
+def declare_eda_entries(directory, keys):
+    """Declare one eda entry over the probe for each of `keys` (`<tier>` or
+    `<tier>/<label>`) in the project's `crucible.toml`."""
+    _append_to_config(directory, "".join(
+        f'[targets."{key}"]\nframework = "{EDA_FRAMEWORK}"\n'
+        f'paths = ["{EDA_PROBE_DIR}"]\n\n' for key in keys))
+
+
+#: The SKiDL script an eda `check` drive names in `[eda.skidl] scripts`, with
+#: `[eda.traits] netlist = "skidl"`, relative to the census project. Run by the project's interpreter, it writes a committed
+#: SKiDL capture holding one ERC error to stderr and exits 0, as SKiDL's
+#: `ERC()` does, so `check` fails on it and files it as a compile run.
+EDA_ERC_PROBE = "erc_probe/board.py"
+_EDA_ERC_PROBE_BODY = (
+    "import sys\n"
+    f"with open({str(_SKIDL_ONE_ERROR_CAPTURE)!r}, encoding='utf-8') as capture:\n"
+    "    sys.stderr.write(capture.read())\n")
+
+
+def declare_eda_skidl(directory):
+    """Write the ERC probe script, map the census project's netlist to SKiDL
+    and name the probe as its one `[eda.skidl]` script."""
+    directory = Path(directory)
+    script = directory / EDA_ERC_PROBE
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text(_EDA_ERC_PROBE_BODY, encoding="utf-8")
+    _append_to_config(directory, f'[eda.traits]\nnetlist = "skidl"\n\n'
+                                 f'[eda.skidl]\nscripts = ["{EDA_ERC_PROBE}"]\n')
+
+
+#: The KiCad board an eda `drc` drive names in `[eda.kicad] pcb`, with
+#: `[eda.traits] drc = "kicad"`, relative to the census project. The census's
+#: fake `kicad-cli` (`_FAKE_KICAD_CLI_BODY`) fails every board it is given, so
+#: `drc` fails on it and files it as a `kicad` compile run.
+EDA_KICAD_PROBE = "kicad_probe/board.kicad_pcb"
+
+
+def declare_eda_kicad(directory):
+    """Write the probe board, map the census project's drc to KiCad and name
+    the probe as its one `[eda.kicad]` board."""
+    directory = Path(directory)
+    board = directory / EDA_KICAD_PROBE
+    board.parent.mkdir(parents=True, exist_ok=True)
+    board.write_text('(kicad_pcb (version 20241229) (generator "pcbnew"))\n',
+                     encoding="utf-8")
+    _append_to_config(directory, f'[eda.traits]\ndrc = "kicad"\n\n'
+                                 f'[eda.kicad]\npcb = ["{EDA_KICAD_PROBE}"]\n')
+
+
+def seed_eda_run(directory, verb):
+    """What an eda run verb needs beyond the census project to run the probe:
+    an entry for a tier verb's tier, a `unit` entry for `regression` and the
+    gate (each runs every entry), for `test` the path it runs, for `check`
+    an `[eda.skidl]` script whose ERC finds an error, and for `drc` an
+    `[eda.kicad]` board the fake kicad-cli fails. Returns the extra argv."""
+    if verb == "test":
+        return ["--tests", EDA_PROBE_DIR]
+    if verb == "check":
+        declare_eda_skidl(directory)
+        return []
+    if verb == "drc":
+        declare_eda_kicad(directory)
+        return []
+    if verb in EDA_TIERS:
+        declare_eda_entries(directory, (verb,))
+    elif verb in ("regression", "pre-merge-gate"):
+        declare_eda_entries(directory, ("unit",))
+    return []
+
+
+# kicad-cli as an eda `drc` runs it (`kicad-cli pcb drc … -o <report> <pcb>`):
+# it writes the committed `Arduino_Mega` pcb drc capture (8 error unconnected
+# items) to the `-o` report and exits 5, as the real kicad-cli does under
+# `--exit-code-violations`, so every board it is given fails. Only a `drc` drive
+# runs it, and only on a project the `drc` seed declares.
+_FAKE_KICAD_CLI_BODY = f'''#!/usr/bin/env python3
+import sys
+
+argv = sys.argv[1:]
+if len(argv) >= 2 and "-o" in argv[:-1]:
+    with open({str(_KICAD_FAILING_PCB_CAPTURE)!r}, encoding="utf-8") as capture, \\
+            open(argv[argv.index("-o") + 1], "w", encoding="utf-8") as report:
+        report.write(capture.read())
+    sys.stderr.write("Found 0 violations\\nFound 8 unconnected items\\n")
+    sys.exit(5)
+sys.stderr.write("fake kicad-cli: unsupported invocation: " + repr(argv) + "\\n")
+sys.exit(1)
+'''
+
 _FAKE_TOOLS = {
     "go": _FAKE_GO_BODY,
     "cargo": _FAKE_CARGO_BODY,
@@ -366,6 +487,7 @@ _FAKE_TOOLS = {
     "arduino-cli": _FAKE_ARDUINO_CLI_BODY,
     "make": _FAKE_MAKE_BODY,
     "no-mistakes": _FAKE_NO_MISTAKES_BODY,
+    "kicad-cli": _FAKE_KICAD_CLI_BODY,
 }
 
 
@@ -460,6 +582,8 @@ def _make_project_dir(client_key):
         # nearest go.mod at or above it); its gate finds every go.mod under
         # the project dir. One module at the project dir serves both.
         write_go_module(d)
+    if client_key == "eda":
+        write_eda_project(d)
     return d
 
 
@@ -554,6 +678,20 @@ def _dummy_value_for(action):
 _BOOLEAN_ACTION_TYPES = (argparse._StoreTrueAction, argparse._StoreFalseAction)
 
 
+def _takes_placeholder_positional(action):
+    """True for a positional `build_argv` fills with a placeholder: every
+    positional but an `argparse.REMAINDER` passthrough, which stays empty."""
+    return not action.option_strings and action.nargs != argparse.REMAINDER
+
+
+def placeholder_positional_count(subparser):
+    """How many placeholder positionals `build_argv` appends at the END of
+    the argv it builds for `subparser` -- what a caller strips to keep only
+    the options."""
+    return sum(1 for action in subparser._actions
+               if _takes_placeholder_positional(action))
+
+
 def build_argv(verb_name, subparser, project_dir):
     """The closest-to-normal-operation argv for `verb_name`: every REQUIRED
     option filled (plus `--agent` even where the CLI itself does not
@@ -562,14 +700,22 @@ def build_argv(verb_name, subparser, project_dir):
     verb's OWN logic), `--project-dir` pointed at the fixture, and every
     positional in its declared order. Boolean flags are NEVER forced on --
     left at their argparse default, which is the normal/unadorned
-    invocation of the verb."""
+    invocation of the verb.
+
+    An `argparse.REMAINDER` positional (a passthrough such as `-- ARGS`) is
+    optional by construction and is left EMPTY: a placeholder in that slot is
+    an argument the verb never asked for, and a verb that rightly refuses it
+    as a usage error would be counted bare because of this builder, not
+    because of the verb."""
     argv = [verb_name]
     positionals = []
     for action in subparser._actions:
         if isinstance(action, argparse._HelpAction):
             continue
-        if not action.option_strings:
+        if _takes_placeholder_positional(action):
             positionals.append(_dummy_value_for(action))
+            continue
+        if not action.option_strings:
             continue
         if isinstance(action, _BOOLEAN_ACTION_TYPES):
             continue
@@ -692,8 +838,7 @@ def declare_and_require_board(project_dir, board, label="a client"):
             f"refusing to declare a board at {REPO_ROOT}: that file is the "
             f"OPERATOR's own connection, and a fixture that wrote it would "
             f"both destroy their setting and make every later drive in this "
-            f"checkout resolve a fixture's board "
-            f"(test_no_suite_resolves_the_checkout_configuration.py).")
+            f"checkout resolve a fixture's board.")
     declare_board(Path(project_dir) / "crucible.toml", board)
     resolves, reason = would_resolve(CLIENTS_DIR / "_crucible_axi.py",
                                      project_dir, board)
@@ -779,3 +924,66 @@ _QUEUE_TABLE_ROWS = (
     "| [QF-CENSUS-001](./QF-CENSUS-001.md) | first queued item | 5 | — |\n"
     "| [QF-CENSUS-002](./QF-CENSUS-002.md) | second queued item | 6 | 001 |\n"
 )
+
+
+class _QueueFileStubServer:
+    """A real HTTP server accepting the ONE full-replace POST `queue-file`
+    makes, recording every request with its method, path and decoded body —
+    so "the client sent the parsed queue to the queue endpoint" is measured
+    across a genuine socket from the genuine subprocess, not inferred from the
+    envelope the same client printed."""
+
+    def __init__(self):
+        self.requests = []
+        stub = self
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"
+
+            def _answer(self, status, body):
+                encoded = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(encoded)))
+                self.end_headers()
+                self.wfile.write(encoded)
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b""
+                try:
+                    body = json.loads(raw.decode() or "null")
+                except ValueError:
+                    body = None
+                stub.requests.append(("POST", self.path, body))
+                if self.path.endswith("/queue"):
+                    self._answer(200, {"ok": True, "unknownDependencies": []})
+                else:
+                    self._answer(404, {"ok": False,
+                                       "error": f"no stub for {self.path}"})
+
+            def do_GET(self):
+                stub.requests.append(("GET", self.path, None))
+                self._answer(404, {"ok": False,
+                                   "error": f"no stub for {self.path}"})
+
+            def log_message(self, *args):
+                pass
+
+        self._httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                                      _Handler)
+        self.base_url = f"http://127.0.0.1:{self._httpd.server_address[1]}"
+        self._thread = threading.Thread(target=self._httpd.serve_forever,
+                                        daemon=True)
+        self._thread.start()
+
+    def env(self):
+        """A blanked orchestrator env so an ambient session cannot colour the
+        `context` block. The BOARD travels as `drive_verb(..., board=…)`,
+        declared in the drive's own project file."""
+        return {"WORKFLOW_ROLE": "", "WORKFLOW_WAVE": ""}
+
+    def close(self):
+        self._httpd.shutdown()
+        self._httpd.server_close()
+        self._thread.join(timeout=5)

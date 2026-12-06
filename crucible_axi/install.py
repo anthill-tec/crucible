@@ -23,7 +23,7 @@ then runs that resolved ABSOLUTE Bun path, reported as the stage's `bun` output.
 
 CR-CRU-090 §S1 — the `[fleet]` stage lays the packaged client files down
 under `<target-dir>/clients/`, ordered strictly BEFORE `[manifest]`: the
-manifest publishes six paths anchored on that directory, so it must be written
+manifest publishes seven paths anchored on that directory, so it must be written
 only after they exist. Before this, nothing materialised the directory and
 every published path dangled.
 """
@@ -31,7 +31,10 @@ every published path dangled.
 # pi-lens-ignore: I001 — pi-lens lints with its own ruff configuration, which sets no target version, so ruff files `tomllib` as third-party whatever the declared floor
 from __future__ import annotations  # noqa: I001
 
+import base64
+import hashlib
 import inspect
+import io
 import json
 import os
 import shlex
@@ -39,6 +42,7 @@ import shutil
 import socket
 import subprocess
 import tomllib
+import zipfile
 from pathlib import Path
 
 from crucible_axi import manifest
@@ -48,7 +52,7 @@ from crucible_axi import manifest
 SERVER_STAGE_NAME = "server"
 
 # CR-CRU-090 §S1 -- `[fleet]` sits strictly BEFORE `[manifest]`: the manifest
-# publishes six paths anchored on `<target-dir>/clients/`, so it may only be
+# publishes seven paths anchored on `<target-dir>/clients/`, so it may only be
 # written once the files it names actually exist. Before this stage existed,
 # nothing materialised that directory and every published path dangled.
 # CR-CRU-070 §Design -- `[unit]` is LAST: it is the only stage that hands work
@@ -213,10 +217,10 @@ _NO_USER_BUS_REASON = (
 XDG_DATA_HOME_ENV_VAR = "XDG_DATA_HOME"
 _DEFAULT_DATA_HOME_SUFFIX = (".local", "share")
 STORE_DIR_NAME = "crucible"
-# The packaged fleet, exactly (CR-CRU-090 §S1). The six stack clients plus:
+# The packaged fleet, exactly. The seven stack clients plus:
 # `_crucible_axi.py` (the shared AXI envelope) and `toon.py` (the codec) —
-# which the six load BY FILE PATH from their OWN directory, so a clients-only
-# copy lays down six UNRUNNABLE clients — plus `STATUS-CONTRACT.md`, the path
+# which the seven load BY FILE PATH from their OWN directory, so a clients-only
+# copy lays down seven UNRUNNABLE clients — plus `STATUS-CONTRACT.md`, the path
 # `manifest.build_manifest` publishes as `status`.
 # CR-CRU-138 §S4 — and `crucible.toml`, the distribution's own limit
 # declarations, which belong to this list for exactly the reason `toon.py`
@@ -239,6 +243,7 @@ STORE_DIR_NAME = "crucible"
 # And `_crucible_project.py`, a project's own verbs' module, loaded the same way.
 # And `_crucible_lint.py`, the shared lint runner, loaded the same way.
 # And `_crucible_board.py`, the board a client posts to, loaded the same way.
+# And `_crucible_scope.py`, a gate's scope map, loaded the same way.
 # And `reporters/vitest-crucible.ts` and `reporters/playwright-crucible.ts`,
 # the shipped Vitest and Playwright reporters, in the `reporters/` subdirectory the bun client hands a runner as
 # `CRUCIBLE_REPORTERS`; a name may carry a `/`-separated subdirectory, which
@@ -253,12 +258,16 @@ FLEET_FILES = (
     "mvn-crucible.py",
     "arduino-crucible.py",
     "go-crucible.py",
+    "eda-crucible.py",
     "_crucible_axi.py",
     "_crucible_run.py",
     "_crucible_release.py",
     "_crucible_project.py",
     "_crucible_lint.py",
     "_crucible_board.py",
+    "_crucible_scope.py",
+    "_crucible_hermetic.py",
+    "_crucible_tripwire.py",
     "toon.py",
     "STATUS-CONTRACT.md",
     manifest.CONFIG_FILENAME,
@@ -1295,9 +1304,9 @@ def run_fleet_stage(target_dir: str, force: bool = False) -> dict:
 
     The copy is confined to `<target-dir>/clients/` (created when absent) and
     is byte-for-byte, MODE INCLUDED: each landed file carries its source's
-    permission bits, so the three executable clients arrive executable instead
-    of 0o644 under the operator's umask (which would make
-    `<target-dir>/clients/rust-crucible.py` unrunnable directly). Confinement
+    permission bits, so a landed file's mode is its source's mode rather
+    than whatever the operator's umask happens to leave. Every client is
+    packaged 0o644 and is run through an interpreter. Confinement
     is ENFORCED, not merely intended: a SYMLINK sitting at one of the packaged
     destination names is REPLACED by a regular file and never followed, because
     both the read-compare and the write traverse a link and would otherwise
@@ -1323,6 +1332,10 @@ def run_fleet_stage(target_dir: str, force: bool = False) -> dict:
     would pass. A destination symlink is always replaced, so the run that
     replaces one reports `converged: False` and the next run — comparing a
     regular file — converges normally.
+
+    The stage also builds the `crucible-gate` wheel from the packaged gate
+    source into `<target-dir>/wheels/`, beside `clients/` (see
+    `_lay_down_gate_wheel`); it joins the same convergence verdict.
     """
     source_dir = manifest.source_clients_dir()
     clients_dir = os.path.join(target_dir, FLEET_DIRNAME)
@@ -1355,13 +1368,137 @@ def run_fleet_stage(target_dir: str, force: bool = False) -> dict:
             continue
         Path(destination).write_bytes(fresh)
         # The mode is part of the payload: `write_bytes` creates with the
-        # process umask, which strips the executable bit three of the packaged
-        # carry at source. `copymode` also NORMALISES an existing
+        # process umask, which need not match the mode a packaged file
+        # carries at source. `copymode` also NORMALISES an existing
         # destination's mode to the source's, so a `--force` re-copy repairs a
         # mode that drifted out of band.
         shutil.copymode(source, destination)
         converged = False
+    if not _lay_down_gate_wheel(target_dir, force):
+        converged = False
     return {"path": clients_dir, "converged": converged}
+
+
+# The fixed archive attributes that make the gate wheel byte-reproducible: the
+# same source and version give the same bytes, whatever the source files'
+# timestamps, the clock or the umask.
+_WHEEL_DATE_TIME = (1980, 1, 1, 0, 0, 0)
+_WHEEL_FILE_MODE = 0o644
+_WHEEL_CREATE_SYSTEM_UNIX = 3
+
+
+def _gate_source_files(source_dir: str) -> tuple[str, str, str]:
+    """The packaged gate source's `pyproject.toml`, package module and
+    Perfboard Studio capture module, each checked to exist; a missing one
+    fails the stage, naming its absolute path."""
+    pyproject = os.path.join(source_dir, "pyproject.toml")
+    package = os.path.join(source_dir, "src", "crucible_gate")
+    module = os.path.join(package, "__init__.py")
+    perfboard = os.path.join(package, "perfboard.py")
+    for path in (pyproject, module, perfboard):
+        if not os.path.isfile(path):
+            raise FileNotFoundError(
+                f"packaged crucible-gate source missing: {os.path.abspath(path)}")
+    return pyproject, module, perfboard
+
+
+def _gate_project(pyproject: str) -> tuple[str, str]:
+    """The `name` and `requires-python` the gate `pyproject.toml` declares."""
+    with open(pyproject, "rb") as handle:
+        project = tomllib.load(handle).get("project", {})
+    name = project.get("name")
+    requires_python = project.get("requires-python")
+    if not isinstance(name, str) or not isinstance(requires_python, str):
+        raise ValueError(
+            f"packaged crucible-gate pyproject at {pyproject} declares no "
+            f"string `name` and `requires-python`")
+    if name.replace("-", "_") != manifest.GATE_WHEEL_DISTRIBUTION:
+        raise ValueError(
+            f"packaged crucible-gate pyproject at {pyproject} names "
+            f"{name!r}, not the gate package")
+    return name, requires_python
+
+
+def _record_digest(data: bytes) -> str:
+    """`sha256=<urlsafe base64, no padding>` of `data`, as RECORD states it."""
+    digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+    return "sha256=" + digest.decode("ascii")
+
+
+def build_gate_wheel(source_dir: str, version: str) -> bytes:
+    """The bytes of `crucible_gate-<version>-py3-none-any.whl`, built with
+    `zipfile` from the gate source in `source_dir`.
+
+    It holds the package module, the Perfboard Studio capture module and a
+    dist-info with `METADATA`, `WHEEL` and `RECORD`
+    (sha256 and size per file), in that fixed order, each with a fixed
+    timestamp and mode, so it is byte-reproducible.
+    """
+    pyproject, module, perfboard = _gate_source_files(source_dir)
+    name, requires_python = _gate_project(pyproject)
+    dist_info = f"{manifest.GATE_WHEEL_DISTRIBUTION}-{version}.dist-info"
+    metadata = ("Metadata-Version: 2.1\n"
+                f"Name: {name}\n"
+                f"Version: {version}\n"
+                f"Requires-Python: {requires_python}\n")
+    wheel = ("Wheel-Version: 1.0\n"
+             "Generator: crucible-axi\n"
+             "Root-Is-Purelib: true\n"
+             "Tag: py3-none-any\n")
+    members = [
+        ("crucible_gate/__init__.py", Path(module).read_bytes()),
+        ("crucible_gate/perfboard.py", Path(perfboard).read_bytes()),
+        (f"{dist_info}/METADATA", metadata.encode("utf-8")),
+        (f"{dist_info}/WHEEL", wheel.encode("utf-8")),
+    ]
+    record_name = f"{dist_info}/RECORD"
+    record = "".join(f"{path},{_record_digest(data)},{len(data)}\n"
+                     for path, data in members) + f"{record_name},,\n"
+    members.append((record_name, record.encode("utf-8")))
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for path, data in members:
+            info = zipfile.ZipInfo(path, date_time=_WHEEL_DATE_TIME)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = _WHEEL_CREATE_SYSTEM_UNIX
+            info.external_attr = (0o100000 | _WHEEL_FILE_MODE) << 16
+            archive.writestr(info, data)
+    return buffer.getvalue()
+
+
+def _lay_down_gate_wheel(target_dir: str, force: bool) -> bool:
+    """Write the gate wheel into `<target-dir>/wheels/`, keeping exactly one
+    `crucible_gate-*.whl` there. Returns True when nothing changed: the wheel
+    already held these bytes (left alone, so its mtime survives) and no other
+    gate wheel had to be removed. `force` rewrites it unconditionally.
+
+    Its version is the manifest's own, read from the one version source.
+    A symlink at the wheel's name is replaced, never followed.
+    """
+    version = manifest.package_version()
+    fresh = build_gate_wheel(manifest.source_gate_dir(), version)
+    destination = manifest.gate_wheel_path(target_dir, version)
+    wheels_dir = os.path.dirname(destination)
+    if os.path.islink(wheels_dir):
+        os.unlink(wheels_dir)
+    os.makedirs(wheels_dir, exist_ok=True)
+    unchanged = not force
+    prefix = f"{manifest.GATE_WHEEL_DISTRIBUTION}-"
+    for entry in sorted(os.listdir(wheels_dir)):
+        stale = os.path.join(wheels_dir, entry)
+        if (entry.startswith(prefix) and entry.endswith(".whl")
+                and stale != destination and not os.path.isdir(stale)):
+            os.remove(stale)
+            unchanged = False
+    if os.path.islink(destination):
+        os.unlink(destination)
+        unchanged = False
+    if (not force and os.path.isfile(destination)
+            and Path(destination).read_bytes() == fresh):
+        return unchanged
+    Path(destination).write_bytes(fresh)
+    os.chmod(destination, _WHEEL_FILE_MODE)
+    return False
 
 
 def _confined_parent_dirs(clients_dir: str, name: str) -> bool:

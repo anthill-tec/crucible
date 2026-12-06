@@ -65,7 +65,6 @@ const VAN_X_SRC = readFileSync(
   "utf8",
 );
 const APP_JS_SRC = readFileSync(path.join(REPO_ROOT, "public/app.js"), "utf8");
-const STYLES_SRC = readFileSync(path.join(REPO_ROOT, "public/styles.css"), "utf8");
 const APP_LOGIC_PATH = path.join(REPO_ROOT, "public/app-logic.mjs");
 
 // ── The pure boundary ──────────────────────────────────────────────────────
@@ -480,75 +479,10 @@ function oneMoreGateWouldBreach(): boolean {
   return (gateEls().length + 1) * pitch > trackWidth;
 }
 
-/** Collects EVERY styles.css rule body whose selector list carries `.<cls>` as
- *  a standalone class token — the tests/integration/pane-scroll-floor.test.ts technique,
- *  so GREEN is free to choose its selector shape. */
-function allRuleBodiesForClass(cls: string): string {
-  const escaped = cls.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const re = new RegExp(`([^{}]*(?:^|[\\s,>+~])\\.${escaped}(?![\\w-])[^{}]*)\\{([^}]*)\\}`, "gs");
-  const bodies: string[] = [];
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(STYLES_SRC)) !== null) bodies.push(m[2] ?? "");
-  return bodies.join("\n");
-}
-
-// ── §S2 — the PURE page computation ────────────────────────────────────────
-
-describe("CR-CRU-078 §S2 — the window holds WHOLE gates, measured, never a fraction", () => {
-  test("the window size is floor(available width / gate pitch) — a fractional remainder is never a gate", () => {
-    expect(Logic.stripWindowSize(800, 100)).toBe(8);
-    // 8.5 gates fit: the half is a REMAINDER, not a ninth gate.
-    expect(Logic.stripWindowSize(850, 100)).toBe(8);
-    expect(Logic.stripWindowSize(99, 100)).toBe(0);
-    expect(Logic.stripWindowSize(100, 100)).toBe(1);
-  });
-
-  test("an UNMEASURABLE strip yields no window rather than a fallback constant — the fallback IS the hardcoding §S2 forbids", () => {
-    expect(Logic.stripWindowSize(0, 100)).toBe(0);
-    expect(Logic.stripWindowSize(800, 0)).toBe(0);
-    expect(Logic.stripWindowSize(Number.NaN, 100)).toBe(0);
-    expect(Logic.stripWindowSize(800, Number.NaN)).toBe(0);
-    expect(Logic.stripWindowSize(undefined, undefined)).toBe(0);
-  });
-
-  test("the landing window CONTAINS the focused gate, and a click pages by a WHOLE window in both directions", () => {
-    const landing = Logic.releaseStripPage({ count: 20, size: 8, focusIndex: 19 });
-    expect(landing.offset).toBe(16);
-    expect(landing.size).toBe(4);
-    expect(landing.earlier).toBe(16);
-    expect(landing.later).toBe(0);
-
-    // One window earlier is exactly one window: 16 → 8.
-    const back = Logic.releaseStripPage({ count: 20, size: 8, focusIndex: 19, offset: 8 });
-    expect(back.offset).toBe(8);
-    expect(back.size).toBe(8);
-    expect(back.earlier).toBe(8);
-    expect(back.later).toBe(4);
-  });
-
-  test("a requested offset is snapped to the page grid and clamped to the ends — no window ever starts mid-gate or past the last page", () => {
-    expect(Logic.releaseStripPage({ count: 20, size: 8, offset: -40 }).offset).toBe(0);
-    expect(Logic.releaseStripPage({ count: 20, size: 8, offset: 999 }).offset).toBe(16);
-    // Snapped, not truncated: an off-grid 11 belongs to the window starting 8.
-    expect(Logic.releaseStripPage({ count: 20, size: 8, offset: 11 }).offset).toBe(8);
-  });
-
-  test("with everything fitting, both hidden counts are ZERO — which is what makes the tags absent rather than disabled (AC4)", () => {
-    const page = Logic.releaseStripPage({ count: 3, size: 8, focusIndex: 0 });
-    expect(page).toEqual({ size: 3, offset: 0, earlier: 0, later: 0 });
-  });
-
-  test("an unmeasured strip (size 0) shows nothing and claims nothing hidden — no tag can promise a window that cannot exist", () => {
-    expect(Logic.releaseStripPage({ count: 20, size: 0, focusIndex: 4 })).toEqual({
-      size: 0,
-      offset: 0,
-      earlier: 0,
-      later: 0,
-    });
-  });
-});
-
 // ── §S3/§S9 — the sequence the strip is made of ────────────────────────────
+//
+// The strip's PURE page computation (`stripWindowSize`, `releaseStripPage`)
+// is proven in tests/unit/release-strip-pages-whole-gates.test.ts.
 
 describe("CR-CRU-078 §S9/AC28 — one MONOTONIC sequence: shipped in ship order, then proposals by version", () => {
   /**
@@ -726,13 +660,6 @@ describe("CR-CRU-078 §S1/AC1 — no exclusive toggle: every zone renders uncond
     expect(document.querySelector('[data-testid="roadmap-view-toggle"]')).toBeNull();
   });
 
-  test("nor in the SOURCE — the exclusive view state goes with the buttons", () => {
-    expect(APP_JS_SRC).not.toContain("roadmap-view-table");
-    expect(APP_JS_SRC).not.toContain("roadmap-view-graph");
-    expect(APP_JS_SRC).not.toContain("roadmapViewMode");
-    expect(STYLES_SRC).not.toContain("app-roadmap-viewtoggle");
-  });
-
   test("AC2 — the three zones share one scrolling pane, in order: strip, then flowchart, then table", async () => {
     await mountApp({ releases: [SHIPPED_010] });
     // ONE pane per tab: two pane-scroll boxes would give the tab two
@@ -749,9 +676,6 @@ describe("CR-CRU-078 §S1/AC1 — no exclusive toggle: every zone renders uncond
     expect(order.every((at) => at >= 0)).toBe(true);
     expect(order[0]!).toBeLessThan(order[1]!);
     expect(order[1]!).toBeLessThan(order[2]!);
-    // …and the container really stacks them vertically, so document order IS
-    // visual order (happy-dom paints nothing; the CSS is the evidence).
-    expect(allRuleBodiesForClass("app-roadmap-zones")).toMatch(/flex-direction:\s*column/);
   });
 });
 
@@ -797,23 +721,6 @@ describe("CR-CRU-078 §S2/AC3 — every rendered gate lies WHOLLY inside the str
     expect(gatesOutsideTheStrip()).toEqual([]);
     // The ninth gate would run 800→900 inside an 850-wide track: over the edge.
     expect(9 * 100).toBeGreaterThan(850);
-  });
-
-  test("the CSS makes a partial gate impossible in a real browser too: a fixed-pitch, nowrap row inside a clipped track", () => {
-    const gate = allRuleBodiesForClass("app-strip-gate");
-    // A fixed flex BASIS — a gate that grew or shrank would break the pitch
-    // the window size was computed from.
-    expect(gate).toMatch(/flex:\s*0\s+0\s+var\(--app-strip-gate-pitch\)/);
-    expect(gate).toMatch(/box-sizing:\s*border-box/);
-    const row = allRuleBodiesForClass("app-strip-gates");
-    expect(row).toMatch(/flex-wrap:\s*nowrap/);
-    const track = allRuleBodiesForClass("app-strip-track");
-    expect(track).toMatch(/overflow:\s*hidden/);
-    // The pitch is declared in CSS — the stylesheet owns it, not app.js.
-    expect(STYLES_SRC).toMatch(/--app-strip-gate-pitch:\s*\d/);
-    expect(allRuleBodiesForClass("app-strip-ruler")).toMatch(
-      /width:\s*var\(--app-strip-gate-pitch\)/,
-    );
   });
 });
 
@@ -975,15 +882,6 @@ describe("CR-CRU-078 §S2 — the window size is MEASURED from layout, not hardc
     expect(attrNumber("data-hidden-earlier")).toBe(10);
     expect(gatesOutsideTheStrip()).toEqual([]);
   });
-
-  test("no window size is written into app.js — the size only ever comes from the two measurements", () => {
-    expect(APP_JS_SRC).not.toMatch(/stripWindowSize\(\s*\d/);
-    expect(APP_JS_SRC).toContain("getBoundingClientRect");
-    // AC30's other half: nothing on this surface constructs a date itself.
-    expect(APP_JS_SRC).not.toContain("new Date(");
-    expect(APP_JS_SRC).not.toContain("toISOString");
-    expect(APP_JS_SRC).toContain("resolveGateDate");
-  });
 });
 
 // ── §S2 — the measurer is RETIRED, not stacked ─────────────────────────────
@@ -1000,6 +898,7 @@ describe("CR-CRU-078 §S2 — the window size is MEASURED from layout, not hardc
 describe("CR-CRU-078 §S2 — a remount RETIRES the previous strip's measurers instead of stacking another pair", () => {
   interface StubObserver {
     disconnected: boolean;
+    targets: Element[];
   }
 
   test("every remount removes the resize listener it replaces and disconnects its ResizeObserver, so exactly ONE measurer is ever live", async () => {
@@ -1039,10 +938,13 @@ describe("CR-CRU-078 §S2 — a remount RETIRES the previous strip's measurers i
         const globals = globalThis as unknown as { ResizeObserver: unknown };
         globals.ResizeObserver = class CountedResizeObserver implements StubObserver {
           disconnected = false;
+          targets: Element[] = [];
           constructor() {
             observers.push(this);
           }
-          observe(): void {}
+          observe(target: Element): void {
+            this.targets.push(target);
+          }
           unobserve(): void {}
           disconnect(): void {
             this.disconnected = true;
@@ -1052,14 +954,21 @@ describe("CR-CRU-078 §S2 — a remount RETIRES the previous strip's measurers i
     });
 
     const live = (): unknown[] => added.filter((handler) => !removed.includes(handler));
-    const liveObservers = (): StubObserver[] => observers.filter((o) => !o.disconnected);
+    // The strip's own observer is the one watching the strip; zone 2 keeps a
+    // measurer of its own (its room), which this suite does not count.
+    const isStrip = (o: StubObserver): boolean =>
+      o.targets.some((target) => target.getAttribute("data-testid") === "roadmap-strip");
+    const stripObservers = (): StubObserver[] => observers.filter(isStrip);
+    const liveStripObservers = (): StubObserver[] => stripObservers().filter((o) => !o.disconnected);
 
-    // One mount, one pair — and the instrumentation really caught them, so the
-    // assertions below are not counting an empty set.
-    expect(added.length).toBe(1);
+    // One mount: the strip's pair is live — and the instrumentation really
+    // caught it, so the assertions below are not counting an empty set. The
+    // window listeners per mount are the strip's plus any other zone's.
+    const perMount = live().length;
+    expect(perMount).toBeGreaterThanOrEqual(1);
     expect(removed.length).toBe(0);
-    expect(observers.length).toBe(1);
-    expect(live().length).toBe(1);
+    expect(stripObservers().length).toBe(1);
+    expect(liveStripObservers().length).toBe(1);
 
     // Clicking a gate refocuses, which re-runs the panel body and builds a
     // NEW strip element (unlike a resize, which re-measures in place).
@@ -1073,22 +982,23 @@ describe("CR-CRU-078 §S2 — a remount RETIRES the previous strip's measurers i
     };
 
     await remount(0);
-    expect(added.length).toBe(2);
-    expect(removed.length).toBe(1);
-    // The handler retired is the one the FIRST mount installed, not the new one.
-    expect(removed[0]).toBe(added[0]);
-    expect(live().length).toBe(1);
-    expect(observers.length).toBe(2);
-    expect(observers[0]!.disconnected).toBe(true);
-    expect(liveObservers().length).toBe(1);
+    // Every handler a remount adds retires one the FIRST mount installed, so
+    // the live set never grows.
+    expect(added.length).toBe(2 * perMount);
+    expect(removed.length).toBe(perMount);
+    expect(new Set(removed)).toEqual(new Set(added.slice(0, perMount)));
+    expect(live().length).toBe(perMount);
+    expect(stripObservers().length).toBe(2);
+    expect(stripObservers()[0]!.disconnected).toBe(true);
+    expect(liveStripObservers().length).toBe(1);
 
     await remount(1);
-    expect(added.length).toBe(3);
-    expect(removed.length).toBe(2);
-    expect(removed[1]).toBe(added[1]);
-    expect(live().length).toBe(1);
-    expect(observers.length).toBe(3);
-    expect(liveObservers().length).toBe(1);
+    expect(added.length).toBe(3 * perMount);
+    expect(removed.length).toBe(2 * perMount);
+    expect(new Set(removed.slice(perMount))).toEqual(new Set(added.slice(perMount, 2 * perMount)));
+    expect(live().length).toBe(perMount);
+    expect(stripObservers().length).toBe(3);
+    expect(liveStripObservers().length).toBe(1);
 
     // …and the ONE surviving listener is wired to the LIVE strip: a retired
     // handler measures a detached element and no-ops, so a window that still
@@ -1097,7 +1007,7 @@ describe("CR-CRU-078 §S2 — a remount RETIRES the previous strip's measurers i
     expect(attrNumber("data-track-width")).toBe(400);
     expect(attrNumber("data-window-size")).toBe(4);
     expect(gateEls().length).toBe(4);
-    expect(live().length).toBe(1);
+    expect(live().length).toBe(perMount);
   });
 });
 

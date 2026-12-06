@@ -1,0 +1,34 @@
+{
+  "arguments": {},
+  "captured_at": "2026-12-01T16:20:00.610318+00:00",
+  "captured_by": "led-board-fixture",
+  "document": "layout/led_board_from_netlist.perf",
+  "document_sha256": "7c2556d12683062d5ca1d573582ccabcf38ba2d735c428f19b7de3750c226eac",
+  "format": "crucible-perfboard-result/2",
+  "netlist": "layout/led_board-changed-circuit.net",
+  "netlist_digest": "80d27946e97e3793a6a2b1a420079cd22dc2efa80cdac5ee81cf59b927e7905d",
+  "netlist_tool": "SKiDL (3.0.0)",
+  "perfboard_studio_version": "0.23.0",
+  "result": {
+    "height_limit_mm": null,
+    "over_limit": [],
+    "parts": [
+      {
+        "archetype": "led-round",
+        "at": "C2",
+        "height_mm": 8.6,
+        "ref": "D1"
+      },
+      {
+        "archetype": "axial-cylinder",
+        "at": "G2",
+        "height_mm": 2.5,
+        "ref": "R1"
+      }
+    ],
+    "tallest_mm": 8.6,
+    "tallest_ref": "D1",
+    "unknown_footprints": []
+  },
+  "tool": "check_heights"
+}

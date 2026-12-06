@@ -336,7 +336,7 @@ once the table exists.
 ```sh
 curl -fsSL http://127.0.0.1:3849/api/health
 # → {"ok":true,"status":"healthy","version":"…","uptime_s":…,
-#    "store":{"path":"…","rule":"…","schemaVersion":25,"migration":null},
+#    "store":{"path":"…","rule":"…","schemaVersion":26,"migration":null},
 #    "counts":{…}}
 ```
 
@@ -373,6 +373,71 @@ be read back through the API.
 via `POST /api/v2/runs/start` and not yet settled. Reading `runs` to find out
 what an agent filed finds nothing and has already produced one false
 accusation (CR-CRU-140).
+
+## Agent liveness and cycle bindings
+
+**Liveness.** The board reads each agent's liveness from how long it has been
+silent: `online`, then `stale` after 1 minute, `tombstoned` after 5 minutes, and
+removed after 1 hour. A project can set its own thresholds, in milliseconds,
+with a PATCH on the project: `{"liveness": {"t1_ms": …, "t2_ms": …, "t3_ms": …}}`
+(stale, tombstoned, removed; each must be larger than the one before).
+
+**An orchestrator is never removed for silence.** An agent registered as
+`ORCHESTRATOR` reads `tombstoned` once it passes the removal window, but it stays
+registered until it unregisters, so its next verb works. Every other role is
+removed as before.
+
+**A finished cycle frees its agents.** When a cycle becomes done, every agent
+bound to it is unbound. When a plan is closed or aborted, every agent bound to
+any of its cycles is unbound. Only the binding is cleared: the agent's
+registration, role and liveness stay as they were. A failed or skipped cycle
+keeps its bindings until its plan is closed or aborted. So an orchestrator that
+the pre-merge gate bound to a cycle can close its own CR without unregistering
+and registering again.
+
+## Filing a plan: one open CR per lane
+
+A plan is filed with `plan-file` (`POST /api/v2/projects/<key>/plans`). **One lane
+holds at most one open CR**: while another CR has an open plan on the lane the new
+plan would take, the board refuses it and stores nothing, neither the plan nor a
+`--release` CR's queue row. Every open plan counts, in any wave, whether or not
+either CR is in the queue.
+
+- **Solo project** — its queue declares at most one track. One lane: every plan is
+  on it, whatever its track.
+- **Multi-track project** — its queue declares more than one track. A plan's lane
+  is its track (`$WORKFLOW_ROLE` at `plan-file`), normalised to `track-<n>`, so
+  `2`, `track-2` and `Track 2` are one lane. A plan with no track, or with
+  `mainline` as its track, is on the Mainline lane.
+
+```sh
+# → 409 {"ok":false,"error":"CR-A has an open plan (plan 12) on this plan's lane — …",
+#        "code":"in-flight","openCr":"CR-A","openPlanId":12,"lane":null,"help":[…]}
+```
+
+`code` is `in-flight`, the word `next` uses for `HOLD`. `openCr` and `openPlanId`
+name the CR and plan that hold the lane (the lowest plan id when a board already
+holds more than one); `lane` is `track-<n>`, or `null` for the Solo and the
+Mainline lane. `plan-file` prints the same fields in its `ok: false` envelope, with
+`cr` still the requested CR. **To free the lane**, close the holder's plan
+(`cr-close --cr <openCr> --commit <sha> --agent <agentId>`) or abort it
+(`abort --cr <openCr> --user-approved --agent <agentId>`, with its change record),
+then file again; `next` shows what the board holds.
+
+The wave guard answers before this one: a plan for a CR in another wave while a
+wave holds open work is refused 400 `already-active`, and one whose earlier wave
+is unfinished 400 `out-of-order`. Re-filing a CR whose own plan is still open is
+refused 400, as before.
+
+**`next` agrees with this refusal.** `next`'s `in-flight` names the CR whose open plan
+holds the lane, by the refusal's own rule: the lane asked about is the `--track` value, or
+no track (a Solo project has one lane), and every open plan counts by **its own track**, in
+any wave or release, queued or not. `next` answers `HOLD` `in-flight` exactly when the lane
+refusal (409 `in-flight`) would refuse `plan-file` for the CR it names, and both name the
+same holder (`trigger.cr`, `openCr`). The wave guard answers first and is not what `next`
+reports: where it refuses (`already-active`, `out-of-order`), `plan-file` is refused 400 with
+its code instead. A queue entry reading `IN_PROGRESS` holds nothing by
+itself. Close or abort the holder's plan as above, then file again.
 
 ## Lint
 
@@ -422,14 +487,1150 @@ format = "ruff"
 The ruff rule set itself is the tracked `pyproject.toml`'s. The gate then lints the checkout's python before its
 tests.
 
+## Unit check
+
+A project may declare a unit-check stage for its gate, in a `[unit-check]` table of the same `crucible.toml`. Each
+client's `pre-merge-gate` runs it right after its lint stage, in the directory lint ran in (bun: its package
+directory). It runs after lint and before the gate's next stage: the tests in python, bun, arduino, rust and go;
+docker-up in maven.
+
+```toml
+[unit-check]
+command = ["scripts/hermetic/unit-check.sh"]
+```
+
+- `command` is required: a non-empty list of non-empty strings. Its first word resolves as `[lint]`'s does.
+- `name` is optional: the stage's name in the envelope. Without it the stage is named by the basename of the
+  command's first word.
+- A malformed table (`command` missing, not a list, empty, or holding an empty or non-string entry; `name` not a
+  non-empty string) stops the gate at `stage: unit-check`, with an `error` naming the file and the field. Nothing
+  runs.
+- The command runs with the gate's environment unchanged: the client adds no variable and loads no hook. The one
+  exception is `pre-merge-gate --hermetic`, which runs the stage inside the hermetic namespace (see Hermetic runs
+  below).
+
+Exit 0 lets the gate go on. Any other exit stops it: the gate's one envelope reads `ok: false`, `stage: unit-check`,
+the command's `exit`, and the warning `unit-check-gate-abort`, with a `help` line naming the stage and its command:
+``fix what <name> (`<command's first word>`) reported, or pass --skip-unit-check``. A stage named by the basename
+of the command's first word is named once, by that basename. The command's output goes to stderr, and no
+regression is started or filed. The stage files nothing on the board of its own; the gate's envelope carries it.
+
+With no table the gate goes on with a `unit-check-not-declared` warning. `--skip-unit-check` skips a declared
+stage; neither `--skip-lint` nor `--skip-check` skips it.
+
+**This checkout's own table.** Crucible's gate checks its two unit tiers as CI does, with the recording hooks loaded
+and `unit-verdict.py` judging the logs (`scripts/hermetic/README.md`). The root `crucible.toml` is git-ignored, so a
+new checkout adds the table itself, beside `[lint]`:
+
+```toml
+[unit-check]
+command = ["scripts/hermetic/unit-check.sh"]
+```
+
+CI's `test-bun` and `test-python` jobs run the same script, one tier each, inside the standalone hermetic wrapper:
+`python3 clients/_crucible_hermetic.py --log-dir <dir> --port 3849 --port 3850 -- scripts/hermetic/unit-check.sh bun`.
+
+## Python declared suites
+
+A python project can declare its gate's suites in its `crucible.toml`, one
+`[targets]` entry per suite, keyed `<tier>` or `<tier>/<label>`:
+
+```toml
+[targets.unit]
+framework = "unittest"
+start_dir = "tests/unit"
+
+[targets."integration/api"]
+framework = "pytest"
+start_dir = "tests/integration/api"
+pattern = "test_*.py"
+```
+
+- `framework` is `unittest` or `pytest`, the runner the suite runs under.
+- `start_dir` is the directory discovery starts from, relative to the project.
+- `pattern` is optional: the file name pattern. Without it the runner's own
+  default applies.
+- The tier is the key's first part: `unit`, `module`, `integration`, `e2e` or
+  `bdd`.
+
+`pre-merge-gate` runs each declared suite on its own, under its own runner, and
+files it under its key's tier. `e2e` is not gated. `--suites` and `--scope`
+choose among the declared suites. A project that declares none keeps its one
+whole-suite gate.
+
+Before anything runs, the gate refuses an entry, naming it, that has no
+`start_dir`, a `start_dir` that is a file, a blank `pattern`, a framework no
+stack runs, or a key that is not `<tier>` or `<tier>/<label>`. An entry naming
+another stack's framework, or no framework, belongs to another stack and is
+skipped.
+
+## Scoped gates — `[gate.scope]` and `--scope`
+
+`pre-merge-gate --scope` runs only the suites a change affects. Every client
+takes it.
+
+**The table.** A project declares `[gate.scope]` in its `crucible.toml`. Every
+field is optional:
+
+```toml
+[gate.scope]
+base = "develop"                 # the git ref a change is measured from (default)
+full = ["pyproject.toml", ".github/**"]   # a change here runs the full gate
+ignore = ["docs/**", "**/*.md"]          # a change here affects no suite
+
+[gate.scope.suites]
+"unit" = ["src/**", "tests/unit/**"]
+"integration/api" = ["src/api/**", "tests/integration/api/**"]
+```
+
+- `suites` maps each declared suite name to the path globs that affect it.
+- `full` lists globs that force the full gate. A `full` match wins over `ignore`.
+- `ignore` lists globs of paths that affect no suite.
+- `base` is the git ref the change is measured from, `develop` by default.
+
+An unknown key, a field of the wrong shape, a blank glob, or a suite the project
+does not declare or excludes from the gate is refused, naming the entry.
+
+**Globs** are git-style and anchored at the repository root. `*` matches inside
+one path segment, `**` any number of whole segments. So `*.md` matches top-level
+files only, and `**/*.md` every markdown file. An absolute glob (`/src/**`) or one
+ending in `/` (`docs/`) could never match a path, and is refused as malformed.
+
+**What counts as a change.** Every path that differs between the working tree
+and the merge base of `base` and `HEAD` (committed, staged or unstaged), plus the
+untracked files git does not ignore.
+
+**What runs.** When every changed path outside `ignore` selects a suite, the
+gate is scoped: it runs only those suites, each on its own as its declared
+target, filed under its own tier and without coverage. Otherwise the gate runs
+in full, and `reason` says why:
+
+| `reason` | When |
+| --- | --- |
+| `full-glob` | a changed path matches a `full` glob |
+| `unmapped` | a changed path matches no suite and no `ignore` glob |
+| `all-ignored` | every changed path matches an `ignore` glob |
+| `no-narrowable-suite` | a rust, Maven or go gate has no table, and the project declares no gated suite of that stack |
+
+**What the gate states.** A `--scope` gate's envelope and gate milestone carry
+`scopeSelection`:
+
+- `scope` — `scoped` or `full`;
+- `reason` — null when scoped, else one of the reasons above;
+- `base` — the ref the change was measured from;
+- `changedPaths` — how many paths changed;
+- `suites` — each selected suite, with the globs that selected it;
+- `full` — the `full` globs that matched;
+- `unmapped` — the paths no suite or `ignore` glob maps.
+
+Without `--scope` the gate runs in full, as before. When the project declares
+`[gate.scope]`, it also states `wouldScope`, the same answer `--scope` would
+have given. When the change cannot be measured (git cannot run, say), it states
+no `wouldScope` and says why on stderr. The board names both fields in
+`/api/health` under `milestones.gate`.
+
+**Rust, Maven and go narrow by the build graph.** On these stacks `--scope`
+needs no table. The client places each changed path in the unit that holds it
+(a crate, a module or a package) and runs each selected suite narrowed to those
+units and every unit that depends on them. With no table, every declared suite
+of the stack is selected. With a table, it selects the suites, and its `full`
+and `ignore` globs apply as usual. A changed path that no unit holds runs the
+full gate with reason `unmapped`, unless `ignore` matches it.
+
+- **rust** reads the crates from `cargo metadata` and runs each selected nextest
+  profile with `-E 'rdeps(<crate>) | …'`. A crate at the workspace root holds
+  only `src/`, `tests/`, `benches/`, `examples/` and `build.rs`, so a change to
+  the root `Cargo.toml` or `Cargo.lock` runs the full gate.
+- **Maven** reads the modules, nested ones included, from the root `pom.xml`, and
+  runs each selected profile with `-pl <reached modules> -am`. The root `pom.xml`
+  is in no module, so a change to it runs the full gate.
+- **go** reads every module's packages and their imports, tests' imports
+  included, from `go list`. A package holds the files of its own directory and
+  of its `testdata/` subtree, but never `go.mod` or `go.sum`, so a change to
+  either runs the full gate.
+
+The answer then also carries `units`: each narrowed suite, mapped to its units,
+each with the changed paths that led to it. Maven also names the modules the
+reached ones depend on, which `-am` builds and tests too, in `upstream`, in the
+same shape. A suite whose reached units hold no test of its kind runs whole, and
+`ranWhole` names it with why.
+
+The graph cannot see a test that spawns another unit's binary, fixtures read
+across units, `build.rs`, `go:embed`, Maven resources, or config and CI files.
+Cover those with `full` globs.
+
+**Refusals.** `--scope` is refused before anything runs or posts:
+
+- beside `--suites`, or beside `--release` (a release gate runs in full);
+- with no `[gate.scope]` table, on a stack with no build graph;
+- with an invalid table, or one that maps a suite the project does not declare
+  or excludes from the gate;
+- on a board whose `/api/health` does not state that it records a gate's scope;
+- when git cannot be run to measure the change.
+
+## Hermetic runs
+
+Add `--hermetic` to any client's tier verb (`unit`, `module`, `integration`, `e2e`, `regression`, `bdd`), to `test`,
+or to `pre-merge-gate`. The test runner then runs behind a tripwire, so a test that reaches the operator's board, home
+or network turns the run red. Every client accepts the flag: python, bun, rust, mvn, arduino, go and eda.
+
+The client itself stays outside the namespace, so it can still reach the board. Only the runner and the tripwire run
+inside it, in the project's working tree:
+
+- A new unprivileged user and network namespace (`unshare --map-current-user --keep-caps -n`). Only `lo` is up, so
+  there is no external route. Every capability is dropped (`setpriv --ambient-caps -all --inh-caps -all
+  --bounding-set -all --no-new-privs`).
+- `HOME` is a fresh empty directory, and `DOCKER_HOST=unix:///nonexistent`.
+- These variables are unset:
+  - `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME`;
+  - the operator registry variables: `CRUCIBLE_PROJECT_KEY`, `CRUCIBLE_PROJECT_NAME`, `WORKFLOW_ORCHESTRATOR`,
+    `SANDESH_PROJECT`, `SANDESH_ADDRESS`, `PROJECT_TOKEN`, `PROJECT_STACKS` and `KNOWLEDGE_CATEGORY`.
+- The toolchain variables get the same defaults as the standalone CLI, applied before `HOME` is redirected. A value
+  already set is kept:
+  - `PLAYWRIGHT_BROWSERS_PATH`, `RUSTUP_HOME`, `CARGO_HOME` and `ARDUINO_DIRECTORIES_DATA` point at your original
+    home's stores (`~/.cache/ms-playwright`, `~/.rustup`, `~/.cargo` and `~/.arduino15`);
+  - `GOROOT` comes from `go env GOROOT` when `go` is on `PATH`;
+  - `GOPATH`, `GOMODCACHE` and `GOCACHE` sit under the working tree's `.cache/test-suite`.
+- The names in `[hermetic] allow_env` are passed through.
+- Every other variable of the caller's environment is kept as it is. The wrap does not scrub the environment: it
+  removes only the `XDG_*` and operator-registry names above and sets `HOME` and `DOCKER_HOST`, so a variable the
+  caller sets reaches the runner.
+
+**An eda tool's declared environment.** The eda client sets a tool table's `env` (`[eda.skidl] env` on the SKiDL
+ERC scripts, `[eda.kicad] env` on kicad-cli; see "The eda declaration") over its child environment *before* the wrap,
+which keeps it: a declared value reaches the run the same with and without `--hermetic`. Its protected names, the ones
+the wrap sets or removes (`HOME`, `DOCKER_HOST`, `XDG_*`, the operator-registry names) among them, are refused at the
+declaration. Under `--hermetic` the empty `HOME` hides KiCad's global library tables
+(`~/.config/kicad/<version>/sym-lib-table` and `fp-lib-table`): a project's library tables belong beside its
+`.kicad_pro`, where KiCad reads them as project-local tables. A declared symbol directory (`KICAD8_SYMBOL_DIR`) covers
+SKiDL's own symbol search, not those tables.
+
+**Tripwire ports.** The tripwire listens before the runner starts. It guards the union of these ports, with
+duplicates removed:
+
+1. the port in the project's `[client] url`;
+2. the port in the install's `[client] url`;
+3. the shipped `default_board_port`, 3849, from `[hermetic]` in the distribution's `clients/crucible.toml`;
+4. every entry in the project's `[hermetic] tripwires`.
+
+A bare port is guarded on both `127.0.0.1` and `[::1]`. A `"host:port"` entry guards that one socket. The tripwire
+answers every connection `503`.
+
+```toml
+[hermetic]
+tripwires = [5432, "127.0.0.1:6379"]   # optional: extra ports or "host:port" sockets
+allow_env = ["MY_TOOLCHAIN_CACHE"]     # optional: extra variable names passed through
+```
+
+The table is read from the project's `crucible.toml`, else the install's. It is checked before anything runs. A
+`crucible.toml` that does not parse is refused with an `error` naming the file. A malformed value is refused with an
+`error` naming the file and the field. Malformed means:
+
+- a `tripwires` entry that is not a port in `1..65535` or a `host:port`;
+- an `allow_env` entry that is not a non-empty string;
+- a `default_board_port` outside `1..65535`.
+
+**Leak records.** Each connection the tripwire catches becomes a leak record. A record has these fields:
+
+- `endpoint` and `port`;
+- the `test` that was running, when the runner names it: Python `unittest` through `subtest_runner.py`. A pytest run
+  sets its current test in-process, where the tripwire cannot read it, so a pytest hit falls back to `cmd` and `pid`;
+- the `pid` and `cmd` of the connecting process;
+- the first `request` line.
+
+The run is filed with its own `leaks`: a later suite in the same invocation never inherits them. The board adds a
+failing `tripwire` suite with one case per hit, so the run is red. The envelope carries `leaks`, reads `ok: false`,
+and the client exits non-zero. A runner that crashed before it reported anything (for example a test module that
+reached the board at import time) still has its hits filed: the run is filed on `/api/v2/runs/parsed` with no tests
+of its own and its `leaks`.
+
+**The gate.** Under `pre-merge-gate --hermetic`:
+
+- `check` and `[lint]` run outside the namespace.
+- `[unit-check]` runs inside it. A hit there stops the gate at `stage: unit-check`: the envelope reads `ok: false`,
+  carries the `leaks`, and has the warning `unit-check-gate-abort`. No regression runs.
+- Each test suite the gate runs, its own or a sibling client's, receives `--hermetic`. Each one files its own leaks.
+
+**Linux only.** `--hermetic` needs Linux, `unshare`, `setpriv` and `ip` on `PATH`, and a kernel that allows
+unprivileged user namespaces. On Ubuntu 24.04 and later that means
+`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`. When any of these is missing, the client refuses
+before it runs or files anything. The `ok: false` envelope names the cause and the fix. `--hermetic` is never ignored
+silently. On Maven, `e2e --with-docker --hermetic` is refused before Docker starts.
+
+**Without a board.** Run `python3 clients/_crucible_hermetic.py --log-dir <dir> [--port <p>…] -- <command…>`. It
+exits 99 on a tripwire hit and 90–95 on a setup failure. Otherwise it exits with the command's own status. Its log is
+in `<dir>/tripwire.log` (`scripts/hermetic/README.md`).
+
+## Rust tier verbs
+
+The rust client's `unit` and `integration` verbs run without any declaration. Nextest names the kind of every
+test binary, and each verb selects its kinds with one `-E` element:
+
+| Verb | Selection |
+|---|---|
+| `unit` | `kind(lib) \| kind(bin) \| kind(proc-macro)`: the crate's in-crate `#[test]` functions |
+| `integration` | `kind(test)`: the crate's `tests/*.rs` targets |
+
+- **`--filter X` narrows the selection.** The one element becomes `(<kinds>) & (X)`. The client never passes a
+  second `-E`, because nextest would union it and widen the run.
+- **`integration --test it`** runs that one target, and still passes `kind(test)`.
+- **Cargo's target flags are not used.** `--tests` also builds the lib and bins in test mode, and `--lib` misses
+  bin and proc-macro tests.
+
+**A declaration wins.** A crate that declares `[profile.unit]` or `[profile.integration]` in `.config/nextest.toml`
+runs `-P <tier>` with no kind filter: the profile is the selection. `--filter X` is then passed as `-E X`. An
+explicit `--profile` against a declared tier is refused before anything runs, because a declared tier always runs
+its declaration.
+
+**The profile an undeclared tier runs**, resolved before anything runs, with or without `--agent`:
+
+1. An explicit `--profile p`, when `.config/nextest.toml` declares `[profile.p]` or `p` is one of nextest's
+   built-ins (`default`, `default-miri`). Any other `p` is refused, naming the `[profile.p]` line to add.
+2. With no `--profile`, `ci` when `[profile.ci]` is declared.
+3. Otherwise `default`. It is passed explicitly, so a `NEXTEST_PROFILE` in the environment changes nothing.
+
+An `.config/nextest.toml` that does not parse is refused, naming the file. So is one that is not UTF-8, and one
+whose `profile` key is not the `[profile]` table. It is never filed as a compile failure.
+A project's `[targets.<profile>]` entry is checked against the profile the chain picked.
+
+**Without a `default-filter`, nextest's built-in `default` profile runs everything the kind filter selects.** On a
+crate with a docker tier in `tests/`, `integration` under `default` includes it. Declare `[profile.ci]` (or
+`[profile.integration]`) with a `default-filter` that leaves the docker tier out.
+
+**An empty selection is refused.** Before any run opens, the verb lists its selection with `cargo nextest list`.
+When the list names no test the selection matches, and no `#[ignore]`d test the selection holds, the answer is
+`ok: false` with code `tier-selection-empty`, naming the tier, the kind filter, any `--filter`, and the
+`[profile.<tier>]` that would replace it. No run is opened and nothing is filed. Nextest lists an ignored test as
+ignored even when `--filter` leaves it out, so a list whose only tests are ignored is followed by a second one
+with `--run-ignored all`, which only decides whether the selection holds them. A tier whose only tests are
+ignored is not refused, and nextest then answers "no tests to run". A list that fails to build is not an empty
+selection: the run goes on and, with `--agent`, files the compile failure as before.
+
+**`e2e`, `module` and `bdd` are declared-only.** Each runs `-P <tier>` when `[profile.<tier>]` is declared, and
+answers `tier-run-undeclared` otherwise. `e2e` takes no `--profile`.
+
+**Doctests run under no verb.** Nextest does not run them; run `cargo test --doc` yourself.
+
+`test`, `regression` and `pre-merge-gate` keep `-P ci` (their `--profile` default), and still fail on a crate
+with no `[profile.ci]`.
+
+## Maven tier verbs
+
+The maven client's tier verbs hand Maven the split its own plugins make: surefire runs `*Test`, failsafe runs
+`*IT`. With no declared profile, each verb runs this:
+
+| Verb | Argv | Files |
+|---|---|---|
+| `unit` | `mvn clean test`, plus `-Dtest=<pattern>` only with `--test` | surefire's reports |
+| `module` | `mvn clean test -pl <m> [-am]`, from `--module <m>` | surefire's reports |
+| `integration` | `mvn clean verify -Dtest='!*' -Dsurefire.failIfNoSpecifiedTests=false` | failsafe's reports |
+| `e2e`, `bdd` | nothing: the verb answers `tier-run-undeclared` | nothing |
+
+- **`integration` runs failsafe alone.** Surefire selects nothing, failsafe runs the integration tests, and
+  failsafe's own `verify` decides the verdict. A `--system-prop` that sets `test` is refused before anything runs;
+  use failsafe's own `it.test` to narrow it.
+- **`module` needs a module.** With neither `--module` nor a declared `module` profile it answers
+  `tier-run-undeclared`, and its help names both ways to run it.
+- The user's Maven flags (`--module`, `--also-make` and so on) ride every argv.
+
+**A declared profile wins.** A profile in the maven directory's `pom.xml` whose id is the tier takes that verb over:
+
+| Verb | Argv |
+|---|---|
+| `unit`, `module` | `mvn clean test -P<tier>` |
+| `integration`, `e2e`, `bdd` | `mvn clean verify -P<tier>` |
+
+The profile decides what runs, so the run files every surefire and failsafe report it wrote, and `-Dtest='!*'` is
+not added. `unit --test` and `module --module` still apply. `-P<tier>` turns off any `activeByDefault` profile: a
+project that relies on one must list it inside the tier's profile, or activate it some other way.
+
+A declared `e2e` keeps `--with-docker`, `--compose-file`, `--no-wait` and `--failsafe-only`. `e2e --failsafe-only`
+runs `failsafe:integration-test failsafe:verify -Pe2e` without `clean`, and files only the failsafe reports written
+after the run started.
+
+**The `--profile` rule**, checked before anything runs on `unit`, `module`, `integration`, `e2e` and `bdd`:
+
+- On a tier with a declared profile, any `--profile` is refused, naming the declared profile.
+- On an undeclared tier, each id is refused, naming it, unless it is declared in a `pom.xml` under the maven
+  directory (nothing under a `target/`, `node_modules/` or hidden directory counts) or in `~/.m2/settings.xml`.
+- A comma list (`--profile a,b`) is checked id by id. An id written `?id` (optional), `!id` or `-id` (deactivated),
+  or `+id` (activated) is passed to Maven unchecked. Write a leading `-` as `--profile=-id`, so the flag is not
+  read as another option.
+- A profile declared only in a parent POM outside the project is refused: declare it in the project, or pass
+  `?id`.
+
+`regression` and `pre-merge-gate` take any `--profile`, as before.
+
+**An empty selection is refused.** Maven has no list step, so the check is made after Maven exits and before
+anything is filed, with or without `--agent`. A selection is empty when Maven exits 0 and the reports the verb reads
+hold no test case, or when Maven fails with surefire's or failsafe's "No tests matching pattern". The answer is
+`ok: false` with code `tier-selection-empty`, and the exit is 1. On a project without failsafe, `integration` answers
+empty, naming failsafe. With `--agent`, the opened run is aborted and its identity closed; no compile record is
+filed and Maven is not run again. A run with no report whose console has no such message is still a build failure,
+and files its compile record as before.
+
+**`regression` and the gate are one run.** `regression` is one `mvn clean verify`, filed under `regression`. The
+gate's maven leg is that one run with no profile, so its `suites[]` row for a declared profile says the profile was
+not activated.
+
+## Arduino tier verbs
+
+The arduino client's tier verbs run a firmware project's tests by where they run. Each runs `make junit` in its own
+place:
+
+| Verb | Place | Tests |
+|---|---|---|
+| `unit` | `tests/native` | the native host tests |
+| `integration` | `tests/sim` | the tests under a simulator |
+| `e2e` | `tests/hil` | the tests on the board |
+| `module`, `bdd` | none | a declared target only, else `tier-run-undeclared` |
+
+**A declared target wins.** A declaration is a `junit-<tier>:` rule in a Makefile. It runs in place of `make junit`
+and is filed under the verb's tier.
+
+- **Without `--dir`:** the client reads `tests/native/Makefile`. When `junit-<tier>` is declared there, it runs
+  there. Otherwise the verb runs `make junit` in its place.
+- **With `--dir`:** only that directory's Makefile is read. `junit-<tier>` runs if it is declared there, otherwise
+  `make junit` runs there.
+- `unit --tests` and `unit --name` reach `make` as `TESTS` and `TEST_NAME`, under a declared `junit-unit` as well.
+  `TESTS` and `TEST_NAME` set in the shell never reach `make` on any verb.
+
+**Nothing to run is refused.** `integration` with no `junit-integration` and no `tests/sim/Makefile`, `e2e` with no
+`junit-e2e` and no `tests/hil/Makefile`, and `module` or `bdd` with no declaration answer `ok: false` with code
+`tier-run-undeclared` and exit 1. Nothing runs and nothing reaches the board. For `integration` and `e2e` the help
+names both ways out: declare `junit-<tier>` in `tests/native/Makefile`, or add the place's Makefile. For `module`
+and `bdd`, which have no place, it names the `junit-<tier>` declaration in the Makefile under `--dir` (default
+`tests/native`). Either refusal lists the tier verbs that run on this project. `unit` always has its place.
+
+**A run in which no case ran is refused.** On `unit`, `integration` and `e2e`, a run whose reports hold no case, or
+only skipped cases, answers `ok: false` with code `tier-selection-empty` and exit 1, with or without `--agent`. No
+board or simulator may have answered. Nothing is filed; with `--agent`, the opened run is aborted and its identity
+closed. A narrowed `unit` run that matched nothing is refused the same way. A run with at least one case run is filed,
+whatever else was skipped. `test` and `regression` still file a run that found no case.
+
+**`regression` and the gate are unchanged.** `regression` runs `make junit` once under `--dir` (default
+`tests/native`). `pre-merge-gate` composes the targets declared in the Makefile under its own `--dir`, as before: a
+declared `junit-integration` joins it, and a declared `junit-e2e` is excluded. A place found only by convention
+(`tests/sim`, `tests/hil`) never joins the gate.
+
+**The stream key.** A declared target's `[targets.*]` key in `crucible.toml` is `<dir>/junit-<tier>`, the directory
+it runs in joined by `/` to the target, as `tests/native/junit-integration`. A run in a place is keyed by that place,
+as `tests/sim/junit`.
+
+## EDA tier verbs
+
+The eda client, `eda-crucible.py`, runs an electronics project's pytest gates and files each run under the
+`eda-pytest` framework.
+
+**The declaration.** A tier is declared by its eda entries in the project dir's `crucible.toml`. An entry is a
+`[targets."<tier>"]` or `[targets."<tier>/<label>"]` table with `framework = "eda-pytest"` and `paths`, a non-empty
+list of paths relative to the project dir, each optionally followed by `::<node id>`:
+
+```toml
+[targets."unit"]
+framework = "eda-pytest"
+paths = ["tests/unit"]
+
+[targets."integration/sim"]
+framework = "eda-pytest"
+paths = ["tests/sim"]
+```
+
+Each entry is its own pytest run, in key order; `--entry <key>` runs one. A tier with no entry is refused. The project
+dir is `--project-dir`, else `EDA_CRUCIBLE_PROJECT_DIR`, else the git repo of the working directory, else the working
+directory. A project whose eda work lives in a sub-project (`hardware/`) names it with `--project-dir hardware`; the
+key is then read from `hardware/.env` only.
+
+**The interpreter.** Every eda child runs in the project's interpreter, never the client's: `--python`, else
+`EDA_CRUCIBLE_PYTHON`, else `[eda] python` in `crucible.toml` (relative to the project dir). The interpreter is the
+verb's requirement: a verb that runs it (`test`, the tier verbs, `regression`, `check`, `pre-merge-gate`) is refused
+when none of the three names one, naming the three, and the refusal posts nothing: no run and, on `pre-merge-gate`, no
+outcome milestone. That is the rule on every client: a gate refused before any of its suites ran records no outcome
+milestone, so `cr-close` finds no result for it. A gate whose step or suite ran keeps its milestone.
+No interpreter is ever substituted: a `<project-dir>/.venv/bin/python` is never used unless one of
+the three names it, and neither is the client's own. When an `eda-pytest` entry runs, the chosen interpreter must
+import pytest, or the verb is refused; a project of only `eda-gate` entries (below) needs no pytest. `drc` (below)
+spawns no interpreter and needs none, and so does a gate that runs no check stage and no suite (a drc-only project).
+A tier verb, `regression` or the gate whose entries are all ngspice decks ("ngspice decks" below) needs none either:
+an interpreter is required only when an entry the verb runs spawns one, so a tier that mixes a pytest entry and a
+deck is still refused with none.
+
+```toml
+[eda]
+python = ".venv/bin/python"
+```
+
+**The venv's tools come first.** When the interpreter sits in a venv (the parent of its directory, unresolved, holds
+`pyvenv.cfg`), every eda child (pytest, gate scripts, SKiDL scripts, kicad-cli, ngspice, the perfboard ingest and the probes) runs with
+that venv's `bin/` first on `PATH`, so a tool installed both in the venv and elsewhere on `PATH` resolves to the
+venv's. An interpreter in no venv leaves `PATH` as it is. `--hermetic` keeps the rule. Every child also runs headless
+(`QT_QPA_PLATFORM=offscreen`, no `DISPLAY`, no `WAYLAND_DISPLAY`); there is no field for it.
+
+### The eda declaration — capabilities and tool tables
+
+Beside its `[targets]` entries, an eda project maps each capability it uses to the tool that provides it in
+`[eda.traits]`, and declares each tool's settings in that tool's own table. The capability decides what the client
+runs; the table holds the tool's settings.
+
+| Capability → tool | Tool table | What the client runs |
+|---|---|---|
+| `netlist = "skidl"` | `[eda.skidl] scripts`, `netlists` | `check`, and the gate's check stage ("SKiDL ERC" below) |
+| `layout = "perfboard"` | `[[eda.perfboard.boards]]` | one `module/layout/<stem>` entry per board ("Gating a Perfboard Studio layout" below) |
+| `drc = "kicad"` | `[eda.kicad] pcb`, `sch` | `drc`, and the gate's drc stage ("KiCad DRC and ERC" below) |
+| `sim = "ngspice"` | `[[eda.ngspice.decks]]` | one `integration/sim/<stem>` entry per deck ("ngspice decks" below) |
+| no capability | — | no verb step, no gate stage, no warning |
+
+A full declaration for a perfboard project, which uses SKiDL for its netlist and Perfboard Studio for its layout:
+
+```toml
+[eda]
+python = ".venv/bin/python"
+
+[eda.traits]
+netlist = "skidl"
+layout = "perfboard"
+
+[eda.skidl]
+scripts = ["boards/controller/board.py"]
+netlists = ["boards/controller/board.net"]
+
+[[eda.perfboard.boards]]
+document = "boards/controller/controller.perf"
+results = "boards/controller/results"
+height_limit_mm = 21.6
+netlist = "boards/controller/board.net"
+
+[targets."unit"]
+framework = "eda-pytest"
+paths = ["tests/unit"]
+
+[targets."integration/net"]
+framework = "eda-gate"
+script = "boards/controller/check_nets.py"
+stream = { codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }
+```
+
+Every refusal below is made when the declaration is read, before anything is posted, and names the file and the field.
+
+- **The vocabulary.** `netlist` (`skidl`), `layout` (`perfboard`), `drc` (`kicad`) and `sim` (`ngspice`). An unknown
+  capability, or a tool its capability does not list (`drc = "perfboard"`), is refused naming the vocabulary:
+  `netlist (skidl), layout (perfboard), drc (kicad), sim (ngspice)`. `[eda.traits]` is optional:
+  a project with no traits runs its `[targets]` entries and nothing else. pytest entries and gate scripts need no
+  capability.
+- **The agreement.** A trait and its tool table are declared together. `netlist = "skidl"` with no `[eda.skidl]`, or
+  one without `scripts`, is refused naming `[eda.skidl] scripts`; `layout = "perfboard"` with no board (or
+  `boards = []`) is refused naming `[[eda.perfboard.boards]]`; `drc = "kicad"` with no `[eda.kicad]`, or one whose
+  `pcb` and `sch` are both missing or empty, is refused naming `pcb` and `sch`; `sim = "ngspice"` with no
+  `[eda.ngspice]`, or one with no deck (or `decks = []`), is refused naming `[[eda.ngspice.decks]]`. An `[eda.skidl]`,
+  `[eda.perfboard]`, `[eda.kicad]` or `[eda.ngspice]` that no trait names is refused, naming the trait to add to
+  `[eda.traits]`.
+- **The KiCad files.** `[eda.kicad] pcb` is a list of `.kicad_pcb` files and `sch` a list of `.kicad_sch` files, each
+  relative to the project dir or absolute; at least one of the two is a non-empty list. A missing file, a wrong
+  suffix or a value that is not a list is refused naming the field. `env` (below) names no file, so an `[eda.kicad]`
+  holding only `env` is still refused naming `pcb` and `sch`.
+- **A tool's environment.** `[eda.skidl]`, `[eda.kicad]` and `[eda.ngspice]` each accept an optional `env`, a table of names to string
+  values. A name matches `[A-Za-z_][A-Za-z0-9_]*`. A value is read literally: no `~`, no `$VAR` and no resolution
+  against the project dir, since a value is not always a path; an empty string is allowed and reaches the run empty.
+  Each name is set over the client's own child environment on that tool's runs only: `[eda.skidl] env` on every
+  script `check` and the gate's check stage run, `[eda.kicad] env` on every kicad-cli run of `drc` and the gate's drc
+  stage, `[eda.ngspice] env` on every ngspice run of a deck. A declared value wins over the same name in the caller's environment, and it is set before the hermetic
+  wrap, which keeps it ("Hermetic runs" above). No other child gets it: an `eda-pytest` run, an `eda-gate` script and
+  the perfboard ingest run as before, so a gate script or test that needs the variable sets it itself. Refused,
+  naming the file, the table, `env` and the name: `env` that is not a table, a name off the pattern (empty, holding
+  `=`, starting with a digit), a value that is not a string (a number, a boolean, a table), and a protected name. The
+  protected names would behave differently with and without `--hermetic`, or break the client: `PATH`, `HOME`,
+  `DOCKER_HOST`, `XDG_*`, `LD_*`, `PYTHON*`, `CRUCIBLE_*`, `HERMETIC_*`, `EDA_CRUCIBLE_*`, `QT_QPA_PLATFORM`,
+  `DISPLAY`, `WAYLAND_DISPLAY`, `SANDESH_PROJECT`, `SANDESH_ADDRESS`, `WORKFLOW_ORCHESTRATOR`, `PROJECT_TOKEN`,
+  `PROJECT_STACKS` and `KNOWLEDGE_CATEGORY` (an entry ending in `*` is a prefix). An absolute path in a value is
+  host-specific: a project shared across hosts declares a path every host has, or leaves the variable to each host's
+  caller. SKiDL resolves KiCad's standard symbols through `KICAD8_SYMBOL_DIR`:
+
+  ```toml
+  [eda.skidl]
+  scripts = ["boards/controller/board.py"]
+  env = { KICAD8_SYMBOL_DIR = "/usr/share/kicad/symbols" }
+  ```
+
+- **Closed tables.** Each table refuses a key it does not list, naming the keys it accepts: `[eda]` accepts `python`,
+  `traits`, `skidl`, `perfboard`, `kicad` and `ngspice`; `[eda.traits]` its capabilities; `[eda.skidl]` `scripts`,
+  `env` and `netlists`; `[eda.perfboard]` `boards`; `[eda.kicad]` `pcb`, `sch` and `env`; `[eda.ngspice]` `decks` and
+  `env`; each board `document`, `results`, `height_limit_mm` and `netlist`; each deck `deck` and `meas`; and each
+  bound `min` and `max`.
+- **The netlists.** `[eda.skidl] netlists` (optional) is a non-empty list of the `.net` files the scripts write, and a
+  board's `netlist` (optional) the `.net` file its layout was imported from; each is relative to the project dir or
+  absolute and must be an existing `.net` file. A missing file, a wrong suffix, an empty list or a `netlists` that
+  is not a list is refused naming the field. A board's `netlist` need not be listed in `netlists`, and two boards
+  may share one. An `eda-pytest` or `eda-gate` entry refuses `netlist`, as it refuses every board field.
+- **Retired.** `[eda] erc` is refused at any value, naming its new home: `[eda.skidl] scripts`, with
+  `netlist = "skidl"` in `[eda.traits]`. A `[targets]` entry of framework `eda-perfboard` is refused at any content,
+  naming its new home: a `[[eda.perfboard.boards]]` table, with `layout = "perfboard"` in `[eda.traits]`.
+  `eda-perfboard` stays reserved to eda, so the rust, arduino and maven readers still skip such an entry.
+- **The schema.** `crucible-declaration.schema.json` states this declaration: the `[eda]` stack table and
+  its `tables` (the `traits` capability `map`, `skidl` with `scripts`, `env` and `netlists`, `perfboard` with its
+  `boards` array of tables, each board's `netlist` among its fields, `kicad` with `pcb`, `sch` and `env`, and
+  `ngspice` with its `decks` array of tables, each deck's `deck` and `meas` bounds, and `env`, each
+  `env` in the `mapping` form), each tool
+  table's `named_by` agreement, the `retired` fields and framework, and which tables are `closed`.
+
+**SKIP.** A test that cannot run yet calls `pytest.skip`. The board files it as `pending`. A run whose filed tests
+are all pending has the verdict `skip` and a `tier-skipped` warning naming its tier, and exits 0. The envelope lists
+the skipped tests with their reasons in `skipped[]`, at most 20, and counts the rest in `skippedNotListed`.
+
+**`pending` against `skipped[]`.** The two can differ:
+
+- a module-level skip and an xfail count in `pending`, but are not listed in `skipped[]`;
+- the `tier-skipped` count includes xfails.
+
+The skip reasons are read from pytest's `-v` console. A `PYTEST_ADDOPTS=-q` in the environment takes those lines away,
+so every listed skip's `reason` is `null`.
+
+### The gate helper — `crucible-gate`
+
+An electronics project's gates are often standalone scripts rather than pytest. `crucible-gate` (import name
+`crucible_gate`) is the helper such a script calls to report each check it makes. It is stdlib-only and needs Python
+3.12 or later.
+
+**Where it is.** `crucible-axi install`'s `fleet` stage builds it as
+`<target-dir>/wheels/crucible_gate-<version>-py3-none-any.whl`, beside `clients/`. `<version>` is the install's own version. The directory keeps exactly one gate wheel: an upgrade
+removes the old one, and a re-install with nothing changed leaves the wheel alone. The manifest,
+`<target-dir>/crucible-clients.json`, lists it under `gate_helper` as `{path, version}`; its `version` is the
+manifest's own.
+
+**Installing it.** Install it into the project's own venv from the path in `gate_helper.path`, with the commands in
+the README's [EDA projects](../README.md#eda-projects) section. Re-install it after each Crucible upgrade. Do not pin the wheel by its path in `requirements.txt` or
+`pyproject.toml`: the path is one machine's install, and the file name changes with every version.
+
+**The API.**
+
+- `API_VERSION` — a positive integer, now `1`. It changes only when the API does; a different `__version__` is not a
+  different API.
+- `__version__` — the installed distribution's version, or `"0+unknown"` when the module runs uninstalled.
+- `check(name, ok, detail=None, *, suite=None, steps=None)` — one check: `ok` passes it; otherwise it fails with the
+  message `detail`, or `name` when there is no detail. `suite` defaults to the script's file name. Each item of
+  `steps` is `(name, ok[, detail])`; a failing step is recorded with its message, but does not by itself fail the
+  check — `ok` decides it.
+- `skip(name, reason)` — a check that did not run, recorded as `pending` with `reason` as its message.
+- A `name`, `detail`, `reason`, `suite` or step name that is not a string (where one is given) raises `TypeError`
+  before anything is written or printed.
+
+```python
+from crucible_gate import check, skip
+
+check("rowA", True)
+check("rowB", False, "U4 B3 unconnected")
+skip("bench", "not populated")
+```
+
+**By hand.** Every call prints one line on stdout: `PASS <name>`, `FAIL <name>: <detail or name>` or
+`SKIP <name>: <reason>`. With `CRUCIBLE_STREAM` unset that is all it does, so a script runs by hand exactly as before.
+With `CRUCIBLE_STREAM` naming a file, each call also writes and flushes one `crucible-events` line to it: a `run-start`
+before the first check, one `test-end` per check or skip, and a `run-end` with the counts at exit. A script that
+checks nothing writes nothing. The module removes `CRUCIBLE_STREAM` from its environment once it has opened the
+file, so a child process the script starts never writes into it. A stream that cannot be written is reported once on
+stderr; the checks still print and still decide the exit.
+
+**The exit.** When any check failed, or an exception escaped the script, the module flushes stdout, stderr and the
+stream and ends the process with `os._exit(1)`: the script exits 1, whatever status it would otherwise have had.
+Because `os._exit` ends the process at once, exit handlers the script registered before importing `crucible_gate` do
+not run: exit handlers run newest first, so those come after the module's. When every check passed and nothing
+escaped, the script's own exit status stands.
+
+When the module's exit hook does not end the process, those earlier handlers do run, after it. A `check` or `skip`
+one of them makes is too late for the run: it still prints its line, but it is not streamed, does not count, and does
+not decide the exit; the first such call is reported once on stderr. Make every check before the script ends, or
+import `crucible_gate` before registering a handler that checks.
+
+### Running a gate script — `eda-gate`
+
+**The declaration.** A gate script is an eda entry of its own, keyed like an `eda-pytest` one, with
+`framework = "eda-gate"`:
+
+```toml
+[targets."integration/net"]
+framework = "eda-gate"
+script = "boards/controller/check_nets.py"
+stream = { codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }
+```
+
+- `script` is required: an existing `.py` file, relative to the project dir or absolute.
+- `stream` is required, exactly `{ codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }`.
+- An `eda-gate` entry refuses `paths`, `junit`, `console` and `coverage`; an `eda-pytest` entry refuses `script` and
+  `stream`.
+
+**How it runs.** Each `eda-gate` entry is one run, opened under its tier with framework `eda-gate` before the script
+starts. The client runs `<interpreter> <script>`:
+
+- **in the script's own directory**, not the project dir. A script that reads files beside it resolves them from
+  `__file__` (`pathlib.Path(__file__).resolve().parent / "netlist.net"`), so it reads the same files by hand and
+  under the client;
+- **headless**: `QT_QPA_PLATFORM=offscreen`, with `DISPLAY` and `WAYLAND_DISPLAY` unset;
+- with **`CRUCIBLE_STREAM`** naming a fresh stream file in the run's reports dir, which the client relays to the run;
+- through `--hermetic` when asked.
+
+A script that streamed its checks is filed from the stream; one that wrote no event and exited non-zero is filed as a
+compile record carrying its output; one that wrote no event and exited 0 is aborted as having run nothing. A SIGTERM to
+the client while the script runs aborts the run, keeping the checks it streamed, and exits 143. The envelope states
+`gateHelper: {apiVersion, version}`, the `verdict`, and `skipped[]` with each skip's reason read from the stream.
+
+**The `API_VERSION` refusal.** Before any run opens, the client probes `crucible_gate` in the interpreter, headless
+and with a timeout. An interpreter that cannot import it, or whose `API_VERSION` is not the client's own, is refused
+with `ok: false` and nothing posted. The help names the install commands the README's [EDA
+projects](../README.md#eda-projects) section shows, with `<wheel>` read from the manifest's
+`gate_helper.path` (with no manifest, the one wheel in `<target-dir>/wheels/`; with neither, `crucible-axi install`
+first).
+
+A board whose health lists no `crucible-events` under `codecs.stream` is refused the same way, naming the codec.
+
+**No pytest needed.** pytest is probed only when an `eda-pytest` entry runs. A project of only `eda-gate` entries needs
+an interpreter with `crucible_gate`, not pytest, for its tier verbs, `regression` and the gate.
+
+**Tiers, `regression` and the gate.**
+
+- A tier verb runs each of its entries, `eda-pytest` or `eda-gate`, as its own run, in key order; `--entry` runs one.
+- `regression` files the pytest union run over every `eda-pytest` entry's paths (only when one exists), keyed
+  `regression` in `entries[]`, plus one run per `eda-gate` entry, keyed by its entry. All are filed under
+  `regression`, and the envelope sums their counts.
+- `pre-merge-gate` runs each `eda-gate` entry as its own suite, as its tier verb runs it, with a row of its own;
+  `--suites` scopes it and `e2e` entries are excluded, as for `eda-pytest` entries.
+
+### Capturing a Perfboard Studio layout — `crucible_gate.perfboard`
+
+A Perfboard Studio layout's checks are the tools of its MCP server, `perfboard-studio-mcp`. An agent cannot copy a
+tool's JSON answer into a file exactly, and a gate cannot depend on a session open on a desk, so one command captures
+the answers into result files that are committed beside the `.perf`. The `crucible-gate` wheel carries it as the
+module `crucible_gate.perfboard`; install the wheel as above, then run it in the project venv:
+
+```sh
+python -m crucible_gate.perfboard capture <document> <results> [--height-limit-mm N] [--agent ID] [--project-dir DIR] [--netlist NET]
+```
+
+- `--project-dir` defaults to the working directory; `<document>` (the `.perf`) and `<results>` (the results dir) are
+  relative to it unless absolute.
+- `--height-limit-mm` is the limit `check_heights` uses, set through `set_height_limit` first; without it the
+  document's own limit stands.
+- `--agent` names who captured; it defaults to `$CRUCIBLE_AGENT_ID`, else `null`.
+- `--netlist` names the `.net` file the layout was imported from (a board's `netlist`), relative to the project dir
+  unless absolute; it adds the netlist import below.
+
+**How it runs.** It hashes the document, then starts `perfboard-studio-mcp` (beside the venv interpreter, then on
+`PATH`) in the project dir, over stdio, headless: `QT_QPA_PLATFORM=offscreen`, with `DISPLAY` and `WAYLAND_DISPLAY` removed. It speaks MCP
+through a small built-in stdio JSON-RPC client, standard library only, so no `mcp` SDK is needed and it runs on a bare
+Python 3.12. It runs MCP's `initialize` handshake, pinning the protocol version it asks for and refusing an answer it
+cannot accept, then calls `open_document` with the document's project-relative path, `run_lvs`, `run_drc`, `run_erc`
+and `check_heights`, in that order. A `set_height_limit` that does not answer `ok: true` ends the capture. The
+server is shut down in every case. It prints one line per tool, then the results dir.
+
+**The netlist import.** With `--netlist`, the netlist is read and reduced to its canonical form and digest ("SKiDL
+ERC" below) before the server starts; a netlist it cannot read, or one that is not a KiCad netlist, exits 2 naming
+it. Once the five answers are in, the capture calls `get_nets` (the document's nets), `import_netlist` with the
+netlist's project-relative path on the open document, and `get_nets` again, and **never saves the document**: the
+`.perf` on disk keeps its bytes, and a crash mid-capture leaves it untouched. Because DRC, ERC and the heights are
+captured first, the import cannot change what they read. The two answers are compared as net name → set of
+`REF.PIN`, pin for pin (Perfboard Studio renumbers some parts' pins itself, so the comparison is between its own
+answers), into a sixth file, `netlist_import.json`, whose `tool` is `import_netlist` and whose `result` is
+`{"matches", "missing", "extra", "changed"}`: `missing` names the nets only the netlist holds, `extra` those only
+the document held, `changed` those both hold with other pins, each sorted, and `matches` is true when all three
+are empty. Importing and saving the netlist into the `.perf` stays the designer's step, through Perfboard Studio.
+
+**The result files.** Five files, `<results>/<tool>.json`: `open_document.json`, `run_lvs.json`, `run_drc.json`,
+`run_erc.json` and `check_heights.json`, and with `--netlist` the sixth, `netlist_import.json`. Each is a JSON object
+with sorted keys and a trailing newline:
+
+- `format`: `"crucible-perfboard-result/2"`;
+- `tool`, and `arguments`, the call's arguments (`{"path": …}`, relative to the project dir, or the height limit);
+- `perfboard_studio_version`: the server's `serverInfo.version` from `initialize`, else, when `serverInfo` states
+  none, the `status.version` of `open_document`'s answer; `null` when the server states neither;
+- `document`, relative to the project dir, and `document_sha256`, the hex digest of its bytes;
+- `netlist`, relative to the project dir, and `netlist_digest`, the digest of its canonical form; both are always
+  present, `null` without `--netlist`;
+- `netlist_tool`: the tool string the netlist's header states (`(design (tool "…"))`), verbatim — `"SKiDL (3.0.0)"`,
+  or `"Eeschema 8.0.4"` for a KiCad netlist; `null` without `--netlist`. It is a record only: it is read apart from
+  the canonical form, so it never moves `netlist_digest`, and neither the capture nor the ingest ever warns on it;
+- `captured_at` (ISO-8601 UTC) and `captured_by`;
+- `result`: the tool's answer, verbatim (the comparison, for `netlist_import.json`).
+
+A re-capture of an unchanged board, from this checkout or another, differs only in `captured_at` and `captured_by`.
+`netlist_tool` is an optional key of format `/2`: a `/2` capture made before it was recorded holds no `netlist_tool`,
+is read as `null`, and gates exactly as before, so the format stays `/2`.
+
+**A server that is not the interpreter's own.** When the running server's `serverInfo.version` differs from the
+capture interpreter's own installed `perfboard-studio` (compared as plain strings), the capture says so on stderr,
+naming both versions — the split that lets a `perfboard-studio-mcp` on `PATH` capture what the venv's install would
+judge. It is a notice: the files still record the server's version, every file is still written and the capture
+still exits 0. Equal versions, and an interpreter with no `perfboard-studio` installed, are silent.
+
+**Format `/2` replaces `/1`:** the ingest fails a `/1` file as any other format, so every board is re-captured once
+after the upgrade, with `--netlist` when it declares one. The files are written to a temporary directory beside `<results>`; the earlier results dir is moved aside, the
+new one renamed into its place and the earlier one then removed. A failed capture never leaves a mixed set: an
+earlier results dir stays as it was. The results dir takes the umask's usual directory mode.
+
+**The exit.**
+
+| Exit | When |
+|---|---|
+| 0 | the five files (six with `--netlist`) are written |
+| 2 | the document or the netlist is missing or unreadable, or the netlist is not a KiCad netlist, naming it; or an unknown sub-command |
+| 3 | `open_document` does not answer `ok: true`, naming its message; no file is written |
+| 5 | the server cannot be found or started, answers an incompatible protocol version, errors on a tool call (`import_netlist` among them), refuses the import (`import_netlist` not `ok: true`, naming its `description`; no file is written), answers `get_nets` with something other than nets, refuses the height limit (`set_height_limit` not `ok: true`), or exits or stops answering mid-call, naming the tool; or the results dir cannot be written, naming it |
+
+**Who runs it.** The board designer and FIX run it after any layout change and commit the results with the change.
+VERIFY never re-captures, and no client verb captures. A declared `[[eda.perfboard.boards]]` board gates the committed
+results, reading them into board-visible checks (below).
+
+### Gating a Perfboard Studio layout — `layout = "perfboard"`
+
+**The declaration.** A project maps `layout = "perfboard"` in `[eda.traits]` and declares each board as one
+`[[eda.perfboard.boards]]` table:
+
+```toml
+[eda.traits]
+layout = "perfboard"
+
+[[eda.perfboard.boards]]
+document = "boards/controller/controller.perf"
+results = "boards/controller/results"
+height_limit_mm = 21.6
+
+[[eda.perfboard.boards]]
+document = "boards/display/display.perf"
+results = "boards/display/results"
+```
+
+- `document` is required: an existing `.perf` file, relative to the project dir or absolute.
+- `results` is required: a directory, relative to the project dir or absolute, which may not exist yet.
+- `height_limit_mm` is optional: a number above 0.
+- `netlist` is optional: an existing `.net` file, relative to the project dir or absolute, the netlist the layout was
+  imported from ("A board's netlist" below). A board without one (nets drawn by hand) keeps the seven checks as they
+  were and gets no netlist check.
+- A board is closed: any other key is refused, naming `document`, `results`, `height_limit_mm` and `netlist`.
+- **Each board is an eda entry keyed `module/layout/<stem>`**, `<stem>` the document's file name without `.perf`: the
+  two boards above are `module/layout/controller` and `module/layout/display`. Two boards whose documents share a file
+  name, and a board whose key equals a `[targets]` key, are refused naming both.
+- An `eda-pytest` or `eda-gate` entry refuses `document`, `results`, `height_limit_mm` and `netlist`: only a board
+  takes them.
+- A `[targets]` entry of framework `eda-perfboard` is retired: it is refused naming `[[eda.perfboard.boards]]` and
+  `layout = "perfboard"`.
+
+Each refusal names the table, the field and the file, before anything is posted.
+
+**How it runs.** Each board is one run, opened under the tier `module` with framework `eda-perfboard`, so a layout's
+run history continues on the board. The client runs, in the project dir with absolute arguments,
+
+```sh
+<interpreter> -m crucible_gate.perfboard ingest --document <document> --results <results> [--height-limit-mm N] [--netlist <netlist>]
+```
+
+(`--netlist` only when the board declares one) headless, with `CRUCIBLE_STREAM` set and relayed as a gate script's
+is. Before any run opens, the client probes `crucible_gate` as for an `eda-gate` entry and, second, that
+`crucible_gate.perfboard` imports; an interpreter whose `crucible-gate` lacks it is refused with the same install
+help, nothing posted. For every board, with or without `netlist`, the probe also reads the module's result format,
+compared with the client's by equality: one that is not `crucible-perfboard-result/2` is refused before any post, so
+that wheel's ingest never runs, naming the format it reads ("the interpreter's crucible_gate.perfboard reads result
+format crucible-perfboard-result/1, not crucible-perfboard-result/2, the one this client reads; install the
+crucible_gate wheel this client ships; nothing was run"); a module stating no `RESULT_FORMAT` is refused saying it
+"states no result format", and a probe answer that cannot be read is refused saying so ("answered the result format
+probe with a line this client cannot read … so the result format it reads is unknown"), each with the install help's
+pip and uv lines. **No MCP runs at gate time:** the
+ingest reads the committed result files only and starts no `perfboard-studio-mcp`.
+
+**The checks.** The ingest files seven checks, in this order:
+
+| Check | Source | Passes when |
+|---|---|---|
+| `lvs-matches-schematic` | `run_lvs` | `matches_schematic` is true; the failure names the matched and schematic net counts and the first 10 issues |
+| `lvs-no-opens` | `run_lvs` | `opens` is 0 |
+| `lvs-no-shorts` | `run_lvs` | `shorts` is 0 |
+| `lvs-no-floating-copper` | `run_lvs` | no issue is a `floating-conductor` |
+| `drc-no-errors` | `run_drc` | `errors` is 0; the failure names each error's rule, message and holes |
+| `erc-no-errors` | `run_erc` | `errors` is 0 |
+| `heights-under-limit` | `check_heights` | nothing is over the limit, no footprint is of unknown height, and `tallest_mm` is at most the declared `height_limit_mm` |
+
+**DRC warnings never fail.** Each DRC warning is recorded as a passing step of `drc-no-errors`, named by its rule and
+message.
+
+**The Perfboard Studio version.** The ingest compares each `run_lvs.json`'s `perfboard_studio_version` with the
+installed `perfboard-studio` distribution's version, as plain strings: it never calls one newer or older. When they
+differ, `lvs-matches-schematic` carries one passing step naming the captured version, the installed version and the
+re-capture command; when the capture recorded no version (`null`), the step says so and names the re-capture, whatever
+is installed. The step never changes a verdict, never attaches to `drc-no-errors`, and the run still reports seven
+checks. Equal versions are silent, and so is an interpreter with no `perfboard-studio` installed (the usual CI
+case): there is nothing to compare. SKiDL is never compared: `netlist_tool` is recorded only, never a step or a
+warning, since the circuit digest already proves the circuit.
+
+**The height-limit rule.** When the board declares `height_limit_mm`, the results must have been captured with the
+same limit (`check_heights.json`'s `arguments`). A capture made with none, or with another limit, fails
+`heights-under-limit`, naming both.
+
+**Missing or stale results fail; they are never SKIP.** Freshness is checked before any check. A declared layout that
+was never captured is undone, not unrunnable:
+
+- no results dir: all seven checks fail with "no captured results; run `python -m crucible_gate.perfboard capture
+  <document> <results>`";
+- a missing `<tool>.json`: the checks that read it fail, naming the file and the same capture command;
+- a `document_sha256` that differs from the committed `.perf`: that file's checks fail as stale, naming both digests
+  and the capture command to re-run;
+- a `format` other than `crucible-perfboard-result/2` (a `/1` capture among them), a file that does not parse, or a
+  missing key: that file's checks fail, naming the file (and the key) and the re-capture.
+
+**A board's netlist.** When the board declares `netlist`, the ingest reads it, reduces it to its canonical form and
+digest ("SKiDL ERC" below), and checks every result file against it:
+
+- **a changed netlist:** a file captured with no netlist, from another netlist path, or with another
+  `netlist_digest` than the netlist holds now is stale, so all seven checks fail, each naming the netlist and both
+  fixes: re-import the netlist into the document through Perfboard Studio and save it, then re-capture with
+  `python -m crucible_gate.perfboard capture <document> <results> [--height-limit-mm N] --netlist <netlist>`. A
+  comment-only change to the `.net` keeps its digest and passes;
+- **an import mismatch:** `lvs-matches-schematic` also reads `netlist_import.json`. When it records
+  `matches: false` (the netlist was regenerated but never re-imported), that check fails, "the document's nets do
+  not match the netlist … (missing: …; extra: …; changed: …)", naming the re-import; a missing or stale
+  `netlist_import.json` fails it too. The count stays at seven checks;
+- **the parts:** `lvs-matches-schematic` also compares the committed `.perf` document's parts with the netlist's
+  components. A part the netlist names that the document lacks, holds but leaves unplaced, or holds at another value
+  fails it, naming the part (and both values) and the edit that fixes it in Perfboard Studio — add and place the part,
+  set its value to the netlist's — then the re-capture; a re-import is not offered for it, since nothing shows a
+  re-import adds a part on no net or sets a value. A `ref` the document holds more than once fails it too, naming
+  it. A part missing and on a differing net is reported in the same one failure, the re-capture named once. A part the netlist does not name is a passing step naming it. Values compare as plain
+  strings (`1k` is not `1000`), and footprints, `lib` and `part` are not compared. It reads the `.perf`, not a
+  result file, so the result format stays `/2` and no capture needs re-making;
+- a netlist the ingest cannot read, or one that is not a KiCad netlist, fails all seven checks, naming it.
+
+A board without a netlist runs the ingest without `--netlist`, and its checks are as before. It gets no netlist
+check even over results captured with one: their `netlist_import.json` is not read, even one that records
+`matches: false`, so dropping a board's `netlist` drops its netlist check.
+
+The exit and envelope are a gate script's: `verdict`, `skipped[]` and the `tier-skipped` warning. A perfboard run's
+envelope also states `tools: {perfboardStudio, skidl}`, the versions of `perfboard-studio` and `skidl` installed in the
+interpreter (each `null` when absent), read by the same probe of `crucible_gate.perfboard`, beside `gateHelper:
+{apiVersion, version}`. They are the envelope's alone: the board is sent no tool versions.
+
+**Tiers, `regression` and the gate.** `module` and `--entry module/layout/<stem>` run a board as its own run, beside
+the `eda-pytest` and `eda-gate` entries. `regression` files one run per board under `regression`, keyed by its entry
+in `entries[]`, beside the pytest union run (only when an `eda-pytest` entry exists) and the `eda-gate` runs, and sums
+their counts. `pre-merge-gate` runs each board as its own suite under `module`, with a row of its own
+(`client: eda-crucible.py`); `--suites` selects one by key. A stale result fails that board's row only. A project of
+only boards needs no pytest.
+
+### SKiDL ERC — `netlist = "skidl"` and `check`
+
+**The declaration.** A project maps `netlist = "skidl"` in `[eda.traits]` and lists its SKiDL scripts in
+`[eda.skidl] scripts`: a non-empty list of `.py` paths, relative to the project dir or absolute, each of which must
+exist. A missing path, a path that is not `.py`, an empty list or a value that is not a list is refused, naming
+`[eda.skidl] scripts` and the file. `[eda.skidl]` is closed: any key beside `scripts`, `env` and `netlists` is
+refused. `env` is the scripts' declared environment ("A tool's environment" above). `netlists` (optional) lists the
+`.net` files the scripts write, each an existing `.net` file relative to the project dir or absolute ("The netlist
+freshness" below). A tier verb never runs the scripts.
+
+```toml
+[eda.traits]
+netlist = "skidl"
+
+[eda.skidl]
+scripts = ["controller-board/board.py"]
+netlists = ["controller-board/board.net"]
+```
+
+**How it runs.** `check` runs each script as `<interpreter> <script>`, with the interpreter resolved as above but
+never probed for pytest:
+
+- **in the script's own directory**, so the netlist and the `.erc` log it writes land beside it;
+- **headless** (`QT_QPA_PLATFORM=offscreen`, `DISPLAY` and `WAYLAND_DISPLAY` unset), in the client's child
+  environment with `[eda.skidl] env` set over it: the client injects nothing from `.env`. The project declares
+  `KICAD8_SYMBOL_DIR` in `[eda.skidl] env`, or the script sets it itself before it imports `skidl`; under
+  `--hermetic` the declared value is set before the wrap, which keeps it;
+- **every script**, even after an earlier one fails.
+
+**The verdict.** SKiDL's `ERC()` exits 0 even when it finds errors, so `check` reads the ERC summary line each
+script prints on stderr. A script fails when it exits non-zero, when its `ERC INFO: <N> errors found while running
+ERC.` line states N > 0, or when it prints neither that line nor `ERC INFO: No errors or warnings found while
+running ERC.` (ERC did not run). The `No errors or warnings found` line reads as 0 errors and 0 warnings; warnings
+never fail a script. The envelope carries `erc: [{script, exit, errors, warnings}]`, `null` where no summary line
+was found, and is `ok: false`, exit 1, when any script failed.
+
+**Filing.** `--agent` is optional. With it, each failing script is filed as one compile run in the `skidl` format,
+carrying its stderr; the board never stores a `skidl` report as clean. A clean check files nothing.
+
+**The canonical netlist.** A KiCad netlist (the s-expression `export`) is compared by its canonical form, never as
+bytes: its components (`ref`, `value`, `footprint`, and `libsource` lib and part) and its nets (name → set of
+`REF.PIN`). Everything else is ignored: `date`, `source`, `tool`, the fields (SKiDL's `SKiDL Line` among them),
+`tstamps` and `sheet`. SKiDL's netlist is not stable byte for byte (its `date` has minute resolution, and an
+unrelated edit moves a `SKiDL Line`), so two runs a minute apart, or a run after a comment-only edit, have one
+canonical form. The digest is the sha256 of the canonical form serialised in a fixed order (sorted keys, sorted
+pins), 64 lowercase hex characters. The client and `crucible_gate.perfboard` each carry the reader, standard library
+only, and agree on the form and the digest. A text that is not a KiCad netlist (empty, prose, unbalanced, an
+unterminated string, a top-level form other than `export`, bytes that are not UTF-8) is reported,
+`<file> is not a KiCad netlist: …`.
+
+**The netlist freshness.** `check` reads each `[eda.skidl] netlists` netlist (its bytes, modification time, inode
+and canonical form) before any script runs, runs every script in place as above, then judges each netlist:
+
+- **an unchanged circuit** passes, and the bytes read before are written back, so a `check` leaves no date-only
+  change in the working tree;
+- **a changed circuit** fails, and the regenerated file is left in place: `<netlist>: the script now produces a
+  different circuit than the one committed; the regenerated file stays, as the change to commit`;
+- **a netlist no script rewrote** (its modification time and inode unchanged) fails: `<netlist> was not rewritten
+  by any script in [eda.skidl] scripts: name the script that writes it there, or drop it from [eda.skidl]
+  netlists`;
+- a netlist gone or unreadable before or after the scripts ran, or one that is not a KiCad netlist, fails naming
+  it.
+
+The envelope is `ok: false`, exit 1, and its `error` counts the failing netlists beside any failing script. With
+`--agent` each failing netlist is filed as one `skidl` compile run carrying that message; no new format. The same
+holds in the gate's check stage, `--hermetic` too: a stale netlist stops the gate at `stage: check`. A netlist a
+board declares need not be listed here; the board's own check is in "A board's netlist" above.
+
+**Without `netlist`.** A project that maps no `netlist = "skidl"` has no check: an explicit `check` is refused,
+`ok: false`, naming `[eda.traits] netlist` and `[eda.skidl] scripts`, before anything is posted.
+
+**The gate.** When `netlist = "skidl"` is mapped, `pre-merge-gate` runs `check` first, on every gate, scoped by
+`--suites` or not. A failing ERC stops it at `stage: check` with the shared step-abort help and a `gate-step-abort`
+warning: no suite runs. `--skip-check` skips the stage. Without `netlist = "skidl"` the gate has no check stage and
+gives no warning for it. A project that maps `netlist = "skidl"` and declares no eda entry gates on its stages alone
+(`--skip-check` then leaves nothing to gate when it maps no `drc`, and is refused); a project left with no stage and
+no eda entry is refused, naming the eda entries, `[eda.traits]`, `--skip-check` and `--skip-drc`.
+
+### KiCad DRC and ERC — `drc = "kicad"` and `drc`
+
+**The declaration.** A project maps `drc = "kicad"` in `[eda.traits]` and names its KiCad files in `[eda.kicad]`:
+`pcb`, a list of `.kicad_pcb` files, and `sch`, a list of `.kicad_sch` files, each relative to the project dir or
+absolute. At least one of the two is a non-empty list. A missing file, a wrong suffix or a value that is not a list is
+refused, naming the field; `[eda.kicad]` is closed, and any key beside `pcb`, `sch` and `env` is refused naming them.
+`env` is kicad-cli's declared environment ("A tool's environment" above), set over the child environment of every
+kicad-cli run; it names no file, so a table holding only `env` is refused naming `pcb` and `sch`. A tier verb never
+runs kicad-cli.
+
+```toml
+[eda.traits]
+drc = "kicad"
+
+[eda.kicad]
+pcb = ["pcb/controller.kicad_pcb"]
+sch = ["pcb/controller.kicad_sch"]
+```
+
+- **Declare root sheets only.** `kicad-cli sch erc` on a root sheet checks its sub-sheets too, so a sub-sheet listed
+  beside its root is checked twice.
+- **Keep a `.kicad_pro` beside each file.** kicad-cli reads its rules, severities and ignore list from the sibling
+  `.kicad_pro`; a file with no sibling `.kicad_pro` is checked with KiCad's defaults.
+
+**How it runs.** `drc` runs `kicad-cli pcb drc` on each `pcb` file, then `kicad-cli sch erc` on each `sch` file, each
+with `--format json --severity-error --exit-code-violations -o <report>`:
+
+- **in the project dir, headless**, with no interpreter: `drc` needs none and spawns none;
+- **kicad-cli is found on the PATH every eda child gets**, so one in the declared interpreter's venv `bin/` comes
+  first ("The venv's tools come first" above). With none there, `drc` is refused naming `kicad-cli` and that PATH,
+  before anything is posted;
+- **every file**, even after an earlier one fails;
+- **each report is numbered**: `<reports>/<i>-<stem>.drc.json` for a pcb and `<reports>/<i>-<stem>.erc.json` for a
+  sch, `<i>` the file's 1-based place in its list, so two files of the same stem each keep their own report.
+  `<reports>` is `test-reports/<agent>` under the project dir with `--agent`, else `test-reports`.
+
+**The verdict.** Exit 0 passes a file; anything else fails it. kicad-cli exits 5 when the check found errors
+(`--exit-code-violations`). The envelope carries `drc: [{file, command, exit}]` and is `ok: false`, exit 1, when any
+file failed.
+
+**The policy is the project's.** `--severity-error` reports only what the project's own `.kicad_pro` rates an
+error. A violation the `.kicad_pro` ignores, or rates a warning, never fails `drc`.
+
+**Filing.** `--agent` is optional. With it, each failing file is filed as one compile run in the `kicad` format, the
+post's `source` the file's declared path, under which the board files each diagnostic. An exit 5 is filed with its
+report as kicad-cli wrote it; any other failure (or an exit 5 that left no report) is filed as the line
+`kicad-cli <command> exited <n> on <path> (error)`, followed by kicad-cli's output without its wx `Debug:` lines. The
+board never stores a `kicad` report as clean. A clean `drc` files nothing.
+
+**Without `drc`.** A project that maps no `drc = "kicad"` has no drc: an explicit `drc` is refused, `ok: false`,
+naming `[eda.traits] drc` and `[eda.kicad]` `pcb` and `sch`, before anything is posted.
+
+**Under `--hermetic`.** kicad-cli runs inside the hermetic wrap, with the wrap's own `HOME`, so the user's global
+KiCad library tables are absent. Keep the library tables a board needs project-local, beside its `.kicad_pro`.
+
+**The gate.** When `drc = "kicad"` is mapped, `pre-merge-gate` runs its drc stage after its check stage and before
+any suite, on every gate, scoped by `--suites` or not. A failing file, or no kicad-cli, stops it at `stage: drc`
+with the shared step-abort help (its remedy naming `--skip-drc`) and a `gate-step-abort` warning: no suite runs. With
+`--agent` the failing files are filed as `drc` files them. `--skip-drc` skips the stage. Without `drc = "kicad"` the
+gate has no drc stage and gives no warning for it. A project that declares no eda entry gates on its stages alone,
+and its passing envelope names its last stage (`stage: drc`); a drc-only gate needs no interpreter. A gate left
+with no stage and no eda entry (a drc-only project with `--skip-drc`, or both stages skipped) is refused, naming the
+eda entries, `[eda.traits]`, `--skip-check` and `--skip-drc`.
+
+### ngspice decks — `sim = "ngspice"`
+
+**The declaration.** A project maps `sim = "ngspice"` in `[eda.traits]` and lists its decks in
+`[[eda.ngspice.decks]]`, with an optional `env` ("A tool's environment" above):
+
+```toml
+[eda.traits]
+sim = "ngspice"
+
+[eda.ngspice]
+env = { SPICE_LIB_DIR = "lib" }        # optional
+
+[[eda.ngspice.decks]]
+deck = "sim/rc.cir"                    # required
+[eda.ngspice.decks.meas]               # optional; it belongs to the deck above
+vmax  = { min = 3.5, max = 3.8 }
+trise = { max = 2.5e-3 }               # one side may be open
+```
+
+- **`deck`** is an existing `.cir` file, relative to the project dir or absolute; a missing file, a directory or
+  another suffix is refused naming `[[eda.ngspice.decks]] deck`.
+- **The key.** Each deck is the `integration` entry `integration/sim/<stem>`, framework `eda-ngspice`. Two decks whose
+  files share a stem, and a deck key equal to a `[targets]` key, are refused naming both.
+- **The bounds rule.** `meas` is optional: each key is a measurement name and each value a bound holding `min`, `max`
+  or both, each a finite number of any sign (not a boolean, `nan` or `inf`), with `min` ≤ `max`. A bound is
+  inclusive. Values are compared as ngspice prints them, to 6 significant digits, so a bound with `min` = `max`
+  passes only at the printed value. A name is refused if it is `runs` in any case, holds whitespace or `=`, or equals
+  another name of the same deck once both are lowercased. A deck with no `meas` is checked only for running.
+
+**Where it runs.** There is no `sim` verb: a deck runs wherever entries run. `integration` runs it beside the tier's
+other entries, each its own run; `integration --entry integration/sim/<stem>` runs it alone; `regression` files its
+own run beside the pytest run; the gate runs it as a suite of its own under `integration`, which `--suites` can name.
+A deck never joins the pytest selection and never probes `crucible_gate`.
+
+**How it runs.** The client opens a run (framework `eda-ngspice`) and writes its `run-start` total, 1 + the declared
+measurements. It runs `ngspice -b <deck file name>` in the deck's directory, headless, with `[eda.ngspice] env` set
+over its environment and no other child's. ngspice's stdout goes to a file in the run's reports dir; its stderr is
+echoed. After ngspice exits the client writes one case per name, every case's suite the declared `deck` path:
+
+- **`runs`** passes when ngspice exits 0, even when a measurement failed. On any other exit it fails with ngspice's
+  stderr, stripped and capped at 20 lines, and every declared measurement fails as not measured.
+- **Each measurement** passes inside its bounds; outside them it fails with `<name> = <value> outside [<min>, <max>]`,
+  an open side written `-inf` or `inf`.
+
+**The reading rule.** A measurement is read from the first stdout line, anywhere in the output (not confined to a
+`Measurements for` block; a `.control` block prints none), matching `<name> = <value>` with the value in exponent
+form (`4.96629e+00`). Names are compared lowercased, since ngspice prints them lowercased. Anything after the value
+(`at=`, `targ=`/`trig=`, `from=`/`to=`) is ignored. A value not in exponent form, such as `Stack = 0 bytes.` in the
+memory statistics, is not a measurement. With no matching line the case fails `<name> was not measured`; when
+ngspice's stderr says that measurement `failed!`, its `Error: measure  <name> …` line is appended. A name the deck
+never measures (a typo) reads the same way.
+
+**What reaches the board.** No passing value reaches the board: a passing case carries none. The run's `raw` is
+ngspice's stderr, empty for a quiet passing deck. A SIGTERM while ngspice runs takes its process group down and
+aborts the run, which holds its `run-start` total and no case.
+
+**No interpreter for decks.** A deck spawns ngspice, never the project's interpreter, so a project whose only
+entries are decks needs no `[eda] python`, and its envelope carries no `gateHelper`. A deck run still reads the
+board's health once and is refused, posting nothing, when the board decodes no `crucible-events` stream; its relay
+batches within the board's body limit.
+
+**`ngspice` on the PATH.** ngspice is found on the PATH every eda child gets, the declared interpreter's venv `bin/`
+first ("The venv's tools come first" above), and that binary is the one run. It is looked for once per invocation,
+only when a deck is among the entries, before any run opens: with none there, every verb that would run a deck is
+refused naming `ngspice`, with the hint to install it or put it in the venv's `bin/`, and posts nothing. In the gate
+that refusal comes after the check and drc stages, where the interpreter refusals come. A project with no deck never
+looks for ngspice.
+
+**Under `--hermetic`.** ngspice runs inside the hermetic wrap with the wrap's scratch `HOME` and the declared `env`
+kept, so a user `~/.spiceinit` is not read under it. Keep what a deck needs in the deck or beside it.
+
 ## Schema versions and migration
 
 The store carries its schema version in `PRAGMA user_version`, and the server
 reports it as `store.schemaVersion` on both health routes and at startup:
 
-```
-[crucible] store /path/to/crucible.db (rule: cwd-data, schema v25)
-[crucible] migrated store schema v0 -> v25 (pre-upgrade backup: /path/to/crucible.db.pre-upgrade-1787213052079)
+```text
+[crucible] store /path/to/crucible.db (rule: cwd-data, schema v26)
+[crucible] migrated store schema v0 -> v26 (pre-upgrade backup: /path/to/crucible.db.pre-upgrade-1787213052079)
 ```
 
 - **Migration is automatic and transactional.** Each step's schema change and
@@ -458,29 +1659,19 @@ reports it as `store.schemaVersion` on both health routes and at startup:
 
 ## Upgrading
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/anthill-tec/crucible/master/install.sh | sh
-```
-
-The install one-liner is also the upgrade path (CR-CRU-072). It advances an
-existing install and then re-runs the staged install, so the CLI and the
-provisioned server move in lockstep; on an already-current machine it reports
-`already current` and does no work.
+The upgrade commands are in the README's [Upgrade](../README.md#upgrade)
+section, the install guide; this section does not repeat them. The install
+one-liner is also the upgrade path (CR-CRU-072). It advances an existing install
+and then re-runs the staged install, so the CLI and the provisioned server move
+in lockstep; on an already-current machine it reports `already current` and does
+no work.
 
 - **`uv tool upgrade crucible-axi` alone is not enough by hand.** It resolves
   within the constraint the tool was installed under, so a tool installed as
   `crucible-axi==X` reports nothing-to-upgrade forever. The installer uses
   `uv tool install --upgrade`, which ignores that pin. Measured against uv
-  0.11.8. To upgrade by hand, name the python too, after the package name:
-
-  ```sh
-  uv tool install --upgrade crucible-axi --python 3.14
-  ```
-
-  uv keeps a tool environment's interpreter across `--upgrade`, so an
-  environment on an older python would stay on the newest release that python
-  allows; `--python 3.14` makes uv rebuild it on 3.14. The installer says so
-  before it rebuilds one, naming the python the environment ran.
+  0.11.8. Upgrading by hand also names the python; the README's
+  [Upgrade](../README.md#upgrade) section shows how and why.
 - The server half follows because the `server` stage counts as converged only
   when the installed server is exactly the new release's pinned version.
 - A systemd `--user` unit is refreshed by the same run, so the daemon is the new
@@ -500,7 +1691,9 @@ provisioned server move in lockstep; on an already-current machine it reports
   stage lists it in `crucible-clients.json` under the `declaration_schema` key
   as `{path, version}`, the version read from the packaged copy. A declaration
   writer finds the schema through that key.
-- The `[fleet]` stage also lays down the Go client beside the other five, and the manifest lists it under `clients.go`. Its `test`,
+- The `[fleet]` stage lays down all seven clients (bun, python, rust, mvn,
+  arduino, go and eda), and the manifest lists each under `clients`. The Go
+  client's `test`,
   `regression` and `pre-merge-gate` need go 1.24 or later on `PATH`; an older
   go, or none, is refused before anything runs.
 - The Go client's `check` compiles the module (`go build ./...`), and
@@ -525,6 +1718,34 @@ provisioned server move in lockstep; on an already-current machine it reports
   `regression` and the gate refused (`declaration-refused`), not run red, even
   in a project that declares no tier.
 
+### Upgrading TO 0.5.0
+
+- **Re-run the install after upgrading the package**, as the README's
+  [Upgrade](../README.md#upgrade) section shows. Only the install's `fleet`
+  stage lays down what 0.5.0 adds: the eda client (`eda-crucible.py`), the shared
+  modules `_crucible_scope.py`, `_crucible_hermetic.py` and
+  `_crucible_tripwire.py`, the shipped `crucible.toml` with its new `[hermetic]`
+  table, the declaration schema at version 13, and the `crucible-gate` wheel in
+  `<target-dir>/wheels/`. Upgrading the package alone leaves the old fleet.
+- **The store moves from schema version 25 to 26 on its first start, by
+  itself.** The server first writes its recovery point,
+  `<store>.pre-upgrade-<epoch>` (see [Schema versions and
+  migration](#schema-versions-and-migration)). A 0.4.0 server refuses a
+  version-26 store, so going back to 0.4.0 means restoring that file.
+- **Check stack files that call these tier verbs.** Each now needs the tier
+  declared, and answers `tier-run-undeclared` without it:
+  - rust `e2e` needs `[profile.e2e]` in `.config/nextest.toml`, and
+    `e2e --profile` is now a usage error (exit 2) — see [Rust tier
+    verbs](#rust-tier-verbs);
+  - Maven `e2e` needs a `pom.xml` profile with the id `e2e`, and `module` needs
+    `--module` or a `module` profile — see [Maven tier
+    verbs](#maven-tier-verbs).
+
+  A rust or Maven tier run that selects no test, and an arduino `unit`,
+  `integration` or `e2e` run whose reports hold no case, or only skipped ones,
+  is now refused with `tier-selection-empty` (see each stack's section, and
+  [Arduino tier verbs](#arduino-tier-verbs)).
+
 ### Upgrading TO 0.2.1 — re-run the install, do not stop at the package
 
 0.2.1 fixes an install that resolved no operator configuration at all, and part
@@ -535,8 +1756,8 @@ operator-editable file beside its database. Upgrading only the package —
 down **neither**, because the `[fleet]` and `[manifest]` stages are what write
 them.
 
-So on a machine carrying a 0.2.0 install, run the install one-liner above (or
-`crucible-axi install`) after upgrading. Until you do:
+So on a machine carrying a 0.2.0 install, re-run the install after upgrading, as
+the README's [Upgrade](../README.md#upgrade) section shows. Until you do:
 
 - a client still resolves configuration from the operator file at
   `<install dir>/crucible.toml` rather than from the shipped declarations, which
@@ -640,7 +1861,7 @@ python3 -m unittest discover -s tests/client -t .
 
 CI runs the same two directories as separate steps, `tests/client/unit` then
 `tests/client/integration`, each with the repo's `.venv/bin/python` inside the
-hermetic wrapper (`scripts/hermetic/README.md`).
+hermetic wrapper, `clients/_crucible_hermetic.py` (`scripts/hermetic/README.md`).
 
 Those two layers protect you from code that plays by the rules. A hardcoded
 path, an `expanduser` evaluated before the environment is patched, or a

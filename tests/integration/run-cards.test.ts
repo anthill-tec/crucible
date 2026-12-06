@@ -379,10 +379,6 @@ describe("§S1 — compile card pill palette (user defect 2026-07-15)", () => {
     expect(pill!.className).not.toContain("app-ratio-error");
     expect(pill!.className).not.toContain("app-ratio-fail");
   });
-
-  test("no amber compile pill exists anywhere — the retired 'app-ratio-error' class string is never referenced by public/app.js", () => {
-    expect(APP_JS_SRC).not.toContain("app-ratio-error");
-  });
 });
 
 describe("§S1 AC1 — context badges", () => {

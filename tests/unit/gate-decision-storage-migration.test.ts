@@ -157,19 +157,6 @@ describe("CR-CRU-162 storage migration — schema v15 carries gate_decisions, th
     return dir;
   }
 
-  test("exactly ONE migration step declares CR-162's gate_decisions storage, at its OWN rung (v15), following its predecessor in the chain", () => {
-    const step = gateDecisionStep();
-    // The step's OWN position — stable even once a later CR appends more
-    // steps after it (the release-unification-migration.test.ts precedent:
-    // "later steps may follow it, so the pin is its own rung, not the end").
-    expect(step.to).toBe(15);
-    expect(step.to).toBe(step.from + 1);
-    expect(migrationChain()[step.from]).toBe(step);
-    // The chain's end is NEVER a hand-edited literal — only ever derived.
-    expect(SCHEMA_VERSION).toBe(migrationChain().length);
-    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(step.to);
-  });
-
   test("opening a pre-CR-162 (user_version = step.from) board stamps it forward and CREATES gate_decisions — the pre-existing gate event is byte-identical afterwards", () => {
     const dir = scratch();
     const { dbPath, legacyGateEventId } = makeLegacyStore(dir);

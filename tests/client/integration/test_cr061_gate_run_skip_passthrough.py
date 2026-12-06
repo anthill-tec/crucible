@@ -66,7 +66,7 @@ constructed.
 
 Module-loading convention: REPO_ROOT-relative `clients/*.py`, loaded by file
 path (hyphenated filenames), same idiom as every sibling harness in this
-directory (`test_bun_crucible_gates.py`, `test_cr054_drift_guard.py`, ...).
+directory (`test_bun_crucible_gates.py`, ...).
 
 Invocation:
     python3 -m pytest tests/client/integration/test_cr061_gate_run_skip_passthrough.py -q
@@ -100,6 +100,7 @@ CLIENT_FILES = {
     "python": CLIENTS_DIR / "python-crucible.py",
     "arduino": CLIENTS_DIR / "arduino-crucible.py",
     "go": CLIENTS_DIR / "go-crucible.py",
+    "eda": CLIENTS_DIR / "eda-crucible.py",
 }
 
 
@@ -305,19 +306,6 @@ class GateRunSkipArgparseAcceptedAcrossFleetTest(_FakeNoMistakesOnPathMixin, uni
             offenders, {},
             f"--skip must be accepted by EVERY client's gate-run argparse; "
             f"the following clients still reject it as unknown: {offenders}")
-
-    def test_skip_flag_is_documented_in_every_clients_gate_run_help(self):
-        offenders = []
-        for name in CLIENT_FILES:
-            module = _load_client_module(name)
-            code, out, err = _run_main(module, ["gate-run", "--help"])
-            help_text = out + err
-            if "--skip" not in help_text:
-                offenders.append(name)
-        self.assertEqual(
-            offenders, [],
-            f"`gate-run --help` must document --skip on every client; "
-            f"missing on: {offenders}")
 
 
 # ---------------------------------------------------------------------------

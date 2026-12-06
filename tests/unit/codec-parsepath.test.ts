@@ -13,7 +13,7 @@
 // tsc-clean both before and after GREEN (the Codec interface itself is
 // production code and is not touched here).
 import { describe, test, expect, afterEach } from "bun:test";
-import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
@@ -41,31 +41,6 @@ const JUNIT_2CASE_ALLPASS = [
   "</testsuite>",
 ].join("\n");
 
-/** Extract a top-level function's full `{ ... }` body via brace counting —
- * robust to whatever internal shape GREEN gives parseRunBody. */
-function extractFunctionBody(source: string, signatureStart: string): string {
-  const sigIndex = source.indexOf(signatureStart);
-  if (sigIndex === -1) {
-    throw new Error(`signature not found in source: ${signatureStart}`);
-  }
-  const braceStart = source.indexOf("{", sigIndex);
-  if (braceStart === -1) {
-    throw new Error(`no opening brace found after signature: ${signatureStart}`);
-  }
-  let depth = 0;
-  for (let i = braceStart; i < source.length; i++) {
-    const ch = source[i];
-    if (ch === "{") depth++;
-    else if (ch === "}") {
-      depth--;
-      if (depth === 0) {
-        return source.slice(braceStart, i + 1);
-      }
-    }
-  }
-  throw new Error(`unbalanced braces while extracting function: ${signatureStart}`);
-}
-
 describe("Codec.parsePath interface — CR-CRU-010 §S1", () => {
   let handle: BoardHandle | undefined;
   let tmpDirs: string[] = [];
@@ -92,12 +67,6 @@ describe("Codec.parsePath interface — CR-CRU-010 §S1", () => {
     return body.project.key;
   }
 
-  test("codecs.get('junit')!.parsePath is a function", () => {
-    const junitCodec = codecs.get("junit");
-    expect(junitCodec).toBeDefined();
-    expect(typeof parsePathOf(junitCodec)).toBe("function");
-  });
-
   test("junit codec's parsePath(dir) resolves the same RunSchema as parsing the file directly (delegate check)", async () => {
     const dir = freshDir();
     tmpDirs.push(dir);
@@ -110,35 +79,6 @@ describe("Codec.parsePath interface — CR-CRU-010 §S1", () => {
 
     const run = await parsePathFn!(dir);
     expect(run.summary).toEqual({ total: 2, passed: 2, failed: 0, pending: 0, duration_ms: 200 });
-  });
-
-  test("registry-only resolution: server.ts/v2.ts never reference parseJunitPath; parseRunBody's body contains no parseJunitPath call; index.ts's only non-import occurrence is the junit registry entry's parsePath registration", () => {
-    const serverSrc = readFileSync(new URL("../../src/server.ts", import.meta.url), "utf8");
-    const v2Src = readFileSync(new URL("../../src/v2.ts", import.meta.url), "utf8");
-    expect(serverSrc).not.toContain("parseJunitPath");
-    expect(v2Src).not.toContain("parseJunitPath");
-
-    const codecsSrc = readFileSync(new URL("../../src/codecs/index.ts", import.meta.url), "utf8");
-
-    const parseRunBodyBody = extractFunctionBody(codecsSrc, "export async function parseRunBody");
-    expect(parseRunBodyBody).not.toContain("parseJunitPath");
-
-    // Excluding import lines, exactly one line in the file should still
-    // mention parseJunitPath — the registry entry's parsePath registration.
-    const nonImportOccurrences = codecsSrc
-      .split("\n")
-      .filter((line) => !line.trimStart().startsWith("import") && line.includes("parseJunitPath"));
-    expect(nonImportOccurrences.length).toBe(1);
-
-    // That surviving occurrence lives inside the codecs Map literal, and the
-    // literal now carries a parsePath key (not just parse).
-    const mapStart = codecsSrc.indexOf("export const codecs");
-    expect(mapStart).toBeGreaterThanOrEqual(0);
-    const mapEnd = codecsSrc.indexOf("]);", mapStart);
-    expect(mapEnd).toBeGreaterThan(mapStart);
-    const mapLiteral = codecsSrc.slice(mapStart, mapEnd);
-    expect(mapLiteral).toContain("parseJunitPath");
-    expect(mapLiteral).toContain("parsePath");
   });
 
   // CR-CRU-008 §S4: the v1-route sibling of this test ("400: dataPath

@@ -38,7 +38,9 @@ import type {
   GateDecision,
   GateDecisionAction,
   GateMilestoneFields,
+  GateScopeSelection,
   GateSuiteEntry,
+  LeakRecord,
   LivenessConfig,
   PackageRef,
   Plan,
@@ -513,6 +515,18 @@ export function declaredTracks(entries: ReadonlyArray<{ track?: string | null }>
 }
 
 /**
+ * A plan's LANE — the place one open CR at a time may hold. A Solo project
+ * (its queue declares at most one track, `declaredTracks`) has one lane, so
+ * every plan is on it. In a multi-track project the lane is the plan's
+ * `normalizeTrack`ed track; a plan with no track, a blank one or the
+ * `mainline` role as its track (no integer, so `normalizeTrack` gives `null`)
+ * is on the Mainline lane. `null` names the Solo and the Mainline lane.
+ */
+function planLane(track: string | null | undefined, multiTrack: boolean): string | null {
+  return multiTrack ? normalizeTrack(track ?? "") : null;
+}
+
+/**
  * CR-CRU-091 §S1 — order two release labels by VERSION: numeric-component
  * compare, so `0.10.0` sorts AFTER `0.3.0` (a plain string compare puts it
  * before, which is the bug this exists to avoid).
@@ -917,6 +931,11 @@ export interface RecordEventMeta {
    * Omitting it stores a compile record exactly as before.
    */
   lint?: string;
+  /**
+   * Outbound connection leaks caught by a hermetic run's tripwire. Omitting or
+   * passing an empty array stores no `leaks` key on the event.
+   */
+  leaks?: LeakRecord[];
 }
 
 export type ChangeKind = "projects" | "agents" | "events";
@@ -3357,7 +3376,38 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
       );
     },
   },
+  {
+    description:
+      "agents: a binding stored before a finished cycle freed its agents is cleared — one to a cycle that is done, or whose plan is closed or aborted. A binding to a failed cycle of an open plan is kept; only the binding column is written",
+    apply(db) {
+      // A store missing any of the three tables holds no binding to clear;
+      // a missing table is created later in its CURRENT shape.
+      if (!FINISHED_BINDING_TABLES.every((table) => tableExists(db, table))) return;
+      // IDEMPOTENT by its own predicate: a cleared row no longer matches.
+      db.exec(`UPDATE agents SET bound_cycle_id = NULL WHERE ${BOUND_TO_A_FINISHED_CYCLE}`);
+    },
+    satisfiedBy(db) {
+      if (!FINISHED_BINDING_TABLES.every((table) => tableExists(db, table))) return true;
+      return (
+        db
+          .query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM agents WHERE ${BOUND_TO_A_FINISHED_CYCLE}`)
+          .get()!.n === 0
+      );
+    },
+  },
 ];
+
+/** The tables a binding to a finished cycle is read across. */
+const FINISHED_BINDING_TABLES = ["agents", "plan_cycles", "plans"] as const;
+
+/**
+ * An `agents` row bound to a cycle that is done, or whose plan is closed or
+ * aborted: the bindings a finished cycle frees as it finishes.
+ */
+const BOUND_TO_A_FINISHED_CYCLE = `bound_cycle_id IS NOT NULL AND EXISTS (
+  SELECT 1 FROM plan_cycles AS c JOIN plans AS p ON p.plan_id = c.plan_id
+   WHERE c.project_key = agents.project_key AND c.cycle_id = agents.bound_cycle_id
+     AND (c.status = 'done' OR p.status IN ('closed', 'aborted')))`;
 
 /** An `events` row the retired `playwright` codec filed. */
 const CODEC_RUN = "codec = 'playwright'";
@@ -4157,7 +4207,7 @@ export class Store {
       .query<ProjectRow, []>(
         `${Store.PROJECT_SELECT}
          WHERE archived_at IS ${archived ? "NOT NULL" : "NULL"}
-         ORDER BY created_at ASC`,
+         ORDER BY created_at ASC, rowid ASC`,
       )
       .all();
     return rows.map(Store.toProject);
@@ -4570,13 +4620,13 @@ export class Store {
         ? this.db
             .query<AgentRow, []>(
               `SELECT * FROM agents WHERE ${Store.NOT_ARCHIVED_SUBQUERY}
-               ORDER BY last_seen DESC`,
+               ORDER BY last_seen DESC, rowid DESC`,
             )
             .all()
         : this.db
             .query<AgentRow, [string]>(
               `SELECT * FROM agents WHERE project_key = ? AND ${Store.NOT_ARCHIVED_SUBQUERY}
-               ORDER BY last_seen DESC`,
+               ORDER BY last_seen DESC, rowid DESC`,
             )
             .all(projectKey);
 
@@ -4643,6 +4693,7 @@ export class Store {
         ? { startedAt: meta.lifecycle.startedAt, runtimeMs: meta.lifecycle.runtimeMs }
         : {}),
       ...(meta?.incomplete !== undefined ? { incomplete: meta.incomplete } : {}),
+      ...(meta?.leaks && meta.leaks.length > 0 ? { leaks: meta.leaks } : {}),
     };
     this.insertEvent(event);
     return event;
@@ -4969,7 +5020,7 @@ export class Store {
       repairProvenance?: boolean;
       /**
        * A `pre-merge-gate` milestone's verdict, counts and failing tests, and
-       * the gate's scope and suites when it posted them.
+       * the gate's scope, suites and scope selections when it posted them.
        */
       gate?: GateMilestoneFields;
       /** A `cr-merged` milestone's reason for closing over a gate that was not green. */
@@ -5130,6 +5181,8 @@ export class Store {
             ...(gate.failingTests !== undefined ? { failingTests: gate.failingTests } : {}),
             ...(gate.scope !== undefined ? { scope: gate.scope } : {}),
             ...(gate.suites !== undefined ? { suites: gate.suites } : {}),
+            ...(gate.scopeSelection !== undefined ? { scopeSelection: gate.scopeSelection } : {}),
+            ...(gate.wouldScope !== undefined ? { wouldScope: gate.wouldScope } : {}),
           }
         : {}),
       ...(acceptedFailingGateReason !== undefined ? { acceptedFailingGateReason } : {}),
@@ -5714,14 +5767,14 @@ export class Store {
         ? this.db
             .query<RunRow, []>(
               `SELECT * FROM runs WHERE run_state = 'open' AND ${Store.NOT_ARCHIVED_SUBQUERY}
-               ORDER BY started_at DESC`,
+               ORDER BY started_at DESC, rowid DESC`,
             )
             .all()
         : this.db
             .query<RunRow, [string]>(
               `SELECT * FROM runs
                WHERE run_state = 'open' AND project_key = ? AND ${Store.NOT_ARCHIVED_SUBQUERY}
-               ORDER BY started_at DESC`,
+               ORDER BY started_at DESC, rowid DESC`,
             )
             .all(projectKey);
     return rows.map((row) => Store.toRun(row));
@@ -5760,7 +5813,7 @@ export class Store {
   sweepOpenRuns(now: number = Date.now()): RunEvent[] {
     const abandonAfterMs = runAbandonAfterMs();
     const open = this.db
-      .query<RunRow, []>(`SELECT * FROM runs WHERE run_state = 'open' ORDER BY started_at ASC`)
+      .query<RunRow, []>(`SELECT * FROM runs WHERE run_state = 'open' ORDER BY started_at ASC, rowid ASC`)
       .all();
     const aborted: RunEvent[] = [];
     for (const row of open) {
@@ -6570,6 +6623,8 @@ export class Store {
       ...(event.incomplete !== undefined ? { incomplete: event.incomplete } : {}),
       // A lint record's linter rides the same blob: no column, no migration.
       ...(event.lint !== undefined ? { lint: event.lint } : {}),
+      // Tripwire leak records ride the same blob: no column, no migration.
+      ...(event.leaks !== undefined && event.leaks.length > 0 ? { leaks: event.leaks } : {}),
       // CR-CRU-038 §S2b — run-level raw output rides the generic payload blob.
       ...(event.raw !== undefined ? { raw: event.raw } : {}),
       // CR-CRU-073 §S1 — the gated release version rides the generic payload
@@ -6599,6 +6654,8 @@ export class Store {
       ...(event.failingTests !== undefined ? { failingTests: event.failingTests } : {}),
       ...(event.scope !== undefined ? { scope: event.scope } : {}),
       ...(event.suites !== undefined ? { suites: event.suites } : {}),
+      ...(event.scopeSelection !== undefined ? { scopeSelection: event.scopeSelection } : {}),
+      ...(event.wouldScope !== undefined ? { wouldScope: event.wouldScope } : {}),
       ...(event.acceptedFailingGateReason !== undefined
         ? { acceptedFailingGateReason: event.acceptedFailingGateReason }
         : {}),
@@ -6941,6 +6998,13 @@ export class Store {
       // whose gate did not post them.
       ...(payload.scope === "full" || payload.scope === "scoped" ? { scope: payload.scope } : {}),
       ...(Array.isArray(payload.suites) ? { suites: payload.suites as GateSuiteEntry[] } : {}),
+      // A gate's scope selections, from the same blob; ABSENT when not posted.
+      ...(isPlainObject(payload.scopeSelection)
+        ? { scopeSelection: payload.scopeSelection as unknown as GateScopeSelection }
+        : {}),
+      ...(isPlainObject(payload.wouldScope)
+        ? { wouldScope: payload.wouldScope as unknown as GateScopeSelection }
+        : {}),
       ...(typeof payload.acceptedFailingGateReason === "string"
         ? { acceptedFailingGateReason: payload.acceptedFailingGateReason }
         : {}),
@@ -6989,6 +7053,10 @@ export class Store {
       ...(typeof payload.incomplete === "string" ? { incomplete: payload.incomplete } : {}),
       // A lint record's linter; ABSENT on every record posted without one.
       ...(typeof payload.lint === "string" ? { lint: payload.lint } : {}),
+      // Tripwire leak records; ABSENT when none were recorded.
+      ...(Array.isArray(payload.leaks) && payload.leaks.length > 0
+        ? { leaks: payload.leaks as LeakRecord[] }
+        : {}),
       // CR-CRU-073 §S1 — the gated version (payload) and the retirement marker
       // (column); each ABSENT when its stored value is (never fabricated).
       ...(typeof payload.version === "string" ? { version: payload.version } : {}),
@@ -7515,6 +7583,9 @@ export class Store {
          WHERE project_key = ? AND cycle_id = ?`,
       )
       .run(to, activatedAt, doneAt, activeMsAccumulated, projectKey, cycleId);
+    // A cycle that becomes done frees every agent bound to it. A failed or
+    // skipped cycle keeps its bindings until its plan is closed or aborted.
+    if (to === "done") this.clearBindingsTo(projectKey, [cycleId]);
     const skip: CycleChange | undefined =
       to === "skipped" && change !== undefined ? { ...change, kind: "skip" } : undefined;
     if (skip !== undefined) this.recordCycleChange(projectKey, cycleId, skip);
@@ -7838,6 +7909,10 @@ export class Store {
           )
           .run(planId, projectKey, merge.acceptedFailingGateReason);
       }
+      this.clearBindingsTo(
+        projectKey,
+        cycleRows.map((cycle) => cycle.cycle_id),
+      );
       return boundary;
     });
     const boundary = close();
@@ -7849,6 +7924,22 @@ export class Store {
       closed_at: closedAt,
       ...boundary,
     });
+  }
+
+  /**
+   * Unbind every agent of the project bound to one of `cycleIds`. Only the
+   * binding column is written: registration, role and last-seen are untouched.
+   */
+  private clearBindingsTo(projectKey: string, cycleIds: readonly number[]): void {
+    if (cycleIds.length === 0) return;
+    const placeholders = cycleIds.map(() => "?").join(", ");
+    const result = this.db
+      .query(
+        `UPDATE agents SET bound_cycle_id = NULL
+         WHERE project_key = ? AND bound_cycle_id IN (${placeholders})`,
+      )
+      .run(projectKey, ...cycleIds);
+    if (result.changes > 0) this.emit("agents", projectKey);
   }
 
   /**
@@ -7901,6 +7992,10 @@ export class Store {
          WHERE plan_id = ?`,
       )
       .run(record.reason, record.cause, record.specRef, planId);
+    this.clearBindingsTo(
+      projectKey,
+      this.listCycleRows(projectKey, planId).map((cycle) => cycle.cycle_id),
+    );
     this.emit("events", projectKey);
     return this.toPlan({
       ...row,
@@ -8014,6 +8109,47 @@ export class Store {
     if (row === null) return null;
     const cycleIds = this.listCycleRows(projectKey, row.plan_id).map((c) => c.cycle_id);
     return { cr: row.cr, planId: row.plan_id, cycleIds };
+  }
+
+  /**
+   * Whether the project is multi-track: its queue declares more than one
+   * track (`declaredTracks`). At most one is Solo — one lane (`planLane`).
+   * Reads only the queue's distinct stored tracks, over the same rows
+   * `listQueue` publishes, so no entry's status is derived to count them.
+   */
+  isMultiTrack(projectKey: string): boolean {
+    const tracks = this.db
+      .query<{ track: string | null }, [string]>(
+        `SELECT DISTINCT track FROM queue_entries
+         WHERE project_key = ? AND track IS NOT NULL AND ${Store.NOT_ARCHIVED_SUBQUERY}`,
+      )
+      .all(projectKey);
+    return declaredTracks(tracks).length > 1;
+  }
+
+  /**
+   * The open plan holding the lane a new plan for `cr` on `track` would take:
+   * an open plan of ANOTHER cr on the same `planLane`, in any wave, queued or
+   * not, the lowest plan id first. `undefined` when the lane is free. The
+   * requested cr's own open plan never counts, so a re-file is left to
+   * `filePlan`'s refusal. With no `cr`, every open plan on the lane counts:
+   * the `next` route asks before it knows its target.
+   */
+  openLaneHolder(
+    projectKey: string,
+    cr: string | undefined,
+    track: string | undefined,
+  ): { cr: string; planId: number; lane: string | null } | undefined {
+    const multiTrack = this.isMultiTrack(projectKey);
+    const lane = planLane(track, multiTrack);
+    const holder = this.db
+      .query<{ cr: string; plan_id: number; track: string | null }, [string]>(
+        `SELECT cr, plan_id, track FROM plans
+         WHERE project_key = ? AND status = 'open' ORDER BY plan_id ASC`,
+      )
+      .all(projectKey)
+      .find((row) => row.cr !== cr && planLane(row.track, multiTrack) === lane);
+    return holder === undefined ? undefined : { cr: holder.cr, planId: holder.plan_id, lane };
   }
 
   /**
@@ -9060,7 +9196,10 @@ export class Store {
       agent.projectKey,
     );
     const silence = now - agent.lastSeen;
-    if (silence >= pruneAfterMs) return "pruned";
+    // An orchestrator is never pruned for silence: it stays registered until
+    // it unregisters, and past the prune window it reads tombstoned. Both lazy
+    // prune sites (getAgent, listAgents) delete only on "pruned".
+    if (silence >= pruneAfterMs && agent.role !== "ORCHESTRATOR") return "pruned";
     if (silence >= tombstoneAfterMs) return "tombstoned";
     if (silence >= staleAfterMs) return "stale";
     return "online";

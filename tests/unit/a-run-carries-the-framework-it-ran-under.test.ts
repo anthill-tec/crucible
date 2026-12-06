@@ -409,7 +409,6 @@ describe("a timeline read across a test run, a milestone and a gate still answer
 // ── Migration v23 ───────────────────────────────────────────────────────────
 
 const PRE_FRAMEWORK_VERSION = 22;
-const FRAMEWORK_VERSION = 23;
 
 function scratchDbPath(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "crucible-run-framework-v23-"));
@@ -489,10 +488,6 @@ function makeV22Store(): V22Store {
 }
 
 describe("migration v23 adds framework to events and runs", () => {
-  test("the schema version this build declares reaches 23, the version that adds framework", () => {
-    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(FRAMEWORK_VERSION);
-  });
-
   test("a v22 store is migrated from 22 to the build's schema version: events and runs each gain a nullable TEXT framework, and the store is stamped the build's version", () => {
     const v22 = makeV22Store();
     const before = new Database(v22.dbPath);

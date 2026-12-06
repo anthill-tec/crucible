@@ -1,0 +1,8 @@
+# The crucible-gate package: the helper a gate script imports to report each
+# check it makes. Static and minimal: the crucible-axi install builds its
+# wheel itself, reading only `name` and `requires-python` from here, and runs
+# no build backend.
+[project]
+name = "crucible-gate"
+requires-python = ">=3.12"
+dependencies = []

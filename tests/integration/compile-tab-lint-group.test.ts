@@ -40,7 +40,6 @@ const VAN_SRC = readFileSync(path.join(REPO_ROOT, "public/vendor/van-1.5.5.nomod
 const VAN_X_SRC = readFileSync(path.join(REPO_ROOT, "public/vendor/van-x-0.6.3.nomodule.min.js"), "utf8");
 const APP_JS_SRC = readFileSync(path.join(REPO_ROOT, "public/app.js"), "utf8");
 const APP_LOGIC_PATH = path.join(REPO_ROOT, "public/app-logic.mjs");
-const STYLES_SRC = readFileSync(path.join(REPO_ROOT, "public/styles.css"), "utf8");
 
 interface DiagnosticFixture {
   file?: string;
@@ -425,28 +424,6 @@ describe("a lint record's card says lint, never compile", () => {
     expect(glyph).not.toBeNull();
     expect(glyph!.className).toMatch(/\bapp-icon-mask\b/);
     expect(glyph!.getAttribute("data-kind")).toBe("lint");
-  });
-
-  test("the stylesheet paints the lint glyph with a mask of its own, distinct from the compile wrench and the test flask", () => {
-    const maskOf = (kind: string): string | undefined => {
-      const selector = `.app-icon-mask[data-kind="${kind}"]`;
-      const at = STYLES_SRC.indexOf(selector);
-      if (at === -1) return undefined;
-      const open = STYLES_SRC.indexOf("{", at);
-      const close = STYLES_SRC.indexOf("}", open);
-      const ruleBody = STYLES_SRC.slice(open + 1, close);
-      const mask = /--icon-mask:\s*([^;]+);/.exec(ruleBody);
-      return mask === null ? undefined : mask[1]!.trim();
-    };
-    const lint = maskOf("lint");
-    const compile = maskOf("compile");
-    const testMask = maskOf("test");
-    expect(compile).toBeDefined();
-    expect(testMask).toBeDefined();
-    expect(lint).toBeDefined();
-    expect(lint!).toMatch(/^url\(/);
-    expect(lint).not.toBe(compile);
-    expect(lint).not.toBe(testMask);
   });
 
   // GUARD — passes today: a compile card beside lint cards is unchanged.

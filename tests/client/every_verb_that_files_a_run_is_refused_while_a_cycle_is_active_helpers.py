@@ -12,6 +12,7 @@ from tests.client.client_fleet_envelope_census_helpers import (
     CLIENT_FILES,
     _FAKE_TOOLS,
     enumerate_verbs,
+    seed_eda_run,
 )
 
 
@@ -20,7 +21,7 @@ TIERS = ("unit", "module", "integration", "e2e", "bdd")
 # Every verb, fleet-wide, that files a run or a compile/lint result. A client
 # covers the ones its own argparse registers.
 FILING_VERBS = (("test", "regression") + TIERS
-                + ("check", "compile", "auto-ingest", "pre-merge-gate",
+                + ("check", "drc", "compile", "auto-ingest", "pre-merge-gate",
                    "smoke-test", "docker-e2e-gate", "clippy", "workspace-clippy",
                    "workspace-regression", "regression-ingest", "lint"))
 
@@ -137,7 +138,9 @@ def _seed(client_key, verb, project_dir):
             (d / f"{verb}_probe_test.go").write_text(
                 f'//go:build {verb}\n\npackage probe\n\nimport "testing"\n\n'
                 f'func Test_{verb}_tier_probe(t *testing.T) {{}}\n')
-    if verb == "auto-ingest" and client_key in ("python", "bun", "arduino"):
+    if client_key == "eda":
+        extra += seed_eda_run(d, verb)
+    if verb == "auto-ingest" and client_key in ("python", "bun", "arduino", "eda"):
         reports = d / SEEDED_REPORTS
         reports.mkdir(exist_ok=True)
         name = "junit.xml" if client_key == "bun" else "TEST-Probe.xml"

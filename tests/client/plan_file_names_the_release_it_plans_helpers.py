@@ -19,7 +19,6 @@ import unittest
 from unittest import mock
 
 from tests.client import TEST_INSTALL_CLIENTS
-import ast
 import json
 import shutil
 import subprocess
@@ -27,18 +26,14 @@ import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
-from tests.client import CLIENT_SOURCE_DIR, client_script
+from tests.client import client_script
 from tests.client.client_fleet_envelope_census_helpers import declare_and_require_board
+from tests.client.fleet_client_table import client_files
 
 CLIENTS_DIR = TEST_INSTALL_CLIENTS
 
-CLIENT_FILES = {
-    "bun": CLIENTS_DIR / "bun-crucible.py",
-    "rust": CLIENTS_DIR / "rust-crucible.py",
-    "mvn": CLIENTS_DIR / "mvn-crucible.py",
-    "python": CLIENTS_DIR / "python-crucible.py",
-    "arduino": CLIENTS_DIR / "arduino-crucible.py",
-}
+#: Every client stack -> its script, from the fleet's one client table.
+CLIENT_FILES = client_files()
 CLIENTS = tuple(CLIENT_FILES)
 
 # The env keys the fleet's `context` block reads. Cleared in every drive so an
@@ -78,11 +73,6 @@ def _run_main(module, argv):
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 AXI_MODULE = client_script("_crucible_axi.py")
-
-# The criterion asserts the flag PER CLIENT *and* asserts the count of clients
-# it drove: a loop over a collection is satisfied by a collection of one, and a
-# fleet-wide claim proven on one client is the exact defect this prevents.
-EXPECTED_CLIENT_COUNT = 5
 
 VERB = "plan-file"
 
@@ -136,7 +126,7 @@ def _drive_plan_file_help(client):
         # cannot undo that split — while a `"- " -> "-"` rewrite would let a
         # genuine `red- green` regression pass. A wide, fixed terminal removes
         # the wrap instead of papering over it, which is the same defence the
-        # tripwire's `printedLiterals` and the fleet census already rely on.
+        # fleet census already relies on.
         #
         # The hazard is MEASURED, not theoretical: at the 80-column fallback a
         # non-tty subprocess gets when COLUMNS is unset, this very help already
@@ -150,94 +140,6 @@ def _drive_plan_file_help(client):
             cwd=_PROJECT_DIR, env=env, capture_output=True, text=True,
             timeout=60)
     return _HELP_CACHE[client]
-
-
-def _plan_file_parser_names(path):
-    """The variable name(s) a client binds its `plan-file` subparser to."""
-    names = set()
-    for node in ast.walk(ast.parse(path.read_text())):
-        if not isinstance(node, ast.Assign):
-            continue
-        call = node.value
-        if (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
-                and call.func.attr == "add_parser" and call.args
-                and isinstance(call.args[0], ast.Constant)
-                and call.args[0].value == VERB):
-            names.update(t.id for t in node.targets if isinstance(t, ast.Name))
-    return names
-
-
-def _flags_declared_directly_on(path, parser_names):
-    """Every flag a file declares by calling `<parser>.add_argument("--x", …)`
-    on one of `parser_names` — the client's OWN declarations."""
-    flags = set()
-    for node in ast.walk(ast.parse(path.read_text())):
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "add_argument"
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id in parser_names
-                and node.args and isinstance(node.args[0], ast.Constant)):
-            flags.add(node.args[0].value)
-    return flags
-
-
-def _called_function_names(node):
-    """The callee names reachable from `node`, in either spelling a client
-    uses: a bare `helper(...)` or the shared module's `_axi().helper(...)`."""
-    names = set()
-    for inner in ast.walk(node):
-        if not isinstance(inner, ast.Call):
-            continue
-        if isinstance(inner.func, ast.Name):
-            names.add(inner.func.id)
-        elif isinstance(inner.func, ast.Attribute):
-            names.add(inner.func.attr)
-    return names
-
-
-def _functions_handed_the_parser(path, parser_names):
-    """The names of every function a file calls WITH its plan-file subparser as
-    an argument — the argument-registration seam (`_add_project_dir_arg(pf)`),
-    plus, one hop on, whatever those client-local helpers themselves call. One
-    hop is what the fleet's own delegator idiom needs: a client helper whose
-    body is `return _axi().add_x(...)`."""
-    tree = ast.parse(path.read_text())
-    direct = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        handed = any(isinstance(a, ast.Name) and a.id in parser_names for a in node.args)
-        handed = handed or any(
-            isinstance(kw.value, ast.Name) and kw.value.id in parser_names
-            for kw in node.keywords)
-        if not handed:
-            continue
-        if isinstance(node.func, ast.Name):
-            direct.add(node.func.id)
-        elif isinstance(node.func, ast.Attribute):
-            direct.add(node.func.attr)
-    reachable = set(direct)
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in direct:
-            reachable |= _called_function_names(node)
-    return reachable
-
-
-def _shared_functions_declaring(flag):
-    """The top-level functions of the SHARED module whose body declares `flag`
-    through an `add_argument(...)` call."""
-    tree = ast.parse((CLIENT_SOURCE_DIR / AXI_MODULE.name).read_text())
-    declaring = set()
-    for node in tree.body:
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        for inner in ast.walk(node):
-            if (isinstance(inner, ast.Call) and isinstance(inner.func, ast.Attribute)
-                    and inner.func.attr == "add_argument" and inner.args
-                    and isinstance(inner.args[0], ast.Constant)
-                    and inner.args[0].value == flag):
-                declaring.add(node.name)
-    return declaring
 
 
 def _http(base, path, payload=None, method=None):

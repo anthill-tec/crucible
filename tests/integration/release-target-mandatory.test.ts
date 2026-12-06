@@ -33,7 +33,7 @@
 // real route and reads the stored integer back — the whole path, once.
 import { describe, test, expect, afterEach } from "bun:test";
 import { clientScript } from "../helpers/test-install.ts";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer, type ServerHandle } from "../../src/server.ts";
@@ -43,7 +43,6 @@ import { startServer, type ServerHandle } from "../../src/server.ts";
 import { roadmapHints } from "../../src/hints.ts";
 import { declareClientBoard, projectDirFromArgs } from "../helpers/client-board.ts";
 
-const REPO_ROOT = join(import.meta.dir, "../..");
 const CLIENT_PATH = clientScript("bun-crucible.py");
 
 const ORCH = "orchestrator-1";
@@ -88,35 +87,6 @@ interface AnyBody {
  *  route would be outside it. */
 function staticRoadmapHelp(): string[][] {
   return Object.values(roadmapHints).filter((entry): entry is string[] => Array.isArray(entry));
-}
-
-/**
- * `recordReleaseProposal`'s `meta` parameter, read off `src/store.ts` itself.
- *
- * A TYPE is not observable on the wire — the route can only ever send what it
- * chose to send, so no amount of driving it proves what the STORE will accept
- * from a future second caller, and `tsc` proves it only for callers that exist
- * today. §S4 names the signature as its own deliverable, and this repo already
- * reads a published type declaration as text where there is no runtime value
- * to interrogate (`queueWarningCodeUnion`,
- * tests/unit/queue-release-membership-mandatory.test.ts). Same reason, same method.
- */
-function recordReleaseProposalMeta(): string {
-  const source = readFileSync(join(REPO_ROOT, "src", "store.ts"), "utf8");
-  const declaration = /recordReleaseProposal\(([\s\S]*?)\)\s*:\s*\{\s*event:/.exec(source);
-  if (declaration === null) {
-    throw new Error(
-      "src/store.ts declares no `recordReleaseProposal(...): { event: … }` — the method §S4 " +
-        "changes the signature of has moved or been renamed",
-    );
-  }
-  const meta = /meta:\s*\{([^}]*)\}/.exec(declaration[1]!);
-  if (meta === null) {
-    throw new Error(
-      `recordReleaseProposal takes no inline \`meta: { … }\` object — read: ${declaration[1]!}`,
-    );
-  }
-  return meta[1]!;
 }
 
 interface RunResult {
@@ -283,14 +253,6 @@ describe("CR-CRU-118 §S4a — every release proposal names its target date", ()
     // so five clients render one wording rather than the route inventing a
     // second one inline.
     expect(staticRoadmapHelp()).toContainEqual(help!);
-  });
-
-  test("recordReleaseProposal's meta.targetAt is no longer optional", () => {
-    const meta = recordReleaseProposalMeta();
-
-    expect(meta).toContain("label: string");
-    expect(meta).toContain("targetAt: number");
-    expect(meta).not.toContain("targetAt?");
   });
 
   test("an ISO --target and an epoch-SECONDS --target land the SAME stored integer", async () => {

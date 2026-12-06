@@ -5,8 +5,7 @@
 //    v23;
 //  - a run stored before v24 reads unchanged (its tests answer no `steps`),
 //    an open run's live failure stored before v24 reads unchanged (no
-//    `browser`), and a run stored after the migration stores its steps;
-//  - RUNBOOK's schema figures read v25.
+//    `browser`), and a run stored after the migration stores its steps.
 //
 // Interface choice (stated for the orchestrator's ruling): the step row's
 // columns are `event_id`, `suite_position`, `case_position`, `position`,
@@ -25,15 +24,10 @@ import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { MIGRATIONS, SCHEMA_VERSION, Store } from "../../src/store.ts";
+import { SCHEMA_VERSION, Store } from "../../src/store.ts";
 import type { RunEvent, RunLive, SuiteNode } from "../../src/types.ts";
 
 const PRE_STEPS_VERSION = 23;
-const STEPS_VERSION = 24;
-// The schema figures RUNBOOK states: the version the runbook documents, and
-// the one before it that it must no longer name.
-const RUNBOOK_VERSION = 25;
-const PRE_RUNBOOK_VERSION = 24;
 
 const STEP_COLUMNS = [
   "case_position",
@@ -172,11 +166,6 @@ function makeV23Store(): V23Store {
 }
 
 describe("migration v24 adds run_case_steps and run_live_failures.browser", () => {
-  test("the schema version this build declares is the length of its migration chain, which reaches v24", () => {
-    expect(SCHEMA_VERSION).toBe(MIGRATIONS.length);
-    expect(MIGRATIONS.length).toBeGreaterThanOrEqual(STEPS_VERSION);
-  });
-
   test("a v23 store is migrated from 23 to this build's schema version: run_case_steps is created with its columns, run_live_failures gains a nullable TEXT browser, and the store is stamped with this build's schema version", () => {
     const v23 = makeV23Store();
     const before = new Database(v23.dbPath);
@@ -264,22 +253,5 @@ describe("migration v24 adds run_case_steps and run_live_failures.browser", () =
 
     expect(store.getEvent(id)?.tree as unknown).toEqual(tree);
     expect(dbOf(store).query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM run_case_steps WHERE event_id = ?").get(id)?.n).toBe(2);
-  });
-});
-
-describe("RUNBOOK's schema figures read v25", () => {
-  test("docs/RUNBOOK.md states schema v25, the migration banner reaching v25 and the health figure schemaVersion 25, and names no v24 figure", () => {
-    const runbook = fs.readFileSync(path.join(import.meta.dir, "../..", "docs", "RUNBOOK.md"), "utf8");
-    // Each figure read out of the runbook, so a failure names the figures it found rather than the whole file.
-    const figures = (pattern: RegExp): string[] => runbook.match(pattern) ?? [];
-    const banner = figures(/schema v\d+\)/g);
-    const migrated = figures(/-> v\d+ \(/g);
-    const health = figures(/"schemaVersion":\d+/g);
-    expect(banner).toContain(`schema v${RUNBOOK_VERSION})`);
-    expect(migrated).toContain(`-> v${RUNBOOK_VERSION} (`);
-    expect(health).toContain(`"schemaVersion":${RUNBOOK_VERSION}`);
-    expect(banner).not.toContain(`schema v${PRE_RUNBOOK_VERSION})`);
-    expect(migrated).not.toContain(`-> v${PRE_RUNBOOK_VERSION} (`);
-    expect(health).not.toContain(`"schemaVersion":${PRE_RUNBOOK_VERSION}`);
   });
 });

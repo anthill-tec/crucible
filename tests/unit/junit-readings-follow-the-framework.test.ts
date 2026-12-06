@@ -17,13 +17,10 @@
 // in-memory store) through `POST /api/v2/runs` with codec `junit`, and read
 // every stored outcome back through `GET /api/v2/events/<id>`.
 import { describe, test, expect, afterEach } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
 import { codecs } from "../../src/codecs/index.ts";
 import type { DecodeOptions } from "../../src/codecs/index.ts";
 import type { SuiteNode } from "../../src/types.ts";
-import { jsUncommented } from "../helpers/source-scan.ts";
 import {
   BARE_JUNIT_TIMEOUT_RUN,
   CLIENT_READING,
@@ -457,92 +454,114 @@ describe("the junit codec decodes by the framework it is told, never by a stack"
   });
 });
 
-// ── Nothing under src/codecs/ reads the stack ───────────────────────────────
+// ── An eda-pytest run reads as a pytest run ──────────────────────────────────
+
+/** An eda project's pytest report: one suite named `pytest`, its cases in two classes. */
+const EDA_TWO_CLASSES = [
+  '<?xml version="1.0" encoding="utf-8"?>',
+  '<testsuites name="pytest tests">',
+  '<testsuite name="pytest" errors="0" failures="1" skipped="1" tests="4" time="0.040" hostname="h">',
+  '<testcase classname="tests.unit.test_netlist.TestNetlist" name="test_nets_resolve" time="0.010"/>',
+  '<testcase classname="tests.unit.test_perf.TestPerf" name="test_timing_closes" time="0.020"><failure message="assert 12.5 &lt;= 10.0">def test_timing_closes():\n&gt;   assert 12.5 &lt;= 10.0</failure></testcase>',
+  '<testcase classname="tests.unit.test_netlist.TestNetlist" name="test_no_floating_pins" time="0.005"/>',
+  '<testcase classname="tests.unit.test_perf.TestPerf" name="test_on_board" time="0.005"><skipped type="pytest.skip" message="board not attached">skipped</skipped></testcase>',
+  "</testsuite>",
+  "</testsuites>",
+].join("\n");
+
+const EDA_TWO_CLASSES_GROUPED: Array<[string, string[]]> = [
+  ["tests.unit.test_netlist.TestNetlist", ["test_nets_resolve", "test_no_floating_pins"]],
+  ["tests.unit.test_perf.TestPerf", ["test_timing_closes", "test_on_board"]],
+];
+
+const EDA_TWO_CLASSES_BY_SUITE: Array<[string, string[]]> = [
+  ["pytest", ["test_nets_resolve", "test_timing_closes", "test_no_floating_pins", "test_on_board"]],
+];
+
+const EDA_TWO_CLASSES_SUMMARY = { total: 4, passed: 2, failed: 1, pending: 1, duration_ms: 40 };
 
 /**
- * Every way a codec source reads a run's stack, comments aside (strings
- * kept, so a comparison with a literal is seen): a `stack` property read
- * (`options.stack`, `options?.stack`, `run.stack`), a `stack` declared as a
- * string (a parameter or an options field), a `stack` compared with a string
- * literal, and a `stack` key shorthand in an object literal or a
- * destructuring. A local of another type that happens to be named `stack`
- * (the XML parser's element stack) is none of these.
+ * An eda project's pytest report holding a module-level collection error: pytest
+ * reports the module that failed to import as one erroring case with an empty
+ * classname, beside the cases of a module that collected.
  */
-const STACK_READS: ReadonlyArray<{ what: string; pattern: RegExp }> = [
-  { what: "a stack property read", pattern: /(?:\?\.|\.)\s*stack\b/ },
-  { what: "a stack declared as a string", pattern: /\bstack\s*\??\s*:\s*string\b/ },
-  {
-    what: "a stack compared with a string literal",
-    pattern: /\bstack\s*[!=]==?\s*["'`]|["'`]\s*[!=]==?\s*stack\b/,
-  },
-  { what: "a stack key shorthand", pattern: /[{,]\s*stack\s*[,}]/ },
+const EDA_COLLECTION_ERROR = [
+  '<?xml version="1.0" encoding="utf-8"?>',
+  '<testsuites name="pytest tests">',
+  '<testsuite name="pytest" errors="1" failures="0" skipped="0" tests="2" time="0.030" hostname="h">',
+  '<testcase classname="" name="tests.unit.test_broken" time="0.000"><error message="collection failure">ImportError while importing test module tests/unit/test_broken.py</error></testcase>',
+  '<testcase classname="tests.unit.test_netlist.TestNetlist" name="test_nets_resolve" time="0.010"/>',
+  "</testsuite>",
+  "</testsuites>",
+].join("\n");
+
+const EDA_COLLECTION_ERROR_GROUPED: Array<[string, string[]]> = [
+  ["pytest", ["tests.unit.test_broken"]],
+  ["tests.unit.test_netlist.TestNetlist", ["test_nets_resolve"]],
 ];
 
-function stackReads(label: string, source: string): string[] {
-  const code = jsUncommented(source);
-  return STACK_READS.filter(({ pattern }) => pattern.test(code)).map(({ what }) => `${label}: ${what}`);
-}
+describe("the junit codec groups an eda-pytest run by class, as it does a pytest run", () => {
+  const junit = codecs.get("junit")!;
 
-const SYNTHETIC_CLEAN = `
-// A comment naming options.stack, a stack: string and stack === "python" never counts.
-interface XmlElement { name: string }
-export interface DecodeOptions {
-  framework?: string;
-  onSkip?: (report: string, error: string) => void;
-}
-function parseXml(xml: string): XmlElement {
-  const root: XmlElement = { name: "" };
-  const stack: XmlElement[] = [root];
-  const current = stack[stack.length - 1];
-  stack.push(current);
-  const open = stack.pop();
-  if (stack.length !== 1) throw new Error("unclosed <" + stack[stack.length - 1].name + ">");
-  return open ?? root;
-}
-export function parseJunit(xml: string, framework?: string) {
-  const isPytest = framework === "pytest";
-  return { isPytest, root: parseXml(xml) };
-}
-export const entry = { parse: (data: string, options?: DecodeOptions) => parseJunit(data, options?.framework) };
-`;
-
-const SYNTHETIC_VIOLATIONS: ReadonlyArray<{ what: string; source: string }> = [
-  { what: "a stack property read", source: "const f = (o) => parseJunit(data, o?.stack);" },
-  { what: "a stack property read", source: "const f = (o) => o.stack;" },
-  { what: "a stack declared as a string", source: "export interface DecodeOptions { stack?: string; }" },
-  { what: "a stack declared as a string", source: "export function parseJunit(xml: string, stack?: string) {}" },
-  { what: "a stack compared with a string literal", source: 'const isPytest = s === 1 && stack === "python";' },
-  { what: "a stack compared with a string literal", source: 'if ("bun" !== stack) return [];' },
-  { what: "a stack key shorthand", source: "const options = { ...(x ? { stack } : {}), onSkip };" },
-  { what: "a stack key shorthand", source: "const { stack, onSkip } = options;" },
-];
-
-function codecSources(): Array<{ label: string; source: string }> {
-  const dir = join(import.meta.dir, "../..", "src", "codecs");
-  return readdirSync(dir, { recursive: true, encoding: "utf-8" })
-    .filter((name) => name.endsWith(".ts"))
-    .sort()
-    .map((name) => ({ label: `src/codecs/${name}`, source: readFileSync(join(dir, name), "utf-8") }));
-}
-
-describe("nothing under src/codecs/ reads the run's stack", () => {
-  test("proved on a synthetic clean source: an element stack local, a framework option and comments naming the stack are no read", () => {
-    expect(stackReads("synthetic", SYNTHETIC_CLEAN)).toEqual([]);
+  test("an eda-pytest report whose one suite is pytest, its cases in two classes, decodes into the two class groups", async () => {
+    const decoded = await junit.parse(EDA_TWO_CLASSES, options({ framework: "eda-pytest" }));
+    expect(decodedShape(decoded.tree)).toEqual(EDA_TWO_CLASSES_GROUPED);
+    expect(decoded.tree.map((s) => s.status)).toEqual(["pass", "fail"]);
+    expect(decoded.summary).toEqual(EDA_TWO_CLASSES_SUMMARY);
   });
 
-  for (const { what, source } of SYNTHETIC_VIOLATIONS) {
-    test(`proved on a synthetic source holding ${what}: ${source}`, () => {
-      expect(stackReads("synthetic", source)).toContain(`synthetic: ${what}`);
+  test("an eda-pytest report decodes into the very tree, summary and files the same report gives under pytest", async () => {
+    const asEda = await junit.parse(EDA_TWO_CLASSES, options({ framework: "eda-pytest" }));
+    const asPytest = await junit.parse(EDA_TWO_CLASSES, options({ framework: "pytest" }));
+    expect(decodedShape(asPytest.tree)).toEqual(EDA_TWO_CLASSES_GROUPED);
+    expect(asEda).toEqual(asPytest);
+  });
+
+  test("an eda-pytest report's failing case keeps its failure message and trace inside its class group", async () => {
+    const decoded = await junit.parse(EDA_TWO_CLASSES, options({ framework: "eda-pytest" }));
+    const perf = decoded.tree.find((s) => s.name === "tests.unit.test_perf.TestPerf");
+    expect(perf?.children.map((c) => [c.name, c.status])).toEqual([
+      ["test_timing_closes", "fail"],
+      ["test_on_board", "pending"],
+    ]);
+    expect(perf?.children[0]?.failure?.message).toBe("assert 12.5 <= 10.0");
+    expect(perf?.children[0]?.failure?.trace).toBe("def test_timing_closes():\n>   assert 12.5 <= 10.0");
+  });
+
+  test("an eda-pytest report's module-level collection error, its classname empty, joins the node pytest as it does under pytest", async () => {
+    const asEda = await junit.parse(EDA_COLLECTION_ERROR, options({ framework: "eda-pytest" }));
+    expect(decodedShape(asEda.tree)).toEqual(EDA_COLLECTION_ERROR_GROUPED);
+    expect(asEda.tree.map((s) => s.status)).toEqual(["fail", "pass"]);
+    expect(asEda.tree[0]?.children[0]?.failure?.message).toBe("collection failure");
+    expect(asEda.summary).toEqual({ total: 2, passed: 1, failed: 1, pending: 0, duration_ms: 10 });
+    const asPytest = await junit.parse(EDA_COLLECTION_ERROR, options({ framework: "pytest" }));
+    expect(asEda).toEqual(asPytest);
+  });
+
+  test("an eda-pytest report whose pytest suite is not its only suite stays grouped by suite, as under pytest", async () => {
+    const asEda = await junit.parse(TWO_SUITES, options({ framework: "eda-pytest" }));
+    const asPytest = await junit.parse(TWO_SUITES, options({ framework: "pytest" }));
+    expect(decodedShape(asEda.tree)).toEqual([
+      ["pytest", ["x1", "y1"]],
+      ["other", ["z1"]],
+    ]);
+    expect(asEda).toEqual(asPytest);
+  });
+
+  /** Every framework other than pytest and eda-pytest, and none: the report keeps its one-suite tree. */
+  const NOT_GROUPED: Array<[string, Record<string, string>]> = [
+    ["no framework", {}],
+    ["framework vitest", { framework: "vitest" }],
+    ["framework junit", { framework: "junit" }],
+    ["framework unittest", { framework: "unittest" }],
+    ["framework bun-test", { framework: "bun-test" }],
+    ["stack eda and no framework", { stack: "eda" }],
+  ];
+  for (const [label, stated] of NOT_GROUPED) {
+    test(`the same eda report under ${label} is not grouped: its one pytest suite is its one node`, async () => {
+      const decoded = await junit.parse(EDA_TWO_CLASSES, options(stated));
+      expect(decodedShape(decoded.tree)).toEqual(EDA_TWO_CLASSES_BY_SUITE);
+      expect(decoded.summary).toEqual(EDA_TWO_CLASSES_SUMMARY);
     });
   }
-
-  test("the codec sources are found: index.ts and junit.ts among them, so an empty read cannot pass", () => {
-    const labels = codecSources().map((s) => s.label);
-    expect(labels).toEqual(expect.arrayContaining(["src/codecs/index.ts", "src/codecs/junit.ts"]));
-  });
-
-  test("no source under src/codecs/ reads the run's stack", () => {
-    const found = codecSources().flatMap(({ label, source }) => stackReads(label, source));
-    expect(found).toEqual([]);
-  });
 });

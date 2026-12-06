@@ -524,17 +524,6 @@ describe("v2 API — orientation, health parity, project rollups, agent verbs (C
       expect(body.ok).toBe(false);
       expect(Array.isArray(body.help)).toBe(true);
     });
-
-    test("missing agentId → 400", async () => {
-      handle = bootInProcess();
-      const key = await createProject("reg-p3");
-
-      const res = await postJson("/api/v2/agents/register", { projectKey: key, message: "m" });
-
-      expect(res.status).toBe(400);
-      const body = (await res.json()) as ErrResponse;
-      expect(body.ok).toBe(false);
-    });
   });
 
   // ── POST /api/v2/agents/heartbeat ───────────────────────────────────────

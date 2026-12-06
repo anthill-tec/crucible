@@ -175,14 +175,15 @@ def _scratch_fleet(root):
     run module travels with it.
 
     A module copied without its declarations can resolve nothing at all, which
-    is why the shipped `crucible.toml` travels with it -- the same fleet list
-    `test_no_suite_resolves_the_checkout_configuration.py` copies.
+    is why the shipped `crucible.toml` travels with it.
     """
     clients = Path(root) / "clients"
     clients.mkdir(parents=True)
     for name in ("_crucible_axi.py", "_crucible_run.py", "_crucible_release.py",
                  "_crucible_project.py", "_crucible_lint.py",
-                 "_crucible_board.py", "toon.py", CONFIG_NAME):
+                 "_crucible_board.py", "_crucible_scope.py",
+                 "_crucible_hermetic.py",
+                 "_crucible_tripwire.py", "toon.py", CONFIG_NAME):
         shutil.copyfile(CLIENTS_DIR / name, clients / name)
     scripts = {}
     for client, script_path in CLIENT_FILES.items():
