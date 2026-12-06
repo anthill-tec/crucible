@@ -1,6 +1,6 @@
 # CR-CRU-296 — a scoped gate says why it ran in full and which tiers it ran
 
-**Status:** PENDING · filed 2026-12-06 on the user's rulings (found by the scoping rehearsal,
+**Status:** COMPLETED 2026-12-06 · filed 2026-12-06 on the user's rulings (found by the scoping rehearsal,
 `test-reports/work/gate-study/scope-rehearsal-20261206.md`)
 **Type:** patch
 **Priority:** medium
@@ -69,3 +69,22 @@ branch. Every probe selected what the map said. Two statements in the envelope w
 ## Estimated size
 
 3 points.
+
+## Close-out (2026-12-06)
+
+Plan 309.
+
+- **Filed** from the scoping rehearsal's findings 3 and 6, on the user's rulings R1 (a) and R2 (a). Finding 6 was
+  drift between CR-CRU-111, which has one run per verb, and CR-CRU-292's composed gate.
+- **Cycle 1171, RED/GREEN:**
+  - RED `22894829`. The pins of the old `unmapped` reason, and the `suites` rows without a tier, were migrated to the
+    new contract.
+  - GREEN `5471dd0c`; the CHANGELOG is `0e181f6f`.
+- **Cycle 1172, VERIFY:** REQUEST CHANGES on two findings:
+  - S1: `no-narrowable-suite` was put ahead of `all-ignored`;
+  - S2: a run that never happened still added a tier.
+- **Cycle 1173, FIX:** S1, S2, N1, N2 and N3, in `25db6615` and `d7ff6ffe`. `_crucible_axi.py` is net zero, at 9,455
+  lines.
+- **Pre-merge gate on cycle 1173:** 16,738 passed, 0 failed, in 32m26s. The gate states `tier: regression` and gives
+  each row its own tier. It is the first full gate to state `wouldScope`.
+

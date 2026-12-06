@@ -16,10 +16,10 @@ carries:
 - `suites`: on a scoped answer, each selected suite mapped to the globs that
   selected it (a suite no path matched is absent);
 - `full`: the `full` globs a changed path matched (empty when none did);
-- `reason`: on a full answer, `"full-glob"` when a `full` glob matched, and
-  `"unmapped"` otherwise: a changed path matches no suite and no `ignore`
-  glob, or the change has no path outside `ignore` (an empty change
-  included);
+- `reason`: on a full answer, `"full-glob"` when a `full` glob matched;
+  `"all-ignored"` when the change has paths and every one of them matches
+  an `ignore` glob; and `"unmapped"` otherwise: a changed path matches no
+  suite and no `ignore` glob, or the change is empty;
 - `unmapped`: on a full answer, the changed paths that match no `full`
   glob, no suite and no `ignore` glob (empty when there are none).
 
@@ -38,6 +38,7 @@ from tests.client import load_client
 
 SCOPED, FULL = "scoped", "full"
 FULL_GLOB, UNMAPPED = "full-glob", "unmapped"
+ALL_IGNORED = "all-ignored"
 
 
 def _declaration(suites=None, full=None, ignore=None, base="develop"):
@@ -199,9 +200,9 @@ class AnIgnoredPathSelectsNothingTest(_SelectCase):
         self.assert_scoped(answer, {"bun": ["src/**"],
                                     "integration/fleet": ["tests/client/integration/**"]})
 
-    def test_a_change_whose_every_path_is_ignored_answers_full_as_unmapped(self):
+    def test_a_change_whose_every_path_is_ignored_answers_full_as_all_ignored(self):
         answer = self.select(IGNORING, ["docs/changes/a-note.md", "README.md"])
-        self.assert_full(answer, UNMAPPED)
+        self.assert_full(answer, ALL_IGNORED)
         self.assertEqual(answer.get("suites", {}), {},
                          f"an ignored path selects no suite: {answer!r}")
         self.assertEqual(answer["unmapped"], [],
@@ -218,6 +219,29 @@ class AnIgnoredPathSelectsNothingTest(_SelectCase):
                                           ignore=["*.toml"]),
                              ["src/store.ts", "crucible.toml"])
         self.assert_full(answer, FULL_GLOB, ["crucible.toml"])
+
+class AGraphWithNoSuiteToNarrowStillNamesAnAllIgnoredChangeTest(_SelectCase):
+    """A stack's graph places each changed path in a unit (`placed`), and
+    the project declares no gated suite of that stack to narrow
+    (`every_suite=()`): `_select`, as the graph path calls it. A change
+    whose every path is ignored answers `all-ignored`, the same as with no
+    graph; a path the graph places still answers `no-narrowable-suite`."""
+
+    def select_placed(self, declaration, placed):
+        return self.axi._select(declaration, list(placed), placed, every_suite=())
+
+    def test_a_change_whose_every_path_is_ignored_answers_full_as_all_ignored(self):
+        answer = self.select_placed(IGNORING, {"docs/changes/a-note.md": None,
+                                               "README.md": None})
+        self.assert_full(answer, ALL_IGNORED)
+        self.assertEqual(answer["unmapped"], [],
+                         f"an ignored path is not named unmapped: {answer!r}")
+
+    def test_a_placed_path_beside_an_ignored_one_has_no_suite_to_narrow(self):
+        answer = self.select_placed(IGNORING, {"src/store.ts": "store",
+                                               "README.md": None})
+        self.assert_full(answer, "no-narrowable-suite")
+        self.assertEqual(answer["unmapped"], [], f"{answer!r}")
 
 class GlobSemanticsAreGitStyleTest(_SelectCase):
     """Each case maps one suite, `probe`, to one glob, and asks whether one

@@ -620,10 +620,11 @@ class AScopedGoGateOverAPathNoPackageHoldsRunsInFullTest(_RealScopedGate):
     def test_a_change_to_a_readme_at_the_module_root_runs_the_full_gate_naming_it(self):
         self.assertFellBackNaming("readme", README)
 
-    def test_a_readme_the_map_ignores_alone_is_nothing_changed_and_runs_in_full(self):
+    def test_a_readme_the_map_ignores_alone_runs_in_full_because_all_was_ignored(self):
         self.assertRanInFull("readme-ignored")
         selection = self.selection("readme-ignored")
-        self.assertEqual(selection.get("scope"), "full", f"scopeSelection={selection!r}")
+        self.assertEqual((selection.get("scope"), selection.get("reason")),
+                         ("full", "all-ignored"), f"scopeSelection={selection!r}")
         self.assertNotIn(README, selection.get("unmapped") or [],
                          f"an ignored path is never unmapped; scopeSelection={selection!r}")
 

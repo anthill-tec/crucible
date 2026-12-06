@@ -540,6 +540,19 @@ Releases before 0.3.0 are described only on GitHub Releases.
   as `error` and `help[]` naming the `--help` to read: `<verb> --help` for a known verb, `--help` otherwise.
   argparse's usage text stays on stderr, it still exits 2, and nothing runs or reaches the board. `--help` is
   unchanged.
+- **A scoped gate says why it ran in full when every changed path is ignored.** A `pre-merge-gate --scope` over a
+  change whose every path matches an `ignore` glob ran in full and stated `reason: unmapped`, with no path
+  unmapped. Its `scopeSelection` (and `wouldScope`) now states `reason: all-ignored`, and the gate still runs in
+  full. A change with a path that matches no suite and no `ignore` glob still states `unmapped`, naming the path.
+  The board accepts and stores `all-ignored` on a gate milestone, as it does the other reasons, and still refuses
+  an unknown one.
+- **A gate that runs several suites states the tier it ran.** A `pre-merge-gate` that composed declared suites
+  stated the tier of the last run its own client filed: `compile` from its type check when the only suite ran
+  through another stack's client, or one suite's tier when suites of several tiers ran. A full gate now states
+  `regression`. A scoped gate states the tier every suite it ran shares, or `regression` when they differ, and a
+  suite run through another client counts with the tier its own run was filed under. Each row of the gate's
+  `suites` table now states its suite's tier too. A gate that ran no suite states its tier as before, and so does
+  every other verb.
 
 ### Stack declaration changes
 

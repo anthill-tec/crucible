@@ -7537,13 +7537,12 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
                     and not own_run(suite))
     totals = {"passed": 0, "failed": 0, "pending": 0, "total": 0}
     whole_counts, whole_outcome, whole_events = None, None, []
-    # One row per run whose envelope stated its coverage, in run order.
-    coverage_runs = []
+    # What each run's envelope stated, in run order: its coverage and tier.
+    runs = _SCOPE.GateRuns()
     if run_whole:
         code, out, error = _captured_suite_run(whole_suite)
         envelope = _suite_envelope(out)
-        _RUN.add_coverage_run(coverage_runs, whole_suite_label(stack), stack,
-                              envelope)
+        runs.ran(whole_suite_label(stack), stack, envelope, whole=True)
         whole_counts = _suite_counts(envelope)
         _adopt_suite_warnings(gate_warnings, envelope)
         totals.update(whole_counts or {})
@@ -7564,7 +7563,7 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
                                           whole_events))
 
     for suite in suites:
-        row = {"suite": suite.target, "stack": suite.stack, "gated": suite.gated}
+        row = runs.row(suite)
         if not suite.gated:
             # §S1 — declared and OUT, with the reason, so an omission by
             # silence cannot pass for a decision.
@@ -7578,6 +7577,7 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
             row["coveredBy"] = (covered_by(suite) if covered_by is not None
                                 else whole_suite_label(stack))
             row.update(whole_counts or {})
+            runs.covered(row)
             row["outcome"] = whole_outcome
             rows.append(row)
             results.append(_gate_suite_result(suite.target, whole_outcome,
@@ -7618,7 +7618,7 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
                 sys.stderr.write(result.stderr or "")
                 code, out, error = result.returncode, result.stdout or "", None
         envelope = _suite_envelope(out)
-        _RUN.add_coverage_run(coverage_runs, suite.target, suite.stack, envelope)
+        runs.ran(suite.target, suite.stack, envelope, row)
         counts = _suite_counts(envelope)
         if counts:
             row.update(counts)
@@ -7647,7 +7647,7 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
         context = {**context, "cycleId": echoed}
     emit_axi(verb, ok,
              {"run": totals, "suites": rows, "events": events, "scope": scope,
-              **extra, **({"coverageRuns": coverage_runs} if coverage_runs else {}),
+              **extra, **runs.fields(scope == GATE_SCOPE_FULL),
               "help": run_help(verb, ok, totals["failed"], crucible_url)},
              context, gate_warnings,
              f"{verb}: ok={ok} suites={len(rows)} passed={totals['passed']} "

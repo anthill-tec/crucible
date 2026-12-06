@@ -575,14 +575,15 @@ export interface GateMilestoneFields {
 
 /**
  * The suites a gate's scope map selects for a change, and why: `reason` is
- * null when the gate ran scoped, else why it ran in full (`no-narrowable-suite`
+ * null when the gate ran scoped, else why it ran in full (`all-ignored` when
+ * every changed path matched an `ignore` glob, `no-narrowable-suite`
  * when a stack's graph scoped it but the project declares no suite of that
  * stack to narrow); `suites` maps each selected suite to the globs that
  * selected it.
  */
 export interface GateScopeSelection {
   scope: GateScope;
-  reason: "full-glob" | "unmapped" | "no-narrowable-suite" | null;
+  reason: "full-glob" | "unmapped" | "all-ignored" | "no-narrowable-suite" | null;
   base: string;
   changedPaths: number;
   suites: Record<string, string[]>;

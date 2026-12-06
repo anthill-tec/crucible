@@ -13,7 +13,8 @@ outside `ignore` makes it run in full instead.
 The envelope's top-level `scope` stays the string `scoped` or `full`. A
 `--scope` gate, scoped or fallen back to full, carries `scopeSelection`:
 `{scope, reason, base, changedPaths, suites, full, unmapped}`, `reason` being
-`full-glob`, `unmapped` or null when scoped, `changedPaths` a count, `suites`
+`full-glob`, `unmapped`, `all-ignored` (every changed path matched an
+`ignore` glob) or null when scoped, `changedPaths` a count, `suites`
 each selected suite mapped to the globs that selected it, `full` the matched
 `full` globs, `unmapped` the unmapped paths. A full gate of a project with a
 map, run without `--scope`, carries `wouldScope` of the same shape and no
@@ -1326,9 +1327,9 @@ class _AGateScopedByItsChange(_OnTheBoard):
     def test_a_change_wholly_ignored_runs_the_full_gate(self):
         self.assertRanInFull(self.fallbacks["all-ignored"])
 
-    def test_a_change_wholly_ignored_states_it_fell_back_with_nothing_unmapped(self):
+    def test_a_change_wholly_ignored_states_it_fell_back_because_all_was_ignored(self):
         self.assertStatesFallback(self.fallbacks["all-ignored"], {
-            "reason": "unmapped", "changedPaths": 1, "full": [],
+            "reason": "all-ignored", "changedPaths": 1, "full": [],
             "unmapped": []})
 
     def test_an_untracked_file_matching_no_suite_runs_the_full_gate(self):

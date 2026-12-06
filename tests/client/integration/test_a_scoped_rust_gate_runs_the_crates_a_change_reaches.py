@@ -567,12 +567,12 @@ class AScopedRustGateOverAPathNoCrateOwnsRunsInFullTest(_RealScopedGate):
               "readme-ignored": ("readme", IGNORING_README_MAP, True),
               "readme-ignored-beside-nxc": ("readme-and-nxc", IGNORING_README_MAP, True)}
 
-    def assertFellBackNaming(self, name, unmapped):
+    def assertFellBackNaming(self, name, unmapped, reason="unmapped"):
         self.assertRanInFull(name)
         selection = self.selection(name)
         self.assertEqual(
             (selection.get("scope"), selection.get("reason"), selection.get("unmapped")),
-            ("full", "unmapped", unmapped), f"scopeSelection={selection!r}")
+            ("full", reason, unmapped), f"scopeSelection={selection!r}")
 
     def test_a_change_to_the_workspace_manifest_runs_the_full_gate_naming_it(self):
         self.assertFellBackNaming("root-manifest", [ROOT_MANIFEST])
@@ -585,9 +585,10 @@ class AScopedRustGateOverAPathNoCrateOwnsRunsInFullTest(_RealScopedGate):
     def test_a_change_to_a_readme_at_the_root_runs_the_full_gate_naming_it(self):
         self.assertFellBackNaming("readme", [README])
 
-    def test_a_readme_the_map_ignores_alone_is_nothing_changed_and_runs_in_full(self):
-        """A pin: an all-ignored change runs the full gate, naming nothing."""
-        self.assertFellBackNaming("readme-ignored", [])
+    def test_a_readme_the_map_ignores_alone_runs_in_full_because_all_was_ignored(self):
+        """An all-ignored change runs the full gate, naming nothing, and says
+        every path was ignored."""
+        self.assertFellBackNaming("readme-ignored", [], reason="all-ignored")
 
     def test_a_readme_the_map_ignores_beside_a_crate_change_scopes_to_that_crate(self):
         name = "readme-ignored-beside-nxc"
