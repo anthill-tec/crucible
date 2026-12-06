@@ -14,7 +14,17 @@ board (see `tests/client/a_gate_states_its_scope_and_tiers_helpers.py`):
     python client's `integration` verb, scoped by a change selecting the bun
     suite, the python suite, or both, and in full;
   * the python client's gate, in full, over a project declaring a `unit`, an
-    `integration` and an `e2e` suite, each its own run.
+    `integration` and an `e2e` suite, each its own run;
+  * the go client's gate, in full, through the real `go`, over a module whose
+    suites are its untagged tests and its `integration` build tag;
+  * the eda client's gate, in full, over a project declaring one `unit`
+    entry.
+
+A gate counts only the runs that happened. A suite that fails still ran,
+and counts with the tier it was filed under. A run that never started, or
+printed no envelope, filed nothing: a gate none of whose suites ran states
+the tier it states with no run at all -- `none` when this process filed
+nothing itself -- whether it was scoped or full.
 
 Invocation:
     .venv/bin/python clients/python-crucible.py integration \
@@ -28,6 +38,7 @@ import unittest
 from tests.client.a_gate_states_its_scope_and_tiers_helpers import (
     BUN_UNIT_SUITE,
     E2E_SUITE,
+    MISSING_RUNNER,
     PY_E2E,
     PY_INTEGRATION,
     PY_UNIT,
@@ -35,12 +46,18 @@ from tests.client.a_gate_states_its_scope_and_tiers_helpers import (
     GateBoard,
     bun_unit_suite_runs,
     drive_bun_gate,
+    drive_eda_gate,
+    drive_go_gate,
     drive_python_gate,
     python_suite_runs,
     suite_rows,
     transcript,
     whole_bun_suite_runs,
 )
+from tests.client.go_client_harness import go_toolchain_gap
+
+#: The tier an envelope states when its process filed no run.
+NO_RUN_TIER = "none"
 
 
 class _GateTierCase(unittest.TestCase):
@@ -56,6 +73,18 @@ class _GateTierCase(unittest.TestCase):
 
     def assertGateTier(self, drive, tier):
         envelope = self.envelope(drive)
+        self.assertEqual(envelope.get("tier"), tier,
+                         f"the gate's tier; envelope={envelope!r}")
+
+    def assertFailedGateTier(self, drive, tier):
+        """The gate printed its envelope, failed, and states `tier`."""
+        envelope = drive["envelope"]
+        self.assertIsInstance(envelope, dict,
+                              f"the gate prints its envelope; {transcript(drive)}")
+        envelope = envelope or {}
+        self.assertNotEqual(drive["result"].returncode, 0,
+                            f"the gate failed; {transcript(drive)}")
+        self.assertIs(envelope.get("ok"), False, f"the gate failed; envelope={envelope!r}")
         self.assertEqual(envelope.get("tier"), tier,
                          f"the gate's tier; envelope={envelope!r}")
 
@@ -158,6 +187,72 @@ class APythonGateOfDeclaredSuitesStatesTheTierItRanTest(_GateTierCase):
         self.assertRowTiers(self.full, {PY_UNIT: "unit",
                                         PY_INTEGRATION: "integration",
                                         PY_E2E: "e2e"})
+
+class ABunGateCountsOnlyTheRunsThatHappenedTest(_GateTierCase):
+    """A failing suite still states its tier; a suite that never started
+    states none, so a gate none of whose suites ran keeps the tier it states
+    with no run."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.board = GateBoard("gate-states-tier-bun-runs")
+        try:
+            cls.failing = drive_bun_gate(
+                cls.board, "python-only", scope=True, label="failing",
+                extra_env={"FAKE_PYTHON_FAIL": "1"})
+            cls.never_started = drive_bun_gate(
+                cls.board, "python-only", scope=True, label="never-started",
+                interpreter=MISSING_RUNNER)
+            cls.full_never_started = drive_bun_gate(
+                cls.board, "both", scope=False, label="never-started",
+                interpreter=MISSING_RUNNER,
+                args=("--skip-check", "--bun", MISSING_RUNNER))
+        except BaseException:
+            cls.board.close()
+            raise
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.board.close()
+        super().tearDownClass()
+
+    def test_a_scoped_gate_whose_only_suite_failed_states_the_tier_it_ran(self):
+        self.assertEqual(len(python_suite_runs(self.failing)), 1,
+                         f"the python suite ran; ran={self.failing['ran']!r}")
+        self.assertFailedGateTier(self.failing, "integration")
+
+    def test_a_scoped_gate_whose_only_suite_never_started_keeps_its_tier(self):
+        """Never `null`: the one suite filed nothing, so the gate states
+        what it states with no run."""
+        self.assertEqual(python_suite_runs(self.never_started), [],
+                         f"the python suite never ran; ran={self.never_started['ran']!r}")
+        self.assertFailedGateTier(self.never_started, NO_RUN_TIER)
+
+    def test_a_full_gate_none_of_whose_runs_started_does_not_state_regression(self):
+        self.assertEqual((whole_bun_suite_runs(self.full_never_started),
+                          python_suite_runs(self.full_never_started)), ([], []),
+                         f"no suite ran; ran={self.full_never_started['ran']!r}")
+        self.assertFailedGateTier(self.full_never_started, NO_RUN_TIER)
+
+class AGoAndAnEdaFullGateStateRegressionTest(_GateTierCase):
+    """A full gate states `regression` on every stack, whatever tier the
+    last run it drove was filed under."""
+
+    def test_a_full_go_gate_states_regression(self):
+        gap = go_toolchain_gap()
+        if gap:
+            self.fail(f"the real-go gate needs: {gap}")
+        drive = drive_go_gate(self)
+        self.assertGreater(len(drive["run_tiers"]), 1,
+                           f"the gate ran its suites; {transcript(drive)}")
+        self.assertGateTier(drive, "regression")
+
+    def test_a_full_eda_gate_of_one_unit_entry_states_regression(self):
+        drive = drive_eda_gate(self)
+        self.assertEqual(drive["run_tiers"], ["unit"],
+                         f"the gate ran its one entry; {transcript(drive)}")
+        self.assertGateTier(drive, "regression")
 
 
 if __name__ == "__main__":

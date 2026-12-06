@@ -14,6 +14,18 @@ subprocess against a recording board:
     python one, `build/**` to the full gate and ignoring `docs/**`;
   * a python project declaring a `unit`, an `integration` and an `e2e`
     suite in `[targets]`, each a real unittest discovery.
+
+A bun gate can also be driven with its python suite's interpreter, or its
+own `bun`, pointing at a path that is not there, so the run never starts,
+and with extra environment (a fake told to fail).
+
+Two more gates are driven in full, each on its own `RecordingBoard`:
+
+  * the go client's, through the real `go`, over a copy of the
+    `package-graph` module, whose suites are its untagged tests and its
+    `integration` build tag, each its own run;
+  * the eda client's, over a copy of the eda fixture project declaring one
+    eda entry, `unit`, run by a recording interpreter.
 """
 
 import json
@@ -36,13 +48,20 @@ from tests.client.client_fleet_envelope_census_helpers import (
     _make_project_dir,
     drive_verb,
 )
+from tests.client.eda_project_harness import (
+    EdaProject,
+    RecordingInterpreter,
+    scratch,
+)
 from tests.client.every_verb_that_files_a_run_is_refused_while_a_cycle_is_active_helpers import (
     _LOG_SNIPPET,
     INVOCATION_LOG,
 )
+from tests.client.go_client_harness import GoProject
 from tests.client.live_run_harness import (
     MILESTONE_POSTED_STATUS,
     PLANS_ANSWER,
+    START,
     RecordingBoard,
     install_project,
     load_toon,
@@ -65,6 +84,9 @@ E2E_SUITE = "test:e2e"
 
 #: The python project's suites, by their `[targets]` key.
 PY_UNIT, PY_INTEGRATION, PY_E2E = "unit", "integration", "e2e"
+
+#: A runner that is not there: a run handed it never starts.
+MISSING_RUNNER = "/nonexistent/gate-statement-no-such-bin/runner"
 
 #: The ignored path, the unmapped path, and one path each suite's glob maps.
 IGNORED_PATH = "docs/guide.md"
@@ -208,16 +230,18 @@ def _build_change(project, changed):
     _git(project, gitconfig, "commit", "-q", "-m", "change")
 
 
-def make_bun_project(board, change):
+def make_bun_project(board, change, *, interpreter=None):
     """A bun project keyed to `board`, carrying `change` (a key of
-    `CHANGES`) on its `feature` branch, with the scope map declared."""
+    `CHANGES`) on its `feature` branch, with the scope map declared. Its
+    python suite runs the python client under `interpreter`, this suite's
+    own when None."""
     project = Path(new_scratch("gate-statement-bun-"))
     (project / "tests").mkdir()
     _executable(str(project / "fake_bun.py"), _LOG_SNIPPET + _FAKE_BUN)
     _executable(str(project / "fake_python.py"), _LOG_SNIPPET + _FAKE_PYTHON)
     (project / "tests" / "client" / "integration").mkdir(parents=True)
     python_suite = " ".join(shlex.quote(part) for part in (
-        sys.executable, str(CLIENT_FILES["python"]), "integration",
+        interpreter or sys.executable, str(CLIENT_FILES["python"]), "integration",
         "--project-dir", str(project), "--start-dir", "tests/client/integration",
         "--python", str(project / "fake_python.py"), "--reports", "py-reports"))
     (project / "package.json").write_text(json.dumps({
@@ -233,23 +257,30 @@ def make_bun_project(board, change):
     return project
 
 
-def drive_bun_gate(board, change, *, scope):
+def drive_bun_gate(board, change, *, scope, args=(), extra_env=None,
+                   interpreter=None, label=""):
     """One bun `pre-merge-gate` over a fresh project carrying `change`,
-    `--scope` when `scope`: what it ran, posted and printed."""
-    project = make_bun_project(board, change)
-    cr = f"gate-statement-bun-{change}-{'scoped' if scope else 'full'}"
+    `--scope` when `scope`: what it ran, posted and printed. `args` ride
+    last, so a flag among them wins over the drive's own; `extra_env` is
+    added to the gate's environment; `interpreter` is the python suite's
+    (`make_bun_project`); `label` tells apart the plans of two drives of
+    one change on one board."""
+    project = make_bun_project(board, change, interpreter=interpreter)
+    cr = (f"gate-statement-bun-{change}-{'scoped' if scope else 'full'}"
+          + (f"-{label}" if label else ""))
     agent = f"{cr}-agent"
     cycle_id = board.file_plan(cr)
     env = scrubbed_env(None)
     for key in _STEERING_ENV:
         env.pop(key, None)
+    env.update(extra_env or {})
     before = len(board.recording.posts())
     result = subprocess.run(
         [sys.executable, str(CLIENT_FILES["bun"]), GATE_VERB,
          "--agent", agent, "--project-dir", str(project),
          "--package-dir", str(project), "--bun", str(project / "fake_bun.py"),
          "--reports", "reports", "--cycle", str(cycle_id)]
-        + ([SCOPE_FLAG] if scope else []),
+        + ([SCOPE_FLAG] if scope else []) + list(args),
         cwd=str(project), env=env, capture_output=True, text=True,
         timeout=TIMEOUT, check=False)
     return {"cr": cr, "result": result, "ran": _invocations(project),
@@ -316,6 +347,48 @@ def drive_python_gate(board):
             "posts": board.recording.posts()[before:],
             "envelope": gate_envelope(result.stdout),
             "dirs": [project, bin_dir]}
+
+
+# ── the go and eda projects ─────────────────────────────────────────────────
+
+#: The go module whose gate runs two suites, and the flag that skips the
+#: lint stage it declares no linter for.
+GO_FIXTURE = "package-graph"
+SKIP_LINT = "--skip-lint"
+
+#: The eda project's one entry: two passing tests of the fixture's
+#: `tests/unit`.
+EDA_UNIT_ENTRY = (
+    '[targets."unit"]\nframework = "eda-pytest"\npaths = ['
+    '"tests/unit/check_board.py::test_the_netlist_names_every_part", '
+    '"tests/unit/check_board.py::test_the_supply_rail_is_five_volts"]')
+
+
+def drive_go_gate(case):
+    """One go `pre-merge-gate`, in full, over a fresh copy of the
+    `package-graph` module: its result, its envelope and the tier of each
+    run it opened."""
+    project = GoProject(case, fixture=GO_FIXTURE)
+    result = project.drive(SKIP_LINT, verb=GATE_VERB)
+    return {"result": result, "envelope": gate_envelope(result.stdout),
+            "run_tiers": [(start or {}).get("tier") for start in project.starts()]}
+
+
+def drive_eda_gate(case):
+    """One eda `pre-merge-gate`, in full, over a fresh copy of the eda
+    fixture project declaring only `EDA_UNIT_ENTRY`: its result, its
+    envelope and the tier of each run it opened."""
+    board = RecordingBoard()
+    case.addCleanup(board.close)
+    project = EdaProject(case, board=board)
+    project.declare_only_the_board()
+    project.declare(EDA_UNIT_ENTRY)
+    python = RecordingInterpreter(
+        os.path.join(scratch(case, "gate-statement-eda-python-"), "bin", "python"))
+    result = project.drive(GATE_VERB, python=python.path)
+    return {"result": result, "envelope": gate_envelope(result.stdout),
+            "run_tiers": [(body or {}).get("tier") for path, body in project.posts()
+                          if path == START]}
 
 
 # ── reading a drive ─────────────────────────────────────────────────────────

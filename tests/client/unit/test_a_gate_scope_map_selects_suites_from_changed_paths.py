@@ -220,6 +220,29 @@ class AnIgnoredPathSelectsNothingTest(_SelectCase):
                              ["src/store.ts", "crucible.toml"])
         self.assert_full(answer, FULL_GLOB, ["crucible.toml"])
 
+class AGraphWithNoSuiteToNarrowStillNamesAnAllIgnoredChangeTest(_SelectCase):
+    """A stack's graph places each changed path in a unit (`placed`), and
+    the project declares no gated suite of that stack to narrow
+    (`every_suite=()`): `_select`, as the graph path calls it. A change
+    whose every path is ignored answers `all-ignored`, the same as with no
+    graph; a path the graph places still answers `no-narrowable-suite`."""
+
+    def select_placed(self, declaration, placed):
+        return self.axi._select(declaration, list(placed), placed, every_suite=())
+
+    def test_a_change_whose_every_path_is_ignored_answers_full_as_all_ignored(self):
+        answer = self.select_placed(IGNORING, {"docs/changes/a-note.md": None,
+                                               "README.md": None})
+        self.assert_full(answer, ALL_IGNORED)
+        self.assertEqual(answer["unmapped"], [],
+                         f"an ignored path is not named unmapped: {answer!r}")
+
+    def test_a_placed_path_beside_an_ignored_one_has_no_suite_to_narrow(self):
+        answer = self.select_placed(IGNORING, {"src/store.ts": "store",
+                                               "README.md": None})
+        self.assert_full(answer, "no-narrowable-suite")
+        self.assertEqual(answer["unmapped"], [], f"{answer!r}")
+
 class GlobSemanticsAreGitStyleTest(_SelectCase):
     """Each case maps one suite, `probe`, to one glob, and asks whether one
     path selects it."""
