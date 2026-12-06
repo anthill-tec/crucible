@@ -1065,7 +1065,7 @@ Every refusal below is made when the declaration is read, before anything is pos
   `netlist = "skidl"` in `[eda.traits]`. A `[targets]` entry of framework `eda-perfboard` is refused at any content,
   naming its new home: a `[[eda.perfboard.boards]]` table, with `layout = "perfboard"` in `[eda.traits]`.
   `eda-perfboard` stays reserved to eda, so the rust, arduino and maven readers still skip such an entry.
-- **The schema.** `crucible-declaration.schema.json` version 12 states this declaration: the `[eda]` stack table and
+- **The schema.** `crucible-declaration.schema.json` states this declaration: the `[eda]` stack table and
   its `tables` (the `traits` capability `map`, `skidl` with `scripts`, `env` and `netlists`, `perfboard` with its
   `boards` array of tables, each board's `netlist` among its fields, `kicad` with `pcb`, `sch` and `env`, and
   `ngspice` with its `decks` array of tables, each deck's `deck` and `meas` bounds, and `env`, each

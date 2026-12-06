@@ -8,7 +8,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each re
 also the body of its [GitHub Release](https://github.com/anthill-tec/crucible/releases).
 Releases before 0.3.0 are described only on GitHub Releases.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-06
 
 ### Upgrading
 
@@ -1328,5 +1328,6 @@ For the go stack (`crucible.toml`):
   - the e2e drive counts the phone feature once per browser engine;
   - the WebKit phone tap is engine-neutral.
 
+[0.5.0]: https://github.com/anthill-tec/crucible/compare/0.4.0...0.5.0
 [0.4.0]: https://github.com/anthill-tec/crucible/compare/0.3.0...0.4.0
 [0.3.0]: https://github.com/anthill-tec/crucible/compare/0.2.2...0.3.0
