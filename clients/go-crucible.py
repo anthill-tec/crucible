@@ -1934,21 +1934,17 @@ def _add_gate_verbs(sub):
     """`pre-merge-gate`: the untagged run over every module under the project
     dir plus each declared tier as a suite of its own, its outcome the gate's
     milestone."""
+    stages, stages_description = _axi().gate_stages_help(
+        tests=_axi().GATE_TESTS_REGRESSION_FIRST,
+        regression="the untagged run over every module, filed under regression",
+        lint_default="go's default, `go vet ./...` in each module, joined into "
+                     "one lint record",
+        notes="Each declared tier is one of the declared suites.")
     g = sub.add_parser("pre-merge-gate",
-                       help=("ORCHESTRATOR pre-merge gate: fail-fast lint → "
-                             "the untagged run "
-                             "over every module, filed under regression, and "
-                             "each declared tier as a suite of its own, its "
+                       help=(f"ORCHESTRATOR pre-merge gate: {stages}, its "
                              "outcome posted as the pre-merge-gate "
                              "milestone."),
-                       description=("The gate's stages, in order: fail-fast lint → "
-                                    "the untagged run over every module, filed under "
-                                    "regression, and each declared tier as a suite of "
-                                    "its own. The lint stage runs the project's [lint] "
-                                    "table, else go's default, `go vet ./...` in each "
-                                    "module, joined into one lint record; a failing "
-                                    "lint stops the gate before the tests. --skip-lint "
-                                    "skips the lint stage."))
+                       description=stages_description)
     _add_run_args(g)
     _axi().add_skip_lint_arg(g)
     _axi().add_skip_unit_check_arg(g)

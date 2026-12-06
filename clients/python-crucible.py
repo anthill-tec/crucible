@@ -2481,15 +2481,15 @@ def main():
     c.set_defaults(func=cmd_check)
     _axi().add_lint_verb(sub, cmd_lint, add_args=(_add_project_dir_arg,))
 
+    stages, stages_description = _axi().gate_stages_help(
+        check="py_compile check", tests=_axi().GATE_TESTS_SUITES_ELSE_REGRESSION,
+        regression="regression WITH coverage.py",
+        notes="--skip-check skips the check stage only, never lint.")
     pmg = sub.add_parser(
         "pre-merge-gate",
-        help="ORCHESTRATOR pre-merge: fail-fast py_compile check → lint → regression WITH "
-             "coverage.py (always measured here; regression --coverage measures it too).",
-        description="The gate's stages, in order: fail-fast py_compile check → lint → "
-                    "regression WITH coverage.py. The lint stage runs the project's [lint] "
-                    "table; with none it is skipped with a lint-not-declared warning, and a "
-                    "failing lint stops the gate before the tests. --skip-lint skips the lint "
-                    "stage; --skip-check skips the check stage only, never lint.",
+        help=f"ORCHESTRATOR pre-merge: {stages} (coverage.py always measured here; "
+             f"regression --coverage measures it too).",
+        description=stages_description,
     )
     pmg.add_argument("--agent", required=True, help="Agent id (typically the orchestrator)")
     pmg.add_argument("--cov-source", default=None, help=_COV_SOURCE_HELP)

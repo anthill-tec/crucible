@@ -3502,19 +3502,19 @@ def main():
     _add_project_dir_arg(dd)
     dd.set_defaults(func=cmd_docker_down)
 
+    stages, stages_description = _axi().gate_stages_help(
+        tests=_axi().GATE_TESTS_WHOLE_SUITE,
+        regression="workspace-regression --all-features -P ci with coverage",
+        lint_default="rust's default, cargo clippy --workspace --all-targets "
+                     "--all-features -- -D warnings with CARGO_BUILD_JOBS",
+        notes="The lint stage was formerly the gate's clippy stage, and "
+              "--skip-clippy is an alias of --skip-lint.")
     pmg = sub.add_parser(
         "pre-merge-gate",
-        help="ORCHESTRATOR pre-merge (docker-FREE): fail-fast lint (by default cargo clippy "
-             "--workspace --all-targets --all-features -- -D warnings; --skip-lint to bypass) → "
-             "workspace-regression "
-             "--all-features -P ci (excludes the docker-infra tier, keeps in-process full-boot e2e) + ingest. "
-             "Docker-infra tests run via docker-e2e-gate.",
-        description="The gate's stages, in order: fail-fast lint (formerly the gate's clippy "
-                    "stage) → workspace-regression -P ci → coverage. The lint stage runs the "
-                    "project's [lint] table, else rust's default, cargo clippy --workspace "
-                    "--all-targets --all-features -- -D warnings with CARGO_BUILD_JOBS; a "
-                    "failing lint stops the gate before the tests. --skip-lint skips the lint "
-                    "stage, and --skip-clippy is an alias of --skip-lint.",
+        help=f"ORCHESTRATOR pre-merge (docker-FREE): {stages}. The workspace-regression "
+             "excludes the docker-infra tier and keeps in-process full-boot e2e; "
+             "docker-infra tests run via docker-e2e-gate.",
+        description=stages_description,
     )
     pmg.add_argument("--agent", required=True, help="Agent id (typically vidushi)")
     pmg.add_argument("--profile", default="ci", help="Nextest profile (default: ci)")
