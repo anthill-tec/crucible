@@ -16,6 +16,13 @@ gives orchestrators a live picture of the fleet, the cycle plan, and coverage.
 
 ## Quick start
 
+This section is the install guide. Other documents link here rather than
+repeat its commands.
+
+### Install
+
+<!-- install-guide:install -->
+
 One-line, distro-agnostic bootstrap — the only prerequisites are `curl` + `sh`
 (no `apt`/`dnf`/`pacman`, no pre-existing system Python or Node):
 
@@ -31,6 +38,8 @@ the server:
 uv tool install crucible-axi --python 3.14
 crucible-axi install
 ```
+
+<!-- /install-guide:install -->
 
 `--python 3.14` follows the package name: it lands the tool on python 3.14, the
 floor crucible-axi requires, rather than on uv's default interpreter.
@@ -64,6 +73,115 @@ no-op; re-running after an upgrade re-provisions the server, because the
 the pinned version. `--force` re-runs every stage regardless.
 `uvx crucible-axi …` is the on-demand form.
 
+Rather not pipe a remote script into a shell? Install Bun yourself first and
+pass `--no-bun-bootstrap` (or set `CRUCIBLE_NO_BUN_BOOTSTRAP=1`): an absent Bun
+then fails immediately with the remedy instead of fetching an installer.
+
+### Upgrade
+
+<!-- install-guide:upgrade -->
+
+**Upgrading is the same one-liner.** Re-run it (or `install.sh` directly) and
+the script advances an existing install instead of no-opping on it: it reports
+`crucible-axi upgraded: 0.1.1 -> 0.1.2`, then re-runs the staged install so the
+server half is re-provisioned to the new release's pin — CLI and server move in
+lockstep. On a machine that is already current it says so and stops, doing no
+work. Note that plain `uv tool upgrade crucible-axi` is *not* sufficient by
+hand: it resolves within the constraint the tool was installed under, so a
+pinned install reports "already current" forever. The installer uses
+`uv tool install --upgrade`, which ignores that pin. Version selection is
+entirely uv's — the installer never pins a `crucible-axi` version. To upgrade
+by hand, name the python too:
+
+```sh
+uv tool install --upgrade crucible-axi --python 3.14
+```
+
+uv keeps a tool environment's interpreter across `--upgrade`, so an environment
+on an older python would stay on the newest release that python allows;
+`--python 3.14` makes uv rebuild it on 3.14. The installer says so before it
+rebuilds one, naming the python the environment ran.
+
+<!-- /install-guide:upgrade -->
+
+### Run the server
+
+Running the server is a separate, explicit step. Start it in the foreground and
+check its health:
+
+```sh
+crucible-axi serve              # loopback default; see docs/RUNBOOK.md
+curl -fsSL http://127.0.0.1:3849/api/health
+```
+
+`crucible-axi serve` execs the provisioned server by absolute path and passes
+the server's exit code straight through, so a shell — or a process supervisor —
+sees the real failure. The listener is a `[server]` table in the server's own
+`crucible.toml`, not an export: `--host` / `--port` **write** that table and
+then boot, so the choice survives the shell (see `docs/RUNBOOK.md`).
+
+### Run as a service
+
+On a systemd machine the install also provisions a **`--user` service**, so the
+server survives logout and comes back on login without a terminal held open:
+
+```sh
+systemctl --user status crucible-server     # provisioned by `crucible-axi install`
+systemctl --user stop crucible-server       # clean stop — leaves Result=success
+journalctl --user -u crucible-server -f
+```
+
+The unit is **`--user` only** — no root, no `sudo`, nothing in
+`/etc/systemd/system` — matching the user-scoped `bun add -g`. Its `ExecStart`
+is the same absolute argv `serve` uses, it carries `Restart=on-failure`, and it
+puts the resolved Bun's directory on `PATH`: the published `crucible-server` bin
+is a shim that spawns `bun` itself, and a unit inherits no shell `PATH`. Only
+the `CRUCIBLE_*` variables you actually set are forwarded.
+
+Don't want a daemon? `crucible-axi install --no-service` (or
+`CRUCIBLE_NO_SERVICE=1`) skips that stage. On a machine with no systemd — or no
+user D-Bus session — the stage reports itself skipped with the reason and the
+install still succeeds.
+
+### Uninstall
+
+Uninstalling inverts the install along the same path — the verb reverses the
+stages it owns, then uv removes the tool that ran it:
+
+```sh
+crucible-axi uninstall          # program only: store and config survive
+uv tool uninstall crucible-axi  # LAST — a running tool cannot remove itself
+```
+
+A plain `crucible-axi uninstall` removes **program artifacts only**: the
+user-scoped server package and its `crucible-server` symlink, via
+`bun remove -g` with the same absolute Bun the install resolved. It reports each
+stage in the usual TOON-AXI envelope and names the two things it deliberately
+kept — the **store** (`$XDG_DATA_HOME/crucible`, else `~/.local/share/crucible`)
+and the **config** (`<target-dir>/crucible-clients.json`) — with their paths,
+marked `retained`. Stage order is `unit`, `server`, `config`, `store`: the
+service first, destructive last, so a failing step can never leave your data
+gone and the program still installed.
+
+Destroying data is opt-in and explicit:
+
+```sh
+crucible-axi uninstall --purge  # also removes the store AND the config
+```
+
+Without `--purge` nothing is deleted: a non-interactive run always retains (so
+automation cannot silently lose a database), and an interactive one asks once,
+naming both paths and the store's size, keeping them on empty input, EOF, or
+Ctrl-C. **Bun is never removed** — the install only guarantees it, it does not
+own it. Absent artifacts converge with no subprocess, so re-running is
+indistinguishable from running once.
+
+## EDA projects
+
+An electronics project runs its gates through the `eda` client. This section
+covers the gate helper the install builds for it, and how a project declares
+its gates.
+
 **The gate helper, `crucible-gate`.** The `fleet` stage also builds the
 `crucible-gate` wheel into `<target-dir>/wheels/`
 (`crucible_gate-<version>-py3-none-any.whl`, the install's own version; one
@@ -91,10 +209,14 @@ script, makes the script exit 1 through `os._exit`, so exit handlers the script
 registered before importing `crucible_gate` do not run (exit handlers run newest
 first). Install it into the project's own venv from the path the manifest names:
 
+<!-- install-guide:gate-helper -->
+
 ```sh
 <interpreter> -m pip install --upgrade <wheel>
 uv pip install --python <interpreter> <wheel>   # for a uv venv
 ```
+
+<!-- /install-guide:gate-helper -->
 
 Re-run it after each upgrade; do not pin the wheel by its path in a project's
 requirements.
@@ -418,102 +540,11 @@ stream = { codec = "crucible-events", path = "env:CRUCIBLE_STREAM" }
   `[eda.skidl] scripts` with `netlist = "skidl"` in `[eda.traits]`. A
   `[targets]` entry of framework `eda-perfboard` is refused, naming its new
   home, a `[[eda.perfboard.boards]]` table with `layout = "perfboard"` in
-  `[eda.traits]`. The rust, arduino and maven readers still skip an
+  `[eda.traits]`. The rust, arduino, maven and python readers still skip an
   `eda-perfboard` entry.
 
 Every refusal is made when the declaration is read, before anything is
 posted, and names the file and the field.
-
-Rather not pipe a remote script into a shell? Install Bun yourself first and
-pass `--no-bun-bootstrap` (or set `CRUCIBLE_NO_BUN_BOOTSTRAP=1`): an absent Bun
-then fails immediately with the remedy instead of fetching an installer.
-
-**Upgrading is the same one-liner.** Re-run it (or `install.sh` directly) and
-the script advances an existing install instead of no-opping on it: it reports
-`crucible-axi upgraded: 0.1.1 -> 0.1.2`, then re-runs the staged install so the
-server half is re-provisioned to the new release's pin — CLI and server move in
-lockstep. On a machine that is already current it says so and stops, doing no
-work. Note that plain `uv tool upgrade crucible-axi` is *not* sufficient by
-hand: it resolves within the constraint the tool was installed under, so a
-pinned install reports "already current" forever. The installer uses
-`uv tool install --upgrade`, which ignores that pin. Version selection is
-entirely uv's — the installer never pins a `crucible-axi` version. To upgrade
-by hand, name the python too:
-
-```sh
-uv tool install --upgrade crucible-axi --python 3.14
-```
-
-uv keeps a tool environment's interpreter across `--upgrade`, so an environment
-on an older python would stay on the newest release that python allows;
-`--python 3.14` makes uv rebuild it on 3.14. The installer says so before it
-rebuilds one, naming the python the environment ran.
-
-Running the server is a separate, explicit step. Start it in the foreground and
-check its health:
-
-```sh
-crucible-axi serve              # loopback default; see docs/RUNBOOK.md
-curl -fsSL http://127.0.0.1:3849/api/health
-```
-
-`crucible-axi serve` execs the provisioned server by absolute path and passes
-the server's exit code straight through, so a shell — or a process supervisor —
-sees the real failure. The listener is a `[server]` table in the server's own
-`crucible.toml`, not an export: `--host` / `--port` **write** that table and
-then boot, so the choice survives the shell (see `docs/RUNBOOK.md`).
-
-On a systemd machine the install also provisions a **`--user` service**, so the
-server survives logout and comes back on login without a terminal held open:
-
-```sh
-systemctl --user status crucible-server     # provisioned by `crucible-axi install`
-systemctl --user stop crucible-server       # clean stop — leaves Result=success
-journalctl --user -u crucible-server -f
-```
-
-The unit is **`--user` only** — no root, no `sudo`, nothing in
-`/etc/systemd/system` — matching the user-scoped `bun add -g`. Its `ExecStart`
-is the same absolute argv `serve` uses, it carries `Restart=on-failure`, and it
-puts the resolved Bun's directory on `PATH`: the published `crucible-server` bin
-is a shim that spawns `bun` itself, and a unit inherits no shell `PATH`. Only
-the `CRUCIBLE_*` variables you actually set are forwarded.
-
-Don't want a daemon? `crucible-axi install --no-service` (or
-`CRUCIBLE_NO_SERVICE=1`) skips that stage. On a machine with no systemd — or no
-user D-Bus session — the stage reports itself skipped with the reason and the
-install still succeeds.
-
-Uninstalling inverts the install along the same path — the verb reverses the
-stages it owns, then uv removes the tool that ran it:
-
-```sh
-crucible-axi uninstall          # program only: store and config survive
-uv tool uninstall crucible-axi  # LAST — a running tool cannot remove itself
-```
-
-A plain `crucible-axi uninstall` removes **program artifacts only**: the
-user-scoped server package and its `crucible-server` symlink, via
-`bun remove -g` with the same absolute Bun the install resolved. It reports each
-stage in the usual TOON-AXI envelope and names the two things it deliberately
-kept — the **store** (`$XDG_DATA_HOME/crucible`, else `~/.local/share/crucible`)
-and the **config** (`<target-dir>/crucible-clients.json`) — with their paths,
-marked `retained`. Stage order is `unit`, `server`, `config`, `store`: the
-service first, destructive last, so a failing step can never leave your data
-gone and the program still installed.
-
-Destroying data is opt-in and explicit:
-
-```sh
-crucible-axi uninstall --purge  # also removes the store AND the config
-```
-
-Without `--purge` nothing is deleted: a non-interactive run always retains (so
-automation cannot silently lose a database), and an interactive one asks once,
-naming both paths and the store's size, keeping them on empty input, EOF, or
-Ctrl-C. **Bun is never removed** — the install only guarantees it, it does not
-own it. Absent artifacts converge with no subprocess, so re-running is
-indistinguishable from running once.
 
 ## Development
 

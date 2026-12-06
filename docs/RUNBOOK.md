@@ -336,7 +336,7 @@ once the table exists.
 ```sh
 curl -fsSL http://127.0.0.1:3849/api/health
 # → {"ok":true,"status":"healthy","version":"…","uptime_s":…,
-#    "store":{"path":"…","rule":"…","schemaVersion":25,"migration":null},
+#    "store":{"path":"…","rule":"…","schemaVersion":26,"migration":null},
 #    "counts":{…}}
 ```
 
@@ -373,6 +373,27 @@ be read back through the API.
 via `POST /api/v2/runs/start` and not yet settled. Reading `runs` to find out
 what an agent filed finds nothing and has already produced one false
 accusation (CR-CRU-140).
+
+## Agent liveness and cycle bindings
+
+**Liveness.** The board reads each agent's liveness from how long it has been
+silent: `online`, then `stale` after 1 minute, `tombstoned` after 5 minutes, and
+removed after 1 hour. A project can set its own thresholds, in milliseconds,
+with a PATCH on the project: `{"liveness": {"t1_ms": …, "t2_ms": …, "t3_ms": …}}`
+(stale, tombstoned, removed; each must be larger than the one before).
+
+**An orchestrator is never removed for silence.** An agent registered as
+`ORCHESTRATOR` reads `tombstoned` once it passes the removal window, but it stays
+registered until it unregisters, so its next verb works. Every other role is
+removed as before.
+
+**A finished cycle frees its agents.** When a cycle becomes done, every agent
+bound to it is unbound. When a plan is closed or aborted, every agent bound to
+any of its cycles is unbound. Only the binding is cleared: the agent's
+registration, role and liveness stay as they were. A failed or skipped cycle
+keeps its bindings until its plan is closed or aborted. So an orchestrator that
+the pre-merge gate bound to a cycle can close its own CR without unregistering
+and registering again.
 
 ## Filing a plan: one open CR per lane
 
@@ -508,6 +529,144 @@ command = ["scripts/hermetic/unit-check.sh"]
 
 CI's `test-bun` and `test-python` jobs run the same script, one tier each, inside the standalone hermetic wrapper:
 `python3 clients/_crucible_hermetic.py --log-dir <dir> --port 3849 --port 3850 -- scripts/hermetic/unit-check.sh bun`.
+
+## Python declared suites
+
+A python project can declare its gate's suites in its `crucible.toml`, one
+`[targets]` entry per suite, keyed `<tier>` or `<tier>/<label>`:
+
+```toml
+[targets.unit]
+framework = "unittest"
+start_dir = "tests/unit"
+
+[targets."integration/api"]
+framework = "pytest"
+start_dir = "tests/integration/api"
+pattern = "test_*.py"
+```
+
+- `framework` is `unittest` or `pytest`, the runner the suite runs under.
+- `start_dir` is the directory discovery starts from, relative to the project.
+- `pattern` is optional: the file name pattern. Without it the runner's own
+  default applies.
+- The tier is the key's first part: `unit`, `module`, `integration`, `e2e` or
+  `bdd`.
+
+`pre-merge-gate` runs each declared suite on its own, under its own runner, and
+files it under its key's tier. `e2e` is not gated. `--suites` and `--scope`
+choose among the declared suites. A project that declares none keeps its one
+whole-suite gate.
+
+Before anything runs, the gate refuses an entry, naming it, that has no
+`start_dir`, a `start_dir` that is a file, a blank `pattern`, a framework no
+stack runs, or a key that is not `<tier>` or `<tier>/<label>`. An entry naming
+another stack's framework, or no framework, belongs to another stack and is
+skipped.
+
+## Scoped gates — `[gate.scope]` and `--scope`
+
+`pre-merge-gate --scope` runs only the suites a change affects. Every client
+takes it.
+
+**The table.** A project declares `[gate.scope]` in its `crucible.toml`. Every
+field is optional:
+
+```toml
+[gate.scope]
+base = "develop"                 # the git ref a change is measured from (default)
+full = ["pyproject.toml", ".github/**"]   # a change here runs the full gate
+ignore = ["docs/**", "**/*.md"]          # a change here affects no suite
+
+[gate.scope.suites]
+"unit" = ["src/**", "tests/unit/**"]
+"integration/api" = ["src/api/**", "tests/integration/api/**"]
+```
+
+- `suites` maps each declared suite name to the path globs that affect it.
+- `full` lists globs that force the full gate. A `full` match wins over `ignore`.
+- `ignore` lists globs of paths that affect no suite.
+- `base` is the git ref the change is measured from, `develop` by default.
+
+An unknown key, a field of the wrong shape, a blank glob, or a suite the project
+does not declare or excludes from the gate is refused, naming the entry.
+
+**Globs** are git-style and anchored at the repository root. `*` matches inside
+one path segment, `**` any number of whole segments. So `*.md` matches top-level
+files only, and `**/*.md` every markdown file. An absolute glob (`/src/**`) or one
+ending in `/` (`docs/`) could never match a path, and is refused as malformed.
+
+**What counts as a change.** Every path that differs between the working tree
+and the merge base of `base` and `HEAD` (committed, staged or unstaged), plus the
+untracked files git does not ignore.
+
+**What runs.** When every changed path outside `ignore` selects a suite, the
+gate is scoped: it runs only those suites, each on its own as its declared
+target, filed under its own tier and without coverage. Otherwise the gate runs
+in full, and `reason` says why:
+
+| `reason` | When |
+| --- | --- |
+| `full-glob` | a changed path matches a `full` glob |
+| `unmapped` | a changed path matches no suite and no `ignore` glob |
+| `all-ignored` | every changed path matches an `ignore` glob |
+| `no-narrowable-suite` | a rust, Maven or go gate has no table, and the project declares no gated suite of that stack |
+
+**What the gate states.** A `--scope` gate's envelope and gate milestone carry
+`scopeSelection`:
+
+- `scope` — `scoped` or `full`;
+- `reason` — null when scoped, else one of the reasons above;
+- `base` — the ref the change was measured from;
+- `changedPaths` — how many paths changed;
+- `suites` — each selected suite, with the globs that selected it;
+- `full` — the `full` globs that matched;
+- `unmapped` — the paths no suite or `ignore` glob maps.
+
+Without `--scope` the gate runs in full, as before. When the project declares
+`[gate.scope]`, it also states `wouldScope`, the same answer `--scope` would
+have given. When the change cannot be measured (git cannot run, say), it states
+no `wouldScope` and says why on stderr. The board names both fields in
+`/api/health` under `milestones.gate`.
+
+**Rust, Maven and go narrow by the build graph.** On these stacks `--scope`
+needs no table. The client places each changed path in the unit that holds it
+(a crate, a module or a package) and runs each selected suite narrowed to those
+units and every unit that depends on them. With no table, every declared suite
+of the stack is selected. With a table, it selects the suites, and its `full`
+and `ignore` globs apply as usual. A changed path that no unit holds runs the
+full gate with reason `unmapped`, unless `ignore` matches it.
+
+- **rust** reads the crates from `cargo metadata` and runs each selected nextest
+  profile with `-E 'rdeps(<crate>) | …'`. A crate at the workspace root holds
+  only `src/`, `tests/`, `benches/`, `examples/` and `build.rs`, so a change to
+  the root `Cargo.toml` or `Cargo.lock` runs the full gate.
+- **Maven** reads the modules, nested ones included, from the root `pom.xml`, and
+  runs each selected profile with `-pl <reached modules> -am`. The root `pom.xml`
+  is in no module, so a change to it runs the full gate.
+- **go** reads every module's packages and their imports, tests' imports
+  included, from `go list`. A package holds the files of its own directory and
+  of its `testdata/` subtree, but never `go.mod` or `go.sum`, so a change to
+  either runs the full gate.
+
+The answer then also carries `units`: each narrowed suite, mapped to its units,
+each with the changed paths that led to it. Maven also names the modules the
+reached ones depend on, which `-am` builds and tests too, in `upstream`, in the
+same shape. A suite whose reached units hold no test of its kind runs whole, and
+`ranWhole` names it with why.
+
+The graph cannot see a test that spawns another unit's binary, fixtures read
+across units, `build.rs`, `go:embed`, Maven resources, or config and CI files.
+Cover those with `full` globs.
+
+**Refusals.** `--scope` is refused before anything runs or posts:
+
+- beside `--suites`, or beside `--release` (a release gate runs in full);
+- with no `[gate.scope]` table, on a stack with no build graph;
+- with an invalid table, or one that maps a suite the project does not declare
+  or excludes from the gate;
+- on a board whose `/api/health` does not state that it records a gate's scope;
+- when git cannot be run to measure the change.
 
 ## Hermetic runs
 
@@ -937,15 +1096,8 @@ removes the old one, and a re-install with nothing changed leaves the wheel alon
 `<target-dir>/crucible-clients.json`, lists it under `gate_helper` as `{path, version}`; its `version` is the
 manifest's own.
 
-**Installing it.** Install it into the project's own venv, reading the path from `gate_helper.path`:
-
-```sh
-<interpreter> -m pip install --upgrade <wheel>
-# a uv venv has no pip of its own:
-uv pip install --python <interpreter> <wheel>
-```
-
-Re-run that command after each Crucible upgrade. Do not pin the wheel by its path in `requirements.txt` or
+**Installing it.** Install it into the project's own venv from the path in `gate_helper.path`, with the commands in
+the README's [EDA projects](../README.md#eda-projects) section. Re-install it after each Crucible upgrade. Do not pin the wheel by its path in `requirements.txt` or
 `pyproject.toml`: the path is one machine's install, and the file name changes with every version.
 
 **The API.**
@@ -1022,14 +1174,10 @@ the client while the script runs aborts the run, keeping the checks it streamed,
 
 **The `API_VERSION` refusal.** Before any run opens, the client probes `crucible_gate` in the interpreter, headless
 and with a timeout. An interpreter that cannot import it, or whose `API_VERSION` is not the client's own, is refused
-with `ok: false` and nothing posted. The help names both install commands, with `<wheel>` read from the manifest's
+with `ok: false` and nothing posted. The help names the install commands the README's [EDA
+projects](../README.md#eda-projects) section shows, with `<wheel>` read from the manifest's
 `gate_helper.path` (with no manifest, the one wheel in `<target-dir>/wheels/`; with neither, `crucible-axi install`
-first):
-
-```sh
-<interpreter> -m pip install --upgrade <wheel>
-uv pip install --python <interpreter> <wheel>
-```
+first).
 
 A board whose health lists no `crucible-events` under `codecs.stream` is refused the same way, naming the codec.
 
@@ -1480,9 +1628,9 @@ kept, so a user `~/.spiceinit` is not read under it. Keep what a deck needs in t
 The store carries its schema version in `PRAGMA user_version`, and the server
 reports it as `store.schemaVersion` on both health routes and at startup:
 
-```
-[crucible] store /path/to/crucible.db (rule: cwd-data, schema v25)
-[crucible] migrated store schema v0 -> v25 (pre-upgrade backup: /path/to/crucible.db.pre-upgrade-1787213052079)
+```text
+[crucible] store /path/to/crucible.db (rule: cwd-data, schema v26)
+[crucible] migrated store schema v0 -> v26 (pre-upgrade backup: /path/to/crucible.db.pre-upgrade-1787213052079)
 ```
 
 - **Migration is automatic and transactional.** Each step's schema change and
@@ -1511,29 +1659,19 @@ reports it as `store.schemaVersion` on both health routes and at startup:
 
 ## Upgrading
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/anthill-tec/crucible/master/install.sh | sh
-```
-
-The install one-liner is also the upgrade path (CR-CRU-072). It advances an
-existing install and then re-runs the staged install, so the CLI and the
-provisioned server move in lockstep; on an already-current machine it reports
-`already current` and does no work.
+The upgrade commands are in the README's [Upgrade](../README.md#upgrade)
+section, the install guide; this section does not repeat them. The install
+one-liner is also the upgrade path (CR-CRU-072). It advances an existing install
+and then re-runs the staged install, so the CLI and the provisioned server move
+in lockstep; on an already-current machine it reports `already current` and does
+no work.
 
 - **`uv tool upgrade crucible-axi` alone is not enough by hand.** It resolves
   within the constraint the tool was installed under, so a tool installed as
   `crucible-axi==X` reports nothing-to-upgrade forever. The installer uses
   `uv tool install --upgrade`, which ignores that pin. Measured against uv
-  0.11.8. To upgrade by hand, name the python too, after the package name:
-
-  ```sh
-  uv tool install --upgrade crucible-axi --python 3.14
-  ```
-
-  uv keeps a tool environment's interpreter across `--upgrade`, so an
-  environment on an older python would stay on the newest release that python
-  allows; `--python 3.14` makes uv rebuild it on 3.14. The installer says so
-  before it rebuilds one, naming the python the environment ran.
+  0.11.8. Upgrading by hand also names the python; the README's
+  [Upgrade](../README.md#upgrade) section shows how and why.
 - The server half follows because the `server` stage counts as converged only
   when the installed server is exactly the new release's pinned version.
 - A systemd `--user` unit is refreshed by the same run, so the daemon is the new
@@ -1553,7 +1691,9 @@ provisioned server move in lockstep; on an already-current machine it reports
   stage lists it in `crucible-clients.json` under the `declaration_schema` key
   as `{path, version}`, the version read from the packaged copy. A declaration
   writer finds the schema through that key.
-- The `[fleet]` stage also lays down the Go client beside the other five, and the manifest lists it under `clients.go`. Its `test`,
+- The `[fleet]` stage lays down all seven clients (bun, python, rust, mvn,
+  arduino, go and eda), and the manifest lists each under `clients`. The Go
+  client's `test`,
   `regression` and `pre-merge-gate` need go 1.24 or later on `PATH`; an older
   go, or none, is refused before anything runs.
 - The Go client's `check` compiles the module (`go build ./...`), and
@@ -1578,6 +1718,34 @@ provisioned server move in lockstep; on an already-current machine it reports
   `regression` and the gate refused (`declaration-refused`), not run red, even
   in a project that declares no tier.
 
+### Upgrading TO 0.5.0
+
+- **Re-run the install after upgrading the package**, as the README's
+  [Upgrade](../README.md#upgrade) section shows. Only the install's `fleet`
+  stage lays down what 0.5.0 adds: the eda client (`eda-crucible.py`), the shared
+  modules `_crucible_scope.py`, `_crucible_hermetic.py` and
+  `_crucible_tripwire.py`, the shipped `crucible.toml` with its new `[hermetic]`
+  table, the declaration schema at version 13, and the `crucible-gate` wheel in
+  `<target-dir>/wheels/`. Upgrading the package alone leaves the old fleet.
+- **The store moves from schema version 25 to 26 on its first start, by
+  itself.** The server first writes its recovery point,
+  `<store>.pre-upgrade-<epoch>` (see [Schema versions and
+  migration](#schema-versions-and-migration)). A 0.4.0 server refuses a
+  version-26 store, so going back to 0.4.0 means restoring that file.
+- **Check stack files that call these tier verbs.** Each now needs the tier
+  declared, and answers `tier-run-undeclared` without it:
+  - rust `e2e` needs `[profile.e2e]` in `.config/nextest.toml`, and
+    `e2e --profile` is now a usage error (exit 2) — see [Rust tier
+    verbs](#rust-tier-verbs);
+  - Maven `e2e` needs a `pom.xml` profile with the id `e2e`, and `module` needs
+    `--module` or a `module` profile — see [Maven tier
+    verbs](#maven-tier-verbs).
+
+  A rust or Maven tier run that selects no test, and an arduino `unit`,
+  `integration` or `e2e` run whose reports hold no case, or only skipped ones,
+  is now refused with `tier-selection-empty` (see each stack's section, and
+  [Arduino tier verbs](#arduino-tier-verbs)).
+
 ### Upgrading TO 0.2.1 — re-run the install, do not stop at the package
 
 0.2.1 fixes an install that resolved no operator configuration at all, and part
@@ -1588,8 +1756,8 @@ operator-editable file beside its database. Upgrading only the package —
 down **neither**, because the `[fleet]` and `[manifest]` stages are what write
 them.
 
-So on a machine carrying a 0.2.0 install, run the install one-liner above (or
-`crucible-axi install`) after upgrading. Until you do:
+So on a machine carrying a 0.2.0 install, re-run the install after upgrading, as
+the README's [Upgrade](../README.md#upgrade) section shows. Until you do:
 
 - a client still resolves configuration from the operator file at
   `<install dir>/crucible.toml` rather than from the shipped declarations, which

@@ -31,8 +31,10 @@ scripts/release.sh set-version X.Y.Z     # housekeeping: align the committed pac
                                          # commit. NOT the version authority (see below)
 # write the release notes: CHANGELOG.md [Unreleased] -> [X.Y.Z] - YYYY-MM-DD, commit
 #   (draft it from any client: release-notes --release X.Y.Z --format markdown)
-scripts/release.sh finish     X.Y.Z      # preflight guards -> git flow finish -> tag X.Y.Z
-                                         # (bare, no `v`) -> push master + develop + tags
+scripts/release.sh finish     X.Y.Z \
+    --agent <id>                         # or set $CRUCIBLE_AGENT; preflight guards
+                                         # -> git flow finish -> tag X.Y.Z (bare, no `v`)
+                                         # -> push master + develop + tags
 ```
 
 **On `set-version`.** It no longer decides what npm publishes — `publish-npm` sets
@@ -336,6 +338,10 @@ CR the release completed, carrying its title and its id, in the order the CRs la
 reads the board. Edit the draft before you commit it: sort its lines into their groups and add
 any `Upgrading` note.
 
+Install and upgrade commands are never repeated in the notes: link to the install guide, the
+README's [Quick start](README.md#quick-start) ([Install](README.md#install) and
+[Upgrade](README.md#upgrade)), whose commands sit between `<!-- install-guide:… -->` markers.
+
 `finish` refuses a release whose notes are not committed and dated. It reads `CHANGELOG.md`
 at `HEAD` — not the working tree or the index — so the `## [X.Y.Z] - YYYY-MM-DD` heading,
 with a non-empty section under it, must be committed on the release branch before you run
@@ -354,7 +360,7 @@ The notes have one source and three readers:
 **4. Finish.**
 
 ```bash
-scripts/release.sh finish X.Y.Z
+scripts/release.sh finish X.Y.Z --agent <id>   # or set $CRUCIBLE_AGENT
 ```
 
 Its preflight guards run in this order, and any one of them aborts before any merge happens.
