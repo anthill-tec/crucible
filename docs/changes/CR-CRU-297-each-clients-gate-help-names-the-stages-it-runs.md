@@ -1,11 +1,11 @@
 # CR-CRU-297 — each client's gate help names the stages it runs
 
-**Status:** PENDING · filed 2026-12-06 as a 0.5.0 release fix, on the user's ruling (doc review finding 22,
+**Status:** PENDING · filed 2026-12-06 on the user's ruling, before the 0.5.0 release branch is cut (doc review finding 22,
 `test-reports/work/reports/rel050-doc-review-report.md`)
-**Type:** patch (release fix)
+**Type:** patch
 **Priority:** high (blocks the 0.5.0 tag)
 **Depends on:** CR-CRU-274 (the unit-check stage), CR-CRU-292 (declared and scoped suites)
-**Release:** 0.5.0, wave 9; committed on `release/0.5.0`
+**Release:** 0.5.0, wave 9; a normal CR on `feature/CR-CRU-297`, landed before the release branch is cut (user ruling 2026-12-06)
 
 ## Context
 
