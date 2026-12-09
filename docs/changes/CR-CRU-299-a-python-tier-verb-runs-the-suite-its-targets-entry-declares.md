@@ -1,0 +1,55 @@
+# CR-CRU-299 — a python tier verb runs the suite its [targets] entry declares
+
+**Status:** FILED 2026-12-09 · on the user's ruling (2026-12-09) answering Model B's question 1 in Sandesh #1845
+**Type:** patch
+**Priority:** normal
+**Depends on:** none
+**Release:** 1.0.0
+**Design reference:** CR-CRU-111 §S6 ruling 1 (python's surface is the invocation); CR-CRU-292 (python's `[targets]` entries); the declaration schema's `stacks.python`
+
+## Context
+
+CR-CRU-111 ruled that python declares a tier by its invocation (`--start-dir`/`--pattern`), because python then had
+no project file to declare one in. CR-CRU-292 later gave python `[targets."<tier>[/<label>]"]` entries in
+`crucible.toml`, and `pre-merge-gate` reads them through `_declared_suites`. The tier verbs were not changed.
+
+Measured on the installed 0.5.0 client on 2026-12-09: in a project with a valid `[targets."unit"]` entry, `unit` with
+no `--start-dir` refuses with `tier-run-undeclared` ("no unit target is declared for this stack"). Its help then
+tells the caller to declare the target the project already declares. Model B hit the same refusal at its CR-MDB-117
+and asked whether this is by design (#1845). The user ruled on 2026-12-09 that it is a gap.
+
+## Scope
+
+- **§S1 — a tier verb reads its entry.** A python tier verb (`unit`, `module`, `integration`, `e2e`, `bdd`) with
+  no `--start-dir` runs the project's `[targets."<tier>"]` entry: its framework, its `start_dir` and its `pattern`,
+  filed under that tier. The entries are read through the same `_declared_suites`, with the same refusals, as
+  `pre-merge-gate` uses.
+- **§S2 — labelled entries.** When the tier has labelled entries (`<tier>/<label>`), the verb runs each of them, one
+  run per entry, in key order, as the gate does.
+- **§S3 — the invocation still wins.** A stated `--start-dir` (with or without `--pattern`) runs exactly as today and
+  ignores the entries.
+- **§S4 — the refusal.** With neither an entry nor `--start-dir`, the verb refuses as today, and its help names both
+  ways to declare the tier: a `[targets."<tier>"]` entry, or `--start-dir`/`--pattern`.
+- **§S5 — docs.** The RUNBOOK's python section and the client's `--help` say that the tier verbs read the entries.
+
+## Acceptance criteria
+
+- **AC1:** with a `[targets."unit"]` entry and no `--start-dir`, `unit` runs that entry's suite under its framework
+  and files it as `unit`.
+- **AC2:** with `unit/fast` and `unit/slow` entries, `unit` runs both, each its own run, in key order.
+- **AC3:** `unit --start-dir <dir>` runs `<dir>` whether or not an entry is declared.
+- **AC4:** an entry at fault (a blank pattern, a framework no stack runs, a `start_dir` that is a file) is refused by
+  the tier verb with the same refusal `pre-merge-gate` gives, before anything runs.
+- **AC5:** with no entry and no `--start-dir`, the verb refuses with `tier-run-undeclared`, and its help names both
+  the entry and the flags.
+- **AC6:** `pre-merge-gate` and `regression` behave exactly as today.
+
+## Non-goals
+
+- Other stacks' tier verbs.
+- Changing the entries' schema.
+- A tier verb running a tier other than its own.
+
+## Estimated size
+
+3 points.
