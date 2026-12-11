@@ -25,8 +25,11 @@ reached the gate's console. A line heading a stage is any log line that is
 no fake's output and names the stage as a word of its own, between the
 previous stage's output and the stage's first line.
 
-eda's gate composes no lint and no unit-check stage, so it is not driven
-here.
+eda's gate composes no lint and no unit-check stage: it runs its check stage
+(the project's ERC script), its drc stage (kicad-cli over a board) and then
+each eda entry. Its gate is driven over a copy of the eda fixture project, the
+recording interpreter and the kicad-cli stub saying their lines, and its stage
+names are read off its envelope the same way.
 
 Invocation:
     .venv/bin/python clients/python-crucible.py test --tests \
@@ -37,9 +40,11 @@ import unittest
 
 from tests.client.a_gates_help_names_the_stages_it_runs_helpers import LINT_PROBE
 from tests.client.a_gates_log_holds_its_whole_run_helpers import (
+    DRC_SWITCH,
+    ERC_SWITCH,
     GateBoard,
-    GateLogDrives,
     close_scratch,
+    gate_log_drives,
     is_fake_output,
     later_stage_names,
     log_problems,
@@ -72,7 +77,7 @@ def drives_of(client):
     if client not in _DRIVES:
         if _BOARD is None:
             raise AssertionError("the module's board was never started")
-        _DRIVES[client] = GateLogDrives(client, _BOARD)
+        _DRIVES[client] = gate_log_drives(client, _BOARD)
     return _DRIVES[client]
 
 
@@ -128,12 +133,17 @@ class _AGatesLogHoldsItsWholeRun(unittest.TestCase):
             f"its log, as the suite or as the run that covered it; "
             f"{transcript(passing)}")
 
+
+class _AGateWithALintStage(_AGatesLogHoldsItsWholeRun):
+    """A client whose gate runs a lint stage: every case above, and its lint
+    stopping the gate."""
+
     def test_a_gate_stopped_by_a_failing_lint_leaves_its_log_up_to_its_lint_and_nothing_after(self):
         drives = self.readable()
         self.assertStoppedLog(drives, LINT_PROBE)
 
 
-class _AGateWithACheckStage(_AGatesLogHoldsItsWholeRun):
+class _AGateWithACheckStage(_AGateWithALintStage):
     """A client whose gate runs a check stage before its lint: every case
     above, and its check stopping the gate."""
 
@@ -184,20 +194,36 @@ class TheArduinoGatesLogHoldsItsWholeRunTest(_AGateWithACheckStage):
     CLIENT = "arduino"
 
 
-class TheRustGatesLogHoldsItsWholeRunTest(_AGatesLogHoldsItsWholeRun):
+class TheRustGatesLogHoldsItsWholeRunTest(_AGateWithALintStage):
     CLIENT = "rust"
 
 
-class TheMavenGatesLogHoldsItsWholeRunTest(_AGatesLogHoldsItsWholeRun):
+class TheMavenGatesLogHoldsItsWholeRunTest(_AGateWithALintStage):
     CLIENT = "mvn"
 
 
-class TheGoGatesLogHoldsItsWholeRunTest(_AGatesLogHoldsItsWholeRun):
+class TheGoGatesLogHoldsItsWholeRunTest(_AGateWithALintStage):
     CLIENT = "go"
 
 
-# The abstract scenarios are no tests of their own: only the six clients run.
-del _AGatesLogHoldsItsWholeRun, _AGateWithACheckStage
+class TheEdaGatesLogHoldsItsWholeRunTest(_AGatesLogHoldsItsWholeRun):
+    """eda's gate: its check stage (its ERC script) and its drc stage
+    (kicad-cli) before its entries, each one stopping the gate when it
+    fails."""
+
+    CLIENT = "eda"
+
+    def test_a_gate_stopped_by_a_failing_check_leaves_its_log_up_to_its_check_and_nothing_after(self):
+        drives = self.readable()
+        self.assertStoppedLog(drives, ERC_SWITCH)
+
+    def test_a_gate_stopped_by_a_failing_drc_leaves_its_log_up_to_its_drc_and_nothing_after(self):
+        drives = self.readable()
+        self.assertStoppedLog(drives, DRC_SWITCH)
+
+
+# The abstract scenarios are no tests of their own: only the seven clients run.
+del _AGatesLogHoldsItsWholeRun, _AGateWithALintStage, _AGateWithACheckStage
 
 
 if __name__ == "__main__":

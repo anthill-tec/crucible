@@ -42,14 +42,25 @@ import tempfile
 from pathlib import Path
 
 from tests.client.a_gates_help_names_the_stages_it_runs_helpers import (
+    _EMPTY_SUMMARY,
+    _KICAD_TEXT,
     _OWN_SWITCHES,
+    _PCB_SUMMARY,
+    _REPLAYING_SCRIPT,
+    _UNIT_ENTRY,
+    DRC_SWITCH,
+    EDA_SWITCHES,
+    ERC_SCRIPT,
+    ERC_SWITCH,
     GATE_VERB,
     LINT_PROBE,
+    PCB,
     SUITES_FIELD,
     SWITCHES,
     TIMEOUT,
     UNIT_CHECK_PROBE,
     GateBoard,
+    ScratchOwner,
     _declare_probes,
     _declare_suites,
     gate_envelope,
@@ -60,10 +71,25 @@ from tests.client.client_fleet_envelope_census_helpers import (
     _make_project_dir,
     declare_and_require_board,
 )
-from tests.client.live_run_harness import scrubbed_env
+from tests.client.eda_project_harness import (
+    EdaProject,
+    RecordingInterpreter,
+)
+from tests.client.kicad_cli_stub import (
+    ARDUINO_PCB_DRC,
+    EUROCARD_PCB_DRC,
+    KicadCliStub,
+    reported,
+)
+from tests.client.kicad_cli_stub import (
+    BINARY as _KICAD_CLI,
+)
+from tests.client.live_run_harness import RecordingBoard, scrubbed_env
+from tests.client.skidl_erc_interpreter import CLEAN, ONE_ERROR
 
 __all__ = [
-    "CLIENTS", "GateBoard", "GateLogDrives", "close_scratch", "is_fake_output",
+    "CLIENTS", "DRC_SWITCH", "ERC_SWITCH", "EdaGateLogDrives", "GateBoard",
+    "GateLogDrives", "close_scratch", "gate_log_drives", "is_fake_output",
     "later_stage_names", "log_problems", "names_stage", "segments",
     "stopped_log_problems", "suite_rows", "transcript",
 ]
@@ -71,6 +97,9 @@ __all__ = [
 #: The clients whose gate composes a lint and a unit-check stage with its
 #: suites: every client but eda.
 CLIENTS = tuple(_OWN_SWITCHES)
+
+#: The name eda's recording interpreter is spawned by.
+_EDA_INTERPRETER = "python"
 
 #: Where every saying fake keeps its record of each call.
 SAID = "said.jsonl"
@@ -117,17 +146,21 @@ def _scratch(prefix):
 
 
 def close_scratch():
-    """Remove every scratch directory a drive made."""
+    """Remove every scratch directory a drive made, and close every board
+    and scratch copy the eda drives made."""
     while _SCRATCH:
         shutil.rmtree(_SCRATCH.pop(), ignore_errors=True)
+    ScratchOwner.close()
 
 # ── the saying fakes ────────────────────────────────────────────────────────
 
-def _make_fakes_say(bin_dir):
+def _make_fakes_say(bin_dir, said_in=None):
     """Insert the saying snippet right after the shebang of every fake in
-    `bin_dir`, before what the fake does (a thrown switch included)."""
+    `bin_dir`, before what the fake does (a thrown switch included). Each
+    call is recorded in `said_in`'s record (`bin_dir`'s when None), so fakes
+    kept in several directories share one record, in call order."""
     snippet = (_SAY_SNIPPET.replace("@SAYING@", repr(SAYING))
-               .replace("@SAID@", repr(str(Path(bin_dir) / SAID))))
+               .replace("@SAID@", repr(str(Path(said_in or bin_dir) / SAID))))
     for path in sorted(Path(bin_dir).iterdir()):
         if not path.is_file() or not os.access(path, os.X_OK):
             continue
@@ -157,6 +190,18 @@ def switch_of(record):
     for switch, (tool, words) in SWITCHES.items():
         if record["tool"] == tool and all(word in record["argv"] for word in words):
             return switch
+    return _eda_switch_of(record)
+
+
+def _eda_switch_of(record):
+    """The eda stage switch a recorded call is, or None: the interpreter
+    running the project's ERC script, or kicad-cli checking a board."""
+    argv = record["argv"]
+    if record["tool"] == _EDA_INTERPRETER and len(argv) == 1 \
+            and argv[0].endswith(ERC_SCRIPT):
+        return ERC_SWITCH
+    if record["tool"] == _KICAD_CLI and "drc" in argv:
+        return DRC_SWITCH
     return None
 
 # ── one client's drive ──────────────────────────────────────────────────────
@@ -277,6 +322,81 @@ class GateLogDrives:
                 faults.append(f"{switch} did not stop the gate at a named stage: "
                               f"{transcript(drive)}")
         return faults
+
+# ── eda's gate ──────────────────────────────────────────────────────────────
+
+#: A thrown ERC script replays a capture with an ERC error, then says its
+#: failure line; a passing one replays a clean capture.
+_FAILING_ERC_SCRIPT = (
+    "import sys\n\nwith open({capture!r}, encoding='utf-8') as capture:\n"
+    "    sys.stderr.write(capture.read())\n"
+    "sys.stderr.write({failure!r} + '\\n')\n")
+
+
+def drive_eda_gate_logged(*, fail=None, log=True):
+    """One eda `pre-merge-gate`, with `--log` when `log`, over a fresh copy
+    of the eda fixture project mapping `netlist = "skidl"` (its ERC script)
+    and `drc = "kicad"` (one board) and declaring one eda entry, with the
+    switch `fail` thrown: what it printed, said and logged. The recording
+    interpreter and the kicad-cli stub each say one line per call, kept in
+    one record; a thrown one says its failure line after what it replays."""
+    board = RecordingBoard()
+    ScratchOwner.addClassCleanup(board.close)
+    project = EdaProject(ScratchOwner, board=board)
+    project.declare_only_the_board()
+    if fail == ERC_SWITCH:
+        script = _FAILING_ERC_SCRIPT.format(capture=str(ONE_ERROR),
+                                            failure=failure_line(ERC_SWITCH))
+    else:
+        script = _REPLAYING_SCRIPT.format(capture=str(CLEAN))
+    project.write(ERC_SCRIPT, script)
+    project.write(PCB, _KICAD_TEXT)
+    project.declare(
+        '[eda.traits]\nnetlist = "skidl"\ndrc = "kicad"\n\n'
+        f"[eda.skidl]\nscripts = [{json.dumps(ERC_SCRIPT)}]\n\n"
+        f"[eda.kicad]\npcb = [{json.dumps(PCB)}]\n")
+    project.declare(_UNIT_ENTRY)
+    if fail == DRC_SWITCH:
+        replay = reported(ARDUINO_PCB_DRC, 5,
+                          _PCB_SUMMARY + failure_line(DRC_SWITCH) + "\n")
+    else:
+        replay = reported(EUROCARD_PCB_DRC, 0, _EMPTY_SUMMARY)
+    tools = _scratch("gate-log-whole-run-eda-tools-")
+    kicad = KicadCliStub(tools / "kicad-bin", {project.path(PCB): replay})
+    python = RecordingInterpreter(tools / "python" / "bin" / _EDA_INTERPRETER)
+    _make_fakes_say(kicad.dir, said_in=tools)
+    _make_fakes_say(Path(python.path).parent, said_in=tools)
+    log_path = _scratch("gate-log-whole-run-eda-log-") / "gate.log"
+    env = project.env()
+    env["PATH"] = os.pathsep.join([kicad.dir, env.get("PATH", "")])
+    argv = ["--log", str(log_path)] if log else []
+    result = project.drive(GATE_VERB, *argv, env=env, python=python.path)
+    log_text = log_path.read_text(encoding="utf-8", errors="replace") \
+        if log_path.exists() else None
+    return {"client": "eda", "fail": fail, "result": result,
+            "envelope": gate_envelope(result.stdout), "said": said(tools),
+            "log": log_text, "log_path": str(log_path)}
+
+
+class EdaGateLogDrives(GateLogDrives):
+    """eda's gate, driven passing with `--log`, and once with each of its
+    stage switches thrown (its ERC script, its kicad-cli drc)."""
+
+    def __init__(self):  # pylint: disable=super-init-not-called
+        self.client = "eda"
+        self.passing = drive_eda_gate_logged()
+        self.stopped = {switch: drive_eda_gate_logged(fail=switch)
+                        for switch in EDA_SWITCHES}
+        self.stage_of = {switch: (drive["envelope"] or {}).get("stage")
+                         for switch, drive in self.stopped.items()}
+
+
+def gate_log_drives(client, board):
+    """`client`'s gate drives: eda's over its own fixture project, any
+    other client's over a scratch project on `board`."""
+    if client == "eda":
+        return EdaGateLogDrives()
+    return GateLogDrives(client, board)
 
 # ── reading a drive's log ───────────────────────────────────────────────────
 
