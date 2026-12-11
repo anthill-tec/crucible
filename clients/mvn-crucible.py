@@ -2162,6 +2162,13 @@ def _docker_down(args, project_dir):
 
 
 def cmd_pre_merge_gate(args):
+    """The pre-merge gate, keeping its whole run in `--log` when given one
+    (`gate_log`)."""
+    with _axi().gate_log(args):
+        return _pre_merge_gate(args)
+
+
+def _pre_merge_gate(args):
     """ORCHESTRATOR one-shot: fail-fast lint → unit-check → docker-up →
     regression, plus each of the declared suites it does not run, as a run of
     its own → docker-down (always, once docker-up has run)."""
@@ -2206,6 +2213,7 @@ def cmd_pre_merge_gate(args):
         project_dir=args.project_dir, compose_file=args.compose_file,
         no_wait=True, services=None, all_services=False, maven_dir=args.maven_dir)
     # The STEP form (no envelope of its own) — this gate owns stdout.
+    _axi().gate_log_stage("docker-up")
     rc = _docker_up(up_args, project_dir)
     if rc != 0:
         print("[pre-merge-gate] docker-up failed — aborting.", file=sys.stderr)

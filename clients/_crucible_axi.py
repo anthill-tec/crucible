@@ -7540,6 +7540,7 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
     # What each run's envelope stated, in run order: its coverage and tier.
     runs = _SCOPE.GateRuns()
     if run_whole:
+        _LINT.gate_log_stage(whole_suite_label(stack), *covered)
         code, out, error = _captured_suite_run(whole_suite)
         envelope = _suite_envelope(out)
         runs.ran(whole_suite_label(stack), stack, envelope, whole=True)
@@ -7588,6 +7589,7 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
         argv, cwd = ((None, None) if runner is not None or not dispatch
                      else dispatch(suite))
         filed_before = len(filed_run_events())
+        _LINT.gate_log_stage(suite.target)
         if runner is not None:
             # Rule 4 — run here, captured as the whole-suite run is.
             code, out, error = _captured_suite_run(
@@ -7862,6 +7864,7 @@ def gate_regression(args, *, surface, stack, verb, whole_suite, dispatch,
     suites = declared_gate_suites(args, surface, stack)
     if not suites:
         _lone_gate_stack = stack
+        _LINT.gate_log_stage(whole_suite_label(stack))
         try:
             return (whole_suite_alone or whole_suite)()
         finally:

@@ -1314,6 +1314,9 @@ def _compile_run(args, pd):
         capture_output=True, text=True, env=_child_env(args))
     ok = run.returncode == 0
     echoed = _AXI_UNSET
+    if ok or args.agent:
+        # What the console is not shown reaches a gate's log alone.
+        _axi().gate_log_note(run.stdout + run.stderr)
     if not ok:
         errors = re.sub(r"\x1b\[[0-9;]*m", "", (run.stdout + run.stderr).strip())
         if args.agent:
@@ -1392,6 +1395,13 @@ def cmd_auto_ingest(args):
 
 
 def cmd_pre_merge_gate(args):
+    """The pre-merge gate, keeping its whole run in `--log` when given one
+    (`gate_log`)."""
+    with _axi().gate_log(args):
+        return _pre_merge_gate(args)
+
+
+def _pre_merge_gate(args):
     """§S3 ORCHESTRATOR pre-merge gate — fail-fast arduino-cli `compile` →
     `regression --coverage`. On compile failure the compile-failure event is
     posted and regression is SKIPPED (non-zero exit); on compile success the
@@ -1415,6 +1425,7 @@ def cmd_pre_merge_gate(args):
         check_args = argparse.Namespace(agent=args.agent, project_dir=args.project_dir,
                                         cycle=getattr(args, "cycle", None))
         # The STEP form (no envelope of its own) — this gate owns stdout.
+        _axi().gate_log_stage("compile")
         state = _compile_run(check_args, pd)
         if not state["ok"]:
             print("[crucible] pre-merge gate FAILED at the arduino-cli compile step — "

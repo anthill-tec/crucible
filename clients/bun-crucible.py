@@ -2003,7 +2003,9 @@ def _check_gate(args, project_dir):
     out = (result.stdout or "") + (result.stderr or "")
     ok = result.returncode == 0
     echoed = _AXI_UNSET
-    if not ok:
+    if ok:
+        _axi().gate_log_note(out)
+    else:
         sys.stderr.write(out)
         if args.agent:
             echoed = _axi().echoed_cycle_id(_ingest_compile(
@@ -2013,6 +2015,13 @@ def _check_gate(args, project_dir):
 
 
 def cmd_pre_merge_gate(args):
+    """The pre-merge gate, keeping its whole run in `--log` when given one
+    (`gate_log`)."""
+    with _axi().gate_log(args):
+        return _pre_merge_gate(args)
+
+
+def _pre_merge_gate(args):
     """ORCHESTRATOR pre-merge gate — the ONLY path that measures coverage (project policy:
     coverage reserved for the pre-merge gate). fail-fast `check` (tsc) → `regression
     --coverage`. A check failure aborts before the suite."""
@@ -2054,6 +2063,7 @@ def cmd_pre_merge_gate(args):
             project_dir=args.project_dir, cycle=getattr(args, "cycle", None),
         )
         # The STEP form (no envelope of its own) — this gate owns stdout.
+        _axi().gate_log_stage("check")
         state = _check_gate(check_args, project_dir)
         if not state["ok"]:
             # §S3 — the abort narration is interactive-only; §S2 — the state

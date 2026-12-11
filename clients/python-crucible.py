@@ -1582,6 +1582,8 @@ def _check_gate(args, project_dir):
     print(f"[crucible] py_compile exit={result.returncode}", file=sys.stderr)
     ok = result.returncode == 0
     echoed = _AXI_UNSET
+    _axi().gate_log_note(result.stdout if not ok
+                         else (result.stdout or "") + (result.stderr or ""))
     if not ok:
         sys.stderr.write(result.stderr)
         if args.agent:
@@ -1592,6 +1594,13 @@ def _check_gate(args, project_dir):
 
 
 def cmd_pre_merge_gate(args):
+    """The pre-merge gate, keeping its whole run in `--log` when given one
+    (`gate_log`)."""
+    with _axi().gate_log(args):
+        return _pre_merge_gate(args)
+
+
+def _pre_merge_gate(args):
     """ORCHESTRATOR pre-merge gate — the ONLY path that measures coverage. Steps:
     check → lint → unit-check → the tests: fail-fast `check` (py_compile), the
     fail-fast lint and unit-check stages, then the tests. A project that
@@ -1632,6 +1641,7 @@ def cmd_pre_merge_gate(args):
             cycle=getattr(args, "cycle", None),
         )
         # The STEP form (no envelope of its own) — this gate owns stdout.
+        _axi().gate_log_stage("check")
         state = _check_gate(check_args, project_dir)
         check_warnings = state["warnings"]
         if not state["ok"]:
