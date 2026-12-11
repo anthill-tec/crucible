@@ -271,6 +271,10 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-307](CR-CRU-307-a-usage-refusal-answers-in-the-format-asked-for.md) | a usage refusal answers in the format asked for | patch | PENDING | 295 | 11 (1.0.0) |
 | [CR-CRU-308](CR-CRU-308-the-shared-client-module-is-back-under-its-size-ceiling.md) | the shared client module is back under its size ceiling | refactor | PENDING | — | 11 (1.0.0) |
 | [CR-CRU-309](CR-CRU-309-a-shipped-crs-lost-landing-can-be-recorded-from-its-merge.md) | a shipped CR's lost landing can be recorded from its merge | patch | PENDING | — | 11 (1.0.0) |
+| [CR-CRU-310](CR-CRU-310-a-release-gate-reviews-the-whole-release-against-the-last-one.md) | a release gate reviews the whole release against the last one | feature | PENDING | 305, 308 | 11 (1.0.0) |
+| [CR-CRU-311](CR-CRU-311-the-release-gate-runs-the-releases-own-verification-and-checks.md) | the release gate runs the release's own verification and checks | feature | PENDING | 310 | 11 (1.0.0) |
+| [CR-CRU-312](CR-CRU-312-the-board-records-a-release-gate-and-shows-its-stages.md) | the board records a release gate and shows its stages | feature | PENDING | 310, 305 | 11 (1.0.0) |
+| [CR-CRU-313](CR-CRU-313-the-release-driver-runs-the-release-gate.md) | the release driver runs the release gate | patch | PENDING | 310, 311, 312 | 11 (1.0.0) |
 
 ## Deferred — post-0.2.0
 
