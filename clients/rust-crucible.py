@@ -2241,6 +2241,7 @@ def _workspace_regression_run(args, project_dir, verb="workspace-regression",
         env=env, tier="regression", context=_run_context(), release=release,
         warnings=warnings, gate=name_unfiled,
         coverage_output=args.lcov_output if coverage else None,
+        log_path=getattr(args, "log", None),
         envelope=_streamed_envelope(verb, project_dir, args.agent,
                                     coverage=True))
 
@@ -2428,6 +2429,8 @@ def cmd_pre_merge_gate(args):
         cycle=getattr(args, "cycle", None),
         # The gate's own suite runs hermetically when the gate was asked to.
         hermetic=bool(getattr(args, "hermetic", False)),
+        # The gate's own workspace run keeps its output where the gate was asked.
+        log=getattr(args, "log", None),
     )
     # CR-CRU-112 §S1/§S2 — ADDITIVE: this client's own workspace regression
     # always runs, and every declared profile it covers is a SUBSET of that run
@@ -3135,6 +3138,7 @@ def _add_regression_tier_args(p):
                         "artifacts). Applies only with --coverage.")
     _add_gate_cycle_arg(p)
     _add_run_release_arg(p)
+    _add_log_arg(p)
     _add_reports_arg(p)
 
 
@@ -3545,6 +3549,7 @@ def main():
     _add_run_release_arg(pmg)
     _axi().add_gate_suites_arg(pmg)
     _add_project_dir_arg(pmg)
+    _add_log_arg(pmg)
     _axi().add_hermetic_arg(pmg)
     pmg.set_defaults(func=cmd_pre_merge_gate)
 

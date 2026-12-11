@@ -2405,7 +2405,9 @@ def _gate_regression_args(args):
         project_dir=args.project_dir, maven_dir=args.maven_dir, agent=args.agent,
         module=None, also_make=False, update_snapshots=False, native=False,
         profile=None, system_prop=None, goal=args.goal,
-        coverage=True, coverage_profile=args.coverage_profile, log=None,
+        coverage=True, coverage_profile=args.coverage_profile,
+        # The gate's own regression keeps its output where the gate was asked.
+        log=getattr(args, "log", None),
         cycle=getattr(args, "cycle", None),
         release=getattr(args, "release", None),
         # The gate's declaration check, and the health it read, carry over:
@@ -3187,6 +3189,7 @@ def main():
     _add_run_release_arg(pmg)
     _axi().add_gate_suites_arg(pmg)
     _add_project_args(pmg)
+    _add_log_arg(pmg)
     _axi().add_hermetic_arg(pmg)
     pmg.set_defaults(func=cmd_pre_merge_gate)
 
