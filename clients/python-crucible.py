@@ -1594,13 +1594,6 @@ def _check_gate(args, project_dir):
 
 
 def cmd_pre_merge_gate(args):
-    """The pre-merge gate, keeping its whole run in `--log` when given one
-    (`gate_log`)."""
-    with _axi().gate_log(args):
-        return _pre_merge_gate(args)
-
-
-def _pre_merge_gate(args):
     """ORCHESTRATOR pre-merge gate — the ONLY path that measures coverage. Steps:
     check → lint → unit-check → the tests: fail-fast `check` (py_compile), the
     fail-fast lint and unit-check stages, then the tests. A project that

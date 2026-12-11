@@ -1395,13 +1395,6 @@ def cmd_auto_ingest(args):
 
 
 def cmd_pre_merge_gate(args):
-    """The pre-merge gate, keeping its whole run in `--log` when given one
-    (`gate_log`)."""
-    with _axi().gate_log(args):
-        return _pre_merge_gate(args)
-
-
-def _pre_merge_gate(args):
     """§S3 ORCHESTRATOR pre-merge gate — fail-fast arduino-cli `compile` →
     `regression --coverage`. On compile failure the compile-failure event is
     posted and regression is SKIPPED (non-zero exit); on compile success the
