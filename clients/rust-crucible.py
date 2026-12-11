@@ -2429,8 +2429,6 @@ def cmd_pre_merge_gate(args):
         cycle=getattr(args, "cycle", None),
         # The gate's own suite runs hermetically when the gate was asked to.
         hermetic=bool(getattr(args, "hermetic", False)),
-        # The gate's own workspace run keeps its output where the gate was asked.
-        log=getattr(args, "log", None),
     )
     # CR-CRU-112 §S1/§S2 — ADDITIVE: this client's own workspace regression
     # always runs, and every declared profile it covers is a SUBSET of that run

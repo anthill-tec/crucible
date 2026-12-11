@@ -1460,8 +1460,6 @@ def cmd_pre_merge_gate(args):
         release=getattr(args, "release", None),
         stream_checked=True, stream_key=args.stream_key,
         stream_health=args.stream_health,
-        # The gate's own regression keeps its output where the gate was asked.
-        log=getattr(args, "log", None),
         # The gate's own suite runs hermetically when the gate was asked to.
         hermetic=bool(getattr(args, "hermetic", False)))
     # CR-CRU-112 §S1/§S2 — ADDITIVE: this client's own native regression always
