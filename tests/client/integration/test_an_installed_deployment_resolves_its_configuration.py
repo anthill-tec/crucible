@@ -357,25 +357,30 @@ def _watch_tree(path):
 
 
 def _watch_store(path):
-    """The store directory, minus the live board's own database. Its entry NAMES
-    are watched (an escape that creates a file is caught) and so is every entry
-    that is not `crucible.db*`/`crucible-pre-*` -- which is exactly the
-    `crucible.toml` §S2 lays down."""
-    snapshot = {"": _stat_tuple(path)}
-    if not os.path.isdir(path):
+    """The store directory, minus the live board's own database. The NAMES of
+    its other entries are watched (an escape that creates a file is caught), and
+    so is each of those entries -- which is exactly the `crucible.toml` §S2 lays
+    down. The directory's own mtime is not: a live board's database writes
+    create and remove its journal files there, which moves that mtime with no
+    escape at all."""
+    # Whether it exists, in the `(exists, size, mtime)` shape the verdict reads,
+    # with no size or mtime.
+    exists = os.path.isdir(path)
+    snapshot: dict[str, object] = {"": (exists, None, None)}
+    if not exists:
         return snapshot
-    names = sorted(os.listdir(path))
+    names = sorted(name for name in os.listdir(path)
+                   if not _LIVE_STORE_ARTIFACT.match(name))
     snapshot["<entries>"] = names
     for name in names:
-        if not _LIVE_STORE_ARTIFACT.match(name):
-            snapshot[name] = _stat_tuple(os.path.join(path, name))
+        snapshot[name] = _stat_tuple(os.path.join(path, name))
     return snapshot
 
 
 def _watch_units(path):
     """The user's systemd unit directory: its entry names, plus the state of
     every unit whose name is ours."""
-    snapshot = {"": _stat_tuple(path)}
+    snapshot: dict[str, object] = {"": _stat_tuple(path)}
     if not os.path.isdir(path):
         return snapshot
     names = sorted(os.listdir(path))
