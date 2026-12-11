@@ -259,6 +259,18 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-295](CR-CRU-295-every-verb-of-every-client-answers-in-an-envelope.md) | every verb of every client answers in an envelope | patch | COMPLETED | 030, 064 | 9 (0.5.0) |
 | [CR-CRU-296](CR-CRU-296-a-scoped-gate-says-why-it-ran-in-full-and-which-tiers-it-ran.md) | a scoped gate says why it ran in full and which tiers it ran | patch | COMPLETED | 292, 111 | 9 (0.5.0) |
 | [CR-CRU-297](CR-CRU-297-each-clients-gate-help-names-the-stages-it-runs.md) | each client's gate help names the stages it runs | patch | COMPLETED | 274, 292 | 9 (0.5.0) |
+| [CR-CRU-298](CR-CRU-298-every-clients-regression-and-gate-keep-a-full-log.md) | every client's regression and gate keep a full log | patch | PENDING | — | 10 (1.0.0) |
+| [CR-CRU-299](CR-CRU-299-a-python-tier-verb-runs-the-suite-its-targets-entry-declares.md) | a python tier verb runs the suite its [targets] entry declares | patch | PENDING | — | 10 (1.0.0) |
+| [CR-CRU-300](CR-CRU-300-the-declaration-schema-names-buns-stream-codec.md) | the declaration schema names bun's stream codec | patch | PENDING | — | 10 (1.0.0) |
+| [CR-CRU-301](CR-CRU-301-a-shipped-releases-burndown-shows-how-it-shipped.md) | a shipped release's burndown shows how it shipped, not a forecast | patch | PENDING | — | 10 (1.0.0) |
+| [CR-CRU-302](CR-CRU-302-the-velocity-day-view-draws-the-last-seven-days.md) | the velocity day view draws the last seven days | patch | PENDING | — | 10 (1.0.0) |
+| [CR-CRU-303](CR-CRU-303-a-client-says-what-a-change-would-select-without-running-it.md) | a client says what a change would select, without running it | feature | PENDING | 292, 293, 296 | 11 (1.0.0) |
+| [CR-CRU-304](CR-CRU-304-gate-run-takes-the-branch-a-gate-measures-against.md) | gate-run takes the branch a gate measures against | patch | PENDING | — | 11 (1.0.0) |
+| [CR-CRU-305](CR-CRU-305-a-release-shows-started-once-its-branch-is-cut.md) | a release shows started once its branch is cut | feature | PENDING | — | 11 (1.0.0) |
+| [CR-CRU-306](CR-CRU-306-a-run-refused-for-carrying-no-cycle-is-documented.md) | a run refused for carrying no cycle is documented | patch | PENDING | — | 11 (1.0.0) |
+| [CR-CRU-307](CR-CRU-307-a-usage-refusal-answers-in-the-format-asked-for.md) | a usage refusal answers in the format asked for | patch | PENDING | 295 | 11 (1.0.0) |
+| [CR-CRU-308](CR-CRU-308-the-shared-client-module-is-back-under-its-size-ceiling.md) | the shared client module is back under its size ceiling | refactor | PENDING | — | 11 (1.0.0) |
+| [CR-CRU-309](CR-CRU-309-a-shipped-crs-lost-landing-can-be-recorded-from-its-merge.md) | a shipped CR's lost landing can be recorded from its merge | patch | PENDING | — | 11 (1.0.0) |
 
 ## Deferred — post-0.2.0
 
