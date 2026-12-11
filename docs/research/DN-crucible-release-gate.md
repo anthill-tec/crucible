@@ -54,6 +54,7 @@ develop and never a value the operator types.
 never aborted; it resumes where it stopped.
 
 **The record.** One gate record on the board, filed under the release, holds:
+
 - the base;
 - each stage's outcome and duration;
 - the fix commits;
