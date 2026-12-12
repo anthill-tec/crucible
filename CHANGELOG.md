@@ -8,6 +8,18 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each re
 also the body of its [GitHub Release](https://github.com/anthill-tec/crucible/releases).
 Releases before 0.3.0 are described only on GitHub Releases.
 
+## [Unreleased]
+
+### Fixed
+
+- **Each client's `regression` and `pre-merge-gate` keep a full log.** rust `regression`, and the rust, Maven and
+  arduino `pre-merge-gate`, now take `--log`, so every client's `test`, `regression` and `pre-merge-gate` accept it.
+  A gate's log used to hold only its own whole-suite regression. It now holds the gate's whole run, in the order
+  the gate ran it: its check stage where it has one (eda's check and drc among them), lint, unit-check, Maven's
+  `docker-up`, each declared suite, a suite dispatched to another client included, or the whole-suite regression.
+  Each stage's output is headed by a line naming the stage, and a gate that stops at a stage leaves its log up to
+  and including that stage. Without `--log`, a gate runs as before.
+
 ## [0.5.0] - 2026-12-06
 
 ### Upgrading

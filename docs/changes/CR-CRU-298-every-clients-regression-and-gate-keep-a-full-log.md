@@ -1,6 +1,6 @@
 # CR-CRU-298 — every client's regression and gate keep a full log
 
-**Status:** FILED 2026-12-09 · on the user's ruling (2026-12-09) answering Model B's finding in Sandesh #1843 ·
+**Status:** COMPLETED 2026-12-12 · filed 2026-12-09 · on the user's ruling (2026-12-09) answering Model B's finding in Sandesh #1843 ·
 revised after gap analysis, 2026-12-11 (ruling R1 (a); `test-reports/work/reports/cr298-gap-report.md`)
 **Type:** patch
 **Priority:** normal
@@ -80,3 +80,26 @@ already have the flag included.
 ## Estimated size
 
 5 points (re-scored from 2 after gap analysis, R1 (a)).
+
+## Close-out (2026-12-12)
+
+Plan 311.
+
+- **Gap analysis** (orchestrator, `test-reports/work/reports/cr298-gap-report.md`): the existing gate logs held only
+  the own-stack regression. The user ruled R1 (a), widening the CR to the whole-run log on every client, re-scored
+  from 2 to 5 points.
+- **Cycle 1178, RED/GREEN:** RED `2de74a73`, GREEN `dc56a52d`. `--log` is on rust `regression` and on the rust, mvn
+  and arduino gates.
+- **Cycle 1179, RED/GREEN:**
+  - RED `59e5d7a3` covers six clients; RED2 `35512e74` covers eda, since the spec says every client.
+  - GREEN `56750643` builds the whole-run log once, in `_crucible_lint.py`. The CHANGELOG is `240d69fe`.
+- **Cycle 1180, VERIFY:** APPROVE, limited to the ACs. It drove a real bun gate with `--log` itself.
+- **Cycle 1181, FIX:**
+  - S1, N1, N2 and N3 are fixed (`240d69fe..ee0b229f`).
+  - S2 did not reproduce. Its test is kept.
+  - The pre-merge gate went RED (16,864/1): the escape detector of
+    `test_an_installed_deployment_resolves_its_configuration` read the live production store directory's own mtime.
+    That was fixed as a develop chore (`12901afa`), not in this CR.
+- **Cycle 1182, FIX:** the re-gate passed 16,865/0 in 31m18s. It is the first gate whose own `--log` holds its whole
+  run: check, lint, unit-check, the bun suite, client-unit and client-integration, each under its header.
+

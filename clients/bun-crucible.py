@@ -2003,7 +2003,9 @@ def _check_gate(args, project_dir):
     out = (result.stdout or "") + (result.stderr or "")
     ok = result.returncode == 0
     echoed = _AXI_UNSET
-    if not ok:
+    if ok:
+        _axi().gate_log_note(out)
+    else:
         sys.stderr.write(out)
         if args.agent:
             echoed = _axi().echoed_cycle_id(_ingest_compile(
@@ -2054,6 +2056,7 @@ def cmd_pre_merge_gate(args):
             project_dir=args.project_dir, cycle=getattr(args, "cycle", None),
         )
         # The STEP form (no envelope of its own) — this gate owns stdout.
+        _axi().gate_log_stage("check")
         state = _check_gate(check_args, project_dir)
         if not state["ok"]:
             # §S3 — the abort narration is interactive-only; §S2 — the state
@@ -2160,7 +2163,9 @@ def _gate_regression_args(args):
     return argparse.Namespace(
         agent=args.agent, coverage=True, reports=args.reports, bun=args.bun,
         package_dir=args.package_dir, project_dir=args.project_dir,
-        log=getattr(args, "log", None), cycle=getattr(args, "cycle", None),
+        # The gate's `--log` is the gate's own (`gate_log`), which this run
+        # reaches through its stderr: a log of the run's own would truncate it.
+        log=None, cycle=getattr(args, "cycle", None),
         release=getattr(args, "release", None),
         # CR-CRU-017 §S4 — the gate's own opt-out decision carries into the
         # regression it runs; the step must never re-decide it.

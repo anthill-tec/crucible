@@ -2983,6 +2983,7 @@ def cmd_pre_merge_gate(args):
         _refuse_unattributed(args, project_dir, agent)
     for stage in stages:
         run_stage = _check_stage if stage == _CHECK_STAGE else _drc_stage
+        _axi().gate_log_stage(stage)
         warnings, stopped = run_stage(verb, args, project_dir, agent,
                                       check_warnings)
         if stopped is not None:
@@ -3869,8 +3870,10 @@ def _add_run_args(p):
                    help="Registered agent id to file the run under — REQUIRED, "
                         "enforced at RUNTIME.")
     p.add_argument("--log",
-                   help="Write the run's stderr to this file in addition to "
-                        "streaming it.")
+                   help="Write the run's output, as it streams, to this file "
+                        "as well. A pre-merge-gate's log holds every stage "
+                        "it runs, in order, each headed by a line naming "
+                        "it.")
     p.add_argument("--reports", help=_axi().REPORTS_HELP)
 
 

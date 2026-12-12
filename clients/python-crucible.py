@@ -1582,6 +1582,8 @@ def _check_gate(args, project_dir):
     print(f"[crucible] py_compile exit={result.returncode}", file=sys.stderr)
     ok = result.returncode == 0
     echoed = _AXI_UNSET
+    _axi().gate_log_note(result.stdout if not ok
+                         else (result.stdout or "") + (result.stderr or ""))
     if not ok:
         sys.stderr.write(result.stderr)
         if args.agent:
@@ -1632,6 +1634,7 @@ def cmd_pre_merge_gate(args):
             cycle=getattr(args, "cycle", None),
         )
         # The STEP form (no envelope of its own) — this gate owns stdout.
+        _axi().gate_log_stage("check")
         state = _check_gate(check_args, project_dir)
         check_warnings = state["warnings"]
         if not state["ok"]:

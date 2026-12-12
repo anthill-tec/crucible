@@ -1808,7 +1808,10 @@ def _add_lifecycle_verbs(sub):
                         "the working directory, else crucible.toml [go] module_dir).")
     t.add_argument("--log",
                    help="Write the run's stderr to this file in addition to "
-                        "streaming it.")
+                        "streaming it; go test's own output is JSON, kept "
+                        f"in {_STREAM_FILE} in the run's reports dir. A "
+                        "pre-merge-gate's log holds every stage it runs, in "
+                        "order, each headed by a line naming it.")
     t.add_argument("--reports", help=_REPORTS_HELP)
     t.add_argument("--coverage", action="store_true",
                    help="Write the module's coverprofile (go test -coverprofile) in "
@@ -1863,7 +1866,10 @@ def _add_run_args(p):
                         "enforced at RUNTIME.")
     p.add_argument("--log",
                    help="Write the run's stderr to this file in addition to "
-                        "streaming it.")
+                        "streaming it; go test's own output is JSON, kept "
+                        f"in {_STREAM_FILE} in the run's reports dir. A "
+                        "pre-merge-gate's log holds every stage it runs, in "
+                        "order, each headed by a line naming it.")
     p.add_argument("--reports", help=_REPORTS_HELP)
 
 

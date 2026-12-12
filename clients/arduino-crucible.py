@@ -1314,6 +1314,9 @@ def _compile_run(args, pd):
         capture_output=True, text=True, env=_child_env(args))
     ok = run.returncode == 0
     echoed = _AXI_UNSET
+    if ok or args.agent:
+        # What the console is not shown reaches a gate's log alone.
+        _axi().gate_log_note(run.stdout + run.stderr)
     if not ok:
         errors = re.sub(r"\x1b\[[0-9;]*m", "", (run.stdout + run.stderr).strip())
         if args.agent:
@@ -1415,6 +1418,7 @@ def cmd_pre_merge_gate(args):
         check_args = argparse.Namespace(agent=args.agent, project_dir=args.project_dir,
                                         cycle=getattr(args, "cycle", None))
         # The STEP form (no envelope of its own) — this gate owns stdout.
+        _axi().gate_log_stage("compile")
         state = _compile_run(check_args, pd)
         if not state["ok"]:
             print("[crucible] pre-merge gate FAILED at the arduino-cli compile step — "
@@ -2121,6 +2125,7 @@ def main():
     _add_gate_cycle_arg(pmg)
     _add_run_release_arg(pmg)
     _axi().add_gate_suites_arg(pmg)
+    _add_log_arg(pmg)
     _axi().add_hermetic_arg(pmg)
     pmg.set_defaults(func=cmd_pre_merge_gate)
 

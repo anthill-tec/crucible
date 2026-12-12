@@ -43,10 +43,12 @@ namespace bound at load time.
 It imports only the standard library.
 """
 
+import contextlib
 import os
 import shutil
 import subprocess
 import sys
+import threading
 import typing
 
 #: The core this module is bound to: a live view of `_crucible_axi.py`'s
@@ -340,6 +342,7 @@ def gate_lint_stage(args, project_dir, ops, *, stack, agent_id, verb,
                            f"default linter")})
             return None
         marker = lint_marker(spec)
+        gate_log_stage(LINT_GATE_STAGE)
         output, exit_code = run_lint_command(spec, run_dir or project_dir)
     except LintRefused as refusal:
         return _emit_gate_lint_abort(
@@ -359,6 +362,7 @@ def gate_lint_stage(args, project_dir, ops, *, stack, agent_id, verb,
             _gate_carry["warnings"].append(
                 _core.ingest_failed_warning(f"{verb} {LINT_VERB}", ops.base_url))
     if exit_code == 0:
+        gate_log_note(output)
         return None
     sys.stderr.write(output)
     return _emit_gate_lint_abort(ops, project_dir, agent_id, verb, marker, exit_code,
@@ -515,6 +519,7 @@ def gate_unit_check_stage(args, project_dir, ops, *, agent_id, verb,
                 "detail": (f"{verb} skipped its unit-check stage: nothing is "
                            f"declared in a [{UNIT_CHECK_TABLE}] table")})
             return None
+        gate_log_stage(UNIT_CHECK_GATE_STAGE)
         if hermetic:
             output, exit_code, leaks = _run_unit_check_hermetic(
                 spec, run_dir or project_dir, project_dir)
@@ -528,6 +533,7 @@ def gate_unit_check_stage(args, project_dir, ops, *, agent_id, verb,
     print(f"[crucible] {verb}: unit-check stage {spec['name']} exit={exit_code}",
           file=sys.stderr)
     if exit_code == 0 and not leaks:
+        gate_log_note(output)
         return None
     sys.stderr.write(output)
     extra_fields = {"leaks": leaks} if leaks else {}
@@ -642,6 +648,162 @@ def gate_stages_help(*, tests, regression=None, check=None, lint=True,
     if notes:
         sentences.append(notes)
     return line, " ".join(sentences)
+
+
+# ── a gate's log ────────────────────────────────────────────────────────────
+#
+# A gate given `--log <path>` keeps its whole run there: `gate_log` turns the
+# gate's stderr (fd 2) into a tee for as long as the gate runs, so everything
+# the gate prints, and everything a process it starts prints there, reaches
+# the console as before and the log as well, in the order it was written. A
+# stage heads its output with `gate_log_stage`, and puts the output it kept
+# off the console in the log alone with `gate_log_note`. Both are no-ops
+# without a gate log, so a gate run without `--log` is unchanged.
+
+#: Opens a line the gate's log takes and its console does not.
+_LOG_ONLY = b"\x00crucible-gate-log\x00"
+
+#: How long a closing gate log waits for what its pipe still holds.
+_GATE_LOG_DRAIN_SECONDS = 5.0
+
+#: The gate log of the gate now running, if it was given one.
+_gate_log: dict[str, typing.Any] = {"tee": None}
+
+
+def _write_all(fd, data):
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view):]
+
+
+def _held_back(data):
+    """How many bytes ending `data` could open a log-only line."""
+    for size in range(min(len(_LOG_ONLY) - 1, len(data)), 0, -1):
+        if data.endswith(_LOG_ONLY[:size]):
+            return size
+    return 0
+
+
+class _GateLogTee:
+    """fd 2 while a gate runs with a log: a pipe whose reader writes every
+    byte to the console fd 2 was and to the log, and a line opened by
+    `_LOG_ONLY` to the log alone. Opening the log raises `OSError`."""
+
+    def __init__(self, path):
+        self._log = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        self._log_mid_line = False
+        self._echo = True
+        sys.stderr.flush()
+        self._console = os.dup(2)
+        read_end, write_end = os.pipe()
+        os.dup2(write_end, 2)
+        os.close(write_end)
+        self._read_end = read_end
+        self._thread = threading.Thread(target=self._pump, daemon=True)
+        self._thread.start()
+
+    def _write(self, data, console):
+        if not data:
+            return
+        if console and self._echo:
+            try:
+                _write_all(self._console, data)
+            except OSError:
+                # A closed console ends the echo, never the log.
+                self._echo = False
+        if not console and self._log_mid_line:
+            data = b"\n" + data
+        _write_all(self._log, data)
+        self._log_mid_line = not data.endswith(b"\n")
+
+    def _route(self, data):
+        """Write `data` where it goes; return the bytes held back."""
+        while data:
+            at = data.find(_LOG_ONLY)
+            if at < 0:
+                cut = len(data) - _held_back(data)
+                self._write(data[:cut], console=True)
+                return data[cut:]
+            self._write(data[:at], console=True)
+            end = data.find(b"\n", at)
+            if end < 0:
+                return data[at:]
+            self._write(data[at + len(_LOG_ONLY):end + 1], console=False)
+            data = data[end + 1:]
+        return b""
+
+    def _pump(self):
+        held = b""
+        try:
+            while True:
+                chunk = os.read(self._read_end, 65536)
+                if not chunk:
+                    break
+                held = self._route(held + chunk)
+            if held.startswith(_LOG_ONLY):
+                self._write(held[len(_LOG_ONLY):], console=False)
+            else:
+                self._write(held, console=True)
+        finally:
+            os.close(self._read_end)
+            os.close(self._log)
+
+    def close(self):
+        """Give fd 2 back to the console and wait for the log to drain."""
+        sys.stderr.flush()
+        os.dup2(self._console, 2)
+        self._thread.join(_GATE_LOG_DRAIN_SECONDS)
+        if not self._thread.is_alive():
+            os.close(self._console)
+
+
+@contextlib.contextmanager
+def gate_log(args):
+    """While a gate given `--log <path>` runs, everything it writes to its
+    stderr, and everything the processes it starts write there, reaches
+    `<path>` too, in order. The gate's own runs are handed no log of their
+    own (they would truncate it), so each stage reaches the log through it.
+    A log that cannot be opened is warned about and the gate runs without
+    one. Without `--log`, nothing changes."""
+    path = getattr(args, "log", None)
+    if not path or _gate_log["tee"] is not None:
+        yield
+        return
+    try:
+        tee = _GateLogTee(path)
+    except OSError as error:
+        print(f"[crucible] WARN: could not write gate log to {path}: {error}",
+              file=sys.stderr)
+        yield
+        return
+    _gate_log["tee"], args.log = tee, None
+    try:
+        yield
+    finally:
+        _gate_log["tee"], args.log = None, path
+        tee.close()
+        print(f"[crucible] gate log \u2192 {path}", file=sys.stderr)
+
+
+def _log_only(text):
+    sys.stderr.flush()
+    _write_all(2, b"".join(_LOG_ONLY + line.encode("utf-8", "replace") + b"\n"
+                           for line in text.splitlines()))
+
+
+def gate_log_stage(*names):
+    """Head the next stage's output in the gate's log with a line naming
+    it, by each of `names`."""
+    if _gate_log["tee"] is not None:
+        _log_only("\u2500\u2500 " + " \u00b7 ".join(str(name) for name in names if name)
+                  + " \u2500\u2500")
+
+
+def gate_log_note(text):
+    """Put a stage's output that did not reach the console in the gate's
+    log."""
+    if _gate_log["tee"] is not None and text:
+        _log_only(text)
 
 
 # ── a lint record read back by `runs` and `run` ─────────────────────────────

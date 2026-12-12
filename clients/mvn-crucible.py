@@ -2206,6 +2206,7 @@ def cmd_pre_merge_gate(args):
         project_dir=args.project_dir, compose_file=args.compose_file,
         no_wait=True, services=None, all_services=False, maven_dir=args.maven_dir)
     # The STEP form (no envelope of its own) — this gate owns stdout.
+    _axi().gate_log_stage("docker-up")
     rc = _docker_up(up_args, project_dir)
     if rc != 0:
         print("[pre-merge-gate] docker-up failed — aborting.", file=sys.stderr)
@@ -3187,6 +3188,7 @@ def main():
     _add_run_release_arg(pmg)
     _axi().add_gate_suites_arg(pmg)
     _add_project_args(pmg)
+    _add_log_arg(pmg)
     _axi().add_hermetic_arg(pmg)
     pmg.set_defaults(func=cmd_pre_merge_gate)
 

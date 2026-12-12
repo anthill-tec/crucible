@@ -2829,12 +2829,24 @@ def run_verb(func, args, project_key_fn=None, ops_fn=None, project_dir_fn=None):
     one outcome milestone (`record_gate_outcome`), through the client's own
     `ops_fn()` and project dir. A gate that a hard stop refused before its
     runner started ran nothing, so it records nothing; nor does one whose
-    client wrote its refusal before any suite ran (`refuse_before_suites`)."""
+    client wrote its refusal before any suite ran (`refuse_before_suites`).
+
+    A `pre-merge-gate` given `--log` keeps its whole run there (`gate_log`),
+    the lines it prints once its stages are done (that milestone among them)
+    included."""
     forget_ingested_run()
     forget_unknown_project_refusal()
     forget_hermetic_leaks()
     forget_refusal_before_suites()
     forget_gate_outcome_recorded()
+    with (_LINT.gate_log(args) if getattr(args, "cmd", None) == GATE_VERB
+          else contextlib.nullcontext()):
+        return _run_verb_body(func, args, project_key_fn, ops_fn, project_dir_fn)
+
+
+def _run_verb_body(func, args, project_key_fn, ops_fn, project_dir_fn):
+    """`run_verb`'s dispatch: the verb, its typed hard stops and a gate's
+    outcome milestone. Returns the exit code."""
     try:
         # A `--hermetic` verb is refused here, before anything runs or is
         # opened on the board, when it cannot be honoured.
@@ -7540,6 +7552,7 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
     # What each run's envelope stated, in run order: its coverage and tier.
     runs = _SCOPE.GateRuns()
     if run_whole:
+        _LINT.gate_log_stage(whole_suite_label(stack), *covered)
         code, out, error = _captured_suite_run(whole_suite)
         envelope = _suite_envelope(out)
         runs.ran(whole_suite_label(stack), stack, envelope, whole=True)
@@ -7588,6 +7601,7 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
         argv, cwd = ((None, None) if runner is not None or not dispatch
                      else dispatch(suite))
         filed_before = len(filed_run_events())
+        _LINT.gate_log_stage(suite.target)
         if runner is not None:
             # Rule 4 — run here, captured as the whole-suite run is.
             code, out, error = _captured_suite_run(
@@ -7862,6 +7876,7 @@ def gate_regression(args, *, surface, stack, verb, whole_suite, dispatch,
     suites = declared_gate_suites(args, surface, stack)
     if not suites:
         _lone_gate_stack = stack
+        _LINT.gate_log_stage(whole_suite_label(stack))
         try:
             return (whole_suite_alone or whole_suite)()
         finally:

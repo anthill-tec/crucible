@@ -259,7 +259,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-295](CR-CRU-295-every-verb-of-every-client-answers-in-an-envelope.md) | every verb of every client answers in an envelope | patch | COMPLETED | 030, 064 | 9 (0.5.0) |
 | [CR-CRU-296](CR-CRU-296-a-scoped-gate-says-why-it-ran-in-full-and-which-tiers-it-ran.md) | a scoped gate says why it ran in full and which tiers it ran | patch | COMPLETED | 292, 111 | 9 (0.5.0) |
 | [CR-CRU-297](CR-CRU-297-each-clients-gate-help-names-the-stages-it-runs.md) | each client's gate help names the stages it runs | patch | COMPLETED | 274, 292 | 9 (0.5.0) |
-| [CR-CRU-298](CR-CRU-298-every-clients-regression-and-gate-keep-a-full-log.md) | every client's regression and gate keep a full log | patch | PENDING | — | 10 (1.0.0) |
+| [CR-CRU-298](CR-CRU-298-every-clients-regression-and-gate-keep-a-full-log.md) | every client's regression and gate keep a full log | patch | COMPLETED | — | 10 (1.0.0) |
 | [CR-CRU-299](CR-CRU-299-a-python-tier-verb-runs-the-suite-its-targets-entry-declares.md) | a python tier verb runs the suite its [targets] entry declares | patch | PENDING | — | 10 (1.0.0) |
 | [CR-CRU-300](CR-CRU-300-the-declaration-schema-names-buns-stream-codec.md) | the declaration schema names bun's stream codec | patch | PENDING | — | 10 (1.0.0) |
 | [CR-CRU-301](CR-CRU-301-a-shipped-releases-burndown-shows-how-it-shipped.md) | a shipped release's burndown shows how it shipped, not a forecast | patch | PENDING | — | 10 (1.0.0) |
