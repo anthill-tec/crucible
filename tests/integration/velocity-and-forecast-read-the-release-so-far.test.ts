@@ -243,7 +243,7 @@ describe("CR-CRU-161 §S3/AC1 — velocity and the forecast follow the release s
     expect(cardText).toContain("10 pts"); // 2 + 0 + 5 + 3 merged across the series
   });
 
-  test("the Velocity card draws exactly one bar per day in the release's series", async () => {
+  test("the Velocity card draws one bar for each of a four-day release's days", async () => {
     await mountApp();
     const bars = document.querySelectorAll('[data-testid="velocity-bars"] .app-velocity-bar');
     expect(bars.length).toBe(4);
