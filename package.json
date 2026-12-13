@@ -42,6 +42,12 @@
           "codec": "crucible-events",
           "path": "env:CRUCIBLE_STREAM"
         }
+      },
+      "test": {
+        "framework": "bun-test",
+        "junit": "flag",
+        "coverage": "lcov",
+        "test": true
       }
     }
   },
