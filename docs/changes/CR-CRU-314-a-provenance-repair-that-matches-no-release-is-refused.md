@@ -31,12 +31,35 @@ commit and row are never touched". The behaviour contradicts the help.
   - the label;
   - the commits it holds for that label;
   - the command form that names one, `--commit <sha>`.
-- **§S2 — the client says the same.** Every client's `milestone --repair-provenance` reports that refusal in its
-  envelope (`ok: false`, the board's error and help) and exits non-zero.
+- **§S2 — the client says the same.** Every client's `milestone --repair-provenance` reports that refusal as the
+  refused repair it already reports for an empty derivation and a lossy replay (`refuse_repair`, `refuse_replay`):
+  nothing is recorded, the refusal is named on both channels, and the client exits with the refused-repair status that
+  `release.sh` buckets as "REFUSED (nothing written)". (Amended at gap analysis from "`ok: false` … exits
+  non-zero", to match the existing refusal path.)
 - **§S3 — no commit given.** When a label holds exactly one delivered release and the repair names no commit, the
   repair is refused, never guessed. The refusal names that release's commit so the caller can re-run with it.
 - **§S4 — docs.** The `--repair-provenance` help and the RUNBOOK state that a repair names the release's commit, and
   that a repair matching none is refused.
+- **§S5 — the contracts** (locked at gap analysis, 2026-12-14):
+  - **Matching.** A repair matches only a DELIVERED record of its label whose stored `commit` equals the posted
+    `commit`, exactly. A post with no `commit` matches nothing, including a record that stores no commit.
+  - **The board's refusal.** `POST /api/v2/milestones` answers HTTP 409 and writes nothing:
+    - `error`: `release <label> repair refused: no recorded release of <label> has commit <commit>`. With no commit
+      posted, it reads `has the commit it names (none was given)`. It then continues `; it holds <c1>, <c2>` (the held
+      commits in record order), or `; it holds no delivered release` when the label has none.
+    - `heldCommits`: the stored commits of the label's delivered records, in record order. Records without a commit
+      are left out, and the list may be empty.
+    - `help`: `["milestone --type release --label <label> --repair-provenance --commit <sha> …"]`.
+  - **The client's refusal**, through the existing refused-repair path:
+    - one stderr line: `milestone: REFUSED to repair type=release label=<label> — <detail>`;
+    - an envelope carrying `refused: true` and `recorded: false`, a warning `{code: "repair-unmatched", detail}`
+      where `detail` names the label and the held commits, and a `help` holding the `--commit <sha>` form;
+    - the refused-repair exit status (`EXIT_REPAIR_REFUSED`).
+  - **The help, on every client:** `--repair-provenance` says that the repair names the release it corrects by
+    `--commit`, and that a repair matching no recorded release is refused with nothing written. It no longer says the
+    row is "never touched" without that condition.
+  - **The RUNBOOK** gains a short paragraph on correcting a recorded release, in its release section: what
+    `--repair-provenance` changes, that it needs `--commit`, and the refusal.
 
 ## Acceptance criteria
 
