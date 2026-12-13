@@ -275,7 +275,8 @@ export interface ShippedForecastExpectation {
 
 /** A release that shipped three days ago, at noon UTC, on its final merge.
  *  The burndown route knows nothing of shipping and answers its points as
- *  recorded; the forecast route answers the real shipped shape: `status:
+ *  recorded, a CR planned in a day after the ship among them, so a chart
+ *  that drew past the ship would draw it; the forecast route answers the real shipped shape: `status:
  *  "shipped"`, `deliveredAt` (epoch seconds), and `outcome`/`outcomeDays`
  *  only when a target is declared — no P50, P80 or `scheduleHealth`. The
  *  target day is placed by `outcome` against the ship's UTC day. */
@@ -300,6 +301,7 @@ export async function mockShippedForecast(
       { ts: startTs, remaining: 48, event: "start", cr: "CR-FIX-100", delta: 0 },
       { ts: shipTs - 6 * DAY_MS, remaining: 30, event: "merged", cr: "CR-FIX-101", delta: -18 },
       finalStep,
+      { ts: shipTs + DAY_MS, remaining: 5, event: "planned", cr: "CR-FIX-103", delta: 5 },
     ],
     unpointed: [],
   };
