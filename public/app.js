@@ -6304,14 +6304,17 @@
       const fc = held.forecast;
       const host = div({ class: "app-burndown-canvas" });
       const dated = forecastDated(fc);
+      const shipped = forecastShipped(fc);
+      // A shipped release has no forecast band: its chart names how it shipped,
+      // in the same line the caption and the forecast card read.
       const chart = div(
         {
           "data-testid": "burndown-chart",
-          "data-burndown-forecast": dated ? "dated" : "refused",
+          "data-burndown-forecast": shipped ? "shipped" : dated ? "dated" : "refused",
           "data-burndown-band": "hidden",
           class: "app-burndown-chart",
           role: "img",
-          "aria-label": `${bd.release} SCRUM burndown: story points remaining, the ideal line, the actual line with each step's event, and the forecast band`,
+          "aria-label": `${bd.release} SCRUM burndown: story points remaining, the ideal line, the actual line with each step's event, ${shipped ? shippedText(bd, fc) : "and the forecast band"}`,
         },
         host,
       );
