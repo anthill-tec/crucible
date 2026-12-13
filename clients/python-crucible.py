@@ -941,10 +941,10 @@ def cmd_test(args, tier=None, verb="test"):
     this run claims none: the `tier` key is ABSENT from the ingest body and the
     server applies its own documented default.
 
-    §S6 ruling 1 — python's declaration surface IS this invocation, so a tier
-    verb whose `--start-dir`/`--pattern` the caller stated runs THIS body under
-    that tier, and `verb` names the envelope the run belongs to (the tier the
-    caller invoked), exactly as the gate verbs elsewhere pass theirs.
+    A tier verb runs THIS body under its tier, once for the `--start-dir` the
+    caller stated or once for each of its tier's `[targets]` entries, and
+    `verb` names the envelope the run belongs to (the tier the caller
+    invoked), exactly as the gate verbs elsewhere pass theirs.
 
     `--cycle` binds the run the way `cmd_regression` binds its own: an
     opening heartbeat DECLARES the run's identity under the cycle, and the
@@ -2146,8 +2146,10 @@ def _add_regression_tier_args(p):
 
 # CR-CRU-111 §S3/AC6a — WHERE this stack declares a tier, in one line, carried
 # by every refusal the shared registrar builds here. `unittest` discovery has
-# no tier notion, so every cell but `regression` is a DECLARED cell and the
-# declaration this runner can actually READ is the discovery selection itself.
+# no tier notion, so every cell but `regression` is a DECLARED cell. Such a
+# cell is declared by the project's `[targets."<tier>"]` entries (each
+# `<tier>` or `<tier>/<label>` key), or by a discovery selection stated on the
+# invocation, which wins over the entries.
 def _add_declared_tier_args(p):
     """§S6 ruling 4 — a DECLARED cell's flag surface: the one its test-running
     sibling (`regression`) already takes, so the instruction a refusal gives
@@ -2155,15 +2157,18 @@ def _add_declared_tier_args(p):
     exiting 2 on the `--start-dir`/`--pattern` its own refusal instructs).
 
     `--start-dir` carries NO default here, where `_add_discover_args` defaults
-    it to `tests`: on this stack the declaration IS the invocation (ruling 1),
-    so a defaulted start-dir would declare every cell silently and the refusal
-    could never fire. `--agent` is accepted and not required for the same
-    reason bun's is: argparse's usage error is not a refusal."""
+    it to `tests`: a defaulted start-dir would override the project's
+    `[targets]` entries silently, and with none declared the refusal could
+    never fire. `--agent` is accepted and not required for the same reason
+    bun's is: argparse's usage error is not a refusal."""
     p.add_argument("--agent", help="If set, ingest the declared run's result")
     p.add_argument("--start-dir",
-                   help="Discovery start dir DECLARING this tier's target. No "
-                        "default: with none stated the tier has no declared "
-                        "target and the verb refuses.")
+                   help="Discovery start dir to run for this tier, in place of "
+                        "the project's [targets.\"<tier>\"] entries. No "
+                        "default: with none stated the verb runs this tier's "
+                        "[targets] entries, each under its own framework, "
+                        "start_dir and pattern, and refuses when the project "
+                        "declares none. --runner and --pattern need it.")
     p.add_argument("--pattern", help=_PATTERN_HELP)
     p.add_argument("--reports", help=_REPORTS_HELP)
     _add_python_arg(p)
@@ -2173,25 +2178,74 @@ def _add_declared_tier_args(p):
     _add_run_release_arg(p)
 
 
-def _read_declared_discovery(args, _target):
-    """§S6, python's READ — the discovery selection the caller stated (ruling 1:
-    "python's surface is the INVOCATION, not a project file"). `unittest` has
-    no project config this repo has agreed, and inventing a format would be a
-    new artifact nobody asked for.
+def _read_declared_discovery(args, target):
+    """Python's READ of a declared tier — the discovery start dir the caller stated, which
+    wins; else the project's python `[targets]` entries of the tier `target`
+    names, in key order, read and refused exactly as `pre-merge-gate` reads
+    them (`_declared_suites`). Empty when neither declares the tier."""
+    start_dir = getattr(args, "start_dir", None)
+    if start_dir:
+        return start_dir
+    project_dir = _resolve_project_dir(getattr(args, "project_dir", None))
+    return tuple(suite for suite in _declared_suites(project_dir)
+                 if suite.tier == target)
 
-    The templated target is UNUSED here, and that asymmetry is this stack's:
-    on the other four it is the NAME a declaration is looked up under, while
-    here it is the example start-dir the refusal prints — the same string from
-    the same template, but a value the flag accepts rather than a key."""
-    return getattr(args, "start_dir", None)
+
+def _run_declared_discovery(args, tier, found):
+    """Python's RUN of a declared tier — what `_read_declared_discovery` found, under the
+    tier of the VERB that asked for it, measuring no coverage: a stated start
+    dir as the caller stated it; one entry as today's single run; several
+    entries each as its own run, in key order, composed into one envelope by
+    the gate's own composition (`run_gate_suites`)."""
+    if isinstance(found, str):
+        args.start_dir = found
+        return cmd_test(args, tier=tier, verb=tier)
+    # Every entry's runner is chosen, and refused, before any entry runs, as
+    # the gate chooses them.
+    project_dir = _resolve_project_dir(getattr(args, "project_dir", None))
+    for entry in found:
+        _resolve_runner(argparse.Namespace(runner=entry.framework,
+                                           python=args.python), project_dir)
+    if len(found) == 1:
+        return _run_declared_entry(args, tier, found[0])
+    entries = {entry.key: entry for entry in found}
+    suites = tuple(_axi().GateSuite(
+        target=entry.key, stack=_STACK, tier=entry.tier, command=None,
+        gated=True, excluded=None, framework=entry.framework)
+        for entry in found)
+    return _axi().run_gate_suites(
+        suites, stack=_STACK, verb=tier, whole_suite=None, dispatch=None,
+        context=_axi_context(project_dir, agent_id=args.agent),
+        crucible_url=_base_url, named=tuple(entries),
+        run_suite=lambda suite: _run_declared_entry(args, tier,
+                                                    entries[suite.target]),
+        alone=True)
 
 
-def _run_declared_discovery(args, tier, start_dir):
-    """§S6, python's RUN — that discovery, under the tier of the VERB that
-    asked for it. `start_dir` is already on `args`, where `cmd_test` reads it;
-    it is named here because the seam hands the run what it detected."""
-    args.start_dir = start_dir
-    return cmd_test(args, tier=tier, verb=tier)
+def _run_declared_entry(args, tier, entry):
+    """One `[targets]` entry's suite, on its own: its start dir and pattern
+    under its own framework, filed under `tier` by the verb `tier`."""
+    entry_args = argparse.Namespace(**{
+        **vars(args), "start_dir": entry.start_dir, "pattern": entry.pattern,
+        "runner": entry.framework})
+    return cmd_test(entry_args, tier=tier, verb=tier)
+
+
+def _refuse_entry_overrides(sub, args):
+    """A declared tier verb given `--runner` or `--pattern` without
+    `--start-dir` is a usage error, before anything runs: without a start dir
+    the verb runs its `[targets]` entries, whose framework and pattern are
+    the ones they run with."""
+    if args.cmd not in _suite_tiers() or getattr(args, "start_dir", None):
+        return
+    stated = [flag for flag, dest in ((_RUNNER_FLAG, "runner"),
+                                      ("--pattern", "pattern"))
+              if getattr(args, dest, None) is not None]
+    if stated:
+        sub.choices[args.cmd].error(
+            f"{' and '.join(stated)} needs --start-dir: without it `{args.cmd}` "
+            f"runs the project's [{_TARGETS_TABLE}.\"{args.cmd}\"] entries, "
+            f"each under its own {_FRAMEWORK_FIELD} and {_PATTERN_FIELD}")
 
 
 # ── the declared suites: python's own `[targets]` entries ──────────────────
@@ -2303,12 +2357,14 @@ def _read_declared_suites(args, _surface):
                  for suite in _declared_suites(project_dir))
 
 
-# A tier verb's declaration is still its invocation (`--start-dir`/`--pattern`);
-# the gate's suites are the project's python `[targets]` entries, each keyed
-# `<tier>` or `<tier>/<label>`.
+# A tier verb runs its tier's python `[targets]` entries, each keyed `<tier>`
+# or `<tier>/<label>`, unless the invocation states `--start-dir`, which wins;
+# the gate's suites are the same entries, every tier's.
 _TIER_DECLARATION_SURFACE = _axi().DeclaredTierSurface(
     target="<tier>",
-    names="a discovery start-dir/pattern for it "
+    names=f"a [{_TARGETS_TABLE}.\"<target>\"] entry naming its "
+          f"{_FRAMEWORK_FIELD}, {_START_DIR_FIELD} and optionally "
+          f"{_PATTERN_FIELD}, or a discovery start-dir/pattern for it "
           "(`--start-dir tests/<target> --pattern 'test_*.py'`)",
     read=_read_declared_discovery,
     run=_run_declared_discovery,
@@ -2796,6 +2852,7 @@ def main():
         sys.exit(_axi().run_dashboard(
             cmd_dashboard,
             lambda a: _project_key(_resolve_project_dir(getattr(a, "project_dir", None)))))
+    _refuse_entry_overrides(sub, args)
     # CR-CRU-044 §S5 — dispatch through the shared `run_verb`, which turns an
     # UNDECLARED agent identity into the ok:false hard-stop envelope + a
     # non-zero exit (POSTing nothing) instead of an unhandled traceback.
