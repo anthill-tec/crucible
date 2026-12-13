@@ -1,6 +1,6 @@
 # CR-CRU-301 — a shipped release's burndown shows how it shipped, not a forecast
 
-**Status:** FILED 2026-12-09 · on the user's report (2026-12-09, a screenshot of 0.5.0's burndown)
+**Status:** COMPLETED 2026-12-14 · filed 2026-12-09 · on the user's report (2026-12-09, a screenshot of 0.5.0's burndown)
 **Type:** patch
 **Priority:** normal
 **Depends on:** none
@@ -74,3 +74,26 @@ release milestone's `deliveredAt`.
 ## Estimated size
 
 3 points.
+
+## Close-out (2026-12-14)
+
+Plan 314.
+
+- **Gap analysis** (orchestrator, `test-reports/work/reports/cr301-gap-report.md`): the user confirmed O1–O3
+  (`eb08b970`).
+- **Mid-cycle amendments.** The spec named no wire shape, so O4 was added mid-cycle (`ef4fbba6`). O5 was added
+  during FIX (`0e90e0c3`). The lesson went back into the gap-analysis rule: a spec names every contract before the
+  cycles start.
+- **Cycle 1189, RED/GREEN, the API:**
+  - RED2 `86610b03`.
+  - GREEN `d4e83a57`: the forecast answers `shipped`, and the target read skips a record without one.
+  - Docs `1d603e3d`.
+- **Cycle 1190, RED/GREEN, the UI:**
+  - RED `58018469`, and an approved test-reading fix `07feec53`.
+  - GREEN2 `80295a11`: the chart ends at the ship date; the card, caption and roadmap band say how it shipped.
+  - CHANGELOG `8553c31f`.
+- **Cycle 1191, VERIFY:** APPROVE, with two SHOULD FIX items and four notes.
+- **Cycle 1192, FIX:** SF1, SF2, N3 and N2 were fixed (`0e90e0c3..89802579`). The remaining points are read as of the
+  ship, through the burndown's shared journal replay.
+- **The full pre-merge gate** passed 16,953/0 in 32m26s.
+
