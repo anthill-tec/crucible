@@ -17,8 +17,9 @@ Releases before 0.3.0 are described only on GitHub Releases.
   read. A release the board records as shipped now answers `status: "shipped"` with `deliveredAt`, its ship date in
   epoch seconds: the earliest `deliveredAt` among the label's delivered records. Against a declared target it adds
   `outcome` (`ahead`, `on-time` or `behind`) and `outcomeDays`, by UTC calendar day: whole days, never negative, `0`
-  for `on-time`. It carries no `p50Ts`, `p80Ts` or `scheduleHealth`, and it reads the same on any later day. An
-  unshipped release forecasts as before. The release's target is now read from the first record for the label that
+  for `on-time`. It carries no `p50Ts`, `p80Ts` or `scheduleHealth`, and it reads the same on any later day. Its
+  `remainingPoints` and `unpointed` are read as of the ship, from the CRs that were in the release then and not
+  merged by then, so a CR planned into it after it shipped changes neither. An unshipped release forecasts as before. The release's target is now read from the first record for the label that
   carries one, so a duplicate record without a target no longer hides it, from the forecast or from the burndown's
   target line. The board reads a shipped release the same way: its burndown, chart and thumbnail, ends at the ship
   date, with no "today" marker and no P50/P80 band, and keeps its target line. The roadmap's release band, the

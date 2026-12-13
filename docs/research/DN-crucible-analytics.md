@@ -175,7 +175,9 @@ A SCRUM burndown for the **focused release**:
   the label's delivered records. Against a declared target it adds `outcome` (`ahead`, `on-time` or
   `behind`) and `outcomeDays`, comparing the UTC calendar day of the ship with the target's: whole days,
   never negative, `0` for `on-time`. With no target both are absent. It carries no P50, P80 or schedule
-  health, and it reads the same on any later day.
+  health, and it reads the same on any later day. Its `remainingPoints` and `unpointed` are read as of
+  the ship: the CRs that were in the release at that instant, by the journal as the burndown reads it,
+  alive and not merged by then. A CR planned into the release after it shipped changes neither.
 - **Determinism for tests:** a seed parameter (test-only) so fixtures assert exact values.
 - Never persisted.
 
