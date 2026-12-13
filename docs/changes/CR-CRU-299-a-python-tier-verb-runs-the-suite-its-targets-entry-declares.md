@@ -1,6 +1,6 @@
 # CR-CRU-299 — a python tier verb runs the suite its [targets] entry declares
 
-**Status:** FILED 2026-12-09 · on the user's ruling (2026-12-09) answering Model B's question 1 in Sandesh #1845
+**Status:** COMPLETED 2026-12-13 · filed 2026-12-09 · on the user's ruling (2026-12-09) answering Model B's question 1 in Sandesh #1845
 **Type:** patch
 **Priority:** normal
 **Depends on:** none
@@ -69,3 +69,19 @@ and asked whether this is by design (#1845). The user ruled on 2026-12-09 that i
 ## Estimated size
 
 3 points.
+
+## Close-out (2026-12-13)
+
+Plan 312.
+
+- **Gap analysis** (orchestrator, `test-reports/work/reports/cr299-gap-report.md`): the user's rulings G1–G4 were
+  folded into the spec in `17f26c0c`.
+- **Cycle 1183, RED/GREEN:**
+  - RED `1c96a22c`. RED2 `c6ea22b5` aligned the labelled-entry rows to the gate's row shape.
+  - GREEN `2b52cb00`, all in `python-crucible.py`. The CHANGELOG is `c72622bb`.
+- **Cycle 1184, VERIFY:** APPROVE, with three SHOULD FIX items and three notes.
+- **Cycle 1185, FIX:** S1, S2, S3, N1 and N3 were fixed (`c72622bb..e214fde9`). In particular, the refusal now names
+  every tier with an entry.
+- **The full pre-merge gate** passed 22,238/0 in 35m25s. Bun's suites ran twice in it, because of the Model B migrate's
+  `package.json` whole-suite entry. That entry was removed on develop afterwards.
+
