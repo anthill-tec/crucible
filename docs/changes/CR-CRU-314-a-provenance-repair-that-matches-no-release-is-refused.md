@@ -63,12 +63,14 @@ commit and row are never touched". The behaviour contradicts the help.
 
 ## Acceptance criteria
 
-- **AC1:** a repair with no `--commit` for a label the board holds is refused. It writes nothing, and its help names
-  the held commit.
+- **AC1:** a repair with no `--commit` for a label the board holds is refused. It writes nothing, and its `error` and
+  `heldCommits` name the held commits. Its `help` is §S5's fixed form, with `<label>` filled in and `<sha>` left
+  as written.
 - **AC2:** a repair whose `--commit` matches none of the label's records is refused, and nothing is written.
 - **AC3:** a repair whose `--commit` matches a held record corrects that record exactly as today.
 - **AC4:** an ordinary (non-repair) release post behaves exactly as today.
-- **AC5:** the help and the RUNBOOK say what §S4 says.
+- **AC5:** the help and the RUNBOOK say what §S4 says. This is checked by VERIFY's review of the docs and `--help`,
+  not by a test.
 
 ## Non-goals
 
