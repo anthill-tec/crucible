@@ -494,10 +494,15 @@ export interface ForecastInput {
   now: number;
   /** The release's declared target (CR-CRU-091), epoch SECONDS. */
   targetAt?: number;
+  /** The release's ship date, epoch SECONDS: the earliest `deliveredAt` among its delivered records. Absent while unshipped. */
+  deliveredAt?: number;
   random: () => number;
 }
 
 export type ScheduleHealth = "ahead" | "at-risk" | "behind";
+
+/** How a shipped release met its declared target, by UTC calendar day. */
+type ShipOutcome = "ahead" | "on-time" | "behind";
 
 export interface ForecastPayload {
   release: string;
@@ -507,9 +512,15 @@ export interface ForecastPayload {
   scheduleHealth?: ScheduleHealth;
   /** How many days of the release's history the forecast rests on. */
   sampleDays: number;
-  status: "ok" | "insufficient_history" | "unpointed";
+  status: "ok" | "insufficient_history" | "unpointed" | "shipped";
   /** The release's live, unmerged crs that carry no points. Absent when none. */
   unpointed?: string[];
+  /** A shipped release's ship date, epoch SECONDS. */
+  deliveredAt?: number;
+  /** A shipped release's outcome against its declared target. Absent with no target. */
+  outcome?: ShipOutcome;
+  /** Whole UTC calendar days between the ship day and the target day; never negative, 0 for `on-time`. */
+  outcomeDays?: number;
 }
 
 /** Nearest-rank percentile of an ascending array. */
@@ -529,8 +540,14 @@ function percentile(sorted: number[], p: number): number {
  * `unpointed`, naming them (`unpointed` is carried whenever such a cr
  * exists, so the band can say why). `scheduleHealth` only against a
  * declared target (DN §8).
+ *
+ * A SHIPPED release (`deliveredAt` given) is not simulated: it answers
+ * `shipped` with its ship date and, against a declared target, its outcome
+ * by UTC calendar day — no band and no schedule health. Its history is read
+ * as of the ship instant, so the answer never changes with the read day.
  */
 export function forecast(input: ForecastInput): ForecastPayload {
+  const asOf = input.deliveredAt !== undefined ? input.deliveredAt * 1000 : input.now;
   const merged = mergedAtByCr(input.plans);
   const members = releaseMembers(input.release, input.entries, input.journal ?? []);
   const { days, pointedMerges } = releaseDays(
@@ -539,7 +556,7 @@ export function forecast(input: ForecastInput): ForecastPayload {
     input.entries,
     input.plans,
     input.filedAt,
-    input.now,
+    asOf,
   );
   const history = days.map((day) => day.points);
   const remaining = input.entries.filter(
@@ -553,6 +570,14 @@ export function forecast(input: ForecastInput): ForecastPayload {
     sampleDays: history.length,
     ...(unpointed.length > 0 ? { unpointed } : {}),
   };
+  if (input.deliveredAt !== undefined) {
+    return {
+      ...base,
+      status: "shipped",
+      deliveredAt: input.deliveredAt,
+      ...shipOutcome(input.deliveredAt, input.targetAt),
+    };
+  }
   if (pointedMerges === 0) return { ...base, status: "insufficient_history" };
   if (unpointed.length > 0) return { ...base, status: "unpointed" };
 
@@ -582,6 +607,20 @@ export function forecast(input: ForecastInput): ForecastPayload {
     ...(scheduleHealth !== undefined ? { scheduleHealth } : {}),
     status: "ok",
   };
+}
+
+/**
+ * The outcome of a ship against its declared target, both epoch SECONDS: the
+ * UTC calendar day of the ship compared with the target's. Empty with no target.
+ */
+function shipOutcome(
+  deliveredAt: number,
+  targetAt: number | undefined,
+): { outcome?: ShipOutcome; outcomeDays?: number } {
+  if (targetAt === undefined) return {};
+  const days = Math.round((dayStart(targetAt * 1000) - dayStart(deliveredAt * 1000)) / DAY_MS);
+  const outcome: ShipOutcome = days > 0 ? "ahead" : days < 0 ? "behind" : "on-time";
+  return { outcome, outcomeDays: Math.abs(days) };
 }
 
 // ── §S3/AC12 — recorded plan changes and aborts, per release, by cause ──

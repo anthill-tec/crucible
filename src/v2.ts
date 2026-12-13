@@ -6427,13 +6427,28 @@ function requireReleaseParam(url: URL): string | { fail: Response } {
 
 /**
  * CR-CRU-091 — the release's DECLARED target, epoch seconds: the live
- * proposal's `targetAt`, else a delivered record's. Absent when none was
- * declared — never defaulted.
+ * proposal's `targetAt`, else the first record for the label that carries
+ * one — a duplicate record without a target never hides it. Absent when none
+ * was declared — never defaulted.
  */
 function declaredTarget(store: Store, key: string, release: string): number | undefined {
   const proposal = store.listReleaseProposals(key).find((event) => event.label === release);
   if (proposal?.targetAt !== undefined) return proposal.targetAt;
-  return store.listReleases(key).find((event) => event.label === release)?.targetAt;
+  return store.listReleases(key).find((event) => event.label === release && event.targetAt !== undefined)
+    ?.targetAt;
+}
+
+/**
+ * The release's ship date, epoch seconds: the earliest `deliveredAt` among
+ * the label's delivered records — a release ships once. Absent while unshipped.
+ */
+function shipDate(store: Store, key: string, release: string): number | undefined {
+  let earliest: number | undefined;
+  for (const event of store.listReleases(key)) {
+    if (event.label !== release || event.deliveredAt === undefined) continue;
+    if (earliest === undefined || event.deliveredAt < earliest) earliest = event.deliveredAt;
+  }
+  return earliest;
 }
 
 /**
@@ -6500,6 +6515,7 @@ function handleAnalyticsForecast(store: Store, key: string, req: Request, url: U
     return fail(404, `no CR is planned into release ${release}`);
   }
   const target = declaredTarget(store, key, release);
+  const deliveredAt = shipDate(store, key, release);
   const payload = forecast({
     release,
     entries,
@@ -6508,6 +6524,7 @@ function handleAnalyticsForecast(store: Store, key: string, req: Request, url: U
     journal: store.listQueueDeclarations(key),
     now: Date.now(),
     ...(target !== undefined ? { targetAt: target } : {}),
+    ...(deliveredAt !== undefined ? { deliveredAt } : {}),
     random: seed !== undefined ? seededRandom(seed) : Math.random,
   });
   return reply(req, url, { ok: true, ...payload });
