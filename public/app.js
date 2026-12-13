@@ -3447,7 +3447,12 @@
       const rate = v.pointsPerDay;
       const days = v.days;
       const merged = days.reduce((sum, d) => sum + d.points, 0);
-      const top = Math.max(1, typeof rate === "number" ? rate : 0, ...days.map((d) => d.points));
+      // The day view draws only the last seven days (all of them for a
+      // younger release); its scale takes in the release's rate, so the
+      // dashed line always sits within the chart.
+      const drawn = days.slice(-Math.min(7, days.length));
+      const drawnLabel = `${drawn.length} day${drawn.length === 1 ? "" : "s"}`;
+      const top = Math.max(1, typeof rate === "number" ? rate : 0, ...drawn.map((d) => d.points));
       const covers =
         days.length === 0
           ? `${v.release} · not started`
@@ -3520,9 +3525,9 @@
                         "data-testid": "velocity-bars",
                         class: "app-velocity-bars",
                         role: "img",
-                        "aria-label": `story points of ${v.release} merged per day since it started`,
+                        "aria-label": `story points of ${v.release} merged per day over the last ${drawnLabel}`,
                       },
-                      days.map((d) =>
+                      drawn.map((d) =>
                         div({
                           class: "app-velocity-bar",
                           title: `${d.day} · ${d.points} pts`,
@@ -3545,7 +3550,9 @@
                     ? `wk 1 from ${dayLabel(days[0].day)} … wk ${weeks.length} so far (${lastWeek.length} day${
                         lastWeek.length === 1 ? "" : "s"
                       }) · dashed = the rate`
-                    : `${dayLabel(days[0].day)} … ${dayLabel(days[days.length - 1].day)} · dashed = the rate · today counts`,
+                    : `last ${drawnLabel} · ${dayLabel(drawn[0].day)} … ${dayLabel(
+                        drawn[drawn.length - 1].day,
+                      )} · dashed = the release's rate · today counts`,
                 ),
           div({ "data-testid": "velocity-flow", class: "app-card-meta app-velocity-flow" }, flowText),
         ),
