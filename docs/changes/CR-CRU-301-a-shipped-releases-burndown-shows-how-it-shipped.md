@@ -38,6 +38,13 @@ release milestone's `deliveredAt`.
   - **O2.** When a label holds several delivered records, the ship date is the earliest `deliveredAt` among them.
   - **O3.** The release's target is read from the first record for the label that carries a `targetAt`, so a
     duplicate record without one does not hide it. This applies to the forecast and the burndown alike.
+  - **O4, the wire shape** (ruled 2026-12-13). A shipped forecast carries:
+    - `status: "shipped"`;
+    - `deliveredAt`, the ship date in epoch seconds, the release record's own field and unit;
+    - `outcome`, one of `ahead`, `on-time` or `behind`;
+    - `outcomeDays`, whole UTC calendar days, never negative, `0` for `on-time`.
+
+    With no target declared, `outcome` and `outcomeDays` are absent. `release` and `remainingPoints` stay.
 
 ## Acceptance criteria
 
