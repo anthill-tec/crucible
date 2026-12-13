@@ -45,6 +45,10 @@ release milestone's `deliveredAt`.
     - `outcomeDays`, whole UTC calendar days, never negative, `0` for `on-time`.
 
     With no target declared, `outcome` and `outcomeDays` are absent. `release` and `remainingPoints` stay.
+  - **O5, as of the ship** (amended during FIX, cycle 1192, on the user's pick of VERIFY's N2). A shipped forecast's
+    `remainingPoints` and `unpointed` are read as of `deliveredAt`: the CRs that were members of the release at that
+    instant, by the declaration journal as the burndown reads it, and not merged by then. A CR planned into the
+    release after it shipped changes neither.
 
 ## Acceptance criteria
 
