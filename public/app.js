@@ -5481,6 +5481,19 @@
       typeof fc.p50Ts === "number" &&
       typeof fc.p80Ts === "number";
 
+    // A SHIPPED forecast answers how the release shipped, not when it will:
+    // its ship date (`deliveredAt`, epoch seconds) and its outcome.
+    const forecastShipped = (fc) =>
+      fc !== null && fc !== undefined && fc.status === "shipped" && typeof fc.deliveredAt === "number";
+
+    // The one line every place reads a shipped release by.
+    const shippedText = (bd, fc) => L.shippedOutcomeText(fc, bd.target);
+
+    // The steps the chart draws: a shipped release's end at its ship date,
+    // where the line stops; an unshipped one's run on to now.
+    const chartPoints = (bd, fc) =>
+      forecastShipped(fc) ? bd.points.filter((p) => p.ts <= fc.deliveredAt * 1000) : bd.points;
+
     // DN §7 — how many days a dated forecast rests on (`sampleDays`).
     const forecastDays = (fc) => `${fc.sampleDays} day${fc.sampleDays === 1 ? "" : "s"}`;
 
@@ -5518,9 +5531,10 @@
     // the points it left and as wide as the time it stood. DOM, not a canvas:
     // zone 3 draws its states as legible elements, like the rest of the roadmap.
     const BurndownThumb = (bd, fc) => {
-      const now = Date.now();
-      const steps =
-        bd.points.length > 0 ? bd.points : [{ ts: now, remaining: burndownRemaining(bd, fc) }];
+      // A shipped release's thumbnail ends at its ship date, as its chart does.
+      const now = forecastShipped(fc) ? fc.deliveredAt * 1000 : Date.now();
+      const points = chartPoints(bd, fc);
+      const steps = points.length > 0 ? points : [{ ts: now, remaining: burndownRemaining(bd, fc) }];
       const top = Math.max(1, bd.committedPoints, ...steps.map((p) => p.remaining));
       const first = steps[0].ts;
       const extent = Math.max(1, Math.max(now, steps[steps.length - 1].ts) - first);
@@ -5614,7 +5628,11 @@
         span({ class: "app-roadmap-progress-text" }, `${velocityFigure()} pts / day`),
         span(
           { "data-testid": "roadmap-forecast-chip", class: "app-chip app-roadmap-progress-chip" },
-          dated ? `P50 ${shortDay(fc.p50Ts)} · P80 ${shortDay(fc.p80Ts)}` : forecastRefusal(fc),
+          dated
+            ? `P50 ${shortDay(fc.p50Ts)} · P80 ${shortDay(fc.p80Ts)}`
+            : forecastShipped(fc)
+              ? shippedText(bd, fc)
+              : forecastRefusal(fc),
         ),
         // The schedule-health chip only against a DECLARED target.
         dated && typeof fc.scheduleHealth === "string" && typeof bd.target === "number"
@@ -5685,11 +5703,17 @@
     // has no value and spans the gap. Columns: actual, ideal, P50, P80.
     const burndownData = (bd, fc, now) => {
       const sec = (ms) => ms / 1000;
-      const remaining = burndownRemaining(bd, fc);
       const actual = new Map();
-      for (const p of bd.points) actual.set(sec(p.ts), p.remaining);
-      const lastTs = bd.points.length > 0 ? bd.points[bd.points.length - 1].ts : undefined;
-      if (lastTs === undefined || lastTs < now) actual.set(sec(now), remaining);
+      const points = chartPoints(bd, fc);
+      for (const p of points) actual.set(sec(p.ts), p.remaining);
+      const last = points.length > 0 ? points[points.length - 1] : undefined;
+      // A shipped release's line ends at its ship date; an unshipped one's at now.
+      const shipped = forecastShipped(fc);
+      const end = shipped ? fc.deliveredAt * 1000 : now;
+      const remaining = shipped
+        ? (last?.remaining ?? bd.committedPoints)
+        : burndownRemaining(bd, fc);
+      if (last === undefined || last.ts < end) actual.set(sec(end), remaining);
       const ideal = new Map((bd.ideal ?? []).map((p) => [sec(p.ts), p.remaining]));
       const p50 = new Map();
       const p80 = new Map();
@@ -5818,7 +5842,8 @@
         font: `9px ${mono}`,
       };
       // Every step that moved the line, named by its CR and what moved it.
-      const steps = bd.points
+      const shipped = forecastShipped(fc);
+      const steps = chartPoints(bd, fc)
         .filter((p) => p.event !== "start" && p.delta !== 0)
         .map((p) => ({
           p,
@@ -5937,48 +5962,52 @@
                 ctx.stroke();
                 ctx.setLineDash([]);
               }
-              // Today, on the actual line.
-              const today = at(now, remaining);
-              ctx.fillStyle = cssToken("--ember");
-              ctx.beginPath();
-              ctx.arc(today.x * px, today.y * px, 3 * px, 0, 2 * Math.PI);
-              ctx.fill();
-              always("today", `\u2190 today \u00b7 ${fmtPoints(remaining)} pts`, cssToken("--ink"), (w) => [
-                { x: today.x + 5, y: today.y - 6 - h },
-                { x: today.x - 5 - w, y: today.y - 6 - h },
-              ]);
-              if (dated) {
-                const p50 = at(fc.p50Ts, 0);
-                const p80 = at(fc.p80Ts, 0);
-                always("p50", `P50 ${shortDay(fc.p50Ts)}`, cssToken("--pass"), (w) => [
-                  { x: p50.x - 3 - w, y: plot.b - 4 - h },
+              // A shipped release's line ends at its ship date: it draws no
+              // today marker and no forecast, only its target.
+              if (!shipped) {
+                // Today, on the actual line.
+                const today = at(now, remaining);
+                ctx.fillStyle = cssToken("--ember");
+                ctx.beginPath();
+                ctx.arc(today.x * px, today.y * px, 3 * px, 0, 2 * Math.PI);
+                ctx.fill();
+                always("today", `\u2190 today \u00b7 ${fmtPoints(remaining)} pts`, cssToken("--ink"), (w) => [
+                  { x: today.x + 5, y: today.y - 6 - h },
+                  { x: today.x - 5 - w, y: today.y - 6 - h },
                 ]);
-                always("p80", `P80 ${shortDay(fc.p80Ts)}`, cssToken("--heat"), (w) => [
-                  { x: p80.x + 3, y: plot.b - 4 - 2 * h },
-                ]);
-              } else {
-                // A refused forecast draws no traces: the plot states why, in
-                // the forecast card's own words, boxed where the traces would be.
-                const pad = 6;
-                const lineH = 13;
-                const text = forecastRefusalLong(fc, bd);
-                const lines = wrapWords(text, Math.max(40, Math.min(300, plot.r - plot.l - 2 * pad - 8)), measure);
-                const w = Math.max(...lines.map(measure)) + 2 * pad;
-                const boxH = lines.length * lineH + 2 * pad - (lineH - h);
-                const note = always(
-                  "refusal",
-                  text,
-                  cssToken("--ink-faint"),
-                  () => [
-                    { x: today.x + 12, y: today.y - boxH / 2 },
-                    { x: today.x - 12 - w, y: today.y - boxH / 2 },
-                  ],
-                  w,
-                  boxH,
-                );
-                note.lines = lines;
-                note.pad = pad;
-                note.lineH = lineH;
+                if (dated) {
+                  const p50 = at(fc.p50Ts, 0);
+                  const p80 = at(fc.p80Ts, 0);
+                  always("p50", `P50 ${shortDay(fc.p50Ts)}`, cssToken("--pass"), (w) => [
+                    { x: p50.x - 3 - w, y: plot.b - 4 - h },
+                  ]);
+                  always("p80", `P80 ${shortDay(fc.p80Ts)}`, cssToken("--heat"), (w) => [
+                    { x: p80.x + 3, y: plot.b - 4 - 2 * h },
+                  ]);
+                } else {
+                  // A refused forecast draws no traces: the plot states why, in
+                  // the forecast card's own words, boxed where the traces would be.
+                  const pad = 6;
+                  const lineH = 13;
+                  const text = forecastRefusalLong(fc, bd);
+                  const lines = wrapWords(text, Math.max(40, Math.min(300, plot.r - plot.l - 2 * pad - 8)), measure);
+                  const w = Math.max(...lines.map(measure)) + 2 * pad;
+                  const boxH = lines.length * lineH + 2 * pad - (lineH - h);
+                  const note = always(
+                    "refusal",
+                    text,
+                    cssToken("--ink-faint"),
+                    () => [
+                      { x: today.x + 12, y: today.y - boxH / 2 },
+                      { x: today.x - 12 - w, y: today.y - boxH / 2 },
+                    ],
+                    w,
+                    boxH,
+                  );
+                  note.lines = lines;
+                  note.pad = pad;
+                  note.lineH = lineH;
+                }
               }
               if (targetX !== null) {
                 const x = targetX / px;
@@ -6227,9 +6256,12 @@
       const actual =
         "Orange: points actually remaining; it drops when a CR merges, rises when scope is added, " +
         "and every step carries its event label.";
-      const band = forecastDated(fc)
-        ? ` From today, the band projects the remaining points forward by sampling the release's ${forecastDays(fc)} (P50 green, P80 amber).`
-        : "";
+      let band = "";
+      if (forecastDated(fc)) {
+        band = ` From today, the band projects the remaining points forward by sampling the release's ${forecastDays(fc)} (P50 green, P80 amber).`;
+      } else if (forecastShipped(fc)) {
+        band = ` The line ends where the release shipped: ${shippedText(bd, fc)}.`;
+      }
       return ideal + actual + band;
     };
 
@@ -6250,7 +6282,7 @@
                 ? [" → ", b({ class: `app-analytics-health ${fc.scheduleHealth}` }, fc.scheduleHealth)]
                 : "",
             )
-          : div({ class: "app-card-meta" }, forecastRefusalLong(fc, bd)),
+          : div({ class: "app-card-meta" }, forecastShipped(fc) ? shippedText(bd, fc) : forecastRefusalLong(fc, bd)),
         dated
           ? div(
               { class: "app-card-meta" },

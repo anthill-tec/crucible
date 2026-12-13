@@ -51,6 +51,30 @@ export function formatReleaseDate(epochSeconds) {
 }
 
 /**
+ * How a shipped release shipped, in one line, the same wherever the board
+ * reads it: the ship day, then the outcome against the declared target day
+ * with the whole UTC days it was off (`shipped 12-06 · 1 day ahead of
+ * 12-07`), or that no target was declared (`shipped 12-06 · no target
+ * declared`). Days are `formatReleaseDate`'s `MM-DD`. `forecast` is the
+ * shipped forecast (`deliveredAt` in epoch SECONDS, `outcome`,
+ * `outcomeDays`); `targetAt` is the release's target, epoch SECONDS, or
+ * absent.
+ */
+export function shippedOutcomeText(forecast, targetAt) {
+  const shipped = `shipped ${formatReleaseDate(forecast.deliveredAt).slice(5)}`;
+  const outcome = forecast.outcome;
+  if (outcome !== "ahead" && outcome !== "on-time" && outcome !== "behind") {
+    return `${shipped} · no target declared`;
+  }
+  const target = formatReleaseDate(targetAt).slice(5);
+  if (outcome === "on-time") return target === "" ? `${shipped} · on time` : `${shipped} · on time for ${target}`;
+  const n = typeof forecast.outcomeDays === "number" ? forecast.outcomeDays : 0;
+  const days = `${n} day${n === 1 ? "" : "s"}`;
+  if (target === "") return `${shipped} · ${days} ${outcome}`;
+  return `${shipped} · ${days} ${outcome === "ahead" ? "ahead of" : "behind"} ${target}`;
+}
+
+/**
  * A recorded moment's clock time, `HH:MM` on the same UTC clock the board's
  * dated values use (`formatReleaseDate`), so one record never reads
  * differently per viewer. A moment from another UTC day than `now` carries
@@ -2034,6 +2058,7 @@ if (typeof window !== "undefined") {
     diagnosticLine,
     relativeTime,
     formatReleaseDate,
+    shippedOutcomeText,
     clockTime,
     resolveGateDate,
     releaseStripGates,
