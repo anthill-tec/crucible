@@ -52,8 +52,14 @@ export interface ForecastFixture {
   p80Ts?: number;
   scheduleHealth?: string;
   sampleDays: number;
-  status: "ok" | "insufficient_history" | "unpointed";
+  status: "ok" | "insufficient_history" | "unpointed" | "shipped";
   unpointed?: string[];
+  /** A shipped release's ship date, epoch SECONDS. */
+  deliveredAt?: number;
+  /** A shipped release's outcome against its declared target; absent with no target. */
+  outcome?: "ahead" | "on-time" | "behind";
+  /** Whole UTC calendar days between the ship day and the target day, never negative. */
+  outcomeDays?: number;
 }
 
 const DAY_MS = 86_400_000;
@@ -246,6 +252,88 @@ export async function mockRefusedUnpointed(
   // generic "no forecast" string a no-op stub could print for either
   // refusal kind.
   return { mustContain: unpointed };
+}
+
+/** How a shipped fixture's ship day stands against its target day. */
+export type ShipOutcomeFixture =
+  | { outcome: "ahead"; days: number }
+  | { outcome: "behind"; days: number }
+  | { outcome: "on-time" }
+  | { outcome: "none" };
+
+export interface ShippedForecastExpectation {
+  /** The ship instant (ms): the release's final merge, the forecast's `deliveredAt`. */
+  shipTs: number;
+  /** The ship day as the page prints it (`MM-DD`, the UTC day). */
+  shipDay: string;
+  /** The target day as the page prints it (`MM-DD`), or null with no target declared. */
+  targetDay: string | null;
+  outcome: ShipOutcomeFixture;
+  /** The full label of the final merge step, the one standing at the ship instant. */
+  finalStepText: string;
+}
+
+/** A release that shipped three days ago, at noon UTC, on its final merge.
+ *  The burndown route knows nothing of shipping and answers its points as
+ *  recorded, a CR planned in a day after the ship among them, so a chart
+ *  that drew past the ship would draw it; the forecast route answers the real shipped shape: `status:
+ *  "shipped"`, `deliveredAt` (epoch seconds), and `outcome`/`outcomeDays`
+ *  only when a target is declared — no P50, P80 or `scheduleHealth`. The
+ *  target day is placed by `outcome` against the ship's UTC day. */
+export async function mockShippedForecast(
+  page: Page,
+  projectKey: string,
+  outcome: ShipOutcomeFixture,
+): Promise<ShippedForecastExpectation> {
+  const now = Date.now();
+  const shipDayStart = Math.floor((now - 3 * DAY_MS) / DAY_MS) * DAY_MS;
+  const shipTs = shipDayStart + 12 * 3_600_000;
+  let targetMs: number | null = null;
+  if (outcome.outcome === "ahead") targetMs = shipDayStart + outcome.days * DAY_MS + 9 * 3_600_000;
+  if (outcome.outcome === "behind") targetMs = shipDayStart - outcome.days * DAY_MS + 9 * 3_600_000;
+  // The same UTC day, a different hour: the outcome is judged by the day.
+  if (outcome.outcome === "on-time") targetMs = shipDayStart + 20 * 3_600_000;
+  const startTs = shipTs - 10 * DAY_MS;
+  const finalStep: BurndownStepFixture = { ts: shipTs, remaining: 0, event: "merged", cr: "CR-FIX-102", delta: -30 };
+  const burndown: BurndownFixture = {
+    committedPoints: 48,
+    points: [
+      { ts: startTs, remaining: 48, event: "start", cr: "CR-FIX-100", delta: 0 },
+      { ts: shipTs - 6 * DAY_MS, remaining: 30, event: "merged", cr: "CR-FIX-101", delta: -18 },
+      finalStep,
+      { ts: shipTs + DAY_MS, remaining: 5, event: "planned", cr: "CR-FIX-103", delta: 5 },
+    ],
+    unpointed: [],
+  };
+  if (targetMs !== null) {
+    burndown.target = Math.floor(targetMs / 1000);
+    burndown.ideal = [
+      { ts: startTs, remaining: 48 },
+      { ts: burndown.target * 1000, remaining: 0 },
+    ];
+  }
+  const forecast: ForecastFixture = {
+    remainingPoints: 0,
+    sampleDays: 3,
+    status: "shipped",
+    deliveredAt: Math.floor(shipTs / 1000),
+  };
+  if (outcome.outcome === "ahead" || outcome.outcome === "behind") {
+    forecast.outcome = outcome.outcome;
+    forecast.outcomeDays = outcome.days;
+  }
+  if (outcome.outcome === "on-time") {
+    forecast.outcome = "on-time";
+    forecast.outcomeDays = 0;
+  }
+  await routeAnalytics(page, projectKey, burndown, forecast);
+  return {
+    shipTs,
+    shipDay: shortDay(shipTs),
+    targetDay: targetMs === null ? null : shortDay(targetMs),
+    outcome,
+    finalStepText: stepLabelText(finalStep),
+  };
 }
 
 export interface ManyStepsFixtureResult {

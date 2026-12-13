@@ -1077,3 +1077,56 @@ describe("roadmapTableColumns — the project's tracks decide the `track` column
     expect(AppLogic.roadmapTableColumns(TWO_TRACK_ROWS)).toEqual([...BASE, "track"]);
   });
 });
+
+describe("shippedOutcomeText — how a shipped release shipped, in one line", () => {
+  /** Epoch seconds of an ISO instant, the unit a release record carries its dates in. */
+  const sec = (iso: string): number => Math.floor(Date.parse(iso) / 1000);
+  /** A day as the line shows it: `formatReleaseDate`'s answer without its year. */
+  const day = (epochSeconds: number): string => AppLogic.formatReleaseDate(epochSeconds).slice(5);
+  const SHIP = sec("2026-12-06T15:00:00.000Z");
+  const TARGET = sec("2026-12-08T00:00:00.000Z");
+
+  test("ahead of a declared target names the ship day, the whole days ahead and the target day", () => {
+    expect(AppLogic.shippedOutcomeText({ deliveredAt: SHIP, outcome: "ahead", outcomeDays: 2 }, TARGET)).toBe(
+      `shipped ${day(SHIP)} · 2 days ahead of ${day(TARGET)}`,
+    );
+  });
+
+  test("on time for a declared target names the ship day and the target day, with no day count", () => {
+    expect(AppLogic.shippedOutcomeText({ deliveredAt: SHIP, outcome: "on-time", outcomeDays: 0 }, SHIP)).toBe(
+      `shipped ${day(SHIP)} · on time for ${day(SHIP)}`,
+    );
+  });
+
+  test("behind a declared target names the ship day, the single day behind and the target day", () => {
+    const target = sec("2026-12-05T00:00:00.000Z");
+    expect(AppLogic.shippedOutcomeText({ deliveredAt: SHIP, outcome: "behind", outcomeDays: 1 }, target)).toBe(
+      `shipped ${day(SHIP)} · 1 day behind ${day(target)}`,
+    );
+  });
+
+  test("with no target declared, the line names the ship day and says no target was declared", () => {
+    expect(AppLogic.shippedOutcomeText({ deliveredAt: SHIP }, undefined)).toBe(
+      `shipped ${day(SHIP)} · no target declared`,
+    );
+    expect(AppLogic.shippedOutcomeText({ deliveredAt: SHIP }, null)).toBe(`shipped ${day(SHIP)} · no target declared`);
+  });
+
+  test("an outcome with no target day to show names the outcome alone, with no target day", () => {
+    expect(AppLogic.shippedOutcomeText({ deliveredAt: SHIP, outcome: "ahead", outcomeDays: 2 }, undefined)).toBe(
+      `shipped ${day(SHIP)} · 2 days ahead`,
+    );
+    expect(AppLogic.shippedOutcomeText({ deliveredAt: SHIP, outcome: "behind", outcomeDays: 1 }, null)).toBe(
+      `shipped ${day(SHIP)} · 1 day behind`,
+    );
+    expect(AppLogic.shippedOutcomeText({ deliveredAt: SHIP, outcome: "on-time", outcomeDays: 0 }, undefined)).toBe(
+      `shipped ${day(SHIP)} · on time`,
+    );
+  });
+
+  test("an outcome missing its day count reads as zero days", () => {
+    expect(AppLogic.shippedOutcomeText({ deliveredAt: SHIP, outcome: "behind" }, TARGET)).toBe(
+      `shipped ${day(SHIP)} · 0 days behind ${day(TARGET)}`,
+    );
+  });
+});

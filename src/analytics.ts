@@ -304,6 +304,92 @@ function planEventName(row: QueueDeclaration, release: string): string {
  */
 export function burndown(input: BurndownInput): BurndownPayload | null {
   const { release } = input;
+  const { members, standings, events } = releaseReplay(input);
+  if (members.size === 0) return null;
+
+  const filed = releaseStart(members, input.filedAt);
+  let start = filed?.ts ?? Number.POSITIVE_INFINITY;
+  let startCr: string | undefined = filed?.cr;
+  if (!Number.isFinite(start)) {
+    start = events.length > 0 && Number.isFinite(events[0]!.ts) ? events[0]!.ts : 0;
+    startCr = events[0]?.cr;
+  }
+
+  let running = 0;
+  let committed = 0;
+  const steps: BurndownStep[] = [];
+  for (const ev of events) {
+    const standing = standings.get(ev.cr)!;
+    const before = contribution(standing);
+    ev.apply(standing);
+    const delta = contribution(standing) - before;
+    running += delta;
+    if (ev.ts <= start) {
+      committed = running;
+      continue;
+    }
+    if (delta === 0) continue;
+    steps.push({
+      ts: ev.ts,
+      remaining: running,
+      event: ev.event,
+      cr: ev.cr,
+      ...(ev.verb !== undefined ? { verb: ev.verb } : {}),
+      delta,
+    });
+  }
+
+  const unpointed = input.entries
+    .filter((entry) => entry.release === release && !isDeadCr(entry) && entry.points === undefined)
+    .map((entry) => entry.cr);
+  const totalPoints = input.entries
+    .filter((entry) => entry.release === release && !isDeadCr(entry) && entry.points !== undefined)
+    .reduce((sum, entry) => sum + (entry.points ?? 0), 0);
+
+  const points: BurndownStep[] = [
+    { ts: start, remaining: committed, event: "start", cr: startCr ?? [...members][0]!, delta: 0 },
+    ...steps,
+  ];
+
+  return {
+    release,
+    committedPoints: committed,
+    totalPoints,
+    ...(input.targetAt !== undefined
+      ? {
+          target: input.targetAt,
+          ideal: [
+            { ts: start, remaining: committed },
+            { ts: input.targetAt * 1000, remaining: 0 },
+          ],
+        }
+      : {}),
+    points,
+    unpointed,
+  };
+}
+
+/** The burndown's replay of a release: every cr ever in it, each one's opening standing, and its events in time order. */
+interface ReleaseReplay {
+  members: Set<string>;
+  standings: Map<string, CrStanding>;
+  events: ReplayEvent[];
+}
+
+/**
+ * The release's replay, as `burndown` reads it: its members, each one's
+ * standing before any event, and the events (journal rows, lifecycle stamps
+ * no row recorded, merges) sorted by instant. Applying the events in order to
+ * the standings walks the release through its history.
+ */
+function releaseReplay(input: {
+  release: string;
+  entries: QueueEntry[];
+  filedAt: Map<string, number>;
+  journal: QueueDeclaration[];
+  plans: Plan[];
+}): ReleaseReplay {
+  const { release } = input;
   const entryByCr = new Map(input.entries.map((entry) => [entry.cr, entry]));
   const rowsByCr = new Map<string, QueueDeclaration[]>();
   for (const row of input.journal) {
@@ -312,14 +398,9 @@ export function burndown(input: BurndownInput): BurndownPayload | null {
     rowsByCr.set(row.cr, rows);
   }
   const members = releaseMembers(release, input.entries, input.journal);
-  if (members.size === 0) return null;
-
   const merged = mergedAtByCr(input.plans);
   const standings = new Map<string, CrStanding>();
   const events: ReplayEvent[] = [];
-  const filed = releaseStart(members, input.filedAt);
-  let start = filed?.ts ?? Number.POSITIVE_INFINITY;
-  let startCr: string | undefined = filed?.cr;
 
   for (const cr of members) {
     const entry = entryByCr.get(cr);
@@ -406,63 +487,29 @@ export function burndown(input: BurndownInput): BurndownPayload | null {
 
   // Stable: a cr's own events keep their push order at an equal instant.
   events.sort((a, b) => a.ts - b.ts);
-  if (!Number.isFinite(start)) {
-    start = events.length > 0 && Number.isFinite(events[0]!.ts) ? events[0]!.ts : 0;
-    startCr = events[0]?.cr;
-  }
+  return { members, standings, events };
+}
 
-  let running = 0;
-  let committed = 0;
-  const steps: BurndownStep[] = [];
+/**
+ * A shipped release's remaining work as of its ship instant (epoch ms): the
+ * crs that were in the release then, alive and not merged by then, replayed
+ * as `burndown` replays them. A cr planned in afterwards changes neither.
+ */
+function remainingAtShip(input: ForecastInput, shipMs: number): { remainingPoints: number; unpointed: string[] } {
+  const { members, standings, events } = releaseReplay({ ...input, journal: input.journal ?? [] });
   for (const ev of events) {
-    const standing = standings.get(ev.cr)!;
-    const before = contribution(standing);
-    ev.apply(standing);
-    const delta = contribution(standing) - before;
-    running += delta;
-    if (ev.ts <= start) {
-      committed = running;
-      continue;
-    }
-    if (delta === 0) continue;
-    steps.push({
-      ts: ev.ts,
-      remaining: running,
-      event: ev.event,
-      cr: ev.cr,
-      ...(ev.verb !== undefined ? { verb: ev.verb } : {}),
-      delta,
-    });
+    if (ev.ts > shipMs) break;
+    ev.apply(standings.get(ev.cr)!);
   }
-
-  const unpointed = input.entries
-    .filter((entry) => entry.release === release && !isDeadCr(entry) && entry.points === undefined)
-    .map((entry) => entry.cr);
-  const totalPoints = input.entries
-    .filter((entry) => entry.release === release && !isDeadCr(entry) && entry.points !== undefined)
-    .reduce((sum, entry) => sum + (entry.points ?? 0), 0);
-
-  const points: BurndownStep[] = [
-    { ts: start, remaining: committed, event: "start", cr: startCr ?? [...members][0]!, delta: 0 },
-    ...steps,
-  ];
-
-  return {
-    release,
-    committedPoints: committed,
-    totalPoints,
-    ...(input.targetAt !== undefined
-      ? {
-          target: input.targetAt,
-          ideal: [
-            { ts: start, remaining: committed },
-            { ts: input.targetAt * 1000, remaining: 0 },
-          ],
-        }
-      : {}),
-    points,
-    unpointed,
-  };
+  let remainingPoints = 0;
+  const unpointed: string[] = [];
+  for (const cr of members) {
+    const standing = standings.get(cr)!;
+    if (!standing.inRelease || !standing.alive || standing.merged) continue;
+    if (standing.points === undefined) unpointed.push(cr);
+    else remainingPoints += standing.points;
+  }
+  return { remainingPoints, unpointed };
 }
 
 // ── §S4 — forecast ────────────────────────────────────────────────────────
@@ -494,10 +541,15 @@ export interface ForecastInput {
   now: number;
   /** The release's declared target (CR-CRU-091), epoch SECONDS. */
   targetAt?: number;
+  /** The release's ship date, epoch SECONDS: the earliest `deliveredAt` among its delivered records. Absent while unshipped. */
+  deliveredAt?: number;
   random: () => number;
 }
 
 export type ScheduleHealth = "ahead" | "at-risk" | "behind";
+
+/** How a shipped release met its declared target, by UTC calendar day. */
+type ShipOutcome = "ahead" | "on-time" | "behind";
 
 export interface ForecastPayload {
   release: string;
@@ -507,9 +559,15 @@ export interface ForecastPayload {
   scheduleHealth?: ScheduleHealth;
   /** How many days of the release's history the forecast rests on. */
   sampleDays: number;
-  status: "ok" | "insufficient_history" | "unpointed";
+  status: "ok" | "insufficient_history" | "unpointed" | "shipped";
   /** The release's live, unmerged crs that carry no points. Absent when none. */
   unpointed?: string[];
+  /** A shipped release's ship date, epoch SECONDS. */
+  deliveredAt?: number;
+  /** A shipped release's outcome against its declared target. Absent with no target. */
+  outcome?: ShipOutcome;
+  /** Whole UTC calendar days between the ship day and the target day; never negative, 0 for `on-time`. */
+  outcomeDays?: number;
 }
 
 /** Nearest-rank percentile of an ascending array. */
@@ -529,8 +587,16 @@ function percentile(sorted: number[], p: number): number {
  * `unpointed`, naming them (`unpointed` is carried whenever such a cr
  * exists, so the band can say why). `scheduleHealth` only against a
  * declared target (DN §8).
+ *
+ * A SHIPPED release (`deliveredAt` given) is not simulated: it answers
+ * `shipped` with its ship date and, against a declared target, its outcome
+ * by UTC calendar day — no band and no schedule health. Its history, its
+ * remaining points and its unpointed crs are read as of the ship instant (the
+ * crs in the release then, by the burndown's replay), so the answer never
+ * changes with the read day or with a cr planned in after the ship.
  */
 export function forecast(input: ForecastInput): ForecastPayload {
+  const asOf = input.deliveredAt !== undefined ? input.deliveredAt * 1000 : input.now;
   const merged = mergedAtByCr(input.plans);
   const members = releaseMembers(input.release, input.entries, input.journal ?? []);
   const { days, pointedMerges } = releaseDays(
@@ -539,20 +605,25 @@ export function forecast(input: ForecastInput): ForecastPayload {
     input.entries,
     input.plans,
     input.filedAt,
-    input.now,
+    asOf,
   );
   const history = days.map((day) => day.points);
-  const remaining = input.entries.filter(
-    (entry) => entry.release === input.release && !isDeadCr(entry) && !merged.has(entry.cr),
-  );
-  const unpointed = remaining.filter((entry) => entry.points === undefined).map((entry) => entry.cr);
-  const remainingPoints = remaining.reduce((sum, entry) => sum + (entry.points ?? 0), 0);
+  const { remainingPoints, unpointed } =
+    input.deliveredAt !== undefined ? remainingAtShip(input, asOf) : remainingNow(input, merged);
   const base = {
     release: input.release,
     remainingPoints,
     sampleDays: history.length,
     ...(unpointed.length > 0 ? { unpointed } : {}),
   };
+  if (input.deliveredAt !== undefined) {
+    return {
+      ...base,
+      status: "shipped",
+      deliveredAt: input.deliveredAt,
+      ...shipOutcome(input.deliveredAt, input.targetAt),
+    };
+  }
   if (pointedMerges === 0) return { ...base, status: "insufficient_history" };
   if (unpointed.length > 0) return { ...base, status: "unpointed" };
 
@@ -582,6 +653,34 @@ export function forecast(input: ForecastInput): ForecastPayload {
     ...(scheduleHealth !== undefined ? { scheduleHealth } : {}),
     status: "ok",
   };
+}
+
+/** An unshipped release's remaining work: its present live crs not yet merged. */
+function remainingNow(
+  input: ForecastInput,
+  merged: Map<string, number>,
+): { remainingPoints: number; unpointed: string[] } {
+  const remaining = input.entries.filter(
+    (entry) => entry.release === input.release && !isDeadCr(entry) && !merged.has(entry.cr),
+  );
+  return {
+    remainingPoints: remaining.reduce((sum, entry) => sum + (entry.points ?? 0), 0),
+    unpointed: remaining.filter((entry) => entry.points === undefined).map((entry) => entry.cr),
+  };
+}
+
+/**
+ * The outcome of a ship against its declared target, both epoch SECONDS: the
+ * UTC calendar day of the ship compared with the target's. Empty with no target.
+ */
+function shipOutcome(
+  deliveredAt: number,
+  targetAt: number | undefined,
+): { outcome?: ShipOutcome; outcomeDays?: number } {
+  if (targetAt === undefined) return {};
+  const days = Math.round((dayStart(targetAt * 1000) - dayStart(deliveredAt * 1000)) / DAY_MS);
+  const outcome: ShipOutcome = days > 0 ? "ahead" : days < 0 ? "behind" : "on-time";
+  return { outcome, outcomeDays: Math.abs(days) };
 }
 
 // ── §S3/AC12 — recorded plan changes and aborts, per release, by cause ──
