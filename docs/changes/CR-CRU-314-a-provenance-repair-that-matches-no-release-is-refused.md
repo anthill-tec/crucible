@@ -1,0 +1,57 @@
+# CR-CRU-314 — a provenance repair that matches no release is refused
+
+**Status:** FILED 2026-12-13 · on the user's ruling (2026-12-13) answering Model B's report in Sandesh #1855
+**Type:** patch
+**Priority:** high
+**Depends on:** none
+**Release:** 1.0.0
+**Design reference:** CR-CRU-081 §S3 (the repair path); CR-CRU-130 §S2 (one record per release)
+
+## Context
+
+`milestone --type release --repair-provenance` corrects a release the board already holds. The store
+(`recordMilestoneEvent`, `src/store.ts`) finds that release only by an exact match of the posted `commit`.
+
+Measured on Model B's production board, 2026-12-13, Crucible 0.5.0:
+
+- A repair for `1.0.0` posted with no `--commit` matched nothing.
+- It then went through as an ordinary release post, and inserted a SECOND `1.0.0` record with the CRs, no commit and
+  no packages.
+- The original record (commit, packages, target) stayed beside it.
+- The Roadmap drew two `1.0.0` diamonds, and `history` lost the release's target.
+
+The verb's help says the repair re-derives an already-recorded release's provenance, and that "the release's version,
+commit and row are never touched". The behaviour contradicts the help.
+
+## Scope
+
+- **§S1 — no match, no write.** A post carrying `repairProvenance` for a release label that matches no held release
+  is refused, and nothing is written. This covers a post with no commit and a post whose commit matches none of the
+  label's records. The board answers not ok, with:
+  - the label;
+  - the commits it holds for that label;
+  - the command form that names one, `--commit <sha>`.
+- **§S2 — the client says the same.** Every client's `milestone --repair-provenance` reports that refusal in its
+  envelope (`ok: false`, the board's error and help) and exits non-zero.
+- **§S3 — no commit given.** When a label holds exactly one delivered release and the repair names no commit, the
+  repair is refused, never guessed. The refusal names that release's commit so the caller can re-run with it.
+- **§S4 — docs.** The `--repair-provenance` help and the RUNBOOK state that a repair names the release's commit, and
+  that a repair matching none is refused.
+
+## Acceptance criteria
+
+- **AC1:** a repair with no `--commit` for a label the board holds is refused. It writes nothing, and its help names
+  the held commit.
+- **AC2:** a repair whose `--commit` matches none of the label's records is refused, and nothing is written.
+- **AC3:** a repair whose `--commit` matches a held record corrects that record exactly as today.
+- **AC4:** an ordinary (non-repair) release post behaves exactly as today.
+- **AC5:** the help and the RUNBOOK say what §S4 says.
+
+## Non-goals
+
+- Removing records already duplicated (CR-CRU-316).
+- Changing what a matched repair writes.
+
+## Estimated size
+
+2 points.
