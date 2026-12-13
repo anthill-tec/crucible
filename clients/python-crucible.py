@@ -2075,15 +2075,17 @@ def _add_python_arg(p):
     )
 
 
-def _add_runner_arg(p):
+def _add_runner_arg(p, rule=""):
     """`--runner` on a RUNNING verb only: a free string the client validates,
-    so a bad value is refused in an envelope rather than by argparse."""
+    so a bad value is refused in an envelope rather than by argparse. `rule`,
+    when given, is a sentence appended to the help."""
     p.add_argument(
         _RUNNER_FLAG,
         help=f"Runner for this call: {_UNITTEST} or {_PYTEST}. Overrides the "
              f"project's `[{_PYTHON_TABLE}] {_RUNNER_FIELD}` declaration in its own "
              f"crucible.toml; with neither, the runner is {_UNITTEST} (the default). "
-             f"With {_PYTEST} the interpreter must be able to import pytest.")
+             f"With {_PYTEST} the interpreter must be able to import pytest."
+             + (f" {rule}" if rule else ""))
 
 
 # Under pytest the project's own pytest configuration chooses what is
@@ -2094,6 +2096,12 @@ _PYTEST_DISCOVERY_RULE = (
 
 _PATTERN_HELP = (f"Discovery filename pattern ({_UNITTEST} default: "
                  f"{_UNITTEST_PATTERN}). {_PYTEST_DISCOVERY_RULE}")
+
+# A declared tier verb's `--runner` and `--pattern` apply to a stated
+# `--start-dir` alone; without one the tier's entries carry their own.
+_TIER_VERB_START_DIR_RULE = (
+    "Applies only with --start-dir: without it the tier's "
+    "[targets] entries decide.")
 
 
 def _add_discover_args(p):
@@ -2169,10 +2177,11 @@ def _add_declared_tier_args(p):
                         "[targets] entries, each under its own framework, "
                         "start_dir and pattern, and refuses when the project "
                         "declares none. --runner and --pattern need it.")
-    p.add_argument("--pattern", help=_PATTERN_HELP)
+    p.add_argument("--pattern",
+                   help=f"{_PATTERN_HELP} {_TIER_VERB_START_DIR_RULE}")
     p.add_argument("--reports", help=_REPORTS_HELP)
     _add_python_arg(p)
-    _add_runner_arg(p)
+    _add_runner_arg(p, _TIER_VERB_START_DIR_RULE)
     _add_log_arg(p)
     _add_gate_cycle_arg(p)
     _add_run_release_arg(p)
