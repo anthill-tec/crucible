@@ -1,6 +1,6 @@
 # CR-CRU-300 — the declaration schema names bun's stream codec
 
-**Status:** FILED 2026-12-09 · on the user's ruling (2026-12-09) answering Model B's Sandesh #1846
+**Status:** COMPLETED 2026-12-13 · filed 2026-12-09 · on the user's ruling (2026-12-09) answering Model B's Sandesh #1846
 **Type:** patch
 **Priority:** normal
 **Depends on:** none
@@ -50,3 +50,23 @@ The codec stays open by design: a bun script may stream any codec the board list
 ## Estimated size
 
 2 points.
+
+## Close-out (2026-12-13)
+
+Plan 313.
+
+- **Gap analysis** (orchestrator, `test-reports/work/reports/cr300-gap-report.md`): clean, no ruling needed.
+  - O1: a blank codec stays refused.
+  - O2: the default is read from the schema.
+  - The manifest's version already follows the schema file.
+- **Cycle 1186, RED/GREEN:**
+  - RED `1f5648a9`. It migrated the old no-codec refusal test to the blank-codec case.
+  - GREEN `505a90b7`: schema version 14, and bun's client reads the default from the schema, with a fallback. The
+    CHANGELOG is `252566a9`.
+- **Cycle 1187, VERIFY:** APPROVE, with one SHOULD FIX item and three notes.
+- **Cycle 1188, FIX:** S1, N1 and N2 were fixed (`e0d5bbfc`, `1df5ecbc`):
+  - the schema read and its fallback are tested;
+  - a null codec is refused like a blank one;
+  - a defaulted codec the board does not list is named as the schema's default.
+- **The full pre-merge gate** passed 16,935/0 in 32m04s.
+
