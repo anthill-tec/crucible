@@ -658,6 +658,12 @@ class AUnitVerbWithNothingDeclaredIsRefusedTest(_PythonTierCase):
 
     def test_another_tiers_entry_does_not_declare_the_unit_tier(self):
         self.assertUndeclared(self.other_tier)
+        runs_line = next(
+            (str(line) for line in self.envelope(self.other_tier).get("help") or []
+             if str(line).startswith("tier verbs this client runs today:")), "")
+        runnable = runs_line.partition(":")[2].replace(",", " ").split()
+        self.assertEqual(sorted(runnable), ["integration", "regression"],
+                         f"the declared tier runs; {_transcript(self.other_tier)}")
 
 
 if __name__ == "__main__":
