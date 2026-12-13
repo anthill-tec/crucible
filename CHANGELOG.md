@@ -19,6 +19,13 @@ Releases before 0.3.0 are described only on GitHub Releases.
   `docker-up`, each declared suite, a suite dispatched to another client included, or the whole-suite regression.
   Each stage's output is headed by a line naming the stage, and a gate that stops at a stage leaves its log up to
   and including that stage. Without `--log`, a gate runs as before.
+- **A python tier verb runs the suites its `[targets]` entries declare** (CR-CRU-299). With no `--start-dir`,
+  `unit`, `module`, `integration`, `e2e` and `bdd` run their tier's `[targets."<tier>"]` entries, each under its
+  own framework, start dir and pattern, filed under the verb's tier, with no coverage. They used to refuse with
+  `tier-run-undeclared` even when the project declared the tier. Several labelled entries run in key order and
+  answer in one envelope with a `suites` row per entry, in the gate's row shape; it is not ok when any entry fails.
+  An entry at fault gets the gate's own refusal. A stated `--start-dir` still wins, and `--runner` or `--pattern`
+  without it is a usage error. With nothing declared, the refusal's help names both the entry and the flags.
 
 ## [0.5.0] - 2026-12-06
 
