@@ -12,6 +12,15 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Fixed
 
+- **The forecast of a shipped release answers how it shipped** (CR-CRU-301). `GET …/analytics/forecast` used to
+  simulate a shipped release from the moment it was read, so a release with nothing left forecast "today" on every
+  read. A release the board records as shipped now answers `status: "shipped"` with `deliveredAt`, its ship date in
+  epoch seconds: the earliest `deliveredAt` among the label's delivered records. Against a declared target it adds
+  `outcome` (`ahead`, `on-time` or `behind`) and `outcomeDays`, by UTC calendar day: whole days, never negative, `0`
+  for `on-time`. It carries no `p50Ts`, `p80Ts` or `scheduleHealth`, and it reads the same on any later day. An
+  unshipped release forecasts as before. The release's target is now read from the first record for the label that
+  carries one, so a duplicate record without a target no longer hides it, from the forecast or from the burndown's
+  target line.
 - **The declaration schema names bun's default stream codec** (CR-CRU-300). Schema version 14 gives bun's
   `stream.codec` the default `crucible-events`, the codec the shipped Vitest and Playwright reporters write, and no
   longer requires it. It is still any codec the board lists under `codecs.stream`. `bun-crucible.py` reads a
