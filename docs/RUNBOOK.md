@@ -570,10 +570,10 @@ entries. With no `--start-dir`, a tier verb runs its own tier's entries:
 - Each entry runs under its own framework, start dir and pattern, and is filed
   under the verb's tier. No coverage is measured.
 - One entry answers in the single-run envelope.
-- Several entries (`unit/fast`, `unit/slow`) run one by one, in key order. They
-  answer in one envelope with a `suites` row per entry, in the gate's row
-  shape. The envelope is not ok, and the exit is non-zero, when any entry
-  fails.
+- Several entries (`unit/fast`, `unit/slow`) run one by one, in the order
+  `crucible.toml` declares them. They answer in one envelope with a `suites`
+  row per entry, in the gate's row shape. The envelope is not ok, and the exit
+  is non-zero, when any entry fails.
 - An entry at fault gets the gate's own refusal, before anything runs.
 - With no entry for the tier, the verb refuses with `tier-run-undeclared`.
 
