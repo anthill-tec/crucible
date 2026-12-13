@@ -2251,10 +2251,13 @@ def _refuse_entry_overrides(sub, args):
                                       ("--pattern", "pattern"))
               if getattr(args, dest, None) is not None]
     if stated:
+        needs = "needs" if len(stated) == 1 else "need"
         sub.choices[args.cmd].error(
-            f"{' and '.join(stated)} needs --start-dir: without it `{args.cmd}` "
-            f"runs the project's [{_TARGETS_TABLE}.\"{args.cmd}\"] entries, "
-            f"each under its own {_FRAMEWORK_FIELD} and {_PATTERN_FIELD}")
+            f"{' and '.join(stated)} {needs} --start-dir: without it "
+            f"`{args.cmd}` runs only the project's "
+            f"[{_TARGETS_TABLE}.\"{args.cmd}\"] entries, each under its own "
+            f"{_FRAMEWORK_FIELD} and {_PATTERN_FIELD}, and is refused when the "
+            f"project declares none")
 
 
 # ── the declared suites: python's own `[targets]` entries ──────────────────
