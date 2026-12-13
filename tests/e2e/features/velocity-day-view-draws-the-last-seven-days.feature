@@ -19,3 +19,12 @@ Feature: the Velocity card's day view draws the last seven days of a long releas
     Then the Velocity card's day view draws exactly 7 bars
     And the drawn day bars are the last 7 days of the release, in order
     And each drawn day bar has a rendered width greater than zero
+
+  Scenario: a release whose rate is above every drawn day draws its dashed line wholly inside the bars' box
+    Given a project named "Rate Above Days Velocity Project" is registered
+    And a CR queue registering cr "RATE-ABOVE-001" titled "rate above days velocity fixture" in wave "1" is posted for that project
+    And velocity reads for that project are mocked with a 30-day release whose rate is above each of its last seven days
+    When I open the workspace for that project
+    Then the Velocity card's day view draws exactly 7 bars
+    And the dashed line's rendered top edge is at or below the top edge of the day bars
+    And the dashed line sits at the release's rate on the bars' scale, within 1 px

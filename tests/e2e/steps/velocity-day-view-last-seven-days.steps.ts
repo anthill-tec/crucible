@@ -62,6 +62,23 @@ Step(
   },
 );
 
+Step(
+  "velocity reads for that project are mocked with a {int}-day release whose rate is above each of its last seven days",
+  async ({ page, world }, length: number) => {
+    // Busy early days and quiet last days: the release's rate (its points
+    // since it started ÷ its days) is above every day the view draws.
+    const days = daysEndingToday(length).map((d, i) => ({
+      day: d.day,
+      points: i < length - 7 ? 20 : i % 3,
+    }));
+    const rate = days.reduce((sum, d) => sum + d.points, 0) / days.length;
+    const drawnMax = Math.max(...days.slice(-7).map((d) => d.points));
+    expect(rate, "the fixture's rate is not above every drawn day").toBeGreaterThan(drawnMax);
+    world.velocityDays = days;
+    await routeVelocity(page, world.projectKey as string, days);
+  },
+);
+
 /** The day view's bars container, on screen in the Velocity card. */
 async function dayBarsContainer(page: Page): Promise<Locator> {
   const container = page.getByTestId("project-velocity").getByTestId("velocity-bars");
@@ -93,4 +110,36 @@ Step("each drawn day bar has a rendered width greater than zero", async ({ page 
   expect(widths.length, "the day view draws no bars").toBeGreaterThan(0);
   const zeroWidth = widths.filter((w) => !(w > 0)).length;
   expect(zeroWidth, `${zeroWidth} of ${widths.length} bars drawn with no width`).toBe(0);
+});
+
+/** The rendered boxes of the day view's bars container and of its one dashed line. */
+async function dashedLineAndBox(page: Page): Promise<{ line: DOMRect; box: DOMRect }> {
+  const container = await dayBarsContainer(page);
+  const line = container.locator(".app-velocity-mean");
+  await expect(line, "the day view draws no single dashed line").toHaveCount(1);
+  const [lineRect, boxRect] = await Promise.all([
+    line.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+    container.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+  ]);
+  return { line: lineRect, box: boxRect };
+}
+
+Step("the dashed line's rendered top edge is at or below the top edge of the day bars", async ({ page }) => {
+  const { line, box } = await dashedLineAndBox(page);
+  expect(
+    line.top,
+    `the dashed line's top edge (${line.top} px) is above the bars' box (${box.top} px)`,
+  ).toBeGreaterThanOrEqual(box.top);
+});
+
+Step("the dashed line sits at the release's rate on the bars' scale, within 1 px", async ({ page, world }) => {
+  const { line, box } = await dashedLineAndBox(page);
+  const days = world.velocityDays as VelocityDay[];
+  const rate = days.reduce((sum, d) => sum + d.points, 0) / days.length;
+  const top = Math.max(1, rate, ...days.slice(-7).map((d) => d.points));
+  const rateY = box.bottom - (rate / top) * box.height;
+  expect(
+    Math.abs(line.top - rateY),
+    `the dashed line's top edge (${line.top} px) is not at the rate's height (${rateY} px)`,
+  ).toBeLessThanOrEqual(1);
 });
