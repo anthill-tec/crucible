@@ -701,6 +701,12 @@ STREAM_FILE = "crucible-events.ndjson"
 STREAM_VAR = "CRUCIBLE_STREAM"
 REPORTERS_VAR = "CRUCIBLE_REPORTERS"
 STREAM_PATH_DECLARATION = f"{REPORT_MECHANISM_ENV_PREFIX}{STREAM_VAR}"
+# The codec a `stream` entry that names none carries: the declaration
+# schema's own default for bun's `stream.codec`, read from the schema the
+# install ships beside this client. Where that copy cannot be read, the
+# codec the shipped reporters write.
+DECLARATION_SCHEMA_FILE = "crucible-declaration.schema.json"
+REPORTERS_STREAM_CODEC = "crucible-events"
 # The report a stream target's Playwright config still writes beside the
 # stream (its `junit` reporter), named to the runner in the variable
 # Playwright reads, and placed in the run's reports dir so the run writes
@@ -708,6 +714,25 @@ STREAM_PATH_DECLARATION = f"{REPORT_MECHANISM_ENV_PREFIX}{STREAM_VAR}"
 STREAM_KEPT_REPORTS = (
     ("PLAYWRIGHT_JUNIT_OUTPUT_NAME", "playwright-junit.xml"),
 )
+
+
+def _default_stream_codec():
+    """The codec a `stream` entry naming no `codec` streams as: the default
+    the shipped declaration schema gives bun's `stream.codec`, or, when that
+    schema is missing, unreadable or gives no codec, the codec the shipped
+    reporters write (`REPORTERS_STREAM_CODEC`)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        DECLARATION_SCHEMA_FILE)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            schema = json.load(handle)
+        default = (schema["stacks"]["bun"]["entry"]["fields"]["stream"]
+                   ["fields"]["codec"]["default"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return REPORTERS_STREAM_CODEC
+    if isinstance(default, str) and default.strip():
+        return default.strip()
+    return REPORTERS_STREAM_CODEC
 
 
 def _reporters_dir():
@@ -792,7 +817,9 @@ def _read_target_entry(key, entry):
         path = stream.get("path") if isinstance(stream, dict) else None
         if not isinstance(stream, dict):
             return None, f"{key} `stream` must be an object of {{codec, path}}"
-        if not isinstance(codec, str) or not codec.strip():
+        if codec is None:
+            codec = _default_stream_codec()
+        elif not isinstance(codec, str) or not codec.strip():
             return None, f"{key} `stream` names no `codec`"
         if path != STREAM_PATH_DECLARATION:
             return None, (f"{key} `stream` `path` must be "
