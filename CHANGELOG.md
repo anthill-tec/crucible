@@ -12,6 +12,14 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Fixed
 
+- **The velocity day view draws the last seven days** (CR-CRU-302). The Project band's Velocity card drew one day
+  bar per day since the release started, so a release past about 75 days left its bars no width and the day view
+  showed only the dashed line. It now draws the last seven days, today included, or every day of a younger release.
+  The bars' scale is the greater of 1, the release's rate and the drawn days' points, so the dashed line, still the
+  release's rate since it started, always sits within the chart. The meta line names the drawn span
+  (`last 7 days · 12/03 … 12/09 · dashed = the release's rate · today counts`) and the bars' accessible label says
+  `… merged per day over the last 7 days`. The figure, the covers line, the week view, the phone foot strip, the
+  release band and the forecast read as before.
 - **The forecast of a shipped release answers how it shipped** (CR-CRU-301). `GET …/analytics/forecast` used to
   simulate a shipped release from the moment it was read, so a release with nothing left forecast "today" on every
   read. A release the board records as shipped now answers `status: "shipped"` with `deliveredAt`, its ship date in
