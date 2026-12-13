@@ -13,8 +13,12 @@ What is pinned:
   framework the schema allows, is read with no refusal, and its stream's codec
   is the schema's default;
 - a stated codec stays the entry's codec, never replaced by the default;
-- a stated but blank codec (`""` or spaces) is still refused: only an absent
-  codec takes the default.
+- a stated but blank codec (`""` or spaces), or an explicit `null`, is still
+  refused: only an absent codec takes the default;
+- the default is read from the schema beside the client: a copy of the client
+  laid out beside a schema giving another default applies that one, and a copy
+  whose schema is missing, unparseable or gives no default still applies the
+  shipped schema's default.
 
 The default is read from the shipped schema in every test; no codec name is
 kept here. The proof that the default is the codec the shipped reporters write
@@ -26,13 +30,28 @@ Invocation:
         --tests tests.client.unit.test_a_bun_stream_entry_with_no_codec_takes_the_schemas_default
 """
 
+import copy
+import importlib.util
+import itertools
+import json
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
 
-from tests.client.declaration_schema_harness import client, load_schema
+from tests.client import client_script
+from tests.client.declaration_schema_harness import SCHEMA_PATH, client, load_schema
 
 ENTRY_KEY = "crucible.targets.test:e2e"
 STREAM_PATH = "env:CRUCIBLE_STREAM"
 STATED_CODEC = "a-stated-stream-codec"
+SCRATCH_DEFAULT = "a-scratch-schemas-default-codec"
+BUN_CLIENT = "bun-crucible.py"
+# The core the client loads by path from its own directory, and the package
+# data it reads beside itself.
+CORE_FILES = "_crucible_*.py"
+CORE_DATA = ("toon.py", "crucible.toml")
+_COPIES = itertools.count()
 
 
 def bun_entry_desc(schema):
@@ -122,6 +141,70 @@ class AStatedBlankCodecIsStillRefusedTest(_SchemaDefaultCase):
                 self.assertIsInstance(refusal, str)
                 self.assertIn(ENTRY_KEY, refusal)
                 self.assertIn("codec", refusal)
+
+    def test_an_explicit_null_codec_is_refused_naming_the_codec(self):
+        entry = {"framework": "vitest", "stream": {"codec": None, "path": STREAM_PATH}}
+        target, refusal = self.read(entry)
+        self.assertIsNone(target, f"a null codec never takes the default; entry={entry!r}")
+        self.assertIsInstance(refusal, str)
+        self.assertIn(ENTRY_KEY, refusal)
+        self.assertIn("codec", refusal)
+
+
+class TheDefaultIsReadFromTheSchemaBesideTheClientTest(_SchemaDefaultCase):
+    """A copy of the client, laid out as an install's `clients/` in a scratch
+    directory, reads the schema that sits beside it."""
+
+    def copied_client(self, schema_text=None):
+        """The bun client and the core it loads beside itself, copied from the
+        suite's test install into `<scratch>/clients/`, beside a schema
+        holding `schema_text` (none when None); the client loaded in process."""
+        scratch = Path(tempfile.mkdtemp(prefix="bun-codec-default-"))
+        self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
+        clients = scratch / "clients"
+        clients.mkdir()
+        installed = client_script(BUN_CLIENT).parent
+        for source in [installed / BUN_CLIENT, *sorted(installed.glob(CORE_FILES)),
+                       *(installed / name for name in CORE_DATA)]:
+            if source.is_file():
+                shutil.copyfile(source, clients / source.name)
+        if schema_text is not None:
+            (clients / SCHEMA_PATH.name).write_text(schema_text, encoding="utf-8")
+        spec = importlib.util.spec_from_file_location(
+            f"bun_codec_default_copy_{next(_COPIES)}", str(clients / BUN_CLIENT))
+        assert spec is not None and spec.loader is not None, clients
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def schema_with_codec(self, change):
+        """The shipped schema, its bun `stream.codec` descriptor changed by
+        `change`, as JSON text."""
+        schema = copy.deepcopy(self.schema)
+        change(stream_codec_desc(schema))
+        return json.dumps(schema)
+
+    def applied_default(self, module):
+        entry = {"framework": "vitest", "stream": {"path": STREAM_PATH}}
+        target, refusal = module._read_target_entry(ENTRY_KEY, entry)
+        self.assertIsNone(refusal, f"entry={entry!r}")
+        return target["stream"]["codec"]
+
+    def test_a_schema_giving_another_default_is_the_default_applied(self):
+        self.assertNotEqual(SCRATCH_DEFAULT, self.schema_default())
+        text = self.schema_with_codec(lambda desc: desc.update(default=SCRATCH_DEFAULT))
+        self.assertEqual(self.applied_default(self.copied_client(text)), SCRATCH_DEFAULT)
+
+    def test_a_schema_that_cannot_give_a_default_falls_back_to_the_shipped_default(self):
+        shipped = self.schema_default()
+        unreadable = {
+            "missing": None,
+            "unparseable": "{\"stacks\": ",
+            "without a default": self.schema_with_codec(lambda desc: desc.pop("default")),
+        }
+        for case, text in unreadable.items():
+            with self.subTest(schema=case):
+                self.assertEqual(self.applied_default(self.copied_client(text)), shipped)
 
 
 if __name__ == "__main__":
