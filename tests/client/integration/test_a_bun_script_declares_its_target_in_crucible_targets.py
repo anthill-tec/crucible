@@ -11,8 +11,8 @@ What is pinned:
   the runner is spawned, in ONE `ok: false` envelope naming the script's key
   and `crucible.targets`: an entry that is not an object or has no
   `framework`; a framework outside `bun-test`, `vitest`, `playwright` and
-  `playwright-bdd`; both `stream` and `junit`, or neither; a `stream` with no
-  `codec`, no `path`, or a `path` other than `env:CRUCIBLE_STREAM`; a `junit`
+  `playwright-bdd`; both `stream` and `junit`, or neither; a `stream` with a
+  blank `codec`, no `path`, or a `path` other than `env:CRUCIBLE_STREAM`; a `junit`
   that is neither `flag` nor `env:<VAR>`; a `console` on a `stream` entry; a
   `console: bun-console` on a framework other than `bun-test`; a `coverage` the
   target cannot produce (only `lcov`, on a `junit: flag` `bun-test` target);
@@ -119,8 +119,10 @@ class EveryTableRefusalComesBeforeAnythingIsPostedTest(TargetsCase):
                      "stream": {"codec": STREAM_CODEC, "path": "env:OTHER_STREAM"}},
                     "path")
 
-    def test_a_stream_with_no_codec_is_refused(self):
-        self.refuse({"framework": "vitest", "stream": {"path": STREAM_PATH_DECLARATION}},
+    def test_a_stream_with_a_blank_codec_is_refused(self):
+        # An absent codec takes the schema's default; a stated blank one is no codec.
+        self.refuse({"framework": "vitest",
+                     "stream": {"codec": "", "path": STREAM_PATH_DECLARATION}},
                     "codec")
 
     def test_a_stream_with_no_path_is_refused(self):
