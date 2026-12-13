@@ -6,8 +6,9 @@
     -- and files it as tier `unit`, measuring no coverage.
   * **Labelled entries:** with `unit/fast` and `unit/slow`, `unit` runs each
     as its own run, in key order, and answers in ONE envelope with a
-    `suites[]` row per entry (its `key`, its counts, its `ok`). The envelope
-    is not ok when one entry fails. Another tier's entry is not run.
+    `suites[]` row per entry, in the shape of the gate's composed envelope's
+    rows: its `suite`, its `passed` and `failed` counts, its `outcome`. The
+    envelope is not ok when one entry fails. Another tier's entry is not run.
   * **The invocation still wins:** `unit --start-dir <dir>` runs `<dir>`,
     whether or not an entry is declared; `--runner` or `--pattern` without
     `--start-dir` is a usage error naming `--start-dir`, and nothing runs.
@@ -333,10 +334,11 @@ def _runs_filed(board, drive):
     return runs
 
 
-def _row_counts(row):
-    """A `suites[]` row's `(passed, failed)`: its own, or its `run` block's."""
-    counts = row.get("run") if isinstance(row.get("run"), dict) else row
-    return (counts.get("passed"), counts.get("failed"))
+def _row(row):
+    """A `suites[]` row as `pre-merge-gate`'s composed envelope shapes it:
+    `(suite, (passed, failed), outcome)`."""
+    return (row.get("suite"), (row.get("passed"), row.get("failed")),
+            row.get("outcome"))
 
 
 class _PythonTierCase(unittest.TestCase):
@@ -476,8 +478,8 @@ class AUnitVerbRunsEachLabelledEntryTest(_PythonTierCase):
         self.assertIsInstance(rows, list, _transcript(self.drive))
         rows = [row for row in rows or [] if isinstance(row, dict)]
         self.assertEqual(
-            [(row.get("key"), _row_counts(row), row.get("ok")) for row in rows],
-            [(FAST, (2, 0), True), (SLOW, (1, 1), False)],
+            [_row(row) for row in rows],
+            [(FAST, (2, 0), "pass"), (SLOW, (1, 1), "fail")],
             f"rows={rows!r}; {_transcript(self.drive)}")
 
     def test_the_envelope_is_not_ok_and_exits_non_zero_when_one_entry_fails(self):
@@ -505,8 +507,8 @@ class AUnitVerbWhoseLabelledEntriesAllPassTest(_PythonTierCase):
         self.assertEqual((envelope.get("ok"), self.drive["result"].returncode),
                          (True, 0), _transcript(self.drive))
         rows = [row for row in envelope.get("suites") or [] if isinstance(row, dict)]
-        self.assertEqual([(row.get("key"), row.get("ok")) for row in rows],
-                         [(FAST, True), (SLOW, True)], f"rows={rows!r}")
+        self.assertEqual([(suite, outcome) for suite, _, outcome in map(_row, rows)],
+                         [(FAST, "pass"), (SLOW, "pass")], f"rows={rows!r}")
 
     def test_another_tiers_entry_is_not_run(self):
         ran = self.drive["ran"]
