@@ -15,8 +15,9 @@ Releases before 0.3.0 are described only on GitHub Releases.
 - **The declaration schema names bun's default stream codec** (CR-CRU-300). Schema version 14 gives bun's
   `stream.codec` the default `crucible-events`, the codec the shipped Vitest and Playwright reporters write, and no
   longer requires it. It is still any codec the board lists under `codecs.stream`. `bun-crucible.py` reads a
-  `crucible.targets` `stream` entry that names no `codec` as that default, taken from the schema it ships beside.
-  A stated codec is checked against the board as before, and a blank one is still refused. The clients manifest's
+  `crucible.targets` `stream` entry that has no `codec` key as that default, taken from the schema it ships beside;
+  a board that does not list it refuses the entry as taking the schema's default. A stated codec is checked against
+  the board as before, and a blank or `null` one is still refused. The clients manifest's
   `declaration_schema.version` moves to 14 with the schema.
 - **Each client's `regression` and `pre-merge-gate` keep a full log.** rust `regression`, and the rust, Maven and
   arduino `pre-merge-gate`, now take `--log`, so every client's `test`, `regression` and `pre-merge-gate` accept it.
