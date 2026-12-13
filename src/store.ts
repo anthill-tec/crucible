@@ -633,6 +633,27 @@ export class QueueWaveOverflowError extends Error {
 }
 
 /**
+ * A provenance repair that matched no delivered record of its label: the
+ * repair names the release it corrects by that release's exact commit, and one
+ * that names none of them — or no commit at all — is a correction of nothing.
+ * `recordMilestoneEvent` throws it BEFORE anything is written, so it can never
+ * fall through to an ordinary insert beside the release it meant to correct.
+ * `heldCommits` are the stored commits of the label's delivered records, in
+ * record order; records storing no commit are left out.
+ */
+export class UnmatchedRepairError extends Error {
+  constructor(
+    readonly label: string,
+    readonly commit: string | undefined,
+    readonly heldCommits: string[],
+  ) {
+    const named = commit !== undefined ? `has commit ${commit}` : "has the commit it names (none was given)";
+    const holds = heldCommits.length > 0 ? `it holds ${heldCommits.join(", ")}` : "it holds no delivered release";
+    super(`release ${label} repair refused: no recorded release of ${label} ${named}; ${holds}`);
+  }
+}
+
+/**
  * CR-CRU-095 §S2 — a seq's SCALE, derived, never stored: `true` when it sits
  * inside its own wave's block (an authored or wave-block position), `false`
  * when it is a positional value from the bulk post's array index or an
@@ -5053,6 +5074,12 @@ export class Store {
         return meta.repairProvenance === true
           ? this.repairReleaseProvenance(held, meta.releasedAt, meta.crs, meta.packages)
           : { event: held, changed: false };
+      }
+      // A repair corrects a release the board holds, or nothing: matching no
+      // delivered record of its label, it is refused here, never recorded.
+      if (meta.repairProvenance === true) {
+        const heldCommits = forLabel.flatMap((r) => (r.commit !== undefined ? [r.commit] : []));
+        throw new UnmatchedRepairError(meta.label, meta.commit, heldCommits);
       }
     }
     // CR-CRU-080 §S4 — provenance belongs to a release and nothing else, and

@@ -2379,10 +2379,14 @@ def main():
     # rewrite release history by accident.
     ms.add_argument("--repair-provenance", dest="repair_provenance",
                     action="store_true",
-                    help="RE-DERIVE an already-recorded release's provenance "
-                         "from this post's --released-at/--crs instead of "
-                         "replaying it. Opt-in and non-default; the release's "
-                         "version, commit and row are never touched (§S3).")
+                    help="RE-DERIVE a recorded release's provenance from this "
+                         "post's --released-at/--crs instead of replaying it. "
+                         "Opt-in and non-default. The repair names the release "
+                         "it corrects by --commit <sha>, and changes only that "
+                         "record's provenance: its version, commit and row are "
+                         "kept. A repair matching no recorded release (no "
+                         "--commit, or one the label does not hold) is refused "
+                         "with nothing written.")
     ms.set_defaults(func=cmd_milestone)
 
     args = p.parse_args()

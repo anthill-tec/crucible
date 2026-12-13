@@ -430,6 +430,10 @@ export const milestoneHints = {
     "either may be left out (suites may come without scope), but neither may be null",
     "scopeSelection and wouldScope, each optional and never null: {scope: \"full\"|\"scoped\", reason: \"full-glob\"|\"unmapped\"|\"all-ignored\"|\"no-narrowable-suite\"|null, base: a non-empty string, changedPaths: a non-negative integer, suites: {<suite>: [globs]}, full: [strings], unmapped: [strings], units?: {<suite>: {<unit>: [changed paths]}}, upstream?: the shape of units, the units the build also ran because the reached ones depend on them, ranWhole?: {<suite>: a non-empty string}} — units, upstream and ranWhole are never null",
   ],
+  /** A provenance repair that matched no delivered record of its label: nothing was written. */
+  unmatchedRepair: (label: string): string[] => [
+    `milestone --type release --label ${label} --repair-provenance --commit <sha> …`,
+  ],
 };
 
 /**
