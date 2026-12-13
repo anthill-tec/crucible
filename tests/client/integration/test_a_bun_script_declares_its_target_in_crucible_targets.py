@@ -11,8 +11,8 @@ What is pinned:
   the runner is spawned, in ONE `ok: false` envelope naming the script's key
   and `crucible.targets`: an entry that is not an object or has no
   `framework`; a framework outside `bun-test`, `vitest`, `playwright` and
-  `playwright-bdd`; both `stream` and `junit`, or neither; a `stream` with no
-  `codec`, no `path`, or a `path` other than `env:CRUCIBLE_STREAM`; a `junit`
+  `playwright-bdd`; both `stream` and `junit`, or neither; a `stream` with a
+  blank `codec`, no `path`, or a `path` other than `env:CRUCIBLE_STREAM`; a `junit`
   that is neither `flag` nor `env:<VAR>`; a `console` on a `stream` entry; a
   `console: bun-console` on a framework other than `bun-test`; a `coverage` the
   target cannot produce (only `lcov`, on a `junit: flag` `bun-test` target);
@@ -22,7 +22,9 @@ What is pinned:
   `codecs.view` too: no relay and no refusal;
 - a codec the table declares that the board's health does not list
   (`codecs.stream`, `codecs.view`, `codecs.coverage`) is refused before the run
-  opens; under `--no-lifecycle` no health is read and nothing is checked;
+  opens, a stream codec taken as the schema's default being named as that
+  default, never as declared; under `--no-lifecycle` no health is read and
+  nothing is checked;
 - a `junit: env:<VAR>` target is handed its report path in that variable,
   and relays its console only when its entry declares `console: bun-console`;
 - `test` through the table entry marked `"test": true` runs through that
@@ -77,6 +79,7 @@ from tests.client.bun_targets_harness import (
     TargetsBoard,
     TargetsCase,
 )
+from tests.client.declaration_schema_harness import load_schema
 from tests.client.live_run_harness import START, STREAM_CODEC
 
 UNIT = "test:unit"
@@ -119,8 +122,10 @@ class EveryTableRefusalComesBeforeAnythingIsPostedTest(TargetsCase):
                      "stream": {"codec": STREAM_CODEC, "path": "env:OTHER_STREAM"}},
                     "path")
 
-    def test_a_stream_with_no_codec_is_refused(self):
-        self.refuse({"framework": "vitest", "stream": {"path": STREAM_PATH_DECLARATION}},
+    def test_a_stream_with_a_blank_codec_is_refused(self):
+        # An absent codec takes the schema's default; a stated blank one is no codec.
+        self.refuse({"framework": "vitest",
+                     "stream": {"codec": "", "path": STREAM_PATH_DECLARATION}},
                     "codec")
 
     def test_a_stream_with_no_path_is_refused(self):
@@ -248,6 +253,22 @@ class ATableCodecTheBoardDoesNotListIsRefusedTest(TargetsCase):
         self.declare_unit_target(VITEST_STREAM_ENTRY)
         drive = self.drive("unit")
         self.assert_refused_before_the_run_opens(drive, STREAM_CODEC)
+
+    def test_a_defaulted_stream_codec_missing_from_codecs_stream_is_refused_as_the_default(self):
+        schema = load_schema(self)
+        default = (schema["stacks"]["bun"]["entry"]["fields"]["stream"]
+                   ["fields"]["codec"]["default"])
+        self.use_board(TargetsBoard(stream=["another-stream-codec"]))
+        self.declare_unit_target({"framework": "vitest",
+                                  "stream": {"path": STREAM_PATH_DECLARATION}})
+        drive = self.drive("unit")
+        self.assert_refused_before_the_run_opens(drive, default)
+        error = self.envelope(drive).get("error") or ""
+        self.assertIn("default", error,
+                      f"the refusal says the codec is the schema's default; error={error!r}")
+        self.assertNotIn("declares", error,
+                         f"the entry declares no codec, so the refusal never says it "
+                         f"does; error={error!r}")
 
     def test_a_console_codec_missing_from_codecs_view_is_refused(self):
         self.use_board(TargetsBoard(view=[]))

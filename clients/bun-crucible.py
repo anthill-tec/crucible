@@ -701,6 +701,12 @@ STREAM_FILE = "crucible-events.ndjson"
 STREAM_VAR = "CRUCIBLE_STREAM"
 REPORTERS_VAR = "CRUCIBLE_REPORTERS"
 STREAM_PATH_DECLARATION = f"{REPORT_MECHANISM_ENV_PREFIX}{STREAM_VAR}"
+# The codec a `stream` entry that names none carries: the declaration
+# schema's own default for bun's `stream.codec`, read from the schema the
+# install ships beside this client. Where that copy cannot be read, the
+# codec the shipped reporters write.
+DECLARATION_SCHEMA_FILE = "crucible-declaration.schema.json"
+REPORTERS_STREAM_CODEC = "crucible-events"
 # The report a stream target's Playwright config still writes beside the
 # stream (its `junit` reporter), named to the runner in the variable
 # Playwright reads, and placed in the run's reports dir so the run writes
@@ -708,6 +714,25 @@ STREAM_PATH_DECLARATION = f"{REPORT_MECHANISM_ENV_PREFIX}{STREAM_VAR}"
 STREAM_KEPT_REPORTS = (
     ("PLAYWRIGHT_JUNIT_OUTPUT_NAME", "playwright-junit.xml"),
 )
+
+
+def _default_stream_codec():
+    """The codec a `stream` entry naming no `codec` streams as: the default
+    the shipped declaration schema gives bun's `stream.codec`, or, when that
+    schema is missing, unreadable or gives no codec, the codec the shipped
+    reporters write (`REPORTERS_STREAM_CODEC`)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        DECLARATION_SCHEMA_FILE)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            schema = json.load(handle)
+        default = (schema["stacks"]["bun"]["entry"]["fields"]["stream"]
+                   ["fields"]["codec"]["default"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return REPORTERS_STREAM_CODEC
+    if isinstance(default, str) and default.strip():
+        return default.strip()
+    return REPORTERS_STREAM_CODEC
 
 
 def _reporters_dir():
@@ -755,7 +780,9 @@ def _declared_target(package_dir, script):
     `(None, None)` for a script with no entry (it runs as before);
     `(target, None)` for an entry the client can run, as `{framework, stream,
     junit, console, coverage}` (`stream` is `{codec}` or None, `junit` the
-    `flag` / `env:<VAR>` declaration or None); `(None, detail)` for one it
+    `flag` / `env:<VAR>` declaration or None), plus `stream_codec_defaulted`
+    on a stream entry: True when it names no `codec` and so takes the
+    schema's default; `(None, detail)` for one it
     refuses, the detail naming `crucible.targets`, the script and the field at
     fault."""
     if not script:
@@ -792,7 +819,10 @@ def _read_target_entry(key, entry):
         path = stream.get("path") if isinstance(stream, dict) else None
         if not isinstance(stream, dict):
             return None, f"{key} `stream` must be an object of {{codec, path}}"
-        if not isinstance(codec, str) or not codec.strip():
+        defaulted = "codec" not in stream
+        if defaulted:
+            codec = _default_stream_codec()
+        elif not isinstance(codec, str) or not codec.strip():
             return None, f"{key} `stream` names no `codec`"
         if path != STREAM_PATH_DECLARATION:
             return None, (f"{key} `stream` `path` must be "
@@ -802,6 +832,7 @@ def _read_target_entry(key, entry):
             return None, (f"{key} declares a `console` on a `stream` entry: a "
                           f"stream is its own live view")
         target["stream"] = {"codec": codec.strip()}
+        target["stream_codec_defaulted"] = defaulted
     else:
         if junit != REPORT_MECHANISM_FLAG and not _junit_variable(junit):
             return None, (f"{key} `junit` must be {REPORT_MECHANISM_FLAG!r} or "
@@ -845,9 +876,17 @@ def _target_board_refusal(script, target, health):
                if codec and not _health_lists(health, kind, codec)]
     if not lacking:
         return None
-    named = ", ".join(f"`{codec}` (codecs.{kind})" for kind, codec in lacking)
-    return (f"{TARGETS_DECLARATION}.{script} declares {named}, which the board "
-            f"at {_base_url()} does not list in its health; nothing was run")
+    # A stream codec the entry left out is the schema's default, never one
+    # the entry declares.
+    defaulted = target.get("stream_codec_defaulted", False)
+    taken = [f"`{codec}` (codecs.{kind})" for kind, codec in lacking
+             if kind == "stream" and defaulted]
+    stated = [f"`{codec}` (codecs.{kind})" for kind, codec in lacking
+              if not (kind == "stream" and defaulted)]
+    said = ([f"takes the schema's default {taken[0]}"] if taken else []) + (
+        [f"declares {', '.join(stated)}"] if stated else [])
+    return (f"{TARGETS_DECLARATION}.{script} {' and '.join(said)}, which the "
+            f"board at {_base_url()} does not list in its health; nothing was run")
 
 
 def _emit_target_refused(verb, project_dir, agent_id, detail):
