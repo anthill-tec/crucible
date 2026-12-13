@@ -2357,6 +2357,15 @@ def _read_declared_suites(args, _surface):
                  for suite in _declared_suites(project_dir))
 
 
+def _runnable_tiers(args):
+    """The tier verbs this client runs on this project: `regression`, and
+    every tier a python `[targets]` entry declares."""
+    project_dir = _resolve_project_dir(getattr(args, "project_dir", None))
+    declared = {suite.tier for suite in _declared_suites(project_dir)}
+    return [tier for tier in _axi().TIER_MEANINGS
+            if tier == "regression" or tier in declared]
+
+
 # A tier verb runs its tier's python `[targets]` entries, each keyed `<tier>`
 # or `<tier>/<label>`, unless the invocation states `--start-dir`, which wins;
 # the gate's suites are the same entries, every tier's.
@@ -2370,6 +2379,7 @@ _TIER_DECLARATION_SURFACE = _axi().DeclaredTierSurface(
     run=_run_declared_discovery,
     add_args=(_add_declared_tier_args,),
     suites=_read_declared_suites,
+    runnable=_runnable_tiers,
     labelled=True,
 )
 
