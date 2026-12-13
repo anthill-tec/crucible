@@ -162,6 +162,20 @@ function shipTextProblems(where: string, text: string, ship: ShippedForecastExpe
   return problems;
 }
 
+/** An element's text with its parts separated: its text nodes joined with a
+ *  space, so neighbouring nodes never run together into one word. */
+async function separatedText(target: Locator): Promise<string> {
+  return target.evaluate((root) => {
+    const parts: string[] = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      const text = (node.textContent ?? "").trim();
+      if (text.length > 0) parts.push(text);
+    }
+    return parts.join(" ");
+  });
+}
+
 /** Waits until every named text carries the ship facts, and fails naming
  *  everything each one still misses. */
 async function expectTextsNameTheShip(
@@ -173,7 +187,7 @@ async function expectTextsNameTheShip(
     .poll(async () => {
       const problems: string[] = [];
       for (const { where, target } of texts) {
-        problems.push(...shipTextProblems(where, (await target.textContent()) ?? "", ship));
+        problems.push(...shipTextProblems(where, await separatedText(target), ship));
       }
       return problems;
     }, { message: "the shipped release's texts do not name its ship date and outcome" })
