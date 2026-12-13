@@ -38,6 +38,7 @@ interface AnalyticsBody {
   deliveredAt?: number;
   outcome?: string;
   outcomeDays?: number;
+  unpointed?: string[];
   target?: number;
   ideal?: Array<{ ts: number; remaining: number }>;
   [key: string]: unknown;
@@ -312,6 +313,53 @@ describe("a label holding two delivered records: the ship date is the earliest d
     expect(status).toBe(200);
     expect(body.target).toBe(sec("2026-12-07T00:00:00.000Z"));
     expect(body.ideal?.at(-1)).toEqual({ ts: sec("2026-12-07T00:00:00.000Z") * 1000, remaining: 0 });
+  });
+});
+
+describe("a shipped release's remaining points and unpointed CRs are read as of its ship", () => {
+  /** File one CR into `release` carrying no points, as a plan declares an unpointed CR. */
+  function fileUnpointed(key: string, cr: string, release: string, filedIso: string): void {
+    setSystemTime(new Date(filedIso));
+    handle!.store.upsertQueueEntry(key, { cr, release, wave: "1", title: cr });
+  }
+
+  test("CRs planned into the release after it shipped, pointed or not, change neither its remaining points nor its unpointed CRs", async () => {
+    const key = "00000000-0000-7000-8301-000000000031";
+    boot(key, "shipped-then-planned");
+    shippedRelease(key, "2026-12-06T15:00:00.000Z", "2026-12-07T00:00:00.000Z");
+    const before = await readForecast(key, RELEASE, "2026-12-06T18:00:00.000Z");
+    expect(before.body.remainingPoints).toBe(0);
+    expect(before.body.unpointed).toBeUndefined();
+
+    fileCr(key, "CR-LATE-1", RELEASE, 5, "2026-12-10T09:00:00.000Z");
+    fileUnpointed(key, "CR-LATE-2", RELEASE, "2026-12-11T09:00:00.000Z");
+
+    const { status, body } = await readForecast(key, RELEASE, READ_ISO);
+    expect(status).toBe(200);
+    expect(body.status).toBe("shipped");
+    expect(body.remainingPoints).toBe(0);
+    expect(body.unpointed).toBeUndefined();
+    expect(body).toEqual(before.body);
+  });
+
+  test("CRs that were members at the ship and unmerged by then still count, though one merged and two left the release afterwards", async () => {
+    const key = "00000000-0000-7000-8301-000000000032";
+    boot(key, "shipped-with-work-left");
+    releaseWorkAllMerged(key);
+    fileCr(key, "CR-OPEN-A", RELEASE, 3, "2026-12-01T09:00:00.000Z");
+    fileCr(key, "CR-OPEN-B", RELEASE, 4, "2026-12-01T09:00:00.000Z");
+    fileUnpointed(key, "CR-OPEN-C", RELEASE, "2026-12-01T09:00:00.000Z");
+    ship(key, "2026-12-06T15:00:00.000Z", "a");
+    // After the ship: A merges, B and C move to the next release.
+    mergeCr(key, "CR-OPEN-A", "2026-12-08T10:00:00.000Z");
+    fileCr(key, "CR-OPEN-B", "4.3.0", 4, "2026-12-09T10:00:00.000Z");
+    fileUnpointed(key, "CR-OPEN-C", "4.3.0", "2026-12-09T10:00:00.000Z");
+
+    const { status, body } = await readForecast(key, RELEASE, READ_ISO);
+    expect(status).toBe(200);
+    expect(body.status).toBe("shipped");
+    expect(body.remainingPoints).toBe(7);
+    expect(body.unpointed).toEqual(["CR-OPEN-C"]);
   });
 });
 
