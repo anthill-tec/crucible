@@ -30,6 +30,15 @@ while the rate stays the release's own.
   rate, for example "last 7 days · 12/03 … 12/09 · dashed = the release's rate · today counts". The covers line above
   ("1.0.0 so far · 105 days · 611 pts") is unchanged. The bars' accessible label names the last seven days.
 - **§S4 — the week view is unchanged.**
+- **§S5 — the contracts** (locked at gap analysis, 2026-12-14):
+  - **The bars** are the last `n = min(7, days.length)` entries of the velocity answer's `days`, in order. Each is one
+    `.app-velocity-bar` in `[data-testid="velocity-bars"]`, and its `title` is unchanged (`<YYYY-MM-DD> · <pts> pts`).
+  - **The height scale** is `max(1, rate, the drawn days' points)`. The dashed line uses the same scale.
+  - **The meta line** reads `last <n> day<s> · <M/DD first> … <M/DD last> · dashed = the release's rate · today
+    counts`, with the first and last drawn days in the card's existing `M/DD` day format.
+  - **The bars' accessible label** reads `story points of <release> merged per day over the last <n> day<s>`.
+  - **A visible width** means each bar's rendered width is greater than zero in a real browser at the card's normal
+    width.
 
 ## Acceptance criteria
 
