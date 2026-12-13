@@ -1,6 +1,6 @@
 # CR-CRU-302 — the velocity day view draws the last seven days
 
-**Status:** FILED 2026-12-09 · on the user's report and ruling (2026-12-09, screenshots of Model B's 1.0.0 velocity card on the production 0.5.0 board)
+**Status:** COMPLETED 2026-12-14 · filed 2026-12-09 · on the user's report and ruling (2026-12-09, screenshots of Model B's 1.0.0 velocity card on the production 0.5.0 board)
 **Type:** patch
 **Priority:** normal
 **Depends on:** none
@@ -59,3 +59,19 @@ while the rate stays the release's own.
 ## Estimated size
 
 1 point.
+
+## Close-out (2026-12-14)
+
+Plan 315.
+
+- **Gap analysis** (orchestrator, `test-reports/work/reports/cr302-gap-report.md`): every contract was locked in the
+  spec as §S5 before any cycle (`9f80053c`), and no cycle had to stop and ask.
+- **Cycle 1193, RED/GREEN:**
+  - RED `1c095264`, which includes one approved migration.
+  - GREEN `f32022bc`: the day view draws the last `min(7, days)` days on one scale with the rate. The CHANGELOG is
+    `af2a4af9`.
+- **Cycle 1194, VERIFY:** APPROVE, with two notes.
+- **Cycle 1195, FIX:** N1 and N2 were fixed (`af2a4af9..a1405cd4`). The dashed line at the top of the scale is drawn
+  inside the chart, and a now-misleading test was renamed.
+- **The full pre-merge gate** passed 16,960/0 in 32m30s.
+

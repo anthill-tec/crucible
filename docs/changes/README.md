@@ -263,7 +263,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-299](CR-CRU-299-a-python-tier-verb-runs-the-suite-its-targets-entry-declares.md) | a python tier verb runs the suite its [targets] entry declares | patch | COMPLETED | — | 10 (1.0.0) |
 | [CR-CRU-300](CR-CRU-300-the-declaration-schema-names-buns-stream-codec.md) | the declaration schema names bun's stream codec | patch | COMPLETED | — | 10 (1.0.0) |
 | [CR-CRU-301](CR-CRU-301-a-shipped-releases-burndown-shows-how-it-shipped.md) | a shipped release's burndown shows how it shipped, not a forecast | patch | COMPLETED | — | 10 (1.0.0) |
-| [CR-CRU-302](CR-CRU-302-the-velocity-day-view-draws-the-last-seven-days.md) | the velocity day view draws the last seven days | patch | PENDING | — | 10 (1.0.0) |
+| [CR-CRU-302](CR-CRU-302-the-velocity-day-view-draws-the-last-seven-days.md) | the velocity day view draws the last seven days | patch | COMPLETED | — | 10 (1.0.0) |
 | [CR-CRU-303](CR-CRU-303-a-client-says-what-a-change-would-select-without-running-it.md) | a client says what a change would select, without running it | feature | PENDING | 292, 293, 296 | 11 (1.0.0) |
 | [CR-CRU-304](CR-CRU-304-gate-run-takes-the-branch-a-gate-measures-against.md) | gate-run takes the branch a gate measures against | patch | PENDING | — | 11 (1.0.0) |
 | [CR-CRU-305](CR-CRU-305-a-release-shows-started-once-its-branch-is-cut.md) | a release shows started once its branch is cut | feature | PENDING | — | 11 (1.0.0) |
