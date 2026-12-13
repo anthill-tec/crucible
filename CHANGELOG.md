@@ -12,6 +12,18 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Fixed
 
+- **A provenance repair that matches no recorded release is refused** (CR-CRU-314). `milestone --type release
+  --repair-provenance` found the release to correct only by its exact commit, and a repair that matched none (no
+  `--commit`, or one the label does not hold) went through as an ordinary release post: it inserted a second record
+  for the label beside the original. The board now answers such a repair `409` and writes nothing. Its `error` names
+  the label and the commits it holds (`release <label> repair refused: no recorded release of <label> has commit
+  <commit>; it holds <c1>, <c2>`), `heldCommits` lists them in record order, and `help` gives the form that names one
+  (`milestone --type release --label <label> --repair-provenance --commit <sha> …`). Every client reports it as a
+  refused repair: one `milestone: REFUSED to repair …` line, an envelope with `refused: true`, `recorded: false` and
+  the warning `repair-unmatched`, and exit status 3, which the release ceremony counts as "REFUSED (nothing
+  written)". A repair whose commit matches a recorded release, and an ordinary release post, behave as before. The
+  `--repair-provenance` help and the RUNBOOK say that a repair names its release by `--commit`. Records already
+  duplicated are left as they are.
 - **The velocity day view draws the last seven days** (CR-CRU-302). The Project band's Velocity card drew one day
   bar per day since the release started, so a release past about 75 days left its bars no width and the day view
   showed only the dashed line. It now draws the last seven days, today included, or every day of a younger release.
