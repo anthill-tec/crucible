@@ -29,6 +29,8 @@ Feature: a shipped release's burndown shows how it shipped, not a forecast
     And the burndown chart draws no P50 or P80 label
     And the burndown chart hides the P50 and P80 band
     And the burndown chart draws no P50 or P80 trace
+    And the burndown chart's accessible name ends with the shipped line, not the forecast band
+    And the burndown chart marks its forecast as shipped
 
   Scenario Outline: a shipped release's roadmap band names the ship date and its outcome against the target day
     Given a project named "<project>" is registered

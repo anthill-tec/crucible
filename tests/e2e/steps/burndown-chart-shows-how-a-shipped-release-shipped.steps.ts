@@ -213,3 +213,28 @@ Step("the burndown forecast card and its caption name the ship date and its outc
     expectedShip(world),
   );
 });
+
+Step(
+  "the burndown chart's accessible name ends with the shipped line, not the forecast band",
+  async ({ page, world }) => {
+    const ship = expectedShip(world);
+    // The forecast card's line is the page's own shipped line; the chart's
+    // name must end with that same line.
+    const cardLine = page.locator('[data-testid="analytics-forecast"] .app-card-meta').first();
+    await expect
+      .poll(async () => shipTextProblems("the forecast card's line", (await cardLine.textContent()) ?? "", ship), {
+        message: "the forecast card's line does not name the ship date and outcome",
+      })
+      .toEqual([]);
+    const shippedLine = ((await cardLine.textContent()) ?? "").trim();
+    const label = (await page.getByTestId("burndown-chart").getAttribute("aria-label")) ?? "";
+    expect(label.endsWith(shippedLine), `the chart's accessible name ("${label}") does not end with "${shippedLine}"`).toBe(
+      true,
+    );
+    expect(label, "a shipped release's chart still names a forecast band").not.toContain("forecast band");
+  },
+);
+
+Step("the burndown chart marks its forecast as shipped", async ({ page }) => {
+  await expect(page.getByTestId("burndown-chart")).toHaveAttribute("data-burndown-forecast", "shipped");
+});
