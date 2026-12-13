@@ -32,6 +32,12 @@ release milestone's `deliveredAt`.
   release band, the burndown's header and its detail text), a shipped one reads, for example,
   "shipped 12-06 · 1 day ahead of 12-07", or "shipped 12-06 · no target declared".
 - **§S4 — unshipped releases are unchanged.**
+- **§S5 — which day, which record, which target** (the user's rulings at gap analysis, 2026-12-13):
+  - **O1.** "Calendar day" is the UTC day, the board's convention for every dated value: the UTC day of
+    `deliveredAt` is compared with the UTC day of the target.
+  - **O2.** When a label holds several delivered records, the ship date is the earliest `deliveredAt` among them.
+  - **O3.** The release's target is read from the first record for the label that carries a `targetAt`, so a
+    duplicate record without one does not hide it. This applies to the forecast and the burndown alike.
 
 ## Acceptance criteria
 
@@ -45,6 +51,8 @@ release milestone's `deliveredAt`.
 - **AC5:** a release not yet shipped forecasts and draws exactly as today.
 - **AC6:** the answer does not change with the day the page is read: the same shipped release reads the same on any
   later day.
+- **AC7:** with two delivered records for one label, one carrying the target and one not, the forecast's ship date is
+  the earlier `deliveredAt`, and its outcome is judged against the target the other record carries.
 
 ## Non-goals
 
