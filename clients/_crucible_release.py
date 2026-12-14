@@ -2,7 +2,8 @@
 release's CHANGELOG section (Keep a Changelog) from what the board already
 records — which CRs the release completed, when each landed, and their
 titles. `release-remove` lists one label's release records and removes a
-stray one, behind the board's run-deletion gate.
+stray one, behind the board's run-deletion gate. `release-start` records
+that a proposed release has started: its branch was cut at a commit.
 
 No client loads this module. The core, `_crucible_axi.py`, loads it by file
 path from its own directory, eagerly, under a name derived from its own
@@ -118,6 +119,81 @@ def add_release_remove_verb(sub, func, *, parents=(), add_args=()):
     for adder in add_args:
         adder(rr)
     rr.set_defaults(func=func)
+
+
+RELEASE_START_VERB = "release-start"
+
+
+def add_release_start_verb(sub, func, *, parents=(), add_args=()):
+    """Register the `release-start` subparser on `sub`, once for the fleet.
+
+    The `add_release_remove_verb` shape: one delegator, a client's shared
+    parent parsers, and its arg adders (its --agent and project-dir
+    arguments)."""
+    text = ("Record that a proposed release has started — its branch was cut "
+            "(POST …/projects/<key>/release-proposals/<label>/start). The "
+            "board writes the start on the release's own record, with the time "
+            "it arrived and the commit given. A repeat start answers the start "
+            "already held and stores nothing. The board refuses a release that "
+            "is not proposed, or that has shipped.")
+    rs = sub.add_parser(
+        RELEASE_START_VERB, parents=list(parents), help=text, description=text)
+    rs.add_argument("--label", required=True,
+                    help="The proposed release label that has started.")
+    rs.add_argument("--commit",
+                    help="The commit the release's branch was cut at. Default: "
+                         "the project's `git rev-parse HEAD`.")
+    for adder in add_args:
+        adder(rs)
+    rs.set_defaults(func=func)
+
+
+def _start_refusal_help(resp, label):
+    """(PURE) The `help` of a refused start: the board's own help, else where
+    the project's release labels are listed, else (no board answer at all)
+    the transport's next move."""
+    steps = _core.server_failure_help(resp)
+    if steps:
+        return steps
+    if _core.server_failure_body(resp) is not None:
+        return [RELEASE_REMOVE_NO_RECORD_HELP]
+    return [f"{RELEASE_START_VERB} --label {label} --agent <agentId>"]
+
+
+def cmd_release_start(args, project_dir, ops):
+    """Record `--label`'s start at `--commit`, the project's HEAD by default.
+
+    Sends `POST …/release-proposals/<label>/start` with `{agentId, commit}`
+    and relays the board: its `release` on success (exit 0), its `error` and
+    `help` on a refusal (exit 1)."""
+    emit = _core._status_emitter(args, ops)
+    agent_id = ops.agent_id(args)
+    label = args.label
+    commit = getattr(args, "commit", None) or _core.head_commit(project_dir)
+    if not commit:
+        return _core._history_refusal(
+            RELEASE_START_VERB, emit, ops, project_dir,
+            f"no --commit given, and {project_dir} has no git HEAD to default to",
+            [f"{RELEASE_START_VERB} --label {label} --commit <sha> --agent <agentId>"])
+    path = (f"{_core.release_proposals_path(ops.project_key(project_dir))}"
+            f"/{label}/start")
+    resp = _core.http_request(ops.base_url, "POST", path,
+                              {"agentId": agent_id, "commit": commit})
+    if not resp.get("ok"):
+        body = _core.server_failure_body(resp) or {}
+        return _core._history_refusal(
+            RELEASE_START_VERB, emit, ops, project_dir,
+            str(body.get("error") or resp.get("error")),
+            _start_refusal_help(resp, label))
+    changed = bool(resp.get("changed", False))
+    emit(RELEASE_START_VERB, True,
+         {"label": label, "changed": changed, "release": resp.get("release"),
+          "help": ["release-proposals — the release now reads as started"
+                   if changed else
+                   "the release had already started; nothing was stored"]},
+         ops.context(project_dir, agent_id=agent_id), [],
+         f"{RELEASE_START_VERB}: ok=True label={label} changed={changed}")
+    return 0
 
 
 def release_records(releases, label):

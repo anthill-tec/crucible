@@ -3793,6 +3793,12 @@ def cmd_release_remove(args):
     return _axi().cmd_release_remove(args, _resolve_project_dir(args.project_dir), _ops())
 
 
+def cmd_release_start(args):
+    """Record that a proposed release has started: its branch was cut.
+    Delegates to the shared implementation."""
+    return _axi().cmd_release_start(args, _resolve_project_dir(args.project_dir), _ops())
+
+
 def cmd_cr_supersede(args):
     """Record that a CR's work moves to a successor. Delegates to the shared implementation."""
     return _axi().cmd_cr_supersede(args, _resolve_project_dir(args.project_dir), _ops())
@@ -4303,6 +4309,9 @@ def _add_plan_verbs(sub):
     # registrar.
     _axi().add_release_remove_verb(
         sub, cmd_release_remove,
+        add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
+    _axi().add_release_start_verb(
+        sub, cmd_release_start,
         add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
     _axi().add_next_verb(sub, cmd_next, add_args=(_add_project_dir_arg,))
     _axi().add_run_read_verbs(sub, {"runs": cmd_runs, "run": cmd_run},

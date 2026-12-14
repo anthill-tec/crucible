@@ -12,6 +12,8 @@
 # as preflights instead of after the merge has already happened.
 #
 # Subcommands:
+#   start <X.Y.Z>        git flow release start, then record the release's start
+#                        in Crucible (release-start, at the new branch's HEAD).
 #   set-version <X.Y.Z>  Format-preservingly rewrite + commit package.json.
 #   checkpoint           gh workflow run release.yml --ref <branch>.
 #   finish <X.Y.Z>       Preflight guards in this order: ceremony identity,
@@ -90,6 +92,16 @@ Usage: release.sh <subcommand> [args] [--agent <agentId>] [--dry-run] [--verbose
 Branch-gated release driver for Crucible.
 
 Subcommands:
+  start <X.Y.Z>     Cut the release branch (git flow release start X.Y.Z), then
+                    record the release's start in Crucible through the repo
+                    client: release-start --label X.Y.Z --commit <the new
+                    branch's HEAD>, under the ceremony identity (--agent or
+                    $CRUCIBLE_AGENT, refused at preflight without one). The
+                    release must already be proposed (release-propose). If git
+                    flow fails, nothing is recorded; if the board refuses the
+                    record, the branch stays, the refusal is printed, and the
+                    exit is non-zero. Run it on develop.
+
   set-version <X.Y.Z>
                     Rewrite the manual manifest version to X.Y.Z and commit it.
                     Allowed only on release/* or hotfix/* branches.
@@ -1037,6 +1049,48 @@ cmd_finish() {
     report_release
 }
 
+# Cut the release branch, then record the release's start on the board, so a
+# release cut by this driver reads as started with no separate call. The
+# identity is a preflight, refused before the branch is cut. A git flow failure
+# records nothing; a refused record leaves the branch and exits non-zero.
+cmd_start() {
+    if [ -z "$VERSION" ]; then
+        error "start requires a version: release.sh start <X.Y.Z>" "$EXIT_USAGE"
+    fi
+    guard_agent_identity
+
+    local agent client
+    agent="$(ceremony_agent)"
+    client="$(repo_root)/clients/python-crucible.py"
+
+    if [ "$DRY_RUN" = true ]; then
+        echo "git flow release start $VERSION"
+        echo "python3 $client release-start --label $VERSION --commit <the new branch's HEAD> --agent $agent"
+        return "$EXIT_SUCCESS"
+    fi
+
+    debug "cutting: git flow release start $VERSION"
+    if ! git flow release start "$VERSION"; then
+        error "git flow release start $VERSION failed — no branch was cut, and nothing was recorded in Crucible" "$EXIT_ERROR"
+    fi
+
+    local sha branch
+    sha="$(git rev-parse HEAD)"
+    branch="$(current_branch)"
+
+    local status=0 answer=""
+    answer="$(python3 "$client" release-start --label "$VERSION" --commit "$sha" \
+        --agent "$agent")" || status=$?
+    [ -z "$answer" ] || printf '%s\n' "$answer"
+    if [ "$status" -ne "$EXIT_SUCCESS" ]; then
+        info "FAILED: release $VERSION's start is NOT recorded in Crucible (the refusal is above); the branch $branch stays"
+        info "  recover with: python3 $client release-start --label $VERSION --commit $sha --agent $agent"
+        return "$EXIT_ERROR"
+    fi
+    info "started: $branch at $sha, recorded in Crucible"
+    return "$EXIT_SUCCESS"
+}
+
 cmd_status() {
     local branch version
     branch="$(current_branch)"
@@ -1104,7 +1158,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-# First positional = subcommand, second = version (for set-version / finish)
+# First positional = subcommand, second = version (for start / set-version / finish)
 if [ "${#POSITIONAL[@]}" -ge 1 ]; then
     SUBCOMMAND="${POSITIONAL[0]}"
 fi
@@ -1123,6 +1177,9 @@ fi
 # ============================================================================
 
 case "$SUBCOMMAND" in
+    start)
+        cmd_start
+        ;;
     set-version)
         cmd_set_version
         ;;

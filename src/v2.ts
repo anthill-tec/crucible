@@ -3704,6 +3704,10 @@ interface HistoryRelease {
   tag?: string;
   commit?: string;
   targetAt?: number;
+  /** When the release started (its branch was cut), epoch SECONDS; absent if never started. */
+  startedAt?: number;
+  /** The commit the release's branch was cut at; absent if never started. */
+  startCommit?: string;
   /** The release's completed CRs; `pendingCount` the rest of its CRs. */
   crCount: number;
   pendingCount: number;
@@ -3943,6 +3947,8 @@ function historyRow(
     ...(shipped ? { shippedAt: entry.shippedAt, tag: `v${entry.label}` } : {}),
     ...(shipped && record?.commit !== undefined ? { commit: record.commit } : {}),
     ...(record?.targetAt !== undefined ? { targetAt: record.targetAt } : {}),
+    ...(record?.startedAt !== undefined ? { startedAt: record.startedAt } : {}),
+    ...(record?.startCommit !== undefined ? { startCommit: record.startCommit } : {}),
     crCount: done.length,
     pendingCount: crs.length - done.length,
     waves: [...waves.entries()]
@@ -5035,6 +5041,8 @@ function proposalBrief(event: RunEvent, queue: QueueEntry[]) {
   return {
     label,
     ...(event.targetAt !== undefined ? { targetAt: event.targetAt } : {}),
+    ...(event.startedAt !== undefined ? { startedAt: event.startedAt } : {}),
+    ...(event.startCommit !== undefined ? { startCommit: event.startCommit } : {}),
     timestamp: event.timestamp,
     // §S6 P7 — the waves already planned against this release. Joined HERE so
     // five clients cannot each join it differently; the ASKING stays theirs.
@@ -5127,6 +5135,42 @@ async function handleReleasePropose(store: Store, key: string, req: Request): Pr
       label: event.label ?? body.label,
       ...(event.targetAt !== undefined ? { targetAt: event.targetAt } : {}),
     },
+  });
+}
+
+/**
+ * POST …/projects/<key>/release-proposals/<label>/start: `release-start`.
+ * Records that the release has started — its branch was cut at `commit` — on
+ * the release's own live proposal record. A shipped label answers 409 (checked
+ * first), an unproposed one 404, and a repeat start the start already held.
+ */
+async function handleReleaseStart(
+  store: Store,
+  key: string,
+  label: string,
+  req: Request,
+): Promise<Response> {
+  const pk = requireProject(store, key);
+  if ("fail" in pk) return pk.fail;
+  const body = (await readBody(req)) ?? {};
+  const caller = requireOrchestrator(store, pk.key, body);
+  if ("fail" in caller) return caller.fail;
+  if (typeof body.commit !== "string" || body.commit.length === 0) {
+    return fail(400, "`commit` is required — the commit the release's branch was cut at");
+  }
+  const result = store.recordReleaseStart(pk.key, caller.agentId, { label, commit: body.commit });
+  if ("refused" in result) {
+    return result.refused === "shipped"
+      ? fail(409, `release ${label} has shipped; a shipped release does not start`)
+      : fail(404, `release ${label} is not proposed; release-propose it first`, {
+          help: [`release-propose --label ${label} --target <YYYY-MM-DD>`],
+        });
+  }
+  const { event, changed } = result;
+  return json({
+    ok: true,
+    changed,
+    release: { label, startedAt: event.startedAt, startCommit: event.startCommit },
   });
 }
 
@@ -6403,6 +6447,15 @@ export function handleV2(
       if (req.method === "POST") {
         return handleReleasePropose(store, segments[0]!, req);
       }
+    }
+    // A release's start, recorded on its own proposal record.
+    if (
+      req.method === "POST" &&
+      segments.length === 4 &&
+      segments[1] === "release-proposals" &&
+      segments[3] === "start"
+    ) {
+      return handleReleaseStart(store, segments[0]!, decodeURIComponent(segments[2]!), req);
     }
     if (req.method === "POST" && segments.length === 3 && segments[1] === "queue") {
       if (segments[2] === "plan") {
