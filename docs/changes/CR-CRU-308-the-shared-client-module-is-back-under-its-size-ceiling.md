@@ -29,6 +29,29 @@ helpers.
 - **§S2 — the install.** Every new module ships with the others: the installer installs it, and an installed client
   runs.
 - **§S3 — no behaviour change.** No client's behaviour, output or envelope changes.
+- **§S4 — the contracts** (locked at gap analysis, 2026-12-14; measured at 9,399 lines on develop `a655040d`):
+  - **What moves.** The section "THE GATE COVERS EVERY DECLARED SUITE" (`_crucible_axi.py` ~L6998–L7780: the
+    sibling-client dispatch, the declared-suite enumeration, `run_gate_suites` and its helpers, and the scoped-gate
+    refusals) moves to a new sibling module, `clients/_crucible_gate.py`. That is about 780 lines, leaving the core
+    near 8,630.
+  - **What stays.** `gate_regression` stays in the core. It sets the core global `_lone_gate_stack`, which
+    `_crucible_run.py` reads as `_core._lone_gate_stack`, and the unit test
+    `tests/client/unit/test_the_gate_marks_its_lone_run_while_it_runs.py` patches `declared_gate_suites` and
+    `run_gate_suites` on the core and reads the mark there. Kept in the core, it reaches the moved names through the
+    core's namespace, so those patches keep working.
+  - **The core's own state.** `_gate_suite_results` stays a core global, because the core reads it (~L8350).
+    `run_gate_suites` sets it today with `global`. After the move it calls a new core function,
+    `remember_gate_suite_results(results)`, through `_core`. `forget_gate_suite_results` is unchanged.
+  - **How it loads.** Like `_crucible_scope.py`: `_GATE = _load_sibling_module("_crucible_gate.py", "_gate")`, then
+    `_reexport_module(_GATE)`, beside the other loads. Every moved name stays reachable as `_axi().<name>`, where the
+    clients and tests use it. Inside the new module, every core name it uses is read through `_core.<name>` at call
+    time, as the other siblings do. A moved name the core itself uses at import time, if there is any, is bound by
+    name after the load, as the scope and board names are.
+  - **The install.** `_crucible_gate.py` joins `FLEET_FILES` in `crucible_axi/install.py`, with the comment that names
+    each sibling. The wheel already ships `clients/` whole (`pyproject.toml` `only-include`).
+  - **Tests.** AC2's proof is a test that installs the fleet into a temporary target with the real installer, then
+    runs an installed client verb that loads every module. It may pass today, and it must still pass after the move.
+    No existing test is edited, except to follow a moved import path.
 
 ## Acceptance criteria
 
