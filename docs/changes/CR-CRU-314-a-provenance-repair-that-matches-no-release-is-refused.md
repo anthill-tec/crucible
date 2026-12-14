@@ -50,6 +50,13 @@ commit and row are never touched". The behaviour contradicts the help.
     - `heldCommits`: the stored commits of the label's delivered records, in record order. Records without a commit
       are left out, and the list may be empty.
     - `help`: `["milestone --type release --label <label> --repair-provenance --commit <sha> …"]`.
+    - *Amended during FIX (cycle 1198, VERIFY F1 and F3).*
+      - **No label.** A repair posted with no `label` is refused the same way: 409, nothing written, with the `error`
+        `release repair refused: no label was given, so it names no recorded release`, `heldCommits: []`, and the
+        same `help` with `<label>` left as written.
+      - **No held commit.** When the label holds delivered records but none of them stores a commit, the `error`
+        continues `; it holds <n> delivered release(s), none with a commit`, not "no delivered release". The
+        client's `detail` says the same.
   - **The client's refusal**, through the existing refused-repair path:
     - one stderr line: `milestone: REFUSED to repair type=release label=<label> — <detail>`;
     - an envelope carrying `refused: true` and `recorded: false`, a warning `{code: "repair-unmatched", detail}`
