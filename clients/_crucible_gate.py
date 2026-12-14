@@ -625,12 +625,12 @@ def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
     if echoed is not _core.AXI_UNSET:
         context = {**context, "cycleId": echoed}
     _core.emit_axi(verb, ok,
-             {"run": totals, "suites": rows, "events": events, "scope": scope,
-              **extra, **runs.fields(scope == _core.GATE_SCOPE_FULL),
-              "help": _core.run_help(verb, ok, totals["failed"], crucible_url)},
-             context, gate_warnings,
-             f"{verb}: ok={ok} suites={len(rows)} passed={totals['passed']} "
-             f"failed={totals['failed']} total={totals['total']}")
+                   {"run": totals, "suites": rows, "events": events, "scope": scope,
+                    **extra, **runs.fields(scope == _core.GATE_SCOPE_FULL),
+                    "help": _core.run_help(verb, ok, totals["failed"], crucible_url)},
+                   context, gate_warnings,
+                   f"{verb}: ok={ok} suites={len(rows)} passed={totals['passed']} "
+                   f"failed={totals['failed']} total={totals['total']}")
     return 0 if ok else (worst or 1)
 
 
