@@ -10,6 +10,19 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ## [Unreleased]
 
+### Added
+
+- **A stray release record can be removed through the client** (CR-CRU-316). A label could gain a record it should
+  never have had, such as a second `1.0.0`, and the only way to remove it was a raw `DELETE /api/v2/events/<id>`,
+  which never checked that the event was a release.
+  - `DELETE /api/v2/projects/<key>/releases/<id>` removes one release record (a delivered release or a proposal) of
+    the project. It is gated exactly as run deletion is: the project's `allowRunDeletion` (403) and the body's
+    `userApproved: true` (409). Any other id is refused with 404 and nothing is removed. The answer names the
+    `removed` record.
+  - `GET …/releases`: each record carries `id`, its event id.
+  - `release-remove --label <version> [--id <id>] [--user-approved]`, on every client. Without `--id` it lists the
+    label's records and removes nothing. An `--id` that is not one of them is refused before anything is sent.
+
 ### Changed
 
 - **The board derives a release's CRs** (CR-CRU-315). A release's CR list had two sources: the board's own records,

@@ -1,6 +1,6 @@
 # CR-CRU-316 — a stray release record can be removed through the client
 
-**Status:** FILED 2026-12-13 · on the user's ruling (2026-12-13) answering Model B's report in Sandesh #1855
+**Status:** COMPLETED 2026-12-14 · filed 2026-12-13 · on the user's ruling (2026-12-13) answering Model B's report in Sandesh #1855
 **Type:** patch
 **Priority:** normal
 **Depends on:** none
@@ -68,3 +68,19 @@ is a release.
 ## Estimated size
 
 3 points.
+
+## Close-out (2026-12-14)
+
+Plan 318.
+
+- **Gap analysis:** the contracts were locked in §S4 (`c17552b1`). Two in-scope amendments: `history` is unchanged,
+  and the envelope carries no CR count.
+- **Cycle 1203, RED/GREEN, both stacks:**
+  - RED `bf26c3b7`.
+  - GREEN `bf26c3b7..57ec668a`: the gated `DELETE …/releases/<id>`, `/releases` `id`, and `release-remove` on every
+    client, with its body in `_crucible_release.py` and no change to `_crucible_axi.py`. One approved test edit,
+    `ab39ff6a`.
+- **Cycle 1204, VERIFY:** CHANGES-NEEDED on docs. F1 (MUST FIX): the help promised proposals.
+- **Cycle 1205, FIX:** F1, F2, F3, N4 and N5 were fixed (`57ec668a..239719d0`).
+- **The full pre-merge gate** passed 17,096/0 in 31m29s.
+
