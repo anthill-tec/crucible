@@ -13,7 +13,7 @@ In process: `module.main()` runs through the real argparse dispatch with the
 module's `_post`/`_get`/`_patch` mocked where a test answers the board, and
 `urllib.request.urlopen` refusing as an unreachable board does everywhere
 else, so no socket is opened. `gate-run`, which spawns a stand-in
-`no-mistakes`, is `tests/client/integration/test_bun_crucible_gates.py`.
+`no-mistakes`, is `tests/client/bun/integration/test_bun_crucible_gates.py`.
 """
 
 import contextlib

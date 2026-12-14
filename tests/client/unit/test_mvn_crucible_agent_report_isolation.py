@@ -27,7 +27,7 @@ JUnit fixture there when present, falling back to Maven's own real default
 Surefire/Failsafe do. This lets every assertion below run against the ACTUAL
 command list the client built and the ACTUAL filesystem paths it reads from,
 without ever touching a real Maven Wrapper/JVM (mirrors the `_run_logged`
-mock already established in `tests/client/integration/test_cr040_coverage_tooling.py` for
+mock already established in `tests/client/python/integration/test_cr040_coverage_tooling.py` for
 the python client's own subprocess seam).
 
 Module-loading + HTTP-mocking convention copied verbatim from

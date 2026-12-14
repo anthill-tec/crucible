@@ -128,7 +128,7 @@ declaration onto cargo would duplicate a split cargo already makes.
   a server, a live board, a real wait. Another project's dependencies differ; a client shipping a list of
   them would be guessing another project's architecture.
 - **This repo declares its tiers by directory.** A test file's tier is the directory that holds it:
-  `tests/unit` and `tests/integration` for bun, `tests/client/unit` and `tests/client/integration` for
+  `tests/unit` and `tests/integration` for bun, `tests/client/unit` and `tests/client/<area>/integration` for
   python. The tier scripts run each directory by path — `test:unit` and `test:integration` through
   `scripts/run-test-target.ts` (`bun test --timeout <declared> ./tests/<tier>`), `test:client-unit` and
   `test:client-integration` as `python3 -m unittest discover -s tests/client/<tier> -t .` — and CI's

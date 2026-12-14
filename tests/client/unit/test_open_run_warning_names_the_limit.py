@@ -37,7 +37,7 @@ to do.
 
 -- Why this file drives the BUILDER and not another signalled run -----------
 
-tests/client/integration/test_cr017_client_lifecycle.py already drives the real SIGINT and
+tests/client/bun/integration/test_cr017_client_lifecycle.py already drives the real SIGINT and
 SIGTERM paths end to end against a fake board, and asserts that the envelope's
 warning text says the run was left to the server's own `auto-abort` and was
 `abandoned` rather than lost. That is the wiring proof, and it exists. What it

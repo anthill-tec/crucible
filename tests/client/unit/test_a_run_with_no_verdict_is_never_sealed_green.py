@@ -8,7 +8,7 @@ seals verbatim, and a failed step seals `failed`.
 
 Pure: the shared module is loaded and called on decoded snapshots. The whole
 `gate-run`, which spawns a stand-in `no-mistakes`, is
-`tests/client/integration/test_a_run_still_going_is_never_sealed.py`.
+`tests/client/bun/integration/test_a_run_still_going_is_never_sealed.py`.
 """
 
 import importlib.util

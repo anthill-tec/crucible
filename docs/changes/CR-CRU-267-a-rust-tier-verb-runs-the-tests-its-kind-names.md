@@ -219,16 +219,16 @@ and the profile chain) are Rust's own.
 
 ### Modules this CR changes
 
-- **`tests/client/integration/test_client_tier_run_modality.py`:**
+- **`tests/client/fleet/integration/test_client_tier_run_modality.py`:**
   - `RustSplitCellsTest` asserts the kind filters, not `--lib`/`--tests`.
   - Its `e2e` test moves to a declared-cell test.
   - `RustSplitCellsDoNotRefuseTest` covers `unit` and `integration` only.
   - `TOOLCHAIN_SPLIT_CELLS["rust"]` drops `e2e`.
-- **`tests/client/integration/test_client_tier_run_envelope.py`:**
+- **`tests/client/fleet/integration/test_client_tier_run_envelope.py`:**
   - `RustIngestedTierEnvelopeTest.test_a_zero_discovery_run_states_what_it_ingested` drives `regression`, which still
     opens and files a zero-discovery run, through `RUST_ZERO_DISCOVERY_VERB = "regression"`. This follows go's
     precedent.
-- **`tests/client/integration/test_a_rust_run_streams_real_nextest_end_to_end.py`:**
+- **`tests/client/rust/integration/test_a_rust_run_streams_real_nextest_end_to_end.py`:**
   - `RUNS` gets the new counts: `unit` gains `nx-targets`' bin test `tool_starts`, and `integration --crate nxpass`
     loses its lib tests.
   - Labels drop `--lib` and `--tests`.

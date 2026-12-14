@@ -4,7 +4,7 @@ and the tests that ran.
 
 PURE: the file is written to a scratch dir and read in process; nothing is
 spawned. The unsplit `run_streamed` capture, which spawns a runner, is
-`tests/client/integration/test_the_shared_run_path_reads_every_stack_as_before.py`.
+`tests/client/fleet/integration/test_the_shared_run_path_reads_every_stack_as_before.py`.
 
 Invocation:
     .venv/bin/python clients/python-crucible.py test \

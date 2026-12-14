@@ -162,7 +162,7 @@ Both builds:
   - `readme = "README.md"`;
   - the one relative README link is now absolute (`README.md:178`, `docs/RUNBOOK.md`);
   - `release.yml`'s build job runs `twine check --strict dist/*`.
-- **AC1, AC2, AC3a:** `tests/client/integration/test_the_source_package_ships_only_what_builds_the_wheel.py`. It runs
+- **AC1, AC2, AC3a:** `tests/client/fleet/integration/test_the_source_package_ships_only_what_builds_the_wheel.py`. It runs
   two offline builds into its own temporary directories: CI's own sdist-then-wheel build, and a `--wheel` build from
   the checkout. It proves:
   - the sdist is bounded;

@@ -9,7 +9,7 @@ element of `--run` (before its first unbracketed `/`).
 
 Pure: the client module is loaded and its two readers are called on text.
 The runs that use them, with the real `go`, are
-`tests/client/integration/test_a_go_run_counts_its_total_from_go_test_list.py`.
+`tests/client/go/integration/test_a_go_run_counts_its_total_from_go_test_list.py`.
 """
 
 import json

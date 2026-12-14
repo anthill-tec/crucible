@@ -3,7 +3,7 @@
 
 §S1c: "An install that only ships defaults gives the operator nothing to edit;
 a checkout-only file gives an installed deployment nothing to read." Shipping
-the defaults (tests/client/integration/test_shipped_limits_ship_as_package_data.py) is only
+the defaults (tests/client/fleet/integration/test_shipped_limits_ship_as_package_data.py) is only
 half of it -- the other half is the file at the path an operator will actually
 open.
 
@@ -23,7 +23,7 @@ against a TEMPORARY target directory:
        from its own location, so the path asserted here is the path an
        installed deployment READS. This file still asserts only the WRITE
        side; the pair is asserted together, by installing and then resolving,
-       in tests/client/integration/test_an_installed_deployment_resolves_its_configuration.py.
+       in tests/client/fleet/integration/test_an_installed_deployment_resolves_its_configuration.py.
     2. MANIFEST -- the laid-down file is declared in `crucible-clients.json`
        like everything else the installer writes, and the declared path exists.
     3. UNINSTALL RESPECTS AN EDIT -- an artifact is replaceable; an operator's
@@ -43,7 +43,7 @@ Safety -- nothing here touches the developer's environment. `[server]` (which
 really runs `bun add -g`) and `[unit]` (which really drives `systemctl --user
 enable --now`) are stubbed in BOTH directions via `mock.patch.dict`, exactly as
 tests/client/unit/test_cr090_cli_install_integration.py and
-tests/client/integration/test_cr069_uninstall.py do. `$HOME`, `$XDG_DATA_HOME` and
+tests/client/fleet/integration/test_cr069_uninstall.py do. `$HOME`, `$XDG_DATA_HOME` and
 `$BUN_INSTALL` are pinned to scratch directories for the duration of every
 test, so `store_dir()` and the default `~/.crucible` target resolve inside the
 fixture and the operator's real ones are never reached. No `uv tool install`,

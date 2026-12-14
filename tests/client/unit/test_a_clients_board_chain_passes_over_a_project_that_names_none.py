@@ -27,7 +27,7 @@ file is therefore a temp file this suite writes; no socket is opened. The
 scratch shipped data declares a stand-in board, so a resolver that still read
 it would answer that stand-in and be caught. The subprocess drive of every
 client's real `status` verb is
-`tests/client/integration/test_a_clients_board_falls_through_to_the_install_when_its_project_names_none.py`.
+`tests/client/fleet/integration/test_a_clients_board_falls_through_to_the_install_when_its_project_names_none.py`.
 
 ── Safety ───────────────────────────────────────────────────────────────────
 

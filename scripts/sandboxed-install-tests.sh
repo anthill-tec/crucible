@@ -4,7 +4,7 @@
 # $HOME.
 #
 # THE SUITE THIS EXISTS FOR
-#   tests/client/integration/test_an_installed_deployment_resolves_its_configuration.py
+#   tests/client/fleet/integration/test_an_installed_deployment_resolves_its_configuration.py
 # is the one that installs and THEN resolves, so it drives the real installer
 # end to end. Every other suite under tests/client/ is wrapped too, because
 # discovery runs the directory and any of them may grow an install-driving
@@ -63,7 +63,7 @@ false assurance this script exists to remove.
 The suites' own L1+L2 sandboxing is independent of this script: running them
 directly with `python3 -m unittest discover -s tests/client -t .` is safe by
 design and covers both tiers CI runs as two steps (tests/client/unit and
-tests/client/integration).
+each area's tests/client/<area>/integration).
 MSG
   exit 127
 fi

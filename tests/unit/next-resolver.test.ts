@@ -718,7 +718,7 @@ describe("CR-CRU-098 AC5 — help[] names the runnable next step for the answer 
 // AC2 CENSUS EXPANSION (2nd RED pass) \u2014 tests/client/test_next_announces_the_wave_boundary.py (since deleted)
 // (20 tests: 18 reach `cmd_next`, PORTED below; 2 asserted the client's own
 // vocabulary constants and are not ported)
-// and tests/client/integration/test_next_lane_carries_release_and_wave.py (13 of its 20
+// and tests/client/bun/integration/test_next_lane_carries_release_and_wave.py (13 of its 20
 // tests reach `cmd_next` and are PORTED below; 2 are KEPT \u2014
 // tests/client/unit/test_cr098_next_verb_reads_the_route.py; 5 are OUT OF the AC2
 // census \u2014 they never reach an AC10 symbol \u2014 and 1 is a black-box E2E

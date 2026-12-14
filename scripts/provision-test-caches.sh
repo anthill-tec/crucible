@@ -4,7 +4,8 @@
 # stale; the tests themselves run offline and never fill a cache.
 #
 #   .cache/test-suite/m2   the maven repository the live maven module
-#                          (tests/client/integration/test_a_declared_maven_
+#                          (tests/client/maven/integration/
+#                          test_a_declared_maven_
 #                          run_shows_its_real_surefire_console_live_end_to_
 #                          end.py) runs
 #                          offline on. Filled by running the committed
@@ -17,7 +18,8 @@
 #                          fixture (tests/fixtures/failsafe-live-project),
 #                          whose real lifecycle runs through `verify`, so
 #                          failsafe and the jar plugin are fetched too. The
-#                          maven tier module (tests/client/integration/test_a_
+#                          maven tier module
+#                          (tests/client/maven/integration/test_a_
 #                          maven_tier_verb_runs_the_tests_its_plugin_names.py)
 #                          runs it offline.
 #

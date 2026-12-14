@@ -2,7 +2,7 @@
 from: shared by the in-process sealing tests
 (`tests/client/unit/test_a_run_with_no_verdict_is_never_sealed_green.py`) and
 the `gate-run` drives
-(`tests/client/integration/test_a_run_still_going_is_never_sealed.py`)."""
+(`tests/client/bun/integration/test_a_run_still_going_is_never_sealed.py`)."""
 
 
 # The bounded hold's own words, from the return documented for `axi run`'s

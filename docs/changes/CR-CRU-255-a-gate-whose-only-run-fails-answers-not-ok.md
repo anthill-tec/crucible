@@ -178,7 +178,7 @@ ruling.
 ## Close-out (2026-11-21)
 
 - **AC1, AC2, AC3, AC3b, AC5.** These are in
-  `tests/client/integration/test_the_gate_records_its_outcome_and_a_red_gate_stops_the_close.py`, using its
+  `tests/client/fleet/integration/test_the_gate_records_its_outcome_and_a_red_gate_stops_the_close.py`, using its
   six-client fixture with real runners against a fake board:
   - a lone red gate answers `ok: false`, exits 1 and carries one `gate-suite-failed` in the composed gate's words;
   - a lone green gate answers `ok: true` and exits 0;

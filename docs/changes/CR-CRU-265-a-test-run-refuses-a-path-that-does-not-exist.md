@@ -108,7 +108,7 @@ failed is never filed as green").
   `--agent --cycle` — no runner, no board request, the reports directory untouched, exit 1, one envelope; an entry
   resolves against `[bun] package_dir`, and `help[0]` names it; a directory passes; a declared script receives its
   entries unchanged; the help's description and `--tests` line say the three things.
-- **AC2a, AC2b.** `tests/client/integration/test_a_bun_test_hands_bun_its_entries_as_paths.py`: the `bun test` argv
+- **AC2a, AC2b.** `tests/client/bun/integration/test_a_bun_test_hands_bun_its_entries_as_paths.py`: the `bun test` argv
   carries `./<entry>` for a bare relative entry and `./`, `../` and absolute entries as given (fake bun); with the real
   bun an entry runs its file alone, not a sibling whose path contains its name.
 - **The change.** `clients/bun-crucible.py`: `_refused_test_entries`, `_emit_tests_refused` and `_as_bun_paths`; the

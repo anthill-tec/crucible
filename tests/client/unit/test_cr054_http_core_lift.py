@@ -15,7 +15,7 @@ the client-fleet lift (docs/changes/CR-CRU-054-client-fleet-dry.md §S2/§S2b):
      per-client `def` that forwards to the shared module; they are not
      deleted, their BODIES stop containing independent logic). Keeping the
      names is not optional: dozens of existing tests
-     (tests/client/integration/test_python_crucible_axi.py and siblings) do
+     (tests/client/python/integration/test_python_crucible_axi.py and siblings) do
      `mock.patch.object(self.module, "_post", ...)`, and every internal
      call site (`_post_gate`, `cmd_register`, ...) calls the client's own
      local `_post`/`_get`/`_patch`/`_request` unqualified -- §S4 requires
