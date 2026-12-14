@@ -10,6 +10,23 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ## [Unreleased]
 
+### Changed
+
+- **The board derives a release's CRs** (CR-CRU-315). A release's CR list had two sources: the board's own records,
+  which `history` and `release-notes` read, and a hand-typed `milestone --type release --crs …` copy stored on the
+  release record, which the Roadmap read. They diverged: a release shipped without `--crs` showed "0 CRs" on the
+  Roadmap. Now one list, built once in the store, serves every read. It holds the CRs assigned to the release (by
+  their queue entry or the declaration journal) that were merged and closed, in queue order, then the CRs a stored
+  list names that have no merged plan anywhere (pre-board history).
+  - `GET …/releases`: each delivered record's `crs` is the derived list, always present. `superseded` and `void`
+    list the assigned CRs with that status, and `storedCrs` shows a record's own stored list when its set differs.
+  - `GET …/history`: a shipped release's completed CRs are the derived list; its other assigned CRs count as pending.
+  - `POST /api/v2/milestones`, type `release`: a `crs` in the body is never stored. It is compared with the derived
+    list, and a difference answers `ok: true` with a `crs-differ` warning and `crsDiffer: {onlyInCall, onlyOnBoard}`.
+    The lossy-replay refusal (CR-CRU-129) is removed, since no post writes a list.
+  - `--repair-provenance` writes only the `releasedAt` and `packages` it carries, never `crs`. An empty `crs` no
+    longer blocks a date correction.
+
 ### Fixed
 
 - **A provenance repair that matches no recorded release is refused** (CR-CRU-314). `milestone --type release
