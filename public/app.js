@@ -7780,18 +7780,19 @@
     // not started.
     const HistoryReleaseWorkflow = (release) => {
       const workflows = release.workflows ?? [];
-      const started =
-        release.state === "shipped" ||
-        release.state === "ship not recorded" ||
-        workflows.some(
-          (wf) => (wf.gateRuns ?? []).length > 0 || (wf.verificationRuns ?? 0) > 0 || wf.packages !== undefined,
-        );
+      // "Nothing filed" is read from the workflows alone: no gate runs, no
+      // verification runs, no packages.
+      const filed = workflows.some(
+        (wf) => (wf.gateRuns ?? []).length > 0 || (wf.verificationRuns ?? 0) > 0 || wf.packages !== undefined,
+      );
+      const started = release.state === "shipped" || release.state === "ship not recorded" || filed;
       // A release whose branch is cut but with nothing filed yet reads as
-      // started, on the day it started — never as not started.
+      // started, on the day it started, in every state but shipped — never as
+      // not started.
       const startedText = L.releaseStartedText(release.startedAt);
       return div(
         { "data-testid": "history-release-workflow", class: "app-history-workflow" },
-        !started && startedText !== ""
+        !filed && release.state !== "shipped" && startedText !== ""
           ? div(
               { "data-testid": "history-workflow-started", class: "app-card-meta" },
               `release workflow · ${startedText}`,
