@@ -354,14 +354,16 @@ describe("a repair that matches a recorded release, and an ordinary release post
     await plant(h, key, { commit: OLDER_COMMIT, releasedAt: OLDER_SHIP });
     const untouched = JSON.stringify((await releases(h, key)).find((r) => r.commit === NEWER_COMMIT));
 
-    const answer = await postRelease(h, key, { commit: OLDER_COMMIT, crs: ["SHIPPED-9"], repair: true });
+    // A repair writes the packages it carries; it writes no crs.
+    const corrected = [{ registry: "npm", name: "subject-pkg", version: "0.9.9" }];
+    const answer = await postRelease(h, key, { commit: OLDER_COMMIT, packages: corrected, repair: true });
 
     expect(answer.status, JSON.stringify(answer.body)).toBe(201);
     expect(answer.body.ok).toBe(true);
     expect(answer.body.changed).toBe(true);
     const mine = (await releases(h, key)).filter((r) => r.version === LABEL);
     expect(mine.map((r) => r.commit)).toEqual([NEWER_COMMIT, OLDER_COMMIT]);
-    expect(mine[1]!.crs).toEqual(["SHIPPED-9"]);
+    expect(mine[1]!.packages).toEqual(corrected);
     expect(mine[1]!.releasedAt).toBe(OLDER_SHIP);
     expect(JSON.stringify(mine[0])).toBe(untouched);
   });

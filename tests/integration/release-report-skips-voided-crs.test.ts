@@ -31,6 +31,7 @@
 // db, never the operator's board or database, and is stopped by its own handle.
 // No real git, no remote, no push.
 import { afterEach, describe, expect, test } from "bun:test";
+import type { Database } from "bun:sqlite";
 import { CLIENT_SOURCE_DIR } from "../helpers/test-install.ts";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -272,7 +273,10 @@ describe("the release ceremony's provenance report does not count VOID or SUPERS
     expect(((await res.json()) as { ok?: boolean }).ok).toBe(true);
   }
 
-  /** A stored release record, written at the server's production entry. */
+  /** A stored release record, written at the server's production entry, then
+   *  made a pre-board backfill that STORES `crs` — the only record that names
+   *  CRs with no landing anywhere, now that no post stores a list. The list is
+   *  set on the record's stored payload, the field the store reads it from. */
   async function plantRelease(base: string, key: string, crs: readonly string[]): Promise<void> {
     const res = await postJson(base, "/api/v2/milestones", {
       projectKey: key,
@@ -281,9 +285,13 @@ describe("the release ceremony's provenance report does not count VOID or SUPERS
       label: STORED_RELEASE,
       commit: STORED_RELEASE_COMMIT,
       releasedAt: STORED_RELEASE_AT,
-      crs,
     });
     expect(res.status).toBe(201);
+    const event = String(((await res.json()) as { event?: unknown }).event);
+    const written = (handle!.store as unknown as { db: Database }).db
+      .query(`UPDATE milestones SET payload = json_set(payload, '$.crs', json(?)) WHERE id = ?`)
+      .run(JSON.stringify(crs), event);
+    expect(written.changes).toBe(1);
   }
 
   async function queueRows(base: string, key: string): Promise<QueueRow[]> {

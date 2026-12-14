@@ -2,7 +2,9 @@
 // typed. The design is docs/research/DN-crucible-a-releases-crs-are-derived.md.
 //
 // The derived list for a release label R:
-//   1. every CR whose queue entry's `release` is R, whose lifecycle is neither
+//   1. every CR assigned to R — its queue entry's `release` is R, or the
+//      queue's declaration journal ever declared it into R, so clearing the
+//      live roadmap empties no shipped release — whose lifecycle is neither
 //      SUPERSEDED nor VOID, and which has a CLOSED plan with a MERGE commit —
 //      in queue order: by wave, numerically (`compareVersionLabels`), then by
 //      `seq`;
@@ -295,6 +297,61 @@ describe("a release shipped with no crs lists the CRs assigned to it that were m
     expect(waveCrs(row, "2")).toEqual(["N-3", "N-2"]);
     expect(waveCrs(row, "10")).toEqual(["N-1"]);
     expect(row.waves.flatMap((w) => w.crs)).not.toContain("N-7");
+  });
+});
+
+// ── assignment outlives the live roadmap ────────────────────────────────────
+
+describe("a CR declared into a release stays assigned to it after the live roadmap is cleared", () => {
+  test("a shipped release keeps its derived list after the live roadmap is cleared, and lists no CR declared elsewhere or unmerged", async () => {
+    const h = board();
+    const key = await project(h, "derived-list-outlives-cleared-roadmap");
+    for (const label of ["8.0.0", "8.1.0"]) {
+      const proposed = await postJson(h, `/api/v2/projects/${key}/release-proposals`, {
+        agentId: AGENT,
+        label,
+        targetAt: SHIPPED_AT,
+      });
+      expect(proposed.status).toBe(200);
+    }
+    // Each CR declared through `cr-plan`, the verb the declaration journal
+    // records: J-1 and J-2 merge, J-3 never does, and K-1 merges into 8.1.0.
+    for (const [cr, release] of [
+      ["J-1", "8.0.0"],
+      ["J-2", "8.0.0"],
+      ["J-3", "8.0.0"],
+      ["K-1", "8.1.0"],
+    ] as const) {
+      const planned = await postJson(h, `/api/v2/projects/${key}/queue/plan`, {
+        agentId: AGENT,
+        cr,
+        release,
+        wave: "1",
+        title: `${cr} work`,
+      });
+      expect(planned.status).toBe(200);
+    }
+    closePlan(h.store, key, "J-1", "b1b1b1b1");
+    closePlan(h.store, key, "J-2", "b2b2b2b2");
+    openPlan(h.store, key, "J-3");
+    closePlan(h.store, key, "K-1", "c1c1c1c1");
+    const id = await shipBare(h, key, "8.0.0", "f00d8000", SHIPPED_AT);
+
+    // The roadmap is cleared through the bulk queue post, with nothing in it.
+    const cleared = await postJson(h, `/api/v2/projects/${key}/queue`, { entries: [] });
+    expect(cleared.status).toBe(200);
+    const live = await send(h, `/api/v2/projects/${key}/queue`);
+    expect(((await live.json()) as { entries: unknown[] }).entries).toEqual([]);
+
+    const rel = await releaseOf(h, key, "8.0.0");
+
+    expect([...(rel.crs ?? [])].sort()).toEqual(["J-1", "J-2"]);
+    expect(rel.crs).not.toContain("J-3");
+    expect(rel.crs).not.toContain("K-1");
+    expect("superseded" in rel).toBe(false);
+    expect("void" in rel).toBe(false);
+    expect("storedCrs" in rel).toBe(false);
+    expect(storedListOf(h, id)).toBeNull();
   });
 });
 

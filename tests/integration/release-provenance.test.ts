@@ -2444,9 +2444,9 @@ describe("an EMPTY derivation never overwrites a stored provenance set (CR-CRU-0
   );
 
   test(
-    "AC2b a repair whose CR derivation is EMPTY writes NEITHER field: the stored releasedAt " +
-      "keeps its own value even though the post carries a different, derivable date, because " +
-      "a release the repair cannot compute is left alone rather than half-rewritten",
+    "a repair carrying an EMPTY crs and a different releasedAt writes the date it carries: " +
+      "the empty crs is only the cross-check and blocks nothing, and the stored list still " +
+      "lists its plan-less CRs",
     async () => {
       boot();
       const key = await createProject("guard-empty-crs-preserves-date");
@@ -2464,8 +2464,8 @@ describe("an EMPTY derivation never overwrites a stored provenance set (CR-CRU-0
       storeLegacyList(handle!.store, key, "0.1.0", LIVE_010_CRS);
 
       // PRE-STATE — a stored, non-empty set AND a stored date that DIFFERS
-      // from the one the repair will carry, so "unchanged" below is a claim
-      // about a specific value the current code overwrites.
+      // from the one the repair will carry, so "written" below is a claim
+      // about a specific value the repair replaces.
       const before = byVersion(await listReleases(base, key));
       expect(before.get("0.1.0")!.crs!.length).toBe(58);
       expect(before.get("0.1.0")!.releasedAt).toBe(INGEST_MINUTE_RELEASED_AT);
@@ -2479,14 +2479,19 @@ describe("an EMPTY derivation never overwrites a stored provenance set (CR-CRU-0
         repair: true,
       });
 
-      const after = byVersion(await listReleases(base, key));
-      // The stored date SURVIVED — asserted before the route's own answer, so
-      // a failure names the value that was overwritten.
-      expect(after.get("0.1.0")!.releasedAt).toBe(INGEST_MINUTE_RELEASED_AT);
-      expect(after.get("0.1.0")!.releasedAt).not.toBe(ANCESTRY_RELEASED_AT["0.1.0"]);
+      const releases = await listReleases(base, key);
+      const after = byVersion(releases);
+      // The carried date was WRITTEN — asserted before the route's own
+      // answer, so a failure names the value that was kept.
+      expect(after.get("0.1.0")!.releasedAt).toBe(ANCESTRY_RELEASED_AT["0.1.0"]);
+      expect(after.get("0.1.0")!.releasedAt).not.toBe(INGEST_MINUTE_RELEASED_AT);
+      // The empty crs rewrote no list: all 58 plan-less CRs are still listed.
+      expect(after.get("0.1.0")!.crs!.length).toBe(58);
       expect(sortedCrs(after.get("0.1.0")!.crs)).toEqual([...LIVE_010_CRS].sort());
-      expect(repaired.changed).toBe(false);
-      expect(repaired.status).toBe(200);
+      expect(repaired.changed).toBe(true);
+      expect(repaired.status).toBe(201);
+      // A correction, never a second recording.
+      expect(releases.filter((r) => r.version === "0.1.0").length).toBe(1);
     },
   );
 
@@ -2607,9 +2612,24 @@ describe("a repair that cannot compute REFUSES loudly and never shrinks in silen
               title: `${cr} work`,
               wave: "1",
               dependsOn: [],
-              ...declaredRelease(ANCESTRY_SHIPPED, cr),
             })),
       );
+      // Each shipped CR is then declared into its release through the store's
+      // `cr-plan` writer, which the declaration journal records — what a real
+      // board holds, and what keeps a release's CRs assigned to it after the
+      // roadmap is cleared.
+      if (queue === "registered") {
+        for (const cr of queued) {
+          const declared = declaredRelease(ANCESTRY_SHIPPED, cr);
+          if (!("release" in declared)) continue;
+          handle!.store.upsertQueueEntry(key, {
+            cr,
+            release: declared.release,
+            wave: "1",
+            title: `${cr} work`,
+          });
+        }
+      }
       expect([...(await queuedCrs(base, key))].sort()).toEqual(
         queue === "empty" ? [] : [...queued].sort(),
       );
