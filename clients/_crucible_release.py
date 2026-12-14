@@ -99,7 +99,7 @@ def add_release_remove_verb(sub, func, *, parents=(), add_args=()):
     rr = sub.add_parser(
         RELEASE_REMOVE_VERB, parents=list(parents),
         help="Remove one stray release record — a second record a label should "
-             "never have gained, or a proposal recorded in error — by its event "
+             "never have gained — by its event "
              "id (DELETE …/projects/<key>/releases/<id>). Without --id it lists "
              "the label's records from GET …/releases and removes nothing. The "
              "removal is gated exactly as run deletion is: the project's "
