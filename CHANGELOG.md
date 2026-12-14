@@ -17,6 +17,8 @@ Releases before 0.3.0 are described only on GitHub Releases.
   - `scope [--project-dir DIR]`, on every client, answers what `pre-merge-gate --scope`
     would select for the current change. It runs no test, lint, check or unit-check, files nothing and sends the
     board no request, so it needs no `--agent` and no cycle.
+  - It takes the flags its client's gate uses to locate the project: maven's `scope` also takes `--maven-dir`, and
+    bun's takes `--package-dir`, so each reads the same declared suites the gate reads with the same flag.
   - Its envelope (verb `scope`, `ok: true`, exit 0) carries the gate's own `scopeSelection`, built by the same
     selection path from the same table and change. Its `help` names `pre-merge-gate --scope`.
   - It is refused with the gate's own `error` and `help` wherever a `--scope` gate is refused before it runs: no
