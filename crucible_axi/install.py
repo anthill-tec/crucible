@@ -244,6 +244,8 @@ STORE_DIR_NAME = "crucible"
 # And `_crucible_lint.py`, the shared lint runner, loaded the same way.
 # And `_crucible_board.py`, the board a client posts to, loaded the same way.
 # And `_crucible_scope.py`, a gate's scope map, loaded the same way.
+# And `_crucible_gate.py`, the gate's composition over the declared suites,
+# loaded the same way.
 # And `reporters/vitest-crucible.ts` and `reporters/playwright-crucible.ts`,
 # the shipped Vitest and Playwright reporters, in the `reporters/` subdirectory the bun client hands a runner as
 # `CRUCIBLE_REPORTERS`; a name may carry a `/`-separated subdirectory, which
@@ -266,6 +268,7 @@ FLEET_FILES = (
     "_crucible_lint.py",
     "_crucible_board.py",
     "_crucible_scope.py",
+    "_crucible_gate.py",
     "_crucible_hermetic.py",
     "_crucible_tripwire.py",
     "toon.py",
