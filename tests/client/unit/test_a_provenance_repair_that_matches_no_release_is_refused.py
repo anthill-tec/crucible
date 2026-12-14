@@ -10,8 +10,8 @@ The board's refusal is `POST /api/v2/milestones` answering HTTP 409 with
     help         ["milestone --type release --label <label>
                    --repair-provenance --commit <sha> …"]
 
-and the client reports it through the refused-repair path its other two
-refusals already take (an empty derivation, a lossy replay):
+and the client reports it through the refused-repair path its own refusal
+already takes (a repair that carries nothing to write):
 
     stderr    one line, "milestone: REFUSED to repair type=release
               label=<label> — <detail>"

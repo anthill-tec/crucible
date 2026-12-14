@@ -863,12 +863,11 @@ emit_release_milestone() {
     # re-derivable afterwards. 0.1.0 is the proof: it delivered PyPI only (its
     # npm publish failed), a historical fact `release_packages` cannot know.
     # Re-declaring the constant pair on every repair would overwrite that
-    # per-release correction with a wrong one; it would also hand CR-CRU-086's
-    # refusal something to write, so a repair whose CR derivation came back
-    # EMPTY would stop refusing and start rewriting the release. §S4's
-    # corrections are made per release through the client's OWN repair path,
-    # which carries `--packages` for exactly that (the refusal narrowed to
-    # "nothing at all to write" so they can).
+    # per-release correction with a wrong one. §S4's corrections are made per
+    # release through the client's OWN repair path, which carries `--packages`
+    # for exactly that. A repair from here always carries the tag's date, so
+    # the client never refuses it: it reaches the board and corrects the date,
+    # and its `--crs` is only the board's cross-check, never written.
     if [ "$REPAIR_PROVENANCE" != true ]; then
         packages="$(release_packages "$version")"
         provenance+=(--packages "$packages")
@@ -953,10 +952,11 @@ cmd_backfill_releases() {
             # report wrote nothing and the client said why. Named here too, so
             # the tally below is never read as "recorded".
             #
-            # CR-CRU-129 §S4 — both refusals land here, and neither is a
-            # repair-only condition any more: a repair that could not compute
-            # this release's provenance, and a REPLAY the server declined
-            # because it would have dropped CRs the stored record holds.
+            # The refusal that lands here is a repair's: the board found no
+            # recorded release of this tag with its commit. The board never
+            # refuses a replay over its crs, which it only cross-checks, and
+            # the client never refuses a repair from here, which always
+            # carries the tag's date.
             info "  $tag: REFUSED — nothing was written (reason above)"
             refused+=("$tag")
         else

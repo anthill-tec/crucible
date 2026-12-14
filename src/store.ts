@@ -5088,15 +5088,13 @@ export class Store {
         throw new UnmatchedRepairError(meta.label, meta.commit, heldCommits, forLabel.length);
       }
     }
-    // CR-CRU-080 §S4 — provenance belongs to a release and nothing else, and
-    // it is stored VERBATIM: both halves are facts about a repo the server
-    // cannot see, so it carries them rather than re-deriving them. The tag
-    // range comes from git and the intersection with the registered queue is
-    // done by the reporter before it posts (the client's `release_crs`), which
-    // keeps git out of the server's path entirely. A stored set is therefore a
-    // SNAPSHOT of what the queue knew when the release was recorded: a CR
-    // registered afterwards does not retroactively join a release it was never
-    // part of.
+    // CR-CRU-080 §S4 — provenance belongs to a release and nothing else. Its
+    // date is a fact about a repo the server cannot see, so it is carried and
+    // stored verbatim. A release's CRs are not: the board derives them from
+    // its own records (`derivedReleaseCrs`), and the milestone route never
+    // hands a call's `crs` down here — it only cross-checks it, marking the
+    // call `carriesCrs`. A `crs` in `meta` writes a stored list, which the
+    // derived list reads as evidence for CRs that have no merged plan.
     //
     // CR-CRU-084 §S1 — `packages` rides along on exactly the same terms: what
     // the ceremony's publish jobs delivered is a fact about a world the server

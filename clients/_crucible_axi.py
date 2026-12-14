@@ -5390,14 +5390,15 @@ def cmd_milestone(args, project_dir, ops):
 
     CR-CRU-080 §S4 — a `release` milestone also carries its PROVENANCE:
     `--released-at` (the tag's own commit date, epoch seconds — when the
-    release SHIPPED, as opposed to when it was recorded) and `--crs` (the CR
-    ids its tag range merged, kept only where the registered queue agrees).
-    Both are computed by the ceremony, which is the only actor that can.
+    release SHIPPED, as opposed to when it was recorded), computed by the
+    ceremony, which is the only actor that can. Its `--crs` is an optional
+    cross-check: the board derives the release's CRs itself, compares the
+    call's ids with that list, and never stores them.
 
     CR-CRU-081 §S3 — `--repair-provenance` turns the post from a REPLAY of an
-    already-recorded release into a CORRECTION of it: the server re-derives
-    that release's `releasedAt`/`crs` from what this post carries, and changes
-    nothing else about it. Explicit and non-default: an ordinary post never
+    already-recorded release into a CORRECTION of it: the server rewrites
+    that release's `releasedAt` and `packages` from what this post carries,
+    and changes nothing else about it. Explicit and non-default: an ordinary post never
     sets it, so a release record cannot be rewritten by accident.
 
     A repair with NOTHING to write never reaches the wire: it is REFUSED here,

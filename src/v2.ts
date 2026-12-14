@@ -3563,10 +3563,12 @@ function handleProjectArchive(store: Store, key: string, archive: boolean): Resp
  *
  * CR-CRU-080 §S4/AC9 — plus the provenance the ceremony computed: `releasedAt`
  * (the tag's own commit date, epoch SECONDS — when the release actually
- * SHIPPED, as opposed to `timestamp`, which is when it was RECORDED) and `crs`
- * (the CR ids it shipped). Both follow the same absence rule: a release
- * recorded before §S4 reports neither, rather than a fabricated date or an
- * empty set that would claim the release shipped nothing.
+ * SHIPPED, as opposed to `timestamp`, which is when it was RECORDED), absent
+ * on a release recorded before §S4 rather than a fabricated date. `crs` is
+ * always present: the board's derived list for the label (`derivedReleaseCrs`),
+ * empty when nothing is derived, with `superseded`/`void` beside it when any
+ * assigned CR carries that lifecycle and `storedCrs` when the record's own
+ * stored list holds a different set.
  *
  * CR-CRU-084 §S2 — and `packages`, the artifacts the release DELIVERED, on the
  * same absence rule for the same reason: a release recorded before CR-CRU-084
@@ -3684,7 +3686,8 @@ interface HistoryLabel {
  * Which releases: only what is past — a release that shipped, or one at
  * least one of whose CRs is completed (merged: a closed plan with a merge
  * commit, or named by a shipped release record). A shipped release's CRs are
- * its record's `crs`; an unshipped one's are the queue entries declaring it.
+ * its derived list (`derivedReleaseCrs`); an unshipped one's are the queue
+ * entries declaring it.
  * Work no release names falls in the release that succeeds it on the
  * timeline. A row lists its completed CRs and counts the rest as pending. One
  * row per release — releases shipped the same day are separate rows — newest
