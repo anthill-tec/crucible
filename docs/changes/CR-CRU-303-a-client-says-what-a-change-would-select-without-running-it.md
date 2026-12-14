@@ -1,6 +1,6 @@
 # CR-CRU-303 — a client says what a change would select, without running it
 
-**Status:** FILED 2026-12-11 · on the user's ruling (2026-12-11, wave 11 of 1.0.0)
+**Status:** COMPLETED 2026-12-15 · filed 2026-12-11 · on the user's ruling (2026-12-11, wave 11 of 1.0.0)
 **Type:** feature
 **Priority:** normal
 **Depends on:** none (builds on CR-CRU-292, 293, 296)
@@ -81,6 +81,11 @@ The orchestrator confirmed on 0.5.0 (2026-12-11) that no client verb or flag ans
   - **The help** says that `scope` runs no test and files nothing, and that on rust and go it may compile to list
     tests.
   - **AC1's comparison** excludes maven's `ranWhole`; the warning above states the difference.
+  - *Amended during FIX (cycle 1212, VERIFY 1211's picks):*
+    - **A client's `scope` takes the flags its gate uses to locate the project.** Maven's takes `--maven-dir`, and
+      bun's takes `--package-dir`, registered through the gate's own `_add_package_dir_arg`, so `scope` reads the same
+      declared suites the gate reads.
+    - **The shared help names maven's `ran-whole-undecided` warning,** and says that maven reads its reactor.
 
 ## Non-goals
 
@@ -91,3 +96,21 @@ The orchestrator confirmed on 0.5.0 (2026-12-11) that no client verb or flag ans
 
 8 points (re-scored at gap analysis from 5: a verb on all seven clients, plus the listing checks factored out of the
 go and rust gates).
+
+## Close-out (2026-12-15)
+
+Plan 320.
+
+- **Gap analysis:** the user ruled a new `scope` verb, and that graph reads and test listing count as reading. The
+  contracts were locked in §S5 (`44c1d520`), and the CR was re-scored from 5 to 8.
+- **Cycle 1209, RED/GREEN, the map-based clients:**
+  - RED `fabd9077`.
+  - GREEN `75b3c75f`: `asked_gate_scope_statement`, shared by the gate and `scope`. Docs `540a266c`.
+- **Cycle 1210, RED/GREEN, the graph clients:**
+  - RED `2466c492`.
+  - GREEN `c5343148`: go's and rust's listing checks are each shared by the gate and `scope`, and maven warns
+    `ran-whole-undecided`. Docs `ce7c5286`.
+- **Cycle 1211, VERIFY:** APPROVE, with four notes.
+- **Cycle 1212, FIX:** N1 (bun `--package-dir`), N2 and N3 (`9547b628..d9253542`).
+- **The full pre-merge gate** passed 17,317/0 in 33m26s.
+

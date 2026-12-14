@@ -12,6 +12,23 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Added
 
+- **A client says what a change would select, without running it** (CR-CRU-303). Seeing a scoped gate's
+  `scopeSelection` used to cost a gate run.
+  - `scope [--project-dir DIR]`, on every client, answers what `pre-merge-gate --scope`
+    would select for the current change. It runs no test, lint, check or unit-check, files nothing and sends the
+    board no request, so it needs no `--agent` and no cycle.
+  - It takes the flags its client's gate uses to locate the project: maven's `scope` also takes `--maven-dir`, and
+    bun's takes `--package-dir`, so each reads the same declared suites the gate reads with the same flag.
+  - Its envelope (verb `scope`, `ok: true`, exit 0) carries the gate's own `scopeSelection`, built by the same
+    selection path from the same table and change. Its `help` names `pre-merge-gate --scope`.
+  - It is refused with the gate's own `error` and `help` wherever a `--scope` gate is refused before it runs: no
+    `[gate.scope]` table, an invalid one, a map naming a suite the project cannot run, or an unreadable graph.
+  - On the go, rust and maven clients it reads the gate's own dependency graph and states the gate's `units` (and
+    maven's `upstream`). Go and rust decide `ranWhole` by the gate's own listing (`go list`/`go test -list`, `cargo
+    nextest list`), factored into one function the gate and `scope` share, so they may compile to list tests. Maven
+    learns that a narrowed suite runs whole only by running it, so its `scope` states no `ranWhole` and instead warns
+    once per narrowed suite, `{code: "ran-whole-undecided", detail}`, the detail naming the suite.
+
 - **A stray release record can be removed through the client** (CR-CRU-316). A label could gain a record it should
   never have had, such as a second `1.0.0`, and the only way to remove it was a raw `DELETE /api/v2/events/<id>`,
   which never checked that the event was a release.

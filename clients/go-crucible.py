@@ -697,6 +697,41 @@ def cmd_regression(args):
                          clashing=clashing)
 
 
+def _gate_scope_inputs(args):
+    """What this client's gate scopes by, handed both to `pre-merge-gate`
+    and to `scope`, so the two answer from one place: the module's
+    packages scope a `--scope` gate, with or without a map, the graph read
+    once."""
+    read = {}
+
+    def graph():
+        if "graph" not in read:
+            read["graph"] = _go_package_graph(_resolve_project_dir(args.project_dir))
+        return read["graph"]
+
+    return {"surface": _TIER_DECLARATION_SURFACE, "stack": _STACK,
+            "project_dir": lambda: _resolve_project_dir(args.project_dir),
+            "graph": graph}
+
+
+def cmd_scope(args):
+    """What `pre-merge-gate --scope` would select for the current change,
+    with nothing run and nothing filed: each narrowed suite decided by the
+    gate's own listing check. Delegates to the shared implementation."""
+    inputs = _gate_scope_inputs(args)
+
+    def ran_whole(suite, direct):
+        project_dir = _resolve_project_dir(args.project_dir)
+        return _listed_narrowing(suite, project_dir, None,
+                                 _discover_modules(project_dir),
+                                 inputs["graph"](), direct)[1]
+
+    return _axi().answer_gate_scope(
+        args, project_key_fn=lambda a: _project_key(
+            _resolve_project_dir(getattr(a, "project_dir", None))),
+        ran_whole=ran_whole, **inputs)
+
+
 def cmd_pre_merge_gate(args):
     """ORCHESTRATOR pre-merge gate, its outcome recorded as the gate's
     milestone. It composes the declared suites through the shared
@@ -707,19 +742,12 @@ def cmd_pre_merge_gate(args):
     gate scoped to named suites that cannot run as asked is refused before
     anything else. A gate scoped by its change runs each suite it selects
     over the packages the change reaches."""
-    read = {}
-
-    def graph():
-        if "graph" not in read:
-            read["graph"] = _go_package_graph(_resolve_project_dir(args.project_dir))
-        return read["graph"]
-
+    inputs = _gate_scope_inputs(args)
+    graph = inputs["graph"]
     _axi().refuse_unrunnable_scoped_gate(
-        args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
+        args, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
-        project_dir=lambda: _resolve_project_dir(args.project_dir),
-        # The module's packages scope a `--scope` gate, with or without a map.
-        graph=graph)
+        **inputs)
     verb = "pre-merge-gate"
     found = _gate_modules(verb, args)
     if isinstance(found, int):
@@ -867,7 +895,19 @@ def _narrowed_gate_plan(suite, project_dir, agent, modules, graph):
     direct = _axi().gate_scope_units(suite.target)
     if not direct:
         return None
-    units = graph()
+    plan, why = _listed_narrowing(suite, project_dir, agent, modules, graph(),
+                                  direct)
+    if plan is None:
+        _axi().gate_scope_ran_whole(suite.target, why)
+    return plan
+
+
+def _listed_narrowing(suite, project_dir, agent, modules, units, direct):
+    """`(plan, why)`: the `_TierPlan` running `suite` over the packages the
+    `direct` ones reach in the graph `units`, or None with `why` the suite
+    runs whole instead, since go's own listing finds no test of its kind in
+    them. The one check both the scoped gate and `scope` make; it lists
+    tests and runs none."""
     reached = sorted(_axi().reached_units({name: [] for name in direct}, units))
     if suite.tier is None:
         plan, listing = _narrowed_untagged_plan(project_dir, agent, modules,
@@ -876,12 +916,11 @@ def _narrowed_gate_plan(suite, project_dir, agent, modules, graph):
         plan = _tier_plan(suite.tier, project_dir, agent, modules,
                           packages=set(reached))
         listing = f"`go list -tags {suite.tier}` names no `{suite.tier}` test file"
-    if plan is None:
-        _axi().gate_scope_ran_whole(
-            suite.target,
-            f"ran whole: the packages the change reaches ({', '.join(reached)}) "
-            f"hold no test this suite runs, since {listing} in them")
-    return plan
+    if plan is not None:
+        return plan, None
+    return None, (f"ran whole: the packages the change reaches "
+                  f"({', '.join(reached)}) hold no test this suite runs, "
+                  f"since {listing} in them")
 
 
 def _narrowed_untagged_plan(project_dir, agent, modules, units, packages):
@@ -1966,6 +2005,7 @@ def _add_gate_verbs(sub):
     _add_project_dir_arg(g)
     _axi().add_hermetic_arg(g)
     g.set_defaults(func=cmd_pre_merge_gate)
+    _axi().add_scope_verb(sub, cmd_scope, add_args=(_add_project_dir_arg,))
 
 
 def _add_gate_proxy_verbs(sub):
