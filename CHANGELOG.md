@@ -44,6 +44,13 @@ Releases before 0.3.0 are described only on GitHub Releases.
   - `release.sh` still passes its tag-range `--crs`, now as the cross-check, so a ceremony shows any difference.
     Its help, every client's `milestone --crs` and `release-propose` help, the board's milestone and cut-release
     hints, and the RUNBOOK say that the board derives the list.
+- **The shared client module is back under its 9,120-line ceiling** (CR-CRU-308). The gate's composition over a
+  project's declared suites (the sibling-client dispatch, the declared-suite enumeration, `run_gate_suites` and its
+  helpers, and the scoped-gate refusals) moves out of `clients/_crucible_axi.py` into a new sibling module,
+  `clients/_crucible_gate.py`, loaded and re-exported like the others, so every name stays reachable as
+  `_axi().<name>`. `gate_regression` and the gate's per-suite results stay in the core. The installer lays the new
+  module down with the fleet. The core drops from 9,399 to 8,631 lines. No client's behaviour, output or envelope
+  changes.
 
 ### Fixed
 
