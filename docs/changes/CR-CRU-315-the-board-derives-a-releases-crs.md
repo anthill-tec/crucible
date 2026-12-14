@@ -72,7 +72,12 @@ it.
     - The lossy-replay refusal (CR-CRU-129) never fires, because no post writes `crs`. Its check is removed.
   - **The repair** writes `releasedAt` and `packages` only. A `crs` on a repair is the same cross-check.
   - **The client** (`milestone`) relays the board's `crs-differ` warning in its envelope's `warnings` and on stderr as
-    `milestone: warning — <detail>`, and exits 0.
+    `milestone: warning — <detail>`, and exits 0. *Amended before cycle 1200:* the client's relay of the lossy-replay
+    refusal (`refuse_replay`, `replay_refusal_detail`) is removed with the board's refusal, which it can no longer
+    receive.
+  - **The board's own help** (`src/hints.ts`): the milestone hints say `crs` is an optional cross-check that is never
+    stored. The cut-release refusal's hint names the release's derived list (`GET …/releases` `crs`), not "its
+    crs".
   - **`release.sh`** keeps passing its tag-range `--crs`, now as the cross-check, so a ceremony shows any difference.
     Its help says that the board derives the list.
   - **Unchanged:** the four evidence uses in the DN's D4 keep reading stored lists.
