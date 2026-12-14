@@ -426,8 +426,18 @@ export interface RunEvent {
    * CR-CRU-017 §S1 — the RUN's start instant, carried from the open run onto
    * the event that CLOSED it. Absent on a single-shot ingest (no `runId`, no
    * lifecycle) and on every pre-017 row.
+   *
+   * On a `release` record it is instead when the release STARTED — its branch
+   * was cut — in epoch SECONDS, set by the board. It rides the record's
+   * payload, and is absent on a release never started.
    */
   startedAt?: number;
+  /**
+   * The commit a `release` record's branch was cut at, given with its start.
+   * Deliberately not `commit`, which reads the record as shipped. Absent on a
+   * release never started.
+   */
+  startCommit?: string;
   /**
    * CR-CRU-017 §S1 — the SERVER-computed wall-clock runtime of the run
    * (`endedAt - startedAt`), which includes queue, spawn and teardown time the

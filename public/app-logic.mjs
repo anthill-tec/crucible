@@ -75,6 +75,18 @@ export function shippedOutcomeText(forecast, targetAt) {
 }
 
 /**
+ * When a release started (its branch was cut), in one phrase, the same
+ * wherever the board reads it: `started <MM-DD>`, the day being
+ * `formatReleaseDate`'s own answer for `startedAt` (epoch SECONDS). A release
+ * never started, or a start that is not a usable epoch, renders the empty
+ * string.
+ */
+export function releaseStartedText(startedAt) {
+  const day = formatReleaseDate(startedAt).slice(5);
+  return day === "" ? "" : `started ${day}`;
+}
+
+/**
  * A recorded moment's clock time, `HH:MM` on the same UTC clock the board's
  * dated values use (`formatReleaseDate`), so one record never reads
  * differently per viewer. A moment from another UTC day than `now` carries
@@ -174,11 +186,18 @@ export function releaseStripGates(releases, proposals) {
       const record = records[leg.reversed ? records.length - 1 - step : step];
       const resolved = resolveGateDate(record, leg.kind);
       const version = record === null || record === undefined ? undefined : record[leg.label];
+      // A proposal whose branch is cut carries its start's UTC day; a gate
+      // never started carries no `started` at all.
+      const started =
+        leg.kind === "proposed" && record !== null && record !== undefined
+          ? formatReleaseDate(record.startedAt)
+          : "";
       gates.push({
         version: typeof version === "string" ? version : "",
         kind: leg.kind,
         date: resolved.date,
         dateState: resolved.state,
+        ...(started !== "" ? { started, startedAt: record.startedAt } : {}),
       });
     }
   }
@@ -2059,6 +2078,7 @@ if (typeof window !== "undefined") {
     relativeTime,
     formatReleaseDate,
     shippedOutcomeText,
+    releaseStartedText,
     clockTime,
     resolveGateDate,
     releaseStripGates,

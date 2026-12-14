@@ -5291,6 +5291,10 @@ export class Store {
       type: "release",
       label: meta.label,
       targetAt: meta.targetAt,
+      // A re-proposal carries the release's start forward: a new target does
+      // not un-start a release whose branch is already cut.
+      ...(live?.startedAt !== undefined ? { startedAt: live.startedAt } : {}),
+      ...(live?.startCommit !== undefined ? { startCommit: live.startCommit } : {}),
       ...(meta.context !== undefined ? { context: meta.context } : {}),
     };
     if (live === undefined) {
@@ -5302,6 +5306,43 @@ export class Store {
       })();
     }
     return { event, changed: true };
+  }
+
+  /**
+   * Record that a release has STARTED — its branch was cut at `commit` — on
+   * the release's own live proposal record, IN PLACE: the record keeps its
+   * id, and no new record or type is written.
+   *
+   * The start is two payload fields, `startedAt` (epoch SECONDS, set here)
+   * and `startCommit`. It is never `commit`, which `RELEASE_IS_A_PLAN` reads
+   * as a ship, so a started release stays a proposal.
+   *
+   * Refused, storing nothing, for a label the board holds as shipped —
+   * checked first — and for one with no live proposal. A repeat start, with
+   * any commit, answers the start already held and writes nothing.
+   */
+  recordReleaseStart(
+    projectKey: string,
+    agentId: string,
+    meta: { label: string; commit: string },
+  ): { event: RunEvent; changed: boolean } | { refused: "shipped" | "not-proposed" } {
+    if (this.listReleases(projectKey).some((release) => release.label === meta.label)) {
+      return { refused: "shipped" };
+    }
+    const live = this.listReleaseProposals(projectKey).find((p) => p.label === meta.label);
+    if (live === undefined) return { refused: "not-proposed" };
+    if (live.startedAt !== undefined) return { event: live, changed: false };
+    this.touchAgent(projectKey, agentId);
+    const started: RunEvent = {
+      ...live,
+      startedAt: Math.floor(Date.now() / 1000),
+      startCommit: meta.commit,
+    };
+    this.db
+      .query(`UPDATE milestones SET payload = ? WHERE id = ?`)
+      .run(Store.payloadColumn(started), live.id);
+    this.emit("events", projectKey);
+    return { event: started, changed: true };
   }
 
   /**
@@ -6653,6 +6694,12 @@ export class Store {
       // what stops the two representations disagreeing.
       ...(event.targetAt !== undefined ? { targetAt: event.targetAt } : {}),
       ...(event.deliveredAt !== undefined ? { deliveredAt: event.deliveredAt } : {}),
+      // A release's start rides the same blob. Only a record stores
+      // `startedAt` here: a run's start has its own column.
+      ...(event.kind === "milestone" && event.startedAt !== undefined
+        ? { startedAt: event.startedAt }
+        : {}),
+      ...(event.startCommit !== undefined ? { startCommit: event.startCommit } : {}),
       // A gate's verdict, and a closer's reason for overriding one, ride the
       // same blob: no column, no migration.
       ...(event.outcome !== undefined ? { outcome: event.outcome } : {}),
@@ -7050,7 +7097,14 @@ export class Store {
       // three columns and therefore serves NONE of these keys (absence, never
       // a fabricated null). `status` is the RUN's terminal state — unrelated to
       // `Plan.status`, which lives on a different entity.
-      ...((row.started_at ?? null) !== null ? { startedAt: row.started_at! } : {}),
+      ...((row.started_at ?? null) !== null
+        ? { startedAt: row.started_at! }
+        : typeof payload.startedAt === "number"
+          ? { startedAt: payload.startedAt }
+          : {}),
+      // A release's start commit, from the same blob; absent on a release
+      // never started.
+      ...(typeof payload.startCommit === "string" ? { startCommit: payload.startCommit } : {}),
       ...((row.runtime_ms ?? null) !== null ? { runtimeMs: row.runtime_ms! } : {}),
       ...((row.status ?? null) !== null ? { status: row.status as RunEvent["status"] } : {}),
       ...(typeof payload.abortReason === "string"

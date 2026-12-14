@@ -5306,6 +5306,7 @@
           "data-version": gate.version,
           "data-kind": gate.kind,
           "data-date-state": gate.dateState,
+          ...(gate.started !== undefined ? { "data-started": gate.started } : {}),
           ...(focused === true ? { "data-focused": "true" } : {}),
           class: `app-strip-gate ${gate.kind}${focused === true ? " on" : ""}`,
           onclick: () => roadmapFocusOn(gate.version),
@@ -5323,6 +5324,13 @@
             ? gate.date
             : (ROADMAP_GATE_NO_DATE[`${gate.kind}:${gate.dateState}`] ?? ""),
         ),
+        // A proposal whose branch is cut says the day it started.
+        gate.started !== undefined
+          ? span(
+              { "data-testid": "roadmap-gate-started", class: "app-strip-gate-started" },
+              L.releaseStartedText(gate.startedAt),
+            )
+          : null,
       );
 
     const RoadmapStripTag = (side, count, onclick) =>
@@ -7772,15 +7780,24 @@
     // not started.
     const HistoryReleaseWorkflow = (release) => {
       const workflows = release.workflows ?? [];
-      const started =
-        release.state === "shipped" ||
-        release.state === "ship not recorded" ||
-        workflows.some(
-          (wf) => (wf.gateRuns ?? []).length > 0 || (wf.verificationRuns ?? 0) > 0 || wf.packages !== undefined,
-        );
+      // "Nothing filed" is read from the workflows alone: no gate runs, no
+      // verification runs, no packages.
+      const filed = workflows.some(
+        (wf) => (wf.gateRuns ?? []).length > 0 || (wf.verificationRuns ?? 0) > 0 || wf.packages !== undefined,
+      );
+      const started = release.state === "shipped" || release.state === "ship not recorded" || filed;
+      // A release whose branch is cut but with nothing filed yet reads as
+      // started, on the day it started, in every state but shipped — never as
+      // not started.
+      const startedText = L.releaseStartedText(release.startedAt);
       return div(
         { "data-testid": "history-release-workflow", class: "app-history-workflow" },
-        started
+        !filed && release.state !== "shipped" && startedText !== ""
+          ? div(
+              { "data-testid": "history-workflow-started", class: "app-card-meta" },
+              `release workflow · ${startedText}`,
+            )
+          : started
           ? [
               div({ class: "app-card-meta" }, "release workflow"),
               ...workflows.map((wf) =>

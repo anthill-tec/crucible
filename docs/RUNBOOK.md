@@ -497,6 +497,52 @@ On success it answers `{ok: true, removed: {id, version, commit, releasedAt,
 packages, timestamp}}`, each field as `GET …/releases` gives it, and a field the
 record lacks is absent.
 
+## Starting a release
+
+A release reads as started once its branch is cut, before anything is filed
+under it. `scripts/release.sh start X.Y.Z` cuts the branch (`git flow release
+start X.Y.Z`) and records the start, so a release cut by the driver needs no
+separate call (see RELEASING.md, "Cutting a release"). To record a start by
+hand, for a branch cut some other way or after a refused record:
+
+```bash
+release-start --label <label> [--commit <sha>] --agent <id>
+```
+
+`--commit` is the commit the branch was cut at, and defaults to the project's
+`git rev-parse HEAD`. On success the envelope's `release` is the board's
+`{label, startedAt, startCommit}`, and the verb exits 0. A refusal is relayed
+`ok: false`, with the board's `error` and `help`, and exits 1.
+
+The start is written on the release's own proposal record, as two payload
+fields: `startedAt`, in epoch seconds, set by the board when the start arrives,
+and `startCommit`, the commit given. It is never `commit`, which would read the
+release as shipped: a started release stays a proposal. A re-proposal (a new
+target) carries both fields onto the record it writes, and the ship keeps them.
+
+**`POST /api/v2/projects/<key>/release-proposals/<label>/start`.** The route
+behind the verb, with the body `{agentId, commit}`, from an orchestrator. It
+answers, in this order:
+
+1. a body with no `commit`, or an empty one: 400, `` `commit` is required —
+   the commit the release's branch was cut at ``;
+2. a label with a delivered record: 409, `release <label> has shipped; a
+   shipped release does not start`;
+3. a label with no live proposal: 404, `release <label> is not proposed;
+   release-propose it first`, with `help` `["release-propose --label <label>
+   --target <YYYY-MM-DD>"]`;
+4. a release already started, with any commit: 200, `changed: false`, and the
+   start already held;
+5. the first start: 200, `{ok: true, changed: true, release: {label,
+   startedAt, startCommit}}`.
+
+Nothing is stored on a refusal or on a repeat.
+
+**The reads.** `GET /api/v2/projects/<key>/release-proposals` (each proposal)
+and `GET /api/v2/projects/<key>/history` (each release row) carry `startedAt`
+and `startCommit` once the release has started. Both are absent on a release
+never started.
+
 ## Agent liveness and cycle bindings
 
 **Liveness.** The board reads each agent's liveness from how long it has been
