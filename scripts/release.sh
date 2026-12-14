@@ -1084,7 +1084,15 @@ cmd_start() {
     [ -z "$answer" ] || printf '%s\n' "$answer"
     if [ "$status" -ne "$EXIT_SUCCESS" ]; then
         info "FAILED: release $VERSION's start is NOT recorded in Crucible (the refusal is above); the branch $branch stays"
-        info "  recover with: python3 $client release-start --label $VERSION --commit $sha --agent $agent"
+        case "$answer" in
+            *"is not proposed"*)
+                info "  recover with: python3 $client release-propose --label $VERSION --target <YYYY-MM-DD> --agent $agent"
+                info "  then: python3 $client release-start --label $VERSION --commit $sha --agent $agent"
+                ;;
+            *)
+                info "  recover with: python3 $client release-start --label $VERSION --commit $sha --agent $agent"
+                ;;
+        esac
         return "$EXIT_ERROR"
     fi
     info "started: $branch at $sha, recorded in Crucible"
