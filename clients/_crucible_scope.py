@@ -659,6 +659,26 @@ def _checked_first(check, read):
     return checked
 
 
+def asked_gate_scope_statement(*, declared, project_dir, graph=None,
+                               stack=None, upstream=False):
+    """The scope answer a `--scope` gate states for the change at
+    `project_dir`, and the units it narrows each suite to: the one path both
+    the gate and the `scope` verb take. Raises `ScopedGateRefused` when the
+    project declares no `[gate.scope]` table and the stack reads no `graph`,
+    and `DeclarationRefused` for an invalid table or a map naming a suite the
+    gate cannot run. The arguments are `resolve_gate_scope`'s."""
+    declaration = resolve_gate_scope_declaration()
+    if declaration is None and graph is None:
+        raise _core.ScopedGateRefused(
+            f"{GATE_SCOPE_FLAG} asks the gate to scope itself by the project's "
+            f"{GATE_SCOPE_TABLE} table, and it declares none; refused before "
+            f"anything ran",
+            [f"declare {GATE_SCOPE_TABLE} in the project's crucible.toml",
+             f"or drop {GATE_SCOPE_FLAG} to run the full gate"])
+    return _scope_statement(declaration, declared, project_dir, graph, stack,
+                            upstream)
+
+
 def resolve_gate_scope(args, *, declared, project_dir, graph=None, stack=None,
                        upstream=False, board_check=None):
     """Settle this gate's scope before anything runs or posts.
@@ -712,18 +732,11 @@ def resolve_gate_scope(args, *, declared, project_dir, graph=None, stack=None,
         _gate_scope.update(field=GATE_WOULD_SCOPE_FIELD,
                            statement=statement, selected=None)
         return
-    declaration = resolve_gate_scope_declaration()
-    if declaration is None and graph is None:
-        raise _core.ScopedGateRefused(
-            f"{GATE_SCOPE_FLAG} asks the gate to scope itself by the project's "
-            f"{GATE_SCOPE_TABLE} table, and it declares none; refused before "
-            f"anything ran",
-            [f"declare {GATE_SCOPE_TABLE} in the project's crucible.toml",
-             f"or drop {GATE_SCOPE_FLAG} to run the full gate"])
     if board_check is not None and graph is not None:
         graph, board_check = _checked_first(board_check, graph), None
-    statement, narrowed = _scope_statement(declaration, declared, project_dir,
-                                           graph, stack, upstream)
+    statement, narrowed = asked_gate_scope_statement(
+        declared=declared, project_dir=project_dir, graph=graph, stack=stack,
+        upstream=upstream)
     selected = (tuple(statement["suites"])
                 if statement["scope"] == GATE_SCOPE_SCOPED else None)
     _gate_scope.update(field=GATE_SCOPE_SELECTION_FIELD, statement=statement,

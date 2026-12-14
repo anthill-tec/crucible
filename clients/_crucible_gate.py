@@ -710,6 +710,16 @@ def _refuse_a_board_that_records_no_scope(get, full_gate_help):
              "milestones.gate, then re-run", full_gate_help])
 
 
+def _scoped_project_dir(args, project_dir):
+    """The directory a change is measured in: the client's resolved project
+    directory (`project_dir`, a zero-argument callable), else the bound one,
+    the one asked for, or the working directory."""
+    if project_dir is not None:
+        return project_dir()
+    return (_core._PROJECT_DIR or getattr(args, "project_dir", None)
+            or os.getcwd())
+
+
 def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key,
                                   project_dir=None, graph=None, upstream=False):
     """The first act of every client's `pre-merge-gate`: a gate scoped to
@@ -743,9 +753,8 @@ def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key,
     board_help = f"or run the full gate: pre-merge-gate without {_core._SCOPE.GATE_SCOPE_FLAG}"
     _core._SCOPE.resolve_gate_scope(
         args, declared=lambda: declared_gate_suites(args, surface, stack),
-        project_dir=(project_dir() if project_dir is not None
-                     else _core._PROJECT_DIR or getattr(args, "project_dir", None)
-                     or os.getcwd()), graph=graph, stack=stack, upstream=upstream,
+        project_dir=_scoped_project_dir(args, project_dir), graph=graph,
+        stack=stack, upstream=upstream,
         board_check=lambda: _refuse_a_board_that_records_no_scope(get, board_help))
     targets = scoped_gate_targets(args)
     if targets is None:
@@ -812,3 +821,59 @@ def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key,
             ["re-run with --cycle <id> naming the cycle this gate belongs to",
              "or register the agent bound to that cycle first "
              "(register --agent <agentId> --cycle <id>), then re-run"])
+
+
+# ── the `scope` verb: what a `--scope` gate would select, with nothing run ──
+
+SCOPE_VERB = "scope"
+
+#: The ONE `scope` help text, so every client documents the verb identically.
+SCOPE_VERB_HELP = (
+    "Answer what pre-merge-gate --scope would select for the current change, "
+    "running nothing: no test, lint, check or unit-check runs, and nothing is "
+    "filed or sent to the board, so no --agent and no cycle are needed. It "
+    "reads the same [gate.scope] table and dependency graph the gate reads, "
+    "measures the change the same way (the map's `base`, the working tree "
+    "and untracked files), and states the gate's own `scopeSelection`. "
+    "Reading the dependency graph and the stack's own test listing is "
+    "reading, not running: on rust and go it may compile to list tests. "
+    "Refused, with the gate's own error and help, wherever a --scope gate is "
+    "refused before it runs: no table (on a stack whose build knows no "
+    "dependency graph), an invalid table, a map naming a suite the project "
+    "cannot run, an unreadable graph.")
+
+
+def add_scope_verb(sub, func, *, parents=(), add_args=()):
+    """Register the ONE `scope` subparser on `sub`: `func` is the client's
+    own delegator, `add_args` its project-dir convention. No `--agent` and
+    no cycle: the verb files nothing."""
+    p = sub.add_parser(SCOPE_VERB, parents=list(parents), help=SCOPE_VERB_HELP,
+                       description=SCOPE_VERB_HELP)
+    for adder in add_args:
+        adder(p)
+    p.set_defaults(func=func)
+    return p
+
+
+def answer_gate_scope(args, *, surface, stack, project_key_fn, project_dir=None,
+                      graph=None, upstream=False):
+    """The `scope` verb's body: the `scopeSelection` a `--scope` gate over
+    the current change would state, through the gate's own path
+    (`asked_gate_scope_statement`), with the arguments the client's
+    `pre-merge-gate` hands `refuse_unrunnable_scoped_gate`. A refusal
+    escapes as the gate's own (`ScopedGateRefused`, `DeclarationRefused`),
+    for `run_verb` to write. Runs no test and sends the board nothing.
+    `project_key_fn(args)` is the client's `.env` key resolver, read only
+    for the envelope's context. Returns the exit code."""
+    scope = _core._SCOPE
+    statement, _narrowed = scope.asked_gate_scope_statement(
+        declared=lambda: declared_gate_suites(args, surface, stack),
+        project_dir=_scoped_project_dir(args, project_dir), graph=graph,
+        stack=stack, upstream=upstream)
+    _core.emit_axi(
+        SCOPE_VERB, True,
+        {scope.GATE_SCOPE_SELECTION_FIELD: statement,
+         "help": [f"run the selection: pre-merge-gate "
+                  f"{scope.GATE_SCOPE_FLAG} --agent <agentId>"]},
+        _core._hard_stop_context(args, project_key_fn), [])
+    return 0

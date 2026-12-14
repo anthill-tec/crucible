@@ -2053,6 +2053,29 @@ def _check_gate(args, project_dir):
     return {"exit": result.returncode, "ok": ok, "cycleId": echoed}
 
 
+def _gate_scope_inputs(args):
+    """What this client's gate scopes by, handed both to `pre-merge-gate`
+    and to `scope`, so the two answer from one place."""
+    return {"surface": _TIER_DECLARATION_SURFACE, "stack": _STACK,
+            "project_dir": lambda: _resolve_project_dir(args.project_dir)}
+
+
+def cmd_scope(args):
+    """What `pre-merge-gate --scope` would select for the current change,
+    with nothing run and nothing filed. Delegates to the shared
+    implementation."""
+    return _axi().answer_gate_scope(
+        args, project_key_fn=lambda a: _project_key(
+            _resolve_project_dir(getattr(a, "project_dir", None))),
+        **_gate_scope_inputs(args))
+
+
+def _default_package_dir(p):
+    """No `--package-dir` on `scope`: its declared suites are read from the
+    package dir a gate given none resolves."""
+    p.set_defaults(package_dir=None)
+
+
 def cmd_pre_merge_gate(args):
     """ORCHESTRATOR pre-merge gate — the ONLY path that measures coverage (project policy:
     coverage reserved for the pre-merge gate). fail-fast `check` (tsc) → `regression
@@ -2060,9 +2083,9 @@ def cmd_pre_merge_gate(args):
     # A gate scoped to named suites that cannot run as asked is refused before
     # anything else.
     _axi().refuse_unrunnable_scoped_gate(
-        args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
+        args, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
-        project_dir=lambda: _resolve_project_dir(args.project_dir))
+        **_gate_scope_inputs(args))
     project_dir = _resolve_project_dir(args.project_dir)
     # A package dir that cannot be run in is refused before the board is asked
     # anything.
@@ -3171,6 +3194,8 @@ def main():
     _add_no_lifecycle_arg(pmg)
     _axi().add_hermetic_arg(pmg)
     pmg.set_defaults(func=cmd_pre_merge_gate)
+    _axi().add_scope_verb(sub, cmd_scope,
+                          add_args=(_add_project_dir_arg, _default_package_dir))
 
     pf = sub.add_parser("plan-file",
                         help="File a cycle plan; prints the ASSIGNED numeric cycle ids. "

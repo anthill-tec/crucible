@@ -2929,6 +2929,23 @@ def cmd_regression(args):
                           gate=gate)
 
 
+def _gate_scope_inputs(args):
+    """What this client's gate scopes by, handed both to `pre-merge-gate`
+    and to `scope`, so the two answer from one place."""
+    return {"surface": _TIER_DECLARATION_SURFACE, "stack": _STACK,
+            "project_dir": lambda: _resolve_project_dir(args.project_dir)}
+
+
+def cmd_scope(args):
+    """What `pre-merge-gate --scope` would select for the current change,
+    with nothing run and nothing filed. Delegates to the shared
+    implementation."""
+    return _axi().answer_gate_scope(
+        args, project_key_fn=lambda a: _project_key(
+            _resolve_project_dir(getattr(a, "project_dir", None))),
+        **_gate_scope_inputs(args))
+
+
 def cmd_pre_merge_gate(args):
     """ORCHESTRATOR pre-merge gate, its outcome recorded as the gate's
     milestone. After the shared refusal of a scoped gate that cannot run as
@@ -2951,9 +2968,9 @@ def cmd_pre_merge_gate(args):
     with no interpreter needed when it runs no check; one left with no
     stage and no entry is refused, recording nothing."""
     _axi().refuse_unrunnable_scoped_gate(
-        args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
+        args, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
-        project_dir=lambda: _resolve_project_dir(args.project_dir))
+        **_gate_scope_inputs(args))
     verb = "pre-merge-gate"
     agent = _agent_id(args)
     project_dir = _resolve_project_dir(args.project_dir)
@@ -4064,6 +4081,7 @@ def _add_gate_verbs(sub):
     _add_project_dir_arg(g)
     _axi().add_hermetic_arg(g)
     g.set_defaults(func=cmd_pre_merge_gate)
+    _axi().add_scope_verb(sub, cmd_scope, add_args=(_add_project_dir_arg,))
 
 
 

@@ -1394,6 +1394,22 @@ def cmd_auto_ingest(args):
     return 0 if (resp.get("ok") and not failed) else 1
 
 
+def _gate_scope_inputs(args):
+    """What this client's gate scopes by, handed both to `pre-merge-gate`
+    and to `scope`, so the two answer from one place."""
+    return {"surface": _TIER_DECLARATION_SURFACE, "stack": _STACK,
+            "project_dir": lambda: _project_dir(args)}
+
+
+def cmd_scope(args):
+    """What `pre-merge-gate --scope` would select for the current change,
+    with nothing run and nothing filed. Delegates to the shared
+    implementation."""
+    return _axi().answer_gate_scope(
+        args, project_key_fn=lambda a: _project_key(_project_dir(a)),
+        **_gate_scope_inputs(args))
+
+
 def cmd_pre_merge_gate(args):
     """§S3 ORCHESTRATOR pre-merge gate — fail-fast arduino-cli `compile` →
     `regression --coverage`. On compile failure the compile-failure event is
@@ -1404,9 +1420,8 @@ def cmd_pre_merge_gate(args):
     # cannot run as asked is refused.
     _check_stream_declaration(args, "junit", True)
     _axi().refuse_unrunnable_scoped_gate(
-        args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
-        project_key=lambda: _project_key(_project_dir(args)),
-        project_dir=lambda: _project_dir(args))
+        args, get=_get, project_key=lambda: _project_key(_project_dir(args)),
+        **_gate_scope_inputs(args))
     pd = _project_dir(args)
     # The gate files from its first step on (a failing compile files a compile
     # result), so an unattributed gate is refused before that step.
@@ -2134,6 +2149,7 @@ def main():
     _add_log_arg(pmg)
     _axi().add_hermetic_arg(pmg)
     pmg.set_defaults(func=cmd_pre_merge_gate)
+    _axi().add_scope_verb(sub, cmd_scope, add_args=(_add_project_dir_arg,))
 
     r = sub.add_parser("register", parents=[common],
                        help="register/heartbeat the agent (TDD roles must bind a "
