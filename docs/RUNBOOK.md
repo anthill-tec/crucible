@@ -819,8 +819,26 @@ names `pre-merge-gate --scope` to run it. It is refused, `ok: false` and exit 1,
 with the gate's own `error` and `help`, wherever the gate is refused before it
 runs over the table (no table, an invalid one, a map naming a suite the project
 cannot run). The refusals that exist only for filing (`--suites`, `--release`,
-no cycle, a board that cannot record a scope) do not apply. The bun, python,
-arduino and eda clients take it.
+no cycle, a board that cannot record a scope) do not apply. Every client takes
+it.
+
+On the graph clients (go, rust, maven) `scope` reads the same dependency graph
+the gate reads (`go list`, `cargo metadata`, the maven reactor), and its
+`scopeSelection` carries the gate's `units`, and maven's `upstream`, for the
+same change. Reading the graph and listing tests is reading, not running, so on
+go and rust it may compile to list tests. It is refused with the gate's own
+`error` and `help` when that graph cannot be read, with or without a table. A
+suite the change narrows runs whole when the units it reaches hold no test of
+its kind, and the gate says so under `ranWhole`:
+
+- **go and rust:** `scope` decides it by the very listing the gate makes (`go
+  list` and `go test -list`; `cargo nextest list -E <rdeps> -P <profile>`), one
+  function both call, so its `ranWhole` is the gate's.
+- **maven:** the gate learns it only by running the narrowed suite, so `scope`
+  states no `ranWhole`. Instead it warns once per narrowed suite, `{code:
+  "ran-whole-undecided", detail}`, the detail naming the suite and saying that
+  maven decides whether a narrowed suite runs whole only by running it. `scope`
+  takes `--maven-dir` beside `--project-dir`, as the gate does.
 
 ## Hermetic runs
 
