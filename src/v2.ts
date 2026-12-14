@@ -3584,6 +3584,7 @@ function releaseBrief(event: RunEvent, derived: Map<string, DerivedReleaseCrs>) 
   const stored = event.crs;
   const storedDiffers = stored !== undefined && !sameMembers(stored, crs);
   return {
+    id: event.id,
     ...(event.label !== undefined ? { version: event.label } : {}),
     ...(event.commit !== undefined ? { commit: event.commit } : {}),
     ...(event.releasedAt !== undefined ? { releasedAt: event.releasedAt } : {}),
@@ -3623,6 +3624,54 @@ function handleProjectReleases(store: Store, key: string, req: Request, url: URL
   return reply(req, url, {
     ok: true,
     releases: store.listReleases(key).map((event) => releaseBrief(event, derived)),
+  });
+}
+
+/**
+ * DELETE …/projects/<key>/releases/<id> — remove one stray release record,
+ * gated exactly as run deletion is. The checks run in order and nothing is
+ * removed unless every one passes: the project (as every project route), the
+ * project's `allowRunDeletion` (403), the body's `userApproved: true` (409),
+ * then that `<id>` is one of the project's release records — a delivered
+ * release or a live proposal (404). A run, a gate, another milestone type and
+ * another project's release are all refused alike. The answer names the
+ * removed record as the release read gives it, an absent field absent.
+ */
+async function handleProjectReleaseDelete(
+  store: Store,
+  key: string,
+  id: string,
+  req: Request,
+): Promise<Response> {
+  const pk = requireProject(store, key);
+  if ("fail" in pk) return pk.fail;
+  if (store.getProject(pk.key)?.allowRunDeletion !== true) {
+    return fail(403, `run deletion is disabled for project ${pk.key}`, {
+      help: hints.deletionDisabled,
+    });
+  }
+  const body = (await readBody(req)) ?? {};
+  if (body.userApproved !== true) {
+    return fail(409, "explicit user approval is required to remove a release record — refused", {
+      help: hints.deletionNeedsApproval,
+    });
+  }
+  const record = [...store.listReleases(pk.key), ...store.listReleaseProposals(pk.key)].find(
+    (event) => event.id === id,
+  );
+  if (record === undefined || !store.deleteEvent(id, pk.key)) {
+    return fail(404, `no release record ${id} in project ${pk.key}`);
+  }
+  return json({
+    ok: true,
+    removed: {
+      id: record.id,
+      ...(record.label !== undefined ? { version: record.label } : {}),
+      ...(record.commit !== undefined ? { commit: record.commit } : {}),
+      ...(record.releasedAt !== undefined ? { releasedAt: record.releasedAt } : {}),
+      ...(record.packages !== undefined ? { packages: record.packages } : {}),
+      timestamp: record.timestamp,
+    },
   });
 }
 
@@ -6309,6 +6358,10 @@ export function handleV2(
     // CR-CRU-074 §S3 — the project's recorded releases, newest-first.
     if (req.method === "GET" && segments.length === 2 && segments[1] === "releases") {
       return handleProjectReleases(store, segments[0]!, req, url);
+    }
+    // One stray release record removed, behind the run-deletion gate.
+    if (req.method === "DELETE" && segments.length === 3 && segments[1] === "releases") {
+      return handleProjectReleaseDelete(store, segments[0]!, segments[2]!, req);
     }
     // The project's history told by release, retired gates included.
     if (req.method === "GET" && segments.length === 2 && segments[1] === "history") {

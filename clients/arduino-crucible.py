@@ -1681,6 +1681,12 @@ def cmd_cr_depends(args):
     return _axi().cmd_cr_depends(args, _project_dir(args), _ops())
 
 
+def cmd_release_remove(args):
+    """List one label's release records, or remove a stray one behind the
+    run-deletion gate. Delegates to the shared implementation."""
+    return _axi().cmd_release_remove(args, _project_dir(args), _ops())
+
+
 def cmd_cr_supersede(args):
     """§S3 — record that a CR's work moves to a successor → POST
     …/queue/<cr>/supersede. Delegates to the shared implementation."""
@@ -2279,6 +2285,9 @@ def main():
     # `common` is the parent for the same reason it is above: the verb
     # writes, so it carries --agent.
     _axi().add_cr_depends_verb(sub, cmd_cr_depends, parents=[common])
+    # The stray-release-record removal verb, built by its module's shared
+    # registrar.
+    _axi().add_release_remove_verb(sub, cmd_release_remove, parents=[common])
 
     # ── CR-CRU-092 §S6 — the roadmap READ verb. Its subparser is built by the
     # SHARED registrar for the same reason; only `--project-dir` is this

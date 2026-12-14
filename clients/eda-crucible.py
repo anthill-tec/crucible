@@ -3770,6 +3770,12 @@ def cmd_cr_depends(args):
     return _axi().cmd_cr_depends(args, _resolve_project_dir(args.project_dir), _ops())
 
 
+def cmd_release_remove(args):
+    """List one label's release records, or remove a stray one behind the
+    run-deletion gate. Delegates to the shared implementation."""
+    return _axi().cmd_release_remove(args, _resolve_project_dir(args.project_dir), _ops())
+
+
 def cmd_cr_supersede(args):
     """Record that a CR's work moves to a successor. Delegates to the shared implementation."""
     return _axi().cmd_cr_supersede(args, _resolve_project_dir(args.project_dir), _ops())
@@ -4274,6 +4280,11 @@ def _add_plan_verbs(sub):
         add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
     _axi().add_cr_depends_verb(
         sub, cmd_cr_depends,
+        add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
+    # The stray-release-record removal verb, built by its module's shared
+    # registrar.
+    _axi().add_release_remove_verb(
+        sub, cmd_release_remove,
         add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
     _axi().add_next_verb(sub, cmd_next, add_args=(_add_project_dir_arg,))
     _axi().add_run_read_verbs(sub, {"runs": cmd_runs, "run": cmd_run},

@@ -1938,6 +1938,12 @@ def cmd_cr_depends(args):
     return _axi().cmd_cr_depends(args, _resolve_project_dir(args.project_dir), _ops())
 
 
+def cmd_release_remove(args):
+    """List one label's release records, or remove a stray one behind the
+    run-deletion gate. Delegates to the shared implementation."""
+    return _axi().cmd_release_remove(args, _resolve_project_dir(args.project_dir), _ops())
+
+
 def cmd_cr_supersede(args):
     """§S3 — record that a CR's work moves to a successor → POST
     …/queue/<cr>/supersede. Delegates to the shared implementation."""
@@ -2749,6 +2755,11 @@ def main():
     # registrar (`add_roadmap_verbs`' contract is CR-CRU-091's frozen five).
     _axi().add_cr_depends_verb(
         sub, cmd_cr_depends,
+        add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
+    # The stray-release-record removal verb, built by its module's shared
+    # registrar.
+    _axi().add_release_remove_verb(
+        sub, cmd_release_remove,
         add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
 
     # ── CR-CRU-092 §S6 — the roadmap READ verb. Its subparser is built by the

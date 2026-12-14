@@ -1,6 +1,8 @@
-"""The `release-notes` verb the client fleet shares: it drafts one release's
-CHANGELOG section (Keep a Changelog) from what the board already records —
-which CRs the release completed, when each landed, and their titles.
+"""The release verbs the client fleet shares. `release-notes` drafts one
+release's CHANGELOG section (Keep a Changelog) from what the board already
+records — which CRs the release completed, when each landed, and their
+titles. `release-remove` lists one label's release records and removes a
+stray one, behind the board's run-deletion gate.
 
 No client loads this module. The core, `_crucible_axi.py`, loads it by file
 path from its own directory, eagerly, under a name derived from its own
@@ -46,6 +48,14 @@ RELEASE_NOT_IN_HISTORY_HELP = "queue --fields release,seq,points,dependsOn"
 
 _DATE_SHAPE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
+RELEASE_REMOVE_VERB = "release-remove"
+
+#: The fields a listed release record carries, each only when the board gave it.
+RELEASE_REMOVE_FIELDS = ("id", "version", "commit", "releasedAt", "packages", "timestamp")
+
+#: Where the labels a project holds are listed, for a label with no record.
+RELEASE_REMOVE_NO_RECORD_HELP = "history — lists every release label the project holds"
+
 
 def add_release_notes_verb(sub, funcs, *, parents=(), add_args=()):
     """Register the `release-notes` subparser on `sub`, once for the fleet.
@@ -79,6 +89,110 @@ def add_release_notes_verb(sub, funcs, *, parents=(), add_args=()):
     for adder in add_args:
         adder(rn)
     rn.set_defaults(func=funcs[RELEASE_NOTES_VERB])
+
+
+def add_release_remove_verb(sub, func, *, parents=(), add_args=()):
+    """Register the `release-remove` subparser on `sub`, once for the fleet.
+
+    The `add_cr_depends_verb` shape: one delegator, a client's shared parent
+    parsers, and its arg adders (its --agent and project-dir arguments)."""
+    rr = sub.add_parser(
+        RELEASE_REMOVE_VERB, parents=list(parents),
+        help="Remove one stray release record — a second record a label should "
+             "never have gained, or a proposal recorded in error — by its event "
+             "id (DELETE …/projects/<key>/releases/<id>). Without --id it lists "
+             "the label's records from GET …/releases and removes nothing. The "
+             "removal is gated exactly as run deletion is: the project's "
+             "allowRunDeletion toggle, which only a human sets, and "
+             "--user-approved, given only after the user has approved this "
+             "removal. The record is gone for good: use it to clean up a wrong "
+             "record, never to rewrite a release that really shipped.")
+    rr.add_argument("--label", required=True,
+                    help="The release label whose records to list or remove from.")
+    rr.add_argument("--id",
+                    help="The event id of the record to remove, one of the "
+                         "label's records. Omit it to list them.")
+    rr.add_argument("--user-approved", action="store_true",
+                    help="State that the user has approved this removal. Without "
+                         "it the board refuses, and nothing is removed.")
+    for adder in add_args:
+        adder(rr)
+    rr.set_defaults(func=func)
+
+
+def release_records(releases, label):
+    """(PURE) The records `GET …/releases` answered for `label`, each with
+    the fields a caller needs to name the one to remove."""
+    return [{k: r[k] for k in RELEASE_REMOVE_FIELDS if k in r}
+            for r in releases or []
+            if isinstance(r, dict) and r.get("version") == label]
+
+
+def _removal_command(label, record_id):
+    """The command that removes `record_id` from `label`."""
+    return (f"{RELEASE_REMOVE_VERB} --label {label} --id {record_id} "
+            f"--user-approved --agent <agentId>")
+
+
+def _remove_refusal(emit, ops, project_dir, error, help_steps):
+    """A refused removal: ok:false, the error, a non-empty `help[]`; exit 1."""
+    return _core._history_refusal(RELEASE_REMOVE_VERB, emit, ops, project_dir,
+                                  error, help_steps)
+
+
+def cmd_release_remove(args, project_dir, ops):
+    """List `--label`'s release records, or remove the one `--id` names.
+
+    Reads `GET …/releases` first, always. Without `--id` it answers the
+    label's records and removes nothing. An `--id` that is not one of them is
+    refused here, before any DELETE. Otherwise it sends the DELETE, with
+    `userApproved` only when `--user-approved` is given, and relays the board:
+    `removed` on success (exit 0), its `error` and `help` on a refusal
+    (exit 1)."""
+    emit = _core._status_emitter(args, ops)
+    agent_id = ops.agent_id(args)
+    label = args.label
+    path = f"/api/v2/projects/{ops.project_key(project_dir)}/releases"
+    read = ops.get(path) or {}
+    if not read.get("ok"):
+        return _remove_refusal(
+            emit, ops, project_dir,
+            f"could not read the project's releases: {read.get('error')}",
+            _core.server_failure_help(read) or [
+                (f"check the Crucible server is running / reachable at "
+                 f"{ops.base_url}")])
+    records = release_records(read.get("releases"), label)
+    ids = [r["id"] for r in records if "id" in r]
+    record_id = getattr(args, "id", None)
+    if record_id is None:
+        steps = [_removal_command(label, i) for i in ids] or [
+            _removal_command(label, "<id>"), RELEASE_REMOVE_NO_RECORD_HELP]
+        emit(RELEASE_REMOVE_VERB, True,
+             {"label": label, "count": len(records), "records": records,
+              "help": steps},
+             ops.context(project_dir), [],
+             f"{RELEASE_REMOVE_VERB}: ok=True label={label} count={len(records)}")
+        return 0
+    if record_id not in ids:
+        return _remove_refusal(
+            emit, ops, project_dir,
+            f"{record_id} is not a release record of label {label}",
+            [_removal_command(label, i) for i in ids] or [RELEASE_REMOVE_NO_RECORD_HELP])
+    payload = {"agentId": agent_id}
+    if getattr(args, "user_approved", False):
+        payload["userApproved"] = True
+    resp = _core.http_request(ops.base_url, "DELETE", f"{path}/{record_id}", payload)
+    if not resp.get("ok"):
+        body = _core.server_failure_body(resp) or {}
+        return _remove_refusal(
+            emit, ops, project_dir, str(body.get("error") or resp.get("error")),
+            _core.server_failure_help(resp) or [_removal_command(label, record_id)])
+    emit(RELEASE_REMOVE_VERB, True,
+         {"label": label, "removed": resp.get("removed"),
+          "help": [f"{RELEASE_REMOVE_VERB} --label {label} --agent <agentId>"]},
+         ops.context(project_dir), [],
+         f"{RELEASE_REMOVE_VERB}: ok=True label={label} removed={record_id}")
+    return 0
 
 
 def is_calendar_date(text):
