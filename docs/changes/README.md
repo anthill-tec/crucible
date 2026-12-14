@@ -277,7 +277,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-313](CR-CRU-313-the-release-driver-runs-the-release-gate.md) | the release driver runs the release gate | patch | PENDING | 310, 311, 312 | 11 (1.0.0) |
 | [CR-CRU-314](CR-CRU-314-a-provenance-repair-that-matches-no-release-is-refused.md) | a provenance repair that matches no release is refused | patch | COMPLETED | — | 10 (1.0.0) |
 | [CR-CRU-315](CR-CRU-315-the-board-derives-a-releases-crs.md) | the board derives a release's CRs; the ship call carries only what it cannot know | minor | COMPLETED | — | 10 (1.0.0) |
-| [CR-CRU-316](CR-CRU-316-a-stray-release-record-can-be-removed-through-the-client.md) | a stray release record can be removed through the client | patch | PENDING | — | 10 (1.0.0) |
+| [CR-CRU-316](CR-CRU-316-a-stray-release-record-can-be-removed-through-the-client.md) | a stray release record can be removed through the client | patch | COMPLETED | — | 10 (1.0.0) |
 
 ## Deferred — post-0.2.0
 
