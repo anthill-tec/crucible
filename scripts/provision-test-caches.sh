@@ -38,7 +38,9 @@
 # PROVISION_MAVEN_MIRROR, when set, is a maven repository URL the fill fetches
 # from in place of Maven Central (a `mirrorOf central` in the fill's own empty
 # maven HOME). CI sets it, because Central rate-limits shared runners (HTTP
-# 429). Unset, the fill uses Central as before.
+# 429). Unset, the fill uses Central as before. The mirror's id is `central`:
+# maven records each artifact's source repository id, and the suite's offline
+# runs accept only artifacts recorded as from `central`.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -63,7 +65,7 @@ if [ -n "${PROVISION_MAVEN_MIRROR:-}" ]; then
 <settings>
   <mirrors>
     <mirror>
-      <id>provision-mirror</id>
+      <id>central</id>
       <mirrorOf>central</mirrorOf>
       <url>$PROVISION_MAVEN_MIRROR</url>
     </mirror>

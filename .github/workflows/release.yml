@@ -452,14 +452,15 @@ jobs:
       # fixture poms it is filled from. A restored repository whose stamps
       # still match its poms and this maven skips the fill, so most runs never
       # reach the network here. It is saved straight after the fill, whatever
-      # the suite does later.
+      # the suite does later. The key's `v2` retires a repository filled under
+      # a mirror id other than `central`, which the offline runs reject.
       - name: Restore the suite's maven repository
         id: suite-m2
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: .cache/test-suite/m2
           key: >-
-            test-suite-m2-${{ runner.os }}-${{ hashFiles(
+            test-suite-m2-v2-${{ runner.os }}-${{ hashFiles(
             'tests/fixtures/surefire-live-project/pom.xml',
             'tests/fixtures/failsafe-live-project/pom.xml') }}
       # The script retries its own maven fill once (with -U), and only after
