@@ -374,6 +374,19 @@ via `POST /api/v2/runs/start` and not yet settled. Reading `runs` to find out
 what an agent filed finds nothing and has already produced one false
 accusation (CR-CRU-140).
 
+## Correcting a recorded release
+
+`milestone --type release --label <label> --repair-provenance --commit <sha>`
+re-derives one recorded release's provenance (its ship date, its CRs and its
+packages) from the post, in place: the release keeps its version, its commit
+and its row. The repair names the release it corrects by `--commit`, the exact
+commit the board holds for that label. A repair that matches no recorded
+release of the label (no `--commit`, or one the label does not hold) is
+refused with HTTP 409 and nothing written. The refusal lists the commits the
+label holds in `heldCommits`. The client reports it as a refused repair
+(warning `repair-unmatched`, exit status 3), and the release ceremony counts it
+as "REFUSED (nothing written)". Re-run naming one of the held commits.
+
 ## Agent liveness and cycle bindings
 
 **Liveness.** The board reads each agent's liveness from how long it has been

@@ -633,6 +633,45 @@ export class QueueWaveOverflowError extends Error {
 }
 
 /**
+ * A provenance repair that matched no delivered record of its label: the
+ * repair names the release it corrects by that release's exact commit, and one
+ * that names none of them — or no commit at all — is a correction of nothing.
+ * `recordMilestoneEvent` throws it BEFORE anything is written, so it can never
+ * fall through to an ordinary insert beside the release it meant to correct.
+ * `heldCommits` are the stored commits of the label's delivered records, in
+ * record order; records storing no commit are left out. `delivered` counts
+ * the label's delivered records, with or without a commit, so a label whose
+ * records all lack one is never described as holding none. A repair with no
+ * label names no recorded release at all: `label` is then undefined and
+ * `heldCommits` empty.
+ */
+export class UnmatchedRepairError extends Error {
+  constructor(
+    readonly label: string | undefined,
+    readonly commit: string | undefined,
+    readonly heldCommits: string[],
+    readonly delivered: number,
+  ) {
+    super(unmatchedRepairMessage(label, commit, heldCommits, delivered));
+  }
+}
+
+/** The sentence an `UnmatchedRepairError` refuses with. */
+function unmatchedRepairMessage(
+  label: string | undefined,
+  commit: string | undefined,
+  heldCommits: string[],
+  delivered: number,
+): string {
+  if (label === undefined) return "release repair refused: no label was given, so it names no recorded release";
+  const named = commit !== undefined ? `has commit ${commit}` : "has the commit it names (none was given)";
+  let holds = "it holds no delivered release";
+  if (heldCommits.length > 0) holds = `it holds ${heldCommits.join(", ")}`;
+  else if (delivered > 0) holds = `it holds ${delivered} delivered release(s), none with a commit`;
+  return `release ${label} repair refused: no recorded release of ${label} ${named}; ${holds}`;
+}
+
+/**
  * CR-CRU-095 §S2 — a seq's SCALE, derived, never stored: `true` when it sits
  * inside its own wave's block (an authored or wave-block position), `false`
  * when it is a positional value from the bulk post's array index or an
@@ -5028,6 +5067,11 @@ export class Store {
     },
   ): { event: RunEvent; changed: boolean; shrink?: ProvenanceShrink; refused?: boolean } {
     this.touchAgent(projectKey, agentId);
+    // A repair names the release it corrects by its label: with none it names
+    // no recorded release, and is refused before anything is written.
+    if (type === "release" && meta?.repairProvenance === true && meta.label === undefined) {
+      throw new UnmatchedRepairError(undefined, meta.commit, [], 0);
+    }
     if (type === "release" && meta?.label !== undefined) {
       // CR-CRU-130 §S2 — the DELIVERED records for the label, which is what
       // `listReleases` now answers. Both rules below are rules about settled
@@ -5053,6 +5097,12 @@ export class Store {
         return meta.repairProvenance === true
           ? this.repairReleaseProvenance(held, meta.releasedAt, meta.crs, meta.packages)
           : { event: held, changed: false };
+      }
+      // A repair corrects a release the board holds, or nothing: matching no
+      // delivered record of its label, it is refused here, never recorded.
+      if (meta.repairProvenance === true) {
+        const heldCommits = forLabel.flatMap((r) => (r.commit !== undefined ? [r.commit] : []));
+        throw new UnmatchedRepairError(meta.label, meta.commit, heldCommits, forLabel.length);
       }
     }
     // CR-CRU-080 §S4 — provenance belongs to a release and nothing else, and

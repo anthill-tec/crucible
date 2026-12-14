@@ -5360,7 +5360,20 @@ def repair_refusal_detail(crs, packages, project_dir, ops):
             f"stored provenance stands.")
 
 
-def refuse_repair(args, project_dir, ops, crs=None, packages=None):
+def unmatched_repair_holds(held, board_error):
+    """(PURE) What a refused repair's label holds, as the detail says it: the
+    held commits when there are any, else the board's own closing clause —
+    which tells a label holding delivered releases none with a commit from a
+    label holding no delivered release at all — else the latter."""
+    if held:
+        return f"it holds {', '.join(held)}"
+    sentence = _board_error_sentence(board_error or "")
+    _before, sep, clause = sentence.rpartition("; it holds ")
+    return f"it holds {clause}" if sep else "it holds no delivered release"
+
+
+def refuse_repair(args, project_dir, ops, crs=None, packages=None, held=None,
+                  board_error=None):
     """CR-CRU-086 §S2 — refuse ONE release's repair, loudly, having posted
     nothing.
 
@@ -5372,18 +5385,32 @@ def refuse_repair(args, project_dir, ops, crs=None, packages=None):
 
     CR-CRU-084 §S4 — `crs`/`packages` are the DERIVED sets this repair
     offered, so the reason names the ones that actually came back empty
-    instead of always speaking about `crs`."""
-    detail = repair_refusal_detail(crs, packages, project_dir, ops)
+    instead of always speaking about `crs`.
+
+    `held` is the board's `heldCommits` when it refused a repair that matched
+    no recorded release of the label: the detail then names the commits the
+    label holds, and the help the form that names one. `board_error` is the
+    board's refusal, whose closing clause the detail repeats when `held` is
+    empty."""
+    code, help_ = "repair-refused", ["queue-file", "status"]
+    if held is None:
+        detail = repair_refusal_detail(crs, packages, project_dir, ops)
+    else:
+        code = "repair-unmatched"
+        help_ = [f"milestone --type release --label {args.label} "
+                 "--repair-provenance --commit <sha>", "status"]
+        detail = (f"no recorded release of {args.label} has the commit this "
+                  f"repair names; {unmatched_repair_holds(held, board_error)}. "
+                  f"Nothing was written; re-run naming one with --commit <sha>.")
     print(f"milestone: REFUSED to repair type={args.type}"
           + (f" label={args.label}" if args.label else "")
           + f" — {detail}", file=sys.stderr)
     ops.emit("milestone", True,
              {"type": args.type, "label": args.label,
               "commit": getattr(args, "commit", None),
-              "refused": True, "recorded": False,
-              "help": ["queue-file", "status"]},
+              "refused": True, "recorded": False, "help": help_},
              ops.context(project_dir, cr=args.cr),
-             [{"code": "repair-refused", "detail": detail}], None)
+             [{"code": code, "detail": detail}], None)
     return EXIT_REPAIR_REFUSED
 
 
@@ -5498,6 +5525,11 @@ def cmd_milestone(args, project_dir, ops):
                               released_at=released_at, crs=crs,
                               packages=packages, repair_provenance=repair)
     ok = resp.get("ok", False)
+    # A repair the board refused for matching no recorded release names the
+    # commits it holds; that key, not `ok`, marks the refusal.
+    if repair and not ok and resp.get("heldCommits") is not None:
+        return refuse_repair(args, project_dir, ops, held=resp["heldCommits"],
+                             board_error=resp.get("error"))
     # The interactive line stays an EXPLICIT stderr print (CR-CRU-054 §S2b's
     # single locus for it) rather than riding the emitter's legacy channel —
     # the envelope below is an ADDITION to that line, not a replacement.

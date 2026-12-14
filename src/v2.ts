@@ -36,6 +36,7 @@ import {
   Store,
   STORY_POINT_SCALE,
   TRACK_LANE_RULE,
+  UnmatchedRepairError,
   UUID_RE,
   WAVE_SEQ_STRIDE,
   waveNumber,
@@ -2829,24 +2830,39 @@ async function handleMilestones(store: Store, req: Request): Promise<Response> {
   if (typeof scoped === "string") return fail(400, scoped, { help: milestoneHints.gateShape() });
   const gate = gateMilestoneFields(body, scoped);
   const acceptedFailingGateReason = nonEmptyString(body.acceptedFailingGateReason);
-  const written = store.recordMilestoneEvent(pk.key, agentId, body.type, {
-    ...(gate !== undefined ? { gate } : {}),
-    ...(acceptedFailingGateReason !== undefined ? { acceptedFailingGateReason } : {}),
-    ...(typeof body.label === "string" ? { label: body.label } : {}),
-    ...(typeof body.commit === "string" ? { commit: body.commit } : {}),
-    ...(releasedAt !== undefined ? { releasedAt } : {}),
-    ...(targetAt !== undefined ? { targetAt } : {}),
-    ...(deliveredAt !== undefined ? { deliveredAt } : {}),
-    ...(crs !== undefined ? { crs } : {}),
-    ...(packages !== undefined ? { packages } : {}),
-    ...(repairProvenance ? { repairProvenance } : {}),
-    // CR-CRU-140 §S3 — the resolved attachment, on exactly the `/gates`
-    // terms: the binding is the FALLBACK, so a caller who stated a context
-    // keeps it (the seam merges the bound cycle into what was stated, and
-    // refuses outright when the two name different cycles), and an unbound
-    // poster's body context is carried verbatim as before.
-    ...(attach.context !== undefined ? { context: attach.context } : eventContext(body)),
-  });
+  let written: ReturnType<Store["recordMilestoneEvent"]>;
+  try {
+    written = store.recordMilestoneEvent(pk.key, agentId, body.type, {
+      ...(gate !== undefined ? { gate } : {}),
+      ...(acceptedFailingGateReason !== undefined ? { acceptedFailingGateReason } : {}),
+      ...(typeof body.label === "string" ? { label: body.label } : {}),
+      ...(typeof body.commit === "string" ? { commit: body.commit } : {}),
+      ...(releasedAt !== undefined ? { releasedAt } : {}),
+      ...(targetAt !== undefined ? { targetAt } : {}),
+      ...(deliveredAt !== undefined ? { deliveredAt } : {}),
+      ...(crs !== undefined ? { crs } : {}),
+      ...(packages !== undefined ? { packages } : {}),
+      ...(repairProvenance ? { repairProvenance } : {}),
+      // CR-CRU-140 §S3 — the resolved attachment, on exactly the `/gates`
+      // terms: the binding is the FALLBACK, so a caller who stated a context
+      // keeps it (the seam merges the bound cycle into what was stated, and
+      // refuses outright when the two name different cycles), and an unbound
+      // poster's body context is carried verbatim as before.
+      ...(attach.context !== undefined ? { context: attach.context } : eventContext(body)),
+    });
+  } catch (error) {
+    // A repair that matched no delivered record of its label wrote nothing:
+    // the answer names the commits the label holds, so the caller can re-run
+    // naming the one it meant. A repair with no label leaves `<label>` for
+    // the caller to fill in.
+    if (error instanceof UnmatchedRepairError) {
+      return fail(409, error.message, {
+        heldCommits: error.heldCommits,
+        help: milestoneHints.unmatchedRepair(error.label ?? "<label>"),
+      });
+    }
+    throw error;
+  }
   // CR-CRU-129 §S4 — a REPLAY that would lose provenance the project already
   // holds is REFUSED, and the refusal is the answer: nothing was written, so
   // there is no event to echo. A client-class status, because the caller CAN
