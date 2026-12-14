@@ -96,17 +96,17 @@ def add_release_remove_verb(sub, func, *, parents=(), add_args=()):
 
     The `add_cr_depends_verb` shape: one delegator, a client's shared parent
     parsers, and its arg adders (its --agent and project-dir arguments)."""
+    text = ("Remove one stray release record — a second record a label should "
+            "never have gained — by its event "
+            "id (DELETE …/projects/<key>/releases/<id>). Without --id it lists "
+            "the label's records from GET …/releases and removes nothing. The "
+            "removal is gated exactly as run deletion is: the project's "
+            "allowRunDeletion toggle, which only a human sets, and "
+            "--user-approved, given only after the user has approved this "
+            "removal. The record is gone for good: use it to clean up a wrong "
+            "record, never to rewrite a release that really shipped.")
     rr = sub.add_parser(
-        RELEASE_REMOVE_VERB, parents=list(parents),
-        help="Remove one stray release record — a second record a label should "
-             "never have gained — by its event "
-             "id (DELETE …/projects/<key>/releases/<id>). Without --id it lists "
-             "the label's records from GET …/releases and removes nothing. The "
-             "removal is gated exactly as run deletion is: the project's "
-             "allowRunDeletion toggle, which only a human sets, and "
-             "--user-approved, given only after the user has approved this "
-             "removal. The record is gone for good: use it to clean up a wrong "
-             "record, never to rewrite a release that really shipped.")
+        RELEASE_REMOVE_VERB, parents=list(parents), help=text, description=text)
     rr.add_argument("--label", required=True,
                     help="The release label whose records to list or remove from.")
     rr.add_argument("--id",
