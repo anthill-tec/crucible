@@ -73,7 +73,7 @@ function runEvent(
 //
 // The nine-row ladder below is the REAL shape, captured from `no-mistakes`
 // v1.70.1 on this machine 2026-09-10 — the same capture
-// tests/client/integration/test_a_run_still_going_is_never_sealed.py drives. The tool
+// tests/client/bun/integration/test_a_run_still_going_is_never_sealed.py drives. The tool
 // version is NAMED because the coupling is load-bearing (§S3's second
 // criterion): if the tool gains or loses a pipeline step, a nine-row
 // assertion goes red for a tool-version reason with no defect behind it.

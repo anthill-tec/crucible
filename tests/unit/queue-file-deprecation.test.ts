@@ -1,6 +1,6 @@
 // CR-CRU-118 §S3 — the bulk queue route announces that it is DEPRECATED.
 // C2 RED (cycle 416). The ROUTE half; the fleet half is
-// tests/client/integration/test_queue_file_deprecation_fleet.py.
+// tests/client/fleet/integration/test_queue_file_deprecation_fleet.py.
 //
 // ── WHAT THIS FILE IS ABOUT ────────────────────────────────────────────────
 //

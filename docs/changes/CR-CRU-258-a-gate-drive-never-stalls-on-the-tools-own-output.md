@@ -95,7 +95,7 @@ passes 64 KiB, such as a long-lived branch or a review with many or long finding
   `gate-respond` no longer hang when no-mistakes prints more than 64 KiB. This supersedes the gap analysis's D6/D8,
   because the 0.4.0 section has shipped.
 
-The new tests go in `tests/client/integration/test_a_gate_drive_never_stalls_on_the_tools_output.py`. That is
+The new tests go in `tests/client/python/integration/test_a_gate_drive_never_stalls_on_the_tools_output.py`. That is
 integration tier: they spawn the installed client, through `scrubbed_env` and `drive_verb`, with a fake
 `no-mistakes` in a scratch `bin_dir`, and never the real one. One client is enough, because the drive is shared.
 Each spawn runs under a 60 s `subprocess` timeout, so on today's code a test fails on that timeout and never hangs the
@@ -109,14 +109,14 @@ suite.
 
 ## Close-out (2026-11-22)
 
-- **AC1, AC1b, AC2, AC3:** `tests/client/integration/test_a_gate_drive_never_stalls_on_the_tools_output.py`. It drives
+- **AC1, AC1b, AC2, AC3:** `tests/client/python/integration/test_a_gate_drive_never_stalls_on_the_tools_output.py`. It drives
   the python client against a fake `no-mistakes` that prints at least 256 KiB, and a `RecordingBoard`.
   - **AC1:** a final snapshot is sealed and relayed verbatim, once.
   - **AC1b:** a held snapshot is reported and its interim posted, with no seal.
   - **AC2:** `gate-respond` records the decision and seals.
   - **AC3:** 256 KiB on stderr stalls neither drive and none of it is relayed.
   - All four fail on today's code at the 60 s spawn bound, and pass in about 8 s.
-- **Read-back parity:** `tests/client/integration/test_the_gate_drives_sink_reads_back_what_the_pipe_did.py` (from
+- **Read-back parity:** `tests/client/fleet/integration/test_the_gate_drives_sink_reads_back_what_the_pipe_did.py` (from
   VERIFY 994's suggestion).
   - CRLF reads back as the pipe read it.
   - Undecodable bytes raise what the pipe raised.

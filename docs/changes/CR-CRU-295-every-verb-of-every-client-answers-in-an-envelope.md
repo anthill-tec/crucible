@@ -48,7 +48,7 @@ rewrite fails on today's code, for two reasons:
   behaviour. It holds no list of verbs or clients: the census enumerates them from each client's own parser.
   - The census helper passes each verb only arguments the verb accepts.
   - The guards this test makes redundant are removed, as the user approved in the chore. They are the census rows the
-    survey listed against develop `87d7f73e`, `tests/client/integration/test_client_fleet_envelope_census.py` L305,
+    survey listed against develop `87d7f73e`, `tests/client/fleet/integration/test_client_fleet_envelope_census.py` L305,
     L374, L498, L3479 and L3496: the rust and Maven per-client checks, the partial shared-verb list, and the go tier
     and gate envelope checks.
 

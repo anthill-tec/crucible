@@ -164,7 +164,7 @@ directory and writes JUnit reports, and a recording board. Each holds with and w
 ## Tests
 
 - **New:** one integration module named for the behaviour, for example
-  `tests/client/integration/test_an_arduino_tier_verb_runs_host_or_target_tests.py`, for AC1–AC6. It spawns the
+  `tests/client/arduino/integration/test_an_arduino_tier_verb_runs_host_or_target_tests.py`, for AC1–AC6. It spawns the
   stand-in `make` and a recording board.
 - **Changes:**
   - In `test_client_tier_run_envelope.py`, the arduino zero-discovery case moves from `unit` to `regression`.
@@ -211,7 +211,7 @@ Plan 276.
 
 - **Cycle 1025, RED/GREEN.**
   - **RED.**
-    - A new integration module, `tests/client/integration/test_an_arduino_tier_verb_runs_host_or_target_tests.py`,
+    - A new integration module, `tests/client/arduino/integration/test_an_arduino_tier_verb_runs_host_or_target_tests.py`,
       covers AC1–AC6, each with and without `--agent`.
     - Three modules changed as the Tests section says.
     - The Tests section first listed the narrowed-run module as a pin. Its `unit` zero-case tests contradicted AC5, so
