@@ -81,6 +81,11 @@ The orchestrator confirmed on 0.5.0 (2026-12-11) that no client verb or flag ans
   - **The help** says that `scope` runs no test and files nothing, and that on rust and go it may compile to list
     tests.
   - **AC1's comparison** excludes maven's `ranWhole`; the warning above states the difference.
+  - *Amended during FIX (cycle 1212, VERIFY 1211's picks):*
+    - **A client's `scope` takes the flags its gate uses to locate the project.** Maven's takes `--maven-dir`, and
+      bun's takes `--package-dir`, registered through the gate's own `_add_package_dir_arg`, so `scope` reads the same
+      declared suites the gate reads.
+    - **The shared help names maven's `ran-whole-undecided` warning,** and says that maven reads its reactor.
 
 ## Non-goals
 
