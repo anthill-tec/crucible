@@ -5465,7 +5465,7 @@ def cmd_milestone(args, project_dir, ops):
              {"type": args.type, "label": args.label,
               "commit": getattr(args, "commit", None),
               **({"releasedAt": released_at} if released_at else {}),
-              **({"crs": crs} if crs is not None else {}),
+              **({"crsChecked": crs} if crs is not None else {}),
               **({"packages": packages} if packages is not None else {}),
               **({"shrink": shrink} if shrink else {}),
               "help": milestone_help(bool(ok), args.type, ops.base_url)},
