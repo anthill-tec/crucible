@@ -11,11 +11,18 @@
 //               has commit <commit>` (with no commit posted: `has the commit it
 //               names (none was given)`), then `; it holds <c1>, <c2>` — the
 //               held commits in record order — or `; it holds no delivered
-//               release` when the label holds none;
+//               release` when the label holds none, or `; it holds <n>
+//               delivered release(s), none with a commit` when it holds some
+//               but none stores a commit;
 //   heldCommits the stored commits of the label's delivered records, in record
 //               order, records without a commit left out (possibly empty);
 //   help        ["milestone --type release --label <label> --repair-provenance
 //               --commit <sha> …"], `<label>` filled in and `<sha>` literal.
+//
+// A repair posted with no `label` names no recorded release either, and is
+// refused the same way: `error` `release repair refused: no label was given,
+// so it names no recorded release`, `heldCommits: []`, and the same help with
+// `<label>` left literal.
 //
 // Before this rule a repair that matched nothing fell through to an ordinary
 // insert, and the label then held a SECOND record beside the one it meant to
@@ -287,6 +294,56 @@ describe("a provenance repair that matches no recorded release is refused and wr
     });
     expect(await releaseRecords(h, key)).toBe(before);
     expect(await releases(h, key)).toEqual([]);
+  });
+});
+
+describe("a repair that names no label, or whose label holds no release with a commit, is refused in its own words", () => {
+  test("a repair posted with no label is refused 409 before anything is written, naming no held commit, its help leaving the label to fill in", async () => {
+    const { h, key } = await boardWithProject("repair-without-label");
+    await plant(h, key, { commit: NEWER_COMMIT, releasedAt: NEWER_SHIP, crs: NEWER_CRS });
+    const before = await releaseRecords(h, key);
+
+    // The commit is the held record's own; with no label it still names none.
+    const answer = await postJson(h, "/api/v2/milestones", {
+      projectKey: key,
+      agentId: CEREMONY,
+      type: "release",
+      commit: NEWER_COMMIT,
+      releasedAt: REPAIR_SHIP,
+      crs: NEWER_CRS,
+      repairProvenance: true,
+    });
+
+    expect(answer.status, JSON.stringify(answer.body)).toBe(409);
+    expect(refusal(answer)).toEqual({
+      ok: false,
+      error: "release repair refused: no label was given, so it names no recorded release",
+      heldCommits: [],
+      help: repairHelp("<label>"),
+    });
+    expect(await releaseRecords(h, key)).toBe(before);
+    expect((await releases(h, key)).map((r) => r.commit)).toEqual([NEWER_COMMIT]);
+  });
+
+  test("a repair for a label whose two delivered releases store no commit is refused as holding two delivered releases none with a commit, and writes nothing", async () => {
+    const { h, key } = await boardWithProject("repair-label-without-commits");
+    await plant(h, key, { releasedAt: NEWER_SHIP });
+    await plant(h, key, { releasedAt: OLDER_SHIP });
+    expect((await releases(h, key)).filter((r) => r.version === LABEL)).toHaveLength(2);
+    const before = await releaseRecords(h, key);
+
+    const answer = await postRelease(h, key, { commit: UNKNOWN_COMMIT, releasedAt: REPAIR_SHIP, repair: true });
+
+    expect(answer.status, JSON.stringify(answer.body)).toBe(409);
+    expect(refusal(answer)).toEqual({
+      ok: false,
+      error:
+        `release ${LABEL} repair refused: no recorded release of ${LABEL} has commit ${UNKNOWN_COMMIT}; ` +
+        "it holds 2 delivered release(s), none with a commit",
+      heldCommits: [],
+      help: repairHelp(LABEL),
+    });
+    expect(await releaseRecords(h, key)).toBe(before);
   });
 });
 

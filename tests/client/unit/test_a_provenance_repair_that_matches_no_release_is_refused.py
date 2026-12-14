@@ -112,14 +112,16 @@ def _args(**overrides):
     return argparse.Namespace(**values)
 
 
-def _board_refusal(label, held, commit=None):
+def _board_refusal(label, held, commit=None, holds=None):
     """The board's 409 body for a repair that matched nothing, as the client's
     HTTP layer hands it on: `error` rendered as `HTTP 409: <body>`, every
-    other key of the body carried beside it."""
+    other key of the body carried beside it. `holds` replaces the error's
+    closing clause when the board words it otherwise."""
     names = (f"has commit {commit}" if commit is not None
              else "has the commit it names (none was given)")
-    holds = (f"it holds {', '.join(held)}" if held
-             else "it holds no delivered release")
+    if holds is None:
+        holds = (f"it holds {', '.join(held)}" if held
+                 else "it holds no delivered release")
     body = {"ok": False,
             "error": (f"release {label} repair refused: no recorded release "
                       f"of {label} {names}; {holds}"),
@@ -217,6 +219,25 @@ class AnUnmatchedRepairIsReportedAsRefusedTest(unittest.TestCase):
         self.assertIs(data.get("recorded"), False)
         self.assertEqual([w.get("code") for w in warnings], ["repair-unmatched"])
         self.assertIn(LABEL, warnings[0]["detail"])
+
+    def test_a_label_whose_delivered_releases_store_no_commit_is_refused_saying_so(self):
+        """The board holds two delivered releases of the label, neither with a
+        commit: the detail says that, never that it holds no delivered
+        release."""
+        holds = "it holds 2 delivered release(s), none with a commit"
+        rc, said, rec = _run(
+            _board_refusal(LABEL, [], UNKNOWN_COMMIT, holds=holds),
+            commit=UNKNOWN_COMMIT)
+
+        self.assertEqual(rc, AXI.EXIT_REPAIR_REFUSED, f"Said: {said!r}")
+        (_verb, _ok, data, warnings) = rec.emits[0]
+        self.assertIs(data.get("refused"), True)
+        self.assertEqual([w.get("code") for w in warnings], ["repair-unmatched"])
+        detail = warnings[0]["detail"]
+        self.assertIn(LABEL, detail)
+        self.assertIn(holds, detail)
+        self.assertNotIn("no delivered release", detail)
+        self.assertEqual(said.strip(), STDERR_PREFIX + detail)
 
     def test_a_repair_that_fails_for_another_reason_stays_a_failure_and_is_never_refused(self):
         """The bound: only the board's matched-nothing answer is a refusal. A
