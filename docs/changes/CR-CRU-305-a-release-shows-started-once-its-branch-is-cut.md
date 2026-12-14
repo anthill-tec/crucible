@@ -75,6 +75,10 @@ start` posts nothing, and no client verb records it.
     - **The roadmap:** a proposed release's gate (`roadmap-gate`) with `startedAt` carries `data-started="<YYYY-MM-DD>"`
       and a `roadmap-gate-started` span reading `started <MM-DD>`.
     - A release never started reads as today in both.
+    - *Amended during FIX (cycle 1216, VERIFY 1215 MF1):* "nothing filed" is read from the row's workflows alone:
+      no gate runs, no verification runs and no packages. A row with `startedAt` and nothing filed reads
+      `release workflow · started <MM-DD>` in every state except `shipped`, including `ship not recorded`, which is
+      the usual state when a branch is cut.
   - **The client verb:** `release-start --label <X> [--commit <sha>] --agent <id>`, on every client.
     - `--commit` defaults to the project's `git rev-parse HEAD`.
     - On success it answers the board's `release` and exits 0.
