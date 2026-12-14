@@ -322,6 +322,85 @@ class AnIdThatIsNotOneOfTheLabelsRecordsIsRefusedByTheClientTest(_ReleaseRemoveB
                                      f"[{client}/{name}] only {LABEL}'s ids; {axi!r}")
 
 
+class AnUnapprovedRemovalNamesTheVerbsOwnRetryTest(_ReleaseRemoveBase):
+
+    def test_the_boards_help_is_followed_by_the_verbs_retry_command(self):
+        delete_path = f"{RELEASES_PATH}/{STRAY['id']}"
+        refusal_help = [
+            "removing a release record permanently destroys release history - never retry this call on your own initiative",
+            "present the removal to the user first; retry with {userApproved: true} ONLY after the user has explicitly approved it",
+        ]
+        for client in self.clients:
+            with self.subTest(client=client):
+                board = ScriptedBoard({
+                    ("GET", RELEASES_PATH): (200, RELEASES),
+                    ("DELETE", delete_path): (409, {"ok": False, "error": "approval required",
+                                                    "help": refusal_help}),
+                })
+
+                code, axi, err = self.drive(client, board, "--label", LABEL, "--id", STRAY["id"])
+
+                self.assertEqual(code, 1, f"[{client}] axi={axi!r} stderr={err!r}")
+                lines = self.help_lines(axi)
+                self.assertEqual(lines[:len(refusal_help)], refusal_help,
+                                 f"[{client}] the board's help comes first; {lines!r}")
+                self.assertEqual(len(lines), len(refusal_help) + 1,
+                                 f"[{client}] one retry line follows the board's help; {lines!r}")
+                retry = lines[-1].split()
+                self.assertEqual(retry[0], VERB, f"[{client}] {lines!r}")
+                self.assertEqual(retry[retry.index("--label") + 1], LABEL, f"[{client}] {lines!r}")
+                self.assertEqual(retry[retry.index("--id") + 1], STRAY["id"], f"[{client}] {lines!r}")
+                self.assertIn("--user-approved", retry, f"[{client}] {lines!r}")
+
+
+class TheEnvelopesContextCarriesTheAgentTest(_ReleaseRemoveBase):
+
+    def test_the_list_envelopes_context_names_the_agent(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                board = ScriptedBoard({("GET", RELEASES_PATH): (200, RELEASES)})
+
+                code, axi, err = self.drive(client, board, "--label", LABEL)
+
+                self.assertEqual(code, 0, f"[{client}] axi={axi!r} stderr={err!r}")
+                self.assertEqual((axi.get("context") or {}).get("agentId"), AGENT,
+                                 f"[{client}] {axi!r}")
+
+    def test_the_remove_envelopes_context_names_the_agent(self):
+        delete_path = f"{RELEASES_PATH}/{STRAY['id']}"
+        for client in self.clients:
+            with self.subTest(client=client):
+                board = ScriptedBoard({
+                    ("GET", RELEASES_PATH): (200, RELEASES),
+                    ("DELETE", delete_path): (200, {"ok": True, "removed": {"id": STRAY["id"]}}),
+                })
+
+                code, axi, err = self.drive(
+                    client, board, "--label", LABEL, "--id", STRAY["id"], "--user-approved")
+
+                self.assertEqual(code, 0, f"[{client}] axi={axi!r} stderr={err!r}")
+                self.assertEqual((axi.get("context") or {}).get("agentId"), AGENT,
+                                 f"[{client}] {axi!r}")
+
+
+class ALabelWithNoRecordOffersNoRemovalTest(_ReleaseRemoveBase):
+
+    def test_the_help_keeps_the_history_line_and_omits_the_removal_command(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                board = ScriptedBoard({("GET", RELEASES_PATH): (200, RELEASES)})
+
+                code, axi, err = self.drive(client, board, "--label", "7.7.7")
+
+                self.assertEqual(code, 0, f"[{client}] axi={axi!r} stderr={err!r}")
+                self.assertEqual(self.listed_records(axi), [], f"[{client}] {axi!r}")
+                lines = self.help_lines(axi)
+                self.assertEqual([line for line in lines if "--id" in line], [],
+                                 f"[{client}] no removal command for a label with no record; {lines!r}")
+                self.assertTrue(any(line.startswith("history") for line in lines),
+                                f"[{client}] the history line stays; {lines!r}")
+
+
 class EveryClientCarriesTheVerbTest(_ReleaseRemoveBase):
 
     def test_every_client_answers_the_verbs_help(self):
