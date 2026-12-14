@@ -2070,12 +2070,6 @@ def cmd_scope(args):
         **_gate_scope_inputs(args))
 
 
-def _default_package_dir(p):
-    """No `--package-dir` on `scope`: its declared suites are read from the
-    package dir a gate given none resolves."""
-    p.set_defaults(package_dir=None)
-
-
 def cmd_pre_merge_gate(args):
     """ORCHESTRATOR pre-merge gate — the ONLY path that measures coverage (project policy:
     coverage reserved for the pre-merge gate). fail-fast `check` (tsc) → `regression
@@ -3195,7 +3189,7 @@ def main():
     _axi().add_hermetic_arg(pmg)
     pmg.set_defaults(func=cmd_pre_merge_gate)
     _axi().add_scope_verb(sub, cmd_scope,
-                          add_args=(_add_project_dir_arg, _default_package_dir))
+                          add_args=(_add_project_dir_arg, _add_package_dir_arg))
 
     pf = sub.add_parser("plan-file",
                         help="File a cycle plan; prints the ASSIGNED numeric cycle ids. "
