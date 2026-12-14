@@ -76,6 +76,17 @@ it.
   - **`release.sh`** keeps passing its tag-range `--crs`, now as the cross-check, so a ceremony shows any difference.
     Its help says that the board derives the list.
   - **Unchanged:** the four evidence uses in the DN's D4 keep reading stored lists.
+  - *Amended before GREEN (cycle 1199), on three cases RED found undefined:*
+    - **Assigned means "by the declaration journal".** A CR is assigned to `R` when the queue's declaration journal
+      ever declared it into `R` (the membership the burndown reads, `releaseMembers`), not only when its live entry
+      says so. Clearing or re-filing the live roadmap does not empty a shipped release's list. The live entry decides
+      only `superseded` and `void`.
+    - **A repair writes what it carries.** It writes the `releasedAt` and `packages` it carries. Its `crs`, empty or
+      not, is only the cross-check, and never counts as something to write or something that blocks. A repair that
+      carries neither `releasedAt` nor `packages` is refused as having nothing to write, as today.
+    - **History's orphans stay.** `/history`'s placement of a merged CR that no release holds
+      (`placeUnnamedCrs`, by timeline) is unchanged. A merged orphan placed in a shipped row counts as completed
+      there, as today. `crs(R)` is unaffected: it lists only assigned and stored plan-less CRs.
 
 ## Acceptance criteria
 
