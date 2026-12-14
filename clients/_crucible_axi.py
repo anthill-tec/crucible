@@ -5376,17 +5376,6 @@ def refuse_repair(args, project_dir, ops, packages=None, held=None,
     return EXIT_REPAIR_REFUSED
 
 
-def shrink_report(label, shrink):
-    """CR-CRU-086 §S3 (PURE) — a repair that REDUCED a stored `crs`, as the
-    ceremony says it: the count before, the count after, and the ids dropped.
-
-    A legitimate shrink stays possible (the measured 58→51 case, where nine
-    CRs have no landing record at any source) — it is simply never silent."""
-    return (f"milestone: {label} provenance SHRANK — "
-            f"{shrink.get('before')} CR(s) before, {shrink.get('after')} "
-            f"after; removed: {', '.join(shrink.get('removed') or [])}")
-
-
 def cmd_milestone(args, project_dir, ops):
     """POST a workflow milestone. §S4b.
 
@@ -5452,9 +5441,6 @@ def cmd_milestone(args, project_dir, ops):
           + (f" crs={','.join(crs)}" if crs else "")
           + (f" error={resp.get('error')}" if resp.get("error") else ""),
           file=sys.stderr)
-    shrink = resp.get("shrink")
-    if shrink:
-        print(shrink_report(args.label, shrink), file=sys.stderr)
     # The board never stores `crs`: it cross-checks it against the list it
     # derives, and a difference is a warning on a write that happened.
     warnings = [w for w in resp.get("warnings") or []
@@ -5467,7 +5453,6 @@ def cmd_milestone(args, project_dir, ops):
               **({"releasedAt": released_at} if released_at else {}),
               **({"crsChecked": crs} if crs is not None else {}),
               **({"packages": packages} if packages is not None else {}),
-              **({"shrink": shrink} if shrink else {}),
               "help": milestone_help(bool(ok), args.type, ops.base_url)},
              ops.context(project_dir, cr=args.cr), warnings, None)
     return 0 if ok else 1
