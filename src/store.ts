@@ -6091,24 +6091,6 @@ export class Store {
   }
 
   /**
-   * CR-CRU-074 §S3 — the releases a project has recorded, newest-first: the
-   * milestone events of type `release`, whose `label` carries the version and
-   * `commit` the tagged sha. Archived projects are excluded through the same
-   * subquery `listAgents`/`listEvents`/`listOpenRuns` use (CR-CRU-012 §S1b) —
-   * an archived project contributes nothing to any live surface, and nothing
-   * is deleted, so unarchiving restores its history. `type` is JSON in the
-   * payload column, so the match is done on the parsed value (same pattern as
-   * listEventsForCycle above); no other milestone type can leak in.
-   *
-   * CR-CRU-080 §S4/AC9 — "newest-first" means newest SHIPPED, not newest
-   * ingested: the order is by `releasedAt` (the tag's own date), which the
-   * backfill's ingest minute could never reproduce. A release recorded before
-   * §S4 carries none, so its ingest instant stands in for its ship instant —
-   * that keeps the pre-§S4 rows in exactly the newest-ingest-first order they
-   * have always had, instead of sinking them behind an invented zero. The SQL
-   * order is the tiebreaker: `Array#sort` is stable.
-   */
-  /**
    * The CRs each delivered release label holds, derived from the board's own
    * records rather than read off a list a caller typed
    * (docs/research/DN-crucible-a-releases-crs-are-derived.md). Built once per
@@ -6177,6 +6159,24 @@ export class Store {
     return derived;
   }
 
+  /**
+   * CR-CRU-074 §S3 — the releases a project has recorded, newest-first: the
+   * milestone events of type `release`, whose `label` carries the version and
+   * `commit` the tagged sha. Archived projects are excluded through the same
+   * subquery `listAgents`/`listEvents`/`listOpenRuns` use (CR-CRU-012 §S1b) —
+   * an archived project contributes nothing to any live surface, and nothing
+   * is deleted, so unarchiving restores its history. `type` is JSON in the
+   * payload column, so the match is done on the parsed value (same pattern as
+   * listEventsForCycle above); no other milestone type can leak in.
+   *
+   * CR-CRU-080 §S4/AC9 — "newest-first" means newest SHIPPED, not newest
+   * ingested: the order is by `releasedAt` (the tag's own date), which the
+   * backfill's ingest minute could never reproduce. A release recorded before
+   * §S4 carries none, so its ingest instant stands in for its ship instant —
+   * that keeps the pre-§S4 rows in exactly the newest-ingest-first order they
+   * have always had, instead of sinking them behind an invented zero. The SQL
+   * order is the tiebreaker: `Array#sort` is stable.
+   */
   listReleases(projectKey: string): RunEvent[] {
     // CR-CRU-129 §S1 — a QUERY BY TYPE against the record table, not a scan of
     // every milestone re-parsing its blob: `type` is a real column, derived at
