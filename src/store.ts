@@ -2,6 +2,7 @@
 
 import { Database } from "bun:sqlite";
 import { renameSync } from "node:fs";
+import { releaseMembers } from "./analytics.ts";
 import { configuredRetention, resolveLimit } from "./limits.ts";
 import type { CompileReport } from "./codecs/compile.ts";
 import { coveragePercent } from "./codecs/coverage.ts";
@@ -101,19 +102,6 @@ export interface ProjectDeleteCounts {
   plans: number;
   planCycles: number;
   rollups: number;
-}
-
-/**
- * CR-CRU-086 §S3 — what a provenance REPAIR removed from a stored `crs`: the
- * count before, the count after, and the ids dropped. Carried out of the store
- * so the reporter can SAY it, because a shrink nobody sees is exactly how
- * 0.1.0 lost its 58 CRs. Present only when ids were actually removed — an
- * unchanged or purely additive repair carries none.
- */
-export interface ProvenanceShrink {
-  before: number;
-  after: number;
-  removed: string[];
 }
 
 interface ProjectRow {
@@ -5058,6 +5046,12 @@ export class Store {
       deliveredAt?: number;
       repairProvenance?: boolean;
       /**
+       * The call carried a `crs` (only to cross-check the board's derived
+       * list, so it is not in `crs`): a release call that says what it
+       * shipped is a ship, and lands on the label's outstanding record.
+       */
+      carriesCrs?: boolean;
+      /**
        * A `pre-merge-gate` milestone's verdict, counts and failing tests, and
        * the gate's scope, suites and scope selections when it posted them.
        */
@@ -5065,7 +5059,7 @@ export class Store {
       /** A `cr-merged` milestone's reason for closing over a gate that was not green. */
       acceptedFailingGateReason?: string;
     },
-  ): { event: RunEvent; changed: boolean; shrink?: ProvenanceShrink; refused?: boolean } {
+  ): { event: RunEvent; changed: boolean } {
     this.touchAgent(projectKey, agentId);
     // A repair names the release it corrects by its label: with none it names
     // no recorded release, and is refused before anything is written.
@@ -5073,29 +5067,18 @@ export class Store {
       throw new UnmatchedRepairError(undefined, meta.commit, [], 0);
     }
     if (type === "release" && meta?.label !== undefined) {
-      // CR-CRU-130 §S2 — the DELIVERED records for the label, which is what
-      // `listReleases` now answers. Both rules below are rules about settled
-      // history — a replay of a release already held, and the provenance such
-      // a replay may not shrink — so an outstanding record is rightly invisible
-      // to them: it has shipped nothing yet, and there is nothing to lose.
+      // The DELIVERED records for the label, which is what `listReleases`
+      // answers. The rule below is about settled history — a replay of a
+      // release already held — so an outstanding record is rightly invisible
+      // to it: it has shipped nothing yet.
       const forLabel = this.listReleases(projectKey).filter((r) => r.label === meta.label);
       const held =
         meta.commit !== undefined ? forLabel.find((r) => r.commit === meta.commit) : undefined;
-      // CR-CRU-129 §S4 — a REPLAY may not quietly shrink what it replaces.
-      // Scoped to the NON-repair path on purpose: a repair was ASKED for, so
-      // CR-CRU-086 §S3's legitimate shrink is still APPLIED and REPORTED (the
-      // measured 58→51 case). A replay asked for nothing — it exists to
-      // restore what is missing — so writing less than the record it replaces
-      // is pure loss, and is refused here, before anything is written.
-      if (meta.repairProvenance !== true && meta.crs !== undefined) {
-        const refusal = this.refuseShrinkingReplay(forLabel, meta.crs, held !== undefined);
-        if (refusal !== undefined) return refusal;
-      }
       if (held !== undefined) {
         // CR-CRU-081 §S3 — the ONE way a held release changes: the caller
         // asked for it, in this call, on purpose. Everything else replays.
         return meta.repairProvenance === true
-          ? this.repairReleaseProvenance(held, meta.releasedAt, meta.crs, meta.packages)
+          ? this.repairReleaseProvenance(held, meta.releasedAt, meta.packages)
           : { event: held, changed: false };
       }
       // A repair corrects a release the board holds, or nothing: matching no
@@ -5190,6 +5173,7 @@ export class Store {
       deliveredAt !== undefined ||
       meta?.commit !== undefined ||
       crs !== undefined ||
+      meta?.carriesCrs === true ||
       packages !== undefined;
     if (version !== undefined && ships) {
       const outstanding = this.liveUndeliveredRelease(projectKey, version);
@@ -5323,144 +5307,50 @@ export class Store {
   }
 
   /**
-   * CR-CRU-129 §S4 — REFUSE a replay that would lose provenance the project
-   * already holds for this release, having written nothing.
-   *
-   * WHAT IS COMPARED. `forLabel` is every record held for the label, whatever
-   * commit each is held under, because what a release is known to have shipped
-   * is a fact about the LABEL: a rebuild against a damaged store posts the
-   * commit the tag resolves to NOW, which is exactly the case where the dedup
-   * misses and a smaller set would be inserted beside the record it should
-   * have replaced. Membership, never size — a derivation that ADDS two ids
-   * while dropping nine is not a bigger set, it is a loss with a disguise, so
-   * the answer is the ids the stored sets hold and this one does not.
-   *
-   * WHAT IS NOT A SHRINK. An EQUAL set (the idempotent re-run) and a LARGER
-   * one (a rebuild that legitimately found more) remove nothing and proceed
-   * untouched — a guard keyed on "a record already exists" would break every
-   * re-run of the ceremony.
-   *
-   * THE ONE EXEMPTION, and it is CR-CRU-086 §S1's rule rather than a new one:
-   * an EMPTY derivation is NO ANSWER, not the answer. Where this post is the
-   * held record's own replay (`replaysHeldRecord` — same type/label/commit)
-   * the dedup writes nothing anyway, so a caller that answered nothing loses
-   * nothing and converges. Where it would INSERT — a commit the store holds no
-   * record under — that same empty answer would make the label read as a
-   * record carrying no provenance at all, which is the extreme shrink and is
-   * refused like every other.
-   *
-   * Reported in the SAME `ProvenanceShrink` vocabulary an applied repair
-   * carries, because it is the same finding: one shrink object, two verdicts.
-   */
-  private refuseShrinkingReplay(
-    forLabel: RunEvent[],
-    crs: string[],
-    replaysHeldRecord: boolean,
-  ): { event: RunEvent; changed: boolean; shrink: ProvenanceShrink; refused: true } | undefined {
-    if (forLabel.length === 0) return undefined;
-    if (crs.length === 0 && replaysHeldRecord) return undefined;
-    const stored = new Set<string>();
-    for (const record of forLabel) for (const cr of record.crs ?? []) stored.add(cr);
-    const offered = new Set(crs);
-    const removed = [...stored].filter((cr) => !offered.has(cr));
-    if (removed.length === 0) return undefined;
-    return {
-      event: forLabel[0]!,
-      changed: false,
-      refused: true,
-      shrink: { before: stored.size, after: offered.size, removed },
-    };
-  }
-
-  /**
-   * CR-CRU-081 §S3 — re-derive a HELD release's provenance IN PLACE.
+   * Correct a HELD release's ship date and packages IN PLACE.
    *
    * A correction, never a second recording: the row is UPDATEd, so the
    * release keeps its id, its ingest timestamp, its `label` and its `commit`,
-   * and no tag ever gains a second release row. Only the fields the reporter
-   * actually computed move — an absent `releasedAt`/`crs`/`packages` means the
-   * reporter could not answer, which leaves the stored value alone rather than
-   * erasing it.
+   * and no tag ever gains a second release row. It writes the `releasedAt` and
+   * `packages` it carries and nothing else: a release's CRs are derived by the
+   * board, so a repair writes no `crs`, and a stored list stays as it is.
    *
-   * CR-CRU-086 §S1 — and an EMPTY set is *no answer* too, not *the answer*.
-   * `undefined` was always guarded here; `[]` is a PRESENT, well-formed
-   * "nothing" — the truthful output of the client's queue intersection when
-   * the registered queue knows none of the scanned ids (CR-CRU-080 §S4) —
-   * which this path dutifully persisted, erasing 58 CRs from 0.1.0 the first
-   * time it ran for real. So the line between the two is drawn HERE, at the
-   * write: only a NON-EMPTY derivation may replace a stored set.
-   *
-   * CR-CRU-084 §S4 — and that rule is PER FIELD, because there are now two
-   * sets a repair can derive and they fail independently: the §S4 backfill's
-   * real shape for 0.1.0 is a hand-supplied `packages` beside a queue
-   * intersection that legitimately comes back EMPTY. So an empty `crs` leaves
-   * the stored `crs` alone WITHOUT dropping a `packages` correction, and an
-   * empty `packages` leaves the stored `packages` alone without touching
-   * `crs`. What stays whole-record is CR-CRU-086's other half: when EVERY set
-   * the repair offered is empty — it tried and answered nothing — the release
-   * is left ENTIRELY alone, `releasedAt` included, rather than
-   * half-rewritten, because a date is only as trustworthy as the derivation
-   * that arrived with it.
+   * An absent field leaves the stored value alone. An EMPTY `packages` is no
+   * answer rather than "delivered nothing": the repair tried and found none,
+   * so the release is left ENTIRELY alone, `releasedAt` included, because a
+   * date is only as trustworthy as the derivation that arrived with it.
    *
    * Idempotent by construction: the repaired payload is built through the
    * SAME projection the insert uses, so an unchanged answer is byte-identical
    * to the stored one and the repair writes nothing and reports
    * `changed:false`.
    *
-   * Gates are deliberately untouched (CR-CRU-073 §S1): the release already
-   * exists, so its gates were retired when it was first recorded, and a gate
-   * arriving later is retired on insert. Re-deriving what a release shipped
-   * says nothing new about what gated it.
+   * Gates are deliberately untouched: the release already exists, so its
+   * gates were retired when it was first recorded, and a gate arriving later
+   * is retired on insert.
    */
   private repairReleaseProvenance(
     held: RunEvent,
     releasedAt: number | undefined,
-    crs: string[] | undefined,
     packages: PackageRef[] | undefined,
-  ): { event: RunEvent; changed: boolean; shrink?: ProvenanceShrink } {
-    // Per field: a set is DERIVED only when it is present and non-empty.
-    const derivedCrs = crs !== undefined && crs.length > 0 ? crs : undefined;
-    const derivedPackages = packages !== undefined && packages.length > 0 ? packages : undefined;
-    // …and when the repair offered a set yet derived none of them, it answered
-    // nothing at all: the whole record stands, `releasedAt` included.
-    const offeredNothing =
-      (crs?.length === 0 || packages?.length === 0) &&
-      derivedCrs === undefined &&
-      derivedPackages === undefined;
-    if (offeredNothing) return { event: held, changed: false };
+  ): { event: RunEvent; changed: boolean } {
+    if (packages?.length === 0) return { event: held, changed: false };
     const repaired: RunEvent = {
       ...held,
-      // CR-CRU-130 §S1 — the ship date IS the delivered date, so a re-derived
-      // `releasedAt` moves BOTH spellings; moving one alone would leave the
-      // record disagreeing with itself about when it landed.
+      // The ship date IS the delivered date, so a corrected `releasedAt`
+      // moves BOTH spellings; moving one alone would leave the record
+      // disagreeing with itself about when it landed.
       ...(releasedAt !== undefined ? { releasedAt, deliveredAt: releasedAt } : {}),
-      ...(derivedCrs !== undefined ? { crs: derivedCrs } : {}),
-      ...(derivedPackages !== undefined ? { packages: derivedPackages } : {}),
+      ...(packages !== undefined ? { packages } : {}),
     };
     const payload = Store.payloadColumn(repaired);
     if (payload === Store.payloadColumn(held)) return { event: held, changed: false };
-    // CR-CRU-129 §S1 — the release is a record now; the repair edits it where
-    // it lives. `type`/`label` are untouched: an in-place provenance repair
-    // never changes what a release IS, only what it is known to have shipped.
-    //
-    // CR-CRU-130 §S1 — `delivered_at` travels WITH the payload it is derived
-    // from, in the one statement, because this is the only write that edits a
-    // record's dates after the insert seam has run.
+    // The repair edits the record where it lives, and `delivered_at` travels
+    // WITH the payload it is derived from, in the one statement.
     this.db
       .query(`UPDATE milestones SET payload = ?, delivered_at = ? WHERE id = ?`)
       .run(payload, deliveredAtOf(repaired), held.id);
-    // CR-CRU-086 §S3 — a legitimate shrink stays possible (the measured 58→51
-    // case, where nine CRs have no landing record) and is APPLIED, but it
-    // never leaves in silence: what it dropped travels back with it.
-    const kept = repaired.crs ?? [];
-    const removed = (held.crs ?? []).filter((cr) => !kept.includes(cr));
-    return {
-      event: repaired,
-      changed: true,
-      ...(removed.length > 0
-        ? { shrink: { before: (held.crs ?? []).length, after: kept.length, removed } }
-        : {}),
-    };
+    return { event: repaired, changed: true };
   }
 
   /**
@@ -6218,6 +6108,75 @@ export class Store {
    * have always had, instead of sinking them behind an invented zero. The SQL
    * order is the tiebreaker: `Array#sort` is stable.
    */
+  /**
+   * The CRs each delivered release label holds, derived from the board's own
+   * records rather than read off a list a caller typed
+   * (docs/research/DN-crucible-a-releases-crs-are-derived.md). Built once per
+   * call over every label `listReleases` answers, so every read of a release's
+   * CRs reads the same lists.
+   *
+   * - `crs`: every CR assigned to the label — its live queue entry names it,
+   *   or the declaration journal ever declared it in (`releaseMembers`, the
+   *   burndown's membership), so clearing the live roadmap empties no shipped
+   *   release — that is neither superseded nor void and has a closed plan with
+   *   a merge commit, in queue order (a CR with no live entry follows, in
+   *   journal order); then every CR a stored `crs` of the label's records
+   *   names that has no plan with a merge commit anywhere, in stored order,
+   *   once.
+   * - `superseded` and `void`: the assigned CRs whose live entry carries that
+   *   lifecycle, in queue order.
+   * - `assigned`: every assigned CR that is neither, merged or not, in queue
+   *   order — the work a release row counts, completed or pending.
+   */
+  derivedReleaseCrs(projectKey: string): Map<string, DerivedReleaseCrs> {
+    const derived = new Map<string, DerivedReleaseCrs>();
+    const records = this.listReleases(projectKey);
+    const labels = new Set(records.flatMap((record) => (record.label !== undefined ? [record.label] : [])));
+    if (labels.size === 0) return derived;
+    const entries = this.listQueue(projectKey);
+    const journal = this.listQueueDeclarations(projectKey);
+    const plans = this.listPlans(projectKey);
+    const merged = new Set(
+      plans.filter((plan) => plan.status === "closed" && plan.merge !== undefined).map((plan) => plan.cr),
+    );
+    const everMerged = new Set(plans.filter((plan) => plan.merge !== undefined).map((plan) => plan.cr));
+    const live = new Map(entries.map((entry) => [entry.cr, entry]));
+    // Queue order for a live CR; a CR the live queue no longer holds follows,
+    // in the order the journal first names it.
+    const order = new Map<string, number>();
+    for (const entry of entries) order.set(entry.cr, order.size);
+    for (const row of journal) if (!order.has(row.cr)) order.set(row.cr, order.size);
+    for (const label of labels) {
+      const members = [...releaseMembers(label, entries, journal)].sort(
+        (a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0),
+      );
+      const crs: string[] = [];
+      const superseded: string[] = [];
+      const voided: string[] = [];
+      const assigned: string[] = [];
+      for (const cr of members) {
+        const state = live.get(cr)?.lifecycle?.state;
+        if (state === "SUPERSEDED") superseded.push(cr);
+        else if (state === "VOID") voided.push(cr);
+        else {
+          assigned.push(cr);
+          if (merged.has(cr)) crs.push(cr);
+        }
+      }
+      const listed = new Set(crs);
+      for (const record of records) {
+        if (record.label !== label) continue;
+        for (const cr of record.crs ?? []) {
+          if (everMerged.has(cr) || listed.has(cr)) continue;
+          listed.add(cr);
+          crs.push(cr);
+        }
+      }
+      derived.set(label, { crs, superseded, void: voided, assigned });
+    }
+    return derived;
+  }
+
   listReleases(projectKey: string): RunEvent[] {
     // CR-CRU-129 §S1 — a QUERY BY TYPE against the record table, not a scan of
     // every milestone re-parsing its blob: `type` is a real column, derived at
@@ -9349,6 +9308,18 @@ export class Store {
  * the points the row declared (absent when it declared none), its author (the
  * registered caller; absent on an unattributed store write) and `at` (epoch ms).
  */
+/**
+ * A delivered release label's CRs as the board derives them
+ * (`Store.derivedReleaseCrs`): what it shipped, and the assigned CRs that were
+ * superseded or voided instead.
+ */
+export interface DerivedReleaseCrs {
+  crs: string[];
+  superseded: string[];
+  void: string[];
+  assigned: string[];
+}
+
 export interface QueueDeclaration {
   id: number;
   cr: string;

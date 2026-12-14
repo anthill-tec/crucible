@@ -45,6 +45,7 @@ import {
 } from "./store.ts";
 import { AGENT_ROLES, IDENTITY_SOURCES, isDeadCr } from "./types.ts";
 import type {
+  DerivedReleaseCrs,
   LiveAgent,
   MilestoneDateFilter,
   PlanOpError,
@@ -2775,15 +2776,14 @@ async function handleMilestones(store: Store, req: Request): Promise<Response> {
   // passes through verbatim.
   const attach = resolveIngestAttach(store, pk.key, agentId, body, false);
   if (attach.fail !== undefined) return attach.fail;
-  // CR-CRU-080 §S4 — the two provenance fields only the ceremony can compute
-  // (it stands in the repo with git): `releasedAt`, the tag's own commit date
-  // in epoch SECONDS, and `crs`, the CR ids its tag range merged, already
-  // intersected with the registered queue by the reporter (the client's
-  // `release_crs`) — so this route carries them, verbatim, and re-derives
-  // nothing. Validated the CR-CRU-073 §S1 way: carried only when well-formed,
-  // never coerced — a finite positive number, and the non-empty strings of an
-  // array. An EMPTY array is meaningful and kept: it says the reporter looked
-  // and the queue held none of what the tag range merged.
+  // The provenance field only the ceremony can compute (it stands in the repo
+  // with git): `releasedAt`, the tag's own commit date in epoch SECONDS,
+  // carried verbatim. `crs`, the CR ids the reporter says its tag range
+  // merged, is read only to cross-check the board's derived list and is never
+  // stored. Both are carried only when well-formed, never coerced — a finite
+  // positive number, and the non-empty strings of an array. An EMPTY array is
+  // meaningful and kept: it says the reporter found none, which differs from a
+  // board that holds some.
   const releasedAt = epochSeconds(body.releasedAt);
   // CR-CRU-130 §S1 — a milestone is a dated GOAL, so the route carries what it
   // is due (`targetAt`) and when it was met (`deliveredAt`) for EVERY type it
@@ -2840,8 +2840,8 @@ async function handleMilestones(store: Store, req: Request): Promise<Response> {
       ...(releasedAt !== undefined ? { releasedAt } : {}),
       ...(targetAt !== undefined ? { targetAt } : {}),
       ...(deliveredAt !== undefined ? { deliveredAt } : {}),
-      ...(crs !== undefined ? { crs } : {}),
       ...(packages !== undefined ? { packages } : {}),
+      ...(crs !== undefined ? { carriesCrs: true } : {}),
       ...(repairProvenance ? { repairProvenance } : {}),
       // CR-CRU-140 §S3 — the resolved attachment, on exactly the `/gates`
       // terms: the binding is the FALLBACK, so a caller who stated a context
@@ -2863,30 +2863,50 @@ async function handleMilestones(store: Store, req: Request): Promise<Response> {
     }
     throw error;
   }
-  // CR-CRU-129 §S4 — a REPLAY that would lose provenance the project already
-  // holds is REFUSED, and the refusal is the answer: nothing was written, so
-  // there is no event to echo. A client-class status, because the caller CAN
-  // act on it — re-derive the missing landings, or say `--repair-provenance`
-  // and take responsibility for the correction. The error NAMES the release
-  // and every id that would have gone, since a count alone cannot be acted
-  // on, and the `shrink` object beside it is the very one an applied repair
-  // carries: one vocabulary for one finding, two verdicts.
-  const { event, changed, shrink } = written;
-  if (written.refused === true && shrink !== undefined) {
-    return fail(
-      409,
-      `release ${String(body.label)} replay refused: it would drop ` +
-        `${shrink.removed.length} recorded CR(s) — ${shrink.removed.join(", ")}`,
-      { shrink },
-    );
-  }
-  // CR-CRU-086 §S3 — a repair that SHRANK a stored `crs` carries what it
-  // dropped back to the reporter, which is the only actor that can say it out
-  // loud where a human will read it.
+  // A release's CRs are derived by the board, so a `crs` in the body is never
+  // stored: it is a cross-check against the derived list, read after the
+  // write, and a difference is a warning naming each side — never a refusal.
+  const { event, changed } = written;
+  const differ =
+    body.type === "release" && typeof body.label === "string" && crs !== undefined
+      ? crsDifference(body.label, crs, store.derivedReleaseCrs(pk.key).get(body.label)?.crs ?? [])
+      : undefined;
   return evidenceResponse(
-    { ok: true, changed, event: event.id, ...(shrink !== undefined ? { shrink } : {}) },
+    {
+      ok: true,
+      changed,
+      event: event.id,
+      ...(differ !== undefined ? { warnings: [differ.warning], crsDiffer: differ.sides } : {}),
+    },
     { status: changed ? 201 : 200 },
   );
+}
+
+/**
+ * A release post's `crs` compared with the board's derived list, as sets:
+ * undefined when they hold the same CRs, else the `crs-differ` warning and
+ * the CRs only on each side.
+ */
+function crsDifference(
+  label: string,
+  call: string[],
+  board: string[],
+): { warning: { code: string; detail: string }; sides: { onlyInCall: string[]; onlyOnBoard: string[] } } | undefined {
+  const onBoard = new Set(board);
+  const inCall = new Set(call);
+  const onlyInCall = [...inCall].filter((cr) => !onBoard.has(cr));
+  const onlyOnBoard = [...onBoard].filter((cr) => !inCall.has(cr));
+  if (onlyInCall.length === 0 && onlyOnBoard.length === 0) return undefined;
+  const side = (crs: string[]): string => (crs.length > 0 ? crs.join(", ") : "none");
+  return {
+    warning: {
+      code: "crs-differ",
+      detail:
+        `release ${label}: --crs differs from the board's list — only in the call: ` +
+        `${side(onlyInCall)}; only on the board: ${side(onlyOnBoard)}`,
+    },
+    sides: { onlyInCall, onlyOnBoard },
+  };
 }
 
 // ── CR-CRU-011 §S0 — cycle-plan routes (plans are NOT events) ───────────────
@@ -3554,15 +3574,31 @@ function handleProjectArchive(store: Store, key: string, archive: boolean): Resp
  * ceremony that looked and delivered none records (AC4), so the two must stay
  * distinguishable here on the wire.
  */
-function releaseBrief(event: RunEvent) {
+function releaseBrief(event: RunEvent, derived: Map<string, DerivedReleaseCrs>) {
+  // The release's CRs are the board's derived list, never the record's own
+  // stored copy; a stored copy whose set differs is shown beside it.
+  const lists = event.label !== undefined ? derived.get(event.label) : undefined;
+  const crs = lists?.crs ?? [];
+  const stored = event.crs;
+  const storedDiffers = stored !== undefined && !sameMembers(stored, crs);
   return {
     ...(event.label !== undefined ? { version: event.label } : {}),
     ...(event.commit !== undefined ? { commit: event.commit } : {}),
     ...(event.releasedAt !== undefined ? { releasedAt: event.releasedAt } : {}),
-    ...(event.crs !== undefined ? { crs: event.crs } : {}),
+    crs,
+    ...(lists !== undefined && lists.superseded.length > 0 ? { superseded: lists.superseded } : {}),
+    ...(lists !== undefined && lists.void.length > 0 ? { void: lists.void } : {}),
+    ...(storedDiffers ? { storedCrs: stored } : {}),
     ...(event.packages !== undefined ? { packages: event.packages } : {}),
     timestamp: event.timestamp,
   };
+}
+
+/** Whether two CR lists hold the same set, whatever their order or repeats. */
+function sameMembers(a: string[], b: string[]): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((cr) => right.has(cr));
 }
 
 /**
@@ -3581,7 +3617,11 @@ function handleProjectReleases(store: Store, key: string, req: Request, url: URL
   if (store.getProject(key) === null) {
     return fail(404, `unknown project: ${key}`, { help: hints.unknownProject });
   }
-  return reply(req, url, { ok: true, releases: store.listReleases(key).map(releaseBrief) });
+  const derived = store.derivedReleaseCrs(key);
+  return reply(req, url, {
+    ok: true,
+    releases: store.listReleases(key).map((event) => releaseBrief(event, derived)),
+  });
 }
 
 /** One no-mistakes run of a release's gate, derived from its snapshots. */
@@ -3629,6 +3669,8 @@ interface HistoryLabel {
   /** Epoch SECONDS; present exactly when the release shipped. */
   shippedAt?: number;
   crs: string[];
+  /** A shipped release's completed CRs: its derived list, plus any orphan placed in it that merged. */
+  completed?: Set<string>;
 }
 
 /**
@@ -3710,16 +3752,28 @@ function projectHistory(store: Store, key: string): HistoryRelease[] {
   // (newest) record of a label wins. A release SHIPPED when its record carries
   // the date it shipped: a settled record holding no date is a ship that was
   // never recorded, told as unshipped rather than dated by its ingest instant.
+  //
+  // A shipped release's CRs are the board's derived lists: its assigned work
+  // that was neither superseded nor voided, plus the plan-less CRs its stored
+  // lists name, and only its derived `crs` count as completed there. Its
+  // superseded and voided CRs are held by it too, so no timeline places them.
+  const derived = store.derivedReleaseCrs(key);
+  const deadHeld = new Set<string>();
   const labels = new Map<string, HistoryLabel>();
   for (const record of [...store.listReleases(key), ...store.listReleaseProposals(key)]) {
     if (record.label === undefined || labels.has(record.label)) continue;
     const shippedAt = record.deliveredAt ?? record.releasedAt;
-    const crs = shippedAt !== undefined && record.crs !== undefined ? record.crs : queuedUnder.get(record.label);
+    const lists = shippedAt !== undefined ? derived.get(record.label) : undefined;
+    if (lists !== undefined) {
+      for (const cr of [...lists.superseded, ...lists.void]) deadHeld.add(cr);
+    }
+    const crs = lists !== undefined ? [...lists.assigned, ...lists.crs] : queuedUnder.get(record.label);
     labels.set(record.label, {
       label: record.label,
       record,
       ...(shippedAt !== undefined ? { shippedAt } : {}),
       crs: [...new Set(crs ?? [])],
+      ...(lists !== undefined ? { completed: new Set(lists.crs) } : {}),
     });
   }
   // A release only the queue names holds that work all the same.
@@ -3737,7 +3791,12 @@ function projectHistory(store: Store, key: string): HistoryRelease[] {
     for (const cr of entry.record?.crs ?? []) completed.add(cr);
   }
 
-  placeUnnamedCrs(labels, [...new Set([...queuedWork.map((entry) => entry.cr), ...planned])], plans);
+  placeUnnamedCrs(
+    labels,
+    [...new Set([...queuedWork.map((entry) => entry.cr), ...planned])].filter((cr) => !deadHeld.has(cr)),
+    plans,
+    completed,
+  );
 
   const gateRuns = historyGateRuns(store, key, labels, waveOfCr);
   const verification = store.countRunsByRelease(key);
@@ -3757,7 +3816,12 @@ function projectHistory(store: Store, key: string): HistoryRelease[] {
  * cycle activated) — and a CR whose work has no time yet in the lowest
  * unshipped release.
  */
-function placeUnnamedCrs(labels: Map<string, HistoryLabel>, crs: string[], plans: Plan[]): void {
+function placeUnnamedCrs(
+  labels: Map<string, HistoryLabel>,
+  crs: string[],
+  plans: Plan[],
+  completed: Set<string>,
+): void {
   const held = new Set([...labels.values()].flatMap((entry) => entry.crs));
   const timeline = [...labels.values()].sort(compareShipOrder);
   for (const cr of crs) {
@@ -3771,7 +3835,10 @@ function placeUnnamedCrs(labels: Map<string, HistoryLabel>, crs: string[], plans
     );
     const at = closedAt.length > 0 ? Math.max(...closedAt) : activatedAt.length > 0 ? Math.min(...activatedAt) : undefined;
     const entry = timelineRelease(timeline, at);
-    if (entry !== undefined) entry.crs.push(cr);
+    if (entry === undefined) continue;
+    entry.crs.push(cr);
+    // A merged orphan placed in a shipped row counts as completed there.
+    if (completed.has(cr)) entry.completed?.add(cr);
   }
 }
 
@@ -3799,13 +3866,14 @@ function historyRow(
   verification: Map<string, number>,
 ): HistoryRelease {
   const crs = entry.crs;
-  const done = crs.filter((cr) => completed.has(cr));
+  const isDone = (cr: string): boolean => (entry.completed ?? completed).has(cr);
+  const done = crs.filter(isDone);
   const waves = new Map<string, { crs: string[]; pendingCount: number }>();
   for (const cr of crs) {
     const wave = waveOfCr.get(cr);
     if (wave === undefined) continue;
     const held = waves.get(wave) ?? { crs: [], pendingCount: 0 };
-    if (completed.has(cr)) held.crs.push(cr);
+    if (isDone(cr)) held.crs.push(cr);
     else held.pendingCount += 1;
     waves.set(wave, held);
   }
