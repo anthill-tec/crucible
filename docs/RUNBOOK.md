@@ -808,6 +808,20 @@ Cover those with `full` globs.
 - on a board whose `/api/health` does not state that it records a gate's scope;
 - when git cannot be run to measure the change.
 
+**Asking first — `scope`.** `<stack>-crucible.py scope [--project-dir DIR]`
+answers what `pre-merge-gate --scope` would select for the current change, and
+runs nothing: no test, lint, check or unit-check, no run opened, nothing filed
+and no request sent to the board, so it takes no `--agent` and needs no cycle.
+It reads the same `[gate.scope]` table, measures the change the same way and
+goes through the gate's own selection, so its envelope (verb `scope`, `ok: true`,
+exit 0) carries the very `scopeSelection` the gate would state, and its `help`
+names `pre-merge-gate --scope` to run it. It is refused, `ok: false` and exit 1,
+with the gate's own `error` and `help`, wherever the gate is refused before it
+runs over the table (no table, an invalid one, a map naming a suite the project
+cannot run). The refusals that exist only for filing (`--suites`, `--release`,
+no cycle, a board that cannot record a scope) do not apply. The bun, python,
+arduino and eda clients take it.
+
 ## Hermetic runs
 
 Add `--hermetic` to any client's tier verb (`unit`, `module`, `integration`, `e2e`, `regression`, `bdd`), to `test`,
