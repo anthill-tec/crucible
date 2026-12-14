@@ -524,14 +524,16 @@ target) carries both fields onto the record it writes, and the ship keeps them.
 behind the verb, with the body `{agentId, commit}`, from an orchestrator. It
 answers, in this order:
 
-1. a label with a delivered record: 409, `release <label> has shipped; a
+1. a body with no `commit`, or an empty one: 400, `` `commit` is required —
+   the commit the release's branch was cut at ``;
+2. a label with a delivered record: 409, `release <label> has shipped; a
    shipped release does not start`;
-2. a label with no live proposal: 404, `release <label> is not proposed;
+3. a label with no live proposal: 404, `release <label> is not proposed;
    release-propose it first`, with `help` `["release-propose --label <label>
    --target <YYYY-MM-DD>"]`;
-3. a release already started, with any commit: 200, `changed: false`, and the
+4. a release already started, with any commit: 200, `changed: false`, and the
    start already held;
-4. the first start: 200, `{ok: true, changed: true, release: {label,
+5. the first start: 200, `{ok: true, changed: true, release: {label,
    startedAt, startCommit}}`.
 
 Nothing is stored on a refusal or on a repeat.
