@@ -1,6 +1,6 @@
 # CR-CRU-314 — a provenance repair that matches no release is refused
 
-**Status:** FILED 2026-12-13 · on the user's ruling (2026-12-13) answering Model B's report in Sandesh #1855
+**Status:** COMPLETED 2026-12-14 · filed 2026-12-13 · on the user's ruling (2026-12-13) answering Model B's report in Sandesh #1855
 **Type:** patch
 **Priority:** high
 **Depends on:** none
@@ -87,3 +87,21 @@ commit and row are never touched". The behaviour contradicts the help.
 ## Estimated size
 
 2 points.
+
+## Close-out (2026-12-14)
+
+Plan 316.
+
+- **Gap analysis** (orchestrator, `test-reports/work/reports/cr314-gap-report.md`): the contracts were locked in §S5
+  (`8666835b`). §S2 now rides the existing refused-repair path.
+- **Amendments:** before RED (`6c44986e`): AC1's naming, and AC5 is reviewed by VERIFY. During FIX (`d6359dcd`): the
+  label-less repair, and the wording when no held record has a commit.
+- **Cycle 1196, RED/GREEN, both stacks:**
+  - RED2 `1aa323d2`.
+  - GREEN `5d83e4d7`: the board answers 409 with `heldCommits`, the client refuses with exit 3, and the help on all 7
+    clients is updated.
+  - Docs `f96ed391`.
+- **Cycle 1197, VERIFY:** CHANGES-NEEDED. F1 (MUST FIX): a label-less repair was still inserted.
+- **Cycle 1198, FIX:** F1, F2 and F3 were fixed (`d6359dcd..44729f71`).
+- **The full pre-merge gate** passed 16,977/0 in 32m29s.
+
