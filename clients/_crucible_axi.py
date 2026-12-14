@@ -5318,46 +5318,19 @@ def release_packages(raw):
 EXIT_REPAIR_REFUSED = 3
 
 
-def repair_refusal_reason(project_dir, ops):
-    """CR-CRU-086 §S2 (one GET) — WHY a repair's CR derivation came back empty,
-    named rather than left as a bare "skipped".
-
-    Three distinguishable states, all of them the QUEUE (the intersection's
-    right-hand side is the only half that can empty a non-empty scan):
-    UNREACHABLE (the read itself failed), holds NO CR ids at all (never
-    registered, or the roadmap was cleared — the wire cannot separate those
-    two: `GET …/queue` answers `entries: []` for both), or registered and
-    simply disjoint from what this tag range landed."""
-    resp = ops.get(f"/api/v2/projects/{ops.project_key(project_dir)}/queue")
-    if not resp.get("ok"):
-        return ("the registered CR queue is UNREACHABLE "
-                f"({resp.get('error')})")
-    if not (resp.get("entries") or []):
-        return ("the registered CR queue holds NO CR ids — it was never "
-                "registered, or the roadmap was cleared")
-    return ("the registered CR queue knows NONE of the CRs this tag range "
-            "landed")
-
-
-def repair_refusal_detail(crs, packages, project_dir, ops):
-    """CR-CRU-086 §S2 + CR-CRU-084 §S4 — WHAT a refused repair offered and why
-    none of it is derivable, named per OFFERED set (`None` = never offered).
-
-    Symmetric across the two provenance fields, because the refusal is: a
-    packages-only refusal whose detail blamed the registered CR queue would be
-    a false statement about which read came back empty — and the queue GET
-    `repair_refusal_reason` makes is not worth making when no `--crs` was
-    offered at all."""
-    clauses = []
-    if crs is not None:
-        clauses.append("the re-derived CR set came back EMPTY "
-                       f"({repair_refusal_reason(project_dir, ops)})")
-    if packages is not None:
-        clauses.append("the declared package set came back EMPTY (no entry "
-                       "spelled a registry, a name and a version)")
-    return (f"{'; '.join(clauses)}, and an empty derivation is NO ANSWER "
-            f"rather than an answer of nothing. Nothing was written; the "
-            f"stored provenance stands.")
+def repair_refusal_detail(packages):
+    """(PURE) WHAT a refused repair lacked. A repair writes what it carries —
+    a `--released-at` date and a non-empty `--packages` — and this one carried
+    neither. `packages` is the parsed set (`None` = never offered), so an
+    offered set that parsed to nothing is named as such. Its `--crs` is never
+    the reason: it is only the board's cross-check, and is never written."""
+    lacking = ("no --released-at, and the declared package set came back "
+               "EMPTY (no entry spelled a registry, a name and a version)"
+               if packages is not None
+               else "no --released-at and no --packages")
+    return (f"the repair carries {lacking}, so it has nothing to write — "
+            f"--crs is only the board's cross-check and is never written. "
+            f"Nothing was written; the stored provenance stands.")
 
 
 def unmatched_repair_holds(held, board_error):
@@ -5372,7 +5345,7 @@ def unmatched_repair_holds(held, board_error):
     return f"it holds {clause}" if sep else "it holds no delivered release"
 
 
-def refuse_repair(args, project_dir, ops, crs=None, packages=None, held=None,
+def refuse_repair(args, project_dir, ops, packages=None, held=None,
                   board_error=None):
     """CR-CRU-086 §S2 — refuse ONE release's repair, loudly, having posted
     nothing.
@@ -5383,18 +5356,19 @@ def refuse_repair(args, project_dir, ops, crs=None, packages=None, held=None,
     named reason — and carried as a structured warning for a machine caller,
     and the post never happens.
 
-    CR-CRU-084 §S4 — `crs`/`packages` are the DERIVED sets this repair
-    offered, so the reason names the ones that actually came back empty
-    instead of always speaking about `crs`.
+    `packages` is the parsed set this repair offered, so the reason names an
+    offered set that came back empty apart from one never offered.
 
     `held` is the board's `heldCommits` when it refused a repair that matched
     no recorded release of the label: the detail then names the commits the
     label holds, and the help the form that names one. `board_error` is the
     board's refusal, whose closing clause the detail repeats when `held` is
     empty."""
-    code, help_ = "repair-refused", ["queue-file", "status"]
+    code = "repair-refused"
+    help_ = [f"milestone --type release --label {args.label} "
+             "--repair-provenance --released-at <epoch-seconds>", "status"]
     if held is None:
-        detail = repair_refusal_detail(crs, packages, project_dir, ops)
+        detail = repair_refusal_detail(packages)
     else:
         code = "repair-unmatched"
         help_ = [f"milestone --type release --label {args.label} "
@@ -5449,35 +5423,26 @@ def cmd_milestone(args, project_dir, ops):
     nothing else about it. Explicit and non-default: an ordinary post never
     sets it, so a release record cannot be rewritten by accident.
 
-    CR-CRU-086 §S1/§S2/§S3 — a repair whose derivation is EMPTY never reaches
-    the wire: it is REFUSED here, per-release and non-fatally, because an
-    empty set posted as a correction erases the stored one. A repair that
-    goes through and SHRINKS a stored set says what it dropped.
+    A repair with NOTHING to write never reaches the wire: it is REFUSED here,
+    per-release and non-fatally. A repair writes a `--released-at` date and a
+    non-empty `--packages`; its `--crs` is only the board's cross-check, never
+    stored, so it neither blocks a repair nor gives one something to write.
 
     CR-CRU-084 §S1/§S4 — a `release` also declares the PACKAGES it delivered,
     parsed from `--packages` by `release_packages` and handed on unchanged.
-    The CR-086 refusal narrows accordingly: the server's repair applies
-    `crs` and `packages` INDEPENDENTLY (`repairReleaseProvenance`), so a
-    packages-only correction — §S4's real shape for 0.1.0 — has something to
-    write and must travel. Only a repair with NOTHING to write is refused."""
+    The server's repair applies the date and the packages INDEPENDENTLY
+    (`repairReleaseProvenance`), so a packages-only correction travels."""
     context = fleet_context(cr=args.cr)
     released_at = getattr(args, "released_at", None)
     crs = release_crs(getattr(args, "crs", None), project_dir, ops)
     packages = release_packages(getattr(args, "packages", None))
     repair = bool(getattr(args, "repair_provenance", False))
-    # CR-CRU-086 §S2 + CR-CRU-084 §S4 — refuse a repair with NOTHING to write,
-    # symmetrically across the two provenance fields: at least one set was
-    # OFFERED and nothing is derivable from ANY offered set. Each set carries
-    # three states and only the middle one is a refusal input — `None` = never
-    # offered, `[]` = offered and derived nothing, non-empty = something to
-    # write. A repair that offers NEITHER set is not refused (it corrects
-    # `releasedAt` alone). A repair that offers one and derives nothing from it
-    # would otherwise post the empty set that erased 0.1.0's 58 CRs, or — once
-    # the server's `offeredNothing` declines to write it — exit 0, which
-    # `cmd_backfill_releases` tallies as a recorded release that never was.
-    offered = crs is not None or packages is not None
-    if repair and offered and not crs and not packages:
-        return refuse_repair(args, project_dir, ops, crs, packages)
+    # Refuse a repair with NOTHING to write: no date and no non-empty packages,
+    # whatever its `--crs` holds. Posted, it would write nothing and exit 0,
+    # which `cmd_backfill_releases` tallies as a recorded release that never
+    # was.
+    if repair and released_at is None and not packages:
+        return refuse_repair(args, project_dir, ops, packages=packages)
     resp = ops.post_milestone(project_dir, ops.agent_id(args), args.type,
                               label=args.label, commit=getattr(args, "commit", None),
                               context=context or None,
