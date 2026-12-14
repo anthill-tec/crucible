@@ -188,7 +188,7 @@ def cmd_release_start(args, project_dir, ops):
     changed = bool(resp.get("changed", False))
     emit(RELEASE_START_VERB, True,
          {"label": label, "changed": changed, "release": resp.get("release"),
-          "help": ["release-proposals — the release now reads as started"
+          "help": [f"history --release {label} — the release now reads as started"
                    if changed else
                    "the release had already started; nothing was stored"]},
          ops.context(project_dir, agent_id=agent_id), [],
