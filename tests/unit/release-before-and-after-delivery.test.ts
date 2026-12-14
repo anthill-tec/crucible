@@ -117,6 +117,20 @@ function recordsFor(store: Store, key: string, label: string): RunEvent[] {
   return store.listMilestonesByType(key, null).filter((record) => record.label === label);
 }
 
+/** File a one-cycle plan for `cr`, seal its cycle, and close it with the merge
+ *  commit `commit` — the merged, closed plan a shipped CR has on a real board. */
+function mergeCr(store: Store, key: string, cr: string, commit: string): void {
+  const filed = store.filePlan(key, { cr, cycles: [{ label: "solo", kind: "red-green" }] });
+  if ("error" in filed) throw new Error(`plan refused for ${cr}: ${filed.error}`);
+  const cycleId = filed.cycles[0]!.id;
+  for (const to of ["active", "done"] as const) {
+    const moved = store.transitionCycle(key, filed.planId, cycleId, to);
+    if ("error" in moved) throw new Error(`cycle ${to} refused for ${cr}: ${moved.error}`);
+  }
+  const closed = store.closePlan(key, filed.planId, { commit });
+  if ("error" in closed) throw new Error(`close refused for ${cr}: ${closed.error}`);
+}
+
 describe("CR-CRU-130 §S2 — one record, two points in its life", () => {
   function seed(store: Store): string {
     const key = crypto.randomUUID();
@@ -470,17 +484,20 @@ describe("CR-CRU-130 §S2 — the two reads keep their wire shapes, at this proj
       const recordId = undelivered[0]!.id;
 
       // ── HALF TWO: delivery does not carry the scheduling grouping forward ─
+      // Both CRs merged through closed plans, and the release ships naming none.
+      mergeCr(server.store, key, "CR-AUTH-1", "a1".padEnd(40, "0"));
+      mergeCr(server.store, key, "CR-AUTH-2", "a2".padEnd(40, "0"));
       server.store.recordMilestoneEvent(key, ORCH, "release", {
         label: "0.2.0",
         commit: "a".repeat(40),
         releasedAt: SHIPPED_AT,
-        crs: ["CR-AUTH-1", "CR-AUTH-2"],
       });
 
       const delivered = (await get(`/api/v2/projects/${key}/releases`)).body.releases!;
       expect(delivered.map((r) => r.version)).toEqual(["0.2.0"]);
       expect("waves" in delivered[0]!).toBe(false);
-      // `crs` is the authoritative expression of the bundling, and it survives.
+      // The bundling is the CRs planned into the release and merged, in queue
+      // order: it survives delivery as the release's crs.
       expect(delivered[0]!.crs).toEqual(["CR-AUTH-1", "CR-AUTH-2"]);
 
       // ONE record still, and it is the SAME one — the queue rows that named
@@ -523,6 +540,16 @@ describe("CR-CRU-130 §S2 — the two reads keep their wire shapes, at this proj
       const planned = server.store.listReleaseProposals(key);
       expect(planned.map((p) => p.label)).toEqual(["0.4.0"]);
       const plannedId = planned[0]!.id;
+      // The CR it ships was planned into it and merged.
+      const declared = await post(`/api/v2/projects/${key}/queue/plan`, {
+        agentId: ORCH,
+        cr: "CR-SHIPPED-4",
+        release: "0.4.0",
+        wave: 4,
+        title: "shipped in a release that does not say when",
+      });
+      expect(declared.status).toBe(200);
+      mergeCr(server.store, key, "CR-SHIPPED-4", "d4".padEnd(40, "0"));
 
       const shipped = await post("/api/v2/milestones", {
         projectKey: key,

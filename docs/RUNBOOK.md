@@ -374,18 +374,81 @@ via `POST /api/v2/runs/start` and not yet settled. Reading `runs` to find out
 what an agent filed finds nothing and has already produced one false
 accusation (CR-CRU-140).
 
+## A release's CRs
+
+The board derives the CRs a release shipped from its own records. Nobody types
+the list. For a release `R`:
+
+1. every CR assigned to `R` that was merged and closed: a closed plan with a
+   merge commit. A CR is assigned to `R` when its queue entry names `R`, or
+   when the queue's declaration journal ever declared it into `R` (`cr-plan
+   --release R`), so clearing the live roadmap does not empty a shipped
+   release. They come in queue order: by wave, numerically, then by position;
+2. then every CR that a list stored on one of `R`'s records names and that has
+   no merged plan anywhere, in its stored order. Only releases recorded before
+   the board tracked plans store such a list (0.1.0's backfilled CRs, for
+   example). A stored CR that does have a merged plan follows its own release.
+
+A superseded or void CR assigned to `R` is never counted as shipped.
+
+**`GET /api/v2/projects/<key>/releases`.** Each delivered record carries:
+
+- `crs`: the derived list, always present, possibly `[]`. Every record of one
+  label carries the same list;
+- `superseded` and `void`: the assigned CRs with that status, each absent when
+  empty;
+- `storedCrs`: the record's own stored list, verbatim, only when its set
+  differs from `crs`. It shows where an old snapshot and the board disagree.
+
+The Roadmap reads `crs` from here.
+
+**`GET /api/v2/projects/<key>/history`.** A shipped release's row holds the CRs
+assigned to it, except superseded and void ones, plus the plan-less CRs of its
+stored lists. Its completed CRs are the derived `crs`, and the rest count as
+pending. A merged CR that no release holds is still placed by the timeline, and
+counts as completed in the row it lands in. `release-notes` reads this route.
+
+**`POST /api/v2/milestones`, type `release`.** The ship call carries what only
+the ceremony knows: the tag commit, the ship date (`releasedAt`) and the
+published `packages`. It closes the release `release-propose` declared. A `crs`
+in the body is never stored. It is compared with the derived list, as sets,
+after the write. When they differ, the answer is still `ok: true`, with a
+warning and a `crsDiffer` field naming each side:
+
+```json
+{"ok": true, "changed": true, "event": "…",
+ "warnings": [{"code": "crs-differ",
+   "detail": "release 1.2.0: --crs differs from the board's list — only in the call: CR-9; only on the board: CR-4"}],
+ "crsDiffer": {"onlyInCall": ["CR-9"], "onlyOnBoard": ["CR-4"]}}
+```
+
+An empty side reads `none`. A `crs` that matches, or no `crs`, answers no such
+warning. A replay whose `crs` is smaller than a stored list is not refused: it
+is the same cross-check.
+
+**The ceremony's cross-check.** `release.sh finish` and `backfill-releases`
+still pass the CR ids they find in the tag range as `milestone --crs`, but only
+to compare with the board's list. The client relays a difference in its
+envelope's `warnings` and on stderr as `milestone: warning — <detail>`, and
+exits 0, because the release was recorded. Read a warning as a CR that was
+assigned but merged outside the tag range, or merged without being assigned to
+the release; fix the assignment with `cr-plan`, never by re-sending `--crs`.
+
 ## Correcting a recorded release
 
 `milestone --type release --label <label> --repair-provenance --commit <sha>`
-re-derives one recorded release's provenance (its ship date, its CRs and its
-packages) from the post, in place: the release keeps its version, its commit
-and its row. The repair names the release it corrects by `--commit`, the exact
-commit the board holds for that label. A repair that matches no recorded
-release of the label (no `--commit`, or one the label does not hold) is
-refused with HTTP 409 and nothing written. The refusal lists the commits the
-label holds in `heldCommits`. The client reports it as a refused repair
-(warning `repair-unmatched`, exit status 3), and the release ceremony counts it
-as "REFUSED (nothing written)". Re-run naming one of the held commits.
+corrects one recorded release's ship date and packages in place: it writes the
+`releasedAt` and `packages` it carries, and the release keeps its version, its
+commit and its row. It never writes `crs`: a `crs` on a repair is only the
+cross-check above, and a stored list stays as it is. An empty `packages` is no
+answer, and leaves the whole record alone, its date included. The repair names
+the release it corrects by `--commit`, the exact commit the board holds for that
+label. A repair that matches no recorded release of the label (no `--commit`,
+or one the label does not hold) is refused with HTTP 409 and nothing written.
+The refusal lists the commits the label holds in `heldCommits`. The client
+reports it as a refused repair (warning `repair-unmatched`, exit status 3), and
+the release ceremony counts it as "REFUSED (nothing written)". Re-run naming one
+of the held commits.
 
 ## Agent liveness and cycle bindings
 

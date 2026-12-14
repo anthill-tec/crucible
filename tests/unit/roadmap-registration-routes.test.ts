@@ -50,6 +50,7 @@ import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import type { BoardHandle } from "../../src/server.ts";
 import { bootInProcess, send as boardSend } from "../helpers/run-stream-harness.ts";
+import { storeLegacyList } from "../helpers/legacy-release-list.ts";
 
 // ── wire shapes this suite PINS ────────────────────────────────────────────
 
@@ -1366,9 +1367,13 @@ describe("CR-CRU-091 §S3/§S4/§S5/§S7/§S8 — the wire: five routes + the ro
           label: "0.1.9",
           commit: "b".repeat(40),
           releasedAt: 1_787_000_000,
-          crs: ["CR-CRU-080"],
         });
         expect(shipped.status).toBe(201);
+        // The cut release's stored list, as a pre-board backfill left it,
+        // names the one cr just planned.
+        const planned = storedRows(key).map((row) => String(row.cr));
+        expect(planned).toHaveLength(1);
+        storeLegacyList(handle!.store, String(shipped.body.event), planned);
 
         const sup = await post(lifecyclePath(key, "CR-CRU-080", "supersede"), {
           agentId: ORCH,

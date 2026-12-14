@@ -51,7 +51,7 @@ export function mergedAtByCr(plans: Plan[]): Map<string, number> {
  * The crs ever planned into `release`: its present members, plus every cr a
  * journalled release move took into or out of it (DN §6).
  */
-function releaseMembers(release: string, entries: QueueEntry[], journal: QueueDeclaration[]): Set<string> {
+export function releaseMembers(release: string, entries: QueueEntry[], journal: QueueDeclaration[]): Set<string> {
   const members = new Set<string>();
   for (const entry of entries) {
     if (entry.release === release) members.add(entry.cr);

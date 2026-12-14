@@ -34,6 +34,7 @@ import { describe, test, expect } from "bun:test";
 import { Database } from "bun:sqlite";
 import { Store } from "../../src/store.ts";
 import type { Plan, QueueEntry, RunEvent } from "../../src/types.ts";
+import { storeLegacyList } from "../helpers/legacy-release-list.ts";
 
 const AGENT = "cr129-c2-sites";
 
@@ -72,18 +73,18 @@ describe("CR-CRU-129 §S3/AC1 — every read in the consumer table, one site at 
   test("§S3 site — `listReleases` answers from the record table, newest SHIPPED first", () => {
     const store = new Store(":memory:");
     const key = seedProject(store);
-    store.recordMilestoneEvent(key, AGENT, "release", {
+    const older = store.recordMilestoneEvent(key, AGENT, "release", {
       label: "0.1.2",
       commit: "aaa1111",
       releasedAt: 1_700_000_000,
-      crs: ["CR-SHIPPED-1"],
-    });
-    store.recordMilestoneEvent(key, AGENT, "release", {
+    }).event;
+    storeLegacyList(store, older.id, ["CR-SHIPPED-1"]);
+    const newer = store.recordMilestoneEvent(key, AGENT, "release", {
       label: "0.1.3",
       commit: "bbb2222",
       releasedAt: 1_700_100_000,
-      crs: ["CR-SHIPPED-2", "CR-SHIPPED-3"],
-    });
+    }).event;
+    storeLegacyList(store, newer.id, ["CR-SHIPPED-2", "CR-SHIPPED-3"]);
     expect(recordsLeftInTheBuffer(store, key)).toBe(0);
 
     const releases = store.listReleases(key);
@@ -122,11 +123,11 @@ describe("CR-CRU-129 §S3/AC1 — every read in the consumer table, one site at 
     // is a release record naming it.
     expect(entryFor(store.listQueue(key), "CR-SHIPPED-3").status).toBe("PENDING");
 
-    store.recordMilestoneEvent(key, AGENT, "release", {
+    const shipped = store.recordMilestoneEvent(key, AGENT, "release", {
       label: "0.1.3",
       commit: "ddd4444",
-      crs: ["CR-SHIPPED-3"],
-    });
+    }).event;
+    storeLegacyList(store, shipped.id, ["CR-SHIPPED-3"]);
     expect(recordsLeftInTheBuffer(store, key)).toBe(0);
 
     const queue = store.listQueue(key);
@@ -143,14 +144,18 @@ describe("CR-CRU-129 §S3/AC1 — every read in the consumer table, one site at 
     const first = store.recordMilestoneEvent(key, AGENT, "release", {
       label: "0.1.0",
       commit: "eee5555",
-      crs: ["CR-SHIPPED-6"],
+      releasedAt: 1_700_000_000,
     });
+    storeLegacyList(store, first.event.id, ["CR-SHIPPED-6"]);
     expect(recordsLeftInTheBuffer(store, key)).toBe(0);
 
+    // The repair corrects the date and the packages it carries.
+    const corrected = [{ registry: "npm", name: "@fixture/sites", version: "0.1.0" }];
     const repaired = store.recordMilestoneEvent(key, AGENT, "release", {
       label: "0.1.0",
       commit: "eee5555",
-      crs: ["CR-SHIPPED-6", "CR-SHIPPED-7", "CR-SHIPPED-8"],
+      releasedAt: 1_700_050_000,
+      packages: corrected,
       repairProvenance: true,
     });
 
@@ -160,11 +165,10 @@ describe("CR-CRU-129 §S3/AC1 — every read in the consumer table, one site at 
     expect(repaired.event.id).toBe(first.event.id);
     expect(repaired.changed).toBe(true);
     expect(store.listReleases(key).length).toBe(1);
-    expect(store.listReleases(key)[0]!.crs).toEqual([
-      "CR-SHIPPED-6",
-      "CR-SHIPPED-7",
-      "CR-SHIPPED-8",
-    ]);
+    expect(store.listReleases(key)[0]!.releasedAt).toBe(1_700_050_000);
+    expect(store.listReleases(key)[0]!.packages).toEqual(corrected);
+    // The stored list is evidence the repair leaves as it was.
+    expect(store.listReleases(key)[0]!.crs).toEqual(["CR-SHIPPED-6"]);
   });
 
   test("§S3 site — the gate reads: a release retires its gates where the gates now live", () => {

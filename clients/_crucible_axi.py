@@ -597,9 +597,9 @@ def http_request(base_url, method, path, payload=None, timeout=None):
             return {"ok": False, "error": f"HTTP {e.code}: <body unreadable: "
                                           f"{type(unreadable).__name__}>"}
         failure = {"ok": False, "error": f"HTTP {e.code}: {detail}"}
-        # CR-CRU-129 §S4 — a client-class status can carry a STRUCTURED answer,
-        # not merely a sentence: the release route REFUSES a lossy replay with
-        # the same `shrink` object an applied repair returns, and a caller that
+        # A client-class status can carry a STRUCTURED answer, not merely a
+        # sentence: the release route refuses a repair that matches no release
+        # with the commits it holds (`heldCommits`), and a caller that
         # only ever saw the rendered string could not tell a deliberate refusal
         # from an unreachable board. So the parsed body travels too, while `ok`
         # and `error` stay exactly as they have always read — nothing that
@@ -5233,30 +5233,18 @@ def milestone_help(ok, mtype, base_url):
             f"milestone --type {mtype} --agent <agentId>"]
 
 
-def release_crs(raw, project_dir, ops):
-    """CR-CRU-080 §S4 (PURE-ish: one GET) — the CR ids a release actually
-    shipped, from the ceremony's comma-separated tag-range scan INTERSECTED
-    with the project's REGISTERED QUEUE.
+def release_crs(raw):
+    """(PURE) The release's `--crs` cross-check, as the caller gave it: the
+    comma-separated ids de-duplicated in first-seen order.
 
-    The two halves of the answer live in different places and neither may move:
-    only the ceremony can scan a tag range (it stands in the repo, git in
-    reach), and only the project's queue says which CR ids the project ever
-    registered. The intersection therefore happens HERE, on the ceremony's own
-    side of the wire, so the server never has to run git and never has to
-    guess whether a posted id is real.
+    The board derives a release's CRs itself and never stores this list: it
+    compares it with the derived one and answers a difference with a
+    `crs-differ` warning. So nothing is filtered here — an id the board does
+    not hold has to reach it to show in that warning's `onlyInCall`.
 
-    Returns `None` when nothing was scanned (no §S4 data to record at all),
-    and a possibly EMPTY list otherwise: a queue that is unregistered,
-    unreachable or simply knows none of the scanned ids yields the truthful
-    empty set, NEVER a fall back to the raw scan — a release must not claim
-    CRs the project never registered."""
-    scanned = [cr.strip() for cr in (raw or "").split(",") if cr.strip()]
-    if not scanned:
-        return None
-    resp = ops.get(f"/api/v2/projects/{ops.project_key(project_dir)}/queue")
-    queued = {entry.get("cr") for entry in (resp.get("entries") or [])} \
-        if resp.get("ok") else set()
-    return [cr for cr in dict.fromkeys(scanned) if cr in queued]
+    Returns `None` when no id was given, so no `crs` reaches the wire."""
+    given = [cr.strip() for cr in (raw or "").split(",") if cr.strip()]
+    return list(dict.fromkeys(given)) or None
 
 
 def release_packages(raw):
@@ -5318,46 +5306,19 @@ def release_packages(raw):
 EXIT_REPAIR_REFUSED = 3
 
 
-def repair_refusal_reason(project_dir, ops):
-    """CR-CRU-086 §S2 (one GET) — WHY a repair's CR derivation came back empty,
-    named rather than left as a bare "skipped".
-
-    Three distinguishable states, all of them the QUEUE (the intersection's
-    right-hand side is the only half that can empty a non-empty scan):
-    UNREACHABLE (the read itself failed), holds NO CR ids at all (never
-    registered, or the roadmap was cleared — the wire cannot separate those
-    two: `GET …/queue` answers `entries: []` for both), or registered and
-    simply disjoint from what this tag range landed."""
-    resp = ops.get(f"/api/v2/projects/{ops.project_key(project_dir)}/queue")
-    if not resp.get("ok"):
-        return ("the registered CR queue is UNREACHABLE "
-                f"({resp.get('error')})")
-    if not (resp.get("entries") or []):
-        return ("the registered CR queue holds NO CR ids — it was never "
-                "registered, or the roadmap was cleared")
-    return ("the registered CR queue knows NONE of the CRs this tag range "
-            "landed")
-
-
-def repair_refusal_detail(crs, packages, project_dir, ops):
-    """CR-CRU-086 §S2 + CR-CRU-084 §S4 — WHAT a refused repair offered and why
-    none of it is derivable, named per OFFERED set (`None` = never offered).
-
-    Symmetric across the two provenance fields, because the refusal is: a
-    packages-only refusal whose detail blamed the registered CR queue would be
-    a false statement about which read came back empty — and the queue GET
-    `repair_refusal_reason` makes is not worth making when no `--crs` was
-    offered at all."""
-    clauses = []
-    if crs is not None:
-        clauses.append("the re-derived CR set came back EMPTY "
-                       f"({repair_refusal_reason(project_dir, ops)})")
-    if packages is not None:
-        clauses.append("the declared package set came back EMPTY (no entry "
-                       "spelled a registry, a name and a version)")
-    return (f"{'; '.join(clauses)}, and an empty derivation is NO ANSWER "
-            f"rather than an answer of nothing. Nothing was written; the "
-            f"stored provenance stands.")
+def repair_refusal_detail(packages):
+    """(PURE) WHAT a refused repair lacked. A repair writes what it carries —
+    a `--released-at` date and a non-empty `--packages` — and this one carried
+    neither. `packages` is the parsed set (`None` = never offered), so an
+    offered set that parsed to nothing is named as such. Its `--crs` is never
+    the reason: it is only the board's cross-check, and is never written."""
+    lacking = ("no --released-at, and the declared package set came back "
+               "EMPTY (no entry spelled a registry, a name and a version)"
+               if packages is not None
+               else "no --released-at and no --packages")
+    return (f"the repair carries {lacking}, so it has nothing to write — "
+            f"--crs is only the board's cross-check and is never written. "
+            f"Nothing was written; the stored provenance stands.")
 
 
 def unmatched_repair_holds(held, board_error):
@@ -5372,7 +5333,7 @@ def unmatched_repair_holds(held, board_error):
     return f"it holds {clause}" if sep else "it holds no delivered release"
 
 
-def refuse_repair(args, project_dir, ops, crs=None, packages=None, held=None,
+def refuse_repair(args, project_dir, ops, packages=None, held=None,
                   board_error=None):
     """CR-CRU-086 §S2 — refuse ONE release's repair, loudly, having posted
     nothing.
@@ -5383,18 +5344,19 @@ def refuse_repair(args, project_dir, ops, crs=None, packages=None, held=None,
     named reason — and carried as a structured warning for a machine caller,
     and the post never happens.
 
-    CR-CRU-084 §S4 — `crs`/`packages` are the DERIVED sets this repair
-    offered, so the reason names the ones that actually came back empty
-    instead of always speaking about `crs`.
+    `packages` is the parsed set this repair offered, so the reason names an
+    offered set that came back empty apart from one never offered.
 
     `held` is the board's `heldCommits` when it refused a repair that matched
     no recorded release of the label: the detail then names the commits the
     label holds, and the help the form that names one. `board_error` is the
     board's refusal, whose closing clause the detail repeats when `held` is
     empty."""
-    code, help_ = "repair-refused", ["queue-file", "status"]
+    code = "repair-refused"
+    help_ = [f"milestone --type release --label {args.label} "
+             "--repair-provenance --released-at <epoch-seconds>", "status"]
     if held is None:
-        detail = repair_refusal_detail(crs, packages, project_dir, ops)
+        detail = repair_refusal_detail(packages)
     else:
         code = "repair-unmatched"
         help_ = [f"milestone --type release --label {args.label} "
@@ -5414,58 +5376,6 @@ def refuse_repair(args, project_dir, ops, crs=None, packages=None, held=None,
     return EXIT_REPAIR_REFUSED
 
 
-def replay_refusal_detail(label, shrink):
-    """CR-CRU-129 §S4 (PURE) — the server's REFUSAL of a lossy replay, as the
-    ceremony says it: the release, the counts either side, and every id it
-    declined to drop.
-
-    The ids are NAMED rather than counted because a count cannot be acted on —
-    the operator's next step is to restore those landings (or to say
-    `--repair-provenance` and own the correction), and neither is possible
-    from `9 CR(s)`. The same sentence is carried as the structured warning, so
-    a machine caller is never told less than a human reader."""
-    removed = shrink.get("removed") or []
-    return (f"release {label} replay REFUSED (nothing written) — it would DROP "
-            f"{len(removed)} recorded CR(s): {shrink.get('before')} CR(s) "
-            f"before, {shrink.get('after')} after; would drop: "
-            f"{', '.join(removed)}")
-
-
-def refuse_replay(args, project_dir, ops, shrink):
-    """CR-CRU-129 §S4 — report ONE release's REFUSED replay: the server wrote
-    nothing, on purpose, and said what it declined to lose.
-
-    The SAME bucket CR-CRU-086 §S2's refused repair uses (`EXIT_REPAIR_REFUSED`
-    → `release.sh`'s `REFUSED (nothing written)`), because it is the same
-    verdict: neither recorded nor failed. Mapping it to the FAILED status
-    instead is what let the 2026-09-13 run print a `recover with:` line
-    inviting the operator to re-run the very write that was refused — and, a
-    layer up, to read `4/4 recorded` over a release that had come back with 51
-    of its 60 CRs."""
-    detail = replay_refusal_detail(args.label, shrink)
-    print(f"milestone: {detail}", file=sys.stderr)
-    ops.emit("milestone", True,
-             {"type": args.type, "label": args.label,
-              "commit": getattr(args, "commit", None),
-              "refused": True, "recorded": False,
-              "shrink": shrink,
-              "help": ["status", "queue"]},
-             ops.context(project_dir, cr=args.cr),
-             [{"code": "replay-refused", "detail": detail}], None)
-    return EXIT_REPAIR_REFUSED
-
-
-def shrink_report(label, shrink):
-    """CR-CRU-086 §S3 (PURE) — a repair that REDUCED a stored `crs`, as the
-    ceremony says it: the count before, the count after, and the ids dropped.
-
-    A legitimate shrink stays possible (the measured 58→51 case, where nine
-    CRs have no landing record at any source) — it is simply never silent."""
-    return (f"milestone: {label} provenance SHRANK — "
-            f"{shrink.get('before')} CR(s) before, {shrink.get('after')} "
-            f"after; removed: {', '.join(shrink.get('removed') or [])}")
-
-
 def cmd_milestone(args, project_dir, ops):
     """POST a workflow milestone. §S4b.
 
@@ -5480,45 +5390,37 @@ def cmd_milestone(args, project_dir, ops):
 
     CR-CRU-080 §S4 — a `release` milestone also carries its PROVENANCE:
     `--released-at` (the tag's own commit date, epoch seconds — when the
-    release SHIPPED, as opposed to when it was recorded) and `--crs` (the CR
-    ids its tag range merged, kept only where the registered queue agrees).
-    Both are computed by the ceremony, which is the only actor that can.
+    release SHIPPED, as opposed to when it was recorded), computed by the
+    ceremony, which is the only actor that can. Its `--crs` is an optional
+    cross-check: the board derives the release's CRs itself, compares the
+    call's ids with that list, and never stores them.
 
     CR-CRU-081 §S3 — `--repair-provenance` turns the post from a REPLAY of an
-    already-recorded release into a CORRECTION of it: the server re-derives
-    that release's `releasedAt`/`crs` from what this post carries, and changes
-    nothing else about it. Explicit and non-default: an ordinary post never
+    already-recorded release into a CORRECTION of it: the server rewrites
+    that release's `releasedAt` and `packages` from what this post carries,
+    and changes nothing else about it. Explicit and non-default: an ordinary post never
     sets it, so a release record cannot be rewritten by accident.
 
-    CR-CRU-086 §S1/§S2/§S3 — a repair whose derivation is EMPTY never reaches
-    the wire: it is REFUSED here, per-release and non-fatally, because an
-    empty set posted as a correction erases the stored one. A repair that
-    goes through and SHRINKS a stored set says what it dropped.
+    A repair with NOTHING to write never reaches the wire: it is REFUSED here,
+    per-release and non-fatally. A repair writes a `--released-at` date and a
+    non-empty `--packages`; its `--crs` is only the board's cross-check, never
+    stored, so it neither blocks a repair nor gives one something to write.
 
     CR-CRU-084 §S1/§S4 — a `release` also declares the PACKAGES it delivered,
     parsed from `--packages` by `release_packages` and handed on unchanged.
-    The CR-086 refusal narrows accordingly: the server's repair applies
-    `crs` and `packages` INDEPENDENTLY (`repairReleaseProvenance`), so a
-    packages-only correction — §S4's real shape for 0.1.0 — has something to
-    write and must travel. Only a repair with NOTHING to write is refused."""
+    The server's repair applies the date and the packages INDEPENDENTLY
+    (`repairReleaseProvenance`), so a packages-only correction travels."""
     context = fleet_context(cr=args.cr)
     released_at = getattr(args, "released_at", None)
-    crs = release_crs(getattr(args, "crs", None), project_dir, ops)
+    crs = release_crs(getattr(args, "crs", None))
     packages = release_packages(getattr(args, "packages", None))
     repair = bool(getattr(args, "repair_provenance", False))
-    # CR-CRU-086 §S2 + CR-CRU-084 §S4 — refuse a repair with NOTHING to write,
-    # symmetrically across the two provenance fields: at least one set was
-    # OFFERED and nothing is derivable from ANY offered set. Each set carries
-    # three states and only the middle one is a refusal input — `None` = never
-    # offered, `[]` = offered and derived nothing, non-empty = something to
-    # write. A repair that offers NEITHER set is not refused (it corrects
-    # `releasedAt` alone). A repair that offers one and derives nothing from it
-    # would otherwise post the empty set that erased 0.1.0's 58 CRs, or — once
-    # the server's `offeredNothing` declines to write it — exit 0, which
-    # `cmd_backfill_releases` tallies as a recorded release that never was.
-    offered = crs is not None or packages is not None
-    if repair and offered and not crs and not packages:
-        return refuse_repair(args, project_dir, ops, crs, packages)
+    # Refuse a repair with NOTHING to write: no date and no non-empty packages,
+    # whatever its `--crs` holds. Posted, it would write nothing and exit 0,
+    # which `cmd_backfill_releases` tallies as a recorded release that never
+    # was.
+    if repair and released_at is None and not packages:
+        return refuse_repair(args, project_dir, ops, packages=packages)
     resp = ops.post_milestone(project_dir, ops.agent_id(args), args.type,
                               label=args.label, commit=getattr(args, "commit", None),
                               context=context or None,
@@ -5537,30 +5439,23 @@ def cmd_milestone(args, project_dir, ops):
           + (f" label={args.label}" if args.label else "")
           + (f" releasedAt={released_at}" if released_at else "")
           + (" repair=provenance" if repair else "")
-          + (f" crs={','.join(crs) if crs else '(none registered)'}"
-             if crs is not None else "")
+          + (f" crs={','.join(crs)}" if crs else "")
           + (f" error={resp.get('error')}" if resp.get("error") else ""),
           file=sys.stderr)
-    # CR-CRU-129 §S4 — a REFUSED replay is not a failed write: the server
-    # declined it BECAUSE it would have lost provenance, and it says so in the
-    # very `shrink` object an applied repair carries. That object is the key —
-    # not `ok`, which every transport fault also clears: a not-ok answer with
-    # NO shrink is an ordinary failure and keeps the failed status, so real
-    # failures are never hidden in the refused bucket.
-    shrink = resp.get("shrink")
-    if shrink and not ok:
-        return refuse_replay(args, project_dir, ops, shrink)
-    if shrink:
-        print(shrink_report(args.label, shrink), file=sys.stderr)
+    # The board never stores `crs`: it cross-checks it against the list it
+    # derives, and a difference is a warning on a write that happened.
+    warnings = [w for w in resp.get("warnings") or []
+                if isinstance(w, dict) and w.get("code") == "crs-differ"]
+    for warning in warnings:
+        print(f"milestone: warning — {warning.get('detail')}", file=sys.stderr)
     ops.emit("milestone", bool(ok),
              {"type": args.type, "label": args.label,
               "commit": getattr(args, "commit", None),
               **({"releasedAt": released_at} if released_at else {}),
-              **({"crs": crs} if crs is not None else {}),
+              **({"crsChecked": crs} if crs is not None else {}),
               **({"packages": packages} if packages is not None else {}),
-              **({"shrink": shrink} if shrink else {}),
               "help": milestone_help(bool(ok), args.type, ops.base_url)},
-             ops.context(project_dir, cr=args.cr), [], None)
+             ops.context(project_dir, cr=args.cr), warnings, None)
     return 0 if ok else 1
 
 
@@ -6448,7 +6343,9 @@ def add_roadmap_verbs(sub, funcs, *, parents=(), add_args=()):
     rp = sub.add_parser(
         "release-propose", parents=list(parents),
         help="Record or REVISE a proposed release → POST …/release-proposals "
-             "(§S1/§S3). ORCHESTRATOR only.")
+             "(§S1/§S3). ORCHESTRATOR only."
+             " The board derives the release's CRs: those cr-plan "
+             "assigns to it that merge.")
     rp.add_argument("--label", required=True,
                     help="The version this release proposes to ship, e.g. 0.4.0.")
     rp.add_argument("--target", required=True,

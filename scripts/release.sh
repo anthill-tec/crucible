@@ -126,6 +126,13 @@ Subcommands:
                     Add --repair-provenance to CORRECT the records already
                     held instead of replaying them (CR-CRU-081 §S3).
 
+A release's CRs:
+                    The board derives them: the CRs cr-plan assigned to the
+                    release that were merged and closed. The CR ids this
+                    script finds in the tag range are passed as --crs, only
+                    as a cross-check: the board never stores them, and a
+                    difference prints as `milestone: warning — ...`.
+
 Options:
   --agent <agentId> The Crucible identity the release report is attributed to.
                     Falls back to $CRUCIBLE_AGENT when the flag is absent; the
@@ -134,8 +141,8 @@ Options:
                     because the client has no identity fallback (CR-CRU-057) and
                     a report with no identity silently records nothing.
   --repair-provenance
-                    Re-derive an already-recorded release's provenance
-                    (`releasedAt` + the CR ids it shipped) from the repo's
+                    Correct an already-recorded release's provenance
+                    (`releasedAt` + its packages) from the repo's
                     CURRENT ancestry, instead of replaying the record the
                     server holds. Opt-in and non-default, because CR-CRU-080
                     §S3 made release records immutable: version, commit and the
@@ -856,12 +863,11 @@ emit_release_milestone() {
     # re-derivable afterwards. 0.1.0 is the proof: it delivered PyPI only (its
     # npm publish failed), a historical fact `release_packages` cannot know.
     # Re-declaring the constant pair on every repair would overwrite that
-    # per-release correction with a wrong one; it would also hand CR-CRU-086's
-    # refusal something to write, so a repair whose CR derivation came back
-    # EMPTY would stop refusing and start rewriting the release. §S4's
-    # corrections are made per release through the client's OWN repair path,
-    # which carries `--packages` for exactly that (the refusal narrowed to
-    # "nothing at all to write" so they can).
+    # per-release correction with a wrong one. Such corrections are made per
+    # release through the client's OWN repair path, which carries `--packages`
+    # for exactly that. A repair from here always carries the tag's date, so
+    # the client never refuses it: it reaches the board and corrects the date,
+    # and its `--crs` is only the board's cross-check, never written.
     if [ "$REPAIR_PROVENANCE" != true ]; then
         packages="$(release_packages "$version")"
         provenance+=(--packages "$packages")
@@ -946,10 +952,11 @@ cmd_backfill_releases() {
             # report wrote nothing and the client said why. Named here too, so
             # the tally below is never read as "recorded".
             #
-            # CR-CRU-129 §S4 — both refusals land here, and neither is a
-            # repair-only condition any more: a repair that could not compute
-            # this release's provenance, and a REPLAY the server declined
-            # because it would have dropped CRs the stored record holds.
+            # The refusal that lands here is a repair's: the board found no
+            # recorded release of this tag with its commit. The board never
+            # refuses a replay over its crs, which it only cross-checks, and
+            # the client never refuses a repair from here, which always
+            # carries the tag's date.
             info "  $tag: REFUSED — nothing was written (reason above)"
             refused+=("$tag")
         else
