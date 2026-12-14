@@ -125,7 +125,8 @@ const SHIPPED_BY_VERSION: Readonly<Record<string, readonly string[]>> = Object.f
   SHIPPED.map((shipped) => [shipped.version, shipped.crs]),
 );
 
-/** In the range 0.1.0..0.1.1 but never filed: the queue intersection drops it. */
+/** In the range 0.1.0..0.1.1 but never filed: the board's derived list leaves it
+ *  out, though the ceremony's cross-check sends it. */
 const UNQUEUED_CR = "CR-CRU-055";
 
 /** Filed in the queue but merged AFTER the newest tag: no release shipped it. */
@@ -528,8 +529,14 @@ describe("the release ceremony records WHEN a release shipped and WHAT it shippe
     expect(run.exitCode).toBe(0);
     expect(run.output).not.toMatch(/agent-identity-required/);
     expect(run.output).not.toMatch(/NOT recorded/);
-    // The tag-range list the ceremony sent matches the list the board derives.
-    expect(run.output).not.toMatch(CRS_DIFFER);
+    // The tag-range list the ceremony sent matches the list the board derives,
+    // except for the one id the ceremony found and the queue never filed: the
+    // board names it on the call's side for 0.1.1, and warns about nothing else.
+    const differing = run.output.split("\n").filter((line) => CRS_DIFFER.test(line));
+    const detail =
+      `release 0.1.1: --crs differs from the board's list — only in the call: ${UNQUEUED_CR}; ` +
+      "only on the board: none";
+    expect(differing).toEqual([`    crs-differ,"${detail}"`, `milestone: warning — ${detail}`]);
     const releases = await listReleases(base, key);
     expect(releases.length).toBe(3);
     return { base, key, releases };
