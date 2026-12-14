@@ -23,6 +23,33 @@ is a release.
 - **§S2 — finding the id.** The release records the board answers on its existing reads (`history`, `/releases`)
   carry their event id, so the caller can name the one to remove.
 - **§S3 — docs.** The RUNBOOK and the verb's help describe the gate and when to use the verb.
+- **§S4 — the contracts** (locked at gap analysis, 2026-12-14):
+  - **The board's route:** `DELETE /api/v2/projects/<key>/releases/<id>`, with the JSON body
+    `{userApproved: true, agentId}`. The checks run in this order, and nothing is removed unless every one passes:
+    1. an unknown project is refused as the other project routes refuse it;
+    2. a project whose `allowRunDeletion` is not true is refused with 403 and `hints.deletionDisabled`, the run-deletion
+       gate and help;
+    3. a body without `userApproved: true` is refused with 409 and `hints.deletionNeedsApproval`;
+    4. an `<id>` that is not a release record (a delivered `release` milestone or a proposal) of that project is refused
+       with 404 and `error` `no release record <id> in project <key>`. A run, a gate, another milestone type and
+       another project's release are all refused the same way.
+
+    On success it answers `{ok: true, removed: {id, version, commit, releasedAt, packages, timestamp}}` (each field as
+    `/releases` gives it; an absent one stays absent), and the record is gone from every read.
+  - **Finding the id.** Each `/releases` record gains `id`, its event id. `history` does not change, because the verb
+    lists the candidates itself. *(Amended at gap analysis: §S2 named `history` too.)* The envelope names no "CR
+    count": since CR-CRU-315 a release's CRs are derived per label, not held per record. *(Amended: §S1 named a CR
+    count.)*
+  - **The client verb, on every client:** `release-remove --label <version> [--id <id>] [--user-approved] --agent
+    <id>`.
+    - **Without `--id`,** it lists the label's records from `/releases`, each with `id`, `commit`, `releasedAt`,
+      `packages` and `timestamp`. It removes nothing, exits 0, and its `help` holds the removal command with
+      `--id <id> --user-approved`.
+    - **With `--id`,** it sends the DELETE, with `userApproved` set only when `--user-approved` is given. On success
+      its envelope carries `removed` as the board gave it, and it exits 0. On a refusal it answers `ok: false` with
+      the board's `error` and `help`, and exits 1.
+    - **An `--id` that is not one of the label's records** is refused by the client before any DELETE, with `ok:
+      false`, an `error` naming the label and the id, exit 1, and the label's ids in `help`.
 
 ## Acceptance criteria
 
@@ -30,7 +57,7 @@ is a release.
   longer lists it.
 - **AC2:** without either gate, the verb is refused and nothing is removed.
 - **AC3:** an id that is not a release record of the project is refused.
-- **AC4:** the release reads show each record's event id.
+- **AC4:** the `/releases` read shows each record's event id, and the verb without `--id` lists the label's records.
 - **AC5:** the help and the RUNBOOK say what §S3 says.
 
 ## Non-goals
