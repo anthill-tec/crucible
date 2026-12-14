@@ -2362,6 +2362,34 @@ def _docker_down(args, project_dir):
     return result.returncode
 
 
+def _gate_scope_inputs(args):
+    """What this client's gate scopes by, handed both to `pre-merge-gate`
+    and to `scope`, so the two answer from one place: the workspace's
+    crates scope a `--scope` gate, with or without a map."""
+    return {"surface": _TIER_DECLARATION_SURFACE, "stack": _STACK,
+            "project_dir": lambda: _resolve_project_dir(args.project_dir),
+            "graph": lambda: _cargo_crate_graph(
+                _resolve_project_dir(args.project_dir))}
+
+
+def cmd_scope(args):
+    """What `pre-merge-gate --scope` would select for the current change,
+    with nothing run and nothing filed: each narrowed suite decided by the
+    gate's own listing check. Delegates to the shared implementation."""
+    return _axi().answer_gate_scope(
+        args, project_key_fn=lambda a: _project_key(
+            _resolve_project_dir(getattr(a, "project_dir", None))),
+        ran_whole=lambda suite, crates: _listed_ran_whole(
+            args, suite.target, crates),
+        **_gate_scope_inputs(args))
+
+
+def _default_agent(p):
+    """No `--agent` on `scope`: its listing is written where a run with no
+    agent writes it."""
+    p.set_defaults(agent=None)
+
+
 def cmd_pre_merge_gate(args):
     """ORCHESTRATOR pre-merge gate — docker-FREE.
 
@@ -2386,11 +2414,9 @@ def cmd_pre_merge_gate(args):
     # A gate scoped to named suites that cannot run as asked is refused before
     # anything else.
     _axi().refuse_unrunnable_scoped_gate(
-        args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
+        args, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
-        project_dir=lambda: _resolve_project_dir(args.project_dir),
-        # The workspace's crates scope a `--scope` gate, with or without a map.
-        graph=lambda: _cargo_crate_graph(_resolve_project_dir(args.project_dir)))
+        **_gate_scope_inputs(args))
     project_dir = _resolve_project_dir(args.project_dir)
     # The gate files from its first step on (lint files a lint result), so an
     # unattributed gate is refused before that step.
@@ -2486,9 +2512,23 @@ def _narrowed_suite_crates(args, profile):
     gate's scope statement says why. A list that fails or cannot be read
     keeps the narrowing, so the run itself reports what went wrong."""
     crates = _axi().gate_scope_units(profile)
-    expression = _rdeps_filter(crates)
-    if expression is None:
+    if _rdeps_filter(crates) is None:
         return None
+    why = _listed_ran_whole(args, profile, crates)
+    if why is None:
+        return crates
+    _axi().gate_scope_ran_whole(profile, why)
+    return None
+
+
+def _listed_ran_whole(args, profile, crates):
+    """Why the suite run by `profile`, narrowed to `crates` and every crate
+    depending on them, runs whole instead, or None when it runs narrowed:
+    `cargo nextest list -E <rdeps> -P <profile>` names no test it would run
+    there. A list that fails or cannot be read keeps the narrowing. The one
+    check both the scoped gate and `scope` make; it lists tests and runs
+    none."""
+    expression = _rdeps_filter(crates)
     project_dir = _resolve_project_dir(args.project_dir)
     own_dir = (_run_reports_dir(_gate_suite_args(args), project_dir)
                or os.path.join(project_dir, "target"))
@@ -2499,17 +2539,14 @@ def _narrowed_suite_crates(args, profile):
     listed, _timing = _list_selection(project_dir, selection, env, own_dir,
                                       _SCOPE_LIST_FILE)
     if listed.returncode != 0:
-        return crates
+        return None
     named = _listed_tests(os.path.join(own_dir, _SCOPE_LIST_FILE))
     if named is None or named[0]:
-        return crates
-    _axi().gate_scope_ran_whole(
-        profile,
-        f"ran whole: the crates the change reaches ({', '.join(crates)}) and "
-        f"their dependents hold no test this suite runs, since `cargo nextest "
-        f"list -E '{expression}' -P {profile}` names none, so narrowing it "
-        f"would fail on nextest's \"no tests to run\"")
-    return None
+        return None
+    return (f"ran whole: the crates the change reaches ({', '.join(crates)}) "
+            f"and their dependents hold no test this suite runs, since `cargo "
+            f"nextest list -E '{expression}' -P {profile}` names none, so "
+            f"narrowing it would fail on nextest's \"no tests to run\"")
 
 
 def _rdeps_filter(crates):
@@ -3556,6 +3593,8 @@ def main():
     _add_log_arg(pmg)
     _axi().add_hermetic_arg(pmg)
     pmg.set_defaults(func=cmd_pre_merge_gate)
+    _axi().add_scope_verb(sub, cmd_scope,
+                          add_args=(_add_project_dir_arg, _default_agent))
 
     e2e = sub.add_parser(
         "docker-e2e-gate",

@@ -855,8 +855,14 @@ def add_scope_verb(sub, func, *, parents=(), add_args=()):
     return p
 
 
+#: The warning code a `scope` answer carries for each suite it narrows on a
+#: stack that decides whether a narrowed suite runs whole only by running it.
+RAN_WHOLE_UNDECIDED = "ran-whole-undecided"
+
+
 def answer_gate_scope(args, *, surface, stack, project_key_fn, project_dir=None,
-                      graph=None, upstream=False):
+                      graph=None, upstream=False, ran_whole=None,
+                      undecided_by=None):
     """The `scope` verb's body: the `scopeSelection` a `--scope` gate over
     the current change would state, through the gate's own path
     (`asked_gate_scope_statement`), with the arguments the client's
@@ -864,16 +870,50 @@ def answer_gate_scope(args, *, surface, stack, project_key_fn, project_dir=None,
     escapes as the gate's own (`ScopedGateRefused`, `DeclarationRefused`),
     for `run_verb` to write. Runs no test and sends the board nothing.
     `project_key_fn(args)` is the client's `.env` key resolver, read only
-    for the envelope's context. Returns the exit code."""
+    for the envelope's context. Returns the exit code.
+
+    Each suite the change narrows is then decided as the gate decides it:
+    `ran_whole(suite, units)`, the client's own listing check, answers why
+    the declared `suite`, narrowed to the `units` the change placed, runs
+    whole, or None when it runs narrowed; the answer states each why under
+    `ranWhole`. A stack that decides that only by running the suite names
+    itself as `undecided_by`: the answer states no `ranWhole` and warns,
+    once per narrowed suite, that it is undecided."""
     scope = _core._SCOPE
-    statement, _narrowed = scope.asked_gate_scope_statement(
-        declared=lambda: declared_gate_suites(args, surface, stack),
+    read = {}
+
+    def declared():
+        if "suites" not in read:
+            read["suites"] = declared_gate_suites(args, surface, stack)
+        return read["suites"]
+
+    statement, narrowed = scope.asked_gate_scope_statement(
+        declared=declared,
         project_dir=_scoped_project_dir(args, project_dir), graph=graph,
         stack=stack, upstream=upstream)
+    warnings = []
+    for target, units in narrowed.items():
+        if not units:
+            continue
+        if undecided_by is not None:
+            warnings.append({
+                "code": RAN_WHOLE_UNDECIDED,
+                "detail": (f"the suite `{target}` is narrowed to "
+                           f"{', '.join(units)}; {undecided_by} decides whether "
+                           f"a narrowed suite runs whole only by running it, "
+                           f"so this answer states no "
+                           f"{scope.GATE_SCOPE_RAN_WHOLE_FIELD} for it")})
+            continue
+        if ran_whole is None:
+            continue
+        suite = next(suite for suite in declared() if suite.target == target)
+        why = ran_whole(suite, units)
+        if why is not None:
+            statement.setdefault(scope.GATE_SCOPE_RAN_WHOLE_FIELD, {})[target] = why
     _core.emit_axi(
         SCOPE_VERB, True,
         {scope.GATE_SCOPE_SELECTION_FIELD: statement,
          "help": [f"run the selection: pre-merge-gate "
                   f"{scope.GATE_SCOPE_FLAG} --agent <agentId>"]},
-        _core._hard_stop_context(args, project_key_fn), [])
+        _core._hard_stop_context(args, project_key_fn), warnings)
     return 0

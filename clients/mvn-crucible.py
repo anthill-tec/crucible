@@ -2161,13 +2161,11 @@ def _docker_down(args, project_dir):
     return result.returncode
 
 
-def cmd_pre_merge_gate(args):
-    """ORCHESTRATOR one-shot: fail-fast lint → unit-check → docker-up →
-    regression, plus each of the declared suites it does not run, as a run of
-    its own → docker-down (always, once docker-up has run)."""
-    # The regression's `[targets.regression]` declaration is checked before
-    # anything else: any board call, docker or maven.
-    _check_console_declaration(args, "regression")
+def _gate_scope_inputs(args):
+    """What this client's gate scopes by, handed both to `pre-merge-gate`
+    and to `scope`, so the two answer from one place: the reactor's modules
+    scope a `--scope` gate, with or without a map, the graph read once;
+    `-am` builds and tests the modules they depend on too."""
     read = {}
 
     def graph():
@@ -2176,15 +2174,38 @@ def cmd_pre_merge_gate(args):
                 args.maven_dir, _resolve_project_dir(args.project_dir)))
         return read["graph"]
 
+    return {"surface": _TIER_DECLARATION_SURFACE, "stack": _STACK,
+            "project_dir": lambda: _resolve_project_dir(args.project_dir),
+            "graph": graph, "upstream": True}
+
+
+def cmd_scope(args):
+    """What `pre-merge-gate --scope` would select for the current change,
+    with nothing run and nothing filed. Maven decides whether a narrowed
+    suite runs whole only by running it, so the answer states no
+    `ranWhole` and warns for each narrowed suite instead. Delegates to the
+    shared implementation."""
+    return _axi().answer_gate_scope(
+        args, project_key_fn=lambda a: _project_key(
+            _resolve_project_dir(getattr(a, "project_dir", None))),
+        undecided_by="maven", **_gate_scope_inputs(args))
+
+
+def cmd_pre_merge_gate(args):
+    """ORCHESTRATOR one-shot: fail-fast lint → unit-check → docker-up →
+    regression, plus each of the declared suites it does not run, as a run of
+    its own → docker-down (always, once docker-up has run)."""
+    # The regression's `[targets.regression]` declaration is checked before
+    # anything else: any board call, docker or maven.
+    _check_console_declaration(args, "regression")
+    inputs = _gate_scope_inputs(args)
+    graph = inputs["graph"]
     # A gate scoped to named suites that cannot run as asked is refused before
     # anything else.
     _axi().refuse_unrunnable_scoped_gate(
-        args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
+        args, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
-        project_dir=lambda: _resolve_project_dir(args.project_dir),
-        # The reactor's modules scope a `--scope` gate, with or without a map;
-        # `-am` builds and tests the modules they depend on too.
-        graph=graph, upstream=True)
+        **inputs)
     project_dir = _resolve_project_dir(args.project_dir)
     # An unattributed gate is refused before its first step brings the stack up.
     _axi().refuse_unattributed_run(
@@ -3197,6 +3218,7 @@ def main():
     _add_log_arg(pmg)
     _axi().add_hermetic_arg(pmg)
     pmg.set_defaults(func=cmd_pre_merge_gate)
+    _axi().add_scope_verb(sub, cmd_scope, add_args=(_add_project_args,))
 
     # ── CR-CRU-030 fleet-uniform verbs ──────────────────────────────────────
     te = sub.add_parser("test", help="TEST tier: mvn clean test [-Dtest=<pattern>] → surefire ingest (§S2).")
