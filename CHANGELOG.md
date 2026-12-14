@@ -40,6 +40,22 @@ Releases before 0.3.0 are described only on GitHub Releases.
   - `release-remove --label <version> [--id <id>] [--user-approved]`, on every client. Without `--id` it lists the
     label's records and removes nothing. An `--id` that is not one of them is refused before anything is sent.
 
+- **A release is recorded as started once its branch is cut** (CR-CRU-305). Nothing recorded that a release had
+  begun, so a cut release read "not started" until its first run was filed under it.
+  - `POST /api/v2/projects/<key>/release-proposals/<label>/start`, body `{agentId, commit}`, writes the start on the
+    release's own proposal record: `startedAt` (epoch seconds, set by the board) and `startCommit`, never `commit`,
+    so a started release stays a proposal. The first start answers `changed: true` with `release: {label,
+    startedAt, startCommit}`; a repeat answers `changed: false` with the start already held. A shipped label is
+    refused with 409 (checked first), an unproposed one with 404 and a `release-propose` help; nothing is stored on
+    a refusal or a repeat. A re-proposal carries the start onto its new record, and the ship keeps it.
+  - `GET …/release-proposals` and `GET …/history` carry `startedAt` and `startCommit` on a started release; both
+    are absent on one never started.
+  - `release-start --label <X> [--commit <sha>]`, on every client. `--commit` defaults to the project's HEAD. A
+    refusal is relayed `ok: false` with the board's `error` and `help`, exit 1.
+  - `scripts/release.sh start X.Y.Z` runs `git flow release start X.Y.Z`, then records the start at the new branch's
+    HEAD. A git flow failure records nothing; a refused record leaves the branch and exits non-zero. RELEASING.md's
+    "Cutting a release" uses it, and the RUNBOOK's "Starting a release" documents the verb, the route and the reads.
+
 ### Changed
 
 - **The board derives a release's CRs** (CR-CRU-315). A release's CR list had two sources: the board's own records,

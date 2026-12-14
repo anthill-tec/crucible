@@ -298,11 +298,19 @@ tagged commit the version is exactly `X.Y.Z`.
 
 ## Cutting a release
 
-Start the branch the usual git-flow way from `develop` (the integration branch):
+Start the branch from `develop` (the integration branch) with the driver:
 
 ```bash
-git flow release start X.Y.Z      # or: git flow hotfix start X.Y.Z
+scripts/release.sh start X.Y.Z --agent <agentId>   # or set $CRUCIBLE_AGENT
 ```
+
+It runs `git flow release start X.Y.Z`, then records the release's start in Crucible through
+the repo's client (`release-start --label X.Y.Z --commit <the new branch's HEAD>`), so the board
+shows the release as started from the moment its branch is cut, before any run is filed
+under it. The release must already be proposed (`release-propose`). If git flow fails, nothing
+is recorded. If the board refuses the record, the branch stays, the driver prints the refusal
+and exits non-zero, and the recovery command it prints records the start once the cause is
+fixed. A hotfix is still started the plain git-flow way (`git flow hotfix start X.Y.Z`).
 
 Then, on that branch:
 
