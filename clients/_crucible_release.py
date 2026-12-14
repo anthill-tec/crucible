@@ -134,6 +134,17 @@ def _removal_command(label, record_id):
             f"--user-approved --agent <agentId>")
 
 
+def _delete_refusal_help(resp, label, record_id):
+    """(PURE) The `help` of a refused DELETE: the board's own help, and on
+    its 409 (approval not stated), which speaks the raw API, the verb's own
+    retry command after it. A refusal with no help of its own gets the retry
+    command alone."""
+    steps = _core.server_failure_help(resp) or []
+    if str(resp.get("error")).startswith("HTTP 409") or not steps:
+        steps.append(_removal_command(label, record_id))
+    return steps
+
+
 def _remove_refusal(emit, ops, project_dir, error, help_steps):
     """A refused removal: ok:false, the error, a non-empty `help[]`; exit 1."""
     return _core._history_refusal(RELEASE_REMOVE_VERB, emit, ops, project_dir,
@@ -186,7 +197,7 @@ def cmd_release_remove(args, project_dir, ops):
         body = _core.server_failure_body(resp) or {}
         return _remove_refusal(
             emit, ops, project_dir, str(body.get("error") or resp.get("error")),
-            _core.server_failure_help(resp) or [_removal_command(label, record_id)])
+            _delete_refusal_help(resp, label, record_id))
     emit(RELEASE_REMOVE_VERB, True,
          {"label": label, "removed": resp.get("removed"),
           "help": [f"{RELEASE_REMOVE_VERB} --label {label} --agent <agentId>"]},
