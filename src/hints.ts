@@ -480,7 +480,7 @@ export const roadmapHints = {
    */
   notOrchestrator: (agentId: string, role: string | undefined, required: string): string[] => [
     reDeclareRole(agentId, role, required),
-    "roadmap registration is orchestrator work: release-propose, cr-plan, wave-sequence, cr-supersede and cr-void all require it",
+    "roadmap registration is orchestrator work: release-propose, release-start, cr-plan, wave-sequence, cr-supersede and cr-void all require it",
     "an agent already exercising a TDD role should hand the call to its orchestrator rather than re-declaring its own role",
   ],
   /**
