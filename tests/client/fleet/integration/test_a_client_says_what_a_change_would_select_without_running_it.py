@@ -334,6 +334,38 @@ class _AClientSaysWhatAChangeWouldSelect(unittest.TestCase):
 class ABunClientSaysWhatAChangeWouldSelectTest(_AClientSaysWhatAChangeWouldSelect):
     STACK = BunStack
 
+    def test_scope_reads_the_declared_suites_from_the_package_dir_the_gate_is_given(self):
+        """A project whose `package.json` sits in a subdirectory: `scope
+        --package-dir <it>` states exactly the selection the gate run with the
+        same `--package-dir` states."""
+        stack, board = self.STACK, self.board
+        label = f"scope-verb-{stack.CLIENT}-package-dir"
+        project, log_dir = stack.make_project(board)
+        bin_dir = scope_bin_dir()
+        self._dirs += sorted({str(project), str(log_dir), str(bin_dir)})
+        package_dir = project / "pkg"
+        package_dir.mkdir()
+        (project / "package.json").rename(package_dir / "package.json")
+        build_change(project, stack.BASE, CHANGES["selects-first"], _GITCONFIG)
+        declare_scope(project, scope_table(self.standard_suites(),
+                                           base=stack.DECLARED_BASE))
+        package_flag = ["--package-dir", str(package_dir)]
+        scope = drive_scope(stack, board, project, bin_dir, extra=package_flag)
+        # The gate's own `--package-dir` is the project root; the later flag
+        # names the subdirectory, and argparse keeps the last.
+        gate = stack.gate(board, project, log_dir, f"{label}-agent",
+                          board.file_plan(label), [SCOPE_FLAG, *package_flag])
+        drive = {"label": label, "scope": scope, "gate": gate,
+                 "answer": envelope_of(scope.stdout, SCOPE_VERB),
+                 "gated": envelope_of(gate.stdout, GATE_VERB)}
+        expected = self.gate_selection(drive)
+        self.assertEqual((expected.get("scope"), expected.get("suites")),
+                         ("scoped", {stack.FIRST: ["app/**"]}),
+                         f"the gate reads the package dir's suites; {self.why(drive)}")
+        self.assertEqual(self.answer(drive).get("scopeSelection"), expected,
+                         f"`{SCOPE_VERB}` states exactly the gate's selection; "
+                         f"{self.why(drive)}")
+
 
 class APythonClientSaysWhatAChangeWouldSelectTest(_AClientSaysWhatAChangeWouldSelect):
     STACK = PythonStack
