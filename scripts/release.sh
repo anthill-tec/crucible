@@ -126,6 +126,13 @@ Subcommands:
                     Add --repair-provenance to CORRECT the records already
                     held instead of replaying them (CR-CRU-081 §S3).
 
+A release's CRs:
+                    The board derives them: the CRs cr-plan assigned to the
+                    release that were merged and closed. The CR ids this
+                    script finds in the tag range are passed as --crs, only
+                    as a cross-check: the board never stores them, and a
+                    difference prints as `milestone: warning — ...`.
+
 Options:
   --agent <agentId> The Crucible identity the release report is attributed to.
                     Falls back to $CRUCIBLE_AGENT when the flag is absent; the
@@ -134,8 +141,8 @@ Options:
                     because the client has no identity fallback (CR-CRU-057) and
                     a report with no identity silently records nothing.
   --repair-provenance
-                    Re-derive an already-recorded release's provenance
-                    (`releasedAt` + the CR ids it shipped) from the repo's
+                    Correct an already-recorded release's provenance
+                    (`releasedAt` + its packages) from the repo's
                     CURRENT ancestry, instead of replaying the record the
                     server holds. Opt-in and non-default, because CR-CRU-080
                     §S3 made release records immutable: version, commit and the

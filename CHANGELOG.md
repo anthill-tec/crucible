@@ -26,6 +26,11 @@ Releases before 0.3.0 are described only on GitHub Releases.
     The lossy-replay refusal (CR-CRU-129) is removed, since no post writes a list.
   - `--repair-provenance` writes only the `releasedAt` and `packages` it carries, never `crs`. An empty `crs` no
     longer blocks a date correction.
+  - Every client's `milestone` relays the `crs-differ` warning in its envelope's `warnings` and on stderr as
+    `milestone: warning — <detail>`, and exits 0. The client's relay of the lossy-replay refusal is removed with it.
+  - `release.sh` still passes its tag-range `--crs`, now as the cross-check, so a ceremony shows any difference.
+    Its help, every client's `milestone --crs` and `release-propose` help, the board's milestone and cut-release
+    hints, and the RUNBOOK say that the board derives the list.
 
 ### Fixed
 

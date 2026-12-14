@@ -426,6 +426,14 @@ An empty side reads `none`. A `crs` that matches, or no `crs`, answers no such
 warning. A replay whose `crs` is smaller than a stored list is not refused: it
 is the same cross-check.
 
+**The ceremony's cross-check.** `release.sh finish` and `backfill-releases`
+still pass the CR ids they find in the tag range as `milestone --crs`, but only
+to compare with the board's list. The client relays a difference in its
+envelope's `warnings` and on stderr as `milestone: warning — <detail>`, and
+exits 0, because the release was recorded. Read a warning as a CR that was
+assigned but merged outside the tag range, or merged without being assigned to
+the release; fix the assignment with `cr-plan`, never by re-sending `--crs`.
+
 ## Correcting a recorded release
 
 `milestone --type release --label <label> --repair-provenance --commit <sha>`

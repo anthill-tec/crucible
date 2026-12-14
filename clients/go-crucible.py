@@ -2019,9 +2019,10 @@ def _add_gate_proxy_verbs(sub):
                          "when the release shipped rather than when it was "
                          "recorded.")
     ms.add_argument("--crs",
-                    help="Comma-separated CR ids the release shipped (the merges "
-                         "in its tag range). Only the ids the project's "
-                         "registered queue holds are recorded.")
+                    help="Optional cross-check: comma-separated CR ids the "
+                         "ceremony found in the tag range. The board derives "
+                         "the release's CRs itself and never stores this list; "
+                         "a difference is answered with a crs-differ warning.")
     ms.add_argument("--packages",
                     help="Comma-separated `registry:name:version` entries the "
                          "release DELIVERED, e.g. `pypi:crucible-axi:0.4.0,"
@@ -2034,7 +2035,7 @@ def _add_gate_proxy_verbs(sub):
     ms.add_argument("--repair-provenance", dest="repair_provenance",
                     action="store_true",
                     help="RE-DERIVE a recorded release's provenance from this "
-                         "post's --released-at/--crs instead of replaying it. "
+                         "post's --released-at/--packages instead of replaying it. "
                          "Opt-in and non-default. The repair names the release "
                          "it corrects by --commit <sha>, and changes only that "
                          "record's provenance: its version, commit and row are "

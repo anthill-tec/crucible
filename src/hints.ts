@@ -413,6 +413,7 @@ export const milestoneHints = {
   types: (accepted: readonly string[]): string[] => [
     "POST /api/v2/milestones {projectKey, agentId, type, label?, commit?, context?} — record a workflow milestone",
     `type must be one of: ${accepted.join(", ")}`,
+    "a release's crs is an optional cross-check and is never stored: the board derives a release's CRs (GET /api/v2/projects/<key>/releases crs), and a crs that differs is answered with a crs-differ warning",
     "a type this project has not declared is refused rather than filed under a catch-all — declare your own vocabulary: PATCH /api/v2/projects/<key> {milestoneTypes: [\"your-type\", …]}",
     "GET /api/v2/projects reads back what this project declared; the refusal above names the whole accepted set, declared and reserved alike",
   ],
@@ -545,7 +546,7 @@ export const roadmapHints = {
   ],
   /** §S3/AC14 — a lifecycle verb aimed at a cr a cut release already shipped. */
   shippedCr: (cr: string, label: string): string[] => [
-    `GET /api/v2/projects/<key>/releases — ${label} named ${cr} in its crs, and a cut release is settled fact`,
+    `GET /api/v2/projects/<key>/releases — ${cr} is in ${label}'s derived crs, and a cut release is settled fact`,
     `record the successor's own intent instead: cr-plan --cr <new> --release <v> --wave <n> --title <brief>`,
   ],
   /** §S3 — supersede/void aimed at a cr that was never registered. */
