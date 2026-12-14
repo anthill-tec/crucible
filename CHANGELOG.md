@@ -55,6 +55,11 @@ Releases before 0.3.0 are described only on GitHub Releases.
   - `scripts/release.sh start X.Y.Z` runs `git flow release start X.Y.Z`, then records the start at the new branch's
     HEAD. A git flow failure records nothing; a refused record leaves the branch and exits non-zero. RELEASING.md's
     "Cutting a release" uses it, and the RUNBOOK's "Starting a release" documents the verb, the route and the reads.
+  - **History:** a started release with nothing filed under it reads `release workflow · started <MM-DD>`, never
+    "not started". A row with runs filed reads as before.
+  - **The roadmap:** a started proposal's gate carries `data-started="<YYYY-MM-DD>"` and a `started <MM-DD>` span
+    (`roadmap-gate-started`) beside its target date.
+  - Both days are the board's UTC release day, and a release never started reads as before in both places.
 
 ### Changed
 
