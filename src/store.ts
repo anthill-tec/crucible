@@ -5088,7 +5088,7 @@ export class Store {
         throw new UnmatchedRepairError(meta.label, meta.commit, heldCommits, forLabel.length);
       }
     }
-    // CR-CRU-080 §S4 — provenance belongs to a release and nothing else. Its
+    // Provenance belongs to a release and nothing else. Its
     // date is a fact about a repo the server cannot see, so it is carried and
     // stored verbatim. A release's CRs are not: the board derives them from
     // its own records (`derivedReleaseCrs`), and the milestone route never

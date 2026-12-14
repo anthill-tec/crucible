@@ -863,7 +863,7 @@ emit_release_milestone() {
     # re-derivable afterwards. 0.1.0 is the proof: it delivered PyPI only (its
     # npm publish failed), a historical fact `release_packages` cannot know.
     # Re-declaring the constant pair on every repair would overwrite that
-    # per-release correction with a wrong one. §S4's corrections are made per
+    # per-release correction with a wrong one. Such corrections are made per
     # release through the client's OWN repair path, which carries `--packages`
     # for exactly that. A repair from here always carries the tag's date, so
     # the client never refuses it: it reaches the board and corrects the date,

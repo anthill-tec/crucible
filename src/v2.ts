@@ -3564,7 +3564,7 @@ function handleProjectArchive(store: Store, key: string, archive: boolean): Resp
  * CR-CRU-080 §S4/AC9 — plus the provenance the ceremony computed: `releasedAt`
  * (the tag's own commit date, epoch SECONDS — when the release actually
  * SHIPPED, as opposed to `timestamp`, which is when it was RECORDED), absent
- * on a release recorded before §S4 rather than a fabricated date. `crs` is
+ * on a release recorded before ship dates were, rather than invented. `crs` is
  * always present: the board's derived list for the label (`derivedReleaseCrs`),
  * empty when nothing is derived, with `superseded`/`void` beside it when any
  * assigned CR carries that lifecycle and `storedCrs` when the record's own
