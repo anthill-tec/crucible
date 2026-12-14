@@ -34,6 +34,11 @@
 # caches (.cache/test-suite/go-build, go-mod) need no download: go fills them
 # offline on first use. The uv cache (.cache/test-suite/uv) is filled by the
 # uv gate's own `uv pip install` of the wheel it builds.
+#
+# PROVISION_MAVEN_MIRROR, when set, is a maven repository URL the fill fetches
+# from in place of Maven Central (a `mirrorOf central` in the fill's own empty
+# maven HOME). CI sets it, because Central rate-limits shared runners (HTTP
+# 429). Unset, the fill uses Central as before.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -52,6 +57,21 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/crucible-provision-XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 trap 'exit 130' INT TERM
 mkdir "$WORK/home"
+if [ -n "${PROVISION_MAVEN_MIRROR:-}" ]; then
+    mkdir "$WORK/home/.m2"
+    cat > "$WORK/home/.m2/settings.xml" <<EOF
+<settings>
+  <mirrors>
+    <mirror>
+      <id>provision-mirror</id>
+      <mirrorOf>central</mirrorOf>
+      <url>$PROVISION_MAVEN_MIRROR</url>
+    </mirror>
+  </mirrors>
+</settings>
+EOF
+    echo "provision-test-caches: fetching through the mirror $PROVISION_MAVEN_MIRROR"
+fi
 
 # The JDK the fill compiles with, then maven's own report (it names the JDK
 # it runs on): the fixture compiles with `release 21`, so the log says which

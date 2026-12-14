@@ -448,12 +448,36 @@ jobs:
           fi
           echo "JAVA_HOME=$jdk" >> "$GITHUB_ENV"
           echo "$jdk/bin" >> "$GITHUB_PATH"
+      # The suite's maven repository is kept between runs, keyed on the two
+      # fixture poms it is filled from. A restored repository whose stamps
+      # still match its poms and this maven skips the fill, so most runs never
+      # reach the network here. It is saved straight after the fill, whatever
+      # the suite does later.
+      - name: Restore the suite's maven repository
+        id: suite-m2
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/test-suite/m2
+          key: >-
+            test-suite-m2-${{ runner.os }}-${{ hashFiles(
+            'tests/fixtures/surefire-live-project/pom.xml',
+            'tests/fixtures/failsafe-live-project/pom.xml') }}
       # The script retries its own maven fill once (with -U), and only after
       # a resolution or transfer failure; any other failure fails at once.
-      # The step limit covers both attempts.
+      # The step limit covers both attempts. It fetches through Google's
+      # Maven Central mirror: Central itself rate-limits shared runners (HTTP
+      # 429; develop runs from 2026-12-13 failed here for hours).
       - name: The suite's own test caches (the one step that needs the network)
         timeout-minutes: 20
+        env:
+          PROVISION_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2/
         run: scripts/provision-test-caches.sh
+      - name: Save the suite's maven repository
+        if: steps.suite-m2.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/test-suite/m2
+          key: ${{ steps.suite-m2.outputs.cache-primary-key }}
       # The suite runs by tier DIRECTORY, unit first, each discovered with the
       # repo root as top level. Each tier runs hermetically
       # (scripts/hermetic/README.md): an isolated network namespace with only
