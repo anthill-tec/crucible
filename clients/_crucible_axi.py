@@ -5233,30 +5233,18 @@ def milestone_help(ok, mtype, base_url):
             f"milestone --type {mtype} --agent <agentId>"]
 
 
-def release_crs(raw, project_dir, ops):
-    """CR-CRU-080 §S4 (PURE-ish: one GET) — the CR ids a release actually
-    shipped, from the ceremony's comma-separated tag-range scan INTERSECTED
-    with the project's REGISTERED QUEUE.
+def release_crs(raw):
+    """(PURE) The release's `--crs` cross-check, as the caller gave it: the
+    comma-separated ids de-duplicated in first-seen order.
 
-    The two halves of the answer live in different places and neither may move:
-    only the ceremony can scan a tag range (it stands in the repo, git in
-    reach), and only the project's queue says which CR ids the project ever
-    registered. The intersection therefore happens HERE, on the ceremony's own
-    side of the wire, so the server never has to run git and never has to
-    guess whether a posted id is real.
+    The board derives a release's CRs itself and never stores this list: it
+    compares it with the derived one and answers a difference with a
+    `crs-differ` warning. So nothing is filtered here — an id the board does
+    not hold has to reach it to show in that warning's `onlyInCall`.
 
-    Returns `None` when nothing was scanned (no §S4 data to record at all),
-    and a possibly EMPTY list otherwise: a queue that is unregistered,
-    unreachable or simply knows none of the scanned ids yields the truthful
-    empty set, NEVER a fall back to the raw scan — a release must not claim
-    CRs the project never registered."""
-    scanned = [cr.strip() for cr in (raw or "").split(",") if cr.strip()]
-    if not scanned:
-        return None
-    resp = ops.get(f"/api/v2/projects/{ops.project_key(project_dir)}/queue")
-    queued = {entry.get("cr") for entry in (resp.get("entries") or [])} \
-        if resp.get("ok") else set()
-    return [cr for cr in dict.fromkeys(scanned) if cr in queued]
+    Returns `None` when no id was given, so no `crs` reaches the wire."""
+    given = [cr.strip() for cr in (raw or "").split(",") if cr.strip()]
+    return list(dict.fromkeys(given)) or None
 
 
 def release_packages(raw):
@@ -5434,7 +5422,7 @@ def cmd_milestone(args, project_dir, ops):
     (`repairReleaseProvenance`), so a packages-only correction travels."""
     context = fleet_context(cr=args.cr)
     released_at = getattr(args, "released_at", None)
-    crs = release_crs(getattr(args, "crs", None), project_dir, ops)
+    crs = release_crs(getattr(args, "crs", None))
     packages = release_packages(getattr(args, "packages", None))
     repair = bool(getattr(args, "repair_provenance", False))
     # Refuse a repair with NOTHING to write: no date and no non-empty packages,
@@ -5461,8 +5449,7 @@ def cmd_milestone(args, project_dir, ops):
           + (f" label={args.label}" if args.label else "")
           + (f" releasedAt={released_at}" if released_at else "")
           + (" repair=provenance" if repair else "")
-          + (f" crs={','.join(crs) if crs else '(none registered)'}"
-             if crs is not None else "")
+          + (f" crs={','.join(crs)}" if crs else "")
           + (f" error={resp.get('error')}" if resp.get("error") else ""),
           file=sys.stderr)
     shrink = resp.get("shrink")
