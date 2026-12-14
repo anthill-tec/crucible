@@ -639,18 +639,26 @@ export class QueueWaveOverflowError extends Error {
  * `recordMilestoneEvent` throws it BEFORE anything is written, so it can never
  * fall through to an ordinary insert beside the release it meant to correct.
  * `heldCommits` are the stored commits of the label's delivered records, in
- * record order; records storing no commit are left out.
+ * record order; records storing no commit are left out. A repair with no
+ * label names no recorded release at all: `label` is then undefined and
+ * `heldCommits` empty.
  */
 export class UnmatchedRepairError extends Error {
   constructor(
-    readonly label: string,
+    readonly label: string | undefined,
     readonly commit: string | undefined,
     readonly heldCommits: string[],
   ) {
-    const named = commit !== undefined ? `has commit ${commit}` : "has the commit it names (none was given)";
-    const holds = heldCommits.length > 0 ? `it holds ${heldCommits.join(", ")}` : "it holds no delivered release";
-    super(`release ${label} repair refused: no recorded release of ${label} ${named}; ${holds}`);
+    super(unmatchedRepairMessage(label, commit, heldCommits));
   }
+}
+
+/** The sentence an `UnmatchedRepairError` refuses with. */
+function unmatchedRepairMessage(label: string | undefined, commit: string | undefined, heldCommits: string[]): string {
+  if (label === undefined) return "release repair refused: no label was given, so it names no recorded release";
+  const named = commit !== undefined ? `has commit ${commit}` : "has the commit it names (none was given)";
+  const holds = heldCommits.length > 0 ? `it holds ${heldCommits.join(", ")}` : "it holds no delivered release";
+  return `release ${label} repair refused: no recorded release of ${label} ${named}; ${holds}`;
 }
 
 /**
@@ -5049,6 +5057,11 @@ export class Store {
     },
   ): { event: RunEvent; changed: boolean; shrink?: ProvenanceShrink; refused?: boolean } {
     this.touchAgent(projectKey, agentId);
+    // A repair names the release it corrects by its label: with none it names
+    // no recorded release, and is refused before anything is written.
+    if (type === "release" && meta?.repairProvenance === true && meta.label === undefined) {
+      throw new UnmatchedRepairError(undefined, meta.commit, []);
+    }
     if (type === "release" && meta?.label !== undefined) {
       // CR-CRU-130 §S2 — the DELIVERED records for the label, which is what
       // `listReleases` now answers. Both rules below are rules about settled

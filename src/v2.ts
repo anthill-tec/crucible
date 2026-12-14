@@ -2853,11 +2853,12 @@ async function handleMilestones(store: Store, req: Request): Promise<Response> {
   } catch (error) {
     // A repair that matched no delivered record of its label wrote nothing:
     // the answer names the commits the label holds, so the caller can re-run
-    // naming the one it meant.
+    // naming the one it meant. A repair with no label leaves `<label>` for
+    // the caller to fill in.
     if (error instanceof UnmatchedRepairError) {
       return fail(409, error.message, {
         heldCommits: error.heldCommits,
-        help: milestoneHints.unmatchedRepair(error.label),
+        help: milestoneHints.unmatchedRepair(error.label ?? "<label>"),
       });
     }
     throw error;
