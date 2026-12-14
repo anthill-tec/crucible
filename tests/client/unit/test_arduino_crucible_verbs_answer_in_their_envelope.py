@@ -12,7 +12,7 @@ In process: the client's `main()` runs with `_post`/`_get`/`_patch` mocked
 where a test answers the board, and `urllib.request.urlopen` refusing as an
 unreachable board does everywhere else, so no socket is opened. The verbs that spawn a
 runner or a stand-in `no-mistakes` are
-`tests/client/integration/test_arduino_crucible_axi.py`.
+`tests/client/arduino/integration/test_arduino_crucible_axi.py`.
 """
 
 import contextlib

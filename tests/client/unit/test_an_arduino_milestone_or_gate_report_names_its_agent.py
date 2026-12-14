@@ -9,7 +9,7 @@ the verb exits non-zero, posts nothing and names `--agent`. With an explicit
 In process: the client's `main()` runs with `_post` recorded and `_request`
 answering as an unreachable board does, so no socket is opened. The
 `gate-run` half, which spawns a stand-in `no-mistakes`, is
-`tests/client/integration/test_arduino_crucible_agent_identity_required.py`.
+`tests/client/arduino/integration/test_arduino_crucible_agent_identity_required.py`.
 """
 
 import contextlib

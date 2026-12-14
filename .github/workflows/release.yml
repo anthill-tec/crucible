@@ -16,7 +16,8 @@
 # gate every CR locally:
 #   - test-bun        : `bun test` over ./tests/unit, then ./tests/integration
 #   - test-python     : the client suite, server-free (`unittest discover`
-#                       over tests/client/unit, then tests/client/integration)
+#                       over tests/client/unit, then each area's
+#                       tests/client/<area>/integration)
 #   - test-e2e        : Playwright/BDD, with CRUCIBLE_DB declared explicitly
 # §S5 adds one more job on the same unconditional cadence:
 #   - pack-server     : `npm pack --dry-run` on the npm server artifact
@@ -309,7 +310,8 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
         with:
           python-version: "3.14"
-      # CR-CRU-063 §S1 — tests/client/integration/test_cr046_uv_env_gate.py's setUpClass
+      # CR-CRU-063 §S1 —
+      # tests/client/fleet/integration/test_cr046_uv_env_gate.py's setUpClass
       # raises ``RuntimeError: `uv` is not on PATH … Remedy: install uv.``,
       # aborting the whole class (which is why CI discovered 673, not 683).
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
@@ -318,8 +320,8 @@ jobs:
           enable-cache: false
       # CR-CRU-063 §S2 — the project's `dev` extra, CONSUMED from
       # pyproject.toml (which declares it) and never restated here (AC8):
-      # tests/client/integration/test_cr040_coverage_tooling.py:172 needs the gate venv's
-      # python to run `-m coverage`.
+      # tests/client/python/integration/test_cr040_coverage_tooling.py:172
+      # needs the gate venv's python to run `-m coverage`.
       # Kept beside the .venv's install below: it is the job's PATH `python3`.
       # A client the suite launches by its `#!/usr/bin/env python3` shebang
       # runs on that interpreter, and with no project `.venv` it hands its
@@ -505,8 +507,12 @@ jobs:
           python3 clients/_crucible_hermetic.py \
             --log-dir "$RUNNER_TEMP/hermetic/py-integration" \
             --port 3849 --port 3850 -- \
-            .venv/bin/python -m unittest discover \
-            -s tests/client/integration -t .
+            sh -c 'failed=0
+              for area in bun python rust maven go arduino eda fleet; do
+                .venv/bin/python -m unittest discover \
+                  -s "tests/client/$area/integration" -t . || failed=1
+              done
+              exit "$failed"'
 
   # CR-CRU-062 §S3 — the Playwright/BDD end-to-end suite.
   # 🚨 CRUCIBLE_DB is declared HERE explicitly, per CR-CRU-052: isolation is

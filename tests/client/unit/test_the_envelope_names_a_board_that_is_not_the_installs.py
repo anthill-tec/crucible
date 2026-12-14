@@ -13,7 +13,7 @@ install file is an operator's own and may name any board.
 UNIT: `axi_context()` called in process over files in a scratch fleet; no
 socket is bound and no request made. The same property through every client's
 real subprocess is
-`tests/client/integration/test_the_envelope_names_the_board_it_posted_to.py`.
+`tests/client/fleet/integration/test_the_envelope_names_the_board_it_posted_to.py`.
 
 Invocation:
     .venv/bin/python clients/python-crucible.py test \

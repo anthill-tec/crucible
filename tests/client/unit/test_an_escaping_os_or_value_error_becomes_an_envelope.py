@@ -12,7 +12,7 @@ failure there is unconverted for a second, independent reason.
 
 Driven through each client's own REAL `main()` (`module.main()` with
 `sys.argv` patched — the fleet's own established in-process harness idiom,
-e.g. `tests/client/integration/test_python_crucible_axi.py::_run_main`), never a
+e.g. `tests/client/python/integration/test_python_crucible_axi.py::_run_main`), never a
 replacement of `run_verb` itself. The injected seam is each client's own
 module-level `_post` (for `register`) / `_get` (for the no-arg dashboard,
 whose `cmd_status` issues exactly one `ops.get`) — the real HTTP-transport

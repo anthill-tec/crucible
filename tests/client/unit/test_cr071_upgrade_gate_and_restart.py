@@ -108,7 +108,7 @@ REAL_USER_UNIT_DIR = os.path.join(
 
 # The server's own store errors (`src/store.ts`), whose text the installer must
 # SURFACE. The refusal's tokens are checked against the real server's own words
-# by tests/client/integration/test_the_server_refuses_a_store_a_newer_build_wrote.py.
+# by tests/client/fleet/integration/test_the_server_refuses_a_store_a_newer_build_wrote.py.
 REFUSAL_NEEDLE = "REFUSING TO OPEN"
 MIGRATION_FAILURE_NEEDLE = "MIGRATION FAILED"
 BACKUP_SUFFIX_NEEDLE = "pre-upgrade"

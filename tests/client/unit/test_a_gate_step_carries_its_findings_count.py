@@ -10,7 +10,7 @@ count from the no-mistakes snapshot on the posted gate step.
 PURE: the snapshot is decoded by the client's own TOON reader and mapped in
 process; nothing is spawned and nothing reaches a board. Every client's own
 `gate-run`/`gate-respond` carrying the counts to the board is
-`tests/client/integration/test_the_gate_step_carries_the_no_mistakes_findings_count.py`.
+`tests/client/fleet/integration/test_the_gate_step_carries_the_no_mistakes_findings_count.py`.
 
 Invocation:
     .venv/bin/python clients/python-crucible.py test \

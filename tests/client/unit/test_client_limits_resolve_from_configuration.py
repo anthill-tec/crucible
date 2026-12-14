@@ -224,7 +224,7 @@ def _load_module_by_path(path, cache_key):
 
 def _run_main(module, argv):
     """Drive a client's REAL entry point and capture both streams (the sibling
-    convention, e.g. `_run_main` in tests/client/integration/test_bun_crucible_axi_conventions.py)."""
+    convention, e.g. `_run_main` in tests/client/bun/integration/test_bun_crucible_axi_conventions.py)."""
     full_argv = ["bun-crucible.py"] + argv
     stdout = io.StringIO()
     stderr = io.StringIO()
@@ -771,7 +771,7 @@ class ClientLimitOwnershipTest(_ClientLimitsTestCase):
         client would ever look at. With no readable file there, an installed
         client falls through to the configuration the installer laid down at
         the install root; that half is asserted end-to-end in
-        tests/client/integration/test_an_installed_deployment_resolves_its_configuration.py,
+        tests/client/fleet/integration/test_an_installed_deployment_resolves_its_configuration.py,
         which installs and then resolves. So the file is written HERE before
         the path is asserted: the claim is about PRECEDENCE among readable
         files, not about there being one candidate.

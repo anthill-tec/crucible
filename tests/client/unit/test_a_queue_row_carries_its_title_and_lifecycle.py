@@ -7,7 +7,7 @@ same key set, so the rows stay one TOON table.
 
 PURE: `build_queue_rows` is called in process on hand-built entries; nothing
 is spawned and nothing reaches a board. The `queue` verb end to end is
-`tests/client/integration/test_queue_rows_carry_title_and_lifecycle.py`.
+`tests/client/python/integration/test_queue_rows_carry_title_and_lifecycle.py`.
 
 Invocation:
     .venv/bin/python clients/python-crucible.py test \

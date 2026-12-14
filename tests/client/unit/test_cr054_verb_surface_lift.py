@@ -67,7 +67,7 @@ label alone -- exactly C3's method):
       pinned here as an OBSERVABLE CLI-level behavioural correction (§S4's own
       language: "each correction gets a NEW test pinning the corrected
       behaviour"), exactly the idiom already established by
-      `tests/client/integration/test_bun_crucible_agent_identity_required.py` (real
+      `tests/client/bun/integration/test_bun_crucible_agent_identity_required.py` (real
       argparse dispatch via `module.main()`, `_post` mocked).
     * `_remove_agent_silent` / `_close_gate_identity` -- a paired defect (DN §4
       finding #6): bun's `_remove_agent_silent` has no exception guard (can

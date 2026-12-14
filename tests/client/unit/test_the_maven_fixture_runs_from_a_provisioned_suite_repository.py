@@ -59,7 +59,7 @@ FIXTURE_POM = FIXTURE / "pom.xml"
 PROVISION_SCRIPT_REL = "scripts/provision-test-caches.sh"
 PROVISION_SCRIPT = REPO_ROOT / "scripts" / "provision-test-caches.sh"
 STAMP_NAME = "provision.stamp"
-MAVEN_MODULE = ("tests.client.integration."
+MAVEN_MODULE = ("tests.client.maven.integration."
                 "test_a_declared_maven_run_shows_its_real_surefire_console_live_end_to_end")
 MAVEN_VERSION = "3.9.9"
 

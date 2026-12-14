@@ -19,7 +19,7 @@ In process: `module.main()` runs with `sys.argv` patched, `_get`/`_post`/
 `_patch` mocked where a test answers the board, and `urllib.request.urlopen`
 refusing as an unreachable board does everywhere else, so no socket is opened.
 The `test` and `regression` verbs, which spawn a stand-in `bun`, are
-`tests/client/integration/test_bun_crucible_axi_conventions.py`.
+`tests/client/bun/integration/test_bun_crucible_axi_conventions.py`.
 """
 
 import contextlib
