@@ -558,7 +558,7 @@ jobs:
           done
       - name: E2E suite
         run: bun run test:e2e
-      # Playwright keeps a failed scenario's trace (`trace: "retain-on-failure"`)
+      # Playwright keeps a failed scenario's trace (`retain-on-failure`)
       # under test-results/. A failed run uploads it, so a flake that clears on
       # a re-run (webkit-iphone's) can be read in `npx playwright show-trace`.
       - name: Keep the failed scenarios' traces
