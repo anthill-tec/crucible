@@ -124,6 +124,7 @@
 // carries neither `ok:false` nor an `unknown project` message — every
 // assertion below fails against production as it stands, not from a typo.
 import { describe, test, expect, afterEach, beforeAll, afterAll, setSystemTime } from "bun:test";
+import type { Database } from "bun:sqlite";
 import { Store } from "../../src/store.ts";
 import type { BoardHandle } from "../../src/server.ts";
 import { bootInProcess, send } from "../helpers/run-stream-harness.ts";
@@ -261,6 +262,12 @@ function postGateAt(
   return store.recordGateEvent(key, agentId, gate, meta).id;
 }
 
+/**
+ * Ship a release whose record STORES `crs`, as a pre-board backfill's record
+ * did. No ship call stores a list any more, so the list is set on the shipped
+ * record's stored payload, the field the store reads it back from. The CRs
+ * these fixtures ship have no plan, so the release lists them through it.
+ */
 function shipReleaseAt(
   store: Store,
   key: string,
@@ -273,9 +280,11 @@ function shipReleaseAt(
     label: fields.label,
     commit: fields.commit,
     releasedAt: Math.floor(atMs / 1000),
-    crs: fields.crs,
     ...(fields.packages !== undefined ? { packages: fields.packages } : {}),
   });
+  (store as unknown as { db: Database }).db
+    .query(`UPDATE milestones SET payload = json_set(payload, '$.crs', json(?)) WHERE id = ?`)
+    .run(JSON.stringify(fields.crs), res.event.id);
   return res.event.id;
 }
 

@@ -72,6 +72,7 @@ import { CLIENT_SOURCE_DIR } from "../helpers/test-install.ts";
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Database } from "bun:sqlite";
 import { startServer, type ServerHandle } from "../../src/server.ts";
 import { SCHEMA_VERSION } from "../../src/store.ts";
 import { declareClientBoard } from "../helpers/client-board.ts";
@@ -113,6 +114,15 @@ const SHIPPED: readonly ShippedFixture[] = [
     crs: ["CR-CRU-060", "CR-CRU-061"],
   },
 ];
+
+/** A `crs-differ` cross-check warning, by its code or as the client relays its
+ *  detail. */
+const CRS_DIFFER = /crs-differ|--crs differs from the board's list/;
+
+/** The same three releases as version → the CRs each shipped. */
+const SHIPPED_BY_VERSION: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
+  SHIPPED.map((shipped) => [shipped.version, shipped.crs]),
+);
 
 /** In the range 0.1.0..0.1.1 but never filed: the queue intersection drops it. */
 const UNQUEUED_CR = "CR-CRU-055";
@@ -286,6 +296,45 @@ const sortedCrs = (crs: string[] | undefined): string[] => [...(crs ?? [])].sort
 const byVersion = (releases: ReleaseBrief[]): Map<string, ReleaseBrief> =>
   new Map(releases.map((r) => [r.version ?? "", r]));
 
+/**
+ * The release a shipped CR's queue entry declares, as `cr-plan --release`
+ * writes it, or nothing for a CR no release shipped. The board derives a
+ * release's CRs from these declarations and the CRs' merged plans, so a
+ * fixture that wants a release to list its CRs states what a real board holds.
+ */
+function declaredRelease(
+  shipped: Readonly<Record<string, readonly string[]>>,
+  cr: string,
+): { release: string } | Record<string, never> {
+  const release = Object.keys(shipped).find((version) => shipped[version]!.includes(cr));
+  return release !== undefined ? { release } : {};
+}
+
+/**
+ * Make the shipped `label` record a pre-board backfill that STORES `crs` — the
+ * only way such a record exists now that no release post stores a list. The
+ * list is set on the record's stored payload, the field the store reads it
+ * back from.
+ */
+function storeLegacyList(store: unknown, key: string, label: string, crs: readonly string[]): void {
+  const db = (store as { db: Database }).db;
+  const written = db
+    .query(
+      `UPDATE milestones SET payload = json_set(payload, '$.crs', json(?))
+        WHERE project_key = ? AND type = 'release' AND label = ?`,
+    )
+    .run(JSON.stringify(crs), key, label);
+  expect(written.changes).toBe(1);
+}
+
+/** A release post's own answer carries no `crs-differ` warning and no
+ *  `crsDiffer`: the list the call sent matches the one the board derives. */
+async function expectNoCrsDiffer(res: Response): Promise<void> {
+  const body = (await res.clone().json()) as { warnings?: { code?: string }[]; crsDiffer?: unknown };
+  expect((body.warnings ?? []).filter((w) => w.code === "crs-differ")).toEqual([]);
+  expect("crsDiffer" in body).toBe(false);
+}
+
 /** POST/PATCH JSON at a live server. Module-level because both sections drive
  *  the same real HTTP surfaces: a project, its queue, and the CLOSED PLANS
  *  whose `merge.commit` is CR-CRU-081 §S1's ancestry input. */
@@ -439,11 +488,19 @@ describe("the release ceremony records WHEN a release shipped and WHAT it shippe
     // release RECORDS, never about how a row reached the board — so
     // CR-CRU-118 §S2's membership rung (the bulk route refuses to INVENT a
     // release for a cr the board has never held) is not a rule this fixture
-    // should be restating. Giving these rows a release instead would put a
-    // membership label on the very crs whose provenance the ceremony derives.
+    // should be restating. Each shipped CR's row declares the release it
+    // shipped in, as `cr-plan --release` writes it: the board derives a
+    // release's CRs from these rows and the CRs' merged plans, and the
+    // ceremony's tag-range list is only checked against that.
     handle!.store.replaceQueue(
       key,
-      QUEUED_CRS.map((cr) => ({ cr, title: `${cr} work`, wave: "1", dependsOn: [] })),
+      QUEUED_CRS.map((cr) => ({
+        cr,
+        title: `${cr} work`,
+        wave: "1",
+        dependsOn: [],
+        ...declaredRelease(SHIPPED_BY_VERSION, cr),
+      })),
     );
     expect([...(await queuedCrs(base, key))].sort()).toEqual([...QUEUED_CRS].sort());
 
@@ -471,6 +528,8 @@ describe("the release ceremony records WHEN a release shipped and WHAT it shippe
     expect(run.exitCode).toBe(0);
     expect(run.output).not.toMatch(/agent-identity-required/);
     expect(run.output).not.toMatch(/NOT recorded/);
+    // The tag-range list the ceremony sent matches the list the board derives.
+    expect(run.output).not.toMatch(CRS_DIFFER);
     const releases = await listReleases(base, key);
     expect(releases.length).toBe(3);
     return { base, key, releases };
@@ -683,6 +742,22 @@ describe("GET …/releases exposes releasedAt + crs and orders releases by ship 
       role: "ORCHESTRATOR",
     });
     expect(reg.status).toBe(200);
+    // What a real board holds for the three releases: each shipped CR's row
+    // declares its release, and each CR merged through a closed plan.
+    handle!.store.replaceQueue(
+      key,
+      SHIPPED.flatMap((shipped) => shipped.crs).map((cr) => ({
+        cr,
+        title: `${cr} work`,
+        wave: "1",
+        dependsOn: [],
+        ...declaredRelease(SHIPPED_BY_VERSION, cr),
+      })),
+    );
+    const base = `http://localhost:${handle!.server.port}`;
+    for (const [index, cr] of SHIPPED.flatMap((shipped) => shipped.crs).entries()) {
+      await seedClosedPlan(base, key, cr, `${index}`.padStart(40, "c"));
+    }
     return key;
   }
 
@@ -714,14 +789,17 @@ describe("GET …/releases exposes releasedAt + crs and orders releases by ship 
   }
 
   test(
-    "AC9 a release recorded with releasedAt and crs comes back carrying BOTH verbatim, " +
-      "alongside (and distinct from) its ingest timestamp",
+    "AC9 a release recorded with releasedAt and a matching crs comes back carrying its releasedAt " +
+      "verbatim and the crs the board derives, with no crs-differ warning, alongside (and distinct " +
+      "from) its ingest timestamp",
     async () => {
       boot();
       const key = await createProject("wire-exposes-provenance");
       const shipped = SHIPPED[2]!;
 
-      expect((await postRelease(key, shipped.version, "ccc0003", shipped.releasedAt, shipped.crs)).status).toBe(201);
+      const posted = await postRelease(key, shipped.version, "ccc0003", shipped.releasedAt, shipped.crs);
+      expect(posted.status).toBe(201);
+      await expectNoCrsDiffer(posted);
 
       const releases = await listReleases(key);
       expect(releases.length).toBe(1);
@@ -749,6 +827,7 @@ describe("GET …/releases exposes releasedAt + crs and orders releases by ship 
       for (const [index, shipped] of newestFirst.entries()) {
         const res = await postRelease(key, shipped.version, `sha000${index}`, shipped.releasedAt, shipped.crs);
         expect(res.status).toBe(201);
+        await expectNoCrsDiffer(res);
         // A REAL 8ms delay, deliberately: the ingest timestamp is stamped by
         // the SERVER's own `Date.now()` inside its request handler, so no fake
         // timer can separate two posts without falsifying the very clock under
@@ -1147,6 +1226,7 @@ describe("release provenance is computed from COMMIT ANCESTRY, not merge-subject
         title: `${cr} work`,
         wave: "1",
         dependsOn: [],
+        ...declaredRelease(ANCESTRY_SHIPPED, cr),
       })),
     );
     expect([...(await queuedCrs(base, key))].sort()).toEqual(
@@ -1183,6 +1263,8 @@ describe("release provenance is computed from COMMIT ANCESTRY, not merge-subject
     expect(run.exitCode).toBe(0);
     expect(run.output).not.toMatch(/agent-identity-required/);
     expect(run.output).not.toMatch(/NOT recorded/);
+    // The ancestry-derived list the ceremony sent matches the board's own.
+    expect(run.output).not.toMatch(CRS_DIFFER);
     const releases = await listReleases(base, key);
     expect(releases.length).toBe(3);
     return { repo, mergeShas, releases, output: run.output, base, key };
@@ -1647,7 +1729,13 @@ describe("an already-recorded release can be REPAIRED, and only on purpose (CR-C
     // CR-CRU-080 block for why (CR-CRU-118 §S2).
     handle!.store.replaceQueue(
       key,
-      ANCESTRY_QUEUED_CRS.map((cr) => ({ cr, title: `${cr} work`, wave: "1", dependsOn: [] })),
+      ANCESTRY_QUEUED_CRS.map((cr) => ({
+        cr,
+        title: `${cr} work`,
+        wave: "1",
+        dependsOn: [],
+        ...declaredRelease(ANCESTRY_SHIPPED, cr),
+      })),
     );
     expect([...(await queuedCrs(base, key))].sort()).toEqual([...ANCESTRY_QUEUED_CRS].sort());
 
@@ -1741,11 +1829,15 @@ describe("an already-recorded release can be REPAIRED, and only on purpose (CR-C
   // ── AC5 — the repair RE-DERIVES provenance for an already-recorded release ─
 
   test(
-    "AC5 a release whose recorded crs is STALE — computed before the landing record arrived, " +
-      "and missing a CR ancestry now places in it — carries the CURRENT ancestry-derived set " +
-      "after the opt-in repair",
+    "a release recorded before one of its CRs' landing record arrived lists that CR as soon " +
+      "as the record arrives, with no repair, and still lists it after the opt-in repair",
     async () => {
       const { repo, base, key, stale } = await staleCrsWorld("repair-stale-crs");
+
+      // The derived list follows the landing record the moment it arrives.
+      const arrived = byVersion(await listReleases(base, key));
+      expect(sortedCrs(arrived.get("0.1.0")!.crs)).toEqual([...ANCESTRY_SHIPPED["0.1.0"]!].sort());
+      expect(sortedCrs(arrived.get("0.1.0")!.crs)).not.toEqual(sortedCrs(stale.get("0.1.0")!.crs));
 
       const repaired = await runBackfill(repo, base, [REPAIR_FLAG]);
       // The repair path must EXIST and must run clean, or nothing below means
@@ -1759,8 +1851,6 @@ describe("an already-recorded release can be REPAIRED, and only on purpose (CR-C
       // "at least", and not the stale two.
       expect(sortedCrs(after.get("0.1.0")!.crs)).toEqual([...ANCESTRY_SHIPPED["0.1.0"]!].sort());
       expect(after.get("0.1.0")!.crs).toContain(FF_CR);
-      // CHANGED: the repaired set genuinely differs from the one it replaced.
-      expect(sortedCrs(after.get("0.1.0")!.crs)).not.toEqual(sortedCrs(stale.get("0.1.0")!.crs));
       // And `releasedAt` is the CURRENT derivation too — the tag's own commit
       // date, to the second, not the minute the repair ran.
       expect(after.get("0.1.0")!.releasedAt).toBe(ANCESTRY_RELEASED_AT["0.1.0"]);
@@ -1768,17 +1858,18 @@ describe("an already-recorded release can be REPAIRED, and only on purpose (CR-C
   );
 
   test(
-    "AC5 a release recorded with NO provenance at all — the pre-CR-CRU-080 shape — gains both " +
-      "its real releasedAt and its ancestry-derived crs from the opt-in repair, while an " +
-      "ordinary re-run that provably COMPUTES both leaves it bare",
+    "a release recorded with NO provenance at all — the shape before releases carried any — lists the " +
+      "CRs the board derives from the start, gains its real releasedAt from the opt-in repair, " +
+      "and keeps no releasedAt over an ordinary re-run that provably COMPUTES it",
     async () => {
       const { repo, base, key } = await bareProvenanceWorld("repair-missing-provenance");
 
-      // PRECONDITION — the record exists and carries neither field.
+      // PRECONDITION — the record exists, carries no date, and lists the CRs
+      // declared to it that merged, though no call ever sent a list.
       const seeded = byVersion(await listReleases(base, key));
       expect(seeded.size).toBe(1);
       expect(seeded.get("0.1.0")!.releasedAt).toBeUndefined();
-      expect(seeded.get("0.1.0")!.crs).toBeUndefined();
+      expect(sortedCrs(seeded.get("0.1.0")!.crs)).toEqual([...ANCESTRY_SHIPPED["0.1.0"]!].sort());
 
       // THE OPT-IN GUARD, in its strongest form: one ordinary run records the
       // two SIBLING tags WITH full provenance — so the run demonstrably
@@ -1796,7 +1887,7 @@ describe("an already-recorded release can be REPAIRED, and only on purpose (CR-C
         );
       }
       expect(replayed.get("0.1.0")!.releasedAt).toBeUndefined();
-      expect(replayed.get("0.1.0")!.crs).toBeUndefined();
+      expect(sortedCrs(replayed.get("0.1.0")!.crs)).toEqual([...ANCESTRY_SHIPPED["0.1.0"]!].sort());
 
       // THE REPAIR — the same command, the same world, one flag.
       const repaired = await runBackfill(repo, base, [REPAIR_FLAG]);
@@ -1813,9 +1904,10 @@ describe("an already-recorded release can be REPAIRED, and only on purpose (CR-C
   // ── AC5 — and the repair is OPT-IN: an ordinary re-run must NOT do it ─────
 
   test(
-    "AC5 an ordinary backfill-releases re-run does NOT repair: over the SAME stale record it " +
-      "reports 3/3 recorded and leaves crs and releasedAt byte-identical, while the same " +
-      "command with the repair flag corrects them — so the two paths are provably distinct",
+    "an ordinary backfill-releases re-run does NOT repair: over a record made before a " +
+      "CR's landing record arrived it reports 3/3 recorded and leaves releasedAt byte-identical, " +
+      "while every release lists the CRs the board derives, the late CR included, before and " +
+      "after the opt-in repair",
     async () => {
       const { repo, base, key, stale } = await staleCrsWorld("repair-is-opt-in");
 
@@ -1827,20 +1919,19 @@ describe("an already-recorded release can be REPAIRED, and only on purpose (CR-C
       // NEGATIVE — it must not have taken the repair path implicitly.
       const replayed = byVersion(await listReleases(base, key));
       expect(replayed.size).toBe(3);
-      for (const version of Object.keys(ANCESTRY_SHIPPED)) {
-        expect(sortedCrs(replayed.get(version)!.crs)).toEqual(sortedCrs(stale.get(version)!.crs));
+      for (const [version, crs] of Object.entries(ANCESTRY_SHIPPED)) {
+        expect(sortedCrs(replayed.get(version)!.crs)).toEqual([...crs].sort());
         expect(replayed.get(version)!.releasedAt).toBe(stale.get(version)!.releasedAt);
       }
-      // Said plainly: the stale set survived the re-run untouched.
-      expect(replayed.get("0.1.0")!.crs).not.toContain(FF_CR);
-      expect(sortedCrs(replayed.get("0.1.0")!.crs)).toEqual([...STALE_010_CRS].sort());
+      // Said plainly: the late CR is listed without any repair.
+      expect(replayed.get("0.1.0")!.crs).toContain(FF_CR);
 
       // THE OTHER PATH — identical command, identical world, plus the flag.
       const repaired = await runBackfill(repo, base, [REPAIR_FLAG]);
       expect(repaired.output).not.toMatch(/unknown flag/);
       expect(repaired.exitCode).toBe(0);
 
-      // DISTINCT: what the ordinary re-run would not change, the repair does.
+      // The repair writes no list: 0.1.0 reads the same derived list.
       const after = byVersion(await listReleases(base, key));
       expect(after.get("0.1.0")!.crs).toContain(FF_CR);
       expect(sortedCrs(after.get("0.1.0")!.crs)).toEqual([...ANCESTRY_SHIPPED["0.1.0"]!].sort());
@@ -2258,9 +2349,11 @@ describe("an EMPTY derivation never overwrites a stored provenance set (CR-CRU-0
         label: "0.1.0",
         commit,
         releasedAt: ANCESTRY_RELEASED_AT["0.1.0"]!,
-        crs: LIVE_010_CRS,
       });
       expect(planted.status).toBe(201);
+      // The 58 are a pre-board backfill's stored list: none has a plan, so
+      // every one is listed through it.
+      storeLegacyList(handle!.store, key, "0.1.0", LIVE_010_CRS);
 
       // PRE-STATE 1 — the stored set really is non-empty, and it is the live
       // shape: 58 ids, exactly those. Without this the "58 after" below could
@@ -2307,9 +2400,9 @@ describe("an EMPTY derivation never overwrites a stored provenance set (CR-CRU-0
   );
 
   test(
-    "AC2a a repair that carries NO releasedAt — the shape emit_release_milestone posts when " +
-      "git could not answer the tag's date — leaves the stored releasedAt untouched while it " +
-      "still corrects crs, so a missing date never blanks a stored one",
+    "a repair that carries NO releasedAt — the shape emit_release_milestone posts when " +
+      "git could not answer the tag's date — leaves the stored releasedAt untouched, and the " +
+      "crs it carries rewrites no stored list, so the repair writes nothing",
     async () => {
       boot();
       const key = await createProject("guard-missing-date-preserves");
@@ -2322,10 +2415,10 @@ describe("an EMPTY derivation never overwrites a stored provenance set (CR-CRU-0
             label: "0.1.0",
             commit,
             releasedAt: INGEST_MINUTE_RELEASED_AT,
-            crs: stale,
           })
         ).status,
       ).toBe(201);
+      storeLegacyList(handle!.store, key, "0.1.0", stale);
 
       // PRE-STATE — both fields are stored, and the date is a specific value.
       const before = byVersion(await listReleases(base, key));
@@ -2337,14 +2430,16 @@ describe("an EMPTY derivation never overwrites a stored provenance set (CR-CRU-0
       // `release_ship_date` comes back empty.
       const corrected = ["CR-CRU-041", "CR-CRU-042"];
       const repaired = await postRelease(key, { label: "0.1.0", commit, crs: corrected, repair: true });
-      expect(repaired.status).toBe(201);
-      expect(repaired.changed).toBe(true);
+      // Nothing the repair writes was offered: the uniform "nothing changed".
+      expect(repaired.status).toBe(200);
+      expect(repaired.changed).toBe(false);
 
       const after = byVersion(await listReleases(base, key));
       // The date SURVIVED, at its exact stored value.
       expect(after.get("0.1.0")!.releasedAt).toBe(INGEST_MINUTE_RELEASED_AT);
-      // NON-VACUITY — the repair genuinely ran and wrote the half it answered.
-      expect(sortedCrs(after.get("0.1.0")!.crs)).toEqual(corrected);
+      // The stored list is not rewritten: its plan-less CR is still all it lists.
+      expect(after.get("0.1.0")!.crs).toEqual(stale);
+      expect(after.get("0.1.0")!.crs).not.toContain("CR-CRU-042");
     },
   );
 
@@ -2363,10 +2458,10 @@ describe("an EMPTY derivation never overwrites a stored provenance set (CR-CRU-0
             label: "0.1.0",
             commit,
             releasedAt: INGEST_MINUTE_RELEASED_AT,
-            crs: LIVE_010_CRS,
           })
         ).status,
       ).toBe(201);
+      storeLegacyList(handle!.store, key, "0.1.0", LIVE_010_CRS);
 
       // PRE-STATE — a stored, non-empty set AND a stored date that DIFFERS
       // from the one the repair will carry, so "unchanged" below is a claim
@@ -2396,8 +2491,8 @@ describe("an EMPTY derivation never overwrites a stored provenance set (CR-CRU-0
   );
 
   test(
-    "AC4 the guard is not 'never write': a NON-EMPTY derivation still replaces a stale stored " +
-      "set and a stale stored date in the same repair, and the route answers 201 changed:true",
+    "the guard is not 'never write': a repair with a NON-EMPTY crs still replaces a stale stored " +
+      "date and answers 201 changed:true, while its crs rewrites no stored list",
     async () => {
       boot();
       const key = await createProject("guard-non-empty-still-replaces");
@@ -2411,10 +2506,10 @@ describe("an EMPTY derivation never overwrites a stored provenance set (CR-CRU-0
             label: "0.1.0",
             commit,
             releasedAt: INGEST_MINUTE_RELEASED_AT,
-            crs: stale,
           })
         ).status,
       ).toBe(201);
+      storeLegacyList(handle!.store, key, "0.1.0", stale);
 
       const before = byVersion(await listReleases(base, key));
       expect(sortedCrs(before.get("0.1.0")!.crs)).toEqual([...stale].sort());
@@ -2432,10 +2527,11 @@ describe("an EMPTY derivation never overwrites a stored provenance set (CR-CRU-0
 
       const releases = await listReleases(base, key);
       const after = byVersion(releases);
-      // The stale set was genuinely REPLACED — exactly, and by the new answer.
-      expect(sortedCrs(after.get("0.1.0")!.crs)).toEqual([...corrected].sort());
-      expect(after.get("0.1.0")!.crs).not.toContain("CR-CRU-999");
+      // The date was REPLACED; the stored list was not, and its plan-less CRs
+      // are still what the release lists, in stored order.
       expect(after.get("0.1.0")!.releasedAt).toBe(ANCESTRY_RELEASED_AT["0.1.0"]);
+      expect(after.get("0.1.0")!.crs).toEqual(stale);
+      expect(after.get("0.1.0")!.crs).not.toContain("CR-CRU-043");
       // Still a correction, never a second recording.
       expect(releases.length).toBe(1);
     },
@@ -2506,7 +2602,13 @@ describe("a repair that cannot compute REFUSES loudly and never shrinks in silen
         key,
         queue === "empty"
           ? []
-          : queued.map((cr) => ({ cr, title: `${cr} work`, wave: "1", dependsOn: [] })),
+          : queued.map((cr) => ({
+              cr,
+              title: `${cr} work`,
+              wave: "1",
+              dependsOn: [],
+              ...declaredRelease(ANCESTRY_SHIPPED, cr),
+            })),
       );
       expect([...(await queuedCrs(base, key))].sort()).toEqual(
         queue === "empty" ? [] : [...queued].sort(),
@@ -2584,9 +2686,10 @@ describe("a repair that cannot compute REFUSES loudly and never shrinks in silen
       label: "0.1.0",
       commit: git(repo, ["rev-list", "-n", "1", "0.1.0"]),
       releasedAt: INGEST_MINUTE_RELEASED_AT,
-      crs: LIVE_010_CRS,
     });
     expect(planted.status).toBe(201);
+    // The 58 are the record's stored list, as a pre-board backfill wrote it.
+    storeLegacyList(handle!.store, key, "0.1.0", LIVE_010_CRS);
 
     return { repo, base, key };
   }
@@ -2663,9 +2766,8 @@ describe("a repair that cannot compute REFUSES loudly and never shrinks in silen
   );
 
   test(
-    "AC5 a repair that legitimately SHRINKS a stored set reports the count before, the count " +
-      "after and the removed CR ids — the 58-to-51 case, where CRs in the stored set have no " +
-      "landing record — and still applies the shrink",
+    "a repair over a stored list naming CRs with no landing record — the 58-to-51 case — " +
+      "rewrites no list and reports no shrink, and those plan-less CRs stay listed",
     async () => {
       const { repo, mergeShas } = buildAncestryRepo(true);
       repos.push(repo);
@@ -2686,9 +2788,9 @@ describe("a repair that cannot compute REFUSES loudly and never shrinks in silen
         label: "0.1.0",
         commit: git(repo, ["rev-list", "-n", "1", "0.1.0"]),
         releasedAt: ANCESTRY_RELEASED_AT["0.1.0"]!,
-        crs: overstated,
       });
       expect(planted.status).toBe(201);
+      storeLegacyList(handle!.store, key, "0.1.0", overstated);
 
       // PRE-STATE — five stored, and the two extras genuinely have no landing
       // record, so the shrink about to happen is a CORRECTION and not a loss.
@@ -2704,23 +2806,15 @@ describe("a repair that cannot compute REFUSES loudly and never shrinks in silen
       expect(repaired.output).not.toMatch(/unknown flag/);
       expect(repaired.exitCode).toBe(0);
 
-      // REPORTED — never silent.
-      const reported = shrinkLines(repaired.output);
-      expect(reported.length).toBeGreaterThan(0);
-      const said = reported.join("\n");
-      expect(said).toContain("0.1.0");
-      // The COUNT BEFORE and the COUNT AFTER, both, on the shrink report only
-      // — so the ceremony's other tallies cannot satisfy this.
-      expect(said).toMatch(/\b5\b/);
-      expect(said).toMatch(/\b3\b/);
-      // The IDS BEING REMOVED, named.
-      for (const cr of NO_RECORD_CRS) expect(said).toContain(cr);
+      // Nothing shrank, so nothing is reported as shrinking.
+      expect(shrinkLines(repaired.output)).toEqual([]);
 
-      // AND APPLIED — a legitimate shrink must remain possible.
+      // The stored list stands: its plan-less CRs are listed after the
+      // release's merged ones, in stored order.
       const after = byVersion(await listReleases(base, key));
-      expect(sortedCrs(after.get("0.1.0")!.crs)).toEqual([...ANCESTRY_SHIPPED["0.1.0"]!].sort());
-      expect(after.get("0.1.0")!.crs!.length).toBe(3);
-      for (const cr of NO_RECORD_CRS) expect(after.get("0.1.0")!.crs).not.toContain(cr);
+      expect(after.get("0.1.0")!.crs!.length).toBe(5);
+      expect(sortedCrs(after.get("0.1.0")!.crs)).toEqual([...overstated].sort());
+      expect(after.get("0.1.0")!.crs!.slice(3)).toEqual([...NO_RECORD_CRS]);
     },
   );
 
@@ -2895,6 +2989,18 @@ describe("a release records the PACKAGES it delivered, on the wire (CR-CRU-084 �
     base = `http://localhost:${handle.server.port}`;
   }
 
+  /** What a real board holds for a release that shipped `crs`: each CR's row
+   *  declares `label`, and each merged through a closed plan. */
+  async function declareShipped(key: string, label: string, crs: readonly string[]): Promise<void> {
+    handle!.store.replaceQueue(
+      key,
+      crs.map((cr) => ({ cr, title: `${cr} work`, wave: "1", dependsOn: [], release: label })),
+    );
+    for (const [index, cr] of crs.entries()) {
+      await seedClosedPlan(base, key, cr, `${index}`.padStart(40, "e"));
+    }
+  }
+
   async function createProject(name: string): Promise<string> {
     const res = await postJson(base, "/api/v2/projects", { name });
     const body = (await res.json()) as { project: { key: string } };
@@ -2966,6 +3072,7 @@ describe("a release records the PACKAGES it delivered, on the wire (CR-CRU-084 �
       const key = await createProject("packages-wire-round-trip");
       const commit = "f".repeat(40);
       const shipped = ["CR-CRU-084", "CR-CRU-086"];
+      await declareShipped(key, PKG_VERSION, shipped);
       const declared = packagesFor(PKG_VERSION);
 
       const posted = await postRelease(key, {
@@ -3219,6 +3326,7 @@ describe("a release records the PACKAGES it delivered, on the wire (CR-CRU-084 �
       const key = await createProject("packages-provenance-intact-and-replay");
       const commit = "6".repeat(40);
       const shipped = ["CR-CRU-080", "CR-CRU-084"];
+      await declareShipped(key, PKG_VERSION, shipped);
       const declared = packagesFor(PKG_VERSION);
 
       const first = await postRelease(key, {
@@ -3277,6 +3385,7 @@ describe("a release records the PACKAGES it delivered, on the wire (CR-CRU-084 �
       const key = await createProject("packages-repair-in-place");
       const commit = "7".repeat(40);
       const shipped = ["CR-CRU-060", "CR-CRU-061"];
+      await declareShipped(key, "0.1.2", shipped);
       const declared = packagesFor("0.1.2");
 
       // The pre-CR-084 shape §S4 exists to correct: provenance recorded by the
@@ -3339,6 +3448,7 @@ describe("a release records the PACKAGES it delivered, on the wire (CR-CRU-084 �
       const key = await createProject("packages-guard-empty-never-overwrites");
       const commit = "8".repeat(40);
       const shipped = ["CR-CRU-060", "CR-CRU-061"];
+      await declareShipped(key, "0.1.2", shipped);
       const stored = packagesFor("0.1.2");
 
       expect(
@@ -3418,10 +3528,11 @@ describe("a release records the PACKAGES it delivered, on the wire (CR-CRU-084 �
             label: "0.1.0",
             commit,
             releasedAt: INGEST_MINUTE_RELEASED_AT,
-            crs: LIVE_010_CRS,
           })
         ).status,
       ).toBe(201);
+      // The 58 are the record's stored list, as a pre-board backfill wrote it.
+      storeLegacyList(handle!.store, key, "0.1.0", LIVE_010_CRS);
 
       const before = byVersion(await listReleases(base, key)).get("0.1.0")!;
       expect(before.crs!.length).toBe(58);
@@ -3481,6 +3592,7 @@ describe("a release records the PACKAGES it delivered, on the wire (CR-CRU-084 �
       const key = await createProject("packages-guard-offered-nothing");
       const commit = "c".repeat(40);
       const shipped = ["CR-CRU-060", "CR-CRU-061"];
+      await declareShipped(key, "0.1.2", shipped);
       const stored = packagesFor("0.1.2");
 
       expect(
@@ -3731,7 +3843,7 @@ const NEVER_LANDED_CRS: readonly string[] = ["CR-AUTH-301", "CR-AUTH-302"];
  *  "evicted" would report it. */
 const EVIDENCED_SHIPPED_CR = "CR-SHIPPED-204";
 
-describe("a replay that would SHRINK a stored release's provenance is refused (CR-CRU-129 §S4)", () => {
+describe("a replay offering fewer CRs than a release record stores is cross-checked, never refused, and rewrites no stored list", () => {
   let handle: ServerHandle | undefined;
   const dbDirs: string[] = [];
   let base = "";
@@ -3779,6 +3891,8 @@ describe("a replay that would SHRINK a stored release's provenance is refused (C
     changed: boolean;
     error: string;
     shrink?: { before?: number; after?: number; removed?: string[] };
+    warnings: { code: string; detail: string }[];
+    crsDiffer?: { onlyInCall: string[]; onlyOnBoard: string[] };
   }
 
   /**
@@ -3814,6 +3928,8 @@ describe("a replay that would SHRINK a stored release's provenance is refused (C
       changed?: boolean;
       error?: string;
       shrink?: { before?: number; after?: number; removed?: string[] };
+      warnings?: { code: string; detail: string }[];
+      crsDiffer?: { onlyInCall: string[]; onlyOnBoard: string[] };
     };
     return {
       status: res.status,
@@ -3821,7 +3937,30 @@ describe("a replay that would SHRINK a stored release's provenance is refused (C
       changed: body.changed === true,
       error: body.error ?? "",
       ...(body.shrink !== undefined ? { shrink: body.shrink } : {}),
+      warnings: body.warnings ?? [],
+      ...(body.crsDiffer !== undefined ? { crsDiffer: body.crsDiffer } : {}),
     };
+  }
+
+  /** The record held under `HELD_COMMIT`, among the label's rows. */
+  const heldRow = (mine: ReleaseBrief[]): ReleaseBrief | undefined =>
+    mine.find((r) => r.commit === HELD_COMMIT);
+
+  /** A post the board took: ok, not refused, nothing shrunk, and — where the
+   *  call's list differs from the board's — exactly one `crs-differ` warning
+   *  whose two sides are `onlyInCall` and `onlyOnBoard`, compared as sets. */
+  function expectCrossChecked(
+    answer: MilestoneAnswer,
+    onlyInCall: readonly string[],
+    onlyOnBoard: readonly string[],
+  ): void {
+    expect(answer.ok).toBe(true);
+    expect(answer.status).toBeLessThan(300);
+    expect(answer.error).toBe("");
+    expect(answer.shrink).toBeUndefined();
+    expect(answer.warnings.filter((w) => w.code === "crs-differ").length).toBe(1);
+    expect([...(answer.crsDiffer?.onlyInCall ?? [])].sort()).toEqual([...onlyInCall].sort());
+    expect([...(answer.crsDiffer?.onlyOnBoard ?? [])].sort()).toEqual([...onlyOnBoard].sort());
   }
 
   /** The project's whole release list, and the rows for the label under test —
@@ -3842,8 +3981,11 @@ describe("a replay that would SHRINK a stored release's provenance is refused (C
    * against an expectation written twice.
    */
   async function plantHeldRelease(key: string, crs: readonly string[]): Promise<string> {
-    const planted = await replay(key, { commit: HELD_COMMIT, releasedAt: SHIP_DATE, crs });
+    const planted = await replay(key, { commit: HELD_COMMIT, releasedAt: SHIP_DATE });
     expect(planted.status).toBe(201);
+    // The record a pre-board backfill wrote: its CRs have no plan, so the
+    // release lists them through the stored list alone.
+    storeLegacyList(handle!.store, key, VERSION, crs);
     const { mine } = await stored(key);
     expect(mine.length).toBe(1);
     expect(sortedCrs(mine[0]!.crs)).toEqual([...crs].sort());
@@ -3852,8 +3994,9 @@ describe("a replay that would SHRINK a stored release's provenance is refused (C
   }
 
   test(
-    "a replay deriving a STRICT SUBSET of the stored crs is refused, names the release and " +
-      "every missing id, and leaves the stored record byte-identical — the 60-to-51 case",
+    "a replay deriving a STRICT SUBSET of the stored crs is not refused: it is recorded, warns " +
+      "naming every id only the board lists, and leaves the held record byte-identical — the " +
+      "60-to-51 case",
     async () => {
       boot();
       const key = await createProject("replay-strict-subset-refused");
@@ -3867,34 +4010,25 @@ describe("a replay that would SHRINK a stored release's provenance is refused (C
       // THE REBUILD, against a store whose landing evidence for the difference
       // is gone: it can still place 51, and the tag now resolves elsewhere, so
       // the dedup does not save anybody.
-      const refused = await replay(key, {
+      const wrote = await replay(key, {
         commit: REBUILT_COMMIT,
         releasedAt: SHIP_DATE,
         crs: REBUILT_RELEASE_CRS,
       });
 
-      // REFUSED — a client-class refusal, not a 5xx and not a 2xx.
-      expect(refused.ok).toBe(false);
-      expect(refused.status).toBeGreaterThanOrEqual(400);
-      expect(refused.status).toBeLessThan(500);
-      // NAMES THE RELEASE…
-      expect(refused.error).toContain(VERSION);
-      // …AND THE MISSING IDS, each of them: a count alone cannot be acted on.
-      const unnamed = LOST_RELEASE_CRS.filter((cr) => !refused.error.includes(cr));
-      expect(unnamed).toEqual([]);
-      // …in the SAME shape a reported repair carries, and BOUNDED: exactly the
-      // nine, so a refusal naming the whole stored set (or one sample) fails.
-      expect(refused.shrink?.before).toBe(STORED_RELEASE_CRS.length);
-      expect(refused.shrink?.after).toBe(REBUILT_RELEASE_CRS.length);
-      expect([...(refused.shrink?.removed ?? [])].sort()).toEqual([...LOST_RELEASE_CRS].sort());
+      // RECORDED — the new commit is a new record — and cross-checked: exactly
+      // the nine ids the call lacks are named as only on the board.
+      expect(wrote.status).toBe(201);
+      expectCrossChecked(wrote, [], LOST_RELEASE_CRS);
 
-      // WROTE NOTHING — proved by re-reading the record, byte for byte, and by
-      // the absence of a second row for the label.
+      // The held record is byte-identical, and both records of the label list
+      // all sixty: the call's smaller list was stored nowhere.
       const after = await stored(key);
-      expect(after.mine.length).toBe(1);
-      expect(asBytes(after.mine[0])).toBe(before);
-      expect(after.mine[0]!.crs!.length).toBe(STORED_RELEASE_CRS.length);
-      expect(after.rows.length).toBe(1);
+      expect(after.mine.length).toBe(2);
+      expect(asBytes(heldRow(after.mine))).toBe(before);
+      for (const row of after.mine) {
+        expect(sortedCrs(row.crs)).toEqual([...STORED_RELEASE_CRS].sort());
+      }
     },
   );
 
@@ -3919,6 +4053,9 @@ describe("a replay that would SHRINK a stored release's provenance is refused (C
       expect(again.changed).toBe(false);
       expect(again.error).toBe("");
       expect(again.shrink).toBeUndefined();
+      // The call's list matches the board's: no cross-check warning.
+      expect(again.warnings.filter((w) => w.code === "crs-differ")).toEqual([]);
+      expect(again.crsDiffer).toBeUndefined();
 
       const after = await stored(key);
       expect(after.rows.length).toBe(1);
@@ -3927,8 +4064,8 @@ describe("a replay that would SHRINK a stored release's provenance is refused (C
   );
 
   test(
-    "a LARGER derivation is not a shrink: a rebuild that legitimately finds MORE proceeds, and " +
-      "the ids it added are readable afterwards",
+    "a LARGER derivation proceeds: the ids it adds are named as only in the call, and the label " +
+      "still lists the board's own CRs, never the call's extra ids",
     async () => {
       boot();
       const key = await createProject("replay-superset-proceeds");
@@ -3944,24 +4081,23 @@ describe("a replay that would SHRINK a stored release's provenance is refused (C
       // NOT REFUSED — the guard is about LOSS, so a purely additive rebuild
       // must still get through. A guard keyed on "a record already exists"
       // would fail here, which is why this is asserted.
-      expect(wrote.ok).toBe(true);
       expect(wrote.status).toBe(201);
-      expect(wrote.shrink).toBeUndefined();
-      expect(wrote.error).toBe("");
+      expectCrossChecked(wrote, FOUND_BY_REBUILD_CRS, []);
 
-      // …and the larger set is what the label now reads as.
+      // …and every record of the label lists the board's list, which the
+      // call's extra ids never joined.
       const after = await stored(key);
-      const widest = after.mine
-        .map((r) => r.crs ?? [])
-        .reduce((a, b) => (b.length > a.length ? b : a), [] as string[]);
-      expect([...widest].sort()).toEqual([...found].sort());
-      for (const cr of FOUND_BY_REBUILD_CRS) expect(widest).toContain(cr);
+      expect(after.mine.length).toBe(2);
+      for (const row of after.mine) {
+        expect(sortedCrs(row.crs)).toEqual([...REBUILT_RELEASE_CRS].sort());
+        for (const cr of FOUND_BY_REBUILD_CRS) expect(row.crs).not.toContain(cr);
+      }
     },
   );
 
   test(
-    "a derivation that is NEITHER subset nor superset is still refused: ids it ADDS do not buy " +
-      "the right to drop ids it lost",
+    "a derivation that is NEITHER subset nor superset is not refused: the warning names the ids " +
+      "it adds and the ids it lacks, and the held record is byte-identical",
     async () => {
       boot();
       const key = await createProject("replay-mixed-set-refused");
@@ -3974,32 +4110,24 @@ describe("a replay that would SHRINK a stored release's provenance is refused (C
         ...FOUND_BY_REBUILD_CRS,
       ]);
 
-      const refused = await replay(key, {
+      const wrote = await replay(key, {
         commit: REBUILT_COMMIT,
         releasedAt: SHIP_DATE,
         crs: mixed,
       });
 
-      expect(refused.ok).toBe(false);
-      expect(refused.status).toBeGreaterThanOrEqual(400);
-      expect(refused.error).toContain(VERSION);
-      // The report is about what would be LOST, and only that: the two added
-      // ids are not losses and must not be listed as removed.
-      expect([...(refused.shrink?.removed ?? [])].sort()).toEqual([...LOST_RELEASE_CRS].sort());
-      for (const cr of FOUND_BY_REBUILD_CRS) {
-        expect(refused.shrink?.removed ?? []).not.toContain(cr);
-      }
+      expect(wrote.status).toBe(201);
+      expectCrossChecked(wrote, FOUND_BY_REBUILD_CRS, LOST_RELEASE_CRS);
 
       const after = await stored(key);
-      expect(after.mine.length).toBe(1);
-      expect(asBytes(after.mine[0])).toBe(before);
-      expect(after.rows.length).toBe(1);
+      expect(after.mine.length).toBe(2);
+      expect(asBytes(heldRow(after.mine))).toBe(before);
     },
   );
 
   test(
-    "MEMBERSHIP, NEVER SIZE: a derivation that is as large as the stored set — and then larger " +
-      "still — is refused all the same while it drops recorded ids, and names them",
+    "MEMBERSHIP, NEVER SIZE: a derivation as large as the stored set — and then larger still — " +
+      "is cross-checked by membership, naming the recorded ids it lacks, and is never refused",
     async () => {
       boot();
       const key = await createProject("replay-membership-not-size");
@@ -4027,58 +4155,48 @@ describe("a replay that would SHRINK a stored release's provenance is refused (C
         ["equal", equalSized],
         ["larger", larger],
       ] as const) {
-        const refused = await replay(key, {
+        const answer = await replay(key, {
           commit: REBUILT_COMMIT,
           releasedAt: SHIP_DATE,
           crs: offer,
         });
 
-        expect(refused.ok, `${arm}-sized offer was accepted`).toBe(false);
-        expect(refused.status).toBeGreaterThanOrEqual(400);
-        expect(refused.error).toContain(VERSION);
-        // NAMED, not counted: a refusal that only said "smaller" would have
-        // nothing to say here, because this offer is not smaller.
-        const unnamed = LOST_RELEASE_CRS.filter((cr) => !refused.error.includes(cr));
-        expect(unnamed, `${arm}-sized offer: dropped ids missing from the refusal`).toEqual([]);
-        expect([...(refused.shrink?.removed ?? [])].sort()).toEqual([...LOST_RELEASE_CRS].sort());
-        // `after` is genuinely NOT smaller than `before`, so the report's own
-        // numbers prove the refusal was not a size comparison in disguise.
-        expect(refused.shrink?.before).toBe(STORED_RELEASE_CRS.length);
-        expect(refused.shrink?.after).toBeGreaterThanOrEqual(refused.shrink!.before!);
+        // NAMED by membership: an offer that is not smaller still lacks the
+        // nine, and the call's new ids are named on the other side.
+        expectCrossChecked(
+          answer,
+          offer.filter((cr) => !STORED_RELEASE_CRS.includes(cr)),
+          LOST_RELEASE_CRS,
+        );
 
-        // Nothing was written: no second row under the label, same bytes.
+        // The held record is byte-identical after each arm.
         const after = await stored(key);
-        expect(after.mine.length, `${arm}-sized offer inserted a row`).toBe(1);
-        expect(after.rows.length).toBe(1);
-        expect(asBytes(after.mine[0])).toBe(before);
+        expect(asBytes(heldRow(after.mine)), `${arm}-sized offer rewrote the held record`).toBe(before);
       }
     },
   );
 
   test(
-    "an EMPTY replay derivation never overwrites a stored set — the extreme shrink is refused " +
-      "like every other, and no empty-crs row is inserted beside the record",
+    "an EMPTY replay derivation never overwrites a stored set: it is recorded, warns naming " +
+      "every stored id as only on the board, and the held record is byte-identical",
     async () => {
       boot();
       const key = await createProject("replay-empty-set-refused");
       const before = await plantHeldRelease(key, STORED_RELEASE_CRS);
 
-      const refused = await replay(key, {
+      const wrote = await replay(key, {
         commit: REBUILT_COMMIT,
         releasedAt: SHIP_DATE,
         crs: [],
       });
 
-      expect(refused.ok).toBe(false);
-      expect(refused.status).toBeGreaterThanOrEqual(400);
-      expect(refused.error).toContain(VERSION);
-      expect(refused.shrink?.after).toBe(0);
-      expect([...(refused.shrink?.removed ?? [])].sort()).toEqual([...STORED_RELEASE_CRS].sort());
+      expect(wrote.status).toBe(201);
+      expectCrossChecked(wrote, [], STORED_RELEASE_CRS);
 
       const after = await stored(key);
-      expect(after.rows.length).toBe(1);
-      expect(asBytes(after.mine[0])).toBe(before);
-      expect(after.mine[0]!.crs!.length).toBe(STORED_RELEASE_CRS.length);
+      expect(after.mine.length).toBe(2);
+      expect(asBytes(heldRow(after.mine))).toBe(before);
+      for (const row of after.mine) expect(row.crs!.length).toBe(STORED_RELEASE_CRS.length);
     },
   );
 
@@ -4106,7 +4224,7 @@ describe("a replay that would SHRINK a stored release's provenance is refused (C
   );
 });
 
-describe("the ceremony refuses a lossy replay and tallies it as written-nothing (CR-CRU-129 §S4)", () => {
+describe("the ceremony's replay is never refused for offering fewer CRs, and its unplaceable tally still tells its classes apart", () => {
   let handle: ServerHandle | undefined;
   const dbDirs: string[] = [];
   const repos: string[] = [];
@@ -4151,7 +4269,13 @@ describe("the ceremony refuses a lossy replay and tallies it as written-nothing 
 
     handle!.store.replaceQueue(
       key,
-      queued.map((cr) => ({ cr, title: `${cr} work`, wave: "1", dependsOn: [] })),
+      queued.map((cr) => ({
+        cr,
+        title: `${cr} work`,
+        wave: "1",
+        dependsOn: [],
+        ...declaredRelease(ANCESTRY_SHIPPED, cr),
+      })),
     );
     expect([...(await queuedCrs(base, key))].sort()).toEqual([...queued].sort());
 
@@ -4162,7 +4286,8 @@ describe("the ceremony refuses a lossy replay and tallies it as written-nothing 
     return key;
   }
 
-  /** A release record planted at the server's own production entry. */
+  /** A release record planted at the server's own production entry, storing
+   *  `crs` as a pre-board backfill's record did — no post stores a list now. */
   async function plantRelease(
     base: string,
     key: string,
@@ -4177,9 +4302,9 @@ describe("the ceremony refuses a lossy replay and tallies it as written-nothing 
       label: version,
       commit,
       releasedAt: ANCESTRY_RELEASED_AT[version]!,
-      crs,
     });
     expect(planted.status).toBe(201);
+    storeLegacyList(handle!.store, key, version, crs);
   }
 
   /** A `cr-merged` record — the OTHER landing source, written the way
@@ -4209,8 +4334,8 @@ describe("the ceremony refuses a lossy replay and tallies it as written-nothing 
   const countToken = (n: number): RegExp => new RegExp(String.raw`\b${n}\b`);
 
   test(
-    "the real ceremony REFUSES the release whose replay would shrink it, names it and every " +
-      "missing id, tallies it as refused rather than recorded, and leaves the record byte-identical",
+    "the real ceremony's replay offering fewer CRs than the record stores is not refused: it " +
+      "is tallied as recorded, and the record — still listing every stored CR — is byte-identical",
     async () => {
       const { repo, mergeShas } = buildAncestryRepo(true);
       repos.push(repo);
@@ -4243,22 +4368,12 @@ describe("the ceremony refuses a lossy replay and tallies it as written-nothing 
       // THE ORDINARY REPLAY — no repair flag, the command that ran.
       const replayed = await runBackfill(repo, base);
       expect(replayed.output).not.toMatch(/unknown flag/);
-      // NON-FATAL: a refusal is per-release, so the ceremony finishes.
       expect(replayed.exitCode).toBe(0);
 
-      // LOUD — and naming both the release and what it would have dropped.
-      const said = refusalLines(replayed.output).join("\n");
-      expect(said.length).toBeGreaterThan(0);
-      expect(said).toContain("0.1.0");
-      const unnamed = EVICTED_EVIDENCE_CRS.filter((cr) => !replayed.output.includes(cr));
-      expect(unnamed).toEqual([]);
-
-      // TALLIED AS WRITTEN-NOTHING, never as recorded: the other two tags did
-      // record, so the tally is 2 of 3 and this one is named as refused.
-      expect(replayed.output).toContain("2/3 recorded");
-      expect(replayed.output).not.toContain("3/3 recorded");
-      const tally = linesOf(replayed.output).filter((l) => /REFUSED/.test(l));
-      expect(tally.join("\n")).toContain("0.1.0");
+      // NOT REFUSED: no refusal line, and every tag tallied as recorded.
+      expect(refusalLines(replayed.output)).toEqual([]);
+      expect(linesOf(replayed.output).filter((l) => /REFUSED/.test(l))).toEqual([]);
+      expect(replayed.output).toContain("3/3 recorded");
 
       // WROTE NOTHING — byte for byte, and still one row for the label.
       const after = await listReleases(base, key);
