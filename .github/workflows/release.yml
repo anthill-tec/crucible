@@ -558,6 +558,17 @@ jobs:
           done
       - name: E2E suite
         run: bun run test:e2e
+      # Playwright keeps a failed scenario's trace (`trace: "retain-on-failure"`)
+      # under test-results/. A failed run uploads it, so a flake that clears on
+      # a re-run (webkit-iphone's) can be read in `npx playwright show-trace`.
+      - name: Keep the failed scenarios' traces
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: e2e-traces-${{ github.run_attempt }}
+          path: test-results/
+          retention-days: 14
+          if-no-files-found: warn
 
   # CR-CRU-062 §S5 — pack the SERVER artifact on every event, so a packaging
   # break on the npm side surfaces on push exactly as the Python `build` job
