@@ -183,6 +183,7 @@ TRIPWIRE_MODULE_PATH = CLIENTS_DIR / "_crucible_tripwire.py"
 _SCRATCH_FLEET = (AXI_MODULE_PATH, RUN_MODULE_PATH, RELEASE_MODULE_PATH,
                   PROJECT_MODULE_PATH, LINT_MODULE_PATH, BOARD_MODULE_PATH,
                   CLIENTS_DIR / "_crucible_scope.py",
+                  CLIENTS_DIR / "_crucible_gate.py",
                   HERMETIC_MODULE_PATH, TRIPWIRE_MODULE_PATH,
                   BUN_CLIENT_PATH,
                   TOON_MODULE_PATH,
