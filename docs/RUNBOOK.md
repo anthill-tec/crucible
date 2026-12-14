@@ -393,6 +393,7 @@ A superseded or void CR assigned to `R` is never counted as shipped.
 
 **`GET /api/v2/projects/<key>/releases`.** Each delivered record carries:
 
+- `id`: the record's event id, the one `release-remove --id` names;
 - `crs`: the derived list, always present, possibly `[]`. Every record of one
   label carries the same list;
 - `superseded` and `void`: the assigned CRs with that status, each absent when
@@ -449,6 +450,52 @@ The refusal lists the commits the label holds in `heldCommits`. The client
 reports it as a refused repair (warning `repair-unmatched`, exit status 3), and
 the release ceremony counts it as "REFUSED (nothing written)". Re-run naming one
 of the held commits.
+
+## Removing a stray release record
+
+A label can gain a record it should never have had, such as a second `1.0.0`
+record left by a mistaken call. A repair does not help here, because the record
+is wrong as a whole. Remove it with `release-remove`, and only that record:
+
+1. `release-remove --label <label> --agent <id>` lists the label's records, each
+   with its `id`, `commit`, `releasedAt`, `packages` and `timestamp`, and
+   removes nothing. Find the stray record by its commit and ship date.
+2. Present the removal to the user. The record is gone for good: it leaves
+   every read, and nothing can bring it back.
+3. With the user's approval, run `release-remove --label <label> --id <id>
+   --user-approved --agent <id>`. The envelope's `removed` names the record that
+   was removed.
+
+The removal is gated exactly as run deletion is, and both gates must be open:
+
+- **The project's `allowRunDeletion` toggle.** It is off by default, and only a
+  human turns it on, in the project manager's edit form. With it off the board
+  refuses with HTTP 403, and an agent never turns it on itself.
+- **`--user-approved`.** It states that the user approved this one removal.
+  Without it the board refuses with HTTP 409. Never add it on your own
+  initiative, and never to retry a refusal.
+
+The client refuses an `--id` that is not one of the label's records before
+anything is sent, and lists the label's ids in `help`. Use the verb for a wrong
+record, never to rewrite a release that really shipped: correct a real
+release's ship date or packages with `--repair-provenance` instead.
+
+**`DELETE /api/v2/projects/<key>/releases/<id>`.** The route behind the verb.
+Its body is `{userApproved: true, agentId}`. The checks run in this order, and
+nothing is removed unless every one passes:
+
+1. an unknown project is refused as on every other project route;
+2. a project whose `allowRunDeletion` is not true answers 403, with the
+   run-deletion help;
+3. a body without `userApproved: true` answers 409, with the approval help;
+4. an `<id>` that is not one of the project's release records (a delivered
+   release or a proposal) answers 404, `no release record <id> in project
+   <key>`. A run, a gate, another milestone type and another project's release
+   are all refused this way.
+
+On success it answers `{ok: true, removed: {id, version, commit, releasedAt,
+packages, timestamp}}`, each field as `GET …/releases` gives it, and a field the
+record lacks is absent.
 
 ## Agent liveness and cycle bindings
 
