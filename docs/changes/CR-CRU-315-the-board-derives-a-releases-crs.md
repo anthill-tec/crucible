@@ -75,6 +75,14 @@ it.
     `milestone: warning — <detail>`, and exits 0. *Amended before cycle 1200:* the client's relay of the lossy-replay
     refusal (`refuse_replay`, `replay_refusal_detail`) is removed with the board's refusal, which it can no longer
     receive.
+  - *Amended during FIX (cycle 1202, VERIFY 1201's picks):*
+    - **The client's repair guard** counts only what a repair writes. A repair carrying neither `--released-at` nor a
+      non-empty `--packages` is refused before the wire, as having nothing to write. `--crs`, empty or not, never
+      blocks a repair and never makes one postable.
+    - **The cross-check sends what the caller gave.** The client posts `--crs` as given, de-duplicated, without
+      intersecting it with the queue. An id the board does not hold then shows in `onlyInCall`.
+    - **The milestone envelope** names the call's list `crsChecked`, not `crs`.
+    - **The cut-release hint** names the stored list it fires on: `… a shipped release's recorded list names it`.
   - **The board's own help** (`src/hints.ts`): the milestone hints say `crs` is an optional cross-check that is never
     stored. The cut-release refusal's hint names the release's derived list (`GET …/releases` `crs`), not "its
     crs".
