@@ -76,6 +76,7 @@ import type { Database } from "bun:sqlite";
 import { startServer, type ServerHandle } from "../../src/server.ts";
 import { SCHEMA_VERSION } from "../../src/store.ts";
 import { declareClientBoard } from "../helpers/client-board.ts";
+import { storeLegacyList } from "../helpers/legacy-release-list.ts";
 
 const REPO_ROOT = join(import.meta.dir, "../..");
 const RELEASE_SH = join(REPO_ROOT, "scripts", "release.sh");
@@ -311,20 +312,19 @@ function declaredRelease(
 }
 
 /**
- * Make the shipped `label` record a pre-board backfill that STORES `crs` — the
- * only way such a record exists now that no release post stores a list. The
- * list is set on the record's stored payload, the field the store reads it
- * back from.
+ * The id of the one release record `label` holds in project `key`: the record
+ * a fixture makes a pre-board backfill that STORES `crs`, the only way such a
+ * record exists now that no release post stores a list.
  */
-function storeLegacyList(store: unknown, key: string, label: string, crs: readonly string[]): void {
+function releaseRecordId(store: unknown, key: string, label: string): string {
   const db = (store as { db: Database }).db;
-  const written = db
-    .query(
-      `UPDATE milestones SET payload = json_set(payload, '$.crs', json(?))
-        WHERE project_key = ? AND type = 'release' AND label = ?`,
+  const rows = db
+    .query<{ id: string }, [string, string]>(
+      `SELECT id FROM milestones WHERE project_key = ? AND type = 'release' AND label = ?`,
     )
-    .run(JSON.stringify(crs), key, label);
-  expect(written.changes).toBe(1);
+    .all(key, label);
+  expect(rows).toHaveLength(1);
+  return rows[0]!.id;
 }
 
 /** A release post's own answer carries no `crs-differ` warning and no
@@ -2353,7 +2353,7 @@ describe("an EMPTY derivation never overwrites a stored provenance set (CR-CRU-0
       expect(planted.status).toBe(201);
       // The 58 are a pre-board backfill's stored list: none has a plan, so
       // every one is listed through it.
-      storeLegacyList(handle!.store, key, "0.1.0", LIVE_010_CRS);
+      storeLegacyList(handle!.store, releaseRecordId(handle!.store, key, "0.1.0"), LIVE_010_CRS);
 
       // PRE-STATE 1 — the stored set really is non-empty, and it is the live
       // shape: 58 ids, exactly those. Without this the "58 after" below could
@@ -2418,7 +2418,7 @@ describe("an EMPTY derivation never overwrites a stored provenance set (CR-CRU-0
           })
         ).status,
       ).toBe(201);
-      storeLegacyList(handle!.store, key, "0.1.0", stale);
+      storeLegacyList(handle!.store, releaseRecordId(handle!.store, key, "0.1.0"), stale);
 
       // PRE-STATE — both fields are stored, and the date is a specific value.
       const before = byVersion(await listReleases(base, key));
@@ -2461,7 +2461,7 @@ describe("an EMPTY derivation never overwrites a stored provenance set (CR-CRU-0
           })
         ).status,
       ).toBe(201);
-      storeLegacyList(handle!.store, key, "0.1.0", LIVE_010_CRS);
+      storeLegacyList(handle!.store, releaseRecordId(handle!.store, key, "0.1.0"), LIVE_010_CRS);
 
       // PRE-STATE — a stored, non-empty set AND a stored date that DIFFERS
       // from the one the repair will carry, so "written" below is a claim
@@ -2514,7 +2514,7 @@ describe("an EMPTY derivation never overwrites a stored provenance set (CR-CRU-0
           })
         ).status,
       ).toBe(201);
-      storeLegacyList(handle!.store, key, "0.1.0", stale);
+      storeLegacyList(handle!.store, releaseRecordId(handle!.store, key, "0.1.0"), stale);
 
       const before = byVersion(await listReleases(base, key));
       expect(sortedCrs(before.get("0.1.0")!.crs)).toEqual([...stale].sort());
@@ -2709,7 +2709,7 @@ describe("a repair that cannot compute REFUSES loudly and never shrinks in silen
     });
     expect(planted.status).toBe(201);
     // The 58 are the record's stored list, as a pre-board backfill wrote it.
-    storeLegacyList(handle!.store, key, "0.1.0", LIVE_010_CRS);
+    storeLegacyList(handle!.store, releaseRecordId(handle!.store, key, "0.1.0"), LIVE_010_CRS);
 
     return { repo, base, key };
   }
@@ -2810,7 +2810,7 @@ describe("a repair that cannot compute REFUSES loudly and never shrinks in silen
         releasedAt: ANCESTRY_RELEASED_AT["0.1.0"]!,
       });
       expect(planted.status).toBe(201);
-      storeLegacyList(handle!.store, key, "0.1.0", overstated);
+      storeLegacyList(handle!.store, releaseRecordId(handle!.store, key, "0.1.0"), overstated);
 
       // PRE-STATE — five stored, and the two extras genuinely have no landing
       // record, so the shrink about to happen is a CORRECTION and not a loss.
@@ -3552,7 +3552,7 @@ describe("a release records the PACKAGES it delivered, on the wire (CR-CRU-084 �
         ).status,
       ).toBe(201);
       // The 58 are the record's stored list, as a pre-board backfill wrote it.
-      storeLegacyList(handle!.store, key, "0.1.0", LIVE_010_CRS);
+      storeLegacyList(handle!.store, releaseRecordId(handle!.store, key, "0.1.0"), LIVE_010_CRS);
 
       const before = byVersion(await listReleases(base, key)).get("0.1.0")!;
       expect(before.crs!.length).toBe(58);
@@ -4005,7 +4005,7 @@ describe("a replay offering fewer CRs than a release record stores is cross-chec
     expect(planted.status).toBe(201);
     // The record a pre-board backfill wrote: its CRs have no plan, so the
     // release lists them through the stored list alone.
-    storeLegacyList(handle!.store, key, VERSION, crs);
+    storeLegacyList(handle!.store, releaseRecordId(handle!.store, key, VERSION), crs);
     const { mine } = await stored(key);
     expect(mine.length).toBe(1);
     expect(sortedCrs(mine[0]!.crs)).toEqual([...crs].sort());
@@ -4324,7 +4324,7 @@ describe("the ceremony's replay is never refused for offering fewer CRs, and its
       releasedAt: ANCESTRY_RELEASED_AT[version]!,
     });
     expect(planted.status).toBe(201);
-    storeLegacyList(handle!.store, key, version, crs);
+    storeLegacyList(handle!.store, releaseRecordId(handle!.store, key, version), crs);
   }
 
   /** A `cr-merged` record — the OTHER landing source, written the way

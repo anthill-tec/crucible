@@ -31,6 +31,7 @@ import type { Database } from "bun:sqlite";
 import type { BoardHandle } from "../../src/server.ts";
 import type { Store } from "../../src/store.ts";
 import { bootInProcess, postJson, send } from "../helpers/run-stream-harness.ts";
+import { storeLegacyList } from "../helpers/legacy-release-list.ts";
 
 const AGENT = "release-orchestrator";
 
@@ -174,11 +175,6 @@ async function shipBare(h: BoardHandle, key: string, label: string, commit: stri
   const res = await ship(h, key, { label, commit, releasedAt });
   expect(res.status).toBe(201);
   return String(res.body.event);
-}
-
-/** Make the shipped record `id` a pre-board backfill that stores `crs`. */
-function storeList(h: BoardHandle, id: string, crs: string[]): void {
-  db(h).query(`UPDATE milestones SET payload = json_set(payload, '$.crs', json(?)) WHERE id = ?`).run(JSON.stringify(crs), id);
 }
 
 /** The `crs` a record's stored payload holds, or null when it holds none. */
@@ -428,7 +424,7 @@ describe("a release record that already stores crs reads through the derived lis
     closePlan(h.store, key, "C-2", "c2c2c2c2");
     closePlan(h.store, key, "C-3", "c3c3c3c3");
     const id = await shipBare(h, key, "2.0.0", "f00d3000", SHIPPED_AT);
-    storeList(h, id, STORED);
+    storeLegacyList(h.store, id, STORED);
     return { key, id };
   }
 
@@ -457,7 +453,7 @@ describe("a release record that already stores crs reads through the derived lis
     queue(h.store, key, [{ cr: "M-1", wave: "1", seq: 1, release: "2.1.0" }]);
     closePlan(h.store, key, "M-1", "d1d1d1d1");
     const id = await shipBare(h, key, "2.1.0", "f00d3100", SHIPPED_AT);
-    storeList(h, id, ["P-1", "M-1"]);
+    storeLegacyList(h.store, id, ["P-1", "M-1"]);
 
     const rel = await releaseOf(h, key, "2.1.0");
 
@@ -476,7 +472,7 @@ describe("a release record that already stores crs reads through the derived lis
     closePlan(h.store, key, "D-2", "e2e2e2e2");
     const first = await shipBare(h, key, "2.2.0", "f00d3201", SHIPPED_AT);
     await shipBare(h, key, "2.2.0", "f00d3202", SHIPPED_AT + 60);
-    storeList(h, first, ["D-2", "Q-1", "D-1"]);
+    storeLegacyList(h.store, first, ["D-2", "Q-1", "D-1"]);
 
     const held = (await releases(h, key)).filter((r) => r.version === "2.2.0");
 
@@ -511,7 +507,7 @@ describe("a release record that already stores crs reads through the derived lis
     closePlan(h.store, key, "K-1", "cdcdcdcd");
     openPlan(h.store, key, "K-2");
     const older = await shipBare(h, key, "0.9.0", "f00d0901", SHIPPED_AT - 86_400);
-    storeList(h, older, ["K-2"]);
+    storeLegacyList(h.store, older, ["K-2"]);
     await shipBare(h, key, "1.0.0", "f00d1001", SHIPPED_AT);
 
     const row = await historyRow(h, key, "1.0.0");
@@ -654,7 +650,7 @@ describe("a release POST whose crs is smaller than a record's stored list is not
   async function world(h: BoardHandle, name: string): Promise<{ key: string; id: string }> {
     const key = await project(h, name);
     const id = await shipBare(h, key, "4.0.0", "f00d5000", SHIPPED_AT);
-    storeList(h, id, ["L-1", "L-2", "L-3"]);
+    storeLegacyList(h.store, id, ["L-1", "L-2", "L-3"]);
     return { key, id };
   }
 
@@ -711,7 +707,7 @@ describe("a provenance repair corrects releasedAt and packages, and writes no cr
   test("a matched repair carrying crs leaves a stored list unchanged, corrects releasedAt and packages, and cross-checks the crs", async () => {
     const h = board();
     const { key, id } = await world(h, "repair-stored-list");
-    storeList(h, id, ["L-9"]);
+    storeLegacyList(h.store, id, ["L-9"]);
 
     const res = await ship(h, key, {
       label: "5.0.0",

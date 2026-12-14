@@ -55,11 +55,11 @@ import { describe, test, expect, afterEach } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Database } from "bun:sqlite";
 import type { BoardHandle } from "../../src/server.ts";
 import type { Store } from "../../src/store.ts";
 import type { SuiteNode } from "../../src/types.ts";
 import { bootInProcess, send } from "../helpers/run-stream-harness.ts";
+import { storeLegacyList } from "../helpers/legacy-release-list.ts";
 
 type AnyBody = Record<string, unknown>;
 
@@ -201,15 +201,6 @@ describe("CR-CRU-129 §S1 — structural records survive a retention sweep that 
     }
     const closed = store.closePlan(key, filed.planId, { commit });
     if ("error" in closed) throw new Error(`close refused for ${cr}: ${closed.error}`);
-  }
-
-  /** Make the release record `id` a pre-board backfill that STORES `crs`: no
-   *  post stores a list any more, so it is set on the record's stored payload. */
-  function storeLegacyList(id: string, crs: readonly string[]): void {
-    const written = (handle!.store as unknown as { db: Database }).db
-      .query(`UPDATE milestones SET payload = json_set(payload, '$.crs', json(?)) WHERE id = ?`)
-      .run(JSON.stringify(crs), id);
-    expect(written.changes).toBe(1);
   }
 
   async function milestone(key: string, body: AnyBody): Promise<string> {
@@ -517,7 +508,7 @@ describe("CR-CRU-129 §S1 — structural records survive a retention sweep that 
           commit: `commit-${label}`,
           releasedAt: 1_780_000_000 + labels.indexOf(label) * 86_400,
         });
-        storeLegacyList(id, shipped[label]!);
+        storeLegacyList(handle!.store, id, shipped[label]!);
       }
       for (const cr of merged) {
         await milestone(key, { type: "cr-merged", label: cr, commit: `merge-${cr}` });

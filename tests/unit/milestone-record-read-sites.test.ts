@@ -34,6 +34,7 @@ import { describe, test, expect } from "bun:test";
 import { Database } from "bun:sqlite";
 import { Store } from "../../src/store.ts";
 import type { Plan, QueueEntry, RunEvent } from "../../src/types.ts";
+import { storeLegacyList } from "../helpers/legacy-release-list.ts";
 
 const AGENT = "cr129-c2-sites";
 
@@ -55,18 +56,6 @@ function recordsLeftInTheBuffer(store: Store, key: string): number {
         WHERE project_key = ? AND kind IN ('milestone', 'gate')`,
     )
     .get(key)!.n;
-}
-
-/**
- * Make the release record `id` a pre-board backfill that STORES `crs`. No ship
- * call stores a list any more, so the list is set on the record's stored
- * payload — the field the record table's reads take it from.
- */
-function storeLegacyList(store: Store, id: string, crs: readonly string[]): void {
-  const written = (store as unknown as { db: Database }).db
-    .query(`UPDATE milestones SET payload = json_set(payload, '$.crs', json(?)) WHERE id = ?`)
-    .run(JSON.stringify(crs), id);
-  expect(written.changes).toBe(1);
 }
 
 function planned<T extends object>(result: T): Exclude<T, { error: string }> {
