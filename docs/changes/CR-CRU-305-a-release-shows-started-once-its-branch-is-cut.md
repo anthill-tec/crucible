@@ -41,10 +41,50 @@ start` posts nothing, and no client verb records it.
 - **AC3:** starting an unproposed or shipped release is refused, and nothing is stored.
 - **AC4:** starting the same release twice stores one start.
 
-## Open for the gap analysis
+## Rulings and contracts (gap analysis, 2026-12-15)
 
-- The surface: a new verb (e.g. `release-start --label X`) or a new milestone type.
-- Whether `release.sh` gains a `start` subcommand or the orchestrator calls the verb after `git flow release start`.
+- **The surface (the user's ruling):** a client verb, `release-start`, whose start is written on the release's own
+  record. There is no new milestone type, which keeps CR-CRU-130's one record per release.
+- **The driver (the user's ruling):** `scripts/release.sh start X.Y.Z` runs `git flow release start` and then records
+  the start.
+- **§S5, the contracts.** They are traced to `Store.recordReleaseProposal` and `listReleaseProposals`, to
+  `RELEASE_IS_A_PLAN` (`src/store.ts`), to the `release-proposals` routes (`src/v2.ts` ~L6399), to
+  `HistoryReleaseWorkflow` and `RoadmapGate` (`public/app.js`), and to `release.sh`'s subcommand switch.
+  - **The record:** the release's live proposal record gains two payload fields:
+    - `startedAt`, in epoch seconds, set by the board when the start arrives;
+    - `startCommit`, the commit given.
+
+    The field is deliberately not `commit`: `RELEASE_IS_A_PLAN` reads `commit` as evidence of a ship, so a started
+    release stays a proposal. A re-proposal (a new target) carries both fields forward onto the record it writes. The
+    ship, which updates the same record, keeps them.
+  - **The route:** `POST /api/v2/projects/<key>/release-proposals/<label>/start`, with the body `{agentId, commit}`.
+    - **The first start** answers 200 `{ok: true, changed: true, release: {label, startedAt, startCommit}}`.
+    - **A repeat start**, with any commit, answers 200 `changed: false` with the existing start, and stores nothing.
+    - **A label with a delivered record** answers 409 with `error` `release <label> has shipped; a shipped release
+      does not start`.
+    - **A label with no live proposal** answers 404 with `error` `release <label> is not proposed; release-propose it
+      first`, and `help` `["release-propose --label <label> --target <YYYY-MM-DD>"]`.
+    - Nothing is stored on a refusal. The shipped check runs first.
+  - **The reads:**
+    - `GET …/release-proposals` and `GET …/history` (each release row) carry `startedAt` and `startCommit` when set.
+      They are absent otherwise.
+  - **The UI:**
+    - **History:** a release row with `startedAt` and nothing filed reads `release workflow · started <MM-DD>` in
+      the `history-release-workflow` element, with the day the board's `formatReleaseDate` gives. It never reads "not
+      started". A row with runs reads as today.
+    - **The roadmap:** a proposed release's gate (`roadmap-gate`) with `startedAt` carries `data-started="<YYYY-MM-DD>"`
+      and a `roadmap-gate-started` span reading `started <MM-DD>`.
+    - A release never started reads as today in both.
+  - **The client verb:** `release-start --label <X> [--commit <sha>] --agent <id>`, on every client.
+    - `--commit` defaults to the project's `git rev-parse HEAD`.
+    - On success it answers the board's `release` and exits 0.
+    - A refusal is relayed `ok: false`, with the board's `error` and `help`, and exits 1.
+  - **The driver:** `release.sh start X.Y.Z`:
+    1. runs `git flow release start X.Y.Z`;
+    2. records the start through the client, with `--commit` set to the new branch's HEAD.
+
+    If git flow fails, nothing is recorded and the driver exits non-zero. If the record is refused, the branch stays
+    and the driver prints the refusal and exits non-zero. RELEASING.md's "Cutting a release" uses `release.sh start`.
 
 ## Non-goals
 
@@ -52,4 +92,5 @@ start` posts nothing, and no client verb records it.
 
 ## Estimated size
 
-3 points.
+5 points (re-scored at gap analysis from 3: a route, two reads, two UI surfaces, a verb on every client, and the
+driver).
