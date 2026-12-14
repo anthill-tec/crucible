@@ -181,7 +181,7 @@ def cmd_release_remove(args, project_dir, ops):
         emit(RELEASE_REMOVE_VERB, True,
              {"label": label, "count": len(records), "records": records,
               "help": steps},
-             ops.context(project_dir), [],
+             ops.context(project_dir, agent_id=agent_id), [],
              f"{RELEASE_REMOVE_VERB}: ok=True label={label} count={len(records)}")
         return 0
     if record_id not in ids:
@@ -201,7 +201,7 @@ def cmd_release_remove(args, project_dir, ops):
     emit(RELEASE_REMOVE_VERB, True,
          {"label": label, "removed": resp.get("removed"),
           "help": [f"{RELEASE_REMOVE_VERB} --label {label} --agent <agentId>"]},
-         ops.context(project_dir), [],
+         ops.context(project_dir, agent_id=agent_id), [],
          f"{RELEASE_REMOVE_VERB}: ok=True label={label} removed={record_id}")
     return 0
 
