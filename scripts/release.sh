@@ -139,9 +139,13 @@ Options:
                     CURRENT ancestry, instead of replaying the record the
                     server holds. Opt-in and non-default, because CR-CRU-080
                     §S3 made release records immutable: version, commit and the
-                    row itself are never touched, and a repair changes nothing
+                    row itself are never touched when the tag's commit matches
+                    the record a repair corrects, and a repair changes nothing
                     when the stored provenance is already correct
                     (CR-CRU-081 §S3).
+                    A tag whose commit matches no release the board holds for
+                    that version is REFUSED (nothing written); record it first
+                    without the flag.
   --dry-run         Print the commands that would run without executing them.
                     Preflight guards still run and still refuse.
   --verbose         Print debug output.
