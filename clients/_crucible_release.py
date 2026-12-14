@@ -177,7 +177,7 @@ def cmd_release_remove(args, project_dir, ops):
     record_id = getattr(args, "id", None)
     if record_id is None:
         steps = [_removal_command(label, i) for i in ids] or [
-            _removal_command(label, "<id>"), RELEASE_REMOVE_NO_RECORD_HELP]
+            RELEASE_REMOVE_NO_RECORD_HELP]
         emit(RELEASE_REMOVE_VERB, True,
              {"label": label, "count": len(records), "records": records,
               "help": steps},
