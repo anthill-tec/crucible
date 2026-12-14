@@ -6405,8 +6405,9 @@ def add_roadmap_verbs(sub, funcs, *, parents=(), add_args=()):
     rp = sub.add_parser(
         "release-propose", parents=list(parents),
         help="Record or REVISE a proposed release → POST …/release-proposals "
-             "(§S1/§S3). ORCHESTRATOR only. The board derives the "
-             "release's CRs: those cr-plan assigns to it that merge.")
+             "(§S1/§S3). ORCHESTRATOR only."
+             " The board derives the release's CRs: those cr-plan "
+             "assigns to it that merge.")
     rp.add_argument("--label", required=True,
                     help="The version this release proposes to ship, e.g. 0.4.0.")
     rp.add_argument("--target", required=True,
