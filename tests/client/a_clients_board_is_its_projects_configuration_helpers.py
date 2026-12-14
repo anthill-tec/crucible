@@ -182,6 +182,7 @@ def _scratch_fleet(root):
     for name in ("_crucible_axi.py", "_crucible_run.py", "_crucible_release.py",
                  "_crucible_project.py", "_crucible_lint.py",
                  "_crucible_board.py", "_crucible_scope.py",
+                 "_crucible_gate.py",
                  "_crucible_hermetic.py",
                  "_crucible_tripwire.py", "toon.py", CONFIG_NAME):
         shutil.copyfile(CLIENTS_DIR / name, clients / name)

@@ -1,6 +1,6 @@
 # CR-CRU-308 — the shared client module is back under its size ceiling
 
-**Status:** FILED 2026-12-11 · on the user's ruling (2026-12-11, wave 11 of 1.0.0)
+**Status:** COMPLETED 2026-12-15 · filed 2026-12-11 · on the user's ruling (2026-12-11, wave 11 of 1.0.0)
 **Type:** refactor
 **Priority:** normal
 **Depends on:** none
@@ -67,3 +67,19 @@ helpers.
 ## Estimated size
 
 5 points.
+
+## Close-out (2026-12-15)
+
+Plan 319.
+
+- **Gap analysis:** the contracts were locked in §S4 (`7a0c214c`). The analysis missed the three test fixtures that
+  copy the sibling modules from hand-written lists; GREEN found them.
+- **Cycle 1206, RED/GREEN:**
+  - RED found AC2 already proven by `test_the_hermetic_modules_ship_with_the_fleet.py`, and showed that it fails when
+    a sibling is missing. No new test.
+  - GREEN and GREEN2 (`c1f5d3bc..b50504f1`): the gate composition moved to `clients/_crucible_gate.py` (814 lines).
+    `_crucible_axi.py` went from 9,399 to 8,631 lines. The three scratch-fleet lists gained the new module.
+- **Cycle 1207, VERIFY:** APPROVE, with two notes.
+- **Cycle 1208, FIX:** N1, a whitespace re-alignment (`c3d5003b`).
+- **The full pre-merge gate** passed 17,103/0 in 32m39s, the first over the 8 client-integration area suites.
+
