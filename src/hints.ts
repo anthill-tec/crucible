@@ -546,7 +546,7 @@ export const roadmapHints = {
   ],
   /** §S3/AC14 — a lifecycle verb aimed at a cr a cut release already shipped. */
   shippedCr: (cr: string, label: string): string[] => [
-    `GET /api/v2/projects/<key>/releases — ${cr} is in ${label}'s derived crs, and a cut release is settled fact`,
+    `GET /api/v2/projects/<key>/releases — ${cr} is settled fact in ${label}: a shipped release's recorded list names it`,
     `record the successor's own intent instead: cr-plan --cr <new> --release <v> --wave <n> --title <brief>`,
   ],
   /** §S3 — supersede/void aimed at a cr that was never registered. */
