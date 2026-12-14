@@ -48,11 +48,39 @@ The orchestrator confirmed on 0.5.0 (2026-12-11) that no client verb or flag ans
   `full` with reason `unmapped`, naming the path.
 - **AC4:** every refusal a `--scope` gate makes before running is made here too.
 
-## Open for the gap analysis
+## Rulings and contracts (gap analysis, 2026-12-14)
 
-- The surface: a new verb (e.g. `scope`) or a flag on `pre-merge-gate` (e.g. `--scope --dry-run`).
-- Whether the suite-runs-whole check (which lists tests with the stack's own tool, e.g. `nextest list`) is in or out
-  of "runs nothing".
+- **The surface (the user's ruling):** a new verb, `scope`, on every client.
+- **"Runs nothing" (the user's ruling):** reading the dependency graph (`cargo metadata`, `go list`, the maven
+  reactor) and the stack's own test listing count as reading, not running. No test executes, and nothing is filed.
+- **§S5, the contracts** (locked at gap analysis; traced to `clients/_crucible_scope.py` `resolve_gate_scope`,
+  `_scope_statement`, `gate_scope_ran_whole`, and each client's `refuse_unrunnable_scoped_gate` call):
+  - **The verb:** `<stack>-crucible.py scope [--project-dir DIR]`. It takes no `--agent`, needs no cycle and sends no
+    request to the board.
+    - It answers through the same `_scope_statement` path a `--scope` gate takes, with the same `declared`, `graph`,
+      `stack` and `upstream` the client's `pre-merge-gate` passes.
+    - The shared code lives in a sibling module (`_crucible_scope.py` or `_crucible_gate.py`), not in
+      `_crucible_axi.py`. Each client only registers the verb and hands over its gate's arguments.
+  - **The envelope:** verb `scope`, `ok: true`, exit 0. It carries `scopeSelection` with exactly the fields the
+    gate's `scopeSelection` carries for that change: `scope`, `reason`, `base`, `changedPaths`, `suites`, `full`,
+    `unmapped`, and `units`, `upstream` and `ranWhole` where the stack states them. Its `help` names
+    `pre-merge-gate --scope`, to run the selection.
+  - **`ranWhole`** is decided by the same listing the gate uses:
+    - go: the `go list` check in `_narrowed_gate_plan`;
+    - rust: the `cargo nextest list` check;
+    - each check is factored so the gate and `scope` call one function.
+
+    Maven decides it only by running the narrowed suite (`_NarrowedSelectionEmpty`), so maven's `scope` states no
+    `ranWhole`. For every narrowed suite it adds one warning, `{code: "ran-whole-undecided", detail}`, where
+    `detail` names the suite and says that maven decides whether a narrowed suite runs whole only by running it. A
+    map-only stack (bun, python, arduino, eda) has no `units` and no `ranWhole`.
+  - **The refusals:** every refusal `resolve_gate_scope` makes for an asked `--scope` (no table and no graph, an
+    invalid table, a map naming a suite the project cannot run, an unreadable graph) is made by `scope` with the same
+    `error` and `help`, `ok: false`, exit 1. The gate's refusals that exist only for filing (`--suites`, `--release`,
+    no cycle, a board that cannot record a scope) do not apply.
+  - **The help** says that `scope` runs no test and files nothing, and that on rust and go it may compile to list
+    tests.
+  - **AC1's comparison** excludes maven's `ranWhole`; the warning above states the difference.
 
 ## Non-goals
 
@@ -61,4 +89,5 @@ The orchestrator confirmed on 0.5.0 (2026-12-11) that no client verb or flag ans
 
 ## Estimated size
 
-5 points.
+8 points (re-scored at gap analysis from 5: a verb on all seven clients, plus the listing checks factored out of the
+go and rust gates).
