@@ -128,6 +128,17 @@ describe("History — a started release with nothing filed reads as started", ()
 
     expect(textOf(workflowOf("0.6.0"))).toBe("release workflow · started 01-03");
   });
+
+  test("a `ship not recorded` row with startedAt and nothing filed reads `release workflow · started <MM-DD>` — the usual state when a branch is cut", async () => {
+    await mountHistory("hist-started-unrecorded", [
+      releaseRow({ state: "ship not recorded", startedAt: STARTED_AT, startCommit: "4f1c2ab9e0d7" }),
+    ]);
+
+    const workflow = workflowOf("0.6.0");
+    expect(textOf(workflow)).toBe(`release workflow · started ${STARTED_DAY}`);
+    expect(workflow.querySelector('[data-testid="history-workflow-started"]') !== null).toBe(true);
+    expect(workflow.querySelector('[data-testid="history-verification-line"]') === null).toBe(true);
+  });
 });
 
 describe("History — a started release with runs filed reads as it does without a start", () => {
