@@ -1,6 +1,6 @@
 # CR-CRU-305 — a release shows started once its branch is cut
 
-**Status:** FILED 2026-12-11 · on the user's ruling (2026-12-11, wave 11 of 1.0.0)
+**Status:** COMPLETED 2026-12-15 · filed 2026-12-11 · on the user's ruling (2026-12-11, wave 11 of 1.0.0)
 **Type:** feature
 **Priority:** normal
 **Depends on:** none
@@ -98,3 +98,22 @@ start` posts nothing, and no client verb records it.
 
 5 points (re-scored at gap analysis from 3: a route, two reads, two UI surfaces, a verb on every client, and the
 driver).
+
+## Close-out (2026-12-15)
+
+Plan 321.
+
+- **Gap analysis:** the user ruled a `release-start` verb that writes on the release's own record, and
+  `release.sh start`. The contracts were locked in §S5 (`9b98c91b`), and the CR was re-scored from 3 to 5.
+- **Cycle 1213, RED/GREEN, the board, client and driver:**
+  - RED `6037517b`.
+  - GREEN `e73f3a07`: the start route, `startedAt` and `startCommit` on the proposal record, `release-start` on every
+    client, and `release.sh start`. Docs `6d52be05`.
+- **Cycle 1214, RED/GREEN, the UI:**
+  - RED `10886a84`.
+  - GREEN `63af9266`: History and the roadmap gate read "started MM-DD". CHANGELOG `d4e1c317`.
+- **Cycle 1215, VERIFY:** CHANGES-NEEDED. MF1: History missed the start in the "ship not recorded" state, a gap in the
+  spec's trace.
+- **Cycle 1216, FIX:** MF1, SF1 and N1–N3 were fixed (`a3cc4164..86d6b64e`).
+- **The full pre-merge gate** passed 17,400/0 in 33m32s.
+
