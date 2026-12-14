@@ -36,12 +36,46 @@ it.
 - **§S3 — `--crs` as a cross-check.** `--crs` stays optional. When given, it is compared with the derived list. Any
   difference is answered as a warning naming the CRs on each side. It is never stored as the list.
 - **§S4 — records already stored.** A release record that already carries a stored `crs` is read through the derived
-  list too. Where the two differ, the release's reads say so. **Ruling needed at gap analysis:** how a stored snapshot
-  that differs from the derived set is shown.
+  list too. Where the two differ, the release's reads say so. *Ruled 2026-12-14 (design A, the DN): a stored list
+  contributes only its CRs that have no merged plan, and it is shown as `storedCrs` when it differs (§S7).*
 - **§S5 — the repair.** `--repair-provenance` no longer writes `crs`. It corrects the commit-anchored record's date and
   packages only (CR-CRU-314 keeps its refusal when nothing matches).
 - **§S6 — docs.** The `milestone` and `release-propose` help, the RUNBOOK's release section and the API docs say where
   a release's CRs come from.
+- **§S7 — the contracts** (locked at gap analysis, 2026-12-14; the design is
+  `docs/research/DN-crucible-a-releases-crs-are-derived.md`, approved):
+  - **The derived list `crs(R)`,** for release label `R`, is built once in the store and read by every surface below:
+    1. every CR whose queue entry's `release` is `R`, whose status is neither superseded nor void, and which has a
+       closed plan with a merge commit, in queue order: by wave in `compareVersionLabels`-style numeric order, then by
+       `seq`;
+    2. then every CR named in a stored `crs` of any of `R`'s records that has no plan with a merge commit anywhere, in
+       its stored order, without duplicates.
+  - **`superseded(R)` and `void(R)`:** the CRs whose queue entry's `release` is `R` with that status, in queue order.
+  - **`GET …/releases`:** each delivered record carries:
+    - `crs: crs(R)`, always present, possibly `[]`;
+    - `superseded` and `void`, each absent when empty;
+    - `storedCrs`, the record's own stored list verbatim, present only when the record stores a list whose set
+      differs from `crs(R)`'s set.
+
+    Every record of one label carries the same `crs`. A proposal (an undelivered record) is unchanged.
+  - **`GET …/history`:** for a shipped release, its CRs are the CRs assigned to it, with superseded and void ones
+    excluded as today, plus the plan-less CRs of its stored lists. Its completed set is `crs(R)`; the others count as
+    pending. It no longer reads a record's `crs` directly.
+  - **The Roadmap** reads the shipped record's `crs` from `/releases`, as it does today, so its count and table follow
+    with no change of its own. `release-notes` reads `/history`, so it follows too.
+  - **`POST /api/v2/milestones`, type `release`:** a `crs` in the body is never stored.
+    - When given, it is compared with `crs(R)` as sets, after the write.
+    - A difference is answered with `ok: true` and a warning `{code: "crs-differ", detail}`. The `detail` reads
+      `release <R>: --crs differs from the board's list — only in the call: <a, b>; only on the board: <c>`. An empty
+      side reads `none`. The body also carries `crsDiffer: {onlyInCall: […], onlyOnBoard: […]}`.
+    - No difference, or no `crs`, answers no such warning.
+    - The lossy-replay refusal (CR-CRU-129) never fires, because no post writes `crs`. Its check is removed.
+  - **The repair** writes `releasedAt` and `packages` only. A `crs` on a repair is the same cross-check.
+  - **The client** (`milestone`) relays the board's `crs-differ` warning in its envelope's `warnings` and on stderr as
+    `milestone: warning — <detail>`, and exits 0.
+  - **`release.sh`** keeps passing its tag-range `--crs`, now as the cross-check, so a ceremony shows any difference.
+    Its help says that the board derives the list.
+  - **Unchanged:** the four evidence uses in the DN's D4 keep reading stored lists.
 
 ## Acceptance criteria
 
@@ -61,4 +95,5 @@ it.
 
 ## Estimated size
 
-5 points.
+8 points (re-scored at gap analysis from 5: the derived list feeds three reads, the ship call, the client, `release.sh`
+and the docs).
