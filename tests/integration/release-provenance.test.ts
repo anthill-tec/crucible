@@ -2174,12 +2174,11 @@ describe("an already-recorded release can be REPAIRED, and only on purpose (CR-C
 // persisted over the stored set. The ceremony even said so out loud:
 // `crs=(none registered)`, and then wrote anyway.
 //
-// The empty set's ORIGIN is correct and is deliberately untouched here: the
-// client's `release_crs` (clients/_crucible_axi.py) truthfully returns
-// the empty intersection when the registered queue knows none of the scanned
-// ids (CR-CRU-080 §S4 — never fall back to the raw scan). That is right at
-// RECORD time and destructive only when persisted over an existing set at
-// REPAIR time, so every test below aims at the WRITE decision.
+// The empty set's ORIGIN was the client's `release_crs`
+// (clients/_crucible_axi.py), which then intersected the scan with the
+// registered queue. It now sends the ids as given, and a repair writes no crs
+// at all: its crs is only the board's cross-check. The tests below still aim
+// at the WRITE decision.
 //
 // WHY THE EXISTING §S3 FIXTURES MISSED IT — the crux of this section. Every
 // CR-CRU-081 §S3 fixture above (`seedRepairProject`) REGISTERS a queue before
@@ -2199,11 +2198,11 @@ describe("an already-recorded release can be REPAIRED, and only on purpose (CR-C
 //
 // Each ceremony test proves its PRE-state before asserting any outcome, and
 // proves it through the real paths rather than by assumption
-// (`provenanceIsUnderivable`): an ORDINARY, non-repair backfill runs first —
-// CR-CRU-080 §S3's dedup replay, which writes nothing — and the REAL client's
-// own line for that release reads `crs=(none registered)`, so the derivation
-// is shown to be empty by the code that computes it, while the stored set is
-// re-read and is still the full one. Only then does the repair run.
+// (`aReplayLeavesTheReleasesAsTheyWere`): an ORDINARY, non-repair backfill
+// runs first — a dedup replay, which writes nothing — and the REAL client's
+// own line for that release carries the crs cross-check, while the listed crs
+// and date are re-read and are still the full ones. Only then does the repair
+// run.
 //
 // SAFETY: unchanged from sections A/C/D — in-process server on `port: 0` over
 // a per-test `mktemp` db (never 3849, never data/crucible.db), stopped through
@@ -2643,8 +2642,7 @@ describe("a repair that cannot compute REFUSES loudly and never shrinks in silen
   }
 
   /** The queue is EMPTY as the server reports it — the premise every test in
-   *  this block rests on, read back through the same GET the client's
-   *  `release_crs` intersects against. */
+   *  this block rests on, read back through the project's queue GET. */
   async function expectQueueEmpty(base: string, key: string): Promise<void> {
     expect(await queuedCrs(base, key)).toEqual([]);
   }
@@ -2716,15 +2714,15 @@ describe("a repair that cannot compute REFUSES loudly and never shrinks in silen
 
   /**
    * The PRE-STATE proof, through the real paths and BEFORE any repair runs:
-   * an ORDINARY backfill (CR-CRU-080 §S3's dedup replay, so it writes nothing)
-   * whose own client line for each named release reads `crs=(none registered)`
-   * — the derivation is empty as reported by the code that computes it — while
-   * the stored sets are re-read and are still exactly `stored`.
+   * an ORDINARY backfill (a dedup replay, so it writes nothing) whose own
+   * client line for each named release carries the ceremony's `crs`
+   * cross-check, while the listed crs and dates are re-read and are still
+   * exactly `stored`.
    *
    * This is what makes the outcome assertions non-vacuous: without it, "the
-   * set survived" could mean the repair had nothing to erase.
+   * list survived" could mean the repair had nothing to erase.
    */
-  async function provenanceIsUnderivable(
+  async function aReplayLeavesTheReleasesAsTheyWere(
     repo: string,
     base: string,
     key: string,
@@ -2736,11 +2734,10 @@ describe("a repair that cannot compute REFUSES loudly and never shrinks in silen
 
     for (const version of stored.keys()) {
       const lines = milestoneLinesFor(probe.output, version);
-      // The ceremony DID compute and post provenance for this release...
+      // The ceremony DID compute and post provenance for this release, its
+      // crs sent as the cross-check the board never stores.
       expect(lines.length).toBeGreaterThan(0);
-      // ...and the CR half of that answer came back EMPTY, in the client's own
-      // words. This is the exact line the run that wiped 0.1.0 printed.
-      expect(lines.some((l) => l.includes("crs=(none registered)"))).toBe(true);
+      expect(lines.some((l) => / crs=\S/.test(l))).toBe(true);
     }
 
     const still = byVersion(await listReleases(base, key));
@@ -2752,28 +2749,22 @@ describe("a repair that cannot compute REFUSES loudly and never shrinks in silen
   }
 
   test(
-    "AC3 with the roadmap CLEARED the repair REFUSES every affected release, names each one " +
-      "and the queue as the reason, exits non-fatally, and leaves all three stored crs sets " +
-      "byte-identical to what the ceremony had computed",
+    "with the roadmap CLEARED a dated repair reaches the board for every release, is refused " +
+      "for none, and leaves all three listed crs and dates as the ceremony had recorded them",
     async () => {
-      const { repo, base, key, recorded } = await clearedQueueWorld("refuse-cleared-queue");
-      await provenanceIsUnderivable(repo, base, key, recorded);
+      const { repo, base, key, recorded } = await clearedQueueWorld("repair-cleared-queue");
+      await aReplayLeavesTheReleasesAsTheyWere(repo, base, key, recorded);
 
       const repaired = await runBackfill(repo, base, [REPAIR_FLAG]);
-      // NON-FATAL: a refusal is per-release, so the ceremony finishes.
       expect(repaired.output).not.toMatch(/unknown flag/);
       expect(repaired.exitCode).toBe(0);
 
-      // LOUD — silence is what made this destructive.
-      const refused = refusalLines(repaired.output);
-      expect(refused.length).toBeGreaterThan(0);
-      const said = refused.join("\n");
-      // NAMES THEM — every release it declined to repair.
-      for (const version of Object.keys(ANCESTRY_SHIPPED)) expect(said).toContain(version);
-      // AND THE REASON — the registered queue, not a bare "skipped".
-      expect(said).toMatch(/queue/i);
+      // Every repair carries its tag's date, so each has something to write
+      // and travels: none is refused, and every tag is tallied as recorded.
+      expect(refusalLines(repaired.output)).toEqual([]);
+      expect(repaired.output).toContain("3/3 recorded");
 
-      // WROTE NOTHING — every set is exactly what it was, and nothing is empty.
+      // ERASED NOTHING — every list is exactly what it was, and nothing is empty.
       const after = byVersion(await listReleases(base, key));
       expect(after.size).toBe(3);
       for (const [version, crs] of Object.entries(ANCESTRY_SHIPPED)) {
@@ -2839,12 +2830,12 @@ describe("a repair that cannot compute REFUSES loudly and never shrinks in silen
   );
 
   test(
-    "AC6 the guard keeps the repair IDEMPOTENT and the attribution a PARTITION: over a cleared " +
-      "queue two consecutive repairs leave identical sets, one row per tag, and every placed CR " +
+    "the repair stays IDEMPOTENT and the attribution a PARTITION: over a cleared queue two " +
+      "consecutive repairs leave identical lists and dates, one row per tag, and every placed CR " +
       "still in exactly one release",
     async () => {
-      const { repo, base, key, recorded } = await clearedQueueWorld("guard-keeps-idempotent");
-      await provenanceIsUnderivable(repo, base, key, recorded);
+      const { repo, base, key, recorded } = await clearedQueueWorld("repair-stays-idempotent");
+      await aReplayLeavesTheReleasesAsTheyWere(repo, base, key, recorded);
 
       const first = await runBackfill(repo, base, [REPAIR_FLAG]);
       expect(first.output).not.toMatch(/unknown flag/);
@@ -2856,7 +2847,7 @@ describe("a repair that cannot compute REFUSES loudly and never shrinks in silen
       expect(second.exitCode).toBe(0);
 
       const releases = await listReleases(base, key);
-      // NO DUPLICATION — a refused repair is not a recording either.
+      // NO DUPLICATION — a repair corrects a record and is never a second one.
       expect(releases.length).toBe(3);
       for (const version of Object.keys(ANCESTRY_SHIPPED)) {
         expect(releases.filter((r) => r.version === version).length).toBe(1);
@@ -2885,37 +2876,35 @@ describe("a repair that cannot compute REFUSES loudly and never shrinks in silen
   );
 
   test(
-    "AC7 regression: with NO queue registered at all the repair leaves a release holding 58 " +
-      "CRs holding the same 58, and says so — the exact path that shipped broken and wiped " +
-      "0.1.0 on this project",
+    "with NO queue registered at all the repair corrects the date it carries and leaves a " +
+      "release listing 58 CRs listing the same 58 — the path that once wiped 0.1.0 on this " +
+      "project",
     async () => {
-      const { repo, base, key } = await unregisteredQueueWorld("regression-no-queue-registered");
+      const { repo, base, key } = await unregisteredQueueWorld("no-queue-registered");
 
       const planted = byVersion(await listReleases(base, key));
       expect(planted.size).toBe(1);
-      await provenanceIsUnderivable(repo, base, key, planted);
+      await aReplayLeavesTheReleasesAsTheyWere(repo, base, key, planted);
 
-      // THE RUN THAT WIPED IT — same command, same world, one flag.
+      // THE RUN THAT ONCE WIPED IT — same command, same world, one flag.
       const repaired = await runBackfill(repo, base, [REPAIR_FLAG]);
       expect(repaired.output).not.toMatch(/unknown flag/);
       expect(repaired.exitCode).toBe(0);
+      // The repair carries the tag's date, so it travels and is refused for
+      // nothing.
+      expect(refusalLines(repaired.output).join("\n")).not.toContain("0.1.0");
 
       const releases = await listReleases(base, key);
       const after = byVersion(releases);
-      // THE ERASURE DID NOT HAPPEN: 58 before, 58 after, the same ids.
+      // NO ERASURE: 58 before, 58 after, the same ids.
       expect(after.get("0.1.0")!.crs!.length).toBe(58);
       expect(sortedCrs(after.get("0.1.0")!.crs)).toEqual([...LIVE_010_CRS].sort());
-      expect(after.get("0.1.0")!.crs).not.toEqual([]);
-      // The stored date survives with it — nothing about the release was
-      // half-rewritten.
-      expect(after.get("0.1.0")!.releasedAt).toBe(INGEST_MINUTE_RELEASED_AT);
+      // The date the repair carried is written: the ingest-minute date the
+      // backfill era recorded becomes the tag's own commit date.
+      expect(after.get("0.1.0")!.releasedAt).toBe(ANCESTRY_RELEASED_AT["0.1.0"]!);
+      expect(after.get("0.1.0")!.releasedAt).not.toBe(INGEST_MINUTE_RELEASED_AT);
       // One row, still.
       expect(releases.filter((r) => r.version === "0.1.0").length).toBe(1);
-      // AND IT WAS SAID: the release is named as refused, with the queue as
-      // the reason. `crs=(none registered)` followed by silence is the defect.
-      const said = refusalLines(repaired.output).join("\n");
-      expect(said).toContain("0.1.0");
-      expect(said).toMatch(/queue/i);
     },
   );
 });

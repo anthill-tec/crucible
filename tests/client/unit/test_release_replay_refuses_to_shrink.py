@@ -1,6 +1,5 @@
 """A release milestone's exit status, kept honest on the paths the board still
-answers: an ordinary failure stays a failure, and an applied repair that
-reports a shrink stays a recorded write.
+answers: an ordinary failure stays a failure.
 
 WHY THE STATUS MATTERS. The release ceremony reads each tag's outcome through
 this client's exit status, and bash has exactly three buckets for a tag:
@@ -11,10 +10,8 @@ repair (`refuse_repair`), whose own tests live beside this module.
 
 The board no longer stores a release post's `crs`, so it no longer refuses a
 replay for shrinking one; the client's relay of that refusal went with it. The
-two tests below pin what that removal must not disturb: a not-ok answer that is
-an ordinary failure exits 1, the bucket that prints the recovery command, and
-an applied repair answering `ok` with a `shrink` exits 0 and says what it
-dropped, never "REFUSED".
+test below pins what that removal must not disturb: a not-ok answer that is an
+ordinary failure exits 1, the bucket that prints the recovery command.
 
 No network, no server, no database: `cmd_milestone` is driven directly with a
 scripted `ClientOps`, the sibling idiom in this directory.
@@ -62,7 +59,6 @@ COMMIT = "abc1234def5678abc1234def5678abc1234def56"
 #: a two-row fixture artefact.
 STORED_CRS = tuple(f"CR-SHIPPED-{n}" for n in range(1, 61))
 REBUILT_CRS = STORED_CRS[:51]
-LOST_CRS = STORED_CRS[51:]
 
 
 class _ScriptedOps:
@@ -92,8 +88,8 @@ class _ScriptedOps:
         self._queue_crs = list(queue_crs)
 
     def _get(self, path):
-        # The only GET the milestone verb makes: the registered CR queue that
-        # `release_crs` intersects the ceremony's tag-range scan against.
+        # The registered CR queue. The milestone verb sends `--crs` as given
+        # and reads no queue, so the test here does not depend on this answer.
         return {"ok": True, "entries": [{"cr": cr} for cr in self._queue_crs]}
 
     def _emit(self, verb, ok, data, context, warnings, legacy):
@@ -117,7 +113,7 @@ def _args(**overrides):
 
 
 class AReleaseMilestoneKeepsItsExitStatusTest(unittest.TestCase):
-    """A not-ok answer that is no refusal fails; an applied repair records."""
+    """A not-ok answer that is no refusal fails."""
 
     def test_an_ordinary_failure_is_still_a_failure_and_never_the_refused_bucket(self):
         """The negative bound: an unreachable server, a rejected identity or a
@@ -132,30 +128,6 @@ class AReleaseMilestoneKeepsItsExitStatusTest(unittest.TestCase):
             rc, 1,
             "a failure that wrote nothing BECAUSE it failed is not a refusal: "
             "only a board decision that wrote nothing on purpose is")
-
-    def test_a_reported_shrink_on_an_accepted_repair_still_succeeds_and_still_says_what_it_dropped(self):
-        """An opt-in `--repair-provenance` correction the board APPLIED, and
-        whose answer reports a `shrink`, is a recorded write and is never
-        silent about what it dropped. If the client read that `shrink` as a
-        refusal, the ceremony's own repair path would report REFUSED for a
-        write it actually made."""
-        accepted = {"ok": True, "changed": True, "event": "evt-1",
-                    "shrink": {"before": len(STORED_CRS),
-                               "after": len(REBUILT_CRS),
-                               "removed": list(LOST_CRS)}}
-        rec = _ScriptedOps(accepted, queue_crs=STORED_CRS)
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            rc = AXI.cmd_milestone(
-                _args(repair_provenance=True), "/fake/dir", rec.ops)
-        said = err.getvalue()
-        self.assertEqual(
-            rc, 0, "an applied correction is a recorded write")
-        self.assertIn("SHRANK", said, "…and it is never silent")
-        self.assertIn(LOST_CRS[-1], said, "…naming what it dropped")
-        self.assertNotIn(
-            "REFUSED", said,
-            "a write that HAPPENED must not be reported as refused")
 
 
 if __name__ == "__main__":

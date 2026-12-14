@@ -210,8 +210,8 @@ class _RecordingOps:
         self._queue_crs = list(queue_crs)
 
     def _get(self, path):
-        # The only GET the milestone verb makes: the registered CR queue that
-        # `release_crs` intersects the ceremony's scan against.
+        # The registered CR queue. The milestone verb sends `--crs` as given
+        # and reads no queue, so no test here depends on this answer.
         return {"ok": True, "entries": [{"cr": cr} for cr in self._queue_crs]}
 
     def _emit(self, verb, ok, data, context, warnings, legacy):
@@ -291,8 +291,9 @@ class CmdMilestoneForwardsPackagesTest(unittest.TestCase):
     def test_a_packages_only_repair_still_reaches_the_wire(self):
         """§S4 + CR-CRU-086, on the CLIENT side of the per-field rule.
 
-        `cmd_milestone` refuses a repair whose `crs` derivation is empty (the
-        `refuse_repair` call in `clients/_crucible_axi.py`) and posts NOTHING.
+        `cmd_milestone` refuses a repair that carries nothing to write (the
+        `refuse_repair` call in `clients/_crucible_axi.py`) and posts NOTHING;
+        its `--crs` is only the board's cross-check and never counts.
         C1 made the server's guard PER FIELD -- `repairReleaseProvenance(held,
         releasedAt, crs, packages)` applies a non-empty `packages` while
         leaving a stored `crs` alone (proven at the wire in
@@ -305,39 +306,37 @@ class CmdMilestoneForwardsPackagesTest(unittest.TestCase):
         So the refusal must narrow to what it was always about: a repair with
         NOTHING to write. A repair carrying real packages has something to
         write, and travels."""
-        rec = _RecordingOps(queue_crs=[])  # queue knows nothing -> empty crs
+        rec = _RecordingOps(queue_crs=[])  # the queue knows none of the crs
         rc = AXI.cmd_milestone(
-            _args(packages=PACKAGES_FLAG, crs="CR-CRU-041",
+            _args(packages=PACKAGES_FLAG, crs="SHIPPED-1",
                   repair_provenance=True),
             "/fake/dir", rec.ops)
         self.assertEqual(
             len(rec.milestone_calls), 1,
             "a --repair-provenance post carrying a NON-EMPTY packages must "
-            "reach the wire even when the crs derivation came back empty -- "
-            "the server applies the two fields independently, so refusing "
-            "the whole post drops a correction it could have made")
+            "reach the wire whatever its crs holds -- the packages are "
+            "something to write")
         self.assertEqual(rec.milestone_calls[0].get("packages"), PACKAGES)
         self.assertEqual(
-            rec.milestone_calls[0].get("crs"), [],
-            "the empty crs still travels as empty -- the server's own "
-            "per-field guard is what declines to write it over a stored set")
+            rec.milestone_calls[0].get("crs"), ["SHIPPED-1"],
+            "the crs travels as given -- it is the board's cross-check, "
+            "which it never stores")
         self.assertNotEqual(
             rc, AXI.EXIT_REPAIR_REFUSED,
             "this post was not refused: something was written")
 
     def test_a_repair_with_nothing_at_all_to_write_is_still_refused(self):
         """The other half of the same rule, so the narrowing above cannot be
-        read as "the CR-086 refusal is gone". A repair whose crs derivation is
-        empty AND which declares no packages has nothing to correct, and must
-        still be refused with nothing posted -- the exact path that wiped
-        0.1.0's 58 CRs."""
-        rec = _RecordingOps(queue_crs=[])
+        read as "the refusal is gone". A repair that carries no date and no
+        packages has nothing to correct, whatever its crs cross-check names,
+        and must still be refused with nothing posted."""
+        rec = _RecordingOps(queue_crs=["SHIPPED-1"])
         rc = AXI.cmd_milestone(
-            _args(crs="CR-CRU-041", repair_provenance=True), "/fake/dir", rec.ops)
+            _args(crs="SHIPPED-1", repair_provenance=True), "/fake/dir", rec.ops)
         self.assertEqual(
             rec.milestone_calls, [],
-            "a repair with an empty crs and no packages must post NOTHING "
-            "(CR-CRU-086 §S1/§S2)")
+            "a repair with no date and no packages must post NOTHING, even "
+            "with a crs the queue holds")
         self.assertEqual(rc, AXI.EXIT_REPAIR_REFUSED)
 
     def test_a_repair_offering_only_an_empty_packages_is_refused_too(self):
