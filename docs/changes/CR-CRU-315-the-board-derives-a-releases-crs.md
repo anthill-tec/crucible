@@ -1,6 +1,6 @@
 # CR-CRU-315 — the board derives a release's CRs; the ship call carries only what it cannot know
 
-**Status:** FILED 2026-12-13 · on the user's ruling (2026-12-13) adopting Model B's design proposal in Sandesh #1857
+**Status:** COMPLETED 2026-12-14 · filed 2026-12-13 · on the user's ruling (2026-12-13) adopting Model B's design proposal in Sandesh #1857
 (after the #1855 report)
 **Type:** minor
 **Priority:** high
@@ -121,3 +121,24 @@ it.
 
 8 points (re-scored at gap analysis from 5: the derived list feeds three reads, the ship call, the client, `release.sh`
 and the docs).
+
+## Close-out (2026-12-14)
+
+Plan 317.
+
+- **The design:** design A, recorded in `docs/research/DN-crucible-a-releases-crs-are-derived.md` (approved,
+  `a6469525`).
+- **Gap analysis:** the contracts were locked in §S7 (`9b582830`), and the CR was re-scored from 5 to 8.
+- **Amendments:**
+  - before GREEN (`0243da09`): journal membership, a repair writes what it carries, and history keeps its orphans;
+  - before cycle 1200 (`e18906b6`): the replay relay was dropped, and the hints say `crs` is a cross-check;
+  - during FIX (`10b723a6`): the repair guard, the cross-check sending what was given, `crsChecked`, and the hint.
+- **Cycle 1199, RED/GREEN, board:**
+  - RED `d440f4db`, RED2 `51…` (the rulings, and the breakers outside the named suites), and RED4 `c40dcc6a` (the
+    evidence fixtures, through one shared helper).
+  - GREEN `0e617cf3`, docs `2ce5b1a4`.
+- **Cycle 1200, RED/GREEN, client and docs:** RED `d480f60d`, GREEN `1f9defdf`, docs `497971b1` and `d4d9587b`.
+- **Cycle 1201, VERIFY:** CHANGES-NEEDED. One MUST FIX: the client's repair guard still counted `--crs`.
+- **Cycle 1202, FIX:** findings 1, 2, 3 and N5–N8 were fixed (`10b723a6..d42ba0c5`).
+- **The full pre-merge gate** passed 17,009/0 in 31m40s.
+
