@@ -82,6 +82,23 @@ class AStartSendsTheCommitAndRelaysTheReleaseTest(ReleaseStartCase):
                 self.assertIs(axi.get("ok"), True, f"[{client}] {axi!r}")
                 self.assertEqual(axi.get("release"), existing, f"[{client}] {axi!r}")
 
+    def test_a_new_starts_help_names_the_history_verb_for_the_release_not_the_route(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                board = ScriptedBoard({
+                    ("POST", START_PATH): (200, {"ok": True, "changed": True, "release": STARTED}),
+                })
+
+                code, axi, err = self.drive(client, board, "--label", LABEL,
+                                            "--commit", GIVEN_COMMIT)
+
+                self.assertEqual(code, 0, f"[{client}] axi={axi!r} stderr={err!r}")
+                help_lines = self.help_lines(axi)
+                self.assertEqual(len(help_lines), 1, f"[{client}] {axi!r}")
+                self.assertTrue(help_lines[0].startswith(f"history --release {LABEL} "),
+                                f"[{client}] {help_lines!r}")
+                self.assertNotIn("release-proposals", help_lines[0], f"[{client}] {help_lines!r}")
+
 
 class ARefusalIsRelayedAndExitsOneTest(ReleaseStartCase):
 
