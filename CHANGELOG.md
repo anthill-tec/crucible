@@ -28,6 +28,29 @@ Releases before 0.3.0 are described only on GitHub Releases.
     1, with a help saying that a stopping finding the user rules on becomes a release-fix CR, and to re-run
     `release-gate` once it lands.
 
+- **The release gate runs the release's own checks, then its full gate** (CR-CRU-311).
+  - **When they run.** Once no-mistakes passes and its fixes are home, `release-gate` runs two more stages.
+  - **Stage 7, `release-checks`.**
+    - It first requires a dated `## [X.Y.Z] - YYYY-MM-DD` section, with notes, in `CHANGELOG.md` as committed.
+    - It then runs the project's declared `[release] check` from `crucible.toml`, with `{release}` replaced by the
+      label and no shell. A non-zero exit stops the gate, showing the command's output.
+    - A project that declares no check passes on the CHANGELOG alone, and the gate says so.
+  - **Stage 8, `verification`.**
+    - It runs one full `pre-merge-gate --release X.Y.Z` through the same client, never scoped. Every suite is filed
+      under the release.
+    - No separate `regression --release` runs.
+  - **The envelope.** Each stage that ran is listed in `steps` after no-mistakes' steps, as `{step, status,
+    detail}`. A stop names its stage and what failed. `ok: true` now means every stage passed.
+  - **`scripts/release.sh check X.Y.Z`** checks, in one place:
+    - the dated release notes;
+    - `package.json` as committed stating X.Y.Z (otherwise it names `scripts/release.sh set-version X.Y.Z`);
+    - an empty `gitflow.prefix.versiontag`;
+    - every `crucible-axi` command in the README's `<!-- install-guide:… -->` sections, parsed by the CLI's own
+      parser and never run.
+
+    It runs only on a release or hotfix branch and writes nothing. `finish` makes the same checks after aligning
+    `package.json`. Crucible's own `crucible.toml` declares it as the release check.
+
 - **A client says what a change would select, without running it** (CR-CRU-303). Seeing a scoped gate's
   `scopeSelection` used to cost a gate run.
   - `scope [--project-dir DIR]`, on every client, answers what `pre-merge-gate --scope`
