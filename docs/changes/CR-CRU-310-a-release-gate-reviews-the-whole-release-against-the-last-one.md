@@ -110,6 +110,13 @@ a client verb that wraps no-mistakes for the borrowed stages and measures agains
   `_crucible_axi.py`. It files nothing on the board; the board's record is CR-CRU-312.
 - **Tests** never run the real no-mistakes: a recording double on `PATH` plays its answers. VERIFY drives the real
   one once, on a scratch repository.
+- *Amended during FIX (cycle 1220, VERIFY 1219's picks):*
+  - **What is pushed.** Nothing is pushed to origin. The gate repository (the `no-mistakes` remote) does receive the
+    submitted branch and a recovery ref: `axi run` submits the branch there. The test double does the same, as the
+    real tool does, and only origin is asserted unchanged.
+  - **The base check fetches first.** Before reading origin's production branch, the gate runs `git fetch origin
+    <base> --tags`. If the fetch fails, the gate refuses, naming the git error and `git fetch origin`, and nothing
+    else runs.
 
 ## Non-goals
 
