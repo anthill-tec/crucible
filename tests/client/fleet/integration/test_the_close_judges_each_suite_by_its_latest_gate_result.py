@@ -4,17 +4,18 @@ overriding the gate.
 
 The verdict, read from the CR's `pre-merge-gate` milestones in time order:
 
-  * the BASE is the latest full gate. A milestone with no `scope` and no
-    `suites` (the shape posted before gates recorded their suites) is a full
-    gate; one with `suites` and no `scope` is never a base;
+  * a BASE is a full gate or a `--scope` gate (scope `scoped` with a
+    `scopeSelection`). A milestone with no `scope` and no `suites` (the shape
+    posted before gates recorded their suites) is a full gate; a `--suites`
+    re-run (scope `scoped`, no `scopeSelection`), and one with `suites` and
+    no `scope`, is never a base;
   * a base with no `suites`, or whose outcome is `fail` while none of its
     entries is, is judged by its own outcome;
-  * otherwise, for each suite of the base, the latest result for that suite
-    from any gate at or after the base counts; a scoped gate's entry for a
-    target the base never ran is ignored. A gate after the base whose outcome
+  * otherwise, from the first base on, every suite any gate ran counts its
+    latest result. A gate after the base whose outcome
     is `fail` with no `suites` (stopped at its step 0, or escaped) makes the
     verdict red unless a later gate ran past its step 0;
-  * green when every counted result passes; a scoped gate with no full gate
+  * green when every counted result passes; a `--suites` re-run with no base
     before it never counts;
   * a refusal names the suites still red, and its help names
     `pre-merge-gate --suites <those suites>` — or a full gate when one of them
@@ -512,7 +513,7 @@ class TheSuiteBySuiteVerdictTest(_CloseJudgesSuiteBySuite):
 
     # ── no base ─────────────────────────────────────────────────────────────
 
-    def test_a_green_scoped_gate_with_no_full_gate_before_it_is_refused(self):
+    def test_a_green_suites_rerun_alone_is_refused(self):
         cr = "close-scoped-only"
         plan_id = self._history(cr, scoped(entry(self.a, "pass")))
         result, axi = self._close(cr, "feedc0de0020")
@@ -594,7 +595,7 @@ class TheSuiteBySuiteVerdictTest(_CloseJudgesSuiteBySuite):
         result, axi = self._close(cr, "feedc0de0026")
         self.assertClosed(cr, plan_id, "feedc0de0026", result, axi)
 
-    def test_a_scoped_entry_for_a_target_the_base_never_ran_is_ignored(self):
+    def test_a_later_red_entry_for_a_target_the_base_never_ran_is_refused_naming_it(self):
         cr = "close-ignores-unbased-target"
         plan_id = self._history(
             cr,
@@ -602,7 +603,12 @@ class TheSuiteBySuiteVerdictTest(_CloseJudgesSuiteBySuite):
             scoped(entry(self.a, "pass")),
             scoped(entry(self.b, "fail")))
         result, axi = self._close(cr, "feedc0de0027")
-        self.assertClosed(cr, plan_id, "feedc0de0027", result, axi)
+        error, help_ = self.assertRefused(cr, plan_id, result, axi)
+        self.assertNamesRedSuites(error, [self.b])
+        self.assertFalse(_named(error, self.a),
+                         f"the refusal names only the suite still red; "
+                         f"error={error!r}")
+        self.assertHelpRerunsExactly(help_, [self.b])
 
     # ── a gate stopped at its step 0 ────────────────────────────────────────
 
