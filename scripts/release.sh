@@ -23,6 +23,12 @@
 #                        finish + push. NOTE: the alignment write/commit is
 #                        real even under --dry-run (it must precede the merge);
 #                        only the git-flow finish and the push are gated.
+#                        The checks after the alignment are release_checks,
+#                        the same function `check` runs.
+#   check <X.Y.Z>        Run the release checks (release_checks) and nothing
+#                        else: release notes, committed package.json version,
+#                        tag prefix, install guide. Needs no agent; writes and
+#                        commits nothing.
 #   status               Print current branch + tag-derived version.
 #
 # Usage: ./scripts/release.sh <subcommand> [args] [--dry-run] [--verbose] [-h|--help]
@@ -121,7 +127,19 @@ Subcommands:
                     set-version run is needed) and check it, then the tag
                     prefix check (gitflow.prefix.versiontag). Then finish the
                     git-flow release/hotfix and push master + develop + tags.
-                    Allowed only on release/* or hotfix/*.
+                    Allowed only on release/* or hotfix/*. The checks after
+                    the alignment are the ones `check` runs.
+
+  check <X.Y.Z>     Run the release checks finish makes, and nothing else:
+                    the release notes (CHANGELOG.md at HEAD), package.json as
+                    committed at HEAD stating X.Y.Z (fix: scripts/release.sh
+                    set-version X.Y.Z), the tag prefix
+                    (gitflow.prefix.versiontag set and empty), and the install
+                    guide (every crucible-axi command in README.md's
+                    install-guide regions accepted by crucible_axi.cli's
+                    parser; parsed, never run). Needs no agent; writes and
+                    commits nothing; exits non-zero on the first failing
+                    check. Allowed only on release/* or hotfix/*.
 
   status            Print the current branch and the derived version
                     (git describe --tags). Tags are bare SemVer (X.Y.Z).
@@ -382,9 +400,63 @@ guard_release_notes() {
     fi
 }
 
+# Guard (e): package.json as COMMITTED at HEAD states the release's version.
+# The tag is cut from HEAD, so a version only in the working tree does not
+# count. No committed package.json has nothing to check.
+guard_committed_version() {
+    local want="$1"
+    local committed found
+    if ! committed="$(git show HEAD:package.json 2>/dev/null)"; then
+        return "$EXIT_SUCCESS"
+    fi
+    found="$(python3 -c 'import json, sys; print(json.load(sys.stdin).get("version", ""))' <<<"$committed")"
+    if [ "$found" != "$want" ]; then
+        error "package.json at HEAD states version '$found', not the release's '$want' — run: scripts/release.sh set-version $want" "$EXIT_ERROR"
+    fi
+}
+
+# Guard (f): every crucible-axi command in README.md's install-guide regions is
+# one the repository's own crucible_axi.cli parser accepts. The commands are
+# parsed by install-guide-check.py (beside this script), never run.
+guard_install_guide() {
+    local script_dir root readme refused status=0
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+    root="$(repo_root)"
+    readme="$root/README.md"
+    refused="$(python3 "$script_dir/install-guide-check.py" "$root" "$readme")" || status=$?
+    if [ "$status" -ne "$EXIT_SUCCESS" ]; then
+        error "the install guide in README.md names a crucible-axi command the CLI refuses:
+$refused" "$EXIT_ERROR"
+    fi
+}
+
+# The release checks, in one place: `check` runs them alone, and `finish` runs
+# them after aligning the manifest. The first failing check exits non-zero.
+release_checks() {
+    local want="$1"
+    guard_release_notes "$want"
+    guard_committed_version "$want"
+    guard_tag_prefix
+    guard_install_guide
+}
+
 # ============================================================================
 # Subcommand implementations
 # ============================================================================
+
+# Run the release checks and nothing else: no agent, no write, no commit.
+cmd_check() {
+    local branch
+    branch="$(require_release_branch)"
+    debug "check on branch: $branch"
+
+    if [ -z "$VERSION" ]; then
+        error "check requires a version: release.sh check <X.Y.Z>" "$EXIT_USAGE"
+    fi
+
+    release_checks "$VERSION"
+    info "release checks passed for $VERSION"
+}
 
 # Rewrite the manual manifest version to $VERSION and commit it.
 # Branch-gated (release/* or hotfix/* only) and version-validated (X.Y.Z).
@@ -1023,7 +1095,7 @@ cmd_finish() {
     # regardless of --dry-run. The manifest guard now fires only when the
     # manifest could not be aligned at all.
     guard_manifest_version "$VERSION"
-    guard_tag_prefix
+    release_checks "$VERSION"
 
     local kind
     kind="$(branch_kind "$branch")"
@@ -1196,6 +1268,9 @@ case "$SUBCOMMAND" in
         ;;
     finish)
         cmd_finish
+        ;;
+    check)
+        cmd_check
         ;;
     status)
         cmd_status
