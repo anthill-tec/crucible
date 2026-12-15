@@ -417,13 +417,21 @@ guard_committed_version() {
 
 # Guard (f): every crucible-axi command in README.md's install-guide regions is
 # one the repository's own crucible_axi.cli parser accepts. The commands are
-# parsed by install-guide-check.py (beside this script), never run.
+# parsed by install-guide-check.py (beside this script), never run. The tag is
+# cut from HEAD, so README.md is read as committed there, like the notes and
+# the version: a fix only in the working tree does not count. No committed
+# README.md has nothing to check.
 guard_install_guide() {
-    local script_dir root readme refused status=0
+    local script_dir root committed readme refused status=0
     script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
     root="$(repo_root)"
-    readme="$root/README.md"
+    if ! committed="$(git show HEAD:README.md 2>/dev/null)"; then
+        return "$EXIT_SUCCESS"
+    fi
+    readme="$(mktemp)"
+    printf '%s\n' "$committed" >"$readme"
     refused="$(python3 "$script_dir/install-guide-check.py" "$root" "$readme")" || status=$?
+    rm -f "$readme"
     if [ "$status" -ne "$EXIT_SUCCESS" ]; then
         error "the install guide in README.md names a crucible-axi command the CLI refuses:
 $refused" "$EXIT_ERROR"
