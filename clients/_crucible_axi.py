@@ -4542,14 +4542,17 @@ def _gate_cycle(gate):
     return cycle if cycle is not None else "<id>"
 
 
-def _gate_refusal_text(cr, verdict, declared, scopable=True):
+def _gate_refusal_text(cr, verdict, declared, scopable=True, whole=None):
     """The refusal's `(error, help)` for a CR whose gate result is not green,
     or that has no base gate result at all. `declared` is a zero-argument
     callable answering the gated targets the project declares now, asked only
     when suites are still red: the red suites still declared are offered a
-    scoped re-run, first. No gate can re-run a red suite no longer declared,
-    so the help names each one as such and offers the close with a reason,
-    never a full gate re-run. `scopable` is False for a client that cannot
+    scoped re-run, first. `whole` is the client's whole-suite entry
+    (`whole_suite_label`): no `--suites` can name it, but a full gate runs
+    and records it again, so a red one is offered the full gate re-run, next.
+    No gate records a red suite no longer declared, so the help names each
+    one as such and offers the close with a reason, last, never a full gate
+    re-run. `scopable` is False for a client that cannot
     enumerate a declaration, so cannot run a scoped gate at all: its help
     names a full gate, and says that is why; otherwise a CR with no gate
     result is offered the scoped gate first, then the full one, which is the
@@ -4591,18 +4594,23 @@ def _gate_refusal_text(cr, verdict, declared, scopable=True):
             return error, [rerun, accept]
         now = declared()
         still = [target for target in red if target in now]
-        retired = [target for target in red if target not in now]
+        undeclared = [target for target in red if target not in now]
+        retired = [target for target in undeclared if target != whole]
         steps = []
         if still:
             steps.append(f"fix the red suite(s), re-run them: pre-merge-gate "
                          f"--suites {','.join(still)} --agent <agentId> "
+                         f"--cycle {cycle}, then cr-close")
+        if len(retired) < len(undeclared):
+            steps.append(f"`{whole}` is run only by a full gate; fix it, re-run "
+                         f"the full gate: pre-merge-gate --agent <agentId> "
                          f"--cycle {cycle}, then cr-close")
         if not retired:
             return error, [*steps, accept]
         steps.append(
             f"{', '.join(f'`{t}`' for t in retired)} "
             f"{'is' if len(retired) == 1 else 'are'} no longer declared, so no "
-            f"gate can re-run {'it' if len(retired) == 1 else 'them'}; close "
+            f"gate records {'it' if len(retired) == 1 else 'them'} now; close "
             f"over {'it' if len(retired) == 1 else 'them'} with a reason: "
             f"cr-close --commit <sha> --cr {cr} --accept-failing-gate "
             f'"<reason>"')
@@ -4659,7 +4667,8 @@ def gate_close_verdict(args, cr, project_dir, ops, *, surface=None, stack=None):
     returned to be recorded. A reason given over a GREEN result overrides
     nothing, so it is not recorded and a warning says so. `surface`/`stack`
     name the client's declaration, read to decide whether the refusal offers
-    a scoped re-run of the red suites."""
+    a scoped re-run of the red suites; `stack` also names the client's
+    whole-suite entry, whose red result is offered the full gate re-run."""
     reason = getattr(args, "accept_failing_gate", None)
     context = ops.context(project_dir, cr=cr)
     if reason is not None and not reason.strip():
@@ -4691,7 +4700,8 @@ def gate_close_verdict(args, cr, project_dir, ops, *, surface=None, stack=None):
         return reason, [], None
     error, help_steps = _gate_refusal_text(
         cr, verdict, lambda: _declared_gated_targets(args, surface, stack),
-        scopable=surface is not None and surface.suites is not None)
+        scopable=surface is not None and surface.suites is not None,
+        whole=whole_suite_label(stack) if stack is not None else None)
     gate = verdict.base
     fields = {"commit": args.commit, "cr": cr, "error": error}
     if gate is not None:
