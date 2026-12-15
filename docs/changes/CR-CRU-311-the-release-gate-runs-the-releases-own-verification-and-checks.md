@@ -124,3 +124,42 @@ true only when every stage passed.
 ## Estimated size
 
 5 points.
+
+## Close-out (2026-12-16)
+
+Plan 325.
+
+- **Gap analysis** (`test-reports/work/reports/cr311-gap-report.md`): the stage-8 checks were Crucible's while the
+  verb is on every client.
+  - The user ruled Q1–Q4, all option A:
+    - a declared `[release] check`;
+    - the gate stops on a version behind, naming `set-version`;
+    - `pre-merge-gate --release` alone;
+    - the checks before verification.
+  - The stages were renumbered: 7 is the checks, 8 is verification. No-mistakes' `test` step is an agent's quick check
+    (85 s), so it does not overlap verification.
+- **Cycle 1224, RED/GREEN (bun):**
+  - RED `5dc62045`.
+  - GREEN `ed290896`: `scripts/release.sh check` and the shared `release_checks`, which `finish` calls after aligning.
+    A standard-library `scripts/install-guide-check.py` parses the install guide's `crucible-axi` commands with the
+    CLI's own parser.
+- **Cycle 1225, RED/GREEN (python):**
+  - RED `3599900d` escalated once. Mainline ruled the `{step, status, detail}` entries, that a stage is listed only
+    once it runs, and that the four stages-1–6 tests migrate.
+  - GREEN escalated a fixture recursion: a suite-less project's stage 8 discovered the repository's own `tests`. The
+    user ruled the stage-8 stand-in for stages-1–6 tests, `06697959`.
+  - GREEN `09f0ea0c`: stage 8 runs in process through the client's own `main`. Docs `dc200c82`.
+- **Cycle 1226, VERIFY:** APPROVE. It ran the real `release.sh check` on a scratch clone.
+  - SF1: no-shell was untested.
+  - SF2: the stage-7 refusals were untested.
+  - N2: the README was read from the working tree.
+- **Cycle 1227, FIX:**
+  - `524e5a44..8ebc070e`: the user-approved SF1, SF2 and N2.
+  - **The first scoped CR gate** (34m32s) selected all 12 suites and went red: 23 `finish` tests in
+    `test:integration`. Three files' fake `git` answered `show HEAD:package.json` with empty success.
+  - FIX2 `bae2ad98..93b5a0d7`: the fake answers like git, and a broken committed `package.json` is refused by name.
+  - The `--suites test:integration` re-run passed 5,473/0 in 5m00s.
+- **Left for later:**
+  - CR-CRU-313: a fresh clone has no `[release] check`, because the root `crucible.toml` is untracked operator state.
+  - The review between runs: the scope map has no `scripts/**`, and the python whole-suite fallback can import an
+    inherited `tests` package.
