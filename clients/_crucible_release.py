@@ -702,41 +702,196 @@ def _pre_run_refusal(project_dir, label, base, tag, no_mistakes_path):
     return refusal
 
 
-def gate_run_fields(done, label):
-    """The envelope fields of the run's answer: its id, outcome and steps; and,
-    unless it exited 0 with a passed outcome, an `error` and a `help`."""
-    answer = _core._decode_axi_snapshot(done.stdout) if done.stdout.strip() else None
-    answer = answer if isinstance(answer, dict) else {}
-    run = answer.get("run") or {}
+#: How long one `axi run` or `axi respond` waits for the run's next gate or end.
+RELEASE_GATE_WAIT = "30m"
+
+#: The most gates one gate run answers before it gives the run back
+#: unfinished: a run that keeps parking past this is left for the operator,
+#: never aborted.
+RELEASE_GATE_MAX_ROUNDS = 100
+
+#: The next actions `axi status` names for a run the branch already has: an
+#: active run to reattach, and a terminal one whose commits are still in the gate.
+_NEXT_CONTINUE_ACTIVE_RUN = "continue_active_run"
+_NEXT_RECOVER_CUSTODY = "recover_custody"
+
+
+def is_documentation_file(path):
+    """(PURE) Whether a finding's file is documentation, the one kind the
+    gate has no-mistakes fix on its own: markdown anywhere, anything under
+    `docs/`, and the CHANGELOG. A finding on no file is not."""
+    if not path:
+        return False
+    path = str(path).replace("\\", "/").removeprefix("./")
+    name = path.rsplit("/", 1)[-1]
+    return (path.lower().endswith(".md") or path.startswith("docs/")
+            or name.startswith("CHANGELOG"))
+
+
+def gate_answer(findings):
+    """(PURE) The `axi respond` arguments for a parked gate's findings: fix
+    the doc ones and ignore the rest; with no doc finding left, approve."""
+    doc = [f["id"] for f in findings if is_documentation_file(f.get("file"))]
+    other = [f["id"] for f in findings if not is_documentation_file(f.get("file"))]
+    if not doc:
+        return ["--action", "approve"]
+    answer = ["--action", "fix", "--findings", ",".join(doc)]
+    if other:
+        answer += ["--ignore", ",".join(other)]
+    return answer
+
+
+def _gate_findings(gate):
+    """The parked gate's findings, as dicts with a string id."""
+    return [f for f in gate.get("findings") or []
+            if isinstance(f, dict) and f.get("id") is not None]
+
+
+def stopping_findings(step, findings, seen):
+    """The non-doc `findings` of a gate at `step` not recorded before, each as
+    the gate's stopping record; `seen` (the ids already recorded) grows."""
+    stopped = []
+    for finding in findings:
+        fid = str(finding["id"])
+        if is_documentation_file(finding.get("file")) or fid in seen:
+            continue
+        seen.add(fid)
+        stopped.append({"id": fid, "step": step, "severity": finding.get("severity"),
+                        "file": finding.get("file") or "",
+                        "description": finding.get("description")})
+    return stopped
+
+
+def _gate_call(no_mistakes_path, project_dir, *argv):
+    """Run `no-mistakes <argv>` in the project; answers `(code, decoded
+    answer or {}, said)`, where `said` is its raw output."""
+    done = subprocess.run([no_mistakes_path, *argv], cwd=project_dir,
+                          capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL, check=False)
+    answer = (_core._decode_axi_snapshot(done.stdout)
+              if done.stdout.strip() else None)
+    said = (done.stdout.strip() or done.stderr.strip())
+    return done.returncode, answer if isinstance(answer, dict) else {}, said
+
+
+def _next_action(answer):
+    """The code of the `branch_sync.next_action` an answer names, or None."""
+    sync = answer.get("branch_sync")
+    action = sync.get("next_action") if isinstance(sync, dict) else None
+    return action.get("code") if isinstance(action, dict) else None
+
+
+def _answer_error(answer, code, said):
+    """What a no-mistakes answer refused, or None when it did not."""
+    if answer.get("error"):
+        return str(answer["error"])
+    if code != 0 and not answer:
+        return said or f"exit {code}"
+    return None
+
+
+def _start_or_reattach(no_mistakes_path, project_dir, base, intent):
+    """Start the gate's run, or pick up the one the branch already has.
+
+    An active run is reattached: `axi run` with no intent. A terminal run
+    whose commits are still in the gate is recovered first, so the new run
+    starts from the branch with every earlier fix on it. Answers `(code,
+    answer, said)` of the run call, or `(None, None, error)` when the
+    recovery before a new run was refused."""
+    _code, status, _said = _gate_call(no_mistakes_path, project_dir, "axi", "status")
+    run = status.get("run")
+    running = isinstance(run, dict) and run.get("status") == "running"
+    action = _next_action(status)
+    if action == _NEXT_CONTINUE_ACTIVE_RUN or running:
+        return _gate_call(no_mistakes_path, project_dir, "axi", "run")
+    if action == _NEXT_RECOVER_CUSTODY:
+        code, answer, said = _gate_call(no_mistakes_path, project_dir,
+                                        "axi", "sync", "--recover")
+        error = _answer_error(answer, code, said)
+        if error is not None:
+            return None, None, f"recovering the last run's commits was refused: {error}"
+    with tempfile.TemporaryDirectory(prefix="release-gate-") as tmp:
+        intent_file = os.path.join(tmp, "intent.md")
+        with open(intent_file, "w", encoding="utf-8") as fh:
+            fh.write(intent)
+        return _gate_call(no_mistakes_path, project_dir, "axi", "run",
+                          "--base-branch", base, "--skip", RELEASE_GATE_SKIP,
+                          "--intent-file", intent_file)
+
+
+def drive_gate(no_mistakes_path, project_dir, base, intent):
+    """Drive the gate's run until it ends, never aborting it.
+
+    At every parked gate the doc findings are fixed and the others ignored;
+    with only non-doc findings left the gate is approved. Every non-doc
+    finding is recorded once, with its step. Answers `(answer, stopped,
+    error)`: the run's last answer, the stopping records, and what went wrong
+    (None when the run ended)."""
+    code, answer, said = _start_or_reattach(no_mistakes_path, project_dir, base, intent)
+    stopped, seen = [], set()
+    if answer is None:
+        return {}, stopped, said
+    for _round in range(RELEASE_GATE_MAX_ROUNDS):
+        error = _answer_error(answer, code, said)
+        if error is not None:
+            return answer, stopped, error
+        gate = answer.get("gate")
+        if not isinstance(gate, dict):
+            if answer.get("outcome") is None:
+                return answer, stopped, f"no-mistakes gave neither a gate nor an outcome: {said}"
+            return answer, stopped, None
+        findings = _gate_findings(gate)
+        stopped += stopping_findings(gate.get("step"), findings, seen)
+        code, answer, said = _gate_call(
+            no_mistakes_path, project_dir, "axi", "respond",
+            *gate_answer(findings), "--wait", RELEASE_GATE_WAIT)
+    return answer, stopped, (f"the run was still parking at a gate after "
+                             f"{RELEASE_GATE_MAX_ROUNDS} answers; it is left "
+                             f"active, never aborted")
+
+
+def bring_fixes_home(no_mistakes_path, project_dir, since):
+    """Bring the run's fix commits onto the local branch with `axi sync
+    --recover` (it pushes nothing). Answers `(fixes, error)`: every commit
+    the branch gained since `since`, oldest first, by sha and subject."""
+    code, answer, said = _gate_call(no_mistakes_path, project_dir,
+                                    "axi", "sync", "--recover")
+    error = _answer_error(answer, code, said)
+    log = _gate_git(project_dir, "log", "--reverse", "--format=%H%x09%s",
+                    f"{since}..HEAD") if since else None
+    fixes = [{"sha": sha, "subject": subject}
+             for sha, tab, subject in (line.partition("\t")
+                                       for line in (log or "").splitlines())
+             if tab]
+    return fixes, (None if error is None
+                   else f"bringing the run's fixes home was refused: {error}")
+
+
+def gate_fields(answer, stopped, error, fixes, label):
+    """The envelope fields of the gate's run: its id, outcome and steps, its
+    fixes and its stopping findings; and, unless nothing stopped and the run
+    passed, an `error` and a `help`."""
+    run = answer.get("run") if isinstance(answer.get("run"), dict) else {}
     outcome = answer.get("outcome")
     fields = {"run": run.get("id"), "outcome": outcome,
               "steps": [{"step": s.get("step"), "status": s.get("status")}
-                        for s in run.get("steps") or [] if isinstance(s, dict)]}
-    if done.returncode == 0 and outcome == RELEASE_GATE_PASSED:
+                        for s in run.get("steps") or [] if isinstance(s, dict)],
+              "fixes": fixes, "stopped": stopped}
+    if error is None and not stopped and outcome == RELEASE_GATE_PASSED:
         return fields
-    said = (done.stderr or done.stdout or "").strip()
-    fields["error"] = (f"no-mistakes did not pass the release: outcome "
-                       f"{outcome or 'none'}, exit {done.returncode}"
-                       + (f": {said}" if said and not answer else ""))
+    if error is not None:
+        fields["error"] = error
+    elif stopped:
+        fields["error"] = ("the gate stopped on findings outside documentation: "
+                           + ", ".join(f"{s['id']} ({s['step']})" for s in stopped))
+    else:
+        fields["error"] = (f"no-mistakes did not pass the release: outcome "
+                           f"{outcome or 'none'}")
     fields["help"] = [
         "a stopping finding the user rules on becomes a release-fix CR on "
         "the release branch",
         f"once it lands, {RELEASE_GATE_VERB} --release {label} --agent <agentId>"]
     return fields
-
-
-def _run_gate(no_mistakes_path, project_dir, base, intent):
-    """Run `no-mistakes axi run` on the intent, written to a file the run
-    reads; answers the completed process."""
-    with tempfile.TemporaryDirectory(prefix="release-gate-") as tmp:
-        intent_file = os.path.join(tmp, "intent.md")
-        with open(intent_file, "w", encoding="utf-8") as fh:
-            fh.write(intent)
-        return subprocess.run(
-            [no_mistakes_path, "axi", "run", "--base-branch", base,
-             "--skip", RELEASE_GATE_SKIP, "--intent-file", intent_file],
-            cwd=project_dir, capture_output=True, text=True,
-            stdin=subprocess.DEVNULL, check=False)
 
 
 def cmd_release_gate(args, project_dir, ops):
@@ -747,9 +902,12 @@ def cmd_release_gate(args, project_dir, ops):
     release branch; origin's production tip not carrying the newest release
     tag; no-mistakes missing or older than the version needed; no
     `no-mistakes` remote. Then it builds the intent from the board's history
-    and the CHANGELOG, and runs `axi run` with push, pr and ci skipped. The
-    envelope states the release, branch, base and its tag, and the run's
-    answer: its id, outcome and steps."""
+    and the CHANGELOG, starts the run with push, pr and ci skipped (or
+    reattaches the branch's active run, or recovers a finished one's commits
+    first), drives it to its end, and brings its fix commits home. The
+    envelope states the release, branch, base and its tag, the run's id,
+    outcome and steps, the fixes and the stopping findings; it is ok only
+    when nothing stopped and the run passed."""
     emit = _core._status_emitter(args, ops)
     agent_id = ops.agent_id(args)
     label = args.release
@@ -777,13 +935,15 @@ def cmd_release_gate(args, project_dir, ops):
         return _gate_read_refusal(emit, ops, project_dir, *failed)
     intent = build_gate_intent(label, base, tag, cr_lines,
                                changelog_section(project_dir, label))
-    done = _run_gate(no_mistakes_path, project_dir, base, intent)
+    since = _gate_git(project_dir, "rev-parse", "HEAD")
+    answer, stopped, error = drive_gate(no_mistakes_path, project_dir, base, intent)
+    fixes, home_error = bring_fixes_home(no_mistakes_path, project_dir, since)
     fields = {"release": label, "branch": branch, "base": base, "baseTag": tag,
-              **gate_run_fields(done, label)}
+              **gate_fields(answer, stopped, error or home_error, fixes, label)}
     outcome = fields["outcome"]
     ok = "error" not in fields
     emit(RELEASE_GATE_VERB, ok, fields,
          ops.context(project_dir, agent_id=agent_id), [],
          f"{RELEASE_GATE_VERB}: ok={ok} release={label} base={base} "
-         f"outcome={outcome}")
+         f"outcome={outcome} stopped={len(stopped)} fixes={len(fixes)}")
     return 0 if ok else 1
