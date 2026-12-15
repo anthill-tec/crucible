@@ -43,10 +43,11 @@ Releases before 0.3.0 are described only on GitHub Releases.
     detail}`. A stop names its stage and what failed. `ok: true` now means every stage passed.
   - **`scripts/release.sh check X.Y.Z`** checks, in one place:
     - the dated release notes;
-    - `package.json` as committed stating X.Y.Z (otherwise it names `scripts/release.sh set-version X.Y.Z`);
+    - `package.json` as committed stating X.Y.Z. Otherwise it names `scripts/release.sh set-version X.Y.Z`; a committed
+      `package.json` that is empty, not JSON, or has no version is refused by name;
     - an empty `gitflow.prefix.versiontag`;
-    - every `crucible-axi` command in the README's `<!-- install-guide:… -->` sections, parsed by the CLI's own
-      parser and never run.
+    - every `crucible-axi` command in the `<!-- install-guide:… -->` sections of the README as committed, parsed by the
+      CLI's own parser and never run.
 
     It runs only on a release or hotfix branch and writes nothing. `finish` makes the same checks after aligning
     `package.json`. Crucible's own `crucible.toml` declares it as the release check.
