@@ -25,9 +25,29 @@ time. It answers only what it is scripted to:
 - anything else: an `error:` and exit 1.
 
 It never touches a repository.
+
+A scripted drive. When a test writes the double's state file (through
+`ScriptedGateCase.drive_scripted`), the double plays a whole run instead,
+in the shapes no-mistakes v1.106.1 gave on the probes
+(`nm_drive_probe2.out`, `nm_ignore_probe.out`, `nm_push_off_probe.out`,
+`nm_gate_payload_probe.out`):
+
+- each `axi run` or `axi respond` answers the next scripted answer, in
+  order: a parked gate, a fix-review gate, or the ended run with its
+  `outcome:`; past the last one it answers the real "no active run to
+  respond to" error;
+- `axi status` answers the run as it stands: the last answer given, or the
+  scripted starting status (no runs, an active run or a terminal one);
+- `axi sync --recover` is refused while the run is active, as measured;
+  once it has ended, and when the run preserved a fix, it brings the fix
+  commit onto the local branch as a real fast-forward from the gate's own
+  clone, and answers custody returned. It pushes nothing.
+
+Every call also logs the project's HEAD at the time of the call.
 """
 
 import json
+import operator
 import os
 import shutil
 import stat
@@ -40,6 +60,7 @@ from unittest import mock
 from tests.client.a_release_start_is_recorded_through_the_client_helpers import (
     PROJECT_KEY,
     ReleaseStartCase,
+    ScriptedBoard,
 )
 from tests.client.plan_file_names_the_release_it_plans_helpers import (
     _load_module_by_path,
@@ -143,15 +164,40 @@ _RECOVER_RETURNED = (
     "    command: \"no-mistakes axi run --intent \\\"<what the user set out to accomplish>\\\"\"\n"
 )
 
+_RECOVER_BLOCKED_ACTIVE = (
+    "branch_sync:\n"
+    "  state: pipeline_owned\n"
+    "  changed: false\n"
+    "  local:\n"
+    "    branch: {branch}\n"
+    "    head: {head}\n"
+    "    clean: true\n"
+    "  relation: equal\n"
+    "  safety: blocked_recover_run_active\n"
+    "  pr_state: none\n"
+    "  note: the run that owns this branch is still active; drive it to completion or "
+    "abort it first; no files or refs were changed\n"
+    "error: the run that owns this branch is still active; drive it to completion or "
+    "abort it first; no files or refs were changed\n"
+)
+
+_NO_ACTIVE_RUN = (
+    "error: no active run to respond to\n"
+    "help[1]: \"Run `no-mistakes axi run --intent \\\"...\\\"` to start one\"\n"
+)
+
 _DOUBLE = '''#!{python}
 """A recording double of no-mistakes for the release-gate suites."""
 import json, os, select, subprocess, sys
 
 LOG = {log!r}
+STATE = {state!r}
 VERSION = {version!r}
 STATUS = {status!r}
 RUN = {run!r}
 RECOVER = {recover!r}
+RECOVER_BLOCKED = {recover_blocked!r}
+NO_ACTIVE_RUN = {no_active_run!r}
 
 
 def stdin_text():
@@ -189,17 +235,63 @@ def git(*args):
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+def load_state():
+    try:
+        with open(STATE, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def save_state(state):
+    with open(STATE, "w", encoding="utf-8") as fh:
+        json.dump(state, fh)
+
+
 argv = sys.argv[1:]
+branch = git("rev-parse", "--abbrev-ref", "HEAD")
+head = git("rev-parse", "HEAD")
 with open(LOG, "a", encoding="utf-8") as fh:
     fh.write(json.dumps({{"argv": argv, "cwd": os.getcwd(),
                          "stdin": stdin_text(),
-                         "intent": intent_text(argv)}}) + "\\n")
-branch = git("rev-parse", "--abbrev-ref", "HEAD")
-head = git("rev-parse", "HEAD")
+                         "intent": intent_text(argv),
+                         "head": head}}) + "\\n")
 fill = {{"branch": branch, "head": head, "short": head[:8]}}
 if argv == ["--version"]:
     print("no-mistakes version v" + VERSION + " (5732d1e) 2026-10-31T05:16:02Z")
     sys.exit(0)
+state = load_state()
+if state is not None:
+    if argv[:2] == ["axi", "status"]:
+        current = state.get("current")
+        sys.stdout.write(current if current is not None else state["status"])
+        sys.exit(0)
+    if argv[:2] in (["axi", "run"], ["axi", "respond"]):
+        index = state["index"]
+        if index >= len(state["drive"]):
+            sys.stdout.write(NO_ACTIVE_RUN)
+            sys.exit(1)
+        answer = state["drive"][index]
+        state["index"] = index + 1
+        state["current"] = answer["stdout"]
+        state["active"] = answer["active"]
+        if answer.get("preserves"):
+            state["preserved"] = True
+        save_state(state)
+        sys.stdout.write(answer["stdout"])
+        sys.exit(answer.get("code", 0))
+    if argv[:2] == ["axi", "sync"] and "--recover" in argv:
+        if state["active"]:
+            sys.stdout.write(RECOVER_BLOCKED.format(**fill))
+            sys.exit(1)
+        if state["preserved"] and not state["recovered"]:
+            git("fetch", "-q", state["gate"], state["branch"])
+            git("merge", "-q", "--ff-only", "FETCH_HEAD")
+            state["recovered"] = True
+            save_state(state)
+        after = git("rev-parse", "HEAD")
+        sys.stdout.write(RECOVER.format(branch=branch, head=after, short=after[:8]))
+        sys.exit(0)
 if argv[:2] == ["axi", "status"]:
     sys.stdout.write(STATUS.format(**fill))
     sys.exit(0)
@@ -217,6 +309,33 @@ sys.exit(1)
 def is_version_query(call):
     """Whether a recorded call only asked the double its version."""
     return call["argv"] == ["--version"]
+
+
+def is_run(call):
+    return call["argv"][:2] == ["axi", "run"]
+
+
+def is_respond(call):
+    return call["argv"][:2] == ["axi", "respond"]
+
+
+def is_recover(call):
+    return call["argv"][:2] == ["axi", "sync"] and "--recover" in call["argv"]
+
+
+def is_abort(call):
+    """Whether a recorded call aborts the run: `axi abort`, `abort`, or a
+    respond whose action is abort."""
+    argv = call["argv"]
+    return ("abort" in argv[:2]
+            or "abort" in flag_values(argv, "--action"))
+
+
+def listed_ids(argv, flag):
+    """The finding ids `flag` names in `argv`, comma-separated or repeated,
+    as a set."""
+    return {part for value in flag_values(argv, flag)
+            for part in value.split(",") if part}
 
 
 def flag_values(argv, flag):
@@ -265,6 +384,137 @@ def board_answers(history_releases=None):
         ("GET", PLANS_PATH): (200, {"ok": True, "plans": plans}),
         ("GET", QUEUE_PATH): (200, {"ok": True, "entries": entries}),
     }
+
+
+# --- The scripted run's answers, in the shapes no-mistakes v1.106.1 gave. ---
+
+#: The run the probes' sequence plays, and a second one a resumed gate starts.
+RUN_ID = "01M9VFJD2WMJ42BJ6ESGF96ASB"
+NEW_RUN_ID = "01M9VEXWRQ4WW87EPVKAHC7R70"
+
+#: The fix commit the run preserves in the gate, as the drive probe's
+#: review fix was.
+FIX_FILE = "README.md"
+FIX_SUBJECT = "no-mistakes(review): Update README to document hello(name)"
+
+_STEP_ORDER = ("intent", "rebase", "review", "test", "document", "lint", "push", "pr", "ci")
+
+
+def pipeline_steps(**statuses):
+    """The nine steps in order, `(step, status)` each: a step not named is
+    pending, and push, pr and ci are skipped."""
+    return [(step, statuses.get(step, "skipped" if step in ("push", "pr", "ci") else "pending"))
+            for step in _STEP_ORDER]
+
+
+ALL_COMPLETED = pipeline_steps(intent="completed", rebase="completed", review="completed",
+                               test="completed", document="completed", lint="completed")
+
+
+def _quoted(text):
+    return json.dumps(text)
+
+
+def _run_block(run_id, branch, head, status, steps, findings):
+    lines = ["run:",
+             f"  id: {_quoted(run_id)}",
+             f"  branch: {branch}",
+             f"  status: {status}"]
+    if status == "running":
+        lines.append("  awaiting_agent: parked 0s")
+    lines += [f"  head: {head[:8]}",
+              f"  head_sha: {head}",
+              "  verification_plan: none",
+              f"  findings: {findings}",
+              f"  steps[{len(steps)}]{{step,status,findings,duration_ms}}:"]
+    lines += [f"    {step},{state},0,{0 if state in ('pending', 'skipped') else 1200}"
+              for step, state in steps]
+    return "\n".join(lines) + "\n"
+
+
+def _branch_sync(branch, head, run_id, run_status, current_head, safety, note, code, command):
+    return (
+        "branch_sync:\n"
+        "  state: pipeline_owned\n"
+        "  changed: false\n"
+        "  local:\n"
+        f"    branch: {branch}\n"
+        f"    head: {head}\n"
+        "    clean: true\n"
+        "  pipeline:\n"
+        f"    run: {_quoted(run_id)}\n"
+        f"    status: {run_status}\n"
+        "    phase: pre_push\n"
+        f"    submitted_head: {head}\n"
+        f"    current_head: {current_head}\n"
+        "    pushed_head: \"\"\n"
+        "    pushed_at: 0\n"
+        "    push_generation: 0\n"
+        "  relation: equal\n"
+        f"  safety: {safety}\n"
+        "  pr_state: none\n"
+        f"  note: {note}\n"
+        "  next_action:\n"
+        f"    code: {code}\n"
+        f"    command: {command}\n")
+
+
+_GATE_HELP = (
+    "help[2]: Run `no-mistakes axi respond --action approve` to accept this step and continue,"
+    "\"Run `no-mistakes axi respond --action fix --findings <ids> [--ignore <ids>]` to have the "
+    "pipeline fix the selected findings (do not edit files yourself); list every finding below "
+    "in `--findings` or `--ignore`, unless an earlier round of this step already decided it, "
+    "and a finding that round chose to fix cannot be declined by a later response\"\n")
+
+
+def parked_text(branch, head, gate_step, gate_status, findings, *, run_id=RUN_ID, steps=None):
+    """An active run parked at a gate, as `axi run`, `axi respond` and `axi
+    status` answer it. `findings` are `(id, severity, file, action,
+    description)` rows; a file of "" is a finding on no file."""
+    if steps is None:
+        done = _STEP_ORDER[:_STEP_ORDER.index(gate_step)]
+        steps = pipeline_steps(**dict.fromkeys(done, "completed"), **{gate_step: gate_status})
+    rows = [f"    {fid},{severity},{file if file else _quoted(file)},{action},{_quoted(text)}"
+            for fid, severity, file, action, text in findings]
+    return (_run_block(run_id, branch, head, "running", steps, f"{len(findings)} awaiting")
+            + _branch_sync(branch, head, run_id, "running", head, "blocked_pipeline_owned",
+                           "a validation run is active on this branch; do not make local "
+                           "follow-up commits until it finishes",
+                           "continue_active_run", "no-mistakes axi status")
+            + "gate:\n"
+            f"  step: {gate_step}\n"
+            f"  status: {gate_status}\n"
+            "  risk: medium\n"
+            f"  findings[{len(findings)}]{{id,severity,file,action,description}}:\n"
+            + "".join(row + "\n" for row in rows)
+            + _GATE_HELP)
+
+
+def ended_text(branch, head, outcome, *, run_id=RUN_ID, steps=None, preserved_head=None):
+    """A run that has ended with `outcome`. With `preserved_head`, its fix
+    commits are preserved in the gate, up to that head, and the answer says
+    to recover custody."""
+    text = _run_block(run_id, branch, preserved_head or head, "completed",
+                      steps or ALL_COMPLETED, "0")
+    if preserved_head is not None:
+        text += _branch_sync(
+            branch, head, run_id, "completed", preserved_head,
+            "blocked_pipeline_owned_recoverable",
+            "the run finished completed with unpublished pipeline commits preserved in the "
+            "local gate; recover custody before any local follow-up commit",
+            "recover_custody", "no-mistakes axi sync --recover")
+    return text + f"outcome: {outcome}\n"
+
+
+def answer(text, *, ended=False, preserves=False):
+    """One scripted answer to an `axi run` or `axi respond`."""
+    return {"stdout": text, "active": not ended, "preserves": preserves, "code": 0}
+
+
+def stopping(step, finding):
+    """The stopping record the gate keeps of a finding row."""
+    fid, severity, file, _action, text = finding
+    return {"id": fid, "step": step, "severity": severity, "file": file, "description": text}
 
 
 class ReleaseGateCase(ReleaseStartCase):
@@ -354,6 +604,7 @@ class ReleaseGateCase(ReleaseStartCase):
                     "rename greet to hello")
         self.commit("CHANGELOG.md", CHANGELOG, "the release's changelog section")
         self.git("push", "-q", "origin", self.release_branch)
+        self.release_head = self.git("rev-parse", "HEAD")
         if self.nm_remote:
             self.git("remote", "add", NO_MISTAKES, self.gate_remote)
         self.git("fetch", "-q", "origin")
@@ -361,12 +612,15 @@ class ReleaseGateCase(ReleaseStartCase):
             self.git("checkout", "-q", self.checkout)
 
         self.log_path = os.path.join(scratch, "no-mistakes-calls.jsonl")
+        self.state_path = os.path.join(scratch, "no-mistakes-state.json")
         bin_dir = os.path.join(scratch, "bin")
         os.mkdir(bin_dir)
         double = Path(bin_dir, NO_MISTAKES)
         double.write_text(_DOUBLE.format(
-            python=sys.executable, log=self.log_path, version=self.double_version,
-            status=_STATUS_NO_RUNS, run=_RUN_PASSED, recover=_RECOVER_RETURNED),
+            python=sys.executable, log=self.log_path, state=self.state_path,
+            version=self.double_version, status=_STATUS_NO_RUNS, run=_RUN_PASSED,
+            recover=_RECOVER_RETURNED, recover_blocked=_RECOVER_BLOCKED_ACTIVE,
+            no_active_run=_NO_ACTIVE_RUN),
             encoding="utf-8")
         double.chmod(double.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         path = path_without_no_mistakes(bin_dir if self.double_on_path else None)
@@ -435,3 +689,80 @@ class ReleaseGateCase(ReleaseStartCase):
         """The envelope's error and help as one text, to look a name up in."""
         return " ".join([str(axi.get("error") or "")]
                         + [str(line) for line in axi.get("help") or []])
+
+
+class ScriptedGateCase(ReleaseGateCase):
+    """A `ReleaseGateCase` whose double plays a scripted run. The gate's own
+    clone of the project (beside it, never pushed anywhere) holds the fix
+    commit a run preserves, one commit past the release head on the release
+    branch; the double's recover fast-forwards the project onto it."""
+
+    def setUp(self):
+        super().setUp()
+        self.gate_clone = os.path.join(self.scratch, "gate-clone")
+        self.run_git(self.scratch, "clone", "-q", "-b", self.release_branch,
+                     self.tmpdir, self.gate_clone)
+        Path(self.gate_clone, FIX_FILE).write_text(
+            "# probe\n\nCall `hello(name)` to get a greeting.\n", encoding="utf-8")
+        self.run_git(self.gate_clone, "add", FIX_FILE)
+        self.run_git(self.gate_clone, "commit", "-q", "-m", FIX_SUBJECT)
+        self.fix_sha = self.run_git(self.gate_clone, "rev-parse", "HEAD")
+
+    def parked(self, gate_step, gate_status, findings, **kwargs):
+        return parked_text(self.release_branch, self.release_head, gate_step, gate_status,
+                           findings, **kwargs)
+
+    def ended(self, outcome, *, preserved=False, **kwargs):
+        return ended_text(self.release_branch, self.release_head, outcome,
+                          preserved_head=self.fix_sha if preserved else None, **kwargs)
+
+    def drive_scripted(self, client, drive, *, status=None, active=False, preserved=False):
+        """Put the project back on the release head, script the double with
+        the `drive` answers (and a starting status, whether a run is active
+        and whether a fix is already preserved), and drive `client`."""
+        self.git("checkout", "-q", "-f", self.release_branch)
+        self.git("reset", "-q", "--hard", self.release_head)
+        state = {
+            "status": status if status is not None
+            else _STATUS_NO_RUNS.format(branch=self.release_branch),
+            "current": None,
+            "drive": drive,
+            "index": 0,
+            "active": active,
+            "preserved": preserved,
+            "recovered": False,
+            "gate": self.gate_clone,
+            "branch": self.release_branch,
+        }
+        with open(self.state_path, "w", encoding="utf-8") as fh:
+            json.dump(state, fh)
+        return self.drive(client, ScriptedBoard(board_answers()))
+
+    def drive_calls(self):
+        return [c for c in self.calls() if is_run(c) or is_respond(c)]
+
+    def respond_calls(self):
+        return [c for c in self.calls() if is_respond(c)]
+
+    def assert_never_aborted(self, client):
+        aborts = [c["argv"] for c in self.calls() if is_abort(c)]
+        self.assertEqual(aborts, [], f"[{client}] the gate never aborts; calls={self.calls()!r}")
+
+    def envelope_list(self, client, axi, field):
+        """The envelope's `field`, which must be there and a list (an empty
+        one is emitted as `[]`)."""
+        self.assertIn(field, axi, f"[{client}] the envelope holds `{field}`; {axi!r}")
+        self.assertIsInstance(axi[field], list, f"[{client}] {axi!r}")
+        return axi[field]
+
+    def assert_stopped(self, client, axi, expected):
+        """`stopped` holds exactly the `expected` records, once each, in any
+        order; a finding on no file may say its file as null or empty."""
+        fields = ("id", "step", "severity", "file", "description")
+        stopped = self.envelope_list(client, axi, "stopped")
+        got = [{k: (entry.get(k) if k != "file" else entry.get(k) or "") for k in fields}
+               for entry in stopped if isinstance(entry, dict)]
+        self.assertEqual(len(got), len(stopped), f"[{client}] {axi!r}")
+        by_id = operator.itemgetter("id")
+        self.assertEqual(sorted(got, key=by_id), sorted(expected, key=by_id),
+                         f"[{client}] stopped={axi.get('stopped')!r}")
