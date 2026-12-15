@@ -13,7 +13,13 @@ no `no-mistakes` call other than `--version`:
 - no `no-mistakes` remote in the repository: the refusal names
   `no-mistakes init`;
 - origin's production-branch tip not carrying the project's newest release
-  tag: the refusal names both.
+  tag: the refusal names both;
+- origin unreachable when the gate fetches its production branch and tags
+  (`git fetch origin <base> --tags`, before the base check): the refusal
+  names git's error and `git fetch origin`, and nothing else runs.
+
+The base check reads origin's tip as just fetched, so a stale
+remote-tracking ref neither refuses nor passes the gate on old data.
 
 INTEGRATION: the project is a scratch git-flow repository built by a real
 local `git`, with bare origin and `no-mistakes` remotes beside it; the
@@ -32,6 +38,7 @@ import unittest
 from tests.client.a_release_gate_reviews_the_release_helpers import (
     NEEDED_VERSION,
     NO_MISTAKES,
+    OLDER_TAG,
     PREVIOUS_TAG,
     RELEASE,
     VERB,
@@ -137,6 +144,41 @@ class OriginsBasePastTheNewestTagTest(RefusalCase):
             self.assertIn("master", said, f"[{client}] {axi!r}")
             self.assertIn(PREVIOUS_TAG, said, f"[{client}] {axi!r}")
 
+
+class AStaleOriginTrackingRefTest(ReleaseGateCase):
+    """Origin's production tip carries the newest tag, but the local
+    remote-tracking ref was last fetched at an older commit."""
+
+    def test_the_gate_fetches_origin_first_and_then_passes_the_base_check(self):
+        tagged_tip = self.git("rev-parse", f"{PREVIOUS_TAG}^{{commit}}")
+        older = self.git("rev-parse", f"{OLDER_TAG}^{{commit}}")
+        for client in self.clients:
+            with self.subTest(client=client):
+                self.git("update-ref", "refs/remotes/origin/master", older)
+                code, axi, err = self.drive(client, ScriptedBoard(board_answers()))
+                self.assertEqual(self.git("rev-parse", "refs/remotes/origin/master"),
+                                 tagged_tip, f"[{client}] the fetch corrects the stale ref; "
+                                             f"axi={axi!r}")
+                self.assertTrue(self.run_calls(),
+                                f"[{client}] past the base check the run starts; "
+                                f"calls={self.calls()!r} axi={axi!r} stderr={err!r}")
+                self.assertIs(axi.get("ok"), True, f"[{client}] {axi!r} stderr={err!r}")
+                self.assertEqual(code, 0, f"[{client}] {axi!r} stderr={err!r}")
+
+class AnUnreachableOriginTest(RefusalCase):
+    def setUp(self):
+        super().setUp()
+        self.nowhere = f"{self.scratch}/nowhere.git"
+        self.git("remote", "set-url", "origin", self.nowhere)
+
+    def test_a_failing_fetch_is_refused_naming_the_git_error_and_makes_no_call(self):
+        for client, axi in self.refused():
+            said = self.said(axi)
+            self.assertIn(self.nowhere, said, f"[{client}] git's own error; {axi!r}")
+            self.assertIn("git fetch origin", said, f"[{client}] {axi!r}")
+            self.assertEqual(self.calls(), [],
+                             f"[{client}] a failed fetch runs nothing else; "
+                             f"calls={self.calls()!r}")
 
 if __name__ == "__main__":
     unittest.main()
