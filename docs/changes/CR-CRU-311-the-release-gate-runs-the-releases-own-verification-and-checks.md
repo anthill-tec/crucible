@@ -57,6 +57,8 @@ They run after stages 1–6 pass and their fixes are brought home.
      - The parser is the repository's own `crucible_axi.cli`, imported from the repository root. The command is parsed,
        never run. An unknown verb and an unknown option are both refused.
      - A README with no marked region, or no README, has nothing to check.
+     - The README is read as committed at `HEAD`, like the notes and the version, so a fix not yet committed does not
+       pass. (User, at VERIFY 1226, finding N2)
    - **Like every driver subcommand,** `check` runs only on a `release/*` or `hotfix/*` branch. It needs no agent, since
      it writes nothing. It exits non-zero on the first failing check and names that check and why on stderr.
 
