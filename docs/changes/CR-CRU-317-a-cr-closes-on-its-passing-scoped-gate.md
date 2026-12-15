@@ -32,6 +32,31 @@ pre-merge-gate result (a scoped gate counts only after a full one)". The check i
 - **§S4 — docs.** The `cr-close` help, the refusal's help and the RUNBOOK say that a CR closes on its passing scoped
   gate, and that the full gate is the release's.
 
+- **§S5 — the contracts** (locked at gap analysis, 2026-12-15). They are traced to `judge_gate_history`,
+  `_is_full_gate` and `_gate_refusal_text` (`clients/_crucible_axi.py` ~L4460–L4560), and to the tests that pin them
+  today (`tests/client/fleet/integration/test_the_close_judges_each_suite_by_its_latest_gate_result.py`, and the two
+  eda `…_gate_records_its_outcome_milestone` modules).
+  - **A base gate** is a full gate (scope `full`, or the legacy shape with neither scope nor suites) or a `--scope`
+    gate (scope `scoped`). A `--suites` re-run (suites, no scope) is never a base. With no base gate, the CR is not
+    green.
+  - **What counts.** From the first base gate on, every suite any gate ran counts its latest result. A suite a later
+    scoped gate did not select keeps its earlier result, so a red suite is never forgotten by a later gate that did not
+    run it.
+  - **Unchanged:**
+    - a base with no suite entries, and no later gate with entries, is judged by its own outcome;
+    - a later gate that failed before composing any suite keeps the verdict red until a later gate runs past it;
+    - green means every counted result passes;
+    - `--accept-failing-gate` keeps its meaning.
+  - **The refusal.**
+    - With no base gate it reads `cr-close refused: <cr> has no recorded pre-merge-gate result, so nothing says its
+      suites are green; nothing was closed`.
+    - Its help names `pre-merge-gate --scope --agent <agentId> --cycle <id>` first, then the full form, then
+      `--accept-failing-gate`.
+    - The red-suite refusal's help keeps offering the scoped re-run of the red suites.
+  - **The migration.** The pinning test `test_a_green_scoped_gate_with_no_full_gate_before_it_is_refused` is migrated
+    to "a green scoped gate alone closes". Any assertion on the old "no recorded full pre-merge-gate" wording moves to
+    the new wording. No other test changes.
+
 ## Acceptance criteria
 
 - **AC1:** a CR whose only gate is a passing `--scope` gate closes.
