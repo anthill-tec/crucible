@@ -220,6 +220,12 @@ jobs:
       - name: Playwright's system packages (apt, for the browsers below)
         timeout-minutes: 30
         run: bunx playwright install-deps chromium webkit
+      # The release driver's own test (`release.sh start`) drives the real git
+      # flow (AVH) in a scratch repository, so this job owns that tool too.
+      # apt, after the step above has released dpkg's lock.
+      - name: git flow (the release driver's tests run it)
+        timeout-minutes: 10
+        run: sudo apt-get install -y --no-install-recommends git-flow
       - name: Install Playwright browsers (the suite includes the Chromium tier)
         # CR-CRU-018 (DN decision 13): WebKit beside Chromium. This job runs
         # the whole `bun test` suite; the phone band asserts BOTH engines.
