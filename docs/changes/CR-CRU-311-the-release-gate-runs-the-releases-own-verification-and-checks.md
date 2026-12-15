@@ -78,6 +78,18 @@ never with `--suites`. It files every suite it runs under the release. No separa
 The envelope lists stages 7 and 8 with their outcomes after no-mistakes' steps, so CR-CRU-312 can file them. `ok` is
 true only when every stage passed.
 
+- **Each entry** in `steps` has the shape `{step, status, detail}`:
+  - stage 7's `step` is `release-checks`, and stage 8's is `verification`;
+  - `status` is `passed` or `failed`;
+  - `detail` names what failed: the check and why, or the red suites. On a pass of stage 7 with no declared check, it
+    says no release check is declared. Otherwise it is absent.
+- **A stage is listed only once it runs.** A gate stopped in stages 1–6 lists no-mistakes' steps alone. A gate stopped
+  at stage 7 lists no `verification` entry.
+- **What `ok` means has changed.** A passed no-mistakes run alone no longer makes the gate `ok`. Existing tests whose
+  subject is stages 1–6 (the fixes, the fetch, the resume) assert that those stages passed, that nothing stopped, and
+  that the gate went on to stage 7. The gate's `ok` and exit 0 are asserted where stages 7 and 8 can pass. (Mainline,
+  at cycle 1225's RED escalation.)
+
 ## Acceptance criteria
 
 - **AC1.** A passing gate files one full pre-merge gate under the release, and the board's release reads show it. No
