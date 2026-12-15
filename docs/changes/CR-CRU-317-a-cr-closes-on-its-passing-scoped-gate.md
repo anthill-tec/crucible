@@ -76,6 +76,11 @@ pre-merge-gate result (a scoped gate counts only after a full one)". The check i
     red-suite refusal's help then names each such suite as no longer declared and offers
     `cr-close --commit <sha> --cr <cr> --accept-failing-gate "<reason>"`. It no longer offers a full gate re-run. When
     other red suites are still declared, it first offers their `--suites` re-run (F1).
+  - **A red suite a whole gate still runs but `--suites` cannot name** (go's `untagged` on a module that declares no
+    tier) is not "no longer declared": a gate re-runs it. Its help offers the whole gate re-run
+    (`pre-merge-gate --agent <agentId> --cycle <id>`), as before this CR, never the close with a reason. Which suites
+    those are comes from the client's own gate composition, never from a name written into the shared code. (FIX
+    1223, note 3)
   - **The no-base help** says the full gate is the release's, beside offering it (N1, §S4).
 
 ## Acceptance criteria
