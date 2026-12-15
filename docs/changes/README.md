@@ -265,7 +265,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-301](CR-CRU-301-a-shipped-releases-burndown-shows-how-it-shipped.md) | a shipped release's burndown shows how it shipped, not a forecast | patch | COMPLETED | — | 10 (1.0.0) |
 | [CR-CRU-302](CR-CRU-302-the-velocity-day-view-draws-the-last-seven-days.md) | the velocity day view draws the last seven days | patch | COMPLETED | — | 10 (1.0.0) |
 | [CR-CRU-303](CR-CRU-303-a-client-says-what-a-change-would-select-without-running-it.md) | a client says what a change would select, without running it | feature | COMPLETED | 292, 293, 296 | 11 (1.0.0) |
-| [CR-CRU-304](CR-CRU-304-gate-run-takes-the-branch-a-gate-measures-against.md) | gate-run takes the branch a gate measures against | patch | PENDING | — | 11 (1.0.0) |
+| [CR-CRU-304](CR-CRU-304-gate-run-takes-the-branch-a-gate-measures-against.md) | gate-run takes the branch a gate measures against | patch | SUPERSEDED (CR-CRU-310) | — | 11 (1.0.0) |
 | [CR-CRU-305](CR-CRU-305-a-release-shows-started-once-its-branch-is-cut.md) | a release shows started once its branch is cut | feature | COMPLETED | — | 11 (1.0.0) |
 | [CR-CRU-306](CR-CRU-306-a-run-refused-for-carrying-no-cycle-is-documented.md) | a run refused for carrying no cycle is documented | patch | PENDING | — | 11 (1.0.0) |
 | [CR-CRU-307](CR-CRU-307-a-usage-refusal-answers-in-the-format-asked-for.md) | a usage refusal answers in the format asked for | patch | PENDING | 295 | 11 (1.0.0) |

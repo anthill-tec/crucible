@@ -1,6 +1,6 @@
 # CR-CRU-304 — gate-run takes the branch a gate measures against
 
-**Status:** FILED 2026-12-11 · on the user's ruling (2026-12-11, wave 11 of 1.0.0)
+**Status:** SUPERSEDED 2026-12-15 by CR-CRU-310 (the user's ruling at CR-310's gap analysis) · filed 2026-12-11
 **Type:** patch
 **Priority:** normal
 **Depends on:** none
@@ -45,3 +45,10 @@ release gate needs it.
 ## Estimated size
 
 2 points.
+
+## Superseded (2026-12-15)
+
+CR-CRU-310's `release-gate` measures a release against `master` itself, which is the base this CR was filed to
+reach. An ordinary `gate-run` on a CR branch measures against develop, which is correct, so nothing is left for this
+CR. The user ruled the supersession at CR-CRU-310's gap analysis.
+

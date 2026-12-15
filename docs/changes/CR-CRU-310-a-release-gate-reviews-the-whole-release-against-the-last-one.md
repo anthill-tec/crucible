@@ -44,11 +44,72 @@ a client verb that wraps no-mistakes for the borrowed stages and measures agains
   resumes, and never starts a fresh pipeline that drops the first run's fix commits.
 - **AC5:** off a release branch, or with no no-mistakes, the gate is refused before anything runs.
 
-## Open for the gap analysis
+## Rulings, measurements and contracts (gap analysis, 2026-12-15)
 
-- How the run's fix commits reach the local branch with push off (DN §4.1).
-- The exact boundary of "small mechanical" (DN §4.2).
-- Whether CR-CRU-304 is kept for non-release gates or superseded (DN §4.5).
+**Measured on no-mistakes v1.106.1,** on scratch repositories, with the probes in `test-reports/work/scratch/nm_*`:
+
+- `--base-branch` takes only a branch that exists on origin. A tag is refused: `remote branch "0.1.0" does not exist
+  on origin`.
+- With `--skip push,pr,ci`, the pipeline's fix commits stay "preserved in the local gate". They are on neither the
+  local branch, the gate repository's branch ref nor origin. `no-mistakes axi sync --recover` brings them onto the
+  local branch as a fast-forward, and pushes nothing. `--recover` is refused while the run is active.
+- `--yes` fixes every actionable finding, with no escalation, so the gate never uses it.
+- A parked gate shows each finding as `{id, severity, file, action, description}`.
+- After a fix round, the review re-reports any finding still present (`fix_review`). Answering `--ignore` again loops;
+  answering `--action approve` moves the run on. The run then ends `passed-with-override`.
+
+**Rulings:**
+
+- **The "small mechanical" rule (the user's ruling).** A finding is fixed automatically only when its `file` is
+  documentation (`*.md`, `docs/**` or `CHANGELOG*`). A finding on any other file, or on none, stops the gate: code,
+  tests, and help text inside code alike.
+- **CR-CRU-304 (the user's ruling)** is superseded by this CR.
+
+**§S6, the contracts:**
+
+- **The base (§S2, adapted to the measurement).**
+  - The base is the project's git-flow production branch: `git config gitflow.branch.master`, defaulting to `master`.
+    In git flow it always holds the last release.
+  - Before anything runs, the gate checks that origin's base branch tip carries the project's newest release tag
+    (`git describe --tags --exact-match origin/<base>`). Otherwise it refuses and names both.
+  - With no release tag at all, the check is skipped. The base is still the production branch.
+  - The envelope states `base` and `baseTag`.
+- **The branch.** The gate runs only on `<gitflow.prefix.release, default release/>X.Y.Z`. Anywhere else it refuses
+  and names the branch it expects.
+- **The refusals before anything runs** (`ok: false`, exit 1, no no-mistakes call):
+  - not on the release branch;
+  - the base check failing;
+  - no `no-mistakes` on PATH, or a version older than 1.106.1: the refusal names the version and
+    `no-mistakes update`;
+  - the repository has no `no-mistakes` remote: the refusal names `no-mistakes init`.
+- **The intent.** It is a file the gate writes and passes as `--intent-file`. It holds:
+  - the release label;
+  - each CR the board's `history` lists as completed for X.Y.Z, with its title;
+  - the CHANGELOG's `[X.Y.Z]` section, verbatim.
+- **The run:** `no-mistakes axi run --base-branch <base> --skip push,pr,ci --intent-file <file>`. Push, PR and CI are
+  always skipped, whatever `[gate] skip` declares. It is never given `--yes`.
+- **The drive, at every parked gate:**
+  - **When any finding is on a documentation file:** answer `respond --action fix --findings <doc ids> --ignore
+    <other ids>`.
+  - **When only non-doc findings remain:** answer `respond --action approve`.
+  - Every non-doc finding is recorded once as a stopping finding: `{id, step, severity, file, description}`.
+  - The gate drives until the run ends. It never aborts.
+- **Bringing fixes home.** After the run ends, the gate runs `no-mistakes axi sync --recover`. The commits it
+  brings onto the local branch are the envelope's `fixes` (sha and subject each). Nothing is pushed.
+- **Resuming (AC4).** An active run on the branch is reattached and driven: `axi run` without an intent. A terminal
+  run whose commits are still in the gate is recovered first. A new run then starts from the branch with every earlier
+  fix commit on it.
+- **The envelope.**
+  - Verb `release-gate`.
+  - Fields: `release`, `branch`, `base`, `baseTag`, `run` (the run id), `outcome` (no-mistakes' outcome), `steps`
+    (step and status each), `fixes` and `stopped`.
+  - `ok: true` and exit 0 only when `stopped` is empty and the outcome is `passed`.
+  - Otherwise `ok: false` and exit 1, with a `help` saying that a stopping finding the user rules on becomes a
+    release-fix CR on the release branch, and that `release-gate` is re-run once it lands.
+- **Where it lives.** The verb is on every client. Its body is in `clients/_crucible_release.py`, not in
+  `_crucible_axi.py`. It files nothing on the board; the board's record is CR-CRU-312.
+- **Tests** never run the real no-mistakes: a recording double on `PATH` plays its answers. VERIFY drives the real
+  one once, on a scratch repository.
 
 ## Non-goals
 
