@@ -54,6 +54,11 @@ They run after stages 1–6 pass and their fixes are brought home.
    - **The install guide.** In each `<!-- install-guide:… -->` region of the README, every command whose program is the
      project's own CLI (`crucible-axi <verb> …`) must be one the CLI's parser accepts. Commands of other tools (`uv`,
      `curl`, `pip`) are not checked.
+     - The parser is the repository's own `crucible_axi.cli`, imported from the repository root. The command is parsed,
+       never run. An unknown verb and an unknown option are both refused.
+     - A README with no marked region, or no README, has nothing to check.
+   - **Like every driver subcommand,** `check` runs only on a `release/*` or `hotfix/*` branch. It needs no agent, since
+     it writes nothing. It exits non-zero on the first failing check and names that check and why on stderr.
 
 ### §S2: stage 8, verification
 
