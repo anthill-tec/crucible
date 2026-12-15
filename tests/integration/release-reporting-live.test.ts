@@ -147,11 +147,11 @@ interface EventsResponse {
 const GIT_STUB = `#!/bin/sh
 printf 'git %s\\n' "$*" >> "$RSH_LOG"
 case "$*" in
-  # \`show HEAD:CHANGELOG.md\` — the release notes as committed at HEAD, which
-  # \`finish\` reads before it writes anything. The world's CHANGELOG.md models
-  # HEAD's copy (this stub's tree is always clean).
-  *show*HEAD:CHANGELOG.md*)
-    cat "$RSH_ROOT/CHANGELOG.md"; exit $? ;;
+  # \`show HEAD:<path>\` — a file as committed at HEAD, which \`finish\` reads.
+  # The world's files model HEAD's copy (this stub's tree is always clean); a
+  # path the world lacks is absent at HEAD, which git refuses with exit 128.
+  "show HEAD:"*)
+    cat "$RSH_ROOT/\${2#HEAD:}" 2>/dev/null || exit 128; exit 0 ;;
 esac
 case "$1" in
   rev-parse)
