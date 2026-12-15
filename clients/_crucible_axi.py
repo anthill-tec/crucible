@@ -4546,11 +4546,14 @@ def _gate_refusal_text(cr, verdict, declared, scopable=True):
     """The refusal's `(error, help)` for a CR whose gate result is not green,
     or that has no base gate result at all. `declared` is a zero-argument
     callable answering the gated targets the project declares now, asked only
-    when suites are still red: a scoped re-run is offered when every red suite
-    is still declared, a full gate otherwise. `scopable` is False for a client
-    that cannot enumerate a declaration, so cannot run a scoped gate at all:
-    its help names a full gate, and says that is why; otherwise a CR with no
-    gate result is offered the scoped gate first, then the full one."""
+    when suites are still red: the red suites still declared are offered a
+    scoped re-run, first. No gate can re-run a red suite no longer declared,
+    so the help names each one as such and offers the close with a reason,
+    never a full gate re-run. `scopable` is False for a client that cannot
+    enumerate a declaration, so cannot run a scoped gate at all: its help
+    names a full gate, and says that is why; otherwise a CR with no gate
+    result is offered the scoped gate first, then the full one, which is the
+    release's."""
     accept = (f"or close over it deliberately: cr-close --commit <sha> --cr {cr} "
               f'--accept-failing-gate "<reason>"')
     gate = verdict.base
@@ -4559,7 +4562,9 @@ def _gate_refusal_text(cr, verdict, declared, scopable=True):
                      f"{cr}, then re-run cr-close")
         steps = ([f"run the gate scoped by its change: pre-merge-gate --scope "
                   f"--agent <agentId> --cycle <id> for {cr}, then re-run "
-                  f"cr-close", f"or run a full gate: {full_gate}"]
+                  f"cr-close",
+                  f"or run a full gate, though the full gate is the "
+                  f"release's: {full_gate}"]
                  if scopable else
                  [f"this client cannot run a scoped gate; run a full gate: "
                   f"{full_gate}"])
@@ -4583,15 +4588,25 @@ def _gate_refusal_text(cr, verdict, declared, scopable=True):
             rerun = (f"this client cannot run a scoped gate; run a full gate: "
                      f"pre-merge-gate --agent <agentId> --cycle {cycle}, then "
                      f"cr-close")
-        elif all(target in declared() for target in red):
-            rerun = (f"fix the red suite(s), re-run them: pre-merge-gate "
-                     f"--suites {','.join(red)} --agent <agentId> --cycle "
-                     f"{cycle}, then cr-close")
-        else:
-            rerun = (f"a red suite is no longer declared, so re-run a full "
-                     f"gate: pre-merge-gate --agent <agentId> --cycle {cycle}, "
-                     f"then cr-close")
-        return error, [rerun, accept]
+            return error, [rerun, accept]
+        now = declared()
+        still = [target for target in red if target in now]
+        retired = [target for target in red if target not in now]
+        steps = []
+        if still:
+            steps.append(f"fix the red suite(s), re-run them: pre-merge-gate "
+                         f"--suites {','.join(still)} --agent <agentId> "
+                         f"--cycle {cycle}, then cr-close")
+        if not retired:
+            return error, [*steps, accept]
+        steps.append(
+            f"{', '.join(f'`{t}`' for t in retired)} "
+            f"{'is' if len(retired) == 1 else 'are'} no longer declared, so no "
+            f"gate can re-run {'it' if len(retired) == 1 else 'them'}; close "
+            f"over {'it' if len(retired) == 1 else 'them'} with a reason: "
+            f"cr-close --commit <sha> --cr {cr} --accept-failing-gate "
+            f'"<reason>"')
+        return error, steps
     if verdict.stopped is not None:
         stopped = verdict.stopped
         return (f"cr-close refused: {cr}'s latest pre-merge-gate (milestone "
