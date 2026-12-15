@@ -1,6 +1,7 @@
 # CR-CRU-311 — the release gate runs the release's own verification and checks
 
-**Status:** FILED 2026-12-11 · from `docs/research/DN-crucible-release-gate.md` (approved 2026-12-11)
+**Status:** FILED 2026-12-11 · from `docs/research/DN-crucible-release-gate.md` (approved 2026-12-11) · amended at the
+gap analysis on the user's rulings (2026-12-15, `test-reports/work/reports/cr311-gap-report.md`, Q1–Q4)
 **Type:** feature
 **Priority:** high
 **Depends on:** CR-CRU-310
@@ -13,35 +14,93 @@ At 0.5.0 the release's full regression, its `pre-merge-gate --release`, the rele
 install-guide check were separate manual steps. The user ruled on 2026-12-11 that the release verification runs
 inside the release gate.
 
+**Amended at the gap analysis (user, 2026-12-15).**
+
+- `release-gate` is a verb on every client, but the version, tag-prefix and install-guide checks are Crucible's. So the
+  shared gate makes the one generic check itself, and **a project declares its own release checks as a command** (Q1).
+- The gate **stops on a version source behind the release** and names the bump (Q2).
+- Verification is **the full `pre-merge-gate --release` alone**. It already runs every declared suite and files each
+  one under the release (CR-CRU-164), so a separate `regression --release` would rerun suites the gate ran (Q3).
+- **The checks run before verification**: they take seconds, and verification takes about 35 minutes (Q4).
+
+The stages are numbered in the order they run, so the DN's 7 and 8 swap: **stage 7 is the release checks, stage 8 is
+verification.**
+
 ## Scope
 
-- **§S1 — stage 7, verification.** After stages 1–6 pass, the gate runs the full `regression --release X.Y.Z` and the
-  full `pre-merge-gate --release X.Y.Z` through the client, never scoped. Both are filed under the release.
-- **§S2 — stage 8, release checks.** The gate checks, before it passes:
-  - the CHANGELOG holds a dated `[X.Y.Z]` section;
-  - every version source states X.Y.Z;
-  - the tag prefix is the project's;
-  - the install guide's marked regions name the commands the code accepts.
+### §S1: stage 7, the release checks
 
-  These are the same checks `scripts/release.sh finish` makes, from one place.
-- **§S3 — stops.** A failed verification or check stops the gate, naming the stage and the failure. No fix is made in
-  these stages.
+They run after stages 1–6 pass and their fixes are brought home.
+
+1. **The CHANGELOG** (shared, every client). `CHANGELOG.md` at `HEAD` must hold a dated `## [X.Y.Z] - YYYY-MM-DD`
+   section with notes under it, as `scripts/release.sh`'s `guard_release_notes` requires.
+2. **The project's declared check.**
+   - A project may declare `[release] check` in `crucible.toml`: a command line in which `{release}` stands for the
+     label.
+   - The gate runs it in the project directory. A non-zero exit stops the gate, and the gate shows the command's own
+     output.
+   - A project that declares none passes stage 7 on the CHANGELOG alone, and the envelope says no release check is
+     declared.
+3. **Crucible's own check.**
+   - Crucible declares `check = "scripts/release.sh check {release}"`.
+   - `scripts/release.sh check X.Y.Z` runs, in one place, the guards `finish` runs before it merges:
+     - the dated release notes;
+     - the tag prefix (`gitflow.prefix.versiontag` set and empty);
+     - the committed version source, `package.json`, stating X.Y.Z;
+     - the install guide.
+   - `finish` calls the same guards.
+   - **The version check fails** on a manifest behind the release and names `scripts/release.sh set-version X.Y.Z`.
+     `finish` still aligns the manifest itself before its own check.
+   - **The install guide.** In each `<!-- install-guide:… -->` region of the README, every command whose program is the
+     project's own CLI (`crucible-axi <verb> …`) must be one the CLI's parser accepts. Commands of other tools (`uv`,
+     `curl`, `pip`) are not checked.
+
+### §S2: stage 8, verification
+
+After stage 7 passes, the gate runs the full `pre-merge-gate --release X.Y.Z` through the client, never scoped and
+never with `--suites`. It files every suite it runs under the release. No separate `regression --release` runs.
+
+### §S3: stops
+
+- A failed check or a failing verification stops the gate.
+- The stop names the stage and the failure: for a check, which check and why; for verification, the red suites.
+- These stages make no fix and no commit.
+- A rerun after a stop runs from stage 1 again (310's resume). A fix is a commit, so the release must be reviewed
+  again.
+
+### §S4: the envelope
+
+The envelope lists stages 7 and 8 with their outcomes after no-mistakes' steps, so CR-CRU-312 can file them. `ok` is
+true only when every stage passed.
 
 ## Acceptance criteria
 
-- **AC1:** a passing gate files one full regression and one full pre-merge gate under the release. The board's
-  release reads show both.
-- **AC2:** a release with an undated CHANGELOG section, a version source left behind, or an install-guide command the
-  code refuses stops the gate at stage 8, naming which.
-- **AC3:** a failing suite stops the gate at stage 7, and stage 8 does not run.
+- **AC1.** A passing gate files one full pre-merge gate under the release, and the board's release reads show it. No
+  `regression --release` runs.
+- **AC2.** A gate stops at stage 7, naming the check, when the release has any of these:
+  - an undated or empty CHANGELOG section;
+  - a `package.json` not at X.Y.Z (the help names `set-version`);
+  - a tag prefix that is not empty;
+  - an install-guide `crucible-axi` command the CLI refuses.
 
-## Open for the gap analysis
+  Stage 8 does not run.
+- **AC3.** A failing suite stops the gate at stage 8, naming the red suites.
+- **AC4.** On a project that declares no `[release] check`, the gate passes stage 7 on the CHANGELOG alone, and the
+  envelope says no check is declared. On a project that declares one, a non-zero exit stops the gate.
+- **AC5.** `scripts/release.sh finish` makes the same checks through the same function `check` uses.
 
-- The overlap between no-mistakes' `test` stage and stage 7 (DN §4.3).
+## Answered at the gap analysis
+
+- **The overlap with no-mistakes' `test` step (DN §4.3).** There is none to remove. No test command is configured, so
+  the `test` step is an agent's quick check: 85 s on the last release run. Verification is the run that counts.
 
 ## Non-goals
 
-- Stages 1–6 (CR-CRU-310), and the board's gate view (CR-CRU-312).
+- Stages 1–6 (CR-CRU-310).
+- The board's gate record and view (CR-CRU-312).
+- `release.sh gate` and the RELEASING and RUNBOOK release walk-through, including `set-version` becoming required
+  before the gate (CR-CRU-313).
+- Per-stack version knowledge in the shared module: each project declares its own check.
 
 ## Estimated size
 
