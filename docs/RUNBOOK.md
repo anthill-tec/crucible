@@ -875,9 +875,11 @@ result, scoped or full: a passing `pre-merge-gate --scope` on its cycle closes
 it, and a `--suites` re-run of the suites a gate failed counts after it. A
 `--suites` re-run alone is no gate result. Every suite a gate ran from the CR's
 first `--scope` or full gate on counts its latest result, and the refusal names
-the suites still red. No gate can re-run a red suite the project no longer
-declares, so the help names it as such and offers `cr-close --accept-failing-gate`
-with a reason, after the `--suites` re-run of the red suites still declared. A
+the suites still red. A red whole-suite entry ("the whole `<stack>` suite this
+gate ran") is offered the full gate re-run, which records it again. No gate
+records a red suite the project no longer declares, so the help names it as
+such and offers `cr-close --accept-failing-gate` with a reason, last, after the
+`--suites` re-run of the red suites still declared. A
 CR with no gate result is refused, and its help offers
 the scoped gate first. The full gate is the release's
 (`pre-merge-gate --release`), not a CR's.

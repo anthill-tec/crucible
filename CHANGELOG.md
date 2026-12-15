@@ -86,9 +86,10 @@ Releases before 0.3.0 are described only on GitHub Releases.
     still counts after it, but is never enough on its own.
   - From the first full or `--scope` gate on, every suite any gate ran counts its latest result, so a red suite is
     never forgotten by a later gate that did not run it.
-  - No gate can re-run a red suite the project no longer declares. The refusal's help used to offer a full gate for
+  - No gate records a red suite the project no longer declares. The refusal's help used to offer a full gate for
     it, which could never clear it. It now names the suite as no longer declared and offers `--accept-failing-gate`
-    with a reason, after the `--suites` re-run of the red suites still declared.
+    with a reason, after the `--suites` re-run of the red suites still declared. A red whole-suite entry ("the whole
+    `<stack>` suite this gate ran") is still offered the full gate re-run, which records it again.
   - A CR with no gate result is refused with "has no recorded pre-merge-gate result", and the help names the
     `--scope` gate first, then the full one, saying the full gate is the release's, then `--accept-failing-gate`.
   - `cr-close --help`, on every client, and the RUNBOOK say so.
