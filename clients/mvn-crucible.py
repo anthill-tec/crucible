@@ -2630,6 +2630,12 @@ def cmd_release_start(args):
     return _axi().cmd_release_start(args, _resolve_project_dir(args.project_dir), _ops())
 
 
+def cmd_release_gate(args):
+    """Review the whole release with no-mistakes, measured from the
+    production branch. Delegates to the shared implementation."""
+    return _axi().cmd_release_gate(args, _resolve_project_dir(args.project_dir), _ops())
+
+
 def cmd_cr_supersede(args):
     """§S3 — record that a CR's work moves to a successor → POST
     …/queue/<cr>/supersede. Delegates to the shared implementation."""
@@ -3401,6 +3407,9 @@ def main():
         add_args=(_add_workflow_agent_arg, _add_project_args))
     _axi().add_release_start_verb(
         sub, cmd_release_start,
+        add_args=(_add_workflow_agent_arg, _add_project_args))
+    _axi().add_release_gate_verb(
+        sub, cmd_release_gate,
         add_args=(_add_workflow_agent_arg, _add_project_args))
 
     # ── CR-CRU-092 §S6 — the roadmap READ verb. Its subparser is built by the

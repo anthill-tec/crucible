@@ -1728,6 +1728,12 @@ def cmd_release_start(args):
     return _axi().cmd_release_start(args, _resolve_project_dir(args.project_dir), _ops())
 
 
+def cmd_release_gate(args):
+    """Review the whole release with no-mistakes, measured from the
+    production branch. Delegates to the shared implementation."""
+    return _axi().cmd_release_gate(args, _resolve_project_dir(args.project_dir), _ops())
+
+
 def cmd_cr_supersede(args):
     """Record that a CR's work moves to a successor. Delegates to the shared implementation."""
     return _axi().cmd_cr_supersede(args, _resolve_project_dir(args.project_dir), _ops())
@@ -2236,6 +2242,9 @@ def _add_plan_verbs(sub):
         add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
     _axi().add_release_start_verb(
         sub, cmd_release_start,
+        add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
+    _axi().add_release_gate_verb(
+        sub, cmd_release_gate,
         add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
     _axi().add_next_verb(sub, cmd_next, add_args=(_add_project_dir_arg,))
     _axi().add_run_read_verbs(sub, {"runs": cmd_runs, "run": cmd_run},

@@ -1,6 +1,6 @@
 # CR-CRU-310 — a release gate reviews the whole release against the last one
 
-**Status:** FILED 2026-12-11 · from `docs/research/DN-crucible-release-gate.md` (approved 2026-12-11)
+**Status:** COMPLETED 2026-12-15 · filed 2026-12-11 · from `docs/research/DN-crucible-release-gate.md` (approved 2026-12-11)
 **Type:** feature
 **Priority:** high (the 1.0.0 release runs through it)
 **Depends on:** CR-CRU-305 (the release start record); lands after CR-CRU-308
@@ -110,6 +110,13 @@ a client verb that wraps no-mistakes for the borrowed stages and measures agains
   `_crucible_axi.py`. It files nothing on the board; the board's record is CR-CRU-312.
 - **Tests** never run the real no-mistakes: a recording double on `PATH` plays its answers. VERIFY drives the real
   one once, on a scratch repository.
+- *Amended during FIX (cycle 1220, VERIFY 1219's picks):*
+  - **What is pushed.** Nothing is pushed to origin. The gate repository (the `no-mistakes` remote) does receive the
+    submitted branch and a recovery ref: `axi run` submits the branch there. The test double does the same, as the
+    real tool does, and only origin is asserted unchanged.
+  - **The base check fetches first.** Before reading origin's production branch, the gate runs `git fetch origin
+    <base> --tags`. If the fetch fails, the gate refuses, naming the git error and `git fetch origin`, and nothing
+    else runs.
 
 ## Non-goals
 
@@ -118,3 +125,30 @@ a client verb that wraps no-mistakes for the borrowed stages and measures agains
 ## Estimated size
 
 8 points.
+
+## Close-out (2026-12-15)
+
+Plan 322.
+
+- **Gap analysis:** every open question was measured against no-mistakes v1.106.1 on scratch repositories:
+  - with push off, fixes stay in the gate until `axi sync --recover`;
+  - a tag is refused as the base;
+  - `--yes` fixes everything;
+  - the shape of a parked finding.
+
+  The user ruled the doc-file rule, and CR-CRU-304 superseded. The contracts were locked in §S6 (`d8645261`).
+- **Cycle 1217, RED/GREEN:**
+  - RED `0e1676dc`.
+  - GREEN `0edf31c8`: the refusals, the base check, the intent and the invocation.
+- **Cycle 1218, RED/GREEN:**
+  - RED `26a4dedd`.
+  - GREEN `37d7641a`: the drive, recover, resume and the envelope. Docs `ed1b4484`.
+- **Cycle 1219, VERIFY:** CHANGES-NEEDED. It drove the real no-mistakes on a scratch project: the README fix came home
+  in `fixes`, the code bug was in `stopped`, the gate answered `ok: false`, and origin was untouched. F1: the RUNBOOK
+  claimed the gate remote was unchanged.
+  - Incident: its first scratch drives wrote to the DEV board (3850), because the scratch `crucible.toml` named no
+    `[client] url`. The stray project was removed with the user's approval.
+- **Cycle 1220, FIX:** F1, F2 and N3 were fixed (`00bb00bc..52089a4f`).
+- **The full pre-merge gate** passed 17,701/0 in 33m55s. It is the last full CR gate: from CR-CRU-317 on, CR gates are
+  scoped.
+

@@ -4,6 +4,8 @@ records — which CRs the release completed, when each landed, and their
 titles. `release-remove` lists one label's release records and removes a
 stray one, behind the board's run-deletion gate. `release-start` records
 that a proposed release has started: its branch was cut at a commit.
+`release-gate` reviews the whole release branch with no-mistakes, measured
+from the project's git-flow production branch (which holds the last release).
 
 No client loads this module. The core, `_crucible_axi.py`, loads it by file
 path from its own directory, eagerly, under a name derived from its own
@@ -20,7 +22,11 @@ It imports only the standard library.
 """
 
 import datetime
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import typing
 
 #: The core this module is bound to: a live view of `_crucible_axi.py`'s
@@ -465,3 +471,522 @@ def cmd_release_notes(args, project_dir, ops):
         return 0
     emit(RELEASE_NOTES_VERB, True, fields, ops.context(project_dir), [], legacy)
     return 0
+
+
+RELEASE_GATE_VERB = "release-gate"
+
+#: The tool the gate wraps, and the oldest version whose behaviour it relies on.
+RELEASE_GATE_TOOL = "no-mistakes"
+RELEASE_GATE_NEEDED_VERSION = (1, 106, 1)
+
+#: The steps the gate always skips, whatever the project's `[gate] skip`
+#: declares: the gate pushes nothing and opens nothing.
+RELEASE_GATE_SKIP = "push,pr,ci"
+
+#: git flow's defaults, used when the project's git config names none.
+GITFLOW_PRODUCTION_DEFAULT = "master"
+GITFLOW_RELEASE_PREFIX_DEFAULT = "release/"
+
+#: The outcome no-mistakes reports for a run with nothing left to rule on.
+RELEASE_GATE_PASSED = "passed"
+
+_TOOL_VERSION_SHAPE = re.compile(r"\bv?(\d+)\.(\d+)\.(\d+)\b")
+_RELEASE_TAG_SHAPE = re.compile(r"v?\d+(\.\d+)*")
+
+
+def add_release_gate_verb(sub, func, *, parents=(), add_args=()):
+    """Register the `release-gate` subparser on `sub`, once for the fleet.
+
+    The `add_release_start_verb` shape: one delegator, a client's shared
+    parent parsers, and its arg adders (its --agent and project-dir
+    arguments)."""
+    text = ("Review the whole release with no-mistakes before it ships. Run "
+            "on the release branch (git flow's release prefix, default "
+            "`release/`, then the label); it runs `no-mistakes axi run "
+            "--base-branch <base> --skip push,pr,ci --intent-file <file>`, "
+            "never with --yes. The base is the project's git-flow production "
+            "branch (`git config gitflow.branch.master`, default `master`), "
+            "which holds the last release, so the review covers everything "
+            "since it: never develop, never a value typed in. The intent file "
+            "holds the release label, each CR the board's history lists as "
+            "completed for it with its title, and the CHANGELOG's section for "
+            "it. Push, PR and CI are always skipped, whatever `[gate] skip` "
+            "declares; nothing is pushed. The gate drives the run to its "
+            "end and never aborts it: at each parked gate it has no-mistakes "
+            "fix the findings on documentation (`*.md`, `docs/**`, "
+            "`CHANGELOG*`) and ignores the others; once only other findings "
+            "remain it approves. Every finding on any other file, or on none, "
+            "is recorded once in `stopped` as {id, step, severity, file, "
+            "description}. After the run ends, `no-mistakes axi sync "
+            "--recover` brings the run's fix commits onto the local release "
+            "branch; they are listed in `fixes` (sha and subject). Run again, "
+            "the gate resumes: it reattaches the branch's active run (`axi "
+            "run` with no intent), or recovers a finished run's commits "
+            "before it starts a new one. The envelope carries release, "
+            "branch, base, baseTag, run, outcome, steps, fixes and stopped; "
+            "ok: true and exit 0 only when stopped is empty and the outcome "
+            "is `passed`, otherwise ok: false and exit 1, with a help saying "
+            "a stopping finding the user rules on becomes a release-fix CR "
+            "on the release branch, and that release-gate is re-run once it "
+            "lands. Refused before anything runs (ok: "
+            "false, exit 1) when not on the release branch; when origin's "
+            "production branch tip does not carry the project's newest "
+            "release tag; when no-mistakes is missing or older than 1.106.1 "
+            "(`no-mistakes update`); and when the repository has no "
+            "`no-mistakes` remote (`no-mistakes init`).")
+    rg = sub.add_parser(
+        RELEASE_GATE_VERB, parents=list(parents), help=text, description=text)
+    rg.add_argument("--release", required=True,
+                    help="The release label X.Y.Z the release branch carries.")
+    for adder in add_args:
+        adder(rg)
+    rg.set_defaults(func=func)
+
+
+def _gate_git(project_dir, *args):
+    """`git <args>` in the project, stripped stdout; None when git fails (an
+    unset config key, a missing ref) or is absent."""
+    try:
+        done = subprocess.run(["git", *args], cwd=project_dir,
+                              capture_output=True, text=True, check=False)
+    except OSError:
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def release_branch_name(project_dir, label):
+    """The branch the release must be gated on: git flow's release prefix
+    (`gitflow.prefix.release`, default `release/`), then the label."""
+    prefix = _gate_git(project_dir, "config", "gitflow.prefix.release")
+    return f"{prefix or GITFLOW_RELEASE_PREFIX_DEFAULT}{label}"
+
+
+def production_branch_name(project_dir):
+    """The project's git-flow production branch (`gitflow.branch.master`,
+    default `master`): the branch that holds the last release."""
+    return (_gate_git(project_dir, "config", "gitflow.branch.master")
+            or GITFLOW_PRODUCTION_DEFAULT)
+
+
+def _version_key(tag):
+    """(PURE) A release tag's numbers, to order tags by version."""
+    return tuple(int(n) for n in re.findall(r"\d+", tag))
+
+
+def newest_release_tag(project_dir):
+    """The project's newest release tag by version, or None when it has none."""
+    listed = _gate_git(project_dir, "tag", "--list") or ""
+    tags = [t for t in listed.splitlines() if _RELEASE_TAG_SHAPE.fullmatch(t)]
+    return max(tags, key=_version_key) if tags else None
+
+
+def tool_version(text):
+    """(PURE) The `(major, minor, patch)` a `no-mistakes --version` answer
+    names, or None when it names none."""
+    match = _TOOL_VERSION_SHAPE.search(text or "")
+    return tuple(int(n) for n in match.groups()) if match else None
+
+
+def _needed_version_text():
+    return ".".join(str(n) for n in RELEASE_GATE_NEEDED_VERSION)
+
+
+def _tool_refusal(no_mistakes_path):
+    """The refusal of a missing or too-old no-mistakes, as `(error, help)`,
+    or None when the installed one is new enough."""
+    needed = _needed_version_text()
+    if not no_mistakes_path:
+        return (f"no `{RELEASE_GATE_TOOL}` on PATH: the gate needs "
+                f"{RELEASE_GATE_TOOL} {needed} or later",
+                [f"install {RELEASE_GATE_TOOL} {needed} or later, then run "
+                 f"`{RELEASE_GATE_TOOL} update` to keep it current"])
+    try:
+        done = subprocess.run([no_mistakes_path, "--version"], capture_output=True,
+                              text=True, stdin=subprocess.DEVNULL, check=False)
+        answer = done.stdout if done.returncode == 0 else ""
+    except OSError as exc:
+        answer = ""
+        said = f"could not run `{RELEASE_GATE_TOOL} --version`: {exc}"
+    else:
+        said = f"`{RELEASE_GATE_TOOL} --version` answered {answer.strip()!r}"
+    version = tool_version(answer)
+    if version is not None and version >= RELEASE_GATE_NEEDED_VERSION:
+        return None
+    return (f"{said}; the gate needs {RELEASE_GATE_TOOL} {needed} or later",
+            [f"`{RELEASE_GATE_TOOL} update` to install {needed} or later"])
+
+
+def _fetch_refusal(project_dir, base):
+    """Fetch origin's production branch and its tags (`git fetch origin <base>
+    --tags`), so the base check and the newest release tag read origin as it
+    is, not as last fetched. The refusal of a fetch that fails, as `(error,
+    help)` naming git's own error, or None when it succeeds."""
+    argv = ["git", "fetch", "origin", base, "--tags"]
+    try:
+        done = subprocess.run(argv, cwd=project_dir, capture_output=True,
+                              text=True, stdin=subprocess.DEVNULL, check=False)
+    except OSError as exc:
+        said = str(exc)
+    else:
+        if done.returncode == 0:
+            return None
+        said = (done.stderr or done.stdout).strip() or f"exit {done.returncode}"
+    return (f"`{' '.join(argv)}` failed, so origin's {base} tip cannot be "
+            f"checked: {said}",
+            [f"make origin reachable, then git fetch origin and re-run "
+             f"{RELEASE_GATE_VERB}"])
+
+
+def _base_refusal(project_dir, base, tag):
+    """The refusal of an origin production tip that does not carry the newest
+    release tag, as `(error, help)`, or None when it carries it (or the
+    project has no release tag, when there is nothing to check). It reads
+    origin's tip as `_fetch_refusal` just fetched it."""
+    if tag is None:
+        return None
+    tip = f"refs/remotes/origin/{base}"
+    carried = (_gate_git(project_dir, "tag", "--points-at", tip) or "").splitlines()
+    if tag in carried:
+        return None
+    return (f"origin's {base} tip does not carry the project's newest release "
+            f"tag {tag}: the gate measures from {base}, which must hold the "
+            f"last release",
+            [f"git fetch origin, then check origin/{base} is at {tag} "
+             f"(`git describe --tags --exact-match origin/{base}`)"])
+
+
+def changelog_section(project_dir, label):
+    """The CHANGELOG's `## [label]` section, its heading and body verbatim up
+    to the next `## ` heading (trailing blank lines dropped), or None when the
+    project's CHANGELOG.md has no such section."""
+    try:
+        with open(os.path.join(project_dir, "CHANGELOG.md"), encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except FileNotFoundError:
+        return None
+    start = next((i for i, line in enumerate(lines)
+                  if line.startswith(f"## [{label}]")), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(lines))
+                if lines[i].startswith("## ")), len(lines))
+    return "\n".join(lines[start:end]).rstrip("\n").rstrip()
+
+
+def build_gate_intent(label, base, tag, cr_lines, section):
+    """(PURE) The intent no-mistakes is given: the release, what it is
+    measured from, each CR it completed with its title, and its CHANGELOG
+    section."""
+    measured = f"{base} (release {tag})" if tag else base
+    parts = [f"Release {label}: review the whole release, everything since "
+             f"the last release, measured from {measured}.",
+             "",
+             f"CRs completed for {label}:",
+             *(cr_lines or ["- none recorded"]),
+             "",
+             f"CHANGELOG section for {label}:",
+             section if section is not None else
+             f"(CHANGELOG.md has no [{label}] section)"]
+    return "\n".join(parts) + "\n"
+
+
+def _gate_read_refusal(emit, ops, project_dir, read, resp):
+    """A failed board read: the intent cannot be built, so the gate stops
+    before anything runs."""
+    return _core._history_refusal(
+        RELEASE_GATE_VERB, emit, ops, project_dir,
+        f"could not read the project's {read}: {resp.get('error')}",
+        _core.server_failure_help(resp) or [
+            f"check the Crucible server is running / reachable at {ops.base_url}"])
+
+
+def _gate_cr_lines(ops, project_dir, label):
+    """The release's completed CRs, one `- <title> (<CR>)` line each, as
+    `(lines, None)`, or `(None, (read, resp))` naming a failed read."""
+    project_key = ops.project_key(project_dir)
+    history = ops.get(_core.history_path(project_key)) or {}
+    if not history.get("ok"):
+        return None, ("history", history)
+    release = next((r for r in history.get("releases") or []
+                    if _core._history_label(r) == label), None)
+    crs = completed_crs(release)
+    if not crs:
+        return [], None
+    plans = ops.get(_core.plans_status_path(ops.plans_path(project_dir),
+                                            _core.PLANS_STATUS_CLOSED)) or {}
+    if not plans.get("ok"):
+        return None, ("closed plans", plans)
+    landing = landing_plans(plans.get("plans"), crs)
+    queue_titles = {}
+    if any(not (landing.get(cr) or {}).get("title") for cr in crs):
+        queue = ops.get(f"/api/v2/projects/{project_key}/queue") or {}
+        if not queue.get("ok"):
+            return None, ("queue", queue)
+        queue_titles = {e.get("cr"): e.get("title")
+                        for e in queue.get("entries") or [] if isinstance(e, dict)}
+    return release_notes_lines(crs, landing, queue_titles), None
+
+
+def _pre_run_refusal(project_dir, label, base, tag, no_mistakes_path):
+    """The first refusal after the branch check, in order — the base check,
+    the tool, the `no-mistakes` remote — as `(error, help)`, or None when the
+    gate may run."""
+    refusal = (_base_refusal(project_dir, base, tag)
+               or _tool_refusal(no_mistakes_path))
+    if refusal is None and RELEASE_GATE_TOOL not in (
+            _gate_git(project_dir, "remote") or "").split():
+        refusal = (f"the repository has no `{RELEASE_GATE_TOOL}` remote",
+                   [f"`{RELEASE_GATE_TOOL} init` in the repository, then "
+                    f"{RELEASE_GATE_VERB} --release {label} --agent <agentId>"])
+    return refusal
+
+
+#: How long one `axi run` or `axi respond` waits for the run's next gate or end.
+RELEASE_GATE_WAIT = "30m"
+
+#: The most gates one gate run answers before it gives the run back
+#: unfinished: a run that keeps parking past this is left for the operator,
+#: never aborted.
+RELEASE_GATE_MAX_ROUNDS = 100
+
+#: The next actions `axi status` names for a run the branch already has: an
+#: active run to reattach, and a terminal one whose commits are still in the gate.
+_NEXT_CONTINUE_ACTIVE_RUN = "continue_active_run"
+_NEXT_RECOVER_CUSTODY = "recover_custody"
+
+
+def is_documentation_file(path):
+    """(PURE) Whether a finding's file is documentation, the one kind the
+    gate has no-mistakes fix on its own: markdown anywhere, anything under
+    `docs/`, and the CHANGELOG. A finding on no file is not."""
+    if not path:
+        return False
+    path = str(path).replace("\\", "/").removeprefix("./")
+    name = path.rsplit("/", 1)[-1]
+    return (path.lower().endswith(".md") or path.startswith("docs/")
+            or name.startswith("CHANGELOG"))
+
+
+def gate_answer(findings):
+    """(PURE) The `axi respond` arguments for a parked gate's findings: fix
+    the doc ones and ignore the rest; with no doc finding left, approve."""
+    doc = [f["id"] for f in findings if is_documentation_file(f.get("file"))]
+    other = [f["id"] for f in findings if not is_documentation_file(f.get("file"))]
+    if not doc:
+        return ["--action", "approve"]
+    answer = ["--action", "fix", "--findings", ",".join(doc)]
+    if other:
+        answer += ["--ignore", ",".join(other)]
+    return answer
+
+
+def _gate_findings(gate):
+    """The parked gate's findings, as dicts with a string id."""
+    return [f for f in gate.get("findings") or []
+            if isinstance(f, dict) and f.get("id") is not None]
+
+
+def stopping_findings(step, findings, seen):
+    """The non-doc `findings` of a gate at `step` not recorded before, each as
+    the gate's stopping record; `seen` (the ids already recorded) grows."""
+    stopped = []
+    for finding in findings:
+        fid = str(finding["id"])
+        if is_documentation_file(finding.get("file")) or fid in seen:
+            continue
+        seen.add(fid)
+        stopped.append({"id": fid, "step": step, "severity": finding.get("severity"),
+                        "file": finding.get("file") or "",
+                        "description": finding.get("description")})
+    return stopped
+
+
+def _gate_call(no_mistakes_path, project_dir, *argv):
+    """Run `no-mistakes <argv>` in the project; answers `(code, decoded
+    answer or {}, said)`, where `said` is its raw output."""
+    done = subprocess.run([no_mistakes_path, *argv], cwd=project_dir,
+                          capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL, check=False)
+    answer = (_core._decode_axi_snapshot(done.stdout)
+              if done.stdout.strip() else None)
+    said = (done.stdout.strip() or done.stderr.strip())
+    return done.returncode, answer if isinstance(answer, dict) else {}, said
+
+
+def _next_action(answer):
+    """The code of the `branch_sync.next_action` an answer names, or None."""
+    sync = answer.get("branch_sync")
+    action = sync.get("next_action") if isinstance(sync, dict) else None
+    return action.get("code") if isinstance(action, dict) else None
+
+
+def _answer_error(answer, code, said):
+    """What a no-mistakes answer refused, or None when it did not."""
+    if answer.get("error"):
+        return str(answer["error"])
+    if code != 0 and not answer:
+        return said or f"exit {code}"
+    return None
+
+
+def _start_or_reattach(no_mistakes_path, project_dir, base, intent):
+    """Start the gate's run, or pick up the one the branch already has.
+
+    An active run is reattached: `axi run` with no intent. A terminal run
+    whose commits are still in the gate is recovered first, so the new run
+    starts from the branch with every earlier fix on it. Answers `(code,
+    answer, said)` of the run call, or `(None, None, error)` when the
+    recovery before a new run was refused."""
+    _code, status, _said = _gate_call(no_mistakes_path, project_dir, "axi", "status")
+    run = status.get("run")
+    running = isinstance(run, dict) and run.get("status") == "running"
+    action = _next_action(status)
+    if action == _NEXT_CONTINUE_ACTIVE_RUN or running:
+        return _gate_call(no_mistakes_path, project_dir, "axi", "run")
+    if action == _NEXT_RECOVER_CUSTODY:
+        code, answer, said = _gate_call(no_mistakes_path, project_dir,
+                                        "axi", "sync", "--recover")
+        error = _answer_error(answer, code, said)
+        if error is not None:
+            return None, None, f"recovering the last run's commits was refused: {error}"
+    with tempfile.TemporaryDirectory(prefix="release-gate-") as tmp:
+        intent_file = os.path.join(tmp, "intent.md")
+        with open(intent_file, "w", encoding="utf-8") as fh:
+            fh.write(intent)
+        return _gate_call(no_mistakes_path, project_dir, "axi", "run",
+                          "--base-branch", base, "--skip", RELEASE_GATE_SKIP,
+                          "--intent-file", intent_file)
+
+
+def drive_gate(no_mistakes_path, project_dir, base, intent):
+    """Drive the gate's run until it ends, never aborting it.
+
+    At every parked gate the doc findings are fixed and the others ignored;
+    with only non-doc findings left the gate is approved. Every non-doc
+    finding is recorded once, with its step. Answers `(answer, stopped,
+    error)`: the run's last answer, the stopping records, and what went wrong
+    (None when the run ended)."""
+    code, answer, said = _start_or_reattach(no_mistakes_path, project_dir, base, intent)
+    stopped, seen = [], set()
+    if answer is None:
+        return {}, stopped, said
+    for _round in range(RELEASE_GATE_MAX_ROUNDS):
+        error = _answer_error(answer, code, said)
+        if error is not None:
+            return answer, stopped, error
+        gate = answer.get("gate")
+        if not isinstance(gate, dict):
+            if answer.get("outcome") is None:
+                return answer, stopped, f"no-mistakes gave neither a gate nor an outcome: {said}"
+            return answer, stopped, None
+        findings = _gate_findings(gate)
+        stopped += stopping_findings(gate.get("step"), findings, seen)
+        code, answer, said = _gate_call(
+            no_mistakes_path, project_dir, "axi", "respond",
+            *gate_answer(findings), "--wait", RELEASE_GATE_WAIT)
+    return answer, stopped, (f"the run was still parking at a gate after "
+                             f"{RELEASE_GATE_MAX_ROUNDS} answers; it is left "
+                             f"active, never aborted")
+
+
+def bring_fixes_home(no_mistakes_path, project_dir, since):
+    """Bring the run's fix commits onto the local branch with `axi sync
+    --recover` (it pushes nothing). Answers `(fixes, error)`: every commit
+    the branch gained since `since`, oldest first, by sha and subject."""
+    code, answer, said = _gate_call(no_mistakes_path, project_dir,
+                                    "axi", "sync", "--recover")
+    error = _answer_error(answer, code, said)
+    log = _gate_git(project_dir, "log", "--reverse", "--format=%H%x09%s",
+                    f"{since}..HEAD") if since else None
+    fixes = [{"sha": sha, "subject": subject}
+             for sha, tab, subject in (line.partition("\t")
+                                       for line in (log or "").splitlines())
+             if tab]
+    return fixes, (None if error is None
+                   else f"bringing the run's fixes home was refused: {error}")
+
+
+def gate_fields(answer, stopped, error, fixes, label):
+    """The envelope fields of the gate's run: its id, outcome and steps, its
+    fixes and its stopping findings; and, unless nothing stopped and the run
+    passed, an `error` and a `help`."""
+    run = answer.get("run") if isinstance(answer.get("run"), dict) else {}
+    outcome = answer.get("outcome")
+    fields = {"run": run.get("id"), "outcome": outcome,
+              "steps": [{"step": s.get("step"), "status": s.get("status")}
+                        for s in run.get("steps") or [] if isinstance(s, dict)],
+              "fixes": fixes, "stopped": stopped}
+    if error is None and not stopped and outcome == RELEASE_GATE_PASSED:
+        return fields
+    if error is not None:
+        fields["error"] = error
+    elif stopped:
+        fields["error"] = ("the gate stopped on findings outside documentation: "
+                           + ", ".join(f"{s['id']} ({s['step']})" for s in stopped))
+    else:
+        fields["error"] = (f"no-mistakes did not pass the release: outcome "
+                           f"{outcome or 'none'}")
+    fields["help"] = [
+        "a stopping finding the user rules on becomes a release-fix CR on "
+        "the release branch",
+        f"once it lands, {RELEASE_GATE_VERB} --release {label} --agent <agentId>"]
+    return fields
+
+
+def cmd_release_gate(args, project_dir, ops):
+    """Gate `--release`'s branch with no-mistakes, measured from the
+    project's production branch.
+
+    The refusals come first, before any run (ok: false, exit 1): off the
+    release branch; origin's production branch and tags failing to fetch;
+    origin's production tip, as just fetched, not carrying the newest release
+    tag; no-mistakes missing or older than the version needed; no
+    `no-mistakes` remote. Then it builds the intent from the board's history
+    and the CHANGELOG, starts the run with push, pr and ci skipped (or
+    reattaches the branch's active run, or recovers a finished one's commits
+    first), drives it to its end, and brings its fix commits home. The
+    envelope states the release, branch, base and its tag, the run's id,
+    outcome and steps, the fixes and the stopping findings; it is ok only
+    when nothing stopped and the run passed."""
+    emit = _core._status_emitter(args, ops)
+    agent_id = ops.agent_id(args)
+    label = args.release
+
+    def refuse(error, help_steps):
+        return _core._history_refusal(RELEASE_GATE_VERB, emit, ops, project_dir,
+                                      error, help_steps)
+
+    expected = release_branch_name(project_dir, label)
+    branch = _gate_git(project_dir, "rev-parse", "--abbrev-ref", "HEAD")
+    if branch != expected:
+        return refuse(f"the gate runs on the release branch {expected}, not "
+                      f"on {branch or 'no branch'}",
+                      [f"git checkout {expected}, then "
+                       f"{RELEASE_GATE_VERB} --release {label} --agent <agentId>"])
+    base = production_branch_name(project_dir)
+    fetch_refusal = _fetch_refusal(project_dir, base)
+    if fetch_refusal is not None:
+        return refuse(*fetch_refusal)
+    tag = newest_release_tag(project_dir)
+    no_mistakes_path = shutil.which(RELEASE_GATE_TOOL)
+    refusal = _pre_run_refusal(project_dir, label, base, tag, no_mistakes_path)
+    if refusal is not None:
+        return refuse(*refusal)
+
+    cr_lines, failed = _gate_cr_lines(ops, project_dir, label)
+    if failed is not None:
+        return _gate_read_refusal(emit, ops, project_dir, *failed)
+    intent = build_gate_intent(label, base, tag, cr_lines,
+                               changelog_section(project_dir, label))
+    since = _gate_git(project_dir, "rev-parse", "HEAD")
+    answer, stopped, error = drive_gate(no_mistakes_path, project_dir, base, intent)
+    fixes, home_error = bring_fixes_home(no_mistakes_path, project_dir, since)
+    fields = {"release": label, "branch": branch, "base": base, "baseTag": tag,
+              **gate_fields(answer, stopped, error or home_error, fixes, label)}
+    outcome = fields["outcome"]
+    ok = "error" not in fields
+    emit(RELEASE_GATE_VERB, ok, fields,
+         ops.context(project_dir, agent_id=agent_id), [],
+         f"{RELEASE_GATE_VERB}: ok={ok} release={label} base={base} "
+         f"outcome={outcome} stopped={len(stopped)} fixes={len(fixes)}")
+    return 0 if ok else 1

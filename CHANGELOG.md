@@ -12,6 +12,22 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Added
 
+- **A release gate reviews the whole release against the last one** (CR-CRU-310).
+  - `release-gate --release X.Y.Z --agent <id>`, on every client, runs no-mistakes on the release branch against
+    the git-flow production branch, with push, PR and CI always skipped. It is refused before anything runs off the
+    release branch, when origin's production tip lacks the newest release tag, and without a usable no-mistakes
+    (1.106.1 or newer) or its remote.
+  - It drives the run to its end and never aborts it. Findings on documentation (`*.md`, `docs/**`, `CHANGELOG*`)
+    are fixed; others are ignored, then approved, and each is recorded once in `stopped` with its step.
+  - After the run, `axi sync --recover` brings the fix commits onto the local release branch, listed in `fixes`.
+    Nothing is pushed.
+  - Run again, it resumes: an active run is reattached, and a finished run's preserved commits are recovered before
+    a new run starts.
+  - The envelope carries `release`, `branch`, `base`, `baseTag`, `run`, `outcome`, `steps`, `fixes` and `stopped`.
+    It is `ok: true` and exit 0 only when nothing stopped and the outcome is `passed`; otherwise `ok: false`, exit
+    1, with a help saying that a stopping finding the user rules on becomes a release-fix CR, and to re-run
+    `release-gate` once it lands.
+
 - **A client says what a change would select, without running it** (CR-CRU-303). Seeing a scoped gate's
   `scopeSelection` used to cost a gate run.
   - `scope [--project-dir DIR]`, on every client, answers what `pre-merge-gate --scope`
