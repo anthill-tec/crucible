@@ -1,6 +1,6 @@
 # CR-CRU-317 — a CR closes on its passing scoped gate
 
-**Status:** FILED 2026-12-15 · on the user's ruling (2026-12-15): every CR's gate is scoped, and the full gate is the
+**Status:** COMPLETED 2026-12-15 · filed 2026-12-15 · on the user's ruling (2026-12-15): every CR's gate is scoped, and the full gate is the
 release's
 **Type:** patch
 **Priority:** high (every CR after it closes through it)
