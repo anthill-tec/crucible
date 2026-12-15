@@ -402,14 +402,36 @@ guard_release_notes() {
 
 # Guard (e): package.json as COMMITTED at HEAD states the release's version.
 # The tag is cut from HEAD, so a version only in the working tree does not
-# count. No committed package.json has nothing to check.
+# count. No committed package.json has nothing to check. A committed one that
+# is empty, is not JSON or states no version is refused by name: the reader
+# prints what is wrong and exits non-zero, never a traceback.
 guard_committed_version() {
     local want="$1"
-    local committed found
+    local committed found status=0
     if ! committed="$(git show HEAD:package.json 2>/dev/null)"; then
         return "$EXIT_SUCCESS"
     fi
-    found="$(python3 -c 'import json, sys; print(json.load(sys.stdin).get("version", ""))' <<<"$committed")"
+    found="$(python3 -c '
+import json, sys
+want = sys.argv[1]
+text = sys.stdin.read()
+if not text.strip():
+    print("is empty - write the manifest with a \"version\": \"%s\" key and commit it" % want)
+    sys.exit(1)
+try:
+    manifest = json.loads(text)
+except ValueError as exc:
+    print("is not JSON (%s) - repair it and commit it" % exc)
+    sys.exit(1)
+version = manifest.get("version") if isinstance(manifest, dict) else None
+if not isinstance(version, str):
+    print("states no version - add a \"version\": \"%s\" key and commit it" % want)
+    sys.exit(1)
+print(version)
+' "$want" <<<"$committed")" || status=$?
+    if [ "$status" -ne "$EXIT_SUCCESS" ]; then
+        error "package.json at HEAD ${found:-could not be read}" "$EXIT_ERROR"
+    fi
     if [ "$found" != "$want" ]; then
         error "package.json at HEAD states version '$found', not the release's '$want' — run: scripts/release.sh set-version $want" "$EXIT_ERROR"
     fi
