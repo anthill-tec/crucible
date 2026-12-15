@@ -571,8 +571,9 @@ It never aborts the run:
   recorded once with the step that reported it.
 
 After the run ends, `no-mistakes axi sync --recover` brings the run's fix
-commits onto the local release branch. Nothing is pushed: origin and the
-`no-mistakes` remote are unchanged.
+commits onto the local release branch. Nothing is pushed to origin. The gate
+repository (the `no-mistakes` remote) does hold the submitted branch: `axi run`
+submits it there, and a run leaves its recovery ref beside it.
 
 **Reading the envelope.**
 
