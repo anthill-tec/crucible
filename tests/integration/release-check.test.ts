@@ -632,4 +632,20 @@ describe("release.sh check runs the release's checks in one place, writing nothi
       TIMEOUT_MS,
     );
   });
+
+  test(
+    "check 9.9.9 refuses a committed package.json that is not JSON with a named refusal naming package.json at HEAD, never a traceback",
+    () => {
+      const world = makeWorld();
+      writeFileSync(join(world.dir, "package.json"), `{\n  "name": "demo-pkg",\n  "version": \n`);
+      git(["commit", "-q", "-am", "a broken manifest"], world.dir);
+      const before = world.snapshot();
+      expect(before.porcelain).toBe("");
+      const res = world.check();
+      expectRefused(world, before, res);
+      expect(res.stderr).toContain("package.json at HEAD");
+      expect(res.stderr).not.toContain("Traceback");
+    },
+    TIMEOUT_MS,
+  );
 });
