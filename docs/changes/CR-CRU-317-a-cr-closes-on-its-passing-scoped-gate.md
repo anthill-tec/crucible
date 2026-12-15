@@ -37,8 +37,11 @@ pre-merge-gate result (a scoped gate counts only after a full one)". The check i
   today (`tests/client/fleet/integration/test_the_close_judges_each_suite_by_its_latest_gate_result.py`, and the two
   eda `…_gate_records_its_outcome_milestone` modules).
   - **A base gate** is a full gate (scope `full`, or the legacy shape with neither scope nor suites) or a `--scope`
-    gate (scope `scoped`). A `--suites` re-run (suites, no scope) is never a base. With no base gate, the CR is not
-    green.
+    gate: scope `scoped` WITH a `scopeSelection`. A `--suites` re-run also records scope `scoped`, but carries no
+    `scopeSelection`; it is never a base, and nor is the legacy shape with suites and no scope (gap analysis DRIFT-1).
+    With no base gate, the CR is not green.
+  - **Which base.** Counting starts at the FIRST base gate. `base` in the verdict is the LATEST base gate: the gate
+    the refusal points at (its cycle id, its outcome). (DRIFT-3)
   - **What counts.** From the first base gate on, every suite any gate ran counts its latest result. A suite a later
     scoped gate did not select keeps its earlier result, so a red suite is never forgotten by a later gate that did not
     run it.
@@ -51,11 +54,20 @@ pre-merge-gate result (a scoped gate counts only after a full one)". The check i
     - With no base gate it reads `cr-close refused: <cr> has no recorded pre-merge-gate result, so nothing says its
       suites are green; nothing was closed`.
     - Its help names `pre-merge-gate --scope --agent <agentId> --cycle <id>` first, then the full form, then
-      `--accept-failing-gate`.
+      `--accept-failing-gate`. A client that cannot run a scoped gate (`scopable` false) names the full form only,
+      saying why, as its red-suite help already does. (DRIFT-4)
+    - A base judged by its own outcome that did not pass reads "the latest pre-merge-gate for <cr> … did not pass":
+      no "full". (DRIFT-3)
     - The red-suite refusal's help keeps offering the scoped re-run of the red suites.
-  - **The migration.** The pinning test `test_a_green_scoped_gate_with_no_full_gate_before_it_is_refused` is migrated
-    to "a green scoped gate alone closes". Any assertion on the old "no recorded full pre-merge-gate" wording moves to
-    the new wording. No other test changes.
+  - **The migration** (corrected at gap analysis, DRIFT-2; `test-reports/work/reports/cr317-gap-report.md`), in
+    `tests/client/fleet/integration/test_the_close_judges_each_suite_by_its_latest_gate_result.py`:
+    - `test_a_green_scoped_gate_with_no_full_gate_before_it_is_refused` uses the `--suites` re-run shape, so it stays a
+      refusal, renamed for what it is (a green `--suites` gate alone is refused).
+    - A new case: a green `--scope` gate (carrying `scopeSelection`) alone closes (AC1).
+    - `test_a_scoped_entry_for_a_target_the_base_never_ran_is_ignored` migrates to a refusal naming the red suite the
+      later gate ran.
+    - Any assertion on the old "no recorded full pre-merge-gate" wording moves to the new wording.
+    - The two eda modules stand unchanged (`base` is still the latest base gate).
 
 ## Acceptance criteria
 
@@ -72,4 +84,4 @@ pre-merge-gate result (a scoped gate counts only after a full one)". The check i
 
 ## Estimated size
 
-2 points.
+3 points (re-scored from 2 at gap analysis).
