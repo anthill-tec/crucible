@@ -76,11 +76,15 @@ pre-merge-gate result (a scoped gate counts only after a full one)". The check i
     red-suite refusal's help then names each such suite as no longer declared and offers
     `cr-close --commit <sha> --cr <cr> --accept-failing-gate "<reason>"`. It no longer offers a full gate re-run. When
     other red suites are still declared, it first offers their `--suites` re-run (F1).
-  - **A red suite a whole gate still runs but `--suites` cannot name** (go's `untagged` on a module that declares no
-    tier) is not "no longer declared": a gate re-runs it. Its help offers the whole gate re-run
-    (`pre-merge-gate --agent <agentId> --cycle <id>`), as before this CR, never the close with a reason. Which suites
-    those are comes from the client's own gate composition, never from a name written into the shared code. (FIX
-    1223, note 3)
+  - **A red suite a full gate records but `--suites` cannot name** is the whole-suite entry a gate records under
+    `whole_suite_label(<stack>)` ("the whole `<stack>` suite this gate ran"). It is not "no longer declared": a full
+    gate runs and records it again. Its help offers the full gate re-run
+    (`pre-merge-gate --agent <agentId> --cycle <id>`), as before this CR, never the close with a reason. The name comes
+    from the shared `whole_suite_label` and the client's `stack`. (FIX 1223, FIX2 report option B)
+  - **Go's `untagged`** is declared only while the project declares a tier. A red `untagged` outside the declaration is
+    therefore a suite the project removed, and a full gate on a project with no tier records no suites, so it cannot
+    clear it. It keeps the "no longer declared … close over it with a reason" help. The line's wording must stay true
+    for it: no gate records it now.
   - **The no-base help** says the full gate is the release's, beside offering it (N1, §S4).
 
 ## Acceptance criteria
