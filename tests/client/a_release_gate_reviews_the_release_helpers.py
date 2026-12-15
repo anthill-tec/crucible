@@ -49,22 +49,28 @@ in the shapes no-mistakes v1.106.1 gave on the probes
 Every call also logs the project's HEAD at the time of the call.
 """
 
+import contextlib
 import json
 import operator
 import os
+import shlex
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
+from tests.client import CLIENT_SOURCE_DIR
 from tests.client.a_release_start_is_recorded_through_the_client_helpers import (
     PROJECT_KEY,
     ReleaseStartCase,
     ScriptedBoard,
 )
+from tests.client.client_fleet_envelope_census_helpers import declare_and_require_board
+from tests.client.live_run_harness import ENV_KEYS_TO_SCRUB, INGEST_PATHS, RecordingBoard
 from tests.client.plan_file_names_the_release_it_plans_helpers import (
     _load_module_by_path,
     _run_main,
@@ -679,7 +685,8 @@ class ReleaseGateCase(ReleaseStartCase):
             os.remove(self.log_path)
         module = _load_module_by_path(
             self.clients[client], f"release_gate_under_test_{client.replace('-', '_')}")
-        with mock.patch("urllib.request.urlopen", board):
+        with mock.patch("urllib.request.urlopen", board), \
+                self.verification_stand_in(module):
             code, out, err = _run_main(module, [
                 VERB, "--release", RELEASE, *argv,
                 "--agent", AGENT, "--project-dir", self.tmpdir])
@@ -688,6 +695,21 @@ class ReleaseGateCase(ReleaseStartCase):
                       f"[{client}] stdout must be a TOON-AXI envelope; "
                       f"stdout={out!r} stderr={err!r}")
         return code, decoded["axi"], err
+
+    #: Drive the gate's real verification (`pre-merge-gate` through the
+    #: client). False stands a passing full gate in for it: a test whose
+    #: subject is no-mistakes' stages never runs a suite.
+    verifies_for_real = False
+
+    def verification_stand_in(self, module):
+        """For one drive, the loaded client's release module answers its
+        verification's `run_client_verb` with a passing full gate, unless
+        `verifies_for_real`."""
+        if self.verifies_for_real:
+            return contextlib.nullcontext()
+        release = module._axi().cmd_release_gate.__globals__
+        passing = {"ok": True, "scope": "full", "suites": []}
+        return mock.patch.dict(release, {"run_client_verb": lambda *_a, **_k: (0, passing)})
 
     @staticmethod
     def said(axi):
@@ -771,3 +793,244 @@ class ScriptedGateCase(ReleaseGateCase):
         by_id = operator.itemgetter("id")
         self.assertEqual(sorted(got, key=by_id), sorted(expected, key=by_id),
                          f"[{client}] stopped={axi.get('stopped')!r}")
+
+
+# --- The release checks and the release's verification, after no-mistakes. ---
+#
+# A gate whose no-mistakes run passed goes on to two stages of its own, each
+# listed in the envelope's `steps` after no-mistakes' steps, once it runs, as
+# `{step, status, detail}`:
+#
+# - `release-checks`: `CHANGELOG.md` at HEAD holds a dated `## [X.Y.Z] -
+#   YYYY-MM-DD` section with notes under it, then the project's declared
+#   `[release] check` command runs in the project directory with `{release}`
+#   replaced by the label;
+# - `verification`: one full `pre-merge-gate --release X.Y.Z` through the
+#   client, filing every suite it runs under the release.
+
+#: The two stages' names in the envelope's `steps`, and their two statuses.
+RELEASE_CHECKS = "release-checks"
+VERIFICATION = "verification"
+STAGE_PASSED = "passed"
+STAGE_FAILED = "failed"
+
+#: The clients whose `pre-merge-gate` the fixture below can run in full: the
+#: python client runs its declared unittest suites with the interpreter that
+#: runs this suite. Every other client needs a toolchain the fixture does not
+#: provide, so it is covered for `release-checks` alone.
+VERIFYING_CLIENTS = ("python",)
+
+#: A declared python suite that passes, and one that fails.
+PASSING_SUITE = "unit/harbour"
+RED_SUITE = "unit/lighthouse"
+
+#: The release's own CHANGELOG section, in each shape the release checks
+#: refuse, as `CHANGELOG.md` would hold it at HEAD.
+CHANGELOG_WITHOUT_RELEASE = CHANGELOG.replace(
+    f"## [{RELEASE}] - 2026-12-20\n\n{CHANGELOG_RELEASE_BODY}\n", "")
+CHANGELOG_UNDATED = CHANGELOG.replace(f"## [{RELEASE}] - 2026-12-20", f"## [{RELEASE}]")
+CHANGELOG_EMPTY_SECTION = CHANGELOG.replace(CHANGELOG_RELEASE_BODY, "")
+
+#: The words a failing declared check prints, one on each stream.
+CHECK_STDOUT_WORD = "periwinkle"
+CHECK_STDERR_WORD = "tamarind"
+
+#: The path the declared check reads on the board, so the board's wire order
+#: places the check against the verification's runs.
+CHECK_PROBE_PATH = "/probe/release-check"
+
+#: The real transport, taken before any test patches it.
+_REAL_URLOPEN = urllib.request.urlopen
+
+RUN_START_PATH = "/api/v2/runs/start"
+MILESTONES_PATH = "/api/v2/milestones"
+
+_CHECK_SCRIPT = '''#!{python}
+"""The project's declared release check, for the release-gate suites."""
+import json, os, sys, urllib.request
+
+with open({log!r}, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({{"cwd": os.getcwd(), "argv": sys.argv[1:]}}) + "\\n")
+try:
+    urllib.request.urlopen({probe!r}, timeout=5).read()
+except OSError:
+    pass
+if {fail!r}:
+    print("the version check failed: " + {out_word!r})
+    print("the release is behind: " + {err_word!r}, file=sys.stderr)
+    sys.exit(3)
+'''
+
+_SUITE_TEST = '''import unittest
+
+
+class ProbeCase(unittest.TestCase):
+    def test_the_probe_{name}(self):
+        self.assertEqual(1, {value})
+'''
+
+
+def release_stages(axi):
+    """The entries the envelope's `steps` lists after no-mistakes' nine, as
+    `(step, status, detail)`; None when the first nine are not no-mistakes'
+    own steps in order."""
+    steps = [s for s in axi.get("steps") or [] if isinstance(s, dict)]
+    if [s.get("step") for s in steps[:len(_STEP_ORDER)]] != list(_STEP_ORDER):
+        return None
+    return [(s.get("step"), s.get("status"), s.get("detail"))
+            for s in steps[len(_STEP_ORDER):]]
+
+
+def first_release_stage(axi):
+    """The first entry listed after no-mistakes' steps, as `(step,
+    status)`, or None when nothing is: the stage a gate whose no-mistakes
+    run passed goes on to."""
+    stages = release_stages(axi) or []
+    return stages[0][:2] if stages else None
+
+
+class ReleaseStagesCase(ScriptedGateCase):
+    """A `ScriptedGateCase` whose project declares a real loopback board, its
+    python suites and its release check, so the gate's release checks and
+    its verification run against it.
+
+    The board is a `RecordingBoard` declared in the project's own
+    `crucible.toml`; it answers the gate's release reads as `board_answers`
+    does. `drive` patches no transport: the client reaches the board over
+    loopback, in process or from any process it starts.
+
+    Class attributes shape the project:"""
+
+    #: The declared check: "pass" exits 0, "fail" prints `CHECK_STDOUT_WORD`
+    #: and `CHECK_STDERR_WORD` and exits 3, None declares no `[release] check`.
+    release_check = "pass"
+    #: The declared python suites, `(key, passes)` each, each with one test.
+    suites: tuple[tuple[str, bool], ...] = ((PASSING_SUITE, True),)
+    #: These drives reach the real verification.
+    verifies_for_real = True
+
+    def setUp(self):
+        super().setUp()
+        scrubbed = mock.patch.dict(os.environ)
+        scrubbed.start()
+        self.addCleanup(scrubbed.stop)
+        for key in ENV_KEYS_TO_SCRUB:
+            os.environ.pop(key, None)
+        self.board = RecordingBoard()
+        self.addCleanup(self.board.close)
+        for (method, path), (status, payload) in board_answers().items():
+            self.board.answer(method, path, payload, status=status, prefix=True)
+        declare_and_require_board(self.tmpdir, self.board.url, "a release-gate drive")
+        with open(os.path.join(self.tmpdir, ".git", "info", "exclude"), "a",
+                  encoding="utf-8") as fh:
+            fh.write("tests/\ntest-reports/\n")
+        declared = []
+        for key, passes in self.suites:
+            tier, label = key.split("/")
+            start = f"tests/{label}/{tier}"
+            Path(self.tmpdir, start).mkdir(parents=True)
+            Path(self.tmpdir, start, f"test_{label}.py").write_text(
+                _SUITE_TEST.format(name=label, value=1 if passes else 2), encoding="utf-8")
+            declared.append(f'[targets."{key}"]\nframework = "unittest"\n'
+                            f'start_dir = "{start}"\n')
+        self.check_log = os.path.join(self.scratch, "release-check-calls.jsonl")
+        if self.release_check is not None:
+            script = os.path.join(self.scratch, "release_check.py")
+            Path(script).write_text(_CHECK_SCRIPT.format(
+                python=sys.executable, log=self.check_log,
+                probe=self.board.url + CHECK_PROBE_PATH,
+                fail=self.release_check == "fail",
+                out_word=CHECK_STDOUT_WORD, err_word=CHECK_STDERR_WORD),
+                encoding="utf-8")
+            command = f"{shlex.quote(sys.executable)} {shlex.quote(script)} {{release}}"
+            declared.append(f"[release]\ncheck = {json.dumps(command)}\n")
+        with open(os.path.join(self.tmpdir, "crucible.toml"), "a", encoding="utf-8") as fh:
+            fh.write("\n" + "\n".join(declared))
+        self.tree_changelog = None
+        self.events_before = 0
+
+    def commit_release_changelog(self, text):
+        """Commit `text` as `CHANGELOG.md` on the release branch, push it to
+        origin, and make it the head every drive starts from."""
+        self.git("checkout", "-q", "-f", self.release_branch)
+        self.git("reset", "-q", "--hard", self.release_head)
+        self.commit("CHANGELOG.md", text, "the release's changelog, reshaped")
+        self.git("push", "-q", "-f", "origin", self.release_branch)
+        self.release_head = self.git("rev-parse", "HEAD")
+
+    def drive(self, client, board, *argv):
+        """Drive `client` against the declared board; `board`, the scripted
+        fake a `ScriptedGateCase` drive passes, is not used. When
+        `tree_changelog` is set, `CHANGELOG.md` in the working tree is
+        rewritten to it first, uncommitted."""
+        if os.path.exists(self.check_log):
+            os.remove(self.check_log)
+        if self.tree_changelog is not None:
+            Path(self.tmpdir, "CHANGELOG.md").write_text(self.tree_changelog, encoding="utf-8")
+        self.events_before = len(self.board.events)
+        return super().drive(client, _REAL_URLOPEN, *argv)
+
+    def passing_run(self):
+        """A no-mistakes run that ends `passed`, with nothing stopped."""
+        return [answer(self.ended("passed"), ended=True)]
+
+    def events(self):
+        """`(method, path, body)` for every request the board took during
+        the last drive, in wire order."""
+        return [(m, p, b) for _, m, p, b in list(self.board.events)[self.events_before:]]
+
+    def run_starts(self):
+        return [b or {} for m, p, b in self.events() if m == "POST" and p == RUN_START_PATH]
+
+    def ingests(self):
+        return [b or {} for m, p, b in self.events() if m == "POST" and p in INGEST_PATHS]
+
+    def gate_milestones(self):
+        return [b for m, p, b in self.events()
+                if m == "POST" and p == MILESTONES_PATH and isinstance(b, dict)
+                and b.get("type") == "pre-merge-gate"]
+
+    def check_calls(self):
+        """Every run of the declared check during the last drive: its
+        working directory and its arguments."""
+        if not os.path.exists(self.check_log):
+            return []
+        with open(self.check_log, encoding="utf-8") as fh:
+            return [json.loads(line) for line in fh if line.strip()]
+
+    def stages(self, client, axi):
+        """`release_stages(axi)`, which must find no-mistakes' steps first."""
+        stages = release_stages(axi)
+        if stages is None:
+            self.fail(f"[{client}] no-mistakes' steps must come first; "
+                      f"steps={axi.get('steps')!r}")
+        return stages
+
+
+def check_script_command(case, tail=""):
+    """The command line declaring `case`'s check script (written when its
+    `release_check` is not None), `{release}` as its one argument, and then
+    `tail` verbatim."""
+    script = os.path.join(case.scratch, "release_check.py")
+    command = f"{shlex.quote(sys.executable)} {shlex.quote(script)} {{release}}"
+    return f"{command} {tail}" if tail else command
+
+
+def redeclare_release_check(project_dir, value):
+    """Replace the `[release]` table of the project's `crucible.toml` with
+    one whose `check` is `value`, a TOML value written as given."""
+    path = Path(project_dir, "crucible.toml")
+    text = path.read_text(encoding="utf-8").split("\n[release]\n")[0].rstrip("\n")
+    path.write_text(f"{text}\n\n[release]\ncheck = {value}\n", encoding="utf-8")
+
+
+def install_declaring(scratch, config_text):
+    """A client install of its own under `scratch`: a `clients` link to the
+    checkout's client source and a `crucible.toml` holding `config_text`.
+    Answers its clients by name, as `ReleaseGateCase.clients` holds them."""
+    install = Path(scratch, "own-install")
+    install.mkdir()
+    os.symlink(CLIENT_SOURCE_DIR, install / "clients", target_is_directory=True)
+    (install / "crucible.toml").write_text(config_text, encoding="utf-8")
+    return {p.name[: -len("-crucible.py")]: p
+            for p in sorted((install / "clients").glob("*-crucible.py"))}

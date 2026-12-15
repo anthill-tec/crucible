@@ -28,9 +28,12 @@ import unittest
 from tests.client.a_release_gate_reviews_the_release_helpers import (
     FIX_SUBJECT,
     NEW_RUN_ID,
+    RELEASE_CHECKS,
     RUN_ID,
+    STAGE_PASSED,
     ScriptedGateCase,
     answer,
+    first_release_stage,
     flag_values,
     is_recover,
     is_run,
@@ -139,13 +142,14 @@ class ATerminalRunWithPreservedCommitsTest(ScriptedGateCase):
     def test_the_envelope_reports_the_new_run(self):
         for client in self.clients:
             with self.subTest(client=client):
-                code, axi, err = self.drive_terminal(client)
+                _code, axi, err = self.drive_terminal(client)
                 self.assertEqual(axi.get("run"), NEW_RUN_ID, f"[{client}] {axi!r}")
                 self.assertEqual(axi.get("outcome"), "passed", f"[{client}] {axi!r}")
                 self.assertEqual(self.envelope_list(client, axi, "stopped"), [],
                                  f"[{client}] {axi!r}")
-                self.assertIs(axi.get("ok"), True, f"[{client}] {axi!r} stderr={err!r}")
-                self.assertEqual(code, 0, f"[{client}] {axi!r} stderr={err!r}")
+                self.assertEqual(first_release_stage(axi), (RELEASE_CHECKS, STAGE_PASSED),
+                                 f"[{client}] the gate goes on to the release checks; "
+                                 f"{axi!r} stderr={err!r}")
                 self.assert_never_aborted(client)
 
 

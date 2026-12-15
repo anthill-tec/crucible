@@ -13,8 +13,9 @@ At every parked gate:
 - it drives until the run ends, and never aborts.
 
 The envelope fills `run`, `outcome` and `steps` from the run, and holds
-`fixes` and `stopped`. It is `ok: true` with exit 0 only when `stopped` is
-empty and the outcome is `passed`; otherwise `ok: false`, exit 1, with a
+`fixes` and `stopped`. When `stopped` is empty and the outcome is `passed`,
+the gate goes on to its release checks (listed after no-mistakes' steps);
+otherwise it stops, `ok: false`, exit 1, with a
 `help` saying that a stopping finding the user rules on becomes a release-fix
 CR on the release branch, and that `release-gate` is re-run once it lands.
 
@@ -33,9 +34,12 @@ import unittest
 
 from tests.client.a_release_gate_reviews_the_release_helpers import (
     ALL_COMPLETED,
+    RELEASE_CHECKS,
     RUN_ID,
+    STAGE_PASSED,
     ScriptedGateCase,
     answer,
+    first_release_stage,
     flag_values,
     is_respond,
     is_run,
@@ -241,13 +245,14 @@ class OnlyDocFindingsTest(ScriptedGateCase):
                                  {"readme-stale-greet", "doc-usage"}, f"[{client}] {argv!r}")
                 self.assertEqual(listed_ids(argv, "--ignore"), set(), f"[{client}] {argv!r}")
 
-    def test_a_passed_run_with_nothing_stopped_passes_the_gate(self):
+    def test_a_passed_run_with_nothing_stopped_goes_on_to_the_release_checks(self):
         for client in self.clients:
             with self.subTest(client=client):
-                code, axi, err = self.drive_scripted(client, self.script())
+                _code, axi, err = self.drive_scripted(client, self.script())
                 self.assertEqual(axi.get("verb"), VERB, f"[{client}] {axi!r}")
-                self.assertIs(axi.get("ok"), True, f"[{client}] {axi!r} stderr={err!r}")
-                self.assertEqual(code, 0, f"[{client}] {axi!r} stderr={err!r}")
+                self.assertEqual(first_release_stage(axi), (RELEASE_CHECKS, STAGE_PASSED),
+                                 f"[{client}] the gate goes on to the release checks; "
+                                 f"{axi!r} stderr={err!r}")
                 self.assertEqual(self.envelope_list(client, axi, "stopped"), [],
                                  f"[{client}] {axi!r}")
                 self.assertEqual(axi.get("outcome"), "passed", f"[{client}] {axi!r}")

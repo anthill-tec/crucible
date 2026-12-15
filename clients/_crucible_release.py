@@ -21,11 +21,15 @@ resolves here.
 It imports only the standard library.
 """
 
+import contextlib
 import datetime
+import io
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import typing
 
@@ -522,13 +526,26 @@ def add_release_gate_verb(sub, func, *, parents=(), add_args=()):
             "branch; they are listed in `fixes` (sha and subject). Run again, "
             "the gate resumes: it reattaches the branch's active run (`axi "
             "run` with no intent), or recovers a finished run's commits "
-            "before it starts a new one. The envelope carries release, "
-            "branch, base, baseTag, run, outcome, steps, fixes and stopped; "
-            "ok: true and exit 0 only when stopped is empty and the outcome "
-            "is `passed`, otherwise ok: false and exit 1, with a help saying "
-            "a stopping finding the user rules on becomes a release-fix CR "
-            "on the release branch, and that release-gate is re-run once it "
-            "lands. Refused before anything runs (ok: "
+            "before it starts a new one. When nothing stopped and the run "
+            "passed, the gate goes on to its own two stages, which commit "
+            "and push nothing. First `release-checks`: CHANGELOG.md as "
+            "committed at HEAD must hold a dated `## [X.Y.Z] - YYYY-MM-DD` "
+            "section with notes under it; then the project's `[release] "
+            "check` from its own crucible.toml runs once in the project "
+            "directory, without a shell, `{release}` replaced by the label, "
+            "and a non-zero exit fails the stage with the command's stdout "
+            "and stderr (with none declared the stage passes and says so). "
+            "Then `verification`: one full `pre-merge-gate --release X.Y.Z` "
+            "through this client, under the gate's agent, never scoped, "
+            "filing every suite under the release; a red suite fails it, "
+            "naming the red suites. Each stage that ran is listed after "
+            "no-mistakes' steps as {step, status, detail}. The envelope "
+            "carries release, branch, base, baseTag, run, outcome, steps, "
+            "fixes and stopped; ok: true and exit 0 only when every stage "
+            "passed, otherwise ok: false and exit 1, with an error naming the "
+            "stage that stopped and a help saying a stopping finding the user "
+            "rules on becomes a release-fix CR on the release branch, and "
+            "that release-gate is re-run once it lands. Refused before anything runs (ok: "
             "false, exit 1) when not on the release branch; when origin's "
             "production branch tip does not carry the project's newest "
             "release tag; when no-mistakes is missing or older than 1.106.1 "
@@ -906,6 +923,196 @@ def bring_fixes_home(no_mistakes_path, project_dir, since):
                    else f"bringing the run's fixes home was refused: {error}")
 
 
+#: The gate's own stages after no-mistakes' steps, as the envelope's `steps`
+#: name them, and the two statuses a stage ends with.
+RELEASE_CHECKS_STEP = "release-checks"
+VERIFICATION_STEP = "verification"
+STAGE_PASSED = "passed"
+STAGE_FAILED = "failed"
+
+#: The table and key a project declares its own release check under, in its
+#: `crucible.toml`; `{release}` in the command stands for the label.
+RELEASE_TABLE = "release"
+RELEASE_CHECK_KEY = "check"
+RELEASE_LABEL_SLOT = "{release}"
+
+#: The verb the verification runs, through the client the gate runs in.
+VERIFICATION_VERB = "pre-merge-gate"
+
+_DATED_HEADING_TAIL = re.compile(r" - \d{4}-\d{2}-\d{2}\s*")
+_LINK_REFERENCE = re.compile(r"\[[^]]+\]: ")
+
+
+def release_notes_refusal(changelog, label):
+    """(PURE) Why `changelog` (CHANGELOG.md's text, or None when it has
+    none) holds no dated `## [label] - YYYY-MM-DD` section with notes under
+    it, or None when it does. The section is the first line beginning
+    `## [label]`; its notes run to the next `## [` heading, link reference
+    lines aside, as `scripts/release-notes.sh` reads them."""
+    shape = f"a dated '## [{label}] - YYYY-MM-DD' heading with notes under it"
+    if changelog is None:
+        return f"CHANGELOG.md is not committed at HEAD; it must carry {shape}"
+    lines = [line.replace("\r", "") for line in changelog.splitlines()]
+    start = next((i for i, line in enumerate(lines)
+                  if line.startswith(f"## [{label}]")), None)
+    if start is None:
+        return f"CHANGELOG.md at HEAD has no section for {label}; it must carry {shape}"
+    if not _DATED_HEADING_TAIL.fullmatch(lines[start][len(f"## [{label}]"):]):
+        return (f"CHANGELOG.md at HEAD has an undated heading for {label}: "
+                f"'{lines[start]}'; it must carry {shape}")
+    notes = []
+    for line in lines[start + 1:]:
+        if line.startswith("## ["):
+            break
+        if not _LINK_REFERENCE.match(line) and line.strip():
+            notes.append(line)
+    if not notes:
+        return (f"CHANGELOG.md at HEAD has no notes under its {label} heading; "
+                f"it must carry {shape}")
+    return None
+
+
+def declared_release_check(project_dir):
+    """The project's declared `[release] check`, read from its own
+    `crucible.toml` through the project-config reader, as `(command,
+    refusal)`: `(None, None)` when the project declares none, and a refusal
+    naming the file when the key holds anything but a command line. An
+    install's file never declares a project's check."""
+    path, table = _core._read_project_config(RELEASE_TABLE)
+    own = os.path.join(project_dir, "crucible.toml")
+    if table is None or os.path.realpath(path) != os.path.realpath(own):
+        return None, None
+    command = table.get(RELEASE_CHECK_KEY)
+    if command is None:
+        return None, None
+    if not isinstance(command, str) or not command.strip():
+        return None, (f"`[{RELEASE_TABLE}] {RELEASE_CHECK_KEY}` in {path} must be "
+                      f"a command line, not {command!r}")
+    return command, None
+
+
+def run_release_check(project_dir, command, label):
+    """Run the declared check once in the project directory, without a
+    shell, `{release}` replaced by the label. Answers None when it exits 0,
+    otherwise why it failed, with the command's own output on both
+    streams."""
+    try:
+        argv = [token.replace(RELEASE_LABEL_SLOT, label)
+                for token in shlex.split(command)]
+    except ValueError as error:
+        return f"the declared release check `{command}` is not a command line: {error}"
+    if not argv:
+        return f"the declared release check `{command}` names no command"
+    try:
+        done = subprocess.run(argv, cwd=project_dir, capture_output=True,
+                              text=True, check=False)
+    except OSError as error:
+        return f"the declared release check `{command}` could not be run: {error}"
+    if done.returncode == 0:
+        return None
+    output = "\n".join(text.strip() for text in (done.stdout, done.stderr)
+                       if text and text.strip())
+    return (f"the declared release check `{shlex.join(argv)}` exited "
+            f"{done.returncode}: {output or '(no output)'}")
+
+
+def release_checks_stage(project_dir, label):
+    """Stage `release-checks`: the CHANGELOG as committed at HEAD, then the
+    project's declared check. Answers its `{step, status, detail}` entry."""
+    changelog = _gate_git(project_dir, "show", "HEAD:CHANGELOG.md")
+    failure = release_notes_refusal(changelog, label)
+    detail = None
+    if failure is None:
+        command, failure = declared_release_check(project_dir)
+        if failure is None and command is None:
+            detail = ("no release check is declared (`[release] check` in "
+                      "crucible.toml); the CHANGELOG alone was checked")
+        elif failure is None:
+            failure = run_release_check(project_dir, command, label)
+    return _stage(RELEASE_CHECKS_STEP, failure, detail)
+
+
+def _stage(step, failure, detail=None):
+    entry = {"step": step, "status": STAGE_FAILED if failure else STAGE_PASSED}
+    if failure or detail:
+        entry["detail"] = failure or detail
+    return entry
+
+
+def run_client_verb(client_main, argv):
+    """Run one verb through the invoking client's own `main`, in this
+    process, as `(exit code, the envelope it emitted)`: the client parses
+    `argv` and dispatches it exactly as on its command line, and the document
+    it puts on stdout is read here rather than printed."""
+    buffer = io.StringIO()
+    saved = sys.argv
+    sys.argv = [saved[0] if saved else "crucible", *argv]
+    try:
+        with contextlib.redirect_stdout(buffer):
+            try:
+                code = client_main()
+            except SystemExit as done:
+                code = done.code
+    finally:
+        sys.argv = saved
+    if code is None:
+        code = 0
+    elif not isinstance(code, int):
+        code = 1
+    return code, _core._suite_envelope(buffer.getvalue())
+
+
+def verification_failure(code, envelope):
+    """(PURE) Why a `pre-merge-gate` run did not pass, naming its red
+    suites, or None when it passed."""
+    envelope = envelope if isinstance(envelope, dict) else {}
+    if code == 0 and envelope.get("ok") is True:
+        return None
+    red = [row.get("suite") for row in envelope.get("suites") or []
+           if isinstance(row, dict) and row.get("outcome") == _core.GATE_OUTCOME_FAIL]
+    if red:
+        return f"the full {VERIFICATION_VERB} has red suites: {', '.join(map(str, red))}"
+    said = envelope.get("error") or envelope.get("stage")
+    return (f"the full {VERIFICATION_VERB} did not pass (exit {code})"
+            + (f": {said}" if said else ""))
+
+
+def verification_stage(client_main, project_dir, label, agent_id):
+    """Stage `verification`: one full `pre-merge-gate --release <label>`
+    through the invoking client, under the gate's own agent, never scoped.
+    Answers its `{step, status, detail}` entry."""
+    argv = [VERIFICATION_VERB, "--release", label, "--project-dir", project_dir]
+    if agent_id:
+        argv += ["--agent", agent_id]
+    code, envelope = run_client_verb(client_main, argv)
+    return _stage(VERIFICATION_STEP, verification_failure(code, envelope))
+
+
+def _gate_stop_help(label):
+    """The help of a stopped gate: a stopping finding becomes a release-fix
+    CR, and the gate is re-run once it lands."""
+    return [
+        "a stopping finding the user rules on becomes a release-fix CR on "
+        "the release branch",
+        f"once it lands, {RELEASE_GATE_VERB} --release {label} --agent <agentId>"]
+
+
+def release_stages(project_dir, label, agent_id, client_main):
+    """Stages 7 and 8, run in order once no-mistakes' run passed and its
+    fixes are home. Answers `(entries, error, help)`: the entry of each stage
+    that ran, and, when one failed, the stop naming it. Neither stage
+    commits or pushes."""
+    entries = [release_checks_stage(project_dir, label)]
+    if entries[-1]["status"] == STAGE_PASSED:
+        entries.append(verification_stage(client_main, project_dir, label, agent_id))
+    last = entries[-1]
+    if last["status"] == STAGE_PASSED:
+        return entries, None, None
+    error = f"the gate stopped at its {last['step']} stage: {last['detail']}"
+    return entries, error, [f"{last['step']}: {last['detail']}",
+                            *_gate_stop_help(label)]
+
+
 def gate_fields(answer, stopped, error, fixes, label):
     """The envelope fields of the gate's run: its id, outcome and steps, its
     fixes and its stopping findings; and, unless nothing stopped and the run
@@ -926,14 +1133,11 @@ def gate_fields(answer, stopped, error, fixes, label):
     else:
         fields["error"] = (f"no-mistakes did not pass the release: outcome "
                            f"{outcome or 'none'}")
-    fields["help"] = [
-        "a stopping finding the user rules on becomes a release-fix CR on "
-        "the release branch",
-        f"once it lands, {RELEASE_GATE_VERB} --release {label} --agent <agentId>"]
+    fields["help"] = _gate_stop_help(label)
     return fields
 
 
-def cmd_release_gate(args, project_dir, ops):
+def cmd_release_gate(args, project_dir, ops, *, client_main=None):
     """Gate `--release`'s branch with no-mistakes, measured from the
     project's production branch.
 
@@ -944,10 +1148,17 @@ def cmd_release_gate(args, project_dir, ops):
     `no-mistakes` remote. Then it builds the intent from the board's history
     and the CHANGELOG, starts the run with push, pr and ci skipped (or
     reattaches the branch's active run, or recovers a finished one's commits
-    first), drives it to its end, and brings its fix commits home. The
-    envelope states the release, branch, base and its tag, the run's id,
-    outcome and steps, the fixes and the stopping findings; it is ok only
-    when nothing stopped and the run passed."""
+    first), drives it to its end, and brings its fix commits home.
+
+    When nothing stopped and the run passed, two more stages run, committing
+    and pushing nothing (`release_stages`): `release-checks`, the CHANGELOG at
+    HEAD and then the project's declared `[release] check`; and, once they
+    pass, `verification`, one full `pre-merge-gate --release` run through
+    `client_main`, the invoking client's own entry point, under the gate's
+    agent. Each stage that ran is appended to `steps`. The envelope states
+    the release, branch, base and its tag, the run's id, outcome and steps,
+    the fixes and the stopping findings; it is ok only when every stage
+    passed, and a stop names its stage."""
     emit = _core._status_emitter(args, ops)
     agent_id = ops.agent_id(args)
     label = args.release
@@ -983,6 +1194,12 @@ def cmd_release_gate(args, project_dir, ops):
     fixes, home_error = bring_fixes_home(no_mistakes_path, project_dir, since)
     fields = {"release": label, "branch": branch, "base": base, "baseTag": tag,
               **gate_fields(answer, stopped, error or home_error, fixes, label)}
+    if "error" not in fields:
+        entries, stage_error, stage_help = release_stages(
+            project_dir, label, agent_id, client_main)
+        fields["steps"] = [*fields["steps"], *entries]
+        if stage_error is not None:
+            fields["error"], fields["help"] = stage_error, stage_help
     outcome = fields["outcome"]
     ok = "error" not in fields
     emit(RELEASE_GATE_VERB, ok, fields,

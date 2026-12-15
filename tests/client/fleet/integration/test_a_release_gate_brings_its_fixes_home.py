@@ -27,8 +27,11 @@ import unittest
 from tests.client.a_release_gate_reviews_the_release_helpers import (
     FIX_FILE,
     FIX_SUBJECT,
+    RELEASE_CHECKS,
+    STAGE_PASSED,
     ScriptedGateCase,
     answer,
+    first_release_stage,
     is_recover,
     is_respond,
     is_run,
@@ -96,14 +99,18 @@ class ARunWithNoFixTest(ScriptedGateCase):
     def test_fixes_is_empty_and_the_branch_does_not_move(self):
         for client in self.clients:
             with self.subTest(client=client):
-                code, axi, err = self.drive_scripted(
+                _code, axi, err = self.drive_scripted(
                     client, [answer(self.ended("passed"), ended=True)])
                 self.assertEqual(self.git("rev-parse", "HEAD"), self.release_head,
                                  f"[{client}] axi={axi!r}")
                 self.assertEqual(self.envelope_list(client, axi, "fixes"), [],
                                  f"[{client}] {axi!r}")
-                self.assertIs(axi.get("ok"), True, f"[{client}] {axi!r} stderr={err!r}")
-                self.assertEqual(code, 0, f"[{client}] {axi!r} stderr={err!r}")
+                self.assertEqual(axi.get("outcome"), "passed", f"[{client}] {axi!r}")
+                self.assertEqual(self.envelope_list(client, axi, "stopped"), [],
+                                 f"[{client}] {axi!r}")
+                self.assertEqual(first_release_stage(axi), (RELEASE_CHECKS, STAGE_PASSED),
+                                 f"[{client}] the gate goes on to the release checks; "
+                                 f"{axi!r} stderr={err!r}")
 
 
 if __name__ == "__main__":

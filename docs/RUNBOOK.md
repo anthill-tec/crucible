@@ -575,6 +575,21 @@ commits onto the local release branch. Nothing is pushed to origin. The gate
 repository (the `no-mistakes` remote) does hold the submitted branch: `axi run`
 submits it there, and a run leaves its recovery ref beside it.
 
+**The release checks, then verification.** When nothing stopped and the run
+passed, the gate runs two stages of its own. Neither commits or pushes anything.
+First, `release-checks`: `CHANGELOG.md` as committed at `HEAD` must hold a dated
+`## [X.Y.Z] - YYYY-MM-DD` section with notes under it. Then the project's
+`[release] check` (from its own `crucible.toml`) runs once in the project
+directory, without a shell, with `{release}` replaced by the label. A non-zero
+exit stops the gate and shows the command's own stdout and stderr. A project
+that declares no check passes on the CHANGELOG alone, and the stage says so.
+Crucible declares `check = "scripts/release.sh check {release}"`. Once the
+checks pass, `verification` runs one full `pre-merge-gate --release X.Y.Z`
+through the same client, under the gate's agent. It is never scoped, and it
+files every suite under the release. A red suite stops the gate, naming the red
+suites. Each stage that ran is listed in `steps` after no-mistakes' steps, as
+`{step, status, detail}`.
+
 **Reading the envelope.**
 
 - `release`, `branch`, `base` and `baseTag` (the newest release tag, or null).
@@ -583,9 +598,10 @@ submits it there, and a run leaves its recovery ref beside it.
 - `fixes`: each commit the run brought onto the branch, `{sha, subject}`.
 - `stopped`: each stopping finding, `{id, step, severity, file, description}`.
 
-`ok: true` and exit 0 only when `stopped` is empty and the outcome is
-`passed`. Otherwise `ok: false` and exit 1, with an `error` naming the stopping
-findings (or the outcome) and a `help`.
+`ok: true` and exit 0 only when `stopped` is empty, the outcome is `passed`, and
+both `release-checks` and `verification` passed. Otherwise `ok: false` and exit 1,
+with an `error` naming the stopping findings, the outcome, or the stage that
+stopped, and a `help`.
 
 **After a stop.** A stopping finding is the user's to rule on. A defect they
 rule on becomes a release-fix CR on the release branch. Once it lands, run

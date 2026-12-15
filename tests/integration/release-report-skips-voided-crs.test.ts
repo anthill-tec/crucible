@@ -108,8 +108,8 @@ const STORED_RELEASE_AT = Date.UTC(2026, 4, 1, 12, 0, 0) / 1000;
 const GIT_STUB = `#!/bin/sh
 printf 'git %s\\n' "$*" >> "$RSH_LOG"
 case "$*" in
-  *show*HEAD:CHANGELOG.md*)
-    cat "$RSH_ROOT/CHANGELOG.md"; exit $? ;;
+  "show HEAD:"*)
+    cat "$RSH_ROOT/\${2#HEAD:}" 2>/dev/null || exit 128; exit 0 ;;
 esac
 case "$1" in
   rev-parse)
