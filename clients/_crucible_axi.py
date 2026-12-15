@@ -4407,10 +4407,19 @@ ACCEPT_FAILING_GATE_HELP = (
     "result refuses the close.")
 ACCEPT_FAILING_GATE_UNUSED_CODE = "accept-failing-gate-unused"
 
+# What `cr-close --help` says a CR closes on.
+CR_CLOSE_GATE_DESCRIPTION = (
+    "A CR closes on its passing gate result, scoped or full: a passing "
+    "`pre-merge-gate --scope` on its cycle is enough, and a `--suites` re-run "
+    "of the suites a gate failed counts after it. The full gate is the "
+    "release's (`pre-merge-gate --release`), not a CR's.")
+
 
 def add_cr_close_gate_arg(p):
     """Declare `--accept-failing-gate` on `cr-close`: the ONE declaration site
-    for the whole fleet, on the `add_plan_file_release_arg` precedent."""
+    for the whole fleet, on the `add_plan_file_release_arg` precedent. It also
+    states, in the verb's help, the gate result a CR closes on."""
+    p.description = CR_CLOSE_GATE_DESCRIPTION
     p.add_argument("--accept-failing-gate", metavar="REASON",
                    help=ACCEPT_FAILING_GATE_HELP)
 
@@ -4458,20 +4467,24 @@ def _recorded_suite_entries(gate):
     return [e for e in suites if isinstance(e, dict) and e.get("target")]
 
 
-def _is_full_gate(gate):
-    """A full gate: one that says so, or one that records neither a scope nor
-    suites (the shape posted before gates recorded them). A gate with suites
-    and no scope is never one."""
+def _is_base_gate(gate):
+    """A base gate: a full gate (one that says so, or one that records neither
+    a scope nor suites, the shape posted before gates recorded them), or a
+    gate scoped by its change, which carries the `scopeSelection` that chose
+    its suites. A `--suites` re-run (scoped, no `scopeSelection`) and a gate
+    with suites and no scope are never one."""
     scope = gate.get("scope")
-    if scope is not None:
-        return scope == "full"
-    return gate.get("suites") is None
+    if scope is None:
+        return gate.get("suites") is None
+    if scope == "scoped":
+        return gate.get("scopeSelection") is not None
+    return scope == "full"
 
 
 class GateVerdict:
     """What a CR's gate history says about closing it.
 
-    `base` is the latest full gate (None when there is none). `green` is the
+    `base` is the latest base gate (None when there is none). `green` is the
     verdict. On a red per-suite verdict `red` maps each suite still red to the
     entry that counted for it, and `stopped` is a later gate that failed
     before composing any suite and that no later gate ran past."""
@@ -4488,29 +4501,25 @@ class GateVerdict:
 def judge_gate_history(gates):
     """The verdict over a CR's gate milestones, oldest first.
 
-    The base is the latest full gate; with none, nothing is green. A base with
-    no suites, or that failed while none of its entries did, is judged by its
-    own outcome. Otherwise each suite the base ran counts its latest result
-    from any gate at or after the base (an entry for a target the base never
-    ran is ignored), and a later gate that failed with no suites (stopped
-    before composing any) keeps the verdict red until a later gate runs past
-    that point. Green when every counted result passes."""
-    base_at = None
-    for index, gate in enumerate(gates):
-        if _is_full_gate(gate):
-            base_at = index
-    if base_at is None:
+    Counting starts at the first base gate; with none, nothing is green. The
+    verdict's base is the latest base gate: one that failed while none of its
+    entries did is judged by its own outcome, as is one with no suites when
+    no gate from the first base on recorded any. Otherwise every suite any
+    gate from the first base on ran counts its latest result, and a later gate
+    that failed with no suites (stopped before composing any) keeps the
+    verdict red until a later gate runs past that point. Green when every
+    counted result passes."""
+    bases = [index for index, gate in enumerate(gates) if _is_base_gate(gate)]
+    if not bases:
         return GateVerdict(None, False)
-    base = gates[base_at]
-    entries = _recorded_suite_entries(base)
-    own_outcome_only = not entries or (
-        base.get("outcome") != GATE_OUTCOME_PASS
-        and not any(e.get("outcome") != GATE_OUTCOME_PASS for e in entries))
-    if own_outcome_only:
-        return GateVerdict(base, base.get("outcome") == GATE_OUTCOME_PASS)
-    latest = {e["target"]: e for e in entries}
+    base = gates[bases[-1]]
+    if base.get("outcome") != GATE_OUTCOME_PASS and not any(
+            e.get("outcome") != GATE_OUTCOME_PASS
+            for e in _recorded_suite_entries(base)):
+        return GateVerdict(base, False)
+    latest = {}
     stopped = None
-    for gate in gates[base_at + 1:]:
+    for gate in gates[bases[0]:]:
         later = _recorded_suite_entries(gate)
         if not later and gate.get("suites") is None:
             if gate.get("outcome") != GATE_OUTCOME_PASS:
@@ -4520,8 +4529,9 @@ def judge_gate_history(gates):
             continue
         stopped = None
         for entry in later:
-            if entry["target"] in latest:
-                latest[entry["target"]] = entry
+            latest[entry["target"]] = entry
+    if not latest:
+        return GateVerdict(base, base.get("outcome") == GATE_OUTCOME_PASS)
     red = {target: entry for target, entry in latest.items()
            if entry.get("outcome") != GATE_OUTCOME_PASS}
     return GateVerdict(base, not red and stopped is None, red, stopped)
@@ -4532,23 +4542,38 @@ def _gate_cycle(gate):
     return cycle if cycle is not None else "<id>"
 
 
-def _gate_refusal_text(cr, verdict, declared, scopable=True):
+def _gate_refusal_text(cr, verdict, declared, scopable=True, whole=None):
     """The refusal's `(error, help)` for a CR whose gate result is not green,
-    or that has no full gate result at all. `declared` is a zero-argument
+    or that has no base gate result at all. `declared` is a zero-argument
     callable answering the gated targets the project declares now, asked only
-    when suites are still red: a scoped re-run is offered when every red suite
-    is still declared, a full gate otherwise. `scopable` is False for a client
-    that cannot enumerate a declaration, so cannot run a scoped gate at all:
-    its help names a full gate, and says that is why."""
+    when suites are still red: the red suites still declared are offered a
+    scoped re-run, first. `whole` is the client's whole-suite entry
+    (`whole_suite_label`): no `--suites` can name it, but a full gate runs
+    and records it again, so a red one is offered the full gate re-run, next.
+    No gate records a red suite no longer declared, so the help names each
+    one as such and offers the close with a reason, last, never a full gate
+    re-run. `scopable` is False for a client that cannot
+    enumerate a declaration, so cannot run a scoped gate at all: its help
+    names a full gate, and says that is why; otherwise a CR with no gate
+    result is offered the scoped gate first, then the full one, which is the
+    release's."""
     accept = (f"or close over it deliberately: cr-close --commit <sha> --cr {cr} "
               f'--accept-failing-gate "<reason>"')
     gate = verdict.base
     if gate is None:
-        return (f"cr-close refused: {cr} has no recorded full pre-merge-gate "
-                f"result (a scoped gate counts only after a full one), so "
-                f"nothing says its suite is green; nothing was closed",
-                [f"run a full gate: pre-merge-gate --agent <agentId> --cycle "
-                 f"<id> for {cr}, then re-run cr-close", accept])
+        full_gate = (f"pre-merge-gate --agent <agentId> --cycle <id> for "
+                     f"{cr}, then re-run cr-close")
+        steps = ([f"run the gate scoped by its change: pre-merge-gate --scope "
+                  f"--agent <agentId> --cycle <id> for {cr}, then re-run "
+                  f"cr-close",
+                  f"or run a full gate, though the full gate is the "
+                  f"release's: {full_gate}"]
+                 if scopable else
+                 [f"this client cannot run a scoped gate; run a full gate: "
+                  f"{full_gate}"])
+        return (f"cr-close refused: {cr} has no recorded pre-merge-gate result, "
+                f"so nothing says its suites are green; nothing was closed",
+                [*steps, accept])
     cycle = _gate_cycle(gate)
     if verdict.red:
         described = []
@@ -4566,15 +4591,30 @@ def _gate_refusal_text(cr, verdict, declared, scopable=True):
             rerun = (f"this client cannot run a scoped gate; run a full gate: "
                      f"pre-merge-gate --agent <agentId> --cycle {cycle}, then "
                      f"cr-close")
-        elif all(target in declared() for target in red):
-            rerun = (f"fix the red suite(s), re-run them: pre-merge-gate "
-                     f"--suites {','.join(red)} --agent <agentId> --cycle "
-                     f"{cycle}, then cr-close")
-        else:
-            rerun = (f"a red suite is no longer declared, so re-run a full "
-                     f"gate: pre-merge-gate --agent <agentId> --cycle {cycle}, "
-                     f"then cr-close")
-        return error, [rerun, accept]
+            return error, [rerun, accept]
+        now = declared()
+        still = [target for target in red if target in now]
+        undeclared = [target for target in red if target not in now]
+        retired = [target for target in undeclared if target != whole]
+        steps = []
+        if still:
+            steps.append(f"fix the red suite(s), re-run them: pre-merge-gate "
+                         f"--suites {','.join(still)} --agent <agentId> "
+                         f"--cycle {cycle}, then cr-close")
+        if len(retired) < len(undeclared):
+            steps.append(f"`{whole}` is run only by a full gate; fix it, re-run "
+                         f"the full gate: pre-merge-gate --agent <agentId> "
+                         f"--cycle {cycle}, then cr-close")
+        if not retired:
+            return error, [*steps, accept]
+        steps.append(
+            f"{', '.join(f'`{t}`' for t in retired)} "
+            f"{'is' if len(retired) == 1 else 'are'} no longer declared, so no "
+            f"gate records {'it' if len(retired) == 1 else 'them'} now; close "
+            f"over {'it' if len(retired) == 1 else 'them'} with a reason: "
+            f"cr-close --commit <sha> --cr {cr} --accept-failing-gate "
+            f'"<reason>"')
+        return error, steps
     if verdict.stopped is not None:
         stopped = verdict.stopped
         return (f"cr-close refused: {cr}'s latest pre-merge-gate (milestone "
@@ -4585,7 +4625,7 @@ def _gate_refusal_text(cr, verdict, declared, scopable=True):
                  f"--cycle {_gate_cycle(stopped)}, then cr-close", accept])
     failing = gate.get("failingTests") or []
     named = f"; failing: {', '.join(str(t) for t in failing)}" if failing else ""
-    return (f"cr-close refused: the latest full pre-merge-gate for {cr} "
+    return (f"cr-close refused: the latest pre-merge-gate for {cr} "
             f"(milestone {gate.get('id')}, cycle {cycle}) did not pass: outcome "
             f"{gate.get('outcome')}, {gate.get('failed')} failed, "
             f"{gate.get('passed')} passed{named}; nothing was closed",
@@ -4627,7 +4667,8 @@ def gate_close_verdict(args, cr, project_dir, ops, *, surface=None, stack=None):
     returned to be recorded. A reason given over a GREEN result overrides
     nothing, so it is not recorded and a warning says so. `surface`/`stack`
     name the client's declaration, read to decide whether the refusal offers
-    a scoped re-run of the red suites."""
+    a scoped re-run of the red suites; `stack` also names the client's
+    whole-suite entry, whose red result is offered the full gate re-run."""
     reason = getattr(args, "accept_failing_gate", None)
     context = ops.context(project_dir, cr=cr)
     if reason is not None and not reason.strip():
@@ -4659,7 +4700,8 @@ def gate_close_verdict(args, cr, project_dir, ops, *, surface=None, stack=None):
         return reason, [], None
     error, help_steps = _gate_refusal_text(
         cr, verdict, lambda: _declared_gated_targets(args, surface, stack),
-        scopable=surface is not None and surface.suites is not None)
+        scopable=surface is not None and surface.suites is not None,
+        whole=whole_suite_label(stack) if stack is not None else None)
     gate = verdict.base
     fields = {"commit": args.commit, "cr": cr, "error": error}
     if gate is not None:

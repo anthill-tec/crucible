@@ -870,6 +870,20 @@ have given. When the change cannot be measured (git cannot run, say), it states
 no `wouldScope` and says why on stderr. The board names both fields in
 `/api/health` under `milestones.gate`.
 
+**A CR closes on its scoped gate.** `cr-close` accepts a CR's passing gate
+result, scoped or full: a passing `pre-merge-gate --scope` on its cycle closes
+it, and a `--suites` re-run of the suites a gate failed counts after it. A
+`--suites` re-run alone is no gate result. Every suite a gate ran from the CR's
+first `--scope` or full gate on counts its latest result, and the refusal names
+the suites still red. A red whole-suite entry ("the whole `<stack>` suite this
+gate ran") is offered the full gate re-run, which records it again. No gate
+records a red suite the project no longer declares, so the help names it as
+such and offers `cr-close --accept-failing-gate` with a reason, last, after the
+`--suites` re-run of the red suites still declared. A
+CR with no gate result is refused, and its help offers
+the scoped gate first. The full gate is the release's
+(`pre-merge-gate --release`), not a CR's.
+
 **Rust, Maven and go narrow by the build graph.** On these stacks `--scope`
 needs no table. The client places each changed path in the unit that holds it
 (a crate, a module or a package) and runs each selected suite narrowed to those

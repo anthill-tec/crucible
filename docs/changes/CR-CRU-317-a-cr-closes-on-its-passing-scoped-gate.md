@@ -1,6 +1,6 @@
 # CR-CRU-317 — a CR closes on its passing scoped gate
 
-**Status:** FILED 2026-12-15 · on the user's ruling (2026-12-15): every CR's gate is scoped, and the full gate is the
+**Status:** COMPLETED 2026-12-15 · filed 2026-12-15 · on the user's ruling (2026-12-15): every CR's gate is scoped, and the full gate is the
 release's
 **Type:** patch
 **Priority:** high (every CR after it closes through it)
@@ -68,6 +68,24 @@ pre-merge-gate result (a scoped gate counts only after a full one)". The check i
       later gate ran.
     - Any assertion on the old "no recorded full pre-merge-gate" wording moves to the new wording.
     - The two eda modules stand unchanged (`base` is still the latest base gate).
+- **Amended during FIX** (VERIFY 1222's F1, F2 and N1; F1's option b by the user's ruling, 2026-12-15):
+  - **The own-outcome rule, exactly.** A latest base that failed with no failing entry of its own is red. When no gate
+    from the first base on recorded any entry, the latest base's own outcome decides. Otherwise the counted entries
+    decide: an earlier base's red entry stays red after a later base that recorded no suites (F2).
+  - **A red suite no longer declared.** No gate can re-run it, so its red result cannot be cleared by a gate. The
+    red-suite refusal's help then names each such suite as no longer declared and offers
+    `cr-close --commit <sha> --cr <cr> --accept-failing-gate "<reason>"`. It no longer offers a full gate re-run. When
+    other red suites are still declared, it first offers their `--suites` re-run (F1).
+  - **A red suite a full gate records but `--suites` cannot name** is the whole-suite entry a gate records under
+    `whole_suite_label(<stack>)` ("the whole `<stack>` suite this gate ran"). It is not "no longer declared": a full
+    gate runs and records it again. Its help offers the full gate re-run
+    (`pre-merge-gate --agent <agentId> --cycle <id>`), as before this CR, never the close with a reason. The name comes
+    from the shared `whole_suite_label` and the client's `stack`. (FIX 1223, FIX2 report option B)
+  - **Go's `untagged`** is declared only while the project declares a tier. A red `untagged` outside the declaration is
+    therefore a suite the project removed, and a full gate on a project with no tier records no suites, so it cannot
+    clear it. It keeps the "no longer declared … close over it with a reason" help. The line's wording must stay true
+    for it: no gate records it now.
+  - **The no-base help** says the full gate is the release's, beside offering it (N1, §S4).
 
 ## Acceptance criteria
 
