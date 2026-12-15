@@ -41,9 +41,12 @@ from tests.client.a_release_gate_reviews_the_release_helpers import (
     OLDER_TAG,
     PREVIOUS_TAG,
     RELEASE,
+    RELEASE_CHECKS,
+    STAGE_PASSED,
     VERB,
     ReleaseGateCase,
     board_answers,
+    first_release_stage,
 )
 from tests.client.a_release_start_is_recorded_through_the_client_helpers import (
     ScriptedBoard,
@@ -155,15 +158,18 @@ class AStaleOriginTrackingRefTest(ReleaseGateCase):
         for client in self.clients:
             with self.subTest(client=client):
                 self.git("update-ref", "refs/remotes/origin/master", older)
-                code, axi, err = self.drive(client, ScriptedBoard(board_answers()))
+                _code, axi, err = self.drive(client, ScriptedBoard(board_answers()))
                 self.assertEqual(self.git("rev-parse", "refs/remotes/origin/master"),
                                  tagged_tip, f"[{client}] the fetch corrects the stale ref; "
                                              f"axi={axi!r}")
                 self.assertTrue(self.run_calls(),
                                 f"[{client}] past the base check the run starts; "
                                 f"calls={self.calls()!r} axi={axi!r} stderr={err!r}")
-                self.assertIs(axi.get("ok"), True, f"[{client}] {axi!r} stderr={err!r}")
-                self.assertEqual(code, 0, f"[{client}] {axi!r} stderr={err!r}")
+                self.assertEqual(axi.get("outcome"), "passed", f"[{client}] {axi!r}")
+                self.assertEqual(axi.get("stopped"), [], f"[{client}] {axi!r}")
+                self.assertEqual(first_release_stage(axi), (RELEASE_CHECKS, STAGE_PASSED),
+                                 f"[{client}] the gate goes on to the release checks; "
+                                 f"{axi!r} stderr={err!r}")
 
 class AnUnreachableOriginTest(RefusalCase):
     def setUp(self):
