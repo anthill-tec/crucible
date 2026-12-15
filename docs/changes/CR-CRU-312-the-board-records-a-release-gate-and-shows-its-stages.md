@@ -1,6 +1,7 @@
 # CR-CRU-312 — the board records a release gate and shows its stages
 
-**Status:** FILED 2026-12-11 · from `docs/research/DN-crucible-release-gate.md` (approved 2026-12-11)
+**Status:** FILED 2026-12-11 · from `docs/research/DN-crucible-release-gate.md` (approved 2026-12-11) · amended
+at the gap analysis on the user's rulings (2026-12-16)
 **Type:** feature
 **Priority:** normal
 **Depends on:** CR-CRU-310, CR-CRU-305
@@ -29,11 +30,62 @@ record, the board should show a release as in progress from the branch cut to th
 - **§S3 — the client.** `release-gate` (CR-CRU-310, 311) files the record as it goes, so a stopped gate is visible
   while it waits for the user.
 
+### §S4 — contracts locked at the gap analysis
+
+The user ruled on 2026-12-16 (`test-reports/work/reports/cr312-gap-report.md`, Q1–Q4, all A).
+
+- **The carrier.** A new **reserved** milestone type, `release-gate`.
+  - It is added to `RESERVED_MILESTONE_TYPES`, with its derivation: the History's and the roadmap's release gate.
+  - It is posted to `POST /api/v2/milestones` with `label` X.Y.Z and a `releaseGate` object.
+  - It is validated whole: any ill-formed field is refused with 400, with a help naming the shape, and nothing is
+    stored.
+  - A `label` the board holds no release for (neither proposed nor shipped) is refused with 404, and nothing is
+    stored.
+- **The `releaseGate` object:**
+  - **`gateRun`:** a non-empty string. The client mints one per `release-gate` invocation and carries it on every
+    snapshot of that invocation.
+  - **`base`:** a non-empty string. **`baseTag`** and **`noMistakesRun`** are strings, or absent.
+  - **`outcome`:** one of `running`, `passed` or `stopped`.
+  - **`stages`:** the stages reached, in order. Each entry is `{stage, status, durationMs?, detail?}`.
+    - `stage` is one of `intent`, `rebase`, `review`, `test`, `document`, `lint`, `release-checks` and
+      `verification`, in that order, with no repeat.
+    - `status` is one of `passed`, `failed`, `skipped` or `running`.
+    - `durationMs` is a non-negative integer.
+    - Push, PR and CI are never listed, and a stage not reached is not listed.
+  - **`fixes`:** a list of `{sha, subject}`, both non-empty strings.
+  - **`stopped`:** a list of `{id, step, severity, file, description}`, all strings; `file` may be empty.
+- **The client files as it goes.** `release-gate` posts a full snapshot:
+  - after each no-mistakes answer (a parked gate, or the run's end);
+  - after stage 7;
+  - as stage 8 starts;
+  - at the end.
+
+  It keeps no-mistakes' per-step `duration_ms`, and times stages 7 and 8 itself. `outcome` is `running` until the
+  last snapshot.
+- **A refused or failed filing never changes the gate's outcome.** It is a warning in the envelope, and the gate goes
+  on.
+- **The read.** A release's History workflow gains `releaseGate`: its gate runs, newest first, each one's newest
+  snapshot.
+  - The view shows the newest run in full: its stages in order with status and duration, then the base, the fixes and
+    the stopping findings.
+  - The earlier runs follow as one line each: the outcome, the stage that stopped it, and when.
+  - The fixes and the stopping findings are capped at 5 each, with "and N more".
+  - A release with a release-gate record is "filed", and never reads "no gate recorded".
+- **The roadmap.** The roadmap's release shows a one-line chip of the newest run:
+  - `gate: passed`;
+  - `gate: stopped at <stage>`;
+  - `gate: <stage> running`.
+
+  The full stages are the History's.
+
 ## Acceptance criteria
 
 - **AC1:** a release gate's record, filed by a real `release-gate`, reads back with every field of §S1.
 - **AC2:** the History shows a stopped gate's stages up to the stop, and the stop's finding.
 - **AC3:** a malformed record is refused, and nothing is stored.
+- **AC4:** a gate in progress at stage 8 shows as `running` in the History and on the roadmap chip.
+- **AC5:** a release-gate filing the board refuses, or cannot be reached for, leaves the gate's outcome unchanged and
+  names the failure in the envelope's warnings.
 
 ## Non-goals
 
@@ -41,4 +93,4 @@ record, the board should show a release as in progress from the branch cut to th
 
 ## Estimated size
 
-5 points.
+8 points (re-scored from 5 at the gap analysis, with the roadmap chip kept).
