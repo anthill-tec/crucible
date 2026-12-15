@@ -9,17 +9,22 @@ The verdict, read from the CR's `pre-merge-gate` milestones in time order:
     posted before gates recorded their suites) is a full gate; a `--suites`
     re-run (scope `scoped`, no `scopeSelection`), and one with `suites` and
     no `scope`, is never a base;
-  * a base with no `suites`, or whose outcome is `fail` while none of its
-    entries is, is judged by its own outcome;
+  * a latest base whose outcome is `fail` while none of its entries is, is
+    red; when no gate from the first base on recorded any suite, the latest
+    base is judged by its own outcome;
   * otherwise, from the first base on, every suite any gate ran counts its
-    latest result. A gate after the base whose outcome
+    latest result, so an earlier base's red entry stays red after a later
+    base that recorded no suites. A gate after the base whose outcome
     is `fail` with no `suites` (stopped at its step 0, or escaped) makes the
     verdict red unless a later gate ran past its step 0;
   * green when every counted result passes; a `--suites` re-run with no base
     before it never counts;
   * a refusal names the suites still red, and its help names
-    `pre-merge-gate --suites <those suites>` — or a full gate when one of them
-    is no longer declared;
+    `pre-merge-gate --suites <those suites>` for the ones still declared.
+    No gate can re-run a suite no longer declared, so the help names each
+    such suite as no longer declared and offers `cr-close --commit <sha>
+    --cr <cr> --accept-failing-gate "<reason>"`, after the re-run of the
+    declared ones and never a full gate re-run;
   * `--accept-failing-gate`'s help and its unused-reason warning speak of the
     gate result, not of "the last pre-merge-gate".
 
@@ -372,15 +377,51 @@ class _CloseJudgesSuiteBySuite(unittest.TestCase):
             f"{','.join(red)}` — the suites still red, and only them; "
             f"help={help_!r}")
 
-    def assertHelpNamesAFullGate(self, help_):
+    def assertHelpClosesOverUndeclared(self, help_, cr, undeclared,
+                                       declared_red=()):
+        """The help of a refusal whose red suites `undeclared` are no longer
+        declared: it re-runs only the red suites still declared
+        (`declared_red`), first; it names each undeclared one as no longer
+        declared and offers the close with a reason; it offers no full gate
+        re-run."""
+        accept = (f'cr-close --commit <sha> --cr {cr} {ACCEPT_FLAG} '
+                  f'"<reason>"')
         self.assertEqual(
-            self._scoped_reruns(help_), [],
-            f"{self.CLIENT}: a red suite is no longer declared, so the help "
-            f"offers no scoped re-run; help={help_!r}")
+            self._scoped_reruns(help_),
+            [frozenset(declared_red)] if declared_red else [],
+            f"{self.CLIENT}: the help re-runs only the red suites still "
+            f"declared; help={help_!r}")
+        if declared_red:
+            self.assertTrue(
+                help_ and _SUITES_INVOCATION.search(help_[0]),
+                f"{self.CLIENT}: the re-run of the declared red suites comes "
+                f"first; help={help_!r}")
+        undeclared_lines = [line for line in help_
+                            if "no longer declared" in line]
+        self.assertEqual(
+            len(undeclared_lines), 1,
+            f"{self.CLIENT}: one help line says which red suites are no "
+            f"longer declared; help={help_!r}")
+        for target in undeclared:
+            self.assertTrue(
+                _named(undeclared_lines[0], target),
+                f"{self.CLIENT}: the help names {target!r} as no longer "
+                f"declared; help={help_!r}")
+        for target in declared_red:
+            self.assertFalse(
+                _named(undeclared_lines[0], target),
+                f"{self.CLIENT}: {target!r} is still declared; "
+                f"help={help_!r}")
         self.assertTrue(
-            any(GATE_TYPE in line and re.search(r"\bfull\b", line)
-                for line in help_),
-            f"{self.CLIENT}: the help names a FULL pre-merge-gate; "
+            any(accept in line for line in help_),
+            f"{self.CLIENT}: the help offers `{accept}`; help={help_!r}")
+        self.assertFalse(
+            any(re.search(r"\bfull\b", line) for line in help_),
+            f"{self.CLIENT}: no gate can re-run a suite no longer declared, "
+            f"so the help offers no full gate; help={help_!r}")
+        self.assertFalse(
+            any(f"{GATE_TYPE} --agent" in line for line in help_),
+            f"{self.CLIENT}: the help offers no gate re-run of every suite; "
             f"help={help_!r}")
 
 
@@ -463,13 +504,14 @@ class GoClosesSuiteBySuiteTest(_EveryClientClosesSuiteBySuite):
 
 class GoProjectThatDeclaresNoTierClosesSuiteBySuiteTest(_CloseJudgesSuiteBySuite):
     """A go module that declares no tier declares no suite: every `--suites`
-    is refused on it, so a red suite's refusal offers a full gate only."""
+    is refused on it, so a red suite's refusal names it as no longer
+    declared and offers the close with a reason."""
 
     CLIENT = "go"
     GO_DECLARES_TIERS = False
     PROJECT_SUFFIX = "-no-tier"
 
-    def test_the_refusal_offers_a_full_gate_and_no_scoped_rerun(self):
+    def test_the_refusal_names_the_undeclared_suite_and_offers_a_close_with_a_reason(self):
         cr = "close-go-no-tier"
         plan_id = self._history(
             cr,
@@ -478,7 +520,7 @@ class GoProjectThatDeclaresNoTierClosesSuiteBySuiteTest(_CloseJudgesSuiteBySuite
         result, axi = self._close(cr, "feedc0de0014")
         error, help_ = self.assertRefused(cr, plan_id, result, axi)
         self.assertNamesRedSuites(error, ["untagged"])
-        self.assertHelpNamesAFullGate(help_)
+        self.assertHelpClosesOverUndeclared(help_, cr, ["untagged"])
 
 
 class RustClosesSuiteBySuiteTest(_EveryClientClosesSuiteBySuite):
@@ -662,14 +704,19 @@ class TheSuiteBySuiteVerdictTest(_CloseJudgesSuiteBySuite):
 
     # ── the refusal's help ──────────────────────────────────────────────────
 
-    def test_a_red_suite_no_longer_declared_makes_the_help_name_a_full_gate(self):
+    def test_a_red_suite_no_longer_declared_is_closed_over_with_a_reason_after_the_declared_rerun(self):
+        """A later full gate does not run the retired suite, so its red
+        result stands."""
         cr = "close-undeclared-red-suite"
         plan_id = self._history(
-            cr, full(entry(self.a, "fail"), entry(RETIRED_TARGET, "fail")))
+            cr,
+            full(entry(self.a, "fail"), entry(RETIRED_TARGET, "fail")),
+            full(entry(self.a, "fail"), entry(self.b, "pass")))
         result, axi = self._close(cr, "feedc0de0050")
         error, help_ = self.assertRefused(cr, plan_id, result, axi)
         self.assertNamesRedSuites(error, [self.a, RETIRED_TARGET])
-        self.assertHelpNamesAFullGate(help_)
+        self.assertHelpClosesOverUndeclared(help_, cr, [RETIRED_TARGET],
+                                            declared_red=[self.a])
 
     # ── the accept flag speaks of the gate result ───────────────────────────
 

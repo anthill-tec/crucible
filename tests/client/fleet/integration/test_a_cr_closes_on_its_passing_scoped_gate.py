@@ -78,6 +78,9 @@ class _NoGateResultRefusal(CloseOnGateResultCase):
         self.assertLess(0, full_at[0],
                         f"{self.CLIENT}: the full gate comes after the scoped "
                         f"one; help={help_!r}")
+        self.assertIn("the release's", help_[full_at[0]],
+                      f"{self.CLIENT}: the help says the full gate it offers "
+                      f"is the release's; help={help_!r}")
         self.assertLess(full_at[0], accept_at[0],
                         f"{self.CLIENT}: {ACCEPT_FLAG} comes after the full "
                         f"gate; help={help_!r}")
@@ -203,6 +206,19 @@ class TheScopedGateVerdictTest(_NoGateResultRefusal):
         self.assertNamesNoSuite(error, [self.a])
         self.assertNotIn("full", error.lower(), f"error={error!r}")
         self.assertHelpRerunsExactly(help_, [self.b])
+
+    def test_an_earlier_red_entry_stays_red_after_a_passing_base_that_recorded_no_suites(self):
+        cr = "close-red-entry-then-legacy-base"
+        legacy_base = {"outcome": "pass", "passed": 5, "failed": 0}
+        plan_id = self._history(
+            cr,
+            full(entry(self.a, "fail")),
+            legacy_base)
+        result, axi = self._close(cr, "feedc0de0117")
+        error, help_ = self.assertRefused(cr, plan_id, result, axi)
+        self.assertNamesRedSuites(error, [self.a])
+        self.assertNamesNoSuite(error, [self.b])
+        self.assertHelpRerunsExactly(help_, [self.a])
 
     # ── the refusal points at the latest base ───────────────────────────────
 
