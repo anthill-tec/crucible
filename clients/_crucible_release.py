@@ -616,10 +616,32 @@ def _tool_refusal(no_mistakes_path):
             [f"`{RELEASE_GATE_TOOL} update` to install {needed} or later"])
 
 
+def _fetch_refusal(project_dir, base):
+    """Fetch origin's production branch and its tags (`git fetch origin <base>
+    --tags`), so the base check and the newest release tag read origin as it
+    is, not as last fetched. The refusal of a fetch that fails, as `(error,
+    help)` naming git's own error, or None when it succeeds."""
+    argv = ["git", "fetch", "origin", base, "--tags"]
+    try:
+        done = subprocess.run(argv, cwd=project_dir, capture_output=True,
+                              text=True, stdin=subprocess.DEVNULL, check=False)
+    except OSError as exc:
+        said = str(exc)
+    else:
+        if done.returncode == 0:
+            return None
+        said = (done.stderr or done.stdout).strip() or f"exit {done.returncode}"
+    return (f"`{' '.join(argv)}` failed, so origin's {base} tip cannot be "
+            f"checked: {said}",
+            [f"make origin reachable, then git fetch origin and re-run "
+             f"{RELEASE_GATE_VERB}"])
+
+
 def _base_refusal(project_dir, base, tag):
     """The refusal of an origin production tip that does not carry the newest
     release tag, as `(error, help)`, or None when it carries it (or the
-    project has no release tag, when there is nothing to check)."""
+    project has no release tag, when there is nothing to check). It reads
+    origin's tip as `_fetch_refusal` just fetched it."""
     if tag is None:
         return None
     tip = f"refs/remotes/origin/{base}"
@@ -916,7 +938,8 @@ def cmd_release_gate(args, project_dir, ops):
     project's production branch.
 
     The refusals come first, before any run (ok: false, exit 1): off the
-    release branch; origin's production tip not carrying the newest release
+    release branch; origin's production branch and tags failing to fetch;
+    origin's production tip, as just fetched, not carrying the newest release
     tag; no-mistakes missing or older than the version needed; no
     `no-mistakes` remote. Then it builds the intent from the board's history
     and the CHANGELOG, starts the run with push, pr and ci skipped (or
@@ -941,6 +964,9 @@ def cmd_release_gate(args, project_dir, ops):
                       [f"git checkout {expected}, then "
                        f"{RELEASE_GATE_VERB} --release {label} --agent <agentId>"])
     base = production_branch_name(project_dir)
+    fetch_refusal = _fetch_refusal(project_dir, base)
+    if fetch_refusal is not None:
+        return refuse(*fetch_refusal)
     tag = newest_release_tag(project_dir)
     no_mistakes_path = shutil.which(RELEASE_GATE_TOOL)
     refusal = _pre_run_refusal(project_dir, label, base, tag, no_mistakes_path)
