@@ -103,3 +103,30 @@ pre-merge-gate result (a scoped gate counts only after a full one)". The check i
 ## Estimated size
 
 3 points (re-scored from 2 at gap analysis).
+
+## Close-out (2026-12-15)
+
+Plan 324.
+
+- **Gap analysis** (`test-reports/work/reports/cr317-gap-report.md`): DRIFT-1 to DRIFT-4, locked in §S5.
+  - A `--scope` base is told apart by its `scopeSelection`, because a `--suites` re-run also records `scope: scoped`.
+  - Counting starts at the first base, and `base` is the latest base.
+  - The unreachable `scopable=False` path gets no test.
+- **Cycle 1221, RED/GREEN:**
+  - RED `933f56d9`.
+  - GREEN `d4135a24`: `_is_base_gate`, `judge_gate_history` counting from the first base, the refusal wording, and
+    the `cr-close` help.
+  - CHANGELOG `781f346f`.
+- **Cycle 1222, VERIFY:** APPROVE, with real wiring on a scratch board.
+  - F1: a red suite no longer declared. The user ruled option (b): close over it with a reason.
+  - F2: the own-outcome rule pinned exactly.
+  - N1: the no-base help names the release's full gate.
+- **Cycle 1223, FIX:**
+  - FIX `f07abc98..1192fe3c`: F1, F2 and N1.
+  - FIX2 escalated, correctly: a whole gate on a no-tier go project records no suites, so a full re-run could not
+    clear its red `untagged`. Mainline ruled option B.
+  - FIX3 `c2a6f0be..a8dc11ce`: the whole-suite entry (`whole_suite_label`) is offered the full gate re-run; any other
+    undeclared suite is closed over with a reason.
+- **The full pre-merge gate** passed 17,738/0 in 34m00s on cycle 1223. It was full because `cr-close` refused a
+  scoped-only gate until this CR merged.
+- **Merged** `b8169a6c`. `cr-close` succeeded, and CI run 49570478105 is green.
