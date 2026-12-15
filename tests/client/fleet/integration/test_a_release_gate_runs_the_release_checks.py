@@ -32,6 +32,8 @@ Invocation:
         tests.client.fleet.integration.test_a_release_gate_runs_the_release_checks
 """
 
+import json
+import os
 import unittest
 
 from tests.client.a_release_gate_reviews_the_release_helpers import (
@@ -48,6 +50,9 @@ from tests.client.a_release_gate_reviews_the_release_helpers import (
     VERIFICATION,
     ReleaseStagesCase,
     answer,
+    check_script_command,
+    install_declaring,
+    redeclare_release_check,
 )
 
 CODE_FINDING = ("nameerror-nam", "error", "greet.py", "auto-fix",
@@ -189,6 +194,92 @@ class NoMistakesStoppingRunsNeitherStageTest(ReleaseStagesCase):
 
     def test_an_outcome_other_than_passed_runs_neither_the_check_nor_the_verification(self):
         self.assert_neither_stage_ran([answer(self.ended("failed"), ended=True)])
+
+
+class ADeclaredCheckRunsWithoutAShellTest(ReleaseStagesCase):
+    """The declared check is split into an argv and run without a shell: a
+    shell's separator and a variable reach the check as literal arguments,
+    and the command after the separator never runs."""
+
+    verifies_for_real = False
+
+    def test_a_separator_and_a_variable_reach_the_check_literally(self):
+        marker = os.path.join(self.scratch, "a-shell-ran-this")
+        redeclare_release_check(self.tmpdir, json.dumps(
+            check_script_command(self, f"; touch {marker} $HOME")))
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_scripted(client, self.passing_run())
+                where = f"[{client}] code={code} axi={axi!r} stderr={err[-2000:]!r}"
+                self.assertEqual(
+                    self.check_calls(),
+                    [{"cwd": self.tmpdir, "argv": [RELEASE, ";", "touch", marker, "$HOME"]}],
+                    where)
+                self.assertFalse(os.path.exists(marker), where)
+                self.assertEqual(self.stages(client, axi)[0],
+                                 (RELEASE_CHECKS, STAGE_PASSED, None), where)
+
+
+class ADeclaredCheckThatCannotRunStopsTheReleaseChecksTest(StoppedAtTheReleaseChecksCase):
+    """A declared check that is not a command line, cannot be split, or
+    names a program that does not exist stops the gate at the release
+    checks, saying why, and the release is never verified."""
+
+    def assert_refused(self, value, *reasons):
+        redeclare_release_check(self.tmpdir, value)
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_scripted(client, self.passing_run())
+                detail = str(self.assert_stopped_at_the_release_checks(client, code, axi, err))
+                for reason in reasons:
+                    self.assertIn(reason, detail, f"[{client}] {axi!r}")
+                self.assertEqual(self.check_calls(), [], f"[{client}] {axi!r}")
+
+    def test_a_check_that_is_not_a_string_stops_the_gate(self):
+        self.assert_refused("3", "`[release] check` in ", "crucible.toml",
+                            "must be a command line, not 3")
+
+    def test_an_empty_check_stops_the_gate(self):
+        self.assert_refused('"  "', "`[release] check` in ", "crucible.toml",
+                            "must be a command line, not '  '")
+
+    def test_a_check_with_an_unbalanced_quote_stops_the_gate(self):
+        self.assert_refused(json.dumps(check_script_command(self, "'unclosed")),
+                            "is not a command line", "No closing quotation")
+
+    def test_a_check_naming_no_such_program_stops_the_gate(self):
+        program = os.path.join(self.scratch, "no-such-release-check")
+        self.assert_refused(json.dumps(f"{program} {{release}}"),
+                            "could not be run", program)
+
+
+class AnInstallsDeclaredCheckIsNeverRunTest(ReleaseStagesCase):
+    """A project with no `crucible.toml` of its own reads its install's; a
+    `[release] check` that file declares is not the project's, so it never
+    runs: the stage passes on the CHANGELOG alone, saying no release check is
+    declared, and the gate goes on to verify the release."""
+
+    verifies_for_real = False
+
+    def setUp(self):
+        super().setUp()
+        os.remove(os.path.join(self.tmpdir, "crucible.toml"))
+        self.clients = install_declaring(self.scratch, (
+            f'[client]\nurl = "{self.board.url}"\n\n'
+            f"[release]\ncheck = {json.dumps(check_script_command(self))}\n"))
+
+    def test_the_installs_check_never_runs_and_the_stage_says_none_is_declared(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_scripted(client, self.passing_run())
+                where = f"[{client}] code={code} axi={axi!r} stderr={err[-2000:]!r}"
+                self.assertEqual(self.check_calls(), [], where)
+                stages = self.stages(client, axi)
+                self.assertEqual(len(stages), 2, where)
+                step, status, detail = stages[0]
+                self.assertEqual((step, status), (RELEASE_CHECKS, STAGE_PASSED), where)
+                self.assertRegex(str(detail or ""), NO_CHECK_DECLARED, where)
+                self.assertEqual(stages[1][0], VERIFICATION, where)
 
 
 if __name__ == "__main__":

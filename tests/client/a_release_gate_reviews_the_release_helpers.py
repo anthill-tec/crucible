@@ -63,6 +63,7 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
+from tests.client import CLIENT_SOURCE_DIR
 from tests.client.a_release_start_is_recorded_through_the_client_helpers import (
     PROJECT_KEY,
     ReleaseStartCase,
@@ -1004,3 +1005,32 @@ class ReleaseStagesCase(ScriptedGateCase):
             self.fail(f"[{client}] no-mistakes' steps must come first; "
                       f"steps={axi.get('steps')!r}")
         return stages
+
+
+def check_script_command(case, tail=""):
+    """The command line declaring `case`'s check script (written when its
+    `release_check` is not None), `{release}` as its one argument, and then
+    `tail` verbatim."""
+    script = os.path.join(case.scratch, "release_check.py")
+    command = f"{shlex.quote(sys.executable)} {shlex.quote(script)} {{release}}"
+    return f"{command} {tail}" if tail else command
+
+
+def redeclare_release_check(project_dir, value):
+    """Replace the `[release]` table of the project's `crucible.toml` with
+    one whose `check` is `value`, a TOML value written as given."""
+    path = Path(project_dir, "crucible.toml")
+    text = path.read_text(encoding="utf-8").split("\n[release]\n")[0].rstrip("\n")
+    path.write_text(f"{text}\n\n[release]\ncheck = {value}\n", encoding="utf-8")
+
+
+def install_declaring(scratch, config_text):
+    """A client install of its own under `scratch`: a `clients` link to the
+    checkout's client source and a `crucible.toml` holding `config_text`.
+    Answers its clients by name, as `ReleaseGateCase.clients` holds them."""
+    install = Path(scratch, "own-install")
+    install.mkdir()
+    os.symlink(CLIENT_SOURCE_DIR, install / "clients", target_is_directory=True)
+    (install / "crucible.toml").write_text(config_text, encoding="utf-8")
+    return {p.name[: -len("-crucible.py")]: p
+            for p in sorted((install / "clients").glob("*-crucible.py"))}
