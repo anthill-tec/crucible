@@ -79,6 +79,17 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Changed
 
+- **A CR closes on its passing scoped gate** (CR-CRU-317). `cr-close` used to refuse a CR whose only gate result was
+  a scoped one ("a scoped gate counts only after a full one"), so every CR paid for a full gate. The full gate is now
+  the release's.
+  - A passing `pre-merge-gate --scope` on the CR's cycle closes it. A `--suites` re-run of the suites a gate failed
+    still counts after it, but is never enough on its own.
+  - From the first full or `--scope` gate on, every suite any gate ran counts its latest result, so a red suite is
+    never forgotten by a later gate that did not run it.
+  - A CR with no gate result is refused with "has no recorded pre-merge-gate result", and the help names the
+    `--scope` gate first, then the full one, then `--accept-failing-gate`.
+  - `cr-close --help`, on every client, and the RUNBOOK say so.
+
 - **The board derives a release's CRs** (CR-CRU-315). A release's CR list had two sources: the board's own records,
   which `history` and `release-notes` read, and a hand-typed `milestone --type release --crs …` copy stored on the
   release record, which the Roadmap read. They diverged: a release shipped without `--crs` showed "0 CRs" on the
