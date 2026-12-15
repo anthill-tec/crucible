@@ -1,15 +1,16 @@
 """A `release-gate` brings the run's fix commits onto the local release
-branch, and pushes nothing, on every client.
+branch, and pushes nothing to origin, on every client.
 
     release-gate --release X.Y.Z --agent <id>
 
 After the run ends, the gate runs `no-mistakes axi sync --recover`. The
 commits it brings onto the local branch are the envelope's `fixes`, sha and
-subject each. Nothing is pushed: origin and the gate's remote are unchanged.
+subject each. Nothing is pushed to origin: origin is unchanged.
 
 INTEGRATION: the project is a scratch git-flow repository built by a real
 local `git`. The `no-mistakes` on PATH is a recording double (the real one is
-never run): it plays a run that preserves one doc fix commit in the gate's own
+never run): it submits the branch to the gate's remote on `axi run`, as the
+real one does, plays a run that preserves one doc fix commit in the gate's own
 clone of the project, refuses `--recover` while the run is active as the real
 one does, and once the run has ended fast-forwards the local release branch
 onto the fix for real. The board is the scripted fake of
@@ -62,7 +63,6 @@ class AFixTheRunMadeComesHomeTest(ScriptedGateCase):
 
     def test_the_fix_commit_is_on_the_local_release_branch_and_nothing_is_pushed(self):
         origin_before = self.origin_refs()
-        gate_before = self.run_git(self.scratch, "ls-remote", self.gate_remote)
         for client in self.clients:
             with self.subTest(client=client):
                 code, axi, err = self.drive_scripted(client, self.script())
@@ -74,8 +74,6 @@ class AFixTheRunMadeComesHomeTest(ScriptedGateCase):
                 self.assertEqual(self.git("rev-parse", "HEAD~1"), self.release_head,
                                  f"[{client}] the release's own commits stay under it")
                 self.assertEqual(self.origin_refs(), origin_before, f"[{client}] origin moved")
-                self.assertEqual(self.run_git(self.scratch, "ls-remote", self.gate_remote),
-                                 gate_before, f"[{client}] the gate's remote moved")
 
     def test_fixes_lists_the_commit_by_sha_and_subject(self):
         for client in self.clients:

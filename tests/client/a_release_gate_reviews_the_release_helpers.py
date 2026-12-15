@@ -24,7 +24,10 @@ time. It answers only what it is scripted to:
   recover answer);
 - anything else: an `error:` and exit 1.
 
-It never touches a repository.
+On every `axi run`, scripted or not, it first submits the checked-out
+branch to the project's `no-mistakes` remote, as the real `axi run` does
+(the real drive left the branch there): a real `git push` to the gate's
+bare repository. It never pushes to origin.
 
 A scripted drive. When a test writes the double's state file (through
 `ScriptedGateCase.drive_scripted`), the double plays a whole run instead,
@@ -257,6 +260,8 @@ with open(LOG, "a", encoding="utf-8") as fh:
                          "intent": intent_text(argv),
                          "head": head}}) + "\\n")
 fill = {{"branch": branch, "head": head, "short": head[:8]}}
+if argv[:2] == ["axi", "run"]:
+    git("push", "-q", "--force", "no-mistakes", "HEAD:refs/heads/" + branch)
 if argv == ["--version"]:
     print("no-mistakes version v" + VERSION + " (5732d1e) 2026-10-31T05:16:02Z")
     sys.exit(0)
