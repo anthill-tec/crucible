@@ -471,6 +471,35 @@ describe("release.sh check runs the release's checks in one place, writing nothi
     TIMEOUT_MS,
   );
 
+  test(
+    "check 9.9.9 refuses a README whose committed install guide names an unknown crucible-axi verb, fixed only in the working tree, and leaves the fix uncommitted",
+    () => {
+      const world = makeWorld({ readme: readmeWithBadCommand(UNKNOWN_VERB_COMMAND) });
+      writeFileSync(join(world.dir, "README.md"), README_READY);
+      const before = world.snapshot();
+      expect(before.porcelain).toBe(" M README.md\n");
+      const res = world.check();
+      expectRefused(world, before, res);
+      expect(res.stderr).toMatch(/install[- ]guide/i);
+      expect(res.stderr).toContain(UNKNOWN_VERB_COMMAND);
+      expect(git(["show", "HEAD:README.md"], world.dir)).toBe(readmeWithBadCommand(UNKNOWN_VERB_COMMAND));
+    },
+    TIMEOUT_MS,
+  );
+
+  test(
+    "check 9.9.9 passes once the install guide's fix of an unknown crucible-axi verb is committed",
+    () => {
+      const world = makeWorld({ readme: readmeWithBadCommand(UNKNOWN_VERB_COMMAND) });
+      writeFileSync(join(world.dir, "README.md"), README_READY);
+      git(["commit", "-q", "-am", "the install guide, fixed"], world.dir);
+      const before = world.snapshot();
+      expect(before.porcelain).toBe("");
+      expectPassed(world, before, world.check());
+    },
+    TIMEOUT_MS,
+  );
+
   // -- where it runs ---------------------------------------------------------
 
   test(
