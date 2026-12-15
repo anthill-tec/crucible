@@ -4,6 +4,8 @@ records — which CRs the release completed, when each landed, and their
 titles. `release-remove` lists one label's release records and removes a
 stray one, behind the board's run-deletion gate. `release-start` records
 that a proposed release has started: its branch was cut at a commit.
+`release-gate` reviews the whole release branch with no-mistakes, measured
+from the project's git-flow production branch (which holds the last release).
 
 No client loads this module. The core, `_crucible_axi.py`, loads it by file
 path from its own directory, eagerly, under a name derived from its own
@@ -20,7 +22,11 @@ It imports only the standard library.
 """
 
 import datetime
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import typing
 
 #: The core this module is bound to: a live view of `_crucible_axi.py`'s
@@ -465,3 +471,319 @@ def cmd_release_notes(args, project_dir, ops):
         return 0
     emit(RELEASE_NOTES_VERB, True, fields, ops.context(project_dir), [], legacy)
     return 0
+
+
+RELEASE_GATE_VERB = "release-gate"
+
+#: The tool the gate wraps, and the oldest version whose behaviour it relies on.
+RELEASE_GATE_TOOL = "no-mistakes"
+RELEASE_GATE_NEEDED_VERSION = (1, 106, 1)
+
+#: The steps the gate always skips, whatever the project's `[gate] skip`
+#: declares: the gate pushes nothing and opens nothing.
+RELEASE_GATE_SKIP = "push,pr,ci"
+
+#: git flow's defaults, used when the project's git config names none.
+GITFLOW_PRODUCTION_DEFAULT = "master"
+GITFLOW_RELEASE_PREFIX_DEFAULT = "release/"
+
+#: The outcome no-mistakes reports for a run with nothing left to rule on.
+RELEASE_GATE_PASSED = "passed"
+
+_TOOL_VERSION_SHAPE = re.compile(r"\bv?(\d+)\.(\d+)\.(\d+)\b")
+_RELEASE_TAG_SHAPE = re.compile(r"v?\d+(\.\d+)*")
+
+
+def add_release_gate_verb(sub, func, *, parents=(), add_args=()):
+    """Register the `release-gate` subparser on `sub`, once for the fleet.
+
+    The `add_release_start_verb` shape: one delegator, a client's shared
+    parent parsers, and its arg adders (its --agent and project-dir
+    arguments)."""
+    text = ("Review the whole release with no-mistakes before it ships. Run "
+            "on the release branch (git flow's release prefix, default "
+            "`release/`, then the label); it runs `no-mistakes axi run "
+            "--base-branch <base> --skip push,pr,ci --intent-file <file>`, "
+            "never with --yes. The base is the project's git-flow production "
+            "branch (`git config gitflow.branch.master`, default `master`), "
+            "which holds the last release, so the review covers everything "
+            "since it: never develop, never a value typed in. The intent file "
+            "holds the release label, each CR the board's history lists as "
+            "completed for it with its title, and the CHANGELOG's section for "
+            "it. Push, PR and CI are always skipped, whatever `[gate] skip` "
+            "declares; nothing is pushed. Refused before anything runs (ok: "
+            "false, exit 1) when not on the release branch; when origin's "
+            "production branch tip does not carry the project's newest "
+            "release tag; when no-mistakes is missing or older than 1.106.1 "
+            "(`no-mistakes update`); and when the repository has no "
+            "`no-mistakes` remote (`no-mistakes init`).")
+    rg = sub.add_parser(
+        RELEASE_GATE_VERB, parents=list(parents), help=text, description=text)
+    rg.add_argument("--release", required=True,
+                    help="The release label X.Y.Z the release branch carries.")
+    for adder in add_args:
+        adder(rg)
+    rg.set_defaults(func=func)
+
+
+def _gate_git(project_dir, *args):
+    """`git <args>` in the project, stripped stdout; None when git fails (an
+    unset config key, a missing ref) or is absent."""
+    try:
+        done = subprocess.run(["git", *args], cwd=project_dir,
+                              capture_output=True, text=True, check=False)
+    except OSError:
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def release_branch_name(project_dir, label):
+    """The branch the release must be gated on: git flow's release prefix
+    (`gitflow.prefix.release`, default `release/`), then the label."""
+    prefix = _gate_git(project_dir, "config", "gitflow.prefix.release")
+    return f"{prefix or GITFLOW_RELEASE_PREFIX_DEFAULT}{label}"
+
+
+def production_branch_name(project_dir):
+    """The project's git-flow production branch (`gitflow.branch.master`,
+    default `master`): the branch that holds the last release."""
+    return (_gate_git(project_dir, "config", "gitflow.branch.master")
+            or GITFLOW_PRODUCTION_DEFAULT)
+
+
+def _version_key(tag):
+    """(PURE) A release tag's numbers, to order tags by version."""
+    return tuple(int(n) for n in re.findall(r"\d+", tag))
+
+
+def newest_release_tag(project_dir):
+    """The project's newest release tag by version, or None when it has none."""
+    listed = _gate_git(project_dir, "tag", "--list") or ""
+    tags = [t for t in listed.splitlines() if _RELEASE_TAG_SHAPE.fullmatch(t)]
+    return max(tags, key=_version_key) if tags else None
+
+
+def tool_version(text):
+    """(PURE) The `(major, minor, patch)` a `no-mistakes --version` answer
+    names, or None when it names none."""
+    match = _TOOL_VERSION_SHAPE.search(text or "")
+    return tuple(int(n) for n in match.groups()) if match else None
+
+
+def _needed_version_text():
+    return ".".join(str(n) for n in RELEASE_GATE_NEEDED_VERSION)
+
+
+def _tool_refusal(no_mistakes_path):
+    """The refusal of a missing or too-old no-mistakes, as `(error, help)`,
+    or None when the installed one is new enough."""
+    needed = _needed_version_text()
+    if not no_mistakes_path:
+        return (f"no `{RELEASE_GATE_TOOL}` on PATH: the gate needs "
+                f"{RELEASE_GATE_TOOL} {needed} or later",
+                [f"install {RELEASE_GATE_TOOL} {needed} or later, then run "
+                 f"`{RELEASE_GATE_TOOL} update` to keep it current"])
+    try:
+        done = subprocess.run([no_mistakes_path, "--version"], capture_output=True,
+                              text=True, stdin=subprocess.DEVNULL, check=False)
+        answer = done.stdout if done.returncode == 0 else ""
+    except OSError as exc:
+        answer = ""
+        said = f"could not run `{RELEASE_GATE_TOOL} --version`: {exc}"
+    else:
+        said = f"`{RELEASE_GATE_TOOL} --version` answered {answer.strip()!r}"
+    version = tool_version(answer)
+    if version is not None and version >= RELEASE_GATE_NEEDED_VERSION:
+        return None
+    return (f"{said}; the gate needs {RELEASE_GATE_TOOL} {needed} or later",
+            [f"`{RELEASE_GATE_TOOL} update` to install {needed} or later"])
+
+
+def _base_refusal(project_dir, base, tag):
+    """The refusal of an origin production tip that does not carry the newest
+    release tag, as `(error, help)`, or None when it carries it (or the
+    project has no release tag, when there is nothing to check)."""
+    if tag is None:
+        return None
+    tip = f"refs/remotes/origin/{base}"
+    carried = (_gate_git(project_dir, "tag", "--points-at", tip) or "").splitlines()
+    if tag in carried:
+        return None
+    return (f"origin's {base} tip does not carry the project's newest release "
+            f"tag {tag}: the gate measures from {base}, which must hold the "
+            f"last release",
+            [f"git fetch origin, then check origin/{base} is at {tag} "
+             f"(`git describe --tags --exact-match origin/{base}`)"])
+
+
+def changelog_section(project_dir, label):
+    """The CHANGELOG's `## [label]` section, its heading and body verbatim up
+    to the next `## ` heading (trailing blank lines dropped), or None when the
+    project's CHANGELOG.md has no such section."""
+    try:
+        with open(os.path.join(project_dir, "CHANGELOG.md"), encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except FileNotFoundError:
+        return None
+    start = next((i for i, line in enumerate(lines)
+                  if line.startswith(f"## [{label}]")), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(lines))
+                if lines[i].startswith("## ")), len(lines))
+    return "\n".join(lines[start:end]).rstrip("\n").rstrip()
+
+
+def build_gate_intent(label, base, tag, cr_lines, section):
+    """(PURE) The intent no-mistakes is given: the release, what it is
+    measured from, each CR it completed with its title, and its CHANGELOG
+    section."""
+    measured = f"{base} (release {tag})" if tag else base
+    parts = [f"Release {label}: review the whole release, everything since "
+             f"the last release, measured from {measured}.",
+             "",
+             f"CRs completed for {label}:",
+             *(cr_lines or ["- none recorded"]),
+             "",
+             f"CHANGELOG section for {label}:",
+             section if section is not None else
+             f"(CHANGELOG.md has no [{label}] section)"]
+    return "\n".join(parts) + "\n"
+
+
+def _gate_read_refusal(emit, ops, project_dir, read, resp):
+    """A failed board read: the intent cannot be built, so the gate stops
+    before anything runs."""
+    return _core._history_refusal(
+        RELEASE_GATE_VERB, emit, ops, project_dir,
+        f"could not read the project's {read}: {resp.get('error')}",
+        _core.server_failure_help(resp) or [
+            f"check the Crucible server is running / reachable at {ops.base_url}"])
+
+
+def _gate_cr_lines(ops, project_dir, label):
+    """The release's completed CRs, one `- <title> (<CR>)` line each, as
+    `(lines, None)`, or `(None, (read, resp))` naming a failed read."""
+    project_key = ops.project_key(project_dir)
+    history = ops.get(_core.history_path(project_key)) or {}
+    if not history.get("ok"):
+        return None, ("history", history)
+    release = next((r for r in history.get("releases") or []
+                    if _core._history_label(r) == label), None)
+    crs = completed_crs(release)
+    if not crs:
+        return [], None
+    plans = ops.get(_core.plans_status_path(ops.plans_path(project_dir),
+                                            _core.PLANS_STATUS_CLOSED)) or {}
+    if not plans.get("ok"):
+        return None, ("closed plans", plans)
+    landing = landing_plans(plans.get("plans"), crs)
+    queue_titles = {}
+    if any(not (landing.get(cr) or {}).get("title") for cr in crs):
+        queue = ops.get(f"/api/v2/projects/{project_key}/queue") or {}
+        if not queue.get("ok"):
+            return None, ("queue", queue)
+        queue_titles = {e.get("cr"): e.get("title")
+                        for e in queue.get("entries") or [] if isinstance(e, dict)}
+    return release_notes_lines(crs, landing, queue_titles), None
+
+
+def _pre_run_refusal(project_dir, label, base, tag, no_mistakes_path):
+    """The first refusal after the branch check, in order — the base check,
+    the tool, the `no-mistakes` remote — as `(error, help)`, or None when the
+    gate may run."""
+    refusal = (_base_refusal(project_dir, base, tag)
+               or _tool_refusal(no_mistakes_path))
+    if refusal is None and RELEASE_GATE_TOOL not in (
+            _gate_git(project_dir, "remote") or "").split():
+        refusal = (f"the repository has no `{RELEASE_GATE_TOOL}` remote",
+                   [f"`{RELEASE_GATE_TOOL} init` in the repository, then "
+                    f"{RELEASE_GATE_VERB} --release {label} --agent <agentId>"])
+    return refusal
+
+
+def gate_run_fields(done, label):
+    """The envelope fields of the run's answer: its id, outcome and steps; and,
+    unless it exited 0 with a passed outcome, an `error` and a `help`."""
+    answer = _core._decode_axi_snapshot(done.stdout) if done.stdout.strip() else None
+    answer = answer if isinstance(answer, dict) else {}
+    run = answer.get("run") or {}
+    outcome = answer.get("outcome")
+    fields = {"run": run.get("id"), "outcome": outcome,
+              "steps": [{"step": s.get("step"), "status": s.get("status")}
+                        for s in run.get("steps") or [] if isinstance(s, dict)]}
+    if done.returncode == 0 and outcome == RELEASE_GATE_PASSED:
+        return fields
+    said = (done.stderr or done.stdout or "").strip()
+    fields["error"] = (f"no-mistakes did not pass the release: outcome "
+                       f"{outcome or 'none'}, exit {done.returncode}"
+                       + (f": {said}" if said and not answer else ""))
+    fields["help"] = [
+        "a stopping finding the user rules on becomes a release-fix CR on "
+        "the release branch",
+        f"once it lands, {RELEASE_GATE_VERB} --release {label} --agent <agentId>"]
+    return fields
+
+
+def _run_gate(no_mistakes_path, project_dir, base, intent):
+    """Run `no-mistakes axi run` on the intent, written to a file the run
+    reads; answers the completed process."""
+    with tempfile.TemporaryDirectory(prefix="release-gate-") as tmp:
+        intent_file = os.path.join(tmp, "intent.md")
+        with open(intent_file, "w", encoding="utf-8") as fh:
+            fh.write(intent)
+        return subprocess.run(
+            [no_mistakes_path, "axi", "run", "--base-branch", base,
+             "--skip", RELEASE_GATE_SKIP, "--intent-file", intent_file],
+            cwd=project_dir, capture_output=True, text=True,
+            stdin=subprocess.DEVNULL, check=False)
+
+
+def cmd_release_gate(args, project_dir, ops):
+    """Gate `--release`'s branch with no-mistakes, measured from the
+    project's production branch.
+
+    The refusals come first, before any run (ok: false, exit 1): off the
+    release branch; origin's production tip not carrying the newest release
+    tag; no-mistakes missing or older than the version needed; no
+    `no-mistakes` remote. Then it builds the intent from the board's history
+    and the CHANGELOG, and runs `axi run` with push, pr and ci skipped. The
+    envelope states the release, branch, base and its tag, and the run's
+    answer: its id, outcome and steps."""
+    emit = _core._status_emitter(args, ops)
+    agent_id = ops.agent_id(args)
+    label = args.release
+
+    def refuse(error, help_steps):
+        return _core._history_refusal(RELEASE_GATE_VERB, emit, ops, project_dir,
+                                      error, help_steps)
+
+    expected = release_branch_name(project_dir, label)
+    branch = _gate_git(project_dir, "rev-parse", "--abbrev-ref", "HEAD")
+    if branch != expected:
+        return refuse(f"the gate runs on the release branch {expected}, not "
+                      f"on {branch or 'no branch'}",
+                      [f"git checkout {expected}, then "
+                       f"{RELEASE_GATE_VERB} --release {label} --agent <agentId>"])
+    base = production_branch_name(project_dir)
+    tag = newest_release_tag(project_dir)
+    no_mistakes_path = shutil.which(RELEASE_GATE_TOOL)
+    refusal = _pre_run_refusal(project_dir, label, base, tag, no_mistakes_path)
+    if refusal is not None:
+        return refuse(*refusal)
+
+    cr_lines, failed = _gate_cr_lines(ops, project_dir, label)
+    if failed is not None:
+        return _gate_read_refusal(emit, ops, project_dir, *failed)
+    intent = build_gate_intent(label, base, tag, cr_lines,
+                               changelog_section(project_dir, label))
+    done = _run_gate(no_mistakes_path, project_dir, base, intent)
+    fields = {"release": label, "branch": branch, "base": base, "baseTag": tag,
+              **gate_run_fields(done, label)}
+    outcome = fields["outcome"]
+    ok = "error" not in fields
+    emit(RELEASE_GATE_VERB, ok, fields,
+         ops.context(project_dir, agent_id=agent_id), [],
+         f"{RELEASE_GATE_VERB}: ok={ok} release={label} base={base} "
+         f"outcome={outcome}")
+    return 0 if ok else 1
