@@ -3802,7 +3802,8 @@ def cmd_release_start(args):
 def cmd_release_gate(args):
     """Review the whole release with no-mistakes, measured from the
     production branch. Delegates to the shared implementation."""
-    return _axi().cmd_release_gate(args, _resolve_project_dir(args.project_dir), _ops())
+    return _axi().cmd_release_gate(args, _resolve_project_dir(args.project_dir), _ops(),
+                                    client_main=main)
 
 
 def cmd_cr_supersede(args):
