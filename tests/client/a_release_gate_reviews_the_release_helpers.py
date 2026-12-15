@@ -49,6 +49,7 @@ in the shapes no-mistakes v1.106.1 gave on the probes
 Every call also logs the project's HEAD at the time of the call.
 """
 
+import contextlib
 import json
 import operator
 import os
@@ -683,7 +684,8 @@ class ReleaseGateCase(ReleaseStartCase):
             os.remove(self.log_path)
         module = _load_module_by_path(
             self.clients[client], f"release_gate_under_test_{client.replace('-', '_')}")
-        with mock.patch("urllib.request.urlopen", board):
+        with mock.patch("urllib.request.urlopen", board), \
+                self.verification_stand_in(module):
             code, out, err = _run_main(module, [
                 VERB, "--release", RELEASE, *argv,
                 "--agent", AGENT, "--project-dir", self.tmpdir])
@@ -692,6 +694,21 @@ class ReleaseGateCase(ReleaseStartCase):
                       f"[{client}] stdout must be a TOON-AXI envelope; "
                       f"stdout={out!r} stderr={err!r}")
         return code, decoded["axi"], err
+
+    #: Drive the gate's real verification (`pre-merge-gate` through the
+    #: client). False stands a passing full gate in for it: a test whose
+    #: subject is no-mistakes' stages never runs a suite.
+    verifies_for_real = False
+
+    def verification_stand_in(self, module):
+        """For one drive, the loaded client's release module answers its
+        verification's `run_client_verb` with a passing full gate, unless
+        `verifies_for_real`."""
+        if self.verifies_for_real:
+            return contextlib.nullcontext()
+        release = module._axi().cmd_release_gate.__globals__
+        passing = {"ok": True, "scope": "full", "suites": []}
+        return mock.patch.dict(release, {"run_client_verb": lambda *_a, **_k: (0, passing)})
 
     @staticmethod
     def said(axi):
@@ -888,6 +905,8 @@ class ReleaseStagesCase(ScriptedGateCase):
     release_check = "pass"
     #: The declared python suites, `(key, passes)` each, each with one test.
     suites: tuple[tuple[str, bool], ...] = ((PASSING_SUITE, True),)
+    #: These drives reach the real verification.
+    verifies_for_real = True
 
     def setUp(self):
         super().setUp()
