@@ -1,6 +1,6 @@
 # CR-CRU-311 — the release gate runs the release's own verification and checks
 
-**Status:** FILED 2026-12-11 · from `docs/research/DN-crucible-release-gate.md` (approved 2026-12-11) · amended at the
+**Status:** COMPLETED 2026-12-16 · filed 2026-12-11 · from `docs/research/DN-crucible-release-gate.md` (approved 2026-12-11) · amended at the
 gap analysis on the user's rulings (2026-12-15, `test-reports/work/reports/cr311-gap-report.md`, Q1–Q4)
 **Type:** feature
 **Priority:** high
