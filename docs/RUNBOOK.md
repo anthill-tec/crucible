@@ -543,6 +543,60 @@ and `GET /api/v2/projects/<key>/history` (each release row) carry `startedAt`
 and `startCommit` once the release has started. Both are absent on a release
 never started.
 
+### Gating the release branch
+
+Once the release branch is cut, `release-gate` reviews the whole release with
+no-mistakes, against the last release:
+
+```bash
+release-gate --release X.Y.Z --agent <id>
+```
+
+Run it on the release branch (`gitflow.prefix.release`, default `release/`,
+then the label). The base is the git-flow production branch
+(`gitflow.branch.master`, default `master`), which holds the last release.
+It needs `no-mistakes` 1.106.1 or newer on `PATH` and a `no-mistakes` remote
+(`no-mistakes init`). It is refused before anything runs (`ok: false`, exit 1,
+no no-mistakes call) off the release branch, when origin's production tip does
+not carry the newest release tag, and when either of those is missing.
+
+The gate runs `no-mistakes axi run --base-branch <base> --skip push,pr,ci
+--intent-file <file>`, never with `--yes`, and drives the run until it ends.
+It never aborts the run:
+
+- At a parked gate with a finding on documentation (`*.md`, `docs/**` or
+  `CHANGELOG*`), it has no-mistakes fix those findings and ignores the rest.
+- At a gate with only other findings left, it approves.
+- Every finding on any other file, or on no file, is a stopping finding,
+  recorded once with the step that reported it.
+
+After the run ends, `no-mistakes axi sync --recover` brings the run's fix
+commits onto the local release branch. Nothing is pushed: origin and the
+`no-mistakes` remote are unchanged.
+
+**Reading the envelope.**
+
+- `release`, `branch`, `base` and `baseTag` (the newest release tag, or null).
+- `run` and `outcome`: the run's id and the outcome no-mistakes reported.
+- `steps`: each pipeline step with its status.
+- `fixes`: each commit the run brought onto the branch, `{sha, subject}`.
+- `stopped`: each stopping finding, `{id, step, severity, file, description}`.
+
+`ok: true` and exit 0 only when `stopped` is empty and the outcome is
+`passed`. Otherwise `ok: false` and exit 1, with an `error` naming the stopping
+findings (or the outcome) and a `help`.
+
+**After a stop.** A stopping finding is the user's to rule on. A defect they
+rule on becomes a release-fix CR on the release branch. Once it lands, run
+`release-gate` again. A second run resumes:
+
+- a run still active on the branch is reattached (`axi run` with no intent)
+  and driven to its end;
+- a finished run whose fix commits are still in the gate is recovered first,
+  and the new run starts from the branch with those commits on it.
+
+It never starts a fresh pipeline that drops an earlier run's fixes.
+
 ## Agent liveness and cycle bindings
 
 **Liveness.** The board reads each agent's liveness from how long it has been
