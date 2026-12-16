@@ -155,7 +155,7 @@ class AReleaseGateRecordReadsBackFromARealBoardTest(RecordFilingCase):
                          f"posted={[(r.get('status'), r.get('answer')) for r in posted]!r}")
                 self.assertIs(axi.get("ok"), False, where)
                 self.assertEqual(len(posted), 4, where)
-                self.assertEqual([r.get("status") for r in posted], [200] * 4, where)
+                self.assertEqual([r.get("status") for r in posted], [201] * 4, where)
                 filed = [r["body"]["releaseGate"] for r in posted]
 
                 new = [m for m in self.stored_records() if m.get("id") not in seen]
