@@ -52,6 +52,26 @@ Releases before 0.3.0 are described only on GitHub Releases.
     It runs only on a release or hotfix branch and writes nothing. `finish` makes the same checks after aligning
     `package.json`. Crucible's own `crucible.toml` declares it as the release check.
 
+- **The board records a release gate and shows its stages** (CR-CRU-312).
+  - **The record.** A new reserved milestone type, `release-gate`, posted to `POST /api/v2/milestones` with the
+    release's `label` and a `releaseGate` object: `gateRun`, `base`, `baseTag`, `noMistakesRun`, `outcome`
+    (`running`, `passed` or `stopped`), `stages` (the eight stages reached, in order, each with its status and
+    duration; push, PR and CI are never listed), `fixes` and `stopped`. It is validated whole: an ill-formed record is
+    refused with 400 and a help naming the shape, and a label the board holds no release for with 404. Nothing is
+    stored in either case. A project can no longer declare `release-gate` as its own milestone type.
+  - **The client files it as it goes.** `release-gate`, on every client, posts a full snapshot after each
+    no-mistakes answer, after `release-checks`, as `verification` starts and at the end, all under one `gateRun` per
+    invocation. It keeps no-mistakes' step durations and times stages 7 and 8 itself. A filing the board refuses, or
+    cannot be reached for, is a `release-gate-not-filed` warning in the envelope; the gate's outcome never changes.
+  - **The History.** A release's workflow shows its release gate: the newest run in full (its stages with status
+    and duration, the base, then up to 5 fixes and 5 stopping findings, each with "and N more"), then each earlier
+    run as one line (its outcome, the stage that stopped it, and its day). A release with a release-gate record
+    counts as filed, and never reads "no gate recorded".
+  - **The roadmap.** The focused release shows a one-line chip of its newest run: `gate: passed`,
+    `gate: stopped at <stage>` or `gate: <stage> running`. It reads only that release's records, through a new
+    `label` filter on `GET /api/v2/projects/<key>/milestones` (`?type=release-gate&label=X.Y.Z`); an empty `label`
+    narrows nothing.
+
 - **A client says what a change would select, without running it** (CR-CRU-303). Seeing a scoped gate's
   `scopeSelection` used to cost a gate run.
   - `scope [--project-dir DIR]`, on every client, answers what `pre-merge-gate --scope`

@@ -1,6 +1,6 @@
 # CR-CRU-312 — the board records a release gate and shows its stages
 
-**Status:** FILED 2026-12-11 · from `docs/research/DN-crucible-release-gate.md` (approved 2026-12-11) · amended
+**Status:** COMPLETED 2026-12-16 · filed 2026-12-11 · from `docs/research/DN-crucible-release-gate.md` (approved 2026-12-11) · amended
 at the gap analysis on the user's rulings (2026-12-16)
 **Type:** feature
 **Priority:** normal
@@ -94,3 +94,39 @@ The user ruled on 2026-12-16 (`test-reports/work/reports/cr312-gap-report.md`, Q
 ## Estimated size
 
 8 points (re-scored from 5 at the gap analysis, with the roadmap chip kept).
+
+## Close-out (2026-12-16)
+
+Plan 326.
+
+- **Gap analysis** (`test-reports/work/reports/cr312-gap-report.md`): the carrier, the durations, the stage list,
+  what a gate run is, when it files, a failed filing, reach and the bounded surface. The user ruled Q1–Q4, all
+  option A, and re-scored to 8. The contracts were locked as §S4 (`7bb32163`).
+- **Cycle 1228, RED/GREEN (bun, the board):**
+  - RED `1c04e76d`: 38 tests.
+  - GREEN `bf6f7908`: `src/release-gate.ts` validates the record whole; `release-gate` is reserved; the 404; the
+    History's `releaseGate`.
+  - Two every-type milestone sweeps were made false by the new reserved type. Mainline ruled them filed under a
+    proposed release with a well-formed record, `dc4bb14a`.
+- **Cycle 1229, RED/GREEN (python, the client):**
+  - RED `50ec0c06`: 13 tests on every client.
+  - GREEN escalated one RED assertion (a stored filing answered 200; the board answers 201). Mainline ruled the
+    one-line fix, `8958464d`.
+  - GREEN `9f05de51`: the four filing moments under one `gateRun`, durations kept, a failed filing a
+    `release-gate-not-filed` warning only. RUNBOOK paragraph.
+- **Cycle 1230, RED/GREEN (bun, the UI):**
+  - RED `a499f860`: 33 tests. Mainline ruled the stage that stopped a run: the first `failed` stage, else the
+    first stopping finding's `step`.
+  - GREEN `871cdb28`: the History's release gate and the roadmap chip.
+- **Cycle 1231, VERIFY:** CHANGES-NEEDED.
+  - F1: the History cut `base`, a branch name, to 7 characters.
+  - F2: no test read the History back from a real filing.
+  - N1: a finding without `severity` or `description` lost its snapshot.
+  - N2: an in-progress release shows in the History only once a CR under it is merged (existing behaviour, kept).
+  - N3: the chip's read was unbounded.
+- **Cycle 1232, FIX:** the user approved F1, F2, N1 and N3.
+  - bun `4e752be0` (F1) and `e6f04985` (N3: a `label` filter on `GET …/milestones`).
+  - python `9fd35437` (F2: the wiring test,
+    `test_a_real_release_gate_reads_back_through_the_history_end_to_end`) and `c3906648` (N1).
+- **Left for later:** the review between runs: `roadmap-release-verified-runs-chip` makes a real request to
+  `localhost:80` through the chart library.

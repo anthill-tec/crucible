@@ -51,6 +51,7 @@ import type {
   QueueEntry,
   QueueLifecycle,
   QueueStatus,
+  ReleaseGateRecord,
   RunContext,
   RunEvent,
   RunLive,
@@ -1034,7 +1035,7 @@ export function defaultRetention(): number | undefined {
  * remove either — its narration would land in `listReleases` and re-break the
  * membership derivation CR-CRU-129 repaired.
  */
-export const RESERVED_MILESTONE_TYPES = ["release", "cr-merged", "pre-merge-gate"] as const;
+export const RESERVED_MILESTONE_TYPES = ["release", "cr-merged", "pre-merge-gate", "release-gate"] as const;
 
 export type ReservedMilestoneType = (typeof RESERVED_MILESTONE_TYPES)[number];
 
@@ -1052,6 +1053,7 @@ const RESERVED_MILESTONE_TYPE_DERIVATIONS: Record<ReservedMilestoneType, string>
     "release ceremony reads",
   "pre-merge-gate":
     "the gate outcome cr-close reads before it closes a CR — a red one refuses the close",
+  "release-gate": "the History's and the roadmap's release gate",
 };
 
 /**
@@ -5058,6 +5060,8 @@ export class Store {
       gate?: GateMilestoneFields;
       /** A `cr-merged` milestone's reason for closing over a gate that was not green. */
       acceptedFailingGateReason?: string;
+      /** A `release-gate` milestone's snapshot of its gate run. */
+      releaseGate?: ReleaseGateRecord;
     },
   ): { event: RunEvent; changed: boolean } {
     this.touchAgent(projectKey, agentId);
@@ -5131,6 +5135,7 @@ export class Store {
     const gate = type === "pre-merge-gate" ? meta?.gate : undefined;
     const acceptedFailingGateReason =
       type === "cr-merged" ? meta?.acceptedFailingGateReason : undefined;
+    const releaseGate = type === "release-gate" ? meta?.releaseGate : undefined;
     // CR-CRU-130 §S2 — ONE RECORD, TWO POINTS IN ITS LIFE.
     //
     // A release that is already held OUTSTANDING for this label — proposed, or
@@ -5218,6 +5223,7 @@ export class Store {
           }
         : {}),
       ...(acceptedFailingGateReason !== undefined ? { acceptedFailingGateReason } : {}),
+      ...(releaseGate !== undefined ? { releaseGate } : {}),
       ...(meta?.context !== undefined ? { context: meta.context } : {}),
     };
     if (version !== undefined) {
@@ -6323,17 +6329,28 @@ export class Store {
    * The filters are COLUMN predicates, so the answer is still the rows the
    * `(project_key, type)` index leads to rather than a scan that re-parses
    * every blob.
+   *
+   * `label`, when given, narrows the answer to the records filed under that
+   * one label — a release's own records, rather than every release's for the
+   * caller to sift. It is a column predicate like the others and, unlike the
+   * dates, says nothing about retirement: it narrows the audit read, it does
+   * not change the question.
    */
   listMilestonesByType(
     projectKey: string,
     type: string | null,
     dates?: MilestoneDateFilter,
+    label?: string,
   ): RunEvent[] {
     const where: string[] = ["project_key = ?"];
     const args: (string | number)[] = [projectKey];
     if (type !== null) {
       where.push("type = ?");
       args.push(type);
+    }
+    if (label !== undefined) {
+      where.push("label = ?");
+      args.push(label);
     }
     // CR-CRU-130 §S2 — A DATE QUESTION IS A QUESTION ABOUT LIVE RECORDS, and
     // that is the ONE thing the dates add to the read's retirement rule above.
@@ -6713,6 +6730,8 @@ export class Store {
       ...(event.acceptedFailingGateReason !== undefined
         ? { acceptedFailingGateReason: event.acceptedFailingGateReason }
         : {}),
+      // A release gate's snapshot rides the same blob.
+      ...(event.releaseGate !== undefined ? { releaseGate: event.releaseGate } : {}),
     };
     return Object.keys(payloadObj).length > 0 ? JSON.stringify(payloadObj) : null;
   }
@@ -7061,6 +7080,9 @@ export class Store {
         : {}),
       ...(typeof payload.acceptedFailingGateReason === "string"
         ? { acceptedFailingGateReason: payload.acceptedFailingGateReason }
+        : {}),
+      ...(isPlainObject(payload.releaseGate)
+        ? { releaseGate: payload.releaseGate as unknown as ReleaseGateRecord }
         : {}),
       // CR-CRU-038 §S2b — run-level raw output, from its detail row.
       ...(detail?.raw !== undefined ? { raw: detail.raw } : {}),

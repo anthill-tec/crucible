@@ -431,6 +431,19 @@ export const milestoneHints = {
     "either may be left out (suites may come without scope), but neither may be null",
     "scopeSelection and wouldScope, each optional and never null: {scope: \"full\"|\"scoped\", reason: \"full-glob\"|\"unmapped\"|\"all-ignored\"|\"no-narrowable-suite\"|null, base: a non-empty string, changedPaths: a non-negative integer, suites: {<suite>: [globs]}, full: [strings], unmapped: [strings], units?: {<suite>: {<unit>: [changed paths]}}, upstream?: the shape of units, the units the build also ran because the reached ones depend on them, ranWhole?: {<suite>: a non-empty string}} — units, upstream and ranWhole are never null",
   ],
+  /** A `release-gate` milestone whose `releaseGate` is ill-formed: nothing was recorded. */
+  releaseGateShape: (): string[] => [
+    "nothing was recorded: a release-gate milestone is refused whole when its releaseGate is ill-formed",
+    "POST /api/v2/milestones {projectKey, agentId, type: \"release-gate\", label: <a proposed or shipped release>, releaseGate}",
+    "releaseGate: {gateRun: a non-empty string, base: a non-empty string, baseTag?: a string, noMistakesRun?: a string, outcome: \"running\"|\"passed\"|\"stopped\", stages, fixes, stopped}",
+    "stages: the stages reached, in order, each {stage, status, durationMs?, detail?} — stage one of intent, rebase, review, test, document, lint, release-checks, verification, in that order with no repeat (push, pr and ci are never stages); status \"passed\"|\"failed\"|\"skipped\"|\"running\"; durationMs a non-negative integer; detail a string",
+    "fixes: a list of {sha, subject}, both non-empty strings; stopped: a list of {id, step, severity, file, description}, all strings, file may be empty",
+  ],
+  /** A `release-gate` milestone filed under a label the board holds no release for. */
+  releaseGateLabel: (label: string): string[] => [
+    `the board holds no release ${label}, proposed or shipped — nothing was recorded`,
+    "GET /api/v2/projects/<key>/release-proposals and GET /api/v2/projects/<key>/releases list the labels a release-gate record can be filed under",
+  ],
   /** A provenance repair that matched no delivered record of its label: nothing was written. */
   unmatchedRepair: (label: string): string[] => [
     `milestone --type release --label ${label} --repair-provenance --commit <sha> …`,
