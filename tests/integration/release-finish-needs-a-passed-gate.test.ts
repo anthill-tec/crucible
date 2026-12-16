@@ -14,7 +14,8 @@
 //   - otherwise it refuses — non-zero, no commit, no git-flow call, under
 //     `--dry-run` too — naming `scripts/release.sh gate X.Y.Z`: no record; a
 //     run that stopped (named by its `stoppedAt`) or is still running; a run
-//     that passed on another commit (both shas named); a client that fails,
+//     that passed on another commit (both shas named) or recorded no commit
+//     (said so); a client that fails,
 //     cannot reach the board or answers nothing readable (fail closed);
 //   - on a `hotfix/*` branch there is no gate to read: no status call is made
 //     and the finish is not refused for it.
@@ -63,6 +64,8 @@ const UNDATED_CHANGELOG = `# Changelog\n\n## [${VERSION}]\n\n### Fixed\n\n- The 
  * $GATE_LOG, then answers by $GATE_STATUS:
  *   passed / stopped / running — `ok: true`, that outcome, on HEAD;
  *   elsewhere   — `ok: true`, passed, on OTHER_HEAD;
+ *   headless    — `ok: true`, passed, no `head` (a record filed before gate
+ *                 records carried one);
  *   none        — `ok: false`, no record for the release, exit 1;
  *   unreachable — `ok: false`, the board cannot be reached, exit 1;
  *   crash       — nothing on stdout, a traceback on stderr, exit 1;
@@ -83,6 +86,8 @@ elif status == "stopped":
     print(json.dumps({**run, "outcome": "stopped", "head": head, "stoppedAt": "review"}))
 elif status == "elsewhere":
     print(json.dumps({**run, "outcome": "passed", "head": ${JSON.stringify(OTHER_HEAD)}}))
+elif status == "headless":
+    print(json.dumps({**run, "outcome": "passed"}))
 elif status == "none":
     print(json.dumps({"ok": False, "error": "no release-gate record for release " + release,
                       "help": ["release-gate --release " + release + " --agent <id>"]}))
@@ -294,6 +299,17 @@ describe("finish refuses a release whose newest gate did not pass on its HEAD", 
     expectGateRefusal(world, before, res);
     expect(res.stderr).toContain(OTHER_HEAD.slice(0, 7));
     expect(res.stderr).toContain(before.head.slice(0, 7));
+  });
+
+  test.each(MODES)("%s is refused when the passed gate recorded no commit, saying so", (_mode, args) => {
+    const world = makeWorld();
+    const before = world.snapshot();
+
+    const res = world.finish(args, { status: "headless" });
+
+    expectGateRefusal(world, before, res);
+    expect(res.stderr).toContain("recorded no commit");
+    expect(res.stderr).not.toContain("None");
   });
 
   test.each(MODES)("%s is refused when the client cannot reach the board", (_mode, args) => {

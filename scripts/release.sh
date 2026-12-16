@@ -1145,6 +1145,9 @@ elif record.get("outcome") != "passed":
     print("refuse the newest gate run is " + str(record.get("outcome")) + ", not passed")
 elif status != "0":
     print("refuse the client exited " + status)
+elif not isinstance(record.get("head"), str) or not record.get("head"):
+    # A record filed before gate records carried a head.
+    print("refuse the newest gate run passed but recorded no commit, so it cannot be matched to HEAD " + head[:7])
 elif record.get("head") != head:
     print("refuse the newest gate run passed on " + str(record.get("head"))[:7] + ", not on HEAD " + head[:7])
 else:
