@@ -810,16 +810,17 @@ def _gate_findings(gate):
 
 def stopping_findings(step, findings, seen):
     """The non-doc `findings` of a gate at `step` not recorded before, each as
-    the gate's stopping record; `seen` (the ids already recorded) grows."""
+    the gate's stopping record; `seen` (the ids already recorded) grows. A
+    field no-mistakes left out is "", so the record stays well formed."""
     stopped = []
     for finding in findings:
         fid = str(finding["id"])
         if is_documentation_file(finding.get("file")) or fid in seen:
             continue
         seen.add(fid)
-        stopped.append({"id": fid, "step": step, "severity": finding.get("severity"),
+        stopped.append({"id": fid, "step": step, "severity": finding.get("severity") or "",
                         "file": finding.get("file") or "",
-                        "description": finding.get("description")})
+                        "description": finding.get("description") or ""})
     return stopped
 
 

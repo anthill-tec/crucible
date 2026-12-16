@@ -10,7 +10,8 @@ base and its tag, the no-mistakes run, each stage with its outcome and
 duration, the fix commit, the stopping finding and its final outcome. Every
 snapshot the client filed is stored, and each reads back as filed. Once the
 release ships, its workflow in the History carries the gate run, as the
-last snapshot filed.
+last snapshot filed. A stopping finding that no-mistakes gave without a
+severity or a description is filed with both empty, and nothing is refused.
 
 INTEGRATION: a real, throwaway board (`tests/client/real_board.py`: `bun run
 src/server.ts` over a scratch store, on a free port, never a live one) holds
@@ -43,6 +44,7 @@ from tests.client.a_release_gate_files_its_record_helpers import (
     RecordFilingCase,
     passed_pipeline,
     stage_rows,
+    without_severity_and_description,
 )
 from tests.client.a_release_gate_reviews_the_release_helpers import (
     _REAL_URLOPEN,
@@ -224,6 +226,28 @@ class AReleaseGateRecordReadsBackFromARealBoardTest(RecordFilingCase):
                 self.assertEqual(newest, last, where)
                 self.assertEqual(newest.get("gateRun"), last["gateRun"], where)
                 self.assertEqual(filed_at, final[0].get("timestamp"), where)
+
+    def test_a_stopping_finding_without_severity_or_description_is_filed_with_both_empty(self):
+        fid, _severity, file, _action, _text = CODE_FINDING
+        bare = {"id": fid, "step": "review", "severity": "", "file": file,
+                "description": ""}
+        for client in self.clients:
+            with self.subTest(client=client):
+                axi, filed, stored, where = self.drive_filing(client, [
+                    answer(without_severity_and_description(
+                        self.parked("review", "awaiting_approval", [CODE_FINDING]),
+                        CODE_FINDING)),
+                    answer(self.ended("passed-with-override"), ended=True),
+                ])
+                self.assertIs(axi.get("ok"), False, where)
+                self.assertEqual(axi.get("warnings") or [], [], where)
+                self.assertEqual(axi.get("stopped"), [bare], where)
+                self.assertEqual(len(filed), 3, where)
+                self.assertEqual([s.get("outcome") for s in filed],
+                                 [RUNNING, RUNNING, STOPPED], where)
+                self.assertEqual([s.get("stopped") for s in filed], [[bare]] * 3, where)
+                self.assertEqual(sorted(_canonical(m.get("releaseGate")) for m in stored),
+                                 sorted(_canonical(r) for r in filed), where)
 
     def test_every_snapshot_filed_reads_back_as_filed_with_every_field(self):
         for client in self.clients:

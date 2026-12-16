@@ -155,6 +155,26 @@ def gate_outcome(code, axi):
     }
 
 
+#: How a parked gate's answer heads its one finding, listed as a table row.
+_ONE_FINDING_TABLE = "findings[1]{id,severity,file,action,description}:"
+
+
+def without_severity_and_description(parked, finding):
+    """`parked`, a gate's answer listing the one `finding` as a table row,
+    with that finding's `severity` and `description` omitted: findings that
+    do not all carry the same fields are listed one object each, as
+    no-mistakes lists them."""
+    fid, _severity, file, action, _text = finding
+    lines = parked.splitlines(keepends=True)
+    at = next((i for i, line in enumerate(lines) if line.strip() == _ONE_FINDING_TABLE),
+              None)
+    if at is None or not lines[at + 1].strip().startswith(f"{fid},"):
+        raise ValueError(f"the answer lists no {fid} row: {parked!r}")
+    lines[at:at + 2] = [f"  findings[1]:\n    - id: {fid}\n      file: {file}\n"
+                        f"      action: {action}\n"]
+    return "".join(lines)
+
+
 class RecordFilingCase(ScriptedGateCase):
     """A `ScriptedGateCase` whose drives name their board, and whose
     verification stand-in notes the snapshots the board had been sent when
