@@ -12,6 +12,9 @@ before `finish` records the ship — is taken from a fake board
   dated-heading check included — and prints its plan. A recording `git-flow`
   stub is first on PATH and the scratch repo has no remote, so nothing can
   leave the machine; a dry run returns before anything is reported to a board.
+  The scratch repo's own `clients/python-crucible.py` is a stub that answers
+  the release gate's status as a passed run on the repo's HEAD, so `finish`'s
+  gate guard has the passed gate it needs.
 """
 
 import os
@@ -36,6 +39,37 @@ GIT_IDENTITY = {
 
 _BOARD = None
 _PROJECT = None
+
+#: A stand-in for the scratch repo's client: `release-gate --release 9.9.9
+#: --status --format json` (its flags in any order, a `--project-dir` beside
+#: them) answers a passed gate run on the repo's HEAD at the time of the call;
+#: anything else is refused.
+GATE_STATUS_CLIENT = '''#!/usr/bin/env python3
+import json, subprocess, sys
+
+LABEL = {label!r}
+argv = sys.argv[1:]
+
+
+def value(flag):
+    for i, arg in enumerate(argv):
+        if arg == flag and i + 1 < len(argv):
+            return argv[i + 1]
+        if arg.startswith(flag + "="):
+            return arg.split("=", 1)[1]
+    return None
+
+
+if (argv[:1] != ["release-gate"] or "--status" not in argv
+        or value("--release") != LABEL or value("--format") != "json"):
+    print(json.dumps({{"ok": False, "error": "the stub answers only the gate status"}}))
+    sys.exit(1)
+head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+                      check=True).stdout.strip()
+print(json.dumps({{"verb": "release-gate", "ok": True, "release": LABEL,
+                  "gateRun": "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "outcome": "passed",
+                  "head": head, "filedAt": 1830000000000}}))
+'''
 
 
 def setUpModule():
@@ -87,9 +121,11 @@ class ReleaseNotesDraftPassesTheNotesGuardTest(unittest.TestCase):
                                f"{done.stderr}")
         return done.stdout
 
-    def world(self, changelog):
+    def world(self, changelog, gate_passed=False):
         """A scratch repo on release/9.9.9 whose committed CHANGELOG.md is
-        `changelog`, and a PATH whose first entry is a recording git-flow."""
+        `changelog`, and a PATH whose first entry is a recording git-flow.
+        With `gate_passed`, the repo commits a `clients/python-crucible.py`
+        answering a passed release gate on its HEAD."""
         repo = self.root / "repo"
         bin_dir = self.root / "bin"
         repo.mkdir()
@@ -106,6 +142,11 @@ class ReleaseNotesDraftPassesTheNotesGuardTest(unittest.TestCase):
             '{\n  "name": "demo-pkg",\n  "private": true,\n'
             f'  "version": "{STALE_VERSION}"\n}}\n')
         (repo / "CHANGELOG.md").write_text(changelog)
+        if gate_passed:
+            client = repo / "clients" / "python-crucible.py"
+            client.parent.mkdir()
+            client.write_text(GATE_STATUS_CLIENT.format(label=LABEL))
+            client.chmod(client.stat().st_mode | stat.S_IEXEC)
         self.git(repo, "add", "-A")
         self.git(repo, "commit", "-q", "-m", "initial")
         self.git(repo, "checkout", "-q", "-b", f"release/{LABEL}")
@@ -127,7 +168,7 @@ class ReleaseNotesDraftPassesTheNotesGuardTest(unittest.TestCase):
 
     def test_a_dry_run_finish_accepts_the_drafted_section(self):
         section = self.draft()
-        repo, path, flow_log = self.world("# Changelog\n\n" + section)
+        repo, path, flow_log = self.world("# Changelog\n\n" + section, gate_passed=True)
         done = subprocess.run(
             [str(rn.REPO_ROOT / "scripts" / "release.sh"), "finish", LABEL,
              "--dry-run"], cwd=repo, capture_output=True, text=True, timeout=120,
