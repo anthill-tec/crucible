@@ -274,7 +274,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-310](CR-CRU-310-a-release-gate-reviews-the-whole-release-against-the-last-one.md) | a release gate reviews the whole release against the last one | feature | COMPLETED | 305, 308 | 11 (1.0.0) |
 | [CR-CRU-311](CR-CRU-311-the-release-gate-runs-the-releases-own-verification-and-checks.md) | the release gate runs the release's own verification and checks | feature | COMPLETED | 310 | 11 (1.0.0) |
 | [CR-CRU-312](CR-CRU-312-the-board-records-a-release-gate-and-shows-its-stages.md) | the board records a release gate and shows its stages | feature | COMPLETED | 310, 305 | 11 (1.0.0) |
-| [CR-CRU-313](CR-CRU-313-the-release-driver-runs-the-release-gate.md) | the release driver runs the release gate | patch | PENDING | 310, 311, 312 | 11 (1.0.0) |
+| [CR-CRU-313](CR-CRU-313-the-release-driver-runs-the-release-gate.md) | the release driver runs the release gate | patch | COMPLETED | 310, 311, 312 | 11 (1.0.0) |
 | [CR-CRU-314](CR-CRU-314-a-provenance-repair-that-matches-no-release-is-refused.md) | a provenance repair that matches no release is refused | patch | COMPLETED | — | 10 (1.0.0) |
 | [CR-CRU-315](CR-CRU-315-the-board-derives-a-releases-crs.md) | the board derives a release's CRs; the ship call carries only what it cannot know | minor | COMPLETED | — | 10 (1.0.0) |
 | [CR-CRU-316](CR-CRU-316-a-stray-release-record-can-be-removed-through-the-client.md) | a stray release record can be removed through the client | patch | COMPLETED | — | 10 (1.0.0) |
