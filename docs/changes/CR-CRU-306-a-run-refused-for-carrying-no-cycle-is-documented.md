@@ -1,7 +1,7 @@
 # CR-CRU-306 — a run refused for carrying no cycle is documented
 
 **Status:** FILED 2026-12-11 · on the user's ruling (2026-12-11, wave 11 of 1.0.0), and asked for by Model B
-(Sandesh #1850)
+(Sandesh #1850) · updated at the gap analysis (2026-12-16): AC1 is reviewed, not tested (user ruling)
 **Type:** patch
 **Priority:** normal
 **Depends on:** none
@@ -38,8 +38,8 @@ built on Crucible meet the refusal unwarned. Model B's scope-probe skill had to 
 
 ## Acceptance criteria
 
-- **AC1:** on every client, the help of every verb that files a run states the rule. The test finds those verbs from
-  the clients' own parsers (the verbs that take `--cycle`), and holds no list.
+- **AC1:** on every client, the help of every verb that files a run states the rule. This is reviewed at VERIFY,
+  not tested: doc and help text is never pinned by a test (user, 2026-12-16).
 - **AC2:** the RUNBOOK section exists and matches the behaviour: a gate run in a project with an active cycle, from an
   unbound agent with no `--cycle`, is refused as it says.
 - **AC3:** the refusal's behaviour is unchanged.
