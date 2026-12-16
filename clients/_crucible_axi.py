@@ -1031,8 +1031,20 @@ class UsageParser(argparse.ArgumentParser):
             verb = (words or typed or [self.prog])[0]
             step = (f"{verb} --help" if verb in self._verbs else "--help")
         context = {k: v for k, v in axi_context(None).items() if v is not None}
-        emit_axi(verb, False, {"error": message, "help": [step]}, context, [])
+        emit_axi(verb, False, {"error": message, "help": [step]}, context, [],
+                 fmt=_asked_format(sys.argv[1:]))
         super().error(message)
+
+
+def _asked_format(typed):
+    """CR-CRU-307 — the envelope format a refused command line asked for:
+    JSON when `--format json` (or `--format=json`) appears anywhere among
+    `typed`, TOON otherwise — an invalid `--format` value included."""
+    for i, word in enumerate(typed):
+        if word == f"--format={AXI_FORMAT_JSON}" or (
+                word == "--format" and typed[i + 1:i + 2] == [AXI_FORMAT_JSON]):
+            return AXI_FORMAT_JSON
+    return AXI_FORMAT_TOON
 
 
 def write_to_pipe(name, text):

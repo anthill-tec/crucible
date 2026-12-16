@@ -182,6 +182,10 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Fixed
 
+- **A usage refusal answers in the format asked for** (CR-CRU-307). A usage error on any client, with
+  `--format json` (or `--format=json`) anywhere among its arguments, now prints its `ok: false` envelope as one
+  JSON object, the same plain object `--format json` prints elsewhere, with the same fields as the TOON one.
+  Without it, or with a `--format` value that is itself invalid, the refusal stays TOON. The exit status stays 2.
 - **A provenance repair that matches no recorded release is refused** (CR-CRU-314). `milestone --type release
   --repair-provenance` found the release to correct only by its exact commit, and a repair that matched none (no
   `--commit`, or one the label does not hold) went through as an ordinary release post: it inserted a second record
