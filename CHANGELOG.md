@@ -68,7 +68,9 @@ Releases before 0.3.0 are described only on GitHub Releases.
     run as one line (its outcome, the stage that stopped it, and its day). A release with a release-gate record
     counts as filed, and never reads "no gate recorded".
   - **The roadmap.** The focused release shows a one-line chip of its newest run: `gate: passed`,
-    `gate: stopped at <stage>` or `gate: <stage> running`.
+    `gate: stopped at <stage>` or `gate: <stage> running`. It reads only that release's records, through a new
+    `label` filter on `GET /api/v2/projects/<key>/milestones` (`?type=release-gate&label=X.Y.Z`); an empty `label`
+    narrows nothing.
 
 - **A client says what a change would select, without running it** (CR-CRU-303). Seeing a scoped gate's
   `scopeSelection` used to cost a gate run.

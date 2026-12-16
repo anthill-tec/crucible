@@ -1,18 +1,19 @@
 // The roadmap's focused release shows its release gate as one line.
 //
-// The roadmap reads the project's `release-gate` milestones through the
-// milestones read (`GET /api/v2/projects/<key>/milestones?type=release-gate`,
-// newest first, each with its `label` and its `releaseGate` snapshot) and
-// shows, for the focused release, the newest snapshot filed under its label as
-// one chip, `roadmap-release-gate-chip`, reading exactly:
+// The roadmap reads the focused release's `release-gate` milestones through
+// the milestones read (`GET /api/v2/projects/<key>/milestones?type=release-gate
+// &label=<release>`, newest first, each with its `label` and its `releaseGate`
+// snapshot) and shows the newest snapshot filed under its label as one chip,
+// `roadmap-release-gate-chip`, reading exactly:
 //
 //   - `gate: passed`;
 //   - `gate: stopped at <stage>` — the first `failed` stage, else the `step`
 //     of the first stopping finding;
 //   - `gate: <stage> running` — the stage whose status is `running`.
 //
-// A release with no record shows no chip. The full stages are the History's:
-// the roadmap lists none of them. No route beyond the reads the roadmap
+// A release with no record shows no chip, and a record under another label is
+// never shown for it, even from a read that answers it. The full stages are
+// the History's: the roadmap lists none of them. No route beyond the reads the roadmap
 // already makes and the milestones read is asked.
 //
 // The production shell is mounted in happy-dom through the shared mount
@@ -99,7 +100,17 @@ const FINDING = {
 
 const unexpected: string[] = [];
 
-async function mountRoadmap(key: string, milestones: Record<string, unknown>[]): Promise<void> {
+/**
+ * Mounts the roadmap over `milestones`. The milestones read answers by `type`
+ * and, as the board does, by `label`; `answersEveryLabel` makes it answer
+ * every label's records instead, so the chip's own choice of label is what
+ * is proven.
+ */
+async function mountRoadmap(
+  key: string,
+  milestones: Record<string, unknown>[],
+  { answersEveryLabel = false }: { answersEveryLabel?: boolean } = {},
+): Promise<void> {
   unexpected.length = 0;
   const ok = (body: unknown): Response =>
     ({ ok: true, status: 200, json: async () => structuredClone(body) }) as unknown as Response;
@@ -110,8 +121,10 @@ async function mountRoadmap(key: string, milestones: Record<string, unknown>[]):
       if (/\/analytics\/burndown/.test(url)) return ok(BURNDOWN_BODY);
       if (/\/analytics\/forecast/.test(url)) return ok(FORECAST_BODY);
       if (/\/projects\/[^/]+\/milestones/.test(url)) {
-        const type = new URL(url, "http://localhost").searchParams.get("type");
-        const rows = milestones.filter((m) => m.type === type);
+        const params = new URL(url, "http://localhost").searchParams;
+        const type = params.get("type");
+        const label = answersEveryLabel ? null : params.get("label");
+        const rows = milestones.filter((m) => m.type === type && (label === null || m.label === label));
         return ok({ ok: true, milestones: rows, totalCount: rows.length });
       }
       if (/\/release-proposals/.test(url)) return ok({ ok: true, proposals: [PROPOSED], totalCount: 1 });
@@ -272,43 +285,49 @@ describe("roadmap release gate chip — the focused release's newest gate run in
   });
 
   test("the chip shows the newest snapshot under the focused release's label, never an older one nor another release's", async () => {
-    await mountRoadmap("rgc-newest", [
-      // Newest first, as the milestones read answers.
-      milestone(OTHER_RELEASE, snapshot({ gateRun: "gr-other" }), NOW - 1_000),
-      milestone(
-        RELEASE,
-        snapshot({
-          gateRun: "gr-2",
-          outcome: "running",
-          stages: [
-            ...STAGE_ORDER.slice(0, 7).map((stage) => ({ stage, status: "passed" as const, durationMs: 1_000 })),
-            { stage: "verification", status: "running" },
-          ],
-        }),
-        NOW - 2_000,
-      ),
-      milestone(
-        RELEASE,
-        snapshot({
-          gateRun: "gr-1",
-          outcome: "stopped",
-          stages: [{ stage: "intent", status: "failed", durationMs: 1_000 }],
-        }),
-        NOW - 3_000,
-      ),
-    ]);
+    await mountRoadmap(
+      "rgc-newest",
+      [
+        // Newest first, as the milestones read answers.
+        milestone(OTHER_RELEASE, snapshot({ gateRun: "gr-other" }), NOW - 1_000),
+        milestone(
+          RELEASE,
+          snapshot({
+            gateRun: "gr-2",
+            outcome: "running",
+            stages: [
+              ...STAGE_ORDER.slice(0, 7).map((stage) => ({ stage, status: "passed" as const, durationMs: 1_000 })),
+              { stage: "verification", status: "running" },
+            ],
+          }),
+          NOW - 2_000,
+        ),
+        milestone(
+          RELEASE,
+          snapshot({
+            gateRun: "gr-1",
+            outcome: "stopped",
+            stages: [{ stage: "intent", status: "failed", durationMs: 1_000 }],
+          }),
+          NOW - 3_000,
+        ),
+      ],
+      { answersEveryLabel: true },
+    );
 
     expect(textOf(chip())).toBe("gate: verification running");
   });
 
-  test("the chip is read through the milestones read for `release-gate`, and no other new route", async () => {
+  test("the chip is read through the milestones read for `release-gate` under the focused release's label, and no other new route", async () => {
     await mountRoadmap("rgc-read", [milestone(RELEASE, snapshot(), NOW - 1_000)]);
 
     chip();
     const reads = uiFetchLog.filter((url) => /\/projects\/[^/]+\/milestones/.test(url));
     expect(reads.length).toBeGreaterThanOrEqual(1);
     for (const url of reads) {
-      expect(new URL(url, "http://localhost").searchParams.get("type")).toBe("release-gate");
+      const params = new URL(url, "http://localhost").searchParams;
+      expect(params.get("type")).toBe("release-gate");
+      expect(params.get("label")).toBe(RELEASE);
     }
     expect(unexpected).toEqual([]);
   });
@@ -324,7 +343,9 @@ describe("roadmap release gate chip — no record, no chip; the stages are the H
   });
 
   test("a record filed only under another release shows no chip for the focused one", async () => {
-    await mountRoadmap("rgc-other-only", [milestone(OTHER_RELEASE, snapshot({ gateRun: "gr-other" }), NOW - 1_000)]);
+    await mountRoadmap("rgc-other-only", [milestone(OTHER_RELEASE, snapshot({ gateRun: "gr-other" }), NOW - 1_000)], {
+      answersEveryLabel: true,
+    });
 
     expect(document.querySelector('[data-testid="roadmap-release-gate-chip"]') === null).toBe(true);
     expect(textOf(document.body)).not.toContain("gate: passed");

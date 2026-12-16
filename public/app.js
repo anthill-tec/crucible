@@ -811,11 +811,12 @@
       } catch {
         // Keep the last-known count of the SAME release while unreachable.
       }
-      // The release's gate: the newest release-gate snapshot filed under it.
+      // The release's gate: the newest release-gate snapshot filed under it,
+      // read by its label so the answer holds this release's records alone.
       let gate = same ? held.gate : null;
       try {
         const body = await getJson(
-          `/api/v2/projects/${encodeURIComponent(projectKey)}/milestones?type=release-gate`,
+          `/api/v2/projects/${encodeURIComponent(projectKey)}/milestones?type=release-gate&label=${encodeURIComponent(release)}`,
         );
         gate = newestReleaseGate(body, release);
       } catch {

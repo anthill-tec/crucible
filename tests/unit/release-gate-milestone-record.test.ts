@@ -9,7 +9,8 @@
 //     derives from it (the History's and the roadmap's release gate);
 //   - stores a well-formed `releaseGate` and serves it back unchanged on
 //     `GET /api/v2/projects/<key>/milestones?type=release-gate`, as the record's
-//     `releaseGate` field;
+//     `releaseGate` field, and narrows that read to one release's records by
+//     `&label=<release>` (an empty `label` narrows nothing);
 //   - validates the object WHOLE: any ill-formed field is refused with 400, a
 //     help naming the shape, and nothing stored;
 //   - refuses a `label` it holds no release for (neither proposed nor shipped)
@@ -406,5 +407,59 @@ describe("a release-gate record is filed only under a release the board holds", 
     expect(onProposed.status).toBe(201);
     const byLabel = Object.fromEntries((await releaseGateRecords(board, key)).map((r) => [r.label, r.releaseGate]));
     expect(byLabel).toEqual({ "0.8.0": runningGate(), [LABEL]: stoppedGate() });
+  });
+});
+
+describe("the milestones read narrows release-gate records to one label", () => {
+  /** Two releases, each with a gate filed, `LABEL`'s twice: stopped, then running. */
+  async function twoReleasesGated(board: BoardHandle, name: string): Promise<string> {
+    const key = await seedProject(board, name);
+    await propose(board, key, "0.8.0");
+    for (const [label, releaseGate] of [
+      ["0.8.0", stoppedGate()],
+      [LABEL, stoppedGate()],
+      [LABEL, runningGate()],
+    ] as const) {
+      expect((await fileReleaseGate(board, key, { label, releaseGate })).status).toBe(201);
+    }
+    return key;
+  }
+
+  test("type=release-gate&label=X answers X's release-gate records alone, newest first, and no other type under X", async () => {
+    const board = boot();
+    const key = await twoReleasesGated(board, "release-gate-by-label");
+
+    const read = await call(board, "GET", `/api/v2/projects/${key}/milestones?type=${TYPE}&label=${LABEL}`);
+
+    expect(read.status).toBe(200);
+    expect(read.body.totalCount).toBe(2);
+    expect(read.body.milestones?.map((r) => [r.type, r.label, r.releaseGate])).toEqual([
+      [TYPE, LABEL, runningGate()],
+      [TYPE, LABEL, stoppedGate()],
+    ]);
+  });
+
+  test("a label no record is filed under answers an empty list", async () => {
+    const board = boot();
+    const key = await twoReleasesGated(board, "release-gate-by-unfiled-label");
+
+    const read = await call(board, "GET", `/api/v2/projects/${key}/milestones?type=${TYPE}&label=7.7.7`);
+
+    expect(read.status).toBe(200);
+    expect(read.body).toMatchObject({ ok: true, milestones: [], totalCount: 0 });
+  });
+
+  test("an empty label narrows nothing: every release's records are answered", async () => {
+    const board = boot();
+    const key = await twoReleasesGated(board, "release-gate-empty-label");
+
+    const read = await call(board, "GET", `/api/v2/projects/${key}/milestones?type=${TYPE}&label=`);
+
+    expect(read.status).toBe(200);
+    expect(read.body.milestones?.map((r) => [r.label, r.releaseGate])).toEqual([
+      [LABEL, runningGate()],
+      [LABEL, stoppedGate()],
+      ["0.8.0", stoppedGate()],
+    ]);
   });
 });

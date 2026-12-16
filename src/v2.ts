@@ -4163,6 +4163,11 @@ function gatePushedCommit(gate: unknown): string | undefined {
  * have to be kept unwindowed and projection-free in step with this one, and
  * would drift the first time only one of them was corrected.
  *
+ * And by LABEL: `?label=<label>` answers only the records filed under that
+ * label (a release's own `release-gate` snapshots, say), combinable with every
+ * filter above. It narrows; it never stands in for `type`, and an empty
+ * `label` is ignored as an empty `type` is.
+ *
  * THE TYPE IS A PARAMETER, NOT A PATH SEGMENT AND NOT A CLOSED LIST. It is
  * required — this route answers "the records of THIS type", and a call that
  * names none is asking a different question (the whole timeline), which is
@@ -4222,10 +4227,12 @@ function handleProjectMilestones(store: Store, key: string, req: Request, url: U
         "names a date filter (`delivered`, `targetBefore`, `targetAfter`)",
     );
   }
+  const label = url.searchParams.get("label");
   const milestones = store.listMilestonesByType(
     key,
     type === null || type.length === 0 ? null : type,
     dates,
+    label === null || label.length === 0 ? undefined : label,
   );
   return reply(req, url, { ok: true, milestones, totalCount: milestones.length });
 }

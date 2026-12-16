@@ -6329,17 +6329,28 @@ export class Store {
    * The filters are COLUMN predicates, so the answer is still the rows the
    * `(project_key, type)` index leads to rather than a scan that re-parses
    * every blob.
+   *
+   * `label`, when given, narrows the answer to the records filed under that
+   * one label — a release's own records, rather than every release's for the
+   * caller to sift. It is a column predicate like the others and, unlike the
+   * dates, says nothing about retirement: it narrows the audit read, it does
+   * not change the question.
    */
   listMilestonesByType(
     projectKey: string,
     type: string | null,
     dates?: MilestoneDateFilter,
+    label?: string,
   ): RunEvent[] {
     const where: string[] = ["project_key = ?"];
     const args: (string | number)[] = [projectKey];
     if (type !== null) {
       where.push("type = ?");
       args.push(type);
+    }
+    if (label !== undefined) {
+      where.push("label = ?");
+      args.push(label);
     }
     // CR-CRU-130 §S2 — A DATE QUESTION IS A QUESTION ABOUT LIVE RECORDS, and
     // that is the ONE thing the dates add to the read's retirement rule above.
