@@ -33,6 +33,7 @@ import sys
 import tempfile
 import time
 import typing
+import urllib.parse
 import uuid
 
 #: The core this module is bound to: a live view of `_crucible_axi.py`'s
@@ -481,6 +482,9 @@ def cmd_release_notes(args, project_dir, ops):
 
 RELEASE_GATE_VERB = "release-gate"
 
+#: The flag that asks the gate for its last result instead of a run.
+RELEASE_GATE_STATUS_FLAG = "--status"
+
 #: The tool the gate wraps, and the oldest version whose behaviour it relies on.
 RELEASE_GATE_TOOL = "no-mistakes"
 RELEASE_GATE_NEEDED_VERSION = (1, 106, 1)
@@ -560,6 +564,20 @@ def add_release_gate_verb(sub, func, *, parents=(), add_args=()):
         RELEASE_GATE_VERB, parents=list(parents), help=text, description=text)
     rg.add_argument("--release", required=True,
                     help="The release label X.Y.Z the release branch carries.")
+    rg.add_argument(
+        RELEASE_GATE_STATUS_FLAG, action="store_true",
+        help=("Answer the release's last gate result and run nothing: one read "
+              "of the board's `release-gate` records of the release (GET "
+              "…/milestones?type=release-gate&label=X.Y.Z), answering the newest "
+              "run's newest snapshot as release, gateRun, outcome, head (the "
+              "commit it was filed on), stoppedAt (the first failed stage, else "
+              "the first stopping finding's step; absent when none) and filedAt; "
+              "exit 0 whatever the outcome. Needs no --agent and works on any "
+              "branch; no record, or a board that refuses or cannot be reached, "
+              "answers ok: false, exit 1."))
+    rg.add_argument(
+        "--format", default=_core.AXI_FORMAT_TOON, choices=_core.AXI_FORMATS,
+        help="Output encoding: `toon` (default) or `json`, the same envelope.")
     for adder in add_args:
         adder(rg)
     rg.set_defaults(func=func)
@@ -1184,14 +1202,18 @@ def pipeline_record(run):
     return stages
 
 
-def gate_record(gate_run, base, tag, answer, stopped, fixes, own, outcome):
-    """(PURE) One full snapshot of a gate run: its base, the no-mistakes run
-    and the stages it reached, then the gate's `own` stages, its fixes, its
-    stopping findings and its `outcome`."""
+def gate_record(gate_run, base, tag, answer, stopped, fixes, own, outcome,
+                head=None):
+    """(PURE) One full snapshot of a gate run: its base, the commit it is
+    filed on (`head`), the no-mistakes run and the stages it reached, then
+    the gate's `own` stages, its fixes, its stopping findings and its
+    `outcome`."""
     run = answer.get("run") if isinstance(answer.get("run"), dict) else {}
     record = {"gateRun": gate_run, "base": base}
     if tag:
         record["baseTag"] = tag
+    if head:
+        record["head"] = head
     if isinstance(run.get("id"), str) and run["id"]:
         record["noMistakesRun"] = run["id"]
     record.update(outcome=outcome, stages=[*pipeline_record(run), *own],
@@ -1240,6 +1262,61 @@ def gate_fields(answer, stopped, error, fixes, label):
     return fields
 
 
+def gate_stopped_at(record):
+    """(PURE) Where a snapshot stopped: its first `failed` stage, else its
+    first stopping finding's `step`; None when there is neither."""
+    for stage in record.get("stages") or []:
+        if isinstance(stage, dict) and stage.get("status") == STAGE_FAILED:
+            return stage.get("stage")
+    for finding in record.get("stopped") or []:
+        if isinstance(finding, dict) and finding.get("step"):
+            return finding["step"]
+    return None
+
+
+def gate_status_fields(label, milestone):
+    """(PURE) The status answer of the newest `release-gate` milestone: the
+    release, its run, outcome and head, where it stopped (only when it did)
+    and when it was filed."""
+    record = milestone.get("releaseGate") if isinstance(milestone.get("releaseGate"), dict) else {}
+    fields = {"release": label, "gateRun": record.get("gateRun"),
+              "outcome": record.get("outcome"), "head": record.get("head")}
+    stopped_at = gate_stopped_at(record)
+    if stopped_at is not None:
+        fields["stoppedAt"] = stopped_at
+    fields["filedAt"] = milestone.get("timestamp")
+    return fields
+
+
+def gate_status(label, project_dir, ops, emit):
+    """`release-gate --status`: read the release's `release-gate` records
+    (newest first) and answer the newest run's newest snapshot, running
+    nothing. Exit 0 whatever its outcome; no record, or a read the board
+    refuses or never answers, is ok: false and exit 1."""
+    query = urllib.parse.urlencode({"type": RELEASE_GATE_MILESTONE, "label": label})
+    resp = ops.get(f"/api/v2/projects/{ops.project_key(project_dir)}/milestones?{query}") or {}
+    if not resp.get("ok"):
+        return _core._history_refusal(
+            RELEASE_GATE_VERB, emit, ops, project_dir,
+            (f"could not read the {RELEASE_GATE_MILESTONE} records of {label} "
+             f"from the board at {ops.base_url}: {resp.get('error')}"),
+            _core.server_failure_help(resp) or [
+                (f"check the Crucible server is running / reachable at "
+                 f"{ops.base_url}")])
+    newest = next((m for m in resp.get("milestones") or [] if isinstance(m, dict)), None)
+    if newest is None:
+        return _core._history_refusal(
+            RELEASE_GATE_VERB, emit, ops, project_dir,
+            f"no release gate has run for {label}: the board holds no "
+            f"{RELEASE_GATE_MILESTONE} record of it",
+            [f"{RELEASE_GATE_VERB} --release {label} --agent <agentId>"])
+    fields = gate_status_fields(label, newest)
+    emit(RELEASE_GATE_VERB, True, fields, ops.context(project_dir), [],
+         f"{RELEASE_GATE_VERB}: ok=True release={label} "
+         f"outcome={fields['outcome']} head={fields['head']}")
+    return 0
+
+
 def cmd_release_gate(args, project_dir, ops, *, client_main=None):
     """Gate `--release`'s branch with no-mistakes, measured from the
     project's production branch.
@@ -1261,8 +1338,12 @@ def cmd_release_gate(args, project_dir, ops, *, client_main=None):
     agent. Each stage that ran is appended to `steps`. The envelope states
     the release, branch, base and its tag, the run's id, outcome and steps,
     the fixes and the stopping findings; it is ok only when every stage
-    passed, and a stop names its stage."""
+    passed, and a stop names its stage. Every snapshot it files names the
+    commit it was filed on; `--status` runs nothing and answers the last
+    one (`gate_status`)."""
     emit = _core._status_emitter(args, ops)
+    if getattr(args, "status", False):
+        return gate_status(args.release, project_dir, ops, emit)
     agent_id = ops.agent_id(args)
     label = args.release
 
@@ -1298,7 +1379,9 @@ def cmd_release_gate(args, project_dir, ops, *, client_main=None):
     def file(answer, stopped, fixes, own, outcome=STAGE_RUNNING):
         file_gate_record(ops, project_dir, agent_id, label,
                          gate_record(gate_run, base, tag, answer, stopped, fixes,
-                                     own, outcome), warnings)
+                                     own, outcome,
+                                     _gate_git(project_dir, "rev-parse", "HEAD")),
+                         warnings)
 
     answer, stopped, error = drive_gate(
         no_mistakes_path, project_dir, base, intent,
