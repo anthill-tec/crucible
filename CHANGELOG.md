@@ -52,6 +52,14 @@ Releases before 0.3.0 are described only on GitHub Releases.
     It runs only on a release or hotfix branch and writes nothing. `finish` makes the same checks after aligning
     `package.json`. Crucible's own `crucible.toml` declares it as the release check.
 
+- **Crucible's release driver runs the release gate, and `finish` needs it passed** (CR-CRU-313).
+  - `scripts/release.sh gate X.Y.Z --agent <id>` runs `release-gate` on the release branch through the bun client.
+  - `release-gate --release X.Y.Z --status`, on every client, reads the last gate run's outcome from the board and
+    runs nothing. Each gate record now carries the commit it was filed on (`head`).
+  - `scripts/release.sh finish` on a release branch is refused, before it writes anything, unless the last release
+    gate passed on the branch's `HEAD`; a board it cannot read refuses too. A hotfix finish has no gate guard.
+  - RELEASING.md and the RUNBOOK describe the gate in the release sequence.
+
 - **The board records a release gate and shows its stages** (CR-CRU-312).
   - **The record.** A new reserved milestone type, `release-gate`, posted to `POST /api/v2/milestones` with the
     release's `label` and a `releaseGate` object: `gateRun`, `base`, `baseTag`, `noMistakesRun`, `outcome`

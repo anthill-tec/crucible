@@ -28,6 +28,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { installPassedReleaseGateClient } from "../helpers/passed-release-gate-client.ts";
 
 const REPO_ROOT = join(import.meta.dir, "../..");
 const RELEASE_SH = join(REPO_ROOT, "scripts", "release.sh");
@@ -177,6 +178,10 @@ describe("finish refuses a release whose notes are not committed and dated", () 
     git(["symbolic-ref", "HEAD", "refs/heads/master"], dir);
     writeFileSync(join(dir, "package.json"), packageJsonText(STALE_VERSION));
     if (spec.committedChangelog !== null) writeFileSync(join(dir, "CHANGELOG.md"), spec.committedChangelog);
+    // The repository's client answers that the release gate passed on HEAD, so
+    // an accepted finish is accepted for its notes, not stopped at the gate.
+    mkdirSync(join(dir, "clients"));
+    installPassedReleaseGateClient(join(dir, "clients"));
     git(["add", "-A"], dir);
     git(["commit", "-q", "-m", "initial"], dir);
     git(["checkout", "-q", "-b", branch], dir);

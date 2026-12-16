@@ -1,6 +1,6 @@
 # CR-CRU-313 — the release driver runs the release gate
 
-**Status:** FILED 2026-12-11 · from `docs/research/DN-crucible-release-gate.md` (approved 2026-12-11) · updated at
+**Status:** COMPLETED 2026-12-16 · filed 2026-12-11 · from `docs/research/DN-crucible-release-gate.md` (approved 2026-12-11) · updated at
 the gap analysis on the user's rulings (2026-12-16, `test-reports/work/reports/cr313-gap-report.md`)
 **Type:** patch
 **Priority:** normal
@@ -40,3 +40,18 @@ nothing reads the gate's record back.
 ## Estimated size
 
 5 points (from 3: the `--status` read, the record's `head`, and the existing `finish` tests the new guard reaches).
+
+## Close-out (2026-12-16)
+
+Plan 327.
+
+- **Gap analysis:** RELEASING.md named no gate, nothing read the gate's record back, and the record held no commit.
+  The user ruled Q1–Q4 (a `--status` read, the record's `head`, fail closed, no hotfix guard) and re-scored to 5.
+- **Cycle 1233, RED/GREEN (bun + python):** RED `c22791a8`, `8307407d`; GREEN `6eb94e4d` (board `head`,
+  `release.sh gate`, the `finish` guard) and `cd555265` (snapshots carry `head`, `--status`). One missed test setup
+  got the passing-gate stub, `c0f30d14`.
+- **Cycle 1234, RED/GREEN (docs):** RED `9d68dc88`; the doc-wording tests were removed (doc text is reviewed, not
+  tested), `594b9bad`; docs `e7c8f5f0`. A power outage interrupted GREEN once.
+- **Cycle 1235, VERIFY:** APPROVE, with one SHOULD FIX and two notes, all picked by the user.
+- **Cycle 1236, FIX:** `dcb4ba7e` (no doc-wording pins), `85ab4886` (a record with no `head` refuses with a plain
+  reason), `39e39b19` (one end-to-end `finish` test against a live board).

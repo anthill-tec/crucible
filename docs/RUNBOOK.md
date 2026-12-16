@@ -552,6 +552,13 @@ no-mistakes, against the last release:
 release-gate --release X.Y.Z --agent <id>
 ```
 
+Crucible runs it for its own releases through its release driver, which calls
+the repo's bun client, prints the gate's answer and exits with its code:
+
+```bash
+scripts/release.sh gate X.Y.Z --agent <id>
+```
+
 Run it on the release branch (`gitflow.prefix.release`, default `release/`,
 then the label). The base is the git-flow production branch
 (`gitflow.branch.master`, default `master`), which holds the last release.
@@ -619,6 +626,26 @@ rule on becomes a release-fix CR on the release branch. Once it lands, run
   and the new run starts from the branch with those commits on it.
 
 It never starts a fresh pipeline that drops an earlier run's fixes.
+
+**Reading the last result.** `--status` reads the gate's record and runs
+nothing:
+
+```bash
+release-gate --release X.Y.Z --status
+```
+
+It makes one read of the release's `release-gate` records on the board and
+answers the newest run's newest snapshot: `release`, `gateRun`, `outcome`,
+`head` (the commit it was filed on), `stoppedAt` (the first failed stage, else
+the first stopping finding's step; absent when none) and `filedAt`. It exits 0
+whatever the outcome. It needs no `--agent` and works on any branch. No record,
+or a board that refuses or cannot be reached, answers `ok: false`, exit 1.
+
+**`finish` needs a passed gate.** On `release/*`, `scripts/release.sh finish
+X.Y.Z` reads `release-gate --release X.Y.Z --status` through the repo client
+before it writes anything. It refuses unless the newest run passed on `HEAD`,
+naming `scripts/release.sh gate X.Y.Z` as the fix. A board it cannot read
+refuses the finish. A hotfix finish has no gate guard.
 
 ## Agent liveness and cycle bindings
 
