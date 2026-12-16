@@ -364,6 +364,8 @@ describe("scripts/release.sh (CR-CRU-041 §S3 + §S5)", () => {
     const unalignable = track(initEmptyScratchRepo("release/9.9.9"));
     writeFileSync(join(unalignable, "package.json"), '{\n    "name": "demo-pkg",\n    "private": true\n}');
     writeFileSync(join(unalignable, "CHANGELOG.md"), CHANGELOG_TEXT);
+    mkdirSync(join(unalignable, "clients"));
+    installPassedReleaseGateClient(join(unalignable, "clients"));
     git(["add", "-A"], unalignable);
     git(["commit", "-q", "-m", "initial"], unalignable);
     setVersionTagPrefix(unalignable, "");
