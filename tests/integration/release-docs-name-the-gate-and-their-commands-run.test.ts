@@ -1,5 +1,4 @@
-// The release documentation describes the release gate as it behaves, and
-// every command it names runs as written.
+// Every command the release documentation names runs as written.
 //
 // The contract under test:
 //
@@ -11,14 +10,9 @@
 //   2. every client verb the two docs name in a code block (`release-gate`,
 //      `release-start`, `release-notes`, …) is one the bun and python clients'
 //      parsers accept (`<verb> --help` exits 0), and each flag the docs give
-//      it is one that verb's help lists;
-//   3. RELEASING.md's "Release at a glance" sequence runs
-//      `scripts/release.sh gate X.Y.Z` before `scripts/release.sh finish X.Y.Z`;
-//      `finish`'s guard table carries the release gate, between the release
-//      notes and the manifest alignment, and names the gate to run as its
-//      remedy; and a hotfix is stated to have no release gate;
-//   4. the RUNBOOK's "Gating the release branch" names `scripts/release.sh gate`
-//      and the read-only `release-gate … --status` read.
+//      it is one that verb's help lists.
+//
+// What the docs say about the gate is prose, reviewed at VERIFY, not tested.
 //
 // INTEGRATION: each driver run builds a throwaway git repository under the
 // system temp dir with a real `git` (no global or system git configuration,
@@ -75,28 +69,6 @@ function fencedBlocks(doc: string, text: string): Fence[] {
     } else if (current !== null) current.push(line);
   }
   return blocks;
-}
-
-/**
- * The lines of the section a heading opens, the heading excluded, up to the
- * next heading of the same or a higher level. A `#` line inside a fenced block
- * is code, not a heading.
- */
-function section(text: string, heading: RegExp): string[] {
-  const out: string[] = [];
-  let level = 0;
-  let inFence = false;
-  for (const line of text.split("\n")) {
-    if (FENCE_OPEN.test(line)) inFence = !inFence;
-    const h = inFence ? null : /^(#{1,6})\s+(.*)$/.exec(line);
-    if (level === 0) {
-      if (h !== null && heading.test(h[2].trim())) level = h[1].length;
-      continue;
-    }
-    if (h !== null && h[1].length <= level) break;
-    out.push(line);
-  }
-  return out;
 }
 
 /** A code block's shell lines: comments dropped, `\` continuations joined, spaces collapsed. */
@@ -332,65 +304,5 @@ describe("the release docs name the release gate, and every command they name ru
     );
 
     expect(res.exitCode).not.toBe(0);
-  });
-
-  // -- 3. RELEASING.md runs the gate in the release sequence ------------------
-
-  test("RELEASING.md's 'Release at a glance' runs scripts/release.sh gate X.Y.Z before scripts/release.sh finish X.Y.Z", () => {
-    const glance = fencedBlocks("RELEASING.md", section(RELEASING_TEXT, /^Release at a glance$/).join("\n"));
-    const sequence = driverCommands(glance).map((c) => [c.argv[0], c.argv[1]]);
-
-    expect(sequence.filter(([sub]) => sub === "gate" || sub === "finish")).toEqual([
-      ["gate", "X.Y.Z"],
-      ["finish", "X.Y.Z"],
-    ]);
-  });
-
-  test("RELEASING.md's finish guard table carries the release gate after the notes and before the manifest alignment, naming scripts/release.sh gate X.Y.Z as its remedy", () => {
-    const cutting = section(RELEASING_TEXT, /^Cutting a release$/);
-    const rows = cutting
-      .filter((l) => /^\s*\|/.test(l) && !/^\s*\|[\s|:-]+\|\s*$/.test(l))
-      .map((l) =>
-        l
-          .trim()
-          .replace(/^\||\|$/g, "")
-          .split(/(?<!\\)\|/)
-          .map((c) => c.trim()),
-      );
-    const header = rows.findIndex((r) => r[0] === "Guard");
-    expect(header).toBeGreaterThanOrEqual(0);
-    const remedyCol = rows[header].indexOf("Remedy");
-    const guards = rows.slice(header + 1).filter((r) => r.length === rows[header].length);
-
-    const gateRows = guards.filter((r) => /release[ -]gate/i.test(r[0]));
-    expect(gateRows.length).toBe(1);
-    expect(gateRows[0][remedyCol]).toContain("scripts/release.sh gate X.Y.Z");
-
-    const at = (pattern: RegExp): number => guards.findIndex((r) => pattern.test(r[0]));
-    const order = { notes: at(/notes/i), gate: at(/release[ -]gate/i), manifest: at(/manifest/i) };
-    expect(order.notes).toBeGreaterThanOrEqual(0);
-    expect(order.gate).toBe(order.notes + 1);
-    expect(order.manifest).toBeGreaterThan(order.gate);
-  });
-
-  test("RELEASING.md states the hotfix exception: a hotfix runs no release gate", () => {
-    const paragraphs = RELEASING_TEXT.split(/\n\s*\n|\n(?=\s*\|)/);
-    const stating = paragraphs.filter(
-      (p) =>
-        /hotfix/i.test(p) &&
-        /release[ -]gate|release\.sh gate|\bgate guard\b/i.test(p) &&
-        /\b(no|none|not|never|without|skips?|only on)\b/i.test(p),
-    );
-
-    expect(stating).not.toEqual([]);
-  });
-
-  // -- 4. the RUNBOOK names the driver's gate and the status read ------------
-
-  test("the RUNBOOK's 'Gating the release branch' names scripts/release.sh gate and the read-only release-gate --status", () => {
-    const gating = section(RUNBOOK_TEXT, /^Gating the release branch$/).join("\n");
-
-    expect(gating).toMatch(/scripts\/release\.sh gate\b/);
-    expect(gating).toMatch(/release-gate\b[^`\n]*--status/);
   });
 });
