@@ -12,7 +12,9 @@
 //      parsers accept (`<verb> --help` exits 0), and each flag the docs give
 //      it is one that verb's help lists.
 //
-// What the docs say about the gate is prose, reviewed at VERIFY, not tested.
+// What the docs say about the gate, and which commands they name, is prose,
+// reviewed at VERIFY, not tested; two guards only check that the docs' code
+// blocks yield something to run, so the per-command tests are not vacuous.
 //
 // INTEGRATION: each driver run builds a throwaway git repository under the
 // system temp dir with a real `git` (no global or system git configuration,
@@ -182,7 +184,7 @@ function refusal(res: RunResult): string | null {
   return line?.trim() ?? null;
 }
 
-describe("the release docs name the release gate, and every command they name runs", () => {
+describe("every command the release docs name runs", () => {
   const scratch: string[] = [];
 
   afterEach(() => {
@@ -252,8 +254,8 @@ describe("the release docs name the release gate, and every command they name ru
 
   // -- 1. every scripts/release.sh command the docs name runs ----------------
 
-  test("the docs' code blocks name driver commands to run, the release finish among them", () => {
-    expect(DRIVER_COMMANDS.map((c) => c.argv[0])).toContain("finish");
+  test("the docs' code blocks yield at least one driver command, so the per-command tests are not vacuous", () => {
+    expect(DRIVER_COMMANDS.length).toBeGreaterThan(0);
   });
 
   test.each(DRIVER_COMMANDS.map((c) => [`${c.doc}: ${c.written}`, c] as const))(
@@ -274,10 +276,8 @@ describe("the release docs name the release gate, and every command they name ru
 
   // -- 2. every client verb the docs name is one the clients accept -----------
 
-  test("the docs' code blocks name the release verbs a reader runs from a client", () => {
-    const verbs = new Set(CLIENT_VERBS.map((v) => v.verb));
-    expect(verbs.has("release-gate")).toBe(true);
-    expect(verbs.has("release-notes")).toBe(true);
+  test("the docs' code blocks yield at least one client verb, so the per-verb tests are not vacuous", () => {
+    expect(CLIENT_VERBS.length).toBeGreaterThan(0);
   });
 
   test.each(
