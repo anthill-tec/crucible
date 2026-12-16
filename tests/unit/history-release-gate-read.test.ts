@@ -301,4 +301,23 @@ describe("the History workflow carries the release's release gate", () => {
     expect(ungated.releaseGate ?? []).toEqual([]);
     expect((gated.releaseGate ?? []).length).toBe(2);
   });
+
+  test("a run carries the head of its newest snapshot, not the head an earlier snapshot was filed on", async () => {
+    const board = boot();
+    const key = await seedProject(board, "history-release-gate-head");
+    const firstHead = "8b7a736f0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f";
+    const fixedHead = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+    await at(T0, () => propose(board, key, "0.9.0"));
+    await fileSnapshot(board, key, "0.9.0", T0 + 10 * MIN, { ...passedRunSnapshots[0]!, head: firstHead });
+    await fileSnapshot(board, key, "0.9.0", T0 + 11 * MIN, {
+      ...passedRunSnapshots[1]!,
+      fixes: [{ sha: fixedHead, subject: "docs: correct the install line" }],
+      head: fixedHead,
+    });
+    await ship(board, key, "0.9.0", fixedHead, T0 + 60 * MIN);
+
+    const runs = (await workflowOf(board, key, "0.9.0")).releaseGate ?? [];
+
+    expect(runs.map((run) => [run.gateRun, run.outcome, run.head])).toEqual([[PASSED_RUN, "passed", fixedHead]]);
+  });
 });

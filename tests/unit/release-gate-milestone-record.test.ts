@@ -264,6 +264,20 @@ describe("a well-formed release-gate record is stored and read back", () => {
     expect(records[0]!.releaseGate).not.toHaveProperty("noMistakesRun");
   });
 
+  test("a record carrying the commit it ran on reads back with its head, beside a record filed with none", async () => {
+    const board = boot();
+    const key = await seedProject(board, "release-gate-head");
+    const headed = gateWith({ head: "3f9c2a17e4b05d6c8a91f2e3d4c5b6a7f8e9d0c1" });
+
+    expect((await fileReleaseGate(board, key, { label: LABEL, releaseGate: runningGate() })).status).toBe(201);
+    const filed = await fileReleaseGate(board, key, { label: LABEL, releaseGate: headed });
+
+    expect(filed.status).toBe(201);
+    const records = await releaseGateRecords(board, key);
+    expect(records.map((r) => r.releaseGate)).toEqual([headed, runningGate()]);
+    expect(records[1]!.releaseGate).not.toHaveProperty("head");
+  });
+
   test("two snapshots of one gate run are both held, each with its own outcome", async () => {
     const board = boot();
     const key = await seedProject(board, "release-gate-snapshots");
@@ -356,6 +370,9 @@ const MALFORMED: Malformed[] = [
   { scenario: "push listed as a stage", field: "stage", releaseGate: stage({ stage: "push", status: "skipped" }) },
   { scenario: "pr listed as a stage", field: "stage", releaseGate: stage({ stage: "pr", status: "skipped" }) },
   { scenario: "ci listed as a stage", field: "stage", releaseGate: stage({ stage: "ci", status: "skipped" }) },
+  { scenario: "an empty head", field: "head", releaseGate: gateWith({ head: "" }) },
+  { scenario: "a head that is a number", field: "head", releaseGate: gateWith({ head: 40 }) },
+  { scenario: "a head that is null", field: "head", releaseGate: gateWith({ head: null }) },
 ];
 
 describe("a malformed releaseGate is refused whole, and nothing is stored", () => {

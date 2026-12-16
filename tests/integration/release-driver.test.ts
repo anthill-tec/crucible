@@ -19,9 +19,10 @@
 // must fire, and refuse, even under `--dry-run` — that is the whole point of
 // `--dry-run` being a TRUE preflight, not just an execution skip).
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { installPassedReleaseGateClient } from "../helpers/passed-release-gate-client.ts";
 
 const REPO_ROOT = join(import.meta.dir, "../..");
 const RELEASE_SH = join(REPO_ROOT, "scripts", "release.sh");
@@ -129,6 +130,10 @@ function initCommittedScratchRepo(branch: string, version: string): { dir: strin
   writeFileSync(join(dir, "package.json"), originalPackageJson);
   writeFileSync(join(dir, "pyproject.toml"), PYPROJECT_TOML_TEXT);
   writeFileSync(join(dir, "CHANGELOG.md"), CHANGELOG_TEXT);
+  // The repository's client answers that the release gate passed on HEAD, so
+  // `finish` on a release branch reaches the guards these tests are about.
+  mkdirSync(join(dir, "clients"));
+  installPassedReleaseGateClient(join(dir, "clients"));
   git(["add", "-A"], dir);
   git(["commit", "-q", "-m", "initial"], dir);
   return { dir, originalPackageJson };

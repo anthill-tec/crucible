@@ -33,7 +33,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Database } from "bun:sqlite";
 import { CLIENT_SOURCE_DIR } from "../helpers/test-install.ts";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkRealClientsPassingTheGate } from "../helpers/passed-release-gate-client.ts";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer, type ServerHandle } from "../../src/server.ts";
@@ -354,7 +355,9 @@ describe("the release ceremony's provenance report does not count VOID or SUPERS
       `# Changelog\n\n## [${VERSION}] - 2026-10-21\n\n### Fixed\n\n- The release this world finishes.\n`,
     );
     writeFileSync(join(root, ".env"), `CRUCIBLE_PROJECT_KEY=${projectKey}\n`);
-    symlinkSync(CLIENT_SOURCE_DIR, join(root, "clients"));
+    // The real clients, but the release gate's status read answers a run that
+    // passed on HEAD, so finish reaches the report these tests are about.
+    linkRealClientsPassingTheGate(CLIENT_SOURCE_DIR, join(root, "clients"));
     writeFileSync(join(bin, "git"), GIT_STUB);
     chmodSync(join(bin, "git"), 0o755);
     writeFileSync(join(bin, "curl"), `#!/bin/sh\nprintf 'curl %s\\n' "$*" >> "$RSH_LOG"\nexit 7\n`);

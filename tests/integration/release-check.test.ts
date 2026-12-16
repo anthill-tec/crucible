@@ -29,6 +29,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { installPassedReleaseGateClient } from "../helpers/passed-release-gate-client.ts";
 
 const REPO_ROOT = join(import.meta.dir, "../..");
 const RELEASE_SH = join(REPO_ROOT, "scripts", "release.sh");
@@ -205,6 +206,10 @@ describe("release.sh check runs the release's checks in one place, writing nothi
     writeFileSync(join(dir, "package.json"), packageJsonText(spec.manifestVersion ?? VERSION));
     if (changelog !== null) writeFileSync(join(dir, "CHANGELOG.md"), changelog);
     if (readmeText !== null) writeFileSync(join(dir, "README.md"), readmeText);
+    // The repository's client answers that the release gate passed on HEAD, so
+    // a `finish` reaches the checks it shares with `check`.
+    mkdirSync(join(dir, "clients"));
+    installPassedReleaseGateClient(join(dir, "clients"));
     git(["add", "-A"], dir);
     git(["commit", "-q", "-m", "initial"], dir);
     git(["checkout", "-q", "-b", branch], dir);

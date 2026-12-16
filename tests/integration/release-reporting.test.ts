@@ -174,6 +174,15 @@ import os, sys
 argv = sys.argv[1:]
 with open(os.environ["CR074_LOG"], "a", encoding="utf-8") as fh:
     fh.write("client " + os.path.basename(sys.argv[0]) + " " + " ".join(argv) + "\\n")
+# The release gate's status read needs no identity: it answers a run that
+# passed on the HEAD the stub git reports, so finish reaches the report.
+if argv[:1] == ["release-gate"] and "--status" in argv:
+    release = argv[argv.index("--release") + 1] if "--release" in argv[:-1] else ""
+    print(
+        '{"ok": true, "release": "' + release + '", "gateRun": "gr-scratch-passed", '
+        '"outcome": "passed", "head": "' + os.environ["CR074_SHA"] + '", "filedAt": 1797768000000}'
+    )
+    sys.exit(0)
 if "--agent" not in argv or not argv[argv.index("--agent") + 1 :]:
     sys.stderr.write(
         "error: agent-identity-required - no agent identity was declared; "
