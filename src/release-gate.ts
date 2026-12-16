@@ -50,6 +50,7 @@ export function releaseGateRecord(raw: unknown): ReleaseGateRecord | string {
   for (const field of ["baseTag", "noMistakesRun"] as const) {
     if (raw[field] !== undefined && typeof raw[field] !== "string") return `releaseGate.${field} must be a string, or absent`;
   }
+  if (raw.head !== undefined && !isNonEmpty(raw.head)) return "releaseGate.head must be a non-empty string, or absent";
   if (typeof raw.outcome !== "string" || !OUTCOMES.includes(raw.outcome)) {
     return `releaseGate.outcome must be one of: ${OUTCOMES.join(", ")}`;
   }
@@ -79,6 +80,7 @@ export function releaseGateRecord(raw: unknown): ReleaseGateRecord | string {
     base: raw.base,
     ...(raw.baseTag !== undefined ? { baseTag: raw.baseTag as string } : {}),
     ...(raw.noMistakesRun !== undefined ? { noMistakesRun: raw.noMistakesRun as string } : {}),
+    ...(raw.head !== undefined ? { head: raw.head as string } : {}),
     outcome: raw.outcome as ReleaseGateRecord["outcome"],
     stages,
     fixes: (raw.fixes as ReleaseGateRecord["fixes"]).map(({ sha, subject }) => ({ sha, subject })),

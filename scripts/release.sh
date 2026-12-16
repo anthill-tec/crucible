@@ -118,10 +118,20 @@ Subcommands:
                     branch. Allowed only on release/* or hotfix/* branches.
                     Runs: gh workflow run release.yml --ref <branch>
 
+  gate <X.Y.Z>      Run the release gate on the release branch, through the
+                    repo's bun client: release-gate --release X.Y.Z --agent
+                    <id>, under the ceremony identity (--agent or
+                    $CRUCIBLE_AGENT, refused at preflight without one). Prints
+                    the client's answer and exits with its code. Allowed only
+                    on release/* (a hotfix runs no release gate).
+
   finish <X.Y.Z>    Run the preflight guards in this order: ceremony identity
                     (--agent or $CRUCIBLE_AGENT), release notes (CHANGELOG.md
                     at HEAD must carry a non-empty '## [X.Y.Z] - YYYY-MM-DD'
-                    section) — both refuse before anything is written — then
+                    section), and on release/* the release gate (its newest run
+                    for X.Y.Z, read through the repo client's release-gate
+                    --status, must have passed on HEAD; fix: scripts/release.sh
+                    gate X.Y.Z) — all refuse before anything is written — then
                     align package.json to X.Y.Z (committing it, so it lands on
                     the merge; real even under --dry-run, and no separate
                     set-version run is needed) and check it, then the tag
@@ -1095,6 +1105,91 @@ cmd_backfill_releases() {
     return "$EXIT_SUCCESS"
 }
 
+# The release gate's newest run for the release must have passed on HEAD
+# before a release branch is finished. The result is read through the repo's
+# own client (release-gate --status --format json, one JSON object); a client
+# that fails, answers nothing readable or cannot reach the board refuses the
+# finish too: the guard fails closed. A refusal writes nothing, under --dry-run
+# too.
+guard_release_gate() {
+    local want="$1"
+    local client fix head answer="" status=0 verdict
+    client="$(repo_root)/clients/python-crucible.py"
+    fix="run the release gate on this commit first: scripts/release.sh gate $want"
+    head="$(git rev-parse HEAD)"
+
+    if [ ! -f "$client" ]; then
+        error "cannot read the release gate for $want: the client $client is missing — $fix" "$EXIT_ERROR"
+    fi
+    answer="$(python3 "$client" release-gate --release "$want" --status --format json)" || status=$?
+
+    verdict="$(python3 - "$head" "$status" "$answer" <<'PY' 2>/dev/null
+import json
+import sys
+
+head, status, text = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    record = json.loads(text)
+except ValueError:
+    record = None
+if not isinstance(record, dict):
+    if status != "0":
+        print("refuse the client exited " + status + " with no readable answer")
+    else:
+        print("refuse the client's answer is not a JSON object")
+elif record.get("ok") is not True:
+    print("refuse the board gave no gate result: " + str(record.get("error") or "ok is not true"))
+elif record.get("outcome") == "stopped":
+    print("refuse the newest gate run stopped at " + str(record.get("stoppedAt") or "an unnamed stage"))
+elif record.get("outcome") != "passed":
+    print("refuse the newest gate run is " + str(record.get("outcome")) + ", not passed")
+elif status != "0":
+    print("refuse the client exited " + status)
+elif record.get("head") != head:
+    print("refuse the newest gate run passed on " + str(record.get("head"))[:7] + ", not on HEAD " + head[:7])
+else:
+    print("pass")
+PY
+)" || verdict=""
+
+    case "$verdict" in
+        pass) return 0 ;;
+        "refuse "*) error "release $want has no passed release gate on HEAD — ${verdict#refuse } — $fix" "$EXIT_ERROR" ;;
+        *) error "cannot read the release gate for $want — $fix" "$EXIT_ERROR" ;;
+    esac
+}
+
+# Run the release gate on the release branch through the repo's bun client,
+# under the ceremony identity. The client's answer and exit code are the
+# driver's own.
+cmd_gate() {
+    local branch
+    branch="$(current_branch)"
+    case "$branch" in
+        release/*) ;;
+        *) error "gate runs only on a release/* branch (current: $branch)" "$EXIT_USAGE" ;;
+    esac
+    if [ -z "$VERSION" ]; then
+        error "gate requires a version: release.sh gate <X.Y.Z>" "$EXIT_USAGE"
+    fi
+    if [ -z "$(ceremony_agent)" ]; then
+        error "no Crucible identity for the release gate — pass --agent <agentId> or set \$CRUCIBLE_AGENT. There is no fallback and no default." "$EXIT_ERROR"
+    fi
+
+    local agent client
+    agent="$(ceremony_agent)"
+    client="$(repo_root)/clients/bun-crucible.py"
+
+    if [ "$DRY_RUN" = true ]; then
+        echo "python3 $client release-gate --release $VERSION --agent $agent"
+        return "$EXIT_SUCCESS"
+    fi
+
+    local status=0
+    python3 "$client" release-gate --release "$VERSION" --agent "$agent" || status=$?
+    return "$status"
+}
+
 cmd_finish() {
     local branch
     branch="$(require_release_branch)"
@@ -1112,6 +1207,13 @@ cmd_finish() {
     # The notes guard runs next, still before anything is written: a release
     # whose notes are not committed and dated is refused while it costs nothing.
     guard_release_notes "$VERSION"
+
+    # The release gate is read next, before the package.json commit: a release
+    # branch is finished only on a HEAD its newest gate run passed on. A hotfix
+    # runs no release gate, so it has none to read.
+    if [ "$(branch_kind "$branch")" = "release" ]; then
+        guard_release_gate "$VERSION"
+    fi
 
     # CR-CRU-061 §S7 — align the manifest to the finish version OURSELVES, so a
     # release is ONE command. This write + commit is REAL even under --dry-run:
@@ -1298,6 +1400,9 @@ case "$SUBCOMMAND" in
         ;;
     finish)
         cmd_finish
+        ;;
+    gate)
+        cmd_gate
         ;;
     check)
         cmd_check

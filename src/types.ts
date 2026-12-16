@@ -608,6 +608,8 @@ export interface ReleaseGateRecord {
   base: string;
   baseTag?: string;
   noMistakesRun?: string;
+  /** The commit the gate ran on, when the client names it. */
+  head?: string;
   outcome: "running" | "passed" | "stopped";
   stages: ReleaseGateStage[];
   fixes: { sha: string; subject: string }[];

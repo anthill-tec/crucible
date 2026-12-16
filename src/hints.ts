@@ -435,7 +435,7 @@ export const milestoneHints = {
   releaseGateShape: (): string[] => [
     "nothing was recorded: a release-gate milestone is refused whole when its releaseGate is ill-formed",
     "POST /api/v2/milestones {projectKey, agentId, type: \"release-gate\", label: <a proposed or shipped release>, releaseGate}",
-    "releaseGate: {gateRun: a non-empty string, base: a non-empty string, baseTag?: a string, noMistakesRun?: a string, outcome: \"running\"|\"passed\"|\"stopped\", stages, fixes, stopped}",
+    "releaseGate: {gateRun: a non-empty string, base: a non-empty string, baseTag?: a string, noMistakesRun?: a string, head?: a non-empty string (the commit the gate ran on), outcome: \"running\"|\"passed\"|\"stopped\", stages, fixes, stopped}",
     "stages: the stages reached, in order, each {stage, status, durationMs?, detail?} — stage one of intent, rebase, review, test, document, lint, release-checks, verification, in that order with no repeat (push, pr and ci are never stages); status \"passed\"|\"failed\"|\"skipped\"|\"running\"; durationMs a non-negative integer; detail a string",
     "fixes: a list of {sha, subject}, both non-empty strings; stopped: a list of {id, step, severity, file, description}, all strings, file may be empty",
   ],
