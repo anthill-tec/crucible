@@ -173,6 +173,13 @@ Releases before 0.3.0 are described only on GitHub Releases.
   module down with the fleet. The core drops from 9,399 to 8,631 lines. No client's behaviour, output or envelope
   changes.
 
+- **A run refused for carrying no cycle is documented** (CR-CRU-306). Since 0.4.0 a run whose agent is bound to no
+  cycle, with no `--cycle` and no `--release`, is refused (`unattributed-run-refused`) while the project has an
+  active cycle, and a board that does not answer lets it go ahead. Every client's `--cycle` help on the verbs that
+  file a run now says so, and the RUNBOOK's
+  [Agent liveness and cycle bindings](docs/RUNBOOK.md#agent-liveness-and-cycle-bindings) names the three ways
+  through. The refusal itself is unchanged.
+
 ### Fixed
 
 - **A provenance repair that matches no recorded release is refused** (CR-CRU-314). `milestone --type release

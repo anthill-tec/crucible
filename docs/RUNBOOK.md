@@ -668,6 +668,19 @@ keeps its bindings until its plan is closed or aborted. So an orchestrator that
 the pre-merge gate bound to a cycle can close its own CR without unregistering
 and registering again.
 
+**A run that carries no cycle is refused while one is active.** Before its
+runner starts, every client run with `--agent` asks the board for the agent's
+binding. If the board answers that the agent is bound to no cycle (or does not
+hold it), the run gives no `--cycle` and no `--release`, and the project has an
+active cycle, the run is refused: `ok:false`, `error: unattributed-run-refused`,
+a non-zero exit, nothing run and nothing filed, and `help[]` naming `--cycle`
+with the active cycle's id. There are three ways through: run as an agent
+registered bound to the cycle (`register --cycle <id>`), give `--cycle <id>`,
+or give `--release <label>` for a release's verification run (a verb that
+files a result, such as `check`, takes no `--release`). A board that does not
+answer lets the run go ahead; with no active cycle the run goes ahead too,
+warning `no-cycle` when the board holds the agent unbound.
+
 ## Filing a plan: one open CR per lane
 
 A plan is filed with `plan-file` (`POST /api/v2/projects/<key>/plans`). **One lane
