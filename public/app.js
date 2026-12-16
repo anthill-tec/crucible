@@ -7881,7 +7881,7 @@
         ),
         div(
           { "data-testid": "history-release-gate-base", class: "app-card-meta" },
-          `base ${newest.base.slice(0, 7)}`,
+          `base ${newest.base}`,
           typeof newest.baseTag === "string" ? ` (${newest.baseTag})` : "",
         ),
         capped(newest.fixes ?? [], "history-release-gate-fix", "history-release-gate-fixes-more", (f) =>

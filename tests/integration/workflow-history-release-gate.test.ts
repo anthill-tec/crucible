@@ -101,7 +101,7 @@ const REVIEW_FINDING: FindingWire = {
 function gateRun(overrides: Partial<GateRunWire> = {}): GateRunWire {
   return {
     gateRun: "gr-newest",
-    base: "a1b2c3d4e5f60718",
+    base: "master",
     baseTag: "v0.5.0",
     noMistakesRun: "nm-41",
     outcome: "passed",
@@ -275,12 +275,17 @@ describe("History release gate — the newest run in full", () => {
     expect(precedes(fix, finding)).toBe(true);
   });
 
-  test("the base names the commit it measured against and its tag", async () => {
-    await mountHistory("hrg-base", [releaseRow({}, [gateRun({ base: "a1b2c3d4e5f60718", baseTag: "v0.5.0" })])]);
+  test("the base names the branch it measured against whole, then its tag", async () => {
+    await mountHistory("hrg-base", [releaseRow({}, [gateRun({ base: "production", baseTag: "v0.5.0" })])]);
 
-    const base = textOf(one(gateOf(LABEL), "history-release-gate-base"));
-    expect(base).toContain("a1b2c3d");
-    expect(base).toContain("v0.5.0");
+    expect(textOf(one(gateOf(LABEL), "history-release-gate-base"))).toBe("base production (v0.5.0)");
+  });
+
+  test("a base with no tag names its branch alone", async () => {
+    const { baseTag: _untagged, ...untagged } = gateRun({ base: "master" });
+    await mountHistory("hrg-base-untagged", [releaseRow({}, [untagged])]);
+
+    expect(textOf(one(gateOf(LABEL), "history-release-gate-base"))).toBe("base master");
   });
 
   test("a fix shows its commit and its subject", async () => {
