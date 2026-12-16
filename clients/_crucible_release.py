@@ -31,7 +31,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import typing
+import uuid
 
 #: The core this module is bound to: a live view of `_crucible_axi.py`'s
 #: namespace, set by the core's loader once this module has run. Every core
@@ -545,7 +547,10 @@ def add_release_gate_verb(sub, func, *, parents=(), add_args=()):
             "passed, otherwise ok: false and exit 1, with an error naming the "
             "stage that stopped and a help saying a stopping finding the user "
             "rules on becomes a release-fix CR on the release branch, and "
-            "that release-gate is re-run once it lands. Refused before anything runs (ok: "
+            "that release-gate is re-run once it lands. The gate files its "
+            "record on the board as it goes, as `release-gate` milestones "
+            "under the release; a filing that fails is a warning only. "
+            "Refused before anything runs (ok: "
             "false, exit 1) when not on the release branch; when origin's "
             "production branch tip does not carry the project's newest "
             "release tag; when no-mistakes is missing or older than 1.106.1 "
@@ -875,29 +880,33 @@ def _start_or_reattach(no_mistakes_path, project_dir, base, intent):
                           "--intent-file", intent_file)
 
 
-def drive_gate(no_mistakes_path, project_dir, base, intent):
+def drive_gate(no_mistakes_path, project_dir, base, intent, on_answer=None):
     """Drive the gate's run until it ends, never aborting it.
 
     At every parked gate the doc findings are fixed and the others ignored;
     with only non-doc findings left the gate is approved. Every non-doc
     finding is recorded once, with its step. Answers `(answer, stopped,
     error)`: the run's last answer, the stopping records, and what went wrong
-    (None when the run ended)."""
+    (None when the run ended). `on_answer`, when given, is called with each
+    answer of `axi run` and `axi respond` and the stopping records so far."""
     code, answer, said = _start_or_reattach(no_mistakes_path, project_dir, base, intent)
     stopped, seen = [], set()
     if answer is None:
         return {}, stopped, said
     for _round in range(RELEASE_GATE_MAX_ROUNDS):
         error = _answer_error(answer, code, said)
+        gate = answer.get("gate")
+        findings = _gate_findings(gate) if isinstance(gate, dict) else []
+        if error is None and isinstance(gate, dict):
+            stopped += stopping_findings(gate.get("step"), findings, seen)
+        if on_answer is not None:
+            on_answer(answer, stopped)
         if error is not None:
             return answer, stopped, error
-        gate = answer.get("gate")
         if not isinstance(gate, dict):
             if answer.get("outcome") is None:
                 return answer, stopped, f"no-mistakes gave neither a gate nor an outcome: {said}"
             return answer, stopped, None
-        findings = _gate_findings(gate)
-        stopped += stopping_findings(gate.get("step"), findings, seen)
         code, answer, said = _gate_call(
             no_mistakes_path, project_dir, "axi", "respond",
             *gate_answer(findings), "--wait", RELEASE_GATE_WAIT)
@@ -1097,20 +1106,113 @@ def _gate_stop_help(label):
         f"once it lands, {RELEASE_GATE_VERB} --release {label} --agent <agentId>"]
 
 
-def release_stages(project_dir, label, agent_id, client_main):
+def _timed(stage, *args):
+    """Run one of the gate's own stages: its entry, and how long it took in
+    whole milliseconds."""
+    start = time.monotonic()
+    entry = stage(*args)
+    return entry, max(0, round((time.monotonic() - start) * 1000))
+
+
+def stage_record(entry, duration_ms=None):
+    """(PURE) A stage entry of the envelope as the gate's record lists it."""
+    record = {"stage": entry["step"], "status": entry["status"]}
+    if duration_ms is not None:
+        record["durationMs"] = duration_ms
+    if entry.get("detail"):
+        record["detail"] = entry["detail"]
+    return record
+
+
+def release_stages(project_dir, label, agent_id, client_main, report=None):
     """Stages 7 and 8, run in order once no-mistakes' run passed and its
-    fixes are home. Answers `(entries, error, help)`: the entry of each stage
-    that ran, and, when one failed, the stop naming it. Neither stage
-    commits or pushes."""
-    entries = [release_checks_stage(project_dir, label)]
-    if entries[-1]["status"] == STAGE_PASSED:
-        entries.append(verification_stage(client_main, project_dir, label, agent_id))
+    fixes are home. Answers `(entries, error, help, record)`: the entry of
+    each stage that ran, and, when one failed, the stop naming it, and the
+    stages as the gate's record lists them, each timed. `report`, when
+    given, is told the record's stages after stage 7 and as stage 8 starts.
+    Neither stage commits or pushes."""
+    checks, took = _timed(release_checks_stage, project_dir, label)
+    entries, record = [checks], [stage_record(checks, took)]
+    if report is not None:
+        report(record)
+    if checks["status"] == STAGE_PASSED:
+        if report is not None:
+            report([*record, {"stage": VERIFICATION_STEP, "status": STAGE_RUNNING}])
+        verified, took = _timed(verification_stage, client_main, project_dir,
+                                label, agent_id)
+        entries.append(verified)
+        record.append(stage_record(verified, took))
     last = entries[-1]
     if last["status"] == STAGE_PASSED:
-        return entries, None, None
+        return entries, None, None, record
     error = f"the gate stopped at its {last['step']} stage: {last['detail']}"
     return entries, error, [f"{last['step']}: {last['detail']}",
-                            *_gate_stop_help(label)]
+                            *_gate_stop_help(label)], record
+
+
+#: The milestone type the gate files its record under, and the outcomes the
+#: record ends with.
+RELEASE_GATE_MILESTONE = "release-gate"
+RECORD_STOPPED = "stopped"
+STAGE_RUNNING = "running"
+RELEASE_GATE_NOT_FILED_CODE = "release-gate-not-filed"
+
+#: No-mistakes' steps the record lists (push, pr and ci never), and how a
+#: step's status reads there; a step still pending is not listed, and any
+#: other status is a step in progress.
+_RECORD_STEPS = ("intent", "rebase", "review", "test", "document", "lint")
+_RECORD_STEP_STATUS = {"completed": STAGE_PASSED, "skipped": "skipped",
+                       "failed": STAGE_FAILED}
+_STEP_NOT_REACHED = "pending"
+
+
+def pipeline_record(run):
+    """(PURE) No-mistakes' stages a run reached, in order, as the record
+    lists them, each keeping the run's `duration_ms` as `durationMs`."""
+    stages = []
+    for step in run.get("steps") or []:
+        if (not isinstance(step, dict) or step.get("step") not in _RECORD_STEPS
+                or step.get("status") == _STEP_NOT_REACHED):
+            continue
+        entry = {"stage": step["step"],
+                 "status": _RECORD_STEP_STATUS.get(str(step.get("status")), STAGE_RUNNING)}
+        took = step.get("duration_ms")
+        if isinstance(took, int) and not isinstance(took, bool) and took >= 0:
+            entry["durationMs"] = took
+        stages.append(entry)
+    return stages
+
+
+def gate_record(gate_run, base, tag, answer, stopped, fixes, own, outcome):
+    """(PURE) One full snapshot of a gate run: its base, the no-mistakes run
+    and the stages it reached, then the gate's `own` stages, its fixes, its
+    stopping findings and its `outcome`."""
+    run = answer.get("run") if isinstance(answer.get("run"), dict) else {}
+    record = {"gateRun": gate_run, "base": base}
+    if tag:
+        record["baseTag"] = tag
+    if isinstance(run.get("id"), str) and run["id"]:
+        record["noMistakesRun"] = run["id"]
+    record.update(outcome=outcome, stages=[*pipeline_record(run), *own],
+                  fixes=list(fixes), stopped=list(stopped))
+    return record
+
+
+def file_gate_record(ops, project_dir, agent_id, label, record, warnings):
+    """File one snapshot as a `release-gate` milestone under the release. A
+    filing the board refuses or cannot be reached for adds a warning to
+    `warnings` (once per reason); the gate goes on."""
+    resp = _core.post_milestone(ops.project_key(project_dir), agent_id,
+                                RELEASE_GATE_MILESTONE, ops.post, label=label,
+                                extra={"releaseGate": record})
+    if resp.get("ok"):
+        return
+    why = _core._board_error_sentence(str(resp.get("error") or "the board did not answer"))
+    warning = {"code": RELEASE_GATE_NOT_FILED_CODE,
+               "detail": (f"the {RELEASE_GATE_MILESTONE} record of {label} was not "
+                          f"filed on the board, and the gate went on ({why})")}
+    if warning not in warnings:
+        warnings.append(warning)
 
 
 def gate_fields(answer, stopped, error, fixes, label):
@@ -1190,20 +1292,32 @@ def cmd_release_gate(args, project_dir, ops, *, client_main=None):
     intent = build_gate_intent(label, base, tag, cr_lines,
                                changelog_section(project_dir, label))
     since = _gate_git(project_dir, "rev-parse", "HEAD")
-    answer, stopped, error = drive_gate(no_mistakes_path, project_dir, base, intent)
+    gate_run, warnings = uuid.uuid4().hex, []
+
+    def file(answer, stopped, fixes, own, outcome=STAGE_RUNNING):
+        file_gate_record(ops, project_dir, agent_id, label,
+                         gate_record(gate_run, base, tag, answer, stopped, fixes,
+                                     own, outcome), warnings)
+
+    answer, stopped, error = drive_gate(
+        no_mistakes_path, project_dir, base, intent,
+        on_answer=lambda reply, so_far: file(reply, so_far, [], []))
     fixes, home_error = bring_fixes_home(no_mistakes_path, project_dir, since)
     fields = {"release": label, "branch": branch, "base": base, "baseTag": tag,
               **gate_fields(answer, stopped, error or home_error, fixes, label)}
+    own = []
     if "error" not in fields:
-        entries, stage_error, stage_help = release_stages(
-            project_dir, label, agent_id, client_main)
+        entries, stage_error, stage_help, own = release_stages(
+            project_dir, label, agent_id, client_main,
+            report=lambda stages: file(answer, stopped, fixes, stages))
         fields["steps"] = [*fields["steps"], *entries]
         if stage_error is not None:
             fields["error"], fields["help"] = stage_error, stage_help
     outcome = fields["outcome"]
     ok = "error" not in fields
+    file(answer, stopped, fixes, own, RELEASE_GATE_PASSED if ok else RECORD_STOPPED)
     emit(RELEASE_GATE_VERB, ok, fields,
-         ops.context(project_dir, agent_id=agent_id), [],
+         ops.context(project_dir, agent_id=agent_id), warnings,
          f"{RELEASE_GATE_VERB}: ok={ok} release={label} base={base} "
          f"outcome={outcome} stopped={len(stopped)} fixes={len(fixes)}")
     return 0 if ok else 1

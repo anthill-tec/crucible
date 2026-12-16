@@ -603,6 +603,12 @@ both `release-checks` and `verification` passed. Otherwise `ok: false` and exit 
 with an `error` naming the stopping findings, the outcome, or the stage that
 stopped, and a `help`.
 
+**The record on the board.** The gate files its record as it goes: a
+`release-gate` milestone under the release, after each no-mistakes answer,
+after `release-checks`, as `verification` starts, and at the end. A filing the
+board refuses or cannot be reached for is a warning in `warnings` only; the
+gate goes on and its outcome is unchanged.
+
 **After a stop.** A stopping finding is the user's to rule on. A defect they
 rule on becomes a release-fix CR on the release branch. Once it lands, run
 `release-gate` again. A second run resumes:
