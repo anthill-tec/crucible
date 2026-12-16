@@ -11,6 +11,8 @@ import type { CompileReport } from "./codecs/compile.ts";
 import { resolveLimit } from "./limits.ts";
 import { burndown, forecast, planChanges, seededRandom, velocity } from "./analytics.ts";
 import { IN_FLIGHT, resolveNext } from "./next.ts";
+import { releaseGateRecord, releaseGateRuns } from "./release-gate.ts";
+import type { ReleaseGateRun } from "./release-gate.ts";
 import {
   authHints,
   hints,
@@ -177,6 +179,8 @@ interface V2Body {
   scopeSelection?: unknown;
   wouldScope?: unknown;
   acceptedFailingGateReason?: unknown;
+  // A `release-gate` milestone's snapshot of its gate run.
+  releaseGate?: unknown;
   // CR-CRU-008 §S4 — silent unregister + guarded run deletion
   silent?: unknown;
   userApproved?: unknown;
@@ -2829,12 +2833,24 @@ async function handleMilestones(store: Store, req: Request): Promise<Response> {
   const scoped = gateScopeAndSuites(body);
   if (typeof scoped === "string") return fail(400, scoped, { help: milestoneHints.gateShape() });
   const gate = gateMilestoneFields(body, scoped);
+  // A release gate's snapshot is refused whole when any field is ill-formed,
+  // and filed only under a release the board holds, proposed or shipped.
+  const releaseGate = body.type === "release-gate" ? releaseGateRecord(body.releaseGate) : undefined;
+  if (typeof releaseGate === "string") return fail(400, releaseGate, { help: milestoneHints.releaseGateShape() });
+  if (releaseGate !== undefined) {
+    const label = typeof body.label === "string" ? body.label : "";
+    const held = [...store.listReleases(pk.key), ...store.listReleaseProposals(pk.key)];
+    if (!held.some((record) => record.label === label)) {
+      return fail(404, `no release ${label} in project ${pk.key}`, { help: milestoneHints.releaseGateLabel(label) });
+    }
+  }
   const acceptedFailingGateReason = nonEmptyString(body.acceptedFailingGateReason);
   let written: ReturnType<Store["recordMilestoneEvent"]>;
   try {
     written = store.recordMilestoneEvent(pk.key, agentId, body.type, {
       ...(gate !== undefined ? { gate } : {}),
       ...(acceptedFailingGateReason !== undefined ? { acceptedFailingGateReason } : {}),
+      ...(releaseGate !== undefined ? { releaseGate } : {}),
       ...(typeof body.label === "string" ? { label: body.label } : {}),
       ...(typeof body.commit === "string" ? { commit: body.commit } : {}),
       ...(releasedAt !== undefined ? { releasedAt } : {}),
@@ -3692,6 +3708,8 @@ interface HistoryGateRun {
 interface HistoryWorkflow {
   label: string;
   gateRuns: HistoryGateRun[];
+  /** The release gate's runs, newest first, each as its newest snapshot; absent when none was filed. */
+  releaseGate?: ReleaseGateRun[];
   verificationRuns: number;
   packages?: PackageRef[];
 }
@@ -3855,6 +3873,7 @@ function projectHistory(store: Store, key: string): HistoryRelease[] {
   );
 
   const gateRuns = historyGateRuns(store, key, labels, waveOfCr);
+  const releaseGates = releaseGateRuns(store.listMilestonesByType(key, "release-gate"));
   const verification = store.countRunsByRelease(key);
 
   const past = [...labels.values()].filter(
@@ -3863,7 +3882,7 @@ function projectHistory(store: Store, key: string): HistoryRelease[] {
 
   return past
     .sort((a, b) => compareVersionLabels(b.label, a.label))
-    .map((entry) => historyRow(entry, waveOfCr, completed, gateRuns, verification));
+    .map((entry) => historyRow(entry, waveOfCr, completed, gateRuns, verification, releaseGates));
 }
 
 /**
@@ -3920,6 +3939,7 @@ function historyRow(
   completed: Set<string>,
   gateRuns: Map<string, HistoryGateRun[]>,
   verification: Map<string, number>,
+  releaseGates: Map<string, ReleaseGateRun[]>,
 ): HistoryRelease {
   const crs = entry.crs;
   const isDone = (cr: string): boolean => (entry.completed ?? completed).has(cr);
@@ -3959,6 +3979,7 @@ function historyRow(
       {
         label: entry.label,
         gateRuns: runs,
+        ...(releaseGates.has(entry.label) ? { releaseGate: releaseGates.get(entry.label) } : {}),
         verificationRuns: verification.get(entry.label) ?? 0,
         ...(record?.packages !== undefined ? { packages: record.packages } : {}),
       },
