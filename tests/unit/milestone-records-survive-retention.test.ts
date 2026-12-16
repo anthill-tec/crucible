@@ -354,17 +354,37 @@ describe("CR-CRU-129 §S1 — structural records survive a retention sweep that 
       const cap = await configureCap(key, FIXTURE_CAP_SMALL);
 
       const types = await milestoneVocabulary(key);
+      // Proposed before the sweep so a `release-gate` record has a release the
+      // board holds to be filed under; the proposal is itself a record checked below.
+      await propose(key, "9.11.0");
+      const labels: Record<string, string> = { release: "9.9.0", "release-gate": "9.11.0" };
       const recorded = new Map<string, AnyBody>();
       for (const type of types) {
         const id = await milestone(key, {
           type,
-          label: type === "release" ? "9.9.0" : `${type} fixture`,
+          label: labels[type] ?? `${type} fixture`,
           commit: `commit-for-${type}`,
           ...(type === "release" ? { crs: [`CR-FIXTURE-LEN${type.length}`] } : {}),
+          ...(type === "release-gate"
+            ? {
+                releaseGate: {
+                  gateRun: "gr-retention-fixture",
+                  base: "c0ffee12",
+                  outcome: "stopped",
+                  stages: [
+                    { stage: "intent", status: "passed", durationMs: 4200 },
+                    { stage: "review", status: "failed", durationMs: 224_000, detail: "1 finding needs the user" },
+                  ],
+                  fixes: [{ sha: "a1b2c3d4", subject: "docs: correct the install line" }],
+                  stopped: [
+                    { id: "F-1", step: "review", severity: "error", file: "src/release.ts", description: "the tag precedes the bump" },
+                  ],
+                },
+              }
+            : {}),
         });
         recorded.set(type, await eventById(id));
       }
-      await propose(key, "9.11.0");
       const proposalBefore = (await get(`/api/v2/projects/${key}/release-proposals`)).body;
       expect((proposalBefore.proposals as AnyBody[]).length).toBe(1);
 

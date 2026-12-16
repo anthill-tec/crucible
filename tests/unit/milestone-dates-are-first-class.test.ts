@@ -184,7 +184,41 @@ describe("a milestone carries its dates — every type, both dates, column and p
   function labelFor(type: string, index: number): string {
     if (type === "cr-merged") return `CR-SHIPPED-${String(index)}`;
     if (type === "release") return `9.${String(index)}.0`;
+    if (type === "release-gate") return `8.${String(index)}.0`;
     return `${type}-goal-${String(index)}`;
+  }
+
+  /** Propose `label` through the board's own route, so a `release-gate` record has a release to file under. */
+  async function proposeRelease(key: string, label: string): Promise<void> {
+    const proposed = await post(`/api/v2/projects/${key}/release-proposals`, {
+      agentId: ORCH,
+      label,
+      targetAt: TARGET_AT,
+    });
+    expect(proposed.status).toBe(200);
+  }
+
+  /**
+   * What a type needs beyond `type`, `label` and the two dates. A `release-gate`
+   * record is filed under a release the board holds and carries a well-formed
+   * `releaseGate` object, so its label is proposed first and the object is sent.
+   */
+  async function typeSpecificFields(key: string, type: string, label: string): Promise<Record<string, unknown>> {
+    if (type !== "release-gate") return {};
+    await proposeRelease(key, label);
+    return {
+      releaseGate: {
+        gateRun: "gr-dates-fixture",
+        base: "c0ffee12",
+        outcome: "running",
+        stages: [
+          { stage: "intent", status: "passed", durationMs: 3900 },
+          { stage: "rebase", status: "running" },
+        ],
+        fixes: [],
+        stopped: [],
+      },
+    };
   }
 
   async function postMilestone(key: string, body: Record<string, unknown>): Promise<string> {
@@ -251,11 +285,13 @@ describe("a milestone carries its dates — every type, both dates, column and p
         const targetAt = TARGET_AT + index * DAY;
         const deliveredAt = DELIVERED_AT + index * DAY;
         expected[type] = { targetAt, deliveredAt };
+        const label = labelFor(type, index);
         const id = await postMilestone(key, {
           type,
-          label: labelFor(type, index),
+          label,
           targetAt,
           deliveredAt,
+          ...(await typeSpecificFields(key, type, label)),
         });
         const row = await recordById(key, type, id);
         observed[type] = { targetAt: row.targetAt, deliveredAt: row.deliveredAt };
