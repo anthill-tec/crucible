@@ -1,6 +1,6 @@
 # CR-CRU-306 — a run refused for carrying no cycle is documented
 
-**Status:** FILED 2026-12-11 · on the user's ruling (2026-12-11, wave 11 of 1.0.0), and asked for by Model B
+**Status:** COMPLETED 2026-12-16 · filed 2026-12-11 · on the user's ruling (2026-12-11, wave 11 of 1.0.0), and asked for by Model B
 (Sandesh #1850) · updated at the gap analysis (2026-12-16): AC1 is reviewed, not tested (user ruling)
 **Type:** patch
 **Priority:** normal
@@ -51,3 +51,16 @@ built on Crucible meet the refusal unwarned. Model B's scope-probe skill had to 
 ## Estimated size
 
 2 points.
+
+## Close-out (2026-12-16)
+
+Plan 328.
+
+- **Gap analysis:** `FILING_CYCLE_HELP` half-stated the rule and `GATE_CYCLE_HELP` not at all; the RUNBOOK did not
+  state it. The user ruled AC1 reviewed, not tested.
+- **Cycle 1237 (no RED: docs only):** `843142ad`, one shared sentence on both `--cycle` help texts (the filing verbs,
+  which take no `--release`, name `--cycle` only), a RUNBOOK paragraph and a CHANGELOG bullet. The refusal test
+  passed 55/55.
+- **Cycle 1238, VERIFY:** APPROVE, two RUNBOOK notes, both picked by the user.
+- **Cycle 1239, FIX:** `df469cbd`, a run given `--cycle` or `context.cycleId` never asks the board, and
+  `context.cycleId` is named as a way through.

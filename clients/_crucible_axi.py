@@ -1451,6 +1451,16 @@ class GatedRunIdentity:
         return self.created_here
 
 
+# CR-CRU-306 — the unattributed-run refusal (`preflight_cycle_warnings`),
+# stated once and appended to both `--cycle` help texts below. A filing verb
+# takes no `--release`, so its text names `--cycle` alone.
+def _unattributed_run_help(ways):
+    """The refusal rule as a `--cycle` help sentence naming `ways` through."""
+    return (" While the project has an active cycle, a run whose agent is "
+            "bound to no cycle is refused (unattributed-run-refused) unless "
+            f"it gives {ways}; a board that does not answer lets the run go "
+            "ahead.")
+
 # CR-CRU-056 — the ONE `--cycle` help text for the GATED verbs, so all five
 # clients document the flag identically. Same flag name and semantics as
 # `register --cycle`; the difference is only WHEN it applies.
@@ -1459,14 +1469,15 @@ GATE_CYCLE_HELP = (
     "register separately (an ACTIVE cycle of an OPEN plan; the SERVER "
     "validates it — nothing is resolved client-side). Same semantics as "
     "`register --cycle`. An agent that ALREADY registered bound needs no "
-    "--cycle here: the gated run leaves its registration and binding intact.")
+    "--cycle here: the gated run leaves its registration and binding intact."
+    + _unattributed_run_help("--cycle or --release"))
 
 # `--cycle` on a verb that files a result without a gated identity: the
 # result itself carries the cycle, and the agent's registration is untouched.
 FILING_CYCLE_HELP = (
     "Cycle id to file this result under (an ACTIVE cycle of an OPEN plan; the "
-    "SERVER validates it). Required while the project has an active cycle and "
-    "this agent is bound to none; an agent registered bound needs no --cycle.")
+    "SERVER validates it). An agent registered bound needs no --cycle."
+    + _unattributed_run_help("--cycle"))
 
 # The ONE `--release` help text for the GATE verbs, so all five clients
 # document the flag identically. OPTIONAL, because a gate on a feature branch
