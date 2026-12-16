@@ -750,6 +750,18 @@
       body !== null && typeof body === "object" && body.release === release &&
       typeof body.status === "string";
 
+    // The newest release-gate snapshot filed under `release`, by its
+    // timestamp; null when the read holds none for it.
+    const newestReleaseGate = (body, release) => {
+      const rows = Array.isArray(body?.milestones) ? body.milestones : [];
+      let newest = null;
+      for (const row of rows) {
+        if (row?.label !== release || row.releaseGate === null || typeof row.releaseGate !== "object") continue;
+        if (newest === null || (row.timestamp ?? 0) > (newest.timestamp ?? 0)) newest = row;
+      }
+      return newest === null ? null : newest.releaseGate;
+    };
+
     async function refetchAnalytics() {
       if (state.route.page !== "workspace") {
         velocityData.val = null;
@@ -799,9 +811,19 @@
       } catch {
         // Keep the last-known count of the SAME release while unreachable.
       }
+      // The release's gate: the newest release-gate snapshot filed under it.
+      let gate = same ? held.gate : null;
+      try {
+        const body = await getJson(
+          `/api/v2/projects/${encodeURIComponent(projectKey)}/milestones?type=release-gate`,
+        );
+        gate = newestReleaseGate(body, release);
+      } catch {
+        // Keep the last-known gate of the SAME release while unreachable.
+      }
       if (state.route.projectKey !== projectKey || focusedReleaseLabel() !== release) return;
       setIfChanged(velocityData, velocity);
-      setIfChanged(releaseAnalytics, { projectKey, release, burndown, forecast, verifiedRuns });
+      setIfChanged(releaseAnalytics, { projectKey, release, burndown, forecast, verifiedRuns, gate });
     }
 
     // SSE client with watchdog (§S5): data frames (hello/changes) prove
@@ -5662,6 +5684,12 @@
         // The one-line phone band has no room for it: there it rides the
         // analytics pane the band's tap opens.
         isPhoneBand() ? null : VerifiedRunsChip(),
+        held.gate !== null && held.gate !== undefined
+          ? span(
+              { "data-testid": "roadmap-release-gate-chip", class: "app-chip app-roadmap-progress-chip" },
+              L.releaseGateChipText(held.gate),
+            )
+          : null,
         unpointed.length === 0
           ? null
           : span(
@@ -7754,7 +7782,9 @@
         const waves = release.waves.map((w) => w.wave).filter((w) => w !== "");
         if (waves.length > 0) parts.push(`${waves.length === 1 ? "wave" : "waves"} ${waves.join(", ")}`);
       }
-      const gated = (release.workflows ?? []).some((wf) => (wf.gateRuns ?? []).length > 0);
+      const gated = (release.workflows ?? []).some(
+        (wf) => (wf.gateRuns ?? []).length > 0 || (wf.releaseGate ?? []).length > 0,
+      );
       if (!gated && (release.state === "shipped" || release.state === "ship not recorded")) {
         parts.push("no gate recorded");
       }
@@ -7783,7 +7813,11 @@
       // "Nothing filed" is read from the workflows alone: no gate runs, no
       // verification runs, no packages.
       const filed = workflows.some(
-        (wf) => (wf.gateRuns ?? []).length > 0 || (wf.verificationRuns ?? 0) > 0 || wf.packages !== undefined,
+        (wf) =>
+          (wf.gateRuns ?? []).length > 0 ||
+          (wf.releaseGate ?? []).length > 0 ||
+          (wf.verificationRuns ?? 0) > 0 ||
+          wf.packages !== undefined,
       );
       const started = release.state === "shipped" || release.state === "ship not recorded" || filed;
       // A release whose branch is cut but with nothing filed yet reads as
@@ -7803,6 +7837,7 @@
               ...workflows.map((wf) =>
                 div(
                   { class: "app-history-workflow-body" },
+                  (wf.releaseGate ?? []).length > 0 ? HistoryReleaseGate(wf.releaseGate) : null,
                   (wf.gateRuns ?? []).map(HistoryGateRun),
                   HistoryVerificationLine(wf),
                   wf.packages !== undefined ? HistoryPackages(wf.packages) : null,
@@ -7813,6 +7848,58 @@
               { "data-testid": "history-workflow-not-started", class: "app-card-meta" },
               "release workflow · not started — it runs after the last wave: gate · verification · ship",
             ),
+      );
+    };
+
+    // The release's gate, its runs newest first: the newest in full (its
+    // stages in order, then the base, the fixes and the findings that stopped
+    // it, each list capped), then each earlier run as one line.
+    const RELEASE_GATE_CAP = 5;
+    const HistoryReleaseGate = (runs) => {
+      const [newest, ...earlier] = runs;
+      const capped = (items, testid, moreTestid, render) => [
+        ...items.slice(0, RELEASE_GATE_CAP).map((item) => div({ "data-testid": testid, class: "app-card-meta" }, render(item))),
+        items.length > RELEASE_GATE_CAP
+          ? div({ "data-testid": moreTestid, class: "app-card-meta" }, `and ${items.length - RELEASE_GATE_CAP} more`)
+          : null,
+      ];
+      return div(
+        { "data-testid": "history-release-gate", "data-outcome": newest.outcome, class: "app-history-gate-run" },
+        div({ "data-testid": "history-release-gate-outcome" }, `🛡 release gate ${newest.outcome}`),
+        (newest.stages ?? []).map((s) =>
+          div(
+            {
+              "data-testid": "history-release-gate-stage",
+              "data-stage": s.stage,
+              "data-status": s.status,
+              class: "app-card-meta",
+            },
+            `${s.stage} · ${s.status}`,
+            typeof s.durationMs === "number" ? ` · ${fmtDuration(s.durationMs)}` : "",
+            typeof s.detail === "string" && s.detail !== "" ? ` · ${s.detail}` : "",
+          ),
+        ),
+        div(
+          { "data-testid": "history-release-gate-base", class: "app-card-meta" },
+          `base ${newest.base.slice(0, 7)}`,
+          typeof newest.baseTag === "string" ? ` (${newest.baseTag})` : "",
+        ),
+        capped(newest.fixes ?? [], "history-release-gate-fix", "history-release-gate-fixes-more", (f) =>
+          `fix ${f.sha.slice(0, 7)} ${f.subject}`,
+        ),
+        capped(newest.stopped ?? [], "history-release-gate-finding", "history-release-gate-findings-more", (f) =>
+          `${f.step} · ${f.severity}${f.file !== "" ? ` · ${f.file}` : ""} · ${f.description}`,
+        ),
+        earlier.map((run) => {
+          const stage = run.outcome === "stopped" ? L.releaseGateStopStage(run) : undefined;
+          const day = typeof run.filedAt === "number" ? shortDay(run.filedAt) : "";
+          return div(
+            { "data-testid": "history-release-gate-earlier", "data-outcome": run.outcome, class: "app-card-meta" },
+            [`earlier run ${run.outcome}`, stage !== undefined ? `stopped at ${stage}` : null, day !== "" ? day : null]
+              .filter((part) => part !== null)
+              .join(" · "),
+          );
+        }),
       );
     };
 

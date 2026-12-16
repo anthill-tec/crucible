@@ -1239,6 +1239,33 @@ export function gateDecisionSummaryText(summary) {
 }
 
 /**
+ * The stage that stopped a release-gate run: its first `failed` stage, else
+ * the `step` of its first stopping finding (a gate that records a finding and
+ * lets the run go on has every stage it reached passed). undefined when
+ * neither names one.
+ */
+export function releaseGateStopStage(run) {
+  const failed = (run?.stages ?? []).find((s) => s.status === "failed");
+  if (failed !== undefined) return failed.stage;
+  return (run?.stopped ?? [])[0]?.step;
+}
+
+/**
+ * A release-gate run in one line: `gate: passed`, `gate: stopped at <stage>`
+ * or `gate: <stage> running`, the stage being the one whose status is
+ * `running`.
+ */
+export function releaseGateChipText(run) {
+  if (run.outcome === "passed") return "gate: passed";
+  if (run.outcome === "stopped") {
+    const stage = releaseGateStopStage(run);
+    return stage === undefined ? "gate: stopped" : `gate: stopped at ${stage}`;
+  }
+  const running = (run.stages ?? []).find((s) => s.status === "running");
+  return running === undefined ? "gate: running" : `gate: ${running.stage} running`;
+}
+
+/**
  * The gate a History wave row summarises: the wave's LATEST sealed gate, the
  * same "latest wins" rule the Workflow gate widget (`boundaryGate`) applies —
  * a gate marked `gate.inFlight === true` is never a candidate. null when the
@@ -2110,6 +2137,8 @@ if (typeof window !== "undefined") {
     foldRepeatedRuns,
     workflowLens,
     gateDecisionSummaryText,
+    releaseGateStopStage,
+    releaseGateChipText,
     waveLatestSealedGate,
     drillinDefaultMode,
     agentRole,
