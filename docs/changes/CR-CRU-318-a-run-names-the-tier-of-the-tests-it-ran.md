@@ -1,6 +1,8 @@
 # CR-CRU-318 — a run names the tier of the tests it ran
 
-**Status:** FILED 2026-12-17 · at the review between runs (user, 2026-12-17; wave 11 of 1.0.0)
+**Status:** VOID 2026-12-17 · filed the same day at the review between runs · voided at the gap analysis
+(user): it would reverse CR-CRU-111, under which the tier verb states a run's tier and the client never infers it.
+A targeted run states its tier with `integration --start-dir <dir> --pattern <file>` (or `unit`), not `test`.
 **Type:** patch
 **Priority:** normal
 **Depends on:** none
