@@ -2281,9 +2281,13 @@ export interface MilestoneDateFilter {
  * a missing key, and a record has no name, no summary, no tree and no run
  * lifecycle to serve.
  */
-function recordProjection(table: "milestones" | "gates", kind: "milestone" | "gate"): string {
+function recordProjection(
+  table: "milestones" | "gates",
+  kind: "milestone" | "gate",
+  time = "timestamp",
+): string {
   return `SELECT id, project_key, agent_id, '${kind}' AS kind, tier, NULL AS stack, NULL AS framework, codec,
-                 timestamp, NULL AS name, NULL AS total, NULL AS passed, NULL AS failed,
+                 ${time} AS timestamp, NULL AS name, NULL AS total, NULL AS passed, NULL AS failed,
                  NULL AS pending, NULL AS duration_ms, NULL AS tree, NULL AS coverage,
                  NULL AS compile, context, NULL AS action, NULL AS first_seen, payload,
                  role, role_inferred, NULL AS started_at, NULL AS runtime_ms, NULL AS status,
@@ -2291,7 +2295,21 @@ function recordProjection(table: "milestones" | "gates", kind: "milestone" | "ga
           FROM ${table}`;
 }
 
-const MILESTONE_ROWS = recordProjection("milestones", "milestone");
+/**
+ * A milestone row's time, in epoch MILLISECONDS like `timestamp`: a
+ * `cr-merged` landing recorded from its merge reads at its merge date
+ * (`mergedAt`, epoch seconds, in the payload), every other row at the instant
+ * it was stored. Read here rather than rewritten, so a landing recorded before
+ * the read took it reads at its merge date without being re-recorded. Every
+ * read of `MILESTONE_ROWS` orders by this projected column (SQLite resolves an
+ * `ORDER BY timestamp` to the output alias); a WHERE clause names the stored
+ * column, so a read that compares times there uses this expression itself.
+ */
+const MILESTONE_TIME = `(CASE WHEN type = 'cr-merged' AND json_type(payload, '$.mergedAt') = 'integer'
+                              THEN json_extract(payload, '$.mergedAt') * 1000
+                              ELSE timestamp END)`;
+
+const MILESTONE_ROWS = recordProjection("milestones", "milestone", MILESTONE_TIME);
 const GATE_ROWS = recordProjection("gates", "gate");
 
 /**
@@ -5060,6 +5078,8 @@ export class Store {
       gate?: GateMilestoneFields;
       /** A `cr-merged` milestone's reason for closing over a gate that was not green. */
       acceptedFailingGateReason?: string;
+      /** A `cr-merged` milestone's merge date, epoch SECONDS, when recorded from its merge. */
+      mergedAt?: number;
       /** A `release-gate` milestone's snapshot of its gate run. */
       releaseGate?: ReleaseGateRecord;
     },
@@ -5135,6 +5155,7 @@ export class Store {
     const gate = type === "pre-merge-gate" ? meta?.gate : undefined;
     const acceptedFailingGateReason =
       type === "cr-merged" ? meta?.acceptedFailingGateReason : undefined;
+    const mergedAt = type === "cr-merged" ? meta?.mergedAt : undefined;
     const releaseGate = type === "release-gate" ? meta?.releaseGate : undefined;
     // CR-CRU-130 §S2 — ONE RECORD, TWO POINTS IN ITS LIFE.
     //
@@ -5201,7 +5222,9 @@ export class Store {
       agentId,
       kind: "milestone",
       tier: "unit",
-      timestamp: Date.now(),
+      // A landing recorded from its merge is stored at its merge date, the
+      // time `MILESTONE_TIME` reads it at.
+      timestamp: mergedAt !== undefined ? mergedAt * 1000 : Date.now(),
       type,
       ...(meta?.label !== undefined ? { label: meta.label } : {}),
       ...(meta?.commit !== undefined ? { commit: meta.commit } : {}),
@@ -5223,6 +5246,7 @@ export class Store {
           }
         : {}),
       ...(acceptedFailingGateReason !== undefined ? { acceptedFailingGateReason } : {}),
+      ...(mergedAt !== undefined ? { mergedAt } : {}),
       ...(releaseGate !== undefined ? { releaseGate } : {}),
       ...(meta?.context !== undefined ? { context: meta.context } : {}),
     };
@@ -5955,18 +5979,20 @@ export class Store {
    * merges them, so a same-instant tie resolves exactly as it does there.
    */
   newestEvent(projectKey: string): RunEvent | undefined {
-    const atNewest = (source: string, table: string): EventRow[] =>
+    // A table's time is compared in WHERE, where `timestamp` names the stored
+    // column: the milestones pass the expression their rows read at.
+    const atNewest = (source: string, table: string, time = "timestamp"): EventRow[] =>
       this.db
         .query<EventRow, [string, string]>(
           `${source} WHERE project_key = ? AND ${Store.NOT_ARCHIVED_SUBQUERY} AND retired_at IS NULL
-             AND timestamp = (SELECT MAX(timestamp) FROM ${table}
+             AND ${time} = (SELECT MAX(${time}) FROM ${table}
                               WHERE project_key = ? AND retired_at IS NULL)
            ORDER BY timestamp DESC, rowid DESC`,
         )
         .all(projectKey, projectKey);
     const row = [
       ...atNewest(`SELECT * FROM events`, "events"),
-      ...atNewest(MILESTONE_ROWS, "milestones"),
+      ...atNewest(MILESTONE_ROWS, "milestones", MILESTONE_TIME),
       ...atNewest(GATE_ROWS, "gates"),
     ].sort(Store.newestFirst)[0];
     return row === undefined ? undefined : this.toEvents([row], false)[0];
@@ -6730,6 +6756,7 @@ export class Store {
       ...(event.acceptedFailingGateReason !== undefined
         ? { acceptedFailingGateReason: event.acceptedFailingGateReason }
         : {}),
+      ...(event.mergedAt !== undefined ? { mergedAt: event.mergedAt } : {}),
       // A release gate's snapshot rides the same blob.
       ...(event.releaseGate !== undefined ? { releaseGate: event.releaseGate } : {}),
     };
@@ -7081,6 +7108,7 @@ export class Store {
       ...(typeof payload.acceptedFailingGateReason === "string"
         ? { acceptedFailingGateReason: payload.acceptedFailingGateReason }
         : {}),
+      ...(typeof payload.mergedAt === "number" ? { mergedAt: payload.mergedAt } : {}),
       ...(isPlainObject(payload.releaseGate)
         ? { releaseGate: payload.releaseGate as unknown as ReleaseGateRecord }
         : {}),

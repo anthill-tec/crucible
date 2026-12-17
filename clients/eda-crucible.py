@@ -4149,7 +4149,7 @@ def _add_gate_proxy_verbs(sub):
                          "back to you.")
     ms.add_argument("--label", help="Human-readable milestone label.")
     ms.add_argument("--cr", help="CR id (rides context.cr).")
-    ms.add_argument("--commit", help="Optional commit sha.")
+    ms.add_argument("--commit", help=_axi().MILESTONE_COMMIT_HELP)
     ms.add_argument("--released-at", dest="released_at", type=int,
                     help="Release SHIP date: the tag's own commit date in epoch "
                          "SECONDS (`git log -1 --format=%%ct <tag>`), which is "

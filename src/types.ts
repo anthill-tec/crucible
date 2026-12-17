@@ -423,6 +423,12 @@ export interface RunEvent {
    */
   acceptedFailingGateReason?: string;
   /**
+   * A `cr-merged` milestone recorded from its merge commit: the merge's
+   * committer date, epoch SECONDS (the unit `releasedAt` uses). ABSENT on the
+   * marker a close posts.
+   */
+  mergedAt?: number;
+  /**
    * A `release-gate` milestone's snapshot of one gate run, stored as posted.
    * ABSENT on every other milestone type and every other event kind.
    */

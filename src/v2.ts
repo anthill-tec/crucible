@@ -161,6 +161,9 @@ interface V2Body {
   // CR-CRU-080 §S4 — a release milestone's provenance, computed by the
   // ceremony: the tag's commit date (epoch seconds) and the CR ids it shipped.
   releasedAt?: unknown;
+  // A `cr-merged` milestone recorded from its merge: the merge's committer
+  // date (epoch seconds), which makes the post a lost-landing recovery.
+  mergedAt?: unknown;
   crs?: unknown;
   // CR-CRU-084 §S1 — the packages that release delivered, declared by the
   // ceremony (registry + name + version per artifact).
@@ -2475,6 +2478,19 @@ function epochSeconds(value: unknown): number | undefined {
 }
 
 /**
+ * A `cr-merged` landing's `mergedAt`: undefined when the post carries none
+ * (the close's own marker), the merge date when it is a non-negative integer
+ * of epoch seconds, else the refusal's reason. Unlike `epochSeconds` a
+ * malformed value is never dropped: dropped, the post would be stored as an
+ * unguarded marker instead of the guarded landing it asked to record.
+ */
+function landingMergedAt(value: unknown): number | string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+  return "`mergedAt` must be the merge's committer date in epoch seconds, a non-negative integer; nothing was recorded";
+}
+
+/**
  * CR-CRU-130 §S1 — the same instant, stated as a query parameter. An absent
  * parameter and an unreadable one are the same answer — no bound — so a
  * malformed `?targetBefore=soon` narrows nothing rather than silently
@@ -2703,6 +2719,70 @@ function gateScopeAndSuites(body: V2Body): GateScopeAndSuites | string {
 }
 
 /**
+ * Whether two commit names are the same commit as far as the board can tell
+ * without git: equal, or one an abbreviation (a prefix of at least git's
+ * minimum four characters) of the other, compared case-insensitively. A
+ * closed plan holds its merge as `cr-close` was given it, often abbreviated,
+ * while a landing recorded from its merge carries the full sha git resolved.
+ */
+function sameCommit(held: string, posted: string): boolean {
+  const a = held.trim().toLowerCase();
+  const b = posted.trim().toLowerCase();
+  if (a.length === 0 || b.length === 0) return false;
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 4) return false;
+  return a.startsWith(b) || b.startsWith(a);
+}
+
+/**
+ * The refusal a lost-landing recording earns, or undefined when it may be
+ * stored: the board must hold no landing for the CR (no closed plan with a
+ * merge, no `cr-merged` record), and a stored release must name it.
+ *
+ * One landing the board holds is THIS one: a CR closed through `cr-close`
+ * whose own `cr-merged` post failed holds a closed plan with a merge and no
+ * record, and the marker it is missing is posted from that same merge commit
+ * (`cr-close`'s remedy). That post is the closed plan's marker, so it is
+ * stored, whether or not a release names the CR yet; any other commit for a
+ * CR whose landing the board holds is still refused.
+ */
+function refuseLostLanding(
+  store: Store,
+  projectKey: string,
+  cr: string,
+  commit: string | undefined,
+): Response | undefined {
+  const closedWithMerge = store
+    .listPlans(projectKey, { cr })
+    .filter((plan) => plan.status === "closed" && plan.merge !== undefined);
+  const heldByPlan = closedWithMerge.length > 0;
+  const heldByRecord = store.listMilestonesByType(projectKey, "cr-merged", undefined, cr).length > 0;
+  if (
+    heldByPlan &&
+    !heldByRecord &&
+    commit !== undefined &&
+    closedWithMerge.some((plan) => sameCommit(plan.merge!.commit, commit))
+  ) {
+    return undefined;
+  }
+  if (heldByPlan || heldByRecord) {
+    // A record is named first: with one held, any further post is refused
+    // for it, whatever plan the CR closed with.
+    const held = heldByRecord ? "a cr-merged record" : "a closed plan with a merge";
+    return fail(409, `the board already holds the landing of ${cr} (${held}) — nothing was recorded`, {
+      help: milestoneHints.landingHeld(cr),
+    });
+  }
+  const named = store.listReleases(projectKey).some((release) => release.crs?.includes(cr) === true);
+  if (!named) {
+    return fail(409, `no stored release names ${cr}, so it has no lost landing to record — nothing was recorded`, {
+      help: milestoneHints.landingUnshipped(cr),
+    });
+  }
+  return undefined;
+}
+
+/**
  * A `pre-merge-gate` milestone's verdict, counts and failing tests, carried
  * only when the verdict is a literal `pass`/`fail` and both counts are
  * well-formed: a half-stated verdict states nothing. `failingTests` keeps its
@@ -2845,11 +2925,32 @@ async function handleMilestones(store: Store, req: Request): Promise<Response> {
     }
   }
   const acceptedFailingGateReason = nonEmptyString(body.acceptedFailingGateReason);
+  // A `cr-merged` post carrying its merge date records a shipped CR's lost
+  // landing; the close's own marker carries none and is not guarded here.
+  // A `mergedAt` that is present but not a non-negative integer (epoch
+  // seconds) is refused whole rather than dropped: dropped, the post would be
+  // stored as the close's unguarded marker. A landing names its CR in
+  // `label`, so one without it is refused too, before any guard reads it.
+  const mergedAt = body.type === "cr-merged" ? landingMergedAt(body.mergedAt) : undefined;
+  if (typeof mergedAt === "string") return fail(400, mergedAt, { help: milestoneHints.landingShape() });
+  if (mergedAt !== undefined) {
+    if (typeof body.label !== "string" || body.label.trim().length === 0) {
+      return fail(
+        400,
+        "`label` is required on a cr-merged landing recorded from its merge — the CR id it lands; nothing was recorded",
+        { help: milestoneHints.landingShape() },
+      );
+    }
+    const commit = typeof body.commit === "string" ? body.commit : undefined;
+    const refused = refuseLostLanding(store, pk.key, body.label, commit);
+    if (refused !== undefined) return refused;
+  }
   let written: ReturnType<Store["recordMilestoneEvent"]>;
   try {
     written = store.recordMilestoneEvent(pk.key, agentId, body.type, {
       ...(gate !== undefined ? { gate } : {}),
       ...(acceptedFailingGateReason !== undefined ? { acceptedFailingGateReason } : {}),
+      ...(mergedAt !== undefined ? { mergedAt } : {}),
       ...(releaseGate !== undefined ? { releaseGate } : {}),
       ...(typeof body.label === "string" ? { label: body.label } : {}),
       ...(typeof body.commit === "string" ? { commit: body.commit } : {}),
@@ -3520,7 +3621,51 @@ function handlePlansList(store: Store, key: string, req: Request, url: URL): Res
     ...(status !== undefined ? { status } : {}),
   });
   const { lastClosedCr, filed } = store.planFacts(pk.key);
-  return reply(req, url, { ok: true, plans, lastClosedCr, filed });
+  // The closed-plans read also answers the landings held with no closed plan:
+  // a shipped CR's lost landing recorded from its merge. A track names no
+  // such landing, so a track-filtered read carries none.
+  const recovered =
+    status === "closed" && track === undefined ? recoveredLandings(store, pk.key, plans, cr) : undefined;
+  return reply(req, url, {
+    ok: true,
+    plans,
+    lastClosedCr,
+    filed,
+    ...(recovered !== undefined ? { recoveredLandings: recovered } : {}),
+  });
+}
+
+/** A landing recovered from its merge: its CR, merge commit and merge date. */
+interface RecoveredLanding {
+  cr: string;
+  commit: string | null;
+  mergedAt: number;
+  event: string;
+}
+
+/**
+ * The `cr-merged` landings recorded from their merge (they carry `mergedAt`)
+ * for CRs no closed plan with a merge holds, oldest merge first: what
+ * `landings` shows beside the closed plans. A closed CR's reposted marker
+ * carries `mergedAt` too, but its plan already answers for it.
+ */
+function recoveredLandings(
+  store: Store,
+  projectKey: string,
+  closed: readonly Plan[],
+  cr: string | undefined,
+): RecoveredLanding[] {
+  const landed = new Set(closed.filter((plan) => plan.merge !== undefined).map((plan) => plan.cr));
+  return store
+    .listMilestonesByType(projectKey, "cr-merged", undefined, cr)
+    .filter((record) => record.mergedAt !== undefined && record.label !== undefined && !landed.has(record.label))
+    .map((record) => ({
+      cr: record.label!,
+      commit: record.commit ?? null,
+      mergedAt: record.mergedAt!,
+      event: record.id,
+    }))
+    .sort((a, b) => a.mergedAt - b.mergedAt || a.cr.localeCompare(b.cr));
 }
 
 /**

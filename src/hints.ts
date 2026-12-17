@@ -448,6 +448,22 @@ export const milestoneHints = {
   unmatchedRepair: (label: string): string[] => [
     `milestone --type release --label ${label} --repair-provenance --commit <sha> …`,
   ],
+  /** A lost landing recorded for a CR whose landing the board already holds: nothing was written. */
+  landingHeld: (cr: string): string[] => [
+    `GET /api/v2/projects/<key>/plans?cr=${cr} and GET /api/v2/projects/<key>/milestones?type=cr-merged&label=${cr} show the landing the board holds — a closed plan with a merge, or a cr-merged record`,
+    "a lost landing is recorded only for a shipped CR the board holds no landing for",
+    "a closed CR's missing cr-merged marker is recorded with its closed plan's own merge commit",
+  ],
+  /** A landing posted from its merge with a malformed `mergedAt` or no `label`: nothing was written. */
+  landingShape: (): string[] => [
+    "a landing recorded from its merge carries `label` (the CR id, a non-empty string) and `mergedAt` (the merge's committer date in epoch seconds, a non-negative integer)",
+    "milestone --type cr-merged --cr <cr> --label <cr> --commit <merge-sha> reads both from git",
+  ],
+  /** A lost landing recorded for a CR no stored release names: nothing was written. */
+  landingUnshipped: (cr: string): string[] => [
+    `GET /api/v2/projects/<key>/releases lists the CRs each stored release names — ${cr} must be one of them`,
+    "a CR that has not shipped lands through cr-close, which closes its plan with the merge",
+  ],
 };
 
 /**
