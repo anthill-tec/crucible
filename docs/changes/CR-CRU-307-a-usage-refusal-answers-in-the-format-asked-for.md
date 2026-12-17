@@ -1,6 +1,6 @@
 # CR-CRU-307 — a usage refusal answers in the format asked for
 
-**Status:** FILED 2026-12-11 · on the user's ruling (2026-12-11, wave 11 of 1.0.0)
+**Status:** COMPLETED 2026-12-17 · filed 2026-12-11 · on the user's ruling (2026-12-11, wave 11 of 1.0.0)
 **Type:** patch
 **Priority:** normal
 **Depends on:** none (follows CR-CRU-295 §S3)
@@ -39,3 +39,13 @@ did not ask for at exactly the moment its call went wrong.
 ## Estimated size
 
 2 points.
+
+## Close-out (2026-12-17)
+
+Plan 329. The gap analysis found no drift.
+
+- **Cycle 1241, RED/GREEN:** RED `a9c1ff98`; GREEN `ee5195b4`, `UsageParser.error` answers in JSON when the arguments
+  ask for it.
+- **Cycle 1242, VERIFY:** APPROVE, one SHOULD FIX and three notes, all picked by the user.
+- **Cycle 1243, FIX:** `0563f027`. JSON is chosen the way the verb's own parser reads `--format` (its accepted
+  abbreviations, `=json` too), never after `--`; a top-level refusal stays TOON.
