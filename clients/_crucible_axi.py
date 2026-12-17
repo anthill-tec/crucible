@@ -4622,7 +4622,7 @@ def _gate_cycle(gate):
     return cycle if cycle is not None else "<id>"
 
 
-def _gate_refusal_text(cr, verdict, declared, scopable=True, whole=None):
+def _gate_refusal_text(cr, verdict, declared, whole=None):
     """The refusal's `(error, help)` for a CR whose gate result is not green,
     or that has no base gate result at all. `declared` is a zero-argument
     callable answering the gated targets the project declares now, asked only
@@ -4632,25 +4632,19 @@ def _gate_refusal_text(cr, verdict, declared, scopable=True, whole=None):
     and records it again, so a red one is offered the full gate re-run, next.
     No gate records a red suite no longer declared, so the help names each
     one as such and offers the close with a reason, last, never a full gate
-    re-run. `scopable` is False for a client that cannot
-    enumerate a declaration, so cannot run a scoped gate at all: its help
-    names a full gate, and says that is why; otherwise a CR with no gate
-    result is offered the scoped gate first, then the full one, which is the
-    release's."""
+    re-run. A CR with no gate result is offered the scoped gate first, then
+    the full one, which is the release's."""
     accept = (f"or close over it deliberately: cr-close --commit <sha> --cr {cr} "
               f'--accept-failing-gate "<reason>"')
     gate = verdict.base
     if gate is None:
         full_gate = (f"pre-merge-gate --agent <agentId> --cycle <id> for "
                      f"{cr}, then re-run cr-close")
-        steps = ([f"run the gate scoped by its change: pre-merge-gate --scope "
-                  f"--agent <agentId> --cycle <id> for {cr}, then re-run "
-                  f"cr-close",
-                  f"or run a full gate, though the full gate is the "
-                  f"release's: {full_gate}"]
-                 if scopable else
-                 [f"this client cannot run a scoped gate; run a full gate: "
-                  f"{full_gate}"])
+        steps = [f"run the gate scoped by its change: pre-merge-gate --scope "
+                 f"--agent <agentId> --cycle <id> for {cr}, then re-run "
+                 f"cr-close",
+                 f"or run a full gate, though the full gate is the "
+                 f"release's: {full_gate}"]
         return (f"cr-close refused: {cr} has no recorded pre-merge-gate result, "
                 f"so nothing says its suites are green; nothing was closed",
                 [*steps, accept])
@@ -4667,11 +4661,6 @@ def _gate_refusal_text(cr, verdict, declared, scopable=True, whole=None):
         error = (f"cr-close refused: {cr}'s gate result is red \u2014 still red: "
                  f"{'; '.join(described)}; nothing was closed")
         red = list(verdict.red)
-        if not scopable:
-            rerun = (f"this client cannot run a scoped gate; run a full gate: "
-                     f"pre-merge-gate --agent <agentId> --cycle {cycle}, then "
-                     f"cr-close")
-            return error, [rerun, accept]
         now = declared()
         still = [target for target in red if target in now]
         undeclared = [target for target in red if target not in now]
@@ -4780,7 +4769,6 @@ def gate_close_verdict(args, cr, project_dir, ops, *, surface=None, stack=None):
         return reason, [], None
     error, help_steps = _gate_refusal_text(
         cr, verdict, lambda: _declared_gated_targets(args, surface, stack),
-        scopable=surface is not None and surface.suites is not None,
         whole=whole_suite_label(stack) if stack is not None else None)
     gate = verdict.base
     fields = {"commit": args.commit, "cr": cr, "error": error}
@@ -4832,16 +4820,26 @@ def cmd_cr_close(args, project_dir, ops, *, surface=None, stack=None):
         args, cr_label, project_dir, ops, surface=surface, stack=stack)
     if refused is not None:
         return refused
-    merge = {"commit": args.commit}
+    commit = _close_commit(project_dir, args.commit)
+    if commit is None:
+        error = (f"cr-close refused: git cannot resolve {args.commit} to a "
+                 f"commit in {project_dir}; nothing was closed")
+        ops.emit("cr-close", False,
+                 {"commit": args.commit, "cr": cr_label, "error": error,
+                  "help": [f"cr-close --commit <sha> --cr {cr_label}"]},
+                 ops.context(project_dir, cr=cr_label), [],
+                 f"[crucible] ERROR: {error}")
+        return 1
+    merge = {"commit": commit}
     if accepted is not None:
         merge["acceptedFailingGateReason"] = accepted
     resp = ops.patch(f"{ops.plans_path(project_dir)}/{plan['planId']}",
                      {"status": "closed", "merge": merge, "agentId": agent_id})
     ok = resp.get("ok", False)
-    status_tail = (f"plan={plan['planId']} cr={cr_label} commit={args.commit}"
+    status_tail = (f"plan={plan['planId']} cr={cr_label} commit={commit}"
                    + (f" error={resp.get('error')}" if resp.get("error") else ""))
     legacy = f"cr-close: ok={ok} {status_tail}"
-    result_fields = {"plan": plan["planId"], "cr": cr_label, "commit": args.commit}
+    result_fields = {"plan": plan["planId"], "cr": cr_label, "commit": commit}
     if accepted is not None:
         result_fields["acceptedFailingGateReason"] = accepted
     result_fields["help"] = HELP_STEPS["cr-close"]
@@ -4857,16 +4855,16 @@ def cmd_cr_close(args, project_dir, ops, *, surface=None, stack=None):
     if accepted is not None:
         ms_resp = post_milestone(
             ops.project_key(project_dir), agent_id, "cr-merged", ops.post,
-            label=cr_label, commit=args.commit,
+            label=cr_label, commit=commit,
             context=fleet_context(cr=cr_label) or None,
             extra={"acceptedFailingGateReason": accepted})
     else:
         ms_resp = ops.post_milestone(
             project_dir, agent_id, "cr-merged",
-            label=cr_label, commit=args.commit,
+            label=cr_label, commit=commit,
             context=fleet_context(cr=cr_label) or None,
         )
-    print(f"cr-merged: ok={ms_resp.get('ok', False)} cr={cr_label} commit={args.commit}"
+    print(f"cr-merged: ok={ms_resp.get('ok', False)} cr={cr_label} commit={commit}"
           + (f" error={ms_resp.get('error')}" if ms_resp.get("error") else ""),
           file=sys.stderr)
     # The one envelope follows the post, so a closed CR whose marker the board
@@ -4875,7 +4873,7 @@ def cmd_cr_close(args, project_dir, ops, *, surface=None, stack=None):
     if not recorded:
         warnings = list(warnings) + [_cr_merged_not_recorded_warning(
             cr_label, ms_resp.get("error") or "the board did not answer")]
-        result_fields["help"] = cr_merged_remedy_steps(agent_id, cr_label, args.commit)
+        result_fields["help"] = cr_merged_remedy_steps(agent_id, cr_label, commit)
     # The human status line states the same ok as the envelope it rides with.
     ops.emit("cr-close", recorded, result_fields,
              ops.context(project_dir, cr=cr_label), warnings,
@@ -4912,6 +4910,20 @@ def _board_error_sentence(error):
     if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
         return f"{status}: {parsed['error']}"
     return error
+
+
+_HEX_COMMIT = re.compile(r"[0-9a-fA-F]+")
+
+
+def _close_commit(project_dir, commit):
+    """The commit `cr-close` records for `commit`: a hex commit (a full sha
+    or an abbreviation) exactly as given, never looked up in git; any other
+    ref (a branch or tag name) the full sha git resolves it to at
+    `project_dir`, or None when git cannot resolve it."""
+    if _HEX_COMMIT.fullmatch(commit):
+        return commit
+    resolved = resolve_merge_commit(project_dir, commit)
+    return resolved[0] if resolved is not None else None
 
 
 def cr_merged_remedy_steps(agent_id, cr, commit):
