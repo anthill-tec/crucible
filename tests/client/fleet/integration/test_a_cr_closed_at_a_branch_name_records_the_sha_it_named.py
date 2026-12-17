@@ -3,13 +3,15 @@
 
     cr-close --commit develop --cr <id> --accept-failing-gate "<reason>" --agent <id>
 
-`cr-close --commit <ref>` resolves the ref in the project's git repository:
-the plan closes with the FULL sha the ref names when the close runs, never
-the text typed. A ref git cannot resolve is refused before anything is
-closed or posted. When the close's own `cr-merged` post fails, the repost its
-`help[]` names (`milestone --type cr-merged ... --commit ...`) is stored by
-the board, from the closed plan's merge commit, even after the branch has
-moved on; a marker at any other commit is still refused (409) and stores
+`cr-close --commit <ref>` resolves a ref NAME (not hex) in the project's git
+repository: the plan closes with the FULL sha the ref names when the close
+runs, never the text typed. A ref name git cannot resolve is refused before
+anything is closed or posted. A HEX commit, full or abbreviated, is recorded
+exactly as given and never looked up in git (the user's ruling).
+
+When the close's own `cr-merged` post fails, the repost its `help[]` names
+(`milestone --type cr-merged ... --commit ...`) is stored by the board,
+from the closed plan's merge commit, even after the branch has moved on; a marker at any other commit is still refused (409) and stores
 nothing.
 
 INTEGRATION: a real, throwaway board (`tests/client/real_board.py`: `bun run
@@ -55,8 +57,10 @@ from tests.client.live_run_harness import load_toon
 from tests.client.real_board import RealBoard
 
 BRANCH = "develop"
-#: A ref no repository a test builds holds.
+#: A ref name (not hex) no repository a test builds holds.
 UNKNOWN_REF = "no-such-branch"
+#: A hex commit no repository holds: recorded as given, never looked up.
+UNHELD_HEX = "feedc0de"
 ACCEPT_REASON = "no gate runs in this scratch project"
 
 
@@ -158,9 +162,10 @@ class ACrClosedAtABranchNameRecordsTheShaItNamedTest(unittest.TestCase):
 
     # ── the close ───────────────────────────────────────────────────────────
 
-    def _close(self, cr, commit):
+    def _close(self, cr, commit, project_dir=None):
         return drive_verb(
-            self.client_path, "python", self.project_dir, self.toon, "cr-close",
+            self.client_path, "python", project_dir or self.project_dir, self.toon,
+            "cr-close",
             "--commit", commit, "--cr", cr, "--accept-failing-gate", ACCEPT_REASON)
 
     def _close_at_the_branch_with_the_marker_post_failing(self, cr):
@@ -233,6 +238,31 @@ class ACrClosedAtABranchNameRecordsTheShaItNamedTest(unittest.TestCase):
                   if r["method"] != "GET"
                   and (r["path"] == plan_path or r["path"] == MILESTONES_PATH)]
         self.assertEqual(writes, [], "neither the plan nor a milestone was written")
+
+    def test_a_hex_commit_is_recorded_exactly_as_given_without_a_git_lookup(self):
+        # Control (the user's ruling): only a ref NAME is resolved; a hex
+        # commit, full or abbreviated, is recorded as typed, in a git
+        # repository and in a directory git knows nothing of alike.
+        root, bare_dir = scratch_project("hex-close-no-git-")
+        self.addCleanup(shutil.rmtree, root, True)
+        self.board.install(bare_dir)
+        declare_and_require_board(bare_dir, self.board.url,
+                                  "a hex close in a non-git directory")
+        cases = (
+            ("HEX-CLOSE-1", self.repo.abbreviated_merge, self.project_dir),
+            ("HEX-CLOSE-2", UNHELD_HEX, bare_dir),
+        )
+        for cr, commit, project_dir in cases:
+            with self.subTest(cr=cr, commit=commit):
+                self._plan_through_its_cycle(cr)
+
+                code, axi, err = self._close(cr, commit, project_dir)
+
+                self.assertEqual(code, 0, f"axi={axi!r} stderr={err!r}")
+                self.assertIs(axi.get("ok"), True, f"{axi!r}")
+                self.assertEqual(self._plans(cr), [("closed", commit)],
+                                 "a hex commit is recorded unchanged, never "
+                                 "expanded or refused")
 
     def test_the_repost_cr_close_names_after_a_branch_name_close_is_stored_after_the_branch_moved(self):
         cr = "BRANCH-CLOSE-3"
