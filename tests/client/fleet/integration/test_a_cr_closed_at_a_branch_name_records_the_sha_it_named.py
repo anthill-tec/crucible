@@ -1,0 +1,270 @@
+"""A CR closed at a branch name records the full sha the branch named, and the
+`cr-merged` repost its close names is stored on a real board.
+
+    cr-close --commit develop --cr <id> --accept-failing-gate "<reason>" --agent <id>
+
+`cr-close --commit <ref>` resolves the ref in the project's git repository:
+the plan closes with the FULL sha the ref names when the close runs, never
+the text typed. A ref git cannot resolve is refused before anything is
+closed or posted. When the close's own `cr-merged` post fails, the repost its
+`help[]` names (`milestone --type cr-merged ... --commit ...`) is stored by
+the board, from the closed plan's merge commit, even after the branch has
+moved on; a marker at any other commit is still refused (409) and stores
+nothing.
+
+INTEGRATION: a real, throwaway board (`tests/client/real_board.py`: `bun run
+src/server.ts` over a scratch store, on a free port, never a live one), with a
+`RecordingProxy` in front of it that logs every request and, where a test
+says so, answers the `cr-merged` post 503. No fake can prove this: the guard
+that matches a repost to the closed plan's merge commit is the board's own.
+The project is a scratch git-flow repository built by a real local `git`,
+its `develop` branch at the merge commit; the python client is driven in
+process through its real `main()`.
+
+Invocation:
+    .venv/bin/python clients/python-crucible.py integration \
+        --start-dir tests/client/fleet/integration \
+        --pattern test_a_cr_closed_at_a_branch_name_records_the_sha_it_named.py
+"""
+
+import json
+import shlex
+import shutil
+import unittest
+import urllib.request
+from pathlib import Path
+
+from tests.client.a_lost_landing_is_recorded_from_its_merge_helpers import (
+    AFTER_MERGE_AT,
+    AGENT,
+    MERGE_COMMITTED_AT,
+    MERGED_TYPE,
+    MILESTONES_PATH,
+    MergeRepository,
+    _git,
+    clear_fleet_context,
+    clients,
+    drive_milestone,
+    drive_verb,
+    git_environment,
+    restore_fleet_context,
+    scratch_project,
+)
+from tests.client.client_fleet_envelope_census_helpers import declare_and_require_board
+from tests.client.live_run_harness import load_toon
+from tests.client.real_board import RealBoard
+
+BRANCH = "develop"
+#: A ref no repository a test builds holds.
+UNKNOWN_REF = "no-such-branch"
+ACCEPT_REASON = "no gate runs in this scratch project"
+
+
+class ACrClosedAtABranchNameRecordsTheShaItNamedTest(unittest.TestCase):
+
+    real_board: RealBoard | None = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.toon = load_toon()
+        cls.client_path = clients()["python"]
+        cls.real_board = None
+        bun = shutil.which("bun")
+        if bun is None:
+            raise unittest.SkipTest(
+                "the repost guard and the stored landing are the real board's: "
+                "without `bun` there is no board to record to. A missing "
+                "toolchain, not a passing assertion.")
+        board = RealBoard(bun, "branch-name-close", proxy=True)
+        cls.real_board = board
+        registered = board.http("/api/v2/agents/register", {
+            "projectKey": board.key, "agentId": AGENT, "role": "ORCHESTRATOR"})
+        if not registered.get("ok"):
+            board.close()
+            cls.real_board = None
+            raise AssertionError(f"registration failed: {registered!r}")
+
+    @classmethod
+    def tearDownClass(cls):
+        board, cls.real_board = cls.real_board, None
+        if board is not None:
+            board.close()
+
+    @property
+    def board(self) -> RealBoard:
+        board = self.real_board
+        if board is None:
+            raise RuntimeError("the scratch board was never started")
+        return board
+
+    @property
+    def proxy(self):
+        proxy = self.board.proxy
+        if proxy is None:
+            raise RuntimeError("the scratch board stands no proxy")
+        return proxy
+
+    def setUp(self):
+        root, self.project_dir = scratch_project("branch-name-close-")
+        self.addCleanup(shutil.rmtree, root, True)
+        git_env = git_environment(root)
+        git_env.start()
+        self.addCleanup(git_env.stop)
+        self.repo = MergeRepository(self.project_dir)
+        # `develop` names the merge commit, as it does right after a merge;
+        # the later commit stays in the repository as another commit.
+        _git(self.project_dir, "reset", "-q", "--hard", self.repo.merge)
+        self.assertEqual(_git(self.project_dir, "rev-parse", BRANCH), self.repo.merge,
+                         "premise: the branch names the merge commit")
+        self.board.install(self.project_dir)
+        declare_and_require_board(self.project_dir, self.board.url,
+                                  "a branch-name close on a real board")
+        self.addCleanup(restore_fleet_context, clear_fleet_context())
+
+    # ── the board ───────────────────────────────────────────────────────────
+
+    def _patch(self, path, payload):
+        request = urllib.request.Request(  # noqa: S310 - the scratch board's own http URL
+            self.board.base + path, data=json.dumps(payload).encode(), method="PATCH",
+            headers={"content-type": "application/json"})
+        with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310
+            answer = json.loads(response.read().decode())
+        self.assertIs(answer.get("ok"), True, f"PATCH {path} failed: {answer!r}")
+
+    def _plan_through_its_cycle(self, cr):
+        """An open plan for `cr` whose one cycle is done: ready to close."""
+        filed = self.board.http(f"/api/v2/projects/{self.board.key}/plans", {
+            "agentId": AGENT, "cr": cr, "cycles": [{"label": "solo"}]})
+        self.assertIs(filed.get("ok"), True, f"plan filing failed: {filed!r}")
+        cycle = (f"/api/v2/projects/{self.board.key}/plans/{filed['planId']}"
+                 f"/cycles/{filed['cycles'][0]['id']}")
+        self._patch(cycle, {"agentId": AGENT, "status": "active"})
+        self._patch(cycle, {"agentId": AGENT, "status": "done"})
+        return filed["planId"]
+
+    def _plans(self, cr):
+        """`(status, merge commit)` of every plan the board holds for `cr`."""
+        read = self.board.http(f"/api/v2/projects/{self.board.key}/plans?cr={cr}")
+        return [(p.get("status"), (p.get("merge") or {}).get("commit"))
+                for p in read.get("plans") or []]
+
+    def _landings(self, cr):
+        read = self.board.http(
+            f"/api/v2/projects/{self.board.key}/milestones"
+            f"?type={MERGED_TYPE}&label={cr}")
+        self.assertIs(read.get("ok"), True, f"landings read failed: {read!r}")
+        return [(m.get("label"), m.get("commit"), m.get("mergedAt"))
+                for m in read.get("milestones") or []]
+
+    # ── the close ───────────────────────────────────────────────────────────
+
+    def _close(self, cr, commit):
+        return drive_verb(
+            self.client_path, "python", self.project_dir, self.toon, "cr-close",
+            "--commit", commit, "--cr", cr, "--accept-failing-gate", ACCEPT_REASON)
+
+    def _close_at_the_branch_with_the_marker_post_failing(self, cr):
+        """`cr-close` the CR at `develop`, its `cr-merged` post answered 503;
+        asserts the plan closed at the full sha the branch named and no marker
+        is stored. Answers the close's envelope."""
+        self._plan_through_its_cycle(cr)
+
+        def fail_the_marker(method, path, body):
+            posted = json.loads(body) if body else {}
+            if method == "POST" and path == MILESTONES_PATH and posted.get("type") == MERGED_TYPE:
+                return 503, b'{"ok": false, "error": "the board is unavailable"}'
+            return None
+
+        self.proxy.intercept = fail_the_marker
+        try:
+            code, axi, err = self._close(cr, BRANCH)
+        finally:
+            self.proxy.intercept = None
+        self.assertEqual(code, 1, f"axi={axi!r} stderr={err!r}")
+        self.assertIs(axi.get("ok"), False, f"{axi!r}")
+        self.assertEqual(self._plans(cr), [("closed", self.repo.merge)],
+                         f"the plan closes at the full sha `{BRANCH}` named; "
+                         f"axi={axi!r}")
+        self.assertEqual(self._landings(cr), [], "premise: the marker was not recorded")
+        return axi
+
+    def _move_the_branch_on(self):
+        """A commit on `develop` after the close: the branch no longer names
+        the merge."""
+        Path(self.project_dir, "MOVED").write_text("after the close\n", encoding="utf-8")
+        _git(self.project_dir, "add", "MOVED")
+        _git(self.project_dir, "commit", "-q", "-m", "after the close",
+             authored_at=AFTER_MERGE_AT + 1000, committed_at=AFTER_MERGE_AT + 1000)
+        moved = _git(self.project_dir, "rev-parse", BRANCH)
+        self.assertNotEqual(moved, self.repo.merge, "premise: the branch moved on")
+
+    # ── the tests ───────────────────────────────────────────────────────────
+
+    def test_a_cr_closed_at_a_branch_name_records_the_full_sha_the_branch_named(self):
+        cr = "BRANCH-CLOSE-1"
+        self._plan_through_its_cycle(cr)
+
+        code, axi, err = self._close(cr, BRANCH)
+
+        self.assertEqual(code, 0, f"axi={axi!r} stderr={err!r}")
+        self.assertIs(axi.get("ok"), True, f"{axi!r}")
+        self.assertEqual(self._plans(cr), [("closed", self.repo.merge)],
+                         f"the plan records the full sha, not `{BRANCH}`")
+        self.assertEqual([(label, commit) for label, commit, _at in self._landings(cr)],
+                         [(cr, self.repo.merge)],
+                         "the close's cr-merged marker is stored once, at the "
+                         "sha the branch named")
+
+    def test_a_ref_git_cannot_resolve_is_refused_before_anything_is_closed_or_posted(self):
+        cr = "BRANCH-CLOSE-2"
+        plan_id = self._plan_through_its_cycle(cr)
+        start = self.proxy.count()
+
+        code, axi, err = self._close(cr, UNKNOWN_REF)
+
+        self.assertEqual(code, 1, f"axi={axi!r} stderr={err!r}")
+        self.assertEqual((axi.get("verb"), axi.get("ok")), ("cr-close", False), f"{axi!r}")
+        self.assertIn(UNKNOWN_REF, str(axi.get("error")),
+                      f"the refusal names the ref git could not resolve; {axi!r}")
+        self.assertEqual(self._plans(cr), [("open", None)], "nothing was closed")
+        self.assertEqual(self._landings(cr), [], "nothing was posted")
+        plan_path = f"/api/v2/projects/{self.board.key}/plans/{plan_id}"
+        writes = [(r["method"], r["path"]) for r in self.proxy.since(start)
+                  if r["method"] != "GET"
+                  and (r["path"] == plan_path or r["path"] == MILESTONES_PATH)]
+        self.assertEqual(writes, [], "neither the plan nor a milestone was written")
+
+    def test_the_repost_cr_close_names_after_a_branch_name_close_is_stored_after_the_branch_moved(self):
+        cr = "BRANCH-CLOSE-3"
+        axi = self._close_at_the_branch_with_the_marker_post_failing(cr)
+        remedy = [step for step in (shlex.split(s) for s in axi.get("help") or [])
+                  if step[:1] == ["milestone"]]
+        self.assertEqual(len(remedy), 1, f"one remedy step: {axi.get('help')!r}")
+        self._move_the_branch_on()
+
+        code, posted, err = drive_verb(
+            self.client_path, "python", self.project_dir, self.toon, *remedy[0])
+
+        self.assertEqual(code, 0, f"axi={posted!r} stderr={err!r}")
+        self.assertIs(posted.get("ok"), True, f"{posted!r}")
+        self.assertEqual(self._landings(cr), [(cr, self.repo.merge, MERGE_COMMITTED_AT)])
+
+    def test_after_a_branch_name_close_a_marker_at_another_commit_is_refused_and_nothing_is_stored(self):
+        cr = "BRANCH-CLOSE-4"
+        self._close_at_the_branch_with_the_marker_post_failing(cr)
+
+        code, posted, err = drive_milestone(
+            self.client_path, "python", self.project_dir, self.toon,
+            "--type", MERGED_TYPE, "--cr", cr, "--label", cr,
+            "--commit", self.repo.head)
+
+        self.assertEqual(code, 1, f"axi={posted!r} stderr={err!r}")
+        self.assertIs(posted.get("ok"), False, f"{posted!r}")
+        error = str(posted.get("error"))
+        self.assertIn("409", error, f"{posted!r}")
+        self.assertIn(f"already holds the landing of {cr}", error, f"{posted!r}")
+        self.assertEqual(self._landings(cr), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

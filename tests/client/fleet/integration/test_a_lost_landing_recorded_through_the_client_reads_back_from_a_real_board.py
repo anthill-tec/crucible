@@ -181,7 +181,8 @@ class ALostLandingReadsBackFromARealBoardTest(unittest.TestCase):
 
     def _close_with_the_marker_post_failing(self, cr):
         """`cr-close` the CR at the abbreviated merge, its `cr-merged` post
-        answered 503 by the proxy; answers the close's envelope."""
+        answered 503 by the proxy; the plan closes at the full sha the
+        abbreviation names. Answers the close's envelope."""
         self._plan_through_its_cycle(cr)
 
         def fail_the_marker(method, path, body):
@@ -205,7 +206,7 @@ class ALostLandingReadsBackFromARealBoardTest(unittest.TestCase):
         closed = self.board.http(f"/api/v2/projects/{self.board.key}/plans?cr={cr}")
         self.assertEqual([(p.get("status"), (p.get("merge") or {}).get("commit"))
                           for p in closed.get("plans") or []],
-                         [("closed", self.repo.abbreviated_merge)], f"{closed!r}")
+                         [("closed", self.repo.merge)], f"{closed!r}")
         self.assertEqual(self._landings(cr), [], "premise: the marker was not recorded")
         return axi
 
