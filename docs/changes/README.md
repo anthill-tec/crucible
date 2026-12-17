@@ -268,7 +268,7 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-304](CR-CRU-304-gate-run-takes-the-branch-a-gate-measures-against.md) | gate-run takes the branch a gate measures against | patch | SUPERSEDED (CR-CRU-310) | — | 11 (1.0.0) |
 | [CR-CRU-305](CR-CRU-305-a-release-shows-started-once-its-branch-is-cut.md) | a release shows started once its branch is cut | feature | COMPLETED | — | 11 (1.0.0) |
 | [CR-CRU-306](CR-CRU-306-a-run-refused-for-carrying-no-cycle-is-documented.md) | a run refused for carrying no cycle is documented | patch | COMPLETED | — | 11 (1.0.0) |
-| [CR-CRU-307](CR-CRU-307-a-usage-refusal-answers-in-the-format-asked-for.md) | a usage refusal answers in the format asked for | patch | PENDING | 295 | 11 (1.0.0) |
+| [CR-CRU-307](CR-CRU-307-a-usage-refusal-answers-in-the-format-asked-for.md) | a usage refusal answers in the format asked for | patch | COMPLETED | 295 | 11 (1.0.0) |
 | [CR-CRU-308](CR-CRU-308-the-shared-client-module-is-back-under-its-size-ceiling.md) | the shared client module is back under its size ceiling | refactor | COMPLETED | — | 11 (1.0.0) |
 | [CR-CRU-309](CR-CRU-309-a-shipped-crs-lost-landing-can-be-recorded-from-its-merge.md) | a shipped CR's lost landing can be recorded from its merge | patch | PENDING | — | 11 (1.0.0) |
 | [CR-CRU-310](CR-CRU-310-a-release-gate-reviews-the-whole-release-against-the-last-one.md) | a release gate reviews the whole release against the last one | feature | COMPLETED | 305, 308 | 11 (1.0.0) |
