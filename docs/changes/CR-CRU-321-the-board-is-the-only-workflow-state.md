@@ -27,9 +27,12 @@ deleted.
   reads it as the queue. The help that pointed there names the board verbs that do the same.
 - **§S2:** Crucible's own `docs/changes/README.md` is deleted, and no test depends on it.
 
-## Open for the gap analysis
+## Settled at the gap analysis (user, 2026-12-17)
 
-- Whether `queue-file` is retired or keeps only an explicit `--from-file`.
+- **`queue-file` is retired** from every client (a further override of CR-CRU-014). The workflow already retired it
+  ("never run: it replaces the whole board", the `crucible` skill); this removes the verb itself.
+- **The PRD line** (`docs/research/PRD-crucible-v2.md` §6, which names `docs/changes/README.md` as the CR queue) is
+  changed to name the Crucible board.
 
 ## Acceptance criteria
 
