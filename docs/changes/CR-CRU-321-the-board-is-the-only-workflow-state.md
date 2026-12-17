@@ -1,6 +1,6 @@
 # CR-CRU-321 — the board is the only workflow state
 
-**Status:** FILED 2026-12-17 · on the user's ruling (2026-12-17)
+**Status:** COMPLETED 2026-12-17 · filed 2026-12-17 · on the user's ruling (2026-12-17)
 **Type:** patch
 **Priority:** normal
 **Depends on:** none
@@ -43,3 +43,14 @@ deleted.
 ## Estimated size
 
 3 points.
+
+## Close-out (2026-12-17)
+
+Plan 332. The overrides of CR-CRU-014 §S2 and CR-CRU-092/098 were made with the user's consent, as recorded above.
+
+- **Cycle 1250, RED/GREEN:** RED `8f528d3b` (new tests; 40 test methods of the retired verb removed, and one fixture
+  frozen from the README for the roadmap test); GREEN `6c277f3d` (`queue-file` retired on every client, the hold's
+  help names `cr-depends` and `wave-sequence`, `docs/changes/README.md` deleted, the PRD names the board).
+- **Cycle 1251, VERIFY:** APPROVE, one SHOULD FIX and three notes, all picked by the user.
+- **Cycle 1252, FIX:** `83790c94` (the next oracle's generator reproduces its JSON), `08a26ef4` (stale test
+  comments), `fc4298b2` (the workflow flowchart). The local scope map's README entry was removed by the orchestrator.
