@@ -27,6 +27,7 @@ import { existsSync, readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { settleDom } from "../helpers/dom-settle";
+import { installChartLibraryFake } from "../helpers/chart-library-fake";
 
 const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VAN_SRC = readFileSync(path.join(REPO_ROOT, "public/vendor/van-1.5.5.nomodule.min.js"), "utf8");
@@ -150,6 +151,7 @@ async function mountApp(opts: MountOpts = {}): Promise<void> {
   if (GlobalRegistrator.isRegistered) await GlobalRegistrator.unregister();
   await GlobalRegistrator.register({ url: `http://localhost/p/${KEY}/roadmap` });
   document.body.innerHTML = '<div id="app"></div>';
+  installChartLibraryFake();
   installLayout();
 
   const okResponse = (body: unknown): Response =>

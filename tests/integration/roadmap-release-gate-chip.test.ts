@@ -21,6 +21,7 @@
 // file's fixtures.
 import { describe, test, expect, afterEach } from "bun:test";
 import { mountUi, unmountUi, uiFetchLog } from "../helpers/ui-mount";
+import { installChartLibraryFake } from "../helpers/chart-library-fake";
 
 const RELEASE = "0.4.0";
 const OTHER_RELEASE = "0.5.0";
@@ -147,15 +148,9 @@ async function mountRoadmap(
     },
     beforeBoot: () => {
       installLayout();
-      installChartLibrary();
+      installChartLibraryFake();
     },
   });
-}
-
-/** The release band warms the chart library as it renders; an in-process
- *  stand-in keeps that warm-up from loading anything over the network. */
-function installChartLibrary(): void {
-  (window as unknown as { uPlot: () => void }).uPlot = function chartLibraryFake(): void {};
 }
 
 /** The strip measures its track and ruler; happy-dom lays nothing out. */
