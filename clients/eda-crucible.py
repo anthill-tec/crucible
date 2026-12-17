@@ -3822,11 +3822,6 @@ def cmd_next(args):
     return _axi().cmd_next(args, _resolve_project_dir(args.project_dir), _ops())
 
 
-def cmd_queue_file(args):
-    """Register the project's CR queue. Delegates to the shared implementation."""
-    return _axi().cmd_queue_file(args, _resolve_project_dir(args.project_dir), _ops())
-
-
 _DASHBOARD_PURPOSE_LINE = (
     "eda-crucible.py -- EDA Crucible CLI "
     "(agent lifecycle, test/ingest, plan/cycle verbs)."
@@ -4328,8 +4323,6 @@ def _add_plan_verbs(sub):
                               add_args=(_add_project_dir_arg,))
     _axi().add_release_notes_verb(sub, {"release-notes": cmd_release_notes},
                                   add_args=(_add_project_dir_arg,))
-    _axi().add_queue_file_verb(sub, cmd_queue_file, add_args=(_add_project_dir_arg,))
-
 
 def main():
     p = _axi().UsageParser(prog="eda-crucible", description=_CLI_DESCRIPTION)

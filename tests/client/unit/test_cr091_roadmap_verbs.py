@@ -132,7 +132,7 @@ def _proposal(label, waves=(), target_at=None):
 class _RoadmapVerbTestBase:
     """Drives ONE client's real `main()` in-process with `_post`/`_get`
     replaced by recording stubs — the fleet's established harness idiom
-    (`test_queue_file_verb.py`), and exactly the "recording stub" AC20 asks
+    (`test_python_crucible_axi.py`), and exactly the "recording stub" AC20 asks
     for so the wire is asserted with no live server."""
 
     CLIENT = None

@@ -259,6 +259,13 @@ Releases before 0.3.0 are described only on GitHub Releases.
   An entry at fault gets the gate's own refusal. A stated `--start-dir` still wins, and `--runner` or `--pattern`
   without it is a usage error. With nothing declared, the refusal's help names both the entry and the flags.
 
+### Removed
+
+- **`queue-file` is retired; the board holds the queue** (CR-CRU-321). The verb is gone from every client, so
+  `queue-file` is now refused as an unknown verb, and `docs/changes/README.md` is deleted. The queue, its waves,
+  order and dependencies are declared on the board with `cr-plan`, `cr-depends` and `wave-sequence`. A `next` hold
+  on a voided or superseded dependency now names `cr-depends` and `wave-sequence` instead of the README.
+
 ## [0.5.0] - 2026-12-06
 
 ### Upgrading

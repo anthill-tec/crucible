@@ -4450,11 +4450,10 @@ function handleNextGet(store: Store, key: string, req: Request, url: URL): Respo
  * takes the same `requireOrchestrator` the five roadmap verbs take
  * (`handleCrPlan`, `handleWaveSequence`, `handleCrLifecycle` and their
  * siblings) — one authorization rule, one refusal wording. A post declaring
- * none of them is queue BOOTSTRAP and stays open, because the only real
- * caller of this route is `queue-file` (`cmd_queue_file` in
- * `clients/_crucible_axi.py`), whose payload is `{"entries": …}` with no
- * `agentId` at all: a route-wide gate would refuse the orchestrator's own
- * roadmap import.
+ * none of them is queue BOOTSTRAP and stays open: its one caller was the
+ * `queue-file` client verb, now retired from every client, whose payload was
+ * `{"entries": …}` with no `agentId` at all, so a route-wide gate would have
+ * refused the orchestrator's own roadmap import.
  *
  * CR-CRU-104 §S1 — this route is the MIGRATION door, not a co-equal declaring
  * path: the approved API declares membership per-CR through `cr-plan`
@@ -4846,9 +4845,9 @@ function inheritedReleaseLessWarnings(crs: string[]): QueueWarning[] {
 
 /**
  * CR-CRU-118 §S3 — the per-CR verbs that replace the bulk door, in the CR's
- * own order. `queue-file` is a TRANSITIONAL door being retired (DN D4's
- * fallout §1): it posts the whole README table, drops the release qualifier
- * that table prints, and is the route both measured membership incidents
+ * own order. The bulk door's client verb, `queue-file`, is retired (DN D4's
+ * fallout §1): it posted the whole README table, dropped the release qualifier
+ * that table printed, and was the route both measured membership incidents
  * arrived through. Rather than teach it to parse membership — which would make
  * a corpse comfortable instead of forcing its replacement to exist — the route
  * SAYS what it is.

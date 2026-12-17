@@ -227,8 +227,10 @@ function toInput(row: Row): QueueEntryInput {
   };
 }
 
-/** What `parse_queue_table` actually posts: `{cr, title, wave, dependsOn}` and
- *  NOTHING else — no release, no lifecycle. This shape IS the bootstrap, and
+/** What the retired `queue-file` verb's `parse_queue_table` posted (both
+ *  deleted by CR-CRU-321; the route still accepts the shape):
+ *  `{cr, title, wave, dependsOn}` and NOTHING else — no release, no
+ *  lifecycle. This shape IS the bootstrap, and
  *  it is the shape both measured incidents arrived in. */
 function bootstrapTable(rows: Row[]): Array<Record<string, unknown>> {
   return rows.map((row) => ({ cr: row.cr, title: row.title, wave: row.wave, dependsOn: [] }));
@@ -568,8 +570,8 @@ describe("CR-CRU-118 — every live CR names a release", () => {
         seedHistory(key, ACTIVE);
         const before = await entries(key);
 
-        // The BOOTSTRAP shape, verbatim: `parse_queue_table` posts no release
-        // on any row, so the held rows keep theirs by carry-forward and the
+        // The BOOTSTRAP shape, verbatim: the retired `parse_queue_table`
+        // (deleted by CR-CRU-321) posted no release on any row, so the held rows keep theirs by carry-forward and the
         // ghost — a cr the store has never seen — would be INSERTED with none.
         // That is the CR-CRU-117 incident, reproduced.
         const refused = await post(queuePath(key), {

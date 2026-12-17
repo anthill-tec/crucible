@@ -538,12 +538,14 @@
           <code>passed</code>.</td><td class="yes">shipped &middot; 115</td></tr>
       <tr><td class="mono">6</td><td class="mono">milestone --type release --label … --crs … --packages …</td>
         <td>The cut. Freezes membership as settled fact and consumes the proposal from step 1.</td><td class="yes">exists</td></tr>
-      <tr><td class="mono">&mdash;</td><td class="mono">queue-file --from-file docs/changes/README.md</td>
-        <td><b>NOT part of this chain, and being retired.</b> The bulk table-replace door exists because this project
-          is Crucible's source and its first user; the five per-CR routes above replaced it. Two measured data losses
-          came through it (a CR arriving with no release and an invented <code>seq</code>; a VOID disposition
-          destroyed on a re-import). DEPRECATED by user ruling 2026-09-10 — the warning ships in CR-CRU-118, removal
-          plus a per-CR sync in 0.3.0.</td><td class="no">deprecated</td></tr>
+      <tr><td class="mono">&mdash;</td><td class="mono">cr-plan --cr … --release … --wave … · cr-depends --cr … --on … · wave-sequence --release … --wave … --crs …</td>
+        <td><b>The board verbs that replaced the bulk table-replace door.</b> <code>queue-file</code> posted the
+          whole README table; two measured data losses came through it (a CR arriving with no release and an invented
+          <code>seq</code>; a VOID disposition destroyed on a re-import). DEPRECATED by user ruling 2026-09-10 (the
+          warning shipped in CR-CRU-118) and RETIRED by CR-CRU-321: no client has the verb, and
+          <code>docs/changes/README.md</code> is deleted. The board is the only workflow state — a CR is placed with
+          <code>cr-plan</code>, its dependencies declared with <code>cr-depends</code>, its wave ordered with
+          <code>wave-sequence</code>.</td><td class="no">retired &middot; 321</td></tr>
     </table>
 
     <p class="sub" style="margin:12px 0 6px"><b>Step 3 is one call, and that is the load-bearing decision.</b>

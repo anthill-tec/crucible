@@ -633,9 +633,10 @@ export const nextHints = {
     } else if (trigger.kind === "dead-dependency") {
       const target = trigger.by ? `at ${trigger.by}` : "off it";
       steps = [
-        `re-point the dependsOn ${target} in docs/changes/README.md ` +
-          `and re-run queue-file — ${trigger.cr} is ${trigger.state}, so waiting will ` +
-          `never clear this`,
+        `cr-depends --cr <cr> --on <a,b,c> --agent <agentId> — re-point the dependsOn ${target}: ` +
+          `${trigger.cr} is ${trigger.state}, so waiting will never clear this`,
+        `wave-sequence --release <v> --wave <n> --crs <a,b,c> --agent <agentId> — ` +
+          `re-sequence the wave if the re-pointed set changes its order`,
       ];
     } else if (trigger.kind === "unknown-dependency") {
       steps = [

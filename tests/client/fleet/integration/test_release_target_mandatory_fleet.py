@@ -34,8 +34,8 @@ IDIOM -- borrowed whole, never re-invented: the fleet census
 (`test_client_fleet_envelope_census.py`) already drives all five clients as
 GENUINE subprocesses with a fake-tool PATH dir and a throwaway project fixture
 per client, and decodes stdout as TOON. Its helpers are imported here rather
-than copied, exactly as `test_queue_file_deprecation_fleet.py` and
-`test_shared_module_envelope_gaps.py` import them.
+than copied, exactly as `test_shared_module_envelope_gaps.py` imports
+them.
 """
 
 import http.server

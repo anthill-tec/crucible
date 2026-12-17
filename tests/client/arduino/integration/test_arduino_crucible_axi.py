@@ -480,26 +480,6 @@ class ArduinoCrucibleToolchainTest(_BaseArduinoAxiTest):
         )
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# CR-CRU-075 §S1 (AC1/AC2/AC6) — `queue-file` reaches THIS client too
-#
-# CR-CRU-014 §S2 shipped `queue-file` on python-crucible.py alone. The shared
-# `_crucible_axi.cmd_queue_file` / `parse_queue_table` were fleet-available
-# from the start; only the verb SURFACE was not, so an orchestrator on any
-# other stack gets argparse's `invalid choice: 'queue-file'` — a bare
-# SystemExit(2) — where every other workflow verb answers with an envelope
-# (AXI principle 6, CR-CRU-030 §S13).
-#
-# Asserted HERE, in this client's own suite, rather than as one fleet-wide set
-# comparison: a five-for-five that fails must NAME the client that lost the
-# verb, not report "expected 5, got 4". The shared registrar's own contract
-# lives in `test_crucible_axi_shared.py`.
-#
-# The fixture's CR ids live in module constants and are never spelled inside
-# an assertion (CR-CRU-097 §S1's residue rule), in a namespace this section
-# invents so no board id can decay here.
-# ═══════════════════════════════════════════════════════════════════════════
-
 # ── CR-CRU-117 §S3 — the REAL in-flight shape, driven as NON-TERMINAL ──────
 #
 # TOOL VERSION: `no-mistakes` v1.70.1 (captured 2026-09-10; v1.72.0 was already

@@ -4,7 +4,7 @@ their envelope.
 
 The rest of §S10-§S15 (minimal default fields, truncation and `--full`,
 aggregates, structured errors, the no-arg dashboard, help templates, and the
-`queue-file` and `plan-file` cycle flags) is driven in process by
+`plan-file` cycle flags) is driven in process by
 `tests/client/unit/test_bun_crucible_verbs_follow_the_axi_conventions.py`.
 
 Module loading and HTTP mocking: `clients/bun-crucible.py` is loaded by path

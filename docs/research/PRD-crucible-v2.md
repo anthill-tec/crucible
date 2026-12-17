@@ -885,7 +885,7 @@ the cadence is not configurable.
 - No external network at runtime; all UI assets vendored.
 
 ## 6 Rollout (re-decided 2026-07-14: CR-first, no pre-built skeleton)
-Implementation proceeds through the CR queue (`docs/changes/README.md`) with
+Implementation proceeds through the CR queue (held on the Crucible board) with
 RED/GREEN/VERIFY dispatch per the orchestration flow from the first line of production
 code. Wave shape is proposed at wave-open; expected coverage: v1-shim contract tests
 (derived line-by-line from the DN), storage (bun:sqlite), codec layer, clean v2
