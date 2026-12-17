@@ -1,7 +1,6 @@
 # CR-CRU-319 — a python whole-suite run imports only the project's own tests
 
-**Status:** FILED 2026-12-17 · at the review between runs (user, 2026-12-17; wave 11 of 1.0.0) · updated at
-the gap analysis: the hazard needs a project with no `tests/` directory
+**Status:** FILED 2026-12-17 · at the review between runs (user, 2026-12-17; wave 11 of 1.0.0)
 **Type:** patch
 **Priority:** normal
 **Depends on:** none
@@ -21,8 +20,8 @@ unittest then resolves `tests` as a module name, so it imports whatever `tests` 
 
 ## Acceptance criteria
 
-- **AC1:** a project with no `tests/` directory and no `[targets]`, with another `tests` package reachable on
-  `PYTHONPATH`, runs none of that package's tests: the run reports that it discovered no tests.
+- **AC1:** with another `tests` package ahead on `PYTHONPATH`, a whole-suite run of a project with no `[targets]` runs
+  the project's own tests and none of the other package's.
 - **AC2:** a project that declares `[targets]` runs as today.
 
 ## Estimated size
