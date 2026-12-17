@@ -28,6 +28,7 @@
 // Fixture CR ids are drawn from the synthetic namespaces (`CR-SHIPPED-*`,
 // `CR-AUTH-*`), never a real board id.
 import { describe, test, expect, afterEach } from "bun:test";
+import type { Database } from "bun:sqlite";
 import type { Store } from "../../src/store.ts";
 import type { BoardHandle } from "../../src/server.ts";
 import { bootInProcess, send as boardSend } from "../helpers/run-stream-harness.ts";
@@ -45,6 +46,7 @@ interface MilestoneWire {
   label?: string;
   commit?: string;
   mergedAt?: number;
+  timestamp?: number;
   [key: string]: unknown;
 }
 
@@ -469,4 +471,61 @@ describe("a shipped CR's lost landing is recorded from its merge, through the gu
       expect(await landings(key)).toEqual([]);
     });
   }
+
+  // ── the landing reads at its merge date ─────────────────────────────────────────
+
+  test("a recorded landing reads at its merge date, behind a marker stored after its merge, on the milestones read and the by-id read", async () => {
+    boot();
+    const key = await seedProject("lost-landing-time");
+    await shipReleaseNaming(key, "9.5.0", ["CR-SHIPPED-1"], "4");
+    const recorded = await postMilestone(key, {
+      type: "cr-merged",
+      label: "CR-SHIPPED-1",
+      commit: "6560e424",
+      mergedAt: MERGED_AT,
+    });
+    expect(recorded.status).toBe(201);
+    await closePlanWithMerge(key, "CR-AUTH-7", "03eae7c6");
+    const marker = await postMilestone(key, { type: "cr-merged", label: "CR-AUTH-7", commit: "03eae7c6" });
+    expect(marker.status).toBe(201);
+
+    const held = await landings(key);
+    expect(held.map((record) => [record.id, record.timestamp === MERGED_AT * 1000])).toEqual([
+      [marker.body.event!, false],
+      [recorded.body.event!, true],
+    ]);
+    const byId = await request("GET", `/api/v2/events/${recorded.body.event!}`);
+    expect(byId.status).toBe(200);
+    expect((byId.body as unknown as { event: MilestoneWire }).event.timestamp).toBe(MERGED_AT * 1000);
+  });
+
+  test("a landing stored at the time it was recorded — as the dev board's nine are — reads at its merge date without being re-recorded", async () => {
+    boot();
+    const key = await seedProject("lost-landing-stored-earlier");
+    await shipReleaseNaming(key, "9.5.0", ["CR-SHIPPED-1"], "4");
+    const recorded = await postMilestone(key, {
+      type: "cr-merged",
+      label: "CR-SHIPPED-1",
+      commit: "6560e424",
+      mergedAt: MERGED_AT,
+    });
+    expect(recorded.status).toBe(201);
+    // The row as a board before this read stored it: at the post's own instant.
+    const recordedAt = RELEASED_AT * 1000 + 86_400_000;
+    const db = (store() as unknown as { db: Database }).db;
+    expect(
+      db.query("UPDATE milestones SET timestamp = ? WHERE id = ?").run(recordedAt, recorded.body.event!).changes,
+    ).toBe(1);
+    await closePlanWithMerge(key, "CR-AUTH-8", "03eae7c6");
+    const marker = await postMilestone(key, { type: "cr-merged", label: "CR-AUTH-8", commit: "03eae7c6" });
+    expect(marker.status).toBe(201);
+
+    const held = await landings(key);
+    expect(held.map((record) => [record.id, record.timestamp])).toEqual([
+      [marker.body.event!, held[0]!.timestamp],
+      [recorded.body.event!, MERGED_AT * 1000],
+    ]);
+    const byId = await request("GET", `/api/v2/events/${recorded.body.event!}`);
+    expect((byId.body as unknown as { event: MilestoneWire }).event.timestamp).toBe(MERGED_AT * 1000);
+  });
 });
