@@ -1,6 +1,7 @@
 # CR-CRU-309 — a shipped CR's lost landing can be recorded from its merge
 
-**Status:** FILED 2026-12-11 · on the user's ruling (2026-12-11, wave 11 of 1.0.0)
+**Status:** FILED 2026-12-11 · on the user's ruling (2026-12-11, wave 11 of 1.0.0) · updated at the gap
+analysis (2026-12-17)
 **Type:** patch
 **Priority:** normal
 **Depends on:** none
@@ -33,10 +34,13 @@ the lost landing back. The merges are still in git history.
 - **AC2:** each refusal in §S2 is made, and stores nothing.
 - **AC3:** after the repair, recording or re-deriving the 0.5.0 release's provenance reports no unplaceable CR.
 
-## Open for the gap analysis
+## Settled at the gap analysis (2026-12-17)
 
-- The surface: `cr-close --commit` accepted for a closed-and-lost CR, or a dedicated verb.
-- Where each of the nine merges is (by commit message or the CR's spec close-out).
+- **The surface (user's ruling):** the existing `cr-merged` milestone, guarded. The client takes the landing's date
+  from the merge commit in git; the board makes the §S2 refusals. No new verb.
+- **The nine merges** are in git as `Merge branch 'feature/CR-CRU-NNN' into develop`: 001 `6560e424`, 002
+  `03eae7c6`, 003 `98b6c958`, 004 `13ccbf20`, 005 `9cce51ff`, 006 `73b80f47`, 007 `895fce04`, 010 `c73ab388`, 016
+  `b6bba3e4`.
 
 ## Non-goals
 
