@@ -417,4 +417,56 @@ describe("a shipped CR's lost landing is recorded from its merge, through the gu
     expect(again.body.error).toContain("a cr-merged record");
     expect((await landings(key)).map((record) => record.id)).toEqual([first.body.event!]);
   });
+
+  // ── malformed, nothing stored ─────────────────────────────────────────────────────
+
+  for (const [name, label] of [
+    ["no label", undefined],
+    ["an empty label", ""],
+  ] as const) {
+    test(`a landing posted with ${name} is refused 400 as malformed, naming \`label\`, and nothing is stored`, async () => {
+      boot();
+      const key = await seedProject("lost-landing-no-label");
+      await shipReleaseNaming(key, "9.5.0", ["CR-SHIPPED-1"], "4");
+
+      const refused = await postMilestone(key, {
+        type: "cr-merged",
+        ...(label !== undefined ? { label } : {}),
+        commit: "6560e424",
+        mergedAt: MERGED_AT,
+      });
+
+      expect(refused.status).toBe(400);
+      expect(refused.body.ok).toBe(false);
+      expect(refused.body.error).toContain("`label`");
+      expect(refused.body.help?.length ?? 0).toBeGreaterThan(0);
+      expect(await landings(key)).toEqual([]);
+    });
+  }
+
+  for (const [name, mergedAt] of [
+    ["a string", String(MERGED_AT)],
+    ["a negative number", -1],
+    ["a fraction", MERGED_AT + 0.5],
+    ["null", null],
+  ] as const) {
+    test(`a landing whose \`mergedAt\` is ${name} is refused 400 as malformed, and nothing is stored — not even a plain marker`, async () => {
+      boot();
+      const key = await seedProject("lost-landing-malformed-merged-at");
+      await shipReleaseNaming(key, "9.5.0", ["CR-SHIPPED-1"], "4");
+
+      const refused = await postMilestone(key, {
+        type: "cr-merged",
+        label: "CR-SHIPPED-1",
+        commit: "6560e424",
+        mergedAt,
+      });
+
+      expect(refused.status).toBe(400);
+      expect(refused.body.ok).toBe(false);
+      expect(refused.body.error).toContain("`mergedAt`");
+      expect(refused.body.help?.length ?? 0).toBeGreaterThan(0);
+      expect(await landings(key)).toEqual([]);
+    });
+  }
 });

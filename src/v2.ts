@@ -2478,6 +2478,19 @@ function epochSeconds(value: unknown): number | undefined {
 }
 
 /**
+ * A `cr-merged` landing's `mergedAt`: undefined when the post carries none
+ * (the close's own marker), the merge date when it is a non-negative integer
+ * of epoch seconds, else the refusal's reason. Unlike `epochSeconds` a
+ * malformed value is never dropped: dropped, the post would be stored as an
+ * unguarded marker instead of the guarded landing it asked to record.
+ */
+function landingMergedAt(value: unknown): number | string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+  return "`mergedAt` must be the merge's committer date in epoch seconds, a non-negative integer; nothing was recorded";
+}
+
+/**
  * CR-CRU-130 §S1 — the same instant, stated as a query parameter. An absent
  * parameter and an unreadable one are the same answer — no bound — so a
  * malformed `?targetBefore=soon` narrows nothing rather than silently
@@ -2914,10 +2927,22 @@ async function handleMilestones(store: Store, req: Request): Promise<Response> {
   const acceptedFailingGateReason = nonEmptyString(body.acceptedFailingGateReason);
   // A `cr-merged` post carrying its merge date records a shipped CR's lost
   // landing; the close's own marker carries none and is not guarded here.
-  const mergedAt = body.type === "cr-merged" ? epochSeconds(body.mergedAt) : undefined;
+  // A `mergedAt` that is present but not a non-negative integer (epoch
+  // seconds) is refused whole rather than dropped: dropped, the post would be
+  // stored as the close's unguarded marker. A landing names its CR in
+  // `label`, so one without it is refused too, before any guard reads it.
+  const mergedAt = body.type === "cr-merged" ? landingMergedAt(body.mergedAt) : undefined;
+  if (typeof mergedAt === "string") return fail(400, mergedAt, { help: milestoneHints.landingShape() });
   if (mergedAt !== undefined) {
+    if (typeof body.label !== "string" || body.label.trim().length === 0) {
+      return fail(
+        400,
+        "`label` is required on a cr-merged landing recorded from its merge — the CR id it lands; nothing was recorded",
+        { help: milestoneHints.landingShape() },
+      );
+    }
     const commit = typeof body.commit === "string" ? body.commit : undefined;
-    const refused = refuseLostLanding(store, pk.key, typeof body.label === "string" ? body.label : "", commit);
+    const refused = refuseLostLanding(store, pk.key, body.label, commit);
     if (refused !== undefined) return refused;
   }
   let written: ReturnType<Store["recordMilestoneEvent"]>;
