@@ -13,14 +13,16 @@ writes `tests/fixtures/cr098-next-oracle.json`.
 
 CONSUMERS (python ones through tests/client/cr098_next_oracle.py, whose
 `RESOLVER` is the one seam this script swaps while recording):
-  * tests/client/test_cr098_next_verb_reads_the_route.py — `_route_response`
-    serves the frozen `resolver` answer for its board (AC9: the client, given
-    those fields, prints today's envelope, line and exit code).
-  * tests/client/test_client_fleet_envelope_census.py — `_QueueStubServer`
-    answers `…/next` with the frozen answer for each `CR092_FIXTURES` board.
-  * tests/client/test_plan_file_cycle_flag_help.py — the `next` envelope
+  * tests/client/unit/test_cr098_next_verb_reads_the_route.py —
+    `_route_response` serves the frozen `resolver` answer for its board (AC9:
+    the client, given those fields, prints today's envelope, line and exit
+    code).
+  * tests/client/fleet/integration/test_client_fleet_envelope_census.py —
+    `_QueueStubServer` answers `…/next` with the frozen answer for each
+    `CR092_FIXTURES` board.
+  * tests/client/unit/test_plan_file_cycle_flag_help.py — the `next` envelope
     test's board stub answers `…/next` the same way.
-  * tests/next-resolver.test.ts — `pythonHelp` reads the frozen `help`
+  * tests/unit/next-resolver.test.ts — `pythonHelp` reads the frozen `help`
     answers (AC5), and one assertion holds the server's `resolveNext` equal
     to EVERY frozen `resolver` answer (the server matches the old resolver).
 
@@ -36,10 +38,21 @@ WHICH FIXTURES:
     tests/next-resolver.test.ts's AC5 group; each HOLD trigger is the one the
     old resolver produces for the mirrored HOLD board.
 
+THE ONE DELIBERATE DEPARTURE FROM THE OLD SOURCE (CR-CRU-321). The old
+`_hold_help` told a dead-dependency HOLD to re-point the dependsOn in
+`docs/changes/README.md` and re-run `queue-file`; CR-CRU-321 deleted both
+and moved that HOLD's `help[]` onto the board verbs (`nextHints.hold`,
+src/hints.ts). `cr321_hold_help` below swaps that one branch for the
+current strings before anything is recorded, so the `resolver` answers and
+the `help` answers carry the hold the server gives today; every other
+branch is the old source's, unchanged.
+
 REGENERATE (from the repo root):
-    python3 tests/fixtures/cr098-next-oracle.gen.py
-The output is deterministic; a regeneration that changes the JSON means the
-old client source or a fixture changed, and that is a finding, not noise.
+    python3 tests/fixtures/cr098-next-oracle.gen.py [OUT]
+OUT defaults to tests/fixtures/cr098-next-oracle.json; pass a scratch path
+to compare a re-run with the committed JSON without overwriting it. The
+output is deterministic; a regeneration that changes the JSON means the old
+client source or a fixture changed, and that is a finding, not noise.
 """
 
 import contextlib
@@ -58,8 +71,10 @@ sys.path.insert(0, str(REPO_ROOT))
 from tests.client import cr098_next_oracle  # noqa: E402
 SOURCE_COMMIT = "21c7330"
 SOURCE_PATH = "clients/_crucible_axi.py"
-ROUTE_TEST_PATH = REPO_ROOT / "tests" / "client" / "test_cr098_next_verb_reads_the_route.py"
-CYCLE_FLAG_HELP_PATH = REPO_ROOT / "tests" / "client" / "test_plan_file_cycle_flag_help.py"
+ROUTE_TEST_PATH = (REPO_ROOT / "tests" / "client" / "unit"
+                   / "test_cr098_next_verb_reads_the_route.py")
+CYCLE_FLAG_HELP_PATH = (REPO_ROOT / "tests" / "client" / "unit"
+                        / "test_plan_file_cycle_flag_help.py")
 OUT_PATH = REPO_ROOT / "tests" / "fixtures" / "cr098-next-oracle.json"
 
 
@@ -81,7 +96,30 @@ def load_old_client():
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    namespace = module.__dict__
+    namespace["_hold_help"] = cr321_hold_help(namespace["_hold_help"])
     return module
+
+
+def cr321_hold_help(old_hold_help):
+    """The old `_hold_help` with its dead-dependency branch replaced by the
+    hold CR-CRU-321 gives (`nextHints.hold`, src/hints.ts): `cr-depends` to
+    re-point the dependsOn, `wave-sequence` to re-sequence the wave, then
+    `next`. Installed on the loaded module, so the old `resolve_next` (which
+    looks `_hold_help` up by name) records it too."""
+    def hold_help(trigger):
+        if trigger["kind"] != "dead-dependency":
+            return old_hold_help(trigger)
+        cr, state, by = trigger["cr"], trigger["state"], trigger.get("by")
+        target = f"at {by}" if by else "off it"
+        return [f"cr-depends --cr <cr> --on <a,b,c> --agent <agentId> — "
+                f"re-point the dependsOn {target}: {cr} is {state}, so "
+                f"waiting will never clear this",
+                "wave-sequence --release <v> --wave <n> --crs <a,b,c> "
+                "--agent <agentId> — re-sequence the wave if the re-pointed "
+                "set changes its order",
+                "next"]
+    return hold_help
 
 
 def _plain(value):
@@ -141,7 +179,9 @@ def record_census_boards():
     """Drive the census's `next` harnesses — every `CR092_FIXTURES` board with
     its flags, in all five real clients, against the census's own stub, whose
     `…/next` branch asks the seam. Only the boards asked about are kept."""
-    from tests.client import test_client_fleet_envelope_census as census
+    from tests.client.fleet.integration import (
+        test_client_fleet_envelope_census as census,
+    )
     census._get_next_drives()
     census._get_harness_isolation_drives()
 
@@ -234,6 +274,7 @@ def run_help(old, request):
 
 
 def main():
+    out_path = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else OUT_PATH
     old = load_old_client()
     recorder = Recorder(old)
     cr098_next_oracle.RESOLVER = recorder.resolve
@@ -253,9 +294,9 @@ def main():
         "help": [{"request": r, "help": _plain(run_help(old, r))}
                  for r in help_requests(old)],
     }
-    OUT_PATH.write_text(json.dumps(oracle, indent=2, sort_keys=True) + "\n",
+    out_path.write_text(json.dumps(oracle, indent=2, sort_keys=True) + "\n",
                         encoding="utf-8")
-    print(f"wrote {OUT_PATH.relative_to(REPO_ROOT)}: "
+    print(f"wrote {out_path}: "
           f"{len(oracle['resolver'])} resolver cases, {len(oracle['help'])} help cases "
           f"(source {oracle['source']['commit'][:7]}:{SOURCE_PATH})")
 
