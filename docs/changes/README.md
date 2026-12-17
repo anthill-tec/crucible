@@ -279,6 +279,9 @@ phase + dependency order. Conventions: `~/.claude/memory/cr-prd-dn-conventions.m
 | [CR-CRU-315](CR-CRU-315-the-board-derives-a-releases-crs.md) | the board derives a release's CRs; the ship call carries only what it cannot know | minor | COMPLETED | — | 10 (1.0.0) |
 | [CR-CRU-316](CR-CRU-316-a-stray-release-record-can-be-removed-through-the-client.md) | a stray release record can be removed through the client | patch | COMPLETED | — | 10 (1.0.0) |
 | [CR-CRU-317](CR-CRU-317-a-cr-closes-on-its-passing-scoped-gate.md) | a CR closes on its passing scoped gate | patch | COMPLETED | — | 11 (1.0.0) |
+| [CR-CRU-318](CR-CRU-318-a-run-names-the-tier-of-the-tests-it-ran.md) | a run names the tier of the tests it ran | patch | PENDING | — | 11 (1.0.0) |
+| [CR-CRU-319](CR-CRU-319-a-python-whole-suite-run-imports-only-the-projects-own-tests.md) | a python whole-suite run imports only the project's own tests | patch | PENDING | — | 11 (1.0.0) |
+| [CR-CRU-320](CR-CRU-320-cr-close-loose-ends-a-dead-branch-and-a-branch-name-repost.md) | cr-close's loose ends: a dead branch and a branch-name repost | patch | PENDING | — | 11 (1.0.0) |
 
 ## Deferred — post-0.2.0
 

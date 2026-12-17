@@ -1,0 +1,34 @@
+# CR-CRU-320 — cr-close's loose ends: a dead branch and a branch-name repost
+
+**Status:** FILED 2026-12-17 · at the review between runs (user, 2026-12-17; wave 11 of 1.0.0)
+**Type:** patch
+**Priority:** normal
+**Depends on:** none
+**Release:** 1.0.0
+
+## Context
+
+Two small defects left by wave 11:
+
+- **A branch that is never reached.** `cr-close`'s refusal text has a path for a client that cannot run a scoped gate
+  (`scopable=False`, `_gate_refusal_text` in `clients/_crucible_axi.py`). CR-CRU-317's gap analysis found no client
+  reaches it.
+- **A repost that cannot match.** CR-CRU-309 made the board accept `cr-close`'s `cr-merged` repost when its commit is
+  the CR's own closed plan's merge commit. A plan closed with a branch name (`cr-close --commit develop`) records the
+  name, not a sha, so the repost of its full merge sha is refused.
+
+## Scope
+
+- The unreachable path is removed, with its wording, so the refusal says only what a client can meet.
+- `cr-close`'s repost succeeds for a plan closed with a branch name or any other git ref: the CR's landing is
+  matched by the commit that ref named.
+
+## Acceptance criteria
+
+- **AC1:** no client's `cr-close` refusal carries the unreachable path's wording, and its other refusals are unchanged.
+- **AC2:** for a CR closed with `--commit <branch name>` whose marker post failed, the repost `cr-close` names is
+  stored; any other commit is still refused.
+
+## Estimated size
+
+2 points.
