@@ -2706,17 +2706,56 @@ function gateScopeAndSuites(body: V2Body): GateScopeAndSuites | string {
 }
 
 /**
+ * Whether two commit names are the same commit as far as the board can tell
+ * without git: equal, or one an abbreviation (a prefix of at least git's
+ * minimum four characters) of the other, compared case-insensitively. A
+ * closed plan holds its merge as `cr-close` was given it, often abbreviated,
+ * while a landing recorded from its merge carries the full sha git resolved.
+ */
+function sameCommit(held: string, posted: string): boolean {
+  const a = held.trim().toLowerCase();
+  const b = posted.trim().toLowerCase();
+  if (a.length === 0 || b.length === 0) return false;
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 4) return false;
+  return a.startsWith(b) || b.startsWith(a);
+}
+
+/**
  * The refusal a lost-landing recording earns, or undefined when it may be
  * stored: the board must hold no landing for the CR (no closed plan with a
  * merge, no `cr-merged` record), and a stored release must name it.
+ *
+ * One landing the board holds is THIS one: a CR closed through `cr-close`
+ * whose own `cr-merged` post failed holds a closed plan with a merge and no
+ * record, and the marker it is missing is posted from that same merge commit
+ * (`cr-close`'s remedy). That post is the closed plan's marker, so it is
+ * stored, whether or not a release names the CR yet; any other commit for a
+ * CR whose landing the board holds is still refused.
  */
-function refuseLostLanding(store: Store, projectKey: string, cr: string): Response | undefined {
-  const heldByPlan = store
+function refuseLostLanding(
+  store: Store,
+  projectKey: string,
+  cr: string,
+  commit: string | undefined,
+): Response | undefined {
+  const closedWithMerge = store
     .listPlans(projectKey, { cr })
-    .some((plan) => plan.status === "closed" && plan.merge !== undefined);
+    .filter((plan) => plan.status === "closed" && plan.merge !== undefined);
+  const heldByPlan = closedWithMerge.length > 0;
   const heldByRecord = store.listMilestonesByType(projectKey, "cr-merged", undefined, cr).length > 0;
+  if (
+    heldByPlan &&
+    !heldByRecord &&
+    commit !== undefined &&
+    closedWithMerge.some((plan) => sameCommit(plan.merge!.commit, commit))
+  ) {
+    return undefined;
+  }
   if (heldByPlan || heldByRecord) {
-    const held = heldByPlan ? "a closed plan with a merge" : "a cr-merged record";
+    // A record is named first: with one held, any further post is refused
+    // for it, whatever plan the CR closed with.
+    const held = heldByRecord ? "a cr-merged record" : "a closed plan with a merge";
     return fail(409, `the board already holds the landing of ${cr} (${held}) — nothing was recorded`, {
       help: milestoneHints.landingHeld(cr),
     });
@@ -2877,7 +2916,8 @@ async function handleMilestones(store: Store, req: Request): Promise<Response> {
   // landing; the close's own marker carries none and is not guarded here.
   const mergedAt = body.type === "cr-merged" ? epochSeconds(body.mergedAt) : undefined;
   if (mergedAt !== undefined) {
-    const refused = refuseLostLanding(store, pk.key, typeof body.label === "string" ? body.label : "");
+    const commit = typeof body.commit === "string" ? body.commit : undefined;
+    const refused = refuseLostLanding(store, pk.key, typeof body.label === "string" ? body.label : "", commit);
     if (refused !== undefined) return refused;
   }
   let written: ReturnType<Store["recordMilestoneEvent"]>;

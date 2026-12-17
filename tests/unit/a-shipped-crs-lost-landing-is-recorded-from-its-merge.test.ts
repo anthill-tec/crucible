@@ -369,4 +369,52 @@ describe("a shipped CR's lost landing is recorded from its merge, through the gu
       [marker.body.event!, "CR-AUTH-4", "9cce51ff"],
     ]);
   });
+
+  // ── a closed CR's missing marker, reposted from its merge ──────────────────
+
+  test("a closed CR whose marker is missing records it from its plan's own merge commit — the full sha of the abbreviation the plan holds — though no release names it", async () => {
+    boot();
+    const key = await seedProject("lost-landing-close-remedy");
+    await closePlanWithMerge(key, "CR-AUTH-5", "9cce51ff");
+    expect(await landings(key)).toEqual([]);
+
+    const reposted = await postMilestone(key, {
+      type: "cr-merged",
+      label: "CR-AUTH-5",
+      commit: "9cce51ff0123456789abcdef0123456789abcdef",
+      mergedAt: MERGED_AT,
+    });
+
+    expect(reposted.status).toBe(201);
+    expect(reposted.body.ok).toBe(true);
+    const held = await landings(key);
+    expect(held.map((record) => [record.id, record.label, record.commit, record.mergedAt])).toEqual([
+      [reposted.body.event!, "CR-AUTH-5", "9cce51ff0123456789abcdef0123456789abcdef", MERGED_AT],
+    ]);
+  });
+
+  test("a closed CR's marker reposted a second time from the same merge is refused as a landing the board holds as a `cr-merged` record, and the first stays the only one", async () => {
+    boot();
+    const key = await seedProject("lost-landing-close-remedy-twice");
+    await closePlanWithMerge(key, "CR-AUTH-6", "9cce51ff");
+    const first = await postMilestone(key, {
+      type: "cr-merged",
+      label: "CR-AUTH-6",
+      commit: "9cce51ff",
+      mergedAt: MERGED_AT,
+    });
+    expect(first.status).toBe(201);
+
+    const again = await postMilestone(key, {
+      type: "cr-merged",
+      label: "CR-AUTH-6",
+      commit: "9cce51ff",
+      mergedAt: MERGED_AT,
+    });
+
+    expect(again.status).toBe(409);
+    expect(again.body.error).toContain("CR-AUTH-6");
+    expect(again.body.error).toContain("a cr-merged record");
+    expect((await landings(key)).map((record) => record.id)).toEqual([first.body.event!]);
+  });
 });

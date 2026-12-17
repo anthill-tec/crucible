@@ -163,9 +163,20 @@ def drive_milestone(client_path, client, project_dir, toon, *argv, urlopen=None)
     """Drive one client's real `main()` with `milestone <argv> --agent AGENT
     --project-dir <project_dir>`; answers (exit code, decoded axi envelope,
     stderr). `urlopen`, when given, stands in for the board's transport."""
+    return drive_verb(client_path, client, project_dir, toon, VERB, *argv,
+                      urlopen=urlopen)
+
+
+def drive_verb(client_path, client, project_dir, toon, verb, *argv, urlopen=None,
+               agent=True):
+    """Drive one client's real `main()` with `<verb> <argv> --agent AGENT
+    --project-dir <project_dir>` (no `--agent` for a read verb, `agent`
+    false); answers (exit code, decoded axi envelope, stderr). `urlopen`,
+    when given, stands in for the board's transport."""
     module = _load_module_by_path(
         client_path, f"lost_landing_under_test_{client.replace('-', '_')}")
-    full = [VERB, *argv, "--agent", AGENT, "--project-dir", project_dir]
+    identity = ["--agent", AGENT] if agent else []
+    full = [verb, *argv, *identity, "--project-dir", project_dir]
     if urlopen is None:
         code, out, err = _run_main(module, full)
     else:

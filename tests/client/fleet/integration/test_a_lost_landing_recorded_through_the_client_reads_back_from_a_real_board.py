@@ -17,6 +17,14 @@ are the board's own. The project is a scratch git-flow repository built by a
 real local `git`; the python client is driven in process through its real
 `main()`.
 
+A CR closed through `cr-close` whose own `cr-merged` post failed holds a
+closed plan and no marker: the remedy `cr-close` names in its `help[]`
+(`milestone --type cr-merged ... --commit <merge>`) records that marker on the
+real board, from the plan's own merge commit; another commit is refused and
+stores nothing. The failed post is the board's real one made to fail: a
+`RecordingProxy` in front of the board answers the `cr-merged` post 503 and
+forwards everything else.
+
 A release recorded today stores no CR list (a post's `crs` is only a
 cross-check), but the releases this repairs were recorded when one was
 stored. So the fixture records the release through the route and then sets
@@ -30,9 +38,11 @@ Invocation:
 
 import json
 import os
+import shlex
 import shutil
 import sqlite3
 import unittest
+import urllib.request
 
 from tests.client.a_lost_landing_is_recorded_from_its_merge_helpers import (
     AGENT,
@@ -43,6 +53,7 @@ from tests.client.a_lost_landing_is_recorded_from_its_merge_helpers import (
     clear_fleet_context,
     clients,
     drive_milestone,
+    drive_verb,
     git_environment,
     restore_fleet_context,
     scratch_project,
@@ -56,6 +67,12 @@ from tests.client.real_board import RealBoard
 RELEASE = "0.5.0"
 RELEASE_COMMIT = "5e1ea5ed0c0ffee0123456789abcdef012345678"
 RELEASED_AT = 1783000000
+
+#: CRs closed through `cr-close` whose `cr-merged` post fails; no release
+#: names them.
+REMEDIED_CR = "LOST-MARKER-1"
+OTHER_COMMIT_CR = "LOST-MARKER-2"
+ACCEPT_REASON = "no gate runs in this scratch project"
 
 
 class ALostLandingReadsBackFromARealBoardTest(unittest.TestCase):
@@ -73,7 +90,7 @@ class ALostLandingReadsBackFromARealBoardTest(unittest.TestCase):
                 "the guard and the stored landing are the real board's: "
                 "without `bun` there is no board to record to. A missing "
                 "toolchain, not a passing assertion.")
-        board = RealBoard(bun, "lost-landing-e2e")
+        board = RealBoard(bun, "lost-landing-e2e", proxy=True)
         cls.real_board = board
         try:
             cls._ship_the_release(board)
@@ -130,12 +147,88 @@ class ALostLandingReadsBackFromARealBoardTest(unittest.TestCase):
                                   "a lost-landing record on a real board")
         self.addCleanup(restore_fleet_context, clear_fleet_context())
 
-    def _landings(self):
+    def _landings(self, cr=SHIPPED_CR):
         read = self.board.http(
             f"/api/v2/projects/{self.board.key}/milestones"
-            f"?type={MERGED_TYPE}&label={SHIPPED_CR}")
+            f"?type={MERGED_TYPE}&label={cr}")
         self.assertIs(read.get("ok"), True, f"landings read failed: {read!r}")
         return read.get("milestones") or []
+
+    def _patch(self, path, payload):
+        request = urllib.request.Request(  # noqa: S310 - the scratch board's own http URL
+            self.board.base + path, data=json.dumps(payload).encode(), method="PATCH",
+            headers={"content-type": "application/json"})
+        with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310
+            answer = json.loads(response.read().decode())
+        self.assertIs(answer.get("ok"), True, f"PATCH {path} failed: {answer!r}")
+
+    def _plan_through_its_cycle(self, cr):
+        """An open plan for `cr` whose one cycle is done: ready to close."""
+        filed = self.board.http(f"/api/v2/projects/{self.board.key}/plans", {
+            "agentId": AGENT, "cr": cr, "cycles": [{"label": "solo"}]})
+        self.assertIs(filed.get("ok"), True, f"plan filing failed: {filed!r}")
+        cycle = (f"/api/v2/projects/{self.board.key}/plans/{filed['planId']}"
+                 f"/cycles/{filed['cycles'][0]['id']}")
+        self._patch(cycle, {"agentId": AGENT, "status": "active"})
+        self._patch(cycle, {"agentId": AGENT, "status": "done"})
+
+    def _close_with_the_marker_post_failing(self, cr):
+        """`cr-close` the CR at the abbreviated merge, its `cr-merged` post
+        answered 503 by the proxy; answers the close's envelope."""
+        self._plan_through_its_cycle(cr)
+
+        def fail_the_marker(method, path, body):
+            posted = json.loads(body) if body else {}
+            if method == "POST" and path == "/api/v2/milestones" and posted.get("type") == MERGED_TYPE:
+                return 503, b'{"ok": false, "error": "the board is unavailable"}'
+            return None
+
+        proxy = self.board.proxy
+        assert proxy is not None
+        proxy.intercept = fail_the_marker
+        try:
+            code, axi, err = drive_verb(
+                self.client_path, "python", self.project_dir, self.toon, "cr-close",
+                "--commit", self.repo.abbreviated_merge, "--cr", cr,
+                "--accept-failing-gate", ACCEPT_REASON)
+        finally:
+            proxy.intercept = None
+        self.assertEqual(code, 1, f"axi={axi!r} stderr={err!r}")
+        self.assertIs(axi.get("ok"), False, f"{axi!r}")
+        closed = self.board.http(f"/api/v2/projects/{self.board.key}/plans?cr={cr}")
+        self.assertEqual([(p.get("status"), (p.get("merge") or {}).get("commit"))
+                          for p in closed.get("plans") or []],
+                         [("closed", self.repo.abbreviated_merge)], f"{closed!r}")
+        self.assertEqual(self._landings(cr), [], "premise: the marker was not recorded")
+        return axi
+
+    def test_cr_closes_own_remedy_records_the_missing_marker_from_the_plans_merge(self):
+        axi = self._close_with_the_marker_post_failing(REMEDIED_CR)
+        steps = [shlex.split(step) for step in axi.get("help") or []]
+        remedy = [step for step in steps if step[:1] == ["milestone"]]
+        self.assertEqual(len(remedy), 1, f"one remedy step: {axi.get('help')!r}")
+
+        code, posted, err = drive_verb(
+            self.client_path, "python", self.project_dir, self.toon, *remedy[0])
+
+        self.assertEqual(code, 0, f"axi={posted!r} stderr={err!r}")
+        self.assertIs(posted.get("ok"), True, f"{posted!r}")
+        landings = self._landings(REMEDIED_CR)
+        self.assertEqual([(m.get("label"), m.get("commit"), m.get("mergedAt")) for m in landings],
+                         [(REMEDIED_CR, self.repo.merge, MERGE_COMMITTED_AT)], f"{landings!r}")
+
+    def test_a_closed_crs_marker_from_another_commit_is_refused_and_nothing_is_stored(self):
+        self._close_with_the_marker_post_failing(OTHER_COMMIT_CR)
+
+        code, posted, err = drive_milestone(
+            self.client_path, "python", self.project_dir, self.toon,
+            "--type", MERGED_TYPE, "--cr", OTHER_COMMIT_CR, "--label", OTHER_COMMIT_CR,
+            "--commit", self.repo.head)
+
+        self.assertEqual(code, 1, f"axi={posted!r} stderr={err!r}")
+        self.assertIs(posted.get("ok"), False, f"{posted!r}")
+        self.assertIn(f"already holds the landing of {OTHER_COMMIT_CR}", str(posted.get("error")))
+        self.assertEqual(self._landings(OTHER_COMMIT_CR), [])
 
     def test_the_recorded_landing_reads_back_at_the_merge_commit_and_date(self):
         self.assertEqual(self._landings(), [], "premise: the board holds no landing for the CR")

@@ -452,6 +452,7 @@ export const milestoneHints = {
   landingHeld: (cr: string): string[] => [
     `GET /api/v2/projects/<key>/plans?cr=${cr} and GET /api/v2/projects/<key>/milestones?type=cr-merged&label=${cr} show the landing the board holds — a closed plan with a merge, or a cr-merged record`,
     "a lost landing is recorded only for a shipped CR the board holds no landing for",
+    "a closed CR's missing cr-merged marker is recorded with its closed plan's own merge commit",
   ],
   /** A lost landing recorded for a CR no stored release names: nothing was written. */
   landingUnshipped: (cr: string): string[] => [
