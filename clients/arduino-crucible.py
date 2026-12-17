@@ -2384,7 +2384,7 @@ def main():
                          "back to you.")
     ms.add_argument("--label", help="Human-readable milestone label.")
     ms.add_argument("--cr", help="CR id (rides context.cr).")
-    ms.add_argument("--commit", help="Optional commit sha.")
+    ms.add_argument("--commit", help=_axi().MILESTONE_COMMIT_HELP)
     # CR-CRU-080 §S4 — a release's provenance, computed by the ceremony (the
     # only actor standing in the repo with git in reach).
     ms.add_argument("--released-at", dest="released_at", type=int,

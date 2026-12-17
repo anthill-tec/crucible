@@ -12,6 +12,14 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Added
 
+- **A shipped CR's lost landing can be recorded from its merge** (CR-CRU-309).
+  - `milestone --type cr-merged --cr <id> --label <id> --commit <merge>`, on every client, resolves the commit in
+    git to its full sha and posts it with `mergedAt`, the merge's committer date in epoch seconds. A commit git
+    cannot resolve is refused and nothing is posted; a board refusal is relayed with its error and help.
+  - The board stores a `cr-merged` milestone carrying `mergedAt`, read back on the milestones read. It refuses it
+    (409, nothing stored) for a CR whose landing it already holds, as a closed plan with a merge or a `cr-merged`
+    record, and for a CR no stored release names. The marker `cr-close` posts carries no `mergedAt` and is unchanged.
+
 - **A release gate reviews the whole release against the last one** (CR-CRU-310).
   - `release-gate --release X.Y.Z --agent <id>`, on every client, runs no-mistakes on the release branch against
     the git-flow production branch, with push, PR and CI always skipped. It is refused before anything runs off the

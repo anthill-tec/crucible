@@ -161,6 +161,9 @@ interface V2Body {
   // CR-CRU-080 §S4 — a release milestone's provenance, computed by the
   // ceremony: the tag's commit date (epoch seconds) and the CR ids it shipped.
   releasedAt?: unknown;
+  // A `cr-merged` milestone recorded from its merge: the merge's committer
+  // date (epoch seconds), which makes the post a lost-landing recovery.
+  mergedAt?: unknown;
   crs?: unknown;
   // CR-CRU-084 §S1 — the packages that release delivered, declared by the
   // ceremony (registry + name + version per artifact).
@@ -2703,6 +2706,31 @@ function gateScopeAndSuites(body: V2Body): GateScopeAndSuites | string {
 }
 
 /**
+ * The refusal a lost-landing recording earns, or undefined when it may be
+ * stored: the board must hold no landing for the CR (no closed plan with a
+ * merge, no `cr-merged` record), and a stored release must name it.
+ */
+function refuseLostLanding(store: Store, projectKey: string, cr: string): Response | undefined {
+  const heldByPlan = store
+    .listPlans(projectKey, { cr })
+    .some((plan) => plan.status === "closed" && plan.merge !== undefined);
+  const heldByRecord = store.listMilestonesByType(projectKey, "cr-merged", undefined, cr).length > 0;
+  if (heldByPlan || heldByRecord) {
+    const held = heldByPlan ? "a closed plan with a merge" : "a cr-merged record";
+    return fail(409, `the board already holds the landing of ${cr} (${held}) — nothing was recorded`, {
+      help: milestoneHints.landingHeld(cr),
+    });
+  }
+  const named = store.listReleases(projectKey).some((release) => release.crs?.includes(cr) === true);
+  if (!named) {
+    return fail(409, `no stored release names ${cr}, so it has no lost landing to record — nothing was recorded`, {
+      help: milestoneHints.landingUnshipped(cr),
+    });
+  }
+  return undefined;
+}
+
+/**
  * A `pre-merge-gate` milestone's verdict, counts and failing tests, carried
  * only when the verdict is a literal `pass`/`fail` and both counts are
  * well-formed: a half-stated verdict states nothing. `failingTests` keeps its
@@ -2845,11 +2873,19 @@ async function handleMilestones(store: Store, req: Request): Promise<Response> {
     }
   }
   const acceptedFailingGateReason = nonEmptyString(body.acceptedFailingGateReason);
+  // A `cr-merged` post carrying its merge date records a shipped CR's lost
+  // landing; the close's own marker carries none and is not guarded here.
+  const mergedAt = body.type === "cr-merged" ? epochSeconds(body.mergedAt) : undefined;
+  if (mergedAt !== undefined) {
+    const refused = refuseLostLanding(store, pk.key, typeof body.label === "string" ? body.label : "");
+    if (refused !== undefined) return refused;
+  }
   let written: ReturnType<Store["recordMilestoneEvent"]>;
   try {
     written = store.recordMilestoneEvent(pk.key, agentId, body.type, {
       ...(gate !== undefined ? { gate } : {}),
       ...(acceptedFailingGateReason !== undefined ? { acceptedFailingGateReason } : {}),
+      ...(mergedAt !== undefined ? { mergedAt } : {}),
       ...(releaseGate !== undefined ? { releaseGate } : {}),
       ...(typeof body.label === "string" ? { label: body.label } : {}),
       ...(typeof body.commit === "string" ? { commit: body.commit } : {}),

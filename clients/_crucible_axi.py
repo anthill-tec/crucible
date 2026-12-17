@@ -5472,6 +5472,76 @@ def refuse_repair(args, project_dir, ops, packages=None, held=None,
     return EXIT_REPAIR_REFUSED
 
 
+# The `milestone --commit` help: with `--type cr-merged` the commit records a
+# shipped CR's lost landing, placed at its merge.
+MILESTONE_COMMIT_HELP = ("Optional commit sha. With --type cr-merged it records "
+                         "a shipped CR's lost landing at its merge commit: git "
+                         "resolves it to the full sha and its committer date is "
+                         "sent as mergedAt; a commit git cannot resolve is "
+                         "refused and nothing is posted.")
+
+
+def resolve_merge_commit(project_dir, commit):
+    """The full sha `commit` names in the git repository at `project_dir`
+    and that commit's committer date (epoch seconds, git's `%ct`), or None
+    when git cannot resolve it to a commit there."""
+    try:
+        full = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}"],
+            cwd=project_dir, capture_output=True, text=True, check=True).stdout.strip()
+        dated = subprocess.run(
+            ["git", "log", "-1", "--format=%ct", full],
+            cwd=project_dir, capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(f"[crucible] git cannot resolve {commit} at {project_dir}: {exc}",
+              file=sys.stderr)
+        return None
+    if not full or not dated.isdigit():
+        return None
+    return full, int(dated)
+
+
+def record_lost_landing(args, project_dir, ops, context):
+    """Record a shipped CR's lost landing: a `cr-merged` milestone at its
+    merge commit, carrying the full sha and that commit's committer date as
+    `mergedAt`. A commit git cannot resolve is refused before anything is
+    posted; a board refusal is relayed with the board's error and help."""
+    fields = {"type": args.type, "label": args.label, "commit": args.commit}
+    resolved = resolve_merge_commit(project_dir, args.commit)
+    if resolved is None:
+        detail = (f"git cannot resolve {args.commit} to a commit in {project_dir} "
+                  "— nothing was posted")
+        ops.emit("milestone", False,
+                 {**fields, "error": detail,
+                  "help": [f"git log --merges --oneline --grep {args.label or args.cr or '<cr>'}",
+                           f"milestone --type {args.type} --cr <cr> --label <cr> --commit <merge-sha>"]},
+                 ops.context(project_dir, cr=args.cr),
+                 [{"code": "commit-unresolved", "detail": detail}],
+                 f"milestone: REFUSED type={args.type} — {detail}")
+        return 1
+    full, merged_at = resolved
+    resp = post_milestone(ops.project_key(project_dir), ops.agent_id(args), args.type,
+                          ops.post, label=args.label, commit=full,
+                          context=context or None, extra={"mergedAt": merged_at})
+    ok = bool(resp.get("ok", False))
+    fields = {**fields, "commit": full, "mergedAt": merged_at}
+    if not ok:
+        error = _board_error_sentence(str(resp.get("error") or ""))
+        board_help = [str(line) for line in resp.get("help") or []]
+        ops.emit("milestone", False,
+                 {**fields, "error": error,
+                  "help": board_help + milestone_help(False, args.type, ops.base_url)},
+                 ops.context(project_dir, cr=args.cr), [],
+                 f"milestone: ok=False type={args.type} label={args.label} error={error}")
+        return 1
+    print(f"milestone: ok=True type={args.type} label={args.label} commit={full} "
+          f"mergedAt={merged_at}", file=sys.stderr)
+    ops.emit("milestone", True,
+             {**fields, "help": milestone_help(True, args.type, ops.base_url)},
+             ops.context(project_dir, cr=args.cr), [], None)
+    return 0
+
+
 def cmd_milestone(args, project_dir, ops):
     """POST a workflow milestone. §S4b.
 
@@ -5517,6 +5587,10 @@ def cmd_milestone(args, project_dir, ops):
     # was.
     if repair and released_at is None and not packages:
         return refuse_repair(args, project_dir, ops, packages=packages)
+    # A `cr-merged` naming its merge commit records a shipped CR's lost
+    # landing, placed at that merge: resolved in git, never sent as given.
+    if args.type == "cr-merged" and getattr(args, "commit", None):
+        return record_lost_landing(args, project_dir, ops, context)
     resp = ops.post_milestone(project_dir, ops.agent_id(args), args.type,
                               label=args.label, commit=getattr(args, "commit", None),
                               context=context or None,

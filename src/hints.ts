@@ -448,6 +448,16 @@ export const milestoneHints = {
   unmatchedRepair: (label: string): string[] => [
     `milestone --type release --label ${label} --repair-provenance --commit <sha> …`,
   ],
+  /** A lost landing recorded for a CR whose landing the board already holds: nothing was written. */
+  landingHeld: (cr: string): string[] => [
+    `GET /api/v2/projects/<key>/plans?cr=${cr} and GET /api/v2/projects/<key>/milestones?type=cr-merged&label=${cr} show the landing the board holds — a closed plan with a merge, or a cr-merged record`,
+    "a lost landing is recorded only for a shipped CR the board holds no landing for",
+  ],
+  /** A lost landing recorded for a CR no stored release names: nothing was written. */
+  landingUnshipped: (cr: string): string[] => [
+    `GET /api/v2/projects/<key>/releases lists the CRs each stored release names — ${cr} must be one of them`,
+    "a CR that has not shipped lands through cr-close, which closes its plan with the merge",
+  ],
 };
 
 /**

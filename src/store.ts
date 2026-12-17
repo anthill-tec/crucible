@@ -5060,6 +5060,8 @@ export class Store {
       gate?: GateMilestoneFields;
       /** A `cr-merged` milestone's reason for closing over a gate that was not green. */
       acceptedFailingGateReason?: string;
+      /** A `cr-merged` milestone's merge date, epoch SECONDS, when recorded from its merge. */
+      mergedAt?: number;
       /** A `release-gate` milestone's snapshot of its gate run. */
       releaseGate?: ReleaseGateRecord;
     },
@@ -5135,6 +5137,7 @@ export class Store {
     const gate = type === "pre-merge-gate" ? meta?.gate : undefined;
     const acceptedFailingGateReason =
       type === "cr-merged" ? meta?.acceptedFailingGateReason : undefined;
+    const mergedAt = type === "cr-merged" ? meta?.mergedAt : undefined;
     const releaseGate = type === "release-gate" ? meta?.releaseGate : undefined;
     // CR-CRU-130 §S2 — ONE RECORD, TWO POINTS IN ITS LIFE.
     //
@@ -5223,6 +5226,7 @@ export class Store {
           }
         : {}),
       ...(acceptedFailingGateReason !== undefined ? { acceptedFailingGateReason } : {}),
+      ...(mergedAt !== undefined ? { mergedAt } : {}),
       ...(releaseGate !== undefined ? { releaseGate } : {}),
       ...(meta?.context !== undefined ? { context: meta.context } : {}),
     };
@@ -6730,6 +6734,7 @@ export class Store {
       ...(event.acceptedFailingGateReason !== undefined
         ? { acceptedFailingGateReason: event.acceptedFailingGateReason }
         : {}),
+      ...(event.mergedAt !== undefined ? { mergedAt: event.mergedAt } : {}),
       // A release gate's snapshot rides the same blob.
       ...(event.releaseGate !== undefined ? { releaseGate: event.releaseGate } : {}),
     };
@@ -7081,6 +7086,7 @@ export class Store {
       ...(typeof payload.acceptedFailingGateReason === "string"
         ? { acceptedFailingGateReason: payload.acceptedFailingGateReason }
         : {}),
+      ...(typeof payload.mergedAt === "number" ? { mergedAt: payload.mergedAt } : {}),
       ...(isPlainObject(payload.releaseGate)
         ? { releaseGate: payload.releaseGate as unknown as ReleaseGateRecord }
         : {}),
