@@ -309,6 +309,17 @@ class AWholeSuiteRunOfAProjectWithNoTestsDirectoryTest(_WholeSuiteCase):
         self.assert_the_other_package_never_ran(drive)
         self.assert_no_tests_discovered(drive)
 
+    def test_regression_of_a_project_that_declares_targets_runs_none_of_the_other_package(self):
+        project = self.project(
+            own_tests=False,
+            targets=('[targets."unit"]\nframework = "unittest"\n'
+                     'start_dir = "suite/unit"\n\n'),
+            files={"suite/unit/test_entry_probe.py": _unittest_file(
+                (ENTRY_TEST, "self.assertEqual(1, 1)"))})
+        drive = _drive(self.board, project, self.decoy, "regression")
+        self.assert_the_other_package_never_ran(drive)
+        self.assert_no_tests_discovered(drive)
+
 
 class AWholeSuiteRunOfAProjectWithItsOwnTestsPackageTest(_WholeSuiteCase):
     """A project with its own `tests/` package and no `[targets]`: a
