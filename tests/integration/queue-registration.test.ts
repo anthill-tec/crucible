@@ -1887,13 +1887,14 @@ describe("CR-CRU-014 §S1 — queue registration (server, additive)", () => {
   // WHY THE OPEN HALF IS ASSERTED AS HARD AS THE REFUSAL. A guard that proved
   // only the refusal would let the gate silently widen to every queue post,
   // and the post it would break is the orchestrator's own roadmap import.
-  // `queue-file` (`cmd_queue_file`, clients/_crucible_axi.py) builds its rows
+  // `queue-file` (`cmd_queue_file`, clients/_crucible_axi.py) built its rows
   // with `parse_queue_table` — `{cr, title, wave, dependsOn}` per row, nothing
-  // else — and sends them through the shared `ops.post` as
+  // else — and sent them through the shared `ops.post` as
   // `{"entries": [...]}`, which carries NO `agentId` and no other identity
   // field; `ops.post` adds none. Read off that client's source on 2026-09-03,
-  // not assumed, and pinned independently by
-  // tests/client/unit/test_queue_file_verb.py (`_posted_entries`). The open-path
+  // not assumed, and pinned then by tests/client/unit/test_queue_file_verb.py
+  // (`_posted_entries`); CR-CRU-321 deleted the verb, its parser and that
+  // test, and the route still accepts the shape. The open-path
   // fixture below therefore posts that exact shape and requires 200 — a client
   // change is explicitly out of this CR's scope.
   describe("CR-CRU-099 §S3/AC9 — declaring membership requires ORCHESTRATOR; bootstrap stays open", () => {
@@ -2026,8 +2027,9 @@ describe("CR-CRU-014 §S1 — queue registration (server, additive)", () => {
       async () => {
         handle = boot();
         const key = await createProject("queue-099-gate-bootstrap");
-        // The shape `cmd_queue_file` sends, verbatim — `parse_queue_table`'s
-        // four keys and nothing else, no `agentId`.
+        // The shape the retired `cmd_queue_file` sent (deleted by CR-CRU-321),
+        // verbatim — `parse_queue_table`'s four keys and nothing else, no
+        // `agentId`.
         // CR-CRU-118 §S2 — the two rows are already held, which is what the
         // live board's own release-less table is: this is the RE-post that
         // bootstrap actually performs, and it must still be accepted from an
