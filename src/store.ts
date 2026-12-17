@@ -367,8 +367,9 @@ export interface QueueEntryInput {
    * CR-CRU-091 §S2 — the DECLARED half. Each field is optional and each is
    * independently authoritative: a value present here OVERRIDES what the store
    * already holds for this cr, and a value ABSENT here leaves the stored one
-   * alone (`replaceQueue`'s carry-forward), because a bulk `queue-file` post
-   * that never carried a declaration must not erase one.
+   * alone (`replaceQueue`'s carry-forward), because a bulk queue post (the
+   * retired `queue-file` verb's shape) that carries no declaration must not
+   * erase one.
    */
   release?: string;
   /** Any accepted spelling — `2`, `track-2`, `Track 2`; normalised on write. */
@@ -8344,7 +8345,7 @@ export class Store {
    * existing "events" kind — the roadmap renders on that surface).
    *
    * CR-CRU-091 §S2 — and it must not destroy a declaration it was never
-   * handed. The markdown-table bulk bootstrap (`queue-file`) carries no
+   * handed. A bulk bootstrap post (the retired `queue-file` verb's) carries no
    * `release`, no `track` and no `lifecycle`, and the per-CR verbs carry no
    * dependency table — so a DELETE-then-INSERT that only knew the post would
    * erase the whole roadmap on the next bootstrap. Inside the SAME
