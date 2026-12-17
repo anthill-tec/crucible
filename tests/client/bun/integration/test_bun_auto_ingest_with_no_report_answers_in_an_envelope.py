@@ -21,7 +21,7 @@ from tests.client.client_fleet_envelope_census_helpers import (
     _build_fake_bin_dir,
     _load_toon_module,
     _make_project_dir,
-    _QueueFileStubServer,
+    _RecordingBoardStub,
     classify_envelope,
     drive_verb,
 )
@@ -35,7 +35,7 @@ def _drive_auto_ingest_with_no_report():
     a recording board. Answers `(result, emits, axi, requests)`: the raw
     process, whether stdout decodes as an envelope, the decoded `axi`, and
     every request the board received."""
-    board = _QueueFileStubServer()
+    board = _RecordingBoardStub()
     fake_bin_dir = _build_fake_bin_dir()
     project_dir = _make_project_dir("bun")
     reports_dir = Path(tempfile.mkdtemp(prefix="bun-auto-ingest-no-report-"))

@@ -1359,9 +1359,9 @@ describe("CR-CRU-096 §S4/AC12b/AC13/AC13a, capped by CR-CRU-109 §S1 — ONE `n
 // works at five rows.
 //
 // FIXTURE PROVENANCE — no server, no network, no git at test time:
-//   • ENTRIES are PARSED from the checked-in `docs/changes/README.md` queue
-//     table, which is the authored queue `queue register` ingests, so it IS the
-//     real shape. The size stays UNPINNED.
+//   • ENTRIES are PARSED from `tests/fixtures/roadmap-live-queue-table.md`, a
+//     frozen copy of the project's authored queue table, so it IS the real
+//     shape. The size stays UNPINNED.
 //   • The LEDGER is the measured `GET /api/v2/projects/<key>/releases` payload
 //     (2026-08-27), kept NEWEST-FIRST exactly as the live read publishes it —
 //     which is the whole point here: §S9's blocker was the strip rendering that
@@ -1469,7 +1469,7 @@ function parseQueueTable(src: string): QueueFixture[] {
 }
 
 const LIVE_ENTRIES: QueueFixture[] = parseQueueTable(
-  readFileSync(path.join(REPO_ROOT, "docs/changes/README.md"), "utf8"),
+  readFileSync(path.join(REPO_ROOT, "tests/fixtures/roadmap-live-queue-table.md"), "utf8"),
 );
 const LIVE_IN_FLIGHT = LIVE_ENTRIES.filter((entry) => entry.release === "0.2.0");
 
@@ -1579,7 +1579,7 @@ describe("CR-CRU-078 AC1/AC28 — the whole board renders at the LIVE shape, not
     // the live shape. What a row may then ADD is CR-CRU-096's annotation
     // contract, and that contract is stated byte-exactly on that CR's own
     // SYNTHETIC fixture above (AC29): this board is parsed from
-    // docs/changes/README.md and names the real CRs of the project running
+    // tests/fixtures/roadmap-live-queue-table.md and names the real CRs of the project running
     // Crucible, so it may corroborate the contract and never be the fixture
     // for it.
     const mismatched = rendered
