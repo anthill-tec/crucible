@@ -192,6 +192,9 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Fixed
 
+- **A python whole-suite run imports only the project's own tests** (CR-CRU-319). A unittest run with no start dir
+  stated (`regression`, `test` with no `--tests`, the gate's whole suite) in a project with no `tests/` directory no
+  longer reaches another `tests` package on the inherited path: it runs nothing and reports `no-tests-discovered`.
 - **A usage refusal answers in the format asked for** (CR-CRU-307). A usage error on any client's verb that takes
   `--format`, with `--format json` anywhere among the verb's options (also `--format=json`, or an abbreviation of
   `--format` the verb accepts), now prints its `ok: false` envelope as one JSON object, the same plain object

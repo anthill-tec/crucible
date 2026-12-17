@@ -627,6 +627,25 @@ def _runner_args(targets, start_dir, pattern):
             "-p", pattern or _UNITTEST_PATTERN, "-v"]
 
 
+# unittest's own refusal of a start dir that is neither a directory nor an
+# importable module (`TestLoader.discover`).
+_START_DIR_NOT_IMPORTABLE = "Start directory is not importable"
+
+
+def _own_start_dir(project_dir, runner, start_dir):
+    """CR-CRU-319 — `(start_dir, missing)` for a run's discovery. A
+    unittest run with no start dir stated discovers the project's own
+    `tests`; when the project has no such directory, unittest would resolve
+    `tests` as a module name and import whatever `tests` package the
+    inherited path reaches, so the start dir is given as the absolute path
+    to the missing directory, which no import can resolve, and `missing`
+    is True."""
+    own = os.path.join(os.path.abspath(project_dir), _UNITTEST_START_DIR)
+    if start_dir or runner != _UNITTEST or os.path.isdir(own):
+        return start_dir, False
+    return own, True
+
+
 def _unittest_cmd(python, targets, start_dir, pattern):
     """Build the suite invocation: the project's interpreter running the
     subtest runner by path, with unittest's arguments."""
@@ -709,7 +728,7 @@ def _run_outcome(runner, returncode, reports_dir):
     return _axi().PYTEST_OUTCOME_FILE
 
 
-def _is_zero_discovery(result):
+def _is_zero_discovery(result, start_dir_missing=False):
     """CR-CRU-039 §S2 — distinguish an HONEST empty discovery (the start_dir/pattern
     matched nothing → "Ran 0 tests", no traceback) from a GENUINE import/collection
     failure (the runner capture carries a Traceback). Only the former is a definitive
@@ -717,6 +736,10 @@ def _is_zero_discovery(result):
     ingest. Reads the combined runner capture (`result.stdout`, with stderr folded in
     by `_run_logged`)."""
     out = ((result.stdout or "") if hasattr(result, "stdout") else "").strip()
+    # CR-CRU-319 — the project has no `tests/` directory to discover: its
+    # own tests are none, an empty discovery rather than an import failure.
+    if start_dir_missing and _START_DIR_NOT_IMPORTABLE in out:
+        return True
     if "Traceback (most recent call last)" in out:
         return False
     # A bare-empty capture is NOT an honest zero-discovery: a genuine silent
@@ -970,8 +993,12 @@ def _test_run(args, tier, verb, project_dir, identity, runner=_UNITTEST):
     os.makedirs(reports_dir, exist_ok=True)
     _wipe(reports_dir)
 
-    cmd = _suite_cmd(python, runner, getattr(args, "tests", None), args.start_dir,
-                     args.pattern, reports_dir)
+    targets = getattr(args, "tests", None)
+    start_dir, start_dir_missing = (
+        (args.start_dir, False) if targets
+        else _own_start_dir(project_dir, runner, args.start_dir))
+    cmd = _suite_cmd(python, runner, targets, start_dir, args.pattern,
+                     reports_dir)
     env = os.environ.copy()
     # Only a streamed run hands its runner a stream (`_streamed_run`).
     env.pop(STREAM_VAR, None)
@@ -991,7 +1018,8 @@ def _test_run(args, tier, verb, project_dir, identity, runner=_UNITTEST):
         return _streamed_run(verb, args, project_dir, args.agent, identity,
                              cmd, env, reports_dir=reports_dir, tier=tier,
                              release=release, warnings=preflight_warnings,
-                             measure_wall=True)
+                             measure_wall=True,
+                             start_dir_missing=start_dir_missing)
     narrator, run_id = None, None
     if args.agent:
         # The shared run path: narrate per-test progress, and open the run
@@ -1149,7 +1177,9 @@ def _regression_run(args, verb="regression", preflight_warnings=(), identity=Non
     # Only a streamed run hands its runner a stream (`_streamed_run`).
     env.pop(STREAM_VAR, None)
 
-    run_cmd = _suite_cmd(python, runner, None, args.start_dir, args.pattern,
+    start_dir, start_dir_missing = _own_start_dir(project_dir, runner,
+                                                  args.start_dir)
+    run_cmd = _suite_cmd(python, runner, None, start_dir, args.pattern,
                          reports_dir)
     coverage_on = bool(args.coverage)
     # Coverage follows the run: an agent's own directory holds coverage.py's
@@ -1200,7 +1230,8 @@ def _regression_run(args, verb="regression", preflight_warnings=(), identity=Non
                              env, reports_dir=reports_dir, tier=tier,
                              release=release, warnings=preflight_warnings,
                              collect_coverage=collect,
-                             gate=verb != "regression")
+                             gate=verb != "regression",
+                             start_dir_missing=start_dir_missing)
     narrator, run_id = None, None
     if agent:
         # The shared run path: narrate per-test progress, and open the run
@@ -1240,7 +1271,7 @@ def _regression_run(args, verb="regression", preflight_warnings=(), identity=Non
                                     runner=runner, tier=tier,
                                     release=release,
                                     warnings=envelope_warnings)
-        if _is_zero_discovery(result):
+        if _is_zero_discovery(result, start_dir_missing):
             # §S2 — a discovery that COLLECTED ZERO TESTS (start_dir/pattern matched
             # nothing) is a DEFINITIVE `no-tests-discovered` AXI error, NOT a masked
             # compile ingest. The compile path below is reserved for a genuine
@@ -1381,12 +1412,12 @@ def _zero_discovery_warning(args):
     return {"code": "no-tests-discovered", "detail": detail}
 
 
-def _zero_discovery_reading(args):
+def _zero_discovery_reading(args, start_dir_missing=False):
     """unittest's zero-discovery reading for the shared streamed-run close:
     `(warning, help_step)` for a run whose capture shows an honest empty
     discovery (`_is_zero_discovery`), else None."""
     def reading(result):
-        if not _is_zero_discovery(result):
+        if not _is_zero_discovery(result, start_dir_missing):
             return None
         return _zero_discovery_warning(args), _ZERO_DISCOVERY_HELP
     return reading
@@ -1394,7 +1425,7 @@ def _zero_discovery_reading(args):
 
 def _streamed_run(verb, args, project_dir, agent, identity, cmd, env, *,
                   reports_dir, tier, release, warnings, collect_coverage=None,
-                  gate=False, measure_wall=False):
+                  gate=False, measure_wall=False, start_dir_missing=False):
     """CR-CRU-224 §S3 — a unittest run with `--agent`, its record its
     runner's event stream. The board's health is read first: a board that
     decodes no `crucible-events` refuses the run before it is opened or
@@ -1473,7 +1504,7 @@ def _streamed_run(verb, args, project_dir, agent, identity, cmd, env, *,
             project_dir, agent, _no_xml_errors_text(ran, _UNITTEST),
             run_id=run_id, release=release),
         no_report_warning=lambda ran: _no_report_warning(verb, _UNITTEST, ran),
-        zero_discovery=_zero_discovery_reading(args),
+        zero_discovery=_zero_discovery_reading(args, start_dir_missing),
         collect_coverage=collect_coverage, narrator=narrator, unfiled=unfiled,
         gate=gate, codec=STREAM_CODEC, coverage_codec=LCOV_CODEC,
         base_url=_base_url(),
