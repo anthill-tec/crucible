@@ -23,6 +23,15 @@ Two small defects left by wave 11:
 - `cr-close`'s repost succeeds for a plan closed with a branch name or any other git ref: the CR's landing is
   matched by the commit that ref named.
 
+## Overrides and rulings (user, 2026-12-17)
+
+- **CR-CRU-317 §S5** ("a client that cannot run a scoped gate names the full form only"): removed, with the user's
+  consent. The gap analysis confirmed every client passes `cr-close` a surface with `suites` set, so the path is never
+  reached.
+- **What `cr-close` records** (user's ruling at the gap analysis): `cr-close --commit <ref>` resolves the ref in git and
+  the plan records the full sha, instead of the text typed. The repost then matches it. No existing plan is affected:
+  0 of 301 closed plans hold anything but a sha.
+
 ## Acceptance criteria
 
 - **AC1:** no client's `cr-close` refusal carries the unreachable path's wording, and its other refusals are unchanged.
