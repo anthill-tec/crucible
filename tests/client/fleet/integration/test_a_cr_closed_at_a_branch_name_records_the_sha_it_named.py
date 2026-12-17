@@ -146,6 +146,15 @@ class ACrClosedAtABranchNameRecordsTheShaItNamedTest(unittest.TestCase):
         self._patch(cycle, {"agentId": AGENT, "status": "done"})
         return filed["planId"]
 
+    def _abort(self, plan_id):
+        """Abort an open plan through the board's own route, freeing the lane."""
+        aborted = self.board.http(
+            f"/api/v2/projects/{self.board.key}/plans/{plan_id}/abort", {
+                "agentId": AGENT, "userApproved": True,
+                "reason": "the refused close left the plan open",
+                "cause": "spec-design", "specRef": "CR-CRU-320"})
+        self.assertIs(aborted.get("ok"), True, f"plan abort failed: {aborted!r}")
+
     def _plans(self, cr):
         """`(status, merge commit)` of every plan the board holds for `cr`."""
         read = self.board.http(f"/api/v2/projects/{self.board.key}/plans?cr={cr}")
@@ -223,6 +232,9 @@ class ACrClosedAtABranchNameRecordsTheShaItNamedTest(unittest.TestCase):
     def test_a_ref_git_cannot_resolve_is_refused_before_anything_is_closed_or_posted(self):
         cr = "BRANCH-CLOSE-2"
         plan_id = self._plan_through_its_cycle(cr)
+        # The refused close leaves this plan open on the module's one plan
+        # lane: abort it afterwards, so the next test can file its own.
+        self.addCleanup(self._abort, plan_id)
         start = self.proxy.count()
 
         code, axi, err = self._close(cr, UNKNOWN_REF)
