@@ -121,6 +121,17 @@ _EXPECTED_ROWS = [
     {"cr": "CR-T-LAND-BARE", "mergeCommit": None},
 ]
 
+# The same read on a board that also holds a shipped CR's lost landing,
+# recorded from its merge: the read answers it beside the closed plans, as
+# `recoveredLandings`, since no plan holds it.
+_RECOVERED = {"cr": "CR-T-LAND-RECOVERED", "commit": "c9landing-recovered-001",
+              "mergedAt": 1_690_000_000, "event": "evt-1-recovered"}
+_CLOSED_BOARD_WITH_RECOVERED = {**_CLOSED_BOARD, "recoveredLandings": [_RECOVERED]}
+
+_EXPECTED_RECOVERED_ROW = {"cr": "CR-T-LAND-RECOVERED",
+                           "mergeCommit": "c9landing-recovered-001",
+                           "mergedAt": 1_690_000_000, "recovered": True}
+
 
 class _LandingsContractTestBase:
     """A plain MIXIN (no `unittest.TestCase` here) — only the five concrete
@@ -238,6 +249,19 @@ class LandingsContractTests:
             json_obj.get("landings"), _EXPECTED_ROWS,
             f"{self.CLIENT}: --format json's 'landings' rows must equal the "
             f"same two closed plans; got {json_obj!r}")
+
+    def test_a_recovered_landing_follows_the_closed_plans_with_its_commit_merge_date_and_mark(self):
+        code, out, err, mock_get = self.drive(["--format", "json"], _CLOSED_BOARD_WITH_RECOVERED)
+        _tcode, toon_out, _terr, _tmg = self.drive([], _CLOSED_BOARD_WITH_RECOVERED)
+        self.assertEqual(code, 0, f"{self.CLIENT}: stdout={out!r} stderr={err!r}")
+        self.assertEqual(mock_get.call_count, 1, f"{self.CLIENT}: {mock_get.call_args_list!r}")
+        json_obj = json.loads(out)
+        self.assertEqual(
+            json_obj.get("landings"), _EXPECTED_ROWS + [_EXPECTED_RECOVERED_ROW],
+            f"{self.CLIENT}: the closed plans, then the recovered landing; got {json_obj!r}")
+        self.assertEqual(json_obj.get("count"), 3, f"{self.CLIENT}: {json_obj!r}")
+        self.assertEqual(json_obj, self.decode_toon_axi(toon_out),
+                         f"{self.CLIENT}: toon and json answer the same rows")
 
     def test_a_failed_read_degrades_to_ok_true_empty_landings_and_a_warning_code(self):
         code, out, err, mock_get = self.drive([], _UNAVAILABLE)

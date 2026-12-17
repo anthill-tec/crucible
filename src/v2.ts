@@ -3621,7 +3621,51 @@ function handlePlansList(store: Store, key: string, req: Request, url: URL): Res
     ...(status !== undefined ? { status } : {}),
   });
   const { lastClosedCr, filed } = store.planFacts(pk.key);
-  return reply(req, url, { ok: true, plans, lastClosedCr, filed });
+  // The closed-plans read also answers the landings held with no closed plan:
+  // a shipped CR's lost landing recorded from its merge. A track names no
+  // such landing, so a track-filtered read carries none.
+  const recovered =
+    status === "closed" && track === undefined ? recoveredLandings(store, pk.key, plans, cr) : undefined;
+  return reply(req, url, {
+    ok: true,
+    plans,
+    lastClosedCr,
+    filed,
+    ...(recovered !== undefined ? { recoveredLandings: recovered } : {}),
+  });
+}
+
+/** A landing recovered from its merge: its CR, merge commit and merge date. */
+interface RecoveredLanding {
+  cr: string;
+  commit: string | null;
+  mergedAt: number;
+  event: string;
+}
+
+/**
+ * The `cr-merged` landings recorded from their merge (they carry `mergedAt`)
+ * for CRs no closed plan with a merge holds, oldest merge first: what
+ * `landings` shows beside the closed plans. A closed CR's reposted marker
+ * carries `mergedAt` too, but its plan already answers for it.
+ */
+function recoveredLandings(
+  store: Store,
+  projectKey: string,
+  closed: readonly Plan[],
+  cr: string | undefined,
+): RecoveredLanding[] {
+  const landed = new Set(closed.filter((plan) => plan.merge !== undefined).map((plan) => plan.cr));
+  return store
+    .listMilestonesByType(projectKey, "cr-merged", undefined, cr)
+    .filter((record) => record.mergedAt !== undefined && record.label !== undefined && !landed.has(record.label))
+    .map((record) => ({
+      cr: record.label!,
+      commit: record.commit ?? null,
+      mergedAt: record.mergedAt!,
+      event: record.id,
+    }))
+    .sort((a, b) => a.mergedAt - b.mergedAt || a.cr.localeCompare(b.cr));
 }
 
 /**

@@ -16,9 +16,11 @@ Releases before 0.3.0 are described only on GitHub Releases.
   - `milestone --type cr-merged --cr <id> --label <id> --commit <merge>`, on every client, resolves the commit in
     git to its full sha and posts it with `mergedAt`, the merge's committer date in epoch seconds. A commit git
     cannot resolve is refused and nothing is posted; a board refusal is relayed with its error and help.
-  - The board stores a `cr-merged` milestone carrying `mergedAt`, read back on the milestones read. It refuses it
-    (409, nothing stored) for a CR whose landing it already holds, as a closed plan with a merge or a `cr-merged`
-    record, and for a CR no stored release names. The marker `cr-close` posts carries no `mergedAt` and is unchanged.
+  - The board stores a `cr-merged` milestone carrying `mergedAt`, read back on the milestones read at its merge date,
+    and `landings` shows it beside the closed plans, marked `recovered`. It refuses it (409, nothing stored) for a
+    CR whose landing it already holds, as a closed plan with a merge or a `cr-merged` record, and for a CR no stored
+    release names; a closed CR's missing marker, posted from its plan's own merge commit as `cr-close`'s help names,
+    is stored. A malformed `mergedAt` or a missing `label` is refused 400. The marker `cr-close` posts is unchanged.
 
 - **A release gate reviews the whole release against the last one** (CR-CRU-310).
   - `release-gate --release X.Y.Z --agent <id>`, on every client, runs no-mistakes on the release branch against

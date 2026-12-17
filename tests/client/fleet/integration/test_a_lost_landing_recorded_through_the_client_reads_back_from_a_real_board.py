@@ -17,6 +17,9 @@ are the board's own. The project is a scratch git-flow repository built by a
 real local `git`; the python client is driven in process through its real
 `main()`.
 
+The `landings` verb shows such a landing beside the closed plans, at its
+merge commit and date, marked recovered from its merge.
+
 A CR closed through `cr-close` whose own `cr-merged` post failed holds a
 closed plan and no marker: the remedy `cr-close` names in its `help[]`
 (`milestone --type cr-merged ... --commit <merge>`) records that marker on the
@@ -67,6 +70,9 @@ from tests.client.real_board import RealBoard
 RELEASE = "0.5.0"
 RELEASE_COMMIT = "5e1ea5ed0c0ffee0123456789abcdef012345678"
 RELEASED_AT = 1783000000
+
+#: A second CR the release names, recorded only by the `landings` test.
+LISTED_CR = "LOST-LANDING-2"
 
 #: CRs closed through `cr-close` whose `cr-merged` post fails; no release
 #: names them.
@@ -120,7 +126,8 @@ class ALostLandingReadsBackFromARealBoardTest(unittest.TestCase):
             with db:
                 changed = db.execute(
                     "UPDATE milestones SET payload = json_set(payload, '$.crs', json(?)) "
-                    "WHERE id = ?", (json.dumps([SHIPPED_CR]), recorded["event"])).rowcount
+                    "WHERE id = ?", (json.dumps([SHIPPED_CR, LISTED_CR]),
+                                     recorded["event"])).rowcount
         finally:
             db.close()
         assert changed == 1, f"the release record was not found: {recorded!r}"
@@ -229,6 +236,22 @@ class ALostLandingReadsBackFromARealBoardTest(unittest.TestCase):
         self.assertIs(posted.get("ok"), False, f"{posted!r}")
         self.assertIn(f"already holds the landing of {OTHER_COMMIT_CR}", str(posted.get("error")))
         self.assertEqual(self._landings(OTHER_COMMIT_CR), [])
+
+    def test_landings_shows_the_recovered_landing_at_its_merge_commit_and_date(self):
+        code, posted, err = drive_milestone(
+            self.client_path, "python", self.project_dir, self.toon,
+            "--type", MERGED_TYPE, "--cr", LISTED_CR, "--label", LISTED_CR,
+            "--commit", self.repo.abbreviated_merge)
+        self.assertEqual(code, 0, f"axi={posted!r} stderr={err!r}")
+
+        code, axi, err = drive_verb(self.client_path, "python", self.project_dir,
+                                    self.toon, "landings", agent=False)
+
+        self.assertEqual(code, 0, f"axi={axi!r} stderr={err!r}")
+        rows = [row for row in axi.get("landings") or [] if row.get("cr") == LISTED_CR]
+        self.assertEqual(rows, [{"cr": LISTED_CR, "mergeCommit": self.repo.merge,
+                                 "mergedAt": MERGE_COMMITTED_AT, "recovered": True}],
+                         f"{axi!r}")
 
     def test_the_recorded_landing_reads_back_at_the_merge_commit_and_date(self):
         self.assertEqual(self._landings(), [], "premise: the board holds no landing for the CR")

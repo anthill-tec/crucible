@@ -50,6 +50,13 @@ interface MilestoneWire {
   [key: string]: unknown;
 }
 
+interface RecoveredLandingWire {
+  cr: string;
+  commit: string | null;
+  mergedAt: number;
+  event: string;
+}
+
 interface HistoryRowWire {
   labels: string[];
   crCount: number;
@@ -527,5 +534,45 @@ describe("a shipped CR's lost landing is recorded from its merge, through the gu
     ]);
     const byId = await request("GET", `/api/v2/events/${recorded.body.event!}`);
     expect((byId.body as unknown as { event: MilestoneWire }).event.timestamp).toBe(MERGED_AT * 1000);
+  });
+
+  // ── the closed-plans read answers the recovered landing ────────────────────────
+
+  test("the closed-plans read answers a recovered landing beside the closed plans — its CR, commit and merge date — and not a closed CR's reposted marker", async () => {
+    boot();
+    const key = await seedProject("lost-landing-closed-read");
+    await shipReleaseNaming(key, "9.5.0", ["CR-SHIPPED-1", "CR-SHIPPED-2"], "4");
+    const second = await postMilestone(key, {
+      type: "cr-merged",
+      label: "CR-SHIPPED-2",
+      commit: "03eae7c6",
+      mergedAt: MERGED_AT + 60,
+    });
+    const first = await postMilestone(key, {
+      type: "cr-merged",
+      label: "CR-SHIPPED-1",
+      commit: "6560e424",
+      mergedAt: MERGED_AT,
+    });
+    await closePlanWithMerge(key, "CR-AUTH-9", "9cce51ff");
+    const reposted = await postMilestone(key, {
+      type: "cr-merged",
+      label: "CR-AUTH-9",
+      commit: "9cce51ff",
+      mergedAt: MERGED_AT + 120,
+    });
+    expect([first.status, second.status, reposted.status]).toEqual([201, 201, 201]);
+
+    const closed = await request("GET", `${projectPath(key)}/plans?status=closed`);
+    expect(closed.status).toBe(200);
+    expect((closed.body.plans as { cr: string }[]).map((plan) => plan.cr)).toEqual(["CR-AUTH-9"]);
+    expect(closed.body.recoveredLandings as RecoveredLandingWire[]).toEqual([
+      { cr: "CR-SHIPPED-1", commit: "6560e424", mergedAt: MERGED_AT, event: first.body.event! },
+      { cr: "CR-SHIPPED-2", commit: "03eae7c6", mergedAt: MERGED_AT + 60, event: second.body.event! },
+    ]);
+    const one = await request("GET", `${projectPath(key)}/plans?status=closed&cr=CR-SHIPPED-2`);
+    expect(one.body.recoveredLandings as RecoveredLandingWire[]).toEqual([
+      { cr: "CR-SHIPPED-2", commit: "03eae7c6", mergedAt: MERGED_AT + 60, event: second.body.event! },
+    ]);
   });
 });
