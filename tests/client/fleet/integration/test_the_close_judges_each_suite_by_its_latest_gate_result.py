@@ -63,39 +63,30 @@ Invocation:
 """
 
 import re
-import shutil
-import time
 import unittest
 
+from tests.client.a_cr_closes_on_its_gate_result_helpers import (
+    _SUITES_INVOCATION,
+    ACCEPT_FLAG,
+    GATE_TYPE,
+    PLAN_CYCLE,
+    CloseOnGateResultCase,
+    entry,
+    full,
+)
+from tests.client.a_cr_closes_on_its_gate_result_helpers import (
+    suites_rerun as scoped,
+)
 from tests.client.a_scoped_gate_refuses_what_it_cannot_run_helpers import (
-    TARGETS,
-    _declare,
     _named,
 )
 from tests.client.client_fleet_envelope_census_helpers import (
-    CLIENT_FILES,
     _append_to_config,
-    _build_fake_bin_dir,
-    _load_toon_module,
-    _make_project_dir,
-    build_argv,
-    classify_envelope,
-    drive_verb,
-    enumerate_verbs,
 )
-from tests.client.live_run_harness import (
-    MILESTONE_POSTED_STATUS,
-    PLANS_ANSWER,
-    RecordingBoard,
-    load_client,
-    milestone_posted,
-)
+from tests.client.live_run_harness import load_client
 
 AXI = load_client("_crucible_axi.py")
 
-GATE_TYPE = "pre-merge-gate"
-CLOSE_VERB = "cr-close"
-ACCEPT_FLAG = "--accept-failing-gate"
 UNUSED_REASON_CODE = "accept-failing-gate-unused"
 CLIENT_KEYS = ("bun", "python", "rust", "mvn", "arduino", "go", "eda")
 #: go's two gated suites on a module that declares the `integration` and
@@ -112,31 +103,6 @@ _GO_TIER_FILES = {
 
 #: A target no fixture declares, for the "no longer declared" help.
 RETIRED_TARGET = "test:retired"
-#: The cycle every fixture plan's one cycle carries, and so every gate's.
-GATE_CYCLE = 701
-
-#: A `--suites` invocation in a help line: the flag and the targets it names
-#: (comma-separated). A placeholder (`<targets>`) or a bare mention ("without
-#: --suites") names no target and does not match.
-_SUITES_INVOCATION = re.compile(
-    r"--suites[ =]`?([^\s,`'\"()<>]+(?:,[^\s,`'\"()<>]+)*)")
-
-def entry(target, outcome):
-    """One suite entry as a gate posts it. A failing entry's failing test is
-    named WITHOUT the target, so a refusal that names the target names the
-    suite, not merely the failing test the milestone carried."""
-    if outcome == "pass":
-        return {"target": target, "outcome": "pass", "passed": 4, "failed": 0}
-    return {"target": target, "outcome": "fail", "passed": 3, "failed": 1,
-            "failingTests": ["GateFixture > known_failure_behaviour"]}
-
-
-def full(*entries):
-    return {"scope": "full", "suites": list(entries)}
-
-
-def scoped(*entries):
-    return {"scope": "scoped", "suites": list(entries)}
 
 
 def scoped_stopped_at_step_zero():
@@ -159,226 +125,33 @@ def suites_without_scope(*entries):
     return {"suites": list(entries)}
 
 
-class _CloseJudgesSuiteBySuite(unittest.TestCase):
+class _CloseJudgesSuiteBySuite(CloseOnGateResultCase):
     """The project and declared project directory for ONE client; each test
     has its own board holding its own plan (one per CR) and that CR's gate
     history, and drives the client's `cr-close` for it."""
 
-    CLIENT = ""
+    PROJECT_NAME = "close-by-suite"
     #: go only: whether the project's module declares the `integration` and
     #: `bdd` tiers (a go project that declares no tier declares no suite).
     GO_DECLARES_TIERS = True
-    #: Keeps two classes of one client on projects of their own.
-    PROJECT_SUFFIX = ""
 
     @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        cls.toon = _load_toon_module()
-        name = f"close-by-suite-{cls.CLIENT}{cls.PROJECT_SUFFIX}"
-        cls.key = f"{name}-key"
-        cls.orchestrator = f"{name}-orchestrator"
-        cls.project_dir = _make_project_dir(cls.CLIENT)
-        env_lines = [f"CRUCIBLE_PROJECT_KEY={cls.key}\n"]
-        if cls.CLIENT == "arduino":
-            env_lines.append("CRUCIBLE_PROJECT_NAME=close-by-suite\n")
-        (cls.project_dir / ".env").write_text("".join(env_lines))
+    def _declare_suites(cls):
         if cls.CLIENT == "go":
             # go declares a tier by build tag, read off the real `go list`.
             if cls.GO_DECLARES_TIERS:
                 for name, text in _GO_TIER_FILES.items():
                     (cls.project_dir / name).write_text(text)
         else:
-            _declare(cls.CLIENT, cls.project_dir)
+            super()._declare_suites()
 
     @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(getattr(cls, "project_dir", ""), ignore_errors=True)
-        super().tearDownClass()
-
-    @property
-    def gated(self):
-        """The fixture's two declared gated targets."""
-        return TARGETS[self.CLIENT]["gated"]
-
-    # ── the board: plan, gate history, reads ────────────────────────────────
-
-    def _plan(self, cr):
-        """This test's board, holding one open plan for `cr` whose one cycle
-        is done, so the close meets no non-terminal cycle."""
-        self.board = RecordingBoard()
-        self.addCleanup(self.board.close)
-        self.board.answer("POST", "/api/v2/milestones",
-                          milestone_posted(self.board.mint_event_id()),
-                          status=MILESTONE_POSTED_STATUS)
-        plan_id, cycle_id = 1, GATE_CYCLE
-        self.board.answer(
-            "GET", f"/api/v2/projects/{self.key}/plans",
-            {**PLANS_ANSWER, "filed": 1, "plans": [
-                {"planId": plan_id, "projectKey": self.key, "cr": cr,
-                 "status": "open", "orchestrator": self.orchestrator,
-                 "cycles": [{"id": cycle_id, "label": "solo",
-                             "kind": "red-green", "status": "done"}]}]},
-            prefix=True)
-        return plan_id, cycle_id
-
-    def _milestones(self, mtype, cr):
-        """Every `mtype` milestone labelled `cr` the client posted."""
-        return [b for p, b in self.board.posts()
-                if p == "/api/v2/milestones" and isinstance(b, dict)
-                and b.get("type") == mtype and b.get("label") == cr]
-
-    def _post_gate(self, cr, cycle_id, index, gate):
-        """One `pre-merge-gate` milestone as a gate posts it. A gate given
-        with `suites` and no explicit outcome takes its verdict and counts
-        from its entries."""
-        body = {"projectKey": self.key, "agentId": self.orchestrator,
-                "type": GATE_TYPE, "label": cr,
-                "commit": f"c0ffee{index:034x}",
-                "context": {"cr": cr, "cycleId": cycle_id}}
-        suites = gate.get("suites")
-        if "outcome" not in gate and suites:
-            failing = [t for e in suites for t in e.get("failingTests", [])]
-            body.update({
-                "outcome": "fail" if any(e["outcome"] == "fail" for e in suites)
-                else "pass",
-                "passed": sum(e.get("passed", 0) for e in suites),
-                "failed": sum(e.get("failed", 0) for e in suites)})
-            if failing:
-                body["failingTests"] = failing
-        body.update(gate)
-        return body
-
-    def _history(self, cr, *gates):
-        """This test's board, holding `cr`'s plan and its gate history —
-        given oldest first, each a second after the last — listed as the
-        server lists it: newest first, each record stamped and minted
-        (`milestone_record`). Returns the plan id."""
-        plan_id, cycle_id = self._plan(cr)
-        start = int(time.time() * 1000)
-        records = []
-        for index, gate in enumerate(gates):
-            body = self._post_gate(cr, cycle_id, index, gate)
-            fields = {k: v for k, v in body.items()
-                      if k not in ("projectKey", "agentId", "type", "label")}
-            records.append(self.board.milestone_record(
-                self.key, self.orchestrator, GATE_TYPE, cr,
-                at_ms=start + 1000 * index, **fields))
-        stamps = [int(r["timestamp"]) for r in records]
-        self.assertEqual(stamps, sorted(set(stamps)),
-                         f"fixture: {cr}'s gates carry strictly increasing "
-                         f"timestamps in posting order; got {stamps!r}")
-        self.board.answer(
-            "GET", f"/api/v2/projects/{self.key}/milestones?type={GATE_TYPE}",
-            {"ok": True, "milestones": list(reversed(records)),
-             "totalCount": len(records)})
-        return plan_id
-
-    def _plan_record(self, plan_id):
-        """The plan as the close left it: `closed`, with the merge it sent,
-        when the client PATCHed it closed; `open` otherwise."""
-        plan_path = f"/api/v2/projects/{self.key}/plans/{plan_id}"
-        writes = [b for p, b in self.board.posts() if p == plan_path]
-        patched = [b for p, b in self.board.patches() if p == plan_path]
-        self.assertEqual(writes, patched,
-                         f"{self.CLIENT}: the plan is closed with a PATCH, never a "
-                         f"POST; every write to it: {writes!r}, of them PATCHes: "
-                         f"{patched!r}")
-        closes = [b for b in patched
-                  if isinstance(b, dict) and b.get("status") == "closed"]
-        self.assertLessEqual(len(closes), 1,
-                             f"the plan is closed at most once; got {closes!r}")
-        if not closes:
-            return {"planId": plan_id, "status": "open"}
-        return {"planId": plan_id, "status": "closed",
-                "merge": closes[0].get("merge")}
-
-    # ── the close ───────────────────────────────────────────────────────────
-
-    def _close(self, cr, commit, extra_argv=()):
-        agent = f"{cr}-closer"
-        script = CLIENT_FILES[self.CLIENT]
-        verbs = enumerate_verbs(self.CLIENT, script)
-        argv = (build_argv(CLOSE_VERB, verbs[CLOSE_VERB], self.project_dir)
-                + ["--agent", agent, "--commit", commit, "--cr", cr]
-                + list(extra_argv))
-        bin_dir = _build_fake_bin_dir()
-        self.addCleanup(shutil.rmtree, bin_dir, True)
-        result = drive_verb(script, argv, self.project_dir, bin_dir,
-                            timeout=60, board=self.board.url)
-        _emits, axi = classify_envelope(result.stdout, self.toon)
-        return result, axi or {}
-
-    @staticmethod
-    def _transcript(result):
-        return (f"exit={result.returncode} "
-                f"stdout={(result.stdout or '')[:1500]!r} "
-                f"stderr={(result.stderr or '')[-1500:]!r}")
-
-    def assertClosed(self, cr, plan_id, commit, result, axi):
-        """Closed as a green gate closes: exit 0, `ok:true`, the plan closed at
-        the commit with NO accepted-failing-gate reason, and one `cr-merged`
-        milestone that carries none either."""
-        self.assertEqual(
-            (result.returncode, axi.get("verb"), axi.get("ok")),
-            (0, CLOSE_VERB, True),
-            f"{self.CLIENT}: {cr} closes on its gate result; "
-            f"{self._transcript(result)}")
-        plan = self._plan_record(plan_id)
-        self.assertEqual(plan.get("status"), "closed", f"plan={plan!r}")
-        merge = plan.get("merge") or {}
-        self.assertEqual(merge.get("commit"), commit, f"plan={plan!r}")
-        self.assertNotIn("acceptedFailingGateReason", merge,
-                         f"{self.CLIENT}: a close on a green verdict records no "
-                         f"accepted-failing-gate reason; plan={plan!r}")
-        self.assertNotIn("acceptedFailingGateReason", axi,
-                         f"{self.CLIENT}: axi={axi!r}")
-        merged = self._milestones("cr-merged", cr)
-        self.assertEqual(len(merged), 1,
-                         f"{self.CLIENT}: exactly one cr-merged; got {merged!r}")
-        self.assertNotIn("acceptedFailingGateReason", merged[0],
-                         f"{self.CLIENT}: cr-merged={merged[0]!r}")
-
-    def assertRefused(self, cr, plan_id, result, axi):
-        """Refused: non-zero exit, one `ok:false` cr-close envelope with an
-        error and help, the plan still open, no cr-merged. Returns
-        `(error, help)`."""
-        self.assertEqual(
-            (axi.get("verb"), axi.get("ok")), (CLOSE_VERB, False),
-            f"{self.CLIENT}: {cr} is refused on its gate result; "
-            f"{self._transcript(result)}")
-        self.assertNotEqual(result.returncode, 0, self._transcript(result))
-        plan = self._plan_record(plan_id)
-        self.assertEqual(plan.get("status"), "open",
-                         f"{self.CLIENT}: a refused close closes nothing; "
-                         f"plan={plan!r}")
-        self.assertEqual(self._milestones("cr-merged", cr), [],
-                         f"{self.CLIENT}: a refused close posts no cr-merged")
-        error = axi.get("error")
-        self.assertIsInstance(error, str, f"axi={axi!r}")
-        help_ = axi.get("help")
-        self.assertIsInstance(help_, list, f"axi={axi!r}")
-        return error, [str(h) for h in help_]
-
-    def assertNamesRedSuites(self, error, red):
-        for target in red:
-            self.assertTrue(_named(error, target),
-                            f"{self.CLIENT}: the refusal names the suite still "
-                            f"red, {target!r}; error={error!r}")
-
-    @staticmethod
-    def _scoped_reruns(help_):
+    def _scoped_reruns(cls, help_):
         """The target set of every `pre-merge-gate … --suites <targets>` line
         in the help."""
-        reruns = []
-        for line in help_:
-            if GATE_TYPE not in line:
-                continue
-            for match in _SUITES_INVOCATION.finditer(line):
-                reruns.append(frozenset(match.group(1).split(",")))
-        return reruns
+        return [targets for targets, _line in cls.scoped_reruns(help_)]
 
-    def assertHelpRerunsExactly(self, help_, red):
+    def assertHelpRerunsTheRedSuites(self, help_, red):
         self.assertIn(
             frozenset(red), self._scoped_reruns(help_),
             f"{self.CLIENT}: the help names `pre-merge-gate --suites "
@@ -434,7 +207,7 @@ class _CloseJudgesSuiteBySuite(unittest.TestCase):
 
     def full_gate_lines(self, help_):
         """The help lines that offer the full gate re-run."""
-        rerun = (f"{GATE_TYPE} --agent <agentId> --cycle {GATE_CYCLE}, "
+        rerun = (f"{GATE_TYPE} --agent <agentId> --cycle {PLAN_CYCLE}, "
                  f"then cr-close")
         return [line for line in help_ if rerun in line]
 
@@ -486,7 +259,7 @@ class _EveryClientClosesSuiteBySuite(_CloseJudgesSuiteBySuite):
         result, axi = self._close(cr, "feedc0de0011")
         error, help_ = self.assertRefused(cr, plan_id, result, axi)
         self.assertNamesRedSuites(error, [red])
-        self.assertHelpRerunsExactly(help_, [red])
+        self.assertHelpRerunsTheRedSuites(help_, [red])
 
     def test_a_red_whole_suite_entry_is_refused_offering_the_full_gate_rerun(self):
         """The whole-suite entry is no declared suite, yet a full gate runs
@@ -548,7 +321,7 @@ class GoClosesSuiteBySuiteTest(_EveryClientClosesSuiteBySuite):
         result, axi = self._close(cr, "feedc0de0013")
         error, help_ = self.assertRefused(cr, plan_id, result, axi)
         self.assertNamesRedSuites(error, ["integration"])
-        self.assertHelpRerunsExactly(help_, ["integration"])
+        self.assertHelpRerunsTheRedSuites(help_, ["integration"])
 
 
 class GoProjectThatDeclaresNoTierClosesSuiteBySuiteTest(_CloseJudgesSuiteBySuite):
@@ -630,7 +403,7 @@ class TheSuiteBySuiteVerdictTest(_CloseJudgesSuiteBySuite):
         result, axi = self._close(cr, "feedc0de0022")
         error, help_ = self.assertRefused(cr, plan_id, result, axi)
         self.assertNamesRedSuites(error, [self.a])
-        self.assertHelpRerunsExactly(help_, [self.a])
+        self.assertHelpRerunsTheRedSuites(help_, [self.a])
 
     def test_an_older_red_full_gate_rerun_green_does_not_rescue_a_newer_red_full_gate(self):
         """The refusal holds today (the newer red full gate is latest); naming
@@ -644,7 +417,7 @@ class TheSuiteBySuiteVerdictTest(_CloseJudgesSuiteBySuite):
         result, axi = self._close(cr, "feedc0de0023")
         error, help_ = self.assertRefused(cr, plan_id, result, axi)
         self.assertNamesRedSuites(error, [self.a])
-        self.assertHelpRerunsExactly(help_, [self.a])
+        self.assertHelpRerunsTheRedSuites(help_, [self.a])
 
     # ── each suite's latest result counts ───────────────────────────────────
 
@@ -659,7 +432,7 @@ class TheSuiteBySuiteVerdictTest(_CloseJudgesSuiteBySuite):
         result, axi = self._close(cr, "feedc0de0024")
         error, help_ = self.assertRefused(cr, plan_id, result, axi)
         self.assertNamesRedSuites(error, [self.a])
-        self.assertHelpRerunsExactly(help_, [self.a])
+        self.assertHelpRerunsTheRedSuites(help_, [self.a])
 
     def test_a_later_red_rerun_of_a_suite_overrides_its_earlier_green_naming_only_that_suite(self):
         """The refusal holds today (the red scoped gate is latest); naming
@@ -673,7 +446,7 @@ class TheSuiteBySuiteVerdictTest(_CloseJudgesSuiteBySuite):
         result, axi = self._close(cr, "feedc0de0025")
         error, help_ = self.assertRefused(cr, plan_id, result, axi)
         self.assertNamesRedSuites(error, [self.b])
-        self.assertHelpRerunsExactly(help_, [self.b])
+        self.assertHelpRerunsTheRedSuites(help_, [self.b])
 
     def test_two_red_suites_each_rerun_green_by_its_own_scoped_gate_close(self):
         """GREEN-GUARD today: the latest milestone is green."""
@@ -699,7 +472,7 @@ class TheSuiteBySuiteVerdictTest(_CloseJudgesSuiteBySuite):
         self.assertFalse(_named(error, self.a),
                          f"the refusal names only the suite still red; "
                          f"error={error!r}")
-        self.assertHelpRerunsExactly(help_, [self.b])
+        self.assertHelpRerunsTheRedSuites(help_, [self.b])
 
     # ── a gate stopped at its step 0 ────────────────────────────────────────
 

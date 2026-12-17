@@ -119,9 +119,18 @@ Invocation:
 """
 
 import shutil
-import time
 import unittest
 
+from tests.client.a_cr_closes_on_its_gate_result_helpers import (
+    GATE_TYPE,
+    MILESTONES_PATH,
+    close_board,
+    drive_close,
+    list_gates,
+    milestones_sent,
+    open_plan,
+    plan_record,
+)
 from tests.client.client_fleet_envelope_census_helpers import (
     CLIENT_FILES,
     _build_fake_bin_dir,
@@ -162,8 +171,6 @@ from tests.client.the_gate_records_its_outcome_and_a_red_gate_stops_the_close_he
 #: `test_the_close_judges_each_suite_by_its_latest_gate_result`.
 CLIENT_KEYS = ("bun", "python", "rust", "mvn", "arduino", "go")
 
-GATE_TYPE = "pre-merge-gate"
-MILESTONES_PATH = "/api/v2/milestones"
 #: The run ingest routes, and the compile one (`RUN_INGEST_PATHS`,
 #: `COMPILE_INGEST_PATH`, clients/_crucible_axi.py).
 RUN_INGEST_PATHS = ("/api/v2/runs", "/api/v2/runs/parsed")
@@ -264,13 +271,6 @@ def _gate_board(project_key, plans, outcome, ingest="filed"):
     return board, run_event_ids
 
 
-def _milestones_sent(posts, mtype, cr_label):
-    """Every `mtype` milestone labelled `cr_label` among `posts`, as sent."""
-    return [b for p, b in posts
-            if p == MILESTONES_PATH and isinstance(b, dict)
-            and b.get("type") == mtype and b.get("label") == cr_label]
-
-
 def _warning_details(axi, code):
     """The detail of every `code` warning the envelope carries, in order."""
     return [w.get("detail") for w in (axi or {}).get("warnings") or []
@@ -342,10 +342,8 @@ class TheGateRecordsItsOutcomeAndARedGateStopsTheCloseTest(unittest.TestCase):
         plans = fixture["plans"]
         plan_id = len(plans) + 1
         cycle_id = 700 + plan_id
-        plans.append({"planId": plan_id, "projectKey": fixture["key"], "cr": cr_label,
-                      "status": "open", "orchestrator": fixture["orchestrator"],
-                      "cycles": [{"id": cycle_id, "label": "solo",
-                                  "kind": "red-green", "status": "done"}]})
+        plans.append(open_plan(plan_id, fixture["key"], cr_label,
+                               fixture["orchestrator"], cycle_id))
         return plan_id, cycle_id
 
     @classmethod
@@ -459,7 +457,7 @@ class TheGateRecordsItsOutcomeAndARedGateStopsTheCloseTest(unittest.TestCase):
     def _gate_milestones_for_cr(self, client_key, cr_label):
         """Every `pre-merge-gate` milestone labelled `cr_label` this client's
         gates sent, across all three of its drives."""
-        return _milestones_sent(self._gate_posts(client_key), GATE_TYPE, cr_label)
+        return milestones_sent(self._gate_posts(client_key), GATE_TYPE, cr_label)
 
     def _close_board(self, client_key):
         """A close drive's board: the project's four plans, and the
@@ -467,58 +465,23 @@ class TheGateRecordsItsOutcomeAndARedGateStopsTheCloseTest(unittest.TestCase):
         lists them — stamped a second apart in the order they were sent,
         newest first."""
         fixture = self.fixtures[client_key]
-        board = RecordingBoard()
-        self.addCleanup(board.close)
-        board.answer("POST", MILESTONES_PATH, milestone_posted(board.mint_event_id()),
-                     status=MILESTONE_POSTED_STATUS)
-        board.answer("GET", f"/api/v2/projects/{fixture['key']}/plans",
-                     {**PLANS_ANSWER, "plans": fixture["plans"],
-                      "filed": len(fixture["plans"])}, prefix=True)
-        start = int(time.time() * 1000)
+        board = close_board(self, fixture["key"], fixture["plans"])
         sent = [b for p, b in self._gate_posts(client_key)
                 if p == MILESTONES_PATH and isinstance(b, dict)
                 and b.get("type") == GATE_TYPE]
-        records = []
-        for index, body in enumerate(sent):
-            fields = {k: v for k, v in body.items()
-                      if k not in ("projectKey", "agentId", "type", "label")}
-            records.append(board.milestone_record(
-                fixture["key"], body.get("agentId"), GATE_TYPE, body.get("label"),
-                at_ms=start + 1000 * index, **fields))
-        board.answer("GET", f"/api/v2/projects/{fixture['key']}/milestones?type={GATE_TYPE}",
-                     {"ok": True, "milestones": list(reversed(records)),
-                      "totalCount": len(records)})
+        list_gates(board, fixture["key"], [
+            (body.get("agentId"), body.get("label"),
+             {k: v for k, v in body.items()
+              if k not in ("projectKey", "agentId", "type", "label")})
+            for body in sent])
         return board
-
-    def _plan_record(self, board, project_key, plan_id):
-        """The plan as the close left it: `closed`, with the merge it sent,
-        when the client PATCHed it closed; `open` otherwise."""
-        plan_path = f"/api/v2/projects/{project_key}/plans/{plan_id}"
-        writes = [b for p, b in board.posts() if p == plan_path]
-        patched = [b for p, b in board.patches() if p == plan_path]
-        self.assertEqual(writes, patched,
-                         f"the plan is closed with a PATCH, never a POST; every "
-                         f"write to it: {writes!r}, of them PATCHes: {patched!r}")
-        closes = [b for b in patched
-                  if isinstance(b, dict) and b.get("status") == "closed"]
-        self.assertLessEqual(len(closes), 1,
-                             f"the plan is closed at most once; got {closes!r}")
-        if not closes:
-            return {"planId": plan_id, "status": "open"}
-        return {"planId": plan_id, "status": "closed", "merge": closes[0].get("merge")}
 
     def _drive_cr_close(self, client_key, project_dir, agent_id, cr_label,
                         commit="deadbeef0001", extra_argv=()):
         board = self._close_board(client_key)
-        script_path = CLIENT_FILES[client_key]
-        verbs = enumerate_verbs(client_key, script_path)
-        argv = build_argv("cr-close", verbs["cr-close"], project_dir)
-        argv = argv + ["--agent", agent_id, "--commit", commit, "--cr", cr_label] + list(extra_argv)
-        bin_dir = _build_fake_bin_dir()
-        self.addCleanup(shutil.rmtree, bin_dir, True)
-        result = drive_verb(script_path, argv, project_dir, bin_dir,
-                            timeout=60, board=board.url)
-        emits, axi = classify_envelope(result.stdout, self.toon)
+        result, emits, axi = drive_close(self, client_key, project_dir, board,
+                                         self.toon, agent_id, commit, cr_label,
+                                         extra_argv)
         combined_text = (result.stdout or "") + "\n" + (result.stderr or "")
         return result, emits, (axi or {}), combined_text, board
 
@@ -649,7 +612,7 @@ class TheGateRecordsItsOutcomeAndARedGateStopsTheCloseTest(unittest.TestCase):
                     f"FAILED must exit non-zero; "
                     f"stdout={result.stdout.strip()[:800]!r} "
                     f"stderr={result.stderr.strip()[-2000:]!r}")
-                plan = self._plan_record(board, key, case["plan_id"])
+                plan = plan_record(self, board, key, case["plan_id"])
                 self.assertEqual(
                     plan.get("status"), "open",
                     f"{client_key}: a refused cr-close must close NOTHING — "
@@ -688,7 +651,7 @@ class TheGateRecordsItsOutcomeAndARedGateStopsTheCloseTest(unittest.TestCase):
                     f"pre-merge-gate result must exit non-zero; "
                     f"stdout={result.stdout.strip()[:800]!r} "
                     f"stderr={result.stderr.strip()[-2000:]!r}")
-                plan = self._plan_record(board, key, none_case["plan_id"])
+                plan = plan_record(self, board, key, none_case["plan_id"])
                 self.assertEqual(
                     plan.get("status"), "open",
                     f"{client_key}: closes nothing; got plan={plan!r}")
@@ -719,14 +682,14 @@ class TheGateRecordsItsOutcomeAndARedGateStopsTheCloseTest(unittest.TestCase):
                     f"PASSED must close exactly as it does today; "
                     f"stdout={result.stdout.strip()[:800]!r} "
                     f"stderr={result.stderr.strip()[-2000:]!r}")
-                plan = self._plan_record(board, key, case["plan_id"])
+                plan = plan_record(self, board, key, case["plan_id"])
                 self.assertEqual(
                     plan.get("status"), "closed",
                     f"{client_key}: got plan={plan!r}")
                 self.assertEqual(
                     (plan.get("merge") or {}).get("commit"), commit,
                     f"{client_key}: got plan={plan!r}")
-                merged = _milestones_sent(board.posts(), "cr-merged", case["cr"])
+                merged = milestones_sent(board.posts(), "cr-merged", case["cr"])
                 self.assertEqual(
                     len(merged), 1,
                     f"{client_key}: a successful close still posts exactly one "
@@ -751,7 +714,7 @@ class TheGateRecordsItsOutcomeAndARedGateStopsTheCloseTest(unittest.TestCase):
                     f"whose last gate FAILED must still close it; "
                     f"stdout={result.stdout.strip()[:800]!r} "
                     f"stderr={result.stderr.strip()[-2000:]!r}")
-                plan = self._plan_record(board, key, case["plan_id"])
+                plan = plan_record(self, board, key, case["plan_id"])
                 self.assertEqual(
                     plan.get("status"), "closed",
                     f"{client_key}: got plan={plan!r}")
@@ -760,7 +723,7 @@ class TheGateRecordsItsOutcomeAndARedGateStopsTheCloseTest(unittest.TestCase):
                     {"commit": commit, "acceptedFailingGateReason": reason},
                     f"{client_key}: the plan's merge record must carry the "
                     f"commit and the EXACT reason the caller gave; got plan={plan!r}")
-                merged = _milestones_sent(board.posts(), "cr-merged", case["cr"])
+                merged = milestones_sent(board.posts(), "cr-merged", case["cr"])
                 self.assertEqual(
                     len(merged), 1,
                     f"{client_key}: got {merged!r}")

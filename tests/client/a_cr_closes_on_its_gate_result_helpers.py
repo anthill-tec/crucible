@@ -1,5 +1,6 @@
-"""The gate histories a CR's `cr-close` is judged on, and a test case that
-drives one client's real `cr-close` over each.
+"""The gate histories a CR's `cr-close` is judged on, the board fixtures a
+close drive reads them from, and a test case that drives one client's real
+`cr-close` over each.
 
 A gate milestone takes one of three shapes, as the clients post them:
 
@@ -10,12 +11,17 @@ A gate milestone takes one of three shapes, as the clients post them:
   * a re-run of named suites (`suites_rerun`, `pre-merge-gate --suites`):
     scope `scoped` and its suites, with no `scopeSelection`.
 
+A close drive's board (`close_board`) lists the project's plans — each an
+open plan whose one cycle is done (`open_plan`) — and its gate milestones,
+newest first as the server lists them (`list_gates`). What the close did —
+the plan PATCH (`plan_record`), the `cr-merged` post (`milestones_sent`) —
+is read off the board's request log; `drive_close` drives the client's real
+`cr-close` against it.
+
 `CloseOnGateResultCase` holds one client's declared project; each test gets
 its own recording board (`RecordingBoard`) holding one open plan for its CR
-and that CR's gate history, listed newest first as the server lists it, and
-drives the client's `cr-close` as an OS subprocess steered only by the
-project's own `[client] url` (`drive_verb`). What the close did — the plan
-PATCH, the `cr-merged` post — is read off the board's request log.
+and that CR's gate history, and drives the client's `cr-close` as an OS
+subprocess steered only by the project's own `[client] url` (`drive_verb`).
 """
 
 import re
@@ -48,10 +54,14 @@ from tests.client.live_run_harness import (
 GATE_TYPE = "pre-merge-gate"
 CLOSE_VERB = "cr-close"
 ACCEPT_FLAG = "--accept-failing-gate"
+#: The route every milestone is posted on.
+MILESTONES_PATH = "/api/v2/milestones"
 #: The cycle every gate of a history belongs to unless it names its own.
 PLAN_CYCLE = 701
 
-#: A `--suites` invocation in a help line: the flag and the targets it names.
+#: A `--suites` invocation in a help line: the flag and the targets it names
+#: (comma-separated). A placeholder (`<targets>`) or a bare mention ("without
+#: --suites") names no target and does not match.
 _SUITES_INVOCATION = re.compile(
     r"--suites[ =]`?([^\s,`'\"()<>]+(?:,[^\s,`'\"()<>]+)*)")
 
@@ -59,7 +69,7 @@ _SUITES_INVOCATION = re.compile(
 def entry(target, outcome):
     """One suite entry as a gate posts it. A failing entry's failing test is
     named WITHOUT the target, so a refusal that names the target names the
-    suite."""
+    suite, not merely the failing test the milestone carried."""
     if outcome == "pass":
         return {"target": target, "outcome": "pass", "passed": 4, "failed": 0}
     return {"target": target, "outcome": "fail", "passed": 3, "failed": 1,
@@ -103,24 +113,123 @@ def in_cycle(gate, cr, cycle_id):
     return {**gate, "context": {"cr": cr, "cycleId": cycle_id}}
 
 
+# ── the board a close drive reads ───────────────────────────────────────────
+
+def open_plan(plan_id, project_key, cr, orchestrator, cycle_id):
+    """One open plan for `cr` whose one cycle is already `done` — `cr-close`
+    refuses any plan carrying a non-terminal cycle, unconditionally of gate
+    state, so a fixture plan is past that guard before the gate verdict is
+    exercised."""
+    return {"planId": plan_id, "projectKey": project_key, "cr": cr,
+            "status": "open", "orchestrator": orchestrator,
+            "cycles": [{"id": cycle_id, "label": "solo",
+                        "kind": "red-green", "status": "done"}]}
+
+
+def close_board(test, project_key, plans):
+    """A close drive's board, closed when `test` ends: a posted milestone
+    answered 201, and the project's `plans` listed."""
+    board = RecordingBoard()
+    test.addCleanup(board.close)
+    board.answer("POST", MILESTONES_PATH,
+                 milestone_posted(board.mint_event_id()),
+                 status=MILESTONE_POSTED_STATUS)
+    board.answer("GET", f"/api/v2/projects/{project_key}/plans",
+                 {**PLANS_ANSWER, "filed": len(plans), "plans": plans},
+                 prefix=True)
+    return board
+
+
+def list_gates(board, project_key, gates):
+    """`gates` — the `(agentId, label, fields)` of each `pre-merge-gate`
+    milestone, oldest first — listed on `board` as the server lists them:
+    each record stamped and minted (`milestone_record`) a second after the
+    last, newest first. Returns the records, oldest first."""
+    start = int(time.time() * 1000)
+    records = [board.milestone_record(project_key, agent, GATE_TYPE, label,
+                                      at_ms=start + 1000 * index, **fields)
+               for index, (agent, label, fields) in enumerate(gates)]
+    board.answer(
+        "GET", f"/api/v2/projects/{project_key}/milestones?type={GATE_TYPE}",
+        {"ok": True, "milestones": list(reversed(records)),
+         "totalCount": len(records)})
+    return records
+
+
+def milestones_sent(posts, mtype, cr):
+    """Every `mtype` milestone labelled `cr` among `posts`, as sent."""
+    return [b for p, b in posts
+            if p == MILESTONES_PATH and isinstance(b, dict)
+            and b.get("type") == mtype and b.get("label") == cr]
+
+
+def plan_record(test, board, project_key, plan_id, who=""):
+    """The plan as the close left it on `board`: `closed`, with the merge it
+    sent, when the client PATCHed it closed; `open` otherwise. Asserts on
+    `test` that the plan is written only with a PATCH, and closed at most
+    once; `who` prefixes the messages."""
+    plan_path = f"/api/v2/projects/{project_key}/plans/{plan_id}"
+    writes = [b for p, b in board.posts() if p == plan_path]
+    patched = [b for p, b in board.patches() if p == plan_path]
+    test.assertEqual(writes, patched,
+                     f"{who}the plan is closed with a PATCH, never a POST; "
+                     f"every write to it: {writes!r}, of them PATCHes: "
+                     f"{patched!r}")
+    closes = [b for b in patched
+              if isinstance(b, dict) and b.get("status") == "closed"]
+    test.assertLessEqual(len(closes), 1,
+                         f"the plan is closed at most once; got {closes!r}")
+    if not closes:
+        return {"planId": plan_id, "status": "open"}
+    return {"planId": plan_id, "status": "closed",
+            "merge": closes[0].get("merge")}
+
+
+def drive_close(test, client, project_dir, board, toon, agent, commit, cr,
+                extra_argv=()):
+    """Drive `client`'s real `cr-close` of `cr` at `commit` as `agent`, in
+    `project_dir`, against `board`, through a fake tool dir removed when
+    `test` ends. Returns `(result, emits, axi)`."""
+    script = CLIENT_FILES[client]
+    verbs = enumerate_verbs(client, script)
+    argv = (build_argv(CLOSE_VERB, verbs[CLOSE_VERB], project_dir)
+            + ["--agent", agent, "--commit", commit, "--cr", cr]
+            + list(extra_argv))
+    bin_dir = _build_fake_bin_dir()
+    test.addCleanup(shutil.rmtree, bin_dir, True)
+    result = drive_verb(script, argv, project_dir, bin_dir,
+                        timeout=60, board=board.url)
+    emits, axi = classify_envelope(result.stdout, toon)
+    return result, emits, axi or {}
+
+
 class CloseOnGateResultCase(unittest.TestCase):
     """The declared project for ONE client (`CLIENT`); each test has its own
     board and drives that client's `cr-close`."""
 
     CLIENT = ""
+    #: The project's name, before the client's key.
+    PROJECT_NAME = "close-on-gate"
+    #: Keeps two classes of one client on projects of their own.
+    PROJECT_SUFFIX = ""
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
         cls.toon = _load_toon_module()
-        name = f"close-on-gate-{cls.CLIENT}"
+        name = f"{cls.PROJECT_NAME}-{cls.CLIENT}{cls.PROJECT_SUFFIX}"
         cls.key = f"{name}-key"
         cls.orchestrator = f"{name}-orchestrator"
         cls.project_dir = _make_project_dir(cls.CLIENT)
         env_lines = [f"CRUCIBLE_PROJECT_KEY={cls.key}\n"]
         if cls.CLIENT == "arduino":
-            env_lines.append("CRUCIBLE_PROJECT_NAME=close-on-gate\n")
+            env_lines.append(f"CRUCIBLE_PROJECT_NAME={cls.PROJECT_NAME}\n")
         (cls.project_dir / ".env").write_text("".join(env_lines))
+        cls._declare_suites()
+
+    @classmethod
+    def _declare_suites(cls):
+        """Declare the project's suites: the fixture's gated targets."""
         _declare(cls.CLIENT, cls.project_dir)
 
     @classmethod
@@ -136,20 +245,13 @@ class CloseOnGateResultCase(unittest.TestCase):
     # ── the board ───────────────────────────────────────────────────────────
 
     def _plan(self, cr):
-        self.board = RecordingBoard()
-        self.addCleanup(self.board.close)
-        self.board.answer("POST", "/api/v2/milestones",
-                          milestone_posted(self.board.mint_event_id()),
-                          status=MILESTONE_POSTED_STATUS)
+        """This test's board, holding one open plan for `cr` whose one cycle
+        is done, so the close meets no non-terminal cycle. Returns the plan
+        id."""
         plan_id = 1
-        self.board.answer(
-            "GET", f"/api/v2/projects/{self.key}/plans",
-            {**PLANS_ANSWER, "filed": 1, "plans": [
-                {"planId": plan_id, "projectKey": self.key, "cr": cr,
-                 "status": "open", "orchestrator": self.orchestrator,
-                 "cycles": [{"id": PLAN_CYCLE, "label": "solo",
-                             "kind": "red-green", "status": "done"}]}]},
-            prefix=True)
+        self.board = close_board(
+            self, self.key,
+            [open_plan(plan_id, self.key, cr, self.orchestrator, PLAN_CYCLE)])
         return plan_id
 
     def _gate_fields(self, cr, index, gate):
@@ -176,48 +278,31 @@ class CloseOnGateResultCase(unittest.TestCase):
         given oldest first, a second apart, listed newest first. Returns the
         plan id."""
         plan_id = self._plan(cr)
-        start = int(time.time() * 1000)
-        records = [self.board.milestone_record(
-            self.key, self.orchestrator, GATE_TYPE, cr,
-            at_ms=start + 1000 * index, **self._gate_fields(cr, index, gate))
-            for index, gate in enumerate(gates)]
-        self.board.answer(
-            "GET", f"/api/v2/projects/{self.key}/milestones?type={GATE_TYPE}",
-            {"ok": True, "milestones": list(reversed(records)),
-             "totalCount": len(records)})
+        records = list_gates(
+            self.board, self.key,
+            [(self.orchestrator, cr, self._gate_fields(cr, index, gate))
+             for index, gate in enumerate(gates)])
+        stamps = [int(r["timestamp"]) for r in records]
+        self.assertEqual(stamps, sorted(set(stamps)),
+                         f"fixture: {cr}'s gates carry strictly increasing "
+                         f"timestamps in posting order; got {stamps!r}")
         return plan_id
 
     def _milestones(self, mtype, cr):
-        return [b for p, b in self.board.posts()
-                if p == "/api/v2/milestones" and isinstance(b, dict)
-                and b.get("type") == mtype and b.get("label") == cr]
+        """Every `mtype` milestone labelled `cr` the client posted."""
+        return milestones_sent(self.board.posts(), mtype, cr)
 
     def _plan_record(self, plan_id):
-        plan_path = f"/api/v2/projects/{self.key}/plans/{plan_id}"
-        closes = [b for p, b in self.board.patches()
-                  if p == plan_path and isinstance(b, dict)
-                  and b.get("status") == "closed"]
-        self.assertLessEqual(len(closes), 1,
-                             f"the plan is closed at most once; got {closes!r}")
-        if not closes:
-            return {"planId": plan_id, "status": "open"}
-        return {"planId": plan_id, "status": "closed",
-                "merge": closes[0].get("merge")}
+        return plan_record(self, self.board, self.key, plan_id,
+                           who=f"{self.CLIENT}: ")
 
     # ── the close ───────────────────────────────────────────────────────────
 
     def _close(self, cr, commit, extra_argv=()):
-        script = CLIENT_FILES[self.CLIENT]
-        verbs = enumerate_verbs(self.CLIENT, script)
-        argv = (build_argv(CLOSE_VERB, verbs[CLOSE_VERB], self.project_dir)
-                + ["--agent", f"{cr}-closer", "--commit", commit, "--cr", cr]
-                + list(extra_argv))
-        bin_dir = _build_fake_bin_dir()
-        self.addCleanup(shutil.rmtree, bin_dir, True)
-        result = drive_verb(script, argv, self.project_dir, bin_dir,
-                            timeout=60, board=self.board.url)
-        _emits, axi = classify_envelope(result.stdout, self.toon)
-        return result, axi or {}
+        result, _emits, axi = drive_close(
+            self, self.CLIENT, self.project_dir, self.board, self.toon,
+            f"{cr}-closer", commit, cr, extra_argv)
+        return result, axi
 
     @staticmethod
     def _transcript(result):
@@ -238,13 +323,16 @@ class CloseOnGateResultCase(unittest.TestCase):
         self.assertEqual(plan.get("status"), "closed", f"plan={plan!r}")
         merge = plan.get("merge") or {}
         self.assertEqual(merge.get("commit"), commit, f"plan={plan!r}")
-        self.assertNotIn("acceptedFailingGateReason", merge, f"plan={plan!r}")
-        self.assertNotIn("acceptedFailingGateReason", axi, f"axi={axi!r}")
+        self.assertNotIn("acceptedFailingGateReason", merge,
+                         f"{self.CLIENT}: a close on a green verdict records no "
+                         f"accepted-failing-gate reason; plan={plan!r}")
+        self.assertNotIn("acceptedFailingGateReason", axi,
+                         f"{self.CLIENT}: axi={axi!r}")
         merged = self._milestones("cr-merged", cr)
         self.assertEqual(len(merged), 1,
                          f"{self.CLIENT}: exactly one cr-merged; got {merged!r}")
         self.assertNotIn("acceptedFailingGateReason", merged[0],
-                         f"cr-merged={merged[0]!r}")
+                         f"{self.CLIENT}: cr-merged={merged[0]!r}")
 
     def assertRefused(self, cr, plan_id, result, axi):
         """Refused: non-zero exit, an `ok:false` cr-close envelope with an
