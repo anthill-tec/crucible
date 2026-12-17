@@ -3,12 +3,15 @@
 A verb that takes `--format` writes its envelope as JSON when asked
 (`--format json`), as TOON otherwise. A usage refusal -- an unknown flag, a
 required option left out -- answers the same way: when `--format json` is
-among the arguments, wherever it appears, stdout carries ONE JSON object
-holding the same fields and values as the TOON envelope the same call prints
-without it, and the process still exits 2.
+among the verb's options, wherever it appears, spelled as the verb's parser
+reads it (`--format=json`, or an abbreviation of `--format` it accepts),
+stdout carries ONE JSON object holding the same fields and values as the TOON
+envelope the same call prints without it, and the process still exits 2.
 
 Without `--format json` the refusal is the TOON envelope it always was, and a
 `--format` value that is itself invalid stays a usage error answered in TOON.
+So does `--format json` after a `--`, which is no option, and a refusal at
+the top level, which takes no `--format`.
 
 Every client and every verb here comes from the fleet's own parsers, through
 the census helpers (`CLIENT_FILES`, `enumerate_verbs`, `build_argv`): a verb
@@ -41,6 +44,13 @@ UNKNOWN_FLAG = "--zz-not-a-flag-of-this-verb"
 #: The arguments that ask for a JSON envelope.
 ASK_FOR_JSON = ["--format", "json"]
 
+#: The same request in one word, its value after `=`.
+ASK_FOR_JSON_JOINED = ["--format=json"]
+
+#: The argument that ends a command line's options: what follows is never
+#: read as a flag.
+END_OF_OPTIONS = "--"
+
 #: The arguments that ask for a TOON envelope by name.
 ASK_FOR_TOON = ["--format", "toon"]
 
@@ -57,6 +67,20 @@ def _format_action(subparser):
         if "--format" in action.option_strings and action.choices \
                 and "json" in action.choices:
             return action
+    return None
+
+
+def _format_abbreviation(subparser):
+    """The shortest abbreviation of `--format` the verb's parser accepts:
+    a long prefix of it that begins no other option. None when the parser
+    accepts none."""
+    if not subparser.allow_abbrev:
+        return None
+    for end in range(3, len("--format")):
+        prefix = "--format"[:end]
+        if [s for s in subparser._option_string_actions
+                if s.startswith(prefix)] == ["--format"]:
+            return prefix
     return None
 
 
@@ -121,8 +145,10 @@ class _Pair:
 def _drive_client(client, script_path, verbs, fake_bin_dir, toon_module):
     """Every drive of one client's `verbs`, in its own scratch project."""
     drives = {"enumerated": [], "json_before": [], "json_after": [],
+              "json_joined": [], "json_abbreviated": [],
               "json_missing_option": [], "toon_default": [],
-              "toon_named": [], "invalid_format": []}
+              "toon_named": [], "toon_after_end_of_options": [],
+              "invalid_format": [], "toon_no_verb": []}
     project_dir = _make_project_dir(client)
 
     def drive(verb, argv):
@@ -130,6 +156,9 @@ def _drive_client(client, script_path, verbs, fake_bin_dir, toon_module):
         return _Drive(client, verb, argv, result, toon_module)
 
     try:
+        # No verb: argparse takes `json` for the verb, an invalid choice.
+        drives["toon_no_verb"].append(
+            drive("json", [UNKNOWN_FLAG] + ASK_FOR_JSON))
         for verb, subparser in verbs.items():
             if _format_action(subparser) is None:
                 continue
@@ -144,8 +173,20 @@ def _drive_client(client, script_path, verbs, fake_bin_dir, toon_module):
             drives["json_after"].append(_Pair(
                 drive(verb, normal + [UNKNOWN_FLAG] + ASK_FOR_JSON),
                 twin, step))
+            drives["json_joined"].append(_Pair(
+                drive(verb, normal + [UNKNOWN_FLAG] + ASK_FOR_JSON_JOINED),
+                twin, step))
+            abbreviation = _format_abbreviation(subparser)
+            if abbreviation:
+                drives["json_abbreviated"].append(_Pair(
+                    drive(verb, normal + [UNKNOWN_FLAG, abbreviation,
+                                          "json"]),
+                    twin, step))
             drives["toon_named"].append(
                 drive(verb, normal + ASK_FOR_TOON + [UNKNOWN_FLAG]))
+            drives["toon_after_end_of_options"].append(
+                drive(verb, normal + [UNKNOWN_FLAG, END_OF_OPTIONS]
+                      + ASK_FOR_JSON))
             drives["invalid_format"].append(
                 drive(verb, normal + ["--format", INVALID_FORMAT]))
             required = _first_required_option(subparser)
@@ -284,6 +325,15 @@ class AUsageRefusalAskedForJsonAnswersInJsonTest(_FormatRefusalCase):
         self.assertJsonRefusals("json_after",
                                 "an unknown flag before --format json")
 
+    def test_an_unknown_flag_with_format_joined_to_json_answers_one_json_object_with_the_toon_refusals_fields_and_exits_two(self):
+        self.assertJsonRefusals("json_joined",
+                                "an unknown flag before --format=json")
+
+    def test_an_unknown_flag_with_an_abbreviated_format_json_answers_one_json_object_with_the_toon_refusals_fields_and_exits_two(self):
+        self.assertJsonRefusals("json_abbreviated",
+                                "an unknown flag before an abbreviation of "
+                                "--format the verb accepts")
+
     def test_a_missing_required_option_with_format_json_answers_one_json_object_with_the_toon_refusals_fields_and_exits_two(self):
         self.assertJsonRefusals("json_missing_option",
                                 "a missing required option")
@@ -322,6 +372,43 @@ class AUsageRefusalNotAskedForJsonStaysToonTest(_FormatRefusalCase):
         self.assertEqual(offenders, {},
                          f"a refusal with --format toon must stay TOON, exit "
                          f"{USAGE_EXIT}: {offenders!r}")
+
+    def test_format_json_after_the_end_of_options_answers_the_toon_envelope_and_exits_two(self):
+        self.assertFleetMeasured("toon_after_end_of_options")
+        offenders = {drive.where: faults
+                     for drive in self.drives["toon_after_end_of_options"]
+                     if (faults := self.toon_refusal_faults(drive))}
+        self.assertEqual(offenders, {},
+                         f"--format json after {END_OF_OPTIONS} is no flag: "
+                         f"the refusal must stay TOON, exit {USAGE_EXIT}: "
+                         f"{offenders!r}")
+
+    def test_a_top_level_refusal_with_format_json_answers_the_toon_unknown_verb_envelope_and_exits_two(self):
+        """The top level takes no `--format`: with no verb typed, argparse
+        reads `json` as the verb, and the refusal is the TOON one an
+        unknown verb gets, naming what was typed and pointing at
+        `--help`."""
+        self.assertFleetMeasured("toon_no_verb")
+        offenders = {}
+        for drive in self.drives["toon_no_verb"]:
+            faults = []
+            if drive.result.returncode != USAGE_EXIT:
+                faults.append(f"exit {drive.result.returncode}, not "
+                              f"{USAGE_EXIT}")
+            if not drive.emits_toon or not drive.result.stdout.lstrip(
+                    ).startswith("axi:"):
+                faults.append(f"stdout is no TOON envelope: "
+                              f"{drive.result.stdout!r}")
+            elif (drive.axi.get("ok"), drive.axi.get("verb"),
+                  drive.axi.get("help")) != (False, drive.verb, ["--help"]):
+                faults.append(f"ok={drive.axi.get('ok')!r} "
+                              f"verb={drive.axi.get('verb')!r} "
+                              f"help={drive.axi.get('help')!r}")
+            if faults:
+                offenders[drive.where] = faults
+        self.assertEqual(offenders, {},
+                         f"a top-level refusal must stay the TOON unknown-"
+                         f"verb envelope, exit {USAGE_EXIT}: {offenders!r}")
 
     def test_an_invalid_format_value_is_a_toon_refusal_naming_the_value_and_exits_two(self):
         self.assertFleetMeasured("invalid_format")

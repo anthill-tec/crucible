@@ -1031,20 +1031,51 @@ class UsageParser(argparse.ArgumentParser):
             verb = (words or typed or [self.prog])[0]
             step = (f"{verb} --help" if verb in self._verbs else "--help")
         context = {k: v for k, v in axi_context(None).items() if v is not None}
+        # The refused verb's own parser: this one when a verb refused, the
+        # verb's when the top level reports its arguments; none when the
+        # word in the verb's place is no verb.
+        verb_parser = self if self._verbs is None else self._verbs.get(verb)
         emit_axi(verb, False, {"error": message, "help": [step]}, context, [],
-                 fmt=_asked_format(sys.argv[1:]))
+                 fmt=_asked_format(verb_parser, sys.argv[1:]))
         super().error(message)
 
 
-def _asked_format(typed):
-    """CR-CRU-307 — the envelope format a refused command line asked for:
-    JSON when `--format json` (or `--format=json`) appears anywhere among
-    `typed`, TOON otherwise — an invalid `--format` value included."""
+def _asked_format(parser, typed):
+    """CR-CRU-307 — the envelope format a refused command line asked for,
+    read the way the refused verb's own `parser` reads `--format`: JSON when
+    a flag among `typed` that the parser resolves to its `--format` (the
+    flag itself or an abbreviation argparse accepts, the value spaced or
+    after `=`) carries `json`. TOON otherwise: no verb parser, or one that
+    takes no `--format` (the top level), an invalid value, and anything
+    after a `--`, which argparse never reads as a flag."""
+    action = (parser._option_string_actions.get("--format")
+              if parser is not None else None)
+    if action is None or (action.choices is not None
+                          and AXI_FORMAT_JSON not in action.choices):
+        return AXI_FORMAT_TOON
     for i, word in enumerate(typed):
-        if word == f"--format={AXI_FORMAT_JSON}" or (
-                word == "--format" and typed[i + 1:i + 2] == [AXI_FORMAT_JSON]):
+        if word == "--":
+            break
+        flag, joined, value = word.partition("=")
+        if not _names_format(parser, flag):
+            continue
+        if not joined:
+            value = typed[i + 1] if i + 1 < len(typed) else None
+        if value == AXI_FORMAT_JSON:
             return AXI_FORMAT_JSON
     return AXI_FORMAT_TOON
+
+
+def _names_format(parser, flag):
+    """CR-CRU-307 — True when `parser` resolves `flag` to its `--format`:
+    the flag itself, or, as argparse's `allow_abbrev` matching does, a long
+    prefix of it that begins no other option of the parser."""
+    if flag == "--format":
+        return True
+    if not (parser.allow_abbrev and flag.startswith("--") and len(flag) > 2):
+        return False
+    return [s for s in parser._option_string_actions
+            if s.startswith(flag)] == ["--format"]
 
 
 def write_to_pipe(name, text):
