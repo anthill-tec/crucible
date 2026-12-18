@@ -3795,7 +3795,10 @@ function handleProjectReleases(store: Store, key: string, req: Request, url: URL
  * project's `allowRunDeletion` (403), the body's `userApproved: true` (409),
  * then that `<id>` is one of the project's release records — a delivered
  * release or a live proposal (404). A run, a gate, another milestone type and
- * another project's release are all refused alike. The answer names the
+ * another project's release are all refused alike. Last, a delivered release
+ * that is its label's only shipped record is refused (409
+ * `only-shipped-record`): only a duplicate can be removed. A proposal and a
+ * record that carries no label are removed as before. The answer names the
  * removed record as the release read gives it, an absent field absent.
  */
 async function handleProjectReleaseDelete(
@@ -3817,10 +3820,26 @@ async function handleProjectReleaseDelete(
       help: hints.deletionNeedsApproval,
     });
   }
-  const record = [...store.listReleases(pk.key), ...store.listReleaseProposals(pk.key)].find(
+  const shipped = store.listReleases(pk.key);
+  const record = [...shipped, ...store.listReleaseProposals(pk.key)].find(
     (event) => event.id === id,
   );
-  if (record === undefined || !store.deleteEvent(id, pk.key)) {
+  if (record === undefined) {
+    return fail(404, `no release record ${id} in project ${pk.key}`);
+  }
+  const label = record.label;
+  if (
+    label !== undefined &&
+    shipped.some((event) => event.id === id) &&
+    !shipped.some((event) => event.id !== id && event.label === label)
+  ) {
+    return fail(
+      409,
+      `record ${id} is release ${label}'s only shipped record — only a duplicate can be removed; refused`,
+      { code: "only-shipped-record", help: hints.onlyShippedRecord },
+    );
+  }
+  if (!store.deleteEvent(id, pk.key)) {
     return fail(404, `no release record ${id} in project ${pk.key}`);
   }
   return json({
