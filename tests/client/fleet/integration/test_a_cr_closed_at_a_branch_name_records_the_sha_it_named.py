@@ -3,11 +3,13 @@
 
     cr-close --commit develop --cr <id> --accept-failing-gate "<reason>" --agent <id>
 
-`cr-close --commit <ref>` resolves a ref NAME (not hex) in the project's git
+`cr-close --commit <ref>` resolves a ref NAME in the project's git
 repository: the plan closes with the FULL sha the ref names when the close
 runs, never the text typed. A ref name git cannot resolve is refused before
 anything is closed or posted. A HEX commit, full or abbreviated, is recorded
-exactly as given and never looked up in git (the user's ruling).
+exactly as given, unless it is also the name of a branch or tag, which is
+resolved like any ref name (the user's ruling); a hex commit needs no git
+repository at all.
 
 When the close's own `cr-merged` post fails, the repost its `help[]` names
 (`milestone --type cr-merged ... --commit ...`) is stored by the board,
@@ -59,8 +61,11 @@ from tests.client.real_board import RealBoard
 BRANCH = "develop"
 #: A ref name (not hex) no repository a test builds holds.
 UNKNOWN_REF = "no-such-branch"
-#: A hex commit no repository holds: recorded as given, never looked up.
+#: A hex commit no repository holds: recorded as given.
 UNHELD_HEX = "feedc0de"
+#: All-hex names a test gives a branch and a tag.
+HEX_BRANCH = "cafe"
+HEX_TAG = "deadbeef"
 ACCEPT_REASON = "no gate runs in this scratch project"
 
 
@@ -281,30 +286,51 @@ class ACrClosedAtABranchNameRecordsTheShaItNamedTest(unittest.TestCase):
         self.assertEqual(self._plans(cr), [("open", None)], "nothing was closed")
         self.assertEqual(self._landings(cr), [], "nothing was posted")
 
-    def test_a_hex_commit_is_recorded_exactly_as_given_without_a_git_lookup(self):
-        # Control (the user's ruling): only a ref NAME is resolved; a hex
-        # commit, full or abbreviated, is recorded as typed, in a git
-        # repository and in a directory git knows nothing of alike.
+    def _assert_closed_as_given(self, cr, commit, project_dir):
+        self._plan_through_its_cycle(cr)
+
+        code, axi, err = self._close(cr, commit, project_dir)
+
+        self.assertEqual(code, 0, f"axi={axi!r} stderr={err!r}")
+        self.assertIs(axi.get("ok"), True, f"{axi!r}")
+        self.assertEqual(self._plans(cr), [("closed", commit)],
+                         "a hex commit is recorded unchanged, never "
+                         "expanded or refused")
+
+    def test_an_abbreviated_sha_that_names_no_branch_or_tag_is_recorded_exactly_as_given(self):
+        # Control (the user's ruling): an abbreviation git could expand is
+        # still recorded as typed when no branch or tag bears it as a name.
+        self._assert_closed_as_given("HEX-CLOSE-1", self.repo.abbreviated_merge,
+                                     self.project_dir)
+
+    def test_a_made_up_hex_commit_in_a_directory_git_does_not_know_is_recorded_exactly_as_given(self):
         root, bare_dir = scratch_project("hex-close-no-git-")
         self.addCleanup(shutil.rmtree, root, True)
         self.board.install(bare_dir)
         declare_and_require_board(bare_dir, self.board.url,
                                   "a hex close in a non-git directory")
-        cases = (
-            ("HEX-CLOSE-1", self.repo.abbreviated_merge, self.project_dir),
-            ("HEX-CLOSE-2", UNHELD_HEX, bare_dir),
-        )
-        for cr, commit, project_dir in cases:
-            with self.subTest(cr=cr, commit=commit):
+        self._assert_closed_as_given("HEX-CLOSE-2", UNHELD_HEX, bare_dir)
+
+    def test_an_all_hex_branch_or_tag_name_is_resolved_to_the_full_sha_it_names(self):
+        # The branch and the tag name the later commit, not the merge
+        # `develop` names, so the sha recorded is the one the name chose.
+        _git(self.project_dir, "branch", HEX_BRANCH, self.repo.head)
+        _git(self.project_dir, "tag", HEX_TAG, self.repo.head)
+        for cr, name in (("HEX-BRANCH-1", HEX_BRANCH), ("HEX-TAG-1", HEX_TAG)):
+            with self.subTest(cr=cr, name=name):
                 self._plan_through_its_cycle(cr)
 
-                code, axi, err = self._close(cr, commit, project_dir)
+                code, axi, err = self._close(cr, name)
 
                 self.assertEqual(code, 0, f"axi={axi!r} stderr={err!r}")
                 self.assertIs(axi.get("ok"), True, f"{axi!r}")
-                self.assertEqual(self._plans(cr), [("closed", commit)],
-                                 "a hex commit is recorded unchanged, never "
-                                 "expanded or refused")
+                self.assertEqual(axi.get("commit"), self.repo.head, f"{axi!r}")
+                self.assertEqual(self._plans(cr), [("closed", self.repo.head)],
+                                 f"the plan records the full sha `{name}` names")
+                self.assertEqual(
+                    [(label, commit) for label, commit, _at in self._landings(cr)],
+                    [(cr, self.repo.head)],
+                    "the close's cr-merged marker is stored at that sha")
 
     def test_the_repost_cr_close_names_after_a_branch_name_close_is_stored_after_the_branch_moved(self):
         cr = "BRANCH-CLOSE-3"

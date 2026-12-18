@@ -4920,13 +4920,30 @@ def _board_error_sentence(error):
 _HEX_COMMIT = re.compile(r"[0-9a-fA-F]+")
 
 
+def _hex_ref_commit(project_dir, name):
+    """The full sha of the tag or branch `name` in the git repository at
+    `project_dir` (a tag first, as git itself reads a name), or None when no
+    tag or branch has that name, or git cannot answer there."""
+    for ref in (f"refs/tags/{name}", f"refs/heads/{name}"):
+        try:
+            found = subprocess.run(
+                ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+                cwd=project_dir, capture_output=True, text=True, check=False)
+        except OSError:
+            return None
+        if found.returncode == 0 and found.stdout.strip():
+            return found.stdout.strip()
+    return None
+
+
 def _close_commit(project_dir, commit):
     """The commit `cr-close` records for `commit`: a hex commit (a full sha
-    or an abbreviation) exactly as given, never looked up in git; any other
-    ref (a branch or tag name) the full sha git resolves it to at
-    `project_dir`, or None when git cannot resolve it."""
+    or an abbreviation) exactly as given, unless it is also the name of a
+    branch or tag at `project_dir`, which records the full sha that ref
+    names; any other ref (a branch or tag name) the full sha git resolves it
+    to at `project_dir`, or None when git cannot resolve it."""
     if _HEX_COMMIT.fullmatch(commit):
-        return commit
+        return _hex_ref_commit(project_dir, commit) or commit
     resolved = resolve_merge_commit(project_dir, commit)
     return resolved[0] if resolved is not None else None
 
