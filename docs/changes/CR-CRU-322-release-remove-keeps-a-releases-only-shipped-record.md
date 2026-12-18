@@ -1,6 +1,6 @@
 # CR-CRU-322: release-remove keeps a release's only shipped record
 
-**Status:** FILED 2026-12-18 (the user's ruling), release 1.0.1, wave 12
+**Status:** COMPLETED 2026-12-18 · filed 2026-12-18 (the user's ruling), release 1.0.1, wave 12
 
 ## Context
 
@@ -32,6 +32,9 @@ User ruling (2026-12-18): `release-remove` refuses to remove a release's only sh
   caller to retry a removal that can never pass. With the new `code`, the client adds no retry. Otherwise the client
   relays the refusal as it does today (`ok: false`, exit 1).
 
+- **Amended during FIX (VERIFY N3, 2026-12-18):** after this refusal, the client's `help` follows the board's help
+  with its own list command, `release-remove --label <label> --agent <agentId>`, which lists the label's records.
+
 ## Acceptance criteria
 
 - **AC1:** removing the only shipped record of a label is refused, and the record stays.
@@ -42,3 +45,20 @@ User ruling (2026-12-18): `release-remove` refuses to remove a release's only sh
 
 - Proposal records: they are removed as today.
 - The other gates (deletion allowed, user approval, the id is a release record): unchanged.
+
+## Close-out (2026-12-18)
+
+Plan 334.
+
+- **RED/GREEN, cycle 1256:**
+  - RED `522f61d9`: the board refusal, both orders of two records, the check order, the label-less record, and the
+    client's no-retry. One test was migrated to give its record a sibling.
+  - GREEN `ae0d7aca`, plus docs `ad06300e`: board 14/14, client 84/84.
+- **VERIFY, cycle 1257:** CHANGES-NEEDED, on tests only. The code met every AC.
+- **FIX, cycle 1258** (`1d6fe28f..467c2676`):
+  - S1 in part: the help is asserted against the hint, and the error prose is not pinned.
+  - N1, N2.
+  - N3, amended in the spec: the client names its own list command.
+  - S2 was declined, because it would have pinned the board's prose in the Python fake.
+- **The full pre-merge gate** on cycle 1258, as wave 12's last CR.
+

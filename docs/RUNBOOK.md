@@ -455,7 +455,9 @@ of the held commits.
 
 A label can gain a record it should never have had, such as a second `1.0.0`
 record left by a mistaken call. A repair does not help here, because the record
-is wrong as a whole. Remove it with `release-remove`, and only that record:
+is wrong as a whole. Remove it with `release-remove`, and only that record.
+Only a duplicate shipped record can be removed: the board refuses a release's
+only shipped record.
 
 1. `release-remove --label <label> --agent <id>` lists the label's records, each
    with its `id`, `commit`, `releasedAt`, `packages` and `timestamp`, and
@@ -491,7 +493,10 @@ nothing is removed unless every one passes:
 4. an `<id>` that is not one of the project's release records (a delivered
    release or a proposal) answers 404, `no release record <id> in project
    <key>`. A run, a gate, another milestone type and another project's release
-   are all refused this way.
+   are all refused this way;
+5. a shipped record that is the only shipped record of its label answers 409,
+   `code: only-shipped-record`, and the client adds no retry command. A
+   proposal and a record with no label are removed as usual.
 
 On success it answers `{ok: true, removed: {id, version, commit, releasedAt,
 packages, timestamp}}`, each field as `GET …/releases` gives it, and a field the
