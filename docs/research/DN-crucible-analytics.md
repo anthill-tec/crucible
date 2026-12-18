@@ -170,6 +170,14 @@ A SCRUM burndown for the **focused release**:
   rests on.
 - **Unpointed gate:** any remaining CR in the release unpointed → `status: "unpointed"`, naming them,
   with no band values.
+- **Shipped (amended 2026-12-13):** a release the board records as shipped is not simulated. It answers
+  `status: "shipped"` with `deliveredAt`, the ship date in epoch seconds: the earliest `deliveredAt` among
+  the label's delivered records. Against a declared target it adds `outcome` (`ahead`, `on-time` or
+  `behind`) and `outcomeDays`, comparing the UTC calendar day of the ship with the target's: whole days,
+  never negative, `0` for `on-time`. With no target both are absent. It carries no P50, P80 or schedule
+  health, and it reads the same on any later day. Its `remainingPoints` and `unpointed` are read as of
+  the ship: the CRs that were in the release at that instant, by the journal as the burndown reads it,
+  alive and not merged by then. A CR planned into the release after it shipped changes neither.
 - **Determinism for tests:** a seed parameter (test-only) so fixtures assert exact values.
 - Never persisted.
 
@@ -179,13 +187,17 @@ Against the **release's declared target** (CR-CRU-091): `P80 ≤ target` → `ah
 `P50 ≤ target < P80` → `at-risk`; `P50 > target` → `behind`. No declared target → the field is
 **absent**, never defaulted. There is no per-wave target of any kind.
 
+The target is the live proposal's, else the first record for the label that carries one (amended
+2026-12-13): a duplicate record without a target does not hide it. The burndown's target line reads the
+same target.
+
 ## 9 API surface (additive, 0.3.0)
 
 | Endpoint | Returns |
 |---|---|
 | `GET /api/v2/projects/<key>/analytics/velocity?release=<label>` | `{release, startTs, pointsPerDay?, days:[{day, points}], sampleDays, flow:{execMsPerCycle, gateMsPerCycle, sampleCycles}}` (amended 2026-10-07; the flow is project-level) |
 | `GET …/analytics/burndown?release=<label>` | `{release, committedPoints, totalPoints, target?, ideal?:[…], points:[{ts, remaining, event, cr, verb, delta}], unpointed:[cr]}` (amended 2026-10-08: `totalPoints` is the release's live total — the current points of its live CRs, merged and pending, voided and superseded excluded; `committedPoints` stays the start total the ideal line starts from) |
-| `GET …/analytics/forecast?release=<label>` | `{release, remainingPoints, p50Ts?, p80Ts?, scheduleHealth?, sampleDays, status, unpointed?:[cr]}` (amended 2026-10-07) |
+| `GET …/analytics/forecast?release=<label>` | `{release, remainingPoints, p50Ts?, p80Ts?, scheduleHealth?, sampleDays, status, unpointed?:[cr], deliveredAt?, outcome?, outcomeDays?}` (amended 2026-10-07; amended 2026-12-13: `status` is `ok`, `insufficient_history`, `unpointed` or `shipped`; a shipped answer carries `deliveredAt`, plus `outcome` and `outcomeDays` against a declared target, and no `p50Ts`, `p80Ts` or `scheduleHealth`) |
 
 Plus: `points` on queue entries (set via `cr-plan --points`); the declaration journal. JSON only, like
 every v2 GET (CR-CRU-132 retired TOON rendering). No new SSE event kinds — the UI recomputes on the

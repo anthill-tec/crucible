@@ -2161,13 +2161,11 @@ def _docker_down(args, project_dir):
     return result.returncode
 
 
-def cmd_pre_merge_gate(args):
-    """ORCHESTRATOR one-shot: fail-fast lint → unit-check → docker-up →
-    regression, plus each of the declared suites it does not run, as a run of
-    its own → docker-down (always, once docker-up has run)."""
-    # The regression's `[targets.regression]` declaration is checked before
-    # anything else: any board call, docker or maven.
-    _check_console_declaration(args, "regression")
+def _gate_scope_inputs(args):
+    """What this client's gate scopes by, handed both to `pre-merge-gate`
+    and to `scope`, so the two answer from one place: the reactor's modules
+    scope a `--scope` gate, with or without a map, the graph read once;
+    `-am` builds and tests the modules they depend on too."""
     read = {}
 
     def graph():
@@ -2176,15 +2174,38 @@ def cmd_pre_merge_gate(args):
                 args.maven_dir, _resolve_project_dir(args.project_dir)))
         return read["graph"]
 
+    return {"surface": _TIER_DECLARATION_SURFACE, "stack": _STACK,
+            "project_dir": lambda: _resolve_project_dir(args.project_dir),
+            "graph": graph, "upstream": True}
+
+
+def cmd_scope(args):
+    """What `pre-merge-gate --scope` would select for the current change,
+    with nothing run and nothing filed. Maven decides whether a narrowed
+    suite runs whole only by running it, so the answer states no
+    `ranWhole` and warns for each narrowed suite instead. Delegates to the
+    shared implementation."""
+    return _axi().answer_gate_scope(
+        args, project_key_fn=lambda a: _project_key(
+            _resolve_project_dir(getattr(a, "project_dir", None))),
+        undecided_by="maven", **_gate_scope_inputs(args))
+
+
+def cmd_pre_merge_gate(args):
+    """ORCHESTRATOR one-shot: fail-fast lint → unit-check → docker-up →
+    regression, plus each of the declared suites it does not run, as a run of
+    its own → docker-down (always, once docker-up has run)."""
+    # The regression's `[targets.regression]` declaration is checked before
+    # anything else: any board call, docker or maven.
+    _check_console_declaration(args, "regression")
+    inputs = _gate_scope_inputs(args)
+    graph = inputs["graph"]
     # A gate scoped to named suites that cannot run as asked is refused before
     # anything else.
     _axi().refuse_unrunnable_scoped_gate(
-        args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
+        args, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
-        project_dir=lambda: _resolve_project_dir(args.project_dir),
-        # The reactor's modules scope a `--scope` gate, with or without a map;
-        # `-am` builds and tests the modules they depend on too.
-        graph=graph, upstream=True)
+        **inputs)
     project_dir = _resolve_project_dir(args.project_dir)
     # An unattributed gate is refused before its first step brings the stack up.
     _axi().refuse_unattributed_run(
@@ -2206,6 +2227,7 @@ def cmd_pre_merge_gate(args):
         project_dir=args.project_dir, compose_file=args.compose_file,
         no_wait=True, services=None, all_services=False, maven_dir=args.maven_dir)
     # The STEP form (no envelope of its own) — this gate owns stdout.
+    _axi().gate_log_stage("docker-up")
     rc = _docker_up(up_args, project_dir)
     if rc != 0:
         print("[pre-merge-gate] docker-up failed — aborting.", file=sys.stderr)
@@ -2565,7 +2587,7 @@ def cmd_project_create(args):
 # ── CR-CRU-091 §S3/§S9 — roadmap registration: five thin delegators ────────
 #
 # The verbs land ONCE in `clients/_crucible_axi.py` (the CR-CRU-054 DRY rule);
-# what lives here is the `queue-file` shape and nothing more. §S9: the client
+# what lives here is one delegator per verb and nothing more. §S9: the client
 # half owns argument parsing, the asking, exit codes and the envelope — never
 # a business rule, so every one of these bodies is a single delegating call.
 
@@ -2596,6 +2618,25 @@ def cmd_cr_depends(args):
     return _axi().cmd_cr_depends(args, _resolve_project_dir(args.project_dir), _ops())
 
 
+def cmd_release_remove(args):
+    """List one label's release records, or remove a stray one behind the
+    run-deletion gate. Delegates to the shared implementation."""
+    return _axi().cmd_release_remove(args, _resolve_project_dir(args.project_dir), _ops())
+
+
+def cmd_release_start(args):
+    """Record that a proposed release has started: its branch was cut.
+    Delegates to the shared implementation."""
+    return _axi().cmd_release_start(args, _resolve_project_dir(args.project_dir), _ops())
+
+
+def cmd_release_gate(args):
+    """Review the whole release with no-mistakes, measured from the
+    production branch. Delegates to the shared implementation."""
+    return _axi().cmd_release_gate(args, _resolve_project_dir(args.project_dir), _ops(),
+                                    client_main=main)
+
+
 def cmd_cr_supersede(args):
     """§S3 — record that a CR's work moves to a successor → POST
     …/queue/<cr>/supersede. Delegates to the shared implementation."""
@@ -2616,16 +2657,6 @@ def cmd_next(args):
     answering NEXT | HOLD | DRAINED. Read-only (§S4): no --agent, no write.
     Delegates to the shared implementation."""
     return _axi().cmd_next(args, _resolve_project_dir(args.project_dir), _ops())
-
-
-# ── CR-CRU-075 §S1 — `queue-file`: one thin delegator ──────────────────────
-
-
-def cmd_queue_file(args):
-    """§S2 — parse docs/changes/README.md (or --from-file) into queue entries
-    and POST the full set to /api/v2/projects/<key>/queue. Delegates to the
-    shared implementation."""
-    return _axi().cmd_queue_file(args, _resolve_project_dir(args.project_dir), _ops())
 
 
 # ── CR-CRU-013 §S5 / §S8 — fleet gate / milestone verbs ─────────────────────
@@ -3187,8 +3218,10 @@ def main():
     _add_run_release_arg(pmg)
     _axi().add_gate_suites_arg(pmg)
     _add_project_args(pmg)
+    _add_log_arg(pmg)
     _axi().add_hermetic_arg(pmg)
     pmg.set_defaults(func=cmd_pre_merge_gate)
+    _axi().add_scope_verb(sub, cmd_scope, add_args=(_add_project_args,))
 
     # ── CR-CRU-030 fleet-uniform verbs ──────────────────────────────────────
     te = sub.add_parser("test", help="TEST tier: mvn clean test [-Dtest=<pattern>] → surefire ingest (§S2).")
@@ -3358,6 +3391,17 @@ def main():
     _axi().add_cr_depends_verb(
         sub, cmd_cr_depends,
         add_args=(_add_workflow_agent_arg, _add_project_args))
+    # The stray-release-record removal verb, built by its module's shared
+    # registrar.
+    _axi().add_release_remove_verb(
+        sub, cmd_release_remove,
+        add_args=(_add_workflow_agent_arg, _add_project_args))
+    _axi().add_release_start_verb(
+        sub, cmd_release_start,
+        add_args=(_add_workflow_agent_arg, _add_project_args))
+    _axi().add_release_gate_verb(
+        sub, cmd_release_gate,
+        add_args=(_add_workflow_agent_arg, _add_project_args))
 
     # ── CR-CRU-092 §S6 — the roadmap READ verb. Its subparser is built by the
     # SHARED registrar for the same reason; only this client's project-dir
@@ -3371,14 +3415,6 @@ def main():
     # The release-notes READ verb, built by its module's shared registrar.
     _axi().add_release_notes_verb(sub, {"release-notes": cmd_release_notes},
                                   add_args=(_add_project_args,))
-
-    # ── CR-CRU-075 §S1 — the queue REGISTRATION verb through the shared
-    # registrar, so five clients cannot fork one verb's flag surface. No
-    # --agent: it registers a PROJECT's queue, not an agent's work; this
-    # client's `_add_project_args` (--project-dir plus its --maven-dir
-    # convention) is what stays its own.
-    _axi().add_queue_file_verb(sub, cmd_queue_file,
-                               add_args=(_add_project_args,))
 
     gr = sub.add_parser("gate-run", help="axi PROXY: run `no-mistakes axi run`, post throttled interim + final gates.")
     gr.add_argument("--intent", required=True, help="The intent/goal passed down to `axi run`.")
@@ -3426,7 +3462,7 @@ def main():
                          "back to you.")
     ms.add_argument("--label", help="Human-readable milestone label.")
     ms.add_argument("--cr", help="CR id (rides context.cr).")
-    ms.add_argument("--commit", help="Optional commit sha.")
+    ms.add_argument("--commit", help=_axi().MILESTONE_COMMIT_HELP)
     # CR-CRU-080 §S4 — a release's provenance, computed by the ceremony (the
     # only actor standing in the repo with git in reach).
     ms.add_argument("--released-at", dest="released_at", type=int,
@@ -3435,9 +3471,10 @@ def main():
                          "when the release shipped rather than when it was "
                          "recorded (§S4).")
     ms.add_argument("--crs",
-                    help="Comma-separated CR ids the release shipped (the merges "
-                         "in its tag range). Only the ids the project's "
-                         "registered queue holds are recorded (§S4).")
+                    help="Optional cross-check: comma-separated CR ids the "
+                         "ceremony found in the tag range. The board derives "
+                         "the release's CRs itself and never stores this list; "
+                         "a difference is answered with a crs-differ warning.")
     # CR-CRU-084 §S1 — WHAT the release delivered, declared by the ceremony:
     # Crucible never verifies a publish, so the pair is a DECLARATION (§S1
     # Non-goals). Absent means "this ceremony said nothing" and the key never
@@ -3461,10 +3498,14 @@ def main():
     # rewrite release history by accident.
     ms.add_argument("--repair-provenance", dest="repair_provenance",
                     action="store_true",
-                    help="RE-DERIVE an already-recorded release's provenance "
-                         "from this post's --released-at/--crs instead of "
-                         "replaying it. Opt-in and non-default; the release's "
-                         "version, commit and row are never touched (§S3).")
+                    help="RE-DERIVE a recorded release's provenance from this "
+                         "post's --released-at/--packages instead of replaying it. "
+                         "Opt-in and non-default. The repair names the release "
+                         "it corrects by --commit <sha>, and changes only that "
+                         "record's provenance: its version, commit and row are "
+                         "kept. A repair matching no recorded release (no "
+                         "--commit, or one the label does not hold) is refused "
+                         "with nothing written.")
     ms.add_argument("--agent", help="Agent id — REQUIRED (§S5): the identity is declared or "
                          "the verb fails; there is no fallback.")
     _add_project_args(ms)

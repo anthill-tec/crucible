@@ -52,6 +52,7 @@ import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { settleDom } from "../helpers/dom-settle";
+import { installChartLibraryFake } from "../helpers/chart-library-fake";
 
 const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VAN_SRC = readFileSync(path.join(REPO_ROOT, "public/vendor/van-1.5.5.nomodule.min.js"), "utf8");
@@ -155,6 +156,7 @@ async function mountApp(opts: MountOpts = {}): Promise<void> {
   if (GlobalRegistrator.isRegistered) await GlobalRegistrator.unregister();
   await GlobalRegistrator.register({ url: `http://localhost/p/${KEY}/roadmap` });
   document.body.innerHTML = '<div id="app"></div>';
+  installChartLibraryFake();
   installLayout();
 
   if (opts.localStorageSeed !== undefined) {
@@ -293,7 +295,7 @@ describe("CR-CRU-174 §S2 — the Velocity card reads per day or per week", () =
     expect(dayToggle().getAttribute("aria-pressed")).toBe("false");
   });
 
-  test("switching back to day restores the exact per-day figure, caption and one bar per day", async () => {
+  test("switching back to day restores the exact per-day figure, caption and one bar per day of the last seven days", async () => {
     await mountApp();
     weekToggle().click();
     await settleDom({ ticks: 4 });
@@ -307,7 +309,11 @@ describe("CR-CRU-174 §S2 — the Velocity card reads per day or per week", () =
     expect(cardText).not.toContain("pts / week");
 
     const bars = card.querySelectorAll('[data-testid="velocity-bars"] .app-velocity-bar');
-    expect(bars.length).toBe(VELOCITY_DAYS.length);
+    // The day view draws the last seven of the fifteen days, not all of them.
+    expect(bars.length).toBe(7);
+    expect([...bars].map((b) => b.getAttribute("title"))).toEqual(
+      VELOCITY_DAYS.slice(-7).map((d) => `${d.day} · ${d.points} pts`),
+    );
 
     expect(dayToggle().getAttribute("aria-pressed")).toBe("true");
     expect(weekToggle().getAttribute("aria-pressed")).toBe("false");

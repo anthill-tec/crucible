@@ -701,6 +701,12 @@ STREAM_FILE = "crucible-events.ndjson"
 STREAM_VAR = "CRUCIBLE_STREAM"
 REPORTERS_VAR = "CRUCIBLE_REPORTERS"
 STREAM_PATH_DECLARATION = f"{REPORT_MECHANISM_ENV_PREFIX}{STREAM_VAR}"
+# The codec a `stream` entry that names none carries: the declaration
+# schema's own default for bun's `stream.codec`, read from the schema the
+# install ships beside this client. Where that copy cannot be read, the
+# codec the shipped reporters write.
+DECLARATION_SCHEMA_FILE = "crucible-declaration.schema.json"
+REPORTERS_STREAM_CODEC = "crucible-events"
 # The report a stream target's Playwright config still writes beside the
 # stream (its `junit` reporter), named to the runner in the variable
 # Playwright reads, and placed in the run's reports dir so the run writes
@@ -708,6 +714,25 @@ STREAM_PATH_DECLARATION = f"{REPORT_MECHANISM_ENV_PREFIX}{STREAM_VAR}"
 STREAM_KEPT_REPORTS = (
     ("PLAYWRIGHT_JUNIT_OUTPUT_NAME", "playwright-junit.xml"),
 )
+
+
+def _default_stream_codec():
+    """The codec a `stream` entry naming no `codec` streams as: the default
+    the shipped declaration schema gives bun's `stream.codec`, or, when that
+    schema is missing, unreadable or gives no codec, the codec the shipped
+    reporters write (`REPORTERS_STREAM_CODEC`)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        DECLARATION_SCHEMA_FILE)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            schema = json.load(handle)
+        default = (schema["stacks"]["bun"]["entry"]["fields"]["stream"]
+                   ["fields"]["codec"]["default"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return REPORTERS_STREAM_CODEC
+    if isinstance(default, str) and default.strip():
+        return default.strip()
+    return REPORTERS_STREAM_CODEC
 
 
 def _reporters_dir():
@@ -755,7 +780,9 @@ def _declared_target(package_dir, script):
     `(None, None)` for a script with no entry (it runs as before);
     `(target, None)` for an entry the client can run, as `{framework, stream,
     junit, console, coverage}` (`stream` is `{codec}` or None, `junit` the
-    `flag` / `env:<VAR>` declaration or None); `(None, detail)` for one it
+    `flag` / `env:<VAR>` declaration or None), plus `stream_codec_defaulted`
+    on a stream entry: True when it names no `codec` and so takes the
+    schema's default; `(None, detail)` for one it
     refuses, the detail naming `crucible.targets`, the script and the field at
     fault."""
     if not script:
@@ -792,7 +819,10 @@ def _read_target_entry(key, entry):
         path = stream.get("path") if isinstance(stream, dict) else None
         if not isinstance(stream, dict):
             return None, f"{key} `stream` must be an object of {{codec, path}}"
-        if not isinstance(codec, str) or not codec.strip():
+        defaulted = "codec" not in stream
+        if defaulted:
+            codec = _default_stream_codec()
+        elif not isinstance(codec, str) or not codec.strip():
             return None, f"{key} `stream` names no `codec`"
         if path != STREAM_PATH_DECLARATION:
             return None, (f"{key} `stream` `path` must be "
@@ -802,6 +832,7 @@ def _read_target_entry(key, entry):
             return None, (f"{key} declares a `console` on a `stream` entry: a "
                           f"stream is its own live view")
         target["stream"] = {"codec": codec.strip()}
+        target["stream_codec_defaulted"] = defaulted
     else:
         if junit != REPORT_MECHANISM_FLAG and not _junit_variable(junit):
             return None, (f"{key} `junit` must be {REPORT_MECHANISM_FLAG!r} or "
@@ -845,9 +876,17 @@ def _target_board_refusal(script, target, health):
                if codec and not _health_lists(health, kind, codec)]
     if not lacking:
         return None
-    named = ", ".join(f"`{codec}` (codecs.{kind})" for kind, codec in lacking)
-    return (f"{TARGETS_DECLARATION}.{script} declares {named}, which the board "
-            f"at {_base_url()} does not list in its health; nothing was run")
+    # A stream codec the entry left out is the schema's default, never one
+    # the entry declares.
+    defaulted = target.get("stream_codec_defaulted", False)
+    taken = [f"`{codec}` (codecs.{kind})" for kind, codec in lacking
+             if kind == "stream" and defaulted]
+    stated = [f"`{codec}` (codecs.{kind})" for kind, codec in lacking
+              if not (kind == "stream" and defaulted)]
+    said = ([f"takes the schema's default {taken[0]}"] if taken else []) + (
+        [f"declares {', '.join(stated)}"] if stated else [])
+    return (f"{TARGETS_DECLARATION}.{script} {' and '.join(said)}, which the "
+            f"board at {_base_url()} does not list in its health; nothing was run")
 
 
 def _emit_target_refused(verb, project_dir, agent_id, detail):
@@ -2003,13 +2042,32 @@ def _check_gate(args, project_dir):
     out = (result.stdout or "") + (result.stderr or "")
     ok = result.returncode == 0
     echoed = _AXI_UNSET
-    if not ok:
+    if ok:
+        _axi().gate_log_note(out)
+    else:
         sys.stderr.write(out)
         if args.agent:
             echoed = _axi().echoed_cycle_id(_ingest_compile(
                 project_dir, args.agent, out,
                 cycle_id=getattr(args, "cycle", None)))
     return {"exit": result.returncode, "ok": ok, "cycleId": echoed}
+
+
+def _gate_scope_inputs(args):
+    """What this client's gate scopes by, handed both to `pre-merge-gate`
+    and to `scope`, so the two answer from one place."""
+    return {"surface": _TIER_DECLARATION_SURFACE, "stack": _STACK,
+            "project_dir": lambda: _resolve_project_dir(args.project_dir)}
+
+
+def cmd_scope(args):
+    """What `pre-merge-gate --scope` would select for the current change,
+    with nothing run and nothing filed. Delegates to the shared
+    implementation."""
+    return _axi().answer_gate_scope(
+        args, project_key_fn=lambda a: _project_key(
+            _resolve_project_dir(getattr(a, "project_dir", None))),
+        **_gate_scope_inputs(args))
 
 
 def cmd_pre_merge_gate(args):
@@ -2019,9 +2077,9 @@ def cmd_pre_merge_gate(args):
     # A gate scoped to named suites that cannot run as asked is refused before
     # anything else.
     _axi().refuse_unrunnable_scoped_gate(
-        args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
+        args, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
-        project_dir=lambda: _resolve_project_dir(args.project_dir))
+        **_gate_scope_inputs(args))
     project_dir = _resolve_project_dir(args.project_dir)
     # A package dir that cannot be run in is refused before the board is asked
     # anything.
@@ -2054,6 +2112,7 @@ def cmd_pre_merge_gate(args):
             project_dir=args.project_dir, cycle=getattr(args, "cycle", None),
         )
         # The STEP form (no envelope of its own) — this gate owns stdout.
+        _axi().gate_log_stage("check")
         state = _check_gate(check_args, project_dir)
         if not state["ok"]:
             # §S3 — the abort narration is interactive-only; §S2 — the state
@@ -2160,7 +2219,9 @@ def _gate_regression_args(args):
     return argparse.Namespace(
         agent=args.agent, coverage=True, reports=args.reports, bun=args.bun,
         package_dir=args.package_dir, project_dir=args.project_dir,
-        log=getattr(args, "log", None), cycle=getattr(args, "cycle", None),
+        # The gate's `--log` is the gate's own (`gate_log`), which this run
+        # reaches through its stderr: a log of the run's own would truncate it.
+        log=None, cycle=getattr(args, "cycle", None),
         release=getattr(args, "release", None),
         # CR-CRU-017 §S4 — the gate's own opt-out decision carries into the
         # regression it runs; the step must never re-decide it.
@@ -2403,7 +2464,7 @@ def cmd_project_create(args):
 # ── CR-CRU-091 §S3/§S9 — roadmap registration: five thin delegators ────────
 #
 # The verbs land ONCE in `clients/_crucible_axi.py` (the CR-CRU-054 DRY rule);
-# what lives here is the `queue-file` shape and nothing more. §S9: the client
+# what lives here is one delegator per verb and nothing more. §S9: the client
 # half owns argument parsing, the asking, exit codes and the envelope — never
 # a business rule, so every one of these bodies is a single delegating call.
 
@@ -2434,6 +2495,25 @@ def cmd_cr_depends(args):
     return _axi().cmd_cr_depends(args, _resolve_project_dir(args.project_dir), _ops())
 
 
+def cmd_release_remove(args):
+    """List one label's release records, or remove a stray one behind the
+    run-deletion gate. Delegates to the shared implementation."""
+    return _axi().cmd_release_remove(args, _resolve_project_dir(args.project_dir), _ops())
+
+
+def cmd_release_start(args):
+    """Record that a proposed release has started: its branch was cut.
+    Delegates to the shared implementation."""
+    return _axi().cmd_release_start(args, _resolve_project_dir(args.project_dir), _ops())
+
+
+def cmd_release_gate(args):
+    """Review the whole release with no-mistakes, measured from the
+    production branch. Delegates to the shared implementation."""
+    return _axi().cmd_release_gate(args, _resolve_project_dir(args.project_dir), _ops(),
+                                    client_main=main)
+
+
 def cmd_cr_supersede(args):
     """§S3 — record that a CR's work moves to a successor → POST
     …/queue/<cr>/supersede. Delegates to the shared implementation."""
@@ -2454,16 +2534,6 @@ def cmd_next(args):
     answering NEXT | HOLD | DRAINED. Read-only (§S4): no --agent, no write.
     Delegates to the shared implementation."""
     return _axi().cmd_next(args, _resolve_project_dir(args.project_dir), _ops())
-
-
-# ── CR-CRU-075 §S1 — `queue-file`: one thin delegator ──────────────────────
-
-
-def cmd_queue_file(args):
-    """§S2 — parse docs/changes/README.md (or --from-file) into queue entries
-    and POST the full set to /api/v2/projects/<key>/queue. Delegates to the
-    shared implementation."""
-    return _axi().cmd_queue_file(args, _resolve_project_dir(args.project_dir), _ops())
 
 
 # ── CR-CRU-013 §S5 — fleet gate / milestone verbs ──────────────────────────
@@ -3121,6 +3191,8 @@ def main():
     _add_no_lifecycle_arg(pmg)
     _axi().add_hermetic_arg(pmg)
     pmg.set_defaults(func=cmd_pre_merge_gate)
+    _axi().add_scope_verb(sub, cmd_scope,
+                          add_args=(_add_project_dir_arg, _add_package_dir_arg))
 
     pf = sub.add_parser("plan-file",
                         help="File a cycle plan; prints the ASSIGNED numeric cycle ids. "
@@ -3284,6 +3356,17 @@ def main():
     _axi().add_cr_depends_verb(
         sub, cmd_cr_depends,
         add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
+    # The stray-release-record removal verb, built by its module's shared
+    # registrar.
+    _axi().add_release_remove_verb(
+        sub, cmd_release_remove,
+        add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
+    _axi().add_release_start_verb(
+        sub, cmd_release_start,
+        add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
+    _axi().add_release_gate_verb(
+        sub, cmd_release_gate,
+        add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
 
     # ── CR-CRU-092 §S6 — the roadmap READ verb. Its subparser is built by the
     # SHARED registrar for the same reason; only `--project-dir` is this
@@ -3297,12 +3380,6 @@ def main():
     # The release-notes READ verb, built by its module's shared registrar.
     _axi().add_release_notes_verb(sub, {"release-notes": cmd_release_notes},
                                   add_args=(_add_project_dir_arg,))
-
-    # ── CR-CRU-075 §S1 — the queue REGISTRATION verb through the shared
-    # registrar, so five clients cannot fork one verb's flag surface. No
-    # --agent: it registers a PROJECT's queue, not an agent's work.
-    _axi().add_queue_file_verb(sub, cmd_queue_file,
-                               add_args=(_add_project_dir_arg,))
 
     # ── CR-CRU-013 §S5 — fleet gate / milestone verbs ──
     gr = sub.add_parser("gate-run",
@@ -3355,7 +3432,7 @@ def main():
                          "back to you.")
     ms.add_argument("--label", help="Human-readable milestone label.")
     ms.add_argument("--cr", help="CR id (rides context.cr).")
-    ms.add_argument("--commit", help="Optional commit sha.")
+    ms.add_argument("--commit", help=_axi().MILESTONE_COMMIT_HELP)
     # CR-CRU-080 §S4 — a release's provenance, computed by the ceremony (the
     # only actor standing in the repo with git in reach).
     ms.add_argument("--released-at", dest="released_at", type=int,
@@ -3364,9 +3441,10 @@ def main():
                          "when the release shipped rather than when it was "
                          "recorded (§S4).")
     ms.add_argument("--crs",
-                    help="Comma-separated CR ids the release shipped (the merges "
-                         "in its tag range). Only the ids the project's "
-                         "registered queue holds are recorded (§S4).")
+                    help="Optional cross-check: comma-separated CR ids the "
+                         "ceremony found in the tag range. The board derives "
+                         "the release's CRs itself and never stores this list; "
+                         "a difference is answered with a crs-differ warning.")
     # CR-CRU-084 §S1 — WHAT the release delivered, declared by the ceremony:
     # Crucible never verifies a publish, so the pair is a DECLARATION (§S1
     # Non-goals). Absent means "this ceremony said nothing" and the key never
@@ -3390,10 +3468,14 @@ def main():
     # rewrite release history by accident.
     ms.add_argument("--repair-provenance", dest="repair_provenance",
                     action="store_true",
-                    help="RE-DERIVE an already-recorded release's provenance "
-                         "from this post's --released-at/--crs instead of "
-                         "replaying it. Opt-in and non-default; the release's "
-                         "version, commit and row are never touched (§S3).")
+                    help="RE-DERIVE a recorded release's provenance from this "
+                         "post's --released-at/--packages instead of replaying it. "
+                         "Opt-in and non-default. The repair names the release "
+                         "it corrects by --commit <sha>, and changes only that "
+                         "record's provenance: its version, commit and row are "
+                         "kept. A repair matching no recorded release (no "
+                         "--commit, or one the label does not hold) is refused "
+                         "with nothing written.")
     ms.add_argument("--agent", help="Agent id — REQUIRED (§S5): the identity is declared or "
                          "the verb fails; there is no fallback.")
     _add_project_dir_arg(ms)

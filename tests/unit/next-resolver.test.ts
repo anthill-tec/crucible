@@ -655,7 +655,8 @@ describe("CR-CRU-098 AC5 — help[] names the runnable next step for the answer 
       } else if (kind === "unknown-dependency") {
         expect(moves.some((m) => m.startsWith(`cr-plan --cr ${trigger.cr!} `))).toBe(true);
       } else {
-        expect(moves.some((m) => m.includes("queue-file") && m.includes(trigger.cr!))).toBe(true);
+        expect(moves.some((m) => m.startsWith("cr-depends ") && m.includes(trigger.cr!))).toBe(true);
+        expect(moves.some((m) => m.startsWith("wave-sequence "))).toBe(true);
       }
     }
   });
@@ -718,7 +719,7 @@ describe("CR-CRU-098 AC5 — help[] names the runnable next step for the answer 
 // AC2 CENSUS EXPANSION (2nd RED pass) \u2014 tests/client/test_next_announces_the_wave_boundary.py (since deleted)
 // (20 tests: 18 reach `cmd_next`, PORTED below; 2 asserted the client's own
 // vocabulary constants and are not ported)
-// and tests/client/integration/test_next_lane_carries_release_and_wave.py (13 of its 20
+// and tests/client/bun/integration/test_next_lane_carries_release_and_wave.py (13 of its 20
 // tests reach `cmd_next` and are PORTED below; 2 are KEPT \u2014
 // tests/client/unit/test_cr098_next_verb_reads_the_route.py; 5 are OUT OF the AC2
 // census \u2014 they never reach an AC10 symbol \u2014 and 1 is a black-box E2E
@@ -985,14 +986,20 @@ describe("CR-CRU-098 \u00a7S1/AC1/AC4/AC6 \u2014 wave/release lane details (port
 // — this is a regression pin, not new RED.
 // ═══════════════════════════════════════════════════════════════════════════
 
+/** The dead-dependency HOLD's second step: re-order the wave on the board. */
+const RE_SEQUENCE_STEP =
+  "wave-sequence --release <v> --wave <n> --crs <a,b,c> --agent <agentId> — " +
+  "re-sequence the wave if the re-pointed set changes its order";
+
 describe("CR-CRU-147 §S1 AC2 (ruling 1) — the dead-dependency HOLD's help[] names the re-point target, for both dead states", () => {
   test("a VOID dead-dependency's help tells the caller to re-point the dependsOn OFF it (no successor to name)", () => {
     const fixture = HOLD_FIXTURES["dead-dependency"]!;
     const answer = fields(fixture.entries);
     expect(answer.decision).toBe("HOLD");
     expect(answer.help).toEqual([
-      "re-point the dependsOn off it in docs/changes/README.md and re-run queue-file — " +
-        "CR-NEXTPTR-DEAD is VOID, so waiting will never clear this",
+      "cr-depends --cr <cr> --on <a,b,c> --agent <agentId> — " +
+        "re-point the dependsOn off it: CR-NEXTPTR-DEAD is VOID, so waiting will never clear this",
+      RE_SEQUENCE_STEP,
       "next",
     ]);
   });
@@ -1005,13 +1012,14 @@ describe("CR-CRU-147 §S1 AC2 (ruling 1) — the dead-dependency HOLD's help[] n
     const answer = fields(entries);
     expect(answer.decision).toBe("HOLD");
     expect(answer.help).toEqual([
-      "re-point the dependsOn at CR-NEXTPTR-SUPNEW in docs/changes/README.md and re-run queue-file — " +
-        "CR-NEXTPTR-SUPDEAD is SUPERSEDED, so waiting will never clear this",
+      "cr-depends --cr <cr> --on <a,b,c> --agent <agentId> — " +
+        "re-point the dependsOn at CR-NEXTPTR-SUPNEW: CR-NEXTPTR-SUPDEAD is SUPERSEDED, so waiting will never clear this",
+      RE_SEQUENCE_STEP,
       "next",
     ]);
     expect(answer.help).not.toContain(
-      "re-point the dependsOn off it in docs/changes/README.md and re-run queue-file — " +
-        "CR-NEXTPTR-SUPDEAD is SUPERSEDED, so waiting will never clear this",
+      "cr-depends --cr <cr> --on <a,b,c> --agent <agentId> — " +
+        "re-point the dependsOn off it: CR-NEXTPTR-SUPDEAD is SUPERSEDED, so waiting will never clear this",
     );
   });
 });

@@ -31,8 +31,10 @@
 // db, never the operator's board or database, and is stopped by its own handle.
 // No real git, no remote, no push.
 import { afterEach, describe, expect, test } from "bun:test";
+import type { Database } from "bun:sqlite";
 import { CLIENT_SOURCE_DIR } from "../helpers/test-install.ts";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkRealClientsPassingTheGate } from "../helpers/passed-release-gate-client.ts";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer, type ServerHandle } from "../../src/server.ts";
@@ -107,8 +109,8 @@ const STORED_RELEASE_AT = Date.UTC(2026, 4, 1, 12, 0, 0) / 1000;
 const GIT_STUB = `#!/bin/sh
 printf 'git %s\\n' "$*" >> "$RSH_LOG"
 case "$*" in
-  *show*HEAD:CHANGELOG.md*)
-    cat "$RSH_ROOT/CHANGELOG.md"; exit $? ;;
+  "show HEAD:"*)
+    cat "$RSH_ROOT/\${2#HEAD:}" 2>/dev/null || exit 128; exit 0 ;;
 esac
 case "$1" in
   rev-parse)
@@ -272,7 +274,10 @@ describe("the release ceremony's provenance report does not count VOID or SUPERS
     expect(((await res.json()) as { ok?: boolean }).ok).toBe(true);
   }
 
-  /** A stored release record, written at the server's production entry. */
+  /** A stored release record, written at the server's production entry, then
+   *  made a pre-board backfill that STORES `crs` — the only record that names
+   *  CRs with no landing anywhere, now that no post stores a list. The list is
+   *  set on the record's stored payload, the field the store reads it from. */
   async function plantRelease(base: string, key: string, crs: readonly string[]): Promise<void> {
     const res = await postJson(base, "/api/v2/milestones", {
       projectKey: key,
@@ -281,9 +286,13 @@ describe("the release ceremony's provenance report does not count VOID or SUPERS
       label: STORED_RELEASE,
       commit: STORED_RELEASE_COMMIT,
       releasedAt: STORED_RELEASE_AT,
-      crs,
     });
     expect(res.status).toBe(201);
+    const event = String(((await res.json()) as { event?: unknown }).event);
+    const written = (handle!.store as unknown as { db: Database }).db
+      .query(`UPDATE milestones SET payload = json_set(payload, '$.crs', json(?)) WHERE id = ?`)
+      .run(JSON.stringify(crs), event);
+    expect(written.changes).toBe(1);
   }
 
   async function queueRows(base: string, key: string): Promise<QueueRow[]> {
@@ -346,7 +355,9 @@ describe("the release ceremony's provenance report does not count VOID or SUPERS
       `# Changelog\n\n## [${VERSION}] - 2026-10-21\n\n### Fixed\n\n- The release this world finishes.\n`,
     );
     writeFileSync(join(root, ".env"), `CRUCIBLE_PROJECT_KEY=${projectKey}\n`);
-    symlinkSync(CLIENT_SOURCE_DIR, join(root, "clients"));
+    // The real clients, but the release gate's status read answers a run that
+    // passed on HEAD, so finish reaches the report these tests are about.
+    linkRealClientsPassingTheGate(CLIENT_SOURCE_DIR, join(root, "clients"));
     writeFileSync(join(bin, "git"), GIT_STUB);
     chmodSync(join(bin, "git"), 0o755);
     writeFileSync(join(bin, "curl"), `#!/bin/sh\nprintf 'curl %s\\n' "$*" >> "$RSH_LOG"\nexit 7\n`);

@@ -51,6 +51,42 @@ export function formatReleaseDate(epochSeconds) {
 }
 
 /**
+ * How a shipped release shipped, in one line, the same wherever the board
+ * reads it: the ship day, then the outcome against the declared target day
+ * with the whole UTC days it was off (`shipped 12-06 · 1 day ahead of
+ * 12-07`), or that no target was declared (`shipped 12-06 · no target
+ * declared`). Days are `formatReleaseDate`'s `MM-DD`. `forecast` is the
+ * shipped forecast (`deliveredAt` in epoch SECONDS, `outcome`,
+ * `outcomeDays`); `targetAt` is the release's target, epoch SECONDS, or
+ * absent.
+ */
+export function shippedOutcomeText(forecast, targetAt) {
+  const shipped = `shipped ${formatReleaseDate(forecast.deliveredAt).slice(5)}`;
+  const outcome = forecast.outcome;
+  if (outcome !== "ahead" && outcome !== "on-time" && outcome !== "behind") {
+    return `${shipped} · no target declared`;
+  }
+  const target = formatReleaseDate(targetAt).slice(5);
+  if (outcome === "on-time") return target === "" ? `${shipped} · on time` : `${shipped} · on time for ${target}`;
+  const n = typeof forecast.outcomeDays === "number" ? forecast.outcomeDays : 0;
+  const days = `${n} day${n === 1 ? "" : "s"}`;
+  if (target === "") return `${shipped} · ${days} ${outcome}`;
+  return `${shipped} · ${days} ${outcome === "ahead" ? "ahead of" : "behind"} ${target}`;
+}
+
+/**
+ * When a release started (its branch was cut), in one phrase, the same
+ * wherever the board reads it: `started <MM-DD>`, the day being
+ * `formatReleaseDate`'s own answer for `startedAt` (epoch SECONDS). A release
+ * never started, or a start that is not a usable epoch, renders the empty
+ * string.
+ */
+export function releaseStartedText(startedAt) {
+  const day = formatReleaseDate(startedAt).slice(5);
+  return day === "" ? "" : `started ${day}`;
+}
+
+/**
  * A recorded moment's clock time, `HH:MM` on the same UTC clock the board's
  * dated values use (`formatReleaseDate`), so one record never reads
  * differently per viewer. A moment from another UTC day than `now` carries
@@ -150,11 +186,18 @@ export function releaseStripGates(releases, proposals) {
       const record = records[leg.reversed ? records.length - 1 - step : step];
       const resolved = resolveGateDate(record, leg.kind);
       const version = record === null || record === undefined ? undefined : record[leg.label];
+      // A proposal whose branch is cut carries its start's UTC day; a gate
+      // never started carries no `started` at all.
+      const started =
+        leg.kind === "proposed" && record !== null && record !== undefined
+          ? formatReleaseDate(record.startedAt)
+          : "";
       gates.push({
         version: typeof version === "string" ? version : "",
         kind: leg.kind,
         date: resolved.date,
         dateState: resolved.state,
+        ...(started !== "" ? { started, startedAt: record.startedAt } : {}),
       });
     }
   }
@@ -1196,6 +1239,33 @@ export function gateDecisionSummaryText(summary) {
 }
 
 /**
+ * The stage that stopped a release-gate run: its first `failed` stage, else
+ * the `step` of its first stopping finding (a gate that records a finding and
+ * lets the run go on has every stage it reached passed). undefined when
+ * neither names one.
+ */
+export function releaseGateStopStage(run) {
+  const failed = (run?.stages ?? []).find((s) => s.status === "failed");
+  if (failed !== undefined) return failed.stage;
+  return (run?.stopped ?? [])[0]?.step;
+}
+
+/**
+ * A release-gate run in one line: `gate: passed`, `gate: stopped at <stage>`
+ * or `gate: <stage> running`, the stage being the one whose status is
+ * `running`.
+ */
+export function releaseGateChipText(run) {
+  if (run.outcome === "passed") return "gate: passed";
+  if (run.outcome === "stopped") {
+    const stage = releaseGateStopStage(run);
+    return stage === undefined ? "gate: stopped" : `gate: stopped at ${stage}`;
+  }
+  const running = (run.stages ?? []).find((s) => s.status === "running");
+  return running === undefined ? "gate: running" : `gate: ${running.stage} running`;
+}
+
+/**
  * The gate a History wave row summarises: the wave's LATEST sealed gate, the
  * same "latest wins" rule the Workflow gate widget (`boundaryGate`) applies —
  * a gate marked `gate.inFlight === true` is never a candidate. null when the
@@ -2034,6 +2104,8 @@ if (typeof window !== "undefined") {
     diagnosticLine,
     relativeTime,
     formatReleaseDate,
+    shippedOutcomeText,
+    releaseStartedText,
     clockTime,
     resolveGateDate,
     releaseStripGates,
@@ -2065,6 +2137,8 @@ if (typeof window !== "undefined") {
     foldRepeatedRuns,
     workflowLens,
     gateDecisionSummaryText,
+    releaseGateStopStage,
+    releaseGateChipText,
     waveLatestSealedGate,
     drillinDefaultMode,
     agentRole,

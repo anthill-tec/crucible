@@ -627,6 +627,25 @@ def _runner_args(targets, start_dir, pattern):
             "-p", pattern or _UNITTEST_PATTERN, "-v"]
 
 
+# unittest's own refusal of a start dir that is neither a directory nor an
+# importable module (`TestLoader.discover`).
+_START_DIR_NOT_IMPORTABLE = "Start directory is not importable"
+
+
+def _own_start_dir(project_dir, runner, start_dir):
+    """CR-CRU-319 — `(start_dir, missing)` for a run's discovery. A
+    unittest run with no start dir stated discovers the project's own
+    `tests`; when the project has no such directory, unittest would resolve
+    `tests` as a module name and import whatever `tests` package the
+    inherited path reaches, so the start dir is given as the absolute path
+    to the missing directory, which no import can resolve, and `missing`
+    is True."""
+    own = os.path.join(os.path.abspath(project_dir), _UNITTEST_START_DIR)
+    if start_dir or runner != _UNITTEST or os.path.isdir(own):
+        return start_dir, False
+    return own, True
+
+
 def _unittest_cmd(python, targets, start_dir, pattern):
     """Build the suite invocation: the project's interpreter running the
     subtest runner by path, with unittest's arguments."""
@@ -709,7 +728,7 @@ def _run_outcome(runner, returncode, reports_dir):
     return _axi().PYTEST_OUTCOME_FILE
 
 
-def _is_zero_discovery(result):
+def _is_zero_discovery(result, start_dir_missing=False):
     """CR-CRU-039 §S2 — distinguish an HONEST empty discovery (the start_dir/pattern
     matched nothing → "Ran 0 tests", no traceback) from a GENUINE import/collection
     failure (the runner capture carries a Traceback). Only the former is a definitive
@@ -717,6 +736,10 @@ def _is_zero_discovery(result):
     ingest. Reads the combined runner capture (`result.stdout`, with stderr folded in
     by `_run_logged`)."""
     out = ((result.stdout or "") if hasattr(result, "stdout") else "").strip()
+    # CR-CRU-319 — the project has no `tests/` directory to discover: its
+    # own tests are none, an empty discovery rather than an import failure.
+    if start_dir_missing and _START_DIR_NOT_IMPORTABLE in out:
+        return True
     if "Traceback (most recent call last)" in out:
         return False
     # A bare-empty capture is NOT an honest zero-discovery: a genuine silent
@@ -941,10 +964,10 @@ def cmd_test(args, tier=None, verb="test"):
     this run claims none: the `tier` key is ABSENT from the ingest body and the
     server applies its own documented default.
 
-    §S6 ruling 1 — python's declaration surface IS this invocation, so a tier
-    verb whose `--start-dir`/`--pattern` the caller stated runs THIS body under
-    that tier, and `verb` names the envelope the run belongs to (the tier the
-    caller invoked), exactly as the gate verbs elsewhere pass theirs.
+    A tier verb runs THIS body under its tier, once for the `--start-dir` the
+    caller stated or once for each of its tier's `[targets]` entries, and
+    `verb` names the envelope the run belongs to (the tier the caller
+    invoked), exactly as the gate verbs elsewhere pass theirs.
 
     `--cycle` binds the run the way `cmd_regression` binds its own: an
     opening heartbeat DECLARES the run's identity under the cycle, and the
@@ -970,8 +993,12 @@ def _test_run(args, tier, verb, project_dir, identity, runner=_UNITTEST):
     os.makedirs(reports_dir, exist_ok=True)
     _wipe(reports_dir)
 
-    cmd = _suite_cmd(python, runner, getattr(args, "tests", None), args.start_dir,
-                     args.pattern, reports_dir)
+    targets = getattr(args, "tests", None)
+    start_dir, start_dir_missing = (
+        (args.start_dir, False) if targets
+        else _own_start_dir(project_dir, runner, args.start_dir))
+    cmd = _suite_cmd(python, runner, targets, start_dir, args.pattern,
+                     reports_dir)
     env = os.environ.copy()
     # Only a streamed run hands its runner a stream (`_streamed_run`).
     env.pop(STREAM_VAR, None)
@@ -991,7 +1018,8 @@ def _test_run(args, tier, verb, project_dir, identity, runner=_UNITTEST):
         return _streamed_run(verb, args, project_dir, args.agent, identity,
                              cmd, env, reports_dir=reports_dir, tier=tier,
                              release=release, warnings=preflight_warnings,
-                             measure_wall=True)
+                             measure_wall=True,
+                             start_dir_missing=start_dir_missing)
     narrator, run_id = None, None
     if args.agent:
         # The shared run path: narrate per-test progress, and open the run
@@ -1149,7 +1177,9 @@ def _regression_run(args, verb="regression", preflight_warnings=(), identity=Non
     # Only a streamed run hands its runner a stream (`_streamed_run`).
     env.pop(STREAM_VAR, None)
 
-    run_cmd = _suite_cmd(python, runner, None, args.start_dir, args.pattern,
+    start_dir, start_dir_missing = _own_start_dir(project_dir, runner,
+                                                  args.start_dir)
+    run_cmd = _suite_cmd(python, runner, None, start_dir, args.pattern,
                          reports_dir)
     coverage_on = bool(args.coverage)
     # Coverage follows the run: an agent's own directory holds coverage.py's
@@ -1200,7 +1230,8 @@ def _regression_run(args, verb="regression", preflight_warnings=(), identity=Non
                              env, reports_dir=reports_dir, tier=tier,
                              release=release, warnings=preflight_warnings,
                              collect_coverage=collect,
-                             gate=verb != "regression")
+                             gate=verb != "regression",
+                             start_dir_missing=start_dir_missing)
     narrator, run_id = None, None
     if agent:
         # The shared run path: narrate per-test progress, and open the run
@@ -1240,7 +1271,7 @@ def _regression_run(args, verb="regression", preflight_warnings=(), identity=Non
                                     runner=runner, tier=tier,
                                     release=release,
                                     warnings=envelope_warnings)
-        if _is_zero_discovery(result):
+        if _is_zero_discovery(result, start_dir_missing):
             # §S2 — a discovery that COLLECTED ZERO TESTS (start_dir/pattern matched
             # nothing) is a DEFINITIVE `no-tests-discovered` AXI error, NOT a masked
             # compile ingest. The compile path below is reserved for a genuine
@@ -1381,12 +1412,12 @@ def _zero_discovery_warning(args):
     return {"code": "no-tests-discovered", "detail": detail}
 
 
-def _zero_discovery_reading(args):
+def _zero_discovery_reading(args, start_dir_missing=False):
     """unittest's zero-discovery reading for the shared streamed-run close:
     `(warning, help_step)` for a run whose capture shows an honest empty
     discovery (`_is_zero_discovery`), else None."""
     def reading(result):
-        if not _is_zero_discovery(result):
+        if not _is_zero_discovery(result, start_dir_missing):
             return None
         return _zero_discovery_warning(args), _ZERO_DISCOVERY_HELP
     return reading
@@ -1394,7 +1425,7 @@ def _zero_discovery_reading(args):
 
 def _streamed_run(verb, args, project_dir, agent, identity, cmd, env, *,
                   reports_dir, tier, release, warnings, collect_coverage=None,
-                  gate=False, measure_wall=False):
+                  gate=False, measure_wall=False, start_dir_missing=False):
     """CR-CRU-224 §S3 — a unittest run with `--agent`, its record its
     runner's event stream. The board's health is read first: a board that
     decodes no `crucible-events` refuses the run before it is opened or
@@ -1473,7 +1504,7 @@ def _streamed_run(verb, args, project_dir, agent, identity, cmd, env, *,
             project_dir, agent, _no_xml_errors_text(ran, _UNITTEST),
             run_id=run_id, release=release),
         no_report_warning=lambda ran: _no_report_warning(verb, _UNITTEST, ran),
-        zero_discovery=_zero_discovery_reading(args),
+        zero_discovery=_zero_discovery_reading(args, start_dir_missing),
         collect_coverage=collect_coverage, narrator=narrator, unfiled=unfiled,
         gate=gate, codec=STREAM_CODEC, coverage_codec=LCOV_CODEC,
         base_url=_base_url(),
@@ -1582,6 +1613,8 @@ def _check_gate(args, project_dir):
     print(f"[crucible] py_compile exit={result.returncode}", file=sys.stderr)
     ok = result.returncode == 0
     echoed = _AXI_UNSET
+    _axi().gate_log_note(result.stdout if not ok
+                         else (result.stdout or "") + (result.stderr or ""))
     if not ok:
         sys.stderr.write(result.stderr)
         if args.agent:
@@ -1589,6 +1622,23 @@ def _check_gate(args, project_dir):
                 project_dir, args.agent, result.stderr,
                 cycle_id=getattr(args, "cycle", None)))
     return {"exit": result.returncode, "ok": ok, "warnings": [], "cycleId": echoed}
+
+
+def _gate_scope_inputs(args):
+    """What this client's gate scopes by, handed both to `pre-merge-gate`
+    and to `scope`, so the two answer from one place."""
+    return {"surface": _TIER_DECLARATION_SURFACE, "stack": _STACK,
+            "project_dir": lambda: _resolve_project_dir(args.project_dir)}
+
+
+def cmd_scope(args):
+    """What `pre-merge-gate --scope` would select for the current change,
+    with nothing run and nothing filed. Delegates to the shared
+    implementation."""
+    return _axi().answer_gate_scope(
+        args, project_key_fn=lambda a: _project_key(
+            _resolve_project_dir(getattr(a, "project_dir", None))),
+        **_gate_scope_inputs(args))
 
 
 def cmd_pre_merge_gate(args):
@@ -1603,9 +1653,9 @@ def cmd_pre_merge_gate(args):
     # A gate scoped to named suites (`--suites`) or by its change (`--scope`)
     # that cannot run as asked is refused before anything else.
     _axi().refuse_unrunnable_scoped_gate(
-        args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
+        args, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
-        project_dir=lambda: _resolve_project_dir(args.project_dir))
+        **_gate_scope_inputs(args))
     project_dir = _resolve_project_dir(args.project_dir)
     # The declared suites are read, and an entry at fault refused, before the
     # check step and before anything reaches the board; so is the runner of
@@ -1632,6 +1682,7 @@ def cmd_pre_merge_gate(args):
             cycle=getattr(args, "cycle", None),
         )
         # The STEP form (no envelope of its own) — this gate owns stdout.
+        _axi().gate_log_stage("check")
         state = _check_gate(check_args, project_dir)
         check_warnings = state["warnings"]
         if not state["ok"]:
@@ -1904,7 +1955,7 @@ def cmd_project_create(args):
 # ── CR-CRU-091 §S3/§S9 — roadmap registration: five thin delegators ────────
 #
 # The verbs land ONCE in `clients/_crucible_axi.py` (the CR-CRU-054 DRY rule);
-# what lives here is the `queue-file` shape and nothing more. §S9: the client
+# what lives here is one delegator per verb and nothing more. §S9: the client
 # half owns argument parsing, the asking, exit codes and the envelope — never
 # a business rule, so every one of these bodies is a single delegating call.
 
@@ -1933,6 +1984,25 @@ def cmd_cr_depends(args):
     …/queue/depends; with `--on` undeclared the client ASKS instead of
     guessing. Delegates to the shared implementation."""
     return _axi().cmd_cr_depends(args, _resolve_project_dir(args.project_dir), _ops())
+
+
+def cmd_release_remove(args):
+    """List one label's release records, or remove a stray one behind the
+    run-deletion gate. Delegates to the shared implementation."""
+    return _axi().cmd_release_remove(args, _resolve_project_dir(args.project_dir), _ops())
+
+
+def cmd_release_start(args):
+    """Record that a proposed release has started: its branch was cut.
+    Delegates to the shared implementation."""
+    return _axi().cmd_release_start(args, _resolve_project_dir(args.project_dir), _ops())
+
+
+def cmd_release_gate(args):
+    """Review the whole release with no-mistakes, measured from the
+    production branch. Delegates to the shared implementation."""
+    return _axi().cmd_release_gate(args, _resolve_project_dir(args.project_dir), _ops(),
+                                    client_main=main)
 
 
 def cmd_cr_supersede(args):
@@ -2030,13 +2100,6 @@ def cmd_milestone(args):
     return _axi().cmd_milestone(args, _resolve_project_dir(args.project_dir), _ops())
 
 
-def cmd_queue_file(args):
-    """§S2 — parse docs/changes/README.md (or --from-file) into queue entries
-    and POST the full set to /api/v2/projects/<key>/queue. Delegates to the
-    shared implementation."""
-    return _axi().cmd_queue_file(args, _resolve_project_dir(args.project_dir), _ops())
-
-
 # ── argparse helpers + no-arg dashboard + main ──────────────────────────────
 
 
@@ -2072,15 +2135,17 @@ def _add_python_arg(p):
     )
 
 
-def _add_runner_arg(p):
+def _add_runner_arg(p, rule=""):
     """`--runner` on a RUNNING verb only: a free string the client validates,
-    so a bad value is refused in an envelope rather than by argparse."""
+    so a bad value is refused in an envelope rather than by argparse. `rule`,
+    when given, is a sentence appended to the help."""
     p.add_argument(
         _RUNNER_FLAG,
         help=f"Runner for this call: {_UNITTEST} or {_PYTEST}. Overrides the "
              f"project's `[{_PYTHON_TABLE}] {_RUNNER_FIELD}` declaration in its own "
              f"crucible.toml; with neither, the runner is {_UNITTEST} (the default). "
-             f"With {_PYTEST} the interpreter must be able to import pytest.")
+             f"With {_PYTEST} the interpreter must be able to import pytest."
+             + (f" {rule}" if rule else ""))
 
 
 # Under pytest the project's own pytest configuration chooses what is
@@ -2091,6 +2156,12 @@ _PYTEST_DISCOVERY_RULE = (
 
 _PATTERN_HELP = (f"Discovery filename pattern ({_UNITTEST} default: "
                  f"{_UNITTEST_PATTERN}). {_PYTEST_DISCOVERY_RULE}")
+
+# A declared tier verb's `--runner` and `--pattern` apply to a stated
+# `--start-dir` alone; without one the tier's entries carry their own.
+_TIER_VERB_START_DIR_RULE = (
+    "Applies only with --start-dir: without it the tier's "
+    "[targets] entries decide.")
 
 
 def _add_discover_args(p):
@@ -2143,8 +2214,10 @@ def _add_regression_tier_args(p):
 
 # CR-CRU-111 §S3/AC6a — WHERE this stack declares a tier, in one line, carried
 # by every refusal the shared registrar builds here. `unittest` discovery has
-# no tier notion, so every cell but `regression` is a DECLARED cell and the
-# declaration this runner can actually READ is the discovery selection itself.
+# no tier notion, so every cell but `regression` is a DECLARED cell. Such a
+# cell is declared by the project's `[targets."<tier>"]` entries (each
+# `<tier>` or `<tier>/<label>` key), or by a discovery selection stated on the
+# invocation, which wins over the entries.
 def _add_declared_tier_args(p):
     """§S6 ruling 4 — a DECLARED cell's flag surface: the one its test-running
     sibling (`regression`) already takes, so the instruction a refusal gives
@@ -2152,43 +2225,99 @@ def _add_declared_tier_args(p):
     exiting 2 on the `--start-dir`/`--pattern` its own refusal instructs).
 
     `--start-dir` carries NO default here, where `_add_discover_args` defaults
-    it to `tests`: on this stack the declaration IS the invocation (ruling 1),
-    so a defaulted start-dir would declare every cell silently and the refusal
-    could never fire. `--agent` is accepted and not required for the same
-    reason bun's is: argparse's usage error is not a refusal."""
+    it to `tests`: a defaulted start-dir would override the project's
+    `[targets]` entries silently, and with none declared the refusal could
+    never fire. `--agent` is accepted and not required for the same reason
+    bun's is: argparse's usage error is not a refusal."""
     p.add_argument("--agent", help="If set, ingest the declared run's result")
     p.add_argument("--start-dir",
-                   help="Discovery start dir DECLARING this tier's target. No "
-                        "default: with none stated the tier has no declared "
-                        "target and the verb refuses.")
-    p.add_argument("--pattern", help=_PATTERN_HELP)
+                   help="Discovery start dir to run for this tier, in place of "
+                        "the project's [targets.\"<tier>\"] entries. No "
+                        "default: with none stated the verb runs this tier's "
+                        "[targets] entries, each under its own framework, "
+                        "start_dir and pattern, and refuses when the project "
+                        "declares none. --runner and --pattern need it.")
+    p.add_argument("--pattern",
+                   help=f"{_PATTERN_HELP} {_TIER_VERB_START_DIR_RULE}")
     p.add_argument("--reports", help=_REPORTS_HELP)
     _add_python_arg(p)
-    _add_runner_arg(p)
+    _add_runner_arg(p, _TIER_VERB_START_DIR_RULE)
     _add_log_arg(p)
     _add_gate_cycle_arg(p)
     _add_run_release_arg(p)
 
 
-def _read_declared_discovery(args, _target):
-    """§S6, python's READ — the discovery selection the caller stated (ruling 1:
-    "python's surface is the INVOCATION, not a project file"). `unittest` has
-    no project config this repo has agreed, and inventing a format would be a
-    new artifact nobody asked for.
+def _read_declared_discovery(args, target):
+    """Python's READ of a declared tier — the discovery start dir the caller stated, which
+    wins; else the project's python `[targets]` entries of the tier `target`
+    names, in key order, read and refused exactly as `pre-merge-gate` reads
+    them (`_declared_suites`). Empty when neither declares the tier."""
+    start_dir = getattr(args, "start_dir", None)
+    if start_dir:
+        return start_dir
+    project_dir = _resolve_project_dir(getattr(args, "project_dir", None))
+    return tuple(suite for suite in _declared_suites(project_dir)
+                 if suite.tier == target)
 
-    The templated target is UNUSED here, and that asymmetry is this stack's:
-    on the other four it is the NAME a declaration is looked up under, while
-    here it is the example start-dir the refusal prints — the same string from
-    the same template, but a value the flag accepts rather than a key."""
-    return getattr(args, "start_dir", None)
+
+def _run_declared_discovery(args, tier, found):
+    """Python's RUN of a declared tier — what `_read_declared_discovery` found, under the
+    tier of the VERB that asked for it, measuring no coverage: a stated start
+    dir as the caller stated it; one entry as today's single run; several
+    entries each as its own run, in key order, composed into one envelope by
+    the gate's own composition (`run_gate_suites`)."""
+    if isinstance(found, str):
+        args.start_dir = found
+        return cmd_test(args, tier=tier, verb=tier)
+    # Every entry's runner is chosen, and refused, before any entry runs, as
+    # the gate chooses them.
+    project_dir = _resolve_project_dir(getattr(args, "project_dir", None))
+    for entry in found:
+        _resolve_runner(argparse.Namespace(runner=entry.framework,
+                                           python=args.python), project_dir)
+    if len(found) == 1:
+        return _run_declared_entry(args, tier, found[0])
+    entries = {entry.key: entry for entry in found}
+    suites = tuple(_axi().GateSuite(
+        target=entry.key, stack=_STACK, tier=entry.tier, command=None,
+        gated=True, excluded=None, framework=entry.framework)
+        for entry in found)
+    return _axi().run_gate_suites(
+        suites, stack=_STACK, verb=tier, whole_suite=None, dispatch=None,
+        context=_axi_context(project_dir, agent_id=args.agent),
+        crucible_url=_base_url, named=tuple(entries),
+        run_suite=lambda suite: _run_declared_entry(args, tier,
+                                                    entries[suite.target]),
+        alone=True)
 
 
-def _run_declared_discovery(args, tier, start_dir):
-    """§S6, python's RUN — that discovery, under the tier of the VERB that
-    asked for it. `start_dir` is already on `args`, where `cmd_test` reads it;
-    it is named here because the seam hands the run what it detected."""
-    args.start_dir = start_dir
-    return cmd_test(args, tier=tier, verb=tier)
+def _run_declared_entry(args, tier, entry):
+    """One `[targets]` entry's suite, on its own: its start dir and pattern
+    under its own framework, filed under `tier` by the verb `tier`."""
+    entry_args = argparse.Namespace(**{
+        **vars(args), "start_dir": entry.start_dir, "pattern": entry.pattern,
+        "runner": entry.framework})
+    return cmd_test(entry_args, tier=tier, verb=tier)
+
+
+def _refuse_entry_overrides(sub, args):
+    """A declared tier verb given `--runner` or `--pattern` without
+    `--start-dir` is a usage error, before anything runs: without a start dir
+    the verb runs its `[targets]` entries, whose framework and pattern are
+    the ones they run with."""
+    if args.cmd not in _suite_tiers() or getattr(args, "start_dir", None):
+        return
+    stated = [flag for flag, dest in ((_RUNNER_FLAG, "runner"),
+                                      ("--pattern", "pattern"))
+              if getattr(args, dest, None) is not None]
+    if stated:
+        needs = "needs" if len(stated) == 1 else "need"
+        sub.choices[args.cmd].error(
+            f"{' and '.join(stated)} {needs} --start-dir: without it "
+            f"`{args.cmd}` runs only the project's "
+            f"[{_TARGETS_TABLE}.\"{args.cmd}\"] entries, each under its own "
+            f"{_FRAMEWORK_FIELD} and {_PATTERN_FIELD}, and is refused when the "
+            f"project declares none")
 
 
 # ── the declared suites: python's own `[targets]` entries ──────────────────
@@ -2300,17 +2429,29 @@ def _read_declared_suites(args, _surface):
                  for suite in _declared_suites(project_dir))
 
 
-# A tier verb's declaration is still its invocation (`--start-dir`/`--pattern`);
-# the gate's suites are the project's python `[targets]` entries, each keyed
-# `<tier>` or `<tier>/<label>`.
+def _runnable_tiers(args):
+    """The tier verbs this client runs on this project: `regression`, and
+    every tier a python `[targets]` entry declares."""
+    project_dir = _resolve_project_dir(getattr(args, "project_dir", None))
+    declared = {suite.tier for suite in _declared_suites(project_dir)}
+    return [tier for tier in _axi().TIER_MEANINGS
+            if tier == "regression" or tier in declared]
+
+
+# A tier verb runs its tier's python `[targets]` entries, each keyed `<tier>`
+# or `<tier>/<label>`, unless the invocation states `--start-dir`, which wins;
+# the gate's suites are the same entries, every tier's.
 _TIER_DECLARATION_SURFACE = _axi().DeclaredTierSurface(
     target="<tier>",
-    names="a discovery start-dir/pattern for it "
+    names=f"a [{_TARGETS_TABLE}.\"<target>\"] entry naming its "
+          f"{_FRAMEWORK_FIELD}, {_START_DIR_FIELD} and optionally "
+          f"{_PATTERN_FIELD}, or a discovery start-dir/pattern for it "
           "(`--start-dir tests/<target> --pattern 'test_*.py'`)",
     read=_read_declared_discovery,
     run=_run_declared_discovery,
     add_args=(_add_declared_tier_args,),
     suites=_read_declared_suites,
+    runnable=_runnable_tiers,
     labelled=True,
 )
 
@@ -2510,6 +2651,7 @@ def main():
     _add_log_arg(pmg)
     _axi().add_hermetic_arg(pmg)
     pmg.set_defaults(func=cmd_pre_merge_gate)
+    _axi().add_scope_verb(sub, cmd_scope, add_args=(_add_project_dir_arg,))
 
     pf = sub.add_parser("plan-file",
                         help="File a cycle plan; prints the ASSIGNED numeric cycle ids. "
@@ -2669,6 +2811,17 @@ def main():
     _axi().add_cr_depends_verb(
         sub, cmd_cr_depends,
         add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
+    # The stray-release-record removal verb, built by its module's shared
+    # registrar.
+    _axi().add_release_remove_verb(
+        sub, cmd_release_remove,
+        add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
+    _axi().add_release_start_verb(
+        sub, cmd_release_start,
+        add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
+    _axi().add_release_gate_verb(
+        sub, cmd_release_gate,
+        add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
 
     # ── CR-CRU-092 §S6 — the roadmap READ verb. Its subparser is built by the
     # SHARED registrar for the same reason; only `--project-dir` is this
@@ -2733,7 +2886,7 @@ def main():
                          "back to you.")
     ms.add_argument("--label", help="Human-readable milestone label.")
     ms.add_argument("--cr", help="CR id (rides context.cr).")
-    ms.add_argument("--commit", help="Optional commit sha.")
+    ms.add_argument("--commit", help=_axi().MILESTONE_COMMIT_HELP)
     # CR-CRU-080 §S4 — a release's provenance, computed by the ceremony (the
     # only actor standing in the repo with git in reach).
     ms.add_argument("--released-at", dest="released_at", type=int,
@@ -2742,9 +2895,10 @@ def main():
                          "when the release shipped rather than when it was "
                          "recorded (§S4).")
     ms.add_argument("--crs",
-                    help="Comma-separated CR ids the release shipped (the merges "
-                         "in its tag range). Only the ids the project's "
-                         "registered queue holds are recorded (§S4).")
+                    help="Optional cross-check: comma-separated CR ids the "
+                         "ceremony found in the tag range. The board derives "
+                         "the release's CRs itself and never stores this list; "
+                         "a difference is answered with a crs-differ warning.")
     # CR-CRU-084 §S1 — WHAT the release delivered, declared by the ceremony:
     # Crucible never verifies a publish, so the pair is a DECLARATION (§S1
     # Non-goals). Absent means "this ceremony said nothing" and the key never
@@ -2768,24 +2922,18 @@ def main():
     # rewrite release history by accident.
     ms.add_argument("--repair-provenance", dest="repair_provenance",
                     action="store_true",
-                    help="RE-DERIVE an already-recorded release's provenance "
-                         "from this post's --released-at/--crs instead of "
-                         "replaying it. Opt-in and non-default; the release's "
-                         "version, commit and row are never touched (§S3).")
+                    help="RE-DERIVE a recorded release's provenance from this "
+                         "post's --released-at/--packages instead of replaying it. "
+                         "Opt-in and non-default. The repair names the release "
+                         "it corrects by --commit <sha>, and changes only that "
+                         "record's provenance: its version, commit and row are "
+                         "kept. A repair matching no recorded release (no "
+                         "--commit, or one the label does not hold) is refused "
+                         "with nothing written.")
     ms.add_argument("--agent", help="Agent id — REQUIRED (§S5): the identity is declared or "
                          "the verb fails; there is no fallback.")
     _add_project_dir_arg(ms)
     ms.set_defaults(func=cmd_milestone)
-
-    # ── CR-CRU-075 §S1 — the queue REGISTRATION verb. This client hand-rolled
-    # the subparser CR-CRU-014 §S2 shipped, which is what let one verb have a
-    # flag surface here and none at all on the other four. It now registers
-    # through the shared registrar like every verb since CR-CRU-091, wired in
-    # place so the verb order this client's --help has always printed is
-    # unchanged (§S1 is a mechanism change, not a surface one). No --agent: it
-    # registers a PROJECT's queue, not an agent's work.
-    _axi().add_queue_file_verb(sub, cmd_queue_file,
-                               add_args=(_add_project_dir_arg,))
 
     args = p.parse_args()
     # §S14 — no subcommand: run the no-arg live dashboard, not argparse usage.
@@ -2793,6 +2941,7 @@ def main():
         sys.exit(_axi().run_dashboard(
             cmd_dashboard,
             lambda a: _project_key(_resolve_project_dir(getattr(a, "project_dir", None)))))
+    _refuse_entry_overrides(sub, args)
     # CR-CRU-044 §S5 — dispatch through the shared `run_verb`, which turns an
     # UNDECLARED agent identity into the ok:false hard-stop envelope + a
     # non-zero exit (POSTing nothing) instead of an unhandled traceback.

@@ -39,6 +39,7 @@ import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { settleDom } from "../helpers/dom-settle";
+import { installChartLibraryFake } from "../helpers/chart-library-fake";
 
 const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const VAN_SRC = readFileSync(path.join(REPO_ROOT, "public/vendor/van-1.5.5.nomodule.min.js"), "utf8");
@@ -161,6 +162,7 @@ async function mountApp(opts: MountOpts = {}): Promise<void> {
   if (GlobalRegistrator.isRegistered) await GlobalRegistrator.unregister();
   await GlobalRegistrator.register({ url: `http://localhost/p/${KEY}/roadmap` });
   document.body.innerHTML = '<div id="app"></div>';
+  installChartLibraryFake();
   installLayout();
 
   const okResponse = (body: unknown): Response =>
@@ -243,7 +245,7 @@ describe("CR-CRU-161 §S3/AC1 — velocity and the forecast follow the release s
     expect(cardText).toContain("10 pts"); // 2 + 0 + 5 + 3 merged across the series
   });
 
-  test("the Velocity card draws exactly one bar per day in the release's series", async () => {
+  test("the Velocity card draws one bar for each of a four-day release's days", async () => {
     await mountApp();
     const bars = document.querySelectorAll('[data-testid="velocity-bars"] .app-velocity-bar');
     expect(bars.length).toBe(4);

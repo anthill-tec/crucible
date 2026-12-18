@@ -413,6 +413,7 @@ export const milestoneHints = {
   types: (accepted: readonly string[]): string[] => [
     "POST /api/v2/milestones {projectKey, agentId, type, label?, commit?, context?} — record a workflow milestone",
     `type must be one of: ${accepted.join(", ")}`,
+    "a release's crs is an optional cross-check and is never stored: the board derives a release's CRs (GET /api/v2/projects/<key>/releases crs), and a crs that differs is answered with a crs-differ warning",
     "a type this project has not declared is refused rather than filed under a catch-all — declare your own vocabulary: PATCH /api/v2/projects/<key> {milestoneTypes: [\"your-type\", …]}",
     "GET /api/v2/projects reads back what this project declared; the refusal above names the whole accepted set, declared and reserved alike",
   ],
@@ -429,6 +430,39 @@ export const milestoneHints = {
     "each entry: target a non-empty string; outcome \"pass\" or \"fail\"; passed and failed both non-negative integers, or both absent (only on \"fail\"); failingTests a list of strings",
     "either may be left out (suites may come without scope), but neither may be null",
     "scopeSelection and wouldScope, each optional and never null: {scope: \"full\"|\"scoped\", reason: \"full-glob\"|\"unmapped\"|\"all-ignored\"|\"no-narrowable-suite\"|null, base: a non-empty string, changedPaths: a non-negative integer, suites: {<suite>: [globs]}, full: [strings], unmapped: [strings], units?: {<suite>: {<unit>: [changed paths]}}, upstream?: the shape of units, the units the build also ran because the reached ones depend on them, ranWhole?: {<suite>: a non-empty string}} — units, upstream and ranWhole are never null",
+  ],
+  /** A `release-gate` milestone whose `releaseGate` is ill-formed: nothing was recorded. */
+  releaseGateShape: (): string[] => [
+    "nothing was recorded: a release-gate milestone is refused whole when its releaseGate is ill-formed",
+    "POST /api/v2/milestones {projectKey, agentId, type: \"release-gate\", label: <a proposed or shipped release>, releaseGate}",
+    "releaseGate: {gateRun: a non-empty string, base: a non-empty string, baseTag?: a string, noMistakesRun?: a string, head?: a non-empty string (the commit the gate ran on), outcome: \"running\"|\"passed\"|\"stopped\", stages, fixes, stopped}",
+    "stages: the stages reached, in order, each {stage, status, durationMs?, detail?} — stage one of intent, rebase, review, test, document, lint, release-checks, verification, in that order with no repeat (push, pr and ci are never stages); status \"passed\"|\"failed\"|\"skipped\"|\"running\"; durationMs a non-negative integer; detail a string",
+    "fixes: a list of {sha, subject}, both non-empty strings; stopped: a list of {id, step, severity, file, description}, all strings, file may be empty",
+  ],
+  /** A `release-gate` milestone filed under a label the board holds no release for. */
+  releaseGateLabel: (label: string): string[] => [
+    `the board holds no release ${label}, proposed or shipped — nothing was recorded`,
+    "GET /api/v2/projects/<key>/release-proposals and GET /api/v2/projects/<key>/releases list the labels a release-gate record can be filed under",
+  ],
+  /** A provenance repair that matched no delivered record of its label: nothing was written. */
+  unmatchedRepair: (label: string): string[] => [
+    `milestone --type release --label ${label} --repair-provenance --commit <sha> …`,
+  ],
+  /** A lost landing recorded for a CR whose landing the board already holds: nothing was written. */
+  landingHeld: (cr: string): string[] => [
+    `GET /api/v2/projects/<key>/plans?cr=${cr} and GET /api/v2/projects/<key>/milestones?type=cr-merged&label=${cr} show the landing the board holds — a closed plan with a merge, or a cr-merged record`,
+    "a lost landing is recorded only for a shipped CR the board holds no landing for",
+    "a closed CR's missing cr-merged marker is recorded with its closed plan's own merge commit",
+  ],
+  /** A landing posted from its merge with a malformed `mergedAt` or no `label`: nothing was written. */
+  landingShape: (): string[] => [
+    "a landing recorded from its merge carries `label` (the CR id, a non-empty string) and `mergedAt` (the merge's committer date in epoch seconds, a non-negative integer)",
+    "milestone --type cr-merged --cr <cr> --label <cr> --commit <merge-sha> reads both from git",
+  ],
+  /** A lost landing recorded for a CR no stored release names: nothing was written. */
+  landingUnshipped: (cr: string): string[] => [
+    `GET /api/v2/projects/<key>/releases lists the CRs each stored release names — ${cr} must be one of them`,
+    "a CR that has not shipped lands through cr-close, which closes its plan with the merge",
   ],
 };
 
@@ -475,7 +509,7 @@ export const roadmapHints = {
    */
   notOrchestrator: (agentId: string, role: string | undefined, required: string): string[] => [
     reDeclareRole(agentId, role, required),
-    "roadmap registration is orchestrator work: release-propose, cr-plan, wave-sequence, cr-supersede and cr-void all require it",
+    "roadmap registration is orchestrator work: release-propose, release-start, cr-plan, wave-sequence, cr-supersede and cr-void all require it",
     "an agent already exercising a TDD role should hand the call to its orchestrator rather than re-declaring its own role",
   ],
   /**
@@ -541,7 +575,7 @@ export const roadmapHints = {
   ],
   /** §S3/AC14 — a lifecycle verb aimed at a cr a cut release already shipped. */
   shippedCr: (cr: string, label: string): string[] => [
-    `GET /api/v2/projects/<key>/releases — ${label} named ${cr} in its crs, and a cut release is settled fact`,
+    `GET /api/v2/projects/<key>/releases — ${cr} is settled fact in ${label}: a shipped release's recorded list names it`,
     `record the successor's own intent instead: cr-plan --cr <new> --release <v> --wave <n> --title <brief>`,
   ],
   /** §S3 — supersede/void aimed at a cr that was never registered. */
@@ -599,9 +633,10 @@ export const nextHints = {
     } else if (trigger.kind === "dead-dependency") {
       const target = trigger.by ? `at ${trigger.by}` : "off it";
       steps = [
-        `re-point the dependsOn ${target} in docs/changes/README.md ` +
-          `and re-run queue-file — ${trigger.cr} is ${trigger.state}, so waiting will ` +
-          `never clear this`,
+        `cr-depends --cr <cr> --on <a,b,c> --agent <agentId> — re-point the dependsOn ${target}: ` +
+          `${trigger.cr} is ${trigger.state}, so waiting will never clear this`,
+        `wave-sequence --release <v> --wave <n> --crs <a,b,c> --agent <agentId> — ` +
+          `re-sequence the wave if the re-pointed set changes its order`,
       ];
     } else if (trigger.kind === "unknown-dependency") {
       steps = [

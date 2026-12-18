@@ -62,6 +62,7 @@ import { describe, test, expect, afterEach, afterAll } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Database } from "bun:sqlite";
 import type { BoardHandle } from "../../src/server.ts";
 import { SCHEMA_VERSION, type QueueEntryInput } from "../../src/store.ts";
 import * as AppLogic from "../../public/app-logic.mjs";
@@ -803,11 +804,12 @@ describe("CR-CRU-014 §S1 — queue registration (server, additive)", () => {
   //
   // A release is recorded through the ceremony's OWN production entry — POST
   // /api/v2/milestones with {type:"release", label:<version>, commit,
-  // releasedAt, crs} — the same route and body shape
-  // tests/integration/release-provenance.test.ts drives (CR-CRU-080 §S4/AC9). No route is
-  // invented, `handleMilestones` (src/v2.ts) carries `crs` verbatim and
-  // `listReleases` (src/store.ts) serves it, so membership here is real
-  // stored evidence read back off the wire, never a fixture side-channel.
+  // releasedAt} — the same route tests/integration/release-provenance.test.ts
+  // drives. The CRs these tests ship were never plan-tracked, so what a real
+  // board holds for them is a pre-board backfill's record that STORES `crs`.
+  // No post stores a list any more, so the list is set on the shipped
+  // record's stored payload, and the membership is then read back off GET
+  // …/releases, where a stored list's plan-less CRs are listed.
   describe("CR-CRU-083 §S1/§S2 — a shipped CR derives COMPLETED_UNTRACKED, never PENDING", () => {
     /**
      * Shipped in a release, never plan-tracked. The class was MEASURED on this
@@ -848,8 +850,8 @@ describe("CR-CRU-014 §S1 — queue registration (server, additive)", () => {
       return body.releases;
     }
 
-    /** Records a real `release` milestone carrying `crs` exactly as the
-     *  ceremony does, then PROVES the membership landed by reading it back off
+    /** Records a real `release` milestone, makes it a pre-board backfill that
+     *  stores `crs`, then PROVES the membership landed by reading it back off
      *  GET …/releases — so no membership assertion below can pass, or fail, on
      *  a release that was never actually recorded. */
     async function recordRelease(
@@ -865,9 +867,13 @@ describe("CR-CRU-014 §S1 — queue registration (server, additive)", () => {
         label: version,
         commit,
         releasedAt: SHIPPED_AT,
-        crs,
       });
       expect(res.status).toBe(201);
+      const event = String(((await res.json()) as { event?: unknown }).event);
+      const written = (handle!.store as unknown as { db: Database }).db
+        .query(`UPDATE milestones SET payload = json_set(payload, '$.crs', json(?)) WHERE id = ?`)
+        .run(JSON.stringify(crs), event);
+      expect(written.changes).toBe(1);
       const rel = (await listReleases(key)).find((r) => r.version === version);
       expect(rel).toBeDefined();
       expect([...(rel!.crs ?? [])].sort()).toEqual([...crs].sort());
@@ -1881,13 +1887,14 @@ describe("CR-CRU-014 §S1 — queue registration (server, additive)", () => {
   // WHY THE OPEN HALF IS ASSERTED AS HARD AS THE REFUSAL. A guard that proved
   // only the refusal would let the gate silently widen to every queue post,
   // and the post it would break is the orchestrator's own roadmap import.
-  // `queue-file` (`cmd_queue_file`, clients/_crucible_axi.py) builds its rows
+  // `queue-file` (`cmd_queue_file`, clients/_crucible_axi.py) built its rows
   // with `parse_queue_table` — `{cr, title, wave, dependsOn}` per row, nothing
-  // else — and sends them through the shared `ops.post` as
+  // else — and sent them through the shared `ops.post` as
   // `{"entries": [...]}`, which carries NO `agentId` and no other identity
   // field; `ops.post` adds none. Read off that client's source on 2026-09-03,
-  // not assumed, and pinned independently by
-  // tests/client/unit/test_queue_file_verb.py (`_posted_entries`). The open-path
+  // not assumed, and pinned then by tests/client/unit/test_queue_file_verb.py
+  // (`_posted_entries`); CR-CRU-321 deleted the verb, its parser and that
+  // test, and the route still accepts the shape. The open-path
   // fixture below therefore posts that exact shape and requires 200 — a client
   // change is explicitly out of this CR's scope.
   describe("CR-CRU-099 §S3/AC9 — declaring membership requires ORCHESTRATOR; bootstrap stays open", () => {
@@ -2020,8 +2027,9 @@ describe("CR-CRU-014 §S1 — queue registration (server, additive)", () => {
       async () => {
         handle = boot();
         const key = await createProject("queue-099-gate-bootstrap");
-        // The shape `cmd_queue_file` sends, verbatim — `parse_queue_table`'s
-        // four keys and nothing else, no `agentId`.
+        // The shape the retired `cmd_queue_file` sent (deleted by CR-CRU-321),
+        // verbatim — `parse_queue_table`'s four keys and nothing else, no
+        // `agentId`.
         // CR-CRU-118 §S2 — the two rows are already held, which is what the
         // live board's own release-less table is: this is the RE-post that
         // bootstrap actually performs, and it must still be accepted from an

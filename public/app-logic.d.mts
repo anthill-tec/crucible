@@ -155,6 +155,24 @@ export declare function relativeTime(ts: number, now: number): string;
  * `YYYY-MM-DD` out, empty string for an absent or unusable value. */
 export declare function formatReleaseDate(epochSeconds: number | null | undefined): string;
 
+/** A shipped release's forecast, as far as its one-line text reads it. */
+export interface ShippedForecastFacts {
+  /** The ship date, epoch SECONDS. */
+  deliveredAt: number;
+  /** The outcome against the declared target; absent with no target. */
+  outcome?: "ahead" | "on-time" | "behind";
+  /** Whole UTC calendar days off the target day, never negative. */
+  outcomeDays?: number;
+}
+
+/** How a shipped release shipped, in one line: `shipped MM-DD · N day(s)
+ * ahead of MM-DD` (or `behind MM-DD`, `on time for MM-DD`), or `shipped
+ * MM-DD · no target declared`. `targetAt` is epoch SECONDS, or absent. */
+export declare function shippedOutcomeText(
+  forecast: ShippedForecastFacts,
+  targetAt: number | null | undefined,
+): string;
+
 /** A record's clock time on the board's UTC clock — `HH:MM`, prefixed with
  * its `YYYY-MM-DD` day when not from `now`'s day; epoch MILLISECONDS in. */
 export declare function clockTime(ts: number, now: number): string;

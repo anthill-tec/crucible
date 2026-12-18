@@ -597,9 +597,9 @@ def http_request(base_url, method, path, payload=None, timeout=None):
             return {"ok": False, "error": f"HTTP {e.code}: <body unreadable: "
                                           f"{type(unreadable).__name__}>"}
         failure = {"ok": False, "error": f"HTTP {e.code}: {detail}"}
-        # CR-CRU-129 §S4 — a client-class status can carry a STRUCTURED answer,
-        # not merely a sentence: the release route REFUSES a lossy replay with
-        # the same `shrink` object an applied repair returns, and a caller that
+        # A client-class status can carry a STRUCTURED answer, not merely a
+        # sentence: the release route refuses a repair that matches no release
+        # with the commits it holds (`heldCommits`), and a caller that
         # only ever saw the rendered string could not tell a deliberate refusal
         # from an unreachable board. So the parsed body travels too, while `ok`
         # and `error` stay exactly as they have always read — nothing that
@@ -1031,8 +1031,51 @@ class UsageParser(argparse.ArgumentParser):
             verb = (words or typed or [self.prog])[0]
             step = (f"{verb} --help" if verb in self._verbs else "--help")
         context = {k: v for k, v in axi_context(None).items() if v is not None}
-        emit_axi(verb, False, {"error": message, "help": [step]}, context, [])
+        # The refused verb's own parser: this one when a verb refused, the
+        # verb's when the top level reports its arguments; none when the
+        # word in the verb's place is no verb.
+        verb_parser = self if self._verbs is None else self._verbs.get(verb)
+        emit_axi(verb, False, {"error": message, "help": [step]}, context, [],
+                 fmt=_asked_format(verb_parser, sys.argv[1:]))
         super().error(message)
+
+
+def _asked_format(parser, typed):
+    """CR-CRU-307 — the envelope format a refused command line asked for,
+    read the way the refused verb's own `parser` reads `--format`: JSON when
+    a flag among `typed` that the parser resolves to its `--format` (the
+    flag itself or an abbreviation argparse accepts, the value spaced or
+    after `=`) carries `json`. TOON otherwise: no verb parser, or one that
+    takes no `--format` (the top level), an invalid value, and anything
+    after a `--`, which argparse never reads as a flag."""
+    action = (parser._option_string_actions.get("--format")
+              if parser is not None else None)
+    if action is None or (action.choices is not None
+                          and AXI_FORMAT_JSON not in action.choices):
+        return AXI_FORMAT_TOON
+    for i, word in enumerate(typed):
+        if word == "--":
+            break
+        flag, joined, value = word.partition("=")
+        if not _names_format(parser, flag):
+            continue
+        if not joined:
+            value = typed[i + 1] if i + 1 < len(typed) else None
+        if value == AXI_FORMAT_JSON:
+            return AXI_FORMAT_JSON
+    return AXI_FORMAT_TOON
+
+
+def _names_format(parser, flag):
+    """CR-CRU-307 — True when `parser` resolves `flag` to its `--format`:
+    the flag itself, or, as argparse's `allow_abbrev` matching does, a long
+    prefix of it that begins no other option of the parser."""
+    if flag == "--format":
+        return True
+    if not (parser.allow_abbrev and flag.startswith("--") and len(flag) > 2):
+        return False
+    return [s for s in parser._option_string_actions
+            if s.startswith(flag)] == ["--format"]
 
 
 def write_to_pipe(name, text):
@@ -1451,6 +1494,16 @@ class GatedRunIdentity:
         return self.created_here
 
 
+# CR-CRU-306 — the unattributed-run refusal (`preflight_cycle_warnings`),
+# stated once and appended to both `--cycle` help texts below. A filing verb
+# takes no `--release`, so its text names `--cycle` alone.
+def _unattributed_run_help(ways):
+    """The refusal rule as a `--cycle` help sentence naming `ways` through."""
+    return (" While the project has an active cycle, a run whose agent is "
+            "bound to no cycle is refused (unattributed-run-refused) unless "
+            f"it gives {ways}; a board that does not answer lets the run go "
+            "ahead.")
+
 # CR-CRU-056 — the ONE `--cycle` help text for the GATED verbs, so all five
 # clients document the flag identically. Same flag name and semantics as
 # `register --cycle`; the difference is only WHEN it applies.
@@ -1459,14 +1512,15 @@ GATE_CYCLE_HELP = (
     "register separately (an ACTIVE cycle of an OPEN plan; the SERVER "
     "validates it — nothing is resolved client-side). Same semantics as "
     "`register --cycle`. An agent that ALREADY registered bound needs no "
-    "--cycle here: the gated run leaves its registration and binding intact.")
+    "--cycle here: the gated run leaves its registration and binding intact."
+    + _unattributed_run_help("--cycle or --release"))
 
 # `--cycle` on a verb that files a result without a gated identity: the
 # result itself carries the cycle, and the agent's registration is untouched.
 FILING_CYCLE_HELP = (
     "Cycle id to file this result under (an ACTIVE cycle of an OPEN plan; the "
-    "SERVER validates it). Required while the project has an active cycle and "
-    "this agent is bound to none; an agent registered bound needs no --cycle.")
+    "SERVER validates it). An agent registered bound needs no --cycle."
+    + _unattributed_run_help("--cycle"))
 
 # The ONE `--release` help text for the GATE verbs, so all five clients
 # document the flag identically. OPTIONAL, because a gate on a feature branch
@@ -2829,12 +2883,24 @@ def run_verb(func, args, project_key_fn=None, ops_fn=None, project_dir_fn=None):
     one outcome milestone (`record_gate_outcome`), through the client's own
     `ops_fn()` and project dir. A gate that a hard stop refused before its
     runner started ran nothing, so it records nothing; nor does one whose
-    client wrote its refusal before any suite ran (`refuse_before_suites`)."""
+    client wrote its refusal before any suite ran (`refuse_before_suites`).
+
+    A `pre-merge-gate` given `--log` keeps its whole run there (`gate_log`),
+    the lines it prints once its stages are done (that milestone among them)
+    included."""
     forget_ingested_run()
     forget_unknown_project_refusal()
     forget_hermetic_leaks()
     forget_refusal_before_suites()
     forget_gate_outcome_recorded()
+    with (_LINT.gate_log(args) if getattr(args, "cmd", None) == GATE_VERB
+          else contextlib.nullcontext()):
+        return _run_verb_body(func, args, project_key_fn, ops_fn, project_dir_fn)
+
+
+def _run_verb_body(func, args, project_key_fn, ops_fn, project_dir_fn):
+    """`run_verb`'s dispatch: the verb, its typed hard stops and a gate's
+    outcome milestone. Returns the exit code."""
     try:
         # A `--hermetic` verb is refused here, before anything runs or is
         # opened on the board, when it cannot be honoured.
@@ -3223,10 +3289,31 @@ def build_landings_rows(plans):
     return rows
 
 
-LANDINGS_HELP = ("The closed plans and the merge commit each recorded — for "
-                 "programs such as the release ceremony (GET "
-                 "…/plans?status=closed). Read-only; --format json "
-                 "writes one JSON object.")
+def build_recovered_landing_rows(recovered):
+    """(PURE) One row per landing the closed-plans read answers beside the
+    plans (`recoveredLandings`): a shipped CR's lost landing recorded from its
+    merge, which no closed plan holds. `cr` and `mergeCommit` as a closed
+    plan's row has them, so a program reading those two reads it the same
+    way; then `mergedAt`, the merge's date (epoch seconds), and `recovered`,
+    true: the landing was recovered from its merge, not closed through a
+    plan. Entries that name no CR are skipped."""
+    rows = []
+    for landing in recovered or []:
+        if not isinstance(landing, dict) or not isinstance(landing.get("cr"), str):
+            continue
+        commit = landing.get("commit")
+        rows.append({"cr": landing["cr"],
+                     "mergeCommit": commit if isinstance(commit, str) else None,
+                     "mergedAt": landing.get("mergedAt"),
+                     "recovered": True})
+    return rows
+
+
+LANDINGS_HELP = ("The closed plans and the merge commit each recorded, then "
+                 "any landing recovered from its merge (its merge date, "
+                 "recovered: true) — for programs such as the release "
+                 "ceremony (GET …/plans?status=closed). Read-only; "
+                 "--format json writes one JSON object.")
 
 
 def cmd_landings(args, project_dir, ops):
@@ -3234,7 +3321,9 @@ def cmd_landings(args, project_dir, ops):
     such as the release ceremony (read-only, no --agent).
 
     Issues exactly ONE read, `GET …/plans?status=closed`, and returns one
-    `{cr, mergeCommit}` row per closed plan in the server's order. `--format`
+    `{cr, mergeCommit}` row per closed plan in the server's order, then one
+    `{cr, mergeCommit, mergedAt, recovered}` row per landing the read answers
+    as recovered from its merge (`build_recovered_landing_rows`). `--format`
     picks the encoding exactly as for `status` (§S8). A failed read degrades
     the way `status` does: ok:true, no rows, a `landings-unavailable`
     warning, exit 0."""
@@ -3253,11 +3342,14 @@ def cmd_landings(args, project_dir, ops):
              [{"code": "landings-unavailable", "detail": detail}],
              legacy)
         return 0
-    rows = build_landings_rows(resp.get("plans", []))
+    closed = build_landings_rows(resp.get("plans", []))
+    recovered = build_recovered_landing_rows(resp.get("recoveredLandings"))
+    rows = closed + recovered
     emit("landings", True,
          {"landings": rows, "count": len(rows), "help": ["status"]},
          ops.context(project_dir), [],
-         f"landings: ok=True closed={len(rows)}")
+         f"landings: ok=True closed={len(closed)}"
+         + (f" recovered={len(recovered)}" if recovered else ""))
     return 0
 
 # ── §S4 — `history`: a project's releases through its client ─────────────────
@@ -4395,10 +4487,19 @@ ACCEPT_FAILING_GATE_HELP = (
     "result refuses the close.")
 ACCEPT_FAILING_GATE_UNUSED_CODE = "accept-failing-gate-unused"
 
+# What `cr-close --help` says a CR closes on.
+CR_CLOSE_GATE_DESCRIPTION = (
+    "A CR closes on its passing gate result, scoped or full: a passing "
+    "`pre-merge-gate --scope` on its cycle is enough, and a `--suites` re-run "
+    "of the suites a gate failed counts after it. The full gate is the "
+    "release's (`pre-merge-gate --release`), not a CR's.")
+
 
 def add_cr_close_gate_arg(p):
     """Declare `--accept-failing-gate` on `cr-close`: the ONE declaration site
-    for the whole fleet, on the `add_plan_file_release_arg` precedent."""
+    for the whole fleet, on the `add_plan_file_release_arg` precedent. It also
+    states, in the verb's help, the gate result a CR closes on."""
+    p.description = CR_CLOSE_GATE_DESCRIPTION
     p.add_argument("--accept-failing-gate", metavar="REASON",
                    help=ACCEPT_FAILING_GATE_HELP)
 
@@ -4446,20 +4547,24 @@ def _recorded_suite_entries(gate):
     return [e for e in suites if isinstance(e, dict) and e.get("target")]
 
 
-def _is_full_gate(gate):
-    """A full gate: one that says so, or one that records neither a scope nor
-    suites (the shape posted before gates recorded them). A gate with suites
-    and no scope is never one."""
+def _is_base_gate(gate):
+    """A base gate: a full gate (one that says so, or one that records neither
+    a scope nor suites, the shape posted before gates recorded them), or a
+    gate scoped by its change, which carries the `scopeSelection` that chose
+    its suites. A `--suites` re-run (scoped, no `scopeSelection`) and a gate
+    with suites and no scope are never one."""
     scope = gate.get("scope")
-    if scope is not None:
-        return scope == "full"
-    return gate.get("suites") is None
+    if scope is None:
+        return gate.get("suites") is None
+    if scope == "scoped":
+        return gate.get("scopeSelection") is not None
+    return scope == "full"
 
 
 class GateVerdict:
     """What a CR's gate history says about closing it.
 
-    `base` is the latest full gate (None when there is none). `green` is the
+    `base` is the latest base gate (None when there is none). `green` is the
     verdict. On a red per-suite verdict `red` maps each suite still red to the
     entry that counted for it, and `stopped` is a later gate that failed
     before composing any suite and that no later gate ran past."""
@@ -4476,29 +4581,25 @@ class GateVerdict:
 def judge_gate_history(gates):
     """The verdict over a CR's gate milestones, oldest first.
 
-    The base is the latest full gate; with none, nothing is green. A base with
-    no suites, or that failed while none of its entries did, is judged by its
-    own outcome. Otherwise each suite the base ran counts its latest result
-    from any gate at or after the base (an entry for a target the base never
-    ran is ignored), and a later gate that failed with no suites (stopped
-    before composing any) keeps the verdict red until a later gate runs past
-    that point. Green when every counted result passes."""
-    base_at = None
-    for index, gate in enumerate(gates):
-        if _is_full_gate(gate):
-            base_at = index
-    if base_at is None:
+    Counting starts at the first base gate; with none, nothing is green. The
+    verdict's base is the latest base gate: one that failed while none of its
+    entries did is judged by its own outcome, as is one with no suites when
+    no gate from the first base on recorded any. Otherwise every suite any
+    gate from the first base on ran counts its latest result, and a later gate
+    that failed with no suites (stopped before composing any) keeps the
+    verdict red until a later gate runs past that point. Green when every
+    counted result passes."""
+    bases = [index for index, gate in enumerate(gates) if _is_base_gate(gate)]
+    if not bases:
         return GateVerdict(None, False)
-    base = gates[base_at]
-    entries = _recorded_suite_entries(base)
-    own_outcome_only = not entries or (
-        base.get("outcome") != GATE_OUTCOME_PASS
-        and not any(e.get("outcome") != GATE_OUTCOME_PASS for e in entries))
-    if own_outcome_only:
-        return GateVerdict(base, base.get("outcome") == GATE_OUTCOME_PASS)
-    latest = {e["target"]: e for e in entries}
+    base = gates[bases[-1]]
+    if base.get("outcome") != GATE_OUTCOME_PASS and not any(
+            e.get("outcome") != GATE_OUTCOME_PASS
+            for e in _recorded_suite_entries(base)):
+        return GateVerdict(base, False)
+    latest = {}
     stopped = None
-    for gate in gates[base_at + 1:]:
+    for gate in gates[bases[0]:]:
         later = _recorded_suite_entries(gate)
         if not later and gate.get("suites") is None:
             if gate.get("outcome") != GATE_OUTCOME_PASS:
@@ -4508,8 +4609,9 @@ def judge_gate_history(gates):
             continue
         stopped = None
         for entry in later:
-            if entry["target"] in latest:
-                latest[entry["target"]] = entry
+            latest[entry["target"]] = entry
+    if not latest:
+        return GateVerdict(base, base.get("outcome") == GATE_OUTCOME_PASS)
     red = {target: entry for target, entry in latest.items()
            if entry.get("outcome") != GATE_OUTCOME_PASS}
     return GateVerdict(base, not red and stopped is None, red, stopped)
@@ -4520,23 +4622,32 @@ def _gate_cycle(gate):
     return cycle if cycle is not None else "<id>"
 
 
-def _gate_refusal_text(cr, verdict, declared, scopable=True):
+def _gate_refusal_text(cr, verdict, declared, whole=None):
     """The refusal's `(error, help)` for a CR whose gate result is not green,
-    or that has no full gate result at all. `declared` is a zero-argument
+    or that has no base gate result at all. `declared` is a zero-argument
     callable answering the gated targets the project declares now, asked only
-    when suites are still red: a scoped re-run is offered when every red suite
-    is still declared, a full gate otherwise. `scopable` is False for a client
-    that cannot enumerate a declaration, so cannot run a scoped gate at all:
-    its help names a full gate, and says that is why."""
+    when suites are still red: the red suites still declared are offered a
+    scoped re-run, first. `whole` is the client's whole-suite entry
+    (`whole_suite_label`): no `--suites` can name it, but a full gate runs
+    and records it again, so a red one is offered the full gate re-run, next.
+    No gate records a red suite no longer declared, so the help names each
+    one as such and offers the close with a reason, last, never a full gate
+    re-run. A CR with no gate result is offered the scoped gate first, then
+    the full one, which is the release's."""
     accept = (f"or close over it deliberately: cr-close --commit <sha> --cr {cr} "
               f'--accept-failing-gate "<reason>"')
     gate = verdict.base
     if gate is None:
-        return (f"cr-close refused: {cr} has no recorded full pre-merge-gate "
-                f"result (a scoped gate counts only after a full one), so "
-                f"nothing says its suite is green; nothing was closed",
-                [f"run a full gate: pre-merge-gate --agent <agentId> --cycle "
-                 f"<id> for {cr}, then re-run cr-close", accept])
+        full_gate = (f"pre-merge-gate --agent <agentId> --cycle <id> for "
+                     f"{cr}, then re-run cr-close")
+        steps = [f"run the gate scoped by its change: pre-merge-gate --scope "
+                 f"--agent <agentId> --cycle <id> for {cr}, then re-run "
+                 f"cr-close",
+                 f"or run a full gate, though the full gate is the "
+                 f"release's: {full_gate}"]
+        return (f"cr-close refused: {cr} has no recorded pre-merge-gate result, "
+                f"so nothing says its suites are green; nothing was closed",
+                [*steps, accept])
     cycle = _gate_cycle(gate)
     if verdict.red:
         described = []
@@ -4550,19 +4661,29 @@ def _gate_refusal_text(cr, verdict, declared, scopable=True):
         error = (f"cr-close refused: {cr}'s gate result is red \u2014 still red: "
                  f"{'; '.join(described)}; nothing was closed")
         red = list(verdict.red)
-        if not scopable:
-            rerun = (f"this client cannot run a scoped gate; run a full gate: "
-                     f"pre-merge-gate --agent <agentId> --cycle {cycle}, then "
-                     f"cr-close")
-        elif all(target in declared() for target in red):
-            rerun = (f"fix the red suite(s), re-run them: pre-merge-gate "
-                     f"--suites {','.join(red)} --agent <agentId> --cycle "
-                     f"{cycle}, then cr-close")
-        else:
-            rerun = (f"a red suite is no longer declared, so re-run a full "
-                     f"gate: pre-merge-gate --agent <agentId> --cycle {cycle}, "
-                     f"then cr-close")
-        return error, [rerun, accept]
+        now = declared()
+        still = [target for target in red if target in now]
+        undeclared = [target for target in red if target not in now]
+        retired = [target for target in undeclared if target != whole]
+        steps = []
+        if still:
+            steps.append(f"fix the red suite(s), re-run them: pre-merge-gate "
+                         f"--suites {','.join(still)} --agent <agentId> "
+                         f"--cycle {cycle}, then cr-close")
+        if len(retired) < len(undeclared):
+            steps.append(f"`{whole}` is run only by a full gate; fix it, re-run "
+                         f"the full gate: pre-merge-gate --agent <agentId> "
+                         f"--cycle {cycle}, then cr-close")
+        if not retired:
+            return error, [*steps, accept]
+        steps.append(
+            f"{', '.join(f'`{t}`' for t in retired)} "
+            f"{'is' if len(retired) == 1 else 'are'} no longer declared, so no "
+            f"gate records {'it' if len(retired) == 1 else 'them'} now; close "
+            f"over {'it' if len(retired) == 1 else 'them'} with a reason: "
+            f"cr-close --commit <sha> --cr {cr} --accept-failing-gate "
+            f'"<reason>"')
+        return error, steps
     if verdict.stopped is not None:
         stopped = verdict.stopped
         return (f"cr-close refused: {cr}'s latest pre-merge-gate (milestone "
@@ -4573,7 +4694,7 @@ def _gate_refusal_text(cr, verdict, declared, scopable=True):
                  f"--cycle {_gate_cycle(stopped)}, then cr-close", accept])
     failing = gate.get("failingTests") or []
     named = f"; failing: {', '.join(str(t) for t in failing)}" if failing else ""
-    return (f"cr-close refused: the latest full pre-merge-gate for {cr} "
+    return (f"cr-close refused: the latest pre-merge-gate for {cr} "
             f"(milestone {gate.get('id')}, cycle {cycle}) did not pass: outcome "
             f"{gate.get('outcome')}, {gate.get('failed')} failed, "
             f"{gate.get('passed')} passed{named}; nothing was closed",
@@ -4615,7 +4736,8 @@ def gate_close_verdict(args, cr, project_dir, ops, *, surface=None, stack=None):
     returned to be recorded. A reason given over a GREEN result overrides
     nothing, so it is not recorded and a warning says so. `surface`/`stack`
     name the client's declaration, read to decide whether the refusal offers
-    a scoped re-run of the red suites."""
+    a scoped re-run of the red suites; `stack` also names the client's
+    whole-suite entry, whose red result is offered the full gate re-run."""
     reason = getattr(args, "accept_failing_gate", None)
     context = ops.context(project_dir, cr=cr)
     if reason is not None and not reason.strip():
@@ -4647,7 +4769,7 @@ def gate_close_verdict(args, cr, project_dir, ops, *, surface=None, stack=None):
         return reason, [], None
     error, help_steps = _gate_refusal_text(
         cr, verdict, lambda: _declared_gated_targets(args, surface, stack),
-        scopable=surface is not None and surface.suites is not None)
+        whole=whole_suite_label(stack) if stack is not None else None)
     gate = verdict.base
     fields = {"commit": args.commit, "cr": cr, "error": error}
     if gate is not None:
@@ -4698,16 +4820,31 @@ def cmd_cr_close(args, project_dir, ops, *, surface=None, stack=None):
         args, cr_label, project_dir, ops, surface=surface, stack=stack)
     if refused is not None:
         return refused
-    merge = {"commit": args.commit}
+    commit = _close_commit(project_dir, args.commit)
+    if commit is None:
+        error = (f"cr-close refused: git cannot resolve {args.commit} to a "
+                 f"commit in {project_dir}; nothing was closed")
+        # The re-run carries the gate acceptance the close was given, so the
+        # step offered is not then refused at the gate.
+        rerun = f"cr-close --commit <sha> --cr {cr_label}"
+        if getattr(args, "accept_failing_gate", None) is not None:
+            rerun += ' --accept-failing-gate "<reason>"'
+        ops.emit("cr-close", False,
+                 {"commit": args.commit, "cr": cr_label, "error": error,
+                  "help": [rerun]},
+                 ops.context(project_dir, cr=cr_label), [],
+                 f"[crucible] ERROR: {error}")
+        return 1
+    merge = {"commit": commit}
     if accepted is not None:
         merge["acceptedFailingGateReason"] = accepted
     resp = ops.patch(f"{ops.plans_path(project_dir)}/{plan['planId']}",
                      {"status": "closed", "merge": merge, "agentId": agent_id})
     ok = resp.get("ok", False)
-    status_tail = (f"plan={plan['planId']} cr={cr_label} commit={args.commit}"
+    status_tail = (f"plan={plan['planId']} cr={cr_label} commit={commit}"
                    + (f" error={resp.get('error')}" if resp.get("error") else ""))
     legacy = f"cr-close: ok={ok} {status_tail}"
-    result_fields = {"plan": plan["planId"], "cr": cr_label, "commit": args.commit}
+    result_fields = {"plan": plan["planId"], "cr": cr_label, "commit": commit}
     if accepted is not None:
         result_fields["acceptedFailingGateReason"] = accepted
     result_fields["help"] = HELP_STEPS["cr-close"]
@@ -4723,16 +4860,16 @@ def cmd_cr_close(args, project_dir, ops, *, surface=None, stack=None):
     if accepted is not None:
         ms_resp = post_milestone(
             ops.project_key(project_dir), agent_id, "cr-merged", ops.post,
-            label=cr_label, commit=args.commit,
+            label=cr_label, commit=commit,
             context=fleet_context(cr=cr_label) or None,
             extra={"acceptedFailingGateReason": accepted})
     else:
         ms_resp = ops.post_milestone(
             project_dir, agent_id, "cr-merged",
-            label=cr_label, commit=args.commit,
+            label=cr_label, commit=commit,
             context=fleet_context(cr=cr_label) or None,
         )
-    print(f"cr-merged: ok={ms_resp.get('ok', False)} cr={cr_label} commit={args.commit}"
+    print(f"cr-merged: ok={ms_resp.get('ok', False)} cr={cr_label} commit={commit}"
           + (f" error={ms_resp.get('error')}" if ms_resp.get("error") else ""),
           file=sys.stderr)
     # The one envelope follows the post, so a closed CR whose marker the board
@@ -4741,7 +4878,7 @@ def cmd_cr_close(args, project_dir, ops, *, surface=None, stack=None):
     if not recorded:
         warnings = list(warnings) + [_cr_merged_not_recorded_warning(
             cr_label, ms_resp.get("error") or "the board did not answer")]
-        result_fields["help"] = cr_merged_remedy_steps(agent_id, cr_label, args.commit)
+        result_fields["help"] = cr_merged_remedy_steps(agent_id, cr_label, commit)
     # The human status line states the same ok as the envelope it rides with.
     ops.emit("cr-close", recorded, result_fields,
              ops.context(project_dir, cr=cr_label), warnings,
@@ -4778,6 +4915,53 @@ def _board_error_sentence(error):
     if isinstance(parsed, dict) and isinstance(parsed.get("error"), str):
         return f"{status}: {parsed['error']}"
     return error
+
+
+_HEX_COMMIT = re.compile(r"[0-9a-fA-F]+")
+
+
+def _within_git_repository(project_dir):
+    """Whether `project_dir` or a directory above it holds a `.git`, as git
+    discovers a repository: read from the filesystem, so a directory outside
+    any repository costs no git process."""
+    here = os.path.realpath(project_dir)
+    while True:
+        if os.path.exists(os.path.join(here, ".git")):
+            return True
+        parent = os.path.dirname(here)
+        if parent == here:
+            return False
+        here = parent
+
+
+def _hex_ref_commit(project_dir, name):
+    """The full sha of the tag or branch `name` in the git repository at
+    `project_dir` (a tag first, as git itself reads a name), or None when no
+    tag or branch has that name, or there is no repository there."""
+    if not _within_git_repository(project_dir):
+        return None
+    for ref in (f"refs/tags/{name}", f"refs/heads/{name}"):
+        try:
+            found = subprocess.run(
+                ["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+                cwd=project_dir, capture_output=True, text=True, check=False)
+        except OSError:
+            return None
+        if found.returncode == 0 and found.stdout.strip():
+            return found.stdout.strip()
+    return None
+
+
+def _close_commit(project_dir, commit):
+    """The commit `cr-close` records for `commit`: a hex commit (a full sha
+    or an abbreviation) exactly as given, unless it is also the name of a
+    branch or tag at `project_dir`, which records the full sha that ref
+    names; any other ref (a branch or tag name) the full sha git resolves it
+    to at `project_dir`, or None when git cannot resolve it."""
+    if _HEX_COMMIT.fullmatch(commit):
+        return _hex_ref_commit(project_dir, commit) or commit
+    resolved = resolve_merge_commit(project_dir, commit)
+    return resolved[0] if resolved is not None else None
 
 
 def cr_merged_remedy_steps(agent_id, cr, commit):
@@ -5221,30 +5405,18 @@ def milestone_help(ok, mtype, base_url):
             f"milestone --type {mtype} --agent <agentId>"]
 
 
-def release_crs(raw, project_dir, ops):
-    """CR-CRU-080 §S4 (PURE-ish: one GET) — the CR ids a release actually
-    shipped, from the ceremony's comma-separated tag-range scan INTERSECTED
-    with the project's REGISTERED QUEUE.
+def release_crs(raw):
+    """(PURE) The release's `--crs` cross-check, as the caller gave it: the
+    comma-separated ids de-duplicated in first-seen order.
 
-    The two halves of the answer live in different places and neither may move:
-    only the ceremony can scan a tag range (it stands in the repo, git in
-    reach), and only the project's queue says which CR ids the project ever
-    registered. The intersection therefore happens HERE, on the ceremony's own
-    side of the wire, so the server never has to run git and never has to
-    guess whether a posted id is real.
+    The board derives a release's CRs itself and never stores this list: it
+    compares it with the derived one and answers a difference with a
+    `crs-differ` warning. So nothing is filtered here — an id the board does
+    not hold has to reach it to show in that warning's `onlyInCall`.
 
-    Returns `None` when nothing was scanned (no §S4 data to record at all),
-    and a possibly EMPTY list otherwise: a queue that is unregistered,
-    unreachable or simply knows none of the scanned ids yields the truthful
-    empty set, NEVER a fall back to the raw scan — a release must not claim
-    CRs the project never registered."""
-    scanned = [cr.strip() for cr in (raw or "").split(",") if cr.strip()]
-    if not scanned:
-        return None
-    resp = ops.get(f"/api/v2/projects/{ops.project_key(project_dir)}/queue")
-    queued = {entry.get("cr") for entry in (resp.get("entries") or [])} \
-        if resp.get("ok") else set()
-    return [cr for cr in dict.fromkeys(scanned) if cr in queued]
+    Returns `None` when no id was given, so no `crs` reaches the wire."""
+    given = [cr.strip() for cr in (raw or "").split(",") if cr.strip()]
+    return list(dict.fromkeys(given)) or None
 
 
 def release_packages(raw):
@@ -5306,49 +5478,35 @@ def release_packages(raw):
 EXIT_REPAIR_REFUSED = 3
 
 
-def repair_refusal_reason(project_dir, ops):
-    """CR-CRU-086 §S2 (one GET) — WHY a repair's CR derivation came back empty,
-    named rather than left as a bare "skipped".
-
-    Three distinguishable states, all of them the QUEUE (the intersection's
-    right-hand side is the only half that can empty a non-empty scan):
-    UNREACHABLE (the read itself failed), holds NO CR ids at all (never
-    registered, or the roadmap was cleared — the wire cannot separate those
-    two: `GET …/queue` answers `entries: []` for both), or registered and
-    simply disjoint from what this tag range landed."""
-    resp = ops.get(f"/api/v2/projects/{ops.project_key(project_dir)}/queue")
-    if not resp.get("ok"):
-        return ("the registered CR queue is UNREACHABLE "
-                f"({resp.get('error')})")
-    if not (resp.get("entries") or []):
-        return ("the registered CR queue holds NO CR ids — it was never "
-                "registered, or the roadmap was cleared")
-    return ("the registered CR queue knows NONE of the CRs this tag range "
-            "landed")
+def repair_refusal_detail(packages):
+    """(PURE) WHAT a refused repair lacked. A repair writes what it carries —
+    a `--released-at` date and a non-empty `--packages` — and this one carried
+    neither. `packages` is the parsed set (`None` = never offered), so an
+    offered set that parsed to nothing is named as such. Its `--crs` is never
+    the reason: it is only the board's cross-check, and is never written."""
+    lacking = ("no --released-at, and the declared package set came back "
+               "EMPTY (no entry spelled a registry, a name and a version)"
+               if packages is not None
+               else "no --released-at and no --packages")
+    return (f"the repair carries {lacking}, so it has nothing to write — "
+            f"--crs is only the board's cross-check and is never written. "
+            f"Nothing was written; the stored provenance stands.")
 
 
-def repair_refusal_detail(crs, packages, project_dir, ops):
-    """CR-CRU-086 §S2 + CR-CRU-084 §S4 — WHAT a refused repair offered and why
-    none of it is derivable, named per OFFERED set (`None` = never offered).
-
-    Symmetric across the two provenance fields, because the refusal is: a
-    packages-only refusal whose detail blamed the registered CR queue would be
-    a false statement about which read came back empty — and the queue GET
-    `repair_refusal_reason` makes is not worth making when no `--crs` was
-    offered at all."""
-    clauses = []
-    if crs is not None:
-        clauses.append("the re-derived CR set came back EMPTY "
-                       f"({repair_refusal_reason(project_dir, ops)})")
-    if packages is not None:
-        clauses.append("the declared package set came back EMPTY (no entry "
-                       "spelled a registry, a name and a version)")
-    return (f"{'; '.join(clauses)}, and an empty derivation is NO ANSWER "
-            f"rather than an answer of nothing. Nothing was written; the "
-            f"stored provenance stands.")
+def unmatched_repair_holds(held, board_error):
+    """(PURE) What a refused repair's label holds, as the detail says it: the
+    held commits when there are any, else the board's own closing clause —
+    which tells a label holding delivered releases none with a commit from a
+    label holding no delivered release at all — else the latter."""
+    if held:
+        return f"it holds {', '.join(held)}"
+    sentence = _board_error_sentence(board_error or "")
+    _before, sep, clause = sentence.rpartition("; it holds ")
+    return f"it holds {clause}" if sep else "it holds no delivered release"
 
 
-def refuse_repair(args, project_dir, ops, crs=None, packages=None):
+def refuse_repair(args, project_dir, ops, packages=None, held=None,
+                  board_error=None):
     """CR-CRU-086 §S2 — refuse ONE release's repair, loudly, having posted
     nothing.
 
@@ -5358,73 +5516,106 @@ def refuse_repair(args, project_dir, ops, crs=None, packages=None):
     named reason — and carried as a structured warning for a machine caller,
     and the post never happens.
 
-    CR-CRU-084 §S4 — `crs`/`packages` are the DERIVED sets this repair
-    offered, so the reason names the ones that actually came back empty
-    instead of always speaking about `crs`."""
-    detail = repair_refusal_detail(crs, packages, project_dir, ops)
+    `packages` is the parsed set this repair offered, so the reason names an
+    offered set that came back empty apart from one never offered.
+
+    `held` is the board's `heldCommits` when it refused a repair that matched
+    no recorded release of the label: the detail then names the commits the
+    label holds, and the help the form that names one. `board_error` is the
+    board's refusal, whose closing clause the detail repeats when `held` is
+    empty."""
+    code = "repair-refused"
+    help_ = [f"milestone --type release --label {args.label} "
+             "--repair-provenance --released-at <epoch-seconds>", "status"]
+    if held is None:
+        detail = repair_refusal_detail(packages)
+    else:
+        code = "repair-unmatched"
+        help_ = [f"milestone --type release --label {args.label} "
+                 "--repair-provenance --commit <sha>", "status"]
+        detail = (f"no recorded release of {args.label} has the commit this "
+                  f"repair names; {unmatched_repair_holds(held, board_error)}. "
+                  f"Nothing was written; re-run naming one with --commit <sha>.")
     print(f"milestone: REFUSED to repair type={args.type}"
           + (f" label={args.label}" if args.label else "")
           + f" — {detail}", file=sys.stderr)
     ops.emit("milestone", True,
              {"type": args.type, "label": args.label,
               "commit": getattr(args, "commit", None),
-              "refused": True, "recorded": False,
-              "help": ["queue-file", "status"]},
+              "refused": True, "recorded": False, "help": help_},
              ops.context(project_dir, cr=args.cr),
-             [{"code": "repair-refused", "detail": detail}], None)
+             [{"code": code, "detail": detail}], None)
     return EXIT_REPAIR_REFUSED
 
 
-def replay_refusal_detail(label, shrink):
-    """CR-CRU-129 §S4 (PURE) — the server's REFUSAL of a lossy replay, as the
-    ceremony says it: the release, the counts either side, and every id it
-    declined to drop.
-
-    The ids are NAMED rather than counted because a count cannot be acted on —
-    the operator's next step is to restore those landings (or to say
-    `--repair-provenance` and own the correction), and neither is possible
-    from `9 CR(s)`. The same sentence is carried as the structured warning, so
-    a machine caller is never told less than a human reader."""
-    removed = shrink.get("removed") or []
-    return (f"release {label} replay REFUSED (nothing written) — it would DROP "
-            f"{len(removed)} recorded CR(s): {shrink.get('before')} CR(s) "
-            f"before, {shrink.get('after')} after; would drop: "
-            f"{', '.join(removed)}")
+# The `milestone --commit` help: with `--type cr-merged` the commit records a
+# shipped CR's lost landing, placed at its merge.
+MILESTONE_COMMIT_HELP = ("Optional commit sha. With --type cr-merged it records "
+                         "a shipped CR's lost landing at its merge commit: git "
+                         "resolves it to the full sha and its committer date is "
+                         "sent as mergedAt; a commit git cannot resolve is "
+                         "refused and nothing is posted.")
 
 
-def refuse_replay(args, project_dir, ops, shrink):
-    """CR-CRU-129 §S4 — report ONE release's REFUSED replay: the server wrote
-    nothing, on purpose, and said what it declined to lose.
+def resolve_merge_commit(project_dir, commit):
+    """The full sha `commit` names in the git repository at `project_dir`
+    and that commit's committer date (epoch seconds, git's `%ct`), or None
+    when git cannot resolve it to a commit there."""
+    try:
+        full = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}"],
+            cwd=project_dir, capture_output=True, text=True, check=True).stdout.strip()
+        dated = subprocess.run(
+            ["git", "log", "-1", "--format=%ct", full],
+            cwd=project_dir, capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(f"[crucible] git cannot resolve {commit} at {project_dir}: {exc}",
+              file=sys.stderr)
+        return None
+    if not full or not dated.isdigit():
+        return None
+    return full, int(dated)
 
-    The SAME bucket CR-CRU-086 §S2's refused repair uses (`EXIT_REPAIR_REFUSED`
-    → `release.sh`'s `REFUSED (nothing written)`), because it is the same
-    verdict: neither recorded nor failed. Mapping it to the FAILED status
-    instead is what let the 2026-09-13 run print a `recover with:` line
-    inviting the operator to re-run the very write that was refused — and, a
-    layer up, to read `4/4 recorded` over a release that had come back with 51
-    of its 60 CRs."""
-    detail = replay_refusal_detail(args.label, shrink)
-    print(f"milestone: {detail}", file=sys.stderr)
+
+def record_lost_landing(args, project_dir, ops, context):
+    """Record a shipped CR's lost landing: a `cr-merged` milestone at its
+    merge commit, carrying the full sha and that commit's committer date as
+    `mergedAt`. A commit git cannot resolve is refused before anything is
+    posted; a board refusal is relayed with the board's error and help."""
+    fields = {"type": args.type, "label": args.label, "commit": args.commit}
+    resolved = resolve_merge_commit(project_dir, args.commit)
+    if resolved is None:
+        detail = (f"git cannot resolve {args.commit} to a commit in {project_dir} "
+                  "— nothing was posted")
+        ops.emit("milestone", False,
+                 {**fields, "error": detail,
+                  "help": [f"git log --merges --oneline --grep {args.label or args.cr or '<cr>'}",
+                           f"milestone --type {args.type} --cr <cr> --label <cr> --commit <merge-sha>"]},
+                 ops.context(project_dir, cr=args.cr),
+                 [{"code": "commit-unresolved", "detail": detail}],
+                 f"milestone: REFUSED type={args.type} — {detail}")
+        return 1
+    full, merged_at = resolved
+    resp = post_milestone(ops.project_key(project_dir), ops.agent_id(args), args.type,
+                          ops.post, label=args.label, commit=full,
+                          context=context or None, extra={"mergedAt": merged_at})
+    ok = bool(resp.get("ok", False))
+    fields = {**fields, "commit": full, "mergedAt": merged_at}
+    if not ok:
+        error = _board_error_sentence(str(resp.get("error") or ""))
+        board_help = [str(line) for line in resp.get("help") or []]
+        ops.emit("milestone", False,
+                 {**fields, "error": error,
+                  "help": board_help + milestone_help(False, args.type, ops.base_url)},
+                 ops.context(project_dir, cr=args.cr), [],
+                 f"milestone: ok=False type={args.type} label={args.label} error={error}")
+        return 1
+    print(f"milestone: ok=True type={args.type} label={args.label} commit={full} "
+          f"mergedAt={merged_at}", file=sys.stderr)
     ops.emit("milestone", True,
-             {"type": args.type, "label": args.label,
-              "commit": getattr(args, "commit", None),
-              "refused": True, "recorded": False,
-              "shrink": shrink,
-              "help": ["status", "queue"]},
-             ops.context(project_dir, cr=args.cr),
-             [{"code": "replay-refused", "detail": detail}], None)
-    return EXIT_REPAIR_REFUSED
-
-
-def shrink_report(label, shrink):
-    """CR-CRU-086 §S3 (PURE) — a repair that REDUCED a stored `crs`, as the
-    ceremony says it: the count before, the count after, and the ids dropped.
-
-    A legitimate shrink stays possible (the measured 58→51 case, where nine
-    CRs have no landing record at any source) — it is simply never silent."""
-    return (f"milestone: {label} provenance SHRANK — "
-            f"{shrink.get('before')} CR(s) before, {shrink.get('after')} "
-            f"after; removed: {', '.join(shrink.get('removed') or [])}")
+             {**fields, "help": milestone_help(True, args.type, ops.base_url)},
+             ops.context(project_dir, cr=args.cr), [], None)
+    return 0
 
 
 def cmd_milestone(args, project_dir, ops):
@@ -5441,51 +5632,52 @@ def cmd_milestone(args, project_dir, ops):
 
     CR-CRU-080 §S4 — a `release` milestone also carries its PROVENANCE:
     `--released-at` (the tag's own commit date, epoch seconds — when the
-    release SHIPPED, as opposed to when it was recorded) and `--crs` (the CR
-    ids its tag range merged, kept only where the registered queue agrees).
-    Both are computed by the ceremony, which is the only actor that can.
+    release SHIPPED, as opposed to when it was recorded), computed by the
+    ceremony, which is the only actor that can. Its `--crs` is an optional
+    cross-check: the board derives the release's CRs itself, compares the
+    call's ids with that list, and never stores them.
 
     CR-CRU-081 §S3 — `--repair-provenance` turns the post from a REPLAY of an
-    already-recorded release into a CORRECTION of it: the server re-derives
-    that release's `releasedAt`/`crs` from what this post carries, and changes
-    nothing else about it. Explicit and non-default: an ordinary post never
+    already-recorded release into a CORRECTION of it: the server rewrites
+    that release's `releasedAt` and `packages` from what this post carries,
+    and changes nothing else about it. Explicit and non-default: an ordinary post never
     sets it, so a release record cannot be rewritten by accident.
 
-    CR-CRU-086 §S1/§S2/§S3 — a repair whose derivation is EMPTY never reaches
-    the wire: it is REFUSED here, per-release and non-fatally, because an
-    empty set posted as a correction erases the stored one. A repair that
-    goes through and SHRINKS a stored set says what it dropped.
+    A repair with NOTHING to write never reaches the wire: it is REFUSED here,
+    per-release and non-fatally. A repair writes a `--released-at` date and a
+    non-empty `--packages`; its `--crs` is only the board's cross-check, never
+    stored, so it neither blocks a repair nor gives one something to write.
 
     CR-CRU-084 §S1/§S4 — a `release` also declares the PACKAGES it delivered,
     parsed from `--packages` by `release_packages` and handed on unchanged.
-    The CR-086 refusal narrows accordingly: the server's repair applies
-    `crs` and `packages` INDEPENDENTLY (`repairReleaseProvenance`), so a
-    packages-only correction — §S4's real shape for 0.1.0 — has something to
-    write and must travel. Only a repair with NOTHING to write is refused."""
+    The server's repair applies the date and the packages INDEPENDENTLY
+    (`repairReleaseProvenance`), so a packages-only correction travels."""
     context = fleet_context(cr=args.cr)
     released_at = getattr(args, "released_at", None)
-    crs = release_crs(getattr(args, "crs", None), project_dir, ops)
+    crs = release_crs(getattr(args, "crs", None))
     packages = release_packages(getattr(args, "packages", None))
     repair = bool(getattr(args, "repair_provenance", False))
-    # CR-CRU-086 §S2 + CR-CRU-084 §S4 — refuse a repair with NOTHING to write,
-    # symmetrically across the two provenance fields: at least one set was
-    # OFFERED and nothing is derivable from ANY offered set. Each set carries
-    # three states and only the middle one is a refusal input — `None` = never
-    # offered, `[]` = offered and derived nothing, non-empty = something to
-    # write. A repair that offers NEITHER set is not refused (it corrects
-    # `releasedAt` alone). A repair that offers one and derives nothing from it
-    # would otherwise post the empty set that erased 0.1.0's 58 CRs, or — once
-    # the server's `offeredNothing` declines to write it — exit 0, which
-    # `cmd_backfill_releases` tallies as a recorded release that never was.
-    offered = crs is not None or packages is not None
-    if repair and offered and not crs and not packages:
-        return refuse_repair(args, project_dir, ops, crs, packages)
+    # Refuse a repair with NOTHING to write: no date and no non-empty packages,
+    # whatever its `--crs` holds. Posted, it would write nothing and exit 0,
+    # which `cmd_backfill_releases` tallies as a recorded release that never
+    # was.
+    if repair and released_at is None and not packages:
+        return refuse_repair(args, project_dir, ops, packages=packages)
+    # A `cr-merged` naming its merge commit records a shipped CR's lost
+    # landing, placed at that merge: resolved in git, never sent as given.
+    if args.type == "cr-merged" and getattr(args, "commit", None):
+        return record_lost_landing(args, project_dir, ops, context)
     resp = ops.post_milestone(project_dir, ops.agent_id(args), args.type,
                               label=args.label, commit=getattr(args, "commit", None),
                               context=context or None,
                               released_at=released_at, crs=crs,
                               packages=packages, repair_provenance=repair)
     ok = resp.get("ok", False)
+    # A repair the board refused for matching no recorded release names the
+    # commits it holds; that key, not `ok`, marks the refusal.
+    if repair and not ok and resp.get("heldCommits") is not None:
+        return refuse_repair(args, project_dir, ops, held=resp["heldCommits"],
+                             board_error=resp.get("error"))
     # The interactive line stays an EXPLICIT stderr print (CR-CRU-054 §S2b's
     # single locus for it) rather than riding the emitter's legacy channel —
     # the envelope below is an ADDITION to that line, not a replacement.
@@ -5493,199 +5685,23 @@ def cmd_milestone(args, project_dir, ops):
           + (f" label={args.label}" if args.label else "")
           + (f" releasedAt={released_at}" if released_at else "")
           + (" repair=provenance" if repair else "")
-          + (f" crs={','.join(crs) if crs else '(none registered)'}"
-             if crs is not None else "")
+          + (f" crs={','.join(crs)}" if crs else "")
           + (f" error={resp.get('error')}" if resp.get("error") else ""),
           file=sys.stderr)
-    # CR-CRU-129 §S4 — a REFUSED replay is not a failed write: the server
-    # declined it BECAUSE it would have lost provenance, and it says so in the
-    # very `shrink` object an applied repair carries. That object is the key —
-    # not `ok`, which every transport fault also clears: a not-ok answer with
-    # NO shrink is an ordinary failure and keeps the failed status, so real
-    # failures are never hidden in the refused bucket.
-    shrink = resp.get("shrink")
-    if shrink and not ok:
-        return refuse_replay(args, project_dir, ops, shrink)
-    if shrink:
-        print(shrink_report(args.label, shrink), file=sys.stderr)
+    # The board never stores `crs`: it cross-checks it against the list it
+    # derives, and a difference is a warning on a write that happened.
+    warnings = [w for w in resp.get("warnings") or []
+                if isinstance(w, dict) and w.get("code") == "crs-differ"]
+    for warning in warnings:
+        print(f"milestone: warning — {warning.get('detail')}", file=sys.stderr)
     ops.emit("milestone", bool(ok),
              {"type": args.type, "label": args.label,
               "commit": getattr(args, "commit", None),
               **({"releasedAt": released_at} if released_at else {}),
-              **({"crs": crs} if crs is not None else {}),
+              **({"crsChecked": crs} if crs is not None else {}),
               **({"packages": packages} if packages is not None else {}),
-              **({"shrink": shrink} if shrink else {}),
               "help": milestone_help(bool(ok), args.type, ops.base_url)},
-             ops.context(project_dir, cr=args.cr), [], None)
-    return 0 if ok else 1
-
-
-# ── CR-CRU-014 §S2 — the `queue-file` client verb ───────────────────────────
-
-class QueueParseError(ValueError):
-    """A queue-table row could not be parsed. Carries a message NAMING the
-    offending CR so the loud failure is actionable (§S2 Risk: the API is the
-    contract, the parser is a convenience — it must fail loudly, never
-    silently mis-register)."""
-
-
-# A queue-table data row opens with a Markdown link cell `[CR-XXX-NNN](…)`.
-_QUEUE_ROW_RE = re.compile(r"^\|\s*\[([A-Za-z]+-[A-Za-z]+-\d+)\]\([^)]*\)\s*\|")
-
-
-def _split_md_row(line):
-    """Split a Markdown table row into stripped cell strings."""
-    return [c.strip() for c in line.strip().strip("|").split("|")]
-
-
-def _find_col(header_cells, *keywords):
-    """Index of the first header cell whose lowercased text contains any of
-    `keywords`; None when absent."""
-    for i, cell in enumerate(header_cells):
-        low = cell.lower()
-        if any(k in low for k in keywords):
-            return i
-    return None
-
-
-def parse_queue_table(text):
-    """Parse a `docs/changes/README.md`-style queue table into §S1 entries.
-
-    Returns a list of `{cr, title, wave, dependsOn}` dicts, one per CR row, in
-    file order. `cr` is the full link id; `title` the Title cell; `wave` the
-    LEADING integer of the Wave cell (cells read like `4 (after 011)`);
-    `dependsOn` the comma list of the Depends-on cell, each bare number
-    normalized to a full CR id from THIS row's namespace (`007` → `CR-CRU-007`)
-    so the server's `unknownDependencies` join matches the `cr` set.
-
-    Raises QueueParseError (naming the CR) for a row whose column count differs
-    from the header's or whose Wave cell has no leading integer; (naming the
-    column) for a header with no Title or no Depends-on column; and for text
-    holding no queue table at all, so a caller never posts an empty set to
-    the full-replace endpoint by mistake."""
-    header = None
-    idx: dict[str, int] = {}
-    entries = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped.startswith("|"):
-            continue
-        # separator row (|---|---|): skip
-        if set(stripped) <= set("|-: "):
-            continue
-        cells = _split_md_row(stripped)
-        if header is None:
-            low = [c.lower() for c in cells]
-            if "wave" in low and any(c == "cr" or c.startswith("cr ") for c in low):
-                header = cells
-                found = {
-                    "cr": _find_col(cells, "cr"),
-                    "title": _find_col(cells, "title"),
-                    "depends": _find_col(cells, "depend"),
-                    "wave": _find_col(cells, "wave"),
-                }
-                for key, column in (("title", "Title"), ("depends", "Depends on")):
-                    if found[key] is None:
-                        raise QueueParseError(
-                            f"malformed queue table: the header has no {column} "
-                            f"column ({stripped!r})")
-                # The header test above already names a CR and a Wave cell, so
-                # every column is found here; only the found ones are kept.
-                idx = {k: v for k, v in found.items() if v is not None}
-            continue
-        m = _QUEUE_ROW_RE.match(line)
-        if not m:
-            continue
-        cr = m.group(1)
-        if len(cells) != len(header):
-            raise QueueParseError(
-                f"malformed queue row for {cr}: expected {len(header)} columns, "
-                f"got {len(cells)} ({stripped!r})")
-        wave_cell = cells[idx["wave"]]
-        wave_m = re.match(r"\s*(\d+)", wave_cell)
-        if wave_m is None:
-            raise QueueParseError(
-                f"malformed queue row for {cr}: Wave cell has no leading integer "
-                f"({wave_cell!r})")
-        wave = wave_m.group(1)
-        title = cells[idx["title"]]
-        depends_cell = cells[idx["depends"]]
-        prefix_m = re.match(r"(.*-)\d+$", cr)
-        prefix = prefix_m.group(1) if prefix_m else ""
-        deps = []
-        if depends_cell and depends_cell != "—":
-            for tok in depends_cell.split(","):
-                tok = tok.strip()
-                if not tok:
-                    continue
-                deps.append(prefix + tok if re.fullmatch(r"\d+", tok) else tok)
-        entries.append({"cr": cr, "title": title, "wave": wave, "dependsOn": deps})
-    if header is None:
-        raise QueueParseError(
-            "no queue table found: no table header names both a CR and a Wave "
-            "column")
-    return entries
-
-
-def cmd_queue_file(args, project_dir, ops):
-    """§S2 — parse the project's `docs/changes/README.md` queue table (or the
-    `--from-file` override) and POST the WHOLE set once to the §S1 full-replace
-    endpoint `/api/v2/projects/<key>/queue`. A malformed row fails LOUDLY
-    (non-zero exit, nothing POSTed)."""
-    from_file = getattr(args, "from_file", None)
-    path = from_file or os.path.join(project_dir, "docs", "changes", "README.md")
-    try:
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-    except OSError as e:
-        msg = f"could not read queue file {path}: {e}"
-        print(f"[crucible] ERROR: {msg}", file=sys.stderr)
-        # CR-CRU-075 §S1/AC2 — AXI principle 6: an ok:false envelope carries the
-        # next step for THIS failure. Nothing was read, so the step is the
-        # source itself: the path tried, and the flag that overrides it.
-        ops.emit("queue-file", False,
-                 {"error": msg,
-                  "help": [f"create the queue table at {path}, or read it from "
-                           f"elsewhere: queue-file --from-file <path>"]},
-                 ops.context(project_dir),
-                 [], f"queue-file: ok=False error={msg}")
-        return 1
-    try:
-        entries = parse_queue_table(text)
-    except QueueParseError as e:
-        print(f"[crucible] ERROR: {e}", file=sys.stderr)
-        # CR-CRU-075 §S1/AC2 — the parse named the offending CR in `error`;
-        # the step is that row. Nothing was POSTed, so re-running after the fix
-        # registers the whole set (the endpoint is a full replace).
-        ops.emit("queue-file", False,
-                 {"error": str(e),
-                  "help": [f"fix the row this error names in {path} — a row "
-                           f"carries the header's column count and a Wave cell "
-                           f"starting with an integer",
-                           "queue-file"]},
-                 ops.context(project_dir),
-                 [], f"queue-file: ok=False error={e}")
-        return 1
-    queue_path = f"/api/v2/projects/{ops.project_key(project_dir)}/queue"
-    resp = ops.post(queue_path, {"entries": entries})
-    resp = resp or {}
-    ok = resp.get("ok", False)
-    unknown = resp.get("unknownDependencies", [])
-    print(f"queue-file: ok={ok} entries={len(entries)}"
-          + (f" unknownDependencies={unknown}" if unknown else "")
-          + (f" error={resp.get('error')}" if resp.get("error") else ""),
-          file=sys.stderr)
-    # CR-CRU-118 §S3 — the findings the route raised are RENDERED, never
-    # dropped. This argument was hard-coded `[]`, so every warning the queue
-    # route answered with died here in all five clients at once: §S2's
-    # inherited-release-less migration list, and the deprecation notice that
-    # names the per-CR verbs replacing this very door. The five roadmap verbs
-    # already forward theirs `resp.get("warnings") or []`; this is the same
-    # line, in the one shared module, so no client decides anything (§S9).
-    ops.emit("queue-file", bool(ok),
-             {"entries": entries, "unknownDependencies": unknown,
-              "help": ["status"]},
-             ops.context(project_dir), resp.get("warnings") or [], None)
+             ops.context(project_dir, cr=args.cr), warnings, None)
     return 0 if ok else 1
 
 
@@ -5693,7 +5709,7 @@ def cmd_queue_file(args, project_dir, ops):
 #
 # `release-propose`, `cr-plan`, `wave-sequence`, `cr-supersede` and `cr-void`
 # land HERE, once (the CR-CRU-054 DRY rule); each of the five clients wires a
-# subparser and delegates, exactly as `queue-file` does. §S9 fixes the split:
+# subparser and delegates. §S9 fixes the split:
 # this half owns argument parsing, §S6's asking, exit codes and the envelope,
 # and holds NO business rule — it never decides an order, never infers a
 # release, never validates a dependency, and never normalises `--track` (§S2
@@ -6404,7 +6420,9 @@ def add_roadmap_verbs(sub, funcs, *, parents=(), add_args=()):
     rp = sub.add_parser(
         "release-propose", parents=list(parents),
         help="Record or REVISE a proposed release → POST …/release-proposals "
-             "(§S1/§S3). ORCHESTRATOR only.")
+             "(§S1/§S3). ORCHESTRATOR only."
+             " The board derives the release's CRs: those cr-plan "
+             "assigns to it that merge.")
     rp.add_argument("--label", required=True,
                     help="The version this release proposes to ship, e.g. 0.4.0.")
     rp.add_argument("--target", required=True,
@@ -6534,38 +6552,6 @@ def add_next_verb(sub, func, *, parents=(), add_args=()):
     for adder in add_args:
         adder(nx)
     nx.set_defaults(func=func)
-
-
-def add_queue_file_verb(sub, func, *, parents=(), add_args=()):
-    """CR-CRU-075 §S1 — register the ONE `queue-file` subparser on `sub`.
-
-    CR-CRU-014 §S2 put the parse and the full-replace POST in this module from
-    the start but left the SUBPARSER per-client: python hand-rolled its own and
-    the other four registered nothing, so one verb was an envelope on one stack
-    and argparse's `invalid choice` on four. The body lands here for the reason
-    `add_next_verb` and `add_cr_depends_verb` above give — one verb needs one
-    flag surface — through their identical seam: `func` is the CALLER'S own
-    delegator, `parents` the shared parent a client like arduino already
-    carries, `add_args` that client's own project-dir convention.
-
-    `--from-file` is OPTIONAL and carries no default, so the shared
-    `cmd_queue_file` keeps resolving the unset case to
-    `<project>/docs/changes/README.md` (§S2) rather than the registrar deciding
-    a path five clients would then have to agree on.
-
-    No `--agent`: the verb registers a PROJECT's queue, not an agent's work,
-    and has never declared an identity — AC6's unchanged surface.
-    """
-    qf = sub.add_parser(
-        "queue-file", parents=list(parents),
-        help="Parse docs/changes/README.md (or --from-file) queue table and "
-             "POST the full CR set → /api/v2/projects/<key>/queue (§S2).")
-    qf.add_argument("--from-file", dest="from_file",
-                    help="Source Markdown file (default: "
-                         "<project>/docs/changes/README.md).")
-    for adder in add_args:
-        adder(qf)
-    qf.set_defaults(func=func)
 
 
 # ── CR-CRU-111 §S1/AC10 — the tier vocabulary, mirrored ONCE ─────────────
@@ -6725,6 +6711,13 @@ def forget_gate_suite_results():
     composition never ran, or that a failure escaped, records no suites."""
     global _gate_suite_results
     _gate_suite_results = None
+
+
+def remember_gate_suite_results(results):
+    """Keep the per-suite results a composition reported, for the outcome
+    milestone to carry (`run_gate_suites`)."""
+    global _gate_suite_results
+    _gate_suite_results = results
 
 
 def filed_run_events():
@@ -7054,787 +7047,6 @@ def add_tier_verbs(sub, funcs, *, declares, parents=(), add_args=()):
                               else declared_tier_run(tier, funcs, declares)))
 
 
-# ── CR-CRU-112 §S1/§S2 — THE GATE COVERS EVERY DECLARED SUITE ─────────────
-#
-# §S1: "the gate's scope becomes the project's declared suites rather than one
-# runner's discovery … each suite ingests through THAT stack's client … No
-# client learns to run another language's tests." §S2: "`regression` is the
-# union of the declared targets."
-#
-# The composition lives HERE, once, for the reason `add_tier_verbs` does: all
-# five clients own a `cmd_pre_merge_gate` (`check` then `regression`), and a
-# per-suite gate written five times would diverge five ways. What stays
-# per-client is what only that client knows — how to RUN one of its own
-# declared targets, and WHERE a declared command of its project runs.
-#
-# The declaration is CR-CRU-111's extended by ONE field (`DeclaredTierSurface.
-# suites`): the targets a project declares, each with the command that declares
-# it where the surface has one. Which STACK owns a target is then read off that
-# command by ONE shared rule, so five surfaces cannot answer it five ways.
-
-SIBLING_CLIENT = "<stack>-crucible.py"
-
-_SIBLING_CLIENT_RE = re.compile(
-    SIBLING_CLIENT.replace(".", r"\.").replace("<stack>", r"([a-z][a-z0-9_]*)"))
-
-# The INTERPRETER a stack's suite is driven by, for a declaration that spells
-# the suite out instead of naming that stack's client. Cycle 388 ruling 3: a
-# project's test script must stay runnable with no agent and no ingest, so this
-# repo declares `test:client-unit` and `test:client-integration` as `python3
-# -m unittest discover -s tests/client/<tier> -t .` — the FIRST TOKEN names
-# the stack, the flags the paths, and the GATE does the client dispatch. One
-# entry per stack whose declarations take that form; a head not here names no
-# stack, and a target that names no stack is the reading client's own.
-STACK_INTERPRETERS = {"python": ("python",)}
-
-
-def sibling_client(stack):
-    """§S1 — the file name of the client that OWNS `stack`. The fleet's one
-    naming of a sibling client, so a gate's dispatch and a declaration's
-    ownership read the same string."""
-    return SIBLING_CLIENT.replace("<stack>", stack)
-
-
-def clients_dir():
-    """The directory this shared module lives in — where every sibling client
-    sits beside it, which is how a gate finds the one it must dispatch to."""
-    return os.path.dirname(os.path.abspath(__file__))
-
-
-def declaring_stack(command):
-    """§S1 — the stack a declared target's COMMAND names, or None when it names
-    none (→ the reading client's own stack).
-
-    Two spellings and no third: the command INVOKES that stack's client
-    (`…/python-crucible.py regression …`), or its first token is that stack's
-    INTERPRETER (`python3 -m unittest …`). Both are read off the command the
-    project already wrote, so neither invents the second declaration format
-    §S1 forbids."""
-    if not command:
-        return None
-    match = _SIBLING_CLIENT_RE.search(command)
-    if match:
-        return match.group(1)
-    try:
-        tokens = shlex.split(command)
-    except ValueError:
-        return None
-    head = os.path.basename(tokens[0]) if tokens else ""
-    for stack, heads in STACK_INTERPRETERS.items():
-        if any(head.startswith(prefix) for prefix in heads):
-            return stack
-    return None
-
-
-def _python_suite_argv(tokens):
-    """`python -m unittest discover -s <dir> [-p <pattern>]` → the python
-    client's own run over that SAME discovery, under the tier its start
-    directory names: a last path component naming a tier the gate covers (one
-    of `TIER_MEANINGS`, neither `regression` nor in `GATE_UNCOVERED_TIERS`)
-    runs that tier's verb, and any other directory runs `regression`.
-
-    Nothing is invented: the flags that client takes are the discovery's own
-    (CR-CRU-111 ruling 1 — on that stack the declaration IS the invocation), so
-    the gate reads the declared paths and hands them to the client that can
-    ingest them. `-t` has no client flag and is dropped, and the python client
-    passes none, so the dispatched run has NO top-level directory: unittest
-    takes the start directory as the top level. None when the command declares
-    no discovery this gate can read, which the gate REPORTS against the suite
-    rather than skipping."""
-    if "unittest" not in tokens:
-        return None
-    flags = {"-s": "--start-dir", "--start-dir": "--start-dir",
-             "-p": "--pattern", "--pattern": "--pattern"}
-    argv = [tokens[0], os.path.join(clients_dir(), sibling_client("python")),
-            "regression"]
-    start_dir = False
-    for index, token in enumerate(tokens[:-1]):
-        flag = flags.get(token)
-        if flag is None:
-            continue
-        argv += [flag, tokens[index + 1]]
-        if flag == "--start-dir":
-            start_dir = True
-            tier = os.path.basename(os.path.normpath(tokens[index + 1]))
-            covered = set(TIER_MEANINGS) - {"regression"}
-            if tier in covered - set(GATE_UNCOVERED_TIERS):
-                argv[2] = tier
-    return argv if start_dir else None
-
-
-_SUITE_ARGV_BY_STACK = {"python": _python_suite_argv}
-
-
-def sibling_client_argv(stack, command, agent=None, *, release=None, cycle=None,
-                        hermetic=False):
-    """§S1's DISPATCH — the invocation of `stack`'s OWN client that runs what
-    `command` declares, or None when this declaration cannot be dispatched.
-
-    A command that already invokes that client IS the invocation and runs as
-    declared. One that spells its suite out is translated by the one rule that
-    stack's declarations take (`_SUITE_ARGV_BY_STACK`) — the gate reading the
-    declared paths, never a re-implementation of the suite: what runs the tests
-    is that stack's client, in its own process, ingesting under its own stack,
-    which is §S1's "no client learns another language's tests" enforced by
-    construction.
-
-    The gate's `--agent` rides last so the dispatched run is attributed to the
-    gate that asked for it; a client handed the flag twice takes the last,
-    which is this one.
-
-    §S1 — a gate given `--release` passes it on the same way, and only then,
-    so a release's gate is filed under the release whole.
-
-    A gate given `--cycle` passes it on the same way, and only then: the
-    dispatched client runs as its own process, after the gate's own bracket
-    removed the identity it bound, so without the flag its run would carry no
-    cycle, and be refused while that cycle is active."""
-    try:
-        tokens = shlex.split(command or "")
-    except ValueError:
-        return None
-    if not tokens:
-        return None
-    if any(os.path.basename(token) == sibling_client(stack) for token in tokens):
-        argv = list(tokens)
-    else:
-        builder = _SUITE_ARGV_BY_STACK.get(stack)
-        argv = builder(tokens) if builder else None
-    if argv and agent:
-        argv += ["--agent", agent]
-    if argv and release:
-        argv += ["--release", release]
-    if argv and cycle is not None:
-        argv += ["--cycle", str(cycle)]
-    if argv and hermetic:
-        argv += [HERMETIC_FLAG]
-    return argv
-
-
-# One declared suite of a project: the target, the stack that owns it, the tier
-# it names (None when it names none of the vocabulary — `test:client` is a
-# declared target and not a tier), the command it was declared with, and
-# whether the GATE covers it. `framework` is the runner a suite declares, set
-# only by a stack whose suites name one (None: the stack's whole-suite run).
-GateSuite = collections.namedtuple(
-    "GateSuite",
-    ("target", "stack", "tier", "command", "gated", "excluded", "framework"),
-    defaults=(None,))
-
-GATE_SUITE_FAILED_CODE = "gate-suite-failed"
-GATE_SUITE_UNREPORTED_CODE = "gate-suite-unreported"
-GATE_SUITE_UNDISPATCHABLE_CODE = "gate-suite-undispatchable"
-# AC3 — a suite whose RUNNER is not there: the run never happened, so it has no
-# exit code and no envelope of its own, and the gate NAMES it instead of dying
-# with it.
-GATE_SUITE_UNRUNNABLE_CODE = "gate-suite-unrunnable"
-
-# The OSError shapes a PROCESS LAUNCH raises, and the ONLY ones AC3's "the
-# runner is not there" produces: `Popen` re-raises the child's failed `exec` as
-# one of these three, and a run that never started is the whole content of
-# `gate-suite-unrunnable`.
-#
-# It is a closed list rather than a bare `OSError` because `OSError` is not the
-# spawn's alone. `urllib.error.URLError` is an `OSError` SUBCLASS, and so is
-# `TimeoutError`: a board that goes unreachable during a run's INGEST raises
-# one of those out of the run body, LONG after the suite has run to completion.
-# Reading that as "could NOT be run" would have the gate tell a reader a suite
-# that ran and passed never ran at all — the one misreport a gate must not
-# make, because a reader cannot tell it from a real one.
-SPAWN_FAILURES = (FileNotFoundError, NotADirectoryError, PermissionError)
-
-
-def declared_target_tier(surface, target):
-    """The `<tier>` slot's value in a declared target's NAME, or None when the
-    name does not fit this stack's template at all.
-
-    It is not necessarily a TIER: `test:client` fits `test:<tier>` and names no
-    tier of the vocabulary, which is why every caller checks the answer against
-    `TIER_MEANINGS` rather than assuming it.
-
-    A labelled surface's slot holds `<tier>/<label>`, and its tier is the
-    part before the first `/`."""
-    head, _, tail = surface.target.partition("<tier>")
-    if not target.startswith(head) or not target.endswith(tail):
-        return None
-    slot = target[len(head):len(target) - len(tail) if tail else None]
-    return slot.partition("/")[0] if surface.labelled else slot
-
-
-def template_declared_suites(args, surface):
-    """The DEFAULT enumeration, for a stack whose declarable target NAMES are
-    the tier vocabulary itself (`<tier>` for a maven / nextest profile,
-    `junit-<tier>` for a native make target): every tier whose target this
-    surface can READ.
-
-    It is CR-CRU-111's own lookup asked six times instead of once — the same
-    parse, without the single-name filter — so enumeration and lookup cannot
-    disagree about what a project declared. Such a target carries no command,
-    so it names no stack and belongs to the client reading it."""
-    return tuple((declared_target_name(surface, tier), None)
-                 for tier in TIER_MEANINGS
-                 if surface.read(args, declared_target_name(surface, tier)))
-
-
-def declared_gate_suites(args, surface, stack):
-    """§S1/§S2 — the SUITES this project declares: every declared target, the
-    stack that owns it, and whether the gate covers it.
-
-    EMPTY when this stack's surface cannot enumerate a project's declaration
-    (`suites=None`) or the project declares nothing; the gate then keeps its
-    own single-runner regression, which is the one suite such a project has
-    (§S2: "where a project declares one suite, behaviour is unchanged").
-
-    `regression` is never a MEMBER: §S2 makes it the UNION of the declared
-    targets, and a union is not an element of itself."""
-    reader = surface.suites
-    if reader is None:
-        return ()
-    suites = []
-    for target, command, *framework in reader(args, surface) or ():
-        named = declared_target_tier(surface, target)
-        tier = named if named in TIER_MEANINGS else None
-        if tier == "regression":
-            continue
-        excluded = GATE_UNCOVERED_TIERS.get(tier) if tier is not None else None
-        suites.append(GateSuite(target=target, tier=tier, command=command,
-                                stack=declaring_stack(command) or stack,
-                                gated=excluded is None, excluded=excluded,
-                                framework=(framework or [None])[0]))
-    return tuple(suites)
-
-
-def _captured_suite_run(call):
-    """Run one suite in THIS process and take the envelope it emits, as
-    `(exit code, stdout, error)`.
-
-    The gate puts exactly ONE document on stdout (CR-CRU-058 §S1) and it is now
-    composing N runs, so a locally-run suite's own envelope is READ here
-    instead of printed. Nothing else about the run changes: it ingests,
-    narrates on stderr and returns its exit code exactly as a standalone run
-    does — only the destination of the document it emits differs.
-
-    AC3, the LOCAL half of the guard: a runner that is not there raises out of
-    the client's own run body (`bun-crucible.py`'s `Popen`), and a gate that
-    lets that propagate reports NOTHING — no envelope, no verdict, and not a
-    word about the suites it could have run. The `OSError` is caught and
-    handed back so the gate can name the suite and the reason; there is then no
-    exit code and no document, which is what `code=None` says.
-
-    The catch stays WIDE and the reading is narrow. It has to stay wide: an
-    error the gate does not catch here kills the composition, which is the very
-    defect AC3 exists to close. But `call()` is a whole run — spawn, collect,
-    ingest — so an `OSError` out of it is not evidence the suite failed to
-    START; the board going unreachable at the ingest raises one too. Deciding
-    WHICH failure this was belongs to `_run_outcome`, once, for this path and
-    the dispatched one alike (`SPAWN_FAILURES`)."""
-    buffer = io.StringIO()
-    try:
-        with contextlib.redirect_stdout(buffer):
-            code = call()
-    except OSError as error:
-        return None, buffer.getvalue(), error
-    return code, buffer.getvalue(), None
-
-
-def _suite_envelope(stdout_text):
-    """The AXI envelope a suite's run put on stdout — the LAST decodable
-    document, because a DISPATCHED client's stdout carries whatever its own
-    children printed before it."""
-    for match in reversed(list(re.finditer(r"(?m)^axi:", stdout_text or ""))):
-        decoded = _decode_axi_snapshot(stdout_text[match.start():])
-        axi = decoded.get("axi") if isinstance(decoded, dict) else None
-        if isinstance(axi, dict):
-            return axi
-    return None
-
-
-# Everything a run's own envelope counts, `files` INCLUDED. CR-CRU-051 §S2
-# carries that count "so a suite that silently shrinks is visible in the gate
-# output itself", which is this CR's own thesis — a composition that dropped it
-# would hide precisely what the gate exists to show (AC4).
-SUITE_COUNT_KEYS = ("passed", "failed", "pending", "total", "files")
-
-
-def _suite_counts(envelope):
-    """The run counts a suite's own envelope reports, or None when it reported
-    none — a suite that never said what it ran is not a suite the gate can
-    claim it covered."""
-    run = (envelope or {}).get("run")
-    if not isinstance(run, dict):
-        return None
-    counts = {key: run[key] for key in SUITE_COUNT_KEYS
-              if isinstance(run.get(key), int)}
-    return counts or None
-
-
-def _gate_suite_warning(code, suite, detail):
-    return {"code": code,
-            "detail": f"declared suite `{suite.target}` ({suite.stack}) {detail}"}
-
-
-def whole_suite_label(stack):
-    """§S2 rule 1 — what the invoking stack's own regression IS, named once so
-    the `suites[]` row that points at it and the warning that reports it read
-    alike."""
-    return f"the whole {stack} suite this gate ran"
-
-
-def _whole_suite_warning(code, stack, covered, detail):
-    """The same finding, for the run that is no declared suite but COVERS them:
-    §S2 rule 3 makes an own-stack declared target a subset of the whole-suite
-    run, so that run's outcome is reported against every declared target it
-    covered — which is how AC2's `warnings[]` still NAMES the suite whose
-    caller has somewhere to look."""
-    covers = (" covering " + ", ".join(f"`{target}`" for target in covered)
-              if covered else "")
-    return {"code": code,
-            "detail": f"{whole_suite_label(stack)}{covers} {detail}"}
-
-
-def whole_suite_unreported_warnings(stack, response):
-    """The gate's finding on its ONE whole-suite run when that run was not
-    filed, for a gate that composes no declared suites and so emits that
-    run's own envelope: `[]` when the ingest `response` is `ok` and carries
-    the run's counts, else one `gate-suite-unreported` warning, worded as the
-    composed gate words it (`_run_outcome`), so the gate is not green and
-    says it cannot state what it covered."""
-    response = response if isinstance(response, dict) else {}
-    counts = _suite_counts(response)
-    if response.get("ok") and counts is not None:
-        return []
-    error = response.get("error")
-    cause = f": {error}" if error else ""
-    return [_whole_suite_warning(
-        GATE_SUITE_UNREPORTED_CODE, stack, (),
-        f"RAN, and was not filed, so the gate cannot say what it "
-        f"covered{cause}")]
-
-
-def _run_outcome(code, counts, error):
-    """What the gate has to SAY about ONE run it made: `(ok, warning code,
-    warning detail)`, the detail None for a run that simply passed.
-
-    One reading for the whole-suite run and for a dispatched suite, so the two
-    cannot report the same condition differently.
-
-    A raised error is CLASSIFIED and never taken at face value. Only a
-    `SPAWN_FAILURES` shape means the run never happened; every other `OSError`
-    that reaches here — an unreachable board during the INGEST above all — was
-    raised by a suite that HAD already run, and it is reported as the thing it
-    actually is: a run with no counts to show for it."""
-    if isinstance(error, SPAWN_FAILURES):
-        return False, GATE_SUITE_UNRUNNABLE_CODE, f"could NOT be run: {error}"
-    if error is not None:
-        return False, GATE_SUITE_UNREPORTED_CODE, (
-            f"RAN, and then failed before it could report what it ran, so the "
-            f"gate cannot say what it covered: {error}")
-    if counts is None:
-        return False, GATE_SUITE_UNREPORTED_CODE, (
-            f"reported no run counts (exit {code}), so the gate cannot say "
-            f"what it covered")
-    if counts.get("failed") or code != 0:
-        return False, GATE_SUITE_FAILED_CODE, (
-            f"FAILED: {counts.get('failed', 0)} of {counts.get('total', 0)} "
-            f"test(s) failed (exit {code})")
-    return True, None, None
-
-
-def _adopt_suite_warnings(gate_warnings, envelope):
-    """A run's own findings are the gate's: the document they rode on is not
-    printed any more, so they ride this one."""
-    for warning in (envelope or {}).get("warnings") or []:
-        if isinstance(warning, dict) and warning not in gate_warnings:
-            gate_warnings.append(warning)
-
-
-def run_gate_suites(suites, *, stack, verb, whole_suite, dispatch, context,
-                    crucible_url, warnings=(), named=None, run_suite=None,
-                    whole_framework=None, whole_script=None, covered_by=None,
-                    alone=False):
-    """§S2 — the ADDITIVE composition: this stack's OWN whole-suite regression,
-    plus one dispatched run for every declared suite another stack owns, in ONE
-    envelope naming them all.
-
-    Three rules, and only the second adds a run to a project that already had a
-    gate:
-
-    1. the invoking stack's whole-suite regression runs (`whole_suite`)
-       unless rule 4 skips it, and runs unchanged — same argv, same
-       `regression` tier, same `run` block INCLUDING `files`. It is the gate's
-       union BASE, so the union is never smaller than what the gate covered
-       before this CR (AC4);
-    2. a declared suite owned by ANOTHER stack is ADDED — one dispatched run
-       each, run and ingested by that stack's own client, under its own stack;
-    3. a declared target owned by THIS stack is NOT re-run. The whole-suite run
-       already collected it — there is no discovery exclusion (AC6/§S3), so an
-       own-stack target is a SUBSET of a run that has already happened — and
-       its `suites[]` row records which run covered it rather than running it
-       twice.
-
-    Each row's counts are attributed to the suite that produced them (AC1),
-    never pooled into one total. A run that FAILED, that could not be RUN at
-    all, that could not be dispatched, or that reported no counts makes the
-    gate NOT ok and is NAMED in `warnings[]`: "a gate that ran a subset reports
-    as a gate that ran a subset".
-
-    `named` scopes the gate to those declared targets (`--suites`): only they
-    run. Naming an own-stack target runs the whole-suite run, which covers
-    every own-stack target, so all of them are recorded; naming only
-    dispatched targets skips it. Excluded targets are not listed.
-
-    A fourth rule: an own-stack suite whose `framework` is not
-    `whole_framework` (the whole-suite run's) is not collected by that run, so
-    it runs in this process through `run_suite(suite)`, as a suite of its own.
-    When the project declares at least one own-stack suite and every one of
-    them, excluded ones included, is such a suite, the whole-suite run is
-    skipped, and the envelope says so. When `whole_script` names the script
-    the whole-suite run is, that run is never skipped, only that script's
-    suite is covered by it, and every other own-stack suite is `run_suite`'s.
-
-    `covered_by`, when given, is `(suite) -> text`: what a rule-3 row's
-    `coveredBy` says, for a stack whose whole-suite run does not run a
-    declared target the way that target declares it. Unset, the row names
-    the whole-suite run (`whole_suite_label`).
-
-    `alone` (a gate scoped by its change) runs every named own-stack suite
-    through `run_suite`, on its own, in place of rule 3's whole-suite run."""
-    rows, gate_warnings = [], list(warnings)
-    ok, worst = True, 0
-    scope = GATE_SCOPE_FULL if named is None else GATE_SCOPE_SCOPED
-
-    def own_run(suite):
-        if run_suite is None or suite.stack != stack:
-            return False
-        if alone:
-            return True
-        if whole_script is not None:
-            return suite.target != whole_script
-        return (suite.framework is not None
-                and suite.framework != whole_framework)
-
-    own = [suite for suite in suites if suite.stack == stack]
-    run_whole = whole_script is not None or not (
-        own and all(own_run(suite) for suite in own))
-    extra = {} if run_whole or alone else {"wholeSuite": (
-        f"the whole {stack} suite was skipped: every declared {stack} suite "
-        f"runs under a framework of its own")}
-    if named is not None:
-        run_whole = any(suite.gated and suite.stack == stack
-                        and not own_run(suite)
-                        and suite.target in named for suite in suites)
-        suites = tuple(suite for suite in suites if suite.gated and (
-            suite.target in named or (run_whole and suite.stack == stack
-                                      and not own_run(suite))))
-    # What each gated suite did, in declaration order, for the outcome
-    # milestone: its target, outcome, counts and the events its run filed.
-    results = []
-
-    # Rule 1, and FIRST: every own-stack declared target is reported against
-    # this run, so its outcome has to be known before they are named.
-    covered = tuple(suite.target for suite in suites
-                    if suite.gated and suite.stack == stack
-                    and not own_run(suite))
-    totals = {"passed": 0, "failed": 0, "pending": 0, "total": 0}
-    whole_counts, whole_outcome, whole_events = None, None, []
-    # What each run's envelope stated, in run order: its coverage and tier.
-    runs = _SCOPE.GateRuns()
-    if run_whole:
-        code, out, error = _captured_suite_run(whole_suite)
-        envelope = _suite_envelope(out)
-        runs.ran(whole_suite_label(stack), stack, envelope, whole=True)
-        whole_counts = _suite_counts(envelope)
-        _adopt_suite_warnings(gate_warnings, envelope)
-        totals.update(whole_counts or {})
-        whole_ok, warning_code, detail = _run_outcome(code, whole_counts,
-                                                      error)
-        if not whole_ok:
-            gate_warnings.append(
-                _whole_suite_warning(warning_code, stack, covered, detail))
-            ok, worst = False, worst or (code or 0)
-        whole_outcome = GATE_OUTCOME_PASS if whole_ok else GATE_OUTCOME_FAIL
-        whole_events = filed_run_events()
-    events = list(whole_events)
-    if run_whole and not covered:
-        # The whole-suite run covered no declared target, and it still ran:
-        # it is represented under the stack's own whole-suite label.
-        results.append(_gate_suite_result(whole_suite_label(stack),
-                                          whole_outcome, whole_counts,
-                                          whole_events))
-
-    for suite in suites:
-        row = runs.row(suite)
-        if not suite.gated:
-            # §S1 — declared and OUT, with the reason, so an omission by
-            # silence cannot pass for a decision.
-            row["excluded"] = suite.excluded
-            rows.append(row)
-            continue
-        if suite.stack == stack and not own_run(suite):
-            # Rule 3 — covered by the run that already happened, and SAYING so
-            # rather than collecting the same files a second time. The counts
-            # are that run's, and they are NOT added to the union again.
-            row["coveredBy"] = (covered_by(suite) if covered_by is not None
-                                else whole_suite_label(stack))
-            row.update(whole_counts or {})
-            runs.covered(row)
-            row["outcome"] = whole_outcome
-            rows.append(row)
-            results.append(_gate_suite_result(suite.target, whole_outcome,
-                                              whole_counts, whole_events))
-            continue
-        row["client"] = sibling_client(suite.stack)
-        runner = run_suite if own_run(suite) else None
-        argv, cwd = ((None, None) if runner is not None or not dispatch
-                     else dispatch(suite))
-        filed_before = len(filed_run_events())
-        if runner is not None:
-            # Rule 4 — run here, captured as the whole-suite run is.
-            code, out, error = _captured_suite_run(
-                functools.partial(runner, suite))
-        elif not argv:
-            row["outcome"] = GATE_OUTCOME_FAIL
-            rows.append(row)
-            results.append(_gate_suite_result(suite.target, GATE_OUTCOME_FAIL,
-                                              None, []))
-            gate_warnings.append(_gate_suite_warning(
-                GATE_SUITE_UNDISPATCHABLE_CODE, suite,
-                f"declares no invocation this gate can dispatch to "
-                f"{sibling_client(suite.stack)}, so it did NOT run"))
-            ok, worst = False, worst or 1
-            continue
-        else:
-            print(f"[crucible] {verb}: dispatching `{suite.target}` to "
-                  f"{' '.join(argv)}  (cwd={cwd})", file=sys.stderr)
-            try:
-                result = subprocess.run(argv, cwd=cwd, capture_output=True,
-                                        text=True)
-            except OSError as spawn_error:
-                # AC3, the DISPATCHED half of the guard: a declared command
-                # whose first token is not there would otherwise kill the gate
-                # mid-composition, taking the suites that DID run with it.
-                code, out, error = None, "", spawn_error
-            else:
-                sys.stderr.write(result.stderr or "")
-                code, out, error = result.returncode, result.stdout or "", None
-        envelope = _suite_envelope(out)
-        runs.ran(suite.target, suite.stack, envelope, row)
-        counts = _suite_counts(envelope)
-        if counts:
-            row.update(counts)
-            for key, value in counts.items():
-                totals[key] = totals.get(key, 0) + value
-        _adopt_suite_warnings(gate_warnings, envelope)
-        suite_ok, warning_code, detail = _run_outcome(code, counts, error)
-        suite_outcome = GATE_OUTCOME_PASS if suite_ok else GATE_OUTCOME_FAIL
-        row["outcome"] = suite_outcome
-        rows.append(row)
-        suite_events = (filed_run_events()[filed_before:] if runner is not None
-                        else _envelope_events(envelope))
-        events.extend(suite_events)
-        results.append(_gate_suite_result(suite.target, suite_outcome,
-                                          counts, suite_events))
-        if not suite_ok:
-            gate_warnings.append(
-                _gate_suite_warning(warning_code, suite, detail))
-            ok = False
-        worst = worst or (code or 0)
-    global _gate_suite_results
-    _gate_suite_results = results
-    # The cycle the board answered this process's last filed run with.
-    echoed = echoed_cycle_id({"context": _filed_runs[-1]} if _filed_runs else None)
-    if echoed is not AXI_UNSET:
-        context = {**context, "cycleId": echoed}
-    emit_axi(verb, ok,
-             {"run": totals, "suites": rows, "events": events, "scope": scope,
-              **extra, **runs.fields(scope == GATE_SCOPE_FULL),
-              "help": run_help(verb, ok, totals["failed"], crucible_url)},
-             context, gate_warnings,
-             f"{verb}: ok={ok} suites={len(rows)} passed={totals['passed']} "
-             f"failed={totals['failed']} total={totals['total']}")
-    return 0 if ok else (worst or 1)
-
-
-def _envelope_events(envelope):
-    """The event ids a suite's own envelope says its run filed, `[]` when it
-    states none."""
-    events = (envelope or {}).get("events")
-    if not isinstance(events, list):
-        return []
-    return [event for event in events
-            if isinstance(event, (int, str)) and not isinstance(event, bool)]
-
-
-def _gate_suite_result(target, outcome, counts, events):
-    """One gated suite's result as the composition saw it: its target, its
-    outcome, its passed/failed counts (None when the run reported none) and
-    the events its run filed, through which its failing tests are read."""
-    if counts is not None:
-        counts = {"passed": int(counts.get("passed") or 0),
-                  "failed": int(counts.get("failed") or 0)}
-    return {"target": target, "outcome": outcome, "counts": counts,
-            "events": list(events)}
-
-
-# The health answer that says a board records a gate's scope and suites: its
-# `milestones.gate` names both.
-GATE_RECORD_CAPABILITY = ("scope", "suites")
-FULL_GATE_HELP = "or run the full gate: pre-merge-gate without --suites"
-
-
-def scoped_gate_targets(args):
-    """The targets `--suites` names, in the order given, or None for a full
-    gate."""
-    raw = getattr(args, "suites", None)
-    return None if raw is None else tuple(raw.split(","))
-
-
-def _backticked(targets):
-    return ", ".join(f"`{target}`" for target in targets)
-
-
-def _refuse_a_scoped_release(args, flag, purpose):
-    """Refuse a gate scoped by `flag` (`--suites` or `--scope`) beside
-    `--release`: a release gate runs in full. `purpose` is what the gate is
-    for without `--release`."""
-    if getattr(args, "release", None):
-        raise ScopedGateRefused(
-            f"{flag} is refused beside --release: a release gate runs in "
-            f"full; refused before anything ran",
-            [f"drop {flag} to gate the release in full",
-             f"or drop --release to {purpose}"])
-
-
-def _refuse_a_board_that_records_no_scope(get, full_gate_help):
-    """Refuse a scoped gate on a board whose `/api/health` could not be
-    read, or does not state that it records a gate's scope and suites, so
-    that a scoped gate is never recorded as a full one."""
-    health = get("/api/health")
-    if isinstance(health, dict) and health.get("ok") is False:
-        raise ScopedGateRefused(
-            f"the board's /api/health could not be read "
-            f"({health.get('error') or 'no error was given'}), so nothing "
-            f"shows that it records a gate's scope and suites; refused before "
-            f"anything ran",
-            ["check that the board is reachable and answers /api/health, "
-             "then re-run", full_gate_help])
-    milestones = health.get("milestones") if isinstance(health, dict) else None
-    recorded = milestones.get("gate") if isinstance(milestones, dict) else None
-    if not (isinstance(recorded, list)
-            and all(field in recorded for field in GATE_RECORD_CAPABILITY)):
-        raise ScopedGateRefused(
-            "the board does not state that it records a gate's scope and "
-            "suites (its /api/health names no milestones.gate with both), so "
-            "a scoped gate would be recorded as a full one; refused before "
-            "anything ran",
-            ["upgrade the board to one whose /api/health states "
-             "milestones.gate, then re-run", full_gate_help])
-
-
-def refuse_unrunnable_scoped_gate(args, *, surface, stack, get, project_key,
-                                  project_dir=None, graph=None, upstream=False):
-    """The first act of every client's `pre-merge-gate`: a gate scoped to
-    named suites (`--suites`) that cannot run as asked raises
-    `ScopedGateRefused`, before the unattributed-run refusal and before the
-    gate's first step, so it runs nothing and files nothing. A gate without
-    `--suites` is not checked.
-
-    Refused, each naming its cause: a project that declares no suites (a
-    surface that cannot enumerate a declaration declares none, so that client
-    refuses every `--suites`); a list with an empty, padded or repeated item;
-    `--suites` beside `--release`; a target the project does not declare, or
-    declares excluded; a board whose health could not be read, or does not
-    state that it records a gate's scope and suites; and a gate no cycle resolves for (no `--cycle`,
-    and the agent bound to none). `project_key` is a zero-argument callable,
-    asked only once the board has to be.
-
-    First of all, the gate's scope is settled (`resolve_gate_scope`): a
-    `--scope` gate is refused here too when it cannot scope, and its answer,
-    or a full gate's `wouldScope`, is kept for its envelope and milestone.
-    A `--scope` gate is refused, as a `--suites` one is, beside `--release`
-    and on a board that does not state that it records a gate's scope.
-    `project_dir` is a zero-argument callable answering the client's
-    resolved project directory, the one the change is measured in; `graph`
-    the stack's dependency graph reader, for a stack that reports one, and
-    `upstream` whether its narrowed run builds the units they depend on."""
-    scope_asked = bool(getattr(args, "scope", False))
-    if scope_asked:
-        _refuse_a_scoped_release(
-            args, _SCOPE.GATE_SCOPE_FLAG, "scope a cycle's gate by its change")
-    board_help = f"or run the full gate: pre-merge-gate without {_SCOPE.GATE_SCOPE_FLAG}"
-    _SCOPE.resolve_gate_scope(
-        args, declared=lambda: declared_gate_suites(args, surface, stack),
-        project_dir=(project_dir() if project_dir is not None
-                     else _PROJECT_DIR or getattr(args, "project_dir", None)
-                     or os.getcwd()), graph=graph, stack=stack, upstream=upstream,
-        board_check=lambda: _refuse_a_board_that_records_no_scope(get, board_help))
-    targets = scoped_gate_targets(args)
-    if targets is None:
-        return
-    suites = declared_gate_suites(args, surface, stack)
-    if not suites:
-        raise ScopedGateRefused(
-            "this project declares no suites this client can enumerate, so a "
-            "gate scoped with --suites has nothing to name; refused before "
-            "anything ran",
-            ["run the full gate: pre-merge-gate without --suites",
-             f"declare the project's suites \u2014 "
-             f"{declared_tier_surface_line(surface, 'unit')}"
-             if surface.suites is not None else
-             "this client's declaration is its invocation, which names no "
-             "suite to scope to"])
-    gated = tuple(suite.target for suite in suites if suite.gated)
-    excluded = {suite.target for suite in suites if not suite.gated}
-    name_help = (f"name one or more of the declared gated targets: "
-                 f"{_backticked(gated)} \u2014 comma-separated, no spaces")
-    if any(not item.strip() for item in targets):
-        raise ScopedGateRefused(
-            "--suites has an empty item; refused before anything ran",
-            [name_help, FULL_GATE_HELP])
-    padded = [item for item in targets if item != item.strip()]
-    if padded:
-        raise ScopedGateRefused(
-            f"--suites has an item padded with whitespace "
-            f"({', '.join(repr(item) for item in padded)}); refused before "
-            f"anything ran",
-            [name_help, FULL_GATE_HELP])
-    repeated = sorted({item for item in targets if targets.count(item) > 1})
-    if repeated:
-        raise ScopedGateRefused(
-            f"--suites repeats {_backticked(repeated)}: name each suite once; "
-            f"refused before anything ran",
-            [name_help, FULL_GATE_HELP])
-    _refuse_a_scoped_release(
-        args, "--suites", "re-run named suites of a cycle's gate")
-    for item in targets:
-        if item in excluded:
-            raise ScopedGateRefused(
-                f"the project declares `{item}` excluded from the gate, so a "
-                f"gate cannot be scoped to it; refused before anything ran",
-                [name_help, FULL_GATE_HELP])
-        if item not in gated:
-            raise ScopedGateRefused(
-                f"the project does not declare `{item}`, so a gate cannot be "
-                f"scoped to it; refused before anything ran",
-                [name_help, FULL_GATE_HELP])
-    _refuse_a_board_that_records_no_scope(get, FULL_GATE_HELP)
-    if getattr(args, "cycle", None) is not None:
-        return
-    agent_id = getattr(args, "agent", None)
-    bound = None
-    if agent_id:
-        _known, bound = _bound_cycle_id(
-            get(f"/api/v2/agents?project={project_key()}"), agent_id)
-    if bound is None:
-        raise ScopedGateRefused(
-            "no cycle resolves for this gate: no --cycle was given and the "
-            "agent is bound to none, so its scoped result belongs to no CR; "
-            "refused before anything ran",
-            ["re-run with --cycle <id> naming the cycle this gate belongs to",
-             "or register the agent bound to that cycle first "
-             "(register --agent <agentId> --cycle <id>), then re-run"])
-
-
 def gate_regression(args, *, surface, stack, verb, whole_suite, dispatch,
                     context, crucible_url, whole_suite_alone=None,
                     run_suite=None, whole_framework=None, whole_script=None,
@@ -7862,6 +7074,7 @@ def gate_regression(args, *, surface, stack, verb, whole_suite, dispatch,
     suites = declared_gate_suites(args, surface, stack)
     if not suites:
         _lone_gate_stack = stack
+        _LINT.gate_log_stage(whole_suite_label(stack))
         try:
             return (whole_suite_alone or whole_suite)()
         finally:
@@ -7987,6 +7200,14 @@ current_hermetic_leaks = _HERMETIC.current_hermetic_leaks
 pending_hermetic_run_leaks = _HERMETIC.pending_hermetic_run_leaks
 take_hermetic_run_leaks = _HERMETIC.take_hermetic_run_leaks
 _reexport_module(_HERMETIC)
+# The gate's composition over the project's declared suites, loaded the same
+# way; the names this module uses itself are bound by name.
+_GATE = _load_sibling_module("_crucible_gate.py", "_gate")
+declared_gate_suites = _GATE.declared_gate_suites
+run_gate_suites = _GATE.run_gate_suites
+scoped_gate_targets = _GATE.scoped_gate_targets
+whole_suite_label = _GATE.whole_suite_label
+_reexport_module(_GATE)
 
 
 # The gated-run bracket in flight in this process (`gated_run`): its trap, and

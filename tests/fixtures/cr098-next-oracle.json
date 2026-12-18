@@ -72,7 +72,8 @@
     },
     {
       "help": [
-        "re-point the dependsOn off it in docs/changes/README.md and re-run queue-file \u2014 CR-NEXTPTR-DEAD is VOID, so waiting will never clear this",
+        "cr-depends --cr <cr> --on <a,b,c> --agent <agentId> \u2014 re-point the dependsOn off it: CR-NEXTPTR-DEAD is VOID, so waiting will never clear this",
+        "wave-sequence --release <v> --wave <n> --crs <a,b,c> --agent <agentId> \u2014 re-sequence the wave if the re-pointed set changes its order",
         "next"
       ],
       "request": {
@@ -749,7 +750,8 @@
           "cr": "CR-NEXTPTR-TARGET",
           "decision": "HOLD",
           "help": [
-            "re-point the dependsOn off it in docs/changes/README.md and re-run queue-file \u2014 CR-NEXTPTR-DEAD is VOID, so waiting will never clear this",
+            "cr-depends --cr <cr> --on <a,b,c> --agent <agentId> \u2014 re-point the dependsOn off it: CR-NEXTPTR-DEAD is VOID, so waiting will never clear this",
+            "wave-sequence --release <v> --wave <n> --crs <a,b,c> --agent <agentId> \u2014 re-sequence the wave if the re-pointed set changes its order",
             "next"
           ],
           "seq": 20,
@@ -795,7 +797,8 @@
           "cr": "CR-NEXTPTR-TARGET",
           "decision": "HOLD",
           "help": [
-            "re-point the dependsOn off it in docs/changes/README.md and re-run queue-file \u2014 CR-NEXTPTR-DEAD is VOID, so waiting will never clear this",
+            "cr-depends --cr <cr> --on <a,b,c> --agent <agentId> \u2014 re-point the dependsOn off it: CR-NEXTPTR-DEAD is VOID, so waiting will never clear this",
+            "wave-sequence --release <v> --wave <n> --crs <a,b,c> --agent <agentId> \u2014 re-sequence the wave if the re-pointed set changes its order",
             "next"
           ],
           "seq": 20,

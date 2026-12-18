@@ -912,26 +912,11 @@ def classify_envelope(stdout_text, toon_module):
     return True, axi
 
 
-# The queue table, in the `docs/changes/README.md` shape `parse_queue_table`
-# reads. The ids belong to NO project: this fixture drives a genuine POST, and
-# a real board's CR ids in it would be a claim about that board's queue. The
-# parser is namespace-agnostic by construction (it normalises a bare `001` to
-# THIS row's own prefix), which is exactly what the second row exercises.
-_QUEUE_TABLE_HEADER = ("| CR | Title | Wave | Depends on |\n"
-                       "|---|---|---|---|\n")
-
-_QUEUE_TABLE_ROWS = (
-    "| [QF-CENSUS-001](./QF-CENSUS-001.md) | first queued item | 5 | — |\n"
-    "| [QF-CENSUS-002](./QF-CENSUS-002.md) | second queued item | 6 | 001 |\n"
-)
-
-
-class _QueueFileStubServer:
-    """A real HTTP server accepting the ONE full-replace POST `queue-file`
-    makes, recording every request with its method, path and decoded body —
-    so "the client sent the parsed queue to the queue endpoint" is measured
-    across a genuine socket from the genuine subprocess, not inferred from the
-    envelope the same client printed."""
+class _RecordingBoardStub:
+    """A real HTTP server that answers no route and records every request with
+    its method, path and decoded body — so "the client reached no board" is
+    measured across a genuine socket from the genuine subprocess, not inferred
+    from the envelope the same client printed."""
 
     def __init__(self):
         self.requests = []
@@ -956,11 +941,8 @@ class _QueueFileStubServer:
                 except ValueError:
                     body = None
                 stub.requests.append(("POST", self.path, body))
-                if self.path.endswith("/queue"):
-                    self._answer(200, {"ok": True, "unknownDependencies": []})
-                else:
-                    self._answer(404, {"ok": False,
-                                       "error": f"no stub for {self.path}"})
+                self._answer(404, {"ok": False,
+                                   "error": f"no stub for {self.path}"})
 
             def do_GET(self):
                 stub.requests.append(("GET", self.path, None))

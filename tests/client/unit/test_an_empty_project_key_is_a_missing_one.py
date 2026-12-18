@@ -44,7 +44,7 @@ the truthy shell value, so arduino proceeds and succeeds instead of hard-
 stopping.
 
 Harness idiom: the exact `_load_module`/mocked-transport-drive shape from
-`tests/client/integration/test_project_meta_reads_and_writes_the_map.py`, extended with a
+`tests/client/fleet/integration/test_project_meta_reads_and_writes_the_map.py`, extended with a
 `_run_main` that preserves the RAW `SystemExit.code` a client's own
 `sys.exit(<message string>)` was given (not just flattened to an int) — that
 string is exactly what a REAL, un-caught process would write to stderr via

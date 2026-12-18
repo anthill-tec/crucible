@@ -750,6 +750,18 @@
       body !== null && typeof body === "object" && body.release === release &&
       typeof body.status === "string";
 
+    // The newest release-gate snapshot filed under `release`, by its
+    // timestamp; null when the read holds none for it.
+    const newestReleaseGate = (body, release) => {
+      const rows = Array.isArray(body?.milestones) ? body.milestones : [];
+      let newest = null;
+      for (const row of rows) {
+        if (row?.label !== release || row.releaseGate === null || typeof row.releaseGate !== "object") continue;
+        if (newest === null || (row.timestamp ?? 0) > (newest.timestamp ?? 0)) newest = row;
+      }
+      return newest === null ? null : newest.releaseGate;
+    };
+
     async function refetchAnalytics() {
       if (state.route.page !== "workspace") {
         velocityData.val = null;
@@ -799,9 +811,20 @@
       } catch {
         // Keep the last-known count of the SAME release while unreachable.
       }
+      // The release's gate: the newest release-gate snapshot filed under it,
+      // read by its label so the answer holds this release's records alone.
+      let gate = same ? held.gate : null;
+      try {
+        const body = await getJson(
+          `/api/v2/projects/${encodeURIComponent(projectKey)}/milestones?type=release-gate&label=${encodeURIComponent(release)}`,
+        );
+        gate = newestReleaseGate(body, release);
+      } catch {
+        // Keep the last-known gate of the SAME release while unreachable.
+      }
       if (state.route.projectKey !== projectKey || focusedReleaseLabel() !== release) return;
       setIfChanged(velocityData, velocity);
-      setIfChanged(releaseAnalytics, { projectKey, release, burndown, forecast, verifiedRuns });
+      setIfChanged(releaseAnalytics, { projectKey, release, burndown, forecast, verifiedRuns, gate });
     }
 
     // SSE client with watchdog (§S5): data frames (hello/changes) prove
@@ -3447,7 +3470,12 @@
       const rate = v.pointsPerDay;
       const days = v.days;
       const merged = days.reduce((sum, d) => sum + d.points, 0);
-      const top = Math.max(1, typeof rate === "number" ? rate : 0, ...days.map((d) => d.points));
+      // The day view draws only the last seven days (all of them for a
+      // younger release); its scale takes in the release's rate, so the
+      // dashed line always sits within the chart.
+      const drawn = days.slice(-Math.min(7, days.length));
+      const drawnLabel = `${drawn.length} day${drawn.length === 1 ? "" : "s"}`;
+      const top = Math.max(1, typeof rate === "number" ? rate : 0, ...drawn.map((d) => d.points));
       const covers =
         days.length === 0
           ? `${v.release} · not started`
@@ -3520,9 +3548,9 @@
                         "data-testid": "velocity-bars",
                         class: "app-velocity-bars",
                         role: "img",
-                        "aria-label": `story points of ${v.release} merged per day since it started`,
+                        "aria-label": `story points of ${v.release} merged per day over the last ${drawnLabel}`,
                       },
-                      days.map((d) =>
+                      drawn.map((d) =>
                         div({
                           class: "app-velocity-bar",
                           title: `${d.day} · ${d.points} pts`,
@@ -3545,7 +3573,9 @@
                     ? `wk 1 from ${dayLabel(days[0].day)} … wk ${weeks.length} so far (${lastWeek.length} day${
                         lastWeek.length === 1 ? "" : "s"
                       }) · dashed = the rate`
-                    : `${dayLabel(days[0].day)} … ${dayLabel(days[days.length - 1].day)} · dashed = the rate · today counts`,
+                    : `last ${drawnLabel} · ${dayLabel(drawn[0].day)} … ${dayLabel(
+                        drawn[drawn.length - 1].day,
+                      )} · dashed = the release's rate · today counts`,
                 ),
           div({ "data-testid": "velocity-flow", class: "app-card-meta app-velocity-flow" }, flowText),
         ),
@@ -5299,6 +5329,7 @@
           "data-version": gate.version,
           "data-kind": gate.kind,
           "data-date-state": gate.dateState,
+          ...(gate.started !== undefined ? { "data-started": gate.started } : {}),
           ...(focused === true ? { "data-focused": "true" } : {}),
           class: `app-strip-gate ${gate.kind}${focused === true ? " on" : ""}`,
           onclick: () => roadmapFocusOn(gate.version),
@@ -5316,6 +5347,13 @@
             ? gate.date
             : (ROADMAP_GATE_NO_DATE[`${gate.kind}:${gate.dateState}`] ?? ""),
         ),
+        // A proposal whose branch is cut says the day it started.
+        gate.started !== undefined
+          ? span(
+              { "data-testid": "roadmap-gate-started", class: "app-strip-gate-started" },
+              L.releaseStartedText(gate.startedAt),
+            )
+          : null,
       );
 
     const RoadmapStripTag = (side, count, onclick) =>
@@ -5481,6 +5519,19 @@
       typeof fc.p50Ts === "number" &&
       typeof fc.p80Ts === "number";
 
+    // A SHIPPED forecast answers how the release shipped, not when it will:
+    // its ship date (`deliveredAt`, epoch seconds) and its outcome.
+    const forecastShipped = (fc) =>
+      fc !== null && fc !== undefined && fc.status === "shipped" && typeof fc.deliveredAt === "number";
+
+    // The one line every place reads a shipped release by.
+    const shippedText = (bd, fc) => L.shippedOutcomeText(fc, bd.target);
+
+    // The steps the chart draws: a shipped release's end at its ship date,
+    // where the line stops; an unshipped one's run on to now.
+    const chartPoints = (bd, fc) =>
+      forecastShipped(fc) ? bd.points.filter((p) => p.ts <= fc.deliveredAt * 1000) : bd.points;
+
     // DN §7 — how many days a dated forecast rests on (`sampleDays`).
     const forecastDays = (fc) => `${fc.sampleDays} day${fc.sampleDays === 1 ? "" : "s"}`;
 
@@ -5518,9 +5569,10 @@
     // the points it left and as wide as the time it stood. DOM, not a canvas:
     // zone 3 draws its states as legible elements, like the rest of the roadmap.
     const BurndownThumb = (bd, fc) => {
-      const now = Date.now();
-      const steps =
-        bd.points.length > 0 ? bd.points : [{ ts: now, remaining: burndownRemaining(bd, fc) }];
+      // A shipped release's thumbnail ends at its ship date, as its chart does.
+      const now = forecastShipped(fc) ? fc.deliveredAt * 1000 : Date.now();
+      const points = chartPoints(bd, fc);
+      const steps = points.length > 0 ? points : [{ ts: now, remaining: burndownRemaining(bd, fc) }];
       const top = Math.max(1, bd.committedPoints, ...steps.map((p) => p.remaining));
       const first = steps[0].ts;
       const extent = Math.max(1, Math.max(now, steps[steps.length - 1].ts) - first);
@@ -5614,7 +5666,11 @@
         span({ class: "app-roadmap-progress-text" }, `${velocityFigure()} pts / day`),
         span(
           { "data-testid": "roadmap-forecast-chip", class: "app-chip app-roadmap-progress-chip" },
-          dated ? `P50 ${shortDay(fc.p50Ts)} · P80 ${shortDay(fc.p80Ts)}` : forecastRefusal(fc),
+          dated
+            ? `P50 ${shortDay(fc.p50Ts)} · P80 ${shortDay(fc.p80Ts)}`
+            : forecastShipped(fc)
+              ? shippedText(bd, fc)
+              : forecastRefusal(fc),
         ),
         // The schedule-health chip only against a DECLARED target.
         dated && typeof fc.scheduleHealth === "string" && typeof bd.target === "number"
@@ -5629,6 +5685,12 @@
         // The one-line phone band has no room for it: there it rides the
         // analytics pane the band's tap opens.
         isPhoneBand() ? null : VerifiedRunsChip(),
+        held.gate !== null && held.gate !== undefined
+          ? span(
+              { "data-testid": "roadmap-release-gate-chip", class: "app-chip app-roadmap-progress-chip" },
+              L.releaseGateChipText(held.gate),
+            )
+          : null,
         unpointed.length === 0
           ? null
           : span(
@@ -5685,11 +5747,17 @@
     // has no value and spans the gap. Columns: actual, ideal, P50, P80.
     const burndownData = (bd, fc, now) => {
       const sec = (ms) => ms / 1000;
-      const remaining = burndownRemaining(bd, fc);
       const actual = new Map();
-      for (const p of bd.points) actual.set(sec(p.ts), p.remaining);
-      const lastTs = bd.points.length > 0 ? bd.points[bd.points.length - 1].ts : undefined;
-      if (lastTs === undefined || lastTs < now) actual.set(sec(now), remaining);
+      const points = chartPoints(bd, fc);
+      for (const p of points) actual.set(sec(p.ts), p.remaining);
+      const last = points.length > 0 ? points[points.length - 1] : undefined;
+      // A shipped release's line ends at its ship date; an unshipped one's at now.
+      const shipped = forecastShipped(fc);
+      const end = shipped ? fc.deliveredAt * 1000 : now;
+      const remaining = shipped
+        ? (last?.remaining ?? bd.committedPoints)
+        : burndownRemaining(bd, fc);
+      if (last === undefined || last.ts < end) actual.set(sec(end), remaining);
       const ideal = new Map((bd.ideal ?? []).map((p) => [sec(p.ts), p.remaining]));
       const p50 = new Map();
       const p80 = new Map();
@@ -5818,7 +5886,8 @@
         font: `9px ${mono}`,
       };
       // Every step that moved the line, named by its CR and what moved it.
-      const steps = bd.points
+      const shipped = forecastShipped(fc);
+      const steps = chartPoints(bd, fc)
         .filter((p) => p.event !== "start" && p.delta !== 0)
         .map((p) => ({
           p,
@@ -5937,48 +6006,52 @@
                 ctx.stroke();
                 ctx.setLineDash([]);
               }
-              // Today, on the actual line.
-              const today = at(now, remaining);
-              ctx.fillStyle = cssToken("--ember");
-              ctx.beginPath();
-              ctx.arc(today.x * px, today.y * px, 3 * px, 0, 2 * Math.PI);
-              ctx.fill();
-              always("today", `\u2190 today \u00b7 ${fmtPoints(remaining)} pts`, cssToken("--ink"), (w) => [
-                { x: today.x + 5, y: today.y - 6 - h },
-                { x: today.x - 5 - w, y: today.y - 6 - h },
-              ]);
-              if (dated) {
-                const p50 = at(fc.p50Ts, 0);
-                const p80 = at(fc.p80Ts, 0);
-                always("p50", `P50 ${shortDay(fc.p50Ts)}`, cssToken("--pass"), (w) => [
-                  { x: p50.x - 3 - w, y: plot.b - 4 - h },
+              // A shipped release's line ends at its ship date: it draws no
+              // today marker and no forecast, only its target.
+              if (!shipped) {
+                // Today, on the actual line.
+                const today = at(now, remaining);
+                ctx.fillStyle = cssToken("--ember");
+                ctx.beginPath();
+                ctx.arc(today.x * px, today.y * px, 3 * px, 0, 2 * Math.PI);
+                ctx.fill();
+                always("today", `\u2190 today \u00b7 ${fmtPoints(remaining)} pts`, cssToken("--ink"), (w) => [
+                  { x: today.x + 5, y: today.y - 6 - h },
+                  { x: today.x - 5 - w, y: today.y - 6 - h },
                 ]);
-                always("p80", `P80 ${shortDay(fc.p80Ts)}`, cssToken("--heat"), (w) => [
-                  { x: p80.x + 3, y: plot.b - 4 - 2 * h },
-                ]);
-              } else {
-                // A refused forecast draws no traces: the plot states why, in
-                // the forecast card's own words, boxed where the traces would be.
-                const pad = 6;
-                const lineH = 13;
-                const text = forecastRefusalLong(fc, bd);
-                const lines = wrapWords(text, Math.max(40, Math.min(300, plot.r - plot.l - 2 * pad - 8)), measure);
-                const w = Math.max(...lines.map(measure)) + 2 * pad;
-                const boxH = lines.length * lineH + 2 * pad - (lineH - h);
-                const note = always(
-                  "refusal",
-                  text,
-                  cssToken("--ink-faint"),
-                  () => [
-                    { x: today.x + 12, y: today.y - boxH / 2 },
-                    { x: today.x - 12 - w, y: today.y - boxH / 2 },
-                  ],
-                  w,
-                  boxH,
-                );
-                note.lines = lines;
-                note.pad = pad;
-                note.lineH = lineH;
+                if (dated) {
+                  const p50 = at(fc.p50Ts, 0);
+                  const p80 = at(fc.p80Ts, 0);
+                  always("p50", `P50 ${shortDay(fc.p50Ts)}`, cssToken("--pass"), (w) => [
+                    { x: p50.x - 3 - w, y: plot.b - 4 - h },
+                  ]);
+                  always("p80", `P80 ${shortDay(fc.p80Ts)}`, cssToken("--heat"), (w) => [
+                    { x: p80.x + 3, y: plot.b - 4 - 2 * h },
+                  ]);
+                } else {
+                  // A refused forecast draws no traces: the plot states why, in
+                  // the forecast card's own words, boxed where the traces would be.
+                  const pad = 6;
+                  const lineH = 13;
+                  const text = forecastRefusalLong(fc, bd);
+                  const lines = wrapWords(text, Math.max(40, Math.min(300, plot.r - plot.l - 2 * pad - 8)), measure);
+                  const w = Math.max(...lines.map(measure)) + 2 * pad;
+                  const boxH = lines.length * lineH + 2 * pad - (lineH - h);
+                  const note = always(
+                    "refusal",
+                    text,
+                    cssToken("--ink-faint"),
+                    () => [
+                      { x: today.x + 12, y: today.y - boxH / 2 },
+                      { x: today.x - 12 - w, y: today.y - boxH / 2 },
+                    ],
+                    w,
+                    boxH,
+                  );
+                  note.lines = lines;
+                  note.pad = pad;
+                  note.lineH = lineH;
+                }
               }
               if (targetX !== null) {
                 const x = targetX / px;
@@ -6227,9 +6300,12 @@
       const actual =
         "Orange: points actually remaining; it drops when a CR merges, rises when scope is added, " +
         "and every step carries its event label.";
-      const band = forecastDated(fc)
-        ? ` From today, the band projects the remaining points forward by sampling the release's ${forecastDays(fc)} (P50 green, P80 amber).`
-        : "";
+      let band = "";
+      if (forecastDated(fc)) {
+        band = ` From today, the band projects the remaining points forward by sampling the release's ${forecastDays(fc)} (P50 green, P80 amber).`;
+      } else if (forecastShipped(fc)) {
+        band = ` The line ends where the release shipped: ${shippedText(bd, fc)}.`;
+      }
       return ideal + actual + band;
     };
 
@@ -6250,7 +6326,7 @@
                 ? [" → ", b({ class: `app-analytics-health ${fc.scheduleHealth}` }, fc.scheduleHealth)]
                 : "",
             )
-          : div({ class: "app-card-meta" }, forecastRefusalLong(fc, bd)),
+          : div({ class: "app-card-meta" }, forecastShipped(fc) ? shippedText(bd, fc) : forecastRefusalLong(fc, bd)),
         dated
           ? div(
               { class: "app-card-meta" },
@@ -6272,14 +6348,17 @@
       const fc = held.forecast;
       const host = div({ class: "app-burndown-canvas" });
       const dated = forecastDated(fc);
+      const shipped = forecastShipped(fc);
+      // A shipped release has no forecast band: its chart names how it shipped,
+      // in the same line the caption and the forecast card read.
       const chart = div(
         {
           "data-testid": "burndown-chart",
-          "data-burndown-forecast": dated ? "dated" : "refused",
+          "data-burndown-forecast": shipped ? "shipped" : dated ? "dated" : "refused",
           "data-burndown-band": "hidden",
           class: "app-burndown-chart",
           role: "img",
-          "aria-label": `${bd.release} SCRUM burndown: story points remaining, the ideal line, the actual line with each step's event, and the forecast band`,
+          "aria-label": `${bd.release} SCRUM burndown: story points remaining, the ideal line, the actual line with each step's event, ${shipped ? shippedText(bd, fc) : "and the forecast band"}`,
         },
         host,
       );
@@ -7704,7 +7783,9 @@
         const waves = release.waves.map((w) => w.wave).filter((w) => w !== "");
         if (waves.length > 0) parts.push(`${waves.length === 1 ? "wave" : "waves"} ${waves.join(", ")}`);
       }
-      const gated = (release.workflows ?? []).some((wf) => (wf.gateRuns ?? []).length > 0);
+      const gated = (release.workflows ?? []).some(
+        (wf) => (wf.gateRuns ?? []).length > 0 || (wf.releaseGate ?? []).length > 0,
+      );
       if (!gated && (release.state === "shipped" || release.state === "ship not recorded")) {
         parts.push("no gate recorded");
       }
@@ -7730,20 +7811,34 @@
     // not started.
     const HistoryReleaseWorkflow = (release) => {
       const workflows = release.workflows ?? [];
-      const started =
-        release.state === "shipped" ||
-        release.state === "ship not recorded" ||
-        workflows.some(
-          (wf) => (wf.gateRuns ?? []).length > 0 || (wf.verificationRuns ?? 0) > 0 || wf.packages !== undefined,
-        );
+      // "Nothing filed" is read from the workflows alone: no gate runs, no
+      // verification runs, no packages.
+      const filed = workflows.some(
+        (wf) =>
+          (wf.gateRuns ?? []).length > 0 ||
+          (wf.releaseGate ?? []).length > 0 ||
+          (wf.verificationRuns ?? 0) > 0 ||
+          wf.packages !== undefined,
+      );
+      const started = release.state === "shipped" || release.state === "ship not recorded" || filed;
+      // A release whose branch is cut but with nothing filed yet reads as
+      // started, on the day it started, in every state but shipped — never as
+      // not started.
+      const startedText = L.releaseStartedText(release.startedAt);
       return div(
         { "data-testid": "history-release-workflow", class: "app-history-workflow" },
-        started
+        !filed && release.state !== "shipped" && startedText !== ""
+          ? div(
+              { "data-testid": "history-workflow-started", class: "app-card-meta" },
+              `release workflow · ${startedText}`,
+            )
+          : started
           ? [
               div({ class: "app-card-meta" }, "release workflow"),
               ...workflows.map((wf) =>
                 div(
                   { class: "app-history-workflow-body" },
+                  (wf.releaseGate ?? []).length > 0 ? HistoryReleaseGate(wf.releaseGate) : null,
                   (wf.gateRuns ?? []).map(HistoryGateRun),
                   HistoryVerificationLine(wf),
                   wf.packages !== undefined ? HistoryPackages(wf.packages) : null,
@@ -7754,6 +7849,58 @@
               { "data-testid": "history-workflow-not-started", class: "app-card-meta" },
               "release workflow · not started — it runs after the last wave: gate · verification · ship",
             ),
+      );
+    };
+
+    // The release's gate, its runs newest first: the newest in full (its
+    // stages in order, then the base, the fixes and the findings that stopped
+    // it, each list capped), then each earlier run as one line.
+    const RELEASE_GATE_CAP = 5;
+    const HistoryReleaseGate = (runs) => {
+      const [newest, ...earlier] = runs;
+      const capped = (items, testid, moreTestid, render) => [
+        ...items.slice(0, RELEASE_GATE_CAP).map((item) => div({ "data-testid": testid, class: "app-card-meta" }, render(item))),
+        items.length > RELEASE_GATE_CAP
+          ? div({ "data-testid": moreTestid, class: "app-card-meta" }, `and ${items.length - RELEASE_GATE_CAP} more`)
+          : null,
+      ];
+      return div(
+        { "data-testid": "history-release-gate", "data-outcome": newest.outcome, class: "app-history-gate-run" },
+        div({ "data-testid": "history-release-gate-outcome" }, `🛡 release gate ${newest.outcome}`),
+        (newest.stages ?? []).map((s) =>
+          div(
+            {
+              "data-testid": "history-release-gate-stage",
+              "data-stage": s.stage,
+              "data-status": s.status,
+              class: "app-card-meta",
+            },
+            `${s.stage} · ${s.status}`,
+            typeof s.durationMs === "number" ? ` · ${fmtDuration(s.durationMs)}` : "",
+            typeof s.detail === "string" && s.detail !== "" ? ` · ${s.detail}` : "",
+          ),
+        ),
+        div(
+          { "data-testid": "history-release-gate-base", class: "app-card-meta" },
+          `base ${newest.base}`,
+          typeof newest.baseTag === "string" ? ` (${newest.baseTag})` : "",
+        ),
+        capped(newest.fixes ?? [], "history-release-gate-fix", "history-release-gate-fixes-more", (f) =>
+          `fix ${f.sha.slice(0, 7)} ${f.subject}`,
+        ),
+        capped(newest.stopped ?? [], "history-release-gate-finding", "history-release-gate-findings-more", (f) =>
+          `${f.step} · ${f.severity}${f.file !== "" ? ` · ${f.file}` : ""} · ${f.description}`,
+        ),
+        earlier.map((run) => {
+          const stage = run.outcome === "stopped" ? L.releaseGateStopStage(run) : undefined;
+          const day = typeof run.filedAt === "number" ? shortDay(run.filedAt) : "";
+          return div(
+            { "data-testid": "history-release-gate-earlier", "data-outcome": run.outcome, class: "app-card-meta" },
+            [`earlier run ${run.outcome}`, stage !== undefined ? `stopped at ${stage}` : null, day !== "" ? day : null]
+              .filter((part) => part !== null)
+              .join(" · "),
+          );
+        }),
       );
     };
 

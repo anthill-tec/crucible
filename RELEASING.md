@@ -31,6 +31,9 @@ scripts/release.sh set-version X.Y.Z     # housekeeping: align the committed pac
                                          # commit. NOT the version authority (see below)
 # write the release notes: CHANGELOG.md [Unreleased] -> [X.Y.Z] - YYYY-MM-DD, commit
 #   (draft it from any client: release-notes --release X.Y.Z --format markdown)
+scripts/release.sh gate X.Y.Z --agent <id>   # release/* only: no-mistakes against the last
+                                         # release, the release checks, the full
+                                         # pre-merge-gate --release; re-run it to resume
 scripts/release.sh finish     X.Y.Z \
     --agent <id>                         # or set $CRUCIBLE_AGENT; preflight guards
                                          # -> git flow finish -> tag X.Y.Z (bare, no `v`)
@@ -127,6 +130,20 @@ therefore load-bearing.
 in **both** wrong states — unset, and set to any non-empty prefix — naming the fix above
 in its error message. It distinguishes the two via `git config --get`'s exit status (1 =
 key absent, 0 = key present even when the value is empty).
+
+### Per clone: the release gate's check
+
+The release gate's `release-checks` stage runs the command the root `crucible.toml`
+declares under `[release]`:
+
+```toml
+[release]
+check = "scripts/release.sh check {release}"
+```
+
+`crucible.toml` is not version-controlled, so, like the tag prefix, every clone that will
+gate a release must carry this entry. With none declared, the stage passes on the
+CHANGELOG alone, and the release checks `finish` makes are not run by the gate.
 
 ### PyPI and TestPyPI: pending Trusted Publishers
 
@@ -298,11 +315,19 @@ tagged commit the version is exactly `X.Y.Z`.
 
 ## Cutting a release
 
-Start the branch the usual git-flow way from `develop` (the integration branch):
+Start the branch from `develop` (the integration branch) with the driver:
 
 ```bash
-git flow release start X.Y.Z      # or: git flow hotfix start X.Y.Z
+scripts/release.sh start X.Y.Z --agent <agentId>   # or set $CRUCIBLE_AGENT
 ```
+
+It runs `git flow release start X.Y.Z`, then records the release's start in Crucible through
+the repo's client (`release-start --label X.Y.Z --commit <the new branch's HEAD>`), so the board
+shows the release as started from the moment its branch is cut, before any run is filed
+under it. The release must already be proposed (`release-propose`). If git flow fails, nothing
+is recorded. If the board refuses the record, the branch stays, the driver prints the refusal
+and exits non-zero, and the recovery command it prints records the start once the cause is
+fixed. A hotfix is still started the plain git-flow way (`git flow hotfix start X.Y.Z`).
 
 Then, on that branch:
 
@@ -357,14 +382,37 @@ The notes have one source and three readers:
 | PyPI | `[project.urls]` `Changelog` (this file) and `Release Notes` (the GitHub Releases page), the well-known labels of PEP 753, shown in the project sidebar. |
 | npm | `CHANGELOG.md` is in `package.json`'s `files`, so it ships inside the tarball. npm 7 and later no longer include it on their own. |
 
-**4. Finish.**
+**4. Gate the release.** On `release/X.Y.Z`, once the notes are committed:
+
+```bash
+scripts/release.sh gate X.Y.Z --agent <id>   # or set $CRUCIBLE_AGENT
+```
+
+It runs `release-gate --release X.Y.Z` through the repo's bun client, prints its answer and
+exits with its code. The gate runs three stages, in order:
+
+1. **no-mistakes**, against the last release (the git-flow production branch, `master`).
+   It fixes the findings on documentation (`*.md`, `docs/**`, `CHANGELOG*`) and brings
+   those fix commits onto the local release branch. Nothing is pushed.
+2. **The release checks:** the dated `CHANGELOG.md` section at `HEAD`, then the root
+   `crucible.toml`'s `[release] check` (`scripts/release.sh check X.Y.Z`, see
+   [Per clone](#per-clone-the-release-gates-check)).
+3. **Verification:** one full `pre-merge-gate --release X.Y.Z`, never scoped.
+
+A finding on any other file, a failed check or a red suite stops it (`ok: false`, exit 1).
+A stopping finding is the user's to rule on; once its fix lands, run `gate` again. It
+resumes: it reattaches a run still active on the branch, or recovers a finished run's fix
+commits before it starts a new one. A hotfix runs no release gate: `gate` is refused on
+`hotfix/*`. The RUNBOOK's "Gating the release branch" describes the gate in full.
+
+**5. Finish.**
 
 ```bash
 scripts/release.sh finish X.Y.Z --agent <id>   # or set $CRUCIBLE_AGENT
 ```
 
 Its preflight guards run in this order, and any one of them aborts before any merge happens.
-The identity and notes guards refuse before anything is written. Then `finish` aligns
+The identity, notes and release-gate guards refuse before anything is written. Then `finish` aligns
 `package.json` to `X.Y.Z` and commits it — a real commit, even under `--dry-run`, because it
 has to land on the merge — and checks the result, followed by the tag-prefix check:
 
@@ -372,8 +420,11 @@ has to land on the merge — and checks the result, followed by the tag-prefix c
 |-------|---------|--------|
 | Ceremony identity | neither `--agent <id>` nor `$CRUCIBLE_AGENT` names the release's Crucible identity | pass `--agent <id>` (or set `$CRUCIBLE_AGENT`) |
 | Release notes | `CHANGELOG.md` at `HEAD` has no non-empty, dated section for `X.Y.Z` | write the `## [X.Y.Z] - YYYY-MM-DD` section of `CHANGELOG.md` on the release branch and commit it (step 3) |
+| Release gate (`release/*` only) | the newest release gate run for `X.Y.Z`, read through the repo client's `release-gate --release X.Y.Z --status`, did not pass, or passed on a commit other than `HEAD`; or the board cannot be read (the guard fails closed) | `scripts/release.sh gate X.Y.Z` (step 4) |
 | Manifest alignment + check | `package.json` still is not `X.Y.Z` after the alignment: it has no `version` key to rewrite | add a `"version"` key to `package.json` and re-run `finish` |
 | Tag prefix | `gitflow.prefix.versiontag` is unset, or set to a non-empty prefix | `git config gitflow.prefix.versiontag ""` |
+
+A hotfix finish has no release-gate guard: `release-gate` runs only on release branches.
 
 The manifest check is now a *consistency* check, not a correctness one: even if it were
 bypassed, `publish-npm` would still publish at the tag's version.
@@ -385,7 +436,7 @@ Only then does it run `git flow <release\|hotfix> finish -m "Release X.Y.Z" X.Y.
 Add `--dry-run` to any subcommand to see what it would do, or `--verbose` for the
 underlying commands.
 
-**5. Approve the release in CI.** The push to `master` drives:
+**6. Approve the release in CI.** The push to `master` drives:
 
 1. `create-release` — runs only on `github.event_name == 'push' && github.ref == 'refs/heads/master'`, and `needs:` `build` plus the three suite jobs (`test-bun`, `test-python`, `test-e2e`), the same list every publishing job carries, so a red suite skips it and nothing below fires. It looks for a `[0-9]+.[0-9]+.[0-9]+` tag at `HEAD` and creates the GitHub Release for it (idempotent — a re-run on an existing Release is a no-op). Using `RELEASE_PAT` here is what makes the next step happen at all.
 2. `release: published` fires, triggering the two publish jobs.

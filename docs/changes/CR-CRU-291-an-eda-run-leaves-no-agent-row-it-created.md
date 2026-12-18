@@ -81,7 +81,7 @@ rust's `smoke-test` enters the bracket; its `docker-e2e-gate` (`_smoke_test`) do
 
 ### §S3 — the census
 
-- The ownership census (`tests/client/integration/test_every_run_names_the_board_events_it_filed.py`) drops
+- The ownership census (`tests/client/fleet/integration/test_every_run_names_the_board_events_it_filed.py`) drops
   `NO_GATED_IDENTITY` and its rust comment. eda's `test` joins the created-identity case.
 
 ## Acceptance criteria

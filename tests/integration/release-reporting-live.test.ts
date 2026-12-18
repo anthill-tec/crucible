@@ -48,7 +48,8 @@
 //     lands. It passes only when identity AND dedup are both real.
 import { afterEach, describe, expect, test } from "bun:test";
 import { CLIENT_SOURCE_DIR } from "../helpers/test-install.ts";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkRealClientsPassingTheGate } from "../helpers/passed-release-gate-client.ts";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer, type ServerHandle } from "../../src/server.ts";
@@ -147,11 +148,11 @@ interface EventsResponse {
 const GIT_STUB = `#!/bin/sh
 printf 'git %s\\n' "$*" >> "$RSH_LOG"
 case "$*" in
-  # \`show HEAD:CHANGELOG.md\` — the release notes as committed at HEAD, which
-  # \`finish\` reads before it writes anything. The world's CHANGELOG.md models
-  # HEAD's copy (this stub's tree is always clean).
-  *show*HEAD:CHANGELOG.md*)
-    cat "$RSH_ROOT/CHANGELOG.md"; exit $? ;;
+  # \`show HEAD:<path>\` — a file as committed at HEAD, which \`finish\` reads.
+  # The world's files model HEAD's copy (this stub's tree is always clean); a
+  # path the world lacks is absent at HEAD, which git refuses with exit 128.
+  "show HEAD:"*)
+    cat "$RSH_ROOT/\${2#HEAD:}" 2>/dev/null || exit 128; exit 0 ;;
 esac
 case "$1" in
   rev-parse)
@@ -276,7 +277,9 @@ describe("the release ceremony reports through the REAL client to a LIVE server 
       `# Changelog\n\n## [${VERSION}] - 2026-10-21\n\n### Fixed\n\n- The release this world finishes.\n`,
     );
     writeFileSync(join(root, ".env"), `CRUCIBLE_PROJECT_KEY=${projectKey}\n`);
-    symlinkSync(CLIENT_SOURCE_DIR, join(root, "clients"));
+    // The real clients, but the release gate's status read answers a run that
+    // passed on HEAD, so finish reaches the report these tests are about.
+    linkRealClientsPassingTheGate(CLIENT_SOURCE_DIR, join(root, "clients"));
     writeFileSync(join(bin, "git"), GIT_STUB);
     chmodSync(join(bin, "git"), 0o755);
     // A curl recorder that refuses the network: the ceremony must report

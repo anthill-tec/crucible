@@ -1,6 +1,7 @@
 // CR-CRU-118 §S3 — the bulk queue route announces that it is DEPRECATED.
-// C2 RED (cycle 416). The ROUTE half; the fleet half is
-// tests/client/integration/test_queue_file_deprecation_fleet.py.
+// C2 RED (cycle 416). The ROUTE half; the fleet half
+// (tests/client/fleet/integration/test_queue_file_deprecation_fleet.py) was
+// deleted with the `queue-file` verb by CR-CRU-321.
 //
 // ── WHAT THIS FILE IS ABOUT ────────────────────────────────────────────────
 //
@@ -138,8 +139,10 @@ function toInput(row: Row): QueueEntryInput {
   };
 }
 
-/** What `parse_queue_table` actually posts: `{cr, title, wave, dependsOn}` and
- *  NOTHING else — no release, no seq. This shape IS the bootstrap. */
+/** What the retired `queue-file` verb's `parse_queue_table` posted (both
+ *  deleted by CR-CRU-321; the route still accepts the shape):
+ *  `{cr, title, wave, dependsOn}` and NOTHING else — no release, no seq.
+ *  This shape IS the bootstrap. */
 function bootstrapTable(rows: Row[]): Array<Record<string, unknown>> {
   return rows.map((row) => ({ cr: row.cr, title: row.title, wave: row.wave, dependsOn: [] }));
 }

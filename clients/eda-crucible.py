@@ -2929,6 +2929,23 @@ def cmd_regression(args):
                           gate=gate)
 
 
+def _gate_scope_inputs(args):
+    """What this client's gate scopes by, handed both to `pre-merge-gate`
+    and to `scope`, so the two answer from one place."""
+    return {"surface": _TIER_DECLARATION_SURFACE, "stack": _STACK,
+            "project_dir": lambda: _resolve_project_dir(args.project_dir)}
+
+
+def cmd_scope(args):
+    """What `pre-merge-gate --scope` would select for the current change,
+    with nothing run and nothing filed. Delegates to the shared
+    implementation."""
+    return _axi().answer_gate_scope(
+        args, project_key_fn=lambda a: _project_key(
+            _resolve_project_dir(getattr(a, "project_dir", None))),
+        **_gate_scope_inputs(args))
+
+
 def cmd_pre_merge_gate(args):
     """ORCHESTRATOR pre-merge gate, its outcome recorded as the gate's
     milestone. After the shared refusal of a scoped gate that cannot run as
@@ -2951,9 +2968,9 @@ def cmd_pre_merge_gate(args):
     with no interpreter needed when it runs no check; one left with no
     stage and no entry is refused, recording nothing."""
     _axi().refuse_unrunnable_scoped_gate(
-        args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
+        args, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
-        project_dir=lambda: _resolve_project_dir(args.project_dir))
+        **_gate_scope_inputs(args))
     verb = "pre-merge-gate"
     agent = _agent_id(args)
     project_dir = _resolve_project_dir(args.project_dir)
@@ -2983,6 +3000,7 @@ def cmd_pre_merge_gate(args):
         _refuse_unattributed(args, project_dir, agent)
     for stage in stages:
         run_stage = _check_stage if stage == _CHECK_STAGE else _drc_stage
+        _axi().gate_log_stage(stage)
         warnings, stopped = run_stage(verb, args, project_dir, agent,
                                       check_warnings)
         if stopped is not None:
@@ -3769,6 +3787,25 @@ def cmd_cr_depends(args):
     return _axi().cmd_cr_depends(args, _resolve_project_dir(args.project_dir), _ops())
 
 
+def cmd_release_remove(args):
+    """List one label's release records, or remove a stray one behind the
+    run-deletion gate. Delegates to the shared implementation."""
+    return _axi().cmd_release_remove(args, _resolve_project_dir(args.project_dir), _ops())
+
+
+def cmd_release_start(args):
+    """Record that a proposed release has started: its branch was cut.
+    Delegates to the shared implementation."""
+    return _axi().cmd_release_start(args, _resolve_project_dir(args.project_dir), _ops())
+
+
+def cmd_release_gate(args):
+    """Review the whole release with no-mistakes, measured from the
+    production branch. Delegates to the shared implementation."""
+    return _axi().cmd_release_gate(args, _resolve_project_dir(args.project_dir), _ops(),
+                                    client_main=main)
+
+
 def cmd_cr_supersede(args):
     """Record that a CR's work moves to a successor. Delegates to the shared implementation."""
     return _axi().cmd_cr_supersede(args, _resolve_project_dir(args.project_dir), _ops())
@@ -3783,11 +3820,6 @@ def cmd_next(args):
     """Ask the declared roadmap what is actionable now (NEXT | HOLD |
     DRAINED). Read-only. Delegates to the shared implementation."""
     return _axi().cmd_next(args, _resolve_project_dir(args.project_dir), _ops())
-
-
-def cmd_queue_file(args):
-    """Register the project's CR queue. Delegates to the shared implementation."""
-    return _axi().cmd_queue_file(args, _resolve_project_dir(args.project_dir), _ops())
 
 
 _DASHBOARD_PURPOSE_LINE = (
@@ -3869,8 +3901,10 @@ def _add_run_args(p):
                    help="Registered agent id to file the run under — REQUIRED, "
                         "enforced at RUNTIME.")
     p.add_argument("--log",
-                   help="Write the run's stderr to this file in addition to "
-                        "streaming it.")
+                   help="Write the run's output, as it streams, to this file "
+                        "as well. A pre-merge-gate's log holds every stage "
+                        "it runs, in order, each headed by a line naming "
+                        "it.")
     p.add_argument("--reports", help=_axi().REPORTS_HELP)
 
 
@@ -4055,6 +4089,7 @@ def _add_gate_verbs(sub):
     _add_project_dir_arg(g)
     _axi().add_hermetic_arg(g)
     g.set_defaults(func=cmd_pre_merge_gate)
+    _axi().add_scope_verb(sub, cmd_scope, add_args=(_add_project_dir_arg,))
 
 
 
@@ -4109,16 +4144,17 @@ def _add_gate_proxy_verbs(sub):
                          "back to you.")
     ms.add_argument("--label", help="Human-readable milestone label.")
     ms.add_argument("--cr", help="CR id (rides context.cr).")
-    ms.add_argument("--commit", help="Optional commit sha.")
+    ms.add_argument("--commit", help=_axi().MILESTONE_COMMIT_HELP)
     ms.add_argument("--released-at", dest="released_at", type=int,
                     help="Release SHIP date: the tag's own commit date in epoch "
                          "SECONDS (`git log -1 --format=%%ct <tag>`), which is "
                          "when the release shipped rather than when it was "
                          "recorded.")
     ms.add_argument("--crs",
-                    help="Comma-separated CR ids the release shipped (the merges "
-                         "in its tag range). Only the ids the project's "
-                         "registered queue holds are recorded.")
+                    help="Optional cross-check: comma-separated CR ids the "
+                         "ceremony found in the tag range. The board derives "
+                         "the release's CRs itself and never stores this list; "
+                         "a difference is answered with a crs-differ warning.")
     ms.add_argument("--packages",
                     help="Comma-separated `registry:name:version` entries the "
                          "release DELIVERED, e.g. `pypi:crucible-axi:0.4.0,"
@@ -4130,10 +4166,14 @@ def _add_gate_proxy_verbs(sub):
                          "REFUSED.")
     ms.add_argument("--repair-provenance", dest="repair_provenance",
                     action="store_true",
-                    help="RE-DERIVE an already-recorded release's provenance "
-                         "from this post's --released-at/--crs instead of "
-                         "replaying it. Opt-in and non-default; the release's "
-                         "version, commit and row are never touched.")
+                    help="RE-DERIVE a recorded release's provenance from this "
+                         "post's --released-at/--packages instead of replaying it. "
+                         "Opt-in and non-default. The repair names the release "
+                         "it corrects by --commit <sha>, and changes only that "
+                         "record's provenance: its version, commit and row are "
+                         "kept. A repair matching no recorded release (no "
+                         "--commit, or one the label does not hold) is refused "
+                         "with nothing written.")
     ms.add_argument("--agent", help="Agent id — REQUIRED: the identity is declared or "
                          "the verb fails; there is no fallback.")
     _add_project_dir_arg(ms)
@@ -4267,13 +4307,22 @@ def _add_plan_verbs(sub):
     _axi().add_cr_depends_verb(
         sub, cmd_cr_depends,
         add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
+    # The stray-release-record removal verb, built by its module's shared
+    # registrar.
+    _axi().add_release_remove_verb(
+        sub, cmd_release_remove,
+        add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
+    _axi().add_release_start_verb(
+        sub, cmd_release_start,
+        add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
+    _axi().add_release_gate_verb(
+        sub, cmd_release_gate,
+        add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
     _axi().add_next_verb(sub, cmd_next, add_args=(_add_project_dir_arg,))
     _axi().add_run_read_verbs(sub, {"runs": cmd_runs, "run": cmd_run},
                               add_args=(_add_project_dir_arg,))
     _axi().add_release_notes_verb(sub, {"release-notes": cmd_release_notes},
                                   add_args=(_add_project_dir_arg,))
-    _axi().add_queue_file_verb(sub, cmd_queue_file, add_args=(_add_project_dir_arg,))
-
 
 def main():
     p = _axi().UsageParser(prog="eda-crucible", description=_CLI_DESCRIPTION)

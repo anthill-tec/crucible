@@ -65,6 +65,7 @@ import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
 import type { QueueEntryInput } from "../../src/store.ts";
 import { bootInProcess, send } from "../helpers/run-stream-harness.ts";
+import { storeLegacyList } from "../helpers/legacy-release-list.ts";
 
 // ── wire shapes this suite PINS ────────────────────────────────────────────
 
@@ -300,36 +301,59 @@ describe("CR-CRU-118 §S3a — historical membership is a derivation, not a plan
     handle!.store.replaceQueue(key, rows.map(toInput));
   }
 
-  /** Record a SHIPPED release, naming the rows in its own `crs` set — which is
-   *  what makes them read COMPLETED_UNTRACKED and what the door derives from. */
-  async function ship(key: string, label: string, crs: string[], commit?: string): Promise<void> {
+  /** The date every fixture release ships on: it makes the post a SHIP, which
+   *  delivers the label's live proposal rather than recording a second row.
+   *  Nothing in this suite is ABOUT that date. */
+  const FIXTURE_SHIPPED_AT = 1_780_000_000;
+
+  /** The `crs` the board lists for the recorded release `label`, read off
+   *  `GET …/releases`. */
+  async function listedCrs(key: string, label: string): Promise<string[]> {
+    const res = await get(`/api/v2/projects/${key}/releases`);
+    expect(res.status).toBe(200);
+    const record = (res.body.releases ?? []).find((release) => release.version === label);
+    expect(record, `no recorded release ${label}`).toBeDefined();
+    return record!.crs ?? [];
+  }
+
+  /** Record a SHIPPED release whose own stored `crs` set names the rows —
+   *  which is what makes them read COMPLETED_UNTRACKED and what the door
+   *  derives from. No post stores a list, so the list is the one a pre-board
+   *  backfill left on the record. Answers the record's id. */
+  async function ship(key: string, label: string, crs: string[], commit?: string): Promise<string> {
     await propose(key, label);
     const shipped = await post("/api/v2/milestones", {
       projectKey: key,
       agentId: ORCH,
       type: "release",
       label,
-      crs,
+      releasedAt: FIXTURE_SHIPPED_AT,
       ...(commit !== undefined ? { commit } : {}),
     });
     expect([200, 201]).toContain(shipped.status);
+    const id = String(shipped.body.event);
+    storeLegacyList(handle!.store, id, crs);
+    return id;
   }
 
   /**
-   * NARROW a recorded release's own `crs` — the ONE correction path through a
-   * release's immutability (CR-CRU-081 §S3 `repairProvenance`, asked for
-   * explicitly). The held record keeps its identity and only the provenance it
-   * re-derived is written over, so this is settled history genuinely changing
-   * its mind about what it shipped. What it dropped travels back on `shrink`
-   * (CR-CRU-086 §S3), which is what proves the narrowing HAPPENED rather than
+   * NARROW a recorded release's own stored `crs` to `crs`: settled history
+   * genuinely changing its mind about what it shipped. The repair
+   * (`repairProvenance`, asked for explicitly) is the correction path through a
+   * release's immutability, and it writes no `crs`: it is driven first and
+   * leaves the listed set as it was. The narrower list is then written on the
+   * stored payload, the way a legacy record holds one. Answers the CRs the
+   * board's list dropped, which proves the narrowing HAPPENED rather than
    * replaying as a no-op.
    */
   async function narrowRelease(
     key: string,
     label: string,
     commit: string,
+    recordId: string,
     crs: string[],
   ): Promise<string[]> {
+    const before = await listedCrs(key, label);
     const repaired = await post("/api/v2/milestones", {
       projectKey: key,
       agentId: ORCH,
@@ -340,8 +364,14 @@ describe("CR-CRU-118 §S3a — historical membership is a derivation, not a plan
       repairProvenance: true,
     });
     expect([200, 201]).toContain(repaired.status);
-    const shrink = repaired.body.shrink as { removed?: string[] } | undefined;
-    return shrink?.removed ?? [];
+    expect(repaired.body.shrink).toBeUndefined();
+    expect(
+      await listedCrs(key, label),
+      "a repair carrying a narrower crs must leave the release's listed crs as they were",
+    ).toEqual(before);
+    storeLegacyList(handle!.store, recordId, crs);
+    const after = await listedCrs(key, label);
+    return before.filter((cr) => !after.includes(cr));
   }
 
   /** `cr-plan`, at the shape the five clients post it: the backfill re-states
@@ -573,7 +603,7 @@ describe("CR-CRU-118 §S3a — historical membership is a derivation, not a plan
       const table = [...history, ...ACTIVE];
       // Recorded WITH a commit: a release is identified by (type, label,
       // commit), and the correction path this test drives matches on that.
-      await ship(key, SHIPPED, history.map((row) => row.cr), SHIPPED_COMMIT);
+      const shippedId = await ship(key, SHIPPED, history.map((row) => row.cr), SHIPPED_COMMIT);
       await propose(key, IN_FLIGHT);
 
       // ── WIDE: the record names every landed row ─────────────────────────
@@ -608,11 +638,12 @@ describe("CR-CRU-118 §S3a — historical membership is a derivation, not a plan
         key,
         SHIPPED,
         SHIPPED_COMMIT,
+        shippedId,
         history.slice(1).map((row) => row.cr),
       );
       expect(
         removed,
-        "the repair must actually SHRINK the record — a replay that changed nothing would " +
+        "the narrowing must actually SHRINK the record — a write that changed nothing would " +
           "leave this test asserting the wide answer twice",
       ).toEqual([dropped.cr]);
 

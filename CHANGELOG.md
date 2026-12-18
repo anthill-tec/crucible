@@ -8,6 +8,285 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Each re
 also the body of its [GitHub Release](https://github.com/anthill-tec/crucible/releases).
 Releases before 0.3.0 are described only on GitHub Releases.
 
+## [Unreleased]
+
+## [1.0.0] - 2026-12-18
+
+### Upgrading
+
+- **Re-run the install after upgrading.** Upgrade as the README's
+  [Upgrade](https://github.com/anthill-tec/crucible/blob/master/README.md#upgrade) section shows. Only the install
+  lays down the clients' new verbs (`scope`, `release-start`, `release-gate`, `release-remove`) and the declaration
+  schema at version 14.
+- **The board's store stays at schema version 26.** No migration runs, and a 0.5.0 store opens as it is.
+- **`queue-file` is gone.** Declare the queue on the board with `cr-plan`, `cr-depends` and `wave-sequence`. Model B
+  orchestrators that still call `queue-file` must switch.
+- **`cr-close` accepts a CR's passing scoped gate** (`pre-merge-gate --scope`). A full gate is no longer required for
+  every CR; the full gate belongs to the release (`release-gate`) and CI.
+
+### Added
+
+- **A shipped CR's lost landing can be recorded from its merge** (CR-CRU-309).
+  - `milestone --type cr-merged --cr <id> --label <id> --commit <merge>`, on every client, resolves the commit in
+    git to its full sha and posts it with `mergedAt`, the merge's committer date in epoch seconds. A commit git
+    cannot resolve is refused and nothing is posted; a board refusal is relayed with its error and help.
+  - The board stores a `cr-merged` milestone carrying `mergedAt`, read back on the milestones read at its merge date,
+    and `landings` shows it beside the closed plans, marked `recovered`. It refuses it (409, nothing stored) for a
+    CR whose landing it already holds, as a closed plan with a merge or a `cr-merged` record, and for a CR no stored
+    release names; a closed CR's missing marker, posted from its plan's own merge commit as `cr-close`'s help names,
+    is stored. A malformed `mergedAt` or a missing `label` is refused 400. The marker `cr-close` posts is unchanged.
+
+- **A release gate reviews the whole release against the last one** (CR-CRU-310).
+  - `release-gate --release X.Y.Z --agent <id>`, on every client, runs no-mistakes on the release branch against
+    the git-flow production branch, with push, PR and CI always skipped. It is refused before anything runs off the
+    release branch, when origin's production tip lacks the newest release tag, and without a usable no-mistakes
+    (1.106.1 or newer) or its remote.
+  - It drives the run to its end and never aborts it. Findings on documentation (`*.md`, `docs/**`, `CHANGELOG*`)
+    are fixed; others are ignored, then approved, and each is recorded once in `stopped` with its step.
+  - After the run, `axi sync --recover` brings the fix commits onto the local release branch, listed in `fixes`.
+    Nothing is pushed.
+  - Run again, it resumes: an active run is reattached, and a finished run's preserved commits are recovered before
+    a new run starts.
+  - The envelope carries `release`, `branch`, `base`, `baseTag`, `run`, `outcome`, `steps`, `fixes` and `stopped`.
+    It is `ok: true` and exit 0 only when nothing stopped and the outcome is `passed`; otherwise `ok: false`, exit
+    1, with a help saying that a stopping finding the user rules on becomes a release-fix CR, and to re-run
+    `release-gate` once it lands.
+
+- **The release gate runs the release's own checks, then its full gate** (CR-CRU-311).
+  - **When they run.** Once no-mistakes passes and its fixes are home, `release-gate` runs two more stages.
+  - **Stage 7, `release-checks`.**
+    - It first requires a dated `## [X.Y.Z] - YYYY-MM-DD` section, with notes, in `CHANGELOG.md` as committed.
+    - It then runs the project's declared `[release] check` from `crucible.toml`, with `{release}` replaced by the
+      label and no shell. A non-zero exit stops the gate, showing the command's output.
+    - A project that declares no check passes on the CHANGELOG alone, and the gate says so.
+  - **Stage 8, `verification`.**
+    - It runs one full `pre-merge-gate --release X.Y.Z` through the same client, never scoped. Every suite is filed
+      under the release.
+    - No separate `regression --release` runs.
+  - **The envelope.** Each stage that ran is listed in `steps` after no-mistakes' steps, as `{step, status,
+    detail}`. A stop names its stage and what failed. `ok: true` now means every stage passed.
+  - **`scripts/release.sh check X.Y.Z`** checks, in one place:
+    - the dated release notes;
+    - `package.json` as committed stating X.Y.Z. Otherwise it names `scripts/release.sh set-version X.Y.Z`; a committed
+      `package.json` that is empty, not JSON, or has no version is refused by name;
+    - an empty `gitflow.prefix.versiontag`;
+    - every `crucible-axi` command in the `<!-- install-guide:… -->` sections of the README as committed, parsed by the
+      CLI's own parser and never run.
+
+    It runs only on a release or hotfix branch and writes nothing. `finish` makes the same checks after aligning
+    `package.json`. Crucible's own `crucible.toml` declares it as the release check.
+
+- **Crucible's release driver runs the release gate, and `finish` needs it passed** (CR-CRU-313).
+  - `scripts/release.sh gate X.Y.Z --agent <id>` runs `release-gate` on the release branch through the bun client.
+  - `release-gate --release X.Y.Z --status`, on every client, reads the last gate run's outcome from the board and
+    runs nothing. Each gate record now carries the commit it was filed on (`head`).
+  - `scripts/release.sh finish` on a release branch is refused, before it writes anything, unless the last release
+    gate passed on the branch's `HEAD`; a board it cannot read refuses too. A hotfix finish has no gate guard.
+  - RELEASING.md and the RUNBOOK describe the gate in the release sequence.
+
+- **The board records a release gate and shows its stages** (CR-CRU-312).
+  - **The record.** A new reserved milestone type, `release-gate`, posted to `POST /api/v2/milestones` with the
+    release's `label` and a `releaseGate` object: `gateRun`, `base`, `baseTag`, `noMistakesRun`, `outcome`
+    (`running`, `passed` or `stopped`), `stages` (the eight stages reached, in order, each with its status and
+    duration; push, PR and CI are never listed), `fixes` and `stopped`. It is validated whole: an ill-formed record is
+    refused with 400 and a help naming the shape, and a label the board holds no release for with 404. Nothing is
+    stored in either case. A project can no longer declare `release-gate` as its own milestone type.
+  - **The client files it as it goes.** `release-gate`, on every client, posts a full snapshot after each
+    no-mistakes answer, after `release-checks`, as `verification` starts and at the end, all under one `gateRun` per
+    invocation. It keeps no-mistakes' step durations and times stages 7 and 8 itself. A filing the board refuses, or
+    cannot be reached for, is a `release-gate-not-filed` warning in the envelope; the gate's outcome never changes.
+  - **The History.** A release's workflow shows its release gate: the newest run in full (its stages with status
+    and duration, the base, then up to 5 fixes and 5 stopping findings, each with "and N more"), then each earlier
+    run as one line (its outcome, the stage that stopped it, and its day). A release with a release-gate record
+    counts as filed, and never reads "no gate recorded".
+  - **The roadmap.** The focused release shows a one-line chip of its newest run: `gate: passed`,
+    `gate: stopped at <stage>` or `gate: <stage> running`. It reads only that release's records, through a new
+    `label` filter on `GET /api/v2/projects/<key>/milestones` (`?type=release-gate&label=X.Y.Z`); an empty `label`
+    narrows nothing.
+
+- **A client says what a change would select, without running it** (CR-CRU-303). Seeing a scoped gate's
+  `scopeSelection` used to cost a gate run.
+  - `scope [--project-dir DIR]`, on every client, answers what `pre-merge-gate --scope`
+    would select for the current change. It runs no test, lint, check or unit-check, files nothing and sends the
+    board no request, so it needs no `--agent` and no cycle.
+  - It takes the flags its client's gate uses to locate the project: maven's `scope` also takes `--maven-dir`, and
+    bun's takes `--package-dir`, so each reads the same declared suites the gate reads with the same flag.
+  - Its envelope (verb `scope`, `ok: true`, exit 0) carries the gate's own `scopeSelection`, built by the same
+    selection path from the same table and change. Its `help` names `pre-merge-gate --scope`.
+  - It is refused with the gate's own `error` and `help` wherever a `--scope` gate is refused before it runs: no
+    `[gate.scope]` table, an invalid one, a map naming a suite the project cannot run, or an unreadable graph.
+  - On the go, rust and maven clients it reads the gate's own dependency graph and states the gate's `units` (and
+    maven's `upstream`). Go and rust decide `ranWhole` by the gate's own listing (`go list`/`go test -list`, `cargo
+    nextest list`), factored into one function the gate and `scope` share, so they may compile to list tests. Maven
+    learns that a narrowed suite runs whole only by running it, so its `scope` states no `ranWhole` and instead warns
+    once per narrowed suite, `{code: "ran-whole-undecided", detail}`, the detail naming the suite.
+
+- **A stray release record can be removed through the client** (CR-CRU-316). A label could gain a record it should
+  never have had, such as a second `1.0.0`, and the only way to remove it was a raw `DELETE /api/v2/events/<id>`,
+  which never checked that the event was a release.
+  - `DELETE /api/v2/projects/<key>/releases/<id>` removes one release record (a delivered release or a proposal) of
+    the project. It is gated exactly as run deletion is: the project's `allowRunDeletion` (403) and the body's
+    `userApproved: true` (409). Any other id is refused with 404 and nothing is removed. The answer names the
+    `removed` record.
+  - `GET …/releases`: each record carries `id`, its event id.
+  - `release-remove --label <version> [--id <id>] [--user-approved]`, on every client. Without `--id` it lists the
+    label's records and removes nothing. An `--id` that is not one of them is refused before anything is sent.
+
+- **A release is recorded as started once its branch is cut** (CR-CRU-305). Nothing recorded that a release had
+  begun, so a cut release read "not started" until its first run was filed under it.
+  - `POST /api/v2/projects/<key>/release-proposals/<label>/start`, body `{agentId, commit}`, writes the start on the
+    release's own proposal record: `startedAt` (epoch seconds, set by the board) and `startCommit`, never `commit`,
+    so a started release stays a proposal. The first start answers `changed: true` with `release: {label,
+    startedAt, startCommit}`; a repeat answers `changed: false` with the start already held. A shipped label is
+    refused with 409 (checked first), an unproposed one with 404 and a `release-propose` help; nothing is stored on
+    a refusal or a repeat. A re-proposal carries the start onto its new record, and the ship keeps it.
+  - `GET …/release-proposals` and `GET …/history` carry `startedAt` and `startCommit` on a started release; both
+    are absent on one never started.
+  - `release-start --label <X> [--commit <sha>]`, on every client. `--commit` defaults to the project's HEAD. A
+    refusal is relayed `ok: false` with the board's `error` and `help`, exit 1.
+  - `scripts/release.sh start X.Y.Z` runs `git flow release start X.Y.Z`, then records the start at the new branch's
+    HEAD. A git flow failure records nothing; a refused record leaves the branch and exits non-zero. RELEASING.md's
+    "Cutting a release" uses it, and the RUNBOOK's "Starting a release" documents the verb, the route and the reads.
+  - **History:** a started release with nothing filed under it reads `release workflow · started <MM-DD>`, never
+    "not started". A row with runs filed reads as before.
+  - **The roadmap:** a started proposal's gate carries `data-started="<YYYY-MM-DD>"` and a `started <MM-DD>` span
+    (`roadmap-gate-started`) beside its target date.
+  - Both days are the board's UTC release day, and a release never started reads as before in both places.
+
+### Changed
+
+- **A CR closes on its passing scoped gate** (CR-CRU-317). `cr-close` used to refuse a CR whose only gate result was
+  a scoped one ("a scoped gate counts only after a full one"), so every CR paid for a full gate. The full gate is now
+  the release's.
+  - A passing `pre-merge-gate --scope` on the CR's cycle closes it. A `--suites` re-run of the suites a gate failed
+    still counts after it, but is never enough on its own.
+  - From the first full or `--scope` gate on, every suite any gate ran counts its latest result, so a red suite is
+    never forgotten by a later gate that did not run it.
+  - No gate records a red suite the project no longer declares. The refusal's help used to offer a full gate for
+    it, which could never clear it. It now names the suite as no longer declared and offers `--accept-failing-gate`
+    with a reason, after the `--suites` re-run of the red suites still declared. A red whole-suite entry ("the whole
+    `<stack>` suite this gate ran") is still offered the full gate re-run, which records it again.
+  - A CR with no gate result is refused with "has no recorded pre-merge-gate result", and the help names the
+    `--scope` gate first, then the full one, saying the full gate is the release's, then `--accept-failing-gate`.
+  - `cr-close --help`, on every client, and the RUNBOOK say so.
+
+- **The board derives a release's CRs** (CR-CRU-315). A release's CR list had two sources: the board's own records,
+  which `history` and `release-notes` read, and a hand-typed `milestone --type release --crs …` copy stored on the
+  release record, which the Roadmap read. They diverged: a release shipped without `--crs` showed "0 CRs" on the
+  Roadmap. Now one list, built once in the store, serves every read. It holds the CRs assigned to the release (by
+  their queue entry or the declaration journal) that were merged and closed, in queue order, then the CRs a stored
+  list names that have no merged plan anywhere (pre-board history).
+  - `GET …/releases`: each delivered record's `crs` is the derived list, always present. `superseded` and `void`
+    list the assigned CRs with that status, and `storedCrs` shows a record's own stored list when its set differs.
+  - `GET …/history`: a shipped release's completed CRs are the derived list; its other assigned CRs count as pending.
+  - `POST /api/v2/milestones`, type `release`: a `crs` in the body is never stored. It is compared with the derived
+    list, and a difference answers `ok: true` with a `crs-differ` warning and `crsDiffer: {onlyInCall, onlyOnBoard}`.
+    The lossy-replay refusal (CR-CRU-129) is removed, since no post writes a list.
+  - `--repair-provenance` writes only the `releasedAt` and `packages` it carries, never `crs`. An empty `crs` no
+    longer blocks a date correction.
+  - Every client's `milestone` relays the `crs-differ` warning in its envelope's `warnings` and on stderr as
+    `milestone: warning — <detail>`, and exits 0. The client's relay of the lossy-replay refusal is removed with it.
+  - `release.sh` still passes its tag-range `--crs`, now as the cross-check, so a ceremony shows any difference.
+    Its help, every client's `milestone --crs` and `release-propose` help, the board's milestone and cut-release
+    hints, and the RUNBOOK say that the board derives the list.
+- **The shared client module is back under its 9,120-line ceiling** (CR-CRU-308). The gate's composition over a
+  project's declared suites (the sibling-client dispatch, the declared-suite enumeration, `run_gate_suites` and its
+  helpers, and the scoped-gate refusals) moves out of `clients/_crucible_axi.py` into a new sibling module,
+  `clients/_crucible_gate.py`, loaded and re-exported like the others, so every name stays reachable as
+  `_axi().<name>`. `gate_regression` and the gate's per-suite results stay in the core. The installer lays the new
+  module down with the fleet. The core drops from 9,399 to 8,631 lines. No client's behaviour, output or envelope
+  changes.
+
+- **A run refused for carrying no cycle is documented** (CR-CRU-306). Since 0.4.0 a run whose agent is bound to no
+  cycle, with no `--cycle` and no `--release`, is refused (`unattributed-run-refused`) while the project has an
+  active cycle, and a board that does not answer lets it go ahead. Every client's `--cycle` help on the verbs that
+  file a run now says so, and the RUNBOOK's
+  [Agent liveness and cycle bindings](docs/RUNBOOK.md#agent-liveness-and-cycle-bindings) names the three ways
+  through. The refusal itself is unchanged.
+
+### Fixed
+
+- **`cr-close --commit <ref name>` records the sha the ref named, so its `cr-merged` repost is stored**
+  (CR-CRU-320). A non-hex ref (`develop`) is resolved in git to its full sha, which the plan records and the
+  `cr-merged` post and the repost `help[]` line both carry; a hex commit is recorded exactly as given, as before,
+  unless it is also the name of a branch or tag (`cafe`), which is resolved to the sha it names. A ref git cannot
+  resolve is refused, naming it, after the gate verdict and before anything is closed or posted; the re-run its
+  `help[]` offers carries `--accept-failing-gate "<reason>"` when the close was given that flag. The
+  refusal's never-reached "cannot run a scoped gate" wording is removed (overrides CR-CRU-317 §S5).
+- **A python whole-suite run imports only the project's own tests** (CR-CRU-319). A unittest run with no start dir
+  stated (`regression`, `test` with no `--tests`, the gate's whole suite) in a project with no `tests/` directory no
+  longer reaches another `tests` package on the inherited path: it runs nothing and reports `no-tests-discovered`.
+- **A usage refusal answers in the format asked for** (CR-CRU-307). A usage error on any client's verb that takes
+  `--format`, with `--format json` anywhere among the verb's options (also `--format=json`, or an abbreviation of
+  `--format` the verb accepts), now prints its `ok: false` envelope as one JSON object, the same plain object
+  `--format json` prints elsewhere, with the same fields as the TOON one. Without it, with a `--format` value that
+  is itself invalid, with it only after a `--`, or at the top level, which takes no `--format`, the refusal stays
+  TOON. The exit status stays 2.
+- **A provenance repair that matches no recorded release is refused** (CR-CRU-314). `milestone --type release
+  --repair-provenance` found the release to correct only by its exact commit, and a repair that matched none (no
+  `--commit`, or one the label does not hold) went through as an ordinary release post: it inserted a second record
+  for the label beside the original. The board now answers such a repair `409` and writes nothing. Its `error` names
+  the label and the commits it holds (`release <label> repair refused: no recorded release of <label> has commit
+  <commit>; it holds <c1>, <c2>`), `heldCommits` lists them in record order, and `help` gives the form that names one
+  (`milestone --type release --label <label> --repair-provenance --commit <sha> …`). Every client reports it as a
+  refused repair: one `milestone: REFUSED to repair …` line, an envelope with `refused: true`, `recorded: false` and
+  the warning `repair-unmatched`, and exit status 3, which the release ceremony counts as "REFUSED (nothing
+  written)". A repair whose commit matches a recorded release, and an ordinary release post, behave as before. The
+  `--repair-provenance` help and the RUNBOOK say that a repair names its release by `--commit`. Records already
+  duplicated are left as they are.
+- **The velocity day view draws the last seven days** (CR-CRU-302). The Project band's Velocity card drew one day
+  bar per day since the release started, so a release past about 75 days left its bars no width and the day view
+  showed only the dashed line. It now draws the last seven days, today included, or every day of a younger release.
+  The bars' scale is the greater of 1, the release's rate and the drawn days' points, so the dashed line, still the
+  release's rate since it started, always sits within the chart. The meta line names the drawn span
+  (`last 7 days · 12/03 … 12/09 · dashed = the release's rate · today counts`) and the bars' accessible label says
+  `… merged per day over the last 7 days`. The figure, the covers line, the week view, the phone foot strip, the
+  release band and the forecast read as before.
+- **The forecast of a shipped release answers how it shipped** (CR-CRU-301). `GET …/analytics/forecast` used to
+  simulate a shipped release from the moment it was read, so a release with nothing left forecast "today" on every
+  read. A release the board records as shipped now answers `status: "shipped"` with `deliveredAt`, its ship date in
+  epoch seconds: the earliest `deliveredAt` among the label's delivered records. Against a declared target it adds
+  `outcome` (`ahead`, `on-time` or `behind`) and `outcomeDays`, by UTC calendar day: whole days, never negative, `0`
+  for `on-time`. It carries no `p50Ts`, `p80Ts` or `scheduleHealth`, and it reads the same on any later day. Its
+  `remainingPoints` and `unpointed` are read as of the ship, from the CRs that were in the release then and not
+  merged by then, so a CR planned into it after it shipped changes neither. An unshipped release forecasts as before. The release's target is now read from the first record for the label that
+  carries one, so a duplicate record without a target no longer hides it, from the forecast or from the burndown's
+  target line. The board reads a shipped release the same way: its burndown, chart and thumbnail, ends at the ship
+  date, with no "today" marker and no P50/P80 band, and keeps its target line. The roadmap's release band, the
+  analytics pane's forecast card and the chart's caption name the ship day and the outcome against the target day,
+  with the days it was off (`shipped 12-06 · 1 day ahead of 12-07`), or say that no target was declared. One
+  formatter in `app-logic.mjs`, `shippedOutcomeText`, builds that line for all three. An unshipped release draws and
+  reads as before.
+- **The declaration schema names bun's default stream codec** (CR-CRU-300). Schema version 14 gives bun's
+  `stream.codec` the default `crucible-events`, the codec the shipped Vitest and Playwright reporters write, and no
+  longer requires it. It is still any codec the board lists under `codecs.stream`. `bun-crucible.py` reads a
+  `crucible.targets` `stream` entry that has no `codec` key as that default, taken from the schema it ships beside;
+  a board that does not list it refuses the entry as taking the schema's default. A stated codec is checked against
+  the board as before, and a blank or `null` one is still refused. The clients manifest's
+  `declaration_schema.version` moves to 14 with the schema.
+- **Each client's `regression` and `pre-merge-gate` keep a full log.** rust `regression`, and the rust, Maven and
+  arduino `pre-merge-gate`, now take `--log`, so every client's `test`, `regression` and `pre-merge-gate` accept it.
+  A gate's log used to hold only its own whole-suite regression. It now holds the gate's whole run, in the order
+  the gate ran it: its check stage where it has one (eda's check and drc among them), lint, unit-check, Maven's
+  `docker-up`, each declared suite, a suite dispatched to another client included, or the whole-suite regression.
+  Each stage's output is headed by a line naming the stage, and a gate that stops at a stage leaves its log up to
+  and including that stage. Without `--log`, a gate runs as before.
+- **A python tier verb runs the suites its `[targets]` entries declare** (CR-CRU-299). With no `--start-dir`,
+  `unit`, `module`, `integration`, `e2e` and `bdd` run their tier's `[targets."<tier>"]` entries, each under its
+  own framework, start dir and pattern, filed under the verb's tier, with no coverage. They used to refuse with
+  `tier-run-undeclared` even when the project declared the tier. Several labelled entries run in the order
+  `crucible.toml` declares them and answer in one envelope with a `suites` row per entry, in the gate's row shape;
+  it is not ok when any entry fails.
+  An entry at fault gets the gate's own refusal. A stated `--start-dir` still wins, and `--runner` or `--pattern`
+  without it is a usage error. With nothing declared, the refusal's help names both the entry and the flags.
+
+### Removed
+
+- **`queue-file` is retired; the board holds the queue** (CR-CRU-321). The verb is gone from every client, so
+  `queue-file` is now refused as an unknown verb, and `docs/changes/README.md` is deleted. The queue, its waves,
+  order and dependencies are declared on the board with `cr-plan`, `cr-depends` and `wave-sequence`. A `next` hold
+  on a voided or superseded dependency now names `cr-depends` and `wave-sequence` instead of the README.
+
 ## [0.5.0] - 2026-12-06
 
 ### Upgrading
@@ -1328,6 +1607,7 @@ For the go stack (`crucible.toml`):
   - the e2e drive counts the phone feature once per browser engine;
   - the WebKit phone tap is engine-neutral.
 
+[1.0.0]: https://github.com/anthill-tec/crucible/compare/0.5.0...1.0.0
 [0.5.0]: https://github.com/anthill-tec/crucible/compare/0.4.0...0.5.0
 [0.4.0]: https://github.com/anthill-tec/crucible/compare/0.3.0...0.4.0
 [0.3.0]: https://github.com/anthill-tec/crucible/compare/0.2.2...0.3.0

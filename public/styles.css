@@ -2519,11 +2519,15 @@ button.app-run-coverage:hover { color: var(--ink); }
   background: var(--pass);
   opacity: 0.6;
 }
+/* The line's top edge marks the rate, as a bar's top edge marks its points:
+   moved down by its own 1 px border, a line at the top of the scale is drawn
+   inside the bars' box, not one pixel above it. */
 .app-velocity-mean {
   position: absolute;
   left: 0;
   right: 0;
   border-top: 1px dashed var(--ember);
+  transform: translateY(1px);
 }
 /* F18 · 1b — per week, the few bars span the card, as the frame draws them. */
 .app-velocity-bars-week { gap: 8px; }

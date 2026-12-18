@@ -69,6 +69,7 @@ import { Database } from "bun:sqlite";
 import { Store, migrateMilestoneRecords } from "../../src/store.ts";
 import type { BoardHandle } from "../../src/server.ts";
 import { bootInProcess, send as boardSend } from "../helpers/run-stream-harness.ts";
+import { storeLegacyList } from "../helpers/legacy-release-list.ts";
 
 const ORCH = "cru130-c3-definable";
 
@@ -269,10 +270,11 @@ describe("CR-CRU-130 §S4 — reserved types stay reserved; every other type is 
         type: "release",
         label: "9.9.0",
         commit: "deadbee",
-        crs: ["CR-SHIPPED-1"],
         releasedAt: DELIVERED_AT,
       });
       expect([200, 201]).toContain(shipped.status);
+      // The release's stored list, as a pre-board backfill left it.
+      storeLegacyList(store(), String(shipped.body.event), ["CR-SHIPPED-1"]);
 
       const releases = await get(`${projectPath(key)}/releases`);
       expect((releases.body.releases ?? []).map((r) => r.version)).toEqual(["9.9.0"]);
@@ -319,10 +321,11 @@ describe("CR-CRU-130 §S4 — reserved types stay reserved; every other type is 
         type: "release",
         label: "9.8.0",
         commit: "cafe123",
-        crs: ["CR-SHIPPED-1", "CR-AUTH-2"],
         releasedAt: DELIVERED_AT,
       });
       expect([200, 201]).toContain(shipped.status);
+      // The release's stored list, as a pre-board backfill left it.
+      storeLegacyList(store(), String(shipped.body.event), ["CR-SHIPPED-1", "CR-AUTH-2"]);
       expect([200, 201]).toContain(
         (await postMilestone(key, { type: "cr-merged", label: "CR-SHIPPED-1" })).status,
       );

@@ -1,0 +1,157 @@
+"""A `release-gate` run again resumes where the last one stopped, on every
+client; it never starts a fresh pipeline that drops earlier fix commits.
+
+    release-gate --release X.Y.Z --agent <id>
+
+- An active run on the branch is reattached and driven: `axi run` without an
+  intent, then the drive. No new run is started.
+- A terminal run whose commits are still in the gate is recovered first
+  (`axi sync --recover`). A new run then starts from the branch with every
+  earlier fix commit on it.
+
+INTEGRATION: the project is a scratch git-flow repository built by a real
+local `git`. The `no-mistakes` on PATH is a recording double (the real one is
+never run) whose `axi status` answers the run the branch already has, in the
+shapes no-mistakes v1.106.1 gave: an active run parked at a gate, or a
+completed one with a fix commit preserved in the gate. It logs the project's
+HEAD at every call; its recover fast-forwards the branch for real. The board
+is the scripted fake of `urllib.request.urlopen`. Each client is driven in
+process through its real `main()`.
+
+Invocation:
+    .venv/bin/python clients/python-crucible.py test --tests \
+        tests.client.fleet.integration.test_a_release_gate_resumes_where_it_stopped
+"""
+
+import unittest
+
+from tests.client.a_release_gate_reviews_the_release_helpers import (
+    FIX_SUBJECT,
+    NEW_RUN_ID,
+    RELEASE_CHECKS,
+    RUN_ID,
+    STAGE_PASSED,
+    ScriptedGateCase,
+    answer,
+    first_release_stage,
+    flag_values,
+    is_recover,
+    is_run,
+    listed_ids,
+    stopping,
+)
+
+CODE_FINDING = ("nameerror-nam", "error", "greet.py", "auto-fix",
+                "greet.py renames `greet` to `hello`, but the body still calls `greet(name)`.")
+DOC_FINDING = ("readme-stale-greet", "error", "README.md", "auto-fix",
+               "README.md still says \"Call `greet(name)`\", but the function is now `hello`.")
+
+
+class AnActiveRunIsReattachedTest(ScriptedGateCase):
+    """The branch has a run parked at its review gate. Run again, the gate
+    reattaches to it and drives it to its end."""
+
+    def drive_active(self, client):
+        gate = self.parked("review", "awaiting_approval", [CODE_FINDING, DOC_FINDING])
+        return self.drive_scripted(client, [
+            answer(gate),
+            answer(self.parked("review", "fix_review", [CODE_FINDING])),
+            answer(self.ended("passed-with-override", preserved=True), ended=True,
+                   preserves=True),
+        ], status=gate, active=True)
+
+    def test_the_gate_reattaches_with_axi_run_and_no_intent(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_active(client)
+                runs = [c["argv"] for c in self.calls() if is_run(c)]
+                self.assertEqual(len(runs), 1, f"[{client}] calls={self.calls()!r} "
+                                               f"code={code} axi={axi!r} stderr={err!r}")
+                self.assertEqual(flag_values(runs[0], "--intent-file"), [], f"[{client}] {runs!r}")
+                self.assertEqual(flag_values(runs[0], "--intent"), [], f"[{client}] {runs!r}")
+                self.assertNotIn("--yes", runs[0], f"[{client}] {runs!r}")
+
+    def test_the_reattached_run_is_driven_to_its_end(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_active(client)
+                responds = self.respond_calls()
+                self.assertEqual([flag_values(c["argv"], "--action") for c in responds],
+                                 [["fix"], ["approve"]],
+                                 f"[{client}] calls={self.calls()!r} code={code} axi={axi!r} "
+                                 f"stderr={err!r}")
+                self.assertEqual(listed_ids(responds[0]["argv"], "--findings"),
+                                 {"readme-stale-greet"}, f"[{client}] {responds!r}")
+                self.assertEqual(listed_ids(responds[0]["argv"], "--ignore"),
+                                 {"nameerror-nam"}, f"[{client}] {responds!r}")
+                self.assert_never_aborted(client)
+
+    def test_the_envelope_reports_the_reattached_run_and_what_it_left(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_active(client)
+                self.assertEqual(axi.get("run"), RUN_ID, f"[{client}] {axi!r}")
+                self.assertEqual(axi.get("outcome"), "passed-with-override", f"[{client}] {axi!r}")
+                self.assert_stopped(client, axi, [stopping("review", CODE_FINDING)])
+                fixes = [f for f in axi.get("fixes") or [] if isinstance(f, dict)]
+                self.assertEqual([f.get("subject") for f in fixes], [FIX_SUBJECT],
+                                 f"[{client}] {axi!r}")
+                self.assertEqual(self.git("rev-parse", "HEAD"), self.fix_sha, f"[{client}]")
+                self.assertIs(axi.get("ok"), False, f"[{client}] {axi!r}")
+                self.assertEqual(code, 1, f"[{client}] {axi!r} stderr={err!r}")
+
+
+class ATerminalRunWithPreservedCommitsTest(ScriptedGateCase):
+    """The branch's last run has ended, with a fix commit still preserved in
+    the gate. Run again, the gate recovers it first, then starts a new run
+    from the branch with the fix on it."""
+
+    def drive_terminal(self, client):
+        return self.drive_scripted(
+            client,
+            [answer(self.ended("passed", run_id=NEW_RUN_ID), ended=True)],
+            status=self.ended("passed-with-override", preserved=True),
+            active=False, preserved=True)
+
+    def test_the_gate_recovers_before_it_starts_the_new_run(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_terminal(client)
+                calls = self.calls()
+                runs = [i for i, c in enumerate(calls) if is_run(c)]
+                recovers = [i for i, c in enumerate(calls) if is_recover(c)]
+                self.assertEqual(len(runs), 1, f"[{client}] calls={calls!r} code={code} "
+                                               f"axi={axi!r} stderr={err!r}")
+                self.assertTrue([i for i in recovers if i < runs[0]],
+                                f"[{client}] recover comes before the new run; calls={calls!r}")
+
+    def test_the_new_run_starts_from_the_branch_with_the_earlier_fix_on_it(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_terminal(client)
+                runs = [c for c in self.calls() if is_run(c)]
+                self.assertEqual(len(runs), 1, f"[{client}] calls={self.calls()!r} "
+                                               f"code={code} axi={axi!r} stderr={err!r}")
+                self.assertEqual(runs[0]["head"], self.fix_sha,
+                                 f"[{client}] the run starts on the recovered fix; {runs!r}")
+                self.assertEqual(len(flag_values(runs[0]["argv"], "--intent-file")), 1,
+                                 f"[{client}] a new run carries its intent; {runs!r}")
+                self.assertEqual(self.git("rev-parse", "HEAD"), self.fix_sha,
+                                 f"[{client}] the fix commit is still on the branch")
+
+    def test_the_envelope_reports_the_new_run(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                _code, axi, err = self.drive_terminal(client)
+                self.assertEqual(axi.get("run"), NEW_RUN_ID, f"[{client}] {axi!r}")
+                self.assertEqual(axi.get("outcome"), "passed", f"[{client}] {axi!r}")
+                self.assertEqual(self.envelope_list(client, axi, "stopped"), [],
+                                 f"[{client}] {axi!r}")
+                self.assertEqual(first_release_stage(axi), (RELEASE_CHECKS, STAGE_PASSED),
+                                 f"[{client}] the gate goes on to the release checks; "
+                                 f"{axi!r} stderr={err!r}")
+                self.assert_never_aborted(client)
+
+
+if __name__ == "__main__":
+    unittest.main()

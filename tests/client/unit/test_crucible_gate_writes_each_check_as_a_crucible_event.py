@@ -19,7 +19,7 @@ The events asserted are the shapes the board's `crucible-events` decoder
 
 The lifecycle that needs a real exit -- `run-end` and its counts, the exit
 status, an escaped exception -- is proved with real scripts beside this
-module, in `tests/client/integration/
+module, in `tests/client/eda/integration/
 test_a_gate_script_reports_its_checks_through_crucible_gate.py`.
 
 Invocation:

@@ -59,6 +59,7 @@ import type { BoardHandle } from "../../src/server.ts";
 import type { Store } from "../../src/store.ts";
 import type { SuiteNode } from "../../src/types.ts";
 import { bootInProcess, send } from "../helpers/run-stream-harness.ts";
+import { storeLegacyList } from "../helpers/legacy-release-list.ts";
 
 type AnyBody = Record<string, unknown>;
 
@@ -179,6 +180,29 @@ describe("CR-CRU-129 §S1 — structural records survive a retention sweep that 
     expect(res.status).toBe(200);
   }
 
+  /** Plan `cr` into `release` through `cr-plan`, then file, seal and close its
+   *  plan with a merge commit — what a real board holds for a shipped CR. */
+  async function planAndMerge(key: string, cr: string, release: string, commit: string): Promise<void> {
+    const planned = await post(`/api/v2/projects/${key}/queue/plan`, {
+      agentId: ORCH,
+      cr,
+      release,
+      wave: "1",
+      title: `${cr} work`,
+    });
+    expect(planned.status).toBe(200);
+    const store = handle!.store;
+    const filed = store.filePlan(key, { cr, cycles: [{ label: "solo", kind: "red-green" }] });
+    if ("error" in filed) throw new Error(`plan refused for ${cr}: ${filed.error}`);
+    const cycleId = filed.cycles[0]!.id;
+    for (const to of ["active", "done"] as const) {
+      const moved = store.transitionCycle(key, filed.planId, cycleId, to);
+      if ("error" in moved) throw new Error(`cycle ${to} refused for ${cr}: ${moved.error}`);
+    }
+    const closed = store.closePlan(key, filed.planId, { commit });
+    if ("error" in closed) throw new Error(`close refused for ${cr}: ${closed.error}`);
+  }
+
   async function milestone(key: string, body: AnyBody): Promise<string> {
     const res = await post("/api/v2/milestones", { projectKey: key, agentId: ORCH, ...body });
     expect([200, 201]).toContain(res.status);
@@ -261,16 +285,19 @@ describe("CR-CRU-129 §S1 — structural records survive a retention sweep that 
       const cap = await configureCap(key, FIXTURE_CAP_SMALL);
 
       // The records: a proposal that a release will CONSUME, a proposal that
-      // stays LIVE, the shipped release carrying its `crs`, and three gates —
-      // versioned-live, VERSIONLESS, and retired-by-the-release.
+      // stays LIVE, the shipped release listing the three CRs planned into it
+      // and merged, and three gates — versioned-live, VERSIONLESS, and
+      // retired-by-the-release.
       await propose(key, "9.9.0");
       await propose(key, "9.10.0");
+      await planAndMerge(key, "CR-FIXTURE-ONE", "9.9.0", "1".repeat(40));
+      await planAndMerge(key, "CR-FIXTURE-TWO", "9.9.0", "2".repeat(40));
+      await planAndMerge(key, "CR-FIXTURE-THREE", "9.9.0", "3".repeat(40));
       await milestone(key, {
         type: "release",
         label: "9.9.0",
         commit: "9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f9f",
         releasedAt: 1_788_000_000,
-        crs: ["CR-FIXTURE-ONE", "CR-FIXTURE-TWO", "CR-FIXTURE-THREE"],
       });
       const liveGate = await gate(key, "gate for 9.10.0", "9.10.0");
       const versionlessGate = await gate(key, "gate with no release");
@@ -327,17 +354,37 @@ describe("CR-CRU-129 §S1 — structural records survive a retention sweep that 
       const cap = await configureCap(key, FIXTURE_CAP_SMALL);
 
       const types = await milestoneVocabulary(key);
+      // Proposed before the sweep so a `release-gate` record has a release the
+      // board holds to be filed under; the proposal is itself a record checked below.
+      await propose(key, "9.11.0");
+      const labels: Record<string, string> = { release: "9.9.0", "release-gate": "9.11.0" };
       const recorded = new Map<string, AnyBody>();
       for (const type of types) {
         const id = await milestone(key, {
           type,
-          label: type === "release" ? "9.9.0" : `${type} fixture`,
+          label: labels[type] ?? `${type} fixture`,
           commit: `commit-for-${type}`,
           ...(type === "release" ? { crs: [`CR-FIXTURE-LEN${type.length}`] } : {}),
+          ...(type === "release-gate"
+            ? {
+                releaseGate: {
+                  gateRun: "gr-retention-fixture",
+                  base: "c0ffee12",
+                  outcome: "stopped",
+                  stages: [
+                    { stage: "intent", status: "passed", durationMs: 4200 },
+                    { stage: "review", status: "failed", durationMs: 224_000, detail: "1 finding needs the user" },
+                  ],
+                  fixes: [{ sha: "a1b2c3d4", subject: "docs: correct the install line" }],
+                  stopped: [
+                    { id: "F-1", step: "review", severity: "error", file: "src/release.ts", description: "the tag precedes the bump" },
+                  ],
+                },
+              }
+            : {}),
         });
         recorded.set(type, await eventById(id));
       }
-      await propose(key, "9.11.0");
       const proposalBefore = (await get(`/api/v2/projects/${key}/release-proposals`)).body;
       expect((proposalBefore.proposals as AnyBody[]).length).toBe(1);
 
@@ -465,8 +512,9 @@ describe("CR-CRU-129 §S1 — structural records survive a retention sweep that 
       // The queue, seeded through the STORE exactly as the live-board invariant
       // suites seed history (tests/unit/queue-historical-membership.test.ts): these
       // rows have no plan, so their COMPLETED_UNTRACKED status is derived
-      // ENTIRELY from the release records' `crs` — the derivation the eviction
-      // broke on the live board.
+      // ENTIRELY from the release records' stored `crs` — the derivation the
+      // eviction broke on the live board. Plan-less shipped CRs are exactly
+      // what a pre-board backfill's stored list holds.
       store.replaceQueue(
         key,
         merged.map((cr) => ({ cr, title: `${cr} work`, wave: "1", dependsOn: [] })),
@@ -474,13 +522,13 @@ describe("CR-CRU-129 §S1 — structural records survive a retention sweep that 
 
       for (const label of labels) {
         await propose(key, label);
-        await milestone(key, {
+        const id = await milestone(key, {
           type: "release",
           label,
           commit: `commit-${label}`,
           releasedAt: 1_780_000_000 + labels.indexOf(label) * 86_400,
-          crs: shipped[label]!,
         });
+        storeLegacyList(handle!.store, id, shipped[label]!);
       }
       for (const cr of merged) {
         await milestone(key, { type: "cr-merged", label: cr, commit: `merge-${cr}` });

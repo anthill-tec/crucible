@@ -12,14 +12,14 @@ CR-CRU-030 §S10-§S15, driven through `clients/bun-crucible.py`:
           executable path, never argparse usage.
   §S15 -- every envelope carries a `help[]` array of next-step templates.
 
-Beside them: `queue-file` files a parsed queue, and `plan-file`'s cycle flags
-refuse with a structured envelope (CR-CRU-075, CR-CRU-107).
+Beside them: `plan-file`'s cycle flags refuse with a structured envelope
+(CR-CRU-107).
 
 In process: `module.main()` runs with `sys.argv` patched, `_get`/`_post`/
 `_patch` mocked where a test answers the board, and `urllib.request.urlopen`
 refusing as an unreachable board does everywhere else, so no socket is opened.
 The `test` and `regression` verbs, which spawn a stand-in `bun`, are
-`tests/client/integration/test_bun_crucible_axi_conventions.py`.
+`tests/client/bun/integration/test_bun_crucible_axi_conventions.py`.
 """
 
 import contextlib
@@ -46,37 +46,6 @@ SCRIPT_PATH = client_script("bun-crucible.py")
 
 #: What `urlopen` raises when no board listens.
 _NO_BOARD = urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
-
-_QUEUE_FILE_ALPHA = "CR-QF-1"
-_QUEUE_FILE_BETA = "CR-QF-2"
-
-# Two rows exercising the parse's real conventions: an em-dash "depends on
-# nothing" cell, a Wave cell with a parenthetical (`5 (0.2.0)` → `5`), and a
-# bare dependency number normalised to a full id from its own row's namespace.
-_QUEUE_FILE_TABLE = (
-    "# Queue\n\n"
-    "| CR | Title | Type | Status | Depends on | Wave |\n"
-    "|---|---|---|---|---|---|\n"
-    f"| [{_QUEUE_FILE_ALPHA}](alpha.md) | Alpha | patch | PENDING | — | 5 (0.2.0) |\n"
-    f"| [{_QUEUE_FILE_BETA}](beta.md) | Beta | patch | PENDING | 1 | 6 |\n"
-)
-
-# The second row is missing its Wave cell (5 columns against the header's 6)
-# — §S2's malformed row, which must fail LOUDLY and POST nothing.
-_QUEUE_FILE_MALFORMED_TABLE = (
-    "# Queue\n\n"
-    "| CR | Title | Type | Status | Depends on | Wave |\n"
-    "|---|---|---|---|---|---|\n"
-    f"| [{_QUEUE_FILE_ALPHA}](alpha.md) | Alpha | patch | PENDING | — | 5 |\n"
-    f"| [{_QUEUE_FILE_BETA}](beta.md) | Beta | patch | PENDING | 1 |\n"
-)
-
-# What the shared parser must make of `_QUEUE_FILE_TABLE`.
-_QUEUE_FILE_ENTRIES = [
-    {"cr": _QUEUE_FILE_ALPHA, "title": "Alpha", "wave": "5", "dependsOn": []},
-    {"cr": _QUEUE_FILE_BETA, "title": "Beta", "wave": "6",
-     "dependsOn": [_QUEUE_FILE_ALPHA]},
-]
 
 # The one passing case a previous run left behind for `auto-ingest`.
 _ONE_GREEN_CASE_JUNIT_XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -479,113 +448,6 @@ class HelpNextStepTemplatesTest(_BaseAxiConventionsTest):
             f"`cr-close --commit <sha>` template (the CR's own verbatim example); "
             f"got help={help_list!r}"
         )
-
-
-class BunCrucibleQueueFileVerbTest(_BaseAxiConventionsTest):
-    """AC1/AC2 — what a caller on THIS client observes: the table is parsed,
-    the whole set is POSTed once to §S1's full-replace endpoint, and BOTH
-    failure paths answer with a structured `ok:false` envelope on stdout."""
-
-    def _source(self, name, text):
-        path = os.path.join(self.tmpdir, name)
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        return path
-
-    def _queue_path(self):
-        return f"/api/v2/projects/{self.PROJECT_KEY}/queue"
-
-    def _run_queue_file(self, source, post_return=None):
-        post_return = post_return if post_return is not None else {
-            "ok": True, "unknownDependencies": []}
-        argv = ["queue-file", "--project-dir", self.tmpdir,
-                "--from-file", source]
-        with mock.patch.object(self.module, "_post", return_value=post_return,
-                               create=True) as post_mock, \
-             mock.patch.object(self.module, "_get", return_value=None,
-                               create=True), \
-             mock.patch.object(self.module, "_patch", return_value=None,
-                               create=True) as patch_mock:
-            code, out, err = _run_main(self.module, argv)
-        return code, out, err, post_mock, patch_mock
-
-    def _assert_structured_failure(self, code, out, err, post_mock, cause):
-        """AC2, per client — AXI principle 6 (CR-CRU-030 §S13): a failure is a
-        STRUCTURED envelope on STDOUT carrying a non-empty `help[]`, never a
-        raw argparse usage error and never a traceback."""
-        combined = out + err
-        self.assertNotIn(
-            "invalid choice", combined,
-            f"{SCRIPT_PATH.name} must EXPOSE `queue-file` (§S1 fleet parity) — "
-            f"argparse rejecting the subcommand is the bare SystemExit(2) AXI "
-            f"principle 6 forbids; stdout={out!r} stderr={err!r}")
-        self.assertNotIn(
-            "Traceback (most recent call last)", combined,
-            f"a failing `queue-file` must never surface a traceback; "
-            f"stdout={out!r} stderr={err!r}")
-        self.assertNotEqual(
-            code, 0,
-            f"a failed `queue-file` must exit non-zero (§S13); stdout={out!r}")
-        self.assertEqual(
-            post_mock.call_args_list, [],
-            f"nothing may be POSTed when the source cannot be parsed or read "
-            f"— a partial registration is a silent mis-registration; "
-            f"calls={post_mock.call_args_list!r}")
-        axi = self._decode_axi(out)
-        self.assertEqual(axi.get("verb"), "queue-file")
-        self.assertIs(
-            axi.get("ok"), False,
-            f"the failure envelope must carry ok:false; got {axi!r}")
-        self.assertIn(
-            cause, str(axi.get("error", "")),
-            f"the envelope's `error` must NAME the cause so the failure is "
-            f"actionable; got {axi!r}")
-        help_steps = axi.get("help")
-        self.assertIsInstance(
-            help_steps, list,
-            f"AXI principle 6 (§S13): an ok:false envelope carries "
-            f"a `help[]` array of concrete next steps, on STDOUT; got {axi!r}")
-        self.assertGreater(
-            len(help_steps), 0,
-            f"the `help[]` array must be NON-EMPTY — an empty one tells the "
-            f"caller nothing; got {axi!r}")
-        return axi
-
-    def test_queue_file_parses_the_table_and_posts_the_whole_set_once_with_a_toon_envelope(self):
-        source = self._source("queue.md", _QUEUE_FILE_TABLE)
-        code, out, err, post_mock, patch_mock = self._run_queue_file(source)
-        self.assertEqual(code, 0, f"stdout={out!r} stderr={err!r}")
-        queue_posts = [call for call in post_mock.call_args_list
-                       if (call[0][0] if call[0] else None) == self._queue_path()]
-        self.assertEqual(
-            len(queue_posts), 1,
-            f"§S1's `/queue` is a FULL REPLACE — `queue-file` POSTs the whole "
-            f"set exactly ONCE to {self._queue_path()}; "
-            f"calls={post_mock.call_args_list!r}")
-        patch_mock.assert_not_called()
-        self.assertEqual(
-            queue_posts[0][0][1].get("entries"), _QUEUE_FILE_ENTRIES,
-            f"the POST body must carry every parsed row verbatim — wave from "
-            f"the Wave cell's leading integer, dependsOn normalised to full "
-            f"ids; got {queue_posts[0][0][1]!r}")
-        axi = self._decode_axi(out)
-        self.assertEqual(axi.get("verb"), "queue-file")
-        self.assertIs(axi.get("ok"), True, f"got {axi!r}")
-        self.assertEqual(
-            axi.get("context", {}).get("projectKey"), self.PROJECT_KEY,
-            f"the envelope's context must name the project the set was "
-            f"registered against; got {axi!r}")
-
-    def test_queue_file_malformed_row_fails_loudly_with_a_structured_envelope(self):
-        source = self._source("broken.md", _QUEUE_FILE_MALFORMED_TABLE)
-        code, out, err, post_mock, _patch = self._run_queue_file(source)
-        self._assert_structured_failure(
-            code, out, err, post_mock, _QUEUE_FILE_BETA)
-
-    def test_queue_file_unreadable_source_fails_with_a_structured_envelope(self):
-        absent = os.path.join(self.tmpdir, "absent-queue.md")
-        code, out, err, post_mock, _patch = self._run_queue_file(absent)
-        self._assert_structured_failure(code, out, err, post_mock, absent)
 
 
 class BunCruciblePlanFileCycleFlagTest(_BaseAxiConventionsTest):

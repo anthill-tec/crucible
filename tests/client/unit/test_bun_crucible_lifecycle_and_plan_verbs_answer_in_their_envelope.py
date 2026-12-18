@@ -9,7 +9,7 @@ In process: `module.main()` runs with the module's `_post`/`_get`/`_patch`
 mocked where a test answers the board, and `urllib.request.urlopen` refusing
 as an unreachable board does everywhere else, so no socket is opened. The
 ingest verbs, which spawn a stand-in `bun`, are
-`tests/client/integration/test_bun_crucible_toon_envelope.py`.
+`tests/client/bun/integration/test_bun_crucible_toon_envelope.py`.
 """
 
 import contextlib

@@ -316,6 +316,7 @@ describe("CR-CRU-129 §S3 — what `GET /api/v2/events` serves once the records 
     expect(typeof brief.timestamp).toBe("number");
     delete brief.timestamp;
     expect(brief).toEqual({
+      id: expect.any(String),
       version: "0.1.3",
       commit: "abc1234",
       crs: ["CR-SHIPPED-3", "CR-SHIPPED-4"],

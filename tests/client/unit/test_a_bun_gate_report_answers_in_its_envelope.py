@@ -8,7 +8,7 @@ accepts the gate.
 In process: `module.main()` runs with `_post` recorded and
 `urllib.request.urlopen` refusing as an unreachable board does, so no socket
 is opened. `gate-run`, which spawns a stand-in `no-mistakes`, is
-`tests/client/integration/test_bun_crucible_gate_axi.py`.
+`tests/client/bun/integration/test_bun_crucible_gate_axi.py`.
 """
 
 import contextlib

@@ -423,11 +423,32 @@ export interface RunEvent {
    */
   acceptedFailingGateReason?: string;
   /**
+   * A `cr-merged` milestone recorded from its merge commit: the merge's
+   * committer date, epoch SECONDS (the unit `releasedAt` uses). ABSENT on the
+   * marker a close posts.
+   */
+  mergedAt?: number;
+  /**
+   * A `release-gate` milestone's snapshot of one gate run, stored as posted.
+   * ABSENT on every other milestone type and every other event kind.
+   */
+  releaseGate?: ReleaseGateRecord;
+  /**
    * CR-CRU-017 §S1 — the RUN's start instant, carried from the open run onto
    * the event that CLOSED it. Absent on a single-shot ingest (no `runId`, no
    * lifecycle) and on every pre-017 row.
+   *
+   * On a `release` record it is instead when the release STARTED — its branch
+   * was cut — in epoch SECONDS, set by the board. It rides the record's
+   * payload, and is absent on a release never started.
    */
   startedAt?: number;
+  /**
+   * The commit a `release` record's branch was cut at, given with its start.
+   * Deliberately not `commit`, which reads the record as shipped. Absent on a
+   * release never started.
+   */
+  startCommit?: string;
   /**
    * CR-CRU-017 §S1 — the SERVER-computed wall-clock runtime of the run
    * (`endedAt - startedAt`), which includes queue, spawn and teardown time the
@@ -555,6 +576,51 @@ export interface CommitBoundary {
 
 /** A `pre-merge-gate` milestone's verdict. */
 export type GateOutcome = "pass" | "fail";
+
+/** The stages a release gate runs, in the order it runs them. */
+export const RELEASE_GATE_STAGES = [
+  "intent",
+  "rebase",
+  "review",
+  "test",
+  "document",
+  "lint",
+  "release-checks",
+  "verification",
+] as const;
+
+export type ReleaseGateStageName = (typeof RELEASE_GATE_STAGES)[number];
+
+/** One stage a release gate reached, with its status and, when timed, its duration. */
+export interface ReleaseGateStage {
+  stage: ReleaseGateStageName;
+  status: "passed" | "failed" | "skipped" | "running";
+  durationMs?: number;
+  detail?: string;
+}
+
+/** A finding that stopped a release gate; `file` may be empty. */
+export interface ReleaseGateFinding {
+  id: string;
+  step: string;
+  severity: string;
+  file: string;
+  description: string;
+}
+
+/** One snapshot of a release gate run, as the client files it. */
+export interface ReleaseGateRecord {
+  gateRun: string;
+  base: string;
+  baseTag?: string;
+  noMistakesRun?: string;
+  /** The commit the gate ran on, when the client names it. */
+  head?: string;
+  outcome: "running" | "passed" | "stopped";
+  stages: ReleaseGateStage[];
+  fixes: { sha: string; subject: string }[];
+  stopped: ReleaseGateFinding[];
+}
 
 /** What a `pre-merge-gate` milestone records about the gate that posted it. */
 export interface GateMilestoneFields {

@@ -106,7 +106,7 @@ function bunTestPathArgs(tokens: string[]): string[] {
 // constants, so "declared as a single named constant" is judged against the
 // module namespace rather than against source text. Loaded by file path via
 // importlib because the filename is hyphenated — the same technique
-// tests/client/integration/test_bun_crucible_gates.py uses.
+// tests/client/bun/integration/test_bun_crucible_gates.py uses.
 
 const PROBE_TARGET_FILE = "tests/example-target.test.ts";
 const PROBE_JUNIT_PATH = "/tmp/cr137-probe-junit.xml";

@@ -697,6 +697,41 @@ def cmd_regression(args):
                          clashing=clashing)
 
 
+def _gate_scope_inputs(args):
+    """What this client's gate scopes by, handed both to `pre-merge-gate`
+    and to `scope`, so the two answer from one place: the module's
+    packages scope a `--scope` gate, with or without a map, the graph read
+    once."""
+    read = {}
+
+    def graph():
+        if "graph" not in read:
+            read["graph"] = _go_package_graph(_resolve_project_dir(args.project_dir))
+        return read["graph"]
+
+    return {"surface": _TIER_DECLARATION_SURFACE, "stack": _STACK,
+            "project_dir": lambda: _resolve_project_dir(args.project_dir),
+            "graph": graph}
+
+
+def cmd_scope(args):
+    """What `pre-merge-gate --scope` would select for the current change,
+    with nothing run and nothing filed: each narrowed suite decided by the
+    gate's own listing check. Delegates to the shared implementation."""
+    inputs = _gate_scope_inputs(args)
+
+    def ran_whole(suite, direct):
+        project_dir = _resolve_project_dir(args.project_dir)
+        return _listed_narrowing(suite, project_dir, None,
+                                 _discover_modules(project_dir),
+                                 inputs["graph"](), direct)[1]
+
+    return _axi().answer_gate_scope(
+        args, project_key_fn=lambda a: _project_key(
+            _resolve_project_dir(getattr(a, "project_dir", None))),
+        ran_whole=ran_whole, **inputs)
+
+
 def cmd_pre_merge_gate(args):
     """ORCHESTRATOR pre-merge gate, its outcome recorded as the gate's
     milestone. It composes the declared suites through the shared
@@ -707,19 +742,12 @@ def cmd_pre_merge_gate(args):
     gate scoped to named suites that cannot run as asked is refused before
     anything else. A gate scoped by its change runs each suite it selects
     over the packages the change reaches."""
-    read = {}
-
-    def graph():
-        if "graph" not in read:
-            read["graph"] = _go_package_graph(_resolve_project_dir(args.project_dir))
-        return read["graph"]
-
+    inputs = _gate_scope_inputs(args)
+    graph = inputs["graph"]
     _axi().refuse_unrunnable_scoped_gate(
-        args, surface=_TIER_DECLARATION_SURFACE, stack=_STACK, get=_get,
+        args, get=_get,
         project_key=lambda: _project_key(_resolve_project_dir(args.project_dir)),
-        project_dir=lambda: _resolve_project_dir(args.project_dir),
-        # The module's packages scope a `--scope` gate, with or without a map.
-        graph=graph)
+        **inputs)
     verb = "pre-merge-gate"
     found = _gate_modules(verb, args)
     if isinstance(found, int):
@@ -867,7 +895,19 @@ def _narrowed_gate_plan(suite, project_dir, agent, modules, graph):
     direct = _axi().gate_scope_units(suite.target)
     if not direct:
         return None
-    units = graph()
+    plan, why = _listed_narrowing(suite, project_dir, agent, modules, graph(),
+                                  direct)
+    if plan is None:
+        _axi().gate_scope_ran_whole(suite.target, why)
+    return plan
+
+
+def _listed_narrowing(suite, project_dir, agent, modules, units, direct):
+    """`(plan, why)`: the `_TierPlan` running `suite` over the packages the
+    `direct` ones reach in the graph `units`, or None with `why` the suite
+    runs whole instead, since go's own listing finds no test of its kind in
+    them. The one check both the scoped gate and `scope` make; it lists
+    tests and runs none."""
     reached = sorted(_axi().reached_units({name: [] for name in direct}, units))
     if suite.tier is None:
         plan, listing = _narrowed_untagged_plan(project_dir, agent, modules,
@@ -876,12 +916,11 @@ def _narrowed_gate_plan(suite, project_dir, agent, modules, graph):
         plan = _tier_plan(suite.tier, project_dir, agent, modules,
                           packages=set(reached))
         listing = f"`go list -tags {suite.tier}` names no `{suite.tier}` test file"
-    if plan is None:
-        _axi().gate_scope_ran_whole(
-            suite.target,
-            f"ran whole: the packages the change reaches ({', '.join(reached)}) "
-            f"hold no test this suite runs, since {listing} in them")
-    return plan
+    if plan is not None:
+        return plan, None
+    return None, (f"ran whole: the packages the change reaches "
+                  f"({', '.join(reached)}) hold no test this suite runs, "
+                  f"since {listing} in them")
 
 
 def _narrowed_untagged_plan(project_dir, agent, modules, units, packages):
@@ -1677,6 +1716,25 @@ def cmd_cr_depends(args):
     return _axi().cmd_cr_depends(args, _resolve_project_dir(args.project_dir), _ops())
 
 
+def cmd_release_remove(args):
+    """List one label's release records, or remove a stray one behind the
+    run-deletion gate. Delegates to the shared implementation."""
+    return _axi().cmd_release_remove(args, _resolve_project_dir(args.project_dir), _ops())
+
+
+def cmd_release_start(args):
+    """Record that a proposed release has started: its branch was cut.
+    Delegates to the shared implementation."""
+    return _axi().cmd_release_start(args, _resolve_project_dir(args.project_dir), _ops())
+
+
+def cmd_release_gate(args):
+    """Review the whole release with no-mistakes, measured from the
+    production branch. Delegates to the shared implementation."""
+    return _axi().cmd_release_gate(args, _resolve_project_dir(args.project_dir), _ops(),
+                                    client_main=main)
+
+
 def cmd_cr_supersede(args):
     """Record that a CR's work moves to a successor. Delegates to the shared implementation."""
     return _axi().cmd_cr_supersede(args, _resolve_project_dir(args.project_dir), _ops())
@@ -1691,11 +1749,6 @@ def cmd_next(args):
     """Ask the declared roadmap what is actionable now (NEXT | HOLD |
     DRAINED). Read-only. Delegates to the shared implementation."""
     return _axi().cmd_next(args, _resolve_project_dir(args.project_dir), _ops())
-
-
-def cmd_queue_file(args):
-    """Register the project's CR queue. Delegates to the shared implementation."""
-    return _axi().cmd_queue_file(args, _resolve_project_dir(args.project_dir), _ops())
 
 
 _DASHBOARD_PURPOSE_LINE = (
@@ -1808,7 +1861,10 @@ def _add_lifecycle_verbs(sub):
                         "the working directory, else crucible.toml [go] module_dir).")
     t.add_argument("--log",
                    help="Write the run's stderr to this file in addition to "
-                        "streaming it.")
+                        "streaming it; go test's own output is JSON, kept "
+                        f"in {_STREAM_FILE} in the run's reports dir. A "
+                        "pre-merge-gate's log holds every stage it runs, in "
+                        "order, each headed by a line naming it.")
     t.add_argument("--reports", help=_REPORTS_HELP)
     t.add_argument("--coverage", action="store_true",
                    help="Write the module's coverprofile (go test -coverprofile) in "
@@ -1863,7 +1919,10 @@ def _add_run_args(p):
                         "enforced at RUNTIME.")
     p.add_argument("--log",
                    help="Write the run's stderr to this file in addition to "
-                        "streaming it.")
+                        "streaming it; go test's own output is JSON, kept "
+                        f"in {_STREAM_FILE} in the run's reports dir. A "
+                        "pre-merge-gate's log holds every stage it runs, in "
+                        "order, each headed by a line naming it.")
     p.add_argument("--reports", help=_REPORTS_HELP)
 
 
@@ -1954,6 +2013,7 @@ def _add_gate_verbs(sub):
     _add_project_dir_arg(g)
     _axi().add_hermetic_arg(g)
     g.set_defaults(func=cmd_pre_merge_gate)
+    _axi().add_scope_verb(sub, cmd_scope, add_args=(_add_project_dir_arg,))
 
 
 def _add_gate_proxy_verbs(sub):
@@ -2006,16 +2066,17 @@ def _add_gate_proxy_verbs(sub):
                          "back to you.")
     ms.add_argument("--label", help="Human-readable milestone label.")
     ms.add_argument("--cr", help="CR id (rides context.cr).")
-    ms.add_argument("--commit", help="Optional commit sha.")
+    ms.add_argument("--commit", help=_axi().MILESTONE_COMMIT_HELP)
     ms.add_argument("--released-at", dest="released_at", type=int,
                     help="Release SHIP date: the tag's own commit date in epoch "
                          "SECONDS (`git log -1 --format=%%ct <tag>`), which is "
                          "when the release shipped rather than when it was "
                          "recorded.")
     ms.add_argument("--crs",
-                    help="Comma-separated CR ids the release shipped (the merges "
-                         "in its tag range). Only the ids the project's "
-                         "registered queue holds are recorded.")
+                    help="Optional cross-check: comma-separated CR ids the "
+                         "ceremony found in the tag range. The board derives "
+                         "the release's CRs itself and never stores this list; "
+                         "a difference is answered with a crs-differ warning.")
     ms.add_argument("--packages",
                     help="Comma-separated `registry:name:version` entries the "
                          "release DELIVERED, e.g. `pypi:crucible-axi:0.4.0,"
@@ -2027,10 +2088,14 @@ def _add_gate_proxy_verbs(sub):
                          "REFUSED.")
     ms.add_argument("--repair-provenance", dest="repair_provenance",
                     action="store_true",
-                    help="RE-DERIVE an already-recorded release's provenance "
-                         "from this post's --released-at/--crs instead of "
-                         "replaying it. Opt-in and non-default; the release's "
-                         "version, commit and row are never touched.")
+                    help="RE-DERIVE a recorded release's provenance from this "
+                         "post's --released-at/--packages instead of replaying it. "
+                         "Opt-in and non-default. The repair names the release "
+                         "it corrects by --commit <sha>, and changes only that "
+                         "record's provenance: its version, commit and row are "
+                         "kept. A repair matching no recorded release (no "
+                         "--commit, or one the label does not hold) is refused "
+                         "with nothing written.")
     ms.add_argument("--agent", help="Agent id — REQUIRED: the identity is declared or "
                          "the verb fails; there is no fallback.")
     _add_project_dir_arg(ms)
@@ -2166,13 +2231,22 @@ def _add_plan_verbs(sub):
     _axi().add_cr_depends_verb(
         sub, cmd_cr_depends,
         add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
+    # The stray-release-record removal verb, built by its module's shared
+    # registrar.
+    _axi().add_release_remove_verb(
+        sub, cmd_release_remove,
+        add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
+    _axi().add_release_start_verb(
+        sub, cmd_release_start,
+        add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
+    _axi().add_release_gate_verb(
+        sub, cmd_release_gate,
+        add_args=(_add_workflow_agent_arg, _add_project_dir_arg))
     _axi().add_next_verb(sub, cmd_next, add_args=(_add_project_dir_arg,))
     _axi().add_run_read_verbs(sub, {"runs": cmd_runs, "run": cmd_run},
                               add_args=(_add_project_dir_arg,))
     _axi().add_release_notes_verb(sub, {"release-notes": cmd_release_notes},
                                   add_args=(_add_project_dir_arg,))
-    _axi().add_queue_file_verb(sub, cmd_queue_file, add_args=(_add_project_dir_arg,))
-
 
 def main():
     p = _axi().UsageParser(prog="go-crucible", description=_CLI_DESCRIPTION)

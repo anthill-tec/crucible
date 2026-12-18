@@ -54,6 +54,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
 import { bootInProcess, send as boardSend } from "../helpers/run-stream-harness.ts";
+import { storeLegacyList } from "../helpers/legacy-release-list.ts";
 
 // ── wire shapes this suite PINS ────────────────────────────────────────────
 
@@ -336,14 +337,16 @@ describe("CR-CRU-104 §S1/§S2 — one membership rule, two entry points", () =>
         await propose(key, "0.1.0");
         // The release SHIPS — a `release` milestone, which consumes the
         // proposal it fulfils in the same transaction (CR-CRU-091 §S1).
+        // Its stored list is the one a pre-board backfill left on the record.
         const shipped = await post("/api/v2/milestones", {
           projectKey: key,
           agentId: ORCH,
           type: "release",
           label: "0.1.0",
-          crs: ["CR-SHIPPED-1"],
+          releasedAt: 1_780_000_000,
         });
         expect([200, 201]).toContain(shipped.status);
+        storeLegacyList(handle!.store, String(shipped.body.event), ["CR-SHIPPED-1"]);
         const proposals = await get(`/api/v2/projects/${key}/release-proposals`);
         expect(proposals.body.proposals).toEqual([]);
 

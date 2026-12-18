@@ -12,6 +12,8 @@
 # as preflights instead of after the merge has already happened.
 #
 # Subcommands:
+#   start <X.Y.Z>        git flow release start, then record the release's start
+#                        in Crucible (release-start, at the new branch's HEAD).
 #   set-version <X.Y.Z>  Format-preservingly rewrite + commit package.json.
 #   checkpoint           gh workflow run release.yml --ref <branch>.
 #   finish <X.Y.Z>       Preflight guards in this order: ceremony identity,
@@ -21,6 +23,12 @@
 #                        finish + push. NOTE: the alignment write/commit is
 #                        real even under --dry-run (it must precede the merge);
 #                        only the git-flow finish and the push are gated.
+#                        The checks after the alignment are release_checks,
+#                        the same function `check` runs.
+#   check <X.Y.Z>        Run the release checks (release_checks) and nothing
+#                        else: release notes, committed package.json version,
+#                        tag prefix, install guide. Needs no agent; writes and
+#                        commits nothing.
 #   status               Print current branch + tag-derived version.
 #
 # Usage: ./scripts/release.sh <subcommand> [args] [--dry-run] [--verbose] [-h|--help]
@@ -90,6 +98,16 @@ Usage: release.sh <subcommand> [args] [--agent <agentId>] [--dry-run] [--verbose
 Branch-gated release driver for Crucible.
 
 Subcommands:
+  start <X.Y.Z>     Cut the release branch (git flow release start X.Y.Z), then
+                    record the release's start in Crucible through the repo
+                    client: release-start --label X.Y.Z --commit <the new
+                    branch's HEAD>, under the ceremony identity (--agent or
+                    $CRUCIBLE_AGENT, refused at preflight without one). The
+                    release must already be proposed (release-propose). If git
+                    flow fails, nothing is recorded; if the board refuses the
+                    record, the branch stays, the refusal is printed, and the
+                    exit is non-zero. Run it on develop.
+
   set-version <X.Y.Z>
                     Rewrite the manual manifest version to X.Y.Z and commit it.
                     Allowed only on release/* or hotfix/* branches.
@@ -100,16 +118,38 @@ Subcommands:
                     branch. Allowed only on release/* or hotfix/* branches.
                     Runs: gh workflow run release.yml --ref <branch>
 
+  gate <X.Y.Z>      Run the release gate on the release branch, through the
+                    repo's bun client: release-gate --release X.Y.Z --agent
+                    <id>, under the ceremony identity (--agent or
+                    $CRUCIBLE_AGENT, refused at preflight without one). Prints
+                    the client's answer and exits with its code. Allowed only
+                    on release/* (a hotfix runs no release gate).
+
   finish <X.Y.Z>    Run the preflight guards in this order: ceremony identity
                     (--agent or $CRUCIBLE_AGENT), release notes (CHANGELOG.md
                     at HEAD must carry a non-empty '## [X.Y.Z] - YYYY-MM-DD'
-                    section) — both refuse before anything is written — then
+                    section), and on release/* the release gate (its newest run
+                    for X.Y.Z, read through the repo client's release-gate
+                    --status, must have passed on HEAD; fix: scripts/release.sh
+                    gate X.Y.Z) — all refuse before anything is written — then
                     align package.json to X.Y.Z (committing it, so it lands on
                     the merge; real even under --dry-run, and no separate
                     set-version run is needed) and check it, then the tag
                     prefix check (gitflow.prefix.versiontag). Then finish the
                     git-flow release/hotfix and push master + develop + tags.
-                    Allowed only on release/* or hotfix/*.
+                    Allowed only on release/* or hotfix/*. The checks after
+                    the alignment are the ones `check` runs.
+
+  check <X.Y.Z>     Run the release checks finish makes, and nothing else:
+                    the release notes (CHANGELOG.md at HEAD), package.json as
+                    committed at HEAD stating X.Y.Z (fix: scripts/release.sh
+                    set-version X.Y.Z), the tag prefix
+                    (gitflow.prefix.versiontag set and empty), and the install
+                    guide (every crucible-axi command in README.md's
+                    install-guide regions accepted by crucible_axi.cli's
+                    parser; parsed, never run). Needs no agent; writes and
+                    commits nothing; exits non-zero on the first failing
+                    check. Allowed only on release/* or hotfix/*.
 
   status            Print the current branch and the derived version
                     (git describe --tags). Tags are bare SemVer (X.Y.Z).
@@ -126,6 +166,13 @@ Subcommands:
                     Add --repair-provenance to CORRECT the records already
                     held instead of replaying them (CR-CRU-081 §S3).
 
+A release's CRs:
+                    The board derives them: the CRs cr-plan assigned to the
+                    release that were merged and closed. The CR ids this
+                    script finds in the tag range are passed as --crs, only
+                    as a cross-check: the board never stores them, and a
+                    difference prints as `milestone: warning — ...`.
+
 Options:
   --agent <agentId> The Crucible identity the release report is attributed to.
                     Falls back to $CRUCIBLE_AGENT when the flag is absent; the
@@ -134,14 +181,18 @@ Options:
                     because the client has no identity fallback (CR-CRU-057) and
                     a report with no identity silently records nothing.
   --repair-provenance
-                    Re-derive an already-recorded release's provenance
-                    (`releasedAt` + the CR ids it shipped) from the repo's
+                    Correct an already-recorded release's provenance
+                    (`releasedAt` + its packages) from the repo's
                     CURRENT ancestry, instead of replaying the record the
                     server holds. Opt-in and non-default, because CR-CRU-080
                     §S3 made release records immutable: version, commit and the
-                    row itself are never touched, and a repair changes nothing
+                    row itself are never touched when the tag's commit matches
+                    the record a repair corrects, and a repair changes nothing
                     when the stored provenance is already correct
                     (CR-CRU-081 §S3).
+                    A tag whose commit matches no release the board holds for
+                    that version is REFUSED (nothing written); record it first
+                    without the flag.
   --dry-run         Print the commands that would run without executing them.
                     Preflight guards still run and still refuse.
   --verbose         Print debug output.
@@ -359,9 +410,93 @@ guard_release_notes() {
     fi
 }
 
+# Guard (e): package.json as COMMITTED at HEAD states the release's version.
+# The tag is cut from HEAD, so a version only in the working tree does not
+# count. No committed package.json has nothing to check. A committed one that
+# is empty, is not JSON or states no version is refused by name: the reader
+# prints what is wrong and exits non-zero, never a traceback.
+guard_committed_version() {
+    local want="$1"
+    local committed found status=0
+    if ! committed="$(git show HEAD:package.json 2>/dev/null)"; then
+        return "$EXIT_SUCCESS"
+    fi
+    found="$(python3 -c '
+import json, sys
+want = sys.argv[1]
+text = sys.stdin.read()
+if not text.strip():
+    print("is empty - write the manifest with a \"version\": \"%s\" key and commit it" % want)
+    sys.exit(1)
+try:
+    manifest = json.loads(text)
+except ValueError as exc:
+    print("is not JSON (%s) - repair it and commit it" % exc)
+    sys.exit(1)
+version = manifest.get("version") if isinstance(manifest, dict) else None
+if not isinstance(version, str):
+    print("states no version - add a \"version\": \"%s\" key and commit it" % want)
+    sys.exit(1)
+print(version)
+' "$want" <<<"$committed")" || status=$?
+    if [ "$status" -ne "$EXIT_SUCCESS" ]; then
+        error "package.json at HEAD ${found:-could not be read}" "$EXIT_ERROR"
+    fi
+    if [ "$found" != "$want" ]; then
+        error "package.json at HEAD states version '$found', not the release's '$want' — run: scripts/release.sh set-version $want" "$EXIT_ERROR"
+    fi
+}
+
+# Guard (f): every crucible-axi command in README.md's install-guide regions is
+# one the repository's own crucible_axi.cli parser accepts. The commands are
+# parsed by install-guide-check.py (beside this script), never run. The tag is
+# cut from HEAD, so README.md is read as committed there, like the notes and
+# the version: a fix only in the working tree does not count. No committed
+# README.md has nothing to check.
+guard_install_guide() {
+    local script_dir root committed readme refused status=0
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+    root="$(repo_root)"
+    if ! committed="$(git show HEAD:README.md 2>/dev/null)"; then
+        return "$EXIT_SUCCESS"
+    fi
+    readme="$(mktemp)"
+    printf '%s\n' "$committed" >"$readme"
+    refused="$(python3 "$script_dir/install-guide-check.py" "$root" "$readme")" || status=$?
+    rm -f "$readme"
+    if [ "$status" -ne "$EXIT_SUCCESS" ]; then
+        error "the install guide in README.md names a crucible-axi command the CLI refuses:
+$refused" "$EXIT_ERROR"
+    fi
+}
+
+# The release checks, in one place: `check` runs them alone, and `finish` runs
+# them after aligning the manifest. The first failing check exits non-zero.
+release_checks() {
+    local want="$1"
+    guard_release_notes "$want"
+    guard_committed_version "$want"
+    guard_tag_prefix
+    guard_install_guide
+}
+
 # ============================================================================
 # Subcommand implementations
 # ============================================================================
+
+# Run the release checks and nothing else: no agent, no write, no commit.
+cmd_check() {
+    local branch
+    branch="$(require_release_branch)"
+    debug "check on branch: $branch"
+
+    if [ -z "$VERSION" ]; then
+        error "check requires a version: release.sh check <X.Y.Z>" "$EXIT_USAGE"
+    fi
+
+    release_checks "$VERSION"
+    info "release checks passed for $VERSION"
+}
 
 # Rewrite the manual manifest version to $VERSION and commit it.
 # Branch-gated (release/* or hotfix/* only) and version-validated (X.Y.Z).
@@ -852,12 +987,11 @@ emit_release_milestone() {
     # re-derivable afterwards. 0.1.0 is the proof: it delivered PyPI only (its
     # npm publish failed), a historical fact `release_packages` cannot know.
     # Re-declaring the constant pair on every repair would overwrite that
-    # per-release correction with a wrong one; it would also hand CR-CRU-086's
-    # refusal something to write, so a repair whose CR derivation came back
-    # EMPTY would stop refusing and start rewriting the release. §S4's
-    # corrections are made per release through the client's OWN repair path,
-    # which carries `--packages` for exactly that (the refusal narrowed to
-    # "nothing at all to write" so they can).
+    # per-release correction with a wrong one. Such corrections are made per
+    # release through the client's OWN repair path, which carries `--packages`
+    # for exactly that. A repair from here always carries the tag's date, so
+    # the client never refuses it: it reaches the board and corrects the date,
+    # and its `--crs` is only the board's cross-check, never written.
     if [ "$REPAIR_PROVENANCE" != true ]; then
         packages="$(release_packages "$version")"
         provenance+=(--packages "$packages")
@@ -942,10 +1076,11 @@ cmd_backfill_releases() {
             # report wrote nothing and the client said why. Named here too, so
             # the tally below is never read as "recorded".
             #
-            # CR-CRU-129 §S4 — both refusals land here, and neither is a
-            # repair-only condition any more: a repair that could not compute
-            # this release's provenance, and a REPLAY the server declined
-            # because it would have dropped CRs the stored record holds.
+            # The refusal that lands here is a repair's: the board found no
+            # recorded release of this tag with its commit. The board never
+            # refuses a replay over its crs, which it only cross-checks, and
+            # the client never refuses a repair from here, which always
+            # carries the tag's date.
             info "  $tag: REFUSED — nothing was written (reason above)"
             refused+=("$tag")
         else
@@ -970,6 +1105,94 @@ cmd_backfill_releases() {
     return "$EXIT_SUCCESS"
 }
 
+# The release gate's newest run for the release must have passed on HEAD
+# before a release branch is finished. The result is read through the repo's
+# own client (release-gate --status --format json, one JSON object); a client
+# that fails, answers nothing readable or cannot reach the board refuses the
+# finish too: the guard fails closed. A refusal writes nothing, under --dry-run
+# too.
+guard_release_gate() {
+    local want="$1"
+    local client fix head answer="" status=0 verdict
+    client="$(repo_root)/clients/python-crucible.py"
+    fix="run the release gate on this commit first: scripts/release.sh gate $want"
+    head="$(git rev-parse HEAD)"
+
+    if [ ! -f "$client" ]; then
+        error "cannot read the release gate for $want: the client $client is missing — $fix" "$EXIT_ERROR"
+    fi
+    answer="$(python3 "$client" release-gate --release "$want" --status --format json)" || status=$?
+
+    verdict="$(python3 - "$head" "$status" "$answer" <<'PY' 2>/dev/null
+import json
+import sys
+
+head, status, text = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    record = json.loads(text)
+except ValueError:
+    record = None
+if not isinstance(record, dict):
+    if status != "0":
+        print("refuse the client exited " + status + " with no readable answer")
+    else:
+        print("refuse the client's answer is not a JSON object")
+elif record.get("ok") is not True:
+    print("refuse the board gave no gate result: " + str(record.get("error") or "ok is not true"))
+elif record.get("outcome") == "stopped":
+    print("refuse the newest gate run stopped at " + str(record.get("stoppedAt") or "an unnamed stage"))
+elif record.get("outcome") != "passed":
+    print("refuse the newest gate run is " + str(record.get("outcome")) + ", not passed")
+elif status != "0":
+    print("refuse the client exited " + status)
+elif not isinstance(record.get("head"), str) or not record.get("head"):
+    # A record filed before gate records carried a head.
+    print("refuse the newest gate run passed but recorded no commit, so it cannot be matched to HEAD " + head[:7])
+elif record.get("head") != head:
+    print("refuse the newest gate run passed on " + str(record.get("head"))[:7] + ", not on HEAD " + head[:7])
+else:
+    print("pass")
+PY
+)" || verdict=""
+
+    case "$verdict" in
+        pass) return 0 ;;
+        "refuse "*) error "release $want has no passed release gate on HEAD — ${verdict#refuse } — $fix" "$EXIT_ERROR" ;;
+        *) error "cannot read the release gate for $want — $fix" "$EXIT_ERROR" ;;
+    esac
+}
+
+# Run the release gate on the release branch through the repo's bun client,
+# under the ceremony identity. The client's answer and exit code are the
+# driver's own.
+cmd_gate() {
+    local branch
+    branch="$(current_branch)"
+    case "$branch" in
+        release/*) ;;
+        *) error "gate runs only on a release/* branch (current: $branch)" "$EXIT_USAGE" ;;
+    esac
+    if [ -z "$VERSION" ]; then
+        error "gate requires a version: release.sh gate <X.Y.Z>" "$EXIT_USAGE"
+    fi
+    if [ -z "$(ceremony_agent)" ]; then
+        error "no Crucible identity for the release gate — pass --agent <agentId> or set \$CRUCIBLE_AGENT. There is no fallback and no default." "$EXIT_ERROR"
+    fi
+
+    local agent client
+    agent="$(ceremony_agent)"
+    client="$(repo_root)/clients/bun-crucible.py"
+
+    if [ "$DRY_RUN" = true ]; then
+        echo "python3 $client release-gate --release $VERSION --agent $agent"
+        return "$EXIT_SUCCESS"
+    fi
+
+    local status=0
+    python3 "$client" release-gate --release "$VERSION" --agent "$agent" || status=$?
+    return "$status"
+}
+
 cmd_finish() {
     local branch
     branch="$(require_release_branch)"
@@ -988,6 +1211,13 @@ cmd_finish() {
     # whose notes are not committed and dated is refused while it costs nothing.
     guard_release_notes "$VERSION"
 
+    # The release gate is read next, before the package.json commit: a release
+    # branch is finished only on a HEAD its newest gate run passed on. A hotfix
+    # runs no release gate, so it has none to read.
+    if [ "$(branch_kind "$branch")" = "release" ]; then
+        guard_release_gate "$VERSION"
+    fi
+
     # CR-CRU-061 §S7 — align the manifest to the finish version OURSELVES, so a
     # release is ONE command. This write + commit is REAL even under --dry-run:
     # it must land on the release branch BEFORE the git-flow finish or it would
@@ -1000,7 +1230,7 @@ cmd_finish() {
     # regardless of --dry-run. The manifest guard now fires only when the
     # manifest could not be aligned at all.
     guard_manifest_version "$VERSION"
-    guard_tag_prefix
+    release_checks "$VERSION"
 
     local kind
     kind="$(branch_kind "$branch")"
@@ -1024,6 +1254,56 @@ cmd_finish() {
 
     # CR-CRU-074 §S2 — the tag is now published; record the release.
     report_release
+}
+
+# Cut the release branch, then record the release's start on the board, so a
+# release cut by this driver reads as started with no separate call. The
+# identity is a preflight, refused before the branch is cut. A git flow failure
+# records nothing; a refused record leaves the branch and exits non-zero.
+cmd_start() {
+    if [ -z "$VERSION" ]; then
+        error "start requires a version: release.sh start <X.Y.Z>" "$EXIT_USAGE"
+    fi
+    guard_agent_identity
+
+    local agent client
+    agent="$(ceremony_agent)"
+    client="$(repo_root)/clients/python-crucible.py"
+
+    if [ "$DRY_RUN" = true ]; then
+        echo "git flow release start $VERSION"
+        echo "python3 $client release-start --label $VERSION --commit <the new branch's HEAD> --agent $agent"
+        return "$EXIT_SUCCESS"
+    fi
+
+    debug "cutting: git flow release start $VERSION"
+    if ! git flow release start "$VERSION"; then
+        error "git flow release start $VERSION failed — no branch was cut, and nothing was recorded in Crucible" "$EXIT_ERROR"
+    fi
+
+    local sha branch
+    sha="$(git rev-parse HEAD)"
+    branch="$(current_branch)"
+
+    local status=0 answer=""
+    answer="$(python3 "$client" release-start --label "$VERSION" --commit "$sha" \
+        --agent "$agent")" || status=$?
+    [ -z "$answer" ] || printf '%s\n' "$answer"
+    if [ "$status" -ne "$EXIT_SUCCESS" ]; then
+        info "FAILED: release $VERSION's start is NOT recorded in Crucible (the refusal is above); the branch $branch stays"
+        case "$answer" in
+            *"is not proposed"*)
+                info "  recover with: python3 $client release-propose --label $VERSION --target <YYYY-MM-DD> --agent $agent"
+                info "  then: python3 $client release-start --label $VERSION --commit $sha --agent $agent"
+                ;;
+            *)
+                info "  recover with: python3 $client release-start --label $VERSION --commit $sha --agent $agent"
+                ;;
+        esac
+        return "$EXIT_ERROR"
+    fi
+    info "started: $branch at $sha, recorded in Crucible"
+    return "$EXIT_SUCCESS"
 }
 
 cmd_status() {
@@ -1093,7 +1373,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-# First positional = subcommand, second = version (for set-version / finish)
+# First positional = subcommand, second = version (for start / set-version / finish)
 if [ "${#POSITIONAL[@]}" -ge 1 ]; then
     SUBCOMMAND="${POSITIONAL[0]}"
 fi
@@ -1112,6 +1392,9 @@ fi
 # ============================================================================
 
 case "$SUBCOMMAND" in
+    start)
+        cmd_start
+        ;;
     set-version)
         cmd_set_version
         ;;
@@ -1120,6 +1403,12 @@ case "$SUBCOMMAND" in
         ;;
     finish)
         cmd_finish
+        ;;
+    gate)
+        cmd_gate
+        ;;
+    check)
+        cmd_check
         ;;
     status)
         cmd_status

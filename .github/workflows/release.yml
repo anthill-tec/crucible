@@ -16,7 +16,8 @@
 # gate every CR locally:
 #   - test-bun        : `bun test` over ./tests/unit, then ./tests/integration
 #   - test-python     : the client suite, server-free (`unittest discover`
-#                       over tests/client/unit, then tests/client/integration)
+#                       over tests/client/unit, then each area's
+#                       tests/client/<area>/integration)
 #   - test-e2e        : Playwright/BDD, with CRUCIBLE_DB declared explicitly
 # §S5 adds one more job on the same unconditional cadence:
 #   - pack-server     : `npm pack --dry-run` on the npm server artifact
@@ -219,6 +220,12 @@ jobs:
       - name: Playwright's system packages (apt, for the browsers below)
         timeout-minutes: 30
         run: bunx playwright install-deps chromium webkit
+      # The release driver's own test (`release.sh start`) drives the real git
+      # flow (AVH) in a scratch repository, so this job owns that tool too.
+      # apt, after the step above has released dpkg's lock.
+      - name: git flow (the release driver's tests run it)
+        timeout-minutes: 10
+        run: sudo apt-get install -y --no-install-recommends git-flow
       - name: Install Playwright browsers (the suite includes the Chromium tier)
         # CR-CRU-018 (DN decision 13): WebKit beside Chromium. This job runs
         # the whole `bun test` suite; the phone band asserts BOTH engines.
@@ -309,7 +316,8 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
         with:
           python-version: "3.14"
-      # CR-CRU-063 §S1 — tests/client/integration/test_cr046_uv_env_gate.py's setUpClass
+      # CR-CRU-063 §S1 —
+      # tests/client/fleet/integration/test_cr046_uv_env_gate.py's setUpClass
       # raises ``RuntimeError: `uv` is not on PATH … Remedy: install uv.``,
       # aborting the whole class (which is why CI discovered 673, not 683).
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
@@ -318,8 +326,8 @@ jobs:
           enable-cache: false
       # CR-CRU-063 §S2 — the project's `dev` extra, CONSUMED from
       # pyproject.toml (which declares it) and never restated here (AC8):
-      # tests/client/integration/test_cr040_coverage_tooling.py:172 needs the gate venv's
-      # python to run `-m coverage`.
+      # tests/client/python/integration/test_cr040_coverage_tooling.py:172
+      # needs the gate venv's python to run `-m coverage`.
       # Kept beside the .venv's install below: it is the job's PATH `python3`.
       # A client the suite launches by its `#!/usr/bin/env python3` shebang
       # runs on that interpreter, and with no project `.venv` it hands its
@@ -448,12 +456,37 @@ jobs:
           fi
           echo "JAVA_HOME=$jdk" >> "$GITHUB_ENV"
           echo "$jdk/bin" >> "$GITHUB_PATH"
+      # The suite's maven repository is kept between runs, keyed on the two
+      # fixture poms it is filled from. A restored repository whose stamps
+      # still match its poms and this maven skips the fill, so most runs never
+      # reach the network here. It is saved straight after the fill, whatever
+      # the suite does later. The key's `v2` retires a repository filled under
+      # a mirror id other than `central`, which the offline runs reject.
+      - name: Restore the suite's maven repository
+        id: suite-m2
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/test-suite/m2
+          key: >-
+            test-suite-m2-v2-${{ runner.os }}-${{ hashFiles(
+            'tests/fixtures/surefire-live-project/pom.xml',
+            'tests/fixtures/failsafe-live-project/pom.xml') }}
       # The script retries its own maven fill once (with -U), and only after
       # a resolution or transfer failure; any other failure fails at once.
-      # The step limit covers both attempts.
+      # The step limit covers both attempts. It fetches through Google's
+      # Maven Central mirror: Central itself rate-limits shared runners (HTTP
+      # 429; develop runs from 2026-12-13 failed here for hours).
       - name: The suite's own test caches (the one step that needs the network)
         timeout-minutes: 20
+        env:
+          PROVISION_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2/
         run: scripts/provision-test-caches.sh
+      - name: Save the suite's maven repository
+        if: steps.suite-m2.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .cache/test-suite/m2
+          key: ${{ steps.suite-m2.outputs.cache-primary-key }}
       # The suite runs by tier DIRECTORY, unit first, each discovered with the
       # repo root as top level. Each tier runs hermetically
       # (scripts/hermetic/README.md): an isolated network namespace with only
@@ -480,8 +513,12 @@ jobs:
           python3 clients/_crucible_hermetic.py \
             --log-dir "$RUNNER_TEMP/hermetic/py-integration" \
             --port 3849 --port 3850 -- \
-            .venv/bin/python -m unittest discover \
-            -s tests/client/integration -t .
+            sh -c 'failed=0
+              for area in bun python rust maven go arduino eda fleet; do
+                .venv/bin/python -m unittest discover \
+                  -s "tests/client/$area/integration" -t . || failed=1
+              done
+              exit "$failed"'
 
   # CR-CRU-062 §S3 — the Playwright/BDD end-to-end suite.
   # 🚨 CRUCIBLE_DB is declared HERE explicitly, per CR-CRU-052: isolation is
@@ -533,6 +570,17 @@ jobs:
           done
       - name: E2E suite
         run: bun run test:e2e
+      # Playwright keeps a failed scenario's trace (`retain-on-failure`)
+      # under test-results/. A failed run uploads it, so a flake that clears on
+      # a re-run (webkit-iphone's) can be read in `npx playwright show-trace`.
+      - name: Keep the failed scenarios' traces
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: e2e-traces-${{ github.run_attempt }}
+          path: test-results/
+          retention-days: 14
+          if-no-files-found: warn
 
   # CR-CRU-062 §S5 — pack the SERVER artifact on every event, so a packaging
   # break on the npm side surfaces on push exactly as the Python `build` job

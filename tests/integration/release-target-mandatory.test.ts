@@ -6,8 +6,8 @@
 // clients, asserted per client with the client count asserted — lives beside
 // the fleet's other censuses in `tests/client/test_release_target_mandatory_
 // fleet.py`, because that is where the machinery for driving all five real
-// clients as subprocesses already lives (the idiom
-// `tests/client/integration/test_queue_file_deprecation_fleet.py` set). THIS file is the
+// clients as subprocesses already lives (the idiom the queue-file deprecation
+// fleet test set, since deleted with that verb by CR-CRU-321). THIS file is the
 // ROUTE half plus the two properties the mandate must not break.
 //
 // WHY THE ROUTE IS ASSERTED SEPARATELY FROM THE FLAG. A rule that lives only

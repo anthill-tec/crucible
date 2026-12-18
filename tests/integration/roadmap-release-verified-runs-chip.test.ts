@@ -47,6 +47,7 @@ import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { settleDom } from "../helpers/dom-settle";
+import { installChartLibraryFake } from "../helpers/chart-library-fake";
 import { installEventSource, restoreEventSource } from "../helpers/stream-workspace-harness";
 
 const REPO_ROOT = path.dirname(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
@@ -197,6 +198,7 @@ async function mountApp(opts: MountOpts = {}): Promise<void> {
   await GlobalRegistrator.register({ url: `http://localhost/p/${KEY}/roadmap` });
   document.body.innerHTML = '<div id="app"></div>';
   installLayout();
+  installChartLibraryFake();
 
   const okResponse = (body: unknown): Response =>
     ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(body)) }) as unknown as Response;

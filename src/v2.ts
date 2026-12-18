@@ -11,6 +11,8 @@ import type { CompileReport } from "./codecs/compile.ts";
 import { resolveLimit } from "./limits.ts";
 import { burndown, forecast, planChanges, seededRandom, velocity } from "./analytics.ts";
 import { IN_FLIGHT, resolveNext } from "./next.ts";
+import { releaseGateRecord, releaseGateRuns } from "./release-gate.ts";
+import type { ReleaseGateRun } from "./release-gate.ts";
 import {
   authHints,
   hints,
@@ -36,6 +38,7 @@ import {
   Store,
   STORY_POINT_SCALE,
   TRACK_LANE_RULE,
+  UnmatchedRepairError,
   UUID_RE,
   WAVE_SEQ_STRIDE,
   waveNumber,
@@ -44,6 +47,7 @@ import {
 } from "./store.ts";
 import { AGENT_ROLES, IDENTITY_SOURCES, isDeadCr } from "./types.ts";
 import type {
+  DerivedReleaseCrs,
   LiveAgent,
   MilestoneDateFilter,
   PlanOpError,
@@ -157,6 +161,9 @@ interface V2Body {
   // CR-CRU-080 §S4 — a release milestone's provenance, computed by the
   // ceremony: the tag's commit date (epoch seconds) and the CR ids it shipped.
   releasedAt?: unknown;
+  // A `cr-merged` milestone recorded from its merge: the merge's committer
+  // date (epoch seconds), which makes the post a lost-landing recovery.
+  mergedAt?: unknown;
   crs?: unknown;
   // CR-CRU-084 §S1 — the packages that release delivered, declared by the
   // ceremony (registry + name + version per artifact).
@@ -175,6 +182,8 @@ interface V2Body {
   scopeSelection?: unknown;
   wouldScope?: unknown;
   acceptedFailingGateReason?: unknown;
+  // A `release-gate` milestone's snapshot of its gate run.
+  releaseGate?: unknown;
   // CR-CRU-008 §S4 — silent unregister + guarded run deletion
   silent?: unknown;
   userApproved?: unknown;
@@ -2469,6 +2478,19 @@ function epochSeconds(value: unknown): number | undefined {
 }
 
 /**
+ * A `cr-merged` landing's `mergedAt`: undefined when the post carries none
+ * (the close's own marker), the merge date when it is a non-negative integer
+ * of epoch seconds, else the refusal's reason. Unlike `epochSeconds` a
+ * malformed value is never dropped: dropped, the post would be stored as an
+ * unguarded marker instead of the guarded landing it asked to record.
+ */
+function landingMergedAt(value: unknown): number | string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+  return "`mergedAt` must be the merge's committer date in epoch seconds, a non-negative integer; nothing was recorded";
+}
+
+/**
  * CR-CRU-130 §S1 — the same instant, stated as a query parameter. An absent
  * parameter and an unreadable one are the same answer — no bound — so a
  * malformed `?targetBefore=soon` narrows nothing rather than silently
@@ -2697,6 +2719,70 @@ function gateScopeAndSuites(body: V2Body): GateScopeAndSuites | string {
 }
 
 /**
+ * Whether two commit names are the same commit as far as the board can tell
+ * without git: equal, or one an abbreviation (a prefix of at least git's
+ * minimum four characters) of the other, compared case-insensitively. A
+ * closed plan holds its merge as `cr-close` was given it, often abbreviated,
+ * while a landing recorded from its merge carries the full sha git resolved.
+ */
+function sameCommit(held: string, posted: string): boolean {
+  const a = held.trim().toLowerCase();
+  const b = posted.trim().toLowerCase();
+  if (a.length === 0 || b.length === 0) return false;
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 4) return false;
+  return a.startsWith(b) || b.startsWith(a);
+}
+
+/**
+ * The refusal a lost-landing recording earns, or undefined when it may be
+ * stored: the board must hold no landing for the CR (no closed plan with a
+ * merge, no `cr-merged` record), and a stored release must name it.
+ *
+ * One landing the board holds is THIS one: a CR closed through `cr-close`
+ * whose own `cr-merged` post failed holds a closed plan with a merge and no
+ * record, and the marker it is missing is posted from that same merge commit
+ * (`cr-close`'s remedy). That post is the closed plan's marker, so it is
+ * stored, whether or not a release names the CR yet; any other commit for a
+ * CR whose landing the board holds is still refused.
+ */
+function refuseLostLanding(
+  store: Store,
+  projectKey: string,
+  cr: string,
+  commit: string | undefined,
+): Response | undefined {
+  const closedWithMerge = store
+    .listPlans(projectKey, { cr })
+    .filter((plan) => plan.status === "closed" && plan.merge !== undefined);
+  const heldByPlan = closedWithMerge.length > 0;
+  const heldByRecord = store.listMilestonesByType(projectKey, "cr-merged", undefined, cr).length > 0;
+  if (
+    heldByPlan &&
+    !heldByRecord &&
+    commit !== undefined &&
+    closedWithMerge.some((plan) => sameCommit(plan.merge!.commit, commit))
+  ) {
+    return undefined;
+  }
+  if (heldByPlan || heldByRecord) {
+    // A record is named first: with one held, any further post is refused
+    // for it, whatever plan the CR closed with.
+    const held = heldByRecord ? "a cr-merged record" : "a closed plan with a merge";
+    return fail(409, `the board already holds the landing of ${cr} (${held}) — nothing was recorded`, {
+      help: milestoneHints.landingHeld(cr),
+    });
+  }
+  const named = store.listReleases(projectKey).some((release) => release.crs?.includes(cr) === true);
+  if (!named) {
+    return fail(409, `no stored release names ${cr}, so it has no lost landing to record — nothing was recorded`, {
+      help: milestoneHints.landingUnshipped(cr),
+    });
+  }
+  return undefined;
+}
+
+/**
  * A `pre-merge-gate` milestone's verdict, counts and failing tests, carried
  * only when the verdict is a literal `pass`/`fail` and both counts are
  * well-formed: a half-stated verdict states nothing. `failingTests` keeps its
@@ -2774,15 +2860,14 @@ async function handleMilestones(store: Store, req: Request): Promise<Response> {
   // passes through verbatim.
   const attach = resolveIngestAttach(store, pk.key, agentId, body, false);
   if (attach.fail !== undefined) return attach.fail;
-  // CR-CRU-080 §S4 — the two provenance fields only the ceremony can compute
-  // (it stands in the repo with git): `releasedAt`, the tag's own commit date
-  // in epoch SECONDS, and `crs`, the CR ids its tag range merged, already
-  // intersected with the registered queue by the reporter (the client's
-  // `release_crs`) — so this route carries them, verbatim, and re-derives
-  // nothing. Validated the CR-CRU-073 §S1 way: carried only when well-formed,
-  // never coerced — a finite positive number, and the non-empty strings of an
-  // array. An EMPTY array is meaningful and kept: it says the reporter looked
-  // and the queue held none of what the tag range merged.
+  // The provenance field only the ceremony can compute (it stands in the repo
+  // with git): `releasedAt`, the tag's own commit date in epoch SECONDS,
+  // carried verbatim. `crs`, the CR ids the reporter says its tag range
+  // merged, is read only to cross-check the board's derived list and is never
+  // stored. Both are carried only when well-formed, never coerced — a finite
+  // positive number, and the non-empty strings of an array. An EMPTY array is
+  // meaningful and kept: it says the reporter found none, which differs from a
+  // board that holds some.
   const releasedAt = epochSeconds(body.releasedAt);
   // CR-CRU-130 §S1 — a milestone is a dated GOAL, so the route carries what it
   // is due (`targetAt`) and when it was met (`deliveredAt`) for EVERY type it
@@ -2828,49 +2913,117 @@ async function handleMilestones(store: Store, req: Request): Promise<Response> {
   const scoped = gateScopeAndSuites(body);
   if (typeof scoped === "string") return fail(400, scoped, { help: milestoneHints.gateShape() });
   const gate = gateMilestoneFields(body, scoped);
-  const acceptedFailingGateReason = nonEmptyString(body.acceptedFailingGateReason);
-  const written = store.recordMilestoneEvent(pk.key, agentId, body.type, {
-    ...(gate !== undefined ? { gate } : {}),
-    ...(acceptedFailingGateReason !== undefined ? { acceptedFailingGateReason } : {}),
-    ...(typeof body.label === "string" ? { label: body.label } : {}),
-    ...(typeof body.commit === "string" ? { commit: body.commit } : {}),
-    ...(releasedAt !== undefined ? { releasedAt } : {}),
-    ...(targetAt !== undefined ? { targetAt } : {}),
-    ...(deliveredAt !== undefined ? { deliveredAt } : {}),
-    ...(crs !== undefined ? { crs } : {}),
-    ...(packages !== undefined ? { packages } : {}),
-    ...(repairProvenance ? { repairProvenance } : {}),
-    // CR-CRU-140 §S3 — the resolved attachment, on exactly the `/gates`
-    // terms: the binding is the FALLBACK, so a caller who stated a context
-    // keeps it (the seam merges the bound cycle into what was stated, and
-    // refuses outright when the two name different cycles), and an unbound
-    // poster's body context is carried verbatim as before.
-    ...(attach.context !== undefined ? { context: attach.context } : eventContext(body)),
-  });
-  // CR-CRU-129 §S4 — a REPLAY that would lose provenance the project already
-  // holds is REFUSED, and the refusal is the answer: nothing was written, so
-  // there is no event to echo. A client-class status, because the caller CAN
-  // act on it — re-derive the missing landings, or say `--repair-provenance`
-  // and take responsibility for the correction. The error NAMES the release
-  // and every id that would have gone, since a count alone cannot be acted
-  // on, and the `shrink` object beside it is the very one an applied repair
-  // carries: one vocabulary for one finding, two verdicts.
-  const { event, changed, shrink } = written;
-  if (written.refused === true && shrink !== undefined) {
-    return fail(
-      409,
-      `release ${String(body.label)} replay refused: it would drop ` +
-        `${shrink.removed.length} recorded CR(s) — ${shrink.removed.join(", ")}`,
-      { shrink },
-    );
+  // A release gate's snapshot is refused whole when any field is ill-formed,
+  // and filed only under a release the board holds, proposed or shipped.
+  const releaseGate = body.type === "release-gate" ? releaseGateRecord(body.releaseGate) : undefined;
+  if (typeof releaseGate === "string") return fail(400, releaseGate, { help: milestoneHints.releaseGateShape() });
+  if (releaseGate !== undefined) {
+    const label = typeof body.label === "string" ? body.label : "";
+    const held = [...store.listReleases(pk.key), ...store.listReleaseProposals(pk.key)];
+    if (!held.some((record) => record.label === label)) {
+      return fail(404, `no release ${label} in project ${pk.key}`, { help: milestoneHints.releaseGateLabel(label) });
+    }
   }
-  // CR-CRU-086 §S3 — a repair that SHRANK a stored `crs` carries what it
-  // dropped back to the reporter, which is the only actor that can say it out
-  // loud where a human will read it.
+  const acceptedFailingGateReason = nonEmptyString(body.acceptedFailingGateReason);
+  // A `cr-merged` post carrying its merge date records a shipped CR's lost
+  // landing; the close's own marker carries none and is not guarded here.
+  // A `mergedAt` that is present but not a non-negative integer (epoch
+  // seconds) is refused whole rather than dropped: dropped, the post would be
+  // stored as the close's unguarded marker. A landing names its CR in
+  // `label`, so one without it is refused too, before any guard reads it.
+  const mergedAt = body.type === "cr-merged" ? landingMergedAt(body.mergedAt) : undefined;
+  if (typeof mergedAt === "string") return fail(400, mergedAt, { help: milestoneHints.landingShape() });
+  if (mergedAt !== undefined) {
+    if (typeof body.label !== "string" || body.label.trim().length === 0) {
+      return fail(
+        400,
+        "`label` is required on a cr-merged landing recorded from its merge — the CR id it lands; nothing was recorded",
+        { help: milestoneHints.landingShape() },
+      );
+    }
+    const commit = typeof body.commit === "string" ? body.commit : undefined;
+    const refused = refuseLostLanding(store, pk.key, body.label, commit);
+    if (refused !== undefined) return refused;
+  }
+  let written: ReturnType<Store["recordMilestoneEvent"]>;
+  try {
+    written = store.recordMilestoneEvent(pk.key, agentId, body.type, {
+      ...(gate !== undefined ? { gate } : {}),
+      ...(acceptedFailingGateReason !== undefined ? { acceptedFailingGateReason } : {}),
+      ...(mergedAt !== undefined ? { mergedAt } : {}),
+      ...(releaseGate !== undefined ? { releaseGate } : {}),
+      ...(typeof body.label === "string" ? { label: body.label } : {}),
+      ...(typeof body.commit === "string" ? { commit: body.commit } : {}),
+      ...(releasedAt !== undefined ? { releasedAt } : {}),
+      ...(targetAt !== undefined ? { targetAt } : {}),
+      ...(deliveredAt !== undefined ? { deliveredAt } : {}),
+      ...(packages !== undefined ? { packages } : {}),
+      ...(crs !== undefined ? { carriesCrs: true } : {}),
+      ...(repairProvenance ? { repairProvenance } : {}),
+      // CR-CRU-140 §S3 — the resolved attachment, on exactly the `/gates`
+      // terms: the binding is the FALLBACK, so a caller who stated a context
+      // keeps it (the seam merges the bound cycle into what was stated, and
+      // refuses outright when the two name different cycles), and an unbound
+      // poster's body context is carried verbatim as before.
+      ...(attach.context !== undefined ? { context: attach.context } : eventContext(body)),
+    });
+  } catch (error) {
+    // A repair that matched no delivered record of its label wrote nothing:
+    // the answer names the commits the label holds, so the caller can re-run
+    // naming the one it meant. A repair with no label leaves `<label>` for
+    // the caller to fill in.
+    if (error instanceof UnmatchedRepairError) {
+      return fail(409, error.message, {
+        heldCommits: error.heldCommits,
+        help: milestoneHints.unmatchedRepair(error.label ?? "<label>"),
+      });
+    }
+    throw error;
+  }
+  // A release's CRs are derived by the board, so a `crs` in the body is never
+  // stored: it is a cross-check against the derived list, read after the
+  // write, and a difference is a warning naming each side — never a refusal.
+  const { event, changed } = written;
+  const differ =
+    body.type === "release" && typeof body.label === "string" && crs !== undefined
+      ? crsDifference(body.label, crs, store.derivedReleaseCrs(pk.key).get(body.label)?.crs ?? [])
+      : undefined;
   return evidenceResponse(
-    { ok: true, changed, event: event.id, ...(shrink !== undefined ? { shrink } : {}) },
+    {
+      ok: true,
+      changed,
+      event: event.id,
+      ...(differ !== undefined ? { warnings: [differ.warning], crsDiffer: differ.sides } : {}),
+    },
     { status: changed ? 201 : 200 },
   );
+}
+
+/**
+ * A release post's `crs` compared with the board's derived list, as sets:
+ * undefined when they hold the same CRs, else the `crs-differ` warning and
+ * the CRs only on each side.
+ */
+function crsDifference(
+  label: string,
+  call: string[],
+  board: string[],
+): { warning: { code: string; detail: string }; sides: { onlyInCall: string[]; onlyOnBoard: string[] } } | undefined {
+  const onBoard = new Set(board);
+  const inCall = new Set(call);
+  const onlyInCall = [...inCall].filter((cr) => !onBoard.has(cr));
+  const onlyOnBoard = [...onBoard].filter((cr) => !inCall.has(cr));
+  if (onlyInCall.length === 0 && onlyOnBoard.length === 0) return undefined;
+  const side = (crs: string[]): string => (crs.length > 0 ? crs.join(", ") : "none");
+  return {
+    warning: {
+      code: "crs-differ",
+      detail:
+        `release ${label}: --crs differs from the board's list — only in the call: ` +
+        `${side(onlyInCall)}; only on the board: ${side(onlyOnBoard)}`,
+    },
+    sides: { onlyInCall, onlyOnBoard },
+  };
 }
 
 // ── CR-CRU-011 §S0 — cycle-plan routes (plans are NOT events) ───────────────
@@ -3468,7 +3621,51 @@ function handlePlansList(store: Store, key: string, req: Request, url: URL): Res
     ...(status !== undefined ? { status } : {}),
   });
   const { lastClosedCr, filed } = store.planFacts(pk.key);
-  return reply(req, url, { ok: true, plans, lastClosedCr, filed });
+  // The closed-plans read also answers the landings held with no closed plan:
+  // a shipped CR's lost landing recorded from its merge. A track names no
+  // such landing, so a track-filtered read carries none.
+  const recovered =
+    status === "closed" && track === undefined ? recoveredLandings(store, pk.key, plans, cr) : undefined;
+  return reply(req, url, {
+    ok: true,
+    plans,
+    lastClosedCr,
+    filed,
+    ...(recovered !== undefined ? { recoveredLandings: recovered } : {}),
+  });
+}
+
+/** A landing recovered from its merge: its CR, merge commit and merge date. */
+interface RecoveredLanding {
+  cr: string;
+  commit: string | null;
+  mergedAt: number;
+  event: string;
+}
+
+/**
+ * The `cr-merged` landings recorded from their merge (they carry `mergedAt`)
+ * for CRs no closed plan with a merge holds, oldest merge first: what
+ * `landings` shows beside the closed plans. A closed CR's reposted marker
+ * carries `mergedAt` too, but its plan already answers for it.
+ */
+function recoveredLandings(
+  store: Store,
+  projectKey: string,
+  closed: readonly Plan[],
+  cr: string | undefined,
+): RecoveredLanding[] {
+  const landed = new Set(closed.filter((plan) => plan.merge !== undefined).map((plan) => plan.cr));
+  return store
+    .listMilestonesByType(projectKey, "cr-merged", undefined, cr)
+    .filter((record) => record.mergedAt !== undefined && record.label !== undefined && !landed.has(record.label))
+    .map((record) => ({
+      cr: record.label!,
+      commit: record.commit ?? null,
+      mergedAt: record.mergedAt!,
+      event: record.id,
+    }))
+    .sort((a, b) => a.mergedAt - b.mergedAt || a.cr.localeCompare(b.cr));
 }
 
 /**
@@ -3527,10 +3724,12 @@ function handleProjectArchive(store: Store, key: string, archive: boolean): Resp
  *
  * CR-CRU-080 §S4/AC9 — plus the provenance the ceremony computed: `releasedAt`
  * (the tag's own commit date, epoch SECONDS — when the release actually
- * SHIPPED, as opposed to `timestamp`, which is when it was RECORDED) and `crs`
- * (the CR ids it shipped). Both follow the same absence rule: a release
- * recorded before §S4 reports neither, rather than a fabricated date or an
- * empty set that would claim the release shipped nothing.
+ * SHIPPED, as opposed to `timestamp`, which is when it was RECORDED), absent
+ * on a release recorded before ship dates were, rather than invented. `crs` is
+ * always present: the board's derived list for the label (`derivedReleaseCrs`),
+ * empty when nothing is derived, with `superseded`/`void` beside it when any
+ * assigned CR carries that lifecycle and `storedCrs` when the record's own
+ * stored list holds a different set.
  *
  * CR-CRU-084 §S2 — and `packages`, the artifacts the release DELIVERED, on the
  * same absence rule for the same reason: a release recorded before CR-CRU-084
@@ -3538,15 +3737,32 @@ function handleProjectArchive(store: Store, key: string, archive: boolean): Resp
  * ceremony that looked and delivered none records (AC4), so the two must stay
  * distinguishable here on the wire.
  */
-function releaseBrief(event: RunEvent) {
+function releaseBrief(event: RunEvent, derived: Map<string, DerivedReleaseCrs>) {
+  // The release's CRs are the board's derived list, never the record's own
+  // stored copy; a stored copy whose set differs is shown beside it.
+  const lists = event.label !== undefined ? derived.get(event.label) : undefined;
+  const crs = lists?.crs ?? [];
+  const stored = event.crs;
+  const storedDiffers = stored !== undefined && !sameMembers(stored, crs);
   return {
+    id: event.id,
     ...(event.label !== undefined ? { version: event.label } : {}),
     ...(event.commit !== undefined ? { commit: event.commit } : {}),
     ...(event.releasedAt !== undefined ? { releasedAt: event.releasedAt } : {}),
-    ...(event.crs !== undefined ? { crs: event.crs } : {}),
+    crs,
+    ...(lists !== undefined && lists.superseded.length > 0 ? { superseded: lists.superseded } : {}),
+    ...(lists !== undefined && lists.void.length > 0 ? { void: lists.void } : {}),
+    ...(storedDiffers ? { storedCrs: stored } : {}),
     ...(event.packages !== undefined ? { packages: event.packages } : {}),
     timestamp: event.timestamp,
   };
+}
+
+/** Whether two CR lists hold the same set, whatever their order or repeats. */
+function sameMembers(a: string[], b: string[]): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((cr) => right.has(cr));
 }
 
 /**
@@ -3565,7 +3781,59 @@ function handleProjectReleases(store: Store, key: string, req: Request, url: URL
   if (store.getProject(key) === null) {
     return fail(404, `unknown project: ${key}`, { help: hints.unknownProject });
   }
-  return reply(req, url, { ok: true, releases: store.listReleases(key).map(releaseBrief) });
+  const derived = store.derivedReleaseCrs(key);
+  return reply(req, url, {
+    ok: true,
+    releases: store.listReleases(key).map((event) => releaseBrief(event, derived)),
+  });
+}
+
+/**
+ * DELETE …/projects/<key>/releases/<id> — remove one stray release record,
+ * gated exactly as run deletion is. The checks run in order and nothing is
+ * removed unless every one passes: the project (as every project route), the
+ * project's `allowRunDeletion` (403), the body's `userApproved: true` (409),
+ * then that `<id>` is one of the project's release records — a delivered
+ * release or a live proposal (404). A run, a gate, another milestone type and
+ * another project's release are all refused alike. The answer names the
+ * removed record as the release read gives it, an absent field absent.
+ */
+async function handleProjectReleaseDelete(
+  store: Store,
+  key: string,
+  id: string,
+  req: Request,
+): Promise<Response> {
+  const pk = requireProject(store, key);
+  if ("fail" in pk) return pk.fail;
+  if (store.getProject(pk.key)?.allowRunDeletion !== true) {
+    return fail(403, `run deletion is disabled for project ${pk.key}`, {
+      help: hints.deletionDisabled,
+    });
+  }
+  const body = (await readBody(req)) ?? {};
+  if (body.userApproved !== true) {
+    return fail(409, "explicit user approval is required to remove a release record — refused", {
+      help: hints.deletionNeedsApproval,
+    });
+  }
+  const record = [...store.listReleases(pk.key), ...store.listReleaseProposals(pk.key)].find(
+    (event) => event.id === id,
+  );
+  if (record === undefined || !store.deleteEvent(id, pk.key)) {
+    return fail(404, `no release record ${id} in project ${pk.key}`);
+  }
+  return json({
+    ok: true,
+    removed: {
+      id: record.id,
+      ...(record.label !== undefined ? { version: record.label } : {}),
+      ...(record.commit !== undefined ? { commit: record.commit } : {}),
+      ...(record.releasedAt !== undefined ? { releasedAt: record.releasedAt } : {}),
+      ...(record.packages !== undefined ? { packages: record.packages } : {}),
+      timestamp: record.timestamp,
+    },
+  });
 }
 
 /** One no-mistakes run of a release's gate, derived from its snapshots. */
@@ -3585,6 +3853,8 @@ interface HistoryGateRun {
 interface HistoryWorkflow {
   label: string;
   gateRuns: HistoryGateRun[];
+  /** The release gate's runs, newest first, each as its newest snapshot; absent when none was filed. */
+  releaseGate?: ReleaseGateRun[];
   verificationRuns: number;
   packages?: PackageRef[];
 }
@@ -3597,6 +3867,10 @@ interface HistoryRelease {
   tag?: string;
   commit?: string;
   targetAt?: number;
+  /** When the release started (its branch was cut), epoch SECONDS; absent if never started. */
+  startedAt?: number;
+  /** The commit the release's branch was cut at; absent if never started. */
+  startCommit?: string;
   /** The release's completed CRs; `pendingCount` the rest of its CRs. */
   crCount: number;
   pendingCount: number;
@@ -3613,6 +3887,8 @@ interface HistoryLabel {
   /** Epoch SECONDS; present exactly when the release shipped. */
   shippedAt?: number;
   crs: string[];
+  /** A shipped release's completed CRs: its derived list, plus any orphan placed in it that merged. */
+  completed?: Set<string>;
 }
 
 /**
@@ -3626,7 +3902,8 @@ interface HistoryLabel {
  * Which releases: only what is past — a release that shipped, or one at
  * least one of whose CRs is completed (merged: a closed plan with a merge
  * commit, or named by a shipped release record). A shipped release's CRs are
- * its record's `crs`; an unshipped one's are the queue entries declaring it.
+ * its derived list (`derivedReleaseCrs`); an unshipped one's are the queue
+ * entries declaring it.
  * Work no release names falls in the release that succeeds it on the
  * timeline. A row lists its completed CRs and counts the rest as pending. One
  * row per release — releases shipped the same day are separate rows — newest
@@ -3694,16 +3971,28 @@ function projectHistory(store: Store, key: string): HistoryRelease[] {
   // (newest) record of a label wins. A release SHIPPED when its record carries
   // the date it shipped: a settled record holding no date is a ship that was
   // never recorded, told as unshipped rather than dated by its ingest instant.
+  //
+  // A shipped release's CRs are the board's derived lists: its assigned work
+  // that was neither superseded nor voided, plus the plan-less CRs its stored
+  // lists name, and only its derived `crs` count as completed there. Its
+  // superseded and voided CRs are held by it too, so no timeline places them.
+  const derived = store.derivedReleaseCrs(key);
+  const deadHeld = new Set<string>();
   const labels = new Map<string, HistoryLabel>();
   for (const record of [...store.listReleases(key), ...store.listReleaseProposals(key)]) {
     if (record.label === undefined || labels.has(record.label)) continue;
     const shippedAt = record.deliveredAt ?? record.releasedAt;
-    const crs = shippedAt !== undefined && record.crs !== undefined ? record.crs : queuedUnder.get(record.label);
+    const lists = shippedAt !== undefined ? derived.get(record.label) : undefined;
+    if (lists !== undefined) {
+      for (const cr of [...lists.superseded, ...lists.void]) deadHeld.add(cr);
+    }
+    const crs = lists !== undefined ? [...lists.assigned, ...lists.crs] : queuedUnder.get(record.label);
     labels.set(record.label, {
       label: record.label,
       record,
       ...(shippedAt !== undefined ? { shippedAt } : {}),
       crs: [...new Set(crs ?? [])],
+      ...(lists !== undefined ? { completed: new Set(lists.crs) } : {}),
     });
   }
   // A release only the queue names holds that work all the same.
@@ -3721,9 +4010,15 @@ function projectHistory(store: Store, key: string): HistoryRelease[] {
     for (const cr of entry.record?.crs ?? []) completed.add(cr);
   }
 
-  placeUnnamedCrs(labels, [...new Set([...queuedWork.map((entry) => entry.cr), ...planned])], plans);
+  placeUnnamedCrs(
+    labels,
+    [...new Set([...queuedWork.map((entry) => entry.cr), ...planned])].filter((cr) => !deadHeld.has(cr)),
+    plans,
+    completed,
+  );
 
   const gateRuns = historyGateRuns(store, key, labels, waveOfCr);
+  const releaseGates = releaseGateRuns(store.listMilestonesByType(key, "release-gate"));
   const verification = store.countRunsByRelease(key);
 
   const past = [...labels.values()].filter(
@@ -3732,7 +4027,7 @@ function projectHistory(store: Store, key: string): HistoryRelease[] {
 
   return past
     .sort((a, b) => compareVersionLabels(b.label, a.label))
-    .map((entry) => historyRow(entry, waveOfCr, completed, gateRuns, verification));
+    .map((entry) => historyRow(entry, waveOfCr, completed, gateRuns, verification, releaseGates));
 }
 
 /**
@@ -3741,7 +4036,12 @@ function projectHistory(store: Store, key: string): HistoryRelease[] {
  * cycle activated) — and a CR whose work has no time yet in the lowest
  * unshipped release.
  */
-function placeUnnamedCrs(labels: Map<string, HistoryLabel>, crs: string[], plans: Plan[]): void {
+function placeUnnamedCrs(
+  labels: Map<string, HistoryLabel>,
+  crs: string[],
+  plans: Plan[],
+  completed: Set<string>,
+): void {
   const held = new Set([...labels.values()].flatMap((entry) => entry.crs));
   const timeline = [...labels.values()].sort(compareShipOrder);
   for (const cr of crs) {
@@ -3755,7 +4055,10 @@ function placeUnnamedCrs(labels: Map<string, HistoryLabel>, crs: string[], plans
     );
     const at = closedAt.length > 0 ? Math.max(...closedAt) : activatedAt.length > 0 ? Math.min(...activatedAt) : undefined;
     const entry = timelineRelease(timeline, at);
-    if (entry !== undefined) entry.crs.push(cr);
+    if (entry === undefined) continue;
+    entry.crs.push(cr);
+    // A merged orphan placed in a shipped row counts as completed there.
+    if (completed.has(cr)) entry.completed?.add(cr);
   }
 }
 
@@ -3781,15 +4084,17 @@ function historyRow(
   completed: Set<string>,
   gateRuns: Map<string, HistoryGateRun[]>,
   verification: Map<string, number>,
+  releaseGates: Map<string, ReleaseGateRun[]>,
 ): HistoryRelease {
   const crs = entry.crs;
-  const done = crs.filter((cr) => completed.has(cr));
+  const isDone = (cr: string): boolean => (entry.completed ?? completed).has(cr);
+  const done = crs.filter(isDone);
   const waves = new Map<string, { crs: string[]; pendingCount: number }>();
   for (const cr of crs) {
     const wave = waveOfCr.get(cr);
     if (wave === undefined) continue;
     const held = waves.get(wave) ?? { crs: [], pendingCount: 0 };
-    if (completed.has(cr)) held.crs.push(cr);
+    if (isDone(cr)) held.crs.push(cr);
     else held.pendingCount += 1;
     waves.set(wave, held);
   }
@@ -3807,6 +4112,8 @@ function historyRow(
     ...(shipped ? { shippedAt: entry.shippedAt, tag: `v${entry.label}` } : {}),
     ...(shipped && record?.commit !== undefined ? { commit: record.commit } : {}),
     ...(record?.targetAt !== undefined ? { targetAt: record.targetAt } : {}),
+    ...(record?.startedAt !== undefined ? { startedAt: record.startedAt } : {}),
+    ...(record?.startCommit !== undefined ? { startCommit: record.startCommit } : {}),
     crCount: done.length,
     pendingCount: crs.length - done.length,
     waves: [...waves.entries()]
@@ -3817,6 +4124,7 @@ function historyRow(
       {
         label: entry.label,
         gateRuns: runs,
+        ...(releaseGates.has(entry.label) ? { releaseGate: releaseGates.get(entry.label) } : {}),
         verificationRuns: verification.get(entry.label) ?? 0,
         ...(record?.packages !== undefined ? { packages: record.packages } : {}),
       },
@@ -4000,6 +4308,11 @@ function gatePushedCommit(gate: unknown): string | undefined {
  * have to be kept unwindowed and projection-free in step with this one, and
  * would drift the first time only one of them was corrected.
  *
+ * And by LABEL: `?label=<label>` answers only the records filed under that
+ * label (a release's own `release-gate` snapshots, say), combinable with every
+ * filter above. It narrows; it never stands in for `type`, and an empty
+ * `label` is ignored as an empty `type` is.
+ *
  * THE TYPE IS A PARAMETER, NOT A PATH SEGMENT AND NOT A CLOSED LIST. It is
  * required — this route answers "the records of THIS type", and a call that
  * names none is asking a different question (the whole timeline), which is
@@ -4059,10 +4372,12 @@ function handleProjectMilestones(store: Store, key: string, req: Request, url: U
         "names a date filter (`delivered`, `targetBefore`, `targetAfter`)",
     );
   }
+  const label = url.searchParams.get("label");
   const milestones = store.listMilestonesByType(
     key,
     type === null || type.length === 0 ? null : type,
     dates,
+    label === null || label.length === 0 ? undefined : label,
   );
   return reply(req, url, { ok: true, milestones, totalCount: milestones.length });
 }
@@ -4135,11 +4450,10 @@ function handleNextGet(store: Store, key: string, req: Request, url: URL): Respo
  * takes the same `requireOrchestrator` the five roadmap verbs take
  * (`handleCrPlan`, `handleWaveSequence`, `handleCrLifecycle` and their
  * siblings) — one authorization rule, one refusal wording. A post declaring
- * none of them is queue BOOTSTRAP and stays open, because the only real
- * caller of this route is `queue-file` (`cmd_queue_file` in
- * `clients/_crucible_axi.py`), whose payload is `{"entries": …}` with no
- * `agentId` at all: a route-wide gate would refuse the orchestrator's own
- * roadmap import.
+ * none of them is queue BOOTSTRAP and stays open: its one caller was the
+ * `queue-file` client verb, now retired from every client, whose payload was
+ * `{"entries": …}` with no `agentId` at all, so a route-wide gate would have
+ * refused the orchestrator's own roadmap import.
  *
  * CR-CRU-104 §S1 — this route is the MIGRATION door, not a co-equal declaring
  * path: the approved API declares membership per-CR through `cr-plan`
@@ -4531,9 +4845,9 @@ function inheritedReleaseLessWarnings(crs: string[]): QueueWarning[] {
 
 /**
  * CR-CRU-118 §S3 — the per-CR verbs that replace the bulk door, in the CR's
- * own order. `queue-file` is a TRANSITIONAL door being retired (DN D4's
- * fallout §1): it posts the whole README table, drops the release qualifier
- * that table prints, and is the route both measured membership incidents
+ * own order. The bulk door's client verb, `queue-file`, is retired (DN D4's
+ * fallout §1): it posted the whole README table, dropped the release qualifier
+ * that table printed, and was the route both measured membership incidents
  * arrived through. Rather than teach it to parse membership — which would make
  * a corpse comfortable instead of forcing its replacement to exist — the route
  * SAYS what it is.
@@ -4899,6 +5213,8 @@ function proposalBrief(event: RunEvent, queue: QueueEntry[]) {
   return {
     label,
     ...(event.targetAt !== undefined ? { targetAt: event.targetAt } : {}),
+    ...(event.startedAt !== undefined ? { startedAt: event.startedAt } : {}),
+    ...(event.startCommit !== undefined ? { startCommit: event.startCommit } : {}),
     timestamp: event.timestamp,
     // §S6 P7 — the waves already planned against this release. Joined HERE so
     // five clients cannot each join it differently; the ASKING stays theirs.
@@ -4991,6 +5307,42 @@ async function handleReleasePropose(store: Store, key: string, req: Request): Pr
       label: event.label ?? body.label,
       ...(event.targetAt !== undefined ? { targetAt: event.targetAt } : {}),
     },
+  });
+}
+
+/**
+ * POST …/projects/<key>/release-proposals/<label>/start: `release-start`.
+ * Records that the release has started — its branch was cut at `commit` — on
+ * the release's own live proposal record. A shipped label answers 409 (checked
+ * first), an unproposed one 404, and a repeat start the start already held.
+ */
+async function handleReleaseStart(
+  store: Store,
+  key: string,
+  label: string,
+  req: Request,
+): Promise<Response> {
+  const pk = requireProject(store, key);
+  if ("fail" in pk) return pk.fail;
+  const body = (await readBody(req)) ?? {};
+  const caller = requireOrchestrator(store, pk.key, body);
+  if ("fail" in caller) return caller.fail;
+  if (typeof body.commit !== "string" || body.commit.length === 0) {
+    return fail(400, "`commit` is required — the commit the release's branch was cut at");
+  }
+  const result = store.recordReleaseStart(pk.key, caller.agentId, { label, commit: body.commit });
+  if ("refused" in result) {
+    return result.refused === "shipped"
+      ? fail(409, `release ${label} has shipped; a shipped release does not start`)
+      : fail(404, `release ${label} is not proposed; release-propose it first`, {
+          help: [`release-propose --label ${label} --target <YYYY-MM-DD>`],
+        });
+  }
+  const { event, changed } = result;
+  return json({
+    ok: true,
+    changed,
+    release: { label, startedAt: event.startedAt, startCommit: event.startCommit },
   });
 }
 
@@ -6223,6 +6575,10 @@ export function handleV2(
     if (req.method === "GET" && segments.length === 2 && segments[1] === "releases") {
       return handleProjectReleases(store, segments[0]!, req, url);
     }
+    // One stray release record removed, behind the run-deletion gate.
+    if (req.method === "DELETE" && segments.length === 3 && segments[1] === "releases") {
+      return handleProjectReleaseDelete(store, segments[0]!, segments[2]!, req);
+    }
     // The project's history told by release, retired gates included.
     if (req.method === "GET" && segments.length === 2 && segments[1] === "history") {
       return handleProjectHistory(store, segments[0]!, req, url);
@@ -6263,6 +6619,15 @@ export function handleV2(
       if (req.method === "POST") {
         return handleReleasePropose(store, segments[0]!, req);
       }
+    }
+    // A release's start, recorded on its own proposal record.
+    if (
+      req.method === "POST" &&
+      segments.length === 4 &&
+      segments[1] === "release-proposals" &&
+      segments[3] === "start"
+    ) {
+      return handleReleaseStart(store, segments[0]!, decodeURIComponent(segments[2]!), req);
     }
     if (req.method === "POST" && segments.length === 3 && segments[1] === "queue") {
       if (segments[2] === "plan") {
@@ -6427,13 +6792,28 @@ function requireReleaseParam(url: URL): string | { fail: Response } {
 
 /**
  * CR-CRU-091 — the release's DECLARED target, epoch seconds: the live
- * proposal's `targetAt`, else a delivered record's. Absent when none was
- * declared — never defaulted.
+ * proposal's `targetAt`, else the first record for the label that carries
+ * one — a duplicate record without a target never hides it. Absent when none
+ * was declared — never defaulted.
  */
 function declaredTarget(store: Store, key: string, release: string): number | undefined {
   const proposal = store.listReleaseProposals(key).find((event) => event.label === release);
   if (proposal?.targetAt !== undefined) return proposal.targetAt;
-  return store.listReleases(key).find((event) => event.label === release)?.targetAt;
+  return store.listReleases(key).find((event) => event.label === release && event.targetAt !== undefined)
+    ?.targetAt;
+}
+
+/**
+ * The release's ship date, epoch seconds: the earliest `deliveredAt` among
+ * the label's delivered records — a release ships once. Absent while unshipped.
+ */
+function shipDate(store: Store, key: string, release: string): number | undefined {
+  let earliest: number | undefined;
+  for (const event of store.listReleases(key)) {
+    if (event.label !== release || event.deliveredAt === undefined) continue;
+    if (earliest === undefined || event.deliveredAt < earliest) earliest = event.deliveredAt;
+  }
+  return earliest;
 }
 
 /**
@@ -6500,6 +6880,7 @@ function handleAnalyticsForecast(store: Store, key: string, req: Request, url: U
     return fail(404, `no CR is planned into release ${release}`);
   }
   const target = declaredTarget(store, key, release);
+  const deliveredAt = shipDate(store, key, release);
   const payload = forecast({
     release,
     entries,
@@ -6508,6 +6889,7 @@ function handleAnalyticsForecast(store: Store, key: string, req: Request, url: U
     journal: store.listQueueDeclarations(key),
     now: Date.now(),
     ...(target !== undefined ? { targetAt: target } : {}),
+    ...(deliveredAt !== undefined ? { deliveredAt } : {}),
     random: seed !== undefined ? seededRandom(seed) : Math.random,
   });
   return reply(req, url, { ok: true, ...payload });

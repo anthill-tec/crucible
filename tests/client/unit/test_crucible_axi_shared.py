@@ -959,69 +959,6 @@ class SharedAxiNoReportWarningCauseOverrideTest(unittest.TestCase):
                 f"got {detail!r}")
 
 
-# ═══════════════════════════════════════════════════════════════════════════
-# CR-CRU-075 §S1 (AC1/AC6) — `queue-file` is built ONCE, here
-#
-# CR-CRU-014 §S2 put the `queue-file` implementation in this module from the
-# start: `parse_queue_table` + `cmd_queue_file` have always been reachable by
-# all five clients. What was python-only is the SUBPARSER — python hand-rolls
-# its own, and the other four register nothing at all, so an orchestrator on
-# any other stack gets argparse's `invalid choice` instead of an envelope.
-#
-# §S1 closes that with a shared registrar, the shape every verb added since
-# CR-CRU-091 uses (`add_roadmap_verbs`, `add_next_verb`, `add_cr_depends_verb`
-# — same `(sub, func, *, parents=(), add_args=())` signature). This section
-# owns the SHARED half: the registrar exists and registers a working verb, and
-# the implementation behind it stays this module's alone. The per-client half
-# — which client wires the registrar, which hand-rolls, and what each one
-# emits — is asserted in each client's own suite, so a failure names the
-# client.
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class SharedQueueFileRegistrarTest(unittest.TestCase):
-    """AC1 — the `queue-file` subparser is built ONCE, by this module, so five
-    clients cannot drift into five flag surfaces for one verb."""
-
-    def test_the_registrar_wires_the_verb_name_the_source_flag_and_the_callers_delegator(self):
-        """Driven against a REAL argparse tree, not read from the source: a
-        registrar that registered the name but wired no `func`, or dropped
-        `--from-file`, would satisfy a spelling check and still leave the verb
-        broken on four clients."""
-        axi = _load_axi_module()
-        registrar = getattr(axi, "add_queue_file_verb", None)
-        if not callable(registrar):
-            self.fail(
-                f"`add_queue_file_verb` must be callable to register anything; "
-                f"got {registrar!r}")
-
-        def delegator(args):
-            return 0
-
-        parser = argparse.ArgumentParser()
-        sub = parser.add_subparsers(dest="cmd")
-        registrar(sub, delegator)
-
-        args = parser.parse_args(["queue-file", "--from-file", "custom-queue.md"])
-        self.assertIs(
-            args.func, delegator,
-            f"the registrar must dispatch `queue-file` to the delegator its "
-            f"CALLER handed it (each client keeps its own), got "
-            f"{getattr(args, 'func', None)!r}")
-        self.assertEqual(
-            args.from_file, "custom-queue.md",
-            f"§S2's `--from-file` override must land on `args.from_file` — the "
-            f"attribute the shared `cmd_queue_file` reads; got {args!r}")
-
-        default_args = parser.parse_args(["queue-file"])
-        self.assertIsNone(
-            default_args.from_file,
-            f"the source is OPTIONAL — with no `--from-file` the shared verb "
-            f"falls back to `<project>/docs/changes/README.md` (§S2), so the "
-            f"registrar must leave it unset rather than default it to a path; "
-            f"got {default_args!r}")
-
-
 # ── CR-CRU-107 §S1 + §S2 — one label per flag, and the refusals are structured ──
 #
 # WHERE THIS LIVES, AND WHY. The contract has two halves and they fail in two

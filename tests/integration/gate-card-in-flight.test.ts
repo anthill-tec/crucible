@@ -33,7 +33,7 @@
 //
 // THE FIXTURES are the shape the client really posts, taken from the suite
 // that pins the POST body
-// (`tests/client/integration/test_a_run_in_flight_streams_its_ladder.py`): nine rows from
+// (`tests/client/bun/integration/test_a_run_in_flight_streams_its_ladder.py`): nine rows from
 // `no-mistakes` v1.70.1 (captured 2026-09-10), `review` still `running`, the
 // six unrun steps `pending`, `outcome: "checks-passed"`, `inFlight: true`, and
 // NO `push` — an in-flight gate has no commit to name.
