@@ -10,6 +10,20 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-18
+
+### Upgrading
+
+- **Re-run the install after upgrading.** Upgrade as the README's
+  [Upgrade](https://github.com/anthill-tec/crucible/blob/master/README.md#upgrade) section shows. Only the install
+  lays down the clients' new verbs (`scope`, `release-start`, `release-gate`, `release-remove`) and the declaration
+  schema at version 14.
+- **The board's store stays at schema version 26.** No migration runs, and a 0.5.0 store opens as it is.
+- **`queue-file` is gone.** Declare the queue on the board with `cr-plan`, `cr-depends` and `wave-sequence`. Model B
+  orchestrators that still call `queue-file` must switch.
+- **`cr-close` accepts a CR's passing scoped gate** (`pre-merge-gate --scope`). A full gate is no longer required for
+  every CR; the full gate belongs to the release (`release-gate`) and CI.
+
 ### Added
 
 - **A shipped CR's lost landing can be recorded from its merge** (CR-CRU-309).
@@ -1593,6 +1607,7 @@ For the go stack (`crucible.toml`):
   - the e2e drive counts the phone feature once per browser engine;
   - the WebKit phone tap is engine-neutral.
 
+[1.0.0]: https://github.com/anthill-tec/crucible/compare/0.5.0...1.0.0
 [0.5.0]: https://github.com/anthill-tec/crucible/compare/0.4.0...0.5.0
 [0.4.0]: https://github.com/anthill-tec/crucible/compare/0.3.0...0.4.0
 [0.3.0]: https://github.com/anthill-tec/crucible/compare/0.2.2...0.3.0
