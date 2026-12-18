@@ -32,6 +32,9 @@ User ruling (2026-12-18): `release-remove` refuses to remove a release's only sh
   caller to retry a removal that can never pass. With the new `code`, the client adds no retry. Otherwise the client
   relays the refusal as it does today (`ok: false`, exit 1).
 
+- **Amended during FIX (VERIFY N3, 2026-12-18):** after this refusal, the client's `help` follows the board's help
+  with its own list command, `release-remove --label <label> --agent <agentId>`, which lists the label's records.
+
 ## Acceptance criteria
 
 - **AC1:** removing the only shipped record of a label is refused, and the record stays.
