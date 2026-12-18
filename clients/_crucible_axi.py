@@ -4920,10 +4920,26 @@ def _board_error_sentence(error):
 _HEX_COMMIT = re.compile(r"[0-9a-fA-F]+")
 
 
+def _within_git_repository(project_dir):
+    """Whether `project_dir` or a directory above it holds a `.git`, as git
+    discovers a repository: read from the filesystem, so a directory outside
+    any repository costs no git process."""
+    here = os.path.realpath(project_dir)
+    while True:
+        if os.path.exists(os.path.join(here, ".git")):
+            return True
+        parent = os.path.dirname(here)
+        if parent == here:
+            return False
+        here = parent
+
+
 def _hex_ref_commit(project_dir, name):
     """The full sha of the tag or branch `name` in the git repository at
     `project_dir` (a tag first, as git itself reads a name), or None when no
-    tag or branch has that name, or git cannot answer there."""
+    tag or branch has that name, or there is no repository there."""
+    if not _within_git_repository(project_dir):
+        return None
     for ref in (f"refs/tags/{name}", f"refs/heads/{name}"):
         try:
             found = subprocess.run(
