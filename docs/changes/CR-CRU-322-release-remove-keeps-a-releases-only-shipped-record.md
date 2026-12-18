@@ -1,0 +1,33 @@
+# CR-CRU-322: release-remove keeps a release's only shipped record
+
+**Status:** FILED 2026-12-18 (the user's ruling), release 1.0.1, wave 12
+
+## Context
+
+`release-remove` (CR-CRU-316) exists to recover from a misstep: a second record for a version that already has one,
+like Model B's duplicate 1.0.0. Today it removes any release record of the project once deletion is allowed and the
+user approves it, including a release's only shipped record. Removing that record makes a release that shipped look
+unshipped: the board loses its tagged commit, ship date and packages, although its CRs and waves stay.
+
+User ruling (2026-12-18): `release-remove` refuses to remove a release's only shipped record.
+
+## Scope
+
+- The board refuses to remove a shipped record (a delivered `release` milestone) when it is the only shipped record
+  of its label. Nothing is removed. The refusal names the label, and says the record is the release's only shipped
+  record and that only a duplicate can be removed.
+- A shipped record that has a sibling shipped record with the same label is removed as today.
+- The client relays the refusal in its envelope and exits non-zero. Without `--id`, its listing still shows every
+  record of the label.
+- The RUNBOOK and the verb's help say that only a duplicate shipped record can be removed.
+
+## Acceptance criteria
+
+- **AC1:** removing the only shipped record of a label is refused, and the record stays.
+- **AC2:** with two shipped records of a label, either one can be removed, and then the other one is refused.
+- **AC3:** the help and the RUNBOOK state the rule.
+
+## Non-goals
+
+- Proposal records: they are removed as today.
+- The other gates (deletion allowed, user approval, the id is a release record): unchanged.
