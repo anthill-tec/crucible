@@ -353,6 +353,45 @@ class AnUnapprovedRemovalNamesTheVerbsOwnRetryTest(_ReleaseRemoveBase):
                 self.assertIn("--user-approved", retry, f"[{client}] {lines!r}")
 
 
+class ALabelsOnlyShippedRecordIsRefusedWithNoRetryTest(_ReleaseRemoveBase):
+
+    def test_the_boards_refusal_is_relayed_with_its_help_and_no_retry_command(self):
+        delete_path = f"{RELEASES_PATH}/{KEPT['id']}"
+        refusal_error = f"release {LABEL}: {KEPT['id']} is its only shipped record - refused"
+        refusal_help = [
+            f"{KEPT['id']} is release {LABEL}'s only shipped record; removing it would make a shipped release look unshipped",
+            "only a duplicate shipped record of a release can be removed",
+        ]
+        only_record = {"ok": True, "releases": [KEPT, OTHER_LABEL]}
+        for client in self.clients:
+            with self.subTest(client=client):
+                board = ScriptedBoard({
+                    ("GET", RELEASES_PATH): (200, only_record),
+                    ("DELETE", delete_path): (409, {"ok": False, "code": "only-shipped-record",
+                                                    "error": refusal_error, "help": refusal_help}),
+                })
+
+                code, axi, err = self.drive(
+                    client, board, "--label", LABEL, "--id", KEPT["id"], "--user-approved")
+
+                self.assertEqual(code, 1, f"[{client}] axi={axi!r} stderr={err!r}")
+                self.assertIs(axi.get("ok"), False, f"[{client}] {axi!r}")
+                deletes = board.sent("DELETE")
+                self.assertEqual(len(deletes), 1, f"[{client}] exactly one DELETE; {board.requests!r}")
+                _method, path, body = deletes[0]
+                self.assertEqual(path, delete_path)
+                self.assertIs(body.get("userApproved"), True, f"[{client}] body={body!r}")
+                self.assertIn(refusal_error, str(axi.get("error")), f"[{client}] {axi!r}")
+                self.assertNotIn("removed", axi, f"[{client}] {axi!r}")
+                lines = self.help_lines(axi)
+                self.assertEqual(lines[:len(refusal_help)], refusal_help,
+                                 f"[{client}] the board's help is relayed first; {lines!r}")
+                retries = [line for line in lines
+                           if line.split()[:1] == [VERB] and "--user-approved" in line]
+                self.assertEqual(retries, [],
+                                 f"[{client}] a removal that can never pass offers no retry; {lines!r}")
+
+
 class TheEnvelopesContextCarriesTheAgentTest(_ReleaseRemoveBase):
 
     def test_the_list_envelopes_context_names_the_agent(self):
