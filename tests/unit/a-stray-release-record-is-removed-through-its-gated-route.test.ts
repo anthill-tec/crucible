@@ -11,7 +11,9 @@
 //   4. an id that is not a release record (a delivered `release` milestone or a
 //      proposal) of that project: 404, `error` `no release record <id> in
 //      project <key>` — a run, a gate, another milestone type and another
-//      project's release alike.
+//      project's release alike;
+//   5. a label's only shipped record: 409, `code` `only-shipped-record`,
+//      `hints.onlyShippedRecord`.
 // On success it answers `{ok: true, removed: {id, version, commit, releasedAt,
 // packages, timestamp}}` (each field as `GET …/releases` gives it, an absent
 // one absent), and the record is gone from every read.
@@ -326,18 +328,12 @@ async function releaseIds(h: BoardHandle, key: string): Promise<string[]> {
   return (await releases(h, key)).map((r) => r.id ?? "").sort();
 }
 
-/** The refusal a label's only shipped record answers: 409, its code, and help to act on. */
+/** The refusal a label's only shipped record answers: 409, its code, and its help. */
 function expectOnlyShippedRecordRefusal(res: Answer): void {
   expect(res.status, JSON.stringify(res.body)).toBe(409);
   expect(res.body.ok).toBe(false);
   expect(res.body.code).toBe("only-shipped-record");
-  expect(Array.isArray(res.body.help), JSON.stringify(res.body.help)).toBe(true);
-  const help = res.body.help as unknown[];
-  expect(help.length).toBeGreaterThan(0);
-  for (const line of help) {
-    expect(typeof line).toBe("string");
-    expect((line as string).length).toBeGreaterThan(0);
-  }
+  expect(res.body.help).toEqual(hints.onlyShippedRecord);
 }
 
 describe("a release's only shipped record is kept", () => {
