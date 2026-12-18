@@ -21,6 +21,17 @@ User ruling (2026-12-18): `release-remove` refuses to remove a release's only sh
   record of the label.
 - The RUNBOOK and the verb's help say that only a duplicate shipped record can be removed.
 
+## Gap analysis (2026-12-18)
+
+- The refusal belongs in the board's `DELETE …/releases/<id>` (`handleProjectReleaseDelete`, `src/v2.ts`). It is a
+  409 carrying `code: only-shipped-record` and a help hint. It runs after the existing checks, so an unknown id still
+  answers 404 first.
+- "Shipped record" means a record `listReleases` answers. A record carrying no label belongs to no release, so it is
+  removable.
+- Drift in the client: `_delete_refusal_help` adds the `--user-approved` retry to every HTTP 409, which would tell the
+  caller to retry a removal that can never pass. With the new `code`, the client adds no retry. Otherwise the client
+  relays the refusal as it does today (`ok: false`, exit 1).
+
 ## Acceptance criteria
 
 - **AC1:** removing the only shipped record of a label is refused, and the record stays.
