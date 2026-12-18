@@ -171,11 +171,20 @@ class ACrClosedAtABranchNameRecordsTheShaItNamedTest(unittest.TestCase):
 
     # ── the close ───────────────────────────────────────────────────────────
 
-    def _close(self, cr, commit, project_dir=None):
+    def _green_gate(self, cr):
+        """A passing full `pre-merge-gate` for `cr` on the board: its close
+        needs no `--accept-failing-gate`."""
+        posted = self.board.http(MILESTONES_PATH, {
+            "projectKey": self.board.key, "agentId": AGENT,
+            "type": "pre-merge-gate", "label": cr,
+            "outcome": "pass", "passed": 1, "failed": 0})
+        self.assertIs(posted.get("ok"), True, f"gate post failed: {posted!r}")
+
+    def _close(self, cr, commit, project_dir=None, accept=True):
+        accepting = ("--accept-failing-gate", ACCEPT_REASON) if accept else ()
         return drive_verb(
             self.client_path, "python", project_dir or self.project_dir, self.toon,
-            "cr-close",
-            "--commit", commit, "--cr", cr, "--accept-failing-gate", ACCEPT_REASON)
+            "cr-close", "--commit", commit, "--cr", cr, *accepting)
 
     def _close_at_the_branch_with_the_marker_post_failing(self, cr):
         """`cr-close` the CR at `develop`, its `cr-merged` post answered 503;
@@ -243,6 +252,11 @@ class ACrClosedAtABranchNameRecordsTheShaItNamedTest(unittest.TestCase):
         self.assertEqual((axi.get("verb"), axi.get("ok")), ("cr-close", False), f"{axi!r}")
         self.assertIn(UNKNOWN_REF, str(axi.get("error")),
                       f"the refusal names the ref git could not resolve; {axi!r}")
+        self.assertEqual(axi.get("help"),
+                         [f'cr-close --commit <sha> --cr {cr} '
+                          f'--accept-failing-gate "<reason>"'],
+                         "the re-run carries the gate acceptance the close was "
+                         "given, so the gate does not refuse it")
         self.assertEqual(self._plans(cr), [("open", None)], "nothing was closed")
         self.assertEqual(self._landings(cr), [], "nothing was posted")
         plan_path = f"/api/v2/projects/{self.board.key}/plans/{plan_id}"
@@ -250,6 +264,22 @@ class ACrClosedAtABranchNameRecordsTheShaItNamedTest(unittest.TestCase):
                   if r["method"] != "GET"
                   and (r["path"] == plan_path or r["path"] == MILESTONES_PATH)]
         self.assertEqual(writes, [], "neither the plan nor a milestone was written")
+
+    def test_a_refused_ref_on_a_green_gate_offers_a_re_run_without_a_gate_acceptance(self):
+        cr = "BRANCH-CLOSE-5"
+        plan_id = self._plan_through_its_cycle(cr)
+        self.addCleanup(self._abort, plan_id)
+        self._green_gate(cr)
+
+        code, axi, err = self._close(cr, UNKNOWN_REF, accept=False)
+
+        self.assertEqual(code, 1, f"axi={axi!r} stderr={err!r}")
+        self.assertEqual((axi.get("verb"), axi.get("ok")), ("cr-close", False), f"{axi!r}")
+        self.assertIn(UNKNOWN_REF, str(axi.get("error")), f"{axi!r}")
+        self.assertEqual(axi.get("help"), [f"cr-close --commit <sha> --cr {cr}"],
+                         "a close given no gate acceptance is offered none")
+        self.assertEqual(self._plans(cr), [("open", None)], "nothing was closed")
+        self.assertEqual(self._landings(cr), [], "nothing was posted")
 
     def test_a_hex_commit_is_recorded_exactly_as_given_without_a_git_lookup(self):
         # Control (the user's ruling): only a ref NAME is resolved; a hex

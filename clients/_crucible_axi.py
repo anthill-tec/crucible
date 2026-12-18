@@ -4824,9 +4824,14 @@ def cmd_cr_close(args, project_dir, ops, *, surface=None, stack=None):
     if commit is None:
         error = (f"cr-close refused: git cannot resolve {args.commit} to a "
                  f"commit in {project_dir}; nothing was closed")
+        # The re-run carries the gate acceptance the close was given, so the
+        # step offered is not then refused at the gate.
+        rerun = f"cr-close --commit <sha> --cr {cr_label}"
+        if getattr(args, "accept_failing_gate", None) is not None:
+            rerun += ' --accept-failing-gate "<reason>"'
         ops.emit("cr-close", False,
                  {"commit": args.commit, "cr": cr_label, "error": error,
-                  "help": [f"cr-close --commit <sha> --cr {cr_label}"]},
+                  "help": [rerun]},
                  ops.context(project_dir, cr=cr_label), [],
                  f"[crucible] ERROR: {error}")
         return 1
