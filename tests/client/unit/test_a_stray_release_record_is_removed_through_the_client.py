@@ -355,8 +355,9 @@ class AnUnapprovedRemovalNamesTheVerbsOwnRetryTest(_ReleaseRemoveBase):
 
 class ALabelsOnlyShippedRecordIsRefusedWithNoRetryTest(_ReleaseRemoveBase):
 
-    def test_the_boards_refusal_is_relayed_with_its_help_and_no_retry_command(self):
+    def test_the_boards_refusal_is_relayed_with_its_help_then_the_list_command_and_no_retry(self):
         delete_path = f"{RELEASES_PATH}/{KEPT['id']}"
+        list_command = f"{VERB} --label {LABEL} --agent <agentId>"
         refusal_error = f"release {LABEL}: {KEPT['id']} is its only shipped record - refused"
         refusal_help = [
             f"{KEPT['id']} is release {LABEL}'s only shipped record; removing it would make a shipped release look unshipped",
@@ -384,8 +385,8 @@ class ALabelsOnlyShippedRecordIsRefusedWithNoRetryTest(_ReleaseRemoveBase):
                 self.assertIn(refusal_error, str(axi.get("error")), f"[{client}] {axi!r}")
                 self.assertNotIn("removed", axi, f"[{client}] {axi!r}")
                 lines = self.help_lines(axi)
-                self.assertEqual(lines[:len(refusal_help)], refusal_help,
-                                 f"[{client}] the board's help is relayed first; {lines!r}")
+                self.assertEqual(lines, [*refusal_help, list_command],
+                                 f"[{client}] the board's help, then the verb's list command; {lines!r}")
                 retries = [line for line in lines
                            if line.split()[:1] == [VERB] and "--user-approved" in line]
                 self.assertEqual(retries, [],

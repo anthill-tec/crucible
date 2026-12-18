@@ -222,6 +222,11 @@ def release_records(releases, label):
             if isinstance(r, dict) and r.get("version") == label]
 
 
+def _list_command(label):
+    """The command that lists `label`'s records and removes nothing."""
+    return f"{RELEASE_REMOVE_VERB} --label {label} --agent <agentId>"
+
+
 def _removal_command(label, record_id):
     """The command that removes `record_id` from `label`."""
     return (f"{RELEASE_REMOVE_VERB} --label {label} --id {record_id} "
@@ -233,9 +238,13 @@ def _delete_refusal_help(resp, label, record_id):
     its 409 (approval not stated), which speaks the raw API, the verb's own
     retry command after it. A refusal with no help of its own gets the retry
     command alone. A release's only shipped record can never be removed, so
-    that refusal (`code: only-shipped-record`) gets no retry command."""
+    that refusal (`code: only-shipped-record`) gets no retry command: the
+    board's help is followed by the verb's own list command instead, which
+    lists the label's records (the list command alone if the board sent no
+    help)."""
     steps = _core.server_failure_help(resp) or []
-    if _core.server_failure_code(resp) == ONLY_SHIPPED_RECORD_CODE and steps:
+    if _core.server_failure_code(resp) == ONLY_SHIPPED_RECORD_CODE:
+        steps.append(_list_command(label))
         return steps
     if str(resp.get("error")).startswith("HTTP 409") or not steps:
         steps.append(_removal_command(label, record_id))
@@ -297,7 +306,7 @@ def cmd_release_remove(args, project_dir, ops):
             _delete_refusal_help(resp, label, record_id))
     emit(RELEASE_REMOVE_VERB, True,
          {"label": label, "removed": resp.get("removed"),
-          "help": [f"{RELEASE_REMOVE_VERB} --label {label} --agent <agentId>"]},
+          "help": [_list_command(label)]},
          ops.context(project_dir, agent_id=agent_id), [],
          f"{RELEASE_REMOVE_VERB}: ok=True label={label} removed={record_id}")
     return 0
