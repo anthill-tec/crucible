@@ -192,6 +192,13 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Fixed
 
+- **`cr-close --commit <ref name>` records the sha the ref named, so its `cr-merged` repost is stored**
+  (CR-CRU-320). A non-hex ref (`develop`) is resolved in git to its full sha, which the plan records and the
+  `cr-merged` post and the repost `help[]` line both carry; a hex commit is recorded exactly as given, as before,
+  unless it is also the name of a branch or tag (`cafe`), which is resolved to the sha it names. A ref git cannot
+  resolve is refused, naming it, after the gate verdict and before anything is closed or posted; the re-run its
+  `help[]` offers carries `--accept-failing-gate "<reason>"` when the close was given that flag. The
+  refusal's never-reached "cannot run a scoped gate" wording is removed (overrides CR-CRU-317 §S5).
 - **A python whole-suite run imports only the project's own tests** (CR-CRU-319). A unittest run with no start dir
   stated (`regression`, `test` with no `--tests`, the gate's whole suite) in a project with no `tests/` directory no
   longer reaches another `tests` package on the inherited path: it runs nothing and reports `no-tests-discovered`.

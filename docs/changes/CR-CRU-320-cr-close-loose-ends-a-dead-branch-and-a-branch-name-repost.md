@@ -1,6 +1,6 @@
 # CR-CRU-320 — cr-close's loose ends: a dead branch and a branch-name repost
 
-**Status:** FILED 2026-12-17 · at the review between runs (user, 2026-12-17; wave 11 of 1.0.0)
+**Status:** COMPLETED 2026-12-18 · filed 2026-12-17 · at the review between runs (user, 2026-12-17; wave 11 of 1.0.0)
 **Type:** patch
 **Priority:** normal
 **Depends on:** none
@@ -41,3 +41,16 @@ Two small defects left by wave 11:
 ## Estimated size
 
 2 points.
+
+## Close-out (2026-12-18)
+
+Plan 333. The overrides are as recorded above, with the user's consent.
+
+- **Cycle 1253, RED/GREEN:** RED `aef63287`. The user ruled at RED that a hex `--commit` is recorded as given and only
+  a non-hex ref is resolved; RED corrected to it, `9b3d2272`. The refused close's open plan is aborted in its test,
+  `8eff28f6`. GREEN `7a2b2834`: the unreachable path removed; `cr-close` records the sha a ref names, and refuses a
+  ref git cannot resolve.
+- **Cycle 1254, VERIFY:** APPROVE, one SHOULD FIX and one note, both picked by the user.
+- **Cycle 1255, FIX:** `ba99e52e` (the refusal's re-run keeps `--accept-failing-gate`); `34108971` (refining the
+  user's hex ruling, as they picked: a hex value that names a branch or tag records its sha); `e76010a5` (kept by
+  the user: the lookup runs git only inside a git repository).
