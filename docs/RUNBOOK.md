@@ -459,7 +459,6 @@ is wrong as a whole. Remove it with `release-remove`, and only that record.
 Only a duplicate shipped record can be removed: the board refuses a release's
 only shipped record.
 
-
 1. `release-remove --label <label> --agent <id>` lists the label's records, each
    with its `id`, `commit`, `releasedAt`, `packages` and `timestamp`, and
    removes nothing. Find the stray record by its commit and ship date.
