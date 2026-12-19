@@ -10,6 +10,26 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-19
+
+### Upgrading
+
+- **Re-run the install after upgrading,** as the README's
+  [Upgrade](https://github.com/anthill-tec/crucible/blob/master/README.md#upgrade) section shows. The clients'
+  `release-remove` change reaches a project only through the install. The board's store stays at schema version 26,
+  and no migration runs.
+
+### Fixed
+
+- **`release-remove` keeps a release's only shipped record** (CR-CRU-322).
+  - The board refuses to remove a shipped record when no other shipped record carries its label: 409 with
+    `code: only-shipped-record`, and nothing is removed. So only a duplicate can be removed, and a release that
+    shipped never reads as unshipped.
+  - A proposal, and a shipped record that carries no label, are removed as before. The other gates are unchanged:
+    deletion allowed, the user's approval, and the id being a release record.
+  - After this refusal, the client gives no `--user-approved` retry. Its help names its own list command,
+    `release-remove --label <label> --agent <agentId>`.
+
 ## [1.0.0] - 2026-12-18
 
 ### Upgrading
@@ -1607,6 +1627,7 @@ For the go stack (`crucible.toml`):
   - the e2e drive counts the phone feature once per browser engine;
   - the WebKit phone tap is engine-neutral.
 
+[1.0.1]: https://github.com/anthill-tec/crucible/compare/1.0.0...1.0.1
 [1.0.0]: https://github.com/anthill-tec/crucible/compare/0.5.0...1.0.0
 [0.5.0]: https://github.com/anthill-tec/crucible/compare/0.4.0...0.5.0
 [0.4.0]: https://github.com/anthill-tec/crucible/compare/0.3.0...0.4.0
