@@ -178,11 +178,11 @@ finished per period against past releases, before anything changes (§8).
 | F29 | A crashed agent leaves an abandoned session |
 | F30 | A cycle in Workflow lists its sessions, with build, check or rework spend. A CR shows its pre-plan work |
 | F31 | A CR's row carries ACs met, goal and repairs in Workflow. **The Roadmap's CR table gains three columns:** ACs (met of approved; — until the spec is approved), goal, and repairs both ways |
-| F32 | **The timeline is its own workspace tab, Timeline**, at the level of Workflow, Runs and Roadmap (the user's review, 2026-12-19, revising ruling 7a). It is scoped to a CR, a wave or a release, and **modelled on neural-swarms**: a lane per actor with its spend against budget, as a label and as a rising area (red over the cap, never stopped); idle spells as boxes; reported runs and state changes as ticks; curved edges for dispatch (solid), report (dashed) and message (dotted), coloured by the sender; cycle boundaries; hover to scrub, click to open the moment, replay at 1×, 4× or 16×. Records replay in full; deleted ticks are drawn as one straight rise. A wave or release scope groups lanes by role |
+| F32 | **The timeline is its own workspace tab, Timeline**, at the level of Workflow, Runs and Roadmap (the user's review, 2026-12-19, revising ruling 7a). It is scoped to a CR, a wave or a release, and **modelled on neural-swarms**: a lane per actor with its spend against budget, as a label and as a rising area (red over the cap, never stopped); idle spells as boxes; reported runs and state changes as ticks; curved edges for dispatch (solid), report (dashed) and message (dotted), coloured by the sender; cycle boundaries; hover to scrub, click to open the moment, replay at 1×, 4× or 16×. Records replay in full; deleted ticks are drawn as one straight rise. A wave or release scope groups lanes by role. **The time axis scales to the scope** (minutes for a CR, hours for a wave, days for a release), and the view **scrolls horizontally**, with lane labels pinned, zoom, and fit-to-scope (the user's review) |
 | F32 | **A message that crosses projects** (the user, 2026-12-19): each project's timeline draws its own orchestrator's lane, with the other project's orchestrator as a thin *external* lane named by its address and project. The edge carries the message id. When both projects are on the same board, clicking the edge opens the other project's view at that message. Nothing is copied between projects; each project's own report records its own end |
 | F33 | An Indices tab beside Velocity and Burndown, with **scope chips for a CR, a wave or a release**, opening on the release in focus. Cost per accepted AC beside first-pass yield, points against ACs, and the roll-up by role and model |
 | F34 | A thin **Plans strip under the title bar**, above the projects row, on every page: one chip per provider plan with its windows and the time last reported. A click opens its shares by project, plus *outside tracked projects*. On the phone it folds into one chip |
-| F35 | Every new surface in the phone and tablet bands |
+| F35 | Every new surface in the phone and tablet bands. **Deferred to the release after 1.1.0** (the user's review, 2026-12-19) |
 
 **Live updates** come through the existing SSE change feed, as a new change kind.
 
@@ -211,8 +211,7 @@ finished per period against past releases, before anything changes (§8).
   - **Identity:** message ids are unique within one machine's Sandesh store, not across machines. A board that hears
     from more than one machine needs a store identifier in the record's key.
   - **Consequence of no retry:** the timeline may miss a message. The view must not claim it shows every message.
-- **The goal list:** where a project's goals are declared (Model B's architecture document) and how their ids reach
-  `cr-plan`.
+- **The goal list:** a project's architecture document defines its goals. A migrating project without one, or without goals in it, has its orchestrator define them in retrospect and declare them on its CRs (the user's review, 2026-12-19). Until then a CR reads *no goal declared*.
 
 ## 9 Release and CRs
 
@@ -229,7 +228,7 @@ answered §8. The split, in order:
    board-wide quota view (F34).
 5. **The roll-up and the indices:** the `activity` verb, the Indices tab and the CR facts (F31, F33).
 6. **The timeline view in Workflow** (F32), with its density playbook.
-7. **The bands** (F35).
+7. ~~The bands (F35)~~: **deferred to the release after 1.1.0** (the user's review).
 
 ## 10 Not in scope
 
