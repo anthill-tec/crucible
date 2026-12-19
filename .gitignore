@@ -61,3 +61,10 @@ tests/fixtures/failsafe-live-project/target/
 # scripts/provision-test-caches.sh and kept between runs. Machine-local and
 # regenerable; the operator's ~/.m2, ~/go and ~/.cache are never used.
 .cache/
+
+# >>> modelb-axi: generated files, kept out of git
+/.pi
+/.lean-ctx.toml
+/.lean-ctx/
+.env
+# <<< modelb-axi

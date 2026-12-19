@@ -173,15 +173,15 @@ finished per period against past releases, before anything changes (§8).
 
 | Frame | View |
 | --- | --- |
-| F27 | The agent card, live: session, state, recent actions (the reported events only, ruling 6), time so far, spend against budget |
+| F27 | The agent card, live, in the Project pane (~300 px): **compact by default**, three short lines (who; state, role, cycle, model, time; spend against budget), and **expands in place** to the full session: harness, provider, model, effort, recent actions (the reported events only, ruling 6), spend with start-of-session context apart. Reviewed 2026-12-19 |
 | F28 | Who starts whom: the orchestrator, the dispatcher and the sessions, with each tool reporting its own: the dispatcher for sessions and orchestrator events, Sandesh for messages |
 | F29 | A crashed agent leaves an abandoned session |
 | F30 | A cycle in Workflow lists its sessions, with build, check or rework spend. A CR shows its pre-plan work |
-| F31 | A CR's row carries ACs met, goal and repairs, in Workflow and on the Roadmap |
-| F32 | The timeline, a view inside the Workflow tab scoped to the open CR or wave (ruling 7a). One lane per actor, with interactions, runs and cycle boundaries, scrub and replay. Its depth is that of the records; telemetry ticks show only while retained |
+| F31 | A CR's row carries ACs met, goal and repairs in Workflow. **The Roadmap's CR table gains three columns:** ACs (met of approved; — until the spec is approved), goal, and repairs both ways |
+| F32 | **The timeline is its own workspace tab, Timeline**, at the level of Workflow, Runs and Roadmap (the user's review, 2026-12-19, revising ruling 7a). It is scoped to a CR, a wave or a release, and **modelled on neural-swarms**: a lane per actor with its spend against budget, as a label and as a rising area (red over the cap, never stopped); idle spells as boxes; reported runs and state changes as ticks; curved edges for dispatch (solid), report (dashed) and message (dotted), coloured by the sender; cycle boundaries; hover to scrub, click to open the moment, replay at 1×, 4× or 16×. Records replay in full; deleted ticks are drawn as one straight rise. A wave or release scope groups lanes by role |
 | F32 | **A message that crosses projects** (the user, 2026-12-19): each project's timeline draws its own orchestrator's lane, with the other project's orchestrator as a thin *external* lane named by its address and project. The edge carries the message id. When both projects are on the same board, clicking the edge opens the other project's view at that message. Nothing is copied between projects; each project's own report records its own end |
-| F33 | An Indices tab beside Velocity and Burndown, plus the roll-up by role and model |
-| F34 | Plan quota across every project on the board, with each project's share |
+| F33 | An Indices tab beside Velocity and Burndown, with **scope chips for a CR, a wave or a release**, opening on the release in focus. Cost per accepted AC beside first-pass yield, points against ACs, and the roll-up by role and model |
+| F34 | A thin **Plans strip under the title bar**, above the projects row, on every page: one chip per provider plan with its windows and the time last reported. A click opens its shares by project, plus *outside tracked projects*. On the phone it folds into one chip |
 | F35 | Every new surface in the phone and tablet bands |
 
 **Live updates** come through the existing SSE change feed, as a new change kind.
