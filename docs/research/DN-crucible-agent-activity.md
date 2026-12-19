@@ -195,7 +195,7 @@ finished per period against past releases, before anything changes (§8).
   - **The dispatcher converts** any other currency to dollars before reporting, so the board holds no exchange rate.
   - **The quota view adds up to the vendor's figure:** each tracked project's share, plus the remainder shown as
     *outside tracked projects*.
-- **#1881 → #1895 (answered):** points stay for sizing and the forecast; ACs sit beside them; the points-against-ACs index; the AC count at spec approval; cost per accepted AC beside first-pass yield. Open for the user: whether and how to run the **forecast backtest**. Model B's history lives on the production board, which this project never touches.
+- **#1881 → #1895 (answered):** points stay for sizing and the forecast; ACs sit beside them; the points-against-ACs index; the AC count at spec approval; cost per accepted AC beside first-pass yield. **The forecast backtest** (the user, 2026-12-19): Model B runs it on its own board, which holds its history, and reports the result. Crucible never touches the production board.
 - **#1882 → #1883 → #1884 (answered):** the message fields, and no body. Sandesh reports messages itself (the user,
   2026-12-19).
 - **With Sandesh (`Mainline - Sandesh`, #1888 → #1889 → #1890, AGREED):** Sandesh's design note is
