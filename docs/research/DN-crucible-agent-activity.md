@@ -1,7 +1,7 @@
 # DN — agent activity: sessions, spend, interactions and the indices
 
-**Status:** DRAFT 2026-12-19, for the user's review. Rulings 1–12 were made on 2026-12-19. Answers from Model B are
-still pending on #1880, #1881 and #1882.
+**Status:** DRAFT 2026-12-19, for the user's review. Rulings 1–12 were made on 2026-12-19. Model B has answered
+#1880 (as #1893) and #1882; #1881 is still pending. The Sandesh contract is agreed (#1890).
 **Origin:** Model B's feature requests #1876 and #1878, both agreed with Model B's user.
 **Amends:**
 
@@ -69,8 +69,24 @@ Model B asks Crucible for four things:
   - Work before a plan exists, such as a gap analysis, belongs to the CR.
   - An orchestrator's own work belongs to the project unless it names a CR.
 - **Spend:** tokens (the recorded fact), **cost** and **quota share** (ruling 4). Any of them may be unknown.
-- **Budget:** an amount of cost or quota share, shown against spend. Where budgets are declared and how cost is
-  priced are open with Model B (#1880).
+  - **Tokens** are reported by category as the harness gives them: input, output, cache read, cache creation, and
+    thinking or reasoning. They are split, where the harness reports them apart, into **context loaded at the
+    session's start** and **the work's own tokens** (Model B #1893: the same one-word reply cost 193,485 tokens with
+    the user's settings and MCP servers loaded, against 3,144 without).
+  - **Cost** is derived by Crucible from tokens through a **price table per provider and model**. Each use is
+    marked plan or pay-per-token by the dispatcher. On a plan, the cost is **notional**, at list price, and is
+    marked as such so providers compare on one scale. A cost the harness reports itself is kept beside the derived
+    one. The currency is **US dollars**, one per install.
+  - **Quota share** is the real measure for a plan. It is read per provider, by a strategy Model B configures per
+    provider, and can be read during a session. Of the programs measured, Claude Code and Codex give quota only on an
+    interactive screen; Antigravity documents `agy usage`.
+- **Budget** (Model B #1893). Crucible shows budgets and never enforces them; Model B's dispatcher enforces the
+  per-role cap.
+  - **Per role:** the cap for one agent's run, held in Model B's project configuration beside the role's model and
+    effort. The dispatcher reports it with each session.
+  - **Per wave:** set by the user at the SCRUM that opens the wave, and declared on the board.
+  - **A CR has no budget of its own:** its spend is shown against the sum of its sessions' role caps.
+  - **A budget does not follow the model:** a cost budget stays the same when a role's model changes.
 - **Interaction:** an edge from one actor to another:
   - **dispatch:** the orchestrator starts an agent;
   - **report:** the agent reports back;
@@ -169,11 +185,14 @@ separate measure. How the two inform each other is being explored with Model B (
 
 ## 8 Open with Model B
 
-- **#1880, cost and quota:**
-  - who prices a session, and how plan usage counts;
-  - the currency;
-  - the quota windows, and when the dispatcher can read them;
-  - where budgets are declared (per role, CR or wave), and by whom.
+- **#1880 → #1893 (answered):** pricing, plan cost, currency, quota, budgets (§3). This leaves three choices for
+  Crucible's side, for the user:
+  - **The price table:** where it lives and who keeps it current. Proposed: configuration, like the limits, with a
+    shipped default and an override.
+  - **Converting other currencies to dollars:** who does it, the dispatcher or the board? Proposed: the dispatcher,
+    so the board needs no exchange rate.
+  - **The quota caveat:** use outside any tracked project also draws on a plan, so the projects' shares will not add
+    up to the vendor's figure. Proposed: the view shows the remainder as *outside tracked projects*.
 - **#1881:** how story points and ACs delivered inform each other.
 - **#1882 → #1883 → #1884 (answered):** the message fields, and no body. Sandesh reports messages itself (the user,
   2026-12-19).
@@ -204,7 +223,8 @@ answered §8. The split, in order:
    - `session-*`, `interaction`, `orchestrator-event`.
 2. **CR declarations and close-out facts:** the AC count, goal and corrects links; ACs met; late spec edits.
 3. **The live agent card and the session history:** F27, F29, F30.
-4. **Spend, budgets and quota:** cost, quota share, the board-wide quota view (F34). This depends on #1880.
+4. **Spend, budgets and quota:** the price table and cost, quota share, role caps and wave budgets, and the
+   board-wide quota view (F34).
 5. **The roll-up and the indices:** the `activity` verb, the Indices tab and the CR facts (F31, F33).
 6. **The timeline view in Workflow** (F32), with its density playbook.
 7. **The bands** (F35).
