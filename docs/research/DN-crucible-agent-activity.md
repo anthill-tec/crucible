@@ -113,9 +113,24 @@ a ceiling of 9,120. A versioned report schema, like the declaration schema, desc
 - **`interaction`:** dispatch, report or message.
 - **`orchestrator-event`:** a reporter-named type.
 - **`quota`:** a plan's windows, as the dispatcher reads them.
-- **Sandesh's REST endpoint** (not a client verb): one message event per send, in the fields of §4. It is
-  board-level: the board resolves each party's project from the Sandesh project and address. It is versioned and
-  stable, and it answers fast so the sender never waits.
+- **Sandesh's REST endpoint** (not a client verb). **Agreed with Sandesh 2026-12-19 (#1890), approved by the user;**
+  Sandesh ships its side in 0.5.0 (CR-SAN-057).
+  - `POST /api/v2/messages`, board-level. The record:
+
+    ```json
+    {"version": 1, "store": "<uuid, one per Sandesh store>", "id": 1890, "inReplyTo": 1888,
+     "sentAt": "2026-12-19T03:22:56Z", "kind": "request|directive|fyi|reply", "subject": "…",
+     "from": {"address": "Mainline - Sandesh", "project": "Sandesh"},
+     "recipients": [{"address": "Mainline - Crucible", "project": "Crucible", "role": "to|cc"}]}
+    ```
+
+    `inReplyTo` and `kind` are absent when Sandesh has none. There is no body or summary, ever.
+  - It is idempotent on `(store, id)`. A new record answers 201, a repeat answers 200 with `changed: false`, and a
+    malformed record answers 400 with the reason.
+  - The board answers before it files, and Sandesh's timeout is 1 s with no retry. No token: the board has no auth.
+  - The board maps each address to an actor through project metadata, files each end into its own project, and draws
+    unmapped addresses, or projects not on the board, as external lanes.
+  - A 1.0.x board answers 404, which Sandesh ignores.
 - **`activity`:** the roll-up, read by the orchestrator at the SCRUM. It is scoped to a cycle, CR, wave or release,
   and grouped by role, harness, provider or model.
 - **CR declarations:** `cr-plan` takes the AC count, the goal and `--corrects` (journalled). `cr-close` takes the
@@ -162,8 +177,8 @@ separate measure. How the two inform each other is being explored with Model B (
 - **#1881:** how story points and ACs delivered inform each other.
 - **#1882 → #1883 → #1884 (answered):** the message fields, and no body. Sandesh reports messages itself (the user,
   2026-12-19).
-- **With Sandesh (`Mainline - Sandesh`, #1888 → #1889):** Sandesh's user has settled the main points, and Sandesh is
-  writing its own design note. Full answers will follow its approval.
+- **With Sandesh (`Mainline - Sandesh`, #1888 → #1889 → #1890, AGREED):** Sandesh's design note is
+  `DN-crucible-reporting.md` (Sandesh develop @ edf427d), and Sandesh 0.5.0 targets 2026-12-26.
   - **Who calls:** Sandesh's core send path calls the endpoint directly, so its CLI, MCP and Pi surfaces all report.
   - **Best effort:** one POST after the message is committed, with a short timeout and no retry. A report is lost
     if the board is down at that moment; there is no spool.
