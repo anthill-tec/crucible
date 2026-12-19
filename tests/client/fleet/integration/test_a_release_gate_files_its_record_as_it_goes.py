@@ -55,8 +55,16 @@ from tests.client.a_release_gate_files_its_record_helpers import (
 )
 from tests.client.a_release_gate_reviews_the_release_helpers import (
     FIX_SUBJECT,
+    FULL_WAIT_SECONDS,
     RUN_ID,
     answer,
+    declare_release_gate_wait,
+    elapsed,
+    elapsed_text,
+    failed_status_text,
+    is_recover,
+    is_run,
+    status_stages,
     stopping,
 )
 
@@ -286,6 +294,92 @@ class AResumedGateIsANewGateRunOnTheSameNoMistakesRunTest(RecordFilingCase):
                 self.assertEqual(second[-1].get("outcome"), STOPPED, where)
                 self.assertEqual(second[-1].get("stopped"), [stopping("review", CODE_FINDING)],
                                  where)
+
+
+class ABudgetSpentWithTheRunActiveIsFiledRunningTest(RecordFilingCase):
+    """The project's `release_gate_wait_ms` is one minute, and the one wait
+    runs out with the review step still going. The last snapshot is filed
+    `running`, listing the stages `axi status` reports; no snapshot says
+    `stopped`."""
+
+    def setUp(self):
+        super().setUp()
+        declare_release_gate_wait(self.tmpdir, 60_000)
+
+    def test_the_last_snapshot_is_running_with_the_stages_the_status_reports(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_against(client, filing_board(), [self.elapsed(60)])
+                snapshots = self.snapshots()
+                where = (f"[{client}] code={code} axi={axi!r} stderr={err!r} "
+                         f"snapshots={snapshots!r}")
+                self.assertTrue(snapshots, where)
+                last = snapshots[-1]
+                self.assertEqual(last.get("outcome"), RUNNING, where)
+                self.assertEqual(last.get("stages"), status_stages(), where)
+                self.assertEqual(last.get("noMistakesRun"), RUN_ID, where)
+                self.assertEqual(last.get("stopped"), [], where)
+                self.assertEqual([s.get("outcome") for s in snapshots if s.get("outcome") == STOPPED],
+                                 [], where)
+                for body in self.filings():
+                    self.assert_filed_under_the_release(client, body)
+
+    def test_the_envelope_answers_running_and_nothing_is_brought_home(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_against(client, filing_board(), [self.elapsed(60)])
+                where = f"[{client}] code={code} axi={axi!r} stderr={err!r} calls={self.calls()!r}"
+                self.assertIs(axi.get("ok"), False, where)
+                self.assertEqual(axi.get("outcome"), RUNNING, where)
+                self.assertEqual(code, 1, where)
+                self.assertEqual([c["argv"] for c in self.calls() if is_recover(c)], [], where)
+
+
+class AnElapsedWaitThenAPassingRunIsFiledPassedTest(RecordFilingCase):
+    """The first wait runs out with the review step still going; the gate
+    reattaches, the run passes, and so do the checks and the verification:
+    the gate passes and its last snapshot is `passed`."""
+
+    def setUp(self):
+        super().setUp()
+        self.declare_check(sleeping_check())
+
+    def test_the_gate_passes_and_no_snapshot_says_stopped(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                drive = [self.elapsed(FULL_WAIT_SECONDS), answer(self.ended("passed"), ended=True)]
+                code, axi, err = self.drive_against(client, filing_board(), drive)
+                snapshots = self.snapshots()
+                where = (f"[{client}] code={code} axi={axi!r} stderr={err!r} "
+                         f"snapshots={snapshots!r} calls={self.calls()!r}")
+                self.assertIs(axi.get("ok"), True, where)
+                self.assertEqual(axi.get("outcome"), PASSED, where)
+                self.assertEqual(code, 0, where)
+                self.assertEqual(snapshots[-1].get("outcome"), PASSED, where)
+                self.assertEqual(stage_rows(snapshots[-1]),
+                                 [*passed_pipeline(), (RELEASE_CHECKS, PASSED),
+                                  (VERIFICATION, PASSED)], where)
+                self.assertEqual([s for s in snapshots if s.get("outcome") == STOPPED], [], where)
+
+
+class ARunThatEndedFailedBehindARefusalIsFiledStoppedTest(RecordFilingCase):
+    """The wait answers its elapsed error, but by then `axi status` shows the
+    run ended failed. The gate does not reattach: it files the run `stopped`
+    and answers `ok: false`, as a failed run always has."""
+
+    def test_a_failed_run_is_filed_stopped_and_never_reattached(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                failed = failed_status_text(self.release_branch, self.release_head)
+                drive = [elapsed(elapsed_text(FULL_WAIT_SECONDS), failed, active=False)]
+                code, axi, err = self.drive_against(client, filing_board(), drive)
+                snapshots = self.snapshots()
+                where = (f"[{client}] code={code} axi={axi!r} stderr={err!r} "
+                         f"snapshots={snapshots!r} calls={self.calls()!r}")
+                self.assertEqual(len([c for c in self.calls() if is_run(c)]), 1, where)
+                self.assertIs(axi.get("ok"), False, where)
+                self.assertEqual(code, 1, where)
+                self.assertEqual(snapshots[-1].get("outcome"), STOPPED, where)
 
 
 if __name__ == "__main__":

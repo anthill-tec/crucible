@@ -34,17 +34,24 @@ import unittest
 
 from tests.client.a_release_gate_reviews_the_release_helpers import (
     ALL_COMPLETED,
+    FULL_WAIT_SECONDS,
+    RELEASE,
     RELEASE_CHECKS,
     RUN_ID,
     STAGE_PASSED,
     ScriptedGateCase,
     answer,
+    declare_release_gate_wait,
+    elapsed,
+    elapsed_text,
     first_release_stage,
     flag_values,
+    is_recover,
     is_respond,
     is_run,
     listed_ids,
     stopping,
+    wait_flag,
 )
 
 #: The drive probe's review gate: a code finding and a doc finding.
@@ -302,6 +309,214 @@ class AnOverriddenOutcomeWithNothingStoppedTest(ScriptedGateCase):
                 self.assertEqual(code, 1, f"[{client}] {axi!r} stderr={err!r}")
                 help_text = " ".join(str(line) for line in axi.get("help") or [])
                 self.assertIn(HELP_FIX_CR, help_text, f"[{client}] {axi!r}")
+
+
+def is_status(call):
+    return call["argv"][:2] == ["axi", "status"]
+
+
+class EveryDriveCallWaitsTest(ScriptedGateCase):
+    """With nothing declared, the gate's budget is two hours, so every `axi
+    run` and `axi respond` of the probed sequence asks no-mistakes for a
+    whole wait of 1800 seconds."""
+
+    def test_the_run_and_every_answer_pass_a_wait_of_1800_seconds(self):
+        script = [
+            answer(self.parked("review", "awaiting_approval", [CODE_FINDING, DOC_FINDING])),
+            answer(self.parked("review", "fix_review", [CODE_FINDING])),
+            answer(self.parked("test", "fix_review", [TEST_CODE_FINDING, TEST_NO_FILE_FINDING])),
+            answer(self.ended(OVERRIDE, preserved=True), ended=True, preserves=True),
+        ]
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_scripted(client, script)
+                where = f"[{client}] calls={self.calls()!r} code={code} axi={axi!r} stderr={err!r}"
+                self.assertEqual(len(self.drive_calls()), 4, where)
+                self.assertEqual(self.waits(), [[wait_flag(FULL_WAIT_SECONDS)]] * 4, where)
+
+
+class AnElapsedWaitIsWaitedOutTest(ScriptedGateCase):
+    """No-mistakes answers that its wait ran out (exit 1) while the review
+    step is still going. The gate reads `axi status`, finds the run active,
+    reattaches with `axi run` and no intent, and drives the run on to its
+    end."""
+
+    def script(self, first=None):
+        return [
+            first or self.elapsed(FULL_WAIT_SECONDS),
+            answer(self.parked("review", "awaiting_approval", [CODE_FINDING, DOC_FINDING])),
+            answer(self.ended(OVERRIDE, preserved=True), ended=True, preserves=True),
+        ]
+
+    def assert_reattached_after_reading_the_status(self, client, code, axi, err):
+        calls = self.pipeline_calls()
+        where = f"[{client}] calls={calls!r} code={code} axi={axi!r} stderr={err!r}"
+        runs = [i for i, c in enumerate(calls) if is_run(c)]
+        self.assertEqual(len(runs), 2, where)
+        first, second = calls[runs[0]]["argv"], calls[runs[1]]["argv"]
+        self.assertEqual(len(flag_values(first, "--intent-file")), 1, where)
+        self.assertEqual(flag_values(second, "--intent-file"), [], where)
+        self.assertEqual(flag_values(second, "--intent"), [], where)
+        self.assertEqual(flag_values(second, "--base-branch"), [], where)
+        between = calls[runs[0] + 1:runs[1]]
+        self.assertTrue([c for c in between if is_status(c)],
+                        f"{where} the status is read between the wait and the reattach")
+        self.assertEqual([c["argv"] for c in between if not is_status(c)], [],
+                         f"{where} only the status is read between the wait and the reattach")
+
+    def test_an_elapsed_wait_reads_the_status_and_reattaches_with_no_intent(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_scripted(client, self.script())
+                self.assert_reattached_after_reading_the_status(client, code, axi, err)
+
+    def test_the_reattach_waits_again_within_the_budget_left(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_scripted(client, self.script())
+                where = f"[{client}] calls={self.calls()!r} code={code} axi={axi!r} stderr={err!r}"
+                self.assertEqual(self.waits(), [[wait_flag(FULL_WAIT_SECONDS)]] * 3, where)
+
+    def test_the_reattached_run_is_driven_to_its_end_and_never_aborted(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_scripted(client, self.script())
+                where = f"[{client}] calls={self.calls()!r} code={code} axi={axi!r} stderr={err!r}"
+                responds = self.respond_calls()
+                self.assertEqual([action_of(c) for c in responds], [["fix"]], where)
+                self.assertEqual(listed_ids(responds[0]["argv"], "--findings"),
+                                 {"readme-stale-greet"}, where)
+                self.assertEqual(axi.get("run"), RUN_ID, where)
+                self.assertEqual(axi.get("outcome"), OVERRIDE, where)
+                self.assert_stopped(client, axi, [stopping("review", CODE_FINDING)])
+                self.assert_never_aborted(client)
+
+    def test_a_run_parked_at_a_gate_when_the_wait_ran_out_is_reattached(self):
+        parked = self.parked("review", "awaiting_approval", [CODE_FINDING, DOC_FINDING])
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_scripted(
+                    client, self.script(first=self.elapsed(FULL_WAIT_SECONDS, parked)))
+                self.assert_reattached_after_reading_the_status(client, code, axi, err)
+                self.assertEqual(axi.get("outcome"), OVERRIDE,
+                                 f"[{client}] calls={self.calls()!r} axi={axi!r}")
+
+    def test_any_refusal_while_the_status_shows_the_run_active_is_waited_out(self):
+        other = elapsed(elapsed_text(FULL_WAIT_SECONDS,
+                                     error="the connection to the daemon closed mid-answer"),
+                        self.running_status())
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_scripted(client, self.script(first=other))
+                self.assert_reattached_after_reading_the_status(client, code, axi, err)
+                self.assertEqual(axi.get("outcome"), OVERRIDE,
+                                 f"[{client}] calls={self.calls()!r} axi={axi!r}")
+
+
+class TheGatesBudgetSpentWithTheRunActiveTest(ScriptedGateCase):
+    """Every wait runs out with the review step still going. The gate spends
+    each wait it asked for out of its budget, `release_gate_wait_ms`
+    (two hours unless the project declares a value), and once that is spent
+    it answers `ok: false` with outcome `running`, bringing nothing home."""
+
+    def drive_out(self, client, waits):
+        return self.drive_scripted(client, [self.elapsed(w) for w in waits])
+
+    def assert_left_running(self, client, code, axi, err):
+        where = f"[{client}] calls={self.calls()!r} code={code} axi={axi!r} stderr={err!r}"
+        self.assertIs(axi.get("ok"), False, where)
+        self.assertEqual(axi.get("outcome"), "running", where)
+        self.assertEqual(code, 1, where)
+        self.assertEqual([c["argv"] for c in self.calls() if is_recover(c)], [],
+                         f"{where} nothing is brought home while the run owns the branch")
+        self.assert_never_aborted(client)
+
+    def test_with_nothing_declared_four_whole_waits_spend_the_two_hour_budget(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_out(client, [FULL_WAIT_SECONDS] * 4)
+                where = f"[{client}] calls={self.calls()!r} code={code} axi={axi!r}"
+                runs = [c["argv"] for c in self.calls() if is_run(c)]
+                self.assertEqual(len(runs), 4, where)
+                self.assertEqual([len(flag_values(r, "--intent-file")) for r in runs],
+                                 [1, 0, 0, 0], where)
+                self.assertEqual(self.waits(), [[wait_flag(FULL_WAIT_SECONDS)]] * 4, where)
+                self.assert_left_running(client, code, axi, err)
+
+    def test_the_last_wait_is_cut_to_the_budget_left(self):
+        declare_release_gate_wait(self.tmpdir, 2_000_000)
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_out(client, [FULL_WAIT_SECONDS, 200])
+                where = f"[{client}] calls={self.calls()!r} code={code} axi={axi!r}"
+                self.assertEqual(self.waits(), [[wait_flag(FULL_WAIT_SECONDS)], [wait_flag(200)]],
+                                 where)
+                self.assert_left_running(client, code, axi, err)
+
+    def test_the_help_is_to_run_the_gate_again_never_a_release_fix(self):
+        declare_release_gate_wait(self.tmpdir, 60_000)
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_out(client, [60])
+                where = f"[{client}] calls={self.calls()!r} code={code} axi={axi!r}"
+                self.assert_left_running(client, code, axi, err)
+                help_lines = [str(line) for line in axi.get("help") or []]
+                self.assertTrue([line for line in help_lines
+                                 if f"{VERB} --release {RELEASE}" in line], where)
+                self.assertEqual([line for line in help_lines if HELP_FIX_CR in line], [],
+                                 f"{where} nothing stopped, so no release-fix is owed")
+                self.assertEqual(self.envelope_list(client, axi, "stopped"), [], where)
+
+
+class TheBudgetIsAClientLimitTest(ScriptedGateCase):
+    """`release_gate_wait_ms` is a client limit: 7,200,000 recommended, a
+    project's `value` obeyed between 60,000 and 86,400,000, and a value
+    outside that range refused, disclosed on the envelope, and run at the
+    recommendation."""
+
+    LIMIT = "release_gate_wait_ms"
+
+    def drive_once(self, client):
+        code, axi, err = self.drive_scripted(
+            client, [answer(self.ended(OVERRIDE, preserved=True), ended=True, preserves=True)])
+        return code, axi, err
+
+    def disclosures(self, axi):
+        return [str(w.get("detail")) for w in axi.get("warnings") or []
+                if isinstance(w, dict) and w.get("code") == "limit-configuration"
+                and self.LIMIT in str(w.get("detail"))]
+
+    def test_a_declared_value_at_the_minimum_is_the_wait_the_gate_asks_for(self):
+        declare_release_gate_wait(self.tmpdir, 60_000)
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_once(client)
+                where = f"[{client}] calls={self.calls()!r} code={code} axi={axi!r} stderr={err!r}"
+                self.assertEqual(self.waits(), [[wait_flag(60)]], where)
+                self.assertEqual(self.disclosures(axi), [], where)
+
+    def test_a_declared_value_at_the_maximum_is_obeyed_and_not_disclosed(self):
+        declare_release_gate_wait(self.tmpdir, 86_400_000)
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_once(client)
+                where = f"[{client}] calls={self.calls()!r} code={code} axi={axi!r} stderr={err!r}"
+                self.assertEqual(self.waits(), [[wait_flag(FULL_WAIT_SECONDS)]], where)
+                self.assertEqual(self.disclosures(axi), [], where)
+
+    def test_a_value_outside_the_range_is_refused_disclosed_and_run_at_the_recommendation(self):
+        for value in (59_999, 86_400_001):
+            declare_release_gate_wait(self.tmpdir, value)
+            for client in self.clients:
+                with self.subTest(client=client, value=value):
+                    code, axi, err = self.drive_once(client)
+                    where = (f"[{client}] value={value} calls={self.calls()!r} code={code} "
+                             f"axi={axi!r} stderr={err!r}")
+                    self.assertEqual(self.waits(), [[wait_flag(FULL_WAIT_SECONDS)]], where)
+                    disclosed = self.disclosures(axi)
+                    self.assertEqual(len(disclosed), 1, where)
+                    for part in (str(value), "60000", "86400000", "7200000"):
+                        self.assertIn(part, disclosed[0], where)
 
 
 if __name__ == "__main__":

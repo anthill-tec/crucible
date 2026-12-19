@@ -88,6 +88,27 @@ RELEASES = {"ok": True, "releases": [STRAY, KEPT, OTHER_LABEL]}
 
 LISTED_FIELDS = ("id", "commit", "releasedAt", "packages", "timestamp")
 
+PROPOSALS_PATH = f"/api/v2/projects/{PROJECT_KEY}/release-proposals"
+STARTED_LABEL = "1.0.1"
+UNSTARTED_LABEL = "1.1.0"
+STARTED_PROPOSAL = {
+    "id": "evt-1797000000000-11",
+    "label": STARTED_LABEL,
+    "targetAt": 1797768000,
+    "startedAt": 1797208200,
+    "startCommit": "4f1c2ab9e0d74f1c2ab9e0d74f1c2ab9e0d74f1c",
+    "timestamp": 1797000000000,
+    "waves": ["12"],
+}
+UNSTARTED_PROPOSAL = {
+    "id": "evt-1798000000000-12",
+    "label": UNSTARTED_LABEL,
+    "targetAt": 1800000000,
+    "timestamp": 1798000000000,
+    "waves": [],
+}
+PROPOSALS = {"ok": True, "proposals": [STARTED_PROPOSAL, UNSTARTED_PROPOSAL]}
+
 
 def _clients():
     """Every client in the clients directory, by its script name."""
@@ -439,6 +460,125 @@ class ALabelWithNoRecordOffersNoRemovalTest(_ReleaseRemoveBase):
                                  f"[{client}] no removal command for a label with no record; {lines!r}")
                 self.assertTrue(any(line.startswith("history") for line in lines),
                                 f"[{client}] the history line stays; {lines!r}")
+
+
+class AProposalIsListedBesideTheShippedRecordsTest(_ReleaseRemoveBase):
+    """Without `--id`, the verb lists the label's shipped records and its
+    proposal (`GET …/release-proposals`), each with a `kind` of `shipped` or
+    `proposal`; a proposal carries its `id`, its `startedAt` and
+    `startCommit` when it holds a start, and its `timestamp`."""
+
+    def board(self):
+        return ScriptedBoard({("GET", RELEASES_PATH): (200, RELEASES),
+                              ("GET", PROPOSALS_PATH): (200, PROPOSALS)})
+
+    def only_list(self, client, axi):
+        lists = self.listed_records(axi)
+        self.assertEqual(len(lists), 1, f"[{client}] exactly one list of records; {axi!r}")
+        return lists[0]
+
+    def test_a_started_proposal_is_listed_as_a_proposal_with_its_id_and_start(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                board = self.board()
+
+                code, axi, err = self.drive(client, board, "--label", STARTED_LABEL)
+
+                where = f"[{client}] axi={axi!r} stderr={err!r}"
+                self.assertEqual(code, 0, where)
+                self.assertIs(axi.get("ok"), True, where)
+                self.assertEqual(board.sent("DELETE"), [], f"{where} listing removes nothing")
+                listed = self.only_list(client, axi)
+                self.assertEqual(len(listed), 1, where)
+                record = listed[0]
+                self.assertEqual(record.get("kind"), "proposal", where)
+                for field in ("id", "startedAt", "startCommit", "timestamp"):
+                    self.assertEqual(record.get(field), STARTED_PROPOSAL[field],
+                                     f"{where} field={field}")
+                removal = [line for line in self.help_lines(axi)
+                           if STARTED_PROPOSAL["id"] in line and "--user-approved" in line
+                           and VERB in line]
+                self.assertNotEqual(removal, [], f"{where} help holds the proposal's removal")
+
+    def test_a_proposal_with_no_start_is_listed_without_one(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive(client, self.board(), "--label", UNSTARTED_LABEL)
+
+                where = f"[{client}] axi={axi!r} stderr={err!r}"
+                self.assertEqual(code, 0, where)
+                listed = self.only_list(client, axi)
+                self.assertEqual(len(listed), 1, where)
+                record = listed[0]
+                self.assertEqual(record.get("kind"), "proposal", where)
+                self.assertEqual(record.get("id"), UNSTARTED_PROPOSAL["id"], where)
+                self.assertEqual(record.get("timestamp"), UNSTARTED_PROPOSAL["timestamp"], where)
+                self.assertNotIn("startedAt", record, where)
+                self.assertNotIn("startCommit", record, where)
+
+    def test_shipped_records_are_marked_shipped_and_no_other_labels_proposal_is_listed(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive(client, self.board(), "--label", LABEL)
+
+                where = f"[{client}] axi={axi!r} stderr={err!r}"
+                self.assertEqual(code, 0, where)
+                listed = self.only_list(client, axi)
+                self.assertEqual(sorted((r.get("id"), r.get("kind")) for r in listed),
+                                 sorted([(KEPT["id"], "shipped"), (STRAY["id"], "shipped")]),
+                                 where)
+
+
+class AProposalIsRemovedByItsIdTest(_ReleaseRemoveBase):
+    """`--id <proposal id>` sends the board's own gated DELETE for the
+    proposal, stating approval only with `--user-approved`."""
+
+    DELETE_PATH = f"{RELEASES_PATH}/{STARTED_PROPOSAL['id']}"
+    REMOVED: dict = {"id": STARTED_PROPOSAL["id"], "version": STARTED_LABEL,
+                     "timestamp": STARTED_PROPOSAL["timestamp"]}
+
+    def board(self, delete_answer):
+        return ScriptedBoard({("GET", RELEASES_PATH): (200, RELEASES),
+                              ("GET", PROPOSALS_PATH): (200, PROPOSALS),
+                              ("DELETE", self.DELETE_PATH): delete_answer})
+
+    def test_an_approved_removal_of_a_proposal_sends_the_delete_and_relays_it(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                board = self.board((200, {"ok": True, "removed": self.REMOVED}))
+
+                code, axi, err = self.drive(client, board, "--label", STARTED_LABEL,
+                                            "--id", STARTED_PROPOSAL["id"], "--user-approved")
+
+                where = f"[{client}] axi={axi!r} stderr={err!r} requests={board.requests!r}"
+                self.assertEqual(code, 0, where)
+                self.assertIs(axi.get("ok"), True, where)
+                deletes = board.sent("DELETE")
+                self.assertEqual(len(deletes), 1, where)
+                _method, path, body = deletes[0]
+                self.assertEqual(path, self.DELETE_PATH, where)
+                self.assertIs(body.get("userApproved"), True, where)
+                self.assertEqual(body.get("agentId"), AGENT, where)
+                self.assertEqual(axi.get("removed"), self.REMOVED, where)
+
+    def test_a_removal_without_approval_states_none_and_relays_the_refusal(self):
+        refusal = "explicit user approval is required to remove a release record - refused"
+        for client in self.clients:
+            with self.subTest(client=client):
+                board = self.board((409, {"ok": False, "error": refusal,
+                                          "help": ["present the removal to the user first"]}))
+
+                code, axi, err = self.drive(client, board, "--label", STARTED_LABEL,
+                                            "--id", STARTED_PROPOSAL["id"])
+
+                where = f"[{client}] axi={axi!r} stderr={err!r} requests={board.requests!r}"
+                self.assertEqual(code, 1, where)
+                self.assertIs(axi.get("ok"), False, where)
+                deletes = board.sent("DELETE")
+                self.assertEqual(len(deletes), 1, where)
+                self.assertIsNot(deletes[0][2].get("userApproved"), True, where)
+                self.assertIn(refusal, str(axi.get("error")), where)
+                self.assertNotIn("removed", axi, where)
 
 
 class EveryClientCarriesTheVerbTest(_ReleaseRemoveBase):
