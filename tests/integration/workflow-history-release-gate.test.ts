@@ -493,18 +493,22 @@ describe("History release gate — a gate in progress at verification reads as r
 });
 
 describe("History release gate — a release with a release gate is filed", () => {
-  test("a started release with only a release gate shows the release workflow with its gate — not the started line, not the not-started line", async () => {
+  test("a started release with only a release gate shows the started line and its gate — not the not-started line", async () => {
     await mountHistory("hrg-filed-started", [
       releaseRow({ startedAt: STARTED_AT, startCommit: "4f1c2ab9e0d7" }, [stoppedAtReview()]),
     ]);
 
     const workflow = workflowOf(LABEL);
-    expect(workflow.querySelector('[data-testid="history-workflow-started"]') === null).toBe(true);
+    const started = workflow.querySelector('[data-testid="history-workflow-started"]');
+    // STARTED_AT is 2026-12-14T00:30:00Z.
+    expect(textOf(started)).toBe("release workflow · started 12-14");
     expect(workflow.querySelector('[data-testid="history-workflow-not-started"]') === null).toBe(true);
     expect(textOf(workflow)).not.toContain("not started");
-    expect(textOf(workflow)).not.toMatch(/release workflow · started \d\d-\d\d/);
-    expect(textOf(workflow)).toContain("release workflow");
-    expect(gateOf(LABEL).getAttribute("data-outcome")).toBe("stopped");
+    const gate = gateOf(LABEL);
+    expect(gate.getAttribute("data-outcome")).toBe("stopped");
+    expect(workflow.contains(gate)).toBe(true);
+    // DOCUMENT_POSITION_FOLLOWING: the gate shows beneath the started line.
+    expect(started!.compareDocumentPosition(gate) & 4).toBe(4);
   });
 
   test("an unstarted in-progress release with only a release gate never reads not started", async () => {

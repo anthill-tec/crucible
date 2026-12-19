@@ -10,6 +10,39 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-19
+
+### Upgrading
+
+- **Re-run the install after upgrading,** as the README's
+  [Upgrade](https://github.com/anthill-tec/crucible/blob/master/README.md#upgrade) section shows. Only the install lays
+  down the clients' new `release-gate` and `release-remove` behaviour, and the new client limit
+  `release_gate_wait_ms`. The board's store stays at schema version 26, and no migration runs.
+
+### Fixed
+
+- **A release gate waits out a long no-mistakes step** (CR-CRU-330, CR-CRU-331).
+  - `release-gate` used to start its no-mistakes run with no `--wait`, so no-mistakes' 8-minute default applied. It
+    read the "wait elapsed" answer as a failure and recorded `stopped` with no stages, although the run went on.
+  - Now every `axi run` and `axi respond` call passes `--wait`. On a refusal the gate reads `axi status`, and while
+    the run is still going it reattaches and keeps waiting.
+  - The total wait is bounded by the client limit `release_gate_wait_ms` (2 hours by default), kept in whole
+    milliseconds. Once it is spent with the run still going, the gate answers `ok: false` with outcome `running`.
+    Its record lists the stages reached, and nothing is brought home. Running `release-gate` again reattaches the
+    same run and keeps the findings it had already recorded.
+  - A refusal's record also lists the stages the run reached.
+- **A started release keeps its start date** in its History row once a gate or verification run is filed
+  (CR-CRU-330).
+- **`release-remove` keeps a release's only shipped record** (CR-CRU-322). The board refuses to remove a shipped record
+  when no other shipped record carries its label: 409 with `code: only-shipped-record`, and nothing is removed. So
+  only a duplicate can be removed, and the client gives no `--user-approved` retry after this refusal.
+
+### Added
+
+- **`release-remove` lists and removes a release's proposal** (CR-CRU-330). The proposals read carries each record's
+  `id`, and the verb lists a label's records marked `shipped` or `proposal`. A proposal is removed by its id, with
+  deletion allowed and `--user-approved`, so a release start can be rolled back and the release proposed again.
+
 ## [1.0.0] - 2026-12-18
 
 ### Upgrading
@@ -1607,6 +1640,7 @@ For the go stack (`crucible.toml`):
   - the e2e drive counts the phone feature once per browser engine;
   - the WebKit phone tap is engine-neutral.
 
+[1.0.1]: https://github.com/anthill-tec/crucible/compare/1.0.0...1.0.1
 [1.0.0]: https://github.com/anthill-tec/crucible/compare/0.5.0...1.0.0
 [0.5.0]: https://github.com/anthill-tec/crucible/compare/0.4.0...0.5.0
 [0.4.0]: https://github.com/anthill-tec/crucible/compare/0.3.0...0.4.0

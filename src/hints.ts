@@ -29,6 +29,7 @@ export const hints: Record<
   | "coverageDropped"
   | "deletionDisabled"
   | "deletionNeedsApproval"
+  | "onlyShippedRecord"
   | "abortNeedsApproval"
   | "gateFields"
   | "gateOutcomes"
@@ -113,6 +114,11 @@ export const hints: Record<
   deletionNeedsApproval: [
     "deleting a run permanently destroys audit history — never retry this call on your own initiative",
     "present the deletion to the user first; retry with {userApproved: true} ONLY after the user has explicitly approved this specific deletion",
+  ],
+  /** Release record removal refused: the record is its release's only shipped record. */
+  onlyShippedRecord: [
+    "this is the release's only shipped record — removing it would make a shipped release look unshipped, so never retry this call",
+    "only a duplicate shipped record can be removed: GET /api/v2/projects/<key>/releases lists each label's records",
   ],
   /** CR-CRU-024 §S6 — abort refused: no explicit user approval on the call. */
   abortNeedsApproval: [

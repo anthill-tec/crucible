@@ -141,12 +141,14 @@ describe("History — a started release with nothing filed reads as started", ()
   });
 });
 
-describe("History — a started release with runs filed reads as it does without a start", () => {
-  test("a started row with verification runs renders the same workflow as the unstarted row, and no started text", async () => {
-    const withRuns = { workflows: [{ label: "0.6.0", gateRuns: [], verificationRuns: 2 }] };
+describe("History — a started release with runs filed keeps its start date", () => {
+  const withRuns = { workflows: [{ label: "0.6.0", gateRuns: [], verificationRuns: 2 }] };
 
+  test("a started row with verification runs shows the started line and the same verification line as the unstarted row", async () => {
     await mountHistory("hist-runs-plain", [releaseRow(withRuns)]);
-    const plain = textOf(workflowOf("0.6.0"));
+    const plainVerification = textOf(
+      workflowOf("0.6.0").querySelector('[data-testid="history-verification-line"]'),
+    );
     await unmountUi();
 
     await mountHistory("hist-runs-started", [
@@ -154,10 +156,56 @@ describe("History — a started release with runs filed reads as it does without
     ]);
     const workflow = workflowOf("0.6.0");
 
-    expect(textOf(workflow)).toBe(plain);
+    const started = workflow.querySelector('[data-testid="history-workflow-started"]');
+    expect(textOf(started)).toBe(`release workflow · started ${STARTED_DAY}`);
+    const verification = workflow.querySelector('[data-testid="history-verification-line"]');
+    expect(verification !== null).toBe(true);
+    expect(plainVerification).not.toBe("");
+    expect(textOf(verification)).toBe(plainVerification);
+    expect(workflow.querySelector('[data-testid="history-workflow-not-started"]') === null).toBe(true);
+  });
+
+  test("the started line comes before the filed runs it heads", async () => {
+    await mountHistory("hist-runs-order", [
+      releaseRow({ ...withRuns, startedAt: STARTED_AT, startCommit: "4f1c2ab9e0d7" }),
+    ]);
+    const workflow = workflowOf("0.6.0");
+
+    const started = workflow.querySelector('[data-testid="history-workflow-started"]');
+    const verification = workflow.querySelector('[data-testid="history-verification-line"]');
+    expect(started !== null && verification !== null).toBe(true);
+    // DOCUMENT_POSITION_FOLLOWING: the verification line follows the started line.
+    expect(started!.compareDocumentPosition(verification!) & 4).toBe(4);
+  });
+
+  test("a `ship not recorded` started row with verification runs shows the started line", async () => {
+    await mountHistory("hist-runs-unrecorded", [
+      releaseRow({ ...withRuns, state: "ship not recorded", startedAt: STARTED_AT, startCommit: "4f1c2ab9e0d7" }),
+    ]);
+    const workflow = workflowOf("0.6.0");
+
+    const started = workflow.querySelector('[data-testid="history-workflow-started"]');
+    expect(textOf(started)).toBe(`release workflow · started ${STARTED_DAY}`);
+    expect(workflow.querySelector('[data-testid="history-verification-line"]') !== null).toBe(true);
+  });
+
+  test("a shipped release with a start and runs shows no started line", async () => {
+    await mountHistory("hist-runs-shipped", [
+      releaseRow({ ...withRuns, state: "shipped", startedAt: STARTED_AT, startCommit: "4f1c2ab9e0d7" }),
+    ]);
+    const workflow = workflowOf("0.6.0");
+
+    expect(workflow.querySelector('[data-testid="history-workflow-started"]') === null).toBe(true);
     expect(textOf(workflow)).not.toContain(`started ${STARTED_DAY}`);
     expect(workflow.querySelector('[data-testid="history-verification-line"]') !== null).toBe(true);
-    expect(workflow.querySelector('[data-testid="history-workflow-not-started"]') === null).toBe(true);
+  });
+
+  test("a row with runs and no startedAt shows no started line", async () => {
+    await mountHistory("hist-runs-never", [releaseRow(withRuns)]);
+    const workflow = workflowOf("0.6.0");
+
+    expect(workflow.querySelector('[data-testid="history-workflow-started"]') === null).toBe(true);
+    expect(textOf(workflow)).not.toMatch(/started \d\d-\d\d/);
   });
 });
 

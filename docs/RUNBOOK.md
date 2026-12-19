@@ -147,9 +147,9 @@ sending it.
 ### The project's limits — in the project directory
 
 A client reads its configuration on every call, from the **first readable file**
-of an ordered chain. These three bound what a client PRINTS, so they belong to
-the machine reading the output: on a fleet whose board is on a different
-machine, widening a display width over there changes nothing.
+of an ordered chain. These limits bound what a client PRINTS, or how long it
+waits, so they belong to the machine running the client: on a fleet whose board
+is on a different machine, widening a display width over there changes nothing.
 
 1. **`<project directory>/crucible.toml`** — beside the `.env` the clients
    already read. FIRST, and it OVERRIDES everything below it. This is where you
@@ -170,12 +170,12 @@ from anywhere else. When nothing readable is found, the client warns and names
 every path it tried, in this order, then runs every limit at the value the build
 recommends.
 
-
 | Limit | Description | Recommended | Min | Max |
 |---|---|---|---|---|
 | `truncate_field_chars` | Visible characters of a long text field before the envelope cuts it and appends a size hint naming the true length; `--full` defeats it per call. | `200` | `20` | `4000` |
 | `error_detail_chars` | Maximum characters of the warning detail reported for a run that produced NO report, so a starved runner's output cannot flood the envelope carrying its cause. | `500` | `100` | `20000` |
 | `roadmap_list_rows` | Rows of a roadmap list emitted before it is truncated; `totalCount` always reports the TRUE total and `--full` emits the list whole. | `20` | `5` | `500` |
+| `release_gate_wait_ms` | The total time `release-gate` waits on its no-mistakes run before it answers outcome `running`, leaving the run going for the next `release-gate` to reattach. | `7200000` (2 hours) | `60000` (1 minute) | `86400000` (24 hours) |
 
 ### Changing a limit
 
@@ -455,11 +455,16 @@ of the held commits.
 
 A label can gain a record it should never have had, such as a second `1.0.0`
 record left by a mistaken call. A repair does not help here, because the record
-is wrong as a whole. Remove it with `release-remove`, and only that record:
+is wrong as a whole. Remove it with `release-remove`, and only that record.
+Of a label's shipped records, only a duplicate can be removed: the board refuses
+a release's only shipped record. The label's proposal can be removed by its id.
 
 1. `release-remove --label <label> --agent <id>` lists the label's records, each
-   with its `id`, `commit`, `releasedAt`, `packages` and `timestamp`, and
-   removes nothing. Find the stray record by its commit and ship date.
+   with its `kind`, and removes nothing. A `shipped` record carries its `id`,
+   `commit`, `releasedAt`, `packages` and `timestamp`; the label's `proposal`
+   carries its `id`, `targetAt`, `startedAt` and `startCommit` when held, and
+   `timestamp`. Find the stray record by its commit and ship date. A failed read
+   of either list refuses the verb.
 2. Present the removal to the user. The record is gone for good: it leaves
    every read, and nothing can bring it back.
 3. With the user's approval, run `release-remove --label <label> --id <id>
@@ -491,7 +496,11 @@ nothing is removed unless every one passes:
 4. an `<id>` that is not one of the project's release records (a delivered
    release or a proposal) answers 404, `no release record <id> in project
    <key>`. A run, a gate, another milestone type and another project's release
-   are all refused this way.
+   are all refused this way. A proposal is removed by its `id`, and a later
+   `release-propose` of the label records a fresh proposal with no start;
+5. a shipped record that is the only shipped record of its label answers 409,
+   `code: only-shipped-record`, and the client adds no retry command. A
+   proposal and a record with no label are removed as usual.
 
 On success it answers `{ok: true, removed: {id, version, commit, releasedAt,
 packages, timestamp}}`, each field as `GET …/releases` gives it, and a field the
@@ -541,7 +550,8 @@ Nothing is stored on a refusal or on a repeat.
 **The reads.** `GET /api/v2/projects/<key>/release-proposals` (each proposal)
 and `GET /api/v2/projects/<key>/history` (each release row) carry `startedAt`
 and `startCommit` once the release has started. Both are absent on a release
-never started.
+never started. Each proposal also carries its `id`, the event id `DELETE
+…/releases/<id>` removes it by.
 
 ### Gating the release branch
 
@@ -568,14 +578,24 @@ no no-mistakes call) off the release branch, when origin's production tip does
 not carry the newest release tag, and when either of those is missing.
 
 The gate runs `no-mistakes axi run --base-branch <base> --skip push,pr,ci
---intent-file <file>`, never with `--yes`, and drives the run until it ends.
-It never aborts the run:
+--intent-file <file> --wait <w>s`, never with `--yes`, and drives the run until
+it ends. It never aborts the run:
 
 - At a parked gate with a finding on documentation (`*.md`, `docs/**` or
   `CHANGELOG*`), it has no-mistakes fix those findings and ignores the rest.
 - At a gate with only other findings left, it approves.
 - Every finding on any other file, or on no file, is a stopping finding,
   recorded once with the step that reported it.
+
+**Waiting out a long step.** Every `axi run` and `axi respond` waits `<w>`
+seconds: 1800, or less when less budget is left. The budget is the client limit
+`release_gate_wait_ms` (two hours; a project sets `value` under
+`[limits.release_gate_wait_ms]` in its `crucible.toml`). When a call ends
+without an answer and `axi status` shows the run still going, the gate spends
+that wait and reattaches. Once the budget is spent with the run still going,
+the gate answers outcome `running` (`ok: false`, exit 1), files its record
+`running` with the stages reached, and brings nothing home. Outcome `running`
+means: run the gate again. It reattaches the same run.
 
 After the run ends, `no-mistakes axi sync --recover` brings the run's fix
 commits onto the local release branch. Nothing is pushed to origin. The gate

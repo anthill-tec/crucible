@@ -27,18 +27,21 @@ import unittest
 
 from tests.client.a_release_gate_reviews_the_release_helpers import (
     FIX_SUBJECT,
+    FULL_WAIT_SECONDS,
     NEW_RUN_ID,
     RELEASE_CHECKS,
     RUN_ID,
     STAGE_PASSED,
     ScriptedGateCase,
     answer,
+    declare_release_gate_wait,
     first_release_stage,
     flag_values,
     is_recover,
     is_run,
     listed_ids,
     stopping,
+    wait_flag,
 )
 
 CODE_FINDING = ("nameerror-nam", "error", "greet.py", "auto-fix",
@@ -150,6 +153,68 @@ class ATerminalRunWithPreservedCommitsTest(ScriptedGateCase):
                 self.assertEqual(first_release_stage(axi), (RELEASE_CHECKS, STAGE_PASSED),
                                  f"[{client}] the gate goes on to the release checks; "
                                  f"{axi!r} stderr={err!r}")
+                self.assert_never_aborted(client)
+
+
+class AReattachAndANewRunBothWaitTest(ScriptedGateCase):
+    """Whether the gate reattaches the branch's active run or starts a new
+    one, its `axi run` asks no-mistakes for a whole wait of 1800 seconds."""
+
+    def test_the_reattach_passes_the_gates_wait(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                gate = self.parked("review", "awaiting_approval", [CODE_FINDING])
+                code, axi, err = self.drive_scripted(
+                    client, [answer(gate), answer(self.ended("passed"), ended=True)],
+                    status=gate, active=True)
+                runs = [c["argv"] for c in self.calls() if is_run(c)]
+                where = f"[{client}] runs={runs!r} code={code} axi={axi!r} stderr={err!r}"
+                self.assertEqual(len(runs), 1, where)
+                self.assertEqual(flag_values(runs[0], "--intent-file"), [], where)
+                self.assertEqual(flag_values(runs[0], "--wait"), [wait_flag(FULL_WAIT_SECONDS)],
+                                 where)
+
+    def test_a_new_run_passes_the_gates_wait(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_scripted(
+                    client, [answer(self.ended("passed", run_id=NEW_RUN_ID), ended=True)])
+                runs = [c["argv"] for c in self.calls() if is_run(c)]
+                where = f"[{client}] runs={runs!r} code={code} axi={axi!r} stderr={err!r}"
+                self.assertEqual(len(runs), 1, where)
+                self.assertEqual(len(flag_values(runs[0], "--intent-file")), 1, where)
+                self.assertEqual(flag_values(runs[0], "--wait"), [wait_flag(FULL_WAIT_SECONDS)],
+                                 where)
+
+
+class AGateLeftRunningIsReattachedByTheNextTest(ScriptedGateCase):
+    """A first gate spends its one-minute budget with the review step still
+    going and answers outcome `running`. Run again, the gate reattaches the
+    same run, with no intent, and drives it to its end."""
+
+    def setUp(self):
+        super().setUp()
+        declare_release_gate_wait(self.tmpdir, 60_000)
+
+    def test_the_second_gate_reattaches_the_run_the_first_left_running(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_scripted(client, [self.elapsed(60)])
+                where = f"[{client}] first: code={code} axi={axi!r} stderr={err!r}"
+                self.assertEqual(axi.get("outcome"), "running", where)
+                self.assertEqual(code, 1, where)
+
+                code, axi, err = self.drive_scripted(
+                    client, [answer(self.ended("passed"), ended=True)],
+                    status=self.running_status(), active=True)
+                runs = [c["argv"] for c in self.calls() if is_run(c)]
+                where = (f"[{client}] second: runs={runs!r} code={code} axi={axi!r} "
+                         f"stderr={err!r}")
+                self.assertEqual(len(runs), 1, where)
+                self.assertEqual(flag_values(runs[0], "--intent-file"), [], where)
+                self.assertEqual(flag_values(runs[0], "--wait"), [wait_flag(60)], where)
+                self.assertEqual(axi.get("run"), RUN_ID, where)
+                self.assertEqual(axi.get("outcome"), "passed", where)
                 self.assert_never_aborted(client)
 
 

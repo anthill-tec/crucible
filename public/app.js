@@ -7821,30 +7821,32 @@
           wf.packages !== undefined,
       );
       const started = release.state === "shipped" || release.state === "ship not recorded" || filed;
-      // A release whose branch is cut but with nothing filed yet reads as
-      // started, on the day it started, in every state but shipped — never as
-      // not started.
+      // A release whose branch is cut reads as started, on the day it started,
+      // in every state but shipped — never as not started — with whatever it
+      // has filed beneath.
       const startedText = L.releaseStartedText(release.startedAt);
+      const bodies = () =>
+        workflows.map((wf) =>
+          div(
+            { class: "app-history-workflow-body" },
+            (wf.releaseGate ?? []).length > 0 ? HistoryReleaseGate(wf.releaseGate) : null,
+            (wf.gateRuns ?? []).map(HistoryGateRun),
+            HistoryVerificationLine(wf),
+            wf.packages !== undefined ? HistoryPackages(wf.packages) : null,
+          ),
+        );
       return div(
         { "data-testid": "history-release-workflow", class: "app-history-workflow" },
-        !filed && release.state !== "shipped" && startedText !== ""
-          ? div(
-              { "data-testid": "history-workflow-started", class: "app-card-meta" },
-              `release workflow · ${startedText}`,
-            )
-          : started
+        release.state !== "shipped" && startedText !== ""
           ? [
-              div({ class: "app-card-meta" }, "release workflow"),
-              ...workflows.map((wf) =>
-                div(
-                  { class: "app-history-workflow-body" },
-                  (wf.releaseGate ?? []).length > 0 ? HistoryReleaseGate(wf.releaseGate) : null,
-                  (wf.gateRuns ?? []).map(HistoryGateRun),
-                  HistoryVerificationLine(wf),
-                  wf.packages !== undefined ? HistoryPackages(wf.packages) : null,
-                ),
+              div(
+                { "data-testid": "history-workflow-started", class: "app-card-meta" },
+                `release workflow · ${startedText}`,
               ),
+              ...(filed ? bodies() : []),
             ]
+          : started
+          ? [div({ class: "app-card-meta" }, "release workflow"), ...bodies()]
           : div(
               { "data-testid": "history-workflow-not-started", class: "app-card-meta" },
               "release workflow · not started — it runs after the last wave: gate · verification · ship",
