@@ -31,6 +31,7 @@ Invocation:
 """
 
 import contextlib
+import json
 import unittest
 from unittest import mock
 
@@ -469,6 +470,49 @@ class TheGatesBudgetSpentWithTheRunActiveTest(ScriptedGateCase):
                 self.assertEqual([line for line in help_lines if HELP_FIX_CR in line], [],
                                  f"{where} nothing stopped, so no release-fix is owed")
                 self.assertEqual(self.envelope_list(client, axi, "stopped"), [], where)
+
+
+class StillClock(ScriptedClock):
+    """A `ScriptedClock` with no real time in it: `monotonic()` is only the
+    seconds the double's scripted answers took (their `takes`), so each
+    call's measured time is exactly what float arithmetic makes of them."""
+
+    def monotonic(self):
+        try:
+            with open(self.state_path, encoding="utf-8") as fh:
+                return json.load(fh).get("clock", 0)
+        except (OSError, ValueError):
+            return 0
+
+
+class WholeWaitsSpendTheWholeBudgetTest(ScriptedGateCase):
+    """With nothing declared, every wait runs out after a tenth of a second
+    of measured time, the review step still going. Each ran-out wait spends
+    the 1800 seconds it asked for, so the two-hour budget asks for four
+    whole `1800s` waits, whatever fractions were measured, and then answers
+    outcome `running`."""
+
+    def verification_stand_in(self, module) -> contextlib.AbstractContextManager:
+        """For each drive, the loaded client's release module reads the
+        double's scripted clock, and no real time."""
+        stack = contextlib.ExitStack()
+        stack.enter_context(super().verification_stand_in(module))
+        stack.enter_context(mock.patch.dict(module._axi().cmd_release_gate.__globals__,
+                                            {"time": StillClock(self.state_path)}))
+        return stack
+
+    def test_fractional_measured_times_never_cut_a_whole_wait_short(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                code, axi, err = self.drive_scripted(
+                    client, [{**self.elapsed(FULL_WAIT_SECONDS), "takes": 0.1}] * 4)
+                where = f"[{client}] calls={self.calls()!r} code={code} axi={axi!r} stderr={err!r}"
+                self.assertEqual(self.waits(), [[wait_flag(FULL_WAIT_SECONDS)]] * 4, where)
+                self.assertIs(axi.get("ok"), False, where)
+                self.assertEqual(axi.get("outcome"), "running", where)
+                self.assertEqual(code, 1, where)
+                self.assertEqual([c["argv"] for c in self.calls() if is_recover(c)], [], where)
+                self.assert_never_aborted(client)
 
 
 class EveryCallSpendsTheBudgetTest(ScriptedGateCase):
