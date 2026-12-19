@@ -459,5 +459,31 @@ class ARunThatEndedFailedBehindARefusalIsFiledStoppedTest(RecordFilingCase):
                 self.assertEqual(snapshots[-1].get("outcome"), STOPPED, where)
 
 
+class ARefusalWhoseStatusKnowsTheRunListsItsStagesTest(RecordFilingCase):
+    """The wait answers its elapsed error, and `axi status` then shows the
+    run ended failed at its review step. Every snapshot filed after the
+    refusal lists the stages that status reports, and names its run."""
+
+    def test_the_refusals_record_lists_the_stages_the_status_reports(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                failed = failed_status_text(self.release_branch, self.release_head)
+                drive = [elapsed(elapsed_text(FULL_WAIT_SECONDS), failed, active=False)]
+                code, axi, err = self.drive_against(client, filing_board(), drive)
+                snapshots = self.snapshots()
+                where = (f"[{client}] code={code} axi={axi!r} stderr={err!r} "
+                         f"snapshots={snapshots!r}")
+                self.assertTrue(snapshots, where)
+                for snapshot in snapshots:
+                    self.assertEqual(snapshot.get("stages"), [
+                        {"stage": "intent", "status": PASSED, "durationMs": SCRIPTED_STEP_DURATION},
+                        {"stage": "rebase", "status": PASSED, "durationMs": SCRIPTED_STEP_DURATION},
+                        {"stage": "review", "status": "failed",
+                         "durationMs": SCRIPTED_STEP_DURATION},
+                    ], where)
+                    self.assertEqual(snapshot.get("noMistakesRun"), RUN_ID, where)
+                self.assertEqual(snapshots[-1].get("outcome"), STOPPED, where)
+
+
 if __name__ == "__main__":
     unittest.main()

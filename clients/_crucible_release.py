@@ -948,6 +948,13 @@ def _wait_for(left):
     return min(RELEASE_GATE_WAIT_SECONDS, int(left))
 
 
+def _run_known(status):
+    """Whether an `axi status` answer holds the branch's run, its steps
+    included."""
+    run = status.get("run")
+    return isinstance(run, dict) and bool(run.get("id"))
+
+
 def _status_run_id(status):
     """The id of the run an `axi status` answer names, or None."""
     run = status.get("run")
@@ -970,8 +977,9 @@ def _start_or_reattach(no_mistakes_path, project_dir, base, intent, waiting_call
     it. A terminal run whose commits are still in the gate is recovered
     first, so the new run starts from the branch with every earlier fix on
     it. Answers `(code, answer, said, stopped)` of the run call, `stopped`
-    being the reattached run's records ([] for a new run), or `(None, None,
-    error, [])` when the recovery before a new run was refused."""
+    being the reattached run's records ([] for a new run), or `(None,
+    status, error, [])` when the recovery before a new run was refused,
+    `status` being the `axi status` read when it knows the run (else {})."""
     _code, status, _said = _gate_call(no_mistakes_path, project_dir, "axi", "status")
     if _run_active(status):
         stopped = recorded(_status_run_id(status))
@@ -982,7 +990,8 @@ def _start_or_reattach(no_mistakes_path, project_dir, base, intent, waiting_call
                                         "axi", "sync", "--recover")
         error = _answer_error(answer, code, said)
         if error is not None:
-            return None, None, f"recovering the last run's commits was refused: {error}", []
+            return (None, status if _run_known(status) else {},
+                    f"recovering the last run's commits was refused: {error}", [])
     with tempfile.TemporaryDirectory(prefix="release-gate-") as tmp:
         intent_file = os.path.join(tmp, "intent.md")
         with open(intent_file, "w", encoding="utf-8") as fh:
@@ -1019,9 +1028,12 @@ def drive_gate(no_mistakes_path, project_dir, base, intent, recorded, on_answer=
     its step. Answers `(answer, stopped, error, running)`: the run's last
     answer (its status when a wait ran out), the stopping records, what went
     wrong (None when the run ended), and whether the budget was spent with
-    the run still going. `on_answer`, when given, is called with each answer
-    of `axi run` and `axi respond` (the status, for a wait that ran out) and
-    the stopping records so far."""
+    the run still going. A refused answer gives way to the `axi status` read
+    after it whenever that status knows the run, so the record lists the
+    stages the run reached. `on_answer`, when given, is called with each
+    answer of `axi run` and `axi respond` (the status, for a wait that ran
+    out or a refusal whose status knows the run) and the stopping records so
+    far."""
     left = _core.resolve_limit(RELEASE_GATE_WAIT_LIMIT) / 1000
     wait, took = _wait_for(left), 0.0
 
@@ -1036,8 +1048,8 @@ def drive_gate(no_mistakes_path, project_dir, base, intent, recorded, on_answer=
     code, answer, said, stopped = _start_or_reattach(no_mistakes_path, project_dir, base,
                                                      intent, waiting_call, recorded)
     seen = {s["id"] for s in stopped}
-    if answer is None:
-        return {}, stopped, said, False
+    if code is None:
+        return answer, stopped, said, False
     for _round in range(RELEASE_GATE_MAX_ROUNDS):
         error = _answer_error(answer, code, said)
         if error is not None:
@@ -1051,6 +1063,8 @@ def drive_gate(no_mistakes_path, project_dir, base, intent, recorded, on_answer=
                     return status, stopped, _BUDGET_SPENT, True
                 code, answer, said = waiting_call("axi", "run")
                 continue
+            if _run_known(status):
+                answer = status
         gate = answer.get("gate")
         findings = _gate_findings(gate) if isinstance(gate, dict) else []
         if error is None and isinstance(gate, dict):
