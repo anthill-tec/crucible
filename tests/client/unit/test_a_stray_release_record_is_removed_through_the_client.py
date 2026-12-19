@@ -108,6 +108,7 @@ UNSTARTED_PROPOSAL = {
     "waves": [],
 }
 PROPOSALS = {"ok": True, "proposals": [STARTED_PROPOSAL, UNSTARTED_PROPOSAL]}
+NO_PROPOSALS = {"ok": True, "proposals": [], "totalCount": 0}
 
 
 def _clients():
@@ -216,7 +217,8 @@ class WithoutAnIdTheVerbListsTheLabelsRecordsTest(_ReleaseRemoveBase):
     def test_the_labels_records_are_listed_with_their_fields_and_nothing_is_removed(self):
         for client in self.clients:
             with self.subTest(client=client):
-                board = ScriptedBoard({("GET", RELEASES_PATH): (200, RELEASES)})
+                board = ScriptedBoard({("GET", RELEASES_PATH): (200, RELEASES),
+                                       ("GET", PROPOSALS_PATH): (200, NO_PROPOSALS)})
 
                 code, axi, err = self.drive(client, board, "--label", LABEL)
 
@@ -239,7 +241,8 @@ class WithoutAnIdTheVerbListsTheLabelsRecordsTest(_ReleaseRemoveBase):
     def test_the_help_holds_the_removal_command(self):
         for client in self.clients:
             with self.subTest(client=client):
-                board = ScriptedBoard({("GET", RELEASES_PATH): (200, RELEASES)})
+                board = ScriptedBoard({("GET", RELEASES_PATH): (200, RELEASES),
+                                       ("GET", PROPOSALS_PATH): (200, NO_PROPOSALS)})
 
                 code, axi, _err = self.drive(client, board, "--label", LABEL)
 
@@ -269,6 +272,7 @@ class WithAnIdTheVerbSendsTheDeleteTest(_ReleaseRemoveBase):
             with self.subTest(client=client):
                 board = ScriptedBoard({
                     ("GET", RELEASES_PATH): (200, RELEASES),
+                    ("GET", PROPOSALS_PATH): (200, NO_PROPOSALS),
                     ("DELETE", delete_path): (200, {"ok": True, "removed": self.REMOVED}),
                 })
 
@@ -296,6 +300,7 @@ class WithAnIdTheVerbSendsTheDeleteTest(_ReleaseRemoveBase):
             with self.subTest(client=client):
                 board = ScriptedBoard({
                     ("GET", RELEASES_PATH): (200, RELEASES),
+                    ("GET", PROPOSALS_PATH): (200, NO_PROPOSALS),
                     ("DELETE", delete_path): (409, {"ok": False, "error": refusal_error,
                                                     "help": refusal_help}),
                 })
@@ -324,7 +329,8 @@ class AnIdThatIsNotOneOfTheLabelsRecordsIsRefusedByTheClientTest(_ReleaseRemoveB
                             ("another label's record", OTHER_LABEL["id"])):
             for client in self.clients:
                 with self.subTest(client=client, case=name):
-                    board = ScriptedBoard({("GET", RELEASES_PATH): (200, RELEASES)})
+                    board = ScriptedBoard({("GET", RELEASES_PATH): (200, RELEASES),
+                                           ("GET", PROPOSALS_PATH): (200, NO_PROPOSALS)})
 
                     code, axi, err = self.drive(
                         client, board, "--label", LABEL, "--id", wrong, "--user-approved")
@@ -355,6 +361,7 @@ class AnUnapprovedRemovalNamesTheVerbsOwnRetryTest(_ReleaseRemoveBase):
             with self.subTest(client=client):
                 board = ScriptedBoard({
                     ("GET", RELEASES_PATH): (200, RELEASES),
+                    ("GET", PROPOSALS_PATH): (200, NO_PROPOSALS),
                     ("DELETE", delete_path): (409, {"ok": False, "error": "approval required",
                                                     "help": refusal_help}),
                 })
@@ -389,6 +396,7 @@ class ALabelsOnlyShippedRecordIsRefusedWithNoRetryTest(_ReleaseRemoveBase):
             with self.subTest(client=client):
                 board = ScriptedBoard({
                     ("GET", RELEASES_PATH): (200, only_record),
+                    ("GET", PROPOSALS_PATH): (200, NO_PROPOSALS),
                     ("DELETE", delete_path): (409, {"ok": False, "code": "only-shipped-record",
                                                     "error": refusal_error, "help": refusal_help}),
                 })
@@ -419,7 +427,8 @@ class TheEnvelopesContextCarriesTheAgentTest(_ReleaseRemoveBase):
     def test_the_list_envelopes_context_names_the_agent(self):
         for client in self.clients:
             with self.subTest(client=client):
-                board = ScriptedBoard({("GET", RELEASES_PATH): (200, RELEASES)})
+                board = ScriptedBoard({("GET", RELEASES_PATH): (200, RELEASES),
+                                       ("GET", PROPOSALS_PATH): (200, NO_PROPOSALS)})
 
                 code, axi, err = self.drive(client, board, "--label", LABEL)
 
@@ -433,6 +442,7 @@ class TheEnvelopesContextCarriesTheAgentTest(_ReleaseRemoveBase):
             with self.subTest(client=client):
                 board = ScriptedBoard({
                     ("GET", RELEASES_PATH): (200, RELEASES),
+                    ("GET", PROPOSALS_PATH): (200, NO_PROPOSALS),
                     ("DELETE", delete_path): (200, {"ok": True, "removed": {"id": STRAY["id"]}}),
                 })
 
@@ -449,7 +459,8 @@ class ALabelWithNoRecordOffersNoRemovalTest(_ReleaseRemoveBase):
     def test_the_help_keeps_the_history_line_and_omits_the_removal_command(self):
         for client in self.clients:
             with self.subTest(client=client):
-                board = ScriptedBoard({("GET", RELEASES_PATH): (200, RELEASES)})
+                board = ScriptedBoard({("GET", RELEASES_PATH): (200, RELEASES),
+                                       ("GET", PROPOSALS_PATH): (200, NO_PROPOSALS)})
 
                 code, axi, err = self.drive(client, board, "--label", "7.7.7")
 

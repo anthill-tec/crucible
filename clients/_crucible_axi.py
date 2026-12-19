@@ -124,7 +124,7 @@ def _toon():
 #: transliterated `NO_REPORT_DETAIL_MAX` would carry an accident of the old
 #: source into the file an operator reads.
 CLIENT_LIMIT_NAMES = ("truncate_field_chars", "error_detail_chars",
-                      "roadmap_list_rows")
+                      "roadmap_list_rows", "release_gate_wait_ms")
 
 #: The TOP-LEVEL table a client's limits are read out of that one file.
 #: `[limits]` is CR-CRU-131's; the board's `[client]` table is the board

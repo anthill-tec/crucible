@@ -29,7 +29,7 @@
 # beside the `.env` the clients already read; the installed copy is the fleet's
 # last resort when a project declares nothing.
 #
-# ── Why only the CLIENT's three limits are here ────────────────────────────
+# ── Why only the CLIENT's limits are here ──────────────────────────────────
 #
 # A limit is owned by the process that ENFORCES it, and the two sides are
 # separate packages, installable on different hosts at independently resolved
@@ -84,6 +84,15 @@ recommended = 20
 min = 5
 # 500 rows is four times the largest board this fleet has carried.
 max = 500
+
+[limits.release_gate_wait_ms]
+description = "How long `release-gate` waits out its no-mistakes run before it answers outcome `running`, leaving the run going for the next `release-gate` to reattach."
+# Two hours outlasts the longest review and test steps measured so far.
+recommended = 7200000
+# Less than a minute cannot outlast even a short step.
+min = 60000
+# A day is past any run a release waits on.
+max = 86400000
 
 # ── The gate steps a project NEVER runs ────────────────────────────────────
 #

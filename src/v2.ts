@@ -5226,10 +5226,14 @@ function declareMembership(
   return { release, track };
 }
 
-/** §S8 — the wire shape of one proposal: the candidate list §S6 asks from. */
+/**
+ * §S8 — the wire shape of one proposal: the candidate list §S6 asks from.
+ * Its `id` is the event id `DELETE …/releases/<id>` removes it by.
+ */
 function proposalBrief(event: RunEvent, queue: QueueEntry[]) {
   const label = event.label ?? "";
   return {
+    id: event.id,
     label,
     ...(event.targetAt !== undefined ? { targetAt: event.targetAt } : {}),
     ...(event.startedAt !== undefined ? { startedAt: event.startedAt } : {}),
