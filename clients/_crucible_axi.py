@@ -84,7 +84,7 @@ def _toon():
 #
 # OWNERSHIP follows ENFORCEMENT. The server resolves its own database and may
 # be installed on a machine no client can see; a client resolves a PROJECT
-# DIRECTORY and then posts over HTTP. So the three limits a CLIENT enforces
+# DIRECTORY and then posts over HTTP. So the limits a CLIENT enforces
 # live in a `crucible.toml` beside the `.env` the clients already read, and the
 # server's three live beside its database, loaded by the mirror of this block
 # in `src/limits.ts`. Neither process reads the other's file: one schema, one
@@ -316,7 +316,7 @@ def _read_project_config(table=LIMITS_TABLE, *, raw=False):
     than reading it as undeclared. Without it a value that is not a table
     reads as an empty one.
 
-    `table` names the TOP-LEVEL table wanted -- `[limits]` for the three a
+    `table` names the TOP-LEVEL table wanted -- `[limits]` for the ones a
     client enforces, `[gate]` for the skip list. CR-CRU-139's `[client]` is
     not read through here: it resolves BY TABLE (`resolve_base_url`), so a project
     file that declares no `url` is passed over for the install's rather than

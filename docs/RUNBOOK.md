@@ -147,9 +147,9 @@ sending it.
 ### The project's limits — in the project directory
 
 A client reads its configuration on every call, from the **first readable file**
-of an ordered chain. These three bound what a client PRINTS, so they belong to
-the machine reading the output: on a fleet whose board is on a different
-machine, widening a display width over there changes nothing.
+of an ordered chain. These limits bound what a client PRINTS, or how long it
+waits, so they belong to the machine running the client: on a fleet whose board
+is on a different machine, widening a display width over there changes nothing.
 
 1. **`<project directory>/crucible.toml`** — beside the `.env` the clients
    already read. FIRST, and it OVERRIDES everything below it. This is where you
@@ -170,12 +170,12 @@ from anywhere else. When nothing readable is found, the client warns and names
 every path it tried, in this order, then runs every limit at the value the build
 recommends.
 
-
 | Limit | Description | Recommended | Min | Max |
 |---|---|---|---|---|
 | `truncate_field_chars` | Visible characters of a long text field before the envelope cuts it and appends a size hint naming the true length; `--full` defeats it per call. | `200` | `20` | `4000` |
 | `error_detail_chars` | Maximum characters of the warning detail reported for a run that produced NO report, so a starved runner's output cannot flood the envelope carrying its cause. | `500` | `100` | `20000` |
 | `roadmap_list_rows` | Rows of a roadmap list emitted before it is truncated; `totalCount` always reports the TRUE total and `--full` emits the list whole. | `20` | `5` | `500` |
+| `release_gate_wait_ms` | The total time `release-gate` waits on its no-mistakes run before it answers outcome `running`, leaving the run going for the next `release-gate` to reattach. | `7200000` (2 hours) | `60000` (1 minute) | `86400000` (24 hours) |
 
 ### Changing a limit
 
