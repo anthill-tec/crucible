@@ -3,7 +3,7 @@
 **Status:** FILED 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19)
 **Type:** feature
 **Depends on:** CR-CRU-323
-**Release:** 1.1.0, wave 14
+**Release:** 1.1.0, wave 13
 **Points:** 5
 **Design reference:** `docs/research/DN-crucible-agent-activity.md`; storyboard `.lavish/crucible-v2-design.html` §telemetry; Model B #1876, #1878, #1893, #1895; Sandesh #1890
 
