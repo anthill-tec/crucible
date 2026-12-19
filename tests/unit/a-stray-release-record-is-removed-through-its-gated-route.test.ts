@@ -251,6 +251,94 @@ describe("a release record is removed with deletion allowed and the user's appro
   });
 });
 
+interface ProposalRead {
+  id?: string;
+  label: string;
+  targetAt?: number;
+  startedAt?: number;
+  startCommit?: string;
+  timestamp: number;
+}
+
+const START_COMMIT = "4f1c2ab9e0d74f1c2ab9e0d74f1c2ab9e0d74f1c";
+
+async function proposalReads(h: BoardHandle, key: string): Promise<ProposalRead[]> {
+  const res = await send(h, `/api/v2/projects/${key}/release-proposals`);
+  expect(res.status).toBe(200);
+  return ((await res.json()) as { proposals: ProposalRead[] }).proposals;
+}
+
+/** `release-propose`, through the board's own route. */
+async function propose(h: BoardHandle, key: string, label: string, targetAt: number): Promise<void> {
+  const res = await postJson(h, `/api/v2/projects/${key}/release-proposals`, { agentId: AGENT, label, targetAt });
+  expect(res.status, `proposing ${label}: ${JSON.stringify(res.body)}`).toBe(200);
+}
+
+/** `release-start`, through the board's own route. */
+async function start(h: BoardHandle, key: string, label: string): Promise<void> {
+  const res = await postJson(h, `/api/v2/projects/${key}/release-proposals/${label}/start`, {
+    agentId: AGENT,
+    commit: START_COMMIT,
+  });
+  expect(res.status, `starting ${label}: ${JSON.stringify(res.body)}`).toBe(200);
+}
+
+describe("the proposals read names each proposal's event id", () => {
+  test("every proposal on GET …/release-proposals carries the id its record is held under", async () => {
+    const h = board();
+    const key = await project(h, "release-proposal-ids", true);
+    await propose(h, key, "2.0.0", 1_800_000_000);
+    await propose(h, key, "2.1.0", 1_801_000_000);
+    const held = new Map(h.store.listReleaseProposals(key).map((p) => [p.label, p.id]));
+
+    const read = await proposalReads(h, key);
+
+    expect(read.map((p) => [p.label, p.id]).sort()).toEqual([
+      ["2.0.0", held.get("2.0.0")],
+      ["2.1.0", held.get("2.1.0")],
+    ]);
+    expect(held.get("2.0.0")).not.toBe(held.get("2.1.0"));
+  });
+
+  test("the id the read names is the one DELETE …/releases/<id> removes, and only that proposal goes", async () => {
+    const h = board();
+    const key = await project(h, "release-proposal-id-removes", true);
+    await propose(h, key, "2.0.0", 1_800_000_000);
+    await propose(h, key, "2.1.0", 1_801_000_000);
+    const target = (await proposalReads(h, key)).find((p) => p.label === "2.0.0")!;
+    expect(typeof target.id, JSON.stringify(target)).toBe("string");
+
+    const res = await removeRelease(h, key, target.id ?? "no-id-read", APPROVED);
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.removed).toEqual({ id: target.id, version: "2.0.0", timestamp: target.timestamp });
+    expect((await proposalReads(h, key)).map((p) => p.label)).toEqual(["2.1.0"]);
+  });
+});
+
+describe("a started proposal removed by its id leaves its label free for a fresh proposal", () => {
+  test("after the started proposal is removed, release-propose of the same label records one with no start", async () => {
+    const h = board();
+    const key = await project(h, "release-proposal-rolled-back", true);
+    await propose(h, key, "1.0.1", 1_800_000_000);
+    await start(h, key, "1.0.1");
+    const started = (await proposalReads(h, key)).find((p) => p.label === "1.0.1")!;
+    expect(started.startCommit).toBe(START_COMMIT);
+    expect(typeof started.id, JSON.stringify(started)).toBe("string");
+
+    const removed = await removeRelease(h, key, started.id ?? "no-id-read", APPROVED);
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    await propose(h, key, "1.0.1", 1_800_600_000);
+
+    const fresh = (await proposalReads(h, key)).filter((p) => p.label === "1.0.1");
+    expect(fresh.length).toBe(1);
+    expect(fresh[0]!.targetAt).toBe(1_800_600_000);
+    expect(fresh[0]!.id).not.toBe(started.id);
+    expect("startedAt" in fresh[0]!).toBe(false);
+    expect("startCommit" in fresh[0]!).toBe(false);
+  });
+});
+
 describe("a release record is not removed unless both gates are open", () => {
   test("a project that does not allow deletion is refused with 403 and the run-deletion help", async () => {
     const h = board();

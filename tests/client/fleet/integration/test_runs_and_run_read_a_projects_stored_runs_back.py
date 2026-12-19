@@ -172,7 +172,7 @@ def lower_roadmap_list_rows(config_path, rows):
     table = re.search(r"(?ms)^\[limits\.roadmap_list_rows\].*?(?=^\[|\Z)", text)
     assert table is not None, f"no [limits.roadmap_list_rows] in {path}"
     block = table.group(0)
-    edited = re.sub(r"(?m)^(max\s*=\s*\d+)\s*$", rf"\g<1>\nvalue = {rows}",
+    edited = re.sub(r"(?m)^(max\s*=\s*\d+)[ \t]*$", rf"\g<1>\nvalue = {rows}",
                     block, count=1)
     assert edited != block, "no `max = …` line to declare the value after"
     path.write_text(text[:table.start()] + edited + text[table.end():],

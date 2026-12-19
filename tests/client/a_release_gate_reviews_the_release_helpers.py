@@ -38,9 +38,12 @@ in the shapes no-mistakes v1.106.1 gave on the probes
 - each `axi run` or `axi respond` answers the next scripted answer, in
   order: a parked gate, a fix-review gate, or the ended run with its
   `outcome:`; past the last one it answers the real "no active run to
-  respond to" error;
-- `axi status` answers the run as it stands: the last answer given, or the
-  scripted starting status (no runs, an active run or a terminal one);
+  respond to" error. A scripted answer may say how many seconds it
+  `takes`: the double adds them to the state's `clock`, which a
+  `ScriptedClock` reads, so no test waits for real;
+- `axi status` answers the run as it stands: the status scripted with the
+  last answer, else the last answer given, or the scripted starting status
+  (no runs, an active run or a terminal one);
 - `axi sync --recover` is refused while the run is active, as measured;
   once it has ended, and when the run preserved a fix, it brings the fix
   commit onto the local branch as a real fast-forward from the gate's own
@@ -53,12 +56,14 @@ import contextlib
 import json
 import operator
 import os
+import re
 import shlex
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
 from unittest import mock
@@ -88,6 +93,8 @@ HISTORY_PATH = f"/api/v2/projects/{PROJECT_KEY}/history"
 PLANS_PATH = f"/api/v2/projects/{PROJECT_KEY}/plans"
 QUEUE_PATH = f"/api/v2/projects/{PROJECT_KEY}/queue"
 PROPOSALS_PATH = f"/api/v2/projects/{PROJECT_KEY}/release-proposals"
+#: The project's milestone read, by type and label.
+PROJECT_MILESTONES_PATH = f"/api/v2/projects/{PROJECT_KEY}/milestones"
 
 #: The CRs the board's history lists completed for the release, and their
 #: titles. Each title carries a word found nowhere else in the fixture.
@@ -284,7 +291,8 @@ if state is not None:
             sys.exit(1)
         answer = state["drive"][index]
         state["index"] = index + 1
-        state["current"] = answer["stdout"]
+        state["clock"] = state.get("clock", 0) + answer.get("takes", 0)
+        state["current"] = answer.get("status", answer["stdout"])
         state["active"] = answer["active"]
         if answer.get("preserves"):
             state["preserved"] = True
@@ -372,7 +380,8 @@ def path_without_no_mistakes(extra=None):
 def board_answers(history_releases=None):
     """The scripted board's answers for a gate's release reads: the history
     (this release's row and the previous one's), the closed plans and the
-    queue, each carrying the same titles."""
+    queue, each carrying the same titles; and the release's `release-gate`
+    records, none filed yet."""
     if history_releases is None:
         history_releases = [
             {"labels": [RELEASE], "state": "in progress", "crCount": 2, "pendingCount": 0,
@@ -394,6 +403,8 @@ def board_answers(history_releases=None):
         ("GET", HISTORY_PATH): (200, {"ok": True, "releases": history_releases}),
         ("GET", PLANS_PATH): (200, {"ok": True, "plans": plans}),
         ("GET", QUEUE_PATH): (200, {"ok": True, "entries": entries}),
+        ("GET", PROJECT_MILESTONES_PATH): (200, {"ok": True, "milestones": [],
+                                                "totalCount": 0}),
     }
 
 
@@ -520,6 +531,135 @@ def ended_text(branch, head, outcome, *, run_id=RUN_ID, steps=None, preserved_he
 def answer(text, *, ended=False, preserves=False):
     """One scripted answer to an `axi run` or `axi respond`."""
     return {"stdout": text, "active": not ended, "preserves": preserves, "code": 0}
+
+
+# --- A wait that runs out, in the shapes the wait probe measured on
+# no-mistakes v1.106.1. ---
+
+#: A run whose review step is still going: intent and rebase done, the rest
+#: pending, push, pr and ci skipped.
+REVIEW_RUNNING = pipeline_steps(intent="completed", rebase="completed", review="running")
+
+#: How long each completed step took, as `axi status` lists it.
+_STATUS_DURATIONS = {"intent": 3, "rebase": 41, "review": 11964, "test": 29451,
+                     "document": 18493, "lint": 15}
+
+#: The no-mistakes wait the gate asks for when its budget allows a whole one.
+FULL_WAIT_SECONDS = 1800
+
+
+def go_duration(seconds):
+    """`seconds` written as no-mistakes writes a wait: 1800 as 30m0s, 200 as
+    3m20s, 5 as 5s."""
+    minutes, rest = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}h{minutes}m{rest}s"
+    if minutes:
+        return f"{minutes}m{rest}s"
+    return f"{rest}s"
+
+
+def wait_flag(seconds):
+    """The `--wait` value the gate passes for a wait of `seconds`."""
+    return f"{seconds}s"
+
+
+def status_stages(steps=REVIEW_RUNNING):
+    """The stages a record lists for a run `running_status_text` answers with
+    `steps`: each step reached, in order, with its duration."""
+    names = {"completed": "passed", "failed": "failed", "skipped": "skipped"}
+    return [{"stage": step, "status": names.get(state, "running"),
+             "durationMs": _STATUS_DURATIONS[step] if state == "completed" else 0}
+            for step, state in steps
+            if step in _STATUS_DURATIONS and state != "pending"]
+
+
+def elapsed_text(wait_seconds, steps=REVIEW_RUNNING, *, error=None):
+    """An `axi run` or `axi respond` whose `--wait` ran out with the run
+    still going: `run: running`, a line per step reached or skipped, the
+    error and the help. `error` replaces the error line's text."""
+    wait = go_duration(wait_seconds)
+    lines = ["run: running"]
+    lines += [f"  {step}: {state}" for step, state in steps if state != "pending"]
+    lines.append(f"error: {error or f'wait of {wait} elapsed while driving the run'}")
+    lines.append(
+        "help[3]: This bounded hold ended; it is not a pipeline failure and does not "
+        "mean the daemon is dead.,Run `no-mistakes axi status` to inspect progress,"
+        f"Re-run `no-mistakes axi run` to reattach for another {wait}")
+    return "\n".join(lines) + "\n"
+
+
+def running_status_text(branch, head, *, run_id=RUN_ID, steps=REVIEW_RUNNING):
+    """`axi status` of a run still going with no gate parked:
+    `run.status: running`, its steps and its active step, and
+    `branch_sync.next_action.code: continue_active_run`."""
+    lines = ["run:",
+             f"  id: {_quoted(run_id)}",
+             f"  branch: {branch}",
+             "  status: running",
+             f"  head: {_quoted(head[:8])}",
+             f"  head_sha: {_quoted(head)}",
+             "  verification_plan: none",
+             "  findings: none",
+             f"  steps[{len(steps)}]{{step,status,findings,duration_ms}}:"]
+    lines += [f"    {step},{state},0,"
+              f"{_STATUS_DURATIONS.get(step, 0) if state == 'completed' else 0}"
+              for step, state in steps]
+    active = [step for step, state in steps if state == "running"]
+    lines.append(f"  active_steps[{len(active)}]{{step,status,active_for,round_active_for,"
+                 "last_activity,agent_pid,round}:")
+    lines += [f"    {step},running,5s,5s,\"2s ago: pi producing output\",\"2921001\",starting"
+              for step in active]
+    return ("\n".join(lines) + "\n"
+            + _branch_sync(branch, head, run_id, "running", head, "blocked_pipeline_owned",
+                           "a validation run is active on this branch; do not make local "
+                           "follow-up commits until it finishes",
+                           "continue_active_run", "no-mistakes axi status"))
+
+
+def failed_status_text(branch, head, *, run_id=RUN_ID):
+    """`axi status` of a run that has ended failed at its review step."""
+    steps = pipeline_steps(intent="completed", rebase="completed", review="failed")
+    return _run_block(run_id, branch, head, "failed", steps, "0")
+
+
+class ScriptedClock:
+    """A `time` stand-in for the gate's release module: `monotonic()` is the
+    real clock moved on by the seconds the double's scripted answers took
+    (their `takes`), read from its state file at `state_path`."""
+
+    def __init__(self, state_path):
+        self.state_path = state_path
+
+    def monotonic(self):
+        try:
+            with open(self.state_path, encoding="utf-8") as fh:
+                taken = json.load(fh).get("clock", 0)
+        except (OSError, ValueError):
+            taken = 0
+        return time.monotonic() + taken
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+def elapsed(text, status, *, active=True):
+    """One scripted `axi run` or `axi respond` answer that exits 1, after
+    which `axi status` answers `status`; `active` is whether the run still
+    owns the branch."""
+    return {"stdout": text, "active": active, "preserves": False, "code": 1,
+            "status": status}
+
+
+def declare_release_gate_wait(project_dir, value_ms):
+    """Set the project's `release_gate_wait_ms` to `value_ms` in its
+    `crucible.toml`, replacing a value declared before."""
+    path = Path(project_dir, "crucible.toml")
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    text = re.sub(r"\n\[limits\.release_gate_wait_ms\]\nvalue = \d+\n", "", text)
+    path.write_text(f"{text}\n[limits.release_gate_wait_ms]\nvalue = {value_ms}\n",
+                    encoding="utf-8")
 
 
 def stopping(step, finding):
@@ -701,7 +841,7 @@ class ReleaseGateCase(ReleaseStartCase):
     #: subject is no-mistakes' stages never runs a suite.
     verifies_for_real = False
 
-    def verification_stand_in(self, module):
+    def verification_stand_in(self, module) -> contextlib.AbstractContextManager:
         """For one drive, the loaded client's release module answers its
         verification's `run_client_verb` with a passing full gate, unless
         `verifies_for_real`."""
@@ -765,8 +905,21 @@ class ScriptedGateCase(ReleaseGateCase):
             json.dump(state, fh)
         return self.drive(client, ScriptedBoard(board_answers()))
 
+    def running_status(self, **kwargs):
+        return running_status_text(self.release_branch, self.release_head, **kwargs)
+
+    def elapsed(self, wait_seconds, status=None, **kwargs):
+        """A wait of `wait_seconds` that ran out; `axi status` then answers
+        `status`, by default the run still going at its review step."""
+        return elapsed(elapsed_text(wait_seconds, **kwargs),
+                       status if status is not None else self.running_status())
+
     def drive_calls(self):
         return [c for c in self.calls() if is_run(c) or is_respond(c)]
+
+    def waits(self):
+        """The `--wait` values of every `axi run` and `axi respond`, in order."""
+        return [flag_values(c["argv"], "--wait") for c in self.drive_calls()]
 
     def respond_calls(self):
         return [c for c in self.calls() if is_respond(c)]
