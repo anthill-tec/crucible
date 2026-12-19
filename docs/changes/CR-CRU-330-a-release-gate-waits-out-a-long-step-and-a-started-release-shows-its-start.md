@@ -1,6 +1,6 @@
 # CR-CRU-330 — a release gate waits out a long step, and a started release shows its start
 
-**Status:** FILED 2026-12-19 · a release-fix, found by the 1.0.1 release gate (the user's ruling: roll back the
+**Status:** COMPLETED 2026-12-19 · filed 2026-12-19 · a release-fix, found by the 1.0.1 release gate (the user's ruling: roll back the
 release start and fix it in wave 12 first)
 **Type:** patch
 **Depends on:** none
@@ -77,3 +77,26 @@ record, the row reads "release workflow" with no date, although the record still
 
 - Showing a release in progress in the Now pane (a design change, for 1.1.0).
 - Any change to no-mistakes.
+
+## Close-out (2026-12-19)
+
+Plan 335.
+
+- **Gap analysis.** The cause was traced: `axi run` passed no `--wait`, and no-mistakes defaults to 8 minutes. A
+  probe captured the real elapsed answer (`test-reports/work/scratch/nm_wait_probe.out`). Proposal removal was added
+  (5 points).
+- **Cycle 1259, RED/GREEN.**
+  - RED `e943bdc9`.
+  - GREEN `83f36036`, docs `6be05b17`: Python 462/462 and bun 67/67 passed.
+- **Cycle 1260, VERIFY: CHANGES-NEEDED.** It drove the real no-mistakes on a scratch project and board:
+  - every call passed `--wait 60s`;
+  - the real elapsed answer was read through `axi status`;
+  - the gate answered `running`, with stages and no sync;
+  - a second gate reattached the same run and finished.
+
+  Proposal removal also worked end to end. Its findings:
+  - S1, blocking: a reattaching gate forgot the earlier findings;
+  - S2 and S3: my contracts had narrowed the spec;
+  - N1 and N2: wording.
+- **Cycle 1261, FIX** (`21f16c20..30fc0517`): all five fixed, 979/979 passed.
+- **The full pre-merge gate** ran on cycle 1261, as wave 12's last CR.
