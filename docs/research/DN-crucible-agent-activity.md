@@ -230,6 +230,14 @@ answered §8. The split, in order:
 6. **The timeline view in Workflow** (F32), with its density playbook.
 7. ~~The bands (F35)~~: **deferred to the release after 1.1.0** (the user's review).
 
+**Filed 2026-12-19** into 1.1.0 (target 2027-01-02):
+- **Wave 13:** CR-CRU-323 (sessions, 8 points), CR-CRU-324 (interactions, orchestrator events and Sandesh's
+  messages, 5), CR-CRU-325 (CR declarations, 5).
+- **Wave 14:** CR-CRU-326 (the live card and session history, 5), CR-CRU-327 (spend, budgets and quota, 8).
+- **Wave 15:** CR-CRU-328 (the indices, 8), CR-CRU-329 (the Timeline tab, 13).
+
+The DN's first CR is split in two, so the Sandesh endpoint lands in wave 13.
+
 ## 10 Not in scope
 
 - Stopping an agent, or enforcing a budget.
