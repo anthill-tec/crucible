@@ -140,7 +140,7 @@ separate measure. How the two inform each other is being explored with Model B (
 | Frame | View |
 | --- | --- |
 | F27 | The agent card, live: session, state, recent actions (the reported events only, ruling 6), time so far, spend against budget |
-| F28 | Who starts whom: the orchestrator, the dispatcher and the sessions, with every report on the one path |
+| F28 | Who starts whom: the orchestrator, the dispatcher and the sessions, with each tool reporting its own: the dispatcher for sessions and orchestrator events, Sandesh for messages |
 | F29 | A crashed agent leaves an abandoned session |
 | F30 | A cycle in Workflow lists its sessions, with build, check or rework spend. A CR shows its pre-plan work |
 | F31 | A CR's row carries ACs met, goal and repairs, in Workflow and on the Roadmap |
