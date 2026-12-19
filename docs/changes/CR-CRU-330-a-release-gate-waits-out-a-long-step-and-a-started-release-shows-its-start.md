@@ -5,7 +5,7 @@ release start and fix it in wave 12 first)
 **Type:** patch
 **Depends on:** none
 **Release:** 1.0.1, wave 12
-**Points:** 3
+**Points:** 5 (re-scored at gap analysis: proposal removal added)
 **Design reference:** CR-CRU-310 to 313 (`release-gate`); CR-CRU-312 (the board records a release gate and shows its
 stages); CR-CRU-305 (a release shows started once its branch is cut)
 
@@ -36,14 +36,22 @@ record, the row reads "release workflow" with no date, although the record still
   gate's wait. When no-mistakes answers that its wait elapsed, `release-gate` reads `axi status` and, while the run is
   still active (running, or parked at a gate), reattaches and waits again. It never records `stopped`, and never answers that the
   run stopped, while the run is active.
-- **Its own limit.** The total time the gate waits is configuration, like the board's other limits. When that limit is
-  reached with the run still active:
+- **Its own limit** is a client limit, `release_gate_wait_ms`, in `clients/crucible.toml` beside the others (default 2
+  hours), and it bounds the total wait. When that limit is reached with the run still active:
   - the gate answers `ok: false` with outcome `running`;
   - it files a record holding the stages reached so far;
-  - its help is to run `release-gate` again, which reattaches the run (as today).
+  - its help is to run `release-gate` again, which reattaches the run (as today);
+  - it brings no fixes home: `axi sync --recover` runs only once the run has ended, never while it owns the branch.
 - **The record lists the stages reached** whenever the run is known, a refusal included.
 - **A started release keeps its start date** in its History row once a gate or verification run is filed:
   "release workflow · started MM-DD", in every state but shipped.
+- **A started proposal can be removed** (added at gap analysis, the user, 2026-12-19). Rolling back the 1.0.1 start
+  needed it, and no verb could do it:
+  - the proposals read (`…/release-proposals`) carries each record's `id`;
+  - `release-remove --label <v>` lists the label's proposal beside its shipped records, each marked `proposal` or
+    `shipped`, and removes a proposal by `--id`, gated as today (deletion allowed, `--user-approved`). The board's
+    route already accepts a proposal;
+  - the only-shipped-record refusal (CR-CRU-322) is unchanged.
 
 ## Acceptance criteria
 
@@ -54,6 +62,8 @@ record, the row reads "release workflow" with no date, although the record still
 - **AC3:** a run that really fails, or stops at a finding, is recorded as today.
 - **AC4:** a started release's History row shows its start date with and without filed gate runs, until it ships.
 - **AC5:** the RUNBOOK and the verb's help say the gate waits out long steps, and name its limit.
+- **AC6:** `release-remove` lists a label's proposal with its id, and removes it with deletion allowed and approval
+  stated. After that, `release-propose` of the same label records a fresh proposal with no start.
 
 ## Non-goals
 
