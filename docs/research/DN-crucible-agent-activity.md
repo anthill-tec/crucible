@@ -1,7 +1,7 @@
 # DN — agent activity: sessions, spend, interactions and the indices
 
 **Status:** DRAFT 2026-12-19, for the user's review. Rulings 1–12 were made on 2026-12-19. Model B has answered
-#1880 (as #1893) and #1882; #1881 is still pending. The Sandesh contract is agreed (#1890).
+#1880 (as #1893), #1881 (as #1895) and #1882. The Sandesh contract is agreed (#1890).
 **Origin:** Model B's feature requests #1876 and #1878, both agreed with Model B's user.
 **Amends:**
 
@@ -111,7 +111,7 @@ Model B asks Crucible for four things:
 | Interaction | record | from, to (one or more), kind, attribution, at. For a message (Model B #1883): the sender; each recipient, marked To or Cc; kind (request, directive, fyi); subject; the Sandesh message id and the id it replies to; the time sent; each party's Sandesh project. **No body or summary, ever:** the message stays in Sandesh, which is DRY |
 | Orchestrator event | record | the reporter-named type, attribution, at, a short text |
 | Quota report | record, board-wide | provider, plan, window, share used, reset time, reported at, reporting project |
-| CR declarations | journalled, like points | the AC count, the goal it serves (the project's own goal ids, opaque to Crucible), the CRs it corrects or overrides |
+| CR declarations | journalled, like points | the goal it serves (the project's own goal ids, opaque to Crucible) and the CRs it corrects or overrides, at filing. **The AC count when the user approves the spec** at gap analysis (#1895): a seed has none until then, and a later change is journalled like a re-point and should be rare |
 | CR close-out facts | on the plan | ACs met (from its VERIFY session), late spec edits (a git count `cr-close` reports) |
 
 - Today's `agents` row stays the live cursor for the rail, and a session start upserts it. The session is the record
@@ -149,7 +149,7 @@ a ceiling of 9,120. A versioned report schema, like the declaration schema, desc
   - A 1.0.x board answers 404, which Sandesh ignores.
 - **`activity`:** the roll-up, read by the orchestrator at the SCRUM. It is scoped to a cycle, CR, wave or release,
   and grouped by role, harness, provider or model.
-- **CR declarations:** `cr-plan` takes the AC count, the goal and `--corrects` (journalled). `cr-close` takes the
+- **CR declarations:** `cr-plan` takes the goal and `--corrects` at filing, and the AC count at spec approval (all journalled). `cr-close` takes the
   late spec edits.
 
 ## 6 The indices (Model B #1878)
@@ -159,12 +159,15 @@ a ceiling of 9,120. A versioned report schema, like the declaration schema, desc
 | ACs delivered | the AC counts of merged CRs, and the ACs met from their VERIFY sessions |
 | First-pass yield | merged CRs with no fix cycle and no late spec edit |
 | Repair rate | CRs that a later CR declares it corrects |
-| Spend per accepted AC: build, check, rework | session spend by cycle kind: red-green is build; verify and gates are check; fix is rework. Pre-plan work belongs to its CR |
+| Spend per accepted AC: build, check, rework | session spend by cycle kind: red-green is build; verify and gates are check; fix is rework. Pre-plan work belongs to its CR. **Cost per accepted AC, read beside first-pass yield, is the lead figure for choosing a role's model** (#1895): a cheap model whose work needs FIX cycles is not cheap. Cost per point sits beside it |
+| Points against ACs (sizing drift or spec creep) | each CR's points against its approved AC count (#1895). A 2-point CR carrying 9 ACs means the size was wrong or the spec grew. It is read at the SCRUM, and never blocks a CR |
 | Rulings per CR | orchestrator events of a ruling type, attributed to the CR |
 | Work by goal | each CR's declared goal; CRs without one are counted as such |
 
 **Story points stay as they are** (ruling 5): velocity, burndown and forecast are unchanged. ACs delivered is a
-separate measure. How the two inform each other is being explored with Model B (#1881).
+separate measure (#1895). The forecast stays on points: ACs exist only once a spec is written, and most of a
+forecast's work is seeds that have none yet. Model B suggests a backtest of points, ACs and a plain count of CRs
+finished per period against past releases, before anything changes (§8).
 
 ## 7 The views
 
@@ -192,7 +195,7 @@ separate measure. How the two inform each other is being explored with Model B (
   - **The dispatcher converts** any other currency to dollars before reporting, so the board holds no exchange rate.
   - **The quota view adds up to the vendor's figure:** each tracked project's share, plus the remainder shown as
     *outside tracked projects*.
-- **#1881:** how story points and ACs delivered inform each other.
+- **#1881 → #1895 (answered):** points stay for sizing and the forecast; ACs sit beside them; the points-against-ACs index; the AC count at spec approval; cost per accepted AC beside first-pass yield. Open for the user: whether and how to run the **forecast backtest**. Model B's history lives on the production board, which this project never touches.
 - **#1882 → #1883 → #1884 (answered):** the message fields, and no body. Sandesh reports messages itself (the user,
   2026-12-19).
 - **With Sandesh (`Mainline - Sandesh`, #1888 → #1889 → #1890, AGREED):** Sandesh's design note is
@@ -220,7 +223,7 @@ answered §8. The split, in order:
    - sessions, interactions and orchestrator events, with attribution and the record/telemetry split;
    - the report schema and the new client module;
    - `session-*`, `interaction`, `orchestrator-event`.
-2. **CR declarations and close-out facts:** the AC count, goal and corrects links; ACs met; late spec edits.
+2. **CR declarations and close-out facts:** goal and corrects links at filing; the AC count at spec approval; ACs met; late spec edits.
 3. **The live agent card and the session history:** F27, F29, F30.
 4. **Spend, budgets and quota:** the price table and cost, quota share, role caps and wave budgets, and the
    board-wide quota view (F34).
