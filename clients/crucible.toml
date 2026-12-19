@@ -86,7 +86,7 @@ min = 5
 max = 500
 
 [limits.release_gate_wait_ms]
-description = "How long `release-gate` waits out its no-mistakes run before it answers outcome `running`, leaving the run going for the next `release-gate` to reattach."
+description = "The total time `release-gate` waits on its no-mistakes run before it answers outcome `running`, leaving the run going for the next `release-gate` to reattach."
 # Two hours outlasts the longest review and test steps measured so far.
 recommended = 7200000
 # Less than a minute cannot outlast even a short step.
