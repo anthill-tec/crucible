@@ -93,6 +93,8 @@ HISTORY_PATH = f"/api/v2/projects/{PROJECT_KEY}/history"
 PLANS_PATH = f"/api/v2/projects/{PROJECT_KEY}/plans"
 QUEUE_PATH = f"/api/v2/projects/{PROJECT_KEY}/queue"
 PROPOSALS_PATH = f"/api/v2/projects/{PROJECT_KEY}/release-proposals"
+#: The project's milestone read, by type and label.
+PROJECT_MILESTONES_PATH = f"/api/v2/projects/{PROJECT_KEY}/milestones"
 
 #: The CRs the board's history lists completed for the release, and their
 #: titles. Each title carries a word found nowhere else in the fixture.
@@ -378,7 +380,8 @@ def path_without_no_mistakes(extra=None):
 def board_answers(history_releases=None):
     """The scripted board's answers for a gate's release reads: the history
     (this release's row and the previous one's), the closed plans and the
-    queue, each carrying the same titles."""
+    queue, each carrying the same titles; and the release's `release-gate`
+    records, none filed yet."""
     if history_releases is None:
         history_releases = [
             {"labels": [RELEASE], "state": "in progress", "crCount": 2, "pendingCount": 0,
@@ -400,6 +403,8 @@ def board_answers(history_releases=None):
         ("GET", HISTORY_PATH): (200, {"ok": True, "releases": history_releases}),
         ("GET", PLANS_PATH): (200, {"ok": True, "plans": plans}),
         ("GET", QUEUE_PATH): (200, {"ok": True, "entries": entries}),
+        ("GET", PROJECT_MILESTONES_PATH): (200, {"ok": True, "milestones": [],
+                                                "totalCount": 0}),
     }
 
 

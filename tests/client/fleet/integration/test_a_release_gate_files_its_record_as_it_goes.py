@@ -32,6 +32,11 @@ Invocation:
 
 import unittest
 
+from tests.client.a_release_gate_answers_its_status_helpers import (
+    PROJECT_MILESTONES_PATH,
+    gate_milestone,
+    milestones_answer,
+)
 from tests.client.a_release_gate_files_its_record_helpers import (
     BASE,
     BASE_TAG,
@@ -56,12 +61,14 @@ from tests.client.a_release_gate_files_its_record_helpers import (
 from tests.client.a_release_gate_reviews_the_release_helpers import (
     FIX_SUBJECT,
     FULL_WAIT_SECONDS,
+    RELEASE,
     RUN_ID,
     answer,
     declare_release_gate_wait,
     elapsed,
     elapsed_text,
     failed_status_text,
+    flag_values,
     is_recover,
     is_run,
     status_stages,
@@ -294,6 +301,76 @@ class AResumedGateIsANewGateRunOnTheSameNoMistakesRunTest(RecordFilingCase):
                 self.assertEqual(second[-1].get("outcome"), STOPPED, where)
                 self.assertEqual(second[-1].get("stopped"), [stopping("review", CODE_FINDING)],
                                  where)
+
+
+class AReattachingGateKeepsTheFindingsFiledForItsRunTest(RecordFilingCase):
+    """The project's `release_gate_wait_ms` is one minute. A first gate
+    records a review finding, approves past it, and its wait runs out with
+    the run still going. A second gate reads the release's records,
+    reattaches the same run and sees it pass: the release still stops, on
+    that finding."""
+
+    def setUp(self):
+        super().setUp()
+        declare_release_gate_wait(self.tmpdir, 60_000)
+
+    def board_holding(self, snapshots):
+        """A filing board whose records read serves `snapshots` (in the
+        order filed) newest first, as the board does."""
+        board = filing_board()
+        board.answers[("GET", PROJECT_MILESTONES_PATH)] = milestones_answer(
+            [gate_milestone(4000 + i, 1797000000 + i, snapshot)
+             for i, snapshot in reversed(list(enumerate(snapshots)))])
+        return board
+
+    def test_a_finding_filed_before_the_budget_ran_out_still_stops_the_release(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                parked = self.parked("review", "awaiting_approval", [CODE_FINDING])
+                self.drive_against(client, filing_board(), [answer(parked), self.elapsed(59)])
+                first = self.snapshots()
+                board = self.board_holding(first)
+                code, axi, err = self.drive_against(
+                    client, board, [answer(self.ended("passed"), ended=True)],
+                    status=self.running_status(), active=True)
+                second = self.snapshots()
+                where = (f"[{client}] code={code} axi={axi!r} stderr={err!r} first={first!r} "
+                         f"second={second!r} calls={self.calls()!r}")
+                finding = stopping("review", CODE_FINDING)
+                self.assertEqual(first[-1].get("outcome"), RUNNING, where)
+                self.assertEqual(first[-1].get("stopped"), [finding], where)
+                runs = [c["argv"] for c in self.calls() if is_run(c)]
+                self.assertEqual(len(runs), 1, where)
+                self.assertEqual(flag_values(runs[0], "--intent-file"), [], where)
+                self.assertIs(axi.get("ok"), False, where)
+                self.assertEqual(code, 1, where)
+                self.assertEqual(axi.get("outcome"), PASSED, where)
+                self.assert_stopped(client, axi, [finding])
+                self.assertNotIn(RELEASE_CHECKS, [s.get("step") for s in axi.get("steps") or []],
+                                 where)
+                self.assertEqual(second[-1].get("outcome"), STOPPED, where)
+                self.assertEqual(second[-1].get("stopped"), [finding], where)
+                self.assertEqual(second[-1].get("noMistakesRun"), RUN_ID, where)
+
+    def test_a_records_read_the_board_refuses_refuses_the_gate_before_it_reattaches(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                board = filing_board()
+                board.answers[("GET", PROJECT_MILESTONES_PATH)] = (
+                    500, {"ok": False, "error": "database is locked"})
+                code, axi, err = self.drive_against(
+                    client, board, [answer(self.ended("passed"), ended=True)],
+                    status=self.running_status(), active=True)
+                where = (f"[{client}] code={code} axi={axi!r} stderr={err!r} "
+                         f"calls={self.calls()!r}")
+                self.assertIs(axi.get("ok"), False, where)
+                self.assertEqual(code, 1, where)
+                self.assertIn("database is locked", str(axi.get("error")), where)
+                self.assertEqual([str(h) for h in axi.get("help") or []
+                                  if f"release-gate --release {RELEASE} --agent" in str(h)],
+                                 [f"release-gate --release {RELEASE} --agent <agentId>"], where)
+                self.assertEqual([c["argv"] for c in self.calls() if is_run(c)], [], where)
+                self.assertEqual(self.filings(), [], where)
 
 
 class ABudgetSpentWithTheRunActiveIsFiledRunningTest(RecordFilingCase):

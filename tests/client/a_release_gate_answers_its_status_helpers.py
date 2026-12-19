@@ -30,6 +30,9 @@ from tests.client.a_release_gate_reviews_the_release_helpers import (
     RUN_ID,
     VERB,
 )
+from tests.client.a_release_gate_reviews_the_release_helpers import (
+    PROJECT_MILESTONES_PATH as PROJECT_MILESTONES_PATH,
+)
 from tests.client.a_release_start_is_recorded_through_the_client_helpers import (
     PROJECT_KEY,
     ScriptedBoard,
@@ -42,9 +45,6 @@ from tests.client.plan_file_names_the_release_it_plans_helpers import (
 #: The flag that asks the gate for its last result, and the record type.
 STATUS_FLAG = "--status"
 RELEASE_GATE_TYPE = "release-gate"
-
-#: The project's milestone read, by type and label.
-PROJECT_MILESTONES_PATH = f"/api/v2/projects/{PROJECT_KEY}/milestones"
 
 #: The commits the scripted records name: two runs, the second on two heads.
 OLDER_RUN = "5f0c3b1e9a7d4e2c8b6a0f1d3e5c7a9b"

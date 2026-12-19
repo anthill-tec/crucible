@@ -948,31 +948,47 @@ def _wait_for(left):
     return min(RELEASE_GATE_WAIT_SECONDS, int(left))
 
 
-def _start_or_reattach(no_mistakes_path, project_dir, base, intent, waiting_call):
+def _status_run_id(status):
+    """The id of the run an `axi status` answer names, or None."""
+    run = status.get("run")
+    if isinstance(run, dict) and run.get("id"):
+        return str(run["id"])
+    sync = status.get("branch_sync")
+    pipeline = sync.get("pipeline") if isinstance(sync, dict) else None
+    if isinstance(pipeline, dict) and pipeline.get("run"):
+        return str(pipeline["run"])
+    return None
+
+
+def _start_or_reattach(no_mistakes_path, project_dir, base, intent, waiting_call,
+                       recorded):
     """Start the gate's run, or pick up the one the branch already has;
     `waiting_call(*argv)` makes the run call, waiting.
 
-    An active run is reattached: `axi run` with no intent. A terminal run
-    whose commits are still in the gate is recovered first, so the new run
-    starts from the branch with every earlier fix on it. Answers `(code,
-    answer, said)` of the run call, or `(None, None, error)` when the
-    recovery before a new run was refused."""
+    An active run is reattached: `axi run` with no intent, once
+    `recorded(run_id)` has answered the stopping records already filed for
+    it. A terminal run whose commits are still in the gate is recovered
+    first, so the new run starts from the branch with every earlier fix on
+    it. Answers `(code, answer, said, stopped)` of the run call, `stopped`
+    being the reattached run's records ([] for a new run), or `(None, None,
+    error, [])` when the recovery before a new run was refused."""
     _code, status, _said = _gate_call(no_mistakes_path, project_dir, "axi", "status")
     if _run_active(status):
-        return waiting_call("axi", "run")
+        stopped = recorded(_status_run_id(status))
+        return *waiting_call("axi", "run"), stopped
     action = _next_action(status)
     if action == _NEXT_RECOVER_CUSTODY:
         code, answer, said = _gate_call(no_mistakes_path, project_dir,
                                         "axi", "sync", "--recover")
         error = _answer_error(answer, code, said)
         if error is not None:
-            return None, None, f"recovering the last run's commits was refused: {error}"
+            return None, None, f"recovering the last run's commits was refused: {error}", []
     with tempfile.TemporaryDirectory(prefix="release-gate-") as tmp:
         intent_file = os.path.join(tmp, "intent.md")
         with open(intent_file, "w", encoding="utf-8") as fh:
             fh.write(intent)
-        return waiting_call("axi", "run", "--base-branch", base,
-                            "--skip", RELEASE_GATE_SKIP, "--intent-file", intent_file)
+        return *waiting_call("axi", "run", "--base-branch", base,
+                             "--skip", RELEASE_GATE_SKIP, "--intent-file", intent_file), []
 
 
 #: What a gate run answers when its wait budget is spent with the run still
@@ -982,9 +998,14 @@ _BUDGET_SPENT = (f"the run is still going after the gate's wait budget "
                  f"active, never aborted")
 
 
-def drive_gate(no_mistakes_path, project_dir, base, intent, on_answer=None):
+def drive_gate(no_mistakes_path, project_dir, base, intent, recorded, on_answer=None):
     """Drive the gate's run until it ends or its wait budget is spent, never
     aborting it.
+
+    A run the branch already has going is reattached, starting from the
+    stopping records `recorded(run_id)` answers for it, so a finding filed
+    before an earlier gate's budget ran out still stops the release;
+    whatever `recorded` raises is raised before the run is reattached.
 
     The budget (`release_gate_wait_ms`) bounds the total wait: every `axi
     run` and `axi respond` spends the time it really took (a monotonic
@@ -1012,9 +1033,9 @@ def drive_gate(no_mistakes_path, project_dir, base, intent, on_answer=None):
         left -= took
         return reply
 
-    code, answer, said = _start_or_reattach(no_mistakes_path, project_dir, base, intent,
-                                            waiting_call)
-    stopped, seen = [], set()
+    code, answer, said, stopped = _start_or_reattach(no_mistakes_path, project_dir, base,
+                                                     intent, waiting_call, recorded)
+    seen = {s["id"] for s in stopped}
     if answer is None:
         return {}, stopped, said, False
     for _round in range(RELEASE_GATE_MAX_ROUNDS):
@@ -1412,22 +1433,60 @@ def gate_status_fields(label, milestone):
     return fields
 
 
+def read_gate_records(ops, project_dir, label):
+    """The release's `release-gate` milestones, newest first, as
+    `(milestones, None)`; `(None, resp)` when the board refuses the read or
+    never answers it."""
+    query = urllib.parse.urlencode({"type": RELEASE_GATE_MILESTONE, "label": label})
+    resp = ops.get(f"/api/v2/projects/{ops.project_key(project_dir)}/milestones?{query}") or {}
+    if not resp.get("ok"):
+        return None, resp
+    return [m for m in resp.get("milestones") or [] if isinstance(m, dict)], None
+
+
+def gate_records_unread(ops, label, resp):
+    """What a failed read of the release's `release-gate` records says."""
+    return (f"could not read the {RELEASE_GATE_MILESTONE} records of {label} "
+            f"from the board at {ops.base_url}: {resp.get('error')}")
+
+
+def recorded_stops(milestones, run_id):
+    """(PURE) The stopping records of the newest snapshot filed for the
+    no-mistakes run `run_id` (`milestones` newest first); [] when none was
+    filed for it."""
+    for milestone in milestones:
+        record = milestone.get("releaseGate")
+        if (run_id is not None and isinstance(record, dict)
+                and record.get("noMistakesRun") == run_id):
+            return [dict(s, id=str(s["id"])) for s in record.get("stopped") or []
+                    if isinstance(s, dict) and s.get("id") is not None]
+    return []
+
+
+class GateRecordsUnread(Exception):
+    """The board did not answer the release's `release-gate` records, so the
+    findings already filed for a run to reattach are unknown; `resp` is the
+    failed read."""
+
+    def __init__(self, resp):
+        super().__init__(str(resp.get("error")))
+        self.resp = resp
+
+
 def gate_status(label, project_dir, ops, emit):
     """`release-gate --status`: read the release's `release-gate` records
     (newest first) and answer the newest run's newest snapshot, running
     nothing. Exit 0 whatever its outcome; no record, or a read the board
     refuses or never answers, is ok: false and exit 1."""
-    query = urllib.parse.urlencode({"type": RELEASE_GATE_MILESTONE, "label": label})
-    resp = ops.get(f"/api/v2/projects/{ops.project_key(project_dir)}/milestones?{query}") or {}
-    if not resp.get("ok"):
+    milestones, resp = read_gate_records(ops, project_dir, label)
+    if milestones is None:
         return _core._history_refusal(
             RELEASE_GATE_VERB, emit, ops, project_dir,
-            (f"could not read the {RELEASE_GATE_MILESTONE} records of {label} "
-             f"from the board at {ops.base_url}: {resp.get('error')}"),
+            gate_records_unread(ops, label, resp),
             _core.server_failure_help(resp) or [
                 (f"check the Crucible server is running / reachable at "
                  f"{ops.base_url}")])
-    newest = next((m for m in resp.get("milestones") or [] if isinstance(m, dict)), None)
+    newest = next(iter(milestones), None)
     if newest is None:
         return _core._history_refusal(
             RELEASE_GATE_VERB, emit, ops, project_dir,
@@ -1511,9 +1570,20 @@ def cmd_release_gate(args, project_dir, ops, *, client_main=None):
                                      _gate_git(project_dir, "rev-parse", "HEAD")),
                          warnings)
 
-    answer, stopped, error, running = drive_gate(
-        no_mistakes_path, project_dir, base, intent,
-        on_answer=lambda reply, so_far: file(reply, so_far, [], []))
+    def recorded(run_id):
+        milestones, resp = read_gate_records(ops, project_dir, label)
+        if milestones is None:
+            raise GateRecordsUnread(resp)
+        return recorded_stops(milestones, run_id)
+
+    try:
+        answer, stopped, error, running = drive_gate(
+            no_mistakes_path, project_dir, base, intent, recorded,
+            on_answer=lambda reply, so_far: file(reply, so_far, [], []))
+    except GateRecordsUnread as unread:
+        return refuse(gate_records_unread(ops, label, unread.resp)
+                      + "; the branch's active run is left going, not reattached",
+                      [f"{RELEASE_GATE_VERB} --release {label} --agent <agentId>"])
     fixes, home_error = ([], None) if running else bring_fixes_home(
         no_mistakes_path, project_dir, since)
     fields = {"release": label, "branch": branch, "base": base, "baseTag": tag,
