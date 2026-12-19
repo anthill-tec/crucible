@@ -69,7 +69,10 @@ Model B asks Crucible for four things:
 - **Interaction:** an edge from one actor to another:
   - **dispatch:** the orchestrator starts an agent;
   - **report:** the agent reports back;
-  - **message:** one orchestrator writes to another. This is ruling 7b, a special case of agent-to-agent.
+  - **message:** one orchestrator writes to another. This is ruling 7b, a special case of agent-to-agent. It is
+    reported mechanically, not by an agent (Model B #1883): Sandesh hands each sent message's record to Model B's
+    dispatcher, which passes it to a Crucible client. That needs a change in Sandesh, which Model B is raising with
+    its owner. Until then, nothing reports messages.
 - **Orchestrator event:** a ruling asked, an override consented, a routing change, a gap analysis started or
   finished, and any other type Model B names. Each carries its type, attribution and a short text.
 - **Quota:** a provider plan's remaining allowance in each of its windows, as a dispatcher last reported it. It is
@@ -81,7 +84,7 @@ Model B asks Crucible for four things:
 | --- | --- | --- |
 | Session | record | the fields in §3, the reporter (the dispatcher), the last spend reported and when |
 | Session state / spend tick | telemetry | working, blocked or done; spend so far. Feeds the live view, evictable |
-| Interaction | record | from, to (one or more), kind, attribution, at, and for a message its Sandesh id, the thread it replies to, kind and subject (fields with Model B, #1882) |
+| Interaction | record | from, to (one or more), kind, attribution, at. For a message (Model B #1883): the sender; each recipient, marked To or Cc; kind (request, directive, fyi); subject; the Sandesh message id and the id it replies to; the time sent; each party's Sandesh project. **No body or summary, ever:** the message stays in Sandesh, which is DRY |
 | Orchestrator event | record | the reporter-named type, attribution, at, a short text |
 | Quota report | record, board-wide | provider, plan, window, share used, reset time, reported at, reporting project |
 | CR declarations | journalled, like points | the AC count, the goal it serves (the project's own goal ids, opaque to Crucible), the CRs it corrects or overrides |
@@ -131,6 +134,7 @@ separate measure. How the two inform each other is being explored with Model B (
 | F30 | A cycle in Workflow lists its sessions, with build, check or rework spend. A CR shows its pre-plan work |
 | F31 | A CR's row carries ACs met, goal and repairs, in Workflow and on the Roadmap |
 | F32 | The timeline, a view inside the Workflow tab scoped to the open CR or wave (ruling 7a). One lane per actor, with interactions, runs and cycle boundaries, scrub and replay. Its depth is that of the records; telemetry ticks show only while retained |
+| F32 | **A message that crosses projects** (the user, 2026-12-19): each project's timeline draws its own orchestrator's lane, with the other project's orchestrator as a thin *external* lane named by its address and project. The edge carries the message id. When both projects are on the same board, clicking the edge opens the other project's view at that message. Nothing is copied between projects; each project's own report records its own end |
 | F33 | An Indices tab beside Velocity and Burndown, plus the roll-up by role and model |
 | F34 | Plan quota across every project on the board, with each project's share |
 | F35 | Every new surface in the phone and tablet bands |
@@ -145,7 +149,7 @@ separate measure. How the two inform each other is being explored with Model B (
   - the quota windows, and when the dispatcher can read them;
   - where budgets are declared (per role, CR or wave), and by whom.
 - **#1881:** how story points and ACs delivered inform each other.
-- **#1882:** the fields of a message report, and whether a body or summary is ever included.
+- **#1882 → #1883 (answered):** the message fields, and no body.
 - **The goal list:** where a project's goals are declared (Model B's architecture document) and how their ids reach
   `cr-plan`.
 
