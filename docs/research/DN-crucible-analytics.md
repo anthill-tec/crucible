@@ -72,6 +72,8 @@ standard way — each CR is given story points in a planning game at design time
 1. **One declaration, everything else derived.** The only new input is a CR's story points, declared
    once at design. Every metric derives from that plus data already collected (runs, cycles, plans,
    lifecycle events, queue). No agent reports anything new.
+   **Amended 2026-12-19 (the user, DN-crucible-agent-activity):** a dispatcher now reports new facts for its agents:
+   sessions, spend and interactions. Points-based velocity, burndown and forecast are unchanged.
 2. **Bands, never points.** Estimates are P50/P80 ranges. A single predicted date is never rendered.
 3. **No fabrication.** Below the confidence gate, and wherever a CR is unpointed, surfaces show what is
    missing and say so — never an extrapolated value, and never a default weight.

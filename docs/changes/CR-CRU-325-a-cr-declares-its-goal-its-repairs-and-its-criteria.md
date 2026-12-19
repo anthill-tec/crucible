@@ -1,0 +1,34 @@
+# CR-CRU-325 — a CR declares its goal, its repairs and its criteria
+
+**Status:** FILED 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19)
+**Type:** feature
+**Depends on:** none
+**Release:** 1.1.0, wave 13
+**Points:** 5
+**Design reference:** `docs/research/DN-crucible-agent-activity.md`; storyboard `.lavish/crucible-v2-design.html` §telemetry; Model B #1876, #1878, #1893, #1895; Sandesh #1890
+
+## Context
+
+The indices need facts the board does not hold: the goal a CR serves, the CRs it corrects, its acceptance criteria and how many VERIFY found met, and spec edits after the branch was cut.
+
+## Scope
+
+- **`cr-plan --goal <id>` and `--corrects <cr>[,…]`**, at filing. Both are journalled like points. A goal id is
+  the project's own and opaque to Crucible.
+- **`cr-plan --acs <n>`**, when the user approves the spec at gap analysis. A later change is journalled like a
+  re-point.
+- **ACs met** come from the CR's VERIFY session end (CR-CRU-323). The latest VERIFY counts.
+- **`cr-close --late-spec-edits <n>`**, a git count the orchestrator reports at close-out.
+- **The queue, plan and history reads** carry these facts. A CR without a goal reads *no goal declared*, and one
+  without ACs reads its ACs as not yet approved.
+
+## Acceptance criteria
+
+- **AC1:** goal, corrects and ACs are declared, read back, and each change is journalled with its author and time;
+- **AC2:** a CR's ACs met follow its latest VERIFY session's report;
+- **AC3:** `cr-close` records late spec edits on the plan;
+- **AC4:** the help and the RUNBOOK describe the new flags.
+
+## Non-goals
+
+- defining goals (the project's architecture document does); the indices themselves (CR-CRU-328).
