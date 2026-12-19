@@ -38,7 +38,9 @@ in the shapes no-mistakes v1.106.1 gave on the probes
 - each `axi run` or `axi respond` answers the next scripted answer, in
   order: a parked gate, a fix-review gate, or the ended run with its
   `outcome:`; past the last one it answers the real "no active run to
-  respond to" error;
+  respond to" error. A scripted answer may say how many seconds it
+  `takes`: the double adds them to the state's `clock`, which a
+  `ScriptedClock` reads, so no test waits for real;
 - `axi status` answers the run as it stands: the status scripted with the
   last answer, else the last answer given, or the scripted starting status
   (no runs, an active run or a terminal one);
@@ -61,6 +63,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
 from unittest import mock
@@ -286,6 +289,7 @@ if state is not None:
             sys.exit(1)
         answer = state["drive"][index]
         state["index"] = index + 1
+        state["clock"] = state.get("clock", 0) + answer.get("takes", 0)
         state["current"] = answer.get("status", answer["stdout"])
         state["active"] = answer["active"]
         if answer.get("preserves"):
@@ -615,6 +619,26 @@ def failed_status_text(branch, head, *, run_id=RUN_ID):
     return _run_block(run_id, branch, head, "failed", steps, "0")
 
 
+class ScriptedClock:
+    """A `time` stand-in for the gate's release module: `monotonic()` is the
+    real clock moved on by the seconds the double's scripted answers took
+    (their `takes`), read from its state file at `state_path`."""
+
+    def __init__(self, state_path):
+        self.state_path = state_path
+
+    def monotonic(self):
+        try:
+            with open(self.state_path, encoding="utf-8") as fh:
+                taken = json.load(fh).get("clock", 0)
+        except (OSError, ValueError):
+            taken = 0
+        return time.monotonic() + taken
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
 def elapsed(text, status, *, active=True):
     """One scripted `axi run` or `axi respond` answer that exits 1, after
     which `axi status` answers `status`; `active` is whether the run still
@@ -812,7 +836,7 @@ class ReleaseGateCase(ReleaseStartCase):
     #: subject is no-mistakes' stages never runs a suite.
     verifies_for_real = False
 
-    def verification_stand_in(self, module):
+    def verification_stand_in(self, module) -> contextlib.AbstractContextManager:
         """For one drive, the loaded client's release module answers its
         verification's `run_client_verb` with a passing full gate, unless
         `verifies_for_real`."""

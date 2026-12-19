@@ -30,7 +30,9 @@ Invocation:
         tests.client.fleet.integration.test_a_release_gate_drives_its_run_to_the_end
 """
 
+import contextlib
 import unittest
+from unittest import mock
 
 from tests.client.a_release_gate_reviews_the_release_helpers import (
     ALL_COMPLETED,
@@ -39,6 +41,7 @@ from tests.client.a_release_gate_reviews_the_release_helpers import (
     RELEASE_CHECKS,
     RUN_ID,
     STAGE_PASSED,
+    ScriptedClock,
     ScriptedGateCase,
     answer,
     declare_release_gate_wait,
@@ -466,6 +469,47 @@ class TheGatesBudgetSpentWithTheRunActiveTest(ScriptedGateCase):
                 self.assertEqual([line for line in help_lines if HELP_FIX_CR in line], [],
                                  f"{where} nothing stopped, so no release-fix is owed")
                 self.assertEqual(self.envelope_list(client, axi, "stopped"), [], where)
+
+
+class EveryCallSpendsTheBudgetTest(ScriptedGateCase):
+    """The project's `release_gate_wait_ms` is ten minutes, and no wait runs
+    out: the run parks at its review gate after 400.5 seconds, and at its
+    test gate after 199.5 more. Each call spends the time it took, so the
+    respond asks only for the whole seconds left, and once none are left
+    the gate answers outcome `running` without responding again."""
+
+    def setUp(self):
+        super().setUp()
+        declare_release_gate_wait(self.tmpdir, 600_000)
+
+    def verification_stand_in(self, module) -> contextlib.AbstractContextManager:
+        """For each drive, the loaded client's release module also reads
+        the double's scripted clock."""
+        stack = contextlib.ExitStack()
+        stack.enter_context(super().verification_stand_in(module))
+        stack.enter_context(mock.patch.dict(module._axi().cmd_release_gate.__globals__,
+                                            {"time": ScriptedClock(self.state_path)}))
+        return stack
+
+    def test_a_call_that_returns_at_a_gate_spends_the_time_it_took(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                review = self.parked("review", "awaiting_approval", [CODE_FINDING])
+                test = self.parked("test", "awaiting_approval", [TEST_CODE_FINDING])
+                code, axi, err = self.drive_scripted(client, [
+                    {**answer(review), "takes": 400.5},
+                    {**answer(test), "takes": 199.5},
+                    answer(self.ended("passed"), ended=True),
+                ])
+                where = f"[{client}] calls={self.calls()!r} code={code} axi={axi!r} stderr={err!r}"
+                self.assertEqual(self.waits(), [[wait_flag(600)], [wait_flag(199)]], where)
+                self.assertIs(axi.get("ok"), False, where)
+                self.assertEqual(axi.get("outcome"), "running", where)
+                self.assertEqual(code, 1, where)
+                self.assertEqual([c["argv"] for c in self.calls() if is_recover(c)], [], where)
+                self.assert_stopped(client, axi, [stopping("review", CODE_FINDING),
+                                                  stopping("test", TEST_CODE_FINDING)])
+                self.assert_never_aborted(client)
 
 
 class TheBudgetIsAClientLimitTest(ScriptedGateCase):

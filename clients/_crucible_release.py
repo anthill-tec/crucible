@@ -941,9 +941,16 @@ def _run_active(status):
             or _next_action(status) == _NEXT_CONTINUE_ACTIVE_RUN)
 
 
-def _start_or_reattach(no_mistakes_path, project_dir, base, intent, wait):
-    """Start the gate's run, or pick up the one the branch already has; the
-    run call waits `wait` seconds.
+def _wait_for(left):
+    """(PURE) The wait the next `axi run` or `axi respond` asks for with
+    `left` seconds of budget: the smaller of `RELEASE_GATE_WAIT_SECONDS` and
+    the whole seconds left."""
+    return min(RELEASE_GATE_WAIT_SECONDS, int(left))
+
+
+def _start_or_reattach(no_mistakes_path, project_dir, base, intent, waiting_call):
+    """Start the gate's run, or pick up the one the branch already has;
+    `waiting_call(*argv)` makes the run call, waiting.
 
     An active run is reattached: `axi run` with no intent. A terminal run
     whose commits are still in the gate is recovered first, so the new run
@@ -952,7 +959,7 @@ def _start_or_reattach(no_mistakes_path, project_dir, base, intent, wait):
     recovery before a new run was refused."""
     _code, status, _said = _gate_call(no_mistakes_path, project_dir, "axi", "status")
     if _run_active(status):
-        return _gate_call(no_mistakes_path, project_dir, "axi", "run", *_wait_args(wait))
+        return waiting_call("axi", "run")
     action = _next_action(status)
     if action == _NEXT_RECOVER_CUSTODY:
         code, answer, said = _gate_call(no_mistakes_path, project_dir,
@@ -964,32 +971,49 @@ def _start_or_reattach(no_mistakes_path, project_dir, base, intent, wait):
         intent_file = os.path.join(tmp, "intent.md")
         with open(intent_file, "w", encoding="utf-8") as fh:
             fh.write(intent)
-        return _gate_call(no_mistakes_path, project_dir, "axi", "run",
-                          "--base-branch", base, "--skip", RELEASE_GATE_SKIP,
-                          "--intent-file", intent_file, *_wait_args(wait))
+        return waiting_call("axi", "run", "--base-branch", base,
+                            "--skip", RELEASE_GATE_SKIP, "--intent-file", intent_file)
+
+
+#: What a gate run answers when its wait budget is spent with the run still
+#: going.
+_BUDGET_SPENT = (f"the run is still going after the gate's wait budget "
+                 f"({RELEASE_GATE_WAIT_LIMIT}) was spent; it is left "
+                 f"active, never aborted")
 
 
 def drive_gate(no_mistakes_path, project_dir, base, intent, on_answer=None):
     """Drive the gate's run until it ends or its wait budget is spent, never
     aborting it.
 
-    Every `axi run` and `axi respond` waits the smaller of
-    `RELEASE_GATE_WAIT_SECONDS` and the budget left
-    (`release_gate_wait_ms`). An answer that refuses makes the gate read
-    `axi status`: while the run is still going, the wait it asked for is
-    spent and, with budget left, the run is reattached and driven on. At
-    every parked gate the doc findings are fixed and the others ignored;
-    with only non-doc findings left the gate is approved. Every non-doc
-    finding is recorded once, with its step. Answers `(answer, stopped,
-    error, running)`: the run's last answer (its status when left running),
-    the stopping records, what went wrong (None when the run ended), and
-    whether the budget was spent with the run still going. `on_answer`, when
-    given, is called with each answer of `axi run` and `axi respond` (the
-    status, for a wait that ran out) and the stopping records so far."""
-    budget = _core.resolve_limit(RELEASE_GATE_WAIT_LIMIT) // 1000
-    wait = min(RELEASE_GATE_WAIT_SECONDS, budget)
+    The budget (`release_gate_wait_ms`) bounds the total wait: every `axi
+    run` and `axi respond` spends the time it really took (a monotonic
+    clock), and one whose wait ran out spends at least the whole wait it
+    asked for. Each asks for the smaller of `RELEASE_GATE_WAIT_SECONDS` and
+    the whole seconds left; with none left the run is left going. An answer
+    that refuses makes the gate read `axi status`: while the run is still
+    going, the run is reattached and driven on. At every parked gate the doc
+    findings are fixed and the others ignored; with only non-doc findings
+    left the gate is approved. Every non-doc finding is recorded once, with
+    its step. Answers `(answer, stopped, error, running)`: the run's last
+    answer (its status when a wait ran out), the stopping records, what went
+    wrong (None when the run ended), and whether the budget was spent with
+    the run still going. `on_answer`, when given, is called with each answer
+    of `axi run` and `axi respond` (the status, for a wait that ran out) and
+    the stopping records so far."""
+    left = _core.resolve_limit(RELEASE_GATE_WAIT_LIMIT) / 1000
+    wait, took = _wait_for(left), 0.0
+
+    def waiting_call(*argv):
+        nonlocal left, took
+        started = time.monotonic()
+        reply = _gate_call(no_mistakes_path, project_dir, *argv, *_wait_args(wait))
+        took = time.monotonic() - started
+        left -= took
+        return reply
+
     code, answer, said = _start_or_reattach(no_mistakes_path, project_dir, base, intent,
-                                            wait)
+                                            waiting_call)
     stopped, seen = [], set()
     if answer is None:
         return {}, stopped, said, False
@@ -998,17 +1022,13 @@ def drive_gate(no_mistakes_path, project_dir, base, intent, on_answer=None):
         if error is not None:
             _code, status, _said = _gate_call(no_mistakes_path, project_dir, "axi", "status")
             if _run_active(status):
-                budget -= wait
+                left -= max(0.0, wait - took)
                 if on_answer is not None:
                     on_answer(status, stopped)
-                if budget <= 0:
-                    return status, stopped, (
-                        f"the run is still going after the gate's wait budget "
-                        f"({RELEASE_GATE_WAIT_LIMIT}) was spent; it is left "
-                        f"active, never aborted"), True
-                wait = min(RELEASE_GATE_WAIT_SECONDS, budget)
-                code, answer, said = _gate_call(no_mistakes_path, project_dir,
-                                                "axi", "run", *_wait_args(wait))
+                wait = _wait_for(left)
+                if wait <= 0:
+                    return status, stopped, _BUDGET_SPENT, True
+                code, answer, said = waiting_call("axi", "run")
                 continue
         gate = answer.get("gate")
         findings = _gate_findings(gate) if isinstance(gate, dict) else []
@@ -1023,9 +1043,10 @@ def drive_gate(no_mistakes_path, project_dir, base, intent, on_answer=None):
                 return (answer, stopped,
                         f"no-mistakes gave neither a gate nor an outcome: {said}", False)
             return answer, stopped, None, False
-        code, answer, said = _gate_call(
-            no_mistakes_path, project_dir, "axi", "respond",
-            *gate_answer(findings), *_wait_args(wait))
+        wait = _wait_for(left)
+        if wait <= 0:
+            return answer, stopped, _BUDGET_SPENT, True
+        code, answer, said = waiting_call("axi", "respond", *gate_answer(findings))
     return answer, stopped, (f"the run was still parking at a gate after "
                              f"{RELEASE_GATE_MAX_ROUNDS} answers; it is left "
                              f"active, never aborted"), False
