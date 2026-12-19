@@ -456,8 +456,8 @@ of the held commits.
 A label can gain a record it should never have had, such as a second `1.0.0`
 record left by a mistaken call. A repair does not help here, because the record
 is wrong as a whole. Remove it with `release-remove`, and only that record.
-Only a duplicate shipped record can be removed: the board refuses a release's
-only shipped record.
+Of a label's shipped records, only a duplicate can be removed: the board refuses
+a release's only shipped record. The label's proposal can be removed by its id.
 
 1. `release-remove --label <label> --agent <id>` lists the label's records, each
    with its `kind`, and removes nothing. A `shipped` record carries its `id`,

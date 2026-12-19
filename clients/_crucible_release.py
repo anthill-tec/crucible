@@ -131,9 +131,10 @@ def add_release_remove_verb(sub, func, *, parents=(), add_args=()):
             "allowRunDeletion toggle, which only a human sets, and "
             "--user-approved, given only after the user has approved this "
             "removal. The record is gone for good: use it to clean up a wrong "
-            "record, never to rewrite a release that really shipped. Only a "
-            "duplicate shipped record can be removed: the board refuses a "
-            "release's only shipped record.")
+            "record, never to rewrite a release that really shipped. Of a "
+            "label's shipped records, only a duplicate can be removed: the "
+            "board refuses a release's only shipped record. Its proposal can "
+            "be removed by its id.")
     rr = sub.add_parser(
         RELEASE_REMOVE_VERB, parents=list(parents), help=text, description=text)
     rr.add_argument("--label", required=True,
