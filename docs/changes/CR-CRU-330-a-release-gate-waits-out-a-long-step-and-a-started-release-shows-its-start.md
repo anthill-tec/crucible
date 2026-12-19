@@ -53,6 +53,14 @@ record, the row reads "release workflow" with no date, although the record still
     route already accepts a proposal;
   - the only-shipped-record refusal (CR-CRU-322) is unchanged.
 
+- **Amended during FIX** (VERIFY cycle 1260; the user's picks, 2026-12-19):
+  - **A reattaching gate keeps the findings.** A gate that reattaches a run starts from the stopping findings in the
+    newest record filed for that same no-mistakes run. So a finding recorded before the budget ran out still stops
+    the release.
+  - **The budget bounds the total wait,** as the scope says. Every `axi run` and `axi respond` call spends its
+    real elapsed time, and a wait that ran out spends its full requested wait.
+  - **A refusal's record lists the stages reached,** from the `axi status` the gate read.
+
 ## Acceptance criteria
 
 - **AC1:** a no-mistakes step that outlasts no-mistakes' own wait does not stop the gate. The gate goes on, and passes
