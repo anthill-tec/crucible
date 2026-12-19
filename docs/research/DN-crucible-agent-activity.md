@@ -162,11 +162,19 @@ separate measure. How the two inform each other is being explored with Model B (
 - **#1881:** how story points and ACs delivered inform each other.
 - **#1882 → #1883 → #1884 (answered):** the message fields, and no body. Sandesh reports messages itself (the user,
   2026-12-19).
-- **With Sandesh (`Mainline - Sandesh`):** the endpoint contract. That covers:
-  - how Sandesh finds the board's URL;
-  - best-effort delivery;
-  - one report per message, with each end filed into its own project on that board;
-  - the mapping for Track addresses.
+- **With Sandesh (`Mainline - Sandesh`, #1888 → #1889):** Sandesh's user has settled the main points, and Sandesh is
+  writing its own design note. Full answers will follow its approval.
+  - **Who calls:** Sandesh's core send path calls the endpoint directly, so its CLI, MCP and Pi surfaces all report.
+  - **Best effort:** one POST after the message is committed, with a short timeout and no retry. A report is lost
+    if the board is down at that moment; there is no spool.
+  - **The board's URL:** a per-project setting in Sandesh's project tracker, set by the project's Mainline, and off
+    by default.
+  - **Across projects:** each distinct board configured among the sender's and recipients' projects gets one report.
+  - **Addresses:** Sandesh sends raw addresses and their Sandesh projects only. **Mapping a Track address to an
+    orchestrator id is the board's job**, still open here: a project-declared map, or a rule from its metadata.
+  - **Identity:** message ids are unique within one machine's Sandesh store, not across machines. A board that hears
+    from more than one machine needs a store identifier in the record's key.
+  - **Consequence of no retry:** the timeline may miss a message. The view must not claim it shows every message.
 - **The goal list:** where a project's goals are declared (Model B's architecture document) and how their ids reach
   `cr-plan`.
 
