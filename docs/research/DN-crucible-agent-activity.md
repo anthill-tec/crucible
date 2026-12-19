@@ -1,7 +1,7 @@
 # DN — agent activity: sessions, spend, interactions and the indices
 
-**Status:** APPROVED 2026-12-19 (the user, in Lavish). Rulings 1–12 were made on 2026-12-19. Model B has answered
-#1880 (as #1893), #1881 (as #1895) and #1882. The Sandesh contract is agreed (#1890).
+**Status:** APPROVED 2026-12-19 (the user, in Lavish). Rulings 1–12 were made on 2026-12-19. Model B has
+answered #1880 (as #1893), #1881 (as #1895) and #1882. The Sandesh contract is agreed (#1890).
 **Origin:** Model B's feature requests #1876 and #1878, both agreed with Model B's user.
 **Amends:**
 
