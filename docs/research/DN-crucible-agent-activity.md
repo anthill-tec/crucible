@@ -185,14 +185,13 @@ separate measure. How the two inform each other is being explored with Model B (
 
 ## 8 Open with Model B
 
-- **#1880 → #1893 (answered):** pricing, plan cost, currency, quota, budgets (§3). This leaves three choices for
-  Crucible's side, for the user:
-  - **The price table:** where it lives and who keeps it current. Proposed: configuration, like the limits, with a
-    shipped default and an override.
-  - **Converting other currencies to dollars:** who does it, the dispatcher or the board? Proposed: the dispatcher,
-    so the board needs no exchange rate.
-  - **The quota caveat:** use outside any tracked project also draws on a plan, so the projects' shares will not add
-    up to the vendor's figure. Proposed: the view shows the remainder as *outside tracked projects*.
+- **#1880 → #1893 (answered):** pricing, plan cost, currency, quota and budgets, as §3 describes. Crucible's side,
+  ruled by the user 2026-12-19:
+  - **The price table is configuration,** like the limits: a shipped default in Crucible's `crucible.toml`, which a
+    project or install can override. A release refreshes the default.
+  - **The dispatcher converts** any other currency to dollars before reporting, so the board holds no exchange rate.
+  - **The quota view adds up to the vendor's figure:** each tracked project's share, plus the remainder shown as
+    *outside tracked projects*.
 - **#1881:** how story points and ACs delivered inform each other.
 - **#1882 → #1883 → #1884 (answered):** the message fields, and no body. Sandesh reports messages itself (the user,
   2026-12-19).
