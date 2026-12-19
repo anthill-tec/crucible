@@ -15,12 +15,6 @@ Velocity). It tracks the workflow's actors (agents carrying roles — mainline
 orchestrator, track orchestrators, RED/GREEN/VERIFY/FIX) and their actions
 (registrations, runs, cycle plans, confirms, CR closes, milestones, gates),
 front-ending the whole execution without ever being an actor in it.
-
-**Amendment (2026-12-19, the user, DN-crucible-agent-activity):** the scope widens beyond tests.
-Crucible also records each agent's session (its harness, model, state and spend), the interactions between actors,
-and the orchestrators' own events. It rolls them up into the indices the SCRUM reads. It still never acts: it stops
-no agent, enforces no budget, and judges no model.
-
 Every RED/GREEN/VERIFY/FIX agent across every stack (Rust, Java/
 Quarkus, Python, Bun/TS, VS Code ext, Arduino) registers with Crucible, heartbeats its
 progress, and ingests every test cycle it runs — including compile failures, because in
