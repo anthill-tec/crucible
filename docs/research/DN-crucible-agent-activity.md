@@ -1,0 +1,174 @@
+# DN — agent activity: sessions, spend, interactions and the indices
+
+**Status:** DRAFT 2026-12-19, for the user's review. Rulings 1–12 were made on 2026-12-19. Answers from Model B are
+still pending on #1880, #1881 and #1882.
+**Origin:** Model B's feature requests #1876 and #1878, both agreed with Model B's user.
+**Amends:**
+
+- PRD §1: Crucible records agent sessions, spend and the workflow's decisions, not only tests;
+- DN-crucible-analytics §2 principle 1: a dispatcher reports new facts for its agents.
+
+**Storyboard:** `.lavish/crucible-v2-design.html` §telemetry, frames F27–F35.
+
+## 1 Why
+
+Model B now starts each role agent through a **dispatcher**, on the vendor's own program, with a model and effort
+chosen per role. Its user chooses each role's model and subscription plan by what the work costs, and today nothing
+shows that cost. He also sees an agent's work only when its final report arrives.
+
+Model B asks Crucible for four things:
+
+- spend against a budget;
+- a live view of a running agent;
+- a timeline of the actors and their interactions;
+- four indices read at the SCRUM:
+  - quantity: ACs delivered;
+  - quality: first-pass yield and repair rate;
+  - efficiency: spend per accepted AC, and rulings per CR;
+  - value: the goal each CR serves.
+
+## 2 Principles (binding)
+
+1. **Crucible records, rolls up and shows. It never acts** (PRD §1). It stops no agent, enforces no budget and
+   judges no model.
+2. **The indices support a judgement. They are never a score.** They render as plain figures with their inputs,
+   with no target, colour threshold or ranking. No decision is programmed from them.
+3. **One path for every report:** Model B's dispatcher → a Crucible client → the Crucible backend. This includes an
+   orchestrator's own events. Crucible reads no other system: never Sandesh, never a vendor's logs.
+4. **No fabrication.** A figure the board was not given reads *unknown*, never 0. An interactive vendor session
+   reports its tokens only at its end, and some sessions report none at all.
+5. **Records and telemetry are kept apart** (ruling 3; CR-CRU-129). A session, an interaction and an orchestrator
+   event are records: retention never evicts them, and they are the source of every roll-up. State changes and
+   spend ticks are telemetry: they feed the live view, and retention may evict them.
+6. **Model B owns its workflow's vocabulary of decisions** (ruling 8). Rulings, overrides and routing changes are
+   events whose type the reporting orchestrator names. Crucible stores and counts them, and attaches no meaning of
+   its own.
+
+## 3 Concepts
+
+- **Actor:** anything that holds a lane: a role agent (RED, GREEN, VERIFY, FIX, …) or an orchestrator (Mainline,
+  Track N).
+- **Session:** one run of one actor, from start to end. Its fields:
+  - role; harness, provider, model and effort;
+  - attribution;
+  - started and ended;
+  - end state: done, abandoned or unknown;
+  - verdict;
+  - for VERIFY, the ACs met;
+  - spend.
+
+  A session never reported as ended becomes **abandoned** once the agent's liveness decays (F9), and it keeps the
+  spend last reported.
+- **Attribution:** the most specific of a cycle, a CR or the project.
+  - A session bound to a cycle belongs to that cycle and its CR.
+  - Work before a plan exists, such as a gap analysis, belongs to the CR.
+  - An orchestrator's own work belongs to the project unless it names a CR.
+- **Spend:** tokens (the recorded fact), **cost** and **quota share** (ruling 4). Any of them may be unknown.
+- **Budget:** an amount of cost or quota share, shown against spend. Where budgets are declared and how cost is
+  priced are open with Model B (#1880).
+- **Interaction:** an edge from one actor to another:
+  - **dispatch:** the orchestrator starts an agent;
+  - **report:** the agent reports back;
+  - **message:** one orchestrator writes to another. This is ruling 7b, a special case of agent-to-agent.
+- **Orchestrator event:** a ruling asked, an override consented, a routing change, a gap analysis started or
+  finished, and any other type Model B names. Each carries its type, attribution and a short text.
+- **Quota:** a provider plan's remaining allowance in each of its windows, as a dispatcher last reported it. It is
+  board-wide, not per project, because every project shares the same logins and providers (ruling 9).
+
+## 4 What the board records
+
+| Record | Kind | Holds |
+| --- | --- | --- |
+| Session | record | the fields in §3, the reporter (the dispatcher), the last spend reported and when |
+| Session state / spend tick | telemetry | working, blocked or done; spend so far. Feeds the live view, evictable |
+| Interaction | record | from, to (one or more), kind, attribution, at, and for a message its Sandesh id, the thread it replies to, kind and subject (fields with Model B, #1882) |
+| Orchestrator event | record | the reporter-named type, attribution, at, a short text |
+| Quota report | record, board-wide | provider, plan, window, share used, reset time, reported at, reporting project |
+| CR declarations | journalled, like points | the AC count, the goal it serves (the project's own goal ids, opaque to Crucible), the CRs it corrects or overrides |
+| CR close-out facts | on the plan | ACs met (from its VERIFY session), late spec edits (a git count `cr-close` reports) |
+
+- Today's `agents` row stays the live cursor for the rail, and a session start upserts it. The session is the record
+  that remains after the row is pruned (ruling 12): it is kept in the board's store for history and aggregation.
+- **Roll-ups** are derived from the records: per cycle, CR, wave and release, and per role, harness, provider and
+  model. They are always rebuilt from records, never from telemetry, so retention cannot shrink them.
+
+## 5 The client verbs
+
+A new shared client module carries the verbs on every stack client. `_crucible_axi.py` stands at 8,676 lines against
+a ceiling of 9,120. A versioned report schema, like the declaration schema, describes each report.
+
+- **`session-start`, `session-state`, `session-spend`, `session-end`:** the dispatcher reports for an agent. Any
+  report also counts as the agent's heartbeat.
+- **`interaction`:** dispatch, report or message.
+- **`orchestrator-event`:** a reporter-named type.
+- **`quota`:** a plan's windows, as the dispatcher reads them.
+- **`activity`:** the roll-up, read by the orchestrator at the SCRUM. It is scoped to a cycle, CR, wave or release,
+  and grouped by role, harness, provider or model.
+- **CR declarations:** `cr-plan` takes the AC count, the goal and `--corrects` (journalled). `cr-close` takes the
+  late spec edits.
+
+## 6 The indices (Model B #1878)
+
+| Index | Derived from |
+| --- | --- |
+| ACs delivered | the AC counts of merged CRs, and the ACs met from their VERIFY sessions |
+| First-pass yield | merged CRs with no fix cycle and no late spec edit |
+| Repair rate | CRs that a later CR declares it corrects |
+| Spend per accepted AC: build, check, rework | session spend by cycle kind: red-green is build; verify and gates are check; fix is rework. Pre-plan work belongs to its CR |
+| Rulings per CR | orchestrator events of a ruling type, attributed to the CR |
+| Work by goal | each CR's declared goal; CRs without one are counted as such |
+
+**Story points stay as they are** (ruling 5): velocity, burndown and forecast are unchanged. ACs delivered is a
+separate measure. How the two inform each other is being explored with Model B (#1881).
+
+## 7 The views
+
+| Frame | View |
+| --- | --- |
+| F27 | The agent card, live: session, state, recent actions (the reported events only, ruling 6), time so far, spend against budget |
+| F28 | Who starts whom: the orchestrator, the dispatcher and the sessions, with every report on the one path |
+| F29 | A crashed agent leaves an abandoned session |
+| F30 | A cycle in Workflow lists its sessions, with build, check or rework spend. A CR shows its pre-plan work |
+| F31 | A CR's row carries ACs met, goal and repairs, in Workflow and on the Roadmap |
+| F32 | The timeline, a view inside the Workflow tab scoped to the open CR or wave (ruling 7a). One lane per actor, with interactions, runs and cycle boundaries, scrub and replay. Its depth is that of the records; telemetry ticks show only while retained |
+| F33 | An Indices tab beside Velocity and Burndown, plus the roll-up by role and model |
+| F34 | Plan quota across every project on the board, with each project's share |
+| F35 | Every new surface in the phone and tablet bands |
+
+**Live updates** come through the existing SSE change feed, as a new change kind.
+
+## 8 Open with Model B
+
+- **#1880, cost and quota:**
+  - who prices a session, and how plan usage counts;
+  - the currency;
+  - the quota windows, and when the dispatcher can read them;
+  - where budgets are declared (per role, CR or wave), and by whom.
+- **#1881:** how story points and ACs delivered inform each other.
+- **#1882:** the fields of a message report, and whether a body or summary is ever included.
+- **The goal list:** where a project's goals are declared (Model B's architecture document) and how their ids reach
+  `cr-plan`.
+
+## 9 Release and CRs
+
+All of this goes into **1.1.0** (ruling 10). The CRs follow this DN, once the user approves it and Model B has
+answered §8. The split, in order:
+
+1. **Activity records and verbs:**
+   - sessions, interactions and orchestrator events, with attribution and the record/telemetry split;
+   - the report schema and the new client module;
+   - `session-*`, `interaction`, `orchestrator-event`.
+2. **CR declarations and close-out facts:** the AC count, goal and corrects links; ACs met; late spec edits.
+3. **The live agent card and the session history:** F27, F29, F30.
+4. **Spend, budgets and quota:** cost, quota share, the board-wide quota view (F34). This depends on #1880.
+5. **The roll-up and the indices:** the `activity` verb, the Indices tab and the CR facts (F31, F33).
+6. **The timeline view in Workflow** (F32), with its density playbook.
+7. **The bands** (F35).
+
+## 10 Not in scope
+
+- Stopping an agent, or enforcing a budget.
+- Vendor tool calls (ruling 6).
+- Reading Sandesh, or any vendor's logs.
+- Judging or recommending a model.
+- Defining Model B's decision types (ruling 8).
