@@ -33,8 +33,13 @@ Model B asks Crucible for four things:
    judges no model.
 2. **The indices support a judgement. They are never a score.** They render as plain figures with their inputs,
    with no target, colour threshold or ranking. No decision is programmed from them.
-3. **One path for every report:** Model B's dispatcher → a Crucible client → the Crucible backend. This includes an
-   orchestrator's own events. Crucible reads no other system: never Sandesh, never a vendor's logs.
+3. **Each tool reports what it does itself** (the user, 2026-12-19, amending the earlier "one path" ruling at
+   Model B's request #1884):
+   - Model B's dispatcher reports agent sessions and the orchestrator's own events, through Crucible client verbs
+     (dispatcher → Crucible client → backend).
+   - Sandesh reports its own message events, directly to a small, stable, versioned REST endpoint.
+
+   Crucible reads no other system: never Sandesh's store, never a vendor's logs.
 4. **No fabrication.** A figure the board was not given reads *unknown*, never 0. An interactive vendor session
    reports its tokens only at its end, and some sessions report none at all.
 5. **Records and telemetry are kept apart** (ruling 3; CR-CRU-129). A session, an interaction and an orchestrator
@@ -70,9 +75,12 @@ Model B asks Crucible for four things:
   - **dispatch:** the orchestrator starts an agent;
   - **report:** the agent reports back;
   - **message:** one orchestrator writes to another. This is ruling 7b, a special case of agent-to-agent. It is
-    reported mechanically, not by an agent (Model B #1883): Sandesh hands each sent message's record to Model B's
-    dispatcher, which passes it to a Crucible client. That needs a change in Sandesh, which Model B is raising with
-    its owner. Until then, nothing reports messages.
+    reported mechanically by Sandesh itself, never by an agent (Model B #1884). A send never waits on Crucible and
+    never fails because of it: the report is best effort. Until Sandesh reports, no messages appear.
+  - **The lane a message belongs to:** Sandesh knows addresses (`Mainline - ModelB`), and Crucible's lanes are agent
+    ids (`vidushi-mdb`). The board maps one to the other through the project metadata a project records:
+    `SANDESH_PROJECT`, `SANDESH_ADDRESS` and `WORKFLOW_ORCHESTRATOR`. An address no project maps is drawn as an
+    external lane under its own name. Track addresses need a mapping too, to be settled with Sandesh.
 - **Orchestrator event:** a ruling asked, an override consented, a routing change, a gap analysis started or
   finished, and any other type Model B names. Each carries its type, attribution and a short text.
 - **Quota:** a provider plan's remaining allowance in each of its windows, as a dispatcher last reported it. It is
@@ -105,6 +113,9 @@ a ceiling of 9,120. A versioned report schema, like the declaration schema, desc
 - **`interaction`:** dispatch, report or message.
 - **`orchestrator-event`:** a reporter-named type.
 - **`quota`:** a plan's windows, as the dispatcher reads them.
+- **Sandesh's REST endpoint** (not a client verb): one message event per send, in the fields of §4. It is
+  board-level: the board resolves each party's project from the Sandesh project and address. It is versioned and
+  stable, and it answers fast so the sender never waits.
 - **`activity`:** the roll-up, read by the orchestrator at the SCRUM. It is scoped to a cycle, CR, wave or release,
   and grouped by role, harness, provider or model.
 - **CR declarations:** `cr-plan` takes the AC count, the goal and `--corrects` (journalled). `cr-close` takes the
@@ -149,7 +160,13 @@ separate measure. How the two inform each other is being explored with Model B (
   - the quota windows, and when the dispatcher can read them;
   - where budgets are declared (per role, CR or wave), and by whom.
 - **#1881:** how story points and ACs delivered inform each other.
-- **#1882 → #1883 (answered):** the message fields, and no body.
+- **#1882 → #1883 → #1884 (answered):** the message fields, and no body. Sandesh reports messages itself (the user,
+  2026-12-19).
+- **With Sandesh (`Mainline - Sandesh`):** the endpoint contract. That covers:
+  - how Sandesh finds the board's URL;
+  - best-effort delivery;
+  - one report per message, with each end filed into its own project on that board;
+  - the mapping for Track addresses.
 - **The goal list:** where a project's goals are declared (Model B's architecture document) and how their ids reach
   `cr-plan`.
 
