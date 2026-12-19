@@ -1,6 +1,6 @@
 # CR-CRU-331 — a release gate's wait budget is kept in whole milliseconds
 
-**Status:** FILED 2026-12-19 · a patch, found by develop's CI on the CR-CRU-330 merge (the user's ruling: fix it before
+**Status:** COMPLETED 2026-12-19 · filed 2026-12-19 · a patch, found by develop's CI on the CR-CRU-330 merge (the user's ruling: fix it before
 1.0.1)
 **Type:** patch
 **Depends on:** CR-CRU-330
@@ -34,3 +34,13 @@ cuts the next wait to 1799. It passed locally by chance.
 ## Non-goals
 
 - Any other change to the gate.
+
+## Close-out (2026-12-19)
+
+Plan 336.
+
+- **Cycle 1263, RED/GREEN.**
+  - RED `aa682c02`: fractional measured times reproduce the 1799s wait on every client.
+  - GREEN `00906186`: the budget is kept in whole milliseconds, 378 of 378 passed.
+- **Cycle 1264, VERIFY: APPROVE.** Every path through `drive_gate` spends its time exactly once.
+- **Cycle 1265:** no findings to fix. The full pre-merge gate runs in it, as wave 12's last CR.
