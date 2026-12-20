@@ -47,10 +47,10 @@ loose commits.
    touch one is flagged "touched a deliverable — check it is prose only". It is never refused.
 5. **No points.** Progress is tasks done out of tasks listed.
 6. **The board is the record.** No spec file. A note in the repository is optional and generated (§9).
-7. **Branches.** A chore runs on **develop** or a **release branch**, never on a feature branch. Feature branches
-   are for CRs.
+7. **Branches.** A chore runs on **develop**, a **release branch** or a **hotfix branch**, planned or unplanned,
+   never on a feature branch. Feature branches are for CRs.
 8. **Beside a CR.** A chore may be open while a CR is open on its feature branch. The one-open-CR-per-lane guard does
-   not count chores.
+   not count chores. A lane holds **at most one open chore**, as it holds at most one open CR (the user, review).
 9. **Waves.** A planned chore sits in a release's wave with the CRs, in seq order, and `next` can return it. The wave
    is not finished until its chores close. An open chore never holds the next CR.
 10. **Unplanned chores**, found during other work, are filed and run at once. They sit in an **Unplanned** row under
@@ -85,27 +85,29 @@ loose commits.
 
 ## 5 The lifecycle
 
-1. **File:** `chore-plan --chore CHORE-CRU-001 --title … --reason … --branch develop|release/X --release X
+1. **File:** `chore-plan --chore CHORE-CRU-001 --title … --reason … --branch develop|release/X|hotfix/X --release X
    [--wave N | --unplanned] --task "…" [--task "…" …]`.
    - The entry is **PENDING**. The tasks are held with it, and no plan is open yet.
-   - `--branch release/X` requires `--release X`. A feature branch is refused (ruling 7).
+   - `--branch release/X` or `hotfix/X` requires `--release X`. A feature branch is refused (ruling 7).
    - `--unplanned` puts it in its release's Unplanned row (ruling 10).
 2. **Start:** the first `task-activate` opens the chore's plan from its tasks. The entry is then **IN_PROGRESS**.
-3. **Work:** `task-activate`, then `task-done` or `task-skip --reason …`, in order.
-   - The client records the branch's HEAD when a task is activated and when it ends.
+3. **Work:** `task-activate`, then `task-done --commit <sha> [--commit …]` or `task-skip --reason …`, in order.
+   - `task-done` requires the commits the task made (the user, review). A task that commits nothing, such as a test
+     run, says so with `--no-commit`.
    - `task-add --chore … --task "…"` appends a task to an open chore.
    - A task skip needs only a reason. It is not a plan change, so it never counts as one (§7).
 4. **Close:** `chore-close` once every task is done or skipped.
    - No gate is checked.
-   - The chore's commits run from the first task's start to the last task's end. The client checks them against the
-     declared deliverable paths and files `chore-closed` with the paths it touched. The board flags a chore that
-     touched one (ruling 4).
+   - The chore's commits are the ones its tasks named, so work committed alongside it by others is never counted.
+     The client checks their paths against the declared deliverable paths and files `chore-closed` with the paths
+     they touched. The board flags a chore that touched one (ruling 4).
    - The entry is **COMPLETED**.
 5. **Void:** `chore-void --reason …` drops a chore that was never started, as `cr-void` drops a CR.
 
 ## 6 `next`, the waves and the lanes
 
-- **The lane guard ignores chores.** A chore never holds a CR's plan-file, and an open CR never holds a chore.
+- **The lane guard.** A lane holds at most one open CR and at most one open chore. A chore never holds a CR's
+  plan-file, and an open CR never holds a chore.
 - **`next`** returns the first actionable entry in seq order, CR or chore. For a chore its help names
   `task-activate`, not `plan-file`. Unplanned chores are never returned.
 - **The wave guard.**
@@ -125,8 +127,10 @@ loose commits.
 ## 8 The release a chore belongs to
 
 - **Planned:** the release it was filed into.
-- **Unplanned:** `release/X` gives X. `develop` gives the next unshipped release, as History already places work.
-- A chore on `release/X` merges with the release. A chore on develop ships in the next release cut from it.
+- **Unplanned:** `release/X` or `hotfix/X` gives X. `develop` gives the next unshipped release, as History already
+  places work.
+- A chore on `release/X` or `hotfix/X` merges with that branch. A chore on develop ships in the next release cut
+  from it.
 
 ## 9 How the board shows it
 
@@ -173,18 +177,19 @@ deliverables = ["src/**", "clients/**", "public/**", "scripts/**"]
 4. **The release notes list a release's chores:** the Maintenance section, `chore-note`, and RELEASING.md's
    housekeeping chore.
 
-## 13 Open questions (for the user's review)
+## 13 Rulings from the review (the user, 2026-12-20)
 
-1. **Open chores per lane.** May more than one chore be open at once on a lane, or one chore beside one CR at most?
-2. **`task-add` and `chore-void`** are two verbs beyond the five Model B accepted. Add them, and tell Model B?
-3. **Task commits.** Recording HEAD at each task's start and end gives the chore's commit range. When other work
-   commits on develop at the same time (Tracks), the range includes it, and the flag may name paths the chore never
-   touched. Accept that for an advisory flag, or require `task-done --commit`?
-4. **`chore-note`:** build it in 1.2.0, or defer it?
+1. **One open chore per lane**, beside at most one open CR (ruling 8).
+2. **`task-add` and `chore-void` are added.** Model B is told, with the hotfix branches, once this DN is approved.
+3. **`task-done` requires `--commit`** (or `--no-commit`); the chore's commits are the ones its tasks named.
+4. **`chore-note` is built in 1.2.0.**
+5. **Hotfix branches** take chores, planned or unplanned (ruling 7).
+6. **The release's housekeeping chore is never filed automatically** (Crucible never acts, PRD §1). `release.sh
+   start` prints a hint naming `chore-plan`, and the orchestrator files the chore.
 
 ## 14 Non-goals
 
 - A gate, RED/GREEN/VERIFY, or points for a chore.
 - Refusing a chore that touched a deliverable.
 - Chores on feature branches.
-- Filing the release's housekeeping chore automatically.
+- Filing the release's housekeeping chore automatically; `release.sh start` only hints.
