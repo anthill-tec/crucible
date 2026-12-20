@@ -1,13 +1,14 @@
 # DN — chores: maintenance work recorded on the board
 
-**Status:** APPROVED 2026-12-20 by the user. Rulings 1–15 below were made by the user on 2026-12-20, and §13 holds
-the review's rulings. Model B accepted owning the chore lifecycle (#1908, answered as #1909; R3 settled as #1910).
+**Status:** APPROVED 2026-12-20 by the user; amended the same day in the storyboard review (ruling 8) and for
+Model B #1913 (ruling 14). Rulings 1–15 below were made by the user on 2026-12-20, and §13 holds the review's rulings.
+Model B accepted owning the chore lifecycle (#1908, answered as #1909; R3 settled as #1910).
 **Origin:** the user, 2026-12-20: "we need a way to add a Chore just like we add CRs today".
 **Amends:**
 
 - PRD §1: the board also records maintenance work, which is never scored;
 - DN-crucible-agent-activity §3: a session's attribution may be a chore's task;
-- DN-crucible-wave-track-release and DN-model-b-language: one open CR per lane, and a chore beside it.
+- DN-crucible-wave-track-release and DN-model-b-language: a lane holds one open item, a CR or a chore.
 
 **Storyboard:** `.lavish/crucible-v2-design.html` §chores, frames F36–F39 (to be drawn after this DN is approved).
 **Release:** 1.2.0.
@@ -49,10 +50,11 @@ loose commits.
 6. **The board is the record.** No spec file. A note in the repository is optional and generated (§9).
 7. **Branches.** A chore runs on **develop**, a **release branch** or a **hotfix branch**, planned or unplanned,
    never on a feature branch. Feature branches are for CRs.
-8. **Beside a CR.** A chore may be open while a CR is open on its feature branch. The one-open-CR-per-lane guard does
-   not count chores. A lane holds **at most one open chore**, as it holds at most one open CR (the user, review).
+8. **One open item per lane** (the user, review of F37, reversing "beside a CR"). A lane holds one open CR **or**
+   one open chore, never both. A chore is a sequence of its own, which is why it never runs on a feature branch.
+   The one-open guard counts chores.
 9. **Waves.** A planned chore sits in a release's wave with the CRs, in seq order, and `next` can return it. The wave
-   is not finished until its chores close. An open chore never holds the next CR.
+   is not finished until its chores close. An open chore holds the next CR, as an open CR does.
 10. **Unplanned chores**, found during other work, are filed and run at once. They sit in an **Unplanned** row under
     their release, outside the waves, and `next` never returns them.
 11. **Who files.** Only Mainline, or a Solo orchestrator, files a chore. A Track raises one to Mainline, as it does a
@@ -60,8 +62,10 @@ loose commits.
 12. **Ids** are `CHORE-<PRJ>-NNN`, numbered per project.
 13. **On a release branch,** a defect found during the release is a FIX. Release housekeeping (the version, the
     CHANGELOG, a docs strip) is a chore. The orchestrator files it at release start; release start never files it.
-14. **History and release notes.** A release's chores show in their own **Maintenance** group in History, and in a
-    `### Maintenance` section of the drafted release notes. Neither counts toward the release's CRs.
+14. **History and release notes.** A release's chores all show in their own **Maintenance** group in History. The
+    drafted release notes' `### Maintenance` section lists only the chores a user of the release would notice: those
+    whose named commits touched a declared **notes path** (§10; Model B #1913). Neither counts toward the release's
+    CRs.
 15. **Agent activity.** A chore's task is a valid work item for a session (#1909 e).
 
 ## 4 The model
@@ -106,13 +110,13 @@ loose commits.
 
 ## 6 `next`, the waves and the lanes
 
-- **The lane guard.** A lane holds at most one open CR and at most one open chore. A chore never holds a CR's
-  plan-file, and an open CR never holds a chore.
+- **The lane guard.** A lane holds one open item, a CR or a chore. An open chore refuses a CR's plan-file on its
+  lane, and an open CR refuses a chore's first `task-activate`.
 - **`next`** returns the first actionable entry in seq order, CR or chore. For a chore its help names
   `task-activate`, not `plan-file`. Unplanned chores are never returned.
 - **The wave guard.**
   - A pending planned chore keeps its wave unfinished, so a later wave is out of order until it closes.
-  - An open chore does not make its wave "active" for the guard, so it never holds a CR in another wave.
+  - An open chore holds its lane as an open CR does.
 
 ## 7 What chores stay out of
 
@@ -136,10 +140,11 @@ loose commits.
 
 - **Roadmap:** a chore row in its wave, marked *chore*, with tasks done out of tasks listed instead of points. A
   release's Unplanned row lists its unplanned chores.
-- **Now:** an open chore shows as a CR does, with its title, reason and branch, and its task list with the active
-  task live.
-- **History:** each release has a Maintenance group listing its chores, with their tasks and any deliverables flag.
-- **Release notes:** a `### Maintenance` section, one line per chore: `- title (CHORE-…)`.
+- **Now:** the open chore is the lane's card, as an open CR is: its title, reason and branch, and its task list with
+  the active task live.
+- **History:** each release has a Maintenance group listing all its chores, with their tasks and any deliverables
+  flag.
+- **Release notes:** a `### Maintenance` section, one line per chore that touched a notes path: `- title (CHORE-…)`.
 - **The repository note** (ruling 6) is optional: `chore-note` writes the chore's title, reason, branch and tasks as
   Markdown. Nothing requires it.
 
@@ -148,10 +153,12 @@ loose commits.
 ```toml
 [chore]
 deliverables = ["src/**", "clients/**", "public/**", "scripts/**"]
+notes = ["docs/**", "README.md", "RUNBOOK.md", "src/**", "clients/**", "public/**"]
 ```
 
 - Git-style globs, anchored at the repository root, matched as the gate's scope map matches.
-- With no `[chore]` table, no chore is flagged. The flag is advisory and never refuses.
+- `deliverables` drives the flag. With none declared, no chore is flagged. The flag is advisory and never refuses.
+- `notes` decides which chores the drafted release notes list. With none declared, the notes list no chore.
 - The check runs in the client. The board receives only the touched paths, as it receives a gate's scope selection.
 
 ## 11 The surfaces to change
@@ -174,18 +181,20 @@ deliverables = ["src/**", "clients/**", "public/**", "scripts/**"]
 2. **A chore closes with its deliverables flag and stays out of the scored reads:** `chore-close`, `chore-closed`,
    the `[chore]` declaration, the release a chore belongs to, and the analytics and release-CR exclusions.
 3. **The board shows chores:** the roadmap rows, Now's chore card, History's Maintenance group.
-4. **The release notes list a release's chores:** the Maintenance section, `chore-note`, and RELEASING.md's
-   housekeeping chore.
+4. **The release notes list a release's noticeable chores:** the Maintenance section from the `notes` paths,
+   `chore-note`, and RELEASING.md's housekeeping chore.
 
 ## 13 Rulings from the review (the user, 2026-12-20)
 
-1. **One open chore per lane**, beside at most one open CR (ruling 8).
+1. **One open item per lane**, a CR or a chore, never both (ruling 8; reversed in the storyboard review of F37).
 2. **`task-add` and `chore-void` are added.** Model B is told, with the hotfix branches, once this DN is approved.
 3. **`task-done` requires `--commit`** (or `--no-commit`); the chore's commits are the ones its tasks named.
 4. **`chore-note` is built in 1.2.0.**
 5. **Hotfix branches** take chores, planned or unplanned (ruling 7).
 6. **The release's housekeeping chore is never filed automatically** (Crucible never acts, PRD §1). `release.sh
    start` prints a hint naming `chore-plan`, and the orchestrator files the chore.
+7. **The notes list only noticeable chores** (Model B #1913): those whose named commits touched a declared `notes`
+   path. History still lists every chore (ruling 14).
 
 ## 14 Non-goals
 
