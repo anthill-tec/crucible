@@ -10,7 +10,7 @@ Model B accepted owning the chore lifecycle (#1908, answered as #1909; R3 settle
 - DN-crucible-agent-activity §3: a session's attribution may be a chore's task;
 - DN-crucible-wave-track-release and DN-model-b-language: a lane holds one open item, a CR or a chore.
 
-**Storyboard:** `.lavish/crucible-v2-design.html` §chores, frames F36–F39 (to be drawn after this DN is approved).
+**Storyboard:** `.lavish/crucible-v2-design.html` §chores, frames F36–F39, APPROVED 2026-12-20.
 **Release:** 1.2.0.
 
 ## 1 Why
