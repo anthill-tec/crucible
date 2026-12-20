@@ -1,8 +1,7 @@
 # DN — chores: maintenance work recorded on the board
 
 **Status:** APPROVED 2026-12-20 by the user. Rulings 1–15 below were made by the user on 2026-12-20, and §13 holds
-the review's rulings. Model B
-accepted owning the chore lifecycle (#1908, answered as #1909; R3 settled as #1910).
+the review's rulings. Model B accepted owning the chore lifecycle (#1908, answered as #1909; R3 settled as #1910).
 **Origin:** the user, 2026-12-20: "we need a way to add a Chore just like we add CRs today".
 **Amends:**
 
