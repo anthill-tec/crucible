@@ -66,6 +66,8 @@ Model B asks Crucible for four things:
   spend last reported.
 - **Attribution:** the most specific of a cycle, a CR or the project.
   - A session bound to a cycle belongs to that cycle and its CR.
+  - A session bound to a chore's task belongs to that task and its chore (DN-crucible-chores ruling 15; a task is a
+    cycle of kind `task`).
   - Work before a plan exists, such as a gap analysis, belongs to the CR.
   - An orchestrator's own work belongs to the project unless it names a CR.
 - **Spend:** tokens (the recorded fact), **cost** and **quota share** (ruling 4). Any of them may be unknown.

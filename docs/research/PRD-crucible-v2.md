@@ -21,6 +21,11 @@ Crucible also records each agent's session (its harness, model, state and spend)
 and the orchestrators' own events. It rolls them up into the indices the SCRUM reads. It still never acts: it stops
 no agent, enforces no budget, and judges no model.
 
+**Amendment (2026-12-20, the user, DN-crucible-chores):** the board also records **maintenance work** as chores:
+ordered tasks on develop, a release branch or a hotfix branch, that never change how what ships behaves. A chore
+is never scored: it has no points and counts in no velocity, burndown or forecast. Where a chore touches a declared
+deliverable path, the board flags it and never refuses it.
+
 Every RED/GREEN/VERIFY/FIX agent across every stack (Rust, Java/
 Quarkus, Python, Bun/TS, VS Code ext, Arduino) registers with Crucible, heartbeats its
 progress, and ingests every test cycle it runs — including compile failures, because in
