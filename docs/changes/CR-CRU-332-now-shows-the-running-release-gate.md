@@ -5,8 +5,13 @@ release's wave (the user's ruling)
 **Type:** patch
 **Depends on:** CR-CRU-330, CR-CRU-331
 **Release:** 1.1.0, wave 13 (first: a regression is fixed before new features)
-**Points:** 5 (widened 2026-12-19, the user's ruling: findings reach the harness, and a fix that changes nothing stops)
+**Points:** 8 (widened 2026-12-19, the user's ruling: findings reach the harness, and a fix that changes nothing stops;
+re-scored at the gap analysis 2026-12-21)
+**Gap analysis:** 2026-12-21 (`test-reports/work/reports/cr332-gap-report.md`); user rulings: review questions are
+answered through `release-gate --answer`, and the user's answer settles a finding. Pre-review: none — the user's ruling
+2026-12-16
 **Design reference:**
+
 - storyboard F22: Now shows "a release's workflow is running → the active no-mistakes run in F21's gate view: run id,
   branch, head, the step ladder live, and the decisions as each respond lands";
 - F21: the gate view;
@@ -35,10 +40,14 @@ running · review · running · 26m". no-mistakes itself was already "fixing" at
 
 - **Now shows the running release gate** as F22 and F21 draw it: the gate view with its run id, branch, head, the step
   ladder live, and the decisions as each respond lands.
-  - `release-gate` posts the same in-flight no-mistakes gate snapshots that `gate-run` and `gate-report` post, for its
-    release.
+  - `release-gate` streams each `axi run` and `axi respond` through the live ladder `gate-run` already uses: in-flight
+    gate snapshots for its release, posted as the ladder changes, under the run identity that stream heartbeats.
+  - The parked snapshot carries the gate's findings, `{id, severity, file, action, description}`.
+  - Every answer `release-gate` gives (the automatic doc fix, `--respond`, `--answer`) is recorded as a gate decision,
+    as `gate-respond` records one.
   - Its last snapshot seals the run, so Now clears when the run ends.
-  - History keeps its `release-gate` record, unchanged.
+  - History keeps its `release-gate` record, unchanged, filed also at each ladder change. A parked run files it
+    `running`.
 - **The client brings the findings to the harness, and the user answers there** (the user's ruling: no-mistakes runs
   on the client side, so the client controls it).
   - When the review parks with an `ask-user` finding, or a finding the doc-file rule does not cover, `release-gate`
@@ -48,23 +57,28 @@ running · review · running · 26m". no-mistakes itself was already "fixing" at
   - The orchestrator puts the findings to the user in the harness and gives the user's answer back through the
     client: `release-gate --release <v> --respond approve|fix|skip [--findings <ids>] [--ignore <ids>]
     [--instructions <text>]`, which calls `axi respond` and goes on driving the run.
+  - A review question (`question-<id>`) is answered with `release-gate --release <v> --answer <question-id> --text
+    <answer>`, which calls `axi answer` and goes on driving the run.
+  - The user's answer settles a finding: one the user approves or skips does not stop the release. `stopped` holds
+    only findings still unanswered when the run ends.
   - Now shows the parked findings in the gate view, read-only. The answer is given in the harness, never on the board.
   - Plain doc-file findings are still fixed automatically.
-- **A fix that changes nothing stops.** A doc fix round that applies no change is never repeated. Its finding is
-  handed to the harness, as above.
-- **The client checks often.** While the run goes on, `release-gate` asks no-mistakes for short waits (at most 60
-  seconds). After each, it reads `axi status` and posts a fresh snapshot and record, so Now and History are never more
-  than about a minute behind. The budget (`release_gate_wait_ms`) and its accounting are unchanged.
+- **A fix that changes nothing stops.** A doc fix round that no-mistakes reports applied no change is never repeated.
+  Its finding is handed to the harness, as above.
+- **Now follows the run live.** The ladder stream polls on its own cadence while `axi run` or `axi respond` waits.
+  The wait cap, the budget (`release_gate_wait_ms`) and its accounting are unchanged.
 
 ## Acceptance criteria
 
-- **AC1:** while `release-gate` drives its no-mistakes run, Now shows the gate view for that release, and it clears
-  when the run ends.
-- **AC2:** during a long step, Now's step ladder and History's stages follow the run within about a minute.
+- **AC1:** while `release-gate` drives its no-mistakes run, or the run is parked for the user, Now shows the gate view
+  for that release with the decisions given so far, and it clears when the run ends.
+- **AC2:** during a long step, Now's step ladder and History's stages follow the run as its ladder changes.
 - **AC3:** History's release gate, the roadmap chip, and `release-gate --status` read as before.
-- **AC4:** the RUNBOOK says where the running gate shows.
-- **AC5:** an `ask-user` finding, or a non-doc finding, is never answered by the gate. It answers outcome `awaiting`
-  with the findings in full, the run stays parked, and `--respond` answers it and drives the run on.
+- **AC4:** the `release-gate` help, the RUNBOOK and RELEASING.md say where the running gate shows and how findings
+  and questions are answered.
+- **AC5:** an `ask-user` finding, a non-doc finding, or a review question is never answered by the gate. It answers
+  outcome `awaiting` with the findings in full, the run stays parked, Now lists them read-only, and `--respond` or
+  `--answer` answers them and drives the run on. A finding the user approved or skipped does not stop the release.
 - **AC6:** a doc fix that changes nothing is not repeated, and its finding is handed to the harness.
 
 ## Non-goals
@@ -73,3 +87,4 @@ running · review · running · 26m". no-mistakes itself was already "fixing" at
 
 - Showing the gate's own later stages (the release checks, verification) in Now. F22 draws only the no-mistakes run.
   Verification's runs show on the Runs tab as today.
+- Keeping Now's view once the wait budget is spent mid-step: nothing drives the run then, and History reads `running`.
