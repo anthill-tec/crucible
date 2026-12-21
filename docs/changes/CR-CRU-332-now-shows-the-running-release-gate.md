@@ -61,10 +61,19 @@ running · review · running · 26m". no-mistakes itself was already "fixing" at
     <answer>`, which calls `axi answer` and goes on driving the run.
   - The user's answer settles a finding: one the user approves or skips does not stop the release. `stopped` holds
     only findings still unanswered when the run ends.
+    - A run that ends `passed-with-override` because the user approved its findings passes the gate. An override with no
+      finding behind it is still refused.
+  - One finding the gate may not answer hands over the whole gate: every finding at it is listed, and no doc fix is sent
+    first. Running `release-gate` again on a parked run hands it over again and answers nothing.
+  - `--respond` and `--answer` never start a run. With no parked run they are refused, and an answer no-mistakes refuses
+    leaves the run parked, with no-mistakes' own error.
+  - The board records an `--answer` as a gate decision with action `answer`, the question's id in `findings` and the text
+    in `instructions`. The server accepts that action beside `approve`, `fix` and `skip`.
   - Now shows the parked findings in the gate view, read-only. The answer is given in the harness, never on the board.
   - Plain doc-file findings are still fixed automatically.
 - **A fix that changes nothing stops.** A doc fix round that no-mistakes reports applied no change is never repeated.
-  Its finding is handed to the harness, as above.
+  Its finding is handed to the harness, as above. The step's newest round (`axi rounds`) says so, so the rule also holds
+  for a fix an earlier `release-gate` call sent.
 - **Now follows the run live.** The ladder stream polls on its own cadence while `axi run` or `axi respond` waits.
   The wait cap, the budget (`release_gate_wait_ms`) and its accounting are unchanged.
 
