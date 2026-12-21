@@ -44,6 +44,10 @@ in the shapes no-mistakes v1.106.1 gave on the probes
 - `axi status` answers the run as it stands: the status scripted with the
   last answer, else the last answer given, or the scripted starting status
   (no runs, an active run or a terminal one);
+- a scripted answer may carry `ladders` (`holding`): the call then holds,
+  and each `axi status` meanwhile answers the next ladder, until every one
+  has been read (or `LADDER_HOLD_CAP_SECONDS` passed), as a long step reads
+  while `axi run --wait` waits;
 - `axi sync --recover` is refused while the run is active, as measured;
   once it has ended, and when the run preserved a fix, it brings the fix
   commit onto the local branch as a real fast-forward from the gate's own
@@ -204,10 +208,11 @@ _NO_ACTIVE_RUN = (
 
 _DOUBLE = '''#!{python}
 """A recording double of no-mistakes for the release-gate suites."""
-import json, os, select, subprocess, sys
+import contextlib, fcntl, json, os, select, subprocess, sys, time
 
 LOG = {log!r}
 STATE = {state!r}
+HOLD_CAP_SECONDS = {hold_cap!r}
 VERSION = {version!r}
 STATUS = {status!r}
 RUN = {run!r}
@@ -260,8 +265,51 @@ def load_state():
 
 
 def save_state(state):
-    with open(STATE, "w", encoding="utf-8") as fh:
+    staged = STATE + ".next"
+    with open(staged, "w", encoding="utf-8") as fh:
         json.dump(state, fh)
+    os.replace(staged, STATE)
+
+
+@contextlib.contextmanager
+def locked():
+    with open(STATE + ".lock", "a", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def hold(ladders):
+    with locked():
+        state = load_state()
+        state["holding"] = ladders
+        state["served"] = 0
+        save_state(state)
+    deadline = time.monotonic() + HOLD_CAP_SECONDS
+    while time.monotonic() < deadline:
+        time.sleep(0.02)
+        with locked():
+            state = load_state() or {{}}
+        if state.get("served", 0) >= len(ladders):
+            break
+    with locked():
+        state = load_state()
+        state.pop("holding", None)
+        state.pop("served", None)
+        save_state(state)
+
+
+def status_now(state):
+    holding = state.get("holding")
+    if not holding:
+        current = state.get("current")
+        return current if current is not None else state["status"]
+    served = state.get("served", 0)
+    state["served"] = served + 1
+    save_state(state)
+    return holding[min(served, len(holding) - 1)]
 
 
 argv = sys.argv[1:]
@@ -281,8 +329,9 @@ if argv == ["--version"]:
 state = load_state()
 if state is not None:
     if argv[:2] == ["axi", "status"]:
-        current = state.get("current")
-        sys.stdout.write(current if current is not None else state["status"])
+        with locked():
+            text = status_now(load_state())
+        sys.stdout.write(text)
         sys.exit(0)
     if argv[:2] in (["axi", "run"], ["axi", "respond"]):
         index = state["index"]
@@ -290,6 +339,9 @@ if state is not None:
             sys.stdout.write(NO_ACTIVE_RUN)
             sys.exit(1)
         answer = state["drive"][index]
+        if answer.get("ladders"):
+            hold(answer["ladders"])
+            state = load_state()
         state["index"] = index + 1
         state["clock"] = state.get("clock", 0) + answer.get("takes", 0)
         state["current"] = answer.get("status", answer["stdout"])
@@ -533,6 +585,20 @@ def answer(text, *, ended=False, preserves=False):
     return {"stdout": text, "active": not ended, "preserves": preserves, "code": 0}
 
 
+#: The longest a held `axi run` or `axi respond` waits for its ladders to be
+#: read before it answers anyway.
+LADDER_HOLD_CAP_SECONDS = 2.0
+
+
+def holding(scripted, *ladders):
+    """`scripted` (one answer to an `axi run` or `axi respond`), held while
+    the run moves through `ladders`: until the call answers, each `axi
+    status` answers the next of `ladders` in turn, the last one repeating.
+    The call answers once every ladder has been read, or after
+    `LADDER_HOLD_CAP_SECONDS` when nothing reads them."""
+    return dict(scripted, ladders=list(ladders))
+
+
 # --- A wait that runs out, in the shapes the wait probe measured on
 # no-mistakes v1.106.1. ---
 
@@ -696,6 +762,9 @@ class ReleaseGateCase(ReleaseStartCase):
     double_on_path = True
     #: A `[gate] skip` list to declare in the project's crucible.toml, or None.
     gate_skip: tuple[str, ...] | None = None
+    #: Values set on each driven client's settings instance for the drive
+    #: (`module._axi().SETTINGS`), each restored in the test's cleanup.
+    client_settings: dict[str, float] = {}
 
     def prepare_project(self):
         scratch = os.path.realpath(tempfile.mkdtemp(prefix="release-gate-remotes-"))
@@ -771,7 +840,7 @@ class ReleaseGateCase(ReleaseStartCase):
             python=sys.executable, log=self.log_path, state=self.state_path,
             version=self.double_version, status=_STATUS_NO_RUNS, run=_RUN_PASSED,
             recover=_RECOVER_RETURNED, recover_blocked=_RECOVER_BLOCKED_ACTIVE,
-            no_active_run=_NO_ACTIVE_RUN),
+            no_active_run=_NO_ACTIVE_RUN, hold_cap=LADDER_HOLD_CAP_SECONDS),
             encoding="utf-8")
         double.chmod(double.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         path = path_without_no_mistakes(bin_dir if self.double_on_path else None)
@@ -825,6 +894,10 @@ class ReleaseGateCase(ReleaseStartCase):
             os.remove(self.log_path)
         module = _load_module_by_path(
             self.clients[client], f"release_gate_under_test_{client.replace('-', '_')}")
+        for name, value in self.client_settings.items():
+            instance = module._axi().SETTINGS
+            self.addCleanup(setattr, instance, name, getattr(instance, name))
+            setattr(instance, name, value)
         with mock.patch("urllib.request.urlopen", board), \
                 self.verification_stand_in(module):
             code, out, err = _run_main(module, [
