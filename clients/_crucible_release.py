@@ -28,6 +28,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -907,10 +908,15 @@ def _gate_call(no_mistakes_path, project_dir, *argv):
     done = subprocess.run([no_mistakes_path, *argv], cwd=project_dir,
                           capture_output=True, text=True,
                           stdin=subprocess.DEVNULL, check=False)
-    answer = (_core._decode_axi_snapshot(done.stdout)
-              if done.stdout.strip() else None)
-    said = (done.stdout.strip() or done.stderr.strip())
-    return done.returncode, answer if isinstance(answer, dict) else {}, said
+    return _gate_reply(done.returncode, done.stdout, done.stderr)
+
+
+def _gate_reply(code, stdout, stderr):
+    """(PURE) A no-mistakes call's `(code, decoded answer or {}, said)`,
+    from its exit code and its two streams."""
+    answer = _core._decode_axi_snapshot(stdout) if stdout.strip() else None
+    said = stdout.strip() or stderr.strip()
+    return code, answer if isinstance(answer, dict) else {}, said
 
 
 def _next_action(answer):
@@ -969,7 +975,7 @@ def _status_run_id(status):
 
 
 def _start_or_reattach(no_mistakes_path, project_dir, base, intent, waiting_call,
-                       recorded):
+                       recorded, on_status=None):
     """Start the gate's run, or pick up the one the branch already has;
     `waiting_call(*argv)` makes the run call, waiting.
 
@@ -980,8 +986,11 @@ def _start_or_reattach(no_mistakes_path, project_dir, base, intent, waiting_call
     it. Answers `(code, answer, said, stopped)` of the run call, `stopped`
     being the reattached run's records ([] for a new run), or `(None,
     status, error, [])` when the recovery before a new run was refused,
-    `status` being the `axi status` read when it knows the run (else {})."""
+    `status` being the `axi status` read when it knows the run (else {}).
+    `on_status`, when given, is handed that first `axi status` read."""
     _code, status, _said = _gate_call(no_mistakes_path, project_dir, "axi", "status")
+    if on_status is not None:
+        on_status(status)
     if _run_active(status):
         stopped = recorded(_status_run_id(status))
         return *waiting_call("axi", "run"), stopped
@@ -1008,7 +1017,183 @@ _BUDGET_SPENT = (f"the run is still going after the gate's wait budget "
                  f"active, never aborted")
 
 
-def drive_gate(no_mistakes_path, project_dir, base, intent, recorded, on_answer=None):
+#: The fields of a parked gate's finding that the gate posted for it carries.
+GATE_FINDING_FIELDS = ("id", "severity", "file", "action", "description")
+
+
+def posted_findings(decoded):
+    """(PURE) A parked snapshot's findings as its posted gate carries them,
+    each `{id, severity, file, action, description}` (a field no-mistakes
+    left out is ""); None when the snapshot is parked at no gate."""
+    gate = decoded.get("gate") if isinstance(decoded, dict) else None
+    if not isinstance(gate, dict):
+        return None
+    return [{key: str(f["id"]) if key == "id" else f.get(key) or ""
+             for key in GATE_FINDING_FIELDS} for f in _gate_findings(gate)]
+
+
+def _with_findings(gate, decoded):
+    """(PURE) `gate` with the parked snapshot's findings, when it has a gate."""
+    findings = posted_findings(decoded)
+    return gate if findings is None else dict(gate, findings=findings)
+
+
+def gate_decision(respond_args, step):
+    """(PURE) The decision an `axi respond` with `respond_args` (`gate_answer`)
+    gives at `step`, as `gate-respond` records one, less its `runId`."""
+    decision = {"action": respond_args[respond_args.index("--action") + 1]}
+    if step:
+        decision["step"] = step
+    if "--findings" in respond_args:
+        decision["findings"] = respond_args[respond_args.index("--findings") + 1].split(",")
+    return decision
+
+
+def _stops_key(stopped):
+    return tuple(str(s.get("id")) for s in stopped)
+
+
+class GateStream:
+    """The release gate's run, streamed to Now and History while the gate
+    drives it.
+
+    `call(*argv)` runs each `axi run` and `axi respond` as a process in the
+    project and, while it goes, follows the run's ladder through the shared
+    stream (`stream_axi_ladder`): each distinct ladder is posted as an
+    in-flight gate for the release, a parked one with its findings, under the
+    run identity (`DrivenRunIdentity`), which is heartbeated on every poll.
+    `post` puts a parked answer up, `seal` the run's end, `decided` records an
+    answer the gate gave as a gate decision under the caller, and `close`
+    removes the run identity. A post the board refuses or never answers
+    leaves the gate's outcome alone.
+
+    History's `release-gate` record (`file(snapshot, stopped, fixes, own)`)
+    is filed at every answer (`answered`) and at each ladder change the
+    stream reads in between (`streamed`); a ladder already filed, or the one
+    the run was in when the gate started (`saw`), is never filed again, and
+    an answer the stream has just filed as it is is not filed twice."""
+
+    def __init__(self, no_mistakes_path, project_dir, agent_id, label, intent,
+                 ops, trap, file):
+        self.nm = no_mistakes_path
+        self.project_dir = project_dir
+        self.agent_id = agent_id
+        self.label = label
+        self.intent = next(iter(intent.splitlines()), RELEASE_GATE_VERB)
+        self.ops = ops
+        self.context = _core.fleet_context() or None
+        self.run = _core.DrivenRunIdentity(RELEASE_GATE_VERB, agent_id, project_dir,
+                                           ops, trap)
+        self._file = file
+        self._filed = set()
+        self._streamed = None
+
+    def call(self, *argv, observe=None):
+        """Run `no-mistakes <argv>` in the project, streaming the run's
+        ladder while it goes; `observe(decoded)` sees every snapshot read.
+        Answers as `_gate_call`."""
+        with tempfile.TemporaryFile(mode="w+") as out, \
+                tempfile.TemporaryFile(mode="w+") as err:
+            proc = subprocess.Popen([self.nm, *argv], cwd=self.project_dir,
+                                    stdout=out, stderr=err,
+                                    stdin=subprocess.DEVNULL)
+            _core.stream_axi_ladder(
+                proc, self.nm, self.intent, self.project_dir, self.agent_id,
+                self.context, self.ops, self.label, heartbeat=self.run.heartbeat,
+                poster_for=self.run.poster_for, observe=observe,
+                cwd=self.project_dir, extend=_with_findings)
+            code = proc.wait()
+            out.seek(0)
+            err.seek(0)
+            return _gate_reply(code, out.read(), err.read())
+
+    def _post(self, decoded, gate):
+        self.ops.post_gate(self.project_dir, self.run.poster_for(decoded), gate,
+                           self.context, self.label)
+
+    def post(self, decoded):
+        """Post a parked answer in flight, with its findings."""
+        if _core.axi_snapshot_in_flight(decoded):
+            gate, _ = _core.gate_from_axi(decoded, self.intent, final=False)
+            self._post(decoded, _with_findings(gate, decoded))
+
+    def seal(self, decoded):
+        """Post the run's end as its seal, when it names an outcome."""
+        gate, _ = _core.gate_from_axi(decoded, self.intent, final=True)
+        if gate.get("outcome"):
+            self._post(decoded, gate)
+
+    def decided(self, decision, run_id, accepted):
+        """Record an answer the gate gave the run `run_id` once no-mistakes
+        `accepted` it; a refused one is not recorded."""
+        if not accepted or run_id is None:
+            return
+        resp = _core.post_gate_decision(self.ops.project_key(self.project_dir),
+                                        self.agent_id, dict(decision, runId=run_id),
+                                        self.ops.post, self.context)
+        if not resp.get("ok"):
+            print(f"{RELEASE_GATE_VERB}: decision NOT recorded for run={run_id}: "
+                  f"{resp.get('error') or 'the board did not accept it'}",
+                  file=sys.stderr)
+
+    def saw(self, status):
+        """The ladder the run is in as the gate starts, never filed again."""
+        if _run_known(status):
+            self._filed.add(_core.axi_ladder_identity(status))
+
+    def answered(self, reply, stopped):
+        ladder = _core.axi_ladder_identity(reply)
+        streamed, self._streamed = self._streamed, None
+        self._filed.add(ladder)
+        if (ladder, _stops_key(stopped)) != streamed:
+            self._file(reply, stopped, [], [])
+
+    def streamed(self, decoded, stopped):
+        if not _core.axi_snapshot_in_flight(decoded):
+            return
+        ladder = _core.axi_ladder_identity(decoded)
+        if ladder in self._filed:
+            return
+        self._filed.add(ladder)
+        self._streamed = (ladder, _stops_key(stopped))
+        self._file(decoded, stopped, [], [])
+
+    def close(self):
+        self.run.close()
+
+
+def _respond_accepted(reply, error, status, run_id, step):
+    """Whether no-mistakes took the gate's answer at `step` of `run_id`: its
+    reply names the run, or, when the reply refused, the `axi status` read
+    after it shows the step moved past awaiting approval."""
+    if error is None:
+        return _core.axi_run_id(reply) is not None
+    moved = _core.axi_step_status(status, run_id, step)
+    return moved is not None and moved != _core.AXI_AWAITING_APPROVAL
+
+
+def drive_streamed(no_mistakes_path, project_dir, base, intent, recorded, *,
+                   agent_id, label, ops, file):
+    """`drive_gate` with the run streamed to the board (`GateStream`): its
+    run identity opened at the first snapshot and removed on every exit, an
+    interrupt (SIGINT/SIGTERM, raised as `RunAbandoned`) included, and the
+    run's end sealed unless it is left going."""
+    with _core.abandon_trap(agent_id) as trap:
+        stream = GateStream(no_mistakes_path, project_dir, agent_id, label, intent,
+                            ops, trap, file)
+        try:
+            answer, stopped, error, running = drive_gate(
+                no_mistakes_path, project_dir, base, intent, recorded,
+                on_answer=stream.answered, stream=stream)
+            if not running:
+                stream.seal(answer)
+            return answer, stopped, error, running
+        finally:
+            stream.close()
+
+
+def drive_gate(no_mistakes_path, project_dir, base, intent, recorded, on_answer=None,
+               stream=None):
     """Drive the gate's run until it ends or its wait budget is spent, never
     aborting it.
 
@@ -1040,22 +1225,52 @@ def drive_gate(no_mistakes_path, project_dir, base, intent, recorded, on_answer=
     left = int(_core.resolve_limit(RELEASE_GATE_WAIT_LIMIT))
     wait, took = _wait_for(left), 0
 
+    so_far = {"stopped": [], "seen": set()}
+
+    def preview(decoded):
+        # The stopping records a snapshot read mid-call would add, so the
+        # History record filed for it is the one its answer would file.
+        if stream is None:
+            return
+        gate = decoded.get("gate")
+        more = (stopping_findings(gate.get("step"), _gate_findings(gate),
+                                  set(so_far["seen"]))
+                if isinstance(gate, dict) else [])
+        stream.streamed(decoded, [*so_far["stopped"], *more])
+
     def waiting_call(*argv):
         nonlocal took
         started = time.monotonic()
-        reply = _gate_call(no_mistakes_path, project_dir, *argv, *_wait_args(wait))
+        reply = (_gate_call(no_mistakes_path, project_dir, *argv, *_wait_args(wait))
+                 if stream is None else
+                 stream.call(*argv, *_wait_args(wait), observe=preview))
         took = round((time.monotonic() - started) * 1000)
         return reply
 
-    code, answer, said, stopped = _start_or_reattach(no_mistakes_path, project_dir, base,
-                                                     intent, waiting_call, recorded)
-    seen = {s["id"] for s in stopped}
+    def recorded_here(run_id):
+        so_far["stopped"] = recorded(run_id)
+        so_far["seen"] = {s["id"] for s in so_far["stopped"]}
+        return so_far["stopped"]
+
+    code, answer, said, stopped = _start_or_reattach(
+        no_mistakes_path, project_dir, base, intent, waiting_call, recorded_here,
+        on_status=None if stream is None else stream.saw)
+    seen = so_far["seen"] = {s["id"] for s in stopped}
+    so_far["stopped"] = stopped
     if code is None:
         return answer, stopped, said, False
+    asked = None
     for _round in range(RELEASE_GATE_MAX_ROUNDS):
         error = _answer_error(answer, code, said)
+        status = {}
         if error is not None:
             _code, status, _said = _gate_call(no_mistakes_path, project_dir, "axi", "status")
+        if asked is not None and stream is not None:
+            decision, run_id = asked
+            stream.decided(decision, run_id, _respond_accepted(
+                answer, error, status, run_id, decision.get("step")))
+            asked = None
+        if error is not None:
             if _run_active(status):
                 left -= max(took, wait * 1000)
                 if on_answer is not None:
@@ -1081,10 +1296,15 @@ def drive_gate(no_mistakes_path, project_dir, base, intent, recorded, on_answer=
                 return (answer, stopped,
                         f"no-mistakes gave neither a gate nor an outcome: {said}", False)
             return answer, stopped, None, False
+        if stream is not None:
+            stream.post(answer)
         wait = _wait_for(left)
         if wait <= 0:
             return answer, stopped, _BUDGET_SPENT, True
-        code, answer, said = waiting_call("axi", "respond", *gate_answer(findings))
+        respond = gate_answer(findings)
+        if stream is not None:
+            asked = (gate_decision(respond, gate.get("step")), _core.axi_run_id(answer))
+        code, answer, said = waiting_call("axi", "respond", *respond)
     return answer, stopped, (f"the run was still parking at a gate after "
                              f"{RELEASE_GATE_MAX_ROUNDS} answers; it is left "
                              f"active, never aborted"), False
@@ -1594,13 +1814,20 @@ def cmd_release_gate(args, project_dir, ops, *, client_main=None):
         return recorded_stops(milestones, run_id)
 
     try:
-        answer, stopped, error, running = drive_gate(
+        answer, stopped, error, running = drive_streamed(
             no_mistakes_path, project_dir, base, intent, recorded,
-            on_answer=lambda reply, so_far: file(reply, so_far, [], []))
+            agent_id=agent_id, label=label, ops=ops, file=file)
     except GateRecordsUnread as unread:
         return refuse(gate_records_unread(ops, label, unread.resp)
                       + "; the branch's active run is left going, not reattached",
                       [f"{RELEASE_GATE_VERB} --release {label} --agent <agentId>"])
+    except _core.RunAbandoned as abandoned:
+        signame = signal.Signals(abandoned.signum).name
+        refuse(f"{signame} interrupted the gate; its run identity was removed, "
+               f"and the run is left going, never aborted",
+               [f"{RELEASE_GATE_VERB} --release {label} --agent <agentId> "
+                f"— reattaches the run"])
+        return 128 + abandoned.signum
     fixes, home_error = ([], None) if running else bring_fixes_home(
         no_mistakes_path, project_dir, since)
     fields = {"release": label, "branch": branch, "base": base, "baseTag": tag,

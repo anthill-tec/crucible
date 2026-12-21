@@ -8047,12 +8047,13 @@ def axi_ladder_identity(decoded):
             isinstance(decoded, dict) and "outcome" in decoded)
 
 
-def poll_axi_snapshot(no_mistakes_path):
+def poll_axi_snapshot(no_mistakes_path, cwd=None):
     """One `axi status` poll, decoded — or None when the tool answered with
     nothing usable. An unparseable or empty snapshot is a normal state of a run
-    still being written, so it is a SKIPPED tick and never an error."""
+    still being written, so it is a SKIPPED tick and never an error. `cwd`,
+    when given, is the repository the tool is asked in."""
     status = subprocess.run([no_mistakes_path, "axi", "status"],
-                            capture_output=True, text=True)
+                            capture_output=True, text=True, cwd=cwd)
     snap = (status.stdout or "").strip()
     decoded = _decode_axi_snapshot(snap) if snap else None
     return decoded if isinstance(decoded, dict) else None
@@ -8060,7 +8061,7 @@ def poll_axi_snapshot(no_mistakes_path):
 
 def stream_axi_ladder(proc, no_mistakes_path, intent, project_dir, agent_id,
                       context, ops, release=None, heartbeat=None,
-                      poster_for=None, observe=None):
+                      poster_for=None, observe=None, cwd=None, extend=None):
     """§S8/CR-CRU-117 §S2 — poll `axi status` while `proc` is alive and POST one
     INTERIM gate per DISTINCT ladder. Returns True when at least one interim
     gate reached the board: the fact the envelope states and the sealing
@@ -8084,7 +8085,10 @@ def stream_axi_ladder(proc, no_mistakes_path, intent, project_dir, agent_id,
     `agent_id` (`DrivenRunIdentity.poster_for`, which opens the run identity
     at the run's first snapshot). `observe(decoded)`, when given, is handed
     every snapshot a poll decoded, so a verb that judges the run after it
-    exits can read the last one (`LastStreamedSnapshot`)."""
+    exits can read the last one (`LastStreamedSnapshot`). `cwd`, when given,
+    is the repository each poll asks in, and `extend(gate, decoded)`, when
+    given, answers the gate to post for a snapshot in place of the one built
+    from its ladder (`release-gate` adds a parked gate's findings)."""
     last_poll = None
     last_ladder = None
     posted_interim = False
@@ -8095,13 +8099,16 @@ def stream_axi_ladder(proc, no_mistakes_path, intent, project_dir, agent_id,
             last_poll = now
             if heartbeat is not None:
                 heartbeat(GATE_RUN_DRIVING_MESSAGE)
-            decoded = poll_axi_snapshot(no_mistakes_path)
+            decoded = (poll_axi_snapshot(no_mistakes_path) if cwd is None
+                       else poll_axi_snapshot(no_mistakes_path, cwd))
             if decoded is not None and observe is not None:
                 observe(decoded)
             if decoded is not None and axi_snapshot_in_flight(decoded):
                 ladder = axi_ladder_identity(decoded)
                 if ladder != last_ladder:
                     gate, _ = gate_from_axi(decoded, intent, final=False)
+                    if extend is not None:
+                        gate = extend(gate, decoded)
                     poster = (poster_for(decoded) if poster_for is not None
                               else agent_id)
                     ops.post_gate(project_dir, poster, gate, context or None,
