@@ -579,16 +579,59 @@ not carry the newest release tag, and when either of those is missing.
 
 The gate runs `no-mistakes axi run --base-branch <base> --skip push,pr,ci
 --intent-file <file> --wait <w>s`, never with `--yes`, and drives the run until
-it ends. It never aborts the run:
+it ends or needs the user. It never aborts the run.
 
-- At a parked gate with a finding on documentation (`*.md`, `docs/**` or
-  `CHANGELOG*`), it has no-mistakes fix those findings and ignores the rest.
-- At a gate with only other findings left, it approves.
-- Every finding on any other file, or on no file, is a stopping finding,
-  recorded once with the step that reported it.
+**Where the running gate shows.** While `release-gate` drives the run, or the
+run is parked for the user, the Workflow tab's Now shows the gate for the
+release: the run id, branch, head, the step ladder as it changes, and each
+answer given. It clears when the run ends. History shows the gate's record.
 
-**Waiting out a long step.** Every `axi run` and `axi respond` waits `<w>`
-seconds: 1800, or less when less budget is left. The budget is the client limit
+**What the gate answers itself.** At a parked gate holding only findings on
+documentation (`*.md`, `docs/**` or `CHANGELOG*`), it has no-mistakes fix them.
+It fixes again only when the last fix changed something.
+
+**What it hands to the user.** The whole gate is handed over, with no fix sent,
+when any finding at it is:
+
+- marked `ask-user`, on a documentation file too;
+- on any other file, or on no file;
+- a review question (`question-<id>`);
+- a documentation finding whose last fix changed nothing, or whose rounds after
+  a fix cannot be read (`no-mistakes axi rounds`).
+
+The gate then answers outcome `awaiting` (`ok: false`, exit 1). `findings` lists
+every finding at the gate, `{id, severity, file, action, description}`, and
+`help` gives the commands that answer them. The run stays parked, the record is
+filed `running`, and nothing is brought home. Running `release-gate` again on the
+parked run hands it over again and answers nothing.
+
+**Answering.** Put the findings to the user in the harness, then give their
+answer back through the client:
+
+```bash
+release-gate --release X.Y.Z --respond approve --agent <id>
+release-gate --release X.Y.Z --respond skip --agent <id>
+release-gate --release X.Y.Z --respond fix --findings <ids> --ignore <ids> --instructions "<text>" --agent <id>
+release-gate --release X.Y.Z --answer <question-id> --text "<answer>" --agent <id>
+```
+
+- Each sends that one answer and drives the run on under the same rules, to the
+  next handover or the end. It is recorded as a gate decision, as the gate's own
+  fixes are.
+- `--respond fix` names every finding at the gate in `--findings` or `--ignore`.
+- An open review question takes only `--answer`. With another question still
+  open, the gate answers `awaiting` again.
+- Neither starts a run: with no parked run they are refused. An answer
+  no-mistakes refuses leaves the run parked, and the envelope carries
+  no-mistakes' own error.
+
+**What settles a finding.** A finding the user approves or skips does not stop
+the release. A run that ends `passed-with-override` passes when the user
+approved a finding in it: in this call, or in an earlier one, as the run's own
+rounds show. Any other override is refused.
+
+**Waiting out a long step.** Every `axi run`, `axi respond` and `axi answer`
+waits `<w>` seconds: 1800, or less when less budget is left. The budget is the client limit
 `release_gate_wait_ms` (two hours; a project sets `value` under
 `[limits.release_gate_wait_ms]` in its `crucible.toml`). When a call ends
 without an answer and `axi status` shows the run still going, the gate spends
@@ -623,16 +666,19 @@ suites. Each stage that ran is listed in `steps` after no-mistakes' steps, as
 - `run` and `outcome`: the run's id and the outcome no-mistakes reported.
 - `steps`: each pipeline step with its status.
 - `fixes`: each commit the run brought onto the branch, `{sha, subject}`.
-- `stopped`: each stopping finding, `{id, step, severity, file, description}`.
+- `findings`: at outcome `awaiting`, every finding at the parked gate.
+- `stopped`: each finding filed for the run that nobody answered,
+  `{id, step, severity, file, description}`.
 
-`ok: true` and exit 0 only when `stopped` is empty, the outcome is `passed`, and
-both `release-checks` and `verification` passed. Otherwise `ok: false` and exit 1,
+`ok: true` and exit 0 only when `stopped` is empty, the outcome is `passed` (or
+`passed-with-override` by the user's approval), and both `release-checks` and `verification` passed. Otherwise `ok: false` and exit 1,
 with an `error` naming the stopping findings, the outcome, or the stage that
 stopped, and a `help`.
 
 **The record on the board.** The gate files its record as it goes: a
-`release-gate` milestone under the release, after each no-mistakes answer,
-after `release-checks`, as `verification` starts, and at the end. A filing the
+`release-gate` milestone under the release, at each change of the step ladder,
+after each no-mistakes answer, after `release-checks`, as `verification`
+starts, and at the end. A filing the
 board refuses or cannot be reached for is a warning in `warnings` only; the
 gate goes on and its outcome is unchanged.
 
@@ -641,7 +687,7 @@ rule on becomes a release-fix CR on the release branch. Once it lands, run
 `release-gate` again. A second run resumes:
 
 - a run still active on the branch is reattached (`axi run` with no intent)
-  and driven to its end;
+  and driven on;
 - a finished run whose fix commits are still in the gate is recovered first,
   and the new run starts from the branch with those commits on it.
 
