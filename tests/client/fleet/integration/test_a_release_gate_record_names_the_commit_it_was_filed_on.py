@@ -29,8 +29,11 @@ from tests.client.a_release_gate_files_its_record_helpers import (
     STOPPED,
     RecordFilingCase,
     filing_board,
+    holding_records,
+    record_stopping_on,
+    stopped_run,
 )
-from tests.client.a_release_gate_reviews_the_release_helpers import answer
+from tests.client.a_release_gate_reviews_the_release_helpers import stopping
 
 CODE_FINDING = ("nameerror-nam", "error", "greet.py", "auto-fix",
                 "greet.py renames `greet` to `hello`, but the body still calls `greet(name)`.")
@@ -63,14 +66,10 @@ class ASnapshotNamesTheCommitItWasFiledOnTest(RecordFilingCase):
     def test_a_gate_that_brought_fixes_home_names_the_fix_commit_on_its_last_snapshot(self):
         for client in self.clients:
             with self.subTest(client=client):
-                board = self.head_board()
-                code, axi, err = self.drive_against(client, board, [
-                    answer(self.parked("review", "awaiting_approval",
-                                       [CODE_FINDING, DOC_FINDING])),
-                    answer(self.parked("review", "fix_review", [CODE_FINDING])),
-                    answer(self.ended("passed-with-override", preserved=True), ended=True,
-                           preserves=True),
-                ])
+                board = holding_records(
+                    self.head_board(), [record_stopping_on(stopping("review", CODE_FINDING))])
+                code, axi, err = self.drive_against(client, board,
+                                                    **stopped_run(self, DOC_FINDING))
                 snapshots = self.snapshots()
                 where = (f"[{client}] code={code} axi={axi!r} stderr={err!r} "
                          f"snapshots={snapshots!r} heads={board.heads!r}")

@@ -33,8 +33,11 @@ from tests.client.a_release_gate_files_its_record_helpers import (
     RecordFilingCase,
     filing_board,
     gate_outcome,
+    holding_records,
+    record_stopping_on,
+    stopped_run,
 )
-from tests.client.a_release_gate_reviews_the_release_helpers import answer
+from tests.client.a_release_gate_reviews_the_release_helpers import stopping
 
 CODE_FINDING = ("nameerror-nam", "error", "greet.py", "auto-fix",
                 "greet.py renames `greet` to `hello`, but the body still calls `greet(name)`.")
@@ -94,16 +97,12 @@ class APassingGateStandsWhenItsFilingFailsTest(AFailedFilingCase):
 
 
 class AStoppedGateStandsWhenItsFilingFailsTest(AFailedFilingCase):
-    """The run fixes a doc finding and is stopped by a code finding at
-    review, its fix brought home."""
+    """The run fixes a doc finding, its fix brought home, and is stopped by a
+    code finding filed for it that nobody has answered."""
 
     def drive_gate(self, client, board):
-        return self.drive_against(client, board, [
-            answer(self.parked("review", "awaiting_approval", [CODE_FINDING, DOC_FINDING])),
-            answer(self.parked("review", "fix_review", [CODE_FINDING])),
-            answer(self.ended("passed-with-override", preserved=True), ended=True,
-                   preserves=True),
-        ])
+        holding_records(board, [record_stopping_on(stopping("review", CODE_FINDING))])
+        return self.drive_against(client, board, **stopped_run(self, DOC_FINDING))
 
     def test_a_stopped_gate_stops_the_same_whatever_the_board_does_with_its_record(self):
         self.assert_unchanged_by_each_failed_filing(False)

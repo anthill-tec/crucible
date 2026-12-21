@@ -5,8 +5,8 @@ on, on every client.
     release-gate --release X.Y.Z --agent <id>
     release-gate --release X.Y.Z --status
 
-The gate stops on a review finding after a doc fix it brought home: the
-status answers the run the gate just filed, `stopped` at `review`, its
+The gate stops on a review finding filed for the run that nobody has
+answered, after a doc fix it brought home: the status answers the run the gate just filed, `stopped` at `review`, its
 `head` the fix commit (the project's HEAD after the fixes came home), and
 its `filedAt` the stored timestamp of that run's last snapshot.
 
@@ -37,12 +37,15 @@ from tests.client.a_release_gate_files_its_record_helpers import (
     RELEASE_GATE_TYPE,
     STOPPED,
     RecordFilingCase,
+    record_stopping_on,
+    stopped_run,
 )
 from tests.client.a_release_gate_reviews_the_release_helpers import (
     _REAL_URLOPEN,
     AGENT,
+    MILESTONES_PATH,
     RELEASE,
-    answer,
+    stopping,
 )
 from tests.client.client_fleet_envelope_census_helpers import declare_and_require_board
 from tests.client.live_run_harness import ENV_KEYS_TO_SCRUB
@@ -123,14 +126,14 @@ class TheStatusReadsARealGateRunBackTest(RecordFilingCase):
                 registered = board.http("/api/v2/agents/register", {
                     "projectKey": board.key, "agentId": AGENT, "role": "ORCHESTRATOR"})
                 self.assertTrue(registered.get("ok"), f"registration failed: {registered!r}")
+                earlier = board.http(MILESTONES_PATH, {
+                    "projectKey": board.key, "agentId": AGENT, "type": RELEASE_GATE_TYPE,
+                    "label": RELEASE,
+                    "releaseGate": record_stopping_on(stopping("review", CODE_FINDING))})
+                self.assertIs(earlier.get("ok"), True, f"the earlier record failed: {earlier!r}")
                 seen = {m.get("id") for m in self.stored_records()}
-                gate_code, gate_axi, gate_err = self.drive_against(client, _REAL_URLOPEN, [
-                    answer(self.parked("review", "awaiting_approval",
-                                       [CODE_FINDING, DOC_FINDING])),
-                    answer(self.parked("review", "fix_review", [CODE_FINDING])),
-                    answer(self.ended("passed-with-override", preserved=True), ended=True,
-                           preserves=True),
-                ])
+                gate_code, gate_axi, gate_err = self.drive_against(
+                    client, _REAL_URLOPEN, **stopped_run(self, DOC_FINDING))
                 filed = [m for m in self.stored_records() if m.get("id") not in seen]
                 where = (f"[{client}] gate: code={gate_code} axi={gate_axi!r} "
                          f"stderr={gate_err!r} filed={filed!r}")

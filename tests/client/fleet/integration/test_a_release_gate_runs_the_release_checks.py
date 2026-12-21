@@ -186,7 +186,7 @@ class NoMistakesStoppingRunsNeitherStageTest(ReleaseStagesCase):
                 self.assertEqual(self.run_starts(), [], f"{where} events={self.events()!r}")
                 self.assertEqual(self.gate_milestones(), [], f"{where} events={self.events()!r}")
 
-    def test_a_stopping_finding_runs_neither_the_check_nor_the_verification(self):
+    def test_a_finding_handed_to_the_user_runs_neither_the_check_nor_the_verification(self):
         self.assert_neither_stage_ran([
             answer(self.parked("review", "awaiting_approval", [CODE_FINDING])),
             answer(self.ended("passed"), ended=True),

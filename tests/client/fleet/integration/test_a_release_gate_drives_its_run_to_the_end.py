@@ -2,15 +2,12 @@
 
     release-gate --release X.Y.Z --agent <id>
 
-At every parked gate:
-
-- when any finding is on a documentation file (`*.md`, `docs/**` or
-  `CHANGELOG*`), the gate answers `respond --action fix --findings <doc ids>
-  --ignore <other ids>`;
-- when only non-doc findings remain, it answers `respond --action approve`;
-- a finding on any other file, or on none, is non-doc, and is recorded once
-  as a stopping finding `{id, step, severity, file, description}`;
-- it drives until the run ends, and never aborts.
+- A parked gate holding only documentation findings (`*.md`, `docs/**` or
+  `CHANGELOG*`) is answered `respond --action fix --findings <ids>`; any other
+  finding hands the gate over to the user, unanswered.
+- It drives until the run ends or is handed over, and never aborts.
+- A finding filed in `stopped` for the run by an earlier gate, which nobody
+  has answered, stops the release.
 
 The envelope fills `run`, `outcome` and `steps` from the run, and holds
 `fixes` and `stopped`. When `stopped` is empty and the outcome is `passed`,
@@ -20,9 +17,8 @@ otherwise it stops, `ok: false`, exit 1, with a
 CR on the release branch, and that `release-gate` is re-run once it lands.
 
 INTEGRATION: the project is a scratch git-flow repository built by a real
-local `git`; the `no-mistakes` on PATH is a recording double that plays the
-sequence the drive probe measured on no-mistakes v1.106.1 (the real one is
-never run); the board is the scripted fake of `urllib.request.urlopen`. Each
+local `git`; the `no-mistakes` on PATH is a recording double that plays runs
+in the shapes no-mistakes v1.106.1 gave (the real one is never run); the board is the scripted fake of `urllib.request.urlopen`. Each
 client is driven in process through its real `main()`.
 
 Invocation:
@@ -35,6 +31,10 @@ import json
 import unittest
 from unittest import mock
 
+from tests.client.a_release_gate_files_its_record_helpers import (
+    holding_records,
+    record_stopping_on,
+)
 from tests.client.a_release_gate_reviews_the_release_helpers import (
     ALL_COMPLETED,
     FULL_WAIT_SECONDS,
@@ -45,6 +45,7 @@ from tests.client.a_release_gate_reviews_the_release_helpers import (
     ScriptedClock,
     ScriptedGateCase,
     answer,
+    board_answers,
     declare_release_gate_wait,
     elapsed,
     elapsed_text,
@@ -57,6 +58,9 @@ from tests.client.a_release_gate_reviews_the_release_helpers import (
     stopping,
     wait_flag,
 )
+from tests.client.a_release_start_is_recorded_through_the_client_helpers import (
+    ScriptedBoard,
+)
 
 #: The drive probe's review gate: a code finding and a doc finding.
 CODE_FINDING = ("nameerror-nam", "error", "greet.py", "auto-fix",
@@ -65,6 +69,9 @@ CODE_FINDING = ("nameerror-nam", "error", "greet.py", "auto-fix",
 DOC_FINDING = ("readme-stale-greet", "error", "README.md", "auto-fix",
                "README.md line 3 still says \"Call `greet(name)` to get a greeting.\" "
                "The function is now `hello`, so the docs are out of step.")
+#: A documentation finding of a later step.
+USAGE_FINDING = ("doc-usage", "warning", "docs/usage.txt", "auto-fix",
+                 "docs/usage.txt names `greet`.")
 #: The drive probe's test gate: findings on code, and one on no file.
 TEST_CODE_FINDING = ("hello-nameerror", "error", "greet.py", "ask-user",
                      "test_hello fails: hello(\"x\") raises NameError, name 'greet' is not defined.")
@@ -80,46 +87,29 @@ def action_of(call):
     return flag_values(call["argv"], "--action")
 
 
-class TheProbedSequenceTest(ScriptedGateCase):
-    """The measured sequence: a review gate with one doc and one code finding;
-    a fix round that re-reports the code finding; a test gate with code
-    findings and one on no file; the run ends `passed-with-override`."""
+class StoppedByAnEarlierGateCase(ScriptedGateCase):
+    """The branch's run is still going, and an earlier gate filed findings
+    for it in `stopped` that nobody has answered. The gate reattaches it."""
+
+    def drive_with_filed_stops(self, client, stops, outcome):
+        self.reset_project()
+        self.script_run([answer(self.ended(outcome, preserved=True), ended=True,
+                                preserves=True)],
+                        status=self.running_status(), active=True)
+        return self.drive(client, holding_records(ScriptedBoard(board_answers()),
+                                                  [record_stopping_on(*stops)]))
+
+
+class ARunOfDocumentationFindingsTest(StoppedByAnEarlierGateCase):
+    """A review gate and a document gate, each with one documentation
+    finding; the run ends `passed-with-override`."""
 
     def script(self):
         return [
-            answer(self.parked("review", "awaiting_approval", [CODE_FINDING, DOC_FINDING])),
-            answer(self.parked("review", "fix_review", [CODE_FINDING])),
-            answer(self.parked("test", "fix_review", [TEST_CODE_FINDING, TEST_NO_FILE_FINDING])),
+            answer(self.parked("review", "awaiting_approval", [DOC_FINDING])),
+            answer(self.parked("document", "awaiting_approval", [USAGE_FINDING])),
             answer(self.ended(OVERRIDE, preserved=True), ended=True, preserves=True),
         ]
-
-    def test_a_gate_with_a_doc_finding_fixes_the_doc_finding_and_ignores_the_others(self):
-        for client in self.clients:
-            with self.subTest(client=client):
-                code, axi, err = self.drive_scripted(client, self.script())
-                responds = self.respond_calls()
-                self.assertTrue(responds, f"[{client}] no respond; calls={self.calls()!r} "
-                                          f"code={code} axi={axi!r} stderr={err!r}")
-                first = responds[0]["argv"]
-                self.assertEqual(action_of(responds[0]), ["fix"], f"[{client}] argv={first!r}")
-                self.assertEqual(listed_ids(first, "--findings"), {"readme-stale-greet"},
-                                 f"[{client}] argv={first!r}")
-                self.assertEqual(listed_ids(first, "--ignore"), {"nameerror-nam"},
-                                 f"[{client}] argv={first!r}")
-
-    def test_a_gate_with_only_non_doc_findings_left_is_approved(self):
-        for client in self.clients:
-            with self.subTest(client=client):
-                code, axi, err = self.drive_scripted(client, self.script())
-                responds = self.respond_calls()
-                self.assertEqual(len(responds), 3,
-                                 f"[{client}] one answer per gate; calls={self.calls()!r} "
-                                 f"code={code} axi={axi!r} stderr={err!r}")
-                for later in responds[1:]:
-                    self.assertEqual(action_of(later), ["approve"],
-                                     f"[{client}] {later['argv']!r}")
-                    self.assertEqual(flag_values(later["argv"], "--findings"), [],
-                                     f"[{client}] {later['argv']!r}")
 
     def test_the_gate_drives_until_the_run_ends_and_never_aborts(self):
         for client in self.clients:
@@ -127,23 +117,13 @@ class TheProbedSequenceTest(ScriptedGateCase):
                 code, axi, err = self.drive_scripted(client, self.script())
                 calls = self.calls()
                 drives = [i for i, c in enumerate(calls) if is_run(c) or is_respond(c)]
-                self.assertEqual(len(drives), 4,
-                                 f"[{client}] one run and three answers; calls={calls!r} "
+                self.assertEqual(len(drives), 3,
+                                 f"[{client}] one run and two answers; calls={calls!r} "
                                  f"code={code} axi={axi!r} stderr={err!r}")
                 self.assertFalse([c for c in calls[drives[-1] + 1:] if is_respond(c)],
                                  f"[{client}] nothing answered after the run ended; "
                                  f"calls={calls!r}")
                 self.assert_never_aborted(client)
-
-    def test_each_non_doc_finding_is_recorded_once_with_its_step(self):
-        for client in self.clients:
-            with self.subTest(client=client):
-                _code, axi, _err = self.drive_scripted(client, self.script())
-                self.assert_stopped(client, axi, [
-                    stopping("review", CODE_FINDING),
-                    stopping("test", TEST_CODE_FINDING),
-                    stopping("test", TEST_NO_FILE_FINDING),
-                ])
 
     def test_a_doc_finding_never_stops_the_gate(self):
         for client in self.clients:
@@ -152,6 +132,7 @@ class TheProbedSequenceTest(ScriptedGateCase):
                 ids = [entry.get("id") for entry in self.envelope_list(client, axi, "stopped")
                        if isinstance(entry, dict)]
                 self.assertNotIn("readme-stale-greet", ids, f"[{client}] {axi!r}")
+                self.assertNotIn("doc-usage", ids, f"[{client}] {axi!r}")
 
     def test_the_envelope_carries_the_runs_id_outcome_and_steps(self):
         for client in self.clients:
@@ -166,14 +147,15 @@ class TheProbedSequenceTest(ScriptedGateCase):
                                  f"[{client}] {axi!r}")
 
     def test_a_stopped_gate_is_refused_naming_its_findings_with_the_release_fix_help(self):
+        stops = [stopping("review", CODE_FINDING), stopping("test", TEST_CODE_FINDING),
+                 stopping("test", TEST_NO_FILE_FINDING)]
         for client in self.clients:
             with self.subTest(client=client):
-                code, axi, err = self.drive_scripted(client, self.script())
+                code, axi, err = self.drive_with_filed_stops(client, stops, OVERRIDE)
                 self.assertEqual(axi.get("verb"), VERB, f"[{client}] {axi!r}")
                 self.assertIs(axi.get("ok"), False, f"[{client}] {axi!r}")
                 self.assertEqual(code, 1, f"[{client}] axi={axi!r} stderr={err!r}")
-                self.assertEqual(len(self.envelope_list(client, axi, "stopped")), 3,
-                                 f"[{client}] {axi!r}")
+                self.assert_stopped(client, axi, stops)
                 help_text = " ".join(str(line) for line in axi.get("help") or [])
                 self.assertIn(HELP_FIX_CR, help_text, f"[{client}] {axi!r}")
                 self.assertIn(VERB, help_text, f"[{client}] {axi!r}")
@@ -192,40 +174,40 @@ class WhatCountsAsDocumentationTest(ScriptedGateCase):
     )
     NON_DOCS = (
         ("code-greet", "error", "greet.py", "auto-fix", "greet.py calls a name it removed."),
-        ("code-readme-txt", "warning", "README.txt", "ask-user", "README.txt names `greet`."),
-        ("code-docs-module", "warning", "docs.py", "ask-user", "docs.py prints `greet` in its help."),
+        ("code-readme-txt", "warning", "README.txt", "auto-fix", "README.txt names `greet`."),
+        ("code-docs-module", "warning", "docs.py", "auto-fix", "docs.py prints `greet` in its help."),
         ("code-no-file", "error", "", "auto-fix", "The build fails, with no file named."),
     )
 
-    def script(self):
-        return [
-            answer(self.parked("review", "awaiting_approval", [*self.DOCS, *self.NON_DOCS])),
-            answer(self.parked("review", "fix_review", list(self.NON_DOCS))),
-            answer(self.ended(OVERRIDE, preserved=True), ended=True, preserves=True),
-        ]
-
-    def test_documentation_is_fixed_and_everything_else_is_ignored(self):
+    def test_documentation_is_fixed(self):
         for client in self.clients:
             with self.subTest(client=client):
-                code, axi, err = self.drive_scripted(client, self.script())
+                code, axi, err = self.drive_scripted(client, [
+                    answer(self.parked("review", "awaiting_approval", list(self.DOCS))),
+                    answer(self.ended("passed", preserved=True), ended=True, preserves=True),
+                ])
                 responds = self.respond_calls()
-                self.assertTrue(responds, f"[{client}] calls={self.calls()!r} "
-                                          f"code={code} axi={axi!r} stderr={err!r}")
+                self.assertEqual(len(responds), 1, f"[{client}] calls={self.calls()!r} "
+                                                   f"code={code} axi={axi!r} stderr={err!r}")
                 first = responds[0]["argv"]
                 self.assertEqual(action_of(responds[0]), ["fix"], f"[{client}] {first!r}")
                 self.assertEqual(listed_ids(first, "--findings"),
                                  {f[0] for f in self.DOCS}, f"[{client}] {first!r}")
-                self.assertEqual(listed_ids(first, "--ignore"),
-                                 {f[0] for f in self.NON_DOCS}, f"[{client}] {first!r}")
+                self.assertEqual(listed_ids(first, "--ignore"), set(), f"[{client}] {first!r}")
 
-    def test_every_non_doc_finding_and_only_those_stop_the_gate(self):
+    def test_each_finding_that_is_not_documentation_hands_the_gate_over(self):
         for client in self.clients:
-            with self.subTest(client=client):
-                _code, axi, _err = self.drive_scripted(client, self.script())
-                self.assert_stopped(client, axi,
-                                    [stopping("review", f) for f in self.NON_DOCS])
-                self.assertEqual([action_of(c) for c in self.respond_calls()],
-                                 [["fix"], ["approve"]], f"[{client}] calls={self.calls()!r}")
+            for finding in self.NON_DOCS:
+                with self.subTest(client=client, finding=finding[0]):
+                    code, axi, err = self.drive_scripted(client, [
+                        answer(self.parked("review", "awaiting_approval",
+                                           [*self.DOCS, finding])),
+                        answer(self.ended("passed"), ended=True),
+                    ])
+                    where = f"[{client}] calls={self.calls()!r} axi={axi!r} stderr={err!r}"
+                    self.assertEqual([c["argv"] for c in self.respond_calls()], [], where)
+                    self.assertEqual(axi.get("outcome"), "awaiting", where)
+                    self.assertEqual(code, 1, where)
 
 
 class OnlyDocFindingsTest(ScriptedGateCase):
@@ -270,23 +252,16 @@ class OnlyDocFindingsTest(ScriptedGateCase):
                 self.assert_never_aborted(client)
 
 
-class APassedOutcomeWithAStoppingFindingTest(ScriptedGateCase):
-    """The run ends `passed` but the gate approved past a code finding: the
-    gate is still refused, because `stopped` is not empty."""
+class APassedOutcomeWithAStoppingFindingTest(StoppedByAnEarlierGateCase):
+    """The run ends `passed`, but a code finding was filed in `stopped` for it
+    and nobody answered it: the gate is still refused."""
 
-    def script(self):
-        return [
-            answer(self.parked("review", "awaiting_approval", [CODE_FINDING])),
-            answer(self.ended("passed"), ended=True),
-        ]
-
-    def test_the_gate_approves_records_the_finding_and_is_refused(self):
+    def test_the_gate_keeps_the_finding_and_is_refused(self):
         for client in self.clients:
             with self.subTest(client=client):
-                code, axi, err = self.drive_scripted(client, self.script())
-                responds = self.respond_calls()
-                self.assertEqual([action_of(c) for c in responds], [["approve"]],
-                                 f"[{client}] calls={self.calls()!r} axi={axi!r} stderr={err!r}")
+                code, axi, err = self.drive_with_filed_stops(
+                    client, [stopping("review", CODE_FINDING)], "passed")
+                self.assertEqual(self.respond_calls(), [], f"[{client}] calls={self.calls()!r}")
                 self.assert_stopped(client, axi, [stopping("review", CODE_FINDING)])
                 self.assertEqual(axi.get("outcome"), "passed", f"[{client}] {axi!r}")
                 self.assertIs(axi.get("ok"), False, f"[{client}] {axi!r}")
@@ -321,14 +296,14 @@ def is_status(call):
 
 class EveryDriveCallWaitsTest(ScriptedGateCase):
     """With nothing declared, the gate's budget is two hours, so every `axi
-    run` and `axi respond` of the probed sequence asks no-mistakes for a
-    whole wait of 1800 seconds."""
+    run` and `axi respond` asks no-mistakes for a whole wait of 1800
+    seconds."""
 
     def test_the_run_and_every_answer_pass_a_wait_of_1800_seconds(self):
         script = [
-            answer(self.parked("review", "awaiting_approval", [CODE_FINDING, DOC_FINDING])),
-            answer(self.parked("review", "fix_review", [CODE_FINDING])),
-            answer(self.parked("test", "fix_review", [TEST_CODE_FINDING, TEST_NO_FILE_FINDING])),
+            answer(self.parked("review", "awaiting_approval", [DOC_FINDING])),
+            answer(self.parked("test", "awaiting_approval", [DOC_FINDING])),
+            answer(self.parked("document", "awaiting_approval", [USAGE_FINDING])),
             answer(self.ended(OVERRIDE, preserved=True), ended=True, preserves=True),
         ]
         for client in self.clients:
@@ -348,7 +323,7 @@ class AnElapsedWaitIsWaitedOutTest(ScriptedGateCase):
     def script(self, first=None):
         return [
             first or self.elapsed(FULL_WAIT_SECONDS),
-            answer(self.parked("review", "awaiting_approval", [CODE_FINDING, DOC_FINDING])),
+            answer(self.parked("review", "awaiting_approval", [DOC_FINDING])),
             answer(self.ended(OVERRIDE, preserved=True), ended=True, preserves=True),
         ]
 
@@ -392,15 +367,16 @@ class AnElapsedWaitIsWaitedOutTest(ScriptedGateCase):
                                  {"readme-stale-greet"}, where)
                 self.assertEqual(axi.get("run"), RUN_ID, where)
                 self.assertEqual(axi.get("outcome"), OVERRIDE, where)
-                self.assert_stopped(client, axi, [stopping("review", CODE_FINDING)])
+                self.assert_stopped(client, axi, [])
                 self.assert_never_aborted(client)
 
     def test_a_run_parked_at_a_gate_when_the_wait_ran_out_is_reattached(self):
-        parked = self.parked("review", "awaiting_approval", [CODE_FINDING, DOC_FINDING])
+        parked = self.parked("review", "awaiting_approval", [DOC_FINDING])
+        script = [self.elapsed(FULL_WAIT_SECONDS, parked),
+                  answer(self.ended(OVERRIDE, preserved=True), ended=True, preserves=True)]
         for client in self.clients:
             with self.subTest(client=client):
-                code, axi, err = self.drive_scripted(
-                    client, self.script(first=self.elapsed(FULL_WAIT_SECONDS, parked)))
+                code, axi, err = self.drive_scripted(client, script)
                 self.assert_reattached_after_reading_the_status(client, code, axi, err)
                 self.assertEqual(axi.get("outcome"), OVERRIDE,
                                  f"[{client}] calls={self.calls()!r} axi={axi!r}")
@@ -538,8 +514,8 @@ class EveryCallSpendsTheBudgetTest(ScriptedGateCase):
     def test_a_call_that_returns_at_a_gate_spends_the_time_it_took(self):
         for client in self.clients:
             with self.subTest(client=client):
-                review = self.parked("review", "awaiting_approval", [CODE_FINDING])
-                test = self.parked("test", "awaiting_approval", [TEST_CODE_FINDING])
+                review = self.parked("review", "awaiting_approval", [DOC_FINDING])
+                test = self.parked("test", "awaiting_approval", [USAGE_FINDING])
                 code, axi, err = self.drive_scripted(client, [
                     {**answer(review), "takes": 400.5},
                     {**answer(test), "takes": 199.5},
@@ -551,8 +527,7 @@ class EveryCallSpendsTheBudgetTest(ScriptedGateCase):
                 self.assertEqual(axi.get("outcome"), "running", where)
                 self.assertEqual(code, 1, where)
                 self.assertEqual([c["argv"] for c in self.calls() if is_recover(c)], [], where)
-                self.assert_stopped(client, axi, [stopping("review", CODE_FINDING),
-                                                  stopping("test", TEST_CODE_FINDING)])
+                self.assert_stopped(client, axi, [])
                 self.assert_never_aborted(client)
 
 
