@@ -62,7 +62,7 @@ describe("a CR's read gives the CRs that declare they correct it", () => {
     expect((await queueEntry(board, key, "CR-RD-U")).correctedBy).toEqual(["CR-RD-F2"]);
     expect("correctedBy" in (await queueEntry(board, key, "CR-RD-F1"))).toBe(false);
 
-    await planCr(board, key, "CR-RD-F1", { corrects: [] });
+    await planCr(board, key, "CR-RD-F1", { corrects: null });
     expect((await queueEntry(board, key, "CR-RD-T")).correctedBy).toEqual(["CR-RD-F2"]);
     await planCr(board, key, "CR-RD-F2", { corrects: ["CR-RD-U"] });
     expect("correctedBy" in (await queueEntry(board, key, "CR-RD-T"))).toBe(false);
