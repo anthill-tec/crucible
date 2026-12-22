@@ -128,16 +128,6 @@ function projectStart(plans: Plan[], endTs: number): number | undefined {
   return start;
 }
 
-/**
- * DN §6/§9 — the release's live total: the current points of its live crs,
- * merged and pending; voided and superseded crs excluded.
- */
-function liveTotal(release: string, entries: QueueEntry[]): number {
-  return entries
-    .filter((entry) => entry.release === release && !isDeadCr(entry) && entry.points !== undefined)
-    .reduce((sum, entry) => sum + (entry.points ?? 0), 0);
-}
-
 /** What a release's points left are read from. */
 interface ReleaseRecords {
   release: string;
@@ -222,8 +212,10 @@ export interface ReleaseClock {
  * in the release, or at the release's first merge where that comes first (a
  * backfilled plan can merge with no activated cycle), and stops at the ship,
  * else now. A cr counts its cycles and its merge only while it is in the
- * release: one begun before the cr joined counts from when it joined. With no
- * activated cycle and no merge the release has not started.
+ * release: one begun before the cr joined counts from when it joined. A cr
+ * merged before it joined starts nothing: its merge belongs to the release
+ * that held it then (DN rule 9). With no activated cycle and no merge the
+ * release has not started.
  */
 export function releaseClock(input: ReleaseClockInput): ReleaseClock {
   const endTs = input.deliveredAt !== undefined ? input.deliveredAt * 1000 : input.now;
@@ -245,11 +237,12 @@ export function releaseClock(input: ReleaseClockInput): ReleaseClock {
 
   let start: { ts: number; cr: string } | undefined;
   for (const [cr, crSpans] of spans) {
+    const mergedAt = merged.get(cr);
     for (const instant of instantsByCr.get(cr) ?? []) {
       for (const span of crSpans) {
         if (instant >= span.to) continue;
         const ts = Math.max(instant, span.from);
-        if (ts > endTs) continue;
+        if (ts > endTs || (mergedAt !== undefined && ts > mergedAt)) continue;
         if (start === undefined || ts < start.ts) start = { ts, cr };
       }
     }
@@ -273,23 +266,62 @@ function membershipSpans(replay: ReleaseReplay): Map<string, Array<{ from: numbe
   return spans;
 }
 
+/** A merge the release holds: its cr, its instant (epoch ms) and its points (absent when unpointed). */
+interface ReleaseMerge {
+  cr: string;
+  at: number;
+  points?: number;
+}
+
+/**
+ * DN rule 9 — the release as it stood at its ship, else as it stands, walked
+ * from its replay. Its merges: each cr whose plan closed with a merge while the
+ * release held it, by then. Its total: the points of those merges and of its
+ * live crs not yet merged then. A cr merged here and moved out later stays;
+ * one merged elsewhere and moved in later is neither. Each cr's points are as
+ * they stood then; a cr no journal row ever pointed keeps the points its entry
+ * carries.
+ */
+function releaseAt(
+  input: Pick<ReleaseClockInput, "release" | "entries" | "filedAt" | "journal" | "plans" | "deliveredAt">,
+): { merges: ReleaseMerge[]; totalPoints: number } {
+  const endTs = input.deliveredAt !== undefined ? input.deliveredAt * 1000 : Number.POSITIVE_INFINITY;
+  const { members, standings, events } = releaseReplay(input);
+  const entryByCr = new Map(input.entries.map((entry) => [entry.cr, entry]));
+  const mergedHere = new Map<string, number>();
+  for (const ev of events) {
+    if (ev.ts > endTs) break;
+    const standing = standings.get(ev.cr)!;
+    if (ev.event === "merged" && standing.inRelease) mergedHere.set(ev.cr, ev.ts);
+    ev.apply(standing);
+  }
+  const merges: ReleaseMerge[] = [];
+  let totalPoints = 0;
+  for (const cr of members) {
+    const standing = standings.get(cr)!;
+    const points = standing.points ?? entryByCr.get(cr)?.points;
+    const mergedAt = mergedHere.get(cr);
+    if (mergedAt !== undefined) merges.push({ cr, at: mergedAt, ...(points !== undefined ? { points } : {}) });
+    if (!standing.alive) continue;
+    if (mergedAt !== undefined || (standing.inRelease && !standing.merged)) totalPoints += points ?? 0;
+  }
+  return { merges, totalPoints };
+}
+
 /**
  * DN §5 — the release's daily series: one entry per local calendar day (in
- * `timeZone`) from its start's day to its end's day inclusive, each pointed cr
- * of the release counting its points on the day its plan closed with a merge,
- * up to the clock's end. Unpointed crs never count, and neither does another
- * release's merge. Empty while the release has not started.
+ * `timeZone`) from its start's day to its end's day inclusive, each pointed
+ * merge the release holds (`releaseAt`) counting its points on its day.
+ * Unpointed crs never count. Empty while the release has not started.
  */
-function releaseDays(
-  release: string,
-  entries: QueueEntry[],
-  plans: Plan[],
-  clock: ReleaseClock,
-  timeZone: string,
-): DayPoints[] {
+function releaseDays(merges: ReleaseMerge[], clock: ReleaseClock, timeZone: string): DayPoints[] {
   if (clock.startTs === undefined) return [];
-  const ofRelease = entries.filter((entry) => entry.release === release);
-  const byDay = projectMergesByDay(ofRelease, plans, clock.endTs, timeZone);
+  const byDay = new Map<string, number>();
+  for (const merge of merges) {
+    if (merge.points === undefined) continue;
+    const day = localDate(merge.at, timeZone);
+    byDay.set(day, (byDay.get(day) ?? 0) + merge.points);
+  }
   return daySeries(byDay, localDate(clock.startTs, timeZone), localDate(clock.endTs, timeZone));
 }
 
@@ -344,7 +376,7 @@ interface ReleaseLine {
   days: DayPoints[];
   sampleDays: number;
   stage: "not-started" | "under-way" | "shipped";
-  /** The release's live total (`liveTotal`). */
+  /** The release's total (`releaseAt`): its merges and its live crs not yet merged, as at its ship, else now. */
   totalPoints: number;
   /** Its live, unmerged pointed crs' points: as of the ship once shipped. */
   pointsLeft: number;
@@ -449,7 +481,8 @@ function releaseLine(
 ): ReleaseLine {
   const { release } = input;
   const clock = releaseClock(input);
-  const days = releaseDays(release, input.entries, input.plans, clock, timeZone);
+  const held = releaseAt(input);
+  const days = releaseDays(held.merges, clock, timeZone);
   const shipped = input.deliveredAt !== undefined;
   const stage = shipped ? "shipped" : clock.startTs === undefined ? "not-started" : "under-way";
   const pointsLeft = releasePointsLeft(input).remainingPoints;
@@ -466,7 +499,7 @@ function releaseLine(
     days,
     sampleDays: days.length,
     stage,
-    totalPoints: liveTotal(release, input.entries),
+    totalPoints: held.totalPoints,
     pointsLeft,
     ...(input.targetAt !== undefined ? { target: input.targetAt } : {}),
     ...(daysLeft !== undefined ? { daysLeft } : {}),
@@ -528,7 +561,7 @@ export interface BurndownStep {
 export interface BurndownPayload {
   release: string;
   committedPoints: number;
-  /** The release's live total: the current points of its live crs, merged and pending. */
+  /** The release's total (`releaseAt`): its merges and its live crs not yet merged, as at its ship, else now. */
   totalPoints: number;
   target?: number;
   ideal?: Array<{ ts: number; remaining: number }>;
@@ -638,7 +671,7 @@ export function burndown(input: BurndownInput): BurndownPayload | null {
   const unpointed = input.entries
     .filter((entry) => entry.release === release && !isDeadCr(entry) && entry.points === undefined)
     .map((entry) => entry.cr);
-  const totalPoints = liveTotal(release, input.entries);
+  const { totalPoints } = releaseAt(input);
 
   if (clock.startTs === undefined) {
     return { release, committedPoints: committed, totalPoints, ...(input.targetAt !== undefined ? { target: input.targetAt } : {}), points: [], unpointed };
