@@ -9,6 +9,7 @@ import type { CompileGuards } from "./codecs/compile.ts";
 import { parseNextestList } from "./codecs/nextest.ts";
 import type { CompileReport } from "./codecs/compile.ts";
 import { resolveLimit } from "./limits.ts";
+import { resolveTimeZone } from "./time-zone.ts";
 import { burndown, forecast, planChanges, seededRandom, velocity } from "./analytics.ts";
 import { IN_FLIGHT, resolveNext } from "./next.ts";
 import { releaseGateRecord, releaseGateRuns } from "./release-gate.ts";
@@ -6845,13 +6846,15 @@ function shipDate(store: Store, key: string, release: string): number | undefine
 
 /**
  * DN §5/§9 — GET …/analytics/velocity?release=: the release's pace so far
- * (points per day since its start) + the project-level flow line.
+ * (points per local day, from its first activated cycle to its ship) + the
+ * project-level flow line.
  */
 function handleAnalyticsVelocity(store: Store, key: string, req: Request, url: URL): Response {
   const missing = requireLiveAnalyticsProject(store, key);
   if (missing !== null) return missing;
   const release = requireReleaseParam(url);
   if (typeof release !== "string") return release.fail;
+  const deliveredAt = shipDate(store, key, release);
   const payload = velocity({
     release,
     plans: store.listPlans(key),
@@ -6860,6 +6863,8 @@ function handleAnalyticsVelocity(store: Store, key: string, req: Request, url: U
     journal: store.listQueueDeclarations(key),
     execByCycle: store.cycleExecMs(key),
     now: Date.now(),
+    ...(deliveredAt !== undefined ? { deliveredAt } : {}),
+    timeZone: resolveTimeZone(),
   });
   if (payload === null) {
     return fail(404, `no CR was ever planned into release ${release}`);
@@ -6874,6 +6879,7 @@ function handleAnalyticsBurndown(store: Store, key: string, req: Request, url: U
   const release = requireReleaseParam(url);
   if (typeof release !== "string") return release.fail;
   const target = declaredTarget(store, key, release);
+  const deliveredAt = shipDate(store, key, release);
   const payload = burndown({
     release,
     entries: store.listQueue(key),
@@ -6881,6 +6887,8 @@ function handleAnalyticsBurndown(store: Store, key: string, req: Request, url: U
     journal: store.listQueueDeclarations(key),
     plans: store.listPlans(key),
     ...(target !== undefined ? { targetAt: target } : {}),
+    now: Date.now(),
+    ...(deliveredAt !== undefined ? { deliveredAt } : {}),
   });
   if (payload === null) {
     return fail(404, `no CR was ever planned into release ${release}`);
@@ -6917,6 +6925,7 @@ function handleAnalyticsForecast(store: Store, key: string, req: Request, url: U
     now: Date.now(),
     ...(target !== undefined ? { targetAt: target } : {}),
     ...(deliveredAt !== undefined ? { deliveredAt } : {}),
+    timeZone: resolveTimeZone(),
     random: seed !== undefined ? seededRandom(seed) : Math.random,
   });
   return reply(req, url, { ok: true, ...payload });
