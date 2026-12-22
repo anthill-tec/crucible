@@ -2639,4 +2639,5 @@ url = "http://127.0.0.1:3850"
 Nothing else changes: the production install keeps its own file, its own
 database and its own port, and no shell has to remember anything. Pick the
 second port from the range `[server] port_range_min` / `port_range_max`
-declare — the installer probes t
+declare — the installer probes that same range by binding each candidate, so a
+port outside it is one no install would ever have chosen.
