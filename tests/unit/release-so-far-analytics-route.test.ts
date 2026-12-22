@@ -1,4 +1,4 @@
-// CR-CRU-161 §S1/§S2 — the real dispatcher: GET …/analytics/velocity with
+// The real dispatcher: GET …/analytics/velocity with
 // `?release=` answers the release-so-far payload. (Without a release it
 // answers the project's week: tests/unit/velocity-the-projects-week-and-the-release-line.test.ts.)
 //
