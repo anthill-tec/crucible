@@ -57,13 +57,15 @@ The scoring does not change: a CR earns its points when it merges, and only then
   as scope steps.
 - **AC7:** the forecast samples the project's last 14 days. A release with no merge of its own is dated, and a project with no
   pointed merge in those days answers `insufficient_history`.
-- **AC8:** on this board's own records, read through the real server with `time_zone` set to `Asia/Kolkata`: 1.0.0 reads 88 points in 7 days, 57 committed; 1.1.0
-  starts at 60 committed on 2026-12-21; the weeks from 2026-11-16 read 67, 111, 121, 10, 86.
+- **AC8:** on this board's own records, read through the real server with `time_zone` set to `Asia/Kolkata`: 1.0.0 reads 88
+  points in 7 days, 57 committed; 1.1.0 starts at 60 committed on 2026-12-21; the weeks from 2026-11-16 read 67, 111, 121,
+  10, 86.
 - **AC9:** with `time_zone` set, every date and time on the board's
   pages prints in that zone, the burndown's axis included, whatever the browser's own zone; the API's answers and the stored
   times do not change. Unset, the pages read as today. A name that is no time zone is reported as the board's other bad
   settings are.
-- **AC10:** the RUNBOOK and the help, where they describe these numbers, say what they now mean, and the RUNBOOK describes `time_zone`.
+- **AC10:** the RUNBOOK and the help, where they describe these numbers, say what they now mean, and the RUNBOOK describes
+  `time_zone`.
 
 ## Non-goals
 
