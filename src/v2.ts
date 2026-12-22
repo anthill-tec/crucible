@@ -5385,14 +5385,47 @@ function recordedReleaseClaiming(store: Store, key: string): (cr: string) => str
       if (!claiming.has(cr)) claiming.set(cr, label);
     }
   }
-  // A release holds the CRs the board derives for it, as well as those its
-  // records name: a ship stores no list of its own.
+  return (cr) => claiming.get(cr);
+}
+
+/**
+ * The shipped release that holds each CR: the label whose derived list
+ * (`Store.derivedReleaseCrs`) names it, the first to, or `undefined`. A ship
+ * stores no list of its own, so a merged CR is held by the release it shipped
+ * in through this list alone. `cr-plan` alone reads it, beside
+ * `recordedReleaseClaiming`: such a CR may be declared on in its shipped
+ * release, and `shippedFieldsChanged` keeps everything but its declarations as
+ * it shipped.
+ */
+function shippedReleaseHolding(store: Store, key: string): (cr: string) => string | undefined {
+  const holding = new Map<string, string>();
   for (const [label, derived] of store.derivedReleaseCrs(key)) {
     for (const cr of derived.crs) {
-      if (!claiming.has(cr)) claiming.set(cr, label);
+      if (!holding.has(cr)) holding.set(cr, label);
     }
   }
-  return (cr) => claiming.get(cr);
+  return (cr) => holding.get(cr);
+}
+
+/**
+ * The fields a `cr-plan` call would change on a CR its shipped release holds,
+ * in the order release, wave, title, points; none when the CR's entry does not
+ * sit in the release that holds it. Such a CR takes a goal, corrections and
+ * ACs, and nothing else: its release, wave, title and points stand as they
+ * shipped. Points not given change nothing.
+ */
+function shippedFieldsChanged(
+  entry: QueueEntry | undefined,
+  holder: string | undefined,
+  given: { release: string; wave: string; title: string; points: number | undefined },
+): string[] {
+  if (entry === undefined || holder === undefined || entry.release !== holder) return [];
+  return [
+    ...(given.release !== entry.release ? ["release"] : []),
+    ...(given.wave !== entry.wave ? ["wave"] : []),
+    ...(given.title !== entry.title ? ["title"] : []),
+    ...(given.points !== undefined && given.points !== entry.points ? ["points"] : []),
+  ];
 }
 
 /**
@@ -5476,10 +5509,13 @@ function declareMembership(
   }
   if (release !== undefined && !proposed.has(release)) {
     // CR-CRU-118 §S3a — the SECOND door, and the only one this CR opens: a
-    // label naming a RECORDED release is accepted where that release's own
-    // `crs` set already names the cr. A derivation from settled fact, so it
-    // cannot add scope to a closed release (the release must already claim the
-    // cr) and cannot admit a genuinely new one (a shipped release claims none).
+    // label naming a RECORDED release is accepted where `claimingRelease`
+    // answers that label for the cr. The bulk post and plan-file hand in
+    // `recordedReleaseClaiming`, the release's own stored `crs`; `cr-plan`
+    // hands in that and `shippedReleaseHolding`, the release's derived list,
+    // and keeps a CR it holds as it shipped (`shippedFieldsChanged`). Either
+    // way the release must already hold the cr, so no door adds scope to a
+    // closed release or admits a CR it never held.
     //
     // ORDER IS THE RULE. A LIVE proposal wins above and asks for no `crs`
     // membership at all — an in-flight release has shipped nothing yet — and a
@@ -5702,6 +5738,24 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
   // The CR's declarations, each refused by name before anything is written.
   const declared = parseCrDeclarations(body, body.cr);
   if ("fail" in declared) return declared.fail;
+  // A CR its shipped release holds keeps its release, wave, title and points;
+  // a call that would change any of them is refused, naming each, and writes
+  // nothing.
+  const shippedIn = shippedReleaseHolding(store, pk.key);
+  const holder = shippedIn(body.cr);
+  const shippedChanges = shippedFieldsChanged(
+    store.listQueue(pk.key).find((entry) => entry.cr === body.cr),
+    holder,
+    { release: body.release, wave: String(body.wave), title: body.title, points },
+  );
+  if (shippedChanges.length > 0) {
+    return fail(
+      409,
+      `${body.cr} shipped in release ${holder}, and its release, wave, title and points stand as ` +
+        `they shipped: this call would change its ${shippedChanges.join(", ")}`,
+      { help: roadmapHints.shippedCrStands(body.cr) },
+    );
+  }
   // CR-CRU-104 §S1 — the ONE membership rule, the same decision the migration
   // door passes through. `cr-plan` declares no track, so `release` is its
   // whole declaration.
@@ -5711,11 +5765,12 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
   // that cr already names it. The derivation is handed in rather than re-asked
   // inside the gate, the `liveProposalLabels` precedent: one scan of settled
   // history per request, and the same one §S2's insert rung reads.
+  const recorded = recordedReleaseClaiming(store, pk.key);
   const membership = declareMembership(
     liveProposalLabels(store, pk.key),
     { release: body.release, cr: body.cr },
     undefined,
-    recordedReleaseClaiming(store, pk.key),
+    (cr) => recorded(cr) ?? shippedIn(cr),
   );
   if ("fail" in membership) return membership.fail;
   // §S5 — the cycle refusal runs BEFORE the write. THIS verb edits no

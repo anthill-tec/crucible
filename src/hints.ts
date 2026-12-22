@@ -621,6 +621,11 @@ export const roadmapHints = {
     `GET /api/v2/projects/<key>/release-proposals — the live proposals a CR can be planned into`,
     `a release that has already SHIPPED is settled history and is no longer a plannable target for ${label}`,
   ],
+  /** A cr-plan that would change a shipped CR's release, wave, title or points. */
+  shippedCrStands: (cr: string): string[] => [
+    `cr-plan --cr ${cr} --goal <id> --corrects <cr,…> --acs <n> — a shipped CR takes its goal, corrections and ACs, by its name alone`,
+    `cr-plan --cr ${cr} --withdraw goal,corrects,acs — any of the three, withdrawn`,
+  ],
   /** §S4/AC7 — wave-sequence naming a cr the container does not hold. */
   unsequenceableCr: (cr: string, planned: string | undefined, container: string): string[] => [
     planned === undefined
