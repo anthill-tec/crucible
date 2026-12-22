@@ -135,6 +135,8 @@ EXPECTED_FLEET_FILES = frozenset({
     # tripwire it starts by path beside itself.
     "_crucible_hermetic.py",
     "_crucible_tripwire.py",
+    # The session module, loaded the same way and as eagerly.
+    "_crucible_session.py",
     "toon.py",
     "STATUS-CONTRACT.md",
     # CR-CRU-138 §S4 -- the distribution's own limit declarations. They are
@@ -153,6 +155,9 @@ EXPECTED_FLEET_FILES = frozenset({
     # writers outside the clients. The manifest lists it as
     # `declaration_schema`.
     "crucible-declaration.schema.json",
+    # The shipped session-report schema: the shape of the report a client
+    # writes for an agent's session.
+    "crucible-session-report.schema.json",
 })
 
 
