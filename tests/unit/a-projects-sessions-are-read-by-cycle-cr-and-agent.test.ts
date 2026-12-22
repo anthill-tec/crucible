@@ -111,10 +111,14 @@ describe("one session by its id", () => {
   test("is the session the list holds, with its telemetry added", async () => {
     const listed = (await listSessions(handle!, board.key, "agentId=gap-alpha"))[0];
     const read = await readSession(handle!, board.key, board.s2);
-    const { telemetry, ...entry } = read;
+    // With no reports, its count is 0, nothing older remains and no next page is named.
+    const { telemetry, telemetryCount, ...entry } = read;
     expect(telemetry).toEqual([]);
+    expect(telemetryCount).toBe(0);
+    expect(read).not.toHaveProperty("telemetryNext");
     expect(entry).toEqual(listed!);
     expect(listed).not.toHaveProperty("telemetry");
+    expect(listed).not.toHaveProperty("telemetryCount");
     expect(read.id).toBe(board.s2);
     expect(read.agentId).toBe("gap-alpha");
     expect(read.role).toBe("VERIFY");
