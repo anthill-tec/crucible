@@ -4682,9 +4682,10 @@ export class Store {
   }
 
   /**
-   * End a session of the project. An end's spend is written as a spend report;
-   * a refused end writes nothing. Answers the end's outcome and whether the
-   * session changed.
+   * End a session of the project. An end given no time ends now, or at the
+   * session's start when that is later. An end's spend is written as a spend
+   * report; a refused end writes nothing. Answers the end's outcome and
+   * whether the session changed.
    */
   endAgentSession(
     projectKey: string,
@@ -4692,11 +4693,13 @@ export class Store {
     end: SessionEnd,
   ): { outcome: EndOutcome; changed: boolean } {
     const result = this.db.transaction(() => {
+      const holder = sessionHolder(this.db, projectKey, sessionId);
+      if (holder === null) throw new Error(`session ${sessionId} is not held by project ${projectKey}`);
       const outcome = writeEnd(
         this.db,
         projectKey,
         sessionId,
-        { ...end, endedAt: end.endedAt ?? Date.now() },
+        { ...end, endedAt: end.endedAt ?? Math.max(Date.now(), holder.startedAt) },
         { endedAt: end.endedAt !== undefined },
       );
       if (outcome.kind === "differs") return { outcome, changed: false };

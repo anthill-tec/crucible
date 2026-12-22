@@ -347,12 +347,28 @@ function optionalText(body: Record<string, unknown>, field: string): Parsed<stri
   return { ok: true, value };
 }
 
-/** An optional instant in epoch milliseconds. */
+/**
+ * How far ahead of the board's clock a reported time may be: a caller's clock
+ * a little ahead is accepted, one further ahead is refused, so no stored
+ * session ends before it starts.
+ */
+const SESSION_CLOCK_SKEW_MS = 5 * 60_000;
+
+/** An optional instant in epoch milliseconds, no further ahead of the board's clock than the skew. */
 function optionalInstant(body: Record<string, unknown>, field: string): Parsed<number | undefined> {
   const value = body[field];
   if (value === undefined) return { ok: true, value: undefined };
   if (!isCount(value)) {
     return { ok: false, error: `${field} must be an instant in epoch milliseconds (got ${got(value)})` };
+  }
+  const now = Date.now();
+  if (value > now + SESSION_CLOCK_SKEW_MS) {
+    return {
+      ok: false,
+      error:
+        `${field} ${value} is more than ${SESSION_CLOCK_SKEW_MS / 60_000} minutes ahead of the board's clock (${now}); ` +
+        `report it on a clock within that of the board's, or leave it out for the board's own`,
+    };
   }
   return { ok: true, value };
 }
@@ -659,7 +675,11 @@ export function listSessions(
     .map((row) => sessionOf(row, reading));
 }
 
-/** End the agent's open sessions as each reads at `reading.now`, before a new start at `startedAt`. */
+/**
+ * End the agent's open sessions as each reads at `reading.now`, before a new
+ * start at `startedAt`. None ends before its own start: an end time earlier
+ * than that is raised to it.
+ */
 function endEarlierOpen(
   db: Database,
   projectKey: string,
@@ -676,7 +696,7 @@ function endEarlierOpen(
     const abandoned = statusOf(row, reading) === "abandoned";
     db.query(`UPDATE agent_sessions SET end_state = ?, ended_at = ? WHERE project_key = ? AND id = ?`).run(
       abandoned ? "abandoned" : "unknown",
-      abandoned ? lastSeenOf(row) : startedAt,
+      Math.max(abandoned ? lastSeenOf(row) : startedAt, row.started_at),
       projectKey,
       row.id,
     );
