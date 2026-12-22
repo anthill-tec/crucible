@@ -350,10 +350,14 @@ release's ship, its start, a run's or a decision's time, the forecast's P50 and
 P80 — and the days the burndown's axis is drawn on. A browser in another zone
 still reads the board's zone.
 
-What it does not change: times are stored, answered by the API and computed in
-UTC, so every API answer and every stored time is the same with the setting and
-without it. A declared target is a calendar date and reads the same day in every
-zone. The coverage trend's days stay UTC days.
+What it also changes: the days and weeks the analytics group points by are the
+zone's — the Velocity card's week, its days and weeks, a release's pace and the
+days it counts — and so are the pace needed and the forecast, which rest on
+them. A week runs Monday to Sunday in the zone.
+
+What it does not change: every time the API answers is UTC, and times are
+stored and computed in UTC. A declared target is a calendar date and reads the
+same day in every zone. The coverage trend's days stay UTC days.
 
 The server reads the setting on every request, so a change takes effect without
 a restart. A page already open picks it up the next time it reads the board's
