@@ -14,11 +14,15 @@ const DAY_MS = 86_400_000;
 /** DN §7 — the Monte Carlo's draw count. */
 export const FORECAST_DRAWS = 1000;
 /**
- * A draw's safety stop, in simulated days. Unreachable while the release's
- * history holds a positive day — every such draw terminates — but a loop over
+ * A draw's safety stop, in simulated days. Unreachable while the sampled
+ * days hold a positive one — every such draw terminates — but a loop over
  * sampled values must never be able to spin forever.
  */
 const MAX_SIMULATED_DAYS = 100_000;
+/** DN §7 — how many of the project's last local days the forecast samples, today included. */
+const FORECAST_SAMPLE_DAYS = 14;
+/** DN §5 — how many weeks the weeks view totals, this one included. */
+const WEEKS_SHOWN = 6;
 
 const dateFormats = new Map<string, Intl.DateTimeFormat>();
 
@@ -46,6 +50,114 @@ function addDays(date: string, days: number): string {
 /** Whole calendar days from `from` to `to` (both `YYYY-MM-DD`); negative when `to` comes first. */
 function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
+}
+
+/** The Monday of the week `date` (`YYYY-MM-DD`) falls in: weeks run Monday to Sunday. */
+function mondayOf(date: string): string {
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return addDays(date, -((weekday + 6) % 7));
+}
+
+/**
+ * DN §8 — a declared target's calendar date, from its epoch SECONDS: the UTC
+ * date it is stored at, which never shifts with the board's zone.
+ */
+function targetDate(targetAt: number): string {
+  return localDate(targetAt * 1000, "UTC");
+}
+
+/** One local calendar day's points. */
+interface DayPoints {
+  day: string;
+  points: number;
+}
+
+/** One entry per local day from `firstDay` to `lastDay` inclusive, read from `byDay`; a day with no merge is 0. */
+function daySeries(byDay: Map<string, number>, firstDay: string, lastDay: string): DayPoints[] {
+  const days: DayPoints[] = [];
+  for (let day = firstDay; day <= lastDay; day = addDays(day, 1)) {
+    days.push({ day, points: byDay.get(day) ?? 0 });
+  }
+  return days;
+}
+
+function sumPoints(days: DayPoints[]): number {
+  return days.reduce((sum, day) => sum + day.points, 0);
+}
+
+/**
+ * DN §5/§7 — the project's pointed merges per local day (in `timeZone`), up to
+ * `endTs`, whatever the release: each pointed cr counts its points on the day
+ * its plan closed with a merge. Unpointed crs never count. The week, last
+ * week, the weeks view and the forecast all read this one series.
+ */
+function projectMergesByDay(
+  entries: QueueEntry[],
+  plans: Plan[],
+  endTs: number,
+  timeZone: string,
+): Map<string, number> {
+  const merged = mergedAtByCr(plans);
+  const byDay = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.points === undefined) continue;
+    const at = merged.get(entry.cr);
+    if (at === undefined || at > endTs) continue;
+    const day = localDate(at, timeZone);
+    byDay.set(day, (byDay.get(day) ?? 0) + entry.points);
+  }
+  return byDay;
+}
+
+/**
+ * The project's start, epoch ms: its earliest activated cycle, or its first
+ * merge where that comes first (a backfilled plan can merge with no activated
+ * cycle), up to `endTs`. Undefined while neither has happened.
+ */
+function projectStart(plans: Plan[], endTs: number): number | undefined {
+  let start: number | undefined;
+  const consider = (ts: number): void => {
+    if (ts <= endTs && (start === undefined || ts < start)) start = ts;
+  };
+  for (const plan of plans) {
+    for (const cycle of plan.cycles) {
+      if (cycle.activatedAt !== undefined) consider(cycle.activatedAt);
+    }
+  }
+  for (const at of mergedAtByCr(plans).values()) consider(at);
+  return start;
+}
+
+/**
+ * DN §6/§9 — the release's live total: the current points of its live crs,
+ * merged and pending; voided and superseded crs excluded.
+ */
+function liveTotal(release: string, entries: QueueEntry[]): number {
+  return entries
+    .filter((entry) => entry.release === release && !isDeadCr(entry) && entry.points !== undefined)
+    .reduce((sum, entry) => sum + (entry.points ?? 0), 0);
+}
+
+/** What a release's points left are read from. */
+interface ReleaseRecords {
+  release: string;
+  entries: QueueEntry[];
+  plans: Plan[];
+  filedAt: Map<string, number>;
+  journal?: QueueDeclaration[];
+  /** The release's ship date, epoch SECONDS. Absent while unshipped. */
+  deliveredAt?: number;
+}
+
+/**
+ * DN §5/§7 — the release's points left and its unmerged unpointed crs: as of
+ * its ship for a shipped release (`remainingAtShip`), else now. Velocity and
+ * forecast both read this.
+ */
+function releasePointsLeft(input: ReleaseRecords): { remainingPoints: number; unpointed: string[] } {
+  return input.deliveredAt !== undefined
+    ? remainingAtShip(input, input.deliveredAt * 1000)
+    : remainingNow(input, mergedAtByCr(input.plans));
 }
 
 /**
@@ -95,7 +207,7 @@ export interface ReleaseClockInput {
   deliveredAt?: number;
 }
 
-/** A release's clock (DN §5), as velocity, burndown and forecast read it. */
+/** A release's clock (DN §5), as velocity and burndown read it. */
 export interface ReleaseClock {
   /** When the release started, epoch ms. Absent while it has not started. */
   startTs?: number;
@@ -161,19 +273,12 @@ function membershipSpans(replay: ReleaseReplay): Map<string, Array<{ from: numbe
   return spans;
 }
 
-/** The release's pointed throughput per local day, over its clock. */
-interface ReleaseDays {
-  /** One entry per local calendar day from the start's day to the end's day inclusive; a day with no merge is 0. */
-  days: Array<{ day: string; points: number }>;
-  /** How many of the release's pointed crs have merged inside `days`. */
-  pointedMerges: number;
-}
-
 /**
- * DN §5/§7 — the release's daily series: each pointed cr of the release
- * counts its points on the local calendar day (in `timeZone`) its plan closed
- * with a merge, up to the clock's end. Unpointed crs never count, and neither
- * does another release's merge. Empty while the release has not started.
+ * DN §5 — the release's daily series: one entry per local calendar day (in
+ * `timeZone`) from its start's day to its end's day inclusive, each pointed cr
+ * of the release counting its points on the day its plan closed with a merge,
+ * up to the clock's end. Unpointed crs never count, and neither does another
+ * release's merge. Empty while the release has not started.
  */
 function releaseDays(
   release: string,
@@ -181,27 +286,11 @@ function releaseDays(
   plans: Plan[],
   clock: ReleaseClock,
   timeZone: string,
-): ReleaseDays {
-  if (clock.startTs === undefined) return { days: [], pointedMerges: 0 };
-  const merged = mergedAtByCr(plans);
-  const firstDay = localDate(clock.startTs, timeZone);
-  const lastDay = localDate(clock.endTs, timeZone);
-  const byDay = new Map<string, number>();
-  let pointedMerges = 0;
-  for (const entry of entries) {
-    if (entry.release !== release || entry.points === undefined) continue;
-    const at = merged.get(entry.cr);
-    if (at === undefined || at > clock.endTs) continue;
-    const day = localDate(at, timeZone);
-    if (day < firstDay) continue;
-    byDay.set(day, (byDay.get(day) ?? 0) + entry.points);
-    pointedMerges += 1;
-  }
-  const days: Array<{ day: string; points: number }> = [];
-  for (let day = firstDay; day <= lastDay; day = addDays(day, 1)) {
-    days.push({ day, points: byDay.get(day) ?? 0 });
-  }
-  return { days, pointedMerges };
+): DayPoints[] {
+  if (clock.startTs === undefined) return [];
+  const ofRelease = entries.filter((entry) => entry.release === release);
+  const byDay = projectMergesByDay(ofRelease, plans, clock.endTs, timeZone);
+  return daySeries(byDay, localDate(clock.startTs, timeZone), localDate(clock.endTs, timeZone));
 }
 
 function mean(values: number[]): number {
@@ -211,7 +300,8 @@ function mean(values: number[]): number {
 // ── §S2 — velocity ────────────────────────────────────────────────────────
 
 export interface VelocityInput {
-  release: string;
+  /** The release in focus. Absent: the project's figures only. */
+  release?: string;
   plans: Plan[];
   entries: QueueEntry[];
   /** Each queued cr's internal `filed_at` (epoch ms) — when a cr held before the journal joined the release. */
@@ -223,38 +313,94 @@ export interface VelocityInput {
   now: number;
   /** The release's ship date, epoch SECONDS. Absent while unshipped. */
   deliveredAt?: number;
+  /** The release's declared target, epoch SECONDS. */
+  targetAt?: number;
   /** The board's time zone (an IANA name), where its days begin. Absent: UTC. */
   timeZone?: string;
 }
 
-export interface VelocityPayload {
+/** A week's points, from its Monday; `days` runs Monday to today, or to Sunday for a past week. */
+interface WeekPoints {
+  start: string;
+  points: number;
+  days?: DayPoints[];
+}
+
+/** One cr in progress: its points (absent when unpointed) and its cycles done of planned. */
+interface InProgressCr {
+  cr: string;
+  points?: number;
+  cyclesDone: number;
+  cyclesPlanned: number;
+}
+
+/** The focused release's line (DN §5). */
+interface ReleaseLine {
   release: string;
   /** The release's start: its first activated cycle, or its first merge where that comes first. Absent while not started. */
   startTs?: number;
   /** Absent while the series covers no day — never a fabricated 0. */
   pointsPerDay?: number;
-  days: Array<{ day: string; points: number }>;
+  days: DayPoints[];
   sampleDays: number;
+  stage: "not-started" | "under-way" | "shipped";
+  /** The release's live total (`liveTotal`). */
+  totalPoints: number;
+  /** Its live, unmerged pointed crs' points: as of the ship once shipped. */
+  pointsLeft: number;
+  /** The declared target, epoch SECONDS. */
+  target?: number;
+  /** Local days from today to the target's date, both counted. Absent with no target, once it has passed, and once shipped. */
+  daysLeft?: number;
+  /** `pointsLeft / daysLeft`. Absent where `daysLeft` is, and once nothing is left. */
+  paceNeeded?: number;
+  /** A shipped release's ship date, epoch SECONDS. */
+  deliveredAt?: number;
+  outcome?: ShipOutcome;
+  outcomeDays?: number;
+}
+
+export interface VelocityPayload extends Partial<ReleaseLine> {
+  week: WeekPoints;
+  lastWeek: WeekPoints;
+  /** The last six weeks' totals, oldest first, this one last. */
+  weeks: WeekPoints[];
+  inProgress: { points: number; crs: InProgressCr[] };
   flow: { execMsPerCycle?: number; gateMsPerCycle?: number; sampleCycles: number };
 }
 
 /**
- * DN §5 — the release's pace: its pointed points merged over its clock,
- * divided by the local days from its start to its ship, else today, both
- * included (`pointsPerDay`), with the per-day series (`days`, zero-filled)
- * and how many days it covers (`sampleDays`). A release that has not started
- * answers no start, no pace and no days. `flow` keeps DN §3's two
- * clocks per sealed cycle, project-level — exec = Σ its cycle-linked runs,
- * gate = loop − exec floored at 0 — reported beside velocity, never summed
- * into it. `null` when no cr was ever planned into the release.
+ * DN §5 — the velocity read. The project's week first: the points of every
+ * pointed cr of the project merged since Monday, local time, whatever its
+ * release (`week`, Monday to today), last week's seven days (`lastWeek`) and
+ * the last six weeks' totals (`weeks`). The points in progress (`inProgress`)
+ * stand apart, in no total. `flow` keeps DN §3's two clocks per sealed
+ * cycle, project-level — exec = Σ its cycle-linked runs, gate = loop − exec
+ * floored at 0 — reported beside velocity, never summed into it.
+ *
+ * With a release in focus it adds the release's line (`releaseLine`). `null`
+ * when a release is given and no cr was ever planned into it.
  */
 export function velocity(input: VelocityInput): VelocityPayload | null {
-  const members = releaseMembers(input.release, input.entries, input.journal ?? []);
-  if (members.size === 0) return null;
-  const clock = releaseClock({ ...input, journal: input.journal ?? [] });
-  const { startTs } = clock;
-  const { days } = releaseDays(input.release, input.entries, input.plans, clock, input.timeZone ?? "UTC");
-  const merged = days.reduce((sum, day) => sum + day.points, 0);
+  const timeZone = input.timeZone ?? "UTC";
+  let line: ReleaseLine | undefined;
+  if (input.release !== undefined) {
+    const members = releaseMembers(input.release, input.entries, input.journal ?? []);
+    if (members.size === 0) return null;
+    line = releaseLine({ ...input, release: input.release, journal: input.journal ?? [] }, timeZone);
+  }
+
+  const byDay = projectMergesByDay(input.entries, input.plans, input.now, timeZone);
+  const today = localDate(input.now, timeZone);
+  const monday = mondayOf(today);
+  const weekDays = daySeries(byDay, monday, today);
+  const lastMonday = addDays(monday, -7);
+  const lastWeekDays = daySeries(byDay, lastMonday, addDays(monday, -1));
+  const weeks: WeekPoints[] = [];
+  for (let back = WEEKS_SHOWN - 1; back >= 0; back -= 1) {
+    const start = addDays(monday, -7 * back);
+    weeks.push({ start, points: sumPoints(daySeries(byDay, start, addDays(start, 6))) });
+  }
 
   const execs: number[] = [];
   const gates: number[] = [];
@@ -268,11 +414,11 @@ export function velocity(input: VelocityInput): VelocityPayload | null {
   }
 
   return {
-    release: input.release,
-    ...(startTs !== undefined ? { startTs } : {}),
-    ...(days.length > 0 ? { pointsPerDay: merged / days.length } : {}),
-    days,
-    sampleDays: days.length,
+    ...line,
+    week: { start: monday, points: sumPoints(weekDays), days: weekDays },
+    lastWeek: { start: lastMonday, points: sumPoints(lastWeekDays), days: lastWeekDays },
+    weeks,
+    inProgress: inProgress(input.plans, input.entries),
     flow: {
       ...(execs.length > 0
         ? {
@@ -283,6 +429,75 @@ export function velocity(input: VelocityInput): VelocityPayload | null {
       sampleCycles: execs.length,
     },
   };
+}
+
+/**
+ * DN §5 — the focused release's line. Its pace: its pointed points merged over
+ * its clock, divided by the local days from its start to its ship, else
+ * today, both included (`pointsPerDay`), with the per-day series (`days`,
+ * zero-filled) and how many days it covers (`sampleDays`); a release that has
+ * not started answers no start, no pace and no days. Its stage, its live
+ * total and its points left. Against a declared target, until it ships: the
+ * days left, today and the target's date both counted, and the pace needed,
+ * the points left over them — both absent once the target's date has passed,
+ * the pace needed also once nothing is left. A shipped release answers its
+ * ship and how it met its target, by local calendar day.
+ */
+function releaseLine(
+  input: VelocityInput & { release: string; journal: QueueDeclaration[] },
+  timeZone: string,
+): ReleaseLine {
+  const { release } = input;
+  const clock = releaseClock(input);
+  const days = releaseDays(release, input.entries, input.plans, clock, timeZone);
+  const shipped = input.deliveredAt !== undefined;
+  const stage = shipped ? "shipped" : clock.startTs === undefined ? "not-started" : "under-way";
+  const pointsLeft = releasePointsLeft(input).remainingPoints;
+
+  let daysLeft: number | undefined;
+  if (input.targetAt !== undefined && !shipped) {
+    const left = daysBetween(localDate(input.now, timeZone), targetDate(input.targetAt)) + 1;
+    if (left >= 1) daysLeft = left;
+  }
+  return {
+    release,
+    ...(clock.startTs !== undefined ? { startTs: clock.startTs } : {}),
+    ...(days.length > 0 ? { pointsPerDay: sumPoints(days) / days.length } : {}),
+    days,
+    sampleDays: days.length,
+    stage,
+    totalPoints: liveTotal(release, input.entries),
+    pointsLeft,
+    ...(input.targetAt !== undefined ? { target: input.targetAt } : {}),
+    ...(daysLeft !== undefined ? { daysLeft } : {}),
+    ...(daysLeft !== undefined && pointsLeft > 0 ? { paceNeeded: pointsLeft / daysLeft } : {}),
+    ...(input.deliveredAt !== undefined
+      ? { deliveredAt: input.deliveredAt, ...shipOutcome(input.deliveredAt, input.targetAt, timeZone) }
+      : {}),
+  };
+}
+
+/**
+ * DN §5 — the points in progress: each cr with an open plan and at least one
+ * activated cycle, of any release, with its points (none when unpointed) and
+ * its cycles done of planned, a skipped cycle not planned. Never in a total.
+ */
+function inProgress(plans: Plan[], entries: QueueEntry[]): { points: number; crs: InProgressCr[] } {
+  const pointsByCr = new Map(entries.map((entry) => [entry.cr, entry.points]));
+  const crs: InProgressCr[] = [];
+  let points = 0;
+  for (const plan of plans) {
+    if (plan.status !== "open" || !plan.cycles.some((cycle) => cycle.activatedAt !== undefined)) continue;
+    const crPoints = pointsByCr.get(plan.cr);
+    crs.push({
+      cr: plan.cr,
+      ...(crPoints !== undefined ? { points: crPoints } : {}),
+      cyclesDone: plan.cycles.filter((cycle) => cycle.status === "done").length,
+      cyclesPlanned: plan.cycles.filter((cycle) => cycle.status !== "skipped").length,
+    });
+    points += crPoints ?? 0;
+  }
+  return { points, crs };
 }
 
 // ── §S3 — burndown ────────────────────────────────────────────────────────
@@ -423,9 +638,7 @@ export function burndown(input: BurndownInput): BurndownPayload | null {
   const unpointed = input.entries
     .filter((entry) => entry.release === release && !isDeadCr(entry) && entry.points === undefined)
     .map((entry) => entry.cr);
-  const totalPoints = input.entries
-    .filter((entry) => entry.release === release && !isDeadCr(entry) && entry.points !== undefined)
-    .reduce((sum, entry) => sum + (entry.points ?? 0), 0);
+  const totalPoints = liveTotal(release, input.entries);
 
   if (clock.startTs === undefined) {
     return { release, committedPoints: committed, totalPoints, ...(input.targetAt !== undefined ? { target: input.targetAt } : {}), points: [], unpointed };
@@ -580,7 +793,7 @@ function releaseReplay(input: {
  * crs that were in the release then, alive and not merged by then, replayed
  * as `burndown` replays them. A cr planned in afterwards changes neither.
  */
-function remainingAtShip(input: ForecastInput, shipMs: number): { remainingPoints: number; unpointed: string[] } {
+function remainingAtShip(input: ReleaseRecords, shipMs: number): { remainingPoints: number; unpointed: string[] } {
   const { members, standings, events } = releaseReplay({ ...input, journal: input.journal ?? [] });
   for (const ev of events) {
     if (ev.ts > shipMs) break;
@@ -644,7 +857,7 @@ export interface ForecastPayload {
   p50Ts?: number;
   p80Ts?: number;
   scheduleHealth?: ScheduleHealth;
-  /** How many days of the release's history the forecast rests on. */
+  /** How many of the project's local days the forecast rests on. */
   sampleDays: number;
   status: "ok" | "insufficient_history" | "unpointed" | "shipped";
   /** The release's live, unmerged crs that carry no points. Absent when none. */
@@ -663,35 +876,32 @@ function percentile(sorted: number[], p: number): number {
 }
 
 /**
- * DN §7 — Monte Carlo over the release's DAILY pointed
- * throughput since its first filing, by UTC day (a day with no merge is a real zero): each of
- * 1,000 draws samples whole days uniformly from that series until the
- * release's remaining points reach 0, completing that many days from `now`.
- * P50/P80 of those instants. `sampleDays` says how many days it rests on.
+ * DN §7 — Monte Carlo over the PROJECT's daily pointed throughput over its
+ * last 14 local days, today included, whatever the release (a day with no
+ * merge is a real zero); a project younger than that samples the days since
+ * its start (`projectStart`). Each of 1,000 draws samples whole days
+ * uniformly from that series until the release's remaining points reach 0,
+ * completing that many days from `now`. P50/P80 of those instants.
+ * `sampleDays` says how many days it rests on.
  *
- * Gates, both with NO band values: no pointed cr of the release has merged
- * yet → `insufficient_history`; any live, unmerged cr unpointed →
- * `unpointed`, naming them (`unpointed` is carried whenever such a cr
- * exists, so the band can say why). `scheduleHealth` only against a
- * declared target (DN §8).
+ * Gates, both with NO band values: no pointed merge in those days →
+ * `insufficient_history`; any live, unmerged cr unpointed → `unpointed`,
+ * naming them (`unpointed` is carried whenever such a cr exists, so the band
+ * can say why). `scheduleHealth` only against a declared target, comparing
+ * the P50/P80 local dates with the target's date (DN §8).
  *
  * A SHIPPED release (`deliveredAt` given) is not simulated: it answers
  * `shipped` with its ship date and, against a declared target, its outcome
- * by the ship's local day against the target's date — no band and no schedule health. Its history, its
+ * by the ship's local day against the target's date — no band and no schedule health. Its days, its
  * remaining points and its unpointed crs are read as of the ship instant (the
  * crs in the release then, by the burndown's replay), so the answer never
  * changes with the read day or with a cr planned in after the ship.
  */
 export function forecast(input: ForecastInput): ForecastPayload {
+  const timeZone = input.timeZone ?? "UTC";
   const asOf = input.deliveredAt !== undefined ? input.deliveredAt * 1000 : input.now;
-  const merged = mergedAtByCr(input.plans);
-  const members = releaseMembers(input.release, input.entries, input.journal ?? []);
-  const filed = firstFiling(members, input.filedAt);
-  const sampled: ReleaseClock = filed === undefined ? { endTs: asOf } : { startTs: filed.ts, startCr: filed.cr, endTs: asOf };
-  const { days, pointedMerges } = releaseDays(input.release, input.entries, input.plans, sampled, "UTC");
-  const history = days.map((day) => day.points);
-  const { remainingPoints, unpointed } =
-    input.deliveredAt !== undefined ? remainingAtShip(input, asOf) : remainingNow(input, merged);
+  const history = projectSampleDays(input.entries, input.plans, asOf, timeZone).map((day) => day.points);
+  const { remainingPoints, unpointed } = releasePointsLeft(input);
   const base = {
     release: input.release,
     remainingPoints,
@@ -703,10 +913,10 @@ export function forecast(input: ForecastInput): ForecastPayload {
       ...base,
       status: "shipped",
       deliveredAt: input.deliveredAt,
-      ...shipOutcome(input.deliveredAt, input.targetAt, input.timeZone ?? "UTC"),
+      ...shipOutcome(input.deliveredAt, input.targetAt, timeZone),
     };
   }
-  if (pointedMerges === 0) return { ...base, status: "insufficient_history" };
+  if (!history.some((points) => points > 0)) return { ...base, status: "insufficient_history" };
   if (unpointed.length > 0) return { ...base, status: "unpointed" };
 
   const completions: number[] = [];
@@ -725,8 +935,9 @@ export function forecast(input: ForecastInput): ForecastPayload {
 
   let scheduleHealth: ScheduleHealth | undefined;
   if (input.targetAt !== undefined) {
-    const target = input.targetAt * 1000;
-    scheduleHealth = p80Ts <= target ? "ahead" : p50Ts <= target ? "at-risk" : "behind";
+    const target = targetDate(input.targetAt);
+    scheduleHealth =
+      localDate(p80Ts, timeZone) <= target ? "ahead" : localDate(p50Ts, timeZone) <= target ? "at-risk" : "behind";
   }
   return {
     ...base,
@@ -738,25 +949,23 @@ export function forecast(input: ForecastInput): ForecastPayload {
 }
 
 /**
- * The forecast's sampled days begin at the earliest `filed_at` among the
- * release's crs; this returns it and the cr that set it. Undefined when none
- * of them carries one.
+ * DN §7 — the forecast's sampled days: the project's last 14 local days up to
+ * `asOf`'s day, today included, or the days since the project's start where
+ * that is later. Empty while the project has not started.
  */
-function firstFiling(
-  members: Iterable<string>,
-  filedAt: Map<string, number>,
-): { ts: number; cr: string } | undefined {
-  let start: { ts: number; cr: string } | undefined;
-  for (const cr of members) {
-    const ts = filedAt.get(cr);
-    if (ts !== undefined && (start === undefined || ts < start.ts)) start = { ts, cr };
-  }
-  return start;
+function projectSampleDays(entries: QueueEntry[], plans: Plan[], asOf: number, timeZone: string): DayPoints[] {
+  const start = projectStart(plans, asOf);
+  if (start === undefined) return [];
+  const lastDay = localDate(asOf, timeZone);
+  const windowStart = addDays(lastDay, -(FORECAST_SAMPLE_DAYS - 1));
+  const startDay = localDate(start, timeZone);
+  const firstDay = startDay > windowStart ? startDay : windowStart;
+  return daySeries(projectMergesByDay(entries, plans, asOf, timeZone), firstDay, lastDay);
 }
 
 /** An unshipped release's remaining work: its present live crs not yet merged. */
 function remainingNow(
-  input: ForecastInput,
+  input: ReleaseRecords,
   merged: Map<string, number>,
 ): { remainingPoints: number; unpointed: string[] } {
   const remaining = input.entries.filter(
@@ -779,7 +988,7 @@ function shipOutcome(
   timeZone: string,
 ): { outcome?: ShipOutcome; outcomeDays?: number } {
   if (targetAt === undefined) return {};
-  const days = daysBetween(localDate(deliveredAt * 1000, timeZone), localDate(targetAt * 1000, "UTC"));
+  const days = daysBetween(localDate(deliveredAt * 1000, timeZone), targetDate(targetAt));
   const outcome: ShipOutcome = days > 0 ? "ahead" : days < 0 ? "behind" : "on-time";
   return { outcome, outcomeDays: Math.abs(days) };
 }

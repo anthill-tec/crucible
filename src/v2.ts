@@ -6845,18 +6845,20 @@ function shipDate(store: Store, key: string, release: string): number | undefine
 }
 
 /**
- * DN §5/§9 — GET …/analytics/velocity?release=: the release's pace so far
- * (points per local day, from its first activated cycle to its ship) + the
- * project-level flow line.
+ * DN §5/§9 — GET …/analytics/velocity[?release=]: the project's week, last
+ * week, the last six weeks, the points in progress and the project-level flow
+ * line; with a release, its line too (its pace, stage, points left, the pace
+ * it needs, and its ship).
  */
 function handleAnalyticsVelocity(store: Store, key: string, req: Request, url: URL): Response {
   const missing = requireLiveAnalyticsProject(store, key);
   if (missing !== null) return missing;
-  const release = requireReleaseParam(url);
-  if (typeof release !== "string") return release.fail;
-  const deliveredAt = shipDate(store, key, release);
+  const release = url.searchParams.get("release") ?? "";
+  const focused = release.length > 0;
+  const target = focused ? declaredTarget(store, key, release) : undefined;
+  const deliveredAt = focused ? shipDate(store, key, release) : undefined;
   const payload = velocity({
-    release,
+    ...(focused ? { release } : {}),
     plans: store.listPlans(key),
     entries: store.listQueue(key),
     filedAt: store.queueFiledAt(key),
@@ -6864,6 +6866,7 @@ function handleAnalyticsVelocity(store: Store, key: string, req: Request, url: U
     execByCycle: store.cycleExecMs(key),
     now: Date.now(),
     ...(deliveredAt !== undefined ? { deliveredAt } : {}),
+    ...(target !== undefined ? { targetAt: target } : {}),
     timeZone: resolveTimeZone(),
   });
   if (payload === null) {
