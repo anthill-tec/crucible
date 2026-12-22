@@ -1115,6 +1115,15 @@ def posted_findings(decoded):
              for key in GATE_FINDING_FIELDS} for f in _gate_findings(gate)]
 
 
+def parked_gate_said(decoded):
+    """(PURE) What a parked snapshot's gate says beyond its findings, as
+    no-mistakes gave it: its step, status, risk, note and any other field."""
+    gate = decoded.get("gate") if isinstance(decoded, dict) else None
+    if not isinstance(gate, dict):
+        return {}
+    return {key: value for key, value in gate.items() if key != "findings"}
+
+
 def _with_findings(gate, decoded):
     """(PURE) `gate` with the parked snapshot's findings, when it has a gate."""
     findings = posted_findings(decoded)
@@ -1815,16 +1824,17 @@ def _gate_stop_help(label):
 def _gate_answer_help(label, findings):
     """(PURE) The commands that answer a gate parked for the user: one per
     open review question, since no-mistakes takes no respond while one is
-    open; otherwise the three responds."""
+    open; otherwise the three responds, the fix naming no findings when the
+    gate lists none."""
     command = f"{RELEASE_GATE_VERB} --release {label}"
     questions = [f["id"] for f in findings if is_question(f)]
     if questions:
         return [f"{command} --answer {fid} --text <the user's answer> --agent <agentId>"
                 for fid in questions]
-    ids = ",".join(f["id"] for f in findings if f["id"]) or "<ids>"
+    ids = ",".join(f["id"] for f in findings if f["id"])
+    chosen = f"--findings {ids} [--ignore <ids>] " if ids else ""
     return [f"{command} --respond approve --agent <agentId>",
-            f"{command} --respond fix --findings {ids} [--ignore <ids>] "
-            f"[--instructions <text>] --agent <agentId>",
+            f"{command} --respond fix {chosen}[--instructions <text>] --agent <agentId>",
             f"{command} --respond skip --agent <agentId>"]
 
 
@@ -1961,6 +1971,7 @@ def gate_fields(end, home_error, fixes, label):
     if end.left == RELEASE_GATE_AWAITING:
         findings = posted_findings(answer) or []
         fields["findings"] = findings
+        fields["gate"] = parked_gate_said(answer)
         fields["error"] = error or (
             "the run is parked for the user to answer: "
             + ", ".join(f["id"] or f["description"] for f in findings))
