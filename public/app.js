@@ -1282,9 +1282,18 @@
     // binding on it, so ONLY the timer text re-derives — never a whole-pane
     // rebuild, and no per-mount/per-row interval accumulation across pane
     // swaps (created exactly once here, at module init).
+    // The same tick moves a page left open to the new day: the tick that sees
+    // the board's local date change reads the analytics again, so the week and
+    // its days follow the board's midnight with nothing changed on the board.
     const tickNow = van.state(Date.now());
+    let tickDay = isoDay(tickNow.val);
     setInterval(() => {
       tickNow.val = Date.now();
+      const day = isoDay(tickNow.val);
+      if (day !== tickDay) {
+        tickDay = day;
+        void refetchAnalytics();
+      }
     }, L.intervals.cycleTickMs);
 
     // CR-CRU-017 §S3 — a RUN's elapsed timer needs SECOND resolution: a run is
