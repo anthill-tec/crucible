@@ -287,7 +287,7 @@ describe("the Velocity card reads the project's week by days or by weeks", () =>
     const band = document.querySelector<HTMLElement>('[data-testid="roadmap-progress"]');
     expect(band).not.toBeNull();
     const bandText = text(band);
-    expect(bandText).toContain("2 pts / day");
+    expect(bandText).toContain("2.0 pts / day");
     expect(bandText).not.toContain("pts / week");
 
     band!.click();
