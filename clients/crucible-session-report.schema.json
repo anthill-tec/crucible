@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "The report each session verb sends to the board: session-start, session-state, session-spend and session-end. A report is given by flags or whole as a JSON object holding this schema's `version` and the verb's fields; the board receives the same body either way. A field not given is not sent, and the board reads it as unknown, never as 0. A descriptor gives the field's `type` (string, integer, number or object), and may give the exact `values` it takes, its `min`, whether it is `required`, and for an object its own `fields`. Every report also counts as the agent's heartbeat.",
+  "description": "The report each session verb sends to the board: session-start, session-state, session-spend and session-end. A report is given by flags or whole as a JSON object holding this schema's `version` and the verb's fields; the board receives the same body either way. A field not given is not sent, and the board reads it as unknown, never as 0. A descriptor gives the field's `type` (string, integer, number or object), and may give the exact `values` it takes, its `min`, whether it is `required`, and for an object its own `fields` and the fewest of them it must give, `minFields`. Every report also counts as the agent's heartbeat.",
   "verbs": {
     "session-start": {
       "description": "Start an agent's session; the board answers the session's id. Starting a session for an agent that still has one open ends the earlier one.",
@@ -112,7 +112,8 @@
                   "min": 0,
                   "description": "Thinking or reasoning tokens."
                 }
-              }
+              },
+              "minFields": 1
             },
             "contextTokens": {
               "type": "integer",
@@ -124,7 +125,8 @@
               "min": 0,
               "description": "A cost the harness reports itself, in US dollars."
             }
-          }
+          },
+          "minFields": 1
         }
       }
     },
@@ -183,7 +185,8 @@
                   "min": 0,
                   "description": "Thinking or reasoning tokens."
                 }
-              }
+              },
+              "minFields": 1
             },
             "contextTokens": {
               "type": "integer",
@@ -196,7 +199,8 @@
               "description": "A cost the harness reports itself, in US dollars."
             }
           },
-          "required": true
+          "required": true,
+          "minFields": 1
         }
       }
     },
@@ -260,7 +264,8 @@
                   "min": 0,
                   "description": "Thinking or reasoning tokens."
                 }
-              }
+              },
+              "minFields": 1
             },
             "contextTokens": {
               "type": "integer",
@@ -272,7 +277,8 @@
               "min": 0,
               "description": "A cost the harness reports itself, in US dollars."
             }
-          }
+          },
+          "minFields": 1
         }
       }
     }

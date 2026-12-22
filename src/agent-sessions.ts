@@ -282,13 +282,60 @@ const TOKEN_CATEGORIES = [
   { name: "thinking", column: "tokens_thinking" },
 ] as const;
 
-/** A spend report's running totals, every given figure checked; `field` names it in a refusal. */
-export function parseSpend(raw: unknown, field = "spend"): Parsed<SessionSpend> {
+/** The fields each report has, below the project and the session it names. */
+const REPORT_FIELDS = {
+  start: ["projectKey", "agentId", "role", "actor", "harness", "provider", "model", "effort", "billing", "cap", "startedAt", "cycleId", "cr", "spend"],
+  state: ["projectKey", "agentId", "session", "state", "message"],
+  spend: ["projectKey", "agentId", "session", "spend"],
+  end: ["projectKey", "agentId", "session", "endState", "endedAt", "verdict", "acsMet", "spend"],
+} as const;
+
+const SPEND_FIELDS = ["tokens", "contextTokens", "costUsd"] as const;
+const CAP_FIELDS = ["costUsd", "tokens"] as const;
+
+/**
+ * The refusal of the first key of `raw` that is not one of `allowed`, naming
+ * it by its path under `prefix`; null when every key is allowed.
+ */
+function unknownField(
+  raw: Record<string, unknown>,
+  allowed: readonly string[],
+  prefix: string,
+  what: string,
+): { ok: false; error: string } | null {
+  const extra = Object.keys(raw).find((key) => !allowed.includes(key));
+  if (extra === undefined) return null;
+  return {
+    ok: false,
+    error: `${prefix}${extra} is not a field of ${what}, which has ${allowed.map((key) => prefix + key).join(", ")}`,
+  };
+}
+
+/**
+ * A spend report's running totals, every given figure checked; `field` names
+ * it in a refusal. A field a spend does not have is refused, and so is a
+ * spend, or a token count, that gives no figure at all: it reports nothing.
+ */
+function parseSpend(raw: unknown, field = "spend"): Parsed<SessionSpend> {
   if (!isRecord(raw)) return { ok: false, error: `${field} must be an object of running totals (got ${got(raw)})` };
+  const extra = unknownField(raw, SPEND_FIELDS, `${field}.`, `a spend`);
+  if (extra !== null) return extra;
+  if (Object.keys(raw).length === 0) {
+    return { ok: false, error: `${field} gives no figure, so reports nothing: give tokens, contextTokens or costUsd` };
+  }
   const spend: SessionSpend = {};
   if (raw.tokens !== undefined) {
     if (!isRecord(raw.tokens)) {
       return { ok: false, error: `${field}.tokens must be an object of token counts (got ${got(raw.tokens)})` };
+    }
+    const categories = TOKEN_CATEGORIES.map(({ name }) => name);
+    const unknownCategory = unknownField(raw.tokens, categories, `${field}.tokens.`, "a token count");
+    if (unknownCategory !== null) return unknownCategory;
+    if (Object.keys(raw.tokens).length === 0) {
+      return {
+        ok: false,
+        error: `${field}.tokens gives no category, so reports nothing: give ${categories.join(", ")}, or leave tokens out`,
+      };
     }
     const tokens: SessionTokens = {};
     for (const { name } of TOKEN_CATEGORIES) {
@@ -321,6 +368,8 @@ export function parseSpend(raw: unknown, field = "spend"): Parsed<SessionSpend> 
 
 function parseCap(raw: unknown): Parsed<SessionCap> {
   if (!isRecord(raw)) return { ok: false, error: `cap must be an object {costUsd?, tokens?} (got ${got(raw)})` };
+  const extra = unknownField(raw, CAP_FIELDS, "cap.", "a cap");
+  if (extra !== null) return extra;
   const cap: SessionCap = {};
   if (raw.costUsd !== undefined) {
     if (!isAmount(raw.costUsd)) {
@@ -375,6 +424,8 @@ function optionalInstant(body: Record<string, unknown>, field: string): Parsed<n
 
 /** A start's body, every given fact checked before anything is stored. */
 export function parseSessionStart(body: Record<string, unknown>): Parsed<SessionStart> {
+  const extra = unknownField(body, REPORT_FIELDS.start, "", "a session start");
+  if (extra !== null) return extra;
   const agentId = body.agentId;
   if (typeof agentId !== "string" || agentId.length === 0) {
     return { ok: false, error: "agentId is required — the agent the session is started for" };
@@ -424,6 +475,8 @@ export function parseSessionStart(body: Record<string, unknown>): Parsed<Session
 
 /** An end's body, every given fact checked before anything is stored. */
 export function parseSessionEnd(body: Record<string, unknown>): Parsed<SessionEnd> {
+  const extra = unknownField(body, REPORT_FIELDS.end, "", "a session end");
+  if (extra !== null) return extra;
   if (!oneOf(body.endState, SESSION_END_STATES)) {
     return {
       ok: false,
@@ -454,8 +507,17 @@ export function parseSessionEnd(body: Record<string, unknown>): Parsed<SessionEn
   return { ok: true, value: end };
 }
 
+/** A spend report's body: its spend, checked before anything is stored. */
+export function parseSessionSpend(body: Record<string, unknown>): Parsed<SessionSpend> {
+  const extra = unknownField(body, REPORT_FIELDS.spend, "", "a session spend report");
+  if (extra !== null) return extra;
+  return parseSpend(body.spend);
+}
+
 /** A state report's body, checked before anything is stored. */
 export function parseSessionState(body: Record<string, unknown>): Parsed<SessionStateReport> {
+  const extra = unknownField(body, REPORT_FIELDS.state, "", "a session state report");
+  if (extra !== null) return extra;
   if (!oneOf(body.state, SESSION_STATES)) {
     return {
       ok: false,

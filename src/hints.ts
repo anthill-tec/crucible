@@ -502,7 +502,7 @@ export const sessionHints = {
   /** A spend report with a missing or ill-typed figure. */
   spendFields: [
     "POST /api/v2/sessions/spend {projectKey, session | agentId, spend:{tokens?:{input?, output?, cacheRead?, cacheCreation?, thinking?}, contextTokens?, costUsd?}}",
-    "every figure is a running total so far, 0 or more; token counts are whole numbers; a figure left out keeps its last value",
+    "every figure is a running total so far, 0 or more; token counts are whole numbers; a figure left out keeps its last value; a spend gives at least one figure, and no field it does not have",
   ],
   /** A state report with a missing or ill-typed field. */
   stateFields: [

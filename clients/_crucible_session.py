@@ -290,6 +290,11 @@ def _check_value(name, value, descriptor):
         if not isinstance(value, dict):
             raise _Refused(f"{name} must be an object (got {json.dumps(value)})")
         _check_fields(value, descriptor.get("fields") or {}, name + ".")
+        fewest = descriptor.get("minFields")
+        if fewest is not None and len(value) < fewest:
+            raise _Refused(f"{name} must give at least {fewest} of "
+                           f"{', '.join(descriptor.get('fields') or {})}: one with "
+                           f"fewer reports nothing")
         return
     if kind == "string":
         ok = isinstance(value, str)

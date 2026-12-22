@@ -28,7 +28,7 @@ import {
   sessionHints,
   waveHints,
 } from "./hints.ts";
-import { parseSessionEnd, parseSessionStart, parseSessionState, parseSpend } from "./agent-sessions.ts";
+import { parseSessionEnd, parseSessionSpend, parseSessionStart, parseSessionState } from "./agent-sessions.ts";
 import type { SessionFilter } from "./agent-sessions.ts";
 import {
   compareContainers,
@@ -958,7 +958,7 @@ async function handleSessionSpend(store: Store, req: Request): Promise<Response>
   if (body === null) return fail(400, "malformed JSON body");
   const pk = requireProject(store, body.projectKey);
   if ("fail" in pk) return pk.fail;
-  const spend = parseSpend((body as Record<string, unknown>).spend);
+  const spend = parseSessionSpend(body as Record<string, unknown>);
   if (!spend.ok) return fail(400, spend.error, { help: sessionHints.spendFields });
   const target = resolveReportedSession(store, pk.key, body);
   if ("fail" in target) return target.fail;
