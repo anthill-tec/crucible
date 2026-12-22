@@ -30,7 +30,8 @@ The scoring does not change: a CR earns its points when it merges, and only then
   - Times are stored, answered by the API and computed in UTC. The zone decides only where a day or a week begins, and what
     is printed. Below, *local* means this zone.
 - **One release clock** (DN §5), read by velocity and burndown alike: from the release's first activated cycle to its ship,
-  else now, in local calendar days. A CR moved in from another release counts its cycles from when it joined.
+  else now, in local calendar days. A CR moved in from another release counts its cycles from when it joined. A release whose
+  first merge comes before any activated cycle, as backfilled plans can, starts at that merge.
 - **The velocity answer** adds the project's week, last week's days, the last six weeks' totals, the points in progress and the
   pace needed. The project's week is answered with or without a release in focus.
 - **The burndown answer** starts from the points of the release's live CRs at its start. A declaration made before the start
