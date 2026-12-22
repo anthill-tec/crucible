@@ -432,7 +432,7 @@ describe("the focused release's line reads its pace beside the pace it needs", (
     const needed = part("velocity-release-needed");
     expect(text(needed)).toBe("2.2");
     expect(needed.getAttribute("data-tone")).toBe("green");
-    expect(text(part("velocity-release"))).toContain("20 left");
+    expect(text(part("velocity-release"))).toContain("20 of 76 left");
     expect(text(part("velocity-release"))).toContain("day 4");
   });
 
