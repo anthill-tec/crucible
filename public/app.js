@@ -6249,7 +6249,7 @@
                 items.push(item);
                 return item;
               };
-              // The declared target (CR-CRU-091), a vertical rule at the end of
+              // The declared target, a vertical rule at the end of
               // its day in the board's zone. Its date is printed only beside a
               // dated forecast.
               const targetX = typeof bd.target === "number" ? u.valToPos(targetEndMs(bd) / 1000, "x", true) : null;
