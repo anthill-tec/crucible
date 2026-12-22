@@ -9,6 +9,7 @@ interface HealthResponse {
   version: string;
   uptime_s: number;
   counts: { projects: number; agents: number; events: number };
+  timeZone: string;
 }
 
 describe("startServer — production boot + /api/health", () => {
@@ -39,11 +40,14 @@ describe("startServer — production boot + /api/health", () => {
     // `limits` { ingest_body_bytes } advertises the body bound: 9 keys.
     // `milestones` { gate } names what a gate milestone records beyond its
     // verdict, so a client can tell a board that keeps it: 10 keys.
+    // `timeZone` names the board's time zone setting, the clock its days are
+    // read on (`UTC` when unset): 11 keys.
     expect(Object.keys(raw as object).sort()).toEqual(
-      ["codecs", "counts", "limits", "listener", "milestones", "ok", "status", "store", "uptime_s", "version"].sort(),
+      ["codecs", "counts", "limits", "listener", "milestones", "ok", "status", "store", "timeZone", "uptime_s", "version"].sort(),
     );
     expect(body.ok).toBe(true);
     expect(body.status).toBe("healthy");
+    expect(body.timeZone).toBe("UTC");
     expect(typeof body.version).toBe("string");
     expect(typeof body.uptime_s).toBe("number");
     expect(Object.keys(body.counts).sort()).toEqual(["agents", "events", "projects"].sort());
