@@ -97,9 +97,14 @@ CR-CRU-337 builds it.
 6. **This week:** the points of every CR of the project merged since Monday, whatever its release. The weeks view shows the
    same total for each of the last six weeks.
 7. **In progress:** the points of the CRs with an open plan and at least one cycle activated, with their cycles done of
-   cycles planned. Never added to a total.
+   cycles planned. Never added to a total. A merged, voided or superseded CR is not in progress.
 8. **Committed points:** the points of the release's live CRs at its start. Only later declarations are scope steps, so a
    declaration made before the start draws none.
+
+9. **A merged CR belongs to the release that held it at the merge.** Moving it later changes neither release, and a shipped
+   release reads its CRs' points as they stood at its ship.
+10. **The forecast counts the work ahead** (the user, 2026-12-22): the points left in the unshipped releases ahead of this
+    one, in the roadmap's order, are worked through first. A release ships before the next one's work starts.
 
 Chores stay out of every number (DN-crucible-chores).
 
@@ -192,8 +197,8 @@ Amended 2026-12-22. All days are local days: those of the board's `time_zone` se
   with no activated cycle has not started: it has no pace, and the card says so.
 - **The release's pace:** its points merged from start to end (its ship, else now), over the local days from start to end,
   both counted.
-- **The pace needed:** its points left, over the days left, today and the target day both counted. Absent with no declared
-  target, once the target day has passed, once nothing is left, and once shipped.
+- **The pace needed:** its points left, over the days left, today and the target day both counted. Absent before the release
+  starts, with no declared target, once the target day has passed, once nothing is left, and once shipped.
 - **Unpointed CRs** count in no number, and are named where they would have.
 - **Scope:** the card lives in the **Project band**, the same on every tab. The flow line (exec · gate per cycle) stays
   project-level.
