@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "The report each session verb sends to the board: session-start, session-state, session-spend and session-end. A report is given by flags or whole as a JSON object holding this schema's `version` and the verb's fields; the board receives the same body either way. A field not given is not sent, and the board reads it as unknown, never as 0. A descriptor gives the field's `type` (string, integer, number or object), and may give the exact `values` it takes, its `min`, whether it is `required`, and for an object its own `fields` and the fewest of them it must give, `minFields`. Every report also counts as the agent's heartbeat.",
+  "description": "The report each session verb sends to the board: session-start, session-state, session-spend and session-end. A report is given by flags or whole as a JSON object holding this schema's `version` and the verb's fields; the board receives the same body either way. A field not given is not sent, and the board reads it as unknown, never as 0. A descriptor gives the field's `type` (string, integer, number or object), and may give the exact `values` it takes, its `min`, for text the `minLength` it must have, whether it is `required`, and for an object its own `fields` and the fewest of them it must give, `minFields`. Every report also counts as the agent's heartbeat.",
   "verbs": {
     "session-start": {
       "description": "Start an agent's session; the board answers the session's id. Starting a session for an agent that still has one open ends the earlier one.",
@@ -28,19 +28,23 @@
         },
         "harness": {
           "type": "string",
-          "description": "The harness the agent runs in."
+          "description": "The harness the agent runs in.",
+          "minLength": 1
         },
         "provider": {
           "type": "string",
-          "description": "The model's provider."
+          "description": "The model's provider.",
+          "minLength": 1
         },
         "model": {
           "type": "string",
-          "description": "The model."
+          "description": "The model.",
+          "minLength": 1
         },
         "effort": {
           "type": "string",
-          "description": "The reasoning effort, in the harness's words."
+          "description": "The reasoning effort, in the harness's words.",
+          "minLength": 1
         },
         "billing": {
           "type": "string",
@@ -77,7 +81,8 @@
         },
         "cr": {
           "type": "string",
-          "description": "The CR the session works on, for work before a plan exists."
+          "description": "The CR the session works on, for work before a plan exists.",
+          "minLength": 1
         },
         "spend": {
           "type": "object",
@@ -145,7 +150,8 @@
         },
         "message": {
           "type": "string",
-          "description": "What the state is about, in any words."
+          "description": "What the state is about, in any words.",
+          "minLength": 1
         }
       }
     },

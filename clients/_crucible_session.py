@@ -309,6 +309,10 @@ def _check_value(name, value, descriptor):
     if values and value not in values:
         raise _Refused(f"{name} must be one of {' | '.join(values)} "
                        f"(got {json.dumps(value)})")
+    shortest = descriptor.get("minLength")
+    if shortest is not None and len(value) < shortest:
+        raise _Refused(f"{name} must be at least {shortest} character"
+                       f"{'' if shortest == 1 else 's'} long (got {json.dumps(value)})")
     minimum = descriptor.get("min")
     if minimum is not None and value < minimum:
         raise _Refused(f"{name} must be {minimum} or more (got {json.dumps(value)})")
