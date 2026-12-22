@@ -5698,6 +5698,28 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
   if (typeof body.cr !== "string" || body.cr.length === 0) {
     return fail(400, "`cr` is required — the CR this plan declares");
   }
+  // A CR the board holds is declared on by its name alone: a call giving none
+  // of its release, wave and title, and any of its goal, corrects, acs or
+  // points, keeps the three as held. A CR the board does not hold needs all
+  // three, and a call giving only some of them is refused below.
+  const held = store.listQueue(pk.key).find((entry) => entry.cr === body.cr);
+  const byName =
+    [body.release, body.wave, body.title].every((given) => given === undefined || given === null) &&
+    (body.goal !== undefined ||
+      body.corrects !== undefined ||
+      body.acs !== undefined ||
+      (body.points ?? undefined) !== undefined);
+  if (byName && held === undefined) {
+    return fail(
+      400,
+      `${body.cr} is not on the board: a CR not filed needs its release, wave and title`,
+      { help: roadmapHints.unfiledCr(body.cr) },
+    );
+  }
+  const placed: { release: unknown; wave: unknown; title: unknown } =
+    byName && held !== undefined
+      ? { release: held.release, wave: held.wave, title: held.title }
+      : { release: body.release, wave: body.wave, title: body.title };
   // The REQUIREDNESS is this verb's own — its whole declaration is a release
   // — and the sentence is the one the gate answers for a declared value that
   // carries no label, so the two doors cannot fork it.
@@ -5710,18 +5732,21 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
   // remedy is the caller's own input — and whose help-less envelope is pinned
   // as parity with the bulk door's identical refusal
   // (tests/unit/queue-membership-one-rule.test.ts, CR-CRU-104 §S2/AC3).
-  if (body.release === undefined || body.release === null) {
+  if (placed.release === undefined || placed.release === null) {
     return fail(400, RELEASE_REQUIRED, { help: roadmapHints.missingRelease });
   }
-  if (typeof body.release !== "string" || body.release.length === 0) {
+  if (typeof placed.release !== "string" || placed.release.length === 0) {
     return fail(400, RELEASE_REQUIRED);
   }
-  if (body.wave === undefined || body.wave === null || String(body.wave).length === 0) {
+  if (placed.wave === undefined || placed.wave === null || String(placed.wave).length === 0) {
     return fail(400, "`wave` is required — the wave within the release");
   }
-  if (typeof body.title !== "string" || body.title.length === 0) {
+  if (typeof placed.title !== "string" || placed.title.length === 0) {
     return fail(400, "`title` is required — the CR's brief");
   }
+  const release = placed.release;
+  const wave = String(placed.wave);
+  const title = placed.title;
   // CR-CRU-022 §S1 — story points are optional; when sent they must sit on
   // the planning-poker Fibonacci scale, refused BEFORE anything is written.
   const points = body.points ?? undefined;
@@ -5743,11 +5768,7 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
   // nothing.
   const shippedIn = shippedReleaseHolding(store, pk.key);
   const holder = shippedIn(body.cr);
-  const shippedChanges = shippedFieldsChanged(
-    store.listQueue(pk.key).find((entry) => entry.cr === body.cr),
-    holder,
-    { release: body.release, wave: String(body.wave), title: body.title, points },
-  );
+  const shippedChanges = shippedFieldsChanged(held, holder, { release, wave, title, points });
   if (shippedChanges.length > 0) {
     return fail(
       409,
@@ -5768,7 +5789,7 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
   const recorded = recordedReleaseClaiming(store, pk.key);
   const membership = declareMembership(
     liveProposalLabels(store, pk.key),
-    { release: body.release, cr: body.cr },
+    { release, cr: body.cr },
     undefined,
     (cr) => recorded(cr) ?? shippedIn(cr),
   );
@@ -5788,9 +5809,9 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
       pk.key,
       {
         cr: body.cr,
-        release: body.release,
-        wave: String(body.wave),
-        title: body.title,
+        release,
+        wave,
+        title,
         ...(points !== undefined ? { points } : {}),
         ...declared.facts,
       },

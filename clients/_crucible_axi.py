@@ -6077,10 +6077,25 @@ def cmd_cr_plan(args, project_dir, ops):
     with different values is a legitimate re-plan, not an error (§S3), and
     re-running with the same values writes nothing (§S7).
 
-    §S6 — a call missing `--release` or `--wave` is resolved HERE and never
-    reaches the server."""
+    A filed CR is declared on by its name alone: given none of the three and
+    something to declare, the CR and the declarations are sent, and the
+    board keeps the rest as held.
+
+    §S6 — a call giving `--title` and missing `--release` or `--wave` is
+    resolved HERE and never reaches the server."""
     agent_id = ops.agent_id(args)
     declared, refusal = cr_declarations(args)
+    points = getattr(args, "points", None)
+    placed = [f for f in ("release", "wave", "title") if getattr(args, f, None)]
+    if not refusal and not placed and not declared and points is None:
+        refusal = (f"cr-plan --cr {args.cr} has nothing to declare: a filed CR "
+                   f"takes --goal, --corrects, --acs, --withdraw or --points "
+                   f"by its name alone, and a CR not filed names --release, "
+                   f"--wave and --title")
+    elif not refusal and placed and not getattr(args, "title", None):
+        refusal = ("--title is required with --release or --wave: give all "
+                   "three, or none of them to declare on a filed CR by its "
+                   "name alone")
     if refusal:
         ops.emit("cr-plan", False,
                  {"converged": False, "error": refusal,
@@ -6089,17 +6104,21 @@ def cmd_cr_plan(args, project_dir, ops):
                  ops.context(project_dir, agent_id=agent_id, cr=args.cr), [],
                  f"cr-plan: ok=False error={refusal}")
         return EXIT_USAGE
-    needs = undeclared_cr_plan_fields(args)
-    if needs:
-        return emit_cr_plan_ask(args, project_dir, ops, needs, agent_id)
     full = bool(getattr(args, "full", False))
-    body = {"cr": args.cr, "release": args.release,
-            "wave": str(args.wave), "title": args.title,
-            "agentId": agent_id}
+    if placed:
+        needs = undeclared_cr_plan_fields(args)
+        if needs:
+            return emit_cr_plan_ask(args, project_dir, ops, needs, agent_id)
+        body = {"cr": args.cr, "release": args.release,
+                "wave": str(args.wave), "title": args.title,
+                "agentId": agent_id}
+    else:
+        # A filed CR, by its name alone: the board keeps its release, wave
+        # and title, and refuses a CR it does not hold.
+        body = {"cr": args.cr, "agentId": agent_id}
     # CR-CRU-022 §S1 — story points ride only when declared: an omitted
     # `--points` sends no key, never a fabricated default. The Fibonacci
     # scale is the SERVER's refusal, so every client shares one sentence.
-    points = getattr(args, "points", None)
     if points is not None:
         body["points"] = points
     body.update(declared)
@@ -6112,17 +6131,23 @@ def cmd_cr_plan(args, project_dir, ops):
                  context, [], f"cr-plan: ok=False error={resp.get('error')}")
         return 1
     converged = bool(resp.get("converged", False))
+    # The release and wave the board holds: the caller's, or by name alone
+    # the CR's own.
+    entry = resp.get("entry")
+    held = entry if isinstance(entry, dict) else {}
+    release = args.release or held.get("release")
+    wave = args.wave or held.get("wave")
     ops.emit("cr-plan", True,
              {"converged": converged,
               "entry": roadmap_entry(resp, args),
               "unknownDependencies": roadmap_scalar_list(
                   resp, "unknownDependencies"),
               "totalCount": 1,
-              "help": [f"wave-sequence --release {args.release} "
-                       f"--wave {args.wave} --crs <a,b,c>", "queue"]},
+              "help": [f"wave-sequence --release {release} "
+                       f"--wave {wave} --crs <a,b,c>", "queue"]},
              context, resp.get("warnings") or [],
-             f"cr-plan: ok=True cr={args.cr} release={args.release} "
-             f"wave={args.wave} converged={converged}")
+             f"cr-plan: ok=True cr={args.cr} release={release} "
+             f"wave={wave} converged={converged}")
     return 0
 
 
@@ -6460,11 +6485,20 @@ def add_roadmap_verbs(sub, funcs, *, parents=(), add_args=()):
 
     cp = sub.add_parser(
         "cr-plan", parents=list(parents),
-        help="Declare one CR's release, wave and title → POST …/queue/plan "
-             "(§S3). Omit --release/--wave and the client ASKS (§S6) instead "
-             "of guessing. ORCHESTRATOR only.")
+        help="Declare on one CR → POST …/queue/plan. A CR already filed is "
+             "declared on by its name alone: --cr with any of --goal, "
+             "--corrects, --acs, --withdraw and --points, and none of "
+             "--release, --wave and --title, changes those and keeps the "
+             "rest as held. A CR of a shipped release takes a goal, "
+             "corrections and ACs, and nothing else. A CR not filed names "
+             "its release, wave and title; give --title and omit "
+             "--release/--wave, and the client asks instead of guessing. "
+             "ORCHESTRATOR only.")
     cp.add_argument("--cr", required=True, help="The CR this plan declares.")
-    cp.add_argument("--title", required=True, help="The CR's brief.")
+    cp.add_argument("--title",
+                    help="The CR's brief. Given with --release and --wave, or "
+                         "with neither to be asked for them; omitted with all "
+                         "three to declare on a filed CR by its name alone.")
     cp.add_argument("--release",
                     help="The release this CR targets. Undeclared → the client "
                          "lists the live proposals and exits 2 (§S6).")

@@ -621,6 +621,11 @@ export const roadmapHints = {
     `GET /api/v2/projects/<key>/release-proposals — the live proposals a CR can be planned into`,
     `a release that has already SHIPPED is settled history and is no longer a plannable target for ${label}`,
   ],
+  /** A cr-plan by name alone for a CR the board does not hold. */
+  unfiledCr: (cr: string): string[] => [
+    `cr-plan --cr ${cr} --release <v> --wave <n> --title <brief> — a CR not filed names its release, wave and title`,
+    `GET /api/v2/projects/<key>/queue — the CRs the board holds, each declared on by its name alone`,
+  ],
   /** A cr-plan that would change a shipped CR's release, wave, title or points. */
   shippedCrStands: (cr: string): string[] => [
     `cr-plan --cr ${cr} --goal <id> --corrects <cr,…> --acs <n> — a shipped CR takes its goal, corrections and ACs, by its name alone`,
