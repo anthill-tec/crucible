@@ -3,8 +3,8 @@
 **Status:** FILED 2026-12-22 · from the user's report on the dev board's Velocity card (2026-12-22)
 **Type:** feature
 **Depends on:** none
-**Release:** 1.1.0, wave 13
-**Points:** 8 (proposed; the user confirms)
+**Release:** 1.1.0, wave 13, next after CR-CRU-332 (the user, 2026-12-22)
+**Points:** 13 (the user, 2026-12-22)
 **Design reference:** `docs/research/DN-crucible-analytics.md`, "What changed on 2026-12-22" and §5 to §11; storyboard F40 to
 F43 (approved 2026-12-22)
 
