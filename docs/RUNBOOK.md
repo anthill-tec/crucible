@@ -1008,9 +1008,23 @@ nothing is sent. Every declaration, change and withdrawal is journalled with its
 author and time. None of them moves the burndown. When `cr-plan` asks for a
 missing `--release` or `--wave`, the commands it offers keep the facts given.
 
-**Criteria met.** How many criteria were met is not declared: it is the count
-the CR's latest VERIFY session reported when it ended (`session-end --acs-met
-<n>`). A later VERIFY replaces an earlier one's count.
+**Criteria met.** How many criteria were met is not declared: it is the count a
+VERIFY session reported when it ended (`session-end --acs-met <n>`), and it
+belongs to the plan that VERIFY worked on.
+
+- A VERIFY bound to a cycle belongs to that cycle's plan. One naming only its CR
+  belongs to the CR's plan open when it ended, else to the CR's latest plan then,
+  else, with no plan at all, to the CR alone. A plan filed after it ended never
+  takes it.
+- Each plan reads the count of its latest VERIFY to end that reported one; of two
+  ending at the same instant, the one recorded last. A later VERIFY of the same
+  plan, a fix cycle's included, replaces the earlier count. A VERIFY that reports
+  no count leaves the earlier one standing.
+- A CR reads its latest plan's count. After an aborted plan, the aborted plan
+  keeps its own count, and the plan filed after it, and so the CR, read none
+  until that plan's own VERIFY reports. A merged plan keeps its count when a
+  later plan of its CR is verified. A count that belonged to the CR alone no
+  longer reads on the CR once it has a plan.
 
 **Late spec edits.** `cr-close --late-spec-edits <n>` records, on the plan it
 closes, how many commits changed the CR's spec after its branch was cut, the
@@ -1048,7 +1062,7 @@ asked for by name; the default columns stay as they are:
 ```
 
 The plans list (`GET /api/v2/projects/<key>/plans`) carries the CR's facts on each
-plan, with that plan's own `lateSpecEdits`, and the history
+plan, with that plan's own `acsMet` and `lateSpecEdits`, and the history
 (`GET /api/v2/projects/<key>/history`) carries them in each release row's
 `crFacts`.
 
