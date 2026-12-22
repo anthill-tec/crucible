@@ -6483,17 +6483,23 @@ def add_roadmap_verbs(sub, funcs, *, parents=(), add_args=()):
     _common(rp)
     rp.set_defaults(func=funcs["release-propose"])
 
+    cr_plan_help = (
+        "Declare on one CR → POST …/queue/plan. A CR already filed is "
+        "declared on by its name alone: --cr with any of --goal, "
+        "--corrects, --acs, --withdraw and --points, and none of "
+        "--release, --wave and --title, changes those and keeps the "
+        "rest as held. A CR of a shipped release takes a goal, "
+        "corrections and ACs, and nothing else: its release, wave, title "
+        "and points stand as they shipped. A CR not filed names "
+        "its release, wave and title; give --title and omit "
+        "--release/--wave, and the client asks instead of guessing. "
+        "ORCHESTRATOR only.")
     cp = sub.add_parser(
-        "cr-plan", parents=list(parents),
-        help="Declare on one CR → POST …/queue/plan. A CR already filed is "
-             "declared on by its name alone: --cr with any of --goal, "
-             "--corrects, --acs, --withdraw and --points, and none of "
-             "--release, --wave and --title, changes those and keeps the "
-             "rest as held. A CR of a shipped release takes a goal, "
-             "corrections and ACs, and nothing else. A CR not filed names "
-             "its release, wave and title; give --title and omit "
-             "--release/--wave, and the client asks instead of guessing. "
-             "ORCHESTRATOR only.")
+        "cr-plan", parents=list(parents), help=cr_plan_help,
+        description=cr_plan_help + " For example: cr-plan --cr CR-42 --acs 4 "
+                    "--agent <id>; cr-plan --cr CR-42 --goal G-7 "
+                    "--corrects CR-17 --agent <id>; cr-plan --cr CR-42 "
+                    "--withdraw goal --agent <id>.")
     cp.add_argument("--cr", required=True, help="The CR this plan declares.")
     cp.add_argument("--title",
                     help="The CR's brief. Given with --release and --wave, or "

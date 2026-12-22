@@ -143,9 +143,20 @@ unwrapped JSON object, with `--fields`/`--full` selecting the same columns as in
 
 `queue --fields` also offers a CR's declared facts: `goal`, `corrects` and
 `correctedBy` (the CR ids space-separated), `acs`, `acsMet` and `lateSpecEdits`. Each
-reads null when undeclared, and a count of 0 reads 0. They are not among the default
-columns, and `--full` does not add them. A `cr-close` given `--late-spec-edits <n>`
-states `lateSpecEdits` in its envelope; one not given it states nothing.
+reads null when undeclared, and a count of 0 reads 0. `acsMet` is the CR's latest
+plan's count, null until that plan's own VERIFY reports one, so after an aborted plan
+it reads null until the plan filed after it is verified; a CR with no plan reads the
+count of the VERIFY that named it alone. They are not among the default columns, and
+`--full` does not add them. A `cr-close` given `--late-spec-edits <n>` states
+`lateSpecEdits` in its envelope; one not given it states nothing.
+
+`cr-plan --cr <cr>` with any of `--goal`, `--corrects`, `--acs`, `--withdraw` and
+`--points`, and none of `--release`, `--wave` and `--title`, declares on a filed CR
+by its name alone: it sends exactly those, with no question asked, and a CR the board
+does not hold is refused with the board's error and help. A CR of a shipped release
+takes a goal, corrections and ACs, and nothing else; a change to its release, wave,
+title or points is refused with the board's error and help. A `--corrects` naming no
+CR is refused with exit 2 before anything is sent.
 
 A work-in-flight read with `--format json`:
 

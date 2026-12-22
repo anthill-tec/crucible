@@ -962,32 +962,51 @@ state and spend totals.
 Beside its release, wave, title and points, a CR declares three facts with
 `cr-plan`, and its close records one more with `cr-close`.
 
-**The goal it serves.** `--goal <id>` names the goal, in the project's own
-words; the board keeps it as given and reads nothing into it.
+**A filed CR is declared on by its name alone.** `cr-plan --cr <cr>` with any of
+`--goal`, `--corrects`, `--acs`, `--withdraw` and `--points`, and none of
+`--release`, `--wave` and `--title`, changes what it gives and keeps the CR's
+release, wave, title, place in its wave and dependencies as held. No question is
+asked. A CR the board does not hold is refused, naming the release, wave and
+title it needs, and the client shows that refusal and its help.
+
+```bash
+.venv/bin/python clients/python-crucible.py cr-plan --cr CR-42 --acs 4 --agent <orchestrator>
+.venv/bin/python clients/python-crucible.py cr-plan --cr CR-42 --goal G-faster-feedback \
+  --corrects CR-17,CR-19 --agent <orchestrator>
+```
+
+A CR not yet filed names its release, wave and title, and may declare its facts
+in the same call:
 
 ```bash
 .venv/bin/python clients/python-crucible.py cr-plan --cr CR-42 --release 1.2.0 \
   --wave 3 --title "faster feedback" --goal G-faster-feedback --agent <orchestrator>
 ```
 
+Giving one or two of `--release`, `--wave` and `--title` is not declaring by name:
+with `--title` alone the client asks for the release and wave, and with
+`--release` or `--wave` but no `--title` it refuses with exit 2. A call with
+nothing to declare is refused with exit 2. Nothing is sent in either case.
+
+**A CR of a shipped release** takes a goal, corrections and ACs, and nothing
+else: its release, wave, title and points stand as they shipped. A call that
+would change any of the four is refused with a 409 naming each, and nothing in it
+is written, its declarations included. The same values given again are
+accepted.
+
+**The goal it serves.** `--goal <id>` names the goal, in the project's own
+words; the board keeps it as given and reads nothing into it.
+
 **The CRs it corrects.** `--corrects <cr>[,<cr>…]` names them, comma-separated.
 A CR cannot correct itself: the board refuses it, and the client shows that
 refusal and its help. A corrected CR the board does not hold is accepted, with an
 `unknown-corrected` warning in the envelope. A corrected CR reads the CRs that
-correct it as `correctedBy`.
-
-```bash
-.venv/bin/python clients/python-crucible.py cr-plan --cr CR-42 --release 1.2.0 \
-  --wave 3 --title "faster feedback" --corrects CR-17,CR-19 --agent <orchestrator>
-```
+correct it as `correctedBy`. A `--corrects` that names no CR (empty, or only
+commas and blanks) is refused with exit 2 before anything is sent; the board
+refuses an empty list too.
 
 **Its approved acceptance criteria.** `--acs <n>` is how many there are, a whole
 number of 0 or more; anything else is refused with exit 2 before anything is sent.
-
-```bash
-.venv/bin/python clients/python-crucible.py cr-plan --cr CR-42 --release 1.2.0 \
-  --wave 3 --title "faster feedback" --acs 4 --agent <orchestrator>
-```
 
 **When each is given.** The goal and the CRs it corrects are given when the CR is
 filed. The criteria are given when the user approves the spec at gap analysis,
@@ -998,13 +1017,13 @@ as it was. To withdraw one, name it in `--withdraw`, any of `goal`, `corrects` a
 `acs`, comma-separated:
 
 ```bash
-.venv/bin/python clients/python-crucible.py cr-plan --cr CR-42 --release 1.2.0 \
-  --wave 3 --title "faster feedback" --withdraw goal,acs --agent <orchestrator>
+.venv/bin/python clients/python-crucible.py cr-plan --cr CR-42 --withdraw goal,acs \
+  --agent <orchestrator>
 ```
 
-A withdrawn fact reads undeclared again. A name that is not one of the three,
-or a fact both given and withdrawn in one call, is refused with exit 2 and
-nothing is sent. Every declaration, change and withdrawal is journalled with its
+A withdrawn fact reads undeclared again; `--withdraw` is the only way to
+withdraw one. A name that is not one of the three, or a fact both given and
+withdrawn in one call, is refused with exit 2 and nothing is sent. Every declaration, change and withdrawal is journalled with its
 author and time. None of them moves the burndown. When `cr-plan` asks for a
 missing `--release` or `--wave`, the commands it offers keep the facts given.
 
@@ -1043,8 +1062,9 @@ git rev-list --count "$base..$closeout^" -- "$spec"
 
 `base` is where the branch was cut: the merge's two parents' common ancestor.
 `closeout` is the branch's last commit to the spec, the close-out's own edit,
-and the range runs from the cut to just before it. The count is a whole number of 0 or more; anything else is
-refused with exit 2 before anything is read or closed. A refusal that offers a
+and the range runs from the cut to just before it. The count is a whole number
+of 0 or more; anything else is refused with exit 2 before anything is read or
+closed. A refusal that offers a
 re-run of `cr-close` keeps the count in the command it offers, and the envelope
 of a close states the count it recorded.
 

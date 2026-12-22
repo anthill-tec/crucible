@@ -578,8 +578,9 @@ def add_cr_declaration_args(parser):
     parser.add_argument(
         "--corrects", metavar="CR[,CR…]",
         help="The CRs this CR corrects, comma-separated. A CR the board does "
-             "not hold is accepted with a warning. Not given, the stored list "
-             "stays.")
+             "not hold is accepted with a warning. A value naming no CR is "
+             "refused; --withdraw corrects withdraws the list. Not given, "
+             "the stored list stays.")
     parser.add_argument(
         "--acs", type=_count("--acs"), metavar="N",
         help="The number of acceptance criteria the user approved, a whole "
