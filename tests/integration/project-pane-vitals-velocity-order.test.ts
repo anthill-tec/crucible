@@ -37,16 +37,14 @@ const PROJECT_KEY = "proj-vitals-velocity-order-1";
 // \u00a7S3: `days`/`sampleDays`/`pointsPerDay`, not `weeks`/`sampleWeeks`/
 // `pointsPerWeek`) so `VelocityCard` actually renders `project-velocity` (an
 // empty/null read renders nothing, which would fail this test for the WRONG
-// reason).
+// reason). No release is in focus here, so the answer is the project's week
+// alone (DN §9, amended 2026-12-22: without a release, no release field).
 const VELOCITY_BODY = {
   ok: true,
-  release: "irrelevant-to-this-order-test",
-  pointsPerDay: 12,
-  days: [
-    { day: "2026-10-01", points: 10 },
-    { day: "2026-10-02", points: 14 },
-  ],
-  sampleDays: 2,
+  week: { start: "2026-09-28", points: 24, days: [28, 29, 30].map((d, i) => ({ day: `2026-09-${d}`, points: [0, 10, 14][i] })) },
+  lastWeek: { start: "2026-09-21", points: 0, days: [21, 22, 23, 24, 25, 26, 27].map((d) => ({ day: `2026-09-${d}`, points: 0 })) },
+  weeks: ["2026-08-24", "2026-08-31", "2026-09-07", "2026-09-14", "2026-09-21", "2026-09-28"].map((start, i) => ({ start, points: i === 5 ? 24 : 0 })),
+  inProgress: { points: 0, crs: [] },
   flow: { execMsPerCycle: 1_000_000, gateMsPerCycle: 500_000, sampleCycles: 4 },
 };
 

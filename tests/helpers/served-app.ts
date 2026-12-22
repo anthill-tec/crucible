@@ -87,8 +87,15 @@ export async function restoreRealFetch(): Promise<void> {
 }
 
 /** Mount the production shell at `pathname`, every read answered by `handle`:
- *  over the socket for a served board, through its own `fetch` in process. */
-export async function mountServedApp(handle: Booted, pathname: string): Promise<void> {
+ *  over the socket for a served board, through its own `fetch` in process.
+ *  `beforeApp` runs on the registered window just before the shell is
+ *  evaluated — where a page that warms the chart library installs its
+ *  in-process stand-in, so nothing reaches the network. */
+export async function mountServedApp(
+  handle: Booted,
+  pathname: string,
+  beforeApp?: () => void,
+): Promise<void> {
   await restoreRealFetch();
   await GlobalRegistrator.register({ url: `http://localhost${pathname}` });
   keepNativeServerGlobals();
@@ -125,6 +132,7 @@ export async function mountServedApp(handle: Booted, pathname: string): Promise<
   (0, eval)(VAN_X_SRC);
   cacheBust += 1;
   await import(`${APP_LOGIC_PATH}?servedApp=${cacheBust}`);
+  beforeApp?.();
   (0, eval)(APP_JS_SRC);
 
   await settleServedApp();

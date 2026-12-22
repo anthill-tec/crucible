@@ -2,7 +2,7 @@
 //
 // RE-PINNED for CR-CRU-161 §S1 (2026-10-07 re-specification): velocity is
 // now the FOCUSED RELEASE's pace so far — points merged since the
-// release's start (its earliest `filed_at`) divided by the days since,
+// release's start (its first activated cycle, amended 2026-12-22) divided by the days since,
 // today included — not the project-wide mean of the last 3 completed ISO
 // calendar weeks this file originally pinned. The route now REQUIRES
 // `?release=` (400 without it, like `burndown`/`forecast`), and the
@@ -149,9 +149,9 @@ describe("CR-CRU-022 §S2 — velocity: GET …/analytics/velocity", () => {
     const key = "00000000-0000-7000-8022-000000000a01";
     handle!.store.addProject({ key, name: "vel", type: "backend", sutRoot: "/tmp", retention: 1_000_000 });
 
-    // CR-VEL-1 — Wed 2026-08-05: merges THREE WEEKS after 9.5.0's own start
-    // (its own filed_at, 2026-08-01, is the EARLIEST among 9.5.0's CRs — so
-    // it sets the release's start even though it merges four days later).
+    // CR-VEL-1 — Wed 2026-08-05: filed on 2026-08-01, the earliest filing
+    // among 9.5.0's CRs; its cycle, activated on 2026-08-05, is the first
+    // activated cycle among them, and that sets the release's start.
     mergeCr(key, {
       cr: "CR-VEL-1",
       points: 3,
@@ -200,22 +200,22 @@ describe("CR-CRU-022 §S2 — velocity: GET …/analytics/velocity", () => {
     expect(status).toBe(200);
     expect(body.ok).not.toBe(false);
 
-    // §S1/AC1 — the release's start is CR-VEL-1's own filed_at, the
-    // earliest among 9.5.0's CRs.
+    // The release's start is CR-VEL-1's first activated cycle, the earliest
+    // among 9.5.0's CRs — not its filing four days before.
     expect(body.release).toBe("9.5.0");
-    expect(body.startTs).toBe(Date.parse("2026-08-01T09:00:00.000Z"));
-    // 2026-08-01 .. 2026-09-09 inclusive = 40 days (31 in August + 9 in September).
-    expect(body.sampleDays).toBe(40);
-    // (3 + 5 + 8 + 2) pointed points / 40 days.
-    expect(body.pointsPerDay).toBe(0.45);
+    expect(body.startTs).toBe(Date.parse("2026-08-05T09:00:00.000Z"));
+    // 2026-08-05 .. 2026-09-09 inclusive = 36 days (27 in August + 9 in September).
+    expect(body.sampleDays).toBe(36);
+    // (3 + 5 + 8 + 2) pointed points / 36 days.
+    expect(body.pointsPerDay).toBe(0.5);
 
     expect(Array.isArray(body.days)).toBe(true);
-    expect(body.days!.length).toBe(40);
-    const expectedDays = new Array(40).fill(0) as number[];
-    expectedDays[4] = 3; // 2026-08-05 — CR-VEL-1
-    expectedDays[18] = 5; // 2026-08-19 — CR-VEL-2 (the idle gap at indices 5-17 stays 0, never absent)
-    expectedDays[25] = 8; // 2026-08-26 — CR-VEL-3
-    expectedDays[32] = 2; // 2026-09-02 — CR-VEL-4
+    expect(body.days!.length).toBe(36);
+    const expectedDays = new Array(36).fill(0) as number[];
+    expectedDays[0] = 3; // 2026-08-05 — CR-VEL-1
+    expectedDays[14] = 5; // 2026-08-19 — CR-VEL-2 (the idle gap at indices 1-13 stays 0, never absent)
+    expectedDays[21] = 8; // 2026-08-26 — CR-VEL-3
+    expectedDays[28] = 2; // 2026-09-02 — CR-VEL-4
     expect(body.days!.map((d) => d.points)).toEqual(expectedDays);
     for (const d of body.days!) {
       expect(typeof d.day).toBe("string");

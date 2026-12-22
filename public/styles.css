@@ -2500,64 +2500,101 @@ button.app-run-coverage:hover { color: var(--ink); }
    are the theme's own tokens; the chart reads the same tokens at draw time.
    APPENDED, like the blocks above, so existing citations shift by none. */
 /* F18 · 1b "the card is not a button" — a scoped override of the shared
-   `.app-card` pointer (agent rows keep theirs); only the day | week switch's
-   two options are clickable. */
-.app-velocity-card { gap: 3px; cursor: default; }
-.app-velocity-head { display: flex; align-items: center; gap: 6px; }
+   `.app-card` pointer (agent rows keep theirs); only the days | weeks
+   switch's two options are clickable. The card as F40 and F41 draw it. */
+.app-velocity-card { gap: 3px; cursor: default; min-width: 0; }
+.app-velocity-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 8px;
+}
 .app-velocity-toggle {
-  margin-left: auto;
   display: flex;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 4px;
   overflow: hidden;
+  white-space: nowrap;
 }
 .app-velocity-view {
-  padding: 0 6px;
+  padding: 1px 7px;
   border: 0;
   background: transparent;
   color: var(--ink-dim);
-  font: 8.5px/1.6 var(--mono);
+  font: 9.5px/1.6 var(--mono);
   cursor: pointer;
 }
-.app-velocity-view.on { background: var(--ember); color: #111; }
-.app-velocity-value { font: 400 12px var(--mono); color: var(--ink); }
-.app-velocity-value b { font-size: 14px; }
+.app-velocity-view.on { background: var(--ember); color: var(--bg-1); }
+.app-velocity-value { font: 400 11.5px var(--mono); color: var(--ink); }
+.app-velocity-value b { font-size: 17px; }
+.app-velocity-sub,
+.app-velocity-note,
+.app-velocity-release,
+.app-velocity-flow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  line-height: 1.7;
+}
+.app-velocity-sub { font-size: 10.5px; color: var(--ink-dim); }
+.app-velocity-note { font-size: 10px; color: var(--ink-faint); }
+.app-velocity-note.app-velocity-busy { color: var(--heat); }
 .app-velocity-bars {
-  position: relative;
   display: flex;
-  align-items: flex-end;
   gap: 4px;
-  height: 36px;
-  margin-top: 4px;
+  margin: 8px 0 6px;
 }
-.app-velocity-bar {
-  flex: 1 1 0;
-  max-width: 18px;
-  min-height: 2px;
-  background: var(--pass);
-  opacity: 0.6;
-}
-/* The line's top edge marks the rate, as a bar's top edge marks its points:
-   moved down by its own 1 px border, a line at the top of the scale is drawn
-   inside the bars' box, not one pixel above it. */
-.app-velocity-mean {
+.app-velocity-slot { flex: 1 1 0; min-width: 0; text-align: center; }
+/* One scale: a bar's and an outline's height are percent of this box. */
+.app-velocity-slot-bars { position: relative; height: 58px; }
+/* Last week's same day, outlined behind this week's bar. */
+.app-velocity-last {
   position: absolute;
+  bottom: 0;
   left: 0;
   right: 0;
-  border-top: 1px dashed var(--ember);
-  transform: translateY(1px);
+  box-sizing: border-box;
+  border: 1px dashed var(--ink-faint);
+  border-bottom: 0;
+  border-radius: 2px 2px 0 0;
 }
-/* F18 · 1b — per week, the few bars span the card, as the frame draws them. */
-.app-velocity-bars-week { gap: 8px; }
-.app-velocity-bars-week .app-velocity-bar { max-width: none; }
-/* F18 · 1b — the trailing partial week is drawn hollow: a faint fill inside
-   a dashed outline. */
-.app-velocity-bar[data-hollow-week="true"] {
-  opacity: 1;
-  background: rgba(74, 222, 128, 0.27);
-  outline: 1px dashed var(--pass);
-  outline-offset: -1px;
+.app-velocity-bar {
+  position: absolute;
+  bottom: 0;
+  left: 3px;
+  right: 3px;
+  min-height: 2px;
+  box-sizing: border-box;
+  background: var(--pass);
+  border-radius: 2px 2px 0 0;
 }
+/* The open week, still under way: outlined, a faint fill. */
+.app-velocity-bar-open {
+  border: 1px solid var(--pass);
+  background: rgba(74, 222, 128, 0.15);
+}
+.app-velocity-slot-points {
+  min-height: 1.5em;
+  font: 9px/1.5 var(--mono);
+  color: var(--ink);
+}
+.app-velocity-slot-label {
+  font: 8.5px/1.3 var(--mono);
+  color: var(--ink-faint);
+  white-space: nowrap;
+}
+.app-velocity-release {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--ink-dim);
+}
+.app-velocity-release b { color: var(--ink); }
+.app-velocity-release b.app-velocity-needed[data-tone="amber"] { color: var(--heat); }
+.app-velocity-release b.app-velocity-needed[data-tone="green"] { color: var(--pass); }
+.app-velocity-release-detail { font-size: 9.5px; color: var(--ink-faint); }
 .app-velocity-flow {
   margin-top: 4px;
   padding-top: 4px;
@@ -2579,6 +2616,8 @@ button.app-run-coverage:hover { color: var(--ink); }
 }
 .app-roadmap-progress:hover,
 .app-roadmap-progress:focus-visible { border-color: var(--ember); }
+/* The points left and the pace sit in the band's own row when wide. */
+.app-roadmap-progress-lines { display: contents; }
 .app-roadmap-progress-text { font: 400 10.5px/1.5 var(--mono); color: var(--ink-dim); }
 .app-roadmap-progress-text b { color: var(--ink); }
 .app-roadmap-progress-chip { font-size: 10px; }
@@ -2591,20 +2630,20 @@ button.app-run-coverage:hover { color: var(--ink); }
   font: 400 10px var(--mono);
   color: var(--ink-faint);
 }
+.app-roadmap-progress-needed[data-tone="amber"] { color: var(--heat); }
+.app-roadmap-progress-needed[data-tone="green"] { color: var(--pass); }
+/* The small burndown (F42): the points left in orange, the ideal line dashed
+   grey, and a step up of scope added thicker, in amber. */
 .app-burn-thumb {
-  display: flex;
-  align-items: flex-end;
   flex: 0 0 auto;
   width: 78px;
   height: 26px;
   border-bottom: 1px solid var(--line);
 }
-.app-burn-thumb-step {
-  flex-basis: 0;
-  min-width: 2px;
-  background: rgba(255, 122, 26, 0.35);
-  border-top: 1.5px solid var(--ember);
-}
+.app-burn-thumb-plot { display: block; width: 100%; height: 100%; overflow: visible; }
+.roadmap-progress-thumb-remaining { stroke: var(--ember); stroke-width: 1.5px; }
+.roadmap-progress-thumb-ideal { stroke: var(--ink-faint); stroke-width: 1px; stroke-dasharray: 3 2; }
+.roadmap-progress-thumb-added { stroke: var(--heat); stroke-width: 3px; }
 .app-roadmap-points {
   flex: 0 0 auto;
   font: 600 10.5px/1.4 var(--mono);
@@ -2682,18 +2721,23 @@ button.app-run-coverage:hover { color: var(--ink); }
   .app-roadmap-progress { min-height: 44px; }
 }
 
-/* DN-crucible-responsive-model + CR §S5 — on the phone band the release band
-   COLLAPSES to one line at the touch floor: its items stay on one row and
-   what does not fit scrolls inside the band itself, never the page. */
+/* DN-crucible-responsive-model + F43 — on a phone the release band is one tap
+   target at the touch floor: beside the small chart, the release with its
+   points left on one line and the pace with the pace needed on the line
+   beneath; the chips wrap below them. Nothing scrolls sideways. */
 @media (width <= 640px) {
   .app-roadmap-progress {
-    flex-wrap: nowrap;
     min-height: 44px;
-    overflow-x: auto;
-    white-space: nowrap;
+    padding-block: 4px;
+    row-gap: 2px;
   }
-  .app-roadmap-progress > * { flex: 0 0 auto; }
+  .app-roadmap-progress > * { flex: 0 0 auto; white-space: nowrap; }
   .app-burn-thumb { width: 52px; }
+  .app-roadmap-progress-lines {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
 }
 
 /* F22 — the Workflow tab is two panes, Now above History. Now grows with its

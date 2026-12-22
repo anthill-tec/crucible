@@ -129,6 +129,11 @@ describe("the four analytics reads recompute on every request — no held answer
     const release = "9.9.0";
     h.store.addProject({ key: P_BURNDOWN, name: "burndown-fresh", type: "backend", sutRoot: "/tmp", retention: 1_000_000 });
     h.store.upsertQueueEntry(P_BURNDOWN, { cr: "CR-BETA", release, wave: "1", title: "CR-BETA", points: 5 });
+    // The release starts: CR-BETA's cycle is activated.
+    const betaPlan = planned(
+      h.store.filePlan(P_BURNDOWN, { cr: "CR-BETA", cycles: [{ label: "c1", kind: "red-green" }] }),
+    );
+    planned(h.store.transitionCycle(P_BURNDOWN, betaPlan.planId, betaPlan.cycles[0]!.id, "active"));
 
     const before = await getJson(h, `/api/v2/projects/${P_BURNDOWN}/analytics/burndown?release=${release}`);
     expect(before.status).toBe(200);

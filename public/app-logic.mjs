@@ -31,10 +31,16 @@ export function relativeTime(ts, now) {
  *
  * Takes epoch SECONDS, the unit BOTH `releasedAt` (a tag's own commit date)
  * and `targetAt` (a proposal's declared target) are stored in, and answers the
- * UTC day as ISO `YYYY-MM-DD` — the same day form `coverageHeatSlices` already
+ * day as ISO `YYYY-MM-DD` — the same day form `coverageHeatSlices` already
  * uses below and the storyboard's gate dates use. A day, because that is what
  * a release date is: no clock component, and no locale, which would render one
  * ledger differently per viewer.
+ *
+ * The day is read in `timeZone`, the board's own zone (an IANA name, the
+ * `timeZone` its health answers), never the browser's. Without one, or with
+ * `UTC`, it is the UTC day. An instant (a ship, a start, a forecast date) is
+ * passed the board's zone; a declared target is a calendar date, stored as
+ * that day's UTC midnight, and is always read with none.
  *
  * Two conventions on one surface renders 1970: `releasedAt = 1787149125` is
  * 2026-08-19 in seconds and 1970-01-21 read as milliseconds. So no call site
@@ -45,23 +51,86 @@ export function relativeTime(ts, now) {
  * would be the very lie this formatter exists to prevent. A real 0 is still a
  * real date.
  */
-export function formatReleaseDate(epochSeconds) {
+export function formatReleaseDate(epochSeconds, timeZone) {
   if (typeof epochSeconds !== "number" || !Number.isFinite(epochSeconds)) return "";
-  return new Date(epochSeconds * 1000).toISOString().slice(0, 10);
+  return zonedReading(epochSeconds * 1000, timeZone).day;
+}
+
+/**
+ * Whole calendar days from `from` to `to`, both ISO `YYYY-MM-DD` days as
+ * `formatReleaseDate` answers them: negative when `to` comes first.
+ */
+export function calendarDaysBetween(from, to) {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+/**
+ * The instant (epoch MILLISECONDS) a declared target's day ends in the board's
+ * `timeZone`: the midnight there that begins the next calendar day. The target
+ * (epoch SECONDS) is a calendar date, read as declared; with no zone, or
+ * `UTC`, its day ends at the next UTC midnight. An absent or unusable target
+ * answers `NaN`.
+ */
+export function targetDayEnd(targetAt, timeZone) {
+  const date = formatReleaseDate(targetAt);
+  if (date === "") return Number.NaN;
+  const next = Date.parse(`${date}T00:00:00Z`) + 86_400_000;
+  // The zone's offset at an instant: its wall clock there, read as UTC, less the instant.
+  const offset = (ms) => {
+    const { day, clock } = zonedReading(ms, timeZone);
+    return Date.parse(`${day}T${clock}:00Z`) - ms;
+  };
+  // Read again at the first guess, so a change of offset that night is followed.
+  return next - offset(next - offset(next));
+}
+
+/** One `Intl.DateTimeFormat` per zone, built on first use. */
+const ZONED_FORMATS = new Map();
+
+/**
+ * An instant (epoch MILLISECONDS) as a wall-clock reading in `timeZone`: its
+ * ISO day `YYYY-MM-DD` and its 24-hour clock `HH:MM`. No zone, or `UTC`, reads
+ * UTC; the browser's own zone is never consulted.
+ */
+function zonedReading(ms, timeZone) {
+  if (timeZone === undefined || timeZone === null || timeZone === "UTC") {
+    const iso = new Date(ms).toISOString();
+    return { day: iso.slice(0, 10), clock: iso.slice(11, 16) };
+  }
+  let format = ZONED_FORMATS.get(timeZone);
+  if (format === undefined) {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    ZONED_FORMATS.set(timeZone, format);
+  }
+  const part = {};
+  for (const { type, value } of format.formatToParts(new Date(ms))) part[type] = value;
+  return {
+    day: `${part.year.padStart(4, "0")}-${part.month}-${part.day}`,
+    clock: `${part.hour}:${part.minute}`,
+  };
 }
 
 /**
  * How a shipped release shipped, in one line, the same wherever the board
  * reads it: the ship day, then the outcome against the declared target day
- * with the whole UTC days it was off (`shipped 12-06 · 1 day ahead of
+ * with the whole days it was off (`shipped 12-06 · 1 day ahead of
  * 12-07`), or that no target was declared (`shipped 12-06 · no target
- * declared`). Days are `formatReleaseDate`'s `MM-DD`. `forecast` is the
+ * declared`). Days are `formatReleaseDate`'s `MM-DD`: the ship's in the
+ * board's `timeZone`, the target's as declared. `forecast` is the
  * shipped forecast (`deliveredAt` in epoch SECONDS, `outcome`,
  * `outcomeDays`); `targetAt` is the release's target, epoch SECONDS, or
  * absent.
  */
-export function shippedOutcomeText(forecast, targetAt) {
-  const shipped = `shipped ${formatReleaseDate(forecast.deliveredAt).slice(5)}`;
+export function shippedOutcomeText(forecast, targetAt, timeZone) {
+  const shipped = `shipped ${formatReleaseDate(forecast.deliveredAt, timeZone).slice(5)}`;
   const outcome = forecast.outcome;
   if (outcome !== "ahead" && outcome !== "on-time" && outcome !== "behind") {
     return `${shipped} · no target declared`;
@@ -77,28 +146,28 @@ export function shippedOutcomeText(forecast, targetAt) {
 /**
  * When a release started (its branch was cut), in one phrase, the same
  * wherever the board reads it: `started <MM-DD>`, the day being
- * `formatReleaseDate`'s own answer for `startedAt` (epoch SECONDS). A release
- * never started, or a start that is not a usable epoch, renders the empty
- * string.
+ * `formatReleaseDate`'s own answer for `startedAt` (epoch SECONDS) in the
+ * board's `timeZone`. A release never started, or a start that is not a usable
+ * epoch, renders the empty string.
  */
-export function releaseStartedText(startedAt) {
-  const day = formatReleaseDate(startedAt).slice(5);
+export function releaseStartedText(startedAt, timeZone) {
+  const day = formatReleaseDate(startedAt, timeZone).slice(5);
   return day === "" ? "" : `started ${day}`;
 }
 
 /**
- * A recorded moment's clock time, `HH:MM` on the same UTC clock the board's
- * dated values use (`formatReleaseDate`), so one record never reads
- * differently per viewer. A moment from another UTC day than `now` carries
- * its day ahead of the clock (`YYYY-MM-DD HH:MM`), that day being
- * `formatReleaseDate`'s own answer. Epoch MILLISECONDS in (a record's
- * `timestamp`); an unusable value renders the empty string.
+ * A recorded moment's clock time, `HH:MM` in the board's `timeZone` (UTC
+ * without one), the same zone the board's dated values use
+ * (`formatReleaseDate`), so one record never reads differently per viewer. A
+ * moment from another day in that zone than `now` carries its day ahead of the
+ * clock (`YYYY-MM-DD HH:MM`), that day being `formatReleaseDate`'s own answer.
+ * Epoch MILLISECONDS in (a record's `timestamp`); an unusable value renders the
+ * empty string.
  */
-export function clockTime(ts, now) {
+export function clockTime(ts, now, timeZone) {
   if (typeof ts !== "number" || !Number.isFinite(ts)) return "";
-  const clock = new Date(ts).toISOString().slice(11, 16);
-  const day = formatReleaseDate(ts / 1000);
-  return day === formatReleaseDate(now / 1000) ? clock : `${day} ${clock}`;
+  const { day, clock } = zonedReading(ts, timeZone);
+  return day === formatReleaseDate(now / 1000, timeZone) ? clock : `${day} ${clock}`;
 }
 
 /**
@@ -113,7 +182,8 @@ export function clockTime(ts, now) {
  *
  * The answer is a STATE, not a bare string, because "" alone cannot say why it
  * is empty. Three separable outcomes:
- *   - `dated`    — the field carries a usable epoch; `date` is its UTC day.
+ *   - `dated`    — the field carries a usable epoch; `date` is its day: a
+ *                  ship's in the board's `timeZone`, a target's as declared.
  *   - `absent`   — the field is not there. For a proposal that is AC6's
  *                  explicit "no target declared"; for a shipped row it is an
  *                  undated legacy tag. `field` says which.
@@ -128,10 +198,12 @@ export function clockTime(ts, now) {
  * `timestamp`, which is when the RECORD was created and not when anything is
  * meant to ship. The confidence-gated P50/P80 band is CR-CRU-022, unshipped.
  */
-export function resolveGateDate(record, kind) {
+export function resolveGateDate(record, kind, timeZone) {
   const field = kind === "shipped" ? "releasedAt" : kind === "proposed" ? "targetAt" : null;
   const raw = field !== null && record !== null && record !== undefined ? record[field] : undefined;
-  const date = formatReleaseDate(raw);
+  // A ship is an instant, read in the board's zone; a target is a calendar
+  // date and never goes through one.
+  const date = formatReleaseDate(raw, field === "releasedAt" ? timeZone : undefined);
   let resolution;
   if (raw === undefined || raw === null) resolution = "absent";
   else resolution = date === "" ? "unusable" : "dated";
@@ -172,7 +244,7 @@ export function resolveGateDate(record, kind) {
  * can hand this function both records for one version. A filter would hide
  * that data defect rather than surface it.
  */
-export function releaseStripGates(releases, proposals) {
+export function releaseStripGates(releases, proposals, timeZone) {
   const gates = [];
   const legs = [
     { records: releases, kind: "shipped", label: "version", reversed: true },
@@ -184,13 +256,13 @@ export function releaseStripGates(releases, proposals) {
       // Walked by index rather than reversed into a copy: the caller's array is
       // its own state slice, and `.reverse()` would mutate it in place.
       const record = records[leg.reversed ? records.length - 1 - step : step];
-      const resolved = resolveGateDate(record, leg.kind);
+      const resolved = resolveGateDate(record, leg.kind, timeZone);
       const version = record === null || record === undefined ? undefined : record[leg.label];
-      // A proposal whose branch is cut carries its start's UTC day; a gate
-      // never started carries no `started` at all.
+      // A proposal whose branch is cut carries its start's day in the board's
+      // zone; a gate never started carries no `started` at all.
       const started =
         leg.kind === "proposed" && record !== null && record !== undefined
-          ? formatReleaseDate(record.startedAt)
+          ? formatReleaseDate(record.startedAt, timeZone)
           : "";
       gates.push({
         version: typeof version === "string" ? version : "",
@@ -1445,13 +1517,13 @@ export function briefCrTitle(title, cr) {
  * dropped when absent and never replaced by a placeholder. The reason is
  * carried whole, because the row never renders it.
  */
-export function lifecycleBadge(lifecycle) {
+export function lifecycleBadge(lifecycle, timeZone) {
   if (lifecycle === null || typeof lifecycle !== "object") return null;
   const nonEmpty = (value) =>
     typeof value === "string" && value.trim() !== "" ? value.trim() : null;
   const reason = nonEmpty(lifecycle.reason);
   const tip = (state) => {
-    const day = typeof lifecycle.at === "number" ? formatReleaseDate(lifecycle.at / 1000) : "";
+    const day = typeof lifecycle.at === "number" ? formatReleaseDate(lifecycle.at / 1000, timeZone) : "";
     const head = [state, day === "" ? null : day, nonEmpty(lifecycle.author)]
       .filter((part) => part !== null)
       .join(" · ");
@@ -2104,6 +2176,8 @@ if (typeof window !== "undefined") {
     diagnosticLine,
     relativeTime,
     formatReleaseDate,
+    calendarDaysBetween,
+    targetDayEnd,
     shippedOutcomeText,
     releaseStartedText,
     clockTime,

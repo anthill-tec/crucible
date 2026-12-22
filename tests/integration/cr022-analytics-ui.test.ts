@@ -77,9 +77,18 @@ const QUEUE: QueueFixture[] = [
 /** §S2/AC1 — the Velocity card's own fixture (CR-CRU-161 §S3/AC1 shape:
  *  the FOCUSED RELEASE's daily pace, replacing the project's weekly one —
  *  `GET …/analytics/velocity?release=` now answers `{release, startTs,
- *  pointsPerDay?, days:[{day, points}], sampleDays, flow}`, src/analytics.ts). */
+ *  pointsPerDay?, days:[{day, points}], sampleDays, flow}`, src/analytics.ts),
+ *  beside the project's week the card reads first (DN §9, amended
+ *  2026-12-22): 34 points this week. */
 const VELOCITY_BODY = {
   ok: true,
+  week: { start: "2026-09-21", points: 34, days: [{ day: "2026-09-21", points: 0 }, { day: "2026-09-22", points: 18 }, { day: "2026-09-23", points: 16 }] },
+  lastWeek: { start: "2026-09-14", points: 0, days: [14, 15, 16, 17, 18, 19, 20].map((d) => ({ day: `2026-09-${d}`, points: 0 })) },
+  weeks: ["2026-08-17", "2026-08-24", "2026-08-31", "2026-09-07", "2026-09-14", "2026-09-21"].map((start, i) => ({ start, points: i === 5 ? 34 : 0 })),
+  inProgress: { points: 0, crs: [] },
+  stage: "under-way",
+  totalPoints: 68,
+  pointsLeft: 5,
   release: RELEASE,
   pointsPerDay: 21,
   days: [
@@ -210,13 +219,16 @@ describe("CR-CRU-022 §S5 — the hybrid UI: Velocity card, roadmap-progress ban
     expect(found).toBe(true);
   });
 
-  test("the Project band's Velocity card renders the exact pts/day figure and the flow split, on the Roadmap tab", async () => {
+  test("the Project band's Velocity card renders the project's week, the release's exact pace and the flow split, on the Roadmap tab", async () => {
     await mountApp();
-    const projectPane = document.querySelector('[data-testid="project-pane"], [data-testid="project-band-foot"]');
-    expect(projectPane).not.toBeNull();
-    const body = text(document.body);
-    expect(body).toContain("21");
-    expect(body).toContain("pts / day");
+    const card = document.querySelector('[data-testid="project-pane"] [data-testid="project-velocity"]');
+    expect(card).not.toBeNull();
+    expect(text(card!.querySelector('[data-testid="velocity-this-week"]'))).toBe("34 pts this week");
+    expect(text(card!.querySelector('[data-testid="velocity-release-pace"]'))).toBe("21.0");
+    // exec 2,280,000 ms is 38m, gate 1,320,000 ms is 22m.
+    const flow = text(card!.querySelector('[data-testid="velocity-flow"]'));
+    expect(flow).toContain("exec 38m");
+    expect(flow).toContain("gate 22m");
   });
 
   test("`roadmap-progress` renders in zone 3's header, above the release-scoped table, names the remaining/committed points and the unpointed CR", async () => {

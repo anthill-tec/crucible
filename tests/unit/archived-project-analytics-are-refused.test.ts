@@ -144,6 +144,36 @@ async function archive(key: string): Promise<void> {
   expect(res.status).toBe(200);
 }
 
+async function patch(path: string, body: unknown): Promise<{ status: number; body: AnyBody }> {
+  const res = await send(handle!, `${path}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, body: await readBody(res) };
+}
+
+/**
+ * File a one-cycle plan for `cr` and activate its cycle — a release's clock
+ * starts at its first activated cycle, so this starts the release `cr` is
+ * planned into, with nothing merged.
+ */
+async function startRelease(key: string, cr: string): Promise<void> {
+  const filed = await post(`/api/v2/projects/${key}/plans`, {
+    cr,
+    cycles: [{ label: "the first cycle", kind: "red-green" }],
+    agentId: ORCH,
+  });
+  expect(filed.status).toBe(201);
+  const plan = filed.body as unknown as { planId: number; cycles: Array<{ id: number }> };
+  expect(plan.cycles.length).toBe(1);
+  const activated = await patch(`/api/v2/projects/${key}/plans/${plan.planId}/cycles/${plan.cycles[0]!.id}`, {
+    status: "active",
+    agentId: ORCH,
+  });
+  expect(activated.status).toBe(200);
+}
+
 describe("an archived project's analytics reads are refused with the archived 404", () => {
   for (const route of ANALYTICS_ROUTES) {
     test(`GET …/analytics/${route}?release= on an archived project with items planned into the release answers 404 'project is archived: <key>' with the archived help, never a 200`, async () => {
@@ -245,6 +275,7 @@ describe("a live project's analytics answers are unchanged", () => {
     boot();
     const archivedKey = await seedProject("archived-neighbour");
     const liveKey = await seedProject("live-project");
+    await startRelease(liveKey, ITEM_A);
     await archive(archivedKey);
 
     const velocity = await get(analyticsPath(liveKey, "velocity"));

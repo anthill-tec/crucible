@@ -56,10 +56,10 @@ function entry(cr: string, release: string, points?: number): QueueEntry {
     cr,
     wave: "1",
     dependsOn: [],
-    status: points !== undefined ? "COMPLETED" : "PENDING",
+    status: points === undefined ? "PENDING" : "COMPLETED",
     seq,
     release,
-    ...(points !== undefined ? { points } : {}),
+    ...(points === undefined ? {} : { points }),
   };
 }
 
@@ -78,7 +78,7 @@ function mergedPlan(cr: string, closedAt: number): Plan {
 }
 
 describe("CR-CRU-161 §S2 — forecast: the release's daily pace, so far", () => {
-  test('a release with no pointed CR merged yet refuses with "insufficient_history", even while ANOTHER release has plenty of merged history (the project-wide leak this CR removes)', () => {
+  test('a release refuses with "insufficient_history" when the project has no pointed merge in its last 14 days, though another release merged before them', () => {
     // Release 9.4.0 (under test): CR-A is pointed and still unmerged — no
     // pointed CR of 9.4.0 has EVER merged.
     const RELEASE = "9.4.0";
@@ -120,8 +120,10 @@ describe("CR-CRU-161 §S2 — forecast: the release's daily pace, so far", () =>
     expect(body.p50Ts).toBeUndefined();
     expect(body.p80Ts).toBeUndefined();
     expect(body.scheduleHealth).toBeUndefined();
-    // "how many days it rests on" — 2026-09-01..2026-09-03 inclusive.
-    expect(body.sampleDays).toBe(3);
+    // "how many days it rests on" — the project's last 14 days,
+    // 2026-08-21..2026-09-03 inclusive (amended 2026-12-22, DN §7), none of
+    // which holds a merge.
+    expect(body.sampleDays).toBe(14);
     void start; // documents the release's own start; not separately asserted here
   });
 

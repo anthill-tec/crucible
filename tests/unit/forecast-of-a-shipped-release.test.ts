@@ -367,21 +367,21 @@ describe("an unshipped release forecasts as it always has", () => {
   test("a proposed, unshipped release still answers its simulated band and schedule health while another release of the project has shipped", async () => {
     const key = "00000000-0000-7000-8301-000000000021";
     boot(key, "unshipped-beside-shipped");
-    // Another release, merged and shipped weeks earlier.
-    fileCr(key, "CR-OLD-1", "9.6.0", 5, "2026-08-25T09:00:00.000Z");
-    mergeCr(key, "CR-OLD-1", "2026-09-01T10:00:00.000Z");
-    setSystemTime(new Date("2026-09-02T10:00:00.000Z"));
+    // Another release, merged on the project's first day and shipped that day.
+    fileCr(key, "CR-OLD-1", "9.6.0", 10, "2026-09-06T09:00:00.000Z");
+    mergeCr(key, "CR-OLD-1", "2026-09-07T10:00:00.000Z");
+    setSystemTime(new Date("2026-09-07T12:00:00.000Z"));
     handle!.store.recordMilestoneEvent(key, ORCH, "release", {
       label: "9.6.0",
       commit: "f".repeat(40),
-      releasedAt: sec("2026-09-02T10:00:00.000Z"),
+      releasedAt: sec("2026-09-07T12:00:00.000Z"),
     });
-    // The release under test: 30 points left, three days of exactly 10 points
-    // each — zero variance, so completion is exactly three days from now for
-    // any correct sampler — and a declared target ten days out.
+    // The release under test: 30 points left and a declared target ten days
+    // out. The project's days since its first cycle are three of exactly 10
+    // points each (9.6.0's on 09-07, this release's on 09-08 and 09-09) —
+    // zero variance, so completion is exactly three days from now for any
+    // correct sampler.
     fileCr(key, "CR-REL-1", "9.7.0", 30, "2026-09-07T00:00:00.000Z");
-    fileCr(key, "CR-HIST-1", "9.7.0", 10, "2026-09-07T10:00:00.000Z");
-    mergeCr(key, "CR-HIST-1", "2026-09-07T10:00:00.000Z");
     fileCr(key, "CR-HIST-2", "9.7.0", 10, "2026-09-08T10:00:00.000Z");
     mergeCr(key, "CR-HIST-2", "2026-09-08T10:00:00.000Z");
     fileCr(key, "CR-HIST-3", "9.7.0", 10, "2026-09-09T10:00:00.000Z");

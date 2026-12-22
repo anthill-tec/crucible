@@ -9,6 +9,7 @@ import type { CompileGuards } from "./codecs/compile.ts";
 import { parseNextestList } from "./codecs/nextest.ts";
 import type { CompileReport } from "./codecs/compile.ts";
 import { resolveLimit } from "./limits.ts";
+import { resolveTimeZone } from "./time-zone.ts";
 import { burndown, forecast, planChanges, seededRandom, velocity } from "./analytics.ts";
 import { IN_FLIGHT, resolveNext } from "./next.ts";
 import { releaseGateRecord, releaseGateRuns } from "./release-gate.ts";
@@ -6844,22 +6845,29 @@ function shipDate(store: Store, key: string, release: string): number | undefine
 }
 
 /**
- * DN §5/§9 — GET …/analytics/velocity?release=: the release's pace so far
- * (points per day since its start) + the project-level flow line.
+ * DN §5/§9 — GET …/analytics/velocity[?release=]: the project's week, last
+ * week, the last six weeks, the points in progress and the project-level flow
+ * line; with a release, its line too (its pace, stage, points left, the pace
+ * it needs, and its ship).
  */
 function handleAnalyticsVelocity(store: Store, key: string, req: Request, url: URL): Response {
   const missing = requireLiveAnalyticsProject(store, key);
   if (missing !== null) return missing;
-  const release = requireReleaseParam(url);
-  if (typeof release !== "string") return release.fail;
+  const release = url.searchParams.get("release") ?? "";
+  const focused = release.length > 0;
+  const target = focused ? declaredTarget(store, key, release) : undefined;
+  const deliveredAt = focused ? shipDate(store, key, release) : undefined;
   const payload = velocity({
-    release,
+    ...(focused ? { release } : {}),
     plans: store.listPlans(key),
     entries: store.listQueue(key),
     filedAt: store.queueFiledAt(key),
     journal: store.listQueueDeclarations(key),
     execByCycle: store.cycleExecMs(key),
     now: Date.now(),
+    ...(deliveredAt !== undefined ? { deliveredAt } : {}),
+    ...(target !== undefined ? { targetAt: target } : {}),
+    timeZone: resolveTimeZone(),
   });
   if (payload === null) {
     return fail(404, `no CR was ever planned into release ${release}`);
@@ -6874,6 +6882,7 @@ function handleAnalyticsBurndown(store: Store, key: string, req: Request, url: U
   const release = requireReleaseParam(url);
   if (typeof release !== "string") return release.fail;
   const target = declaredTarget(store, key, release);
+  const deliveredAt = shipDate(store, key, release);
   const payload = burndown({
     release,
     entries: store.listQueue(key),
@@ -6881,6 +6890,8 @@ function handleAnalyticsBurndown(store: Store, key: string, req: Request, url: U
     journal: store.listQueueDeclarations(key),
     plans: store.listPlans(key),
     ...(target !== undefined ? { targetAt: target } : {}),
+    now: Date.now(),
+    ...(deliveredAt !== undefined ? { deliveredAt } : {}),
   });
   if (payload === null) {
     return fail(404, `no CR was ever planned into release ${release}`);
@@ -6908,8 +6919,13 @@ function handleAnalyticsForecast(store: Store, key: string, req: Request, url: U
   }
   const target = declaredTarget(store, key, release);
   const deliveredAt = shipDate(store, key, release);
+  // The roadmap's order is by version: the unshipped releases before this one are ahead of it.
+  const ahead = [...new Set(entries.flatMap((entry) => (entry.release !== undefined ? [entry.release] : [])))]
+    .filter((label) => compareVersionLabels(label, release) < 0 && shipDate(store, key, label) === undefined)
+    .sort(compareVersionLabels);
   const payload = forecast({
     release,
+    releasesAhead: ahead,
     entries,
     plans: store.listPlans(key),
     filedAt: store.queueFiledAt(key),
@@ -6917,6 +6933,7 @@ function handleAnalyticsForecast(store: Store, key: string, req: Request, url: U
     now: Date.now(),
     ...(target !== undefined ? { targetAt: target } : {}),
     ...(deliveredAt !== undefined ? { deliveredAt } : {}),
+    timeZone: resolveTimeZone(),
     random: seed !== undefined ? seededRandom(seed) : Math.random,
   });
   return reply(req, url, { ok: true, ...payload });

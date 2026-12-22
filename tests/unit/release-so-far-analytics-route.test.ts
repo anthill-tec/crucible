@@ -1,5 +1,6 @@
-// CR-CRU-161 §S1/§S2 — the real dispatcher: GET …/analytics/velocity now
-// requires `?release=` and answers the release-so-far payload.
+// The real dispatcher: GET …/analytics/velocity with
+// `?release=` answers the release-so-far payload. (Without a release it
+// answers the project's week: tests/unit/velocity-the-projects-week-and-the-release-line.test.ts.)
 //
 // Spec: docs/changes/CR-CRU-161-velocity-and-the-forecast-follow-the-release-so-far.md
 // §S1 ("`GET …/analytics/velocity` takes the release (`?release=`)...").
@@ -91,17 +92,6 @@ function mergeCr(
 }
 
 describe("CR-CRU-161 §S1 — GET …/analytics/velocity: real dispatcher", () => {
-  test("missing `?release=` answers 400, like the other release-scoped analytics reads", async () => {
-    boot();
-    const key = "00000000-0000-7000-8161-000000000b01";
-    handle!.store.addProject({ key, name: "vel-route", type: "backend", sutRoot: "/tmp", retention: 1_000_000 });
-
-    const { status, body } = await getVelocity(key);
-
-    expect(status).toBe(400);
-    expect(body.error).toBe("`release` is required — the release label to analyse, e.g. ?release=0.3.0");
-  });
-
   test("with `?release=`, the body carries the release's start, a zero-filled per-day series, the day count and the rate — through the real store", async () => {
     boot();
     const key = "00000000-0000-7000-8161-000000000b02";

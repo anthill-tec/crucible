@@ -454,7 +454,10 @@ Step(
 // unscrolled\" \u2014 it is not re-implemented here. \u2500\u2500
 
 Step(
-  "the roadmap release band renders as one line measuring at least 44px on the phone profile",
+  // The collapsed band is one compact tap target: storyboard F43 draws the
+  // release and its points left on one line, the pace and the pace needed on
+  // the line beneath, beside the small chart.
+  "the roadmap release band renders as one tap target measuring at least 44px on the phone profile",
   async ({ page }) => {
     const band = page.getByTestId("roadmap-progress");
     await expect(band).toBeVisible();
@@ -465,10 +468,10 @@ Step(
       const box = await band.boundingBox();
       expect(box).not.toBeNull();
       // \"\u2265 44px\" is the CR's own touch-floor wording (this file's existing
-      // AC3/AC4 44px floor, reused as the LOWER bound). \"one line\" is the
-      // CR's own adjective for the COLLAPSED form (vs. the desktop band's
-      // thumbnail-plus-chips block), asserted as an UPPER bound double the
-      // floor \u2014 generous enough for real padding/line-height on a single row,
+      // AC3/AC4 44px floor, reused as the LOWER bound). The COLLAPSED form
+      // (vs. the desktop band's thumbnail-plus-chips block) is asserted as an
+      // UPPER bound double the floor \u2014 generous enough for real
+      // padding/line-height on F43's two short lines beside the small chart,
       // tight enough that a band which rendered its full desktop content
       // (thumbnail + remaining/committed + P50/P80 chip + health chip, each
       // on its own row) could not pass by accident.
@@ -481,13 +484,13 @@ Step(
 Step("velocity appears on the project band foot strip", async ({ page }) => {
   const foot = page.getByTestId("project-band-foot");
   await expect(foot).toBeVisible();
-  const text = (await foot.innerText()).toLowerCase();
-  // The exact wording tests/integration/cr022-analytics-ui.test.ts's Velocity-card unit
-  // test already pins for the Project band (CR-CRU-161 \u00a7S3: \"N pts / day\",
-  // the release's per-day rate, not the project's weekly one) \u2014 matched here
-  // rather than a bare non-empty check, so a foot strip that renders SOME
-  // extra text but never the velocity figure still fails this.
-  expect(text).toContain("pts / day");
+  // The foot strip reads the project's week (DN-crucible-analytics \u00a710,
+  // amended 2026-12-22; storyboard F43's phone): this fresh project has merged
+  // nothing, so its week is 0 \u2014 the real server's answer, read whole, so a
+  // foot strip that renders SOME extra text but never the week still fails.
+  const figure = foot.getByTestId("project-band-velocity");
+  await expect(figure).toHaveText("0 pts this week", { useInnerText: true });
+  expect((await foot.innerText()).toLowerCase()).not.toContain("pts / day");
 });
 
 Step("I tap the roadmap release band", async ({ page }) => {

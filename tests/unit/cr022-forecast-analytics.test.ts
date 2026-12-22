@@ -13,13 +13,10 @@
 // release has merged yet" — a release can be DATED off a single merge.
 // `sampleWeeks` is replaced by `sampleDays` throughout (DN §9).
 //
-// Two tests (`insufficient_history`, `at-risk`) keep a THIRD, genuinely
-// unrelated release (still called "9.1.0", the original fixture's own
-// label) carrying real merged history — enough, under the OLD project-wide
-// model, to satisfy its old 3-completed-week gate — specifically so the
-// RED signal proves the release-scoping itself, not just the week→day unit
-// change: the OLD code answers "ok" (wrongly, off release 9.1.0's history)
-// where the release-so-far model must still refuse for 9.7.0.
+// Amended 2026-12-22 (DN §7): the forecast samples the PROJECT's last 14
+// local days, whatever the release. The `insufficient_history` test keeps
+// another release, "9.1.0", whose merged history lies wholly before those
+// 14 days, so the project has no pointed merge to sample.
 //
 // Spec: docs/changes/CR-CRU-161-velocity-and-the-forecast-follow-the-release-so-far.md
 // §S2/AC2. Design: docs/research/DN-crucible-analytics.md §7 (amended
@@ -173,7 +170,7 @@ describe("CR-CRU-022 §S4 — forecast: GET …/analytics/forecast", () => {
     expect(body.scheduleHealth).toBeUndefined();
   });
 
-  test('no pointed CR of the release has merged yet → status "insufficient_history", no band values — even while an UNRELATED release has three completed weeks of its own merged history', async () => {
+  test('no pointed merge of the project in its last 14 days → status "insufficient_history", no band values — though an older release has three weeks of merged history before them', async () => {
     boot();
     const key = "00000000-0000-7000-8022-000000000f02";
     handle!.store.addProject({
@@ -183,15 +180,12 @@ describe("CR-CRU-022 §S4 — forecast: GET …/analytics/forecast", () => {
       sutRoot: "/tmp",
       retention: 1_000_000,
     });
-    // Release "9.1.0" (unrelated to 9.7.0, the release under test): THREE
-    // completed weeks of pointed merges — enough, under the OLD
-    // project-wide model, to satisfy its old 3-completed-week gate and
-    // answer a dated "ok" for ANY release query, since the old code never
-    // filtered `weeklyVelocity`'s history by `release` at all. The
-    // release-so-far model must ignore it completely.
-    mergeCr(key, "CR-FCST-NOISE-1", "9.1.0", 10, "2026-08-19T10:00:00.000Z");
-    mergeCr(key, "CR-FCST-NOISE-2", "9.1.0", 10, "2026-08-26T10:00:00.000Z");
-    mergeCr(key, "CR-FCST-NOISE-3", "9.1.0", 10, "2026-09-02T10:00:00.000Z");
+    // Release "9.1.0" (another release): three weeks of pointed merges, all
+    // before the project's last 14 days (2026-08-27 .. 2026-09-09), so the
+    // forecast samples 14 days with no pointed merge in them.
+    mergeCr(key, "CR-FCST-NOISE-1", "9.1.0", 10, "2026-08-05T10:00:00.000Z");
+    mergeCr(key, "CR-FCST-NOISE-2", "9.1.0", 10, "2026-08-12T10:00:00.000Z");
+    mergeCr(key, "CR-FCST-NOISE-3", "9.1.0", 10, "2026-08-19T10:00:00.000Z");
     // 9.7.0 itself: a pointed, remaining CR — but NO CR of 9.7.0 has EVER
     // merged.
     fileWithPoints(key, "CR-FCST-REL-1", "9.7.0", 30, "2026-09-01T00:00:00.000Z");
@@ -200,8 +194,8 @@ describe("CR-CRU-022 §S4 — forecast: GET …/analytics/forecast", () => {
     const { status, body } = await getForecast(key, "9.7.0");
     expect(status).toBe(200);
     expect(body.status).toBe("insufficient_history");
-    // 2026-09-01 .. 2026-09-09 inclusive = 9 days.
-    expect(body.sampleDays).toBe(9);
+    // The project's last 14 days, 2026-08-27 .. 2026-09-09 inclusive.
+    expect(body.sampleDays).toBe(14);
     expect(body.p50Ts).toBeUndefined();
     expect(body.p80Ts).toBeUndefined();
     expect(body.scheduleHealth).toBeUndefined();
