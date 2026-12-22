@@ -10,7 +10,9 @@ import { join } from "node:path";
 import { setSystemTime } from "bun:test";
 import type { BoardHandle } from "../../src/server.ts";
 import type { QueueDeclaration } from "../../src/store.ts";
+import type { CycleKind, CycleStatus } from "../../src/types.ts";
 import { bootInProcess, send } from "./run-stream-harness.ts";
+import { endSession, startedSession } from "./agent-sessions.ts";
 
 /** The registered orchestrator every roadmap verb here is called as. */
 export const ORCH = "orchestrator-1";
@@ -207,6 +209,132 @@ export function mergeCr(handle: BoardHandle, key: string, cr: string, commit: st
   const planId = filePlan(handle, key, cr);
   merge(handle, key, planId, commit);
   return planId;
+}
+
+/** Files a plan for `cr` whose cycles are of `kinds`, in order; answers its id and its cycles' ids. */
+export function filePlanOf(
+  handle: BoardHandle,
+  key: string,
+  cr: string,
+  kinds: CycleKind[],
+): { planId: number; cycleIds: number[] } {
+  const plan = handle.store.filePlan(key, {
+    cr,
+    cycles: kinds.map((kind, index) => ({ label: `${kind} ${index + 1}`, kind })),
+  });
+  if ("error" in plan) throw new Error(`fixture: plan refused for ${cr}: ${plan.error}`);
+  return { planId: plan.planId, cycleIds: plan.cycles.map((cycle) => cycle.id) };
+}
+
+/** Moves one cycle of a plan to `to`. */
+export function moveCycle(
+  handle: BoardHandle,
+  key: string,
+  planId: number,
+  cycleId: number,
+  to: CycleStatus,
+): void {
+  const moved = handle.store.transitionCycle(key, planId, cycleId, to);
+  if ("error" in moved) throw new Error(`fixture: cycle ${cycleId} -> ${to} refused: ${moved.error}`);
+}
+
+/** Runs every cycle of the plan still pending or active to done, in order. */
+export function finishCycles(handle: BoardHandle, key: string, planId: number): void {
+  const plan = handle.store.listPlans(key).find((p) => p.planId === planId)!;
+  for (const cycle of plan.cycles) {
+    if (cycle.status === "pending") moveCycle(handle, key, planId, cycle.id, "active");
+    if (cycle.status === "pending" || cycle.status === "active") moveCycle(handle, key, planId, cycle.id, "done");
+  }
+}
+
+/** Aborts an open plan through the store, with its record. */
+export function abortPlan(handle: BoardHandle, key: string, planId: number): void {
+  const aborted = handle.store.abortPlan(key, planId, {
+    reason: "the spec was wrong",
+    cause: "spec-design",
+    specRef: "spec section 2",
+  });
+  if ("error" in aborted) throw new Error(`fixture: abort refused: ${aborted.error}`);
+}
+
+/**
+ * `cr-close`: PATCH …/plans/<id> with `status: "closed"`, as the registered
+ * orchestrator; every other field rides as given (`merge`, `lateSpecEdits`).
+ */
+export function closePlanRoute(
+  handle: BoardHandle,
+  key: string,
+  planId: number,
+  fields: Record<string, unknown> = {},
+): Promise<Answer> {
+  return request(handle, "PATCH", `/api/v2/projects/${key}/plans/${planId}`, {
+    status: "closed",
+    agentId: ORCH,
+    ...fields,
+  });
+}
+
+/** One plan of a plans list's answer; throws when the list holds none with that id. */
+export function planById(plans: unknown, planId: number): DeclaredFacts {
+  const found = (plans as DeclaredFacts[]).find((plan) => plan.planId === planId);
+  if (found === undefined) throw new Error(`no plan ${planId} in the list`);
+  return found;
+}
+
+/** Every plans list a CR's plan is read on: the project's and the global, whole and by CR. */
+export function plansReads(key: string, cr: string): Array<{ name: string; path: string }> {
+  return [
+    { name: "the project's plans", path: `/api/v2/projects/${key}/plans` },
+    { name: "the project's plans by CR", path: `/api/v2/projects/${key}/plans?cr=${cr}` },
+    { name: "the global plans by CR", path: `/api/v2/plans?cr=${cr}` },
+    { name: "the global plans", path: `/api/v2/plans` },
+  ];
+}
+
+/** What a session is started and ended with; `role` is VERIFY unless given. */
+export interface EndedSession {
+  agentId: string;
+  role?: string;
+  cycleId?: number;
+  cr?: string;
+  startedAt: number;
+  endedAt: number;
+  acsMet?: number;
+}
+
+/**
+ * Starts a session at `startedAt` and ends it at `endedAt` (state `done`),
+ * the board's clock set to each instant in turn; answers its id.
+ */
+export async function endedSession(handle: BoardHandle, key: string, session: EndedSession): Promise<string> {
+  const id = await openSession(handle, key, session);
+  setSystemTime(new Date(session.endedAt));
+  const ended = await endSession(handle, {
+    projectKey: key,
+    session: id,
+    endState: "done",
+    endedAt: session.endedAt,
+    ...(session.acsMet !== undefined ? { acsMet: session.acsMet } : {}),
+  });
+  if (ended.status !== 200) throw new Error(`fixture: session end refused: ${JSON.stringify(ended.body)}`);
+  return id;
+}
+
+/** Starts a session at `startedAt` and leaves it open; answers its id. */
+export async function openSession(
+  handle: BoardHandle,
+  key: string,
+  session: Omit<EndedSession, "endedAt" | "acsMet">,
+): Promise<string> {
+  setSystemTime(new Date(session.startedAt));
+  return startedSession(handle, {
+    projectKey: key,
+    agentId: session.agentId,
+    role: session.role ?? "VERIFY",
+    startedAt: session.startedAt,
+    ...(session.cycleId !== undefined ? { cycleId: session.cycleId } : {}),
+    ...(session.cr !== undefined ? { cr: session.cr } : {}),
+  });
 }
 
 /** Records the release `label` as shipped at `atMs`. */
