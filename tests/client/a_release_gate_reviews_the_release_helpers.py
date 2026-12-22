@@ -44,6 +44,21 @@ in the shapes no-mistakes v1.106.1 gave on the probes
 - `axi status` answers the run as it stands: the status scripted with the
   last answer, else the last answer given, or the scripted starting status
   (no runs, an active run or a terminal one);
+- a scripted answer may carry `ladders` (`holding`): the call then holds,
+  and each `axi status` meanwhile answers the next ladder, until every one
+  has been read (or `LADDER_HOLD_CAP_SECONDS` passed), as a long step reads
+  while `axi run --wait` waits;
+- a run parked at a gate stays parked until an answer it takes: `axi run`
+  answers that gate again. `axi answer` answers an open review question, and
+  is refused for any other id; `axi respond` is refused while a question is
+  open, and its `--action fix` unless it lists every finding shown. Both are
+  refused with no gate open. A refused call plays nothing;
+- `axi rounds --run <id> --step <step> --json` answers the step's rounds as
+  the played answers made them: the first parking is the `initial` round, and
+  each fix sent adds an `auto_fix` round, whose `fix_summary` says whether it
+  changed anything (`answer(..., changed=False)` scripts one that did not).
+  The newest round lists the findings the gate shows, and every status and
+  answer counts them on the step's row;
 - `axi sync --recover` is refused while the run is active, as measured;
   once it has ended, and when the run preserved a fix, it brings the fix
   commit onto the local branch as a real fast-forward from the gate's own
@@ -75,7 +90,11 @@ from tests.client.a_release_start_is_recorded_through_the_client_helpers import 
     ScriptedBoard,
 )
 from tests.client.client_fleet_envelope_census_helpers import declare_and_require_board
-from tests.client.live_run_harness import ENV_KEYS_TO_SCRUB, INGEST_PATHS, RecordingBoard
+from tests.client.live_run_harness import (
+    ENV_KEYS_TO_SCRUB,
+    INGEST_PATHS,
+    RecordingBoard,
+)
 from tests.client.plan_file_names_the_release_it_plans_helpers import (
     _load_module_by_path,
     _run_main,
@@ -202,18 +221,34 @@ _NO_ACTIVE_RUN = (
     "help[1]: \"Run `no-mistakes axi run --intent \\\"...\\\"` to start one\"\n"
 )
 
+#: What no-mistakes says when it refuses an answer: a respond while a review
+#: question is open, a fix that leaves findings out, an unknown question.
+QUESTION_OPEN_ERROR = "an open review question requires axi answer"
+FINDINGS_LEFT_OUT_ERROR = "every finding must be listed in --findings or --ignore, missing"
+NO_SUCH_QUESTION_ERROR = "no open review question"
+
+#: How no-mistakes sums up a fix round.
+CHANGES_APPLIED = "changes applied"
+NO_CHANGES_APPLIED = "no changes applied"
+
 _DOUBLE = '''#!{python}
 """A recording double of no-mistakes for the release-gate suites."""
-import json, os, select, subprocess, sys
+import contextlib, fcntl, json, os, re, select, subprocess, sys, time
 
 LOG = {log!r}
 STATE = {state!r}
+HOLD_CAP_SECONDS = {hold_cap!r}
 VERSION = {version!r}
 STATUS = {status!r}
 RUN = {run!r}
 RECOVER = {recover!r}
 RECOVER_BLOCKED = {recover_blocked!r}
 NO_ACTIVE_RUN = {no_active_run!r}
+QUESTION_OPEN = {question_open!r}
+FINDINGS_LEFT_OUT = {findings_left_out!r}
+NO_SUCH_QUESTION = {no_such_question!r}
+CHANGES_APPLIED = {changes_applied!r}
+NO_CHANGES_APPLIED = {no_changes_applied!r}
 
 
 def stdin_text():
@@ -260,8 +295,148 @@ def load_state():
 
 
 def save_state(state):
-    with open(STATE, "w", encoding="utf-8") as fh:
+    staged = STATE + ".next"
+    with open(staged, "w", encoding="utf-8") as fh:
         json.dump(state, fh)
+    os.replace(staged, STATE)
+
+
+@contextlib.contextmanager
+def locked():
+    with open(STATE + ".lock", "a", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def hold(ladders):
+    with locked():
+        state = load_state()
+        state["holding"] = ladders
+        state["served"] = 0
+        save_state(state)
+    deadline = time.monotonic() + HOLD_CAP_SECONDS
+    while time.monotonic() < deadline:
+        time.sleep(0.02)
+        with locked():
+            state = load_state() or {{}}
+        if state.get("served", 0) >= len(ladders):
+            break
+    with locked():
+        state = load_state()
+        state.pop("holding", None)
+        state.pop("served", None)
+        save_state(state)
+
+
+def status_now(state):
+    holding = state.get("holding")
+    if not holding:
+        current = state.get("current")
+        return current if current is not None else state["status"]
+    served = state.get("served", 0)
+    state["served"] = served + 1
+    save_state(state)
+    return holding[min(served, len(holding) - 1)]
+
+
+def flag(name):
+    for i, arg in enumerate(argv):
+        if arg == name and i + 1 < len(argv):
+            return argv[i + 1]
+        if arg.startswith(name + "="):
+            return arg.split("=", 1)[1]
+    return None
+
+
+def ids_in(name):
+    return [part for part in (flag(name) or "").split(",") if part]
+
+
+def refusal(gate):
+    """What no-mistakes says of an answer the open gate does not take."""
+    shown = [f["id"] for f in gate["findings"]]
+    questions = [fid for fid in shown if fid.startswith("question-")]
+    if argv[1] == "answer":
+        asked = flag("--question")
+        if asked not in questions or not flag("--answer"):
+            return NO_SUCH_QUESTION + " " + str(asked)
+        return None
+    if questions:
+        return QUESTION_OPEN
+    if flag("--action") == "fix":
+        listed = ids_in("--findings") + ids_in("--ignore")
+        left_out = [fid for fid in shown if fid not in listed]
+        if left_out:
+            return FINDINGS_LEFT_OUT + " " + ",".join(left_out)
+    return None
+
+
+def a_round(number, trigger, findings, summary):
+    return {{"round": number, "trigger": trigger, "selected_finding_ids": None,
+            "fix_summary": summary,
+            "findings": [dict(f, line=1) for f in findings]}}
+
+
+def note_rounds(state, answer, before):
+    """Bring the run's rounds up to what `answer` leaves it at; `before` is
+    the gate the call answered, None for one that found no gate open."""
+    seen = answer["seen"]
+    gate = seen["gate"]
+    rounds = state["rounds"]
+    if answer.get("code", 0) and gate and gate == before:
+        return
+    if argv[1] == "respond" and before and flag("--action") == "fix":
+        state["fixing"] = before["step"]
+        if rounds.get(before["step"]):
+            rounds[before["step"]][-1]["selected_finding_ids"] = ids_in("--findings")
+    if answer["active"] and gate is None:
+        return
+    held = (gate["findings"] + answer.get("cut", [])) if gate else []
+    fixed = state.pop("fixing", None)
+    if fixed is not None:
+        listed = rounds.setdefault(fixed, [])
+        left = held if gate and gate["step"] == fixed else []
+        listed.append(a_round(len(listed) + 1, "auto_fix", left,
+                              CHANGES_APPLIED if answer.get("changed", True)
+                              else NO_CHANGES_APPLIED))
+    if gate and gate["step"] != fixed:
+        listed = rounds.setdefault(gate["step"], [])
+        if not listed:
+            listed.append(a_round(1, "initial", [], None))
+        listed[-1]["findings"] = [dict(f, line=1) for f in held]
+
+
+def counted(state, text):
+    """`text` with each step's row counting the findings its newest round
+    holds, and an ended run's own count adding them up, as no-mistakes
+    counts them."""
+    for step, listed in state["rounds"].items():
+        text = re.sub("(?m)^(    " + step + ",[a-z_]+),[0-9]+,",
+                      lambda row, n=len(listed[-1]["findings"]): row.group(1) + ",%d," % n,
+                      text)
+    total = sum(len(listed[-1]["findings"]) for listed in state["rounds"].values())
+    if total:
+        text = re.sub("(?m)^  findings: 0$", "  findings: %d awaiting" % total, text)
+    return text
+
+
+def rounds_text(state):
+    """The `axi rounds` answer: `(text, exit code)`."""
+    scripted = state.get("rounds_answer")
+    if scripted is not None:
+        return scripted["stdout"], scripted["code"]
+    step, seen = flag("--step"), state["seen"]
+    if "--json" not in argv or not step or flag("--run") != seen["run"]:
+        return "error: the double knows no such rounds: " + " ".join(argv) + "\\n", 1
+    listed = state["rounds"].get(step)
+    if listed is None:
+        listed = ([a_round(1, "initial", [], None)]
+                  if seen["steps"].get(step) == "completed" else [])
+    return json.dumps({{"schema_version": 1, "run_id": seen["run"], "step": step,
+                       "rounds": listed}}) + "\\n", 0
 
 
 argv = sys.argv[1:]
@@ -281,23 +456,42 @@ if argv == ["--version"]:
 state = load_state()
 if state is not None:
     if argv[:2] == ["axi", "status"]:
-        current = state.get("current")
-        sys.stdout.write(current if current is not None else state["status"])
+        with locked():
+            text = counted(state, status_now(load_state()))
+        sys.stdout.write(text)
         sys.exit(0)
-    if argv[:2] in (["axi", "run"], ["axi", "respond"]):
+    if argv[:2] == ["axi", "rounds"]:
+        text, code = rounds_text(state)
+        sys.stdout.write(text)
+        sys.exit(code)
+    if argv[:2] in (["axi", "run"], ["axi", "respond"], ["axi", "answer"]):
+        parked = state["seen"]["gate"] if state["active"] else None
+        if argv[1] == "run" and parked and state["current"] is not None:
+            sys.stdout.write(counted(state, state["current"]))
+            sys.exit(0)
+        if argv[1] != "run" and parked:
+            refused = refusal(parked)
+            if refused is not None:
+                sys.stdout.write("error: " + refused + "\\n")
+                sys.exit(1)
         index = state["index"]
-        if index >= len(state["drive"]):
+        if index >= len(state["drive"]) or (argv[1] != "run" and not parked):
             sys.stdout.write(NO_ACTIVE_RUN)
             sys.exit(1)
         answer = state["drive"][index]
+        if answer.get("ladders"):
+            hold(answer["ladders"])
+            state = load_state()
         state["index"] = index + 1
         state["clock"] = state.get("clock", 0) + answer.get("takes", 0)
         state["current"] = answer.get("status", answer["stdout"])
         state["active"] = answer["active"]
+        note_rounds(state, answer, parked)
+        state["seen"] = answer["seen"]
         if answer.get("preserves"):
             state["preserved"] = True
         save_state(state)
-        sys.stdout.write(answer["stdout"])
+        sys.stdout.write(counted(state, answer["stdout"]))
         sys.exit(answer.get("code", 0))
     if argv[:2] == ["axi", "sync"] and "--recover" in argv:
         if state["active"]:
@@ -336,6 +530,10 @@ def is_run(call):
 
 def is_respond(call):
     return call["argv"][:2] == ["axi", "respond"]
+
+
+def is_answer(call):
+    return call["argv"][:2] == ["axi", "answer"]
 
 
 def is_recover(call):
@@ -489,10 +687,13 @@ _GATE_HELP = (
     "and a finding that round chose to fix cannot be declined by a later response\"\n")
 
 
-def parked_text(branch, head, gate_step, gate_status, findings, *, run_id=RUN_ID, steps=None):
+def parked_text(branch, head, gate_step, gate_status, findings, *, run_id=RUN_ID, steps=None,
+                note=None):
     """An active run parked at a gate, as `axi run`, `axi respond` and `axi
     status` answer it. `findings` are `(id, severity, file, action,
-    description)` rows; a file of "" is a finding on no file."""
+    description)` rows; a file of "" is a finding on no file. `note` is the
+    gate's own `note:` line, after its risk, as the gate payload probe
+    recorded one."""
     if steps is None:
         done = _STEP_ORDER[:_STEP_ORDER.index(gate_step)]
         steps = pipeline_steps(**dict.fromkeys(done, "completed"), **{gate_step: gate_status})
@@ -507,7 +708,8 @@ def parked_text(branch, head, gate_step, gate_status, findings, *, run_id=RUN_ID
             f"  step: {gate_step}\n"
             f"  status: {gate_status}\n"
             "  risk: medium\n"
-            f"  findings[{len(findings)}]{{id,severity,file,action,description}}:\n"
+            + (f"  note: {_quoted(note)}\n" if note is not None else "")
+            + f"  findings[{len(findings)}]{{id,severity,file,action,description}}:\n"
             + "".join(row + "\n" for row in rows)
             + _GATE_HELP)
 
@@ -528,9 +730,51 @@ def ended_text(branch, head, outcome, *, run_id=RUN_ID, steps=None, preserved_he
     return text + f"outcome: {outcome}\n"
 
 
-def answer(text, *, ended=False, preserves=False):
-    """One scripted answer to an `axi run` or `axi respond`."""
-    return {"stdout": text, "active": not ended, "preserves": preserves, "code": 0}
+def answer(text, *, ended=False, preserves=False, changed=True, cut=()):
+    """One scripted answer to an `axi run`, `axi respond` or `axi answer`.
+    `changed` is whether the fix it ends, if it ends one, applied a change.
+    `cut` are finding rows the step holds past the ones its gate lists: its
+    newest round, and so its row in the run's steps, counts them too, as
+    no-mistakes counts a findings list it cut."""
+    return {"stdout": text, "active": not ended, "preserves": preserves, "code": 0,
+            "changed": changed,
+            "cut": [{"id": fid, "severity": severity, "file": file, "action": action,
+                     "description": said}
+                    for fid, severity, file, action, said in cut]}
+
+
+def snapshot_seen(toon, text):
+    """What a scripted no-mistakes text says of its run, for the double to
+    answer the rest from: `run` its id, `steps` each step's status, and `gate`
+    `{step, findings}` when it is parked at one, else None."""
+    try:
+        decoded = toon.decode(text)
+    except Exception:  # an answer scripted unreadable says nothing of a run
+        decoded = None
+    decoded = decoded if isinstance(decoded, dict) else {}
+    run, gate = decoded.get("run"), decoded.get("gate")
+    run = run if isinstance(run, dict) else {}
+    findings = ([dict(f, id=str(f.get("id"))) for f in gate.get("findings") or []
+                 if isinstance(f, dict)] if isinstance(gate, dict) else [])
+    return {"run": run.get("id"),
+            "steps": {s.get("step"): s.get("status") for s in run.get("steps") or []
+                      if isinstance(s, dict)},
+            "gate": ({"step": gate.get("step"), "findings": findings}
+                     if isinstance(gate, dict) else None)}
+
+
+#: The longest a held `axi run` or `axi respond` waits for its ladders to be
+#: read before it answers anyway.
+LADDER_HOLD_CAP_SECONDS = 2.0
+
+
+def holding(scripted, *ladders):
+    """`scripted` (one answer to an `axi run` or `axi respond`), held while
+    the run moves through `ladders`: until the call answers, each `axi
+    status` answers the next of `ladders` in turn, the last one repeating.
+    The call answers once every ladder has been read, or after
+    `LADDER_HOLD_CAP_SECONDS` when nothing reads them."""
+    return dict(scripted, ladders=list(ladders))
 
 
 # --- A wait that runs out, in the shapes the wait probe measured on
@@ -696,6 +940,9 @@ class ReleaseGateCase(ReleaseStartCase):
     double_on_path = True
     #: A `[gate] skip` list to declare in the project's crucible.toml, or None.
     gate_skip: tuple[str, ...] | None = None
+    #: Values set on each driven client's settings instance for the drive
+    #: (`module._axi().SETTINGS`), each restored in the test's cleanup.
+    client_settings: dict[str, float] = {}
 
     def prepare_project(self):
         scratch = os.path.realpath(tempfile.mkdtemp(prefix="release-gate-remotes-"))
@@ -771,7 +1018,10 @@ class ReleaseGateCase(ReleaseStartCase):
             python=sys.executable, log=self.log_path, state=self.state_path,
             version=self.double_version, status=_STATUS_NO_RUNS, run=_RUN_PASSED,
             recover=_RECOVER_RETURNED, recover_blocked=_RECOVER_BLOCKED_ACTIVE,
-            no_active_run=_NO_ACTIVE_RUN),
+            no_active_run=_NO_ACTIVE_RUN, hold_cap=LADDER_HOLD_CAP_SECONDS,
+            question_open=QUESTION_OPEN_ERROR, findings_left_out=FINDINGS_LEFT_OUT_ERROR,
+            no_such_question=NO_SUCH_QUESTION_ERROR, changes_applied=CHANGES_APPLIED,
+            no_changes_applied=NO_CHANGES_APPLIED),
             encoding="utf-8")
         double.chmod(double.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         path = path_without_no_mistakes(bin_dir if self.double_on_path else None)
@@ -820,16 +1070,25 @@ class ReleaseGateCase(ReleaseStartCase):
     def run_calls(self):
         return [c for c in self.calls() if c["argv"][:2] == ["axi", "run"]]
 
-    def drive(self, client, board, *argv):
+    def drive_raw(self, client, board, *argv):
+        """Drive `client`'s `release-gate` with `argv`: its exit code, stdout
+        and stderr as they came."""
         if os.path.exists(self.log_path):
             os.remove(self.log_path)
         module = _load_module_by_path(
             self.clients[client], f"release_gate_under_test_{client.replace('-', '_')}")
+        for name, value in self.client_settings.items():
+            instance = module._axi().SETTINGS
+            self.addCleanup(setattr, instance, name, getattr(instance, name))
+            setattr(instance, name, value)
         with mock.patch("urllib.request.urlopen", board), \
                 self.verification_stand_in(module):
-            code, out, err = _run_main(module, [
+            return _run_main(module, [
                 VERB, "--release", RELEASE, *argv,
                 "--agent", AGENT, "--project-dir", self.tmpdir])
+
+    def drive(self, client, board, *argv):
+        code, out, err = self.drive_raw(client, board, *argv)
         decoded = self.toon.decode(out) if out.strip() else {}
         self.assertIn("axi", decoded,
                       f"[{client}] stdout must be a TOON-AXI envelope; "
@@ -883,26 +1142,59 @@ class ScriptedGateCase(ReleaseGateCase):
         return ended_text(self.release_branch, self.release_head, outcome,
                           preserved_head=self.fix_sha if preserved else None, **kwargs)
 
-    def drive_scripted(self, client, drive, *, status=None, active=False, preserved=False):
-        """Put the project back on the release head, script the double with
-        the `drive` answers (and a starting status, whether a run is active
-        and whether a fix is already preserved), and drive `client`."""
-        self.git("checkout", "-q", "-f", self.release_branch)
-        self.git("reset", "-q", "--hard", self.release_head)
+    def script_run(self, drive, *, status=None, active=False, preserved=False, parked=None):
+        """Script the double with the `drive` answers, from a starting
+        `status`: whether a run is active, and whether a fix is already
+        preserved. `parked` starts it at a run parked with that text instead:
+        the gate stays open until an answer it takes, which plays the first
+        of `drive`."""
+        start = parked if parked is not None else status
+        if start is None:
+            start = _STATUS_NO_RUNS.format(branch=self.release_branch)
+        seen = snapshot_seen(self.toon, start)
+        gate = seen["gate"]
         state = {
-            "status": status if status is not None
-            else _STATUS_NO_RUNS.format(branch=self.release_branch),
-            "current": None,
-            "drive": drive,
+            "status": start,
+            "current": parked,
+            "drive": [dict(entry, seen=snapshot_seen(
+                self.toon, entry.get("status", entry["stdout"]))) for entry in drive],
             "index": 0,
-            "active": active,
+            "active": active or parked is not None,
             "preserved": preserved,
             "recovered": False,
             "gate": self.gate_clone,
             "branch": self.release_branch,
+            "seen": seen,
+            "rounds": {} if gate is None else {gate["step"]: [{
+                "round": 1, "trigger": "initial", "selected_finding_ids": None,
+                "fix_summary": None,
+                "findings": [dict(f, line=1) for f in gate["findings"]]}]},
         }
         with open(self.state_path, "w", encoding="utf-8") as fh:
             json.dump(state, fh)
+
+    def answer_rounds_with(self, stdout, code):
+        """Make every `axi rounds` of the scripted run answer `stdout` and
+        exit `code`."""
+        with open(self.state_path, encoding="utf-8") as fh:
+            state = json.load(fh)
+        state["rounds_answer"] = {"stdout": stdout, "code": code}
+        with open(self.state_path, "w", encoding="utf-8") as fh:
+            json.dump(state, fh)
+
+    def reset_project(self):
+        """Put the project back on the release head, the double scripted
+        with nothing."""
+        self.git("checkout", "-q", "-f", self.release_branch)
+        self.git("reset", "-q", "--hard", self.release_head)
+        if os.path.exists(self.state_path):
+            os.remove(self.state_path)
+
+    def drive_scripted(self, client, drive, *, status=None, active=False, preserved=False):
+        """Put the project back on the release head, script the double
+        (`script_run`), and drive `client`."""
+        self.reset_project()
+        self.script_run(drive, status=status, active=active, preserved=preserved)
         return self.drive(client, ScriptedBoard(board_answers()))
 
     def running_status(self, **kwargs):
@@ -915,14 +1207,18 @@ class ScriptedGateCase(ReleaseGateCase):
                        status if status is not None else self.running_status())
 
     def drive_calls(self):
-        return [c for c in self.calls() if is_run(c) or is_respond(c)]
+        return [c for c in self.calls() if is_run(c) or is_respond(c) or is_answer(c)]
 
     def waits(self):
-        """The `--wait` values of every `axi run` and `axi respond`, in order."""
+        """The `--wait` values of every `axi run`, `axi respond` and `axi
+        answer`, in order."""
         return [flag_values(c["argv"], "--wait") for c in self.drive_calls()]
 
     def respond_calls(self):
         return [c for c in self.calls() if is_respond(c)]
+
+    def answer_calls(self):
+        return [c for c in self.calls() if is_answer(c)]
 
     def assert_never_aborted(self, client):
         aborts = [c["argv"] for c in self.calls() if is_abort(c)]

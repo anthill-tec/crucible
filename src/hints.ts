@@ -137,7 +137,7 @@ export const hints: Record<
   /** CR-CRU-162 §G4 — a gate-decision POST with a missing or ill-typed field. */
   gateDecisionFields: [
     "POST /api/v2/gate-decisions {projectKey, agentId, context?, decision:{runId, action, step?, findings?, addedFinding?, instructions?, reason?}}",
-    "decision.runId (the no-mistakes run id) and decision.action (approve | fix | skip) are required; findings is an array of finding ids; addedFinding is ONE JSON finding object",
+    "decision.runId (the no-mistakes run id) and decision.action (approve | fix | skip | answer) are required; findings is an array of finding ids; addedFinding is ONE JSON finding object",
   ],
   /** CR-CRU-162 §G5 — after a decision is recorded: where it is read back. */
   afterGateDecision: [

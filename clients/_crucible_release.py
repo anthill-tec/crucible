@@ -24,10 +24,12 @@ It imports only the standard library.
 import contextlib
 import datetime
 import io
+import json
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -545,8 +547,20 @@ RELEASE_GATE_SKIP = "push,pr,ci"
 GITFLOW_PRODUCTION_DEFAULT = "master"
 GITFLOW_RELEASE_PREFIX_DEFAULT = "release/"
 
-#: The outcome no-mistakes reports for a run with nothing left to rule on.
+#: The outcome no-mistakes reports for a run with nothing left to rule on, and
+#: the one it reports for a run that ended past findings someone approved.
 RELEASE_GATE_PASSED = "passed"
+RELEASE_GATE_OVERRIDDEN = "passed-with-override"
+
+#: The outcome the gate answers with its run left parked for the user.
+RELEASE_GATE_AWAITING = "awaiting"
+
+#: The answers `--respond` takes, as `axi respond --action` names them.
+RELEASE_GATE_RESPONDS = ("approve", "fix", "skip")
+
+#: The flags that give the user's answer, none of which `--status` takes.
+_ANSWER_FLAGS = ("--respond", "--answer", "--findings", "--ignore",
+                 "--instructions", "--text")
 
 _TOOL_VERSION_SHAPE = re.compile(r"\bv?(\d+)\.(\d+)\.(\d+)\b")
 _RELEASE_TAG_SHAPE = re.compile(r"v?\d+(\.\d+)*")
@@ -569,14 +583,36 @@ def add_release_gate_verb(sub, func, *, parents=(), add_args=()):
             "holds the release label, each CR the board's history lists as "
             "completed for it with its title, and the CHANGELOG's section for "
             "it. Push, PR and CI are always skipped, whatever `[gate] skip` "
-            "declares; nothing is pushed. The gate drives the run to its "
-            "end and never aborts it: at each parked gate it has no-mistakes "
-            "fix the findings on documentation (`*.md`, `docs/**`, "
-            "`CHANGELOG*`) and ignores the others; once only other findings "
-            "remain it approves. Every finding on any other file, or on none, "
-            "is recorded once in `stopped` as {id, step, severity, file, "
-            "description}. Every `axi run` and `axi respond` passes `--wait "
-            "<w>s`, w being 1800 or the budget left, the client limit "
+            "declares; nothing is pushed. The gate drives the run and never "
+            "aborts it. While it does, the board's Now shows the running gate "
+            "for the release: its run id, branch, head, the step ladder as it "
+            "changes and each answer given. At a parked gate holding only "
+            "findings on documentation (`*.md`, `docs/**`, `CHANGELOG*`) it "
+            "has no-mistakes fix them. The gate never approves. Any other "
+            "gate is the user's to answer: one with a finding marked "
+            "`ask-user`, one on any other file or on none, a review question "
+            "(`question-<id>`), or a documentation finding whose last fix "
+            "changed nothing; a step parked with no findings; and a gate that "
+            "lists fewer findings than its step counts. The gate then answers "
+            "nothing, leaves the run parked and answers outcome `awaiting` "
+            "(ok: false, exit 1) with every finding at the gate in `findings` "
+            "as {id, severity, file, action, description}, what the gate says "
+            "beyond them (its step, status, risk and note) in `gate`, and the "
+            "commands that answer it in `help`, a fix naming no findings when "
+            "the gate lists none. `--respond approve|fix|skip` answers the "
+            "findings and `--answer <question-id> --text <answer>` a review "
+            "question; each drives the run on under the same rules. A finding "
+            "the user approves or skips is settled and does not stop the "
+            "release. A run that ends `passed-with-override` passes only when "
+            "the user's approval at its `test` step is on record for that "
+            "run: given in this call, or recorded on the board as a gate "
+            "decision by an earlier one. An approval at another step, one "
+            "given outside the client, or a record the board cannot answer "
+            "does not count, and the override is refused; the run is sealed "
+            "`passed` when the gate accepts it, else `failed`. `stopped` holds the findings "
+            "filed for the run that nobody answered, as {id, step, severity, "
+            "file, description}. Every `axi run`, `axi respond` and `axi "
+            "answer` passes `--wait <w>s`, w being 1800 or the budget left, the client limit "
             "`release_gate_wait_ms` (two hours by default); a wait that ends "
             "with the run still going (`axi status`) is spent and the run is "
             "reattached. Once the budget is spent with the run still going "
@@ -602,7 +638,7 @@ def add_release_gate_verb(sub, func, *, parents=(), add_args=()):
             "naming the red suites. Each stage that ran is listed after "
             "no-mistakes' steps as {step, status, detail}. The envelope "
             "carries release, branch, base, baseTag, run, outcome, steps, "
-            "fixes and stopped; ok: true and exit 0 only when every stage "
+            "fixes and stopped, and findings when it is awaiting; ok: true and exit 0 only when every stage "
             "passed, otherwise ok: false and exit 1, with an error naming the "
             "stage that stopped and a help saying a stopping finding the user "
             "rules on becomes a release-fix CR on the release branch, and "
@@ -629,7 +665,33 @@ def add_release_gate_verb(sub, func, *, parents=(), add_args=()):
               "the first stopping finding's step; absent when none) and filedAt; "
               "exit 0 whatever the outcome. Needs no --agent and works on any "
               "branch; no record, or a board that refuses or cannot be reached, "
-              "answers ok: false, exit 1."))
+              "answers ok: false, exit 1. Given with --respond, --answer, "
+              "--findings, --ignore, --instructions or --text it is refused "
+              "(ok: false, exit 1), and nothing is sent or read."))
+    rg.add_argument(
+        "--respond", choices=RELEASE_GATE_RESPONDS,
+        help=("Give the user's answer to the findings the release's run is "
+              "parked on (`axi respond`), then drive the run on. Never starts a "
+              "run: refused when none is parked. Not with --answer."))
+    rg.add_argument(
+        "--findings", metavar="IDS",
+        help="With --respond fix: the finding ids to fix, comma-separated.")
+    rg.add_argument(
+        "--ignore", metavar="IDS",
+        help=("With --respond fix: the finding ids to leave as they are, "
+              "comma-separated. no-mistakes refuses a fix that leaves a finding "
+              "out of both lists, and the run stays parked."))
+    rg.add_argument(
+        "--instructions", metavar="TEXT",
+        help="With --respond: guidance for the fix, in the user's words.")
+    rg.add_argument(
+        "--answer", metavar="QUESTION_ID",
+        help=("Give the user's answer to the review question of that id "
+              "(`question-<id>`, as `findings` lists it; `axi answer`), then "
+              "drive the run on. Needs --text. Never starts a run: refused when "
+              "none is parked. With another question still open the gate answers "
+              "`awaiting` again."))
+    rg.add_argument("--text", help="With --answer: the answer's text.")
     rg.add_argument(
         "--format", default=_core.AXI_FORMAT_TOON, choices=_core.AXI_FORMATS,
         help="Output encoding: `toon` (default) or `json`, the same envelope.")
@@ -836,8 +898,8 @@ def _pre_run_refusal(project_dir, label, base, tag, no_mistakes_path):
     return refusal
 
 
-#: The longest one `axi run` or `axi respond` waits for the run's next gate
-#: or end, in seconds; a shorter wait is asked for when less budget is left.
+#: The longest one `axi run`, `axi respond` or `axi answer` waits for the
+#: run's next gate or end, in seconds; a shorter wait is asked for when less budget is left.
 RELEASE_GATE_WAIT_SECONDS = 1800
 
 #: The client limit holding the gate's whole budget for waiting out its run.
@@ -853,6 +915,25 @@ RELEASE_GATE_MAX_ROUNDS = 100
 _NEXT_CONTINUE_ACTIVE_RUN = "continue_active_run"
 _NEXT_RECOVER_CUSTODY = "recover_custody"
 
+#: How no-mistakes marks a finding only the user may answer, and the id of a
+#: question its reviewer asked.
+_ACTION_ASK_USER = "ask-user"
+_QUESTION_ID_PREFIX = "question-"
+
+#: The status of a gate parked past a fix round, the trigger of such a round
+#: in `axi rounds`, and what its summary says when it changed nothing.
+_GATE_PAST_A_FIX = "fix_review"
+_FIX_ROUND = "auto_fix"
+_FIX_CHANGED_NOTHING = "no changes applied"
+
+#: The step whose approval no-mistakes reports as `passed-with-override`
+#: (the gate skips CI, the other step that ends a run so).
+_TEST_STEP = "test"
+
+#: The board's events list read first when looking for a run's gate, the
+#: server's own default `limit`; each further read doubles it.
+_EVENTS_PAGE = 50
+
 
 def is_documentation_file(path):
     """(PURE) Whether a finding's file is documentation, the one kind the
@@ -866,39 +947,49 @@ def is_documentation_file(path):
             or name.startswith("CHANGELOG"))
 
 
+def is_question(finding):
+    """(PURE) Whether a finding is a review question, which only `axi answer`
+    answers."""
+    return str(finding.get("id") or "").startswith(_QUESTION_ID_PREFIX)
+
+
+def is_plain_doc_finding(finding):
+    """(PURE) Whether the gate may have no-mistakes fix a finding without
+    asking: one on documentation that has an id to name it by, and that is
+    neither marked for the user nor a review question."""
+    return (bool(finding.get("id")) and is_documentation_file(finding.get("file"))
+            and finding.get("action") != _ACTION_ASK_USER and not is_question(finding))
+
+
 def gate_answer(findings):
-    """(PURE) The `axi respond` arguments for a parked gate's findings: fix
-    the doc ones and ignore the rest; with no doc finding left, approve."""
-    doc = [f["id"] for f in findings if is_documentation_file(f.get("file"))]
-    other = [f["id"] for f in findings if not is_documentation_file(f.get("file"))]
-    if not doc:
-        return ["--action", "approve"]
-    answer = ["--action", "fix", "--findings", ",".join(doc)]
-    if other:
-        answer += ["--ignore", ",".join(other)]
-    return answer
+    """(PURE) The `axi respond` arguments the gate itself gives a parked gate:
+    fix its findings when every one is a plain documentation finding; None
+    when the gate lists none or any finding is the user's to answer. The gate
+    never approves."""
+    if not findings or not all(is_plain_doc_finding(f) for f in findings):
+        return None
+    return ["--action", "fix", "--findings", ",".join(str(f["id"]) for f in findings)]
+
+
+def step_findings_count(answer, step):
+    """(PURE) How many findings the run's `steps` table counts for `step`; 0
+    when its row gives no count."""
+    run = answer.get("run") if isinstance(answer.get("run"), dict) else {}
+    for row in run.get("steps") or []:
+        if isinstance(row, dict) and row.get("step") == step:
+            count = row.get("findings")
+            if isinstance(count, bool):
+                return 0
+            if isinstance(count, int):
+                return count
+            text = str(count).strip() if count is not None else ""
+            return int(text) if text.isdigit() else 0
+    return 0
 
 
 def _gate_findings(gate):
-    """The parked gate's findings, as dicts with a string id."""
-    return [f for f in gate.get("findings") or []
-            if isinstance(f, dict) and f.get("id") is not None]
-
-
-def stopping_findings(step, findings, seen):
-    """The non-doc `findings` of a gate at `step` not recorded before, each as
-    the gate's stopping record; `seen` (the ids already recorded) grows. A
-    field no-mistakes left out is "", so the record stays well formed."""
-    stopped = []
-    for finding in findings:
-        fid = str(finding["id"])
-        if is_documentation_file(finding.get("file")) or fid in seen:
-            continue
-        seen.add(fid)
-        stopped.append({"id": fid, "step": step, "severity": finding.get("severity") or "",
-                        "file": finding.get("file") or "",
-                        "description": finding.get("description") or ""})
-    return stopped
+    """The parked gate's findings, as dicts."""
+    return [f for f in gate.get("findings") or [] if isinstance(f, dict)]
 
 
 def _gate_call(no_mistakes_path, project_dir, *argv):
@@ -907,10 +998,15 @@ def _gate_call(no_mistakes_path, project_dir, *argv):
     done = subprocess.run([no_mistakes_path, *argv], cwd=project_dir,
                           capture_output=True, text=True,
                           stdin=subprocess.DEVNULL, check=False)
-    answer = (_core._decode_axi_snapshot(done.stdout)
-              if done.stdout.strip() else None)
-    said = (done.stdout.strip() or done.stderr.strip())
-    return done.returncode, answer if isinstance(answer, dict) else {}, said
+    return _gate_reply(done.returncode, done.stdout, done.stderr)
+
+
+def _gate_reply(code, stdout, stderr):
+    """(PURE) A no-mistakes call's `(code, decoded answer or {}, said)`,
+    from its exit code and its two streams."""
+    answer = _core._decode_axi_snapshot(stdout) if stdout.strip() else None
+    said = stdout.strip() or stderr.strip()
+    return code, answer if isinstance(answer, dict) else {}, said
 
 
 def _next_action(answer):
@@ -930,8 +1026,7 @@ def _answer_error(answer, code, said):
 
 
 def _wait_args(seconds):
-    """The `--wait` arguments of an `axi run` or `axi respond` waiting
-    `seconds`."""
+    """The `--wait` arguments of a call that waits `seconds` on the run."""
     return ["--wait", f"{seconds}s"]
 
 
@@ -942,9 +1037,14 @@ def _run_active(status):
             or _next_action(status) == _NEXT_CONTINUE_ACTIVE_RUN)
 
 
+def _run_parked(status):
+    """Whether an `axi status` answer shows the branch's run parked at a
+    gate."""
+    return _run_active(status) and isinstance(status.get("gate"), dict)
+
+
 def _wait_for(left_ms):
-    """(PURE) The wait the next `axi run` or `axi respond` asks for with
-    `left_ms` milliseconds of budget: the smaller of
+    """(PURE) The wait the next call on the run asks for with `left_ms` milliseconds of budget: the smaller of
     `RELEASE_GATE_WAIT_SECONDS` and the whole seconds left."""
     return min(RELEASE_GATE_WAIT_SECONDS, left_ms // 1000)
 
@@ -969,7 +1069,7 @@ def _status_run_id(status):
 
 
 def _start_or_reattach(no_mistakes_path, project_dir, base, intent, waiting_call,
-                       recorded):
+                       recorded, on_status=None):
     """Start the gate's run, or pick up the one the branch already has;
     `waiting_call(*argv)` makes the run call, waiting.
 
@@ -980,8 +1080,11 @@ def _start_or_reattach(no_mistakes_path, project_dir, base, intent, waiting_call
     it. Answers `(code, answer, said, stopped)` of the run call, `stopped`
     being the reattached run's records ([] for a new run), or `(None,
     status, error, [])` when the recovery before a new run was refused,
-    `status` being the `axi status` read when it knows the run (else {})."""
+    `status` being the `axi status` read when it knows the run (else {}).
+    `on_status`, when given, is handed that first `axi status` read."""
     _code, status, _said = _gate_call(no_mistakes_path, project_dir, "axi", "status")
+    if on_status is not None:
+        on_status(status)
     if _run_active(status):
         stopped = recorded(_status_run_id(status))
         return *waiting_call("axi", "run"), stopped
@@ -1008,86 +1111,542 @@ _BUDGET_SPENT = (f"the run is still going after the gate's wait budget "
                  f"active, never aborted")
 
 
-def drive_gate(no_mistakes_path, project_dir, base, intent, recorded, on_answer=None):
-    """Drive the gate's run until it ends or its wait budget is spent, never
-    aborting it.
+#: The fields of a parked gate's finding that the gate posted for it carries.
+GATE_FINDING_FIELDS = ("id", "severity", "file", "action", "description")
+
+
+def posted_findings(decoded):
+    """(PURE) A parked snapshot's findings as its posted gate carries them,
+    each `{id, severity, file, action, description}` (a field no-mistakes
+    left out is ""); None when the snapshot is parked at no gate."""
+    gate = decoded.get("gate") if isinstance(decoded, dict) else None
+    if not isinstance(gate, dict):
+        return None
+    return [{key: str(f.get(key) or "") if key == "id" else f.get(key) or ""
+             for key in GATE_FINDING_FIELDS} for f in _gate_findings(gate)]
+
+
+def parked_gate_said(decoded):
+    """(PURE) What a parked snapshot's gate says beyond its findings, as
+    no-mistakes gave it: its step, status, risk, note and any other field."""
+    gate = decoded.get("gate") if isinstance(decoded, dict) else None
+    if not isinstance(gate, dict):
+        return {}
+    return {key: value for key, value in gate.items() if key != "findings"}
+
+
+def _with_findings(gate, decoded):
+    """(PURE) `gate` with the parked snapshot's findings, when it has a gate."""
+    findings = posted_findings(decoded)
+    return gate if findings is None else dict(gate, findings=findings)
+
+
+def gate_decision(respond_args, step):
+    """(PURE) The decision an `axi respond` with `respond_args` gives at
+    `step`, as `gate-respond` records one, less its `runId`."""
+    decision = {"action": respond_args[respond_args.index("--action") + 1]}
+    if step:
+        decision["step"] = step
+    if "--findings" in respond_args:
+        decision["findings"] = respond_args[respond_args.index("--findings") + 1].split(",")
+    if "--instructions" in respond_args:
+        decision["instructions"] = respond_args[respond_args.index("--instructions") + 1]
+    return decision
+
+
+class UserAnswer(typing.NamedTuple):
+    """The user's answer to a parked run: the no-mistakes call that gives it
+    (`argv`), and the decision it is recorded as, less its step and run."""
+
+    argv: list
+    decision: dict
+
+
+def _id_list(text):
+    """(PURE) A comma-separated list of ids, spaces and empty parts dropped."""
+    return ",".join(part.strip() for part in (text or "").split(",") if part.strip())
+
+
+def user_answer(args):
+    """(PURE) The `UserAnswer` that `--respond` or `--answer` gives, None when
+    neither is given. Raises `ValueError` for flags that make no whole
+    answer."""
+    respond, question = getattr(args, "respond", None), getattr(args, "answer", None)
+    detail = [flag for flag in ("findings", "ignore", "instructions")
+              if getattr(args, flag, None) is not None]
+    text = getattr(args, "text", None)
+    if respond is not None and question is not None:
+        raise ValueError("--respond answers findings and --answer a review question: "
+                         "give one of them")
+    if detail and respond is None:
+        raise ValueError(f"--{detail[0]} goes with --respond")
+    if text is not None and question is None:
+        raise ValueError("--text goes with --answer")
+    if question is not None:
+        if not question.strip() or not (text or "").strip():
+            raise ValueError("--answer needs the question's id and --text with the answer")
+        return UserAnswer(["axi", "answer", "--question", question, "--answer", text],
+                          {"action": "answer", "findings": [question],
+                           "instructions": text})
+    if respond is None:
+        return None
+    given = ["--action", respond]
+    for flag, value in (("--findings", _id_list(getattr(args, "findings", None))),
+                        ("--ignore", _id_list(getattr(args, "ignore", None))),
+                        ("--instructions", getattr(args, "instructions", None))):
+        if value:
+            given += [flag, value]
+    return UserAnswer(["axi", "respond", *given], gate_decision(given, None))
+
+
+class NoParkedRun(Exception):
+    """The user's answer has no parked run to go to; nothing was sent."""
+
+
+def _stops_key(stopped):
+    return tuple(str(s.get("id")) for s in stopped)
+
+
+class GateStream:
+    """The release gate's run, streamed to Now and History while the gate
+    drives it.
+
+    `call(*argv)` runs each `axi run`, `axi respond` and `axi answer` as a
+    process in the project and, while it goes, follows the run's ladder through the shared
+    stream (`stream_axi_ladder`): each distinct ladder is posted as an
+    in-flight gate for the release, a parked one with its findings, under the
+    run identity (`DrivenRunIdentity`), which is heartbeated on every poll.
+    `post` puts a parked answer up, `seal` the run's end, `decided` records an
+    answer the gate gave as a gate decision under the caller, and `close`
+    removes the run identity. A post the board refuses or never answers
+    leaves the gate's outcome alone.
+
+    History's `release-gate` record (`file(snapshot, stopped, fixes, own)`)
+    is filed at every answer (`answered`) and at each ladder change the
+    stream reads in between (`streamed`); a ladder already filed, or the one
+    the run was in when the gate started (`saw`), is never filed again, and
+    an answer the stream has just filed as it is is not filed twice."""
+
+    def __init__(self, no_mistakes_path, project_dir, agent_id, label, intent,
+                 ops, trap, file):
+        self.nm = no_mistakes_path
+        self.project_dir = project_dir
+        self.agent_id = agent_id
+        self.label = label
+        self.intent = next(iter(intent.splitlines()), RELEASE_GATE_VERB)
+        self.ops = ops
+        self.context = _core.fleet_context() or None
+        self.run = _core.DrivenRunIdentity(RELEASE_GATE_VERB, agent_id, project_dir,
+                                           ops, trap)
+        self._file = file
+        self._filed = set()
+        self._streamed = None
+
+    def call(self, *argv, observe=None):
+        """Run `no-mistakes <argv>` in the project, streaming the run's
+        ladder while it goes; `observe(decoded)` sees every snapshot read.
+        Answers as `_gate_call`."""
+        with tempfile.TemporaryFile(mode="w+") as out, \
+                tempfile.TemporaryFile(mode="w+") as err:
+            proc = subprocess.Popen([self.nm, *argv], cwd=self.project_dir,
+                                    stdout=out, stderr=err,
+                                    stdin=subprocess.DEVNULL)
+            _core.stream_axi_ladder(
+                proc, self.nm, self.intent, self.project_dir, self.agent_id,
+                self.context, self.ops, self.label, heartbeat=self.run.heartbeat,
+                poster_for=self.run.poster_for, observe=observe,
+                cwd=self.project_dir, extend=_with_findings)
+            code = proc.wait()
+            out.seek(0)
+            err.seek(0)
+            return _gate_reply(code, out.read(), err.read())
+
+    def _post(self, decoded, gate):
+        self.ops.post_gate(self.project_dir, self.run.poster_for(decoded), gate,
+                           self.context, self.label)
+
+    def post(self, decoded):
+        """Post a parked answer in flight, with its findings."""
+        if _core.axi_snapshot_in_flight(decoded):
+            gate, _ = _core.gate_from_axi(decoded, self.intent, final=False)
+            self._post(decoded, _with_findings(gate, decoded))
+
+    def seal(self, decoded, override_accepted=False):
+        """Post the run's end as its seal, when it names an outcome. A run
+        ending `passed-with-override` is sealed `passed` when the gate
+        accepts the override (`override_accepted`), else `failed`."""
+        gate, _ = _core.gate_from_axi(decoded, self.intent, final=True)
+        if decoded.get("outcome") == RELEASE_GATE_OVERRIDDEN and not gate.get("outcome"):
+            gate = {"intent": gate["intent"],
+                    "outcome": RELEASE_GATE_PASSED if override_accepted else STAGE_FAILED,
+                    **gate}
+        if gate.get("outcome"):
+            self._post(decoded, gate)
+
+    def decided(self, decision, run_id, accepted):
+        """Record an answer the gate gave the run `run_id` once no-mistakes
+        `accepted` it; a refused one is not recorded."""
+        if not accepted or run_id is None:
+            return
+        resp = _core.post_gate_decision(self.ops.project_key(self.project_dir),
+                                        self.agent_id, dict(decision, runId=run_id),
+                                        self.ops.post, self.context)
+        if not resp.get("ok"):
+            print(f"{RELEASE_GATE_VERB}: decision NOT recorded for run={run_id}: "
+                  f"{resp.get('error') or 'the board did not accept it'}",
+                  file=sys.stderr)
+
+    def saw(self, status):
+        """The ladder the run is in as the gate starts, never filed again."""
+        if _run_known(status):
+            self._filed.add(_core.axi_ladder_identity(status))
+
+    def answered(self, reply, stopped):
+        ladder = _core.axi_ladder_identity(reply)
+        streamed, self._streamed = self._streamed, None
+        self._filed.add(ladder)
+        if (ladder, _stops_key(stopped)) != streamed:
+            self._file(reply, stopped, [], [])
+
+    def streamed(self, decoded, stopped):
+        if not _core.axi_snapshot_in_flight(decoded):
+            return
+        ladder = _core.axi_ladder_identity(decoded)
+        if ladder in self._filed:
+            return
+        self._filed.add(ladder)
+        self._streamed = (ladder, _stops_key(stopped))
+        self._file(decoded, stopped, [], [])
+
+    def close(self):
+        self.run.close()
+
+
+class AskedAnswer(typing.NamedTuple):
+    """An answer sent to a parked run, until no-mistakes' reply says whether
+    it was taken: the decision it gives, the run, the answer the run was
+    parked with (`at`), and whether the user gave it."""
+
+    decision: dict
+    run_id: str | None
+    at: dict
+    by_user: bool
+
+    def accepted(self, reply, error, status):
+        """Whether no-mistakes took it: its reply names the run, or, when the
+        reply refused, the `axi status` read after it shows the step moved on
+        from where it was parked."""
+        if error is None:
+            return _core.axi_run_id(reply) is not None
+        step = self.decision.get("step")
+        moved = _core.axi_step_status(status, self.run_id, step)
+        return moved is not None and moved not in (
+            _core.AXI_AWAITING_APPROVAL,
+            _core.axi_step_status(self.at, self.run_id, step))
+
+
+class DriveEnd(typing.NamedTuple):
+    """Where a drive left the run: its last answer (its status when a wait ran
+    out), the stopping records, what went wrong (None when the run ended or
+    was handed over), the outcome of a run left going (`left`: `running` once
+    the budget is spent, `awaiting` when it is parked for the user, None when
+    the run ended), whether the user's approval at its `test` step is on
+    record, and, when the board's record of its decisions could not be read
+    to tell, why (`unread`)."""
+
+    answer: dict
+    stopped: list
+    error: str | None
+    left: str | None = None
+    approved: bool = False
+    unread: str | None = None
+
+
+def step_rounds(no_mistakes_path, project_dir, run_id, step):
+    """The rounds `axi rounds` records for `step` of the run, oldest first;
+    None when they cannot be read."""
+    if not run_id or not step:
+        return None
+    done = subprocess.run([no_mistakes_path, "axi", "rounds", "--run", str(run_id),
+                           "--step", str(step), "--json"], cwd=project_dir,
+                          capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL, check=False)
+    if done.returncode != 0:
+        return None
+    try:
+        said = json.loads(done.stdout)
+    except ValueError:
+        return None
+    rounds = said.get("rounds") if isinstance(said, dict) else None
+    if not isinstance(rounds, list) or not all(isinstance(r, dict) for r in rounds):
+        return None
+    return rounds
+
+
+def fix_changed_nothing(rounds):
+    """(PURE) Whether a step's newest round is a fix that changed nothing;
+    None when the rounds do not tell what the last fix did."""
+    newest = rounds[-1] if rounds else {}
+    summary = newest.get("fix_summary")
+    if newest.get("trigger") != _FIX_ROUND or not summary:
+        return None
+    return str(summary).strip().lower() == _FIX_CHANGED_NOTHING
+
+
+def _gate_run_id(gate):
+    """(PURE) The no-mistakes run a posted gate names (`gate.run.id`), or
+    None."""
+    run = gate.get("run") if isinstance(gate, dict) else None
+    return run.get("id") if isinstance(run, dict) else None
+
+
+def _gate_event_of_run(ops, project_key, run_id):
+    """The id of a gate event the board holds for the no-mistakes run
+    `run_id`, as `(id, None)`; `(None, None)` when it holds none, and
+    `(None, why)` when the read fails. The events list is read newest first,
+    its `limit` doubled until the run's gate is found or the list is whole,
+    so a gate far behind a busy project's newest events is still found."""
+    limit, seen = _EVENTS_PAGE, -1
+    while True:
+        query = urllib.parse.urlencode({"project": project_key, "limit": limit})
+        resp = ops.get(f"/api/v2/events?{query}") or {}
+        if not resp.get("ok"):
+            return None, str(resp.get("error") or "the board did not answer")
+        events = [e for e in resp.get("events") or [] if isinstance(e, dict)]
+        for event in events:
+            if event.get("kind") == "gate" and run_id in (event.get("runId"),
+                                                          _gate_run_id(event.get("gate"))):
+                return event.get("id"), None
+        if len(events) < limit or len(events) <= seen:
+            return None, None
+        limit, seen = limit * 2, len(events)
+
+
+def approved_at_test_on_board(ops, project_dir, run_id):
+    """Whether the board records the user's approval at the `test` step of
+    the no-mistakes run `run_id`: an `approve` gate decision at that step for
+    that run, read off the detail of one of the run's gate events, which
+    carries every decision recorded for the run. Answers `(approved, why)`,
+    `why` saying what could not be read, else None."""
+    if not run_id:
+        return False, None
+    event_id, why = _gate_event_of_run(ops, ops.project_key(project_dir), run_id)
+    if event_id is None:
+        return False, why
+    resp = ops.get(f"/api/v2/events/{urllib.parse.quote(str(event_id), safe='')}") or {}
+    event = resp.get("event") if resp.get("ok") else None
+    if not isinstance(event, dict):
+        return False, str(resp.get("error") or "the board did not answer")
+    return any(isinstance(d, dict) and d.get("action") == "approve"
+               and d.get("step") == _TEST_STEP and d.get("runId") == run_id
+               for d in event.get("decisions") or []), None
+
+
+def drive_streamed(no_mistakes_path, project_dir, base, intent, recorded, *,
+                   agent_id, label, ops, file, given=None):
+    """Drive the gate's run (`GateDrive`) with the run streamed to the board
+    (`GateStream`): its run identity opened at the first snapshot and removed
+    on every exit, an interrupt (SIGINT/SIGTERM, raised as `RunAbandoned`)
+    included, and the run's end sealed unless the run is left going or
+    parked; an overridden run is sealed `passed` only when the gate accepts
+    the override. `given` is the user's answer to the parked run, if any."""
+    with _core.abandon_trap(agent_id) as trap:
+        stream = GateStream(no_mistakes_path, project_dir, agent_id, label, intent,
+                            ops, trap, file)
+        try:
+            end = GateDrive(no_mistakes_path, project_dir, recorded,
+                            stream).drive(base, intent, given)
+            if end.left is None:
+                stream.seal(end.answer, override_accepted=(
+                    end.error is None and not end.stopped and end.approved))
+            return end
+        finally:
+            stream.close()
+
+
+class GateDrive:
+    """One drive of the gate's run, until it ends, is handed to the user, or
+    its wait budget is spent. It never aborts the run.
 
     A run the branch already has going is reattached, starting from the
     stopping records `recorded(run_id)` answers for it, so a finding filed
-    before an earlier gate's budget ran out still stops the release;
-    whatever `recorded` raises is raised before the run is reattached.
+    for it that nobody answered still stops the release; whatever `recorded`
+    raises is raised before the run is reattached or answered.
+
+    The gate answers a parked gate itself only when it lists only plain
+    documentation findings (fix), and never repeats a fix that changed
+    nothing. It never approves: any other gate, one listing no finding
+    included, is left parked for the user. A run that ends
+    `passed-with-override` counts as approved only on the user's approval at
+    its `test` step: given in this drive, or recorded on the board.
 
     The budget (`release_gate_wait_ms`) bounds the total wait and is kept in
-    whole milliseconds: every `axi run` and `axi respond` that ends at a gate
-    or an outcome spends the time it really took (a monotonic clock),
-    rounded to the millisecond, and one whose wait ran out spends the larger
-    of that time and the whole wait it asked for, in one step. Each asks for
-    the smaller of `RELEASE_GATE_WAIT_SECONDS` and the whole seconds left;
-    with none left the run is left going. An answer
-    that refuses makes the gate read `axi status`: while the run is still
-    going, the run is reattached and driven on. At every parked gate the doc
-    findings are fixed and the others ignored; with only non-doc findings
-    left the gate is approved. Every non-doc finding is recorded once, with
-    its step. Answers `(answer, stopped, error, running)`: the run's last
-    answer (its status when a wait ran out), the stopping records, what went
-    wrong (None when the run ended), and whether the budget was spent with
-    the run still going. A refused answer gives way to the `axi status` read
-    after it whenever that status knows the run, so the record lists the
-    stages the run reached. `on_answer`, when given, is called with each
-    answer of `axi run` and `axi respond` (the status, for a wait that ran
-    out or a refusal whose status knows the run) and the stopping records so
-    far."""
-    left = int(_core.resolve_limit(RELEASE_GATE_WAIT_LIMIT))
-    wait, took = _wait_for(left), 0
+    whole milliseconds: every call on the run that ends at a gate or an
+    outcome spends the time it really took (a monotonic clock), rounded to
+    the millisecond, and one whose wait ran out spends the larger of that
+    time and the whole wait it asked for, in one step. Each asks for the
+    smaller of `RELEASE_GATE_WAIT_SECONDS` and the whole seconds left; with
+    none left the run is left going. An answer that refuses makes the gate
+    read `axi status`: while the run is still going, it is reattached and
+    driven on. A refused answer gives way to that status whenever it knows
+    the run, so the record lists the stages the run reached."""
 
-    def waiting_call(*argv):
-        nonlocal took
-        started = time.monotonic()
-        reply = _gate_call(no_mistakes_path, project_dir, *argv, *_wait_args(wait))
-        took = round((time.monotonic() - started) * 1000)
-        return reply
+    def __init__(self, no_mistakes_path, project_dir, recorded, stream):
+        self.nm = no_mistakes_path
+        self.project_dir = project_dir
+        self.recorded = recorded
+        self.stream = stream
+        self.left_ms = int(_core.resolve_limit(RELEASE_GATE_WAIT_LIMIT))
+        self.wait = _wait_for(self.left_ms)
+        self.took = 0
+        self.stopped = []
+        self.asked = None
+        self.fixed_steps = set()
+        self.approved = False
 
-    code, answer, said, stopped = _start_or_reattach(no_mistakes_path, project_dir, base,
-                                                     intent, waiting_call, recorded)
-    seen = {s["id"] for s in stopped}
-    if code is None:
-        return answer, stopped, said, False
-    for _round in range(RELEASE_GATE_MAX_ROUNDS):
-        error = _answer_error(answer, code, said)
-        if error is not None:
-            _code, status, _said = _gate_call(no_mistakes_path, project_dir, "axi", "status")
-            if _run_active(status):
-                left -= max(took, wait * 1000)
-                if on_answer is not None:
-                    on_answer(status, stopped)
-                wait = _wait_for(left)
-                if wait <= 0:
-                    return status, stopped, _BUDGET_SPENT, True
-                code, answer, said = waiting_call("axi", "run")
+    def drive(self, base, intent, given=None):
+        """Start the run or reattach to it, or give the parked run the user's
+        answer (`given`), then drive it on. Answers a `DriveEnd`. Raises
+        `NoParkedRun` when the user's answer has no run to go to."""
+        if given is None:
+            code, answer, said, self.stopped = _start_or_reattach(
+                self.nm, self.project_dir, base, intent, self._call, self._recorded,
+                on_status=self.stream.saw)
+            if code is None:
+                return DriveEnd(answer, self.stopped, said)
+        else:
+            code, answer, said = self._give(given)
+        for _round in range(RELEASE_GATE_MAX_ROUNDS):
+            error = _answer_error(answer, code, said)
+            status = {} if error is None else self._status()
+            refused = self._settle_asked(answer, error, status)
+            if refused is not None and (_run_parked(status) or not _run_known(status)):
+                parked = status if _run_known(status) else refused.at
+                self.stream.post(parked)
+                return DriveEnd(parked, self.stopped, error, RELEASE_GATE_AWAITING)
+            if error is not None and _run_active(status):
+                self.left_ms -= max(self.took, self.wait * 1000)
+                self.stream.answered(status, self.stopped)
+                if not self._wait_left():
+                    return DriveEnd(status, self.stopped, _BUDGET_SPENT, STAGE_RUNNING)
+                code, answer, said = self._call("axi", "run")
                 continue
             if _run_known(status):
                 answer = status
-        left -= took
-        gate = answer.get("gate")
-        findings = _gate_findings(gate) if isinstance(gate, dict) else []
-        if error is None and isinstance(gate, dict):
-            stopped += stopping_findings(gate.get("step"), findings, seen)
-        if on_answer is not None:
-            on_answer(answer, stopped)
-        if error is not None:
-            return answer, stopped, error, False
-        if not isinstance(gate, dict):
-            if answer.get("outcome") is None:
-                return (answer, stopped,
-                        f"no-mistakes gave neither a gate nor an outcome: {said}", False)
-            return answer, stopped, None, False
-        wait = _wait_for(left)
-        if wait <= 0:
-            return answer, stopped, _BUDGET_SPENT, True
-        code, answer, said = waiting_call("axi", "respond", *gate_answer(findings))
-    return answer, stopped, (f"the run was still parking at a gate after "
-                             f"{RELEASE_GATE_MAX_ROUNDS} answers; it is left "
-                             f"active, never aborted"), False
+            self.left_ms -= self.took
+            self.stream.answered(answer, self.stopped)
+            if error is not None or not isinstance(answer.get("gate"), dict):
+                return self._ended(answer, error, said)
+            self.stream.post(answer)
+            respond = self._own_answer(answer)
+            if respond is None:
+                return DriveEnd(answer, self.stopped, None, RELEASE_GATE_AWAITING)
+            if not self._wait_left():
+                return DriveEnd(answer, self.stopped, _BUDGET_SPENT, STAGE_RUNNING)
+            code, answer, said = self._send(answer, ["axi", "respond", *respond],
+                                            gate_decision(respond, None))
+        return DriveEnd(answer, self.stopped,
+                        f"the run was still parking at a gate after "
+                        f"{RELEASE_GATE_MAX_ROUNDS} answers; it is left "
+                        f"active, never aborted")
+
+    def _call(self, *argv):
+        """A call on the run, waiting and streamed; the time it took is kept
+        for the budget."""
+        started = time.monotonic()
+        reply = self.stream.call(*argv, *_wait_args(self.wait), observe=self._observe)
+        self.took = round((time.monotonic() - started) * 1000)
+        return reply
+
+    def _observe(self, decoded):
+        self.stream.streamed(decoded, self.stopped)
+
+    def _status(self):
+        return _gate_call(self.nm, self.project_dir, "axi", "status")[1]
+
+    def _recorded(self, run_id):
+        self.stopped = self.recorded(run_id)
+        return self.stopped
+
+    def _wait_left(self):
+        """Set the next call's wait from the budget left; False when none is."""
+        self.wait = _wait_for(self.left_ms)
+        return self.wait > 0
+
+    def _give(self, given):
+        """Send the parked run the user's answer. A reply that names neither a
+        gate nor an outcome gives way to the run's status."""
+        status = self._status()
+        if not _run_parked(status):
+            raise NoParkedRun
+        self.stream.saw(status)
+        self._recorded(_status_run_id(status))
+        code, answer, said = self._send(status, given.argv, given.decision, by_user=True)
+        if (_answer_error(answer, code, said) is None and answer.get("outcome") is None
+                and not isinstance(answer.get("gate"), dict)):
+            status = self._status()
+            answer = status if _run_known(status) else answer
+        return code, answer, said
+
+    def _send(self, at, argv, decision, *, by_user=False):
+        """Send an answer to the run parked as `at` says."""
+        step = at["gate"].get("step")
+        self.asked = AskedAnswer({**decision, "step": step} if step else decision,
+                                 _core.axi_run_id(at), at, by_user)
+        if decision["action"] == "fix":
+            self.fixed_steps.add(step)
+        return self._call(*argv)
+
+    def _settle_asked(self, reply, error, status):
+        """Record the answer just sent, once no-mistakes took it; one the user
+        gave also settles what it answers, so a stop filed for that finding
+        goes. Answers the user's answer when no-mistakes refused it, else
+        None."""
+        asked, self.asked = self.asked, None
+        if asked is None:
+            return None
+        accepted = asked.accepted(reply, error, status)
+        self.stream.decided(asked.decision, asked.run_id, accepted)
+        if not asked.by_user:
+            return None
+        if not accepted:
+            return asked
+        action, gate = asked.decision["action"], asked.at["gate"]
+        shown = [str(f.get("id")) for f in _gate_findings(gate)]
+        settled = asked.decision["findings"] if action == "answer" else shown
+        self.stopped = [s for s in self.stopped
+                        if s["id"] not in settled or s.get("step") != gate.get("step")]
+        self.approved = self.approved or (action == "approve"
+                                          and gate.get("step") == _TEST_STEP)
+        return None
+
+    def _own_answer(self, answer):
+        """The respond the gate itself gives a parked gate, or None when the
+        gate is the user's to answer."""
+        gate = answer["gate"]
+        listed = _gate_findings(gate)
+        respond = gate_answer(listed)
+        step = gate.get("step")
+        if respond is None or step_findings_count(answer, step) > len(listed):
+            return None
+        changed_nothing = fix_changed_nothing(
+            step_rounds(self.nm, self.project_dir, _core.axi_run_id(answer), step))
+        if changed_nothing is None:
+            changed_nothing = (step in self.fixed_steps
+                               or gate.get("status") == _GATE_PAST_A_FIX)
+        return None if changed_nothing else respond
+
+    def _ended(self, answer, error, said):
+        """The end of a run that is no longer going, or whose last answer
+        cannot be driven on."""
+        outcome = answer.get("outcome")
+        if error is None and outcome is None:
+            error = f"no-mistakes gave neither a gate nor an outcome: {said}"
+        approved, unread = self.approved, None
+        if error is None and outcome == RELEASE_GATE_OVERRIDDEN and not approved:
+            approved, unread = approved_at_test_on_board(
+                self.stream.ops, self.project_dir, _core.axi_run_id(answer))
+        return DriveEnd(answer, self.stopped, error, None, approved, unread)
 
 
 def bring_fixes_home(no_mistakes_path, project_dir, since):
@@ -1281,6 +1840,23 @@ def _gate_stop_help(label):
         f"once it lands, {RELEASE_GATE_VERB} --release {label} --agent <agentId>"]
 
 
+def _gate_answer_help(label, findings):
+    """(PURE) The commands that answer a gate parked for the user: one per
+    open review question, since no-mistakes takes no respond while one is
+    open; otherwise the three responds, the fix naming no findings when the
+    gate lists none."""
+    command = f"{RELEASE_GATE_VERB} --release {label}"
+    questions = [f["id"] for f in findings if is_question(f)]
+    if questions:
+        return [f"{command} --answer {fid} --text <the user's answer> --agent <agentId>"
+                for fid in questions]
+    ids = ",".join(f["id"] for f in findings if f["id"])
+    chosen = f"--findings {ids} [--ignore <ids>] " if ids else ""
+    return [f"{command} --respond approve --agent <agentId>",
+            f"{command} --respond fix {chosen}[--instructions <text>] --agent <agentId>",
+            f"{command} --respond skip --agent <agentId>"]
+
+
 def _timed(stage, *args):
     """Run one of the gate's own stages: its entry, and how long it took in
     whole milliseconds."""
@@ -1394,34 +1970,60 @@ def file_gate_record(ops, project_dir, agent_id, label, record, warnings):
         warnings.append(warning)
 
 
-def gate_fields(answer, stopped, error, fixes, label, *, running=False):
-    """The envelope fields of the gate's run: its id, outcome and steps, its
-    fixes and its stopping findings; and, unless nothing stopped and the run
-    passed, an `error` and a `help`. A run left `running` answers that
-    outcome, and its help is to run the gate again."""
+def gate_fields(end, home_error, fixes, label):
+    """The envelope fields of the gate's run (`end`, a `DriveEnd`): its id,
+    outcome and steps, its fixes and its stopping findings; and, unless
+    nothing stopped and the run passed, an `error` and a `help`. An overridden
+    run passes only on the user's approval at its `test` step on record; a
+    record that could not be read refuses it, and says so. A run left `running`
+    answers that outcome, and its help is to run the gate again; one left
+    `awaiting` lists the parked gate's findings and the commands that answer
+    them."""
+    answer, stopped = end.answer, end.stopped
+    error = end.error or home_error
     run = answer.get("run") if isinstance(answer.get("run"), dict) else {}
-    outcome = STAGE_RUNNING if running else answer.get("outcome")
+    outcome = end.left or answer.get("outcome")
     fields = {"run": run.get("id"), "outcome": outcome,
               "steps": [{"step": s.get("step"), "status": s.get("status")}
                         for s in run.get("steps") or [] if isinstance(s, dict)],
               "fixes": fixes, "stopped": stopped}
-    if error is None and not stopped and outcome == RELEASE_GATE_PASSED:
+    if end.left == RELEASE_GATE_AWAITING:
+        findings = posted_findings(answer) or []
+        fields["findings"] = findings
+        fields["gate"] = parked_gate_said(answer)
+        fields["error"] = error or (
+            "the run is parked for the user to answer: "
+            + ", ".join(f["id"] or f["description"] for f in findings))
+        fields["help"] = _gate_answer_help(label, findings)
         return fields
-    if running:
+    if end.left is not None:
         fields["error"] = error
         fields["help"] = [f"{RELEASE_GATE_VERB} --release {label} --agent <agentId> "
                           f"— reattaches the run and waits it out again"]
         return fields
-    if error is not None:
-        fields["error"] = error
-    elif stopped:
-        fields["error"] = ("the gate stopped on findings outside documentation: "
-                           + ", ".join(f"{s['id']} ({s['step']})" for s in stopped))
-    else:
-        fields["error"] = (f"no-mistakes did not pass the release: outcome "
-                           f"{outcome or 'none'}")
+    passed = (outcome == RELEASE_GATE_PASSED
+              or (outcome == RELEASE_GATE_OVERRIDDEN and end.approved))
+    if error is None and not stopped and passed:
+        return fields
+    fields["error"] = error if error is not None else _ended_refusal(end, outcome)
     fields["help"] = _gate_stop_help(label)
     return fields
+
+
+def _ended_refusal(end, outcome):
+    """(PURE) Why the gate refuses a run that ended without an error: the
+    findings nobody answered, an override without the user's approval at its
+    `test` step on record (saying so when the record could not be read), or
+    the outcome no-mistakes gave."""
+    if end.stopped:
+        return ("the gate stopped on findings nobody has answered: "
+                + ", ".join(f"{s['id']} ({s['step']})" for s in end.stopped))
+    if outcome == RELEASE_GATE_OVERRIDDEN:
+        return (f"no-mistakes ended the run {outcome}, and the user's approval at its "
+                f"{_TEST_STEP} step is not on record, so the gate refuses the override"
+                + (f": the board's record of the run's decisions could not be read "
+                   f"({end.unread})" if end.unread else ""))
+    return f"no-mistakes did not pass the release: outcome {outcome or 'none'}"
 
 
 def gate_stopped_at(record):
@@ -1517,6 +2119,21 @@ def gate_status(label, project_dir, ops, emit):
     return 0
 
 
+def _status_answer_refusal(label, answering, project_dir, ops, emit):
+    """Refuse `--status` given with the answer flags `answering`: a status
+    read answers nothing, so nothing is sent to no-mistakes or read from the
+    board. The help names the status read and the two ways to answer."""
+    command = f"{RELEASE_GATE_VERB} --release {label}"
+    return _core._history_refusal(
+        RELEASE_GATE_VERB, emit, ops, project_dir,
+        f"{RELEASE_GATE_STATUS_FLAG} reads the last gate result and answers nothing, "
+        f"so it does not take {', '.join(answering)}; nothing was sent or read",
+        [f"{command} {RELEASE_GATE_STATUS_FLAG}",
+         f"{command} --respond approve|fix|skip [--findings <ids>] [--ignore <ids>] "
+         f"[--instructions <text>] --agent <agentId>",
+         f"{command} --answer <question-id> --text <answer> --agent <agentId>"])
+
+
 def cmd_release_gate(args, project_dir, ops, *, client_main=None):
     """Gate `--release`'s branch with no-mistakes, measured from the
     project's production branch.
@@ -1528,7 +2145,11 @@ def cmd_release_gate(args, project_dir, ops, *, client_main=None):
     `no-mistakes` remote. Then it builds the intent from the board's history
     and the CHANGELOG, starts the run with push, pr and ci skipped (or
     reattaches the branch's active run, or recovers a finished one's commits
-    first), drives it to its end, and brings its fix commits home. A run
+    first), drives it to its end, and brings its fix commits home. A gate
+    only the user may answer is handed over: the run is left parked, nothing
+    is brought home, the record is filed `running`, and the envelope answers
+    outcome `awaiting` with the findings. `--respond` and `--answer` give the
+    parked run the user's answer and drive it on; they start no run. A run
     still going once the gate's wait budget (`release_gate_wait_ms`) is spent
     is left running: nothing is brought home, the record is filed `running`,
     and the envelope answers outcome `running` (ok: false, exit 1) with the
@@ -1547,6 +2168,10 @@ def cmd_release_gate(args, project_dir, ops, *, client_main=None):
     one (`gate_status`)."""
     emit = _core._status_emitter(args, ops)
     if getattr(args, "status", False):
+        answering = [flag for flag in _ANSWER_FLAGS
+                     if getattr(args, flag.removeprefix("--"), None) is not None]
+        if answering:
+            return _status_answer_refusal(args.release, answering, project_dir, ops, emit)
         return gate_status(args.release, project_dir, ops, emit)
     agent_id = ops.agent_id(args)
     label = args.release
@@ -1555,6 +2180,10 @@ def cmd_release_gate(args, project_dir, ops, *, client_main=None):
         return _core._history_refusal(RELEASE_GATE_VERB, emit, ops, project_dir,
                                       error, help_steps)
 
+    try:
+        given = user_answer(args)
+    except ValueError as unwhole:
+        return refuse(str(unwhole), [f"{RELEASE_GATE_VERB} --help"])
     expected = release_branch_name(project_dir, label)
     branch = _gate_git(project_dir, "rev-parse", "--abbrev-ref", "HEAD")
     if branch != expected:
@@ -1594,18 +2223,28 @@ def cmd_release_gate(args, project_dir, ops, *, client_main=None):
         return recorded_stops(milestones, run_id)
 
     try:
-        answer, stopped, error, running = drive_gate(
+        end = drive_streamed(
             no_mistakes_path, project_dir, base, intent, recorded,
-            on_answer=lambda reply, so_far: file(reply, so_far, [], []))
+            agent_id=agent_id, label=label, ops=ops, file=file, given=given)
+    except NoParkedRun:
+        return refuse(f"no run of {branch} is parked for an answer; nothing was sent",
+                      [f"{RELEASE_GATE_VERB} --release {label} --agent <agentId>"])
     except GateRecordsUnread as unread:
         return refuse(gate_records_unread(ops, label, unread.resp)
                       + "; the branch's active run is left going, not reattached",
                       [f"{RELEASE_GATE_VERB} --release {label} --agent <agentId>"])
-    fixes, home_error = ([], None) if running else bring_fixes_home(
+    except _core.RunAbandoned as abandoned:
+        signame = signal.Signals(abandoned.signum).name
+        refuse(f"{signame} interrupted the gate; its run identity was removed, "
+               f"and the run is left going, never aborted",
+               [f"{RELEASE_GATE_VERB} --release {label} --agent <agentId> "
+                f"— reattaches the run"])
+        return 128 + abandoned.signum
+    answer, stopped = end.answer, end.stopped
+    fixes, home_error = ([], None) if end.left else bring_fixes_home(
         no_mistakes_path, project_dir, since)
     fields = {"release": label, "branch": branch, "base": base, "baseTag": tag,
-              **gate_fields(answer, stopped, error or home_error, fixes, label,
-                            running=running)}
+              **gate_fields(end, home_error, fixes, label)}
     own = []
     if "error" not in fields:
         entries, stage_error, stage_help, own = release_stages(
@@ -1617,7 +2256,7 @@ def cmd_release_gate(args, project_dir, ops, *, client_main=None):
     outcome = fields["outcome"]
     ok = "error" not in fields
     file(answer, stopped, fixes, own,
-         STAGE_RUNNING if running else RELEASE_GATE_PASSED if ok else RECORD_STOPPED)
+         STAGE_RUNNING if end.left else RELEASE_GATE_PASSED if ok else RECORD_STOPPED)
     emit(RELEASE_GATE_VERB, ok, fields,
          ops.context(project_dir, agent_id=agent_id), warnings,
          f"{RELEASE_GATE_VERB}: ok={ok} release={label} base={base} "

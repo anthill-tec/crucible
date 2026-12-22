@@ -2355,8 +2355,12 @@ async function handleGates(store: Store, req: Request): Promise<Response> {
   );
 }
 
-/** CR-CRU-162 §G2 — the answers `no-mistakes axi respond --action` accepts. */
-const GATE_DECISION_ACTIONS: ReadonlySet<string> = new Set(["approve", "fix", "skip"]);
+/**
+ * The gate decisions the board records: the answers `no-mistakes axi respond
+ * --action` accepts (approve, fix, skip), and `answer`, a review question
+ * answered through `no-mistakes axi answer`.
+ */
+const GATE_DECISION_ACTIONS: ReadonlySet<string> = new Set(["approve", "fix", "skip", "answer"]);
 
 /** An optional decision field: absent (or null), or a string. */
 function optionalString(value: unknown): { ok: true; value?: string } | { ok: false } {

@@ -26,27 +26,32 @@ milestone post. The real board is `tests/client/real_board.py`'s.
 """
 
 import json
-import os
 import shlex
 import sys
 import time
 from unittest import mock
 
 from tests.client.a_release_gate_reviews_the_release_helpers import (
-    _STATUS_NO_RUNS,
     AGENT,
     MILESTONES_PATH,
     NEW_RUN_ID,
     PREVIOUS_TAG,
+    PROJECT_MILESTONES_PATH,
     RELEASE,
+    RUN_ID,
+    VERB,
     ScriptedGateCase,
+    answer,
     board_answers,
+    flag_values,
+    is_recover,
     redeclare_release_check,
 )
 from tests.client.a_release_start_is_recorded_through_the_client_helpers import (
     PROJECT_KEY,
     ScriptedBoard,
 )
+from tests.client.client_cadence_settings import SHORT
 
 #: The milestone type a gate's record is filed under.
 RELEASE_GATE_TYPE = "release-gate"
@@ -108,6 +113,43 @@ def filing_board(milestone=FILED):
     if milestone is not None:
         answers[("POST", MILESTONES_PATH)] = milestone
     return ScriptedBoard(answers)
+
+
+def holding_records(board, snapshots):
+    """`board`, its read of the release's gate records serving `snapshots`
+    (in the order filed) newest first, as the board does."""
+    milestones = [{"id": 4000 + i, "projectKey": PROJECT_KEY, "agentId": AGENT,
+                   "type": RELEASE_GATE_TYPE, "label": RELEASE,
+                   "timestamp": 1797000000 + i, "releaseGate": snapshot}
+                  for i, snapshot in reversed(list(enumerate(snapshots)))]
+    board.answers[("GET", PROJECT_MILESTONES_PATH)] = (
+        200, {"ok": True, "milestones": milestones, "totalCount": len(milestones)})
+    return board
+
+
+def record_stopping_on(*stopped):
+    """The record an earlier gate filed for the run `RUN_ID`, still going,
+    with the `stopped` findings that nobody has answered."""
+    return {"gateRun": "0d6f4b1c2a3e4f5a8b7c9d0e1f2a3b4c", "base": BASE, "baseTag": BASE_TAG,
+            "noMistakesRun": RUN_ID, "outcome": RUNNING,
+            "stages": [{"stage": "intent", "status": PASSED, "durationMs": 3},
+                       {"stage": "rebase", "status": PASSED, "durationMs": 41},
+                       {"stage": "review", "status": RUNNING, "durationMs": 0}],
+            "fixes": [], "stopped": list(stopped)}
+
+
+def stopped_run(case, doc_finding):
+    """A run going at its review gate when the gate comes to it: the gate has
+    the one `doc_finding` fixed, then fixed again, and the run ends with the
+    fix preserved. Answers the `drive_against` arguments that play it. What
+    stops the gate is what an earlier gate filed for the run
+    (`record_stopping_on`)."""
+    parked = case.parked("review", "awaiting_approval", [doc_finding])
+    return {"drive": [answer(parked),
+                      answer(case.parked("review", "fix_review", [doc_finding])),
+                      answer(case.ended("passed-with-override", preserved=True), ended=True,
+                             preserves=True)],
+            "status": parked, "active": True}
 
 
 def sleeping_check():
@@ -199,23 +241,17 @@ class RecordFilingCase(ScriptedGateCase):
         against `board`. With `drive`, the double plays those answers (from
         `status`, as `ScriptedGateCase.drive_scripted` scripts it); without,
         it plays its own passing run."""
-        self.git("checkout", "-q", "-f", self.release_branch)
-        self.git("reset", "-q", "--hard", self.release_head)
-        if os.path.exists(self.state_path):
-            os.remove(self.state_path)
+        self.reset_project()
         if drive is not None:
-            state = {
-                "status": status if status is not None
-                else _STATUS_NO_RUNS.format(branch=self.release_branch),
-                "current": None, "drive": drive, "index": 0, "active": active,
-                "preserved": preserved, "recovered": False,
-                "gate": self.gate_clone, "branch": self.release_branch,
-            }
-            with open(self.state_path, "w", encoding="utf-8") as fh:
-                json.dump(state, fh)
+            self.script_run(drive, status=status, active=active, preserved=preserved)
+        return self.drive_on(client, board)
+
+    def drive_on(self, client, board, *argv):
+        """Drive `client`'s `release-gate` with `argv` against `board`, the
+        project and the double's run left as they stand."""
         self.current_board = board
         self.filed_at_verification = None
-        return self.drive(client, board)
+        return self.drive(client, board, *argv)
 
     def verification_stand_in(self, module):
         release = module._axi().cmd_release_gate.__globals__
@@ -271,3 +307,177 @@ class RecordFilingCase(ScriptedGateCase):
         self.assertNotIsInstance(duration, bool, where)
         self.assertGreaterEqual(duration, STAGE_MS_FLOOR, where)
         self.assertLessEqual(duration, STAGE_MS_CEILING, where)
+
+
+# --- A gate the user answers: what it hands over, and what Now is sent. ---
+
+GATES_PATH = "/api/v2/gates"
+GATE_DECISIONS_PATH = "/api/v2/gate-decisions"
+_HEARTBEAT_PATH = "/api/v2/agents/heartbeat"
+_UNREGISTER_PATH = "/api/v2/agents/unregister"
+
+#: The fields a handed-over finding is listed with.
+FINDING_FIELDS = ("id", "severity", "file", "action", "description")
+
+
+def answering_board():
+    """A scripted board answering the gate's release reads and accepting
+    every post the gate makes: its records, gates, heartbeats, decisions and
+    the removal of its run identity."""
+    board = filing_board()
+    board.answers[("POST", GATES_PATH)] = (200, {"ok": True, "eventId": 5151})
+    board.answers[("POST", _HEARTBEAT_PATH)] = (200, {"ok": True, "changed": True})
+    board.answers[("POST", _UNREGISTER_PATH)] = (200, {"ok": True, "changed": True})
+    board.answers[("POST", GATE_DECISIONS_PATH)] = (200, {"ok": True, "decision": "dec-77"})
+    return board
+
+
+def listed(finding):
+    """A scripted finding row as the gate lists it."""
+    return dict(zip(FINDING_FIELDS, finding, strict=True))
+
+
+#: The board's events read, and the read of one event under it.
+EVENTS_PATH = "/api/v2/events"
+
+#: When the first event `holding_decisions` serves was stored, in epoch ms.
+_EVENTS_FROM_MS = 1797000000000
+
+
+def holding_decisions(board, gates, decisions):
+    """`board`, its events reads serving the gate snapshots `gates` and the
+    gate decisions `decisions` (the bodies of `POST /api/v2/gates` and `POST
+    /api/v2/gate-decisions`, in the order posted) as the board stores and
+    serves them (`src/v2.ts`):
+
+    - `GET /api/v2/events?...` lists each snapshot newest first as an event
+      brief, `kind: "gate"`, with its `gate` (whose `run.id` names the run)
+      and its `version`; a brief carries no `runId` and no decisions;
+    - `GET /api/v2/events/<id>` answers that event whole: the run id the
+      board lifts from `gate.run.id` as `runId`, and the decisions recorded
+      for that run, in posting order, as `decisions` (the key absent when
+      there are none). Each decision is the one posted, with the board's `id`,
+      `projectKey`, `agentId` and `timestamp`.
+
+    None of these snapshots is a seal, so no brief carries a
+    `decisionSummary`."""
+    recorded = [dict(body.get("decision") or {}, id=f"dec-{_EVENTS_FROM_MS + i}-{i + 1}",
+                     projectKey=body.get("projectKey"), agentId=body.get("agentId"),
+                     timestamp=_EVENTS_FROM_MS + i)
+                for i, body in enumerate(decisions)]
+    briefs = []
+    for i, body in enumerate(gates):
+        gate = body.get("gate") or {}
+        run_id = (gate.get("run") or {}).get("id")
+        event = {"id": f"evt-{_EVENTS_FROM_MS + i}-{i + 1}",
+                 "projectKey": body.get("projectKey"), "agentId": body.get("agentId"),
+                 "kind": "gate", "tier": "unit", "codec": "no-mistakes",
+                 "timestamp": _EVENTS_FROM_MS + i, "gate": gate}
+        if body.get("version"):
+            event["version"] = body["version"]
+        if isinstance(body.get("context"), dict):
+            event["context"] = body["context"]
+        briefs.append(dict(event, total=0, passed=0, failed=0, pending=0, duration_ms=0,
+                           hasCoverage=False))
+        whole = dict(event, runId=run_id) if run_id else dict(event)
+        held = [d for d in recorded if run_id and d.get("runId") == run_id]
+        if held:
+            whole["decisions"] = held
+        board.answers[("GET", f"{EVENTS_PATH}/{event['id']}")] = (
+            200, {"ok": True, "event": whole})
+    board.answers[("GET", EVENTS_PATH)] = (
+        200, {"ok": True, "events": list(reversed(briefs)), "openRuns": []})
+    return board
+
+
+class HandoverCase(RecordFilingCase):
+    """A `RecordFilingCase` whose run parks for the user: it scripts a run
+    (`play`), drives a client's gate on it as many times as a test needs
+    (`gate`), and says what a handover is, in the envelope and on the
+    board."""
+
+    client_settings = {"gate_poll_cadence_seconds": SHORT["gate_poll_cadence_seconds"],
+                       "gate_poll_tick_seconds": SHORT["gate_poll_tick_seconds"]}
+
+    def play(self, *drive, **state):
+        """Put the project back on the release head and script the run
+        (`script_run`)."""
+        self.reset_project()
+        self.script_run(list(drive), **state)
+
+    def gate(self, client, *argv, board=None):
+        """Drive `client`'s gate with `argv` on the run as it stands: its
+        exit code, its envelope, and the evidence of the drive."""
+        code, axi, err = self.drive_on(client, board or answering_board(), *argv)
+        calls = [c["argv"] for c in self.pipeline_calls()]
+        return code, axi, f"[{client}] code={code} axi={axi!r} calls={calls!r} stderr={err!r}"
+
+    def posted(self, path):
+        """Every body the current board was posted at `path`, in order."""
+        return [body for method, sent, body in getattr(self.current_board, "requests", [])
+                if method == "POST" and sent == path]
+
+    def decisions(self):
+        return [body.get("decision") for body in self.posted(GATE_DECISIONS_PATH)]
+
+    def runs_started(self):
+        """The `axi run` calls that start a run: a reattach gives no intent."""
+        return [c["argv"] for c in self.run_calls() if flag_values(c["argv"], "--intent-file")]
+
+    def assert_handed_over(self, client, code, axi, findings, where):
+        """The envelope hands every one of `findings` over, and the gate did
+        nothing past the parked run."""
+        self.assertEqual(axi.get("outcome"), "awaiting", where)
+        self.assertIs(axi.get("ok"), False, where)
+        self.assertEqual(code, 1, where)
+        self.assertEqual(self.envelope_list(client, axi, "findings"),
+                         [listed(f) for f in findings], where)
+        self.assertEqual(self.envelope_list(client, axi, "stopped"), [], where)
+        self.assertEqual([c["argv"] for c in self.calls() if is_recover(c)], [], where)
+        self.assertEqual([s.get("step") for s in axi.get("steps") or []
+                          if s.get("step") in (RELEASE_CHECKS, VERIFICATION)], [], where)
+        self.assertIsNone(self.filed_at_verification, where)
+        self.assert_never_aborted(client)
+
+    def assert_left_parked_on_the_board(self, findings, where):
+        """Now is left the parked run with `findings`, unsealed and with its
+        run identity removed, and History's last record is running."""
+        gates = self.posted(GATES_PATH)
+        where = f"{where} gates={gates!r} records={self.snapshots()!r}"
+        self.assertNotEqual(gates, [], where)
+        self.assertEqual([g for g in gates if g["gate"].get("inFlight") is not True], [], where)
+        self.assertEqual(gates[-1].get("version"), RELEASE, where)
+        self.assertEqual(gates[-1]["gate"].get("findings"), [listed(f) for f in findings], where)
+        identity = gates[-1].get("agentId")
+        self.assertNotEqual(identity, AGENT, where)
+        requests = [(path, (body or {}).get("agentId"))
+                    for method, path, body in getattr(self.current_board, "requests", [])
+                    if method == "POST"]
+        self.assertIn((_UNREGISTER_PATH, identity), requests, where)
+        self.assertGreater(requests.index((_UNREGISTER_PATH, identity)),
+                           max(i for i, (path, _) in enumerate(requests) if path == GATES_PATH),
+                           where)
+        snapshots = self.snapshots()
+        self.assertNotEqual(snapshots, [], where)
+        self.assertEqual(snapshots[-1].get("outcome"), RUNNING, where)
+        self.assertEqual(snapshots[-1].get("stopped"), [], where)
+
+    def assert_passed(self, client, code, axi, where):
+        """The gate passed with nothing stopped, through its release checks
+        and its verification, and filed so."""
+        self.assertIs(axi.get("ok"), True, where)
+        self.assertEqual(code, 0, where)
+        self.assertEqual(self.envelope_list(client, axi, "stopped"), [], where)
+        self.assertEqual([(s.get("step"), s.get("status")) for s in axi.get("steps") or []][-2:],
+                         [(RELEASE_CHECKS, PASSED), (VERIFICATION, PASSED)], where)
+        self.assertIsNotNone(self.filed_at_verification, where)
+        self.assertEqual(self.snapshots()[-1].get("outcome"), PASSED, where)
+        self.assertEqual(self.snapshots()[-1].get("stopped"), [], where)
+
+    @staticmethod
+    def offered(axi, flag):
+        """The help lines offering a `release-gate` command for the release
+        that carries `flag`, from the flag on."""
+        lines = [str(line) for line in axi.get("help") or []]
+        return [line.split(flag, 1)[1] for line in lines
+                if f"{VERB} --release {RELEASE}" in line and flag in line]

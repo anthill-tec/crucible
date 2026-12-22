@@ -5,13 +5,14 @@ a real board with every field it was filed with, on every client.
     GET /api/v2/projects/<key>/milestones?type=release-gate
     GET /api/v2/projects/<key>/history
 
-The gate stops on a review finding after a doc fix: its record holds the
+The gate stops, after a doc fix, on a review finding an earlier gate filed
+for the run and nobody has answered: its record holds the
 base and its tag, the no-mistakes run, each stage with its outcome and
 duration, the fix commit, the stopping finding and its final outcome. Every
 snapshot the client filed is stored, and each reads back as filed. Once the
 release ships, its workflow in the History carries the gate run, as the
-last snapshot filed. A stopping finding that no-mistakes gave without a
-severity or a description is filed with both empty, and nothing is refused.
+last snapshot filed. A stopping finding with neither a severity nor a
+description is filed again with both empty, and nothing is refused.
 
 INTEGRATION: a real, throwaway board (`tests/client/real_board.py`: `bun run
 src/server.ts` over a scratch store, on a free port, never a live one) holds
@@ -43,8 +44,9 @@ from tests.client.a_release_gate_files_its_record_helpers import (
     STOPPED,
     RecordFilingCase,
     passed_pipeline,
+    record_stopping_on,
     stage_rows,
-    without_severity_and_description,
+    stopped_run,
 )
 from tests.client.a_release_gate_reviews_the_release_helpers import (
     _REAL_URLOPEN,
@@ -53,7 +55,6 @@ from tests.client.a_release_gate_reviews_the_release_helpers import (
     MILESTONES_PATH,
     RELEASE,
     RUN_ID,
-    answer,
     stopping,
 )
 from tests.client.client_fleet_envelope_census_helpers import declare_and_require_board
@@ -142,17 +143,29 @@ class AReleaseGateRecordReadsBackFromARealBoardTest(RecordFilingCase):
         self.assertTrue(read.get("ok"), f"milestones read failed: {read!r}")
         return [m for m in read.get("milestones") or [] if isinstance(m, dict)]
 
-    def drive_filing(self, client, drive):
-        """Drive `client`'s gate through the `drive` answers against the real
-        board, every filing answered 201. Answers `(axi, filed, stored,
-        where)`: the envelope, the snapshots it filed in order, and the
-        records the board stored from this drive."""
+    def file_stop(self, stop):
+        """File, on the real board, an earlier gate's record of the run with
+        the finding `stop` that nobody has answered."""
+        board = self.real_board
+        assert board is not None
+        filed = board.http(MILESTONES_PATH, {
+            "projectKey": board.key, "agentId": AGENT, "type": RELEASE_GATE_TYPE,
+            "label": RELEASE, "releaseGate": record_stopping_on(stop)})
+        self.assertIs(filed.get("ok"), True, f"the earlier record failed: {filed!r}")
+
+    def drive_filing(self, client, stop):
+        """Drive `client`'s gate through a run `stop` is filed for
+        (`stopped_run`) against the real board, every filing answered 201.
+        Answers `(axi, filed, stored, where)`: the envelope, the snapshots it
+        filed in order, and the records the board stored from this drive."""
         board = self.real_board
         assert board is not None and board.proxy is not None
         self.register_gate_agent()
+        self.file_stop(stop)
         seen = {m.get("id") for m in self.stored_records()}
         start = board.proxy.count()
-        code, axi, err = self.drive_against(client, _REAL_URLOPEN, drive)
+        code, axi, err = self.drive_against(client, _REAL_URLOPEN,
+                                            **stopped_run(self, DOC_FINDING))
         posted = [r for r in board.proxy.since(start)
                   if r.get("method") == "POST" and r.get("path") == MILESTONES_PATH
                   and isinstance(r.get("body"), dict)
@@ -163,16 +176,6 @@ class AReleaseGateRecordReadsBackFromARealBoardTest(RecordFilingCase):
         filed = [r["body"]["releaseGate"] for r in posted]
         stored = [m for m in self.stored_records() if m.get("id") not in seen]
         return axi, filed, stored, f"{where} stored={stored!r}"
-
-    def stopped_at_review(self):
-        """The run parks at review with a code finding and a doc finding,
-        then at the doc fix's review, then ends with the fix preserved."""
-        return [
-            answer(self.parked("review", "awaiting_approval", [CODE_FINDING, DOC_FINDING])),
-            answer(self.parked("review", "fix_review", [CODE_FINDING])),
-            answer(self.ended("passed-with-override", preserved=True), ended=True,
-                   preserves=True),
-        ]
 
     def ship_the_release(self):
         """Ship the release as the release ceremony does: its `release`
@@ -203,7 +206,8 @@ class AReleaseGateRecordReadsBackFromARealBoardTest(RecordFilingCase):
         real board, and the History read of the shipped release answers it."""
         for client in self.clients:
             with self.subTest(client=client):
-                axi, filed, stored, where = self.drive_filing(client, self.stopped_at_review())
+                axi, filed, stored, where = self.drive_filing(
+                    client, stopping("review", CODE_FINDING))
                 self.assertIs(axi.get("ok"), False, where)
                 self.assertEqual(len(filed), 4, where)
                 last = filed[-1]
@@ -233,26 +237,22 @@ class AReleaseGateRecordReadsBackFromARealBoardTest(RecordFilingCase):
                 "description": ""}
         for client in self.clients:
             with self.subTest(client=client):
-                axi, filed, stored, where = self.drive_filing(client, [
-                    answer(without_severity_and_description(
-                        self.parked("review", "awaiting_approval", [CODE_FINDING]),
-                        CODE_FINDING)),
-                    answer(self.ended("passed-with-override"), ended=True),
-                ])
+                axi, filed, stored, where = self.drive_filing(client, bare)
                 self.assertIs(axi.get("ok"), False, where)
                 self.assertEqual(axi.get("warnings") or [], [], where)
                 self.assertEqual(axi.get("stopped"), [bare], where)
-                self.assertEqual(len(filed), 3, where)
+                self.assertEqual(len(filed), 4, where)
                 self.assertEqual([s.get("outcome") for s in filed],
-                                 [RUNNING, RUNNING, STOPPED], where)
-                self.assertEqual([s.get("stopped") for s in filed], [[bare]] * 3, where)
+                                 [RUNNING, RUNNING, RUNNING, STOPPED], where)
+                self.assertEqual([s.get("stopped") for s in filed], [[bare]] * 4, where)
                 self.assertEqual(sorted(_canonical(m.get("releaseGate")) for m in stored),
                                  sorted(_canonical(r) for r in filed), where)
 
     def test_every_snapshot_filed_reads_back_as_filed_with_every_field(self):
         for client in self.clients:
             with self.subTest(client=client):
-                axi, filed, new, where = self.drive_filing(client, self.stopped_at_review())
+                axi, filed, new, where = self.drive_filing(
+                    client, stopping("review", CODE_FINDING))
                 self.assertIs(axi.get("ok"), False, where)
                 self.assertEqual(len(filed), 4, where)
                 self.assertEqual(len(new), 4, where)

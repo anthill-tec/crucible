@@ -700,7 +700,8 @@ red dot + `server unreachable · retrying…`; it never shows version or event c
   panes, each its own scroll (storyboard F22): **Now** above — what is running,
   and only that: the open plan as a **per-CR todo view** (active cycle expanded
   with its live runs), the running no-mistakes gate in F21's gate view (plan first
-  when both run), or the single line `Nothing running → Roadmap` — and the **History**
+  when both run; a parked run also lists its findings there, read-only, since
+  the answer is given in the harness, never on the board), or the single line `Nothing running → Roadmap` — and the **History**
   pane below, the Wave → [Track] → CR → Cycle history lens. On a phone the
   two panes are sub-tabs, Now selected on entry. Wave states: `running → lanes
   complete · awaiting review → gated → superseded`. (CR-CRU-011 + CR-CRU-013;

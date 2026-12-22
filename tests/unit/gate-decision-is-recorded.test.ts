@@ -338,7 +338,7 @@ describe("POST /api/v2/gate-decisions — a gate decision is its own record (CR-
       expect(err.error.toLowerCase()).toContain("action");
     });
 
-    test("decision.action not in {approve, fix, skip} -> 400 naming action, and NOTHING recorded (the gate's decisions read stays empty)", async () => {
+    test("decision.action not a known action -> 400 naming action, and NOTHING recorded (the gate's decisions read stays empty)", async () => {
       boot();
       const key = await createProject("decision-bad-action");
       const gateEventId = await postGate(key, "orchestrator-1", { run: { id: "run-162-bad-action" } });

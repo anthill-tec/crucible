@@ -392,16 +392,41 @@ It runs `release-gate --release X.Y.Z` through the repo's bun client, prints its
 exits with its code. The gate runs three stages, in order:
 
 1. **no-mistakes**, against the last release (the git-flow production branch, `master`).
-   It fixes the findings on documentation (`*.md`, `docs/**`, `CHANGELOG*`) and brings
-   those fix commits onto the local release branch. Nothing is pushed.
+   It fixes plain findings on documentation (`*.md`, `docs/**`, `CHANGELOG*`), never
+   approves, hands everything else to you, and brings the fix commits onto the local release branch when the
+   run ends. Nothing is pushed.
 2. **The release checks:** the dated `CHANGELOG.md` section at `HEAD`, then the root
    `crucible.toml`'s `[release] check` (`scripts/release.sh check X.Y.Z`, see
    [Per clone](#per-clone-the-release-gates-check)).
 3. **Verification:** one full `pre-merge-gate --release X.Y.Z`, never scoped.
 
-A finding on any other file, a failed check or a red suite stops it (`ok: false`, exit 1).
-A stopping finding is the user's to rule on; once its fix lands, run `gate` again. It
-resumes: it reattaches a run still active on the branch, or recovers a finished run's fix
+The Workflow tab's Now shows the running gate: its run, step ladder and the answers given.
+While the run is parked, Now also lists its findings, read-only; the answer is given in the
+harness, never on the board.
+
+A finding marked `ask-user`, on any other file or on none, a review question, a
+documentation finding whose fix changed nothing, a step parked with no findings, or a gate
+that lists fewer findings than its step counts leaves the run parked: outcome `awaiting`
+(`ok: false`, exit 1), with the findings in `findings`, what the gate says beyond them (its
+step, status, risk and note) in `gate`, and the commands that answer them in `help`. At a
+gate that lists no findings, `help` offers a fix that names none. Put them to the user, then
+give the answer through the repo's bun client:
+
+```bash
+python3 clients/bun-crucible.py release-gate --release X.Y.Z --respond approve --agent <id>   # or: skip, or fix --findings <ids> --ignore <ids>
+python3 clients/bun-crucible.py release-gate --release X.Y.Z --answer <question-id> --text "<answer>" --agent <id>
+```
+
+Each drives the run on, through the later stages once it passes. A finding the user approves
+or skips does not stop the release. A run no-mistakes ends `passed-with-override` passes the
+gate only when the user's approval at its `test` step is on record for that run: given in
+that call, or recorded on the board by an earlier `release-gate` call. Any other override,
+or one whose record the board cannot answer, is refused. The gate seals such a run `passed`
+when it accepts the override and `failed` otherwise, so Now clears. `--status` with an answer
+flag is refused, and nothing is sent or read.
+
+A failed check or a red suite stops the gate (`ok: false`, exit 1). Once its fix lands, run
+`gate` again. It resumes: it reattaches a run still active on the branch, or recovers a finished run's fix
 commits before it starts a new one. A hotfix runs no release gate: `gate` is refused on
 `hotfix/*`. The RUNBOOK's "Gating the release branch" describes the gate in full.
 

@@ -25,6 +25,10 @@ Invocation:
 
 import unittest
 
+from tests.client.a_release_gate_files_its_record_helpers import (
+    holding_records,
+    record_stopping_on,
+)
 from tests.client.a_release_gate_reviews_the_release_helpers import (
     FIX_SUBJECT,
     FULL_WAIT_SECONDS,
@@ -34,6 +38,7 @@ from tests.client.a_release_gate_reviews_the_release_helpers import (
     STAGE_PASSED,
     ScriptedGateCase,
     answer,
+    board_answers,
     declare_release_gate_wait,
     first_release_stage,
     flag_values,
@@ -43,25 +48,36 @@ from tests.client.a_release_gate_reviews_the_release_helpers import (
     stopping,
     wait_flag,
 )
+from tests.client.a_release_start_is_recorded_through_the_client_helpers import (
+    ScriptedBoard,
+)
 
 CODE_FINDING = ("nameerror-nam", "error", "greet.py", "auto-fix",
                 "greet.py renames `greet` to `hello`, but the body still calls `greet(name)`.")
 DOC_FINDING = ("readme-stale-greet", "error", "README.md", "auto-fix",
                "README.md still says \"Call `greet(name)`\", but the function is now `hello`.")
+USAGE_FINDING = ("doc-usage", "warning", "docs/usage.txt", "auto-fix",
+                 "docs/usage.txt names `greet`.")
 
 
 class AnActiveRunIsReattachedTest(ScriptedGateCase):
-    """The branch has a run parked at its review gate. Run again, the gate
-    reattaches to it and drives it to its end."""
+    """The branch has a run parked at its review gate on a documentation
+    finding, and an earlier gate filed a code finding for it that nobody has
+    answered. Run again, the gate reattaches to it and drives it to its
+    end."""
 
     def drive_active(self, client):
-        gate = self.parked("review", "awaiting_approval", [CODE_FINDING, DOC_FINDING])
-        return self.drive_scripted(client, [
+        gate = self.parked("review", "awaiting_approval", [DOC_FINDING])
+        self.reset_project()
+        self.script_run([
             answer(gate),
-            answer(self.parked("review", "fix_review", [CODE_FINDING])),
+            answer(self.parked("document", "awaiting_approval", [USAGE_FINDING])),
             answer(self.ended("passed-with-override", preserved=True), ended=True,
                    preserves=True),
         ], status=gate, active=True)
+        return self.drive(client, holding_records(
+            ScriptedBoard(board_answers()),
+            [record_stopping_on(stopping("review", CODE_FINDING))]))
 
     def test_the_gate_reattaches_with_axi_run_and_no_intent(self):
         for client in self.clients:
@@ -80,13 +96,13 @@ class AnActiveRunIsReattachedTest(ScriptedGateCase):
                 code, axi, err = self.drive_active(client)
                 responds = self.respond_calls()
                 self.assertEqual([flag_values(c["argv"], "--action") for c in responds],
-                                 [["fix"], ["approve"]],
+                                 [["fix"], ["fix"]],
                                  f"[{client}] calls={self.calls()!r} code={code} axi={axi!r} "
                                  f"stderr={err!r}")
                 self.assertEqual(listed_ids(responds[0]["argv"], "--findings"),
                                  {"readme-stale-greet"}, f"[{client}] {responds!r}")
-                self.assertEqual(listed_ids(responds[0]["argv"], "--ignore"),
-                                 {"nameerror-nam"}, f"[{client}] {responds!r}")
+                self.assertEqual(listed_ids(responds[1]["argv"], "--findings"),
+                                 {"doc-usage"}, f"[{client}] {responds!r}")
                 self.assert_never_aborted(client)
 
     def test_the_envelope_reports_the_reattached_run_and_what_it_left(self):
@@ -163,7 +179,7 @@ class AReattachAndANewRunBothWaitTest(ScriptedGateCase):
     def test_the_reattach_passes_the_gates_wait(self):
         for client in self.clients:
             with self.subTest(client=client):
-                gate = self.parked("review", "awaiting_approval", [CODE_FINDING])
+                gate = self.parked("review", "awaiting_approval", [DOC_FINDING])
                 code, axi, err = self.drive_scripted(
                     client, [answer(gate), answer(self.ended("passed"), ended=True)],
                     status=gate, active=True)

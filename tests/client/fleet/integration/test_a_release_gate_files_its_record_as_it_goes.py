@@ -34,8 +34,6 @@ import unittest
 
 from tests.client.a_release_gate_answers_its_status_helpers import (
     PROJECT_MILESTONES_PATH,
-    gate_milestone,
-    milestones_answer,
 )
 from tests.client.a_release_gate_files_its_record_helpers import (
     BASE,
@@ -53,10 +51,13 @@ from tests.client.a_release_gate_files_its_record_helpers import (
     RecordFilingCase,
     failing_check,
     filing_board,
+    holding_records,
     passed_pipeline,
+    record_stopping_on,
     sleeping_check,
     stage_entry,
     stage_rows,
+    stopped_run,
 )
 from tests.client.a_release_gate_reviews_the_release_helpers import (
     FIX_SUBJECT,
@@ -179,18 +180,16 @@ class APassingGateFilesAtEachMomentTest(RecordFilingCase):
 
 
 class AGateStoppedByAReviewFindingFilesItsStopTest(RecordFilingCase):
-    """The run parks at review with a code finding and a doc finding, then at
-    the doc fix's review, then ends with the fix preserved: a snapshot after
-    each of the three answers and one at the end, which is stopped and holds
-    the fix and the finding."""
+    """The run is parked at review with a doc finding, a code finding filed
+    for it that nobody has answered; it parks again at the doc fix's review,
+    then ends with the fix preserved: a snapshot after each of the three
+    answers and one at the end, which is stopped and holds the fix and the
+    finding."""
 
     def drive_stopped(self, client):
-        code, axi, err = self.drive_against(client, filing_board(), [
-            answer(self.parked("review", "awaiting_approval", [CODE_FINDING, DOC_FINDING])),
-            answer(self.parked("review", "fix_review", [CODE_FINDING])),
-            answer(self.ended("passed-with-override", preserved=True), ended=True,
-                   preserves=True),
-        ])
+        board = holding_records(filing_board(),
+                                [record_stopping_on(stopping("review", CODE_FINDING))])
+        code, axi, err = self.drive_against(client, board, **stopped_run(self, DOC_FINDING))
         where = f"[{client}] code={code} axi={axi!r} stderr={err!r}"
         self.assertIs(axi.get("ok"), False, where)
         return axi, f"{where} snapshots={self.snapshots()!r}"
@@ -275,18 +274,18 @@ class AGateStoppedByItsReleaseChecksTest(RecordFilingCase):
 
 
 class AResumedGateIsANewGateRunOnTheSameNoMistakesRunTest(RecordFilingCase):
-    """A first invocation stops on a review finding; a second reattaches to
-    the run parked at review: each invocation has its own gate run, and both
+    """A first invocation hands a review finding over; a second reattaches to
+    the run it left parked: each invocation has its own gate run, and both
     name the same no-mistakes run."""
 
     def test_a_second_invocation_mints_a_new_gate_run_naming_the_same_no_mistakes_run(self):
         for client in self.clients:
             with self.subTest(client=client):
-                parked = self.parked("review", "awaiting_approval", [CODE_FINDING])
-                drive = [answer(parked), answer(self.ended("passed"), ended=True)]
-                self.drive_against(client, filing_board(), drive)
+                self.drive_against(client, filing_board(), [
+                    answer(self.parked("review", "awaiting_approval", [CODE_FINDING])),
+                    answer(self.ended("passed"), ended=True)])
                 first = self.snapshots()
-                self.drive_against(client, filing_board(), drive, status=parked, active=True)
+                self.drive_on(client, filing_board())
                 second = self.snapshots()
                 where = f"[{client}] first={first!r} second={second!r}"
                 self.assertTrue(first and second, where)
@@ -298,14 +297,14 @@ class AResumedGateIsANewGateRunOnTheSameNoMistakesRunTest(RecordFilingCase):
                 self.assertNotIn(None, first_runs | second_runs, where)
                 self.assertEqual({s.get("noMistakesRun") for s in first + second}, {RUN_ID},
                                  where)
-                self.assertEqual(second[-1].get("outcome"), STOPPED, where)
-                self.assertEqual(second[-1].get("stopped"), [stopping("review", CODE_FINDING)],
-                                 where)
+                self.assertEqual(second[-1].get("outcome"), RUNNING, where)
+                self.assertEqual(second[-1].get("stopped"), [], where)
 
 
 class AReattachingGateKeepsTheFindingsFiledForItsRunTest(RecordFilingCase):
-    """The project's `release_gate_wait_ms` is one minute. A first gate
-    records a review finding, approves past it, and its wait runs out with
+    """The project's `release_gate_wait_ms` is one minute, and a review
+    finding nobody answered is filed in `stopped` for the run. A first gate
+    reattaches the run, files that finding again, and its wait runs out with
     the run still going. A second gate reads the release's records,
     reattaches the same run and sees it pass: the release still stops, on
     that finding."""
@@ -314,29 +313,21 @@ class AReattachingGateKeepsTheFindingsFiledForItsRunTest(RecordFilingCase):
         super().setUp()
         declare_release_gate_wait(self.tmpdir, 60_000)
 
-    def board_holding(self, snapshots):
-        """A filing board whose records read serves `snapshots` (in the
-        order filed) newest first, as the board does."""
-        board = filing_board()
-        board.answers[("GET", PROJECT_MILESTONES_PATH)] = milestones_answer(
-            [gate_milestone(4000 + i, 1797000000 + i, snapshot)
-             for i, snapshot in reversed(list(enumerate(snapshots)))])
-        return board
-
     def test_a_finding_filed_before_the_budget_ran_out_still_stops_the_release(self):
         for client in self.clients:
             with self.subTest(client=client):
-                parked = self.parked("review", "awaiting_approval", [CODE_FINDING])
-                self.drive_against(client, filing_board(), [answer(parked), self.elapsed(59)])
+                finding = stopping("review", CODE_FINDING)
+                self.drive_against(
+                    client, holding_records(filing_board(), [record_stopping_on(finding)]),
+                    [self.elapsed(60)], status=self.running_status(), active=True)
                 first = self.snapshots()
-                board = self.board_holding(first)
+                board = holding_records(filing_board(), first)
                 code, axi, err = self.drive_against(
                     client, board, [answer(self.ended("passed"), ended=True)],
                     status=self.running_status(), active=True)
                 second = self.snapshots()
                 where = (f"[{client}] code={code} axi={axi!r} stderr={err!r} first={first!r} "
                          f"second={second!r} calls={self.calls()!r}")
-                finding = stopping("review", CODE_FINDING)
                 self.assertEqual(first[-1].get("outcome"), RUNNING, where)
                 self.assertEqual(first[-1].get("stopped"), [finding], where)
                 runs = [c["argv"] for c in self.calls() if is_run(c)]
