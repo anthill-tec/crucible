@@ -1,6 +1,6 @@
 # CR-CRU-332 — Now shows the running release gate live, and its findings reach the harness
 
-**Status:** FILED 2026-12-19 · a regression fix, found by the user during the 1.0.1 release gate. Filed into the next
+**Status:** COMPLETED 2026-12-22 · filed 2026-12-19 · a regression fix, found by the user during the 1.0.1 release gate. Filed into the next
 release's wave (the user's ruling)
 **Type:** patch
 **Depends on:** CR-CRU-330, CR-CRU-331
