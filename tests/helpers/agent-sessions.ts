@@ -8,11 +8,14 @@
 //        spend?}                                  → 201 {ok, changed, session}
 //   POST /api/v2/sessions/spend  {projectKey, session | agentId, spend}
 //                                                 → 200 {ok, changed, session}
+//   POST /api/v2/sessions/state  {projectKey, session | agentId, state, message?}
+//                                                 → 200 {ok, changed, session}
 //   POST /api/v2/sessions/end    {projectKey, session | agentId, endedAt?,
 //        endState, verdict?, acsMet?, spend?}     → 200 {ok, changed, session}
 //   GET  /api/v2/projects/<key>/sessions?cycleId=&cr=&agentId=
 //                                                 → 200 {ok, sessions, totalCount}
-//   GET  /api/v2/projects/<key>/sessions/<sessionId> → 200 {ok, session}
+//   GET  /api/v2/projects/<key>/sessions/<sessionId> → 200 {ok, session}, the
+//        session with its `telemetry`, newest first; the list carries none.
 //
 // Every board here runs in process (`bootInProcess`, no socket).
 import { expect } from "bun:test";
@@ -57,8 +60,21 @@ export interface SessionWire {
   acsMet?: number;
   spend?: Spend;
   attribution: { scope: string; cycleId?: number; cr?: string };
+  /** The latest state reported, with its message and when it came. */
+  latestState?: { state: string; message?: string; at: number };
+  /** How the session reads now: `open`, `abandoned` (silent, no end stored) or `ended`. */
+  status?: string;
+  /** When its last sign of life came: its own reports, or its agent's activity. */
+  lastSeen?: number;
+  /** Its state and spend reports, newest first; on the read by id only. */
+  telemetry?: TelemetryEntry[];
   [key: string]: unknown;
 }
+
+/** One state or spend report, as the read by id gives it. */
+export type TelemetryEntry =
+  | { kind: "state"; state: string; message?: string; at: number }
+  | { kind: "spend"; spend: Spend; at: number };
 
 /** A project added straight to the store (no caller is needed to add one). */
 export function addProject(handle: BoardHandle, name = "session-subject"): string {
@@ -90,6 +106,24 @@ export function startSession(handle: BoardHandle, body: Record<string, unknown>)
 
 export function reportSpend(handle: BoardHandle, body: Record<string, unknown>): Promise<Answer> {
   return postJson(handle, "/api/v2/sessions/spend", body);
+}
+
+export function reportState(handle: BoardHandle, body: Record<string, unknown>): Promise<Answer> {
+  return postJson(handle, "/api/v2/sessions/state", body);
+}
+
+/** Set the project's liveness window (`t1_ms` stale, `t2_ms` tombstone, `t3_ms` prune). */
+export async function setLiveness(
+  handle: BoardHandle,
+  key: string,
+  window: { t1_ms: number; t2_ms: number; t3_ms: number },
+): Promise<void> {
+  const res = await send(handle, `/api/v2/projects/${key}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ liveness: window }),
+  });
+  expect(res.status, `liveness: ${await res.clone().text()}`).toBe(200);
 }
 
 export function endSession(handle: BoardHandle, body: Record<string, unknown>): Promise<Answer> {

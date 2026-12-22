@@ -226,6 +226,24 @@ describe("a session's end", () => {
     expect(session.spend).toEqual(LATER_SPEND);
   });
 
+  test("an end before the session's start is refused with a 400 naming the field, and the session stays open", async () => {
+    const h = boot();
+    const { key, id } = await greenSession(h);
+
+    const res = await endSession(h, { projectKey: key, session: id, endedAt: T0 - 120_000, endState: "done" });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(400);
+    expect(res.body.ok).toBe(false);
+    expect(errorOf(res)).toContain("endedat");
+    const session = await readSession(h, key, id);
+    expect(session).not.toHaveProperty("endState");
+    expect(session).not.toHaveProperty("endedAt");
+    // At the start itself is no earlier than the start: accepted.
+    const atStart = await endSession(h, { projectKey: key, session: id, endedAt: T0 - 60_000, endState: "done" });
+    expect(atStart.status).toBe(200);
+    expect((await readSession(h, key, id)).endedAt).toBe(T0 - 60_000);
+  });
+
   test("an end naming the agent id ends that agent's open session", async () => {
     const h = boot();
     const { key, id } = await greenSession(h);

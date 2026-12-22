@@ -1,12 +1,16 @@
 // A store the build before agent sessions wrote opens on this build, keeps
 // every row it had, gains every table a new store has, and from then on
-// records sessions; a new store records them from the start.
+// records sessions, their states and their telemetry; a new store records
+// them from the start. A store the build that first kept sessions wrote does
+// the same: its sessions stand, and take state reports and telemetry.
 //
-// The old store is `tests/fixtures/store-before-agent-sessions.sql`: that
-// build's own schema and a few real rows (a project, an orchestrator and a RED
-// agent bound to an active cycle, a run), generated once through that build's
-// `Store` and dumped. It is loaded into a scratch file under a fresh OS tmpdir;
-// no live store is read. Nothing here names a table the sessions are kept in:
+// The old stores are `tests/fixtures/store-before-agent-sessions.sql` (a
+// project, an orchestrator and a RED agent bound to an active cycle, a run)
+// and `tests/fixtures/store-with-agent-sessions.sql` (the same, with an ended
+// VERIFY session and an open RED session with its spend): each that build's
+// own schema and a few real rows, generated once through that build's `Store`
+// and dumped. Each is loaded into a scratch file under a fresh OS tmpdir; no
+// live store is read. Nothing here names a table the sessions are kept in:
 // the gained schema is compared with a new store's, and the sessions are
 // proved through their routes.
 import { afterEach, describe, expect, test } from "bun:test";
@@ -17,12 +21,19 @@ import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
 import { SCHEMA_VERSION, Store } from "../../src/store.ts";
 import { bootInProcess, getJson } from "../helpers/run-stream-harness.ts";
-import { listSessions, readSession, startedSession } from "../helpers/agent-sessions.ts";
+import { listSessions, readSession, reportState, startedSession } from "../helpers/agent-sessions.ts";
 
 const FIXTURE = join(import.meta.dir, "../fixtures/store-before-agent-sessions.sql");
 
 /** The project the fixture holds. */
 const AGED_KEY = "5e55107a-0000-4000-8000-00000000a6ed";
+
+const BUILT_FIXTURE = join(import.meta.dir, "../fixtures/store-with-agent-sessions.sql");
+
+/** The project, and its two sessions, the store with sessions holds. */
+const BUILT_KEY = "5e55107a-0000-4000-8000-0000000b1278";
+const BUILT_ENDED = "ses-337fe376-24e4-49e8-aa1f-fc791f5d18f3";
+const BUILT_OPEN = "ses-d5e7631f-18d7-4b58-8f3c-2a4a84a48434";
 
 const handles: BoardHandle[] = [];
 const scratchDirs: string[] = [];
@@ -38,12 +49,12 @@ function scratchDir(): string {
   return dir;
 }
 
-/** The old store, loaded from the fixture into a scratch file. */
-function agedStore(): string {
+/** An old store, loaded from its fixture into a scratch file. */
+function agedStore(fixture = FIXTURE): string {
   const dbPath = join(scratchDir(), "aged.db");
   const raw = new Database(dbPath);
   try {
-    raw.exec(readFileSync(FIXTURE, "utf8"));
+    raw.exec(readFileSync(fixture, "utf8"));
   } finally {
     raw.close();
   }
@@ -105,7 +116,40 @@ function newStoreTables(): Record<string, string[]> {
   return Object.fromEntries(Object.entries(columns).map(([table, names]) => [table, [...names].sort()]));
 }
 
+/** The old store at `dbPath`, opened by this build: every row it had kept, at this build's version and tables. */
+function expectUpgradedKeepingEveryRow(dbPath: string, before: Snapshot): void {
+  const store = Store.open(dbPath);
+  store.dispose();
+  (store as unknown as { db: Database }).db.close();
+
+  const after = snapshot(dbPath, before.columns);
+  expect(after.userVersion).toBe(SCHEMA_VERSION);
+  for (const table of Object.keys(before.rows)) {
+    expect(after.rows[table], table).toEqual(before.rows[table]!);
+  }
+  const gained = Object.fromEntries(
+    Object.entries(after.columns).map(([table, names]) => [table, [...names].sort()]),
+  );
+  for (const [table, names] of Object.entries(newStoreTables())) {
+    expect(gained[table], table).toEqual(names);
+  }
+}
+
 describe("a store from the build before agent sessions", () => {
+  test("once opened, takes a session's state report and gives its telemetry", async () => {
+    const h = bootInProcess(agedStore());
+    handles.push(h);
+    const id = await startedSession(h, { projectKey: AGED_KEY, agentId: "aged-orchestrator", role: "ORCHESTRATOR" });
+
+    const res = await reportState(h, { projectKey: AGED_KEY, session: id, state: "blocked", message: "waiting on the user" });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const session = await readSession(h, AGED_KEY, id);
+    expect(session.latestState?.state).toBe("blocked");
+    expect(session.latestState?.message).toBe("waiting on the user");
+    expect(session.telemetry?.map((entry) => entry.kind)).toEqual(["state"]);
+  });
+
   test("opens with every row it had, at this build's schema version, holding every table a new store holds", () => {
     const dbPath = agedStore();
     const before = snapshot(dbPath);
@@ -149,6 +193,42 @@ describe("a store from the build before agent sessions", () => {
     expect(session.model).toBe("claude-opus-4-5");
     expect(session.attribution).toEqual({ scope: "cycle", cycleId, cr: plan.cr });
     expect((await listSessions(h, AGED_KEY)).map((entry) => entry.id)).toEqual([id]);
+  });
+});
+
+describe("a store from the build that first kept agent sessions", () => {
+  test("opens with every row it had, its sessions included, at this build's schema version, holding every table a new store holds", () => {
+    const dbPath = agedStore(BUILT_FIXTURE);
+    const before = snapshot(dbPath);
+    expect(before.rows.projects!.length).toBe(1);
+    expect(Object.values(before.rows).some((rows) => rows.some((row) => row.includes(BUILT_OPEN)))).toBe(true);
+
+    expectUpgradedKeepingEveryRow(dbPath, before);
+  });
+
+  test("once opened, its sessions read as they were, and its open session takes a state report and gives its telemetry", async () => {
+    const h = bootInProcess(agedStore(BUILT_FIXTURE));
+    handles.push(h);
+
+    const ended = await readSession(h, BUILT_KEY, BUILT_ENDED);
+    expect(ended.agentId).toBe("built-verify");
+    expect(ended.endState).toBe("done");
+    expect(ended.verdict).toBe("PASS");
+    expect(ended.acsMet).toBe(3);
+    expect(ended.status).toBe("ended");
+    expect(ended.telemetry).toEqual([]);
+    const before = await readSession(h, BUILT_KEY, BUILT_OPEN);
+    expect(before.spend).toEqual({ tokens: { input: 1_500, output: 420 }, costUsd: 0.31 });
+
+    const res = await reportState(h, { projectKey: BUILT_KEY, agentId: "built-red", state: "working", message: "after the upgrade" });
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.session).toBe(BUILT_OPEN);
+    const open = await readSession(h, BUILT_KEY, BUILT_OPEN);
+    expect(open.status).toBe("open");
+    expect(open.spend).toEqual({ tokens: { input: 1_500, output: 420 }, costUsd: 0.31 });
+    expect(open.latestState?.message).toBe("after the upgrade");
+    expect(open.telemetry?.map((entry) => entry.kind)).toEqual(["state"]);
   });
 });
 

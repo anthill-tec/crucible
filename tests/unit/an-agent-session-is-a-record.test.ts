@@ -107,7 +107,7 @@ describe("a session outlasts its agent's live row", () => {
     expect((await listSessions(h, key)).map((entry) => entry.id)).toEqual([session.id]);
   });
 
-  test("its agent pruned for silence leaves the session in place, every field as it was", async () => {
+  test("its agent pruned for silence leaves the session in place, every field as it was, now reading abandoned", async () => {
     setSystemTime(new Date(T0));
     const h = boot();
     const key = addProject(h);
@@ -118,7 +118,13 @@ describe("a session outlasts its agent's live row", () => {
     setSystemTime(new Date(T0 + SHORT_WINDOW.t3_ms + 1_000));
     expect(await liveAgent(h, key, "alpha-red")).toBeUndefined();
 
-    expect(await readSession(h, key, session.id)).toEqual(session);
+    // Silent past its tombstone, the open session reads abandoned; every
+    // field it was given stands as it was.
+    const pruned = await readSession(h, key, session.id);
+    expect(session.status).toBe("open");
+    expect(pruned.status).toBe("abandoned");
+    const asGiven: SessionWire = { ...pruned, status: session.status };
+    expect(asGiven).toEqual(session);
   });
 });
 

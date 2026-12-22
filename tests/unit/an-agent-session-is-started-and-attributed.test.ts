@@ -80,7 +80,11 @@ describe("starting a session", () => {
 
     const listed = await listSessions(h, key);
     expect(listed.map((entry) => entry.id)).toEqual([id]);
-    expect(listed[0]).toEqual(session);
+    // The read by id adds the session's telemetry, which the list leaves out.
+    const { telemetry, ...entry } = session;
+    expect(telemetry).toEqual([]);
+    expect(listed[0]).toEqual(entry);
+    expect(listed[0]).not.toHaveProperty("telemetry");
   });
 
   test("two starts for two agents answer two different session ids", async () => {
