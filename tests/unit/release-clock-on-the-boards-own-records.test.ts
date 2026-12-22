@@ -12,6 +12,9 @@
 // and the CRs' plans with their cycles' times. The CRs are renamed; nothing
 // these answers read depends on a name. The declarations were read back from
 // the board's burndown answer, each step of which is one declaration.
+// For the project's weeks it also holds every pointed CR of 0.4.0, 0.5.0 and
+// 1.0.1 merged since 2026-11-16 local, each planned once with the points it
+// merged with, and its plan with its cycles' times.
 //
 // The records are replayed in time order through the store's own write verbs,
 // the runtime's clock moved to each record's instant, into an in-process
@@ -159,11 +162,10 @@ function boardWithRecords(): { board: BoardHandle; key: string } {
   return { board, key };
 }
 
-async function read<T>(board: BoardHandle, key: string, what: string, release: string): Promise<{ status: number; body: T }> {
+async function read<T>(board: BoardHandle, key: string, what: string, release?: string): Promise<{ status: number; body: T }> {
   setSystemTime(NOW_MS);
-  const res = await board.fetch(
-    new Request(`${ORIGIN}/api/v2/projects/${key}/analytics/${what}?release=${encodeURIComponent(release)}`),
-  );
+  const qs = release !== undefined ? `?release=${encodeURIComponent(release)}` : "";
+  const res = await board.fetch(new Request(`${ORIGIN}/api/v2/projects/${key}/analytics/${what}${qs}`));
   return { status: res.status, body: (await res.json()) as T };
 }
 
@@ -172,6 +174,18 @@ interface VelocityBody {
   pointsPerDay?: number;
   days?: Array<{ day: string; points: number }>;
   sampleDays?: number;
+  week?: { start: string; points: number };
+  lastWeek?: { start: string; points: number };
+  weeks?: Array<{ start: string; points: number }>;
+  inProgress?: { points: number; crs: Array<{ cr: string; points?: number; cyclesDone: number; cyclesPlanned: number }> };
+  stage?: string;
+  totalPoints?: number;
+  pointsLeft?: number;
+  daysLeft?: number;
+  paceNeeded?: number;
+  deliveredAt?: number;
+  outcome?: string;
+  outcomeDays?: number;
 }
 
 interface BurndownBody {
@@ -233,5 +247,55 @@ describe("the release clock on this board's own records, in Asia/Kolkata", () =>
     const burndown = (await read<BurndownBody>(board, key, "burndown", "1.1.0")).body;
     expect(burndown.committedPoints).toBe(60);
     expect(burndown.points![0]).toMatchObject({ ts: START_1_1_0, remaining: 60, event: "start" });
+  });
+});
+
+describe("the project's weeks on this board's own records, in Asia/Kolkata", () => {
+  test("the six weeks from 2026-11-16 read 67, 111, 121, 10, 86 and 8, across releases, with no release in focus", async () => {
+    const { board, key } = boardWithRecords();
+
+    const { status, body } = await read<VelocityBody>(board, key, "velocity");
+
+    expect(status).toBe(200);
+    expect(body.weeks).toEqual([
+      { start: "2026-11-16", points: 67 },
+      { start: "2026-11-23", points: 111 },
+      { start: "2026-11-30", points: 121 },
+      { start: "2026-12-07", points: 10 },
+      { start: "2026-12-14", points: 86 },
+      { start: "2026-12-21", points: 8 },
+    ]);
+    expect(body.week?.points).toBe(8);
+    expect(body.lastWeek?.points).toBe(86);
+  });
+
+  test("1.1.0 needs 65 points over 6 days to 2026-12-27, with 13 points in progress at 1 of 7 cycles done", async () => {
+    const { board, key } = boardWithRecords();
+
+    const { status, body } = await read<VelocityBody>(board, key, "velocity", "1.1.0");
+
+    expect(status).toBe(200);
+    expect(body.stage).toBe("under-way");
+    expect(body.totalPoints).toBe(73);
+    expect(body.pointsLeft).toBe(65);
+    expect(body.daysLeft).toBe(6);
+    expect(body.paceNeeded).toBe(65 / 6);
+    expect(body.inProgress).toEqual({
+      points: 13,
+      crs: [{ cr: "c337", points: 13, cyclesDone: 1, cyclesPlanned: 7 }],
+    });
+  });
+
+  test("1.0.0 shipped on 2026-12-18, five days before its target of 2026-12-23", async () => {
+    const { board, key } = boardWithRecords();
+
+    const { status, body } = await read<VelocityBody>(board, key, "velocity", "1.0.0");
+
+    expect(status).toBe(200);
+    expect(body.stage).toBe("shipped");
+    expect(body.deliveredAt).toBe(1_797_593_914);
+    expect(body.outcome).toBe("ahead");
+    expect(body.outcomeDays).toBe(5);
+    expect(body.paceNeeded).toBeUndefined();
   });
 });
