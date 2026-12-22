@@ -27,6 +27,9 @@ import urllib.error
 from unittest import mock
 
 from tests.client import client_script
+from tests.client.a_project_dirs_git_lookup_stops_at_the_project_helpers import (
+    git_lookup_held_to,
+)
 from tests.client.client_fleet_envelope_census_helpers import (
     _UNREACHABLE_CRUCIBLE_URL,
     declare_and_require_board,
@@ -208,6 +211,7 @@ class ArduinoCrucibleVerbEnvelopeTest(_BaseArduinoAxiTest):
         self.assertIs(axi.get("ok"), True)
 
     def test_cr_close_prints_toon_envelope(self):
+        self.enterContext(git_lookup_held_to(self.module, self.tmpdir))
         plans = _open_plans_response([
             {"planId": "plan-9", "cr": "CR-CRU-030", "status": "open", "cycles": []},
         ])

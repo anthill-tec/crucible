@@ -29,6 +29,9 @@ import urllib.error
 from unittest import mock
 
 from tests.client import client_script
+from tests.client.a_project_dirs_git_lookup_stops_at_the_project_helpers import (
+    git_lookup_held_to,
+)
 from tests.client.client_fleet_envelope_census_helpers import (
     _UNREACHABLE_CRUCIBLE_URL,
     declare_and_require_board,
@@ -267,6 +270,12 @@ class CrCloseCrMergedMilestoneHookTest(_BaseClientVerbTest):
     PROJECT_KEY = "test-key-crclose"
     CR_ID = "CR-CRU-999"
     PLAN_ID = "plan-cr-cru-999"
+
+    def setUp(self):
+        super().setUp()
+        # The close resolves its hex commit only inside a git repository: no
+        # `.git` above the project directory may decide that.
+        self.enterContext(git_lookup_held_to(self.module, self.tmpdir))
 
     def _get_recorder(self):
         def fake_get(path):

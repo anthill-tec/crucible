@@ -24,6 +24,9 @@ import urllib.error
 from unittest import mock
 
 from tests.client import client_script
+from tests.client.a_project_dirs_git_lookup_stops_at_the_project_helpers import (
+    git_lookup_held_to,
+)
 from tests.client.client_fleet_envelope_census_helpers import install_project_limits
 
 SCRIPT_PATH = client_script("bun-crucible.py")
@@ -305,6 +308,7 @@ class CrCloseEnvelopeTest(_BaseEnvelopeTest):
         ])
 
     def test_cr_close_emits_toon_envelope_with_plan_cr_commit_and_wave_context(self):
+        self.enterContext(git_lookup_held_to(self.module, self.tmpdir))
         os.environ["WORKFLOW_WAVE"] = "4"
         board = self._open_plan()
         # cr-close closes only over a green pre-merge-gate result: the board holds one.

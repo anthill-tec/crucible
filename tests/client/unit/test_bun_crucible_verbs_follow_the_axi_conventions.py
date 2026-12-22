@@ -36,6 +36,9 @@ from pathlib import Path
 from unittest import mock
 
 from tests.client import client_script
+from tests.client.a_project_dirs_git_lookup_stops_at_the_project_helpers import (
+    git_lookup_held_to,
+)
 from tests.client.client_fleet_envelope_census_helpers import (
     _UNREACHABLE_CRUCIBLE_URL,
     declare_and_require_board,
@@ -847,6 +850,7 @@ class HelpArrayCoverageTest(_BaseAxiConventionsTest):
         )
 
     def test_cr_close_help_is_present_and_nonempty(self):
+        self.enterContext(git_lookup_held_to(self.module, self.tmpdir))
         plans = self._open_plan()
         # cr-close closes only over a green pre-merge-gate result: the board holds one.
         plans["milestones"] = [{"type": "pre-merge-gate", "label": plans["plans"][0]["cr"], "outcome": "pass", "passed": 1, "failed": 0, "timestamp": 1}]

@@ -174,6 +174,9 @@ from tests.client.client_fleet_envelope_census_helpers import (
     declare_and_require_board,
 )
 from tests.client import TEST_INSTALL_CLIENTS
+from tests.client.a_project_dirs_git_lookup_stops_at_the_project_helpers import (
+    git_lookup_held_to,
+)
 from tests.client.cr054_verb_surface_lift_helpers import _load_module_by_path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -432,7 +435,8 @@ class VerbSurfaceWriteVerbsSingleLocusTest(unittest.TestCase, _ProjectDirFixture
         for client in CLIENTS:
             with self.subTest(client=f"{client}-no-open-plan"):
                 module = _load_client_module(client)
-                with mock.patch.object(module, "_agent_id", return_value="A1"), \
+                with git_lookup_held_to(module, self.tmpdir), \
+                        mock.patch.object(module, "_agent_id", return_value="A1"), \
                         mock.patch.object(module, "_open_plans", return_value=[]), \
                         mock.patch.object(module, "_emit_axi") as emit_mock, \
                         mock.patch.object(module, "_post_milestone") as ms_mock:
@@ -449,7 +453,8 @@ class VerbSurfaceWriteVerbsSingleLocusTest(unittest.TestCase, _ProjectDirFixture
                 plan = {"planId": 3, "cr": "CR-CRU-054", "status": "open"}
                 # cr-close closes only over a green pre-merge-gate result: the board holds one.
                 board = {"ok": True, "milestones": [{"type": "pre-merge-gate", "label": plan["cr"], "outcome": "pass", "passed": 1, "failed": 0, "timestamp": 1}]}
-                with mock.patch.object(module, "_agent_id", return_value="A1"), \
+                with git_lookup_held_to(module, self.tmpdir), \
+                        mock.patch.object(module, "_agent_id", return_value="A1"), \
                         mock.patch.object(module, "_get", return_value=board), \
                         mock.patch.object(module, "_open_plans", return_value=[plan]), \
                         mock.patch.object(module, "_plans_path", return_value="/api/v2/projects/pk/plans"), \
