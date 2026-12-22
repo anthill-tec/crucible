@@ -1,6 +1,6 @@
 # Crucible `status` envelope contract
 
-**Version: 3.1.0**
+**Version: 3.2.0**
 
 This is the stable, versioned contract for the `status` (alias `plans`) read verb
 emitted by every `*-crucible.py` client in this directory. It is committed WITH the
@@ -242,6 +242,34 @@ ingests.
   its own; an explicit per-ingest `context.cycleId` remains available for the unbound
   roles.
 
+## The session verbs' envelope
+
+`session-start`, `session-state`, `session-spend` and `session-end` report an agent's
+session to the board, one report each. Their envelope adds two fields to the top-level
+ones above:
+
+```
+axi:
+  verb: session-start | session-state | session-spend | session-end
+  ok: <bool>
+  session: <string>
+  changed: <bool>
+  help[]
+  context: { projectKey, agentId? }
+  warnings[]
+```
+
+| Field     | Meaning |
+|-----------|---------|
+| `session` | The id of the session the board reported on: the new session's id on `session-start`. |
+| `changed` | Whether the report changed the session, as the board says. |
+
+- A report the session report schema (`crucible-session-report.schema.json`) refuses
+  sends nothing: `ok:false`, an `error` naming the field, `help[]` naming
+  `<verb> --help`, exit 2.
+- A report the board refuses, or never answers, is `ok:false` with the board's `error`
+  and `help[]`, exit 1.
+
 ## Bounded fetch
 
 `status`'s one read, `GET …/plans?status=open`, is bounded by a short `timeout=` on
@@ -256,6 +284,7 @@ the VERSION above on any change to the envelope shape, the row schema, the termi
 states, or the tolerant-degrade shape. Additive `--fields` columns do not change the
 base contract and do not require a version bump.
 
+- **3.2.0** — additive: the session verbs' envelope.
 - **3.1.0** — additive: `queue` accepts `--format json`.
 - **3.0.0 (CR-CRU-150)** — a BREAKING change to the rows a consumer gets: `plans[]`
   is now the open plans only (the work in flight, read with `GET …/plans?status=open`),

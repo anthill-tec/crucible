@@ -85,7 +85,7 @@ class _RecordingBoard:
             do_PUT = do_GET
             do_DELETE = do_GET
 
-            def log_message(self, *args):
+            def log_message(self, format, *args):  # noqa: A002 -- the base's own name
                 pass
 
         self._httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
@@ -179,12 +179,10 @@ def _scratch_fleet(root):
     """
     clients = Path(root) / "clients"
     clients.mkdir(parents=True)
-    for name in ("_crucible_axi.py", "_crucible_run.py", "_crucible_release.py",
-                 "_crucible_project.py", "_crucible_lint.py",
-                 "_crucible_board.py", "_crucible_scope.py",
-                 "_crucible_gate.py",
-                 "_crucible_hermetic.py",
-                 "_crucible_tripwire.py", "toon.py", CONFIG_NAME):
+    # Every shared module the core loads by path from its own directory, by
+    # its `_crucible_*.py` name, so a module that joins the fleet travels too.
+    shared = sorted(path.name for path in CLIENTS_DIR.glob("_crucible_*.py"))
+    for name in (*shared, "toon.py", CONFIG_NAME):
         shutil.copyfile(CLIENTS_DIR / name, clients / name)
     scripts = {}
     for client, script_path in CLIENT_FILES.items():

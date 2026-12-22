@@ -8,7 +8,9 @@ registration is untouched.
 THE POPULATION is read off each client's real argparse (`enumerate_verbs`),
 never a hand-kept list: every verb whose subparser declares `--cycle`, except
 `register` (whose `--cycle` binds a registration, not a run), `plan-file`
-(whose `--cycle` is a cycle LABEL) and `runs` (whose `--cycle` is a READ
+(whose `--cycle` is a cycle LABEL), `session-start` (whose `--cycle`
+attributes a SESSION to a cycle: it files no run and opens no gated
+identity) and `runs` (whose `--cycle` is a READ
 FILTER: it selects the cycle whose stored runs to list, takes no `--agent`
 and posts nothing, so it is neither gated nor filing).
 
@@ -73,8 +75,10 @@ SHARED_MODULE = client_script("_crucible_axi.py")
 AGENT = "cycle-help-census-agent"
 CYCLE = 7
 
-# The two verbs whose `--cycle` is not a run's.
-NOT_A_RUNS_CYCLE = ("register", "plan-file")
+# The verbs whose `--cycle` is not a run's: `register` binds a registration,
+# `plan-file` names a cycle label, and `session-start` attributes a session
+# to a cycle, filing no run and opening no gated identity.
+NOT_A_RUNS_CYCLE = ("register", "plan-file", "session-start")
 
 # The verbs whose `--cycle` is a READ FILTER: it selects which stored runs to
 # read back. Read-only (no `--agent`), so neither gated nor filing.
@@ -108,8 +112,8 @@ def _takes_agent(subparser):
 
 def _cycle_verbs(client_key):
     """`{verb: subparser}` for every verb of the client whose subparser
-    declares `--cycle`, read off the client's own argparse, less the two
-    whose `--cycle` is not a run's."""
+    declares `--cycle`, read off the client's own argparse, less those
+    whose `--cycle` is not a run's (`NOT_A_RUNS_CYCLE`)."""
     verbs = enumerate_verbs(client_key, CLIENT_FILES[client_key])
     return {verb: sub for verb, sub in verbs.items()
             if verb not in NOT_A_RUNS_CYCLE and _cycle_action(sub) is not None}

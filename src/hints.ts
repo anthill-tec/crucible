@@ -490,6 +490,74 @@ export const authHints = {
 };
 
 /**
+ * An agent's session: its start, state, spend and end reports, and the read. Each
+ * refusal names the call that fixes it, and each answer the read that shows it.
+ */
+export const sessionHints = {
+  /** A start with a missing or ill-typed field. */
+  startFields: [
+    "POST /api/v2/sessions/start {projectKey, agentId, role, actor?, harness?, provider?, model?, effort?, billing?, cap?:{costUsd?, tokens?}, startedAt?, cycleId?, cr?, spend?}",
+    "role is one of RED | GREEN | FIX | VERIFY | ORCHESTRATOR | report; actor is agent | orchestrator; billing is plan | pay-per-token; startedAt is epoch milliseconds",
+  ],
+  /** A spend report with a missing or ill-typed figure. */
+  spendFields: [
+    "POST /api/v2/sessions/spend {projectKey, session | agentId, spend:{tokens?:{input?, output?, cacheRead?, cacheCreation?, thinking?}, contextTokens?, costUsd?}}",
+    "every figure is a running total so far, 0 or more; token counts are whole numbers; a figure left out keeps its last value; a spend gives at least one figure, and no field it does not have",
+  ],
+  /** A state report with a missing or ill-typed field. */
+  stateFields: [
+    "POST /api/v2/sessions/state {projectKey, session | agentId, state, message?}",
+    "state is one of working | blocked | done; message is a short non-empty text; done is a state, not an end",
+  ],
+  /** A state report on a session that has ended. */
+  stateAfterEnd: (sessionId: string): string[] => [
+    `session ${sessionId} has ended, and an end is final; a state is reported on an open session`,
+    `GET /api/v2/projects/<key>/sessions/${sessionId} — the end it holds`,
+  ],
+  /** An end with a missing or ill-typed field. */
+  endFields: [
+    "POST /api/v2/sessions/end {projectKey, session | agentId, endState, endedAt?, verdict?, acsMet?, spend?}",
+    "endState is one of done | abandoned | unknown; endedAt is epoch milliseconds, no earlier than the session's start; acsMet is a whole number",
+  ],
+  /** A report that names neither a session nor an agent. */
+  noTarget: [
+    "name the session the start answered as `session`, or the agent as `agentId` to mean its open session",
+  ],
+  /** A session id the project does not hold. */
+  unknownSession: (sessionId: string): string[] => [
+    `no session ${sessionId} in this project — GET /api/v2/projects/<key>/sessions lists the project's sessions`,
+  ],
+  /** A report naming a session and an agent that is not its own. */
+  notTheAgentsSession: (sessionId: string, agentId: string): string[] => [
+    `session ${sessionId} is ${agentId}'s — name it with agentId "${agentId}", or by its id alone`,
+    `GET /api/v2/projects/<key>/sessions/${sessionId} — whose session it is`,
+  ],
+  /** An agent id with no open session. */
+  noOpenSession: (agentId: string): string[] => [
+    `${agentId} has no open session — name the session by its id (an ended session still takes spend), or start one: POST /api/v2/sessions/start {projectKey, agentId: "${agentId}", role}`,
+    `GET /api/v2/projects/<key>/sessions?agentId=${agentId} lists its sessions`,
+  ],
+  /** A second end that disagrees with the first. */
+  ended: (sessionId: string, fields: readonly string[]): string[] => [
+    `session ${sessionId} has ended already, and an end is final; this end differs in ${fields.join(", ")}`,
+    `GET /api/v2/projects/<key>/sessions/${sessionId} — the end it holds`,
+  ],
+  /** A cycle whose CR is not the CR the start named. */
+  crMismatch: (cycleId: number, cr: string): string[] => [
+    `cycle ${cycleId} belongs to ${cr}: name that CR, or leave cr out and the cycle's CR is taken`,
+  ],
+  /** A page of a session's telemetry read from a cursor no page answered. */
+  telemetryPage: (sessionId: string): string[] => [
+    `GET /api/v2/projects/<key>/sessions/${sessionId} — its newest reports, and telemetryNext, the cursor of the older ones`,
+    `GET /api/v2/projects/<key>/sessions/${sessionId}/telemetry?before=<next>&limit=<n> — the page after, and its own next`,
+  ],
+  /** After a report is stored: where the session is read back. */
+  afterReport: (sessionId: string): string[] => [
+    `GET /api/v2/projects/<key>/sessions/${sessionId} — the session as it stands`,
+  ],
+};
+
+/**
  * The first move every orchestrator-only refusal hands back: re-declare the
  * caller with the role the route requires. Shared by the roadmap and the
  * project-metadata refusals so both name the same call, word for word.

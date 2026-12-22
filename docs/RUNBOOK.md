@@ -124,7 +124,7 @@ who reads the install output therefore knows which file to edit without
 guessing.
 
 When the board runs on another machine, that file lives on THAT machine — these
-five limits cannot be set from a project checkout, and an install here writes
+six limits cannot be set from a project checkout, and an install here writes
 nothing for a board over there. The distribution's own copy,
 `src/crucible.toml`, is package data replaced wholesale on upgrade and is
 **not** the file you edit.
@@ -132,7 +132,8 @@ nothing for a board over there. The distribution's own copy,
 Every recommendation below is the value the server ran at before its limits
 became configuration, except `raw_output_chars`: a run's captured output used
 to be stored whole, so a server with no operator file now caps it at
-`2000000` characters. `GET /api/health` advertises the `ingest_body_bytes`
+`2000000` characters; and `telemetry_retention`, which bounds session state and
+spend reports no earlier server kept. `GET /api/health` advertises the `ingest_body_bytes`
 it runs at under `limits`, so a client can refuse an oversized body before
 sending it.
 
@@ -143,6 +144,7 @@ sending it.
 | `retention` | Events kept per project for projects that declare no `retention` of their own. NOTE the documented exception: with NO crucible.toml at all there is NO cap and the boot banner names the uncapped projects — this number applies only once the table exists. | `5000` | `10` | `1000000` |
 | `ingest_body_bytes` | Bytes of request body the server reads on an ingest route, and the most a run's test stream may hold — a stream's total. A larger body is drained and refused with a JSON 413 naming this limit, and a batch that would take a stream past it is refused the same way. Raise it when a project's reports, captured output or streams legitimately exceed it; lower it to refuse oversized ingests sooner. | `134217728` (128 MiB, Bun's default the server ran at before) | `1048576` (1 MiB) | `1073741824` (1 GiB) |
 | `raw_output_chars` | Characters of captured runner output a run stores; longer output keeps its first and last halves around a line naming how much was cut. Raise it to keep more of long logs; lower it to save store space. | `2000000` | `10000` | `50000000` |
+| `telemetry_retention` | Session state and spend reports kept per project, across all its sessions; past it the oldest go. The sessions themselves, with their latest state and spend totals, are records and are never evicted, and these reports never count against `retention`. Raise it to keep a longer history of how sessions progressed; lower it to save store space. | `50000` (some weeks of a busy project's reports) | `100` | `10000000` |
 
 ### The project's limits — in the project directory
 
@@ -816,6 +818,144 @@ give `--release <label>` for a release's verification run (a verb that files
 a result, such as `check`, takes no `--release`). A board that does not
 answer lets the run go ahead; with no active cycle the run goes ahead too,
 warning `no-cycle` when the board holds the agent unbound.
+
+## Reporting an agent's session
+
+A session is the record of one agent's dispatch, from its start to its end. It
+holds the agent, its role and actor kind (agent or orchestrator), the harness,
+provider, model and effort, what its work is counted against, when it started
+and ended, how it ended and its verdict, the role's cap and the spend. A
+dispatcher reports it for the agent it starts, so the work of a finished or
+crashed agent stays on the board after its live row is gone. A session is a
+record: retention never evicts it.
+
+**The four verbs.** Every client carries them, and each sends one report to
+the board and nothing else; the board counts each report on an open session,
+its end included, as the agent's heartbeat.
+
+- `session-start --agent <id> --role <role>` starts a session and answers its
+  id as `session`. It also brings the agent's live row up, so the rail shows
+  it. `--actor agent` or `--actor orchestrator` gives the actor kind, and
+  `--started-at <ms>` the time it started, in epoch milliseconds; the board's
+  clock when not given. Starting a session for an agent that still has one
+  open ends the earlier one: as `abandoned` at its last sign of life when it
+  already reads abandoned, else as `unknown` at the new start. Neither end is
+  ever earlier than that session's own start.
+- `session-state` reports the state the session works in: `working`, `blocked`
+  or `done`, with an optional `--message`. Done is a state, not an end.
+- `session-spend` reports the spend so far.
+- `session-end` ends the session with `--end-state done`, `abandoned` or
+  `unknown`, and optionally its `--verdict` (kept in the words given), the
+  `--acs-met` count for a VERIFY, `--ended-at <ms>`, and its spend. An end
+  given no time ends at the board's now, or at the session's start when that
+  is later; an end before the start is refused.
+
+The later three name the session by `--session <id>`, or by `--agent <id>`,
+which means that agent's open session. A report naming both a session and an
+agent that is not its own is refused (409), and so is a field a report does
+not have, at any depth (400).
+
+**Times and the board's clock.** A `--started-at` or `--ended-at` more than
+five minutes ahead of the board's clock is refused (400, naming the field),
+and nothing is stored; up to five minutes ahead it is kept as given. Leave
+the time out to take the board's own. Each verb answers `verb`, `ok`,
+`session` and `changed`. Every verb takes `--project-dir`, and needs nothing
+from the project but its `.env` key and a declared board: no test tool and no
+registration first.
+
+**By flags, or by JSON.** A report is given by flags, one per field:
+
+```bash
+.venv/bin/python clients/python-crucible.py session-start --agent dispatch-7 \
+  --role VERIFY --harness pi --model claude-opus-4-5 --cycle 12
+.venv/bin/python clients/python-crucible.py session-spend --agent dispatch-7 \
+  --input-tokens 1200 --output-tokens 340 --cost-usd 0.42
+```
+
+or whole as JSON, from a file or from stdin, with `--report <file>` or
+`--report -`. The JSON holds the schema's `version` and the verb's fields:
+
+```bash
+echo '{"version": 1, "endState": "done", "verdict": "PASS", "acsMet": 5}' |
+  .venv/bin/python clients/python-crucible.py session-end --agent dispatch-7 --report -
+```
+
+The board receives the same body either way. A field given both in the JSON
+and by a flag is refused.
+
+**Spend.** The spend is given as tokens by category (`--input-tokens`,
+`--output-tokens`, `--cache-read-tokens`, `--cache-creation-tokens`,
+`--thinking-tokens`), the context loaded at the start apart from the work's own
+tokens (`--context-tokens`), and any cost the harness reports itself
+(`--cost-usd`). Each figure is a running total so far, not an increment: the
+latest report wins, so a repeated or lost report does no harm. A spend gives
+at least one figure: one that gives none reports nothing, and is refused.
+`session-start` also takes `--billing plan` or `pay-per-token`, and the role's
+cap (`--cap-cost-usd`, `--cap-tokens`).
+
+**Spend after the end.** Spend may still arrive once a session has ended,
+named by `--session <id>` (`--agent` means the agent's open session). It
+changes that session's totals and nothing else: it is no sign of life for the
+session, its agent's live row, or a newer session of the same agent, and nor
+is a repeat of the end. Once a session has ended, its last sign of life
+stands. A state report on an ended session is refused (409).
+
+**A field not given stays unknown.** A verb sends only the fields it is
+given. The board reads a field never given as absent, never as 0; a figure
+given as 0 is kept as 0.
+
+**Abandoned.** A session never reported as ended reads `abandoned` once its
+agent has been silent for the project's tombstone time, counted from its last
+sign of life (its own reports, or its agent's activity). It keeps the spend
+last reported. Abandoned is a reading, not an end: a later report brings the
+session back to `open`, and a reported end always stands. An orchestrator's
+session is never abandoned for silence.
+
+**Attribution.** A session started with `--cycle` counts against that cycle
+and its CR, and binds the agent's live row to that cycle; one started with
+only `--cr` counts against the CR; one with neither counts against the
+project. A start with no `--cycle` leaves in place a cycle the agent already
+registered with.
+
+**The schema.** `crucible-session-report.schema.json` describes each verb's
+report: its fields, their types, the values a field may take, the text a
+field may not leave empty (`minLength`), the fewest fields an object must
+give (`minFields`), and which are required. Its `version` is 1, and a JSON report states the version it was
+written to. It ships beside the clients, and an install lays it down at
+`<target-dir>/clients/crucible-session-report.schema.json` and lists it in
+`crucible-clients.json` under `session_report_schema` as `{path, version}`. A
+verb checks its report against the schema before it sends anything: a report
+that breaks it is refused with exit 2, `ok:false`, an error naming the field
+and `help` naming `<verb> --help`. A report the board refuses answers the
+board's error and help, with exit 1. Each verb's `--help` lists its flags.
+
+**Reading sessions back.**
+
+```bash
+curl -s "http://<host>:<port>/api/v2/projects/<key>/sessions?cycleId=12"
+curl -s "http://<host>:<port>/api/v2/projects/<key>/sessions/<session-id>"
+```
+
+The first answers the project's sessions, newest first, filtered by any of
+`cycleId`, `cr` and `agentId`. The second answers one session with its
+`status` (`open`, `abandoned` or `ended`), its `attribution`, its
+`latestState`, and its newest hundred state and spend reports as
+`telemetry`, newest first, with `telemetryCount`, how many it holds in all.
+While older reports remain, `telemetryNext` is the cursor they are read from,
+a page at a time:
+
+```bash
+curl -s "http://<host>:<port>/api/v2/projects/<key>/sessions/<session-id>/telemetry?before=<telemetryNext>&limit=100"
+# → {"ok":true,"telemetry":[…],"totalCount":…,"next":"…"}
+```
+
+Each page gives the reports older than `before` (the newest when it is left
+out), at most `limit` (100 when not given, 1000 at most), newest first, and
+`next`, the cursor of the page after; the last page has no `next`. Reports
+that arrive while the pages are read are never met again, and none is
+skipped. Those reports are telemetry: past the project's
+`telemetry_retention` the oldest go, while the session keeps its latest
+state and spend totals.
 
 ## Filing a plan: one open CR per lane
 
