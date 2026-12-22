@@ -384,7 +384,7 @@ interface ReleaseLine {
   target?: number;
   /** Local days from today to the target's date, both counted. Absent with no target, once it has passed, and once shipped. */
   daysLeft?: number;
-  /** `pointsLeft / daysLeft`. Absent where `daysLeft` is, and once nothing is left. */
+  /** `pointsLeft / daysLeft`. Absent where `daysLeft` is, before the release starts, and once nothing is left. */
   paceNeeded?: number;
   /** A shipped release's ship date, epoch SECONDS. */
   deliveredAt?: number;
@@ -472,7 +472,7 @@ export function velocity(input: VelocityInput): VelocityPayload | null {
  * total and its points left. Against a declared target, until it ships: the
  * days left, today and the target's date both counted, and the pace needed,
  * the points left over them — both absent once the target's date has passed,
- * the pace needed also once nothing is left. A shipped release answers its
+ * the pace needed also before the release starts and once nothing is left. A shipped release answers its
  * ship and how it met its target, by local calendar day.
  */
 function releaseLine(
@@ -503,7 +503,7 @@ function releaseLine(
     pointsLeft,
     ...(input.targetAt !== undefined ? { target: input.targetAt } : {}),
     ...(daysLeft !== undefined ? { daysLeft } : {}),
-    ...(daysLeft !== undefined && pointsLeft > 0 ? { paceNeeded: pointsLeft / daysLeft } : {}),
+    ...(daysLeft !== undefined && stage === "under-way" && pointsLeft > 0 ? { paceNeeded: pointsLeft / daysLeft } : {}),
     ...(input.deliveredAt !== undefined
       ? { deliveredAt: input.deliveredAt, ...shipOutcome(input.deliveredAt, input.targetAt, timeZone) }
       : {}),
@@ -513,14 +513,18 @@ function releaseLine(
 /**
  * DN §5 — the points in progress: each cr with an open plan and at least one
  * activated cycle, of any release, with its points (none when unpointed) and
- * its cycles done of planned, a skipped cycle not planned. Never in a total.
+ * its cycles done of planned, a skipped cycle not planned. A merged, voided or
+ * superseded cr is not in progress. Never in a total.
  */
 function inProgress(plans: Plan[], entries: QueueEntry[]): { points: number; crs: InProgressCr[] } {
   const pointsByCr = new Map(entries.map((entry) => [entry.cr, entry.points]));
+  const dead = new Set(entries.filter((entry) => isDeadCr(entry)).map((entry) => entry.cr));
+  const merged = mergedAtByCr(plans);
   const crs: InProgressCr[] = [];
   let points = 0;
   for (const plan of plans) {
     if (plan.status !== "open" || !plan.cycles.some((cycle) => cycle.activatedAt !== undefined)) continue;
+    if (merged.has(plan.cr) || dead.has(plan.cr)) continue;
     const crPoints = pointsByCr.get(plan.cr);
     crs.push({
       cr: plan.cr,
