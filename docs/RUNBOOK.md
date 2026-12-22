@@ -835,17 +835,30 @@ heartbeat.
 
 - `session-start --agent <id> --role <role>` starts a session and answers its
   id as `session`. It also brings the agent's live row up, so the rail shows
-  it. Starting a session for an agent that still has one open ends the earlier
-  one.
+  it. `--actor agent` or `--actor orchestrator` gives the actor kind, and
+  `--started-at <ms>` the time it started, in epoch milliseconds; the board's
+  clock when not given. Starting a session for an agent that still has one
+  open ends the earlier one: as `abandoned` at its last sign of life when it
+  already reads abandoned, else as `unknown` at the new start. Neither end is
+  ever earlier than that session's own start.
 - `session-state` reports the state the session works in: `working`, `blocked`
   or `done`, with an optional `--message`. Done is a state, not an end.
 - `session-spend` reports the spend so far.
 - `session-end` ends the session with `--end-state done`, `abandoned` or
   `unknown`, and optionally its `--verdict` (kept in the words given), the
-  `--acs-met` count for a VERIFY, and its spend.
+  `--acs-met` count for a VERIFY, `--ended-at <ms>`, and its spend. An end
+  given no time ends at the board's now, or at the session's start when that
+  is later; an end before the start is refused.
 
 The later three name the session by `--session <id>`, or by `--agent <id>`,
-which means that agent's open session. Each verb answers `verb`, `ok`,
+which means that agent's open session. A report naming both a session and an
+agent that is not its own is refused (409), and so is a field a report does
+not have, at any depth (400).
+
+**Times and the board's clock.** A `--started-at` or `--ended-at` more than
+five minutes ahead of the board's clock is refused (400, naming the field),
+and nothing is stored; up to five minutes ahead it is kept as given. Leave
+the time out to take the board's own. Each verb answers `verb`, `ok`,
 `session` and `changed`. Every verb takes `--project-dir`, and needs nothing
 from the project but its `.env` key and a declared board: no test tool and no
 registration first.
@@ -875,9 +888,16 @@ and by a flag is refused.
 `--thinking-tokens`), the context loaded at the start apart from the work's own
 tokens (`--context-tokens`), and any cost the harness reports itself
 (`--cost-usd`). Each figure is a running total so far, not an increment: the
-latest report wins, so a repeated or lost report does no harm. `session-start`
-also takes `--billing plan` or `pay-per-token`, and the role's cap
-(`--cap-cost-usd`, `--cap-tokens`).
+latest report wins, so a repeated or lost report does no harm. A spend gives
+at least one figure: one that gives none reports nothing, and is refused.
+`session-start` also takes `--billing plan` or `pay-per-token`, and the role's
+cap (`--cap-cost-usd`, `--cap-tokens`).
+
+**Spend after the end.** Spend may still arrive once a session has ended,
+named by `--session <id>` (`--agent` means the agent's open session). It
+changes that session's totals and nothing else: it is no sign of life for the
+agent's live row, nor for a newer session of the same agent. A state report
+on an ended session is refused (409).
 
 **A field not given stays unknown.** A verb sends only the fields it is
 given. The board reads a field never given as absent, never as 0; a figure
@@ -891,12 +911,15 @@ session back to `open`, and a reported end always stands. An orchestrator's
 session is never abandoned for silence.
 
 **Attribution.** A session started with `--cycle` counts against that cycle
-and its CR; one started with only `--cr` counts against the CR; one with
-neither counts against the project.
+and its CR, and binds the agent's live row to that cycle; one started with
+only `--cr` counts against the CR; one with neither counts against the
+project. A start with no `--cycle` leaves in place a cycle the agent already
+registered with.
 
 **The schema.** `crucible-session-report.schema.json` describes each verb's
-report: its fields, their types, the values a field may take, and which are
-required. Its `version` is 1, and a JSON report states the version it was
+report: its fields, their types, the values a field may take, the text a
+field may not leave empty (`minLength`), the fewest fields an object must
+give (`minFields`), and which are required. Its `version` is 1, and a JSON report states the version it was
 written to. It ships beside the clients, and an install lays it down at
 `<target-dir>/clients/crucible-session-report.schema.json` and lists it in
 `crucible-clients.json` under `session_report_schema` as `{path, version}`. A
@@ -915,9 +938,23 @@ curl -s "http://<host>:<port>/api/v2/projects/<key>/sessions/<session-id>"
 The first answers the project's sessions, newest first, filtered by any of
 `cycleId`, `cr` and `agentId`. The second answers one session with its
 `status` (`open`, `abandoned` or `ended`), its `attribution`, its
-`latestState`, and its state and spend reports, newest first. Those reports
-are telemetry: past the project's `telemetry_retention` the oldest go, while
-the session keeps its latest state and spend totals.
+`latestState`, and its newest hundred state and spend reports as
+`telemetry`, newest first, with `telemetryCount`, how many it holds in all.
+While older reports remain, `telemetryNext` is the cursor they are read from,
+a page at a time:
+
+```bash
+curl -s "http://<host>:<port>/api/v2/projects/<key>/sessions/<session-id>/telemetry?before=<telemetryNext>&limit=100"
+# → {"ok":true,"telemetry":[…],"totalCount":…,"next":"…"}
+```
+
+Each page gives the reports older than `before` (the newest when it is left
+out), at most `limit` (100 when not given, 1000 at most), newest first, and
+`next`, the cursor of the page after; the last page has no `next`. Reports
+that arrive while the pages are read are never met again, and none is
+skipped. Those reports are telemetry: past the project's
+`telemetry_retention` the oldest go, while the session keeps its latest
+state and spend totals.
 
 ## Filing a plan: one open CR per lane
 
@@ -2602,5 +2639,4 @@ url = "http://127.0.0.1:3850"
 Nothing else changes: the production install keeps its own file, its own
 database and its own port, and no shell has to remember anything. Pick the
 second port from the range `[server] port_range_min` / `port_range_max`
-declare — the installer probes that same range by binding each candidate, so a
-port outside it is one no install would ever have chosen.
+declare — the installer probes t
