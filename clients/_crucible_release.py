@@ -904,10 +904,9 @@ RELEASE_GATE_MAX_ROUNDS = 100
 _NEXT_CONTINUE_ACTIVE_RUN = "continue_active_run"
 _NEXT_RECOVER_CUSTODY = "recover_custody"
 
-#: How no-mistakes marks a finding only the user may answer, one that is
-#: informational only, and the id of a question its reviewer asked.
+#: How no-mistakes marks a finding only the user may answer, and the id of a
+#: question its reviewer asked.
 _ACTION_ASK_USER = "ask-user"
-_ACTION_NO_OP = "no-op"
 _QUESTION_ID_PREFIX = "question-"
 
 #: The status of a gate parked past a fix round, the trigger of such a round
@@ -915,6 +914,14 @@ _QUESTION_ID_PREFIX = "question-"
 _GATE_PAST_A_FIX = "fix_review"
 _FIX_ROUND = "auto_fix"
 _FIX_CHANGED_NOTHING = "no changes applied"
+
+#: The step whose approval no-mistakes reports as `passed-with-override`
+#: (the gate skips CI, the other step that ends a run so).
+_TEST_STEP = "test"
+
+#: The board's events list read first when looking for a run's gate, the
+#: server's own default `limit`; each further read doubles it.
+_EVENTS_PAGE = 50
 
 
 def is_documentation_file(path):
@@ -945,11 +952,10 @@ def is_plain_doc_finding(finding):
 
 def gate_answer(findings):
     """(PURE) The `axi respond` arguments the gate itself gives a parked gate:
-    fix its findings when every one is a plain documentation finding, approve
-    when it has none; None when any finding is the user's to answer."""
-    if not findings:
-        return ["--action", "approve"]
-    if not all(is_plain_doc_finding(f) for f in findings):
+    fix its findings when every one is a plain documentation finding; None
+    when the gate lists none or any finding is the user's to answer. The gate
+    never approves."""
+    if not findings or not all(is_plain_doc_finding(f) for f in findings):
         return None
     return ["--action", "fix", "--findings", ",".join(str(f["id"]) for f in findings)]
 
@@ -1302,13 +1308,16 @@ class DriveEnd(typing.NamedTuple):
     out), the stopping records, what went wrong (None when the run ended or
     was handed over), the outcome of a run left going (`left`: `running` once
     the budget is spent, `awaiting` when it is parked for the user, None when
-    the run ended), and whether the user approved a finding of it."""
+    the run ended), whether the user's approval at its `test` step is on
+    record, and, when the board's record of its decisions could not be read
+    to tell, why (`unread`)."""
 
     answer: dict
     stopped: list
     error: str | None
     left: str | None = None
     approved: bool = False
+    unread: str | None = None
 
 
 def step_rounds(no_mistakes_path, project_dir, run_id, step):
@@ -1342,13 +1351,53 @@ def fix_changed_nothing(rounds):
     return str(summary).strip().lower() == _FIX_CHANGED_NOTHING
 
 
-def left_findings(rounds):
-    """(PURE) Whether a completed step's newest round still holds a finding
-    that asked for an answer: the step was approved past it. The gate itself
-    approves only a gate with no finding, so the approval was the user's."""
-    newest = rounds[-1] if rounds else {}
-    return any(isinstance(f, dict) and f.get("action") != _ACTION_NO_OP
-               for f in newest.get("findings") or [])
+def _gate_run_id(gate):
+    """(PURE) The no-mistakes run a posted gate names (`gate.run.id`), or
+    None."""
+    run = gate.get("run") if isinstance(gate, dict) else None
+    return run.get("id") if isinstance(run, dict) else None
+
+
+def _gate_event_of_run(ops, project_key, run_id):
+    """The id of a gate event the board holds for the no-mistakes run
+    `run_id`, as `(id, None)`; `(None, None)` when it holds none, and
+    `(None, why)` when the read fails. The events list is read newest first,
+    its `limit` doubled until the run's gate is found or the list is whole,
+    so a gate far behind a busy project's newest events is still found."""
+    limit, seen = _EVENTS_PAGE, -1
+    while True:
+        query = urllib.parse.urlencode({"project": project_key, "limit": limit})
+        resp = ops.get(f"/api/v2/events?{query}") or {}
+        if not resp.get("ok"):
+            return None, str(resp.get("error") or "the board did not answer")
+        events = [e for e in resp.get("events") or [] if isinstance(e, dict)]
+        for event in events:
+            if event.get("kind") == "gate" and run_id in (event.get("runId"),
+                                                          _gate_run_id(event.get("gate"))):
+                return event.get("id"), None
+        if len(events) < limit or len(events) <= seen:
+            return None, None
+        limit, seen = limit * 2, len(events)
+
+
+def approved_at_test_on_board(ops, project_dir, run_id):
+    """Whether the board records the user's approval at the `test` step of
+    the no-mistakes run `run_id`: an `approve` gate decision at that step for
+    that run, read off the detail of one of the run's gate events, which
+    carries every decision recorded for the run. Answers `(approved, why)`,
+    `why` saying what could not be read, else None."""
+    if not run_id:
+        return False, None
+    event_id, why = _gate_event_of_run(ops, ops.project_key(project_dir), run_id)
+    if event_id is None:
+        return False, why
+    resp = ops.get(f"/api/v2/events/{urllib.parse.quote(str(event_id), safe='')}") or {}
+    event = resp.get("event") if resp.get("ok") else None
+    if not isinstance(event, dict):
+        return False, str(resp.get("error") or "the board did not answer")
+    return any(isinstance(d, dict) and d.get("action") == "approve"
+               and d.get("step") == _TEST_STEP and d.get("runId") == run_id
+               for d in event.get("decisions") or []), None
 
 
 def drive_streamed(no_mistakes_path, project_dir, base, intent, recorded, *,
@@ -1380,9 +1429,12 @@ class GateDrive:
     for it that nobody answered still stops the release; whatever `recorded`
     raises is raised before the run is reattached or answered.
 
-    The gate answers a parked gate itself only when it has no finding
-    (approve) or only plain documentation findings (fix), and never repeats a
-    fix that changed nothing. Any other gate is left parked for the user.
+    The gate answers a parked gate itself only when it lists only plain
+    documentation findings (fix), and never repeats a fix that changed
+    nothing. It never approves: any other gate, one listing no finding
+    included, is left parked for the user. A run that ends
+    `passed-with-override` counts as approved only on the user's approval at
+    its `test` step: given in this drive, or recorded on the board.
 
     The budget (`release_gate_wait_ms`) bounds the total wait and is kept in
     whole milliseconds: every call on the run that ends at a gate or an
@@ -1520,7 +1572,8 @@ class GateDrive:
         settled = asked.decision["findings"] if action == "answer" else shown
         self.stopped = [s for s in self.stopped
                         if s["id"] not in settled or s.get("step") != gate.get("step")]
-        self.approved = self.approved or (action == "approve" and bool(shown))
+        self.approved = self.approved or (action == "approve"
+                                          and gate.get("step") == _TEST_STEP)
         return None
 
     def _own_answer(self, answer):
@@ -1544,21 +1597,11 @@ class GateDrive:
         outcome = answer.get("outcome")
         if error is None and outcome is None:
             error = f"no-mistakes gave neither a gate nor an outcome: {said}"
-        approved = self.approved
+        approved, unread = self.approved, None
         if error is None and outcome == RELEASE_GATE_OVERRIDDEN and not approved:
-            approved = self._approved_before(answer)
-        return DriveEnd(answer, self.stopped, error, None, approved)
-
-    def _approved_before(self, answer):
-        """Whether the ended run's own rounds show a step approved past its
-        findings, as an earlier `--respond approve` leaves them. Rounds that
-        cannot be read show nothing."""
-        run_id = _core.axi_run_id(answer)
-        steps = answer["run"].get("steps") or [] if run_id else []
-        return any(left_findings(step_rounds(self.nm, self.project_dir, run_id,
-                                             s.get("step")))
-                   for s in steps
-                   if isinstance(s, dict) and s.get("status") == "completed")
+            approved, unread = approved_at_test_on_board(
+                self.stream.ops, self.project_dir, _core.axi_run_id(answer))
+        return DriveEnd(answer, self.stopped, error, None, approved, unread)
 
 
 def bring_fixes_home(no_mistakes_path, project_dir, since):
@@ -1885,7 +1928,8 @@ def gate_fields(end, home_error, fixes, label):
     """The envelope fields of the gate's run (`end`, a `DriveEnd`): its id,
     outcome and steps, its fixes and its stopping findings; and, unless
     nothing stopped and the run passed, an `error` and a `help`. An overridden
-    run passes when the user approved a finding of it. A run left `running`
+    run passes only on the user's approval at its `test` step on record; a
+    record that could not be read refuses it, and says so. A run left `running`
     answers that outcome, and its help is to run the gate again; one left
     `awaiting` lists the parked gate's findings and the commands that answer
     them."""
@@ -1914,16 +1958,25 @@ def gate_fields(end, home_error, fixes, label):
               or (outcome == RELEASE_GATE_OVERRIDDEN and end.approved))
     if error is None and not stopped and passed:
         return fields
-    if error is not None:
-        fields["error"] = error
-    elif stopped:
-        fields["error"] = ("the gate stopped on findings nobody has answered: "
-                           + ", ".join(f"{s['id']} ({s['step']})" for s in stopped))
-    else:
-        fields["error"] = (f"no-mistakes did not pass the release: outcome "
-                           f"{outcome or 'none'}")
+    fields["error"] = error if error is not None else _ended_refusal(end, outcome)
     fields["help"] = _gate_stop_help(label)
     return fields
+
+
+def _ended_refusal(end, outcome):
+    """(PURE) Why the gate refuses a run that ended without an error: the
+    findings nobody answered, an override without the user's approval at its
+    `test` step on record (saying so when the record could not be read), or
+    the outcome no-mistakes gave."""
+    if end.stopped:
+        return ("the gate stopped on findings nobody has answered: "
+                + ", ".join(f"{s['id']} ({s['step']})" for s in end.stopped))
+    if outcome == RELEASE_GATE_OVERRIDDEN:
+        return (f"no-mistakes ended the run {outcome}, and the user's approval at its "
+                f"{_TEST_STEP} step is not on record, so the gate refuses the override"
+                + (f": the board's record of the run's decisions could not be read "
+                   f"({end.unread})" if end.unread else ""))
+    return f"no-mistakes did not pass the release: outcome {outcome or 'none'}"
 
 
 def gate_stopped_at(record):
