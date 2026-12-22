@@ -24,6 +24,11 @@ The scoring does not change: a CR earns its points when it merges, and only then
 
 ## Scope
 
+- **A time zone setting** (the user, 2026-12-22): `time_zone` in the `[server]` table of the board's `crucible.toml`, an IANA
+  name such as `Asia/Kolkata`, for every project on that board. Unset, the board reads UTC, as it does today.
+  - Every date and time the board prints is in that zone. A calendar date, such as a release's target, never shifts.
+  - Times are stored, answered by the API and computed in UTC. The zone decides only where a day or a week begins, and what
+    is printed. Below, *local* means this zone.
 - **One release clock** (DN §5), read by velocity and burndown alike: from the release's first activated cycle to its ship,
   else now, in local calendar days. A CR moved in from another release counts its cycles from when it joined.
 - **The velocity answer** adds the project's week, last week's days, the last six weeks' totals, the points in progress and the
@@ -52,18 +57,22 @@ The scoring does not change: a CR earns its points when it merges, and only then
   as scope steps.
 - **AC7:** the forecast samples the project's last 14 days. A release with no merge of its own is dated, and a project with no
   pointed merge in those days answers `insufficient_history`.
-- **AC8:** on this board's own records, read through the real server: 1.0.0 reads 88 points in 7 days, 57 committed; 1.1.0
+- **AC8:** on this board's own records, read through the real server with `time_zone` set to `Asia/Kolkata`: 1.0.0 reads 88 points in 7 days, 57 committed; 1.1.0
   starts at 60 committed on 2026-12-21; the weeks from 2026-11-16 read 67, 111, 121, 10, 86.
-- **AC9:** the RUNBOOK and the help, where they describe these numbers, say what they now mean.
+- **AC9:** with `time_zone` set, every date and time on the board's
+  pages prints in that zone, the burndown's axis included, whatever the browser's own zone; the API's answers and the stored
+  times do not change. Unset, the pages read as today. A name that is no time zone is reported as the board's other bad
+  settings are.
+- **AC10:** the RUNBOOK and the help, where they describe these numbers, say what they now mean, and the RUNBOOK describes `time_zone`.
 
 ## Non-goals
 
 - Changing how CRs are scored, or giving points to part-finished CRs.
-- A setting for the week's first day, the time zone or the 14 days.
+- A setting for the week's first day or the 14 days, or a time zone per project.
+- The coverage trend's days, whose stored rollups are keyed by UTC day, and the dates the clients print.
 - The indices (CR-CRU-328).
 - Chores: the board has none yet, and CR-CRU-334 keeps them out of these numbers.
 
 ## Notes
 
-- The time zone is the server process's own, so a test sets it with `TZ`.
 - AC8 reads a fixture copied from this board's records, never the board's own database.

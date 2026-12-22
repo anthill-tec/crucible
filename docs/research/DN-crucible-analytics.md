@@ -91,8 +91,9 @@ CR-CRU-337 builds it.
 3. **Pace:** the release's points merged from start to end, over the local days from start to end, both counted.
 4. **Pace needed:** the points left, over the days left, today and the target day both counted. It is absent with no target,
    once the target day has passed, and once nothing is left.
-5. **Days and weeks** are those of the board machine's time zone. A week runs Monday to Sunday. A declared target is a
-   calendar date.
+5. **Days and weeks** are those of the board's time zone: `time_zone` in the `[server]` table of its `crucible.toml`, UTC
+   when unset (the user, 2026-12-22). Times are stored and computed in UTC; the zone decides only where a day or a week
+   begins, and what the board prints. A week runs Monday to Sunday. A declared target is a calendar date.
 6. **This week:** the points of every CR of the project merged since Monday, whatever its release. The weeks view shows the
    same total for each of the last six weeks.
 7. **In progress:** the points of the CRs with an open plan and at least one cycle activated, with their cycles done of
@@ -181,7 +182,7 @@ cycle-linked) and orchestrator gate runs bound to a cycle — resolving former o
 
 ## 5 Velocity (the project's week, and the release's pace)
 
-Amended 2026-12-22. All days are local days: those of the board machine's time zone.
+Amended 2026-12-22. All days are local days: those of the board's `time_zone` setting.
 
 - **This week:** the story points of every CR of the project whose plan closed with a merge since Monday, whatever its
   release. This is the card's main number. The payload also carries last week's days and the last six weeks' totals.
