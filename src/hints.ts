@@ -490,7 +490,7 @@ export const authHints = {
 };
 
 /**
- * An agent's session: its start, spend and end reports, and the read. Each
+ * An agent's session: its start, state, spend and end reports, and the read. Each
  * refusal names the call that fixes it, and each answer the read that shows it.
  */
 export const sessionHints = {
@@ -504,10 +504,20 @@ export const sessionHints = {
     "POST /api/v2/sessions/spend {projectKey, session | agentId, spend:{tokens?:{input?, output?, cacheRead?, cacheCreation?, thinking?}, contextTokens?, costUsd?}}",
     "every figure is a running total so far, 0 or more; token counts are whole numbers; a figure left out keeps its last value",
   ],
+  /** A state report with a missing or ill-typed field. */
+  stateFields: [
+    "POST /api/v2/sessions/state {projectKey, session | agentId, state, message?}",
+    "state is one of working | blocked | done; message is a short non-empty text; done is a state, not an end",
+  ],
+  /** A state report on a session that has ended. */
+  stateAfterEnd: (sessionId: string): string[] => [
+    `session ${sessionId} has ended, and an end is final; a state is reported on an open session`,
+    `GET /api/v2/projects/<key>/sessions/${sessionId} — the end it holds`,
+  ],
   /** An end with a missing or ill-typed field. */
   endFields: [
     "POST /api/v2/sessions/end {projectKey, session | agentId, endState, endedAt?, verdict?, acsMet?, spend?}",
-    "endState is one of done | abandoned | unknown; endedAt is epoch milliseconds; acsMet is a whole number",
+    "endState is one of done | abandoned | unknown; endedAt is epoch milliseconds, no earlier than the session's start; acsMet is a whole number",
   ],
   /** A report that names neither a session nor an agent. */
   noTarget: [

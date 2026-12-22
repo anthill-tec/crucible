@@ -28,7 +28,7 @@ import {
   sessionHints,
   waveHints,
 } from "./hints.ts";
-import { parseSessionEnd, parseSessionStart, parseSpend } from "./agent-sessions.ts";
+import { parseSessionEnd, parseSessionStart, parseSessionState, parseSpend } from "./agent-sessions.ts";
 import type { SessionFilter } from "./agent-sessions.ts";
 import {
   compareContainers,
@@ -956,6 +956,34 @@ async function handleSessionSpend(store: Store, req: Request): Promise<Response>
   return json({ ok: true, changed, session: target.sessionId, help: sessionHints.afterReport(target.sessionId) });
 }
 
+/**
+ * POST /api/v2/sessions/state: the session's latest state (working, blocked or
+ * done) and its message. Done is a state, not an end; an ended session takes
+ * no state.
+ */
+async function handleSessionState(store: Store, req: Request): Promise<Response> {
+  const body = await readBody(req);
+  if (body === null) return fail(400, "malformed JSON body");
+  const pk = requireProject(store, body.projectKey);
+  if ("fail" in pk) return pk.fail;
+  const report = parseSessionState(body as Record<string, unknown>);
+  if (!report.ok) return fail(400, report.error, { help: sessionHints.stateFields });
+  const target = resolveReportedSession(store, pk.key, body);
+  if ("fail" in target) return target.fail;
+  const outcome = store.reportAgentSessionState(pk.key, target.sessionId, report.value);
+  if (outcome.ended) {
+    return fail(409, `session ${target.sessionId} has ended; an ended session takes no state`, {
+      help: sessionHints.stateAfterEnd(target.sessionId),
+    });
+  }
+  return json({
+    ok: true,
+    changed: outcome.changed,
+    session: target.sessionId,
+    help: sessionHints.afterReport(target.sessionId),
+  });
+}
+
 /** POST /api/v2/sessions/end: the session's end, final once stored. */
 async function handleSessionEnd(store: Store, req: Request): Promise<Response> {
   const body = await readBody(req);
@@ -966,6 +994,12 @@ async function handleSessionEnd(store: Store, req: Request): Promise<Response> {
   if (!end.ok) return fail(400, end.error, { help: sessionHints.endFields });
   const target = resolveReportedSession(store, pk.key, body);
   if ("fail" in target) return target.fail;
+  const startedAt = store.getAgentSession(pk.key, target.sessionId)!.startedAt;
+  if (end.value.endedAt !== undefined && end.value.endedAt < startedAt) {
+    return fail(400, `endedAt ${end.value.endedAt} is before the session's start, ${startedAt}`, {
+      help: sessionHints.endFields,
+    });
+  }
   const { outcome, changed } = store.endAgentSession(pk.key, target.sessionId, end.value);
   if (outcome.kind === "differs") {
     return fail(
@@ -6854,6 +6888,9 @@ export function handleV2(
   }
   if (req.method === "POST" && pathname === "/api/v2/sessions/spend") {
     return handleSessionSpend(store, req);
+  }
+  if (req.method === "POST" && pathname === "/api/v2/sessions/state") {
+    return handleSessionState(store, req);
   }
   if (req.method === "POST" && pathname === "/api/v2/sessions/end") {
     return handleSessionEnd(store, req);

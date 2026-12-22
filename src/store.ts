@@ -24,16 +24,33 @@ import {
 } from "./run-stream.ts";
 import type { HeldStream, StreamBatch, StreamBatchOutcome } from "./run-stream.ts";
 import {
+  addSessionStateColumns,
   createAgentSessionsTable,
+  createSessionTelemetryTable,
   deleteProjectSessions,
   insertSession,
   listSessions,
   openSessionIdOf,
+  recordTelemetry,
+  seeOpenSessions,
+  seeSession,
   sessionById,
+  sessionHolder,
+  SESSION_STATE_COLUMNS,
   writeEnd,
   writeSpend,
+  writeState,
 } from "./agent-sessions.ts";
-import type { AgentSession, EndOutcome, SessionEnd, SessionFilter, SessionSpend, SessionStart } from "./agent-sessions.ts";
+import type {
+  AgentSession,
+  EndOutcome,
+  SessionEnd,
+  SessionFilter,
+  SessionSpend,
+  SessionStart,
+  SessionStateReport,
+  StatusReading,
+} from "./agent-sessions.ts";
 import { DEFAULT_LIVENESS } from "./types.ts";
 import type {
   Agent,
@@ -3464,6 +3481,35 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
       return tableExists(db, "agent_sessions");
     },
   },
+  {
+    description:
+      "agent_sessions + session_telemetry: a session holds its latest state and its last sign of life (nullable columns, additive ALTERs only where missing), and its state and spend reports are kept as telemetry (a CREATE). An open session's last sign of life starts at the later of its start and its agent's last sight; an ended one's at its start",
+    apply(db) {
+      // A store with no session table gains it later, in its CURRENT shape.
+      if (tableExists(db, "agent_sessions")) {
+        addSessionStateColumns(db, columnsOf(db, "agent_sessions"));
+        if (!tableExists(db, "agents")) {
+          db.exec(`UPDATE agent_sessions SET last_seen = started_at WHERE last_seen IS NULL`);
+        } else {
+          db.exec(
+            `UPDATE agent_sessions SET last_seen = MAX(started_at, COALESCE((
+               SELECT a.last_seen FROM agents a
+                WHERE a.project_key = agent_sessions.project_key AND a.agent_id = agent_sessions.agent_id
+                  AND agent_sessions.end_state IS NULL), started_at))
+              WHERE last_seen IS NULL`,
+          );
+        }
+      }
+      createSessionTelemetryTable(db);
+    },
+    satisfiedBy(db) {
+      return (
+        tableExists(db, "session_telemetry") &&
+        (!tableExists(db, "agent_sessions") ||
+          SESSION_STATE_COLUMNS.every(({ column }) => columnsOf(db, "agent_sessions").has(column)))
+      );
+    },
+  },
 ];
 
 /** The tables a binding to a finished cycle is read across. */
@@ -4206,8 +4252,10 @@ export class Store {
     // An open run's test list: a table no older store had, so the base pass
     // alone writes it, in its current shape.
     createRunTestListTable(this.db);
-    // The agents' sessions, by the same base pass as the migration step's.
+    // The agents' sessions and their telemetry, by the same base pass as the
+    // migration steps'.
     createAgentSessionsTable(this.db);
+    createSessionTelemetryTable(this.db);
   }
 
   /**
@@ -4535,7 +4583,8 @@ export class Store {
   startAgentSession(projectKey: string, start: SessionStart): string {
     const startedAt = start.startedAt ?? Date.now();
     const id = this.db.transaction(() => {
-      const sessionId = insertSession(this.db, projectKey, { ...start, startedAt });
+      const sessionId = insertSession(this.db, projectKey, { ...start, startedAt }, this.statusReading(projectKey));
+      if (start.spend !== undefined) this.keepSpendTelemetry(projectKey, sessionId, start.spend);
       this.touchAgent(projectKey, start.agentId, {
         role: start.role,
         ...(start.cycleId !== undefined ? { boundCycleId: start.cycleId } : {}),
@@ -4551,9 +4600,9 @@ export class Store {
     return id;
   }
 
-  /** One session of the project by its id, or null. */
+  /** One session of the project by its id, with its telemetry, or null. */
   getAgentSession(projectKey: string, sessionId: string): AgentSession | null {
-    return sessionById(this.db, projectKey, sessionId);
+    return sessionById(this.db, projectKey, sessionId, this.statusReading(projectKey));
   }
 
   /** The id of the agent's open session in the project, or null. */
@@ -4563,19 +4612,73 @@ export class Store {
 
   /** The project's sessions under `filter`, newest start first. */
   listAgentSessions(projectKey: string, filter: SessionFilter = {}): AgentSession[] {
-    return listSessions(this.db, projectKey, filter);
+    return listSessions(this.db, projectKey, filter, this.statusReading(projectKey));
   }
 
   /**
-   * A spend report on a session of the project: the latest totals win. It is
-   * its agent's sign of life while the agent's live row stands. Answers
-   * whether any figure moved.
+   * A spend report on a session of the project: the latest totals win, and a
+   * report that moves them is kept as telemetry. It is the session's sign of
+   * life, and its agent's while the agent's live row stands. Answers whether
+   * any figure moved.
    */
   reportAgentSessionSpend(projectKey: string, sessionId: string, spend: SessionSpend): boolean {
-    const changed = writeSpend(this.db, projectKey, sessionId, spend);
+    const changed = this.db.transaction(() => {
+      const moved = writeSpend(this.db, projectKey, sessionId, spend);
+      if (moved) this.keepSpendTelemetry(projectKey, sessionId, spend);
+      return moved;
+    })();
     this.signOfLife(projectKey, sessionId);
     if (changed) this.emit("events", projectKey);
     return changed;
+  }
+
+  /**
+   * A state report on an open session of the project: its latest state, kept
+   * as telemetry when it moved, and shown on the live agent as its message. A
+   * repeat is still a sign of life. An ended session takes none: `ended`.
+   */
+  reportAgentSessionState(
+    projectKey: string,
+    sessionId: string,
+    report: SessionStateReport,
+  ): { ended: true } | { ended: false; changed: boolean } {
+    const holder = sessionHolder(this.db, projectKey, sessionId);
+    if (holder === null) throw new Error(`session ${sessionId} is not held by project ${projectKey}`);
+    if (holder.ended) return { ended: true };
+    const at = Date.now();
+    const changed = this.db.transaction(() => {
+      const moved = writeState(this.db, projectKey, sessionId, report, at);
+      if (moved) {
+        recordTelemetry(
+          this.db,
+          projectKey,
+          sessionId,
+          { kind: "state", ...report, at },
+          resolveLimit("telemetry_retention"),
+        );
+      }
+      return moved;
+    })();
+    const message = report.message === undefined ? report.state : `${report.state}: ${report.message}`;
+    this.signOfLife(projectKey, sessionId, message);
+    if (changed) this.emit("events", projectKey);
+    return { ended: false, changed };
+  }
+
+  /** A spend report kept as telemetry, as reported, under the project's telemetry cap. */
+  private keepSpendTelemetry(projectKey: string, sessionId: string, spend: SessionSpend): void {
+    recordTelemetry(
+      this.db,
+      projectKey,
+      sessionId,
+      { kind: "spend", spend, at: Date.now() },
+      resolveLimit("telemetry_retention"),
+    );
+  }
+
+  /** What the project's sessions' status is read against now. */
+  private statusReading(projectKey: string): StatusReading {
+    return { now: Date.now(), tombstoneAfterMs: this.livenessConfig(projectKey).tombstoneAfterMs };
   }
 
   /**
@@ -4598,6 +4701,7 @@ export class Store {
       );
       if (outcome.kind === "differs") return { outcome, changed: false };
       const spent = end.spend !== undefined && writeSpend(this.db, projectKey, sessionId, end.spend);
+      if (spent) this.keepSpendTelemetry(projectKey, sessionId, end.spend!);
       return { outcome, changed: outcome.kind === "ended" || spent };
     })();
     if (result.outcome.kind !== "differs") this.signOfLife(projectKey, sessionId);
@@ -4605,11 +4709,18 @@ export class Store {
     return result;
   }
 
-  /** A session's report refreshes its agent's live row, when that row still stands. */
-  private signOfLife(projectKey: string, sessionId: string): void {
-    const session = sessionById(this.db, projectKey, sessionId);
-    if (session !== null && this.hasAgent(projectKey, session.agentId)) {
-      this.touchAgent(projectKey, session.agentId);
+  /**
+   * A session's report is its sign of life: it refreshes its agent's live row,
+   * and with it the agent's open sessions, when that row still stands; else
+   * the session alone.
+   */
+  private signOfLife(projectKey: string, sessionId: string, message?: string): void {
+    const holder = sessionHolder(this.db, projectKey, sessionId);
+    if (holder === null) return;
+    if (this.hasAgent(projectKey, holder.agentId)) {
+      this.touchAgent(projectKey, holder.agentId, message !== undefined ? { message } : undefined);
+    } else {
+      seeSession(this.db, projectKey, sessionId, Date.now());
     }
   }
 
@@ -4646,6 +4757,8 @@ export class Store {
 
   touchAgent(projectKey: string, agentId: string, opts?: TouchAgentOpts): Agent {
     const now = Date.now();
+    // Every touch is the agent's sign of life, and so its open sessions' too.
+    seeOpenSessions(this.db, projectKey, agentId, now);
     const existing = this.db
       .query<AgentRow, [string, string]>(
         `SELECT * FROM agents WHERE project_key = ? AND agent_id = ?`,

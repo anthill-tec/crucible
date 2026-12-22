@@ -9,6 +9,12 @@
 //   so a later report that leaves a category out keeps its last value.
 // - A session is a record: retention never reaches this table; only the
 //   project's deletion removes its rows.
+// - `session_telemetry`: each state and spend report, kept with its time.
+//   Telemetry, not a record: past the project's `telemetry_retention` its
+//   oldest reports go, while the session keeps its latest state and totals.
+// - A session's status is read, never stored: `ended` once an end is stored,
+//   else `abandoned` once its last sign of life is the project's tombstone
+//   time old, else `open`. An orchestrator's session is never abandoned.
 import type { Database } from "bun:sqlite";
 import { AGENT_ROLES } from "./types.ts";
 import type { AgentRole } from "./types.ts";
@@ -24,6 +30,35 @@ export type SessionBilling = (typeof SESSION_BILLING)[number];
 /** How a session ended, as reported. */
 export const SESSION_END_STATES = ["done", "abandoned", "unknown"] as const;
 export type SessionEndState = (typeof SESSION_END_STATES)[number];
+
+/** The states a session reports as it works; `done` is a state, not an end. */
+export const SESSION_STATES = ["working", "blocked", "done"] as const;
+export type SessionState = (typeof SESSION_STATES)[number];
+
+/** How a session reads now. */
+export type SessionStatus = "open" | "abandoned" | "ended";
+
+/** A state report, validated. */
+export interface SessionStateReport {
+  state: SessionState;
+  message?: string;
+}
+
+/** The latest state a session reported, and when it came. */
+export interface LatestState extends SessionStateReport {
+  at: number;
+}
+
+/** One state or spend report, as reported, with when it came. */
+export type TelemetryEntry =
+  | { kind: "state"; state: SessionState; message?: string; at: number }
+  | { kind: "spend"; spend: SessionSpend; at: number };
+
+/** What a session's status is read against: the clock, and its project's tombstone time. */
+export interface StatusReading {
+  now: number;
+  tombstoneAfterMs: number;
+}
 
 /** Token counts by category, as a harness reports them. */
 export interface SessionTokens {
@@ -74,6 +109,12 @@ export interface AgentSession {
   acsMet?: number;
   spend?: SessionSpend;
   attribution: SessionAttribution;
+  latestState?: LatestState;
+  status: SessionStatus;
+  /** When its last sign of life came: its own reports, or its agent's activity. */
+  lastSeen: number;
+  /** Its state and spend reports, newest first; on the read of one session only. */
+  telemetry?: TelemetryEntry[];
 }
 
 /** A start's facts, validated; the attribution is resolved by the route. */
@@ -112,6 +153,59 @@ export interface SessionFilter {
 /** A parse that either holds its value or names the field it refused. */
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
+/**
+ * The columns a session's state and last sign of life are held in: in the
+ * table's current shape, and added where a store's table lacks them.
+ * `last_seen` is written on every insert, so only an upgraded row starts NULL.
+ */
+export const SESSION_STATE_COLUMNS = [
+  { column: "latest_state", definition: "latest_state TEXT", ddl: "ALTER TABLE agent_sessions ADD COLUMN latest_state TEXT" },
+  {
+    column: "latest_message",
+    definition: "latest_message TEXT",
+    ddl: "ALTER TABLE agent_sessions ADD COLUMN latest_message TEXT",
+  },
+  {
+    column: "latest_state_at",
+    definition: "latest_state_at INTEGER",
+    ddl: "ALTER TABLE agent_sessions ADD COLUMN latest_state_at INTEGER",
+  },
+  { column: "last_seen", definition: "last_seen INTEGER", ddl: "ALTER TABLE agent_sessions ADD COLUMN last_seen INTEGER" },
+] as const;
+
+/** Add the state columns a store's session table lacks; existing rows read NULL. */
+export function addSessionStateColumns(db: Database, present: ReadonlySet<string>): void {
+  for (const { column, ddl } of SESSION_STATE_COLUMNS) {
+    if (!present.has(column)) db.exec(ddl);
+  }
+}
+
+/**
+ * The telemetry table in its current shape (the migration step and the base
+ * pass alike). A report's spend is held as reported, as JSON; its id orders
+ * the reports, oldest first, for the read and for the cap.
+ */
+export function createSessionTelemetryTable(db: Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS session_telemetry (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_key TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      state TEXT,
+      message TEXT,
+      spend_json TEXT,
+      at INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_session_telemetry_project
+      ON session_telemetry (project_key, id);
+
+    CREATE INDEX IF NOT EXISTS idx_session_telemetry_session
+      ON session_telemetry (session_id, id);
+  `);
+}
+
 /** Create the session table in its current shape (the migration step and the base pass alike). */
 export function createAgentSessionsTable(db: Database): void {
   db.exec(`
@@ -144,7 +238,9 @@ export function createAgentSessionsTable(db: Database): void {
       tokens_cache_creation INTEGER,
       tokens_thinking INTEGER,
       context_tokens INTEGER,
-      cost_usd REAL
+      cost_usd REAL,
+      -- The latest state reported, and the last sign of life.
+      ${SESSION_STATE_COLUMNS.map(({ definition }) => definition).join(",\n      ")}
     );
 
     CREATE INDEX IF NOT EXISTS idx_agent_sessions_project_started
@@ -342,6 +438,21 @@ export function parseSessionEnd(body: Record<string, unknown>): Parsed<SessionEn
   return { ok: true, value: end };
 }
 
+/** A state report's body, checked before anything is stored. */
+export function parseSessionState(body: Record<string, unknown>): Parsed<SessionStateReport> {
+  if (!oneOf(body.state, SESSION_STATES)) {
+    return {
+      ok: false,
+      error: `state is required and must be one of ${SESSION_STATES.join(" | ")} (got ${got(body.state)})`,
+    };
+  }
+  const report: SessionStateReport = { state: body.state };
+  const message = optionalText(body, "message");
+  if (!message.ok) return message;
+  if (message.value !== undefined) report.message = message.value;
+  return { ok: true, value: report };
+}
+
 // ── SQL ─────────────────────────────────────────────────────────────────
 
 interface SessionRow {
@@ -371,6 +482,18 @@ interface SessionRow {
   tokens_thinking: number | null;
   context_tokens: number | null;
   cost_usd: number | null;
+  latest_state: string | null;
+  latest_message: string | null;
+  latest_state_at: number | null;
+  last_seen: number | null;
+}
+
+interface TelemetryRow {
+  kind: string;
+  state: string | null;
+  message: string | null;
+  spend_json: string | null;
+  at: number;
 }
 
 /** The spend columns a report may write, each with how its value is read from a spend. */
@@ -393,7 +516,32 @@ function attributionOf(row: SessionRow): SessionAttribution {
   return { scope: "project" };
 }
 
-function sessionOf(row: SessionRow): AgentSession {
+/** When the session's last sign of life came; a row upgraded with none reads its start. */
+function lastSeenOf(row: SessionRow): number {
+  return row.last_seen ?? row.started_at;
+}
+
+/** An orchestrator's session, by its role or its actor kind, is never abandoned for silence. */
+function isOrchestrators(row: SessionRow): boolean {
+  return row.role === "ORCHESTRATOR" || row.actor === "orchestrator";
+}
+
+function statusOf(row: SessionRow, reading: StatusReading): SessionStatus {
+  if (row.end_state !== null) return "ended";
+  if (isOrchestrators(row)) return "open";
+  return reading.now - lastSeenOf(row) >= reading.tombstoneAfterMs ? "abandoned" : "open";
+}
+
+function latestStateOf(row: SessionRow): LatestState | null {
+  if (row.latest_state === null || row.latest_state_at === null) return null;
+  return {
+    state: row.latest_state as SessionState,
+    ...present("message", row.latest_message),
+    at: row.latest_state_at,
+  };
+}
+
+function sessionOf(row: SessionRow, reading: StatusReading): AgentSession {
   const tokens: SessionTokens = {};
   for (const { name, column } of TOKEN_CATEGORIES) {
     const value = row[column];
@@ -423,7 +571,28 @@ function sessionOf(row: SessionRow): AgentSession {
     ...present("acsMet", row.acs_met),
     ...(Object.keys(spend).length > 0 ? { spend } : {}),
     attribution: attributionOf(row),
+    ...present("latestState", latestStateOf(row)),
+    status: statusOf(row, reading),
+    lastSeen: lastSeenOf(row),
   };
+}
+
+function telemetryEntryOf(row: TelemetryRow): TelemetryEntry {
+  if (row.kind === "spend") {
+    return { kind: "spend", spend: JSON.parse(row.spend_json ?? "{}") as SessionSpend, at: row.at };
+  }
+  return { kind: "state", state: row.state as SessionState, ...present("message", row.message), at: row.at };
+}
+
+/** The session's state and spend reports still kept, newest first. */
+function telemetryOf(db: Database, projectKey: string, sessionId: string): TelemetryEntry[] {
+  return db
+    .query<TelemetryRow, [string, string]>(
+      `SELECT kind, state, message, spend_json, at FROM session_telemetry
+        WHERE project_key = ? AND session_id = ? ORDER BY id DESC`,
+    )
+    .all(projectKey, sessionId)
+    .map(telemetryEntryOf);
 }
 
 function rowById(db: Database, projectKey: string, sessionId: string): SessionRow | null {
@@ -432,10 +601,26 @@ function rowById(db: Database, projectKey: string, sessionId: string): SessionRo
     .get(projectKey, sessionId);
 }
 
-/** One session of the project by its id, or null. */
-export function sessionById(db: Database, projectKey: string, sessionId: string): AgentSession | null {
+/** One session of the project by its id, with its telemetry, or null. */
+export function sessionById(
+  db: Database,
+  projectKey: string,
+  sessionId: string,
+  reading: StatusReading,
+): AgentSession | null {
   const row = rowById(db, projectKey, sessionId);
-  return row === null ? null : sessionOf(row);
+  if (row === null) return null;
+  return { ...sessionOf(row, reading), telemetry: telemetryOf(db, projectKey, sessionId) };
+}
+
+/** The agent the project's session `sessionId` is for, and whether it has ended; null when the project holds no such session. */
+export function sessionHolder(
+  db: Database,
+  projectKey: string,
+  sessionId: string,
+): { agentId: string; ended: boolean; startedAt: number } | null {
+  const row = rowById(db, projectKey, sessionId);
+  return row === null ? null : { agentId: row.agent_id, ended: row.end_state !== null, startedAt: row.started_at };
 }
 
 /** The id of the agent's open session in the project (the newest, should there be more), or null. */
@@ -451,7 +636,12 @@ export function openSessionIdOf(db: Database, projectKey: string, agentId: strin
 }
 
 /** The project's sessions under `filter`, newest start first. */
-export function listSessions(db: Database, projectKey: string, filter: SessionFilter): AgentSession[] {
+export function listSessions(
+  db: Database,
+  projectKey: string,
+  filter: SessionFilter,
+  reading: StatusReading,
+): AgentSession[] {
   // A filter not given binds NULL, which its own term reads as "any".
   const cycleId = filter.cycleId ?? null;
   const cr = filter.cr ?? null;
@@ -466,28 +656,52 @@ export function listSessions(db: Database, projectKey: string, filter: SessionFi
         ORDER BY started_at DESC, rowid DESC`,
     )
     .all(projectKey, cycleId, cycleId, cr, cr, agentId, agentId)
-    .map(sessionOf);
+    .map((row) => sessionOf(row, reading));
+}
+
+/** End the agent's open sessions as each reads at `reading.now`, before a new start at `startedAt`. */
+function endEarlierOpen(
+  db: Database,
+  projectKey: string,
+  agentId: string,
+  startedAt: number,
+  reading: StatusReading,
+): void {
+  const earlier = db
+    .query<SessionRow, [string, string]>(
+      `SELECT * FROM agent_sessions WHERE project_key = ? AND agent_id = ? AND end_state IS NULL`,
+    )
+    .all(projectKey, agentId);
+  for (const row of earlier) {
+    const abandoned = statusOf(row, reading) === "abandoned";
+    db.query(`UPDATE agent_sessions SET end_state = ?, ended_at = ? WHERE project_key = ? AND id = ?`).run(
+      abandoned ? "abandoned" : "unknown",
+      abandoned ? lastSeenOf(row) : startedAt,
+      projectKey,
+      row.id,
+    );
+  }
 }
 
 /**
- * Store a new session; an earlier session the agent still holds open is ended
- * as `unknown` at the new one's start. `cr` is the attribution's CR: the
- * cycle's plan's when a cycle is given. Answers the new session's id.
+ * Store a new session. An earlier session the agent still holds open ends as
+ * it reads at `reading.now`: as `abandoned` at its last sign of life when it
+ * reads so, else as `unknown` at the new one's start. `cr` is the
+ * attribution's CR: the cycle's plan's when a cycle is given. Answers the new
+ * session's id.
  */
 export function insertSession(
   db: Database,
   projectKey: string,
   start: SessionStart & { startedAt: number },
+  reading: StatusReading,
 ): string {
-  db.query(
-    `UPDATE agent_sessions SET end_state = 'unknown', ended_at = ?
-      WHERE project_key = ? AND agent_id = ? AND end_state IS NULL`,
-  ).run(start.startedAt, projectKey, start.agentId);
+  endEarlierOpen(db, projectKey, start.agentId, start.startedAt, reading);
   const id = `ses-${crypto.randomUUID()}`;
   db.query(
     `INSERT INTO agent_sessions (id, project_key, agent_id, role, actor, harness, provider, model, effort,
-       billing, cap_cost_usd, cap_tokens, started_at, cycle_id, cr)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       billing, cap_cost_usd, cap_tokens, started_at, cycle_id, cr, last_seen)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     projectKey,
@@ -504,6 +718,7 @@ export function insertSession(
     start.startedAt,
     start.cycleId ?? null,
     start.cr ?? null,
+    start.startedAt,
   );
   if (start.spend !== undefined) writeSpend(db, projectKey, id, start.spend);
   return id;
@@ -581,7 +796,76 @@ export function writeEnd(
   return { kind: "ended" };
 }
 
-/** Remove every session of the project: its deletion, and nothing else, does. */
+/**
+ * Write a state report onto the session as its latest state, at `at`. Answers
+ * whether the state or its message moved: a repeat changes nothing, and keeps
+ * the time the state first came.
+ */
+export function writeState(
+  db: Database,
+  projectKey: string,
+  sessionId: string,
+  report: SessionStateReport,
+  at: number,
+): boolean {
+  const row = rowById(db, projectKey, sessionId);
+  if (row === null) return false;
+  if (row.latest_state === report.state && row.latest_message === (report.message ?? null)) return false;
+  db.query(
+    `UPDATE agent_sessions SET latest_state = ?, latest_message = ?, latest_state_at = ?
+      WHERE project_key = ? AND id = ?`,
+  ).run(report.state, report.message ?? null, at, projectKey, sessionId);
+  return true;
+}
+
+/**
+ * Keep one state or spend report as the session's telemetry, then evict the
+ * project's oldest reports past `cap`. Only this table is reached: no event,
+ * run or session row is counted or removed.
+ */
+export function recordTelemetry(
+  db: Database,
+  projectKey: string,
+  sessionId: string,
+  entry: TelemetryEntry,
+  cap: number,
+): void {
+  db.query(
+    `INSERT INTO session_telemetry (project_key, session_id, kind, state, message, spend_json, at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    projectKey,
+    sessionId,
+    entry.kind,
+    entry.kind === "state" ? entry.state : null,
+    entry.kind === "state" ? (entry.message ?? null) : null,
+    entry.kind === "spend" ? JSON.stringify(entry.spend) : null,
+    entry.at,
+  );
+  // The newest `cap` stay: every report at or below the one just past them goes.
+  db.query(
+    `DELETE FROM session_telemetry WHERE project_key = ? AND id <= (
+       SELECT id FROM session_telemetry WHERE project_key = ? ORDER BY id DESC LIMIT 1 OFFSET ?)`,
+  ).run(projectKey, projectKey, cap);
+}
+
+/**
+ * The agent's sign of life reaches its open sessions: one indexed update,
+ * run wherever the agent's own row is touched.
+ */
+export function seeOpenSessions(db: Database, projectKey: string, agentId: string, at: number): void {
+  db.query(
+    `UPDATE agent_sessions SET last_seen = ? WHERE project_key = ? AND agent_id = ? AND end_state IS NULL`,
+  ).run(at, projectKey, agentId);
+}
+
+/** A session's own report is its sign of life, its agent's row standing or not. */
+export function seeSession(db: Database, projectKey: string, sessionId: string, at: number): void {
+  db.query(`UPDATE agent_sessions SET last_seen = ? WHERE project_key = ? AND id = ?`).run(at, projectKey, sessionId);
+}
+
+/** Remove every session of the project and its telemetry: its deletion, and nothing else, does. */
 export function deleteProjectSessions(db: Database, projectKey: string): void {
+  db.query(`DELETE FROM session_telemetry WHERE project_key = ?`).run(projectKey);
   db.query(`DELETE FROM agent_sessions WHERE project_key = ?`).run(projectKey);
 }

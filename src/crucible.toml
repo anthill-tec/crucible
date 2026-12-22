@@ -18,12 +18,12 @@
 # `value = …` line to a limit's table THERE; a value set here would be
 # overwritten on upgrade.
 #
-# ── Why only the SERVER's five limits are here ────────────────────────────
+# ── Why only the SERVER's six limits are here ────────────────────────────
 #
 # A limit is owned by the process that ENFORCES it, and the server and the
 # clients are not necessarily on the same machine — they are separate
 # packages, installable on different hosts at independently resolved versions.
-# So this distribution documents the five limits this distribution enforces
+# So this distribution documents the six limits this distribution enforces
 # and nothing else. The three CLIENT limits (`truncate_field_chars`,
 # `error_detail_chars`, `roadmap_list_rows`) ship in the `crucible-axi`
 # distribution and are read from a PROJECT directory; a table for one of them
@@ -33,9 +33,10 @@
 # Every `recommended` below is the value this server ran at before the limits
 # became configuration, so an install with no operator file behaves EXACTLY as
 # it did before — the whole safety argument for a configuration change of this
-# reach. The ONE exception is `raw_output_chars`: it had no earlier value, the
+# reach. The exceptions are `raw_output_chars`: it had no earlier value, the
 # server stored a run's captured output WHOLE, so a server with no operator
-# file now caps that output at its recommendation where it stored all of it.
+# file now caps that output at its recommendation where it stored all of it;
+# and `telemetry_retention`, which bounds a table no earlier server had.
 # `min`/`max` are a SUPPORTABILITY judgement, so each states its
 # reasoning: a bound nobody can justify is the same defect as a default nobody
 # chose.
@@ -157,3 +158,14 @@ recommended = 2000000
 min = 10000
 # Fifty million characters for one run is where disk, not usefulness, binds.
 max = 50000000
+
+[limits.telemetry_retention]
+description = "Session state and spend reports kept per project, across all its sessions; past it the oldest go. The sessions themselves, with their latest state and spend totals, are records and are never evicted, and these reports never count against `retention`. Raise it to keep a longer history of how sessions progressed; lower it to save store space."
+# No earlier value: the table is new. A busy project runs some thirty
+# sessions a day, each reporting a few dozen states and spends — about a
+# thousand reports a day — so fifty thousand holds some weeks of its history.
+recommended = 50000
+# A hundred reports still hold the whole history of a few sessions.
+min = 100
+# Ten million rows for one project is where disk, not usefulness, binds.
+max = 10000000
