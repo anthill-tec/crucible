@@ -59,6 +59,59 @@ because whole-week samples give the Monte Carlo only a few distinct outcomes.
 | Forecast samples the window's days; refuses until the history spans one window | **Forecast samples every day since the release started** (idle days are zeros); **dated as soon as one pointed CR of the release has merged** | user, 2026-10-07 |
 | The window is per project, set in the projects manager | **No window setting**: the release's start bounds the history | user, 2026-10-07 |
 
+## Proposed 2026-12-22 (not approved yet): accurate clocks, and the project's week first
+
+**Status: PROPOSED.** §5 to §10 below state what is built today. They change only once the user approves this section and
+storyboard frames **F40 to F43**.
+
+**What the user saw.** On the second day of a working week the Velocity card read `0 pts / day`. It was right by the rules:
+1.1.0 had merged nothing yet. The rules were the problem. Recomputed from the dev board's plans and queue on 2026-12-22:
+
+| What is wrong | Measured |
+| --- | --- |
+| A release's clock starts when its first CR is filed, not when work starts | 1.1.0 counted from Sat 12-19, two days before its first cycle, while 1.0.1 was still being finished |
+| The clock never stops at the ship | 1.0.0 reads 6.3 pts / day and keeps falling; from its first cycle to its ship it was 12.6 |
+| The committed total is the first CR filed; the rest of the plan reads as added scope | 1.1.0 starts at 8 of 60, 1.0.0 at 2 of 88 |
+| Days are UTC | 67 of the board's merges, made between 00:00 and 05:30 local time, count for the day before |
+| Weeks count from the release's first day | no bar means "this week" |
+
+**Ruled by the user, 2026-12-22:**
+
+- The Velocity card's main number is the **project's points this week**, with the release's pace beneath it.
+- A part-finished CR earns nothing. Points count at the merge; progress is shown apart.
+- The scoring does not change. Only the computation does, to be as accurate as possible.
+
+**Proposed rules:**
+
+1. **Release start:** the earliest `activatedAt` among the cycles of the release's CRs. With none, the release has not
+   started, and it has no pace.
+2. **Release end:** its ship, else now. Nothing after the ship moves its pace or its burndown.
+3. **Pace:** the release's points merged from start to end, over the local days from start to end, both counted.
+4. **Pace needed:** the points left, over the days left, today and the target day both counted. It is absent with no target,
+   once the target day has passed, and once nothing is left.
+5. **Days and weeks** are those of the board machine's time zone. A week runs Monday to Sunday. A declared target is a
+   calendar date.
+6. **This week:** the points of every CR of the project merged since Monday, whatever its release. The weeks view shows the
+   same total for each of the last six weeks.
+7. **In progress:** the points of the CRs with an open plan and at least one cycle activated, with their cycles done of
+   cycles planned. Never added to a total.
+8. **Committed points:** the points of the release's live CRs at its start. Only later declarations are scope steps, so a
+   declaration made before the start draws none.
+
+Chores stay out of every number (DN-crucible-chores).
+
+**Open, for the user:** which days the forecast samples (§7). Today it samples the release's own, by the ruling of
+2026-10-07. Tested on each of the 85 days of 0.3.0 to 1.0.0, against the pace the release really held from then on:
+
+| Pace taken from | Average miss | In a release's first 5 days |
+| --- | --- | --- |
+| the release, from its first filing (built) | 10.9 pts / day | 12.5 |
+| the release, from its first cycle | 7.4 | 8.7 |
+| **the project's last 14 days (proposed)** | 6.5 | 4.9 |
+| the project's last 28 days | 6.7 | 5.4 |
+
+This compares paces, not the forecast's own dates. Every option misses by a wide margin, so the forecast stays a range.
+
 ## 1 Why
 
 Model-B execution already stamps every unit of work: runs carry timestamps and durations, cycles carry
