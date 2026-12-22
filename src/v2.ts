@@ -28,7 +28,13 @@ import {
   sessionHints,
   waveHints,
 } from "./hints.ts";
-import { parseSessionEnd, parseSessionSpend, parseSessionStart, parseSessionState } from "./agent-sessions.ts";
+import {
+  parseSessionEnd,
+  parseSessionSpend,
+  parseSessionStart,
+  parseSessionState,
+  SESSION_TELEMETRY_READ,
+} from "./agent-sessions.ts";
 import type { SessionFilter } from "./agent-sessions.ts";
 import {
   compareContainers,
@@ -1054,6 +1060,38 @@ function handleSessionGet(store: Store, key: string, sessionId: string, req: Req
     return fail(404, `unknown session: ${sessionId}`, { help: sessionHints.unknownSession(sessionId) });
   }
   return reply(req, url, { ok: true, session });
+}
+
+/** The most reports one page of a session's telemetry gives. */
+const TELEMETRY_PAGE_MAX = 1_000;
+
+/**
+ * GET /api/v2/projects/<key>/sessions/<id>/telemetry?before=&limit=: one page
+ * of the session's state and spend reports, newest first: those older than
+ * the cursor `before` (the newest when it is not given), at most `limit`.
+ * Answers `totalCount`, every report the session holds now, and `next`, the
+ * cursor of the page after, absent on the last page.
+ */
+function handleSessionTelemetry(store: Store, key: string, sessionId: string, req: Request, url: URL): Response {
+  const missing = requireHeldProject(store, key);
+  if (missing !== null) return missing;
+  if (store.agentSessionHolder(key, sessionId) === null) {
+    return fail(404, `unknown session: ${sessionId}`, { help: sessionHints.unknownSession(sessionId) });
+  }
+  const rawBefore = url.searchParams.get("before");
+  if (rawBefore !== null && !/^\d+$/.test(rawBefore)) {
+    return fail(400, `before must be a cursor a page answered as next (got ${JSON.stringify(rawBefore)})`, {
+      help: sessionHints.telemetryPage(sessionId),
+    });
+  }
+  const rawLimit = Number(url.searchParams.get("limit") ?? "");
+  const limit =
+    Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, TELEMETRY_PAGE_MAX) : SESSION_TELEMETRY_READ;
+  const page = store.agentSessionTelemetry(key, sessionId, {
+    before: rawBefore === null ? null : Number(rawBefore),
+    limit,
+  });
+  return reply(req, url, { ok: true, ...page });
 }
 
 async function handleAgentUnregister(store: Store, req: Request): Promise<Response> {
@@ -6889,6 +6927,9 @@ export function handleV2(
       if (segments.length === 2) return handleSessionsList(store, segments[0]!, req, url);
       if (segments.length === 3) {
         return handleSessionGet(store, segments[0]!, decodeURIComponent(segments[2]!), req, url);
+      }
+      if (segments.length === 4 && segments[3] === "telemetry") {
+        return handleSessionTelemetry(store, segments[0]!, decodeURIComponent(segments[2]!), req, url);
       }
     }
   }

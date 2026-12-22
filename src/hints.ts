@@ -546,6 +546,11 @@ export const sessionHints = {
   crMismatch: (cycleId: number, cr: string): string[] => [
     `cycle ${cycleId} belongs to ${cr}: name that CR, or leave cr out and the cycle's CR is taken`,
   ],
+  /** A page of a session's telemetry read from a cursor no page answered. */
+  telemetryPage: (sessionId: string): string[] => [
+    `GET /api/v2/projects/<key>/sessions/${sessionId} — its newest reports, and telemetryNext, the cursor of the older ones`,
+    `GET /api/v2/projects/<key>/sessions/${sessionId}/telemetry?before=<next>&limit=<n> — the page after, and its own next`,
+  ],
   /** After a report is stored: where the session is read back. */
   afterReport: (sessionId: string): string[] => [
     `GET /api/v2/projects/<key>/sessions/${sessionId} — the session as it stands`,

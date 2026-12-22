@@ -37,6 +37,7 @@ import {
   sessionById,
   sessionHolder,
   SESSION_STATE_COLUMNS,
+  telemetryPage,
   writeEnd,
   writeSpend,
   writeState,
@@ -50,6 +51,7 @@ import type {
   SessionStart,
   SessionStateReport,
   StatusReading,
+  TelemetryPage,
 } from "./agent-sessions.ts";
 import { DEFAULT_LIVENESS } from "./types.ts";
 import type {
@@ -4599,6 +4601,18 @@ export class Store {
   /** One session of the project by its id, with its telemetry, or null. */
   getAgentSession(projectKey: string, sessionId: string): AgentSession | null {
     return sessionById(this.db, projectKey, sessionId, this.statusReading(projectKey));
+  }
+
+  /**
+   * One page of a session's state and spend reports: those older than the
+   * cursor `before` (the newest when null), at most `limit`, newest first.
+   */
+  agentSessionTelemetry(
+    projectKey: string,
+    sessionId: string,
+    page: { before: number | null; limit: number },
+  ): TelemetryPage {
+    return telemetryPage(this.db, projectKey, sessionId, page);
   }
 
   /** The agent a session of the project is for, whether it has ended, and its start; null when the project holds no such session. */

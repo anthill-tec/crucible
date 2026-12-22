@@ -113,8 +113,12 @@ export interface AgentSession {
   status: SessionStatus;
   /** When its last sign of life came: its own reports, or its agent's activity. */
   lastSeen: number;
-  /** Its state and spend reports, newest first; on the read of one session only. */
+  /** Its newest state and spend reports, newest first; on the read of one session only. */
   telemetry?: TelemetryEntry[];
+  /** How many reports it holds in all; on the read of one session only. */
+  telemetryCount?: number;
+  /** The cursor its older reports are read in pages from; present only while older ones remain. */
+  telemetryNext?: string;
 }
 
 /** A start's facts, validated; the attribution is resolved by the route. */
@@ -567,6 +571,7 @@ interface SessionRow {
 }
 
 interface TelemetryRow {
+  id: number;
   kind: string;
   state: string | null;
   message: string | null;
@@ -662,15 +667,54 @@ function telemetryEntryOf(row: TelemetryRow): TelemetryEntry {
   return { kind: "state", state: row.state as SessionState, ...present("message", row.message), at: row.at };
 }
 
-/** The session's state and spend reports still kept, newest first. */
-function telemetryOf(db: Database, projectKey: string, sessionId: string): TelemetryEntry[] {
-  return db
-    .query<TelemetryRow, [string, string]>(
-      `SELECT kind, state, message, spend_json, at FROM session_telemetry
-        WHERE project_key = ? AND session_id = ? ORDER BY id DESC`,
+/** How many of its newest reports one session's read gives; the older ones are read in pages. */
+export const SESSION_TELEMETRY_READ = 100;
+
+/** One page of a session's state and spend reports, and how many it holds in all. */
+export interface TelemetryPage {
+  telemetry: TelemetryEntry[];
+  totalCount: number;
+  /** The cursor the next, older page is read from; absent on the last page. */
+  next?: string;
+}
+
+/**
+ * The session's reports still kept, older than the cursor `before` (the
+ * newest when it is null), at most `limit`, newest first. A cursor is a
+ * report's place in the table, so reports arriving between pages are never
+ * met again, and none is skipped.
+ */
+export function telemetryPage(
+  db: Database,
+  projectKey: string,
+  sessionId: string,
+  page: { before: number | null; limit: number },
+): TelemetryPage {
+  const columns = `SELECT id, kind, state, message, spend_json, at FROM session_telemetry`;
+  // One row past the page says whether an older page follows.
+  const rows =
+    page.before === null
+      ? db
+          .query<TelemetryRow, [string, string, number]>(
+            `${columns} WHERE project_key = ? AND session_id = ? ORDER BY id DESC LIMIT ?`,
+          )
+          .all(projectKey, sessionId, page.limit + 1)
+      : db
+          .query<TelemetryRow, [string, string, number, number]>(
+            `${columns} WHERE project_key = ? AND session_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
+          )
+          .all(projectKey, sessionId, page.before, page.limit + 1);
+  const kept = rows.slice(0, page.limit);
+  const totalCount = db
+    .query<{ n: number }, [string, string]>(
+      `SELECT COUNT(*) AS n FROM session_telemetry WHERE project_key = ? AND session_id = ?`,
     )
-    .all(projectKey, sessionId)
-    .map(telemetryEntryOf);
+    .get(projectKey, sessionId)!.n;
+  return {
+    telemetry: kept.map(telemetryEntryOf),
+    totalCount,
+    ...(rows.length > page.limit ? { next: String(kept[kept.length - 1]!.id) } : {}),
+  };
 }
 
 function rowById(db: Database, projectKey: string, sessionId: string): SessionRow | null {
@@ -688,7 +732,13 @@ export function sessionById(
 ): AgentSession | null {
   const row = rowById(db, projectKey, sessionId);
   if (row === null) return null;
-  return { ...sessionOf(row, reading), telemetry: telemetryOf(db, projectKey, sessionId) };
+  const newest = telemetryPage(db, projectKey, sessionId, { before: null, limit: SESSION_TELEMETRY_READ });
+  return {
+    ...sessionOf(row, reading),
+    telemetry: newest.telemetry,
+    telemetryCount: newest.totalCount,
+    ...(newest.next !== undefined ? { telemetryNext: newest.next } : {}),
+  };
 }
 
 /** The agent the project's session `sessionId` is for, and whether it has ended; null when the project holds no such session. */
