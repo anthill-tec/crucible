@@ -204,9 +204,9 @@ export interface RefusalExpectation {
   mustContain: string[];
 }
 
-/** A forecast that refuses with `insufficient_history` — CR-CRU-161 §S2's
- * confidence gate (amended 2026-10-07): no pointed CR of the release has
- * merged yet. A BINARY gate, not the old "N of 3 weeks" sample-count one. */
+/** A forecast that refuses with `insufficient_history` — the confidence gate
+ * (DN §7, amended 2026-12-22): no pointed CR of the project merged in its last
+ * 14 days. A BINARY gate, not the old "N of 3 weeks" sample-count one. */
 export async function mockRefusedInsufficientHistory(
   page: Page,
   projectKey: string,
@@ -219,14 +219,14 @@ export async function mockRefusedInsufficientHistory(
   };
   const forecast: ForecastFixture = {
     remainingPoints: 10,
-    sampleDays: 0,
+    sampleDays: 14,
     status: "insufficient_history",
   };
   await routeAnalytics(page, projectKey, burndown, forecast);
-  // Specific to THIS refusal: the spec's own wording for the gate (§S2 —
-  // "saying no pointed CR of the release has merged yet"), never a generic
-  // "no forecast" string a no-op stub could print for either refusal kind.
-  return { mustContain: ["no pointed CR of the release has merged yet"] };
+  // Specific to THIS refusal: what the gate rests on (DN §7) — no pointed CR
+  // of the project merged in the days it samples — never a generic "no
+  // forecast" string a no-op stub could print for either refusal kind.
+  return { mustContain: ["pointed CR of the project", "14 days"] };
 }
 
 /** A forecast that refuses with `unpointed` — naming the unpointed CRs. */
@@ -390,4 +390,63 @@ export async function mockManyStepsDatedForecast(
     },
     steps: points,
   };
+}
+
+/** A release read from its first cycle (DN §6, amended 2026-12-22;
+ *  storyboard F42): 60 points planned when work began, 8 merged a day and a
+ *  half ago, 5 more planned in half a day ago, and with a target its ideal
+ *  line from the 60 at the start to 0 on the target date. `not-started` is a
+ *  release with no activated cycle: its 60 planned points, no steps and no
+ *  ideal line, with the target still declared. */
+export type FirstCycleVariant = "under-way" | "no-target" | "not-started";
+
+export interface FirstCycleExpectation {
+  committed: number;
+  startTs: number;
+  mergeTs: number;
+  addedTs: number;
+  /** The target instant (ms); null with no target declared. */
+  targetTs: number | null;
+}
+
+export async function mockReleaseFromItsFirstCycle(
+  page: Page,
+  projectKey: string,
+  variant: FirstCycleVariant,
+): Promise<FirstCycleExpectation> {
+  const now = Date.now();
+  const startTs = now - 2 * DAY_MS;
+  const mergeTs = now - 1.5 * DAY_MS;
+  const addedTs = now - 0.5 * DAY_MS;
+  const target = variant === "no-target" ? undefined : Math.floor((now + 5 * DAY_MS) / 1000);
+  const targetTs = target === undefined ? null : target * 1000;
+  const burndown: BurndownFixture & { totalPoints: number } =
+    variant === "not-started"
+      ? { committedPoints: 60, totalPoints: 60, target, points: [], unpointed: [] }
+      : {
+          committedPoints: 60,
+          totalPoints: 65,
+          target,
+          ...(targetTs === null
+            ? {}
+            : {
+                ideal: [
+                  { ts: startTs, remaining: 60 },
+                  { ts: targetTs, remaining: 0 },
+                ],
+              }),
+          points: [
+            { ts: startTs, remaining: 60, event: "start", cr: "CR-FIX-301", delta: 0 },
+            { ts: mergeTs, remaining: 52, event: "merged", cr: "CR-FIX-332", delta: -8 },
+            { ts: addedTs, remaining: 57, event: "planned", cr: "CR-FIX-340", delta: 5 },
+          ],
+          unpointed: [],
+        };
+  const forecast: ForecastFixture = {
+    remainingPoints: variant === "not-started" ? 60 : 57,
+    sampleDays: 14,
+    status: "insufficient_history",
+  };
+  await routeAnalytics(page, projectKey, burndown, forecast);
+  return { committed: 60, startTs, mergeTs, addedTs, targetTs };
 }

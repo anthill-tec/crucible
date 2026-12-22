@@ -119,13 +119,14 @@ const FORECAST_BODY = {
   status: "ok",
 };
 
-/** §S2's own confidence gate (amended 2026-10-07): refuses until one pointed
- * CR of the release has merged — a BINARY gate, not a "N of 3 weeks" count. */
+/** The confidence gate (DN §7, amended 2026-12-22): refuses while no pointed
+ * CR of the project merged in its last 14 days — a BINARY gate, not a "N of 3
+ * weeks" count. */
 const FORECAST_REFUSED = {
   ok: true,
   release: RELEASE,
   remainingPoints: 5,
-  sampleDays: 0,
+  sampleDays: 14,
   status: "insufficient_history",
 };
 
@@ -260,7 +261,7 @@ describe("CR-CRU-161 §S3/AC1 — velocity and the forecast follow the release s
     expect(forecastText).toContain("12"); // FORECAST_BODY.sampleDays
   });
 
-  test("the forecast card's refusal names the real gate (no pointed CR of the release has merged yet), not a weekly sample count", async () => {
+  test("the forecast card's refusal names the real gate (no pointed CR of the project merged in its days), not a weekly sample count", async () => {
     await mountApp({ forecast: FORECAST_REFUSED });
     const band = document.querySelector<HTMLElement>('[data-testid="roadmap-progress"]');
     expect(band).not.toBeNull();
@@ -271,7 +272,8 @@ describe("CR-CRU-161 §S3/AC1 — velocity and the forecast follow the release s
     const forecastCard = pane!.querySelector('[data-testid="analytics-forecast"]');
     expect(forecastCard).not.toBeNull();
     const forecastText = text(forecastCard).toLowerCase();
-    expect(forecastText).toContain("no pointed cr of the release has merged yet");
+    expect(forecastText).toContain("no pointed cr of the project");
+    expect(forecastText).not.toContain("of the release");
     expect(forecastText).not.toContain("week");
   });
 });
