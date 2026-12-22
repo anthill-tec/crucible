@@ -4577,8 +4577,9 @@ export class Store {
   /**
    * Start a session and upsert its agent's live row as a registration does:
    * its role, and its cycle when the session has one; a session with no cycle
-   * leaves the row bound to none. An earlier session the agent holds open is
-   * ended as `unknown`. The route has validated every fact and the binding.
+   * binds the row to none, and leaves in place a cycle the agent registered
+   * with. An earlier session the agent holds open is ended as `unknown`. The
+   * route has validated every fact and the binding.
    */
   startAgentSession(projectKey: string, start: SessionStart): string {
     const startedAt = start.startedAt ?? Date.now();
@@ -4589,11 +4590,6 @@ export class Store {
         role: start.role,
         ...(start.cycleId !== undefined ? { boundCycleId: start.cycleId } : {}),
       });
-      if (start.cycleId === undefined) {
-        this.db
-          .query(`UPDATE agents SET bound_cycle_id = NULL WHERE project_key = ? AND agent_id = ?`)
-          .run(projectKey, start.agentId);
-      }
       return sessionId;
     })();
     this.emit("events", projectKey);
