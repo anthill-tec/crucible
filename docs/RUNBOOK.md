@@ -1014,18 +1014,22 @@ the CR's latest VERIFY session reported when it ended (`session-end --acs-met
 
 **Late spec edits.** `cr-close --late-spec-edits <n>` records, on the plan it
 closes, how many commits changed the CR's spec after its branch was cut, the
-close-out's own edit left out. The orchestrator counts them with git, once the
-close-out's edit to the spec is committed:
+close-out's own edit left out. The orchestrator counts them with git where
+`cr-close` runs: on `develop`, after the feature branch's merge commit, the
+commit `cr-close --commit` is given. The close-out's edit to the spec is the
+branch's last commit to it, made before the merge:
 
 ```bash
 spec=docs/changes/CR-42-faster-feedback.md
-base=$(git merge-base develop HEAD)
-closeout=$(git log -1 --format=%H -- "$spec")
+merge=<the merge commit cr-close is given>
+base=$(git merge-base "$merge^1" "$merge^2")
+closeout=$(git log -1 --format=%H "$base..$merge^2" -- "$spec")
 git rev-list --count "$base..$closeout^" -- "$spec"
 ```
 
-`closeout` is the spec's last commit, the close-out's own edit, and the range
-ends just before it. The count is a whole number of 0 or more; anything else is
+`base` is where the branch was cut: the merge's two parents' common ancestor.
+`closeout` is the branch's last commit to the spec, the close-out's own edit,
+and the range runs from the cut to just before it. The count is a whole number of 0 or more; anything else is
 refused with exit 2 before anything is read or closed. A refusal that offers a
 re-run of `cr-close` keeps the count in the command it offers, and the envelope
 of a close states the count it recorded.
