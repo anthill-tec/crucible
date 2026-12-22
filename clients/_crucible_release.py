@@ -960,6 +960,22 @@ def gate_answer(findings):
     return ["--action", "fix", "--findings", ",".join(str(f["id"]) for f in findings)]
 
 
+def step_findings_count(answer, step):
+    """(PURE) How many findings the run's `steps` table counts for `step`; 0
+    when its row gives no count."""
+    run = answer.get("run") if isinstance(answer.get("run"), dict) else {}
+    for row in run.get("steps") or []:
+        if isinstance(row, dict) and row.get("step") == step:
+            count = row.get("findings")
+            if isinstance(count, bool):
+                return 0
+            if isinstance(count, int):
+                return count
+            text = str(count).strip() if count is not None else ""
+            return int(text) if text.isdigit() else 0
+    return 0
+
+
 def _gate_findings(gate):
     """The parked gate's findings, as dicts."""
     return [f for f in gate.get("findings") or [] if isinstance(f, dict)]
@@ -1580,10 +1596,11 @@ class GateDrive:
         """The respond the gate itself gives a parked gate, or None when the
         gate is the user's to answer."""
         gate = answer["gate"]
-        respond = gate_answer(_gate_findings(gate))
-        if respond is None or "--findings" not in respond:
-            return respond
+        listed = _gate_findings(gate)
+        respond = gate_answer(listed)
         step = gate.get("step")
+        if respond is None or step_findings_count(answer, step) > len(listed):
+            return None
         changed_nothing = fix_changed_nothing(
             step_rounds(self.nm, self.project_dir, _core.axi_run_id(answer), step))
         if changed_nothing is None:
