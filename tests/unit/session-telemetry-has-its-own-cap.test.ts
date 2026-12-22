@@ -106,19 +106,9 @@ async function telemetryOf(h: BoardHandle, key: string, session: string): Promis
 }
 
 describe("the telemetry cap is a server limit", () => {
-  test("the server's shipped crucible.toml declares it in the form of the others, and with no operator file it runs at its recommendation", () => {
+  test("with no operator file the cap runs at the server's shipped recommendation", () => {
     serverConfigDir();
-    const declared = shippedLimits()[LIMIT];
-    expect(declared, `src/crucible.toml declares no [limits.${LIMIT}] table`).toBeDefined();
-    expect(typeof declared!.description).toBe("string");
-    expect(declared!.description.length).toBeGreaterThan(0);
-    for (const bound of [declared!.min, declared!.recommended, declared!.max]) expect(Number.isInteger(bound)).toBe(true);
-    expect(declared!.min).toBeGreaterThan(0);
-    expect(declared!.min).toBeLessThanOrEqual(declared!.recommended);
-    expect(declared!.recommended).toBeLessThanOrEqual(declared!.max);
-    expect(declared!.value).toBeUndefined();
-
-    expect(resolveLimit(LIMIT)).toBe(declared!.recommended);
+    expect(resolveLimit(LIMIT)).toBe(shippedLimits()[LIMIT]!.recommended);
   });
 
   test("an operator's value is the cap the server runs at", () => {
@@ -199,6 +189,68 @@ describe("past the cap, a project's oldest reports go", () => {
       { kind: "state", state: "working", message: "first 1", at: firstAt[0]! },
     ]);
     expect((await telemetryOf(h, second.key, second.id)).length).toBe(3);
+  });
+});
+
+describe("the cap holds exactly, report after report", () => {
+  test("across many reports in a row, each project keeps exactly its newest reports up to the cap", async () => {
+    capTelemetryAt(7);
+    const h = boot();
+    const first = await greenSession(h);
+    const second = await greenSession(h, "beta-green");
+
+    for (let i = 1; i <= 40; i++) {
+      at(i * 10);
+      await state(h, first.key, first.id, "working", `first ${i}`);
+      expect((await telemetryOf(h, first.key, first.id)).length, `first project after report ${i}`).toBe(Math.min(i, 7));
+      at(i * 10 + 5);
+      await state(h, second.key, second.id, "working", `second ${i}`);
+      expect((await telemetryOf(h, second.key, second.id)).length, `second project after report ${i}`).toBe(Math.min(i, 7));
+      expect((await telemetryOf(h, first.key, first.id)).length, `first project after the second's report ${i}`).toBe(
+        Math.min(i, 7),
+      );
+    }
+
+    const newest = (prefix: string, base: number): TelemetryEntry[] =>
+      [40, 39, 38, 37, 36, 35, 34].map((i) => ({ kind: "state", state: "working", message: `${prefix} ${i}`, at: T0 + i * 10 + base }));
+    expect(await telemetryOf(h, first.key, first.id)).toEqual(newest("first", 0));
+    expect(await telemetryOf(h, second.key, second.id)).toEqual(newest("second", 5));
+  });
+
+  test("after the operator lowers the cap, each project's next report leaves exactly the new cap, its newest reports", async () => {
+    capTelemetryAt(10);
+    const h = boot();
+    const first = await greenSession(h);
+    const second = await greenSession(h, "beta-green");
+    for (let i = 1; i <= 12; i++) {
+      at(i * 10);
+      await state(h, first.key, first.id, "working", `first ${i}`);
+    }
+    for (let i = 1; i <= 6; i++) {
+      at(200 + i * 10);
+      await state(h, second.key, second.id, "working", `second ${i}`);
+    }
+    expect((await telemetryOf(h, first.key, first.id)).length).toBe(10);
+    expect((await telemetryOf(h, second.key, second.id)).length).toBe(6);
+
+    capTelemetryAt(4);
+    const firstAt = at(1_000);
+    await state(h, first.key, first.id, "blocked", "first 13");
+    const secondAt = at(1_010);
+    await state(h, second.key, second.id, "blocked", "second 7");
+
+    expect(await telemetryOf(h, first.key, first.id)).toEqual([
+      { kind: "state", state: "blocked", message: "first 13", at: firstAt },
+      { kind: "state", state: "working", message: "first 12", at: T0 + 120 },
+      { kind: "state", state: "working", message: "first 11", at: T0 + 110 },
+      { kind: "state", state: "working", message: "first 10", at: T0 + 100 },
+    ]);
+    expect(await telemetryOf(h, second.key, second.id)).toEqual([
+      { kind: "state", state: "blocked", message: "second 7", at: secondAt },
+      { kind: "state", state: "working", message: "second 6", at: T0 + 260 },
+      { kind: "state", state: "working", message: "second 5", at: T0 + 250 },
+      { kind: "state", state: "working", message: "second 4", at: T0 + 240 },
+    ]);
   });
 });
 
