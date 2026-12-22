@@ -1,8 +1,10 @@
 // A CR declares on `cr-plan` the goal it serves (`goal`, opaque text), the CRs
 // it corrects (`corrects`, a set of CR names) and its acceptance-criteria count
 // (`acs`, a whole number). Each declaration is kept like story points: not
-// given, it stays; given null (or an empty `corrects`), it is withdrawn; every
-// change is one row of the declaration journal, with its author and its time.
+// given, it stays; given null, it is withdrawn, and an empty `corrects` (no
+// names, or only blank ones) is refused rather than taken for a withdrawal;
+// every change is one row of the declaration journal, with its author and its
+// time.
 //
 // The routes are driven in process (`POST …/queue/plan`, `GET …/queue`); no
 // route reads the journal, so it is read through `store.listQueueDeclarations`.
@@ -156,7 +158,7 @@ describe("cr-plan declares a CR's goal, the CRs it corrects and its AC count", (
     expect(asSet((await queueEntry(board, key, "CR-DCL-DUP")).corrects)).toEqual(["CR-DCL-X", "CR-DCL-Y"]);
   });
 
-  test("a null goal, an empty corrects and a null acs withdraw the declaration, which then reads as never declared", async () => {
+  test("a null goal, a null corrects and a null acs withdraw the declaration, which then reads as never declared", async () => {
     const board = bootBoard();
     const key = await seedProject(board, "declare-withdraw");
     await planCr(board, key, "CR-DCL-Z");
@@ -172,7 +174,7 @@ describe("cr-plan declares a CR's goal, the CRs it corrects and its AC count", (
     expect(entry.corrects).toEqual(["CR-DCL-Z"]);
     expect(entry.acs).toBe(5);
 
-    const noCorrects = await planCr(board, key, "CR-DCL-WD", { corrects: [] });
+    const noCorrects = await planCr(board, key, "CR-DCL-WD", { corrects: null });
     expect(noCorrects.body.converged).toBe(false);
     entry = await queueEntry(board, key, "CR-DCL-WD");
     expect("corrects" in entry).toBe(false);
@@ -186,17 +188,21 @@ describe("cr-plan declares a CR's goal, the CRs it corrects and its AC count", (
     expect("corrects" in entry).toBe(false);
   });
 
-  test("a null corrects withdraws the declared set as an empty one does", async () => {
+  test("an empty corrects, or one of only blank names, is refused with a 400 naming it on a CR that declared some, and the declared set stays", async () => {
     const board = bootBoard();
-    const key = await seedProject(board, "declare-withdraw-null");
+    const key = await seedProject(board, "declare-empty-corrects");
     await planCr(board, key, "CR-DCL-Z");
     await planCr(board, key, "CR-DCL-WN", { corrects: ["CR-DCL-Z"] });
     expect((await queueEntry(board, key, "CR-DCL-WN")).corrects).toEqual(["CR-DCL-Z"]);
+    const rowsBefore = journalFor(board, key, "CR-DCL-WN");
 
-    const withdrawn = await planCr(board, key, "CR-DCL-WN", { corrects: null });
-    expect(withdrawn.status).toBe(200);
-    expect(withdrawn.body.converged).toBe(false);
-    expect("corrects" in (await queueEntry(board, key, "CR-DCL-WN"))).toBe(false);
+    for (const corrects of [[], [" "], ["  ", "\t"]]) {
+      const refused = await planCr(board, key, "CR-DCL-WN", { corrects });
+      expect({ corrects, status: refused.status, ok: refused.body.ok }).toEqual({ corrects, status: 400, ok: false });
+      expect(String(refused.body.error)).toMatch(/\bcorrects\b/);
+      expect((await queueEntry(board, key, "CR-DCL-WN")).corrects).toEqual(["CR-DCL-Z"]);
+      expect(journalFor(board, key, "CR-DCL-WN")).toEqual(rowsBefore);
+    }
   });
 
   test("withdrawing what was never declared changes nothing: the call converges and the journal gains no row", async () => {
@@ -249,6 +255,8 @@ describe("cr-plan declares a CR's goal, the CRs it corrects and its AC count", (
       { name: "an object as goal", field: "goal", fields: { goal: { id: "G-1" } } },
       { name: "a corrects that is one name, not a list", field: "corrects", fields: { corrects: "CR-DCL-OTHER" } },
       { name: "a corrects holding an empty name", field: "corrects", fields: { corrects: ["CR-DCL-OTHER", ""] } },
+      { name: "an empty corrects", field: "corrects", fields: { corrects: [] } },
+      { name: "a corrects of only blank names", field: "corrects", fields: { corrects: [" ", "\t"] } },
       { name: "a corrects holding a number", field: "corrects", fields: { corrects: [7] } },
       { name: "a corrects that is an object", field: "corrects", fields: { corrects: { cr: "CR-DCL-OTHER" } } },
       { name: "a CR correcting itself", field: "corrects", fields: { corrects: ["CR-DCL-BAD"] } },
@@ -344,7 +352,7 @@ describe("cr-plan declares a CR's goal, the CRs it corrects and its AC count", (
         },
         {
           at: "2026-10-06T09:00:00.000Z",
-          fields: { corrects: [] },
+          fields: { corrects: null },
           field: "corrects",
           from: ["CR-DCL-P", "CR-DCL-Q"],
           to: null,

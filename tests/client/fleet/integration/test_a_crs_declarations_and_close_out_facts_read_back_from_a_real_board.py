@@ -21,6 +21,10 @@ so that every client is covered:
   5. go closes the CR with its late spec edits;
   6. eda reads all of it back, and the closed plan holds the count.
 
+A second CR, already filed, is declared on by its name alone through python
+(no release, wave or title given), and go reads the declarations back with
+its release, wave, title and points as they were held.
+
 The board is `tests/client/real_board.py`'s (`bun run src/server.ts` over a
 temp store on a free port), booted once for the module; each client runs as a
 subprocess from a scratch copy of the fleet that declares that board.
@@ -51,6 +55,7 @@ OLD = "FACTS-E2E-OLD"
 GHOST = "FACTS-E2E-GHOST"
 GOAL = "G-faster-feedback"
 COMMIT = "feedc0de0325e2e"
+NAMED = "FACTS-E2E-NAMED"
 
 
 def _request(base, method, path, payload=None):
@@ -215,6 +220,33 @@ class ACrsDeclarationsAndCloseOutFactsReadBackTest(unittest.TestCase):
         self.assertEqual(len(closed), 1, f"{status} {plans!r}")
         self.assertEqual((closed[0].get("status"), closed[0].get("lateSpecEdits")),
                          ("closed", 2), f"the closed plan: {closed[0]!r}")
+
+
+    def test_a_filed_cr_is_declared_on_by_its_name_alone_and_read_back_through_another_client(self):
+        key = self.board.key
+        self._fixture("POST", f"/api/v2/projects/{key}/queue/plan", {
+            "cr": NAMED, "release": RELEASE, "wave": "2", "title": "the named cr",
+            "points": 3, "agentId": ORCHESTRATOR}, "plan of the named cr")
+
+        axi, context = self.run_verb(
+            "python", "cr-plan", "--cr", NAMED, "--goal", "G-named", "--acs", "5",
+            "--agent", ORCHESTRATOR)
+        entry = axi.get("entry") or {}
+        self.assertEqual(
+            (entry.get("goal"), entry.get("acs"), entry.get("wave"), entry.get("title")),
+            ("G-named", 5, "2", "the named cr"), context)
+
+        rows, context = self.queue_rows("go", ("goal", "acs"))
+        named = rows[NAMED]
+        self.assertEqual(
+            (named.get("goal"), named.get("acs"), named.get("wave"), named.get("title")),
+            ("G-named", 5, "2", "the named cr"), context)
+
+        status, queue = _request(self.board.base, "GET", f"/api/v2/projects/{key}/queue")
+        held = [e for e in queue.get("entries") or [] if e.get("cr") == NAMED]
+        self.assertEqual(len(held), 1, f"{status} {queue!r}")
+        self.assertEqual((held[0].get("release"), held[0].get("points")), (RELEASE, 3),
+                         f"the held entry: {held[0]!r}")
 
 
 if __name__ == "__main__":

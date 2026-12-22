@@ -3,9 +3,10 @@
 // close), join the CR's other facts wherever the CR is read: on its queue
 // entry, on each plan of every plans list, and in the history's `crFacts`.
 // A CR whose only fact is one of these two is in that map. A CR with an
-// aborted plan and a merged one reads the merged plan's edits, while each plan
-// on the lists shows its own. Neither moves points, the burndown, velocity or
-// the CR's status.
+// aborted plan and a merged one reads the merged plan's edits and count, while
+// each plan on the lists shows its own: the aborted plan's VERIFY is its own,
+// and the merged plan, which had none, has no count. Neither moves points, the
+// burndown, velocity or the CR's status.
 //
 // The routes are driven in process; plans and their cycles are set up through
 // the store, as the plans and history tests set them up.
@@ -133,7 +134,7 @@ describe("a CR's criteria met and late spec edits show where the CR is read", ()
     expect(facts["CR-CO-EDITS"]).toEqual({ lateSpecEdits: 0 });
   });
 
-  test("a CR with an aborted plan and a merged one reads the merged plan's edits, and each plan on the lists shows its own", async () => {
+  test("a CR with an aborted plan and a merged one reads the merged plan's edits and count, and each plan on the lists shows its own", async () => {
     setSystemTime(new Date(T0));
     const board = bootBoard();
     const key = await seedProject(board, "close-out-aborted");
@@ -149,8 +150,8 @@ describe("a CR's criteria met and late spec edits show where the CR is read", ()
 
     const entry = await queueEntry(board, key, "CR-CO-X");
     expect(entry.lateSpecEdits).toBe(5);
-    expect(entry.acsMet).toBe(3);
-    expect((await historyRow(board, key, RELEASE)).crFacts?.["CR-CO-X"]).toEqual({ acsMet: 3, lateSpecEdits: 5 });
+    expect("acsMet" in entry).toBe(false);
+    expect((await historyRow(board, key, RELEASE)).crFacts?.["CR-CO-X"]).toEqual({ lateSpecEdits: 5 });
 
     for (const read of plansReads(key, "CR-CO-X")) {
       const answer = await get(board, read.path);
@@ -163,10 +164,10 @@ describe("a CR's criteria met and late spec edits show where the CR is read", ()
         has: false,
       });
       expect({ read: read.name, acsMet: abortedPlan.acsMet }).toEqual({ read: read.name, acsMet: 3 });
-      expect({ read: read.name, lateSpecEdits: mergedPlan.lateSpecEdits, acsMet: mergedPlan.acsMet }).toEqual({
+      expect({ read: read.name, lateSpecEdits: mergedPlan.lateSpecEdits, hasAcsMet: "acsMet" in mergedPlan }).toEqual({
         read: read.name,
         lateSpecEdits: 5,
-        acsMet: 3,
+        hasAcsMet: false,
       });
     }
   });

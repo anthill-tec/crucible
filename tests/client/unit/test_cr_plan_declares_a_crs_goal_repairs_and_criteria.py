@@ -8,6 +8,9 @@ criteria, and withdraws any of them, through every client.
 - `--withdraw goal,corrects,acs` (any of the three) sends those as null. An
   unknown name, or a field both given and withdrawn, is refused before
   anything is sent, naming it.
+- A `--corrects` naming no CR (empty, or only blanks and commas) is refused
+  before anything is sent, naming it: `--withdraw corrects` is the way to
+  withdraw it.
 - `--acs` that is not a whole number of 0 or more is a usage refusal; what
   the board refuses (a CR correcting itself) reaches the envelope with the
   board's error and help.
@@ -149,6 +152,12 @@ class _CrPlanDeclarations(ClientDriveCase):
             with self.subTest(withdraw=value):
                 code, axi, board = self.plan(["--withdraw", value])
                 self.assertRefusedBeforeSending(code, axi, board, named)
+
+    def test_a_corrects_naming_no_cr_is_refused_before_anything_is_sent(self):
+        for value in ("", " ", ",", " , ,"):
+            with self.subTest(corrects=value):
+                code, axi, board = self.plan([f"--corrects={value}"])
+                self.assertRefusedBeforeSending(code, axi, board, "corrects")
 
     def test_a_field_both_given_and_withdrawn_is_refused_before_anything_is_sent(self):
         code, axi, board = self.plan(["--withdraw", "goal"])

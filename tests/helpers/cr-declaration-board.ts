@@ -150,6 +150,20 @@ export function planCr(
   });
 }
 
+/**
+ * `cr-plan` on a CR by its name alone: POST …/queue/plan carrying `cr`, the
+ * orchestrator and exactly `fields`, with no release, wave or title unless
+ * `fields` gives one.
+ */
+export function declareByName(
+  handle: BoardHandle,
+  key: string,
+  cr: string,
+  fields: Record<string, unknown> = {},
+): Promise<Answer> {
+  return post(handle, `/api/v2/projects/${key}/queue/plan`, { cr, agentId: ORCH, ...fields });
+}
+
 /** The queue read's entries. */
 export async function queueEntries(handle: BoardHandle, key: string): Promise<DeclaredFacts[]> {
   const read = await get(handle, `/api/v2/projects/${key}/queue`);

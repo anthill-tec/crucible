@@ -251,7 +251,7 @@ describe("declaring them moves no burndown, velocity or points total", () => {
     shipRelease(board, key, RELEASE, "bee0001", Date.parse("2026-09-12T09:00:00.000Z"));
     setSystemTime(new Date("2026-09-14T09:00:00.000Z"));
     const afterShip = await analytics(board, key);
-    const fourth = await planCr(board, key, "CR-RD-A", { acs: 6, goal: "G-a2", corrects: [] });
+    const fourth = await planCr(board, key, "CR-RD-A", { acs: 6, goal: "G-a2", corrects: null });
     expect({ status: fourth.status, error: fourth.body.error }).toEqual({ status: 200, error: undefined });
     expect(answeredEntry(fourth).goal).toBe("G-a2");
     expect(await analytics(board, key)).toEqual(afterShip);
