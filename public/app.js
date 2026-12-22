@@ -5868,22 +5868,27 @@
           },
         },
         BurndownThumb(bd, fc),
-        notStarted
-          ? span(
-              { "data-testid": "roadmap-progress-remaining", class: "app-roadmap-progress-text" },
-              b(version),
-              " · not started · ",
-              b(fmtPoints(bd.committedPoints)),
-              " pts planned",
-            )
-          : span(
-              { "data-testid": "roadmap-progress-remaining", class: "app-roadmap-progress-text" },
-              b(version),
-              " · ",
-              b(fmtPoints(burndownRemaining(bd, fc))),
-              ` of ${fmtPoints(total)} pts left`,
-            ),
-        notStarted ? null : ReleasePace(v),
+        // The release with its points left, then its pace: one row wide, two
+        // lines beside the small chart on a phone (F43).
+        span(
+          { class: "app-roadmap-progress-lines" },
+          notStarted
+            ? span(
+                { "data-testid": "roadmap-progress-remaining", class: "app-roadmap-progress-text" },
+                b(version),
+                " · not started · ",
+                b(fmtPoints(bd.committedPoints)),
+                " pts planned",
+              )
+            : span(
+                { "data-testid": "roadmap-progress-remaining", class: "app-roadmap-progress-text" },
+                b(version),
+                " · ",
+                b(fmtPoints(burndownRemaining(bd, fc))),
+                ` of ${fmtPoints(total)} pts left`,
+              ),
+          notStarted ? null : ReleasePace(v),
+        ),
         span(
           { "data-testid": "roadmap-forecast-chip", class: "app-chip app-roadmap-progress-chip" },
           dated
@@ -5902,8 +5907,8 @@
               `${fc.scheduleHealth} vs ${shortCalendarDay(bd.target * 1000)}`,
             )
           : null,
-        // The one-line phone band has no room for it: there it rides the
-        // analytics pane the band's tap opens.
+        // The phone band has no room for it: there it rides the analytics
+        // pane the band's tap opens.
         isPhoneBand() ? null : VerifiedRunsChip(),
         held.gate !== null && held.gate !== undefined
           ? span(

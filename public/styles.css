@@ -2616,6 +2616,8 @@ button.app-run-coverage:hover { color: var(--ink); }
 }
 .app-roadmap-progress:hover,
 .app-roadmap-progress:focus-visible { border-color: var(--ember); }
+/* The points left and the pace sit in the band's own row when wide. */
+.app-roadmap-progress-lines { display: contents; }
 .app-roadmap-progress-text { font: 400 10.5px/1.5 var(--mono); color: var(--ink-dim); }
 .app-roadmap-progress-text b { color: var(--ink); }
 .app-roadmap-progress-chip { font-size: 10px; }
@@ -2719,21 +2721,23 @@ button.app-run-coverage:hover { color: var(--ink); }
   .app-roadmap-progress { min-height: 44px; }
 }
 
-/* DN-crucible-responsive-model + CR §S5 — on the phone band the release band
-   COLLAPSES to one line at the touch floor: its items stay on one row and
-   what does not fit scrolls inside the band itself, never the page. */
+/* DN-crucible-responsive-model + F43 — on a phone the release band is one tap
+   target at the touch floor: beside the small chart, the release with its
+   points left on one line and the pace with the pace needed on the line
+   beneath; the chips wrap below them. Nothing scrolls sideways. */
 @media (width <= 640px) {
   .app-roadmap-progress {
-    flex-wrap: nowrap;
     min-height: 44px;
-    overflow-x: auto;
-    white-space: nowrap;
+    padding-block: 4px;
+    row-gap: 2px;
   }
-  .app-roadmap-progress > * { flex: 0 0 auto; }
-  .app-burn-thumb { width: 52px; order: -2; }
-  /* The pace and the pace it needs come straight after the small chart, so
-     they stay in view on the one line. */
-  .app-roadmap-progress-pace { order: -1; }
+  .app-roadmap-progress > * { flex: 0 0 auto; white-space: nowrap; }
+  .app-burn-thumb { width: 52px; }
+  .app-roadmap-progress-lines {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
 }
 
 /* F22 — the Workflow tab is two panes, Now above History. Now grows with its

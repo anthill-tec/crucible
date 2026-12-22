@@ -309,8 +309,9 @@ existing plan/queue ticks.
 - **Analytics pane** (testid `analytics-pane`; F14¾): the Roadmap pane swaps to the release's SCRUM
   burndown (testid `burndown-chart`) and the forecast; `← roadmap`, Esc or back restores the roadmap with
   scroll intact (CR-016 one-rule pane state). Velocity is not duplicated into the pane.
-- **Phone** (responsive DN): the band collapses to one ≥44px line, the pace and the pace needed straight after the
-  small burndown so they stay in view; velocity rides the Project band's foot
+- **Phone** (responsive DN, F43): the band is one tap target of at least 44px. Beside the small burndown, the release and
+  its points left are one line, and the pace with the pace needed the line beneath; the chips wrap below them, and nothing
+  scrolls sideways. Wide, the band reads as above. Velocity rides the Project band's foot
   strip; the verified-runs chip moves into the analytics pane's header (never both places); the pane
   fills the viewport and the chart scrolls inside its own box.
 - **Charting library — picked at CR-022 gap analysis: uPlot 1.6.32** (MIT, ~48 KB single
