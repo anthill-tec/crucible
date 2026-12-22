@@ -8097,7 +8097,7 @@
       if (day === "") return "";
       if (release.shippedAt !== undefined) {
         const shipDate = isoDay(release.shippedAt * 1000);
-        const days = Math.round((Date.parse(shipDate) - Date.parse(targetDate)) / 86_400_000);
+        const days = L.calendarDaysBetween(targetDate, shipDate);
         if (days === 0) return `target ${day}, on target`;
         return `target ${day}, ${days > 0 ? "+" : "−"}${Math.abs(days)} ${Math.abs(days) === 1 ? "day" : "days"}`;
       }
