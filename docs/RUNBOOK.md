@@ -830,8 +830,8 @@ crashed agent stays on the board after its live row is gone. A session is a
 record: retention never evicts it.
 
 **The four verbs.** Every client carries them, and each sends one report to
-the board and nothing else; the board counts each report as the agent's
-heartbeat.
+the board and nothing else; the board counts each report on an open session,
+its end included, as the agent's heartbeat.
 
 - `session-start --agent <id> --role <role>` starts a session and answers its
   id as `session`. It also brings the agent's live row up, so the rail shows
@@ -896,8 +896,9 @@ cap (`--cap-cost-usd`, `--cap-tokens`).
 **Spend after the end.** Spend may still arrive once a session has ended,
 named by `--session <id>` (`--agent` means the agent's open session). It
 changes that session's totals and nothing else: it is no sign of life for the
-agent's live row, nor for a newer session of the same agent. A state report
-on an ended session is refused (409).
+session, its agent's live row, or a newer session of the same agent, and nor
+is a repeat of the end. Once a session has ended, its last sign of life
+stands. A state report on an ended session is refused (409).
 
 **A field not given stays unknown.** A verb sends only the fields it is
 given. The board reads a field never given as absent, never as 0; a figure

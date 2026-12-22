@@ -4665,10 +4665,9 @@ export class Store {
 
   /**
    * A spend report on a session of the project: the latest totals win, and a
-   * report that moves them is kept as telemetry. It is the session's sign of
-   * life, and its agent's while the agent's live row stands and the session
-   * has not ended: spend after an end reaches that session alone. Answers
-   * whether any figure moved.
+   * report that moves them is kept as telemetry. On an open session it is a
+   * sign of life; spend after an end reaches that session's totals alone, and
+   * its last sign of life stands. Answers whether any figure moved.
    */
   reportAgentSessionSpend(projectKey: string, sessionId: string, spend: SessionSpend): boolean {
     const ended = sessionHolder(this.db, projectKey, sessionId)?.ended ?? false;
@@ -4677,7 +4676,7 @@ export class Store {
       if (moved) this.keepSpendTelemetry(projectKey, sessionId, spend);
       return moved;
     })();
-    this.signOfLife(projectKey, sessionId, { ended });
+    if (!ended) this.signOfLife(projectKey, sessionId);
     if (changed) this.emit("events", projectKey);
     return changed;
   }
@@ -4710,7 +4709,7 @@ export class Store {
       return moved;
     })();
     const message = report.message === undefined ? report.state : `${report.state}: ${report.message}`;
-    this.signOfLife(projectKey, sessionId, { ended: false, message });
+    this.signOfLife(projectKey, sessionId, message);
     if (changed) this.emit("events", projectKey);
     return { ended: false, changed };
   }
@@ -4757,28 +4756,22 @@ export class Store {
       if (spent) this.keepSpendTelemetry(projectKey, sessionId, end.spend!);
       return { outcome, changed: outcome.kind === "ended" || spent };
     })();
-    // A repeat of a stored end comes after the end: it reaches the session alone.
-    if (result.outcome.kind !== "differs") {
-      this.signOfLife(projectKey, sessionId, { ended: result.outcome.kind === "same" });
-    }
+    // A repeat of a stored end comes after the end: the session's last sign of life stands.
+    if (result.outcome.kind === "ended") this.signOfLife(projectKey, sessionId);
     if (result.changed) this.emit("events", projectKey);
     return result;
   }
 
   /**
-   * A session's report is its sign of life: it refreshes its agent's live row,
-   * and with it the agent's open sessions, when that row still stands and the
-   * session had not ended before the report; else the session alone.
+   * A report on a session that had not ended before it is its sign of life: it
+   * refreshes its agent's live row, and with it the agent's open sessions, when
+   * that row still stands; else the session alone. A report after the end is
+   * none.
    */
-  private signOfLife(
-    projectKey: string,
-    sessionId: string,
-    report: { ended: boolean; message?: string },
-  ): void {
+  private signOfLife(projectKey: string, sessionId: string, message?: string): void {
     const holder = sessionHolder(this.db, projectKey, sessionId);
     if (holder === null) return;
-    const message = report.message;
-    if (!report.ended && this.hasAgent(projectKey, holder.agentId)) {
+    if (this.hasAgent(projectKey, holder.agentId)) {
       this.touchAgent(projectKey, holder.agentId, message !== undefined ? { message } : undefined);
     } else {
       seeSession(this.db, projectKey, sessionId, Date.now());
