@@ -558,6 +558,10 @@ RELEASE_GATE_AWAITING = "awaiting"
 #: The answers `--respond` takes, as `axi respond --action` names them.
 RELEASE_GATE_RESPONDS = ("approve", "fix", "skip")
 
+#: The flags that give the user's answer, none of which `--status` takes.
+_ANSWER_FLAGS = ("--respond", "--answer", "--findings", "--ignore",
+                 "--instructions", "--text")
+
 _TOOL_VERSION_SHAPE = re.compile(r"\bv?(\d+)\.(\d+)\.(\d+)\b")
 _RELEASE_TAG_SHAPE = re.compile(r"v?\d+(\.\d+)*")
 
@@ -2015,6 +2019,21 @@ def gate_status(label, project_dir, ops, emit):
     return 0
 
 
+def _status_answer_refusal(label, answering, project_dir, ops, emit):
+    """Refuse `--status` given with the answer flags `answering`: a status
+    read answers nothing, so nothing is sent to no-mistakes or read from the
+    board. The help names the status read and the two ways to answer."""
+    command = f"{RELEASE_GATE_VERB} --release {label}"
+    return _core._history_refusal(
+        RELEASE_GATE_VERB, emit, ops, project_dir,
+        f"{RELEASE_GATE_STATUS_FLAG} reads the last gate result and answers nothing, "
+        f"so it does not take {', '.join(answering)}; nothing was sent or read",
+        [f"{command} {RELEASE_GATE_STATUS_FLAG}",
+         f"{command} --respond approve|fix|skip [--findings <ids>] [--ignore <ids>] "
+         f"[--instructions <text>] --agent <agentId>",
+         f"{command} --answer <question-id> --text <answer> --agent <agentId>"])
+
+
 def cmd_release_gate(args, project_dir, ops, *, client_main=None):
     """Gate `--release`'s branch with no-mistakes, measured from the
     project's production branch.
@@ -2049,6 +2068,10 @@ def cmd_release_gate(args, project_dir, ops, *, client_main=None):
     one (`gate_status`)."""
     emit = _core._status_emitter(args, ops)
     if getattr(args, "status", False):
+        answering = [flag for flag in _ANSWER_FLAGS
+                     if getattr(args, flag.removeprefix("--"), None) is not None]
+        if answering:
+            return _status_answer_refusal(args.release, answering, project_dir, ops, emit)
         return gate_status(args.release, project_dir, ops, emit)
     agent_id = ops.agent_id(args)
     label = args.release
