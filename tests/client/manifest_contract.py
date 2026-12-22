@@ -65,9 +65,14 @@ Not named `test_*`, so unittest discovery never collects it as a suite.
 #: `gate_helper` joined with the `crucible-gate` wheel the fleet stage builds
 #: into `<install>/wheels/`: published as `{"path", "version"}`, the version
 #: the install's own. Declared UNCONDITIONALLY: every install builds it.
+#:
+#: `session_report_schema` joined with the session verbs: the fleet file
+#: `<install>/clients/crucible-session-report.schema.json` that describes each
+#: session verb's report for a dispatcher. Published as `{"path", "version"}`
+#: like `declaration_schema`, and declared UNCONDITIONALLY for the same reason.
 EXPECTED_MANIFEST_KEYS = frozenset({
     "version", "clients", "status", "config", "shipped_config",
-    "declaration_schema", "gate_helper",
+    "declaration_schema", "gate_helper", "session_report_schema",
 })
 
 #: The manifest's CONDITIONAL top-level keys, with the condition each is

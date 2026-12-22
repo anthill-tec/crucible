@@ -180,11 +180,9 @@ TRIPWIRE_MODULE_PATH = CLIENTS_DIR / "_crucible_tripwire.py"
 #: point some cases drive, the codec that client loads BY FILE PATH from its
 #: own directory, and the shipped package data the loader falls back to. A
 #: clients-only copy lays down a module that cannot resolve anything.
-_SCRATCH_FLEET = (AXI_MODULE_PATH, RUN_MODULE_PATH, RELEASE_MODULE_PATH,
-                  PROJECT_MODULE_PATH, LINT_MODULE_PATH, BOARD_MODULE_PATH,
-                  CLIENTS_DIR / "_crucible_scope.py",
-                  CLIENTS_DIR / "_crucible_gate.py",
-                  HERMETIC_MODULE_PATH, TRIPWIRE_MODULE_PATH,
+#: Every shared module is carried by its `_crucible_*.py` name, so a module
+#: that joins the fleet travels with the core that loads it.
+_SCRATCH_FLEET = (*sorted(CLIENTS_DIR.glob("_crucible_*.py")),
                   BUN_CLIENT_PATH,
                   TOON_MODULE_PATH,
                   SHIPPED_DATA_PATH)
@@ -684,6 +682,7 @@ class ClientLimitRangeTest(_ClientLimitsTestCase):
             message = self.refusal_for(name)
             self.assertIsNotNone(message,
                                  "%s: %d was refused in SILENCE" % (name, illegal))
+            assert message is not None  # narrows the type; asserted just above
             for token in (illegal, shipped["min"], shipped["max"], shipped["recommended"]):
                 self.assertIn(str(token), message,
                               "the refusal must name the limit, the offending value, the "
