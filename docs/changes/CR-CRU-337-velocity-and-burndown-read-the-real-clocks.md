@@ -1,6 +1,6 @@
 # CR-CRU-337 — velocity and burndown read the real clocks, and the project's week comes first
 
-**Status:** FILED 2026-12-22 · from the user's report on the dev board's Velocity card (2026-12-22)
+**Status:** COMPLETED 2026-12-22 · filed 2026-12-22 · from the user's report on the dev board's Velocity card (2026-12-22)
 **Type:** feature
 **Depends on:** none
 **Release:** 1.1.0, wave 13, next after CR-CRU-332 (the user, 2026-12-22)

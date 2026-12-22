@@ -63,7 +63,7 @@ because whole-week samples give the Monte Carlo only a few distinct outcomes.
 ## What changed on 2026-12-22, and why
 
 Approved by the user on 2026-12-22 with storyboard frames **F40 to F43**. §5 to §11 below state the approved design;
-CR-CRU-337 builds it.
+CR-CRU-337 built it.
 
 **What the user saw.** On the second day of a working week the Velocity card read `0 pts / day`. It was right by the rules:
 1.1.0 had merged nothing yet. The rules were the problem. Recomputed from the dev board's plans and queue on 2026-12-22:
