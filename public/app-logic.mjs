@@ -56,6 +56,34 @@ export function formatReleaseDate(epochSeconds, timeZone) {
   return zonedReading(epochSeconds * 1000, timeZone).day;
 }
 
+/**
+ * Whole calendar days from `from` to `to`, both ISO `YYYY-MM-DD` days as
+ * `formatReleaseDate` answers them: negative when `to` comes first.
+ */
+export function calendarDaysBetween(from, to) {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+/**
+ * The instant (epoch MILLISECONDS) a declared target's day ends in the board's
+ * `timeZone`: the midnight there that begins the next calendar day. The target
+ * (epoch SECONDS) is a calendar date, read as declared; with no zone, or
+ * `UTC`, its day ends at the next UTC midnight. An absent or unusable target
+ * answers `NaN`.
+ */
+export function targetDayEnd(targetAt, timeZone) {
+  const date = formatReleaseDate(targetAt);
+  if (date === "") return Number.NaN;
+  const next = Date.parse(`${date}T00:00:00Z`) + 86_400_000;
+  // The zone's offset at an instant: its wall clock there, read as UTC, less the instant.
+  const offset = (ms) => {
+    const { day, clock } = zonedReading(ms, timeZone);
+    return Date.parse(`${day}T${clock}:00Z`) - ms;
+  };
+  // Read again at the first guess, so a change of offset that night is followed.
+  return next - offset(next - offset(next));
+}
+
 /** One `Intl.DateTimeFormat` per zone, built on first use. */
 const ZONED_FORMATS = new Map();
 
@@ -2148,6 +2176,8 @@ if (typeof window !== "undefined") {
     diagnosticLine,
     relativeTime,
     formatReleaseDate,
+    calendarDaysBetween,
+    targetDayEnd,
     shippedOutcomeText,
     releaseStartedText,
     clockTime,

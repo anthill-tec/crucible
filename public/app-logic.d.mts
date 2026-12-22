@@ -159,6 +159,14 @@ export declare function formatReleaseDate(
   timeZone?: string,
 ): string;
 
+/** Whole calendar days from `from` to `to` (ISO `YYYY-MM-DD`); negative when `to` comes first. */
+export declare function calendarDaysBetween(from: string, to: string): number;
+
+/** The instant (epoch MILLISECONDS) a declared target's day (epoch SECONDS, a
+ * calendar date) ends in `timeZone`: the midnight there that begins the next
+ * day, the next UTC midnight without one. `NaN` for an unusable target. */
+export declare function targetDayEnd(targetAt: number | null | undefined, timeZone?: string): number;
+
 /** A shipped release's forecast, as far as its one-line text reads it. */
 export interface ShippedForecastFacts {
   /** The ship date, epoch SECONDS. */

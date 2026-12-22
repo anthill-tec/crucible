@@ -1246,6 +1246,16 @@
     const shortDay = (ms) => isoDay(ms).slice(5);
     const calendarDay = (ms) => L.formatReleaseDate(ms / 1000);
     const shortCalendarDay = (ms) => calendarDay(ms).slice(5);
+    // The charts draw a declared target at the end of its day in the board's
+    // zone, and the ideal line reaches 0 there; the answer carries the target
+    // date's first UTC instant.
+    const targetEndMs = (bd) => L.targetDayEnd(bd.target, boardZone());
+    const drawnIdeal = (bd) => {
+      const ideal = Array.isArray(bd.ideal) ? bd.ideal : [];
+      if (typeof bd.target !== "number") return ideal;
+      const end = targetEndMs(bd);
+      return ideal.map((p) => (p.ts === bd.target * 1000 ? { ...p, ts: end } : p));
+    };
     const fmtFlowMs = (ms) => {
       const minutes = Math.round(ms / 60000);
       if (minutes < 1) return `${Math.round(ms / 1000)}s`;
@@ -5726,7 +5736,7 @@
       const W = 100;
       const H = 30;
       const line = remainingLine(bd, fc, Date.now());
-      const ideal = burndownStarted(bd) && Array.isArray(bd.ideal) && bd.ideal.length > 1 ? bd.ideal : [];
+      const ideal = burndownStarted(bd) && Array.isArray(bd.ideal) && bd.ideal.length > 1 ? drawnIdeal(bd) : [];
       const added = addedSteps(bd, fc);
       const all = [...line, ...ideal];
       const first = all.length > 0 ? Math.min(...all.map((v) => v.ts)) : 0;
@@ -5961,7 +5971,7 @@
       // A release not started draws no line: `now` only holds the x axis.
       if (last === undefined) actual.set(sec(end), null);
       else if (last.ts < end) actual.set(sec(end), remaining);
-      const ideal = new Map((bd.ideal ?? []).map((p) => [sec(p.ts), p.remaining]));
+      const ideal = new Map(drawnIdeal(bd).map((p) => [sec(p.ts), p.remaining]));
       const p50 = new Map();
       const p80 = new Map();
       if (forecastDated(fc)) {
@@ -6225,9 +6235,10 @@
                 items.push(item);
                 return item;
               };
-              // The declared target (CR-CRU-091), a vertical rule. Its date is
-              // printed only beside a dated forecast.
-              const targetX = typeof bd.target === "number" ? u.valToPos(bd.target, "x", true) : null;
+              // The declared target (CR-CRU-091), a vertical rule at the end of
+              // its day in the board's zone. Its date is printed only beside a
+              // dated forecast.
+              const targetX = typeof bd.target === "number" ? u.valToPos(targetEndMs(bd) / 1000, "x", true) : null;
               if (targetX !== null) {
                 ctx.strokeStyle = cssToken("--heat");
                 ctx.lineWidth = px;
