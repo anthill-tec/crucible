@@ -3876,7 +3876,7 @@ function handlePlansList(store: Store, key: string, req: Request, url: URL): Res
     status === "closed" && track === undefined ? recoveredLandings(store, pk.key, plans, cr) : undefined;
   return reply(req, url, {
     ok: true,
-    plans: withCrFacts(plans, store.crFacts(pk.key)),
+    plans: withCrFacts(plans, store.factsHeld(pk.key)),
     lastClosedCr,
     filed,
     ...(recovered !== undefined ? { recoveredLandings: recovered } : {}),
@@ -3941,19 +3941,21 @@ function handlePlansGlobalList(store: Store, req: Request, url: URL): Response {
   };
   const plans = store.listProjects().flatMap((project) => {
     const own = store.listPlans(project.key, filter);
-    return own.length === 0 ? [] : withCrFacts(own, store.crFacts(project.key));
+    return own.length === 0 ? [] : withCrFacts(own, store.factsHeld(project.key));
   });
   return reply(req, url, { ok: true, plans });
 }
 
 /**
- * Each plan with its CR's facts (`Store.crFacts`) as top-level keys, absent when
- * undeclared. `lateSpecEdits` is the plan's own, never its CR's.
+ * Each plan with its CR's facts (`Store.factsHeld`) as top-level keys, absent
+ * when undeclared. `lateSpecEdits` and `acsMet` are the plan's own, never its
+ * CR's.
  */
-function withCrFacts(plans: Plan[], facts: Map<string, CrFacts>): Array<Plan & CrFacts> {
+function withCrFacts(plans: Plan[], held: ReturnType<Store["factsHeld"]>): Array<Plan & CrFacts> {
   return plans.map((plan) => {
-    const { lateSpecEdits: _crs, ...crFacts } = facts.get(plan.cr) ?? {};
-    return { ...plan, ...crFacts };
+    const { lateSpecEdits: _edits, acsMet: _met, ...crFacts } = held.crs.get(plan.cr) ?? {};
+    const acsMet = held.acsMetOfPlan.get(plan.planId);
+    return { ...plan, ...crFacts, ...(acsMet !== undefined ? { acsMet } : {}) };
   });
 }
 

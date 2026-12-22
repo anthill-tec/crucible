@@ -245,15 +245,21 @@ export function createOpenSessionsIndex(db: Database): void {
 }
 
 /**
- * The ended VERIFY sessions that reported a count of criteria met, by CR and
- * end time: a CR's latest count is read from them alone, never from every
- * session the project had. A read seeking it repeats its predicate verbatim
- * (`Store.crFacts`).
+ * The column holding the plan a session's end belongs to, added where a
+ * store's table lacks it; existing rows read NULL until filled.
+ */
+export const SESSION_PLAN_DDL = "ALTER TABLE agent_sessions ADD COLUMN plan_id INTEGER";
+
+/**
+ * The ended VERIFY sessions that reported a count of criteria met, by CR, the
+ * plan each belongs to, and end time: each plan's latest count is read from
+ * them alone, never from every session the project had. A read seeking it
+ * repeats its predicate verbatim (`Store.crFacts`).
  */
 export function createVerifyCountsIndex(db: Database): void {
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_agent_sessions_verify_counts
-      ON agent_sessions (project_key, cr, ended_at, acs_met)
+      ON agent_sessions (project_key, cr, plan_id, ended_at, acs_met)
       WHERE role = 'VERIFY' AND acs_met IS NOT NULL AND ended_at IS NOT NULL AND cr IS NOT NULL;
   `);
 }
@@ -279,6 +285,10 @@ export function createAgentSessionsTable(db: Database): void {
       -- else neither, meaning the project.
       cycle_id INTEGER,
       cr TEXT,
+      -- The plan the session's end belongs to, set as its end is recorded:
+      -- its cycle's plan; else its CR's open plan, else the CR's latest; else
+      -- none.
+      plan_id INTEGER,
       ended_at INTEGER,
       end_state TEXT,
       verdict TEXT,

@@ -30,6 +30,7 @@ import {
   createOpenSessionsIndex,
   createSessionTelemetryTable,
   createVerifyCountsIndex,
+  SESSION_PLAN_DDL,
   createTelemetryCountsTable,
   deleteProjectSessions,
   insertSession,
@@ -3556,18 +3557,34 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
   },
   {
     description:
-      "plans + idx_agent_sessions_verify_counts: a plan keeps the late spec edits its close was given (nullable `late_spec_edits`, an additive ALTER only where missing; every plan held reads none), and the ended VERIFY sessions that reported a count are indexed by CR and end time (a partial index), so a CR's criteria met are read from the sessions already held",
+      "plans + agent_sessions + idx_agent_sessions_verify_counts: a plan keeps the late spec edits its close was given (nullable `late_spec_edits`, an additive ALTER only where missing; every plan held reads none); a session keeps the plan its end belongs to (nullable `plan_id`, an additive ALTER only where missing; each ended session bound to a cycle reads its cycle's plan, every other session none); and the ended VERIFY sessions that reported a count are indexed by CR, plan and end time (a partial index), so each plan's criteria met are read from the sessions already held",
     apply(db) {
       // A table the store never had is created later in its CURRENT shape.
       if (tableExists(db, "plans") && !columnsOf(db, "plans").has("late_spec_edits")) {
         db.exec(LATE_SPEC_EDITS_DDL);
       }
-      if (tableExists(db, "agent_sessions")) createVerifyCountsIndex(db);
+      if (!tableExists(db, "agent_sessions")) return;
+      if (!columnsOf(db, "agent_sessions").has("plan_id")) {
+        db.exec(SESSION_PLAN_DDL);
+        if (tableExists(db, "plan_cycles")) {
+          db.exec(`
+            UPDATE agent_sessions SET plan_id = (
+              SELECT c.plan_id FROM plan_cycles AS c
+               WHERE c.project_key = agent_sessions.project_key AND c.cycle_id = agent_sessions.cycle_id)
+             WHERE cycle_id IS NOT NULL AND end_state IS NOT NULL;
+          `);
+        }
+      }
+      // The index keyed without the plan gives way to the one keyed by it.
+      db.exec("DROP INDEX IF EXISTS idx_agent_sessions_verify_counts");
+      createVerifyCountsIndex(db);
     },
     satisfiedBy(db) {
       return (
         (!tableExists(db, "plans") || columnsOf(db, "plans").has("late_spec_edits")) &&
-        (!tableExists(db, "agent_sessions") || indexExists(db, "idx_agent_sessions_verify_counts"))
+        (!tableExists(db, "agent_sessions") ||
+          (columnsOf(db, "agent_sessions").has("plan_id") &&
+            indexExists(db, "idx_agent_sessions_verify_counts")))
       );
     },
   },
@@ -4789,6 +4806,7 @@ export class Store {
         { endedAt: end.endedAt !== undefined },
       );
       if (outcome.kind === "differs") return { outcome, changed: false };
+      if (outcome.kind === "ended") this.recordSessionPlan(projectKey, sessionId);
       const spent = end.spend !== undefined && writeSpend(this.db, projectKey, sessionId, end.spend);
       if (spent) this.keepSpendTelemetry(projectKey, sessionId, end.spend!);
       return { outcome, changed: outcome.kind === "ended" || spent };
@@ -4797,6 +4815,29 @@ export class Store {
     if (result.outcome.kind === "ended") this.signOfLife(projectKey, sessionId);
     if (result.changed) this.emit("events", projectKey);
     return result;
+  }
+
+  /**
+   * The plan a session's end belongs to, kept on the session as its end is
+   * recorded: its cycle's plan; for a session naming only its CR, the CR's
+   * open plan, else its latest; else none. A plan filed after the end never
+   * takes it.
+   */
+  private recordSessionPlan(projectKey: string, sessionId: string): void {
+    this.db
+      .query(
+        `UPDATE agent_sessions SET plan_id = CASE
+            WHEN cycle_id IS NOT NULL THEN (
+              SELECT c.plan_id FROM plan_cycles AS c
+               WHERE c.project_key = agent_sessions.project_key AND c.cycle_id = agent_sessions.cycle_id)
+            WHEN cr IS NOT NULL THEN (
+              SELECT p.plan_id FROM plans AS p
+               WHERE p.project_key = agent_sessions.project_key AND p.cr = agent_sessions.cr
+               ORDER BY p.status = 'open' DESC, p.plan_id DESC LIMIT 1)
+          END
+          WHERE project_key = ? AND id = ?`,
+      )
+      .run(projectKey, sessionId);
   }
 
   /**
@@ -8944,11 +8985,21 @@ export class Store {
    * beside the CR's own lifecycle. `correctedBy` names the CRs whose
    * `corrects` names this one, a voided or superseded corrector left out.
    * Then one statement each for the close-out facts: `acsMet`, the count of
-   * the CR's latest-ended VERIFY session that reported one (a seek on
-   * `idx_agent_sessions_verify_counts`), and `lateSpecEdits`, its latest
-   * closed plan's.
+   * the CR's latest plan (`latestVerifyCounts`), else, for a CR with no plan,
+   * the count of the VERIFY that named the CR alone; and `lateSpecEdits`, its
+   * latest closed plan's.
    */
   crFacts(projectKey: string): Map<string, CrFacts> {
+    return this.factsHeld(projectKey).crs;
+  }
+
+  /**
+   * Every CR's facts (`crFacts`), and each plan's own criteria met, keyed by
+   * plan id: a plan with no count is absent. Both are read from the one
+   * lookup of the project's VERIFY counts, so the plans lists read their
+   * plans' counts and their CRs' facts in one pass.
+   */
+  factsHeld(projectKey: string): { crs: Map<string, CrFacts>; acsMetOfPlan: Map<number, number> } {
     const rows = this.db
       .query<{ cr: string; change_json: string; lifecycle_json: string | null }, [string]>(
         `SELECT d.cr, d.change_json, q.lifecycle_json FROM queue_declarations d
@@ -8982,8 +9033,13 @@ export class Store {
         row.lifecycle_json !== null ? (JSON.parse(row.lifecycle_json) as QueueLifecycle) : null;
       if (isDeadCr({ lifecycle })) dead.add(row.cr);
     }
+    const acsMetOfPlan = new Map<number, number>();
     for (const row of this.latestVerifyCounts(projectKey)) {
-      facts.set(row.cr, { ...facts.get(row.cr), acsMet: row.acs_met });
+      if (row.plan_id !== null) acsMetOfPlan.set(row.plan_id, row.acs_met);
+      // A CR reads its latest plan's count; a CR with no plan, its own.
+      if (row.plan_id === row.latest_plan_id) {
+        facts.set(row.cr, { ...facts.get(row.cr), acsMet: row.acs_met });
+      }
     }
     for (const row of this.latestClosedPlanEdits(projectKey)) {
       if (row.late_spec_edits !== null) {
@@ -8999,22 +9055,34 @@ export class Store {
       }
     }
     for (const [cr, held] of facts) if (Object.keys(held).length === 0) facts.delete(cr);
-    return facts;
+    return { crs: facts, acsMetOfPlan };
   }
 
   /**
-   * Each CR's latest criteria-met count: the one its VERIFY session that ended
-   * last (by the stored end time) reported. One grouped seek on the partial
-   * index `idx_agent_sessions_verify_counts`, whose predicate this repeats;
-   * SQLite takes the bare `acs_met` from the row that supplied `MAX(ended_at)`.
+   * Each plan's latest criteria-met count, and each CR's own for the VERIFYs
+   * that belong to no plan (`plan_id` NULL): the count of the VERIFY session
+   * that ended last, and of two ending at the same instant the one recorded
+   * last (`rowid`). A VERIFY that reported no count is not among them, so it
+   * leaves the earlier count standing. Each row carries its CR's latest plan
+   * (NULL when it has none). One seek on the partial index
+   * `idx_agent_sessions_verify_counts`, whose predicate this repeats, read in
+   * the index's order: the last row of each (CR, plan) is the one with no row
+   * after it.
    */
-  private latestVerifyCounts(projectKey: string): Array<{ cr: string; acs_met: number }> {
+  private latestVerifyCounts(
+    projectKey: string,
+  ): Array<{ cr: string; plan_id: number | null; acs_met: number; latest_plan_id: number | null }> {
     return this.db
-      .query<{ cr: string; acs_met: number; ended_at: number }, [string]>(
-        `SELECT cr, acs_met, MAX(ended_at) AS ended_at FROM agent_sessions
-          WHERE project_key = ?
-            AND role = 'VERIFY' AND acs_met IS NOT NULL AND ended_at IS NOT NULL AND cr IS NOT NULL
-          GROUP BY cr`,
+      .query<{ cr: string; plan_id: number | null; acs_met: number; latest_plan_id: number | null }, [string]>(
+        `SELECT v.cr, v.plan_id, v.acs_met,
+                (SELECT MAX(p.plan_id) FROM plans AS p
+                  WHERE p.project_key = ?1 AND p.cr = v.cr) AS latest_plan_id
+           FROM (SELECT cr, plan_id, acs_met,
+                        LEAD(1) OVER (PARTITION BY cr, plan_id ORDER BY ended_at, rowid) IS NULL AS last
+                   FROM agent_sessions
+                  WHERE project_key = ?1
+                    AND role = 'VERIFY' AND acs_met IS NOT NULL AND ended_at IS NOT NULL AND cr IS NOT NULL) AS v
+          WHERE v.last`,
       )
       .all(projectKey);
   }

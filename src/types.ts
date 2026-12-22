@@ -835,9 +835,9 @@ export interface QueueEntry {
  * What a CR declares about itself on `cr-plan`, read back from its latest
  * declarations in the declaration journal: the goal it serves (opaque text),
  * the CRs it corrects and its acceptance-criteria count. `correctedBy` is the
- * other direction: the live CRs whose `corrects` names it. `acsMet` is the
- * count its latest-ended VERIFY session reported; `lateSpecEdits` is its
- * latest closed plan's. Each is absent when undeclared or unreported — never
+ * other direction: the live CRs whose `corrects` names it. `acsMet` is its
+ * latest plan's criteria met, else, with no plan, the count of the latest
+ * VERIFY that named the CR alone; `lateSpecEdits` is its latest closed plan's. Each is absent when undeclared or unreported — never
  * "", [] or 0.
  */
 export interface CrFacts {
