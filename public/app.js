@@ -3607,8 +3607,9 @@
         return div({ "data-testid": "velocity-release", class: "app-velocity-release" }, "no release in focus");
       }
       const pace = typeof v.pointsPerDay === "number" ? v.pointsPerDay.toFixed(1) : "—";
+      // A release not started has no needed pace, whatever the answer carries.
       const needed =
-        typeof v.paceNeeded === "number"
+        typeof v.paceNeeded === "number" && v.stage !== "not-started"
           ? [
               " · needs ",
               b(
