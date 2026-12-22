@@ -4601,6 +4601,14 @@ export class Store {
     return sessionById(this.db, projectKey, sessionId, this.statusReading(projectKey));
   }
 
+  /** The agent a session of the project is for, whether it has ended, and its start; null when the project holds no such session. */
+  agentSessionHolder(
+    projectKey: string,
+    sessionId: string,
+  ): { agentId: string; ended: boolean; startedAt: number } | null {
+    return sessionHolder(this.db, projectKey, sessionId);
+  }
+
   /** The id of the agent's open session in the project, or null. */
   openAgentSessionId(projectKey: string, agentId: string): string | null {
     return openSessionIdOf(this.db, projectKey, agentId);

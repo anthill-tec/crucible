@@ -527,6 +527,11 @@ export const sessionHints = {
   unknownSession: (sessionId: string): string[] => [
     `no session ${sessionId} in this project — GET /api/v2/projects/<key>/sessions lists the project's sessions`,
   ],
+  /** A report naming a session and an agent that is not its own. */
+  notTheAgentsSession: (sessionId: string, agentId: string): string[] => [
+    `session ${sessionId} is ${agentId}'s — name it with agentId "${agentId}", or by its id alone`,
+    `GET /api/v2/projects/<key>/sessions/${sessionId} — whose session it is`,
+  ],
   /** An agent id with no open session. */
   noOpenSession: (agentId: string): string[] => [
     `${agentId} has no open session — name the session by its id (an ended session still takes spend), or start one: POST /api/v2/sessions/start {projectKey, agentId: "${agentId}", role}`,

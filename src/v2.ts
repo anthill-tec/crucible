@@ -909,8 +909,9 @@ async function handleSessionStart(store: Store, req: Request): Promise<Response>
 
 /**
  * The session a report names: its `session` id, or its `agentId` meaning that
- * agent's open session. Refused with a 404 naming an unknown id, or a 409 when
- * the agent holds no open session.
+ * agent's open session. Refused with a 404 naming an unknown id, a 409 naming
+ * both when the report names a session and an agent that is not its own, or a
+ * 409 when the agent holds no open session.
  */
 function resolveReportedSession(
   store: Store,
@@ -922,8 +923,17 @@ function resolveReportedSession(
     if (typeof named !== "string" || named.length === 0) {
       return { fail: fail(400, `session must be a session id (got ${JSON.stringify(named)})`, { help: sessionHints.noTarget }) };
     }
-    if (store.getAgentSession(projectKey, named) === null) {
+    const holder = store.agentSessionHolder(projectKey, named);
+    if (holder === null) {
       return { fail: fail(404, `unknown session: ${named}`, { help: sessionHints.unknownSession(named) }) };
+    }
+    const given = body.agentId;
+    if (given !== undefined && given !== holder.agentId) {
+      return {
+        fail: fail(409, `session ${named} is agent ${holder.agentId}'s, not agent ${JSON.stringify(given)}'s`, {
+          help: sessionHints.notTheAgentsSession(named, holder.agentId),
+        }),
+      };
     }
     return { sessionId: named };
   }
