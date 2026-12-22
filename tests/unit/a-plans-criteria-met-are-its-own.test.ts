@@ -28,6 +28,7 @@ import {
   filePlanOf,
   finishCycles,
   get,
+  mergeCr,
   moveCycle,
   openSession,
   planById,
@@ -95,6 +96,15 @@ async function historyAcsMet(handle: Board, key: string, cr: string): Promise<nu
   return facts !== undefined && "acsMet" in facts ? (facts.acsMet as number) : undefined;
 }
 
+/**
+ * Merges another CR of `RELEASE`, so the release holds a completed CR and the
+ * history lists it: a release with nothing merged and nothing shipped has no row.
+ */
+async function mergeAnotherOfTheRelease(handle: Board, key: string, cr: string, commit: string): Promise<void> {
+  expect((await planCr(handle, key, cr)).status).toBe(200);
+  mergeCr(handle, key, cr, commit);
+}
+
 /** The CR's `acsMet` on its queue entry (undefined when absent). */
 async function queueAcsMet(handle: Board, key: string, cr: string): Promise<number | undefined> {
   const entry = await queueEntry(handle, key, cr);
@@ -104,6 +114,7 @@ async function queueAcsMet(handle: Board, key: string, cr: string): Promise<numb
 describe("a plan's criteria met are its own VERIFY's", () => {
   test("an aborted plan keeps its own count, and the plan filed after it has none until its own VERIFY reports", async () => {
     const { handle, key } = await board("plan-acs-aborted");
+    await mergeAnotherOfTheRelease(handle, key, "CR-PA-AX", "ac5e0a1");
     await planCr(handle, key, "CR-PA-A", { acs: 5 });
     const first = planAtVerify(handle, key, "CR-PA-A");
     await endedSession(handle, key, { agentId: "pa-verify-1", cycleId: first.verify, startedAt: at(1), endedAt: at(2), acsMet: 2 });
@@ -159,6 +170,7 @@ describe("a plan's criteria met are its own VERIFY's", () => {
 describe("a VERIFY naming only the CR belongs to one plan", () => {
   test("ended while a plan is open, it is that plan's, and the plan filed after that one has none", async () => {
     const { handle, key } = await board("plan-acs-named-open");
+    await mergeAnotherOfTheRelease(handle, key, "CR-PA-OX", "ac5e0b1");
     await planCr(handle, key, "CR-PA-O");
     const open = filePlanOf(handle, key, "CR-PA-O", ["red-green"]).planId;
     activate(handle, key, open);

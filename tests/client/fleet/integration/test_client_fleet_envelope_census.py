@@ -628,6 +628,14 @@ CR091_EXPECTED_EXIT = {
 
 CR091_ROADMAP_ROLE = "ORCHESTRATOR"
 
+# What a roadmap drive declares beyond the options argparse requires. A
+# `cr-plan` with nothing to declare is refused before it asks, so its drive
+# gives it a title: with `--release` and `--wave` undeclared it then reaches
+# the ask the census is about.
+CR091_DRIVE_EXTRA_ARGV = {
+    "cr-plan": ("--title", "detector-title"),
+}
+
 _ROADMAP_DRIVE_CACHE = None
 
 
@@ -652,7 +660,8 @@ def _get_roadmap_drives():
                     if subparser is None:
                         drives[(client_key, verb)] = None
                         continue
-                    argv = build_argv(verb, subparser, project_dir)
+                    argv = (build_argv(verb, subparser, project_dir)
+                            + list(CR091_DRIVE_EXTRA_ARGV.get(verb, ())))
                     result = drive_verb(script_path, argv, project_dir,
                                         fake_bin_dir)
                     _emits, axi = classify_envelope(result.stdout, toon_module)
