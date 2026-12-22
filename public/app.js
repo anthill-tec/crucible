@@ -8075,18 +8075,22 @@
       return parts.join(" · ");
     };
 
-    // The release's target and how far off: a shipped release by the days
-    // between its target and its ship, an unshipped one behind once past it.
+    // The release's target and how far off, as the forecast judges it: the
+    // target is a calendar date, compared with the ship's day in the board's
+    // zone, whole days apart. An unshipped release is behind only once the
+    // target's day is over in that zone.
     const historyTarget = (release) => {
       if (release.targetAt === undefined) return "";
-      const day = L.formatReleaseDate(release.targetAt).slice(5);
+      const targetDate = calendarDay(release.targetAt * 1000);
+      const day = targetDate.slice(5);
       if (day === "") return "";
       if (release.shippedAt !== undefined) {
-        const days = Math.round((release.shippedAt - release.targetAt) / 86400);
+        const shipDate = isoDay(release.shippedAt * 1000);
+        const days = Math.round((Date.parse(shipDate) - Date.parse(targetDate)) / 86_400_000);
         if (days === 0) return `target ${day}, on target`;
         return `target ${day}, ${days > 0 ? "+" : "−"}${Math.abs(days)} ${Math.abs(days) === 1 ? "day" : "days"}`;
       }
-      return release.targetAt < Date.now() / 1000 ? `target ${day} (behind)` : `target ${day}`;
+      return isoDay(Date.now()) > targetDate ? `target ${day} (behind)` : `target ${day}`;
     };
 
     // A release's workflow: its gate runs, its verification and what it
