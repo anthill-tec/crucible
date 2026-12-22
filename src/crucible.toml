@@ -99,6 +99,13 @@ port_range_min = 3800
 # and an install that exhausts the range STOPS and says what occupies it,
 # rather than drifting outside the bounds nobody widened.
 port_range_max = 3899
+# The time zone the board's pages print every date and clock in, an IANA name
+# such as "Asia/Kolkata", for every project on this board. Unset, as shipped,
+# the board reads UTC. Times are stored, answered by the API and computed in
+# UTC whatever it says, and a declared target date never shifts with it. A
+# value that is no time zone is refused: the board reads UTC and names this
+# file and the value at boot.
+# time_zone = "Asia/Kolkata"
 
 [limits.run_abandon_ms]
 description = "Milliseconds an OPEN run may live before the sweep settles it as `abandoned`. Raise it when a legitimate suite runs longer than the deadline; lower it to clear ghost runs off the board sooner."

@@ -23,6 +23,7 @@ import {
 import { Store, defaultRetention, RETENTION_DISPOSABLE_KINDS } from "./store.ts";
 import { GATE_MILESTONE_RECORD_FIELDS, handleV2 } from "./v2.ts";
 import { codecNames } from "./codecs/index.ts";
+import { resolveTimeZone, timeZoneDisclosure } from "./time-zone.ts";
 
 // The runtime's own web classes, captured as this module loads. The router
 // builds every answer, URL and stream on these, so a caller that later
@@ -381,6 +382,9 @@ export function createBoard(opts: CreateBoardOpts): BoardHandle {
       // The ingest body bound, resolved per request like every limit, so a client
       // can refuse a body the board would refuse before it sends a byte of it.
       limits: { ingest_body_bytes: resolveLimit("ingest_body_bytes") },
+      // The zone the board's pages print every date and clock in, read per
+      // request like every setting in the board's crucible.toml.
+      timeZone: resolveTimeZone(),
     };
   };
 
@@ -600,6 +604,12 @@ if (import.meta.main) {
   // and every value is legal.
   for (const disclosure of limitDisclosures()) {
     console.log(disclosure);
+  }
+  // A `time_zone` that is no time zone is refused on the same channel: the
+  // board reads UTC, and the operator is told which file and which value.
+  const badZone = timeZoneDisclosure();
+  if (badZone !== null) {
+    console.log(badZone);
   }
   // CR-CRU-129 §S2 — retention became opt-in when the literal default went, so
   // a board on which nothing bounds it discloses that at boot instead of

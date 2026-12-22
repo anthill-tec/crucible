@@ -152,8 +152,12 @@ export declare function filterEvents(
 export declare function relativeTime(ts: number, now: number): string;
 
 /** CR-CRU-091 §S1/AC3 — the one release-date formatter; epoch SECONDS in, ISO
- * `YYYY-MM-DD` out, empty string for an absent or unusable value. */
-export declare function formatReleaseDate(epochSeconds: number | null | undefined): string;
+ * `YYYY-MM-DD` out, empty string for an absent or unusable value. The day is
+ * read in `timeZone` (an IANA name, the board's own), UTC without one. */
+export declare function formatReleaseDate(
+  epochSeconds: number | null | undefined,
+  timeZone?: string,
+): string;
 
 /** A shipped release's forecast, as far as its one-line text reads it. */
 export interface ShippedForecastFacts {
@@ -167,15 +171,18 @@ export interface ShippedForecastFacts {
 
 /** How a shipped release shipped, in one line: `shipped MM-DD · N day(s)
  * ahead of MM-DD` (or `behind MM-DD`, `on time for MM-DD`), or `shipped
- * MM-DD · no target declared`. `targetAt` is epoch SECONDS, or absent. */
+ * MM-DD · no target declared`. `targetAt` is epoch SECONDS, or absent. The
+ * ship's day is read in `timeZone`; the target's is the declared day. */
 export declare function shippedOutcomeText(
   forecast: ShippedForecastFacts,
   targetAt: number | null | undefined,
+  timeZone?: string,
 ): string;
 
-/** A record's clock time on the board's UTC clock — `HH:MM`, prefixed with
- * its `YYYY-MM-DD` day when not from `now`'s day; epoch MILLISECONDS in. */
-export declare function clockTime(ts: number, now: number): string;
+/** A record's clock time in the board's `timeZone` (UTC without one) —
+ * `HH:MM`, prefixed with its `YYYY-MM-DD` day when not from `now`'s day in
+ * that zone; epoch MILLISECONDS in. */
+export declare function clockTime(ts: number, now: number, timeZone?: string): string;
 
 /** CR-CRU-078 §S3 — the kind of gate the strip is resolving a date for. The
  *  caller declares it from the slice it iterated; it is never sniffed. */
@@ -196,6 +203,7 @@ export interface GateDateResult {
 export declare function resolveGateDate(
   record: { releasedAt?: unknown; targetAt?: unknown } | null | undefined,
   kind: ReleaseGateKind,
+  timeZone?: string,
 ): GateDateResult;
 
 /** CR-CRU-078 §S2 — ONE gate of the release strip: which release, and the date
@@ -224,6 +232,7 @@ export interface ReleaseStripPage {
 export declare function releaseStripGates(
   releases: readonly unknown[] | null | undefined,
   proposals: readonly unknown[] | null | undefined,
+  timeZone?: string,
 ): ReleaseStripGate[];
 
 /** CR-CRU-078 §S2/AC5 + §S4/AC10 — the index of the FOCUSED gate: the version
@@ -468,6 +477,7 @@ export declare function briefCrTitle(
  *  entry declares none. Never replaces the derived `status`. */
 export declare function lifecycleBadge(
   lifecycle: { state?: unknown; by?: unknown; reason?: unknown } | null | undefined,
+  timeZone?: string,
 ): { state: "SUPERSEDED" | "VOID"; text: string } | null;
 
 /** CR-CRU-078 §S4 — the terse status a flowchart node states as TEXT; `""` for

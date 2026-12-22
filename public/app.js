@@ -1211,12 +1211,17 @@
     }
 
     // CR-CRU-022 §S5 — the analytics copy. Points print whole when whole;
-    // dates are UTC calendar days through the ONE date formatter the roadmap
-    // uses (app-logic `formatReleaseDate`, epoch seconds): this surface
-    // constructs no date of its own (CR-CRU-078 AC30).
+    // dates go through the ONE date formatter the roadmap uses (app-logic
+    // `formatReleaseDate`, epoch seconds): this surface constructs no date of
+    // its own (CR-CRU-078 AC30). An instant's day is read in the board's own
+    // time zone (`boardZone`), never the browser's; a declared target is a
+    // calendar date and is read as declared (`calendarDay`).
     const fmtPoints = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
-    const isoDay = (ms) => L.formatReleaseDate(ms / 1000);
+    const boardZone = () => state.health?.timeZone ?? undefined;
+    const isoDay = (ms) => L.formatReleaseDate(ms / 1000, boardZone());
     const shortDay = (ms) => isoDay(ms).slice(5);
+    const calendarDay = (ms) => L.formatReleaseDate(ms / 1000);
+    const shortCalendarDay = (ms) => calendarDay(ms).slice(5);
     const fmtFlowMs = (ms) => {
       const minutes = Math.round(ms / 60000);
       if (minutes < 1) return `${Math.round(ms / 1000)}s`;
@@ -4073,7 +4078,7 @@
       // derived `status` is never rewritten. A dead row's STATUS cell DISPLAYS
       // the lifecycle in its place (VOID, or SUPERSEDED → successor); the data
       // underneath is untouched.
-      const lifecycle = L.lifecycleBadge(entry.lifecycle);
+      const lifecycle = L.lifecycleBadge(entry.lifecycle, boardZone());
       // The dead row's reason is the status badge's tooltip and never row
       // text: one bubble per dead entry, rendered BESIDE the row rather than in
       // it (so nothing it says can widen a cell or the table), closed until
@@ -4533,7 +4538,7 @@
     // An entry with no `lifecycle` key still gets no attribute and no span:
     // absent, never defaulted.
     const RoadmapFlowNode = (entry, marked, untracked) => {
-      const lifecycle = L.lifecycleBadge(entry.lifecycle);
+      const lifecycle = L.lifecycleBadge(entry.lifecycle, boardZone());
       // AC17 — read on the NODE's own binding rather than the panel's: a
       // selection paints one outline, and must not rebuild the strip above it
       // (nor re-run its measurement) to do so.
@@ -5351,7 +5356,7 @@
         gate.started !== undefined
           ? span(
               { "data-testid": "roadmap-gate-started", class: "app-strip-gate-started" },
-              L.releaseStartedText(gate.startedAt),
+              L.releaseStartedText(gate.startedAt, boardZone()),
             )
           : null,
       );
@@ -5525,7 +5530,7 @@
       fc !== null && fc !== undefined && fc.status === "shipped" && typeof fc.deliveredAt === "number";
 
     // The one line every place reads a shipped release by.
-    const shippedText = (bd, fc) => L.shippedOutcomeText(fc, bd.target);
+    const shippedText = (bd, fc) => L.shippedOutcomeText(fc, bd.target, boardZone());
 
     // The steps the chart draws: a shipped release's end at its ship date,
     // where the line stops; an unshipped one's run on to now.
@@ -5679,7 +5684,7 @@
                 "data-testid": "roadmap-health-chip",
                 class: `app-chip app-roadmap-progress-chip app-roadmap-health ${fc.scheduleHealth}`,
               },
-              `${fc.scheduleHealth} vs ${shortDay(bd.target * 1000)}`,
+              `${fc.scheduleHealth} vs ${shortCalendarDay(bd.target * 1000)}`,
             )
           : null,
         // The one-line phone band has no room for it: there it rides the
@@ -5893,12 +5898,16 @@
           p,
           text: `${p.delta > 0 ? "+" : "−"}${fmtPoints(Math.abs(p.delta))} · ${p.cr} ${p.event}`,
         }));
+      // The axis places and names its days in the board's zone, UTC when it
+      // sets none, never the browser's.
+      const zone = boardZone() ?? "UTC";
       return {
         width: size.width,
         height: size.height,
         legend: { show: false },
         cursor: { show: false },
         select: { show: false },
+        tzDate: (ts) => UPlot.tzDate(new Date(ts * 1000), zone),
         scales: {
           x: {
             time: true,
@@ -6055,7 +6064,7 @@
               }
               if (targetX !== null) {
                 const x = targetX / px;
-                always("target", dated ? `target ${shortDay(bd.target * 1000)}` : "target", cssToken("--heat"), (w) => [
+                always("target", dated ? `target ${shortCalendarDay(bd.target * 1000)}` : "target", cssToken("--heat"), (w) => [
                   { x: x + 4, y: plot.t + 2 },
                   { x: x - 4 - w, y: plot.t + 2 },
                 ]);
@@ -6321,7 +6330,7 @@
               b(isoDay(fc.p50Ts)),
               " · P80 ",
               b(isoDay(fc.p80Ts)),
-              typeof bd.target === "number" ? ` · target ${isoDay(bd.target * 1000)}` : "",
+              typeof bd.target === "number" ? ` · target ${calendarDay(bd.target * 1000)}` : "",
               typeof fc.scheduleHealth === "string"
                 ? [" → ", b({ class: `app-analytics-health ${fc.scheduleHealth}` }, fc.scheduleHealth)]
                 : "",
@@ -6419,7 +6428,7 @@
         // version. The two state slices stay separate and are joined by
         // `releaseStripGates` and nowhere else; the shipped leg's reversal lives
         // there too, so this surface has exactly one notion of the order.
-        const gates = L.releaseStripGates(releases, proposals);
+        const gates = L.releaseStripGates(releases, proposals, boardZone());
         const focusIndex = L.releaseStripFocusIndex(gates, roadmapFocusedVersion());
         const focused = focusIndex >= 0 ? gates[focusIndex] : undefined;
         const view =
@@ -6587,7 +6596,7 @@
         count > 1
           ? span(
               { class: "app-card-meta" },
-              ` ×${count} ${L.clockTime(e.timestamp, Date.now())}`,
+              ` ×${count} ${L.clockTime(e.timestamp, Date.now(), boardZone())}`,
             )
           : null,
       );
@@ -7321,7 +7330,7 @@
             { "data-testid": "gate-decision-row", class: "app-gate-decision-row app-tree-line" },
             span(
               { class: "app-gate-decision-time" },
-              `${L.clockTime(d.timestamp, now)} · ${L.relativeTime(d.timestamp, now)}`,
+              `${L.clockTime(d.timestamp, now, boardZone())} · ${L.relativeTime(d.timestamp, now)}`,
             ),
             " · ",
             span({ class: "app-agent-id" }, d.agentId ?? "an unknown agent"),
@@ -7801,7 +7810,7 @@
       const parts = [release.state];
       if (release.shippedAt !== undefined) {
         const at = release.shippedAt * 1000;
-        parts[0] = `shipped ${shortDay(at)} ${L.clockTime(at, at)}`;
+        parts[0] = `shipped ${shortDay(at)} ${L.clockTime(at, at, boardZone())}`;
       }
       if (release.tag !== undefined) parts.push(`tag ${release.tag}`);
       if (release.commit !== undefined) parts.push(release.commit.slice(0, 7));
@@ -7854,7 +7863,7 @@
       // A release whose branch is cut reads as started, on the day it started,
       // in every state but shipped — never as not started — with whatever it
       // has filed beneath.
-      const startedText = L.releaseStartedText(release.startedAt);
+      const startedText = L.releaseStartedText(release.startedAt, boardZone());
       const bodies = () =>
         workflows.map((wf) =>
           div(

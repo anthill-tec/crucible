@@ -331,18 +331,56 @@ Once that table exists its value is the cap for every project that declares
 none, which is what the `retention` row above means by the number applying only
 once the table exists.
 
+## Time zone
+
+The board prints every date and clock on its pages in one time zone, set by
+`time_zone` in the `[server]` table of the board's own `crucible.toml` (the file
+beside its database, described under "Limits" above). It takes an IANA time
+zone name, and applies to every project on the board:
+
+```toml
+[server]
+time_zone = "Asia/Kolkata"
+```
+
+The setting is unset by default, and an unset board reads UTC.
+
+What it changes: the day and the clock the pages print for an instant — a
+release's ship, its start, a run's or a decision's time, the forecast's P50 and
+P80 — and the days the burndown's axis is drawn on. A browser in another zone
+still reads the board's zone.
+
+What it does not change: times are stored, answered by the API and computed in
+UTC, so every API answer and every stored time is the same with the setting and
+without it. A declared target is a calendar date and reads the same day in every
+zone. The coverage trend's days stay UTC days.
+
+The server reads the setting on every request, so a change takes effect without
+a restart. A page already open picks it up the next time it reads the board's
+health; reloading the page always does.
+
+A value that is no time zone — a misspelt name, an empty string, a number — is
+refused. The board still starts, reads UTC, and prints one boot line naming the
+file and the value:
+
+```text
+[crucible] WARNING: /srv/crucible/crucible.toml sets `time_zone` to "Not/A_Zone", which is no IANA time zone — the value is REFUSED, so the board reads UTC until the file is corrected.
+```
+
+`GET /api/health` answers the zone the board reads as `timeZone`.
+
 ## Health
 
 ```sh
 curl -fsSL http://127.0.0.1:3849/api/health
 # → {"ok":true,"status":"healthy","version":"…","uptime_s":…,
 #    "store":{"path":"…","rule":"…","schemaVersion":26,"migration":null},
-#    "counts":{…}}
+#    "counts":{…},"timeZone":"UTC"}
 ```
 
 `GET /api/health` and `GET /api/v2/health` return the same payload (version,
-uptime, counts of projects/agents/events, and the resolved `store`). Poll it
-after start to confirm the server is up.
+uptime, counts of projects/agents/events, the resolved `store`, and the board's
+`timeZone`). Poll it after start to confirm the server is up.
 
 `store` names the database this process actually opened and **which rule chose
 it** — `explicit`, `CRUCIBLE_DB`, `cwd-data`, or `user-data` (CR-CRU-068). The
