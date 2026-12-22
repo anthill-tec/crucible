@@ -401,6 +401,8 @@ exits with its code. The gate runs three stages, in order:
 3. **Verification:** one full `pre-merge-gate --release X.Y.Z`, never scoped.
 
 The Workflow tab's Now shows the running gate: its run, step ladder and the answers given.
+While the run is parked, Now also lists its findings, read-only; the answer is given in the
+harness, never on the board.
 
 A finding marked `ask-user`, on any other file or on none, a review question, or a
 documentation finding whose fix changed nothing leaves the run parked: outcome `awaiting`

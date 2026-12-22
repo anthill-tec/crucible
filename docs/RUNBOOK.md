@@ -584,7 +584,10 @@ it ends or needs the user. It never aborts the run.
 **Where the running gate shows.** While `release-gate` drives the run, or the
 run is parked for the user, the Workflow tab's Now shows the gate for the
 release: the run id, branch, head, the step ladder as it changes, and each
-answer given. It clears when the run ends. History shows the gate's record.
+answer given. While the run is parked, Now also lists its findings, each with
+its id, severity, file, action and description. The list is read-only: the
+answer is given in the harness, never on the board. Now clears when the run
+ends. History shows the gate's record.
 
 **What the gate answers itself.** At a parked gate holding only findings on
 documentation (`*.md`, `docs/**` or `CHANGELOG*`), it has no-mistakes fix them.
@@ -617,7 +620,9 @@ release-gate --release X.Y.Z --answer <question-id> --text "<answer>" --agent <i
 
 - Each sends that one answer and drives the run on under the same rules, to the
   next handover or the end. It is recorded as a gate decision, as the gate's own
-  fixes are.
+  fixes are. A `--respond` is recorded with its own action (`approve`, `fix` or
+  `skip`); an `--answer` with action `answer`, the question's id in `findings`
+  and the text in `instructions`.
 - `--respond fix` names every finding at the gate in `--findings` or `--ignore`.
 - An open review question takes only `--answer`. With another question still
   open, the gate answers `awaiting` again.

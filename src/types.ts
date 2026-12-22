@@ -484,8 +484,11 @@ export interface RunEvent {
   leaks?: LeakRecord[];
 }
 
-/** CR-CRU-162 §G2 — the three answers `no-mistakes axi respond` accepts. */
-export type GateDecisionAction = "approve" | "fix" | "skip";
+/**
+ * A gate decision's action: the three answers `no-mistakes axi respond`
+ * accepts, and `answer`, a review question answered through `axi answer`.
+ */
+export type GateDecisionAction = "approve" | "fix" | "skip" | "answer";
 
 /**
  * CR-CRU-162 §G4 — a gate DECISION, its own record rather than a gate

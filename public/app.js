@@ -7309,7 +7309,7 @@
     // agent · step · action · what it carried. The time is the clock time
     // then the relative age (`14:02 · 3m ago`), the clock dated when the
     // decision is not from today. The action's class carries
-    // the fix (heat) / approve (green) / skip (dim) distinction.
+    // the fix (heat) / approve (green) / skip (dim) / answer (ink) distinction.
     const GateDecisions = (decisions) => {
       if (!Array.isArray(decisions) || decisions.length === 0) return null;
       const now = Date.now();
@@ -7407,6 +7407,36 @@
             { class: "app-drillin-gate" },
             gateBodyContent(event.gate ?? {}, decisions.val),
           ),
+        GateFindings(event.gate?.findings),
+      );
+    };
+
+    // The parked run's findings, read-only, off the running gate's own
+    // snapshot: one row per finding in posted order, `id · severity · file ·
+    // action · description`, the file left out when the finding names none.
+    // The answer is given in the harness, so a row holds no control. Absent
+    // when the snapshot carries no findings.
+    const GateFindings = (findings) => {
+      if (!Array.isArray(findings) || findings.length === 0) return null;
+      const present = (v) => v !== undefined && v !== null && v !== "";
+      return div(
+        { "data-testid": "gate-findings-section", class: "app-gate-findings" },
+        div({ class: "app-pane-section-title" }, "Findings"),
+        findings.map((f) => {
+          const parts = [
+            present(f.id) ? span({ class: "app-gate-finding-id" }, f.id) : null,
+            present(f.severity) ? span({ class: "app-gate-finding-severity" }, f.severity) : null,
+            present(f.file) ? span({ class: "app-gate-finding-file" }, f.file) : null,
+            present(f.action) ? span({ class: "app-gate-finding-action" }, f.action) : null,
+            present(f.description)
+              ? span({ class: "app-gate-finding-desc" }, f.description)
+              : null,
+          ].filter((p) => p !== null);
+          return div(
+            { "data-testid": "gate-finding-row", class: "app-gate-finding-row app-tree-line" },
+            parts.flatMap((p, i) => (i === 0 ? [p] : [" · ", p])),
+          );
+        }),
       );
     };
 
