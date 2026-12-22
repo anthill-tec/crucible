@@ -56,7 +56,7 @@ import type {
   StatusReading,
   TelemetryPage,
 } from "./agent-sessions.ts";
-import { DEFAULT_LIVENESS } from "./types.ts";
+import { DEFAULT_LIVENESS, isDeadCr } from "./types.ts";
 import type {
   Agent,
   AgentIdentity,
@@ -68,6 +68,7 @@ import type {
   CoverageFile,
   CycleChangeKind,
   CycleKind,
+  CrFacts,
   CycleStatus,
   GateDecision,
   GateDecisionAction,
@@ -461,6 +462,14 @@ export interface QueuePlanInput {
    * Fibonacci scale is refused at the route (`STORY_POINT_SCALE`).
    */
   points?: number;
+  /**
+   * The CR's declarations (`CrFacts`), each kept like `points`: ABSENT leaves
+   * the held value alone, `null` withdraws it, a value declares it. The route
+   * has validated each, and folded an empty `corrects` into `null`.
+   */
+  goal?: string | null;
+  corrects?: string[] | null;
+  acs?: number | null;
 }
 
 /**
@@ -4592,6 +4601,10 @@ export class Store {
       this.db.query(`DELETE FROM project_metadata WHERE project_key = ?`).run(key);
       // And the reasons its plans closed over a red gate, with those plans.
       this.db.query(`DELETE FROM plan_gate_acceptances WHERE project_key = ?`).run(key);
+      // Its queue and the declaration journal that holds each CR's points and
+      // facts: not a reported count.
+      this.db.query(`DELETE FROM queue_declarations WHERE project_key = ?`).run(key);
+      this.db.query(`DELETE FROM queue_entries WHERE project_key = ?`).run(key);
       // Its agents' sessions: records, which only the project's deletion removes.
       deleteProjectSessions(this.db, key);
       this.db.query(`DELETE FROM projects WHERE key = ?`).run(key);
@@ -8845,6 +8858,7 @@ export class Store {
     // CR-CRU-022 §S1 — every cr's CURRENT points, read once for the project
     // off the declaration journal (its latest points-bearing row).
     const points = this.latestPointsByCr(projectKey);
+    const facts = this.crFacts(projectKey);
     // CR-CRU-095 §S1 — published in the canonical order, and ONLY here: every
     // reader (the routes, the roadmap, the clients) consumes this verbatim.
     return rows
@@ -8867,6 +8881,7 @@ export class Store {
             : {}),
           // CR-CRU-022 §S1 — absent when never pointed: never defaulted.
           ...(declared !== undefined ? { points: declared } : {}),
+          ...facts.get(row.cr),
         };
       })
       .sort(compareQueueOrder);
@@ -8887,6 +8902,60 @@ export class Store {
       )
       .all(projectKey);
     return new Map(rows.map((row) => [row.cr, row.points]));
+  }
+
+  /**
+   * Every CR's facts (`CrFacts`), keyed by CR; a CR with none is absent. The
+   * ONE reader of them: the queue, the plans lists and the history all read
+   * this. One statement over the project's declaration journal: each CR's
+   * latest `goal`, `corrects` and `acs` declarations replayed in append order,
+   * beside the CR's own lifecycle. `correctedBy` names the CRs whose
+   * `corrects` names this one, a voided or superseded corrector left out.
+   */
+  crFacts(projectKey: string): Map<string, CrFacts> {
+    const rows = this.db
+      .query<{ cr: string; change_json: string; lifecycle_json: string | null }, [string]>(
+        `SELECT d.cr, d.change_json, q.lifecycle_json FROM queue_declarations d
+           LEFT JOIN queue_entries q ON q.project_key = d.project_key AND q.cr = d.cr
+          WHERE d.project_key = ? AND d.verb = 'cr-plan'
+            AND (json_type(d.change_json, '$.goal') IS NOT NULL
+              OR json_type(d.change_json, '$.corrects') IS NOT NULL
+              OR json_type(d.change_json, '$.acs') IS NOT NULL)
+          ORDER BY d.id ASC`,
+      )
+      .all(projectKey);
+    const facts = new Map<string, CrFacts>();
+    const dead = new Set<string>();
+    for (const row of rows) {
+      const change = JSON.parse(row.change_json) as Record<string, { to: unknown }>;
+      const held: CrFacts = facts.get(row.cr) ?? {};
+      if (change.goal !== undefined) {
+        if (typeof change.goal.to === "string") held.goal = change.goal.to;
+        else delete held.goal;
+      }
+      if (change.corrects !== undefined) {
+        if (Array.isArray(change.corrects.to)) held.corrects = change.corrects.to as string[];
+        else delete held.corrects;
+      }
+      if (change.acs !== undefined) {
+        if (typeof change.acs.to === "number") held.acs = change.acs.to;
+        else delete held.acs;
+      }
+      facts.set(row.cr, held);
+      const lifecycle =
+        row.lifecycle_json !== null ? (JSON.parse(row.lifecycle_json) as QueueLifecycle) : null;
+      if (isDeadCr({ lifecycle })) dead.add(row.cr);
+    }
+    for (const [cr, held] of [...facts]) {
+      if (dead.has(cr)) continue;
+      for (const corrected of held.corrects ?? []) {
+        const target: CrFacts = facts.get(corrected) ?? {};
+        target.correctedBy = [...(target.correctedBy ?? []), cr];
+        facts.set(corrected, target);
+      }
+    }
+    for (const [cr, held] of facts) if (Object.keys(held).length === 0) facts.delete(cr);
+    return facts;
   }
 
   /** CR-CRU-022 §S1 — one cr's CURRENT story points, or undefined when never pointed. */
@@ -8971,12 +9040,33 @@ export class Store {
     // present one moves it only when it differs from the journal's latest.
     const heldPoints = this.latestPoints(projectKey, input.cr);
     const pointsMoved = input.points !== undefined && input.points !== heldPoints;
+    // The declarations move like points: absent leaves the held value, and
+    // `corrects` compares as a set.
+    const heldFacts = this.crFacts(projectKey).get(input.cr) ?? {};
+    const declared: Record<string, { from: unknown; to: unknown }> = {};
+    if (input.goal !== undefined && input.goal !== (heldFacts.goal ?? null)) {
+      declared.goal = { from: heldFacts.goal ?? null, to: input.goal };
+    }
+    if (input.corrects !== undefined) {
+      const to = input.corrects === null ? null : [...new Set(input.corrects)];
+      const from = heldFacts.corrects ?? null;
+      const same =
+        to === null || from === null
+          ? to === from
+          : to.length === new Set(from).size && to.every((cr) => from.includes(cr));
+      if (!same) declared.corrects = { from, to };
+    }
+    if (input.acs !== undefined && input.acs !== (heldFacts.acs ?? null)) {
+      declared.acs = { from: heldFacts.acs ?? null, to: input.acs };
+    }
+    const factsMoved = Object.keys(declared).length > 0;
     if (
       held !== null &&
       held.release === input.release &&
       held.wave === input.wave &&
       held.title === input.title &&
-      !pointsMoved
+      !pointsMoved &&
+      !factsMoved
     ) {
       return { changed: false, defaultedSeq: [], preservedSeq: [] };
     }
@@ -9024,6 +9114,7 @@ export class Store {
         change.release = { from: heldRelease, to: input.release };
       }
       if (pointsMoved) change.points = { from: heldPoints ?? null, to: input.points };
+      Object.assign(change, declared);
       if (Object.keys(change).length > 0) {
         this.appendDeclaration(projectKey, {
           cr: input.cr,

@@ -74,6 +74,7 @@ import type {
   AgentRole,
   ChangeRecord,
   Coverage,
+  CrFacts,
   CycleKind,
   CycleStatus,
   GateDecision,
@@ -119,6 +120,10 @@ interface V2Body {
   agentId?: unknown;
   /** CR-CRU-044 §S1 — declared role (required on register). */
   role?: unknown;
+  // `cr-plan`'s declarations: the CR's goal, the CRs it corrects, its AC count
+  goal?: unknown;
+  corrects?: unknown;
+  acs?: unknown;
   /** CR-CRU-056 §S1 — optional explicit cycle binding on register. */
   cycleId?: unknown;
   status?: unknown;
@@ -3857,7 +3862,7 @@ function handlePlansList(store: Store, key: string, req: Request, url: URL): Res
     status === "closed" && track === undefined ? recoveredLandings(store, pk.key, plans, cr) : undefined;
   return reply(req, url, {
     ok: true,
-    plans,
+    plans: withCrFacts(plans, store.crFacts(pk.key)),
     lastClosedCr,
     filed,
     ...(recovered !== undefined ? { recoveredLandings: recovered } : {}),
@@ -3920,8 +3925,16 @@ function handlePlansGlobalList(store: Store, req: Request, url: URL): Response {
     ...(cr !== undefined ? { cr } : {}),
     ...(status !== undefined ? { status } : {}),
   };
-  const plans = store.listProjects().flatMap((project) => store.listPlans(project.key, filter));
+  const plans = store.listProjects().flatMap((project) => {
+    const own = store.listPlans(project.key, filter);
+    return own.length === 0 ? [] : withCrFacts(own, store.crFacts(project.key));
+  });
   return reply(req, url, { ok: true, plans });
+}
+
+/** Each plan with its CR's facts (`Store.crFacts`) as top-level keys, absent when undeclared. */
+function withCrFacts(plans: Plan[], facts: Map<string, CrFacts>): Array<Plan & CrFacts> {
+  return plans.map((plan) => ({ ...plan, ...facts.get(plan.cr) }));
 }
 
 /**
@@ -4125,6 +4138,8 @@ interface HistoryRelease {
   /** Each wave's completed CRs, and how many of its CRs are not completed yet. */
   waves: { wave: string; crs: string[]; pendingCount: number }[];
   workflows: HistoryWorkflow[];
+  /** The facts (`Store.crFacts`) of each of the release's CRs that has one; absent when none has. */
+  crFacts?: Record<string, CrFacts>;
 }
 
 /** A release record as the history read holds it while composing the rows. */
@@ -4200,6 +4215,7 @@ function acceptedFailingGates(plans: Plan[]): HistoryAcceptedFailingGate[] {
 
 function projectHistory(store: Store, key: string): HistoryRelease[] {
   const queue = store.listQueue(key);
+  const facts = store.crFacts(key);
   const plans = store.listPlans(key);
   // A CR's wave: its queue entry's, else its plan's (a wave-less plan is the
   // "" wave the page bands it under).
@@ -4275,7 +4291,13 @@ function projectHistory(store: Store, key: string): HistoryRelease[] {
 
   return past
     .sort((a, b) => compareVersionLabels(b.label, a.label))
-    .map((entry) => historyRow(entry, waveOfCr, completed, gateRuns, verification, releaseGates));
+    .map((entry) => {
+      const row = historyRow(entry, waveOfCr, completed, gateRuns, verification, releaseGates);
+      const crFacts = Object.fromEntries(
+        entry.crs.flatMap((cr) => (facts.has(cr) ? [[cr, facts.get(cr)!] as const] : [])),
+      );
+      return Object.keys(crFacts).length > 0 ? { ...row, crFacts } : row;
+    });
 }
 
 /**
@@ -5002,7 +5024,8 @@ interface QueueWarning {
     | "defaulted-seq"
     | "unsequenced-members"
     | "inherited-release-less"
-    | "deprecated-route";
+    | "deprecated-route"
+    | "unknown-corrected";
   message: string;
   crs?: string[];
   containers?: string[];
@@ -5342,6 +5365,13 @@ function recordedReleaseClaiming(store: Store, key: string): (cr: string) => str
       if (!claiming.has(cr)) claiming.set(cr, label);
     }
   }
+  // A release holds the CRs the board derives for it, as well as those its
+  // records name: a ship stores no list of its own.
+  for (const [label, derived] of store.derivedReleaseCrs(key)) {
+    for (const cr of derived.crs) {
+      if (!claiming.has(cr)) claiming.set(cr, label);
+    }
+  }
   return (cr) => claiming.get(cr);
 }
 
@@ -5649,6 +5679,9 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
         `${STORY_POINT_SCALE.join(", ")} — got ${JSON.stringify(points)}`,
     );
   }
+  // The CR's declarations, each refused by name before anything is written.
+  const declared = parseCrDeclarations(body, body.cr);
+  if ("fail" in declared) return declared.fail;
   // CR-CRU-104 §S1 — the ONE membership rule, the same decision the migration
   // door passes through. `cr-plan` declares no track, so `release` is its
   // whole declaration.
@@ -5684,6 +5717,7 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
         wave: String(body.wave),
         title: body.title,
         ...(points !== undefined ? { points } : {}),
+        ...declared.facts,
       },
       declarationAuthor(caller),
     );
@@ -5700,10 +5734,80 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
     entry: entries.find((entry) => entry.cr === body.cr),
     // §S7 — a converged call emits no warning it did not earn.
     warnings: changed
-      ? [...dependencyWarnings(entries, touched), ...seqScaleWarnings(report)]
+      ? [
+          ...dependencyWarnings(entries, touched),
+          ...seqScaleWarnings(report),
+          ...unknownCorrectedWarnings(entries, declared.facts.corrects),
+        ]
       : [],
     unknownDependencies: unknownDependencies(entries, touched),
   });
+}
+
+/** The declarations a `cr-plan` call gives, as the store takes them. */
+interface CrDeclarations {
+  goal?: string | null;
+  corrects?: string[] | null;
+  acs?: number | null;
+}
+
+/**
+ * `cr-plan`'s `goal`, `corrects` and `acs`, validated. Absent leaves the held
+ * value alone and `null` withdraws it, an empty `corrects` included. A goal is
+ * any non-empty text, kept as given; `corrects` is a list of non-empty CR names
+ * that never names the CR itself; `acs` is a whole number, 0 included.
+ */
+function parseCrDeclarations(
+  body: Pick<V2Body, "goal" | "corrects" | "acs">,
+  cr: string,
+): { facts: CrDeclarations } | { fail: Response } {
+  const facts: CrDeclarations = {};
+  if (body.goal !== undefined) {
+    if (body.goal !== null && (typeof body.goal !== "string" || body.goal.length === 0)) {
+      return { fail: fail(400, `\`goal\` must be non-empty text — got ${JSON.stringify(body.goal)}`) };
+    }
+    facts.goal = body.goal;
+  }
+  if (body.corrects !== undefined) {
+    const corrects: unknown = body.corrects;
+    if (corrects !== null) {
+      if (!Array.isArray(corrects) || corrects.some((name) => typeof name !== "string" || name.length === 0)) {
+        return {
+          fail: fail(400, `\`corrects\` must be a list of CR names — got ${JSON.stringify(corrects)}`),
+        };
+      }
+      if (corrects.includes(cr)) {
+        return { fail: fail(400, `\`corrects\` names ${cr} itself — a CR cannot correct itself`) };
+      }
+    }
+    facts.corrects = corrects === null || corrects.length === 0 ? null : (corrects as string[]);
+  }
+  if (body.acs !== undefined) {
+    if (body.acs !== null && (typeof body.acs !== "number" || !Number.isInteger(body.acs) || body.acs < 0)) {
+      return {
+        fail: fail(400, `\`acs\` must be a whole number of acceptance criteria — got ${JSON.stringify(body.acs)}`),
+      };
+    }
+    facts.acs = body.acs;
+  }
+  return { facts };
+}
+
+/** A corrected CR the board does not hold: accepted and stored, and named here. */
+function unknownCorrectedWarnings(
+  entries: QueueEntry[],
+  corrects: string[] | null | undefined,
+): QueueWarning[] {
+  const known = new Set(entries.map((entry) => entry.cr));
+  const unknown = [...new Set(corrects ?? [])].filter((cr) => !known.has(cr));
+  if (unknown.length === 0) return [];
+  return [
+    {
+      code: "unknown-corrected",
+      message: `corrects names ${unknown.join(", ")}, which the board does not hold — stored as declared`,
+      crs: unknown,
+    },
+  ];
 }
 
 /**

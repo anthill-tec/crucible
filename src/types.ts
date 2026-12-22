@@ -821,6 +821,25 @@ export interface QueueEntry {
    * defaulted, and never counted as 1.
    */
   points?: number;
+  /** The CR's facts (`CrFacts`), each absent when undeclared. */
+  goal?: string;
+  corrects?: string[];
+  correctedBy?: string[];
+  acs?: number;
+}
+
+/**
+ * What a CR declares about itself on `cr-plan`, read back from its latest
+ * declarations in the declaration journal: the goal it serves (opaque text),
+ * the CRs it corrects and its acceptance-criteria count. `correctedBy` is the
+ * other direction: the live CRs whose `corrects` names it. Each is absent when
+ * undeclared — never "", [] or 0.
+ */
+export interface CrFacts {
+  goal?: string;
+  corrects?: string[];
+  correctedBy?: string[];
+  acs?: number;
 }
 
 /**
