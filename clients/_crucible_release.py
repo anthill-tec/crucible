@@ -1260,9 +1260,15 @@ class GateStream:
             gate, _ = _core.gate_from_axi(decoded, self.intent, final=False)
             self._post(decoded, _with_findings(gate, decoded))
 
-    def seal(self, decoded):
-        """Post the run's end as its seal, when it names an outcome."""
+    def seal(self, decoded, override_accepted=False):
+        """Post the run's end as its seal, when it names an outcome. A run
+        ending `passed-with-override` is sealed `passed` when the gate
+        accepts the override (`override_accepted`), else `failed`."""
         gate, _ = _core.gate_from_axi(decoded, self.intent, final=True)
+        if decoded.get("outcome") == RELEASE_GATE_OVERRIDDEN and not gate.get("outcome"):
+            gate = {"intent": gate["intent"],
+                    "outcome": RELEASE_GATE_PASSED if override_accepted else STAGE_FAILED,
+                    **gate}
         if gate.get("outcome"):
             self._post(decoded, gate)
 
@@ -1431,7 +1437,8 @@ def drive_streamed(no_mistakes_path, project_dir, base, intent, recorded, *,
     (`GateStream`): its run identity opened at the first snapshot and removed
     on every exit, an interrupt (SIGINT/SIGTERM, raised as `RunAbandoned`)
     included, and the run's end sealed unless the run is left going or
-    parked. `given` is the user's answer to the parked run, if any."""
+    parked; an overridden run is sealed `passed` only when the gate accepts
+    the override. `given` is the user's answer to the parked run, if any."""
     with _core.abandon_trap(agent_id) as trap:
         stream = GateStream(no_mistakes_path, project_dir, agent_id, label, intent,
                             ops, trap, file)
@@ -1439,7 +1446,8 @@ def drive_streamed(no_mistakes_path, project_dir, base, intent, recorded, *,
             end = GateDrive(no_mistakes_path, project_dir, recorded,
                             stream).drive(base, intent, given)
             if end.left is None:
-                stream.seal(end.answer)
+                stream.seal(end.answer, override_accepted=(
+                    end.error is None and not end.stopped and end.approved))
             return end
         finally:
             stream.close()
