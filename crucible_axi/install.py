@@ -246,6 +246,7 @@ STORE_DIR_NAME = "crucible"
 # And `_crucible_scope.py`, a gate's scope map, loaded the same way.
 # And `_crucible_gate.py`, the gate's composition over the declared suites,
 # loaded the same way.
+# And `_crucible_session.py`, the session verbs' module, loaded the same way.
 # And `reporters/vitest-crucible.ts` and `reporters/playwright-crucible.ts`,
 # the shipped Vitest and Playwright reporters, in the `reporters/` subdirectory the bun client hands a runner as
 # `CRUCIBLE_REPORTERS`; a name may carry a `/`-separated subdirectory, which
@@ -253,6 +254,9 @@ STORE_DIR_NAME = "crucible"
 # And `crucible-declaration.schema.json`, the stack-declaration schema a
 # declaration writer reads; `manifest.build_manifest` lists it as
 # `declaration_schema`, its version read from the packaged copy.
+# And `crucible-session-report.schema.json`, the session report schema the
+# session verbs check a report against, read the same way; the manifest lists
+# it as `session_report_schema`.
 FLEET_FILES = (
     "bun-crucible.py",
     "python-crucible.py",
@@ -269,6 +273,7 @@ FLEET_FILES = (
     "_crucible_board.py",
     "_crucible_scope.py",
     "_crucible_gate.py",
+    "_crucible_session.py",
     "_crucible_hermetic.py",
     "_crucible_tripwire.py",
     "toon.py",
@@ -278,6 +283,7 @@ FLEET_FILES = (
     "reporters/vitest-crucible.ts",
     "reporters/playwright-crucible.ts",
     manifest.DECLARATION_SCHEMA_FILENAME,
+    manifest.SESSION_REPORT_SCHEMA_FILENAME,
 )
 
 # The directory the fleet lands in, under `--target-dir`. `manifest` anchors

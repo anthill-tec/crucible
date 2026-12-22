@@ -819,6 +819,106 @@ a result, such as `check`, takes no `--release`). A board that does not
 answer lets the run go ahead; with no active cycle the run goes ahead too,
 warning `no-cycle` when the board holds the agent unbound.
 
+## Reporting an agent's session
+
+A session is the record of one agent's dispatch, from its start to its end. It
+holds the agent, its role and actor kind (agent or orchestrator), the harness,
+provider, model and effort, what its work is counted against, when it started
+and ended, how it ended and its verdict, the role's cap and the spend. A
+dispatcher reports it for the agent it starts, so the work of a finished or
+crashed agent stays on the board after its live row is gone. A session is a
+record: retention never evicts it.
+
+**The four verbs.** Every client carries them, and each sends one report to
+the board and nothing else; the board counts each report as the agent's
+heartbeat.
+
+- `session-start --agent <id> --role <role>` starts a session and answers its
+  id as `session`. It also brings the agent's live row up, so the rail shows
+  it. Starting a session for an agent that still has one open ends the earlier
+  one.
+- `session-state` reports the state the session works in: `working`, `blocked`
+  or `done`, with an optional `--message`. Done is a state, not an end.
+- `session-spend` reports the spend so far.
+- `session-end` ends the session with `--end-state done`, `abandoned` or
+  `unknown`, and optionally its `--verdict` (kept in the words given), the
+  `--acs-met` count for a VERIFY, and its spend.
+
+The later three name the session by `--session <id>`, or by `--agent <id>`,
+which means that agent's open session. Each verb answers `verb`, `ok`,
+`session` and `changed`. Every verb takes `--project-dir`, and needs nothing
+from the project but its `.env` key and a declared board: no test tool and no
+registration first.
+
+**By flags, or by JSON.** A report is given by flags, one per field:
+
+```bash
+.venv/bin/python clients/python-crucible.py session-start --agent dispatch-7 \
+  --role VERIFY --harness pi --model claude-opus-4-5 --cycle 12
+.venv/bin/python clients/python-crucible.py session-spend --agent dispatch-7 \
+  --input-tokens 1200 --output-tokens 340 --cost-usd 0.42
+```
+
+or whole as JSON, from a file or from stdin, with `--report <file>` or
+`--report -`. The JSON holds the schema's `version` and the verb's fields:
+
+```bash
+echo '{"version": 1, "endState": "done", "verdict": "PASS", "acsMet": 5}' |
+  .venv/bin/python clients/python-crucible.py session-end --agent dispatch-7 --report -
+```
+
+The board receives the same body either way. A field given both in the JSON
+and by a flag is refused.
+
+**Spend.** The spend is given as tokens by category (`--input-tokens`,
+`--output-tokens`, `--cache-read-tokens`, `--cache-creation-tokens`,
+`--thinking-tokens`), the context loaded at the start apart from the work's own
+tokens (`--context-tokens`), and any cost the harness reports itself
+(`--cost-usd`). Each figure is a running total so far, not an increment: the
+latest report wins, so a repeated or lost report does no harm. `session-start`
+also takes `--billing plan` or `pay-per-token`, and the role's cap
+(`--cap-cost-usd`, `--cap-tokens`).
+
+**A field not given stays unknown.** A verb sends only the fields it is
+given. The board reads a field never given as absent, never as 0; a figure
+given as 0 is kept as 0.
+
+**Abandoned.** A session never reported as ended reads `abandoned` once its
+agent has been silent for the project's tombstone time, counted from its last
+sign of life (its own reports, or its agent's activity). It keeps the spend
+last reported. Abandoned is a reading, not an end: a later report brings the
+session back to `open`, and a reported end always stands. An orchestrator's
+session is never abandoned for silence.
+
+**Attribution.** A session started with `--cycle` counts against that cycle
+and its CR; one started with only `--cr` counts against the CR; one with
+neither counts against the project.
+
+**The schema.** `crucible-session-report.schema.json` describes each verb's
+report: its fields, their types, the values a field may take, and which are
+required. Its `version` is 1, and a JSON report states the version it was
+written to. It ships beside the clients, and an install lays it down at
+`<target-dir>/clients/crucible-session-report.schema.json` and lists it in
+`crucible-clients.json` under `session_report_schema` as `{path, version}`. A
+verb checks its report against the schema before it sends anything: a report
+that breaks it is refused with exit 2, `ok:false`, an error naming the field
+and `help` naming `<verb> --help`. A report the board refuses answers the
+board's error and help, with exit 1. Each verb's `--help` lists its flags.
+
+**Reading sessions back.**
+
+```bash
+curl -s "http://<host>:<port>/api/v2/projects/<key>/sessions?cycleId=12"
+curl -s "http://<host>:<port>/api/v2/projects/<key>/sessions/<session-id>"
+```
+
+The first answers the project's sessions, newest first, filtered by any of
+`cycleId`, `cr` and `agentId`. The second answers one session with its
+`status` (`open`, `abandoned` or `ended`), its `attribution`, its
+`latestState`, and its state and spend reports, newest first. Those reports
+are telemetry: past the project's `telemetry_retention` the oldest go, while
+the session keeps its latest state and spend totals.
+
 ## Filing a plan: one open CR per lane
 
 A plan is filed with `plan-file` (`POST /api/v2/projects/<key>/plans`). **One lane

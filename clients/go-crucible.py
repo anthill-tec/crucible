@@ -1676,6 +1676,12 @@ def cmd_project_meta(args):
     return _axi().cmd_project_meta(args, _resolve_project_dir(args.project_dir), _ops())
 
 
+def cmd_session(args):
+    """An agent's session reported to the board: one of the four session
+    verbs. Delegates to the shared implementation."""
+    return _axi().cmd_session(args, _resolve_project_dir(args.project_dir), _ops())
+
+
 def cmd_lint(args):
     """Run the project's declared linter, else `go vet ./...` in each module
     under the project dir, and, with --agent, file it as one lint record.
@@ -2213,6 +2219,9 @@ def _add_plan_verbs(sub):
     pmv.add_argument("--agent", help=_axi().PROJECT_META_AGENT_HELP)
     _add_project_dir_arg(pmv)
     pmv.set_defaults(func=cmd_project_meta)
+
+    # An agent's session: its start, state, spend and end.
+    _axi().add_session_verbs(sub, cmd_session, _add_project_dir_arg)
 
     _axi().add_lint_verb(sub, cmd_lint, add_args=(_add_project_dir_arg,))
 

@@ -2832,6 +2832,12 @@ def cmd_project_meta(args):
     required). Delegates to the shared implementation."""
     return _axi().cmd_project_meta(args, _resolve_project_dir(args.project_dir), _ops())
 
+
+def cmd_session(args):
+    """An agent's session reported to the board: one of the four session
+    verbs. Delegates to the shared implementation."""
+    return _axi().cmd_session(args, _resolve_project_dir(args.project_dir), _ops())
+
 def cmd_lint(args):
     """Run the project's declared linter, else the workspace clippy the gate
     runs, and, with --agent, file it as a lint record. Delegates to the
@@ -3776,6 +3782,9 @@ def main():
     pmv.add_argument("--agent", help=_axi().PROJECT_META_AGENT_HELP)
     _add_project_dir_arg(pmv)
     pmv.set_defaults(func=cmd_project_meta)
+
+    # An agent's session: its start, state, spend and end.
+    _axi().add_session_verbs(sub, cmd_session, _add_project_dir_arg)
 
     # A project registers itself on the board, under its own required root.
     pcv = sub.add_parser("project-create",

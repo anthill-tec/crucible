@@ -7167,6 +7167,7 @@ _reexport_run_module(_RUN)
 # The release notes verb's module, loaded and re-exported the same way.
 _reexport_module(_load_sibling_module("_crucible_release.py", "_release"))
 _reexport_module(_load_sibling_module("_crucible_project.py", "_project"))
+_reexport_module(_load_sibling_module("_crucible_session.py", "_session"))
 # The shared lint runner, loaded the same way; `runs` and `run` read it.
 _reexport_module(_LINT := _load_sibling_module("_crucible_lint.py", "_lint"))
 # A gate's scope map, read and validated, and what a change selects from it.

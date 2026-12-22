@@ -56,6 +56,9 @@ CONFIG_FILENAME = "crucible.toml"
 # The stack-declaration schema, shipped beside the clients as a fleet file and
 # listed in the manifest as `declaration_schema`.
 DECLARATION_SCHEMA_FILENAME = "crucible-declaration.schema.json"
+# The session report schema, shipped beside the clients as a fleet file and
+# listed in the manifest as `session_report_schema`.
+SESSION_REPORT_SCHEMA_FILENAME = "crucible-session-report.schema.json"
 
 # CR-CRU-139 §S1a — the TOML vocabulary of the two configuration files this
 # module lays down, declared ONCE. `install` READS the server's declarations
@@ -444,32 +447,34 @@ def package_version() -> str:
         return "0.0.0+dev"
 
 
-def _packaged_schema_version() -> int:
-    """The integer `version` of the PACKAGED declaration schema — the copy
-    `[fleet]` lays down — so the manifest can list it with no installed fleet.
+def _packaged_schema_version(filename: str = DECLARATION_SCHEMA_FILENAME,
+                             what: str = "declaration schema") -> int:
+    """The integer `version` of a PACKAGED schema, `filename` beside the
+    clients (the declaration schema unless named), the copy `[fleet]` lays
+    down, so the manifest can list it with no installed fleet.
 
     Fail-fast, naming the path: a schema that is missing, is not JSON, is not
     an object, or has no integer `version` raises `ValueError`. A JSON boolean
     is not a version, so the check is `type(v) is int`, never `isinstance`.
     """
-    path = os.path.join(source_clients_dir(), DECLARATION_SCHEMA_FILENAME)
+    path = os.path.join(source_clients_dir(), filename)
     try:
         text = Path(path).read_text(encoding="utf-8")
     except OSError as exc:
         raise ValueError(
-            f"packaged declaration schema unreadable at {path}: {exc}") from exc
+            f"packaged {what} unreadable at {path}: {exc}") from exc
     try:
         document = json.loads(text)
     except json.JSONDecodeError as exc:
         raise ValueError(
-            f"packaged declaration schema at {path} is not JSON: {exc}") from exc
+            f"packaged {what} at {path} is not JSON: {exc}") from exc
     if not isinstance(document, dict):
         raise ValueError(
-            f"packaged declaration schema at {path} is not a JSON object")
+            f"packaged {what} at {path} is not a JSON object")
     version = document.get("version")
     if type(version) is not int:
         raise ValueError(
-            f"packaged declaration schema at {path} has no integer `version`"
+            f"packaged {what} at {path} has no integer `version`"
             f" (found {version!r})")
     return version
 
@@ -478,7 +483,8 @@ def build_manifest(install_dir: str, server_config: str | None = None) -> dict:
     """Build the discovery manifest for clients laid down under `install_dir`.
 
     Returns a dict with the top-level keys `version`, `clients`, `status`,
-    `config`, `shipped_config` and `declaration_schema`, plus `server_config`
+    `config`, `shipped_config`, `declaration_schema` and
+    `session_report_schema`, plus `server_config`
     when the install laid the server's file down. `clients` maps each of the seven stacks to its
     installed client path under `install_dir`; `status` references the
     STATUS-CONTRACT; `config` is the operator-editable configuration the
@@ -506,6 +512,9 @@ def build_manifest(install_dir: str, server_config: str | None = None) -> dict:
     `{path, version}`. The version is read from the PACKAGED copy, so building
     the manifest needs no installed fleet; a malformed packaged schema raises.
 
+    `session_report_schema` lists the installed session report schema the
+    same way, as `{path, version}`, its version read from the packaged copy.
+
     `gate_helper` lists the `crucible-gate` wheel the fleet stage writes into
     `<install_dir>/wheels/` as `{path, version}`, its version the manifest's
     own; like `declaration_schema` it is computed from the path alone.
@@ -525,6 +534,11 @@ def build_manifest(install_dir: str, server_config: str | None = None) -> dict:
         "declaration_schema": {
             "path": os.path.join(clients_dir, DECLARATION_SCHEMA_FILENAME),
             "version": _packaged_schema_version(),
+        },
+        "session_report_schema": {
+            "path": os.path.join(clients_dir, SESSION_REPORT_SCHEMA_FILENAME),
+            "version": _packaged_schema_version(SESSION_REPORT_SCHEMA_FILENAME,
+                                                "session report schema"),
         },
         "gate_helper": {
             "path": gate_wheel_path(install_dir, version),

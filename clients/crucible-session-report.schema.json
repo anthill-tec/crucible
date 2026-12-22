@@ -1,0 +1,280 @@
+{
+  "version": 1,
+  "description": "The report each session verb sends to the board: session-start, session-state, session-spend and session-end. A report is given by flags or whole as a JSON object holding this schema's `version` and the verb's fields; the board receives the same body either way. A field not given is not sent, and the board reads it as unknown, never as 0. A descriptor gives the field's `type` (string, integer, number or object), and may give the exact `values` it takes, its `min`, whether it is `required`, and for an object its own `fields`. Every report also counts as the agent's heartbeat.",
+  "verbs": {
+    "session-start": {
+      "description": "Start an agent's session; the board answers the session's id. Starting a session for an agent that still has one open ends the earlier one.",
+      "fields": {
+        "role": {
+          "type": "string",
+          "values": [
+            "RED",
+            "GREEN",
+            "FIX",
+            "VERIFY",
+            "ORCHESTRATOR",
+            "report"
+          ],
+          "required": true,
+          "description": "The role the agent runs in."
+        },
+        "actor": {
+          "type": "string",
+          "values": [
+            "agent",
+            "orchestrator"
+          ],
+          "description": "The kind of actor: an orchestrator's session is never abandoned for silence."
+        },
+        "harness": {
+          "type": "string",
+          "description": "The harness the agent runs in."
+        },
+        "provider": {
+          "type": "string",
+          "description": "The model's provider."
+        },
+        "model": {
+          "type": "string",
+          "description": "The model."
+        },
+        "effort": {
+          "type": "string",
+          "description": "The reasoning effort, in the harness's words."
+        },
+        "billing": {
+          "type": "string",
+          "values": [
+            "plan",
+            "pay-per-token"
+          ],
+          "description": "How the model's use is paid for."
+        },
+        "cap": {
+          "type": "object",
+          "description": "The cap the role runs under.",
+          "fields": {
+            "costUsd": {
+              "type": "number",
+              "min": 0,
+              "description": "A cost cap, in US dollars."
+            },
+            "tokens": {
+              "type": "integer",
+              "min": 0,
+              "description": "A token cap."
+            }
+          }
+        },
+        "startedAt": {
+          "type": "integer",
+          "min": 0,
+          "description": "When the session started, in epoch milliseconds; the board's clock when not given."
+        },
+        "cycleId": {
+          "type": "integer",
+          "description": "The cycle the session works in; it attributes the session to that cycle and its CR."
+        },
+        "cr": {
+          "type": "string",
+          "description": "The CR the session works on, for work before a plan exists."
+        },
+        "spend": {
+          "type": "object",
+          "description": "The spend so far, as running totals; a figure not given stays unknown.",
+          "fields": {
+            "tokens": {
+              "type": "object",
+              "description": "Tokens by category, as the harness gives them.",
+              "fields": {
+                "input": {
+                  "type": "integer",
+                  "min": 0,
+                  "description": "Input tokens."
+                },
+                "output": {
+                  "type": "integer",
+                  "min": 0,
+                  "description": "Output tokens."
+                },
+                "cacheRead": {
+                  "type": "integer",
+                  "min": 0,
+                  "description": "Tokens read from the cache."
+                },
+                "cacheCreation": {
+                  "type": "integer",
+                  "min": 0,
+                  "description": "Tokens written to the cache."
+                },
+                "thinking": {
+                  "type": "integer",
+                  "min": 0,
+                  "description": "Thinking or reasoning tokens."
+                }
+              }
+            },
+            "contextTokens": {
+              "type": "integer",
+              "min": 0,
+              "description": "The context loaded at the session's start, apart from the work's own tokens."
+            },
+            "costUsd": {
+              "type": "number",
+              "min": 0,
+              "description": "A cost the harness reports itself, in US dollars."
+            }
+          }
+        }
+      }
+    },
+    "session-state": {
+      "description": "Report the session's state as it works. Done is a state, not an end.",
+      "fields": {
+        "state": {
+          "type": "string",
+          "values": [
+            "working",
+            "blocked",
+            "done"
+          ],
+          "required": true,
+          "description": "The session's state now."
+        },
+        "message": {
+          "type": "string",
+          "description": "What the state is about, in any words."
+        }
+      }
+    },
+    "session-spend": {
+      "description": "Report the session's spend so far, as running totals: the latest report wins.",
+      "fields": {
+        "spend": {
+          "type": "object",
+          "description": "The spend so far, as running totals; a figure not given stays unknown.",
+          "fields": {
+            "tokens": {
+              "type": "object",
+              "description": "Tokens by category, as the harness gives them.",
+              "fields": {
+                "input": {
+                  "type": "integer",
+                  "min": 0,
+                  "description": "Input tokens."
+                },
+                "output": {
+                  "type": "integer",
+                  "min": 0,
+                  "description": "Output tokens."
+                },
+                "cacheRead": {
+                  "type": "integer",
+                  "min": 0,
+                  "description": "Tokens read from the cache."
+                },
+                "cacheCreation": {
+                  "type": "integer",
+                  "min": 0,
+                  "description": "Tokens written to the cache."
+                },
+                "thinking": {
+                  "type": "integer",
+                  "min": 0,
+                  "description": "Thinking or reasoning tokens."
+                }
+              }
+            },
+            "contextTokens": {
+              "type": "integer",
+              "min": 0,
+              "description": "The context loaded at the session's start, apart from the work's own tokens."
+            },
+            "costUsd": {
+              "type": "number",
+              "min": 0,
+              "description": "A cost the harness reports itself, in US dollars."
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "session-end": {
+      "description": "End the session. A reported end always stands.",
+      "fields": {
+        "endState": {
+          "type": "string",
+          "values": [
+            "done",
+            "abandoned",
+            "unknown"
+          ],
+          "required": true,
+          "description": "How the session ended."
+        },
+        "verdict": {
+          "type": "string",
+          "description": "The verdict, kept as reported."
+        },
+        "acsMet": {
+          "type": "integer",
+          "min": 0,
+          "description": "For VERIFY, the acceptance criteria met."
+        },
+        "endedAt": {
+          "type": "integer",
+          "min": 0,
+          "description": "When the session ended, in epoch milliseconds; the board's clock when not given."
+        },
+        "spend": {
+          "type": "object",
+          "description": "The spend so far, as running totals; a figure not given stays unknown.",
+          "fields": {
+            "tokens": {
+              "type": "object",
+              "description": "Tokens by category, as the harness gives them.",
+              "fields": {
+                "input": {
+                  "type": "integer",
+                  "min": 0,
+                  "description": "Input tokens."
+                },
+                "output": {
+                  "type": "integer",
+                  "min": 0,
+                  "description": "Output tokens."
+                },
+                "cacheRead": {
+                  "type": "integer",
+                  "min": 0,
+                  "description": "Tokens read from the cache."
+                },
+                "cacheCreation": {
+                  "type": "integer",
+                  "min": 0,
+                  "description": "Tokens written to the cache."
+                },
+                "thinking": {
+                  "type": "integer",
+                  "min": 0,
+                  "description": "Thinking or reasoning tokens."
+                }
+              }
+            },
+            "contextTokens": {
+              "type": "integer",
+              "min": 0,
+              "description": "The context loaded at the session's start, apart from the work's own tokens."
+            },
+            "costUsd": {
+              "type": "number",
+              "min": 0,
+              "description": "A cost the harness reports itself, in US dollars."
+            }
+          }
+        }
+      }
+    }
+  }
+}

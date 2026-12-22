@@ -52,17 +52,19 @@ fails outright with that remedy), provisions the server user-scoped via
 `bun add -g @anthill-tec/crucible-server@<pinned>` — Bun's global prefix lives
 under `$HOME`, so there is no system-permission problem — then creates its
 target directory (`--target-dir`, default `~/.crucible`), lays the
-`*-crucible.py` **client fleet** (the seven clients, the eleven shared modules
+`*-crucible.py` **client fleet** (the seven clients, the twelve shared modules
 they load by path — `_crucible_axi.py`, `_crucible_run.py`,
 `_crucible_release.py`, `_crucible_project.py`, `_crucible_lint.py`,
 `_crucible_board.py`, `_crucible_scope.py`, `_crucible_gate.py`,
-`_crucible_hermetic.py`, `_crucible_tripwire.py` and `toon.py` — the
-`subtest_runner.py` the Python client runs, `STATUS-CONTRACT.md`, the
-shipped `crucible.toml` limit defaults, the shipped Vitest and Playwright
-reporters under `reporters/` and the stack-declaration schema
-`crucible-declaration.schema.json`) down in `<target-dir>/clients/`, and
+`_crucible_session.py`, `_crucible_hermetic.py`, `_crucible_tripwire.py` and
+`toon.py` — the `subtest_runner.py` the Python client runs,
+`STATUS-CONTRACT.md`, the shipped `crucible.toml` limit defaults, the shipped
+Vitest and Playwright reporters under `reporters/`, the stack-declaration
+schema `crucible-declaration.schema.json` and the session report schema
+`crucible-session-report.schema.json`) down in `<target-dir>/clients/`, and
 writes the client discovery **manifest** naming those paths into it; the
-manifest's `declaration_schema` key lists the schema as `{path, version}`. Those
+manifest's `declaration_schema` and `session_report_schema` keys list the two
+schemas as `{path, version}`. Those
 four stages — `server`, `fleet`, `manifest` and `unit` (the systemd `--user`
 service, below), in that order, so the manifest is written only after the paths
 it names exist — are the whole install. It reports
