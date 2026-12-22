@@ -221,6 +221,9 @@ A SCRUM burndown for the **focused release**:
   change, the author (the registered caller) and the time. No queue snapshots.
 - A CR whose `lifecycle.state` is VOID or SUPERSEDED contributes nothing to the remaining total
   (CR-CRU-147's dead-CR predicate — whichever of 022 and 147 lands first owns it).
+- **On the page,** the large chart and the band's small one draw the same lines in the same colours: the points left as
+  an orange stepped line, the ideal line dashed grey, and each step up of scope added after the start drawn thicker, in
+  amber. A release not started draws no line, and the pane names its planned points.
 
 ## 7 Forecast (Monte Carlo, release-level)
 
@@ -281,7 +284,7 @@ existing plan/queue ticks.
     slower than it and green when it is not; then the *flow* line (project-level).
   - Every tab. With no release in focus, the week still shows and the release line says so.
 - **Release band** in the **header of zone 3**, above the release-scoped table (testid
-  `roadmap-progress`): a burndown thumbnail, `<release> · <remaining> of <total> pts left` (amended
+  `roadmap-progress`): a small burndown (§6's lines), `<release> · <remaining> of <total> pts left` (amended
   2026-10-08: `<total>` is the release's live total, `totalPoints`, so a CR added, voided, superseded,
   moved out or re-pointed moves it; the chart's ideal line still starts from the start total,
   `committedPoints`), the release's pace beside the pace it needs (amended 2026-12-22), the P50/P80 chip,
@@ -289,10 +292,17 @@ existing plan/queue ticks.
   `verified · N runs ↗` chip (`roadmap-verified-chip`, singular `1 run`) when runs are filed under the
   focused release — it opens the Runs tab filtered to that release (`?release=`); none at 0. Tap
   anywhere else on the band → the analytics pane.
+  - The pace and the pace needed are the velocity answer's `pointsPerDay` and `paceNeeded`, to one decimal
+    (`4.0 pts / day · needs 8.7`). The pace needed is amber when the release is slower than it and green when it is
+    not, and shows only when the answer carries it. A shipped release shows its pace alone.
+  - A release not started reads `<release> · not started · <committed> pts planned`, with no pace.
+- **Forecast's words:** the forecast card and the chart's caption say the forecast draws from the project's last N days
+  (`sampleDays`). A refusal for want of history says that no pointed CR of the project merged in them.
 - **Analytics pane** (testid `analytics-pane`; F14¾): the Roadmap pane swaps to the release's SCRUM
   burndown (testid `burndown-chart`) and the forecast; `← roadmap`, Esc or back restores the roadmap with
   scroll intact (CR-016 one-rule pane state). Velocity is not duplicated into the pane.
-- **Phone** (responsive DN): the band collapses to one ≥44px line; velocity rides the Project band's foot
+- **Phone** (responsive DN): the band collapses to one ≥44px line, the pace and the pace needed straight after the
+  small burndown so they stay in view; velocity rides the Project band's foot
   strip; the verified-runs chip moves into the analytics pane's header (never both places); the pane
   fills the viewport and the chart scrolls inside its own box.
 - **Charting library — picked at CR-022 gap analysis: uPlot 1.6.32** (MIT, ~48 KB single

@@ -1251,10 +1251,6 @@
       if (minutes < 1) return `${Math.round(ms / 1000)}s`;
       return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
     };
-    const velocityFigure = () => {
-      const rate = velocityData.val?.pointsPerDay;
-      return typeof rate === "number" ? fmtPoints(rate) : "—";
-    };
     // The project's points merged this week, local time, whatever the release.
     const weekFigure = () => {
       const points = velocityData.val?.week?.points;
@@ -5643,11 +5639,12 @@
     // DN §7 — how many days a dated forecast rests on (`sampleDays`).
     const forecastDays = (fc) => `${fc.sampleDays} day${fc.sampleDays === 1 ? "" : "s"}`;
 
-    // DN §7 — the confidence gate: the forecast is dated once one pointed CR
-    // of the release has merged; before that it refuses, saying so.
+    // DN §7 — the confidence gate: the forecast samples the project's last 14
+    // days (fewer for a younger project) and is dated once a pointed CR of the
+    // project merged in them; before that it refuses, saying so.
     const forecastRefusal = (fc) => {
       if (fc === null || fc === undefined) return "no forecast";
-      if (fc.status === "insufficient_history") return "no forecast · no pointed CR merged yet";
+      if (fc.status === "insufficient_history") return "no forecast · no pointed CR merged lately";
       if (fc.status === "unpointed") return "no forecast · unpointed CRs";
       return "no forecast";
     };
@@ -5655,7 +5652,9 @@
     const forecastRefusalLong = (fc, bd) => {
       if (fc === null || fc === undefined) return "No forecast was answered for this release.";
       if (fc.status === "insufficient_history") {
-        return "No forecast yet: no pointed CR of the release has merged yet.";
+        return typeof fc.sampleDays === "number" && fc.sampleDays > 0
+          ? `No forecast yet: no pointed CR of the project merged in its last ${forecastDays(fc)}.`
+          : "No forecast yet: no pointed CR of the project has merged.";
       }
       if (fc.status === "unpointed") {
         const names = fc.unpointed ?? bd.unpointed ?? [];
@@ -5673,17 +5672,75 @@
       return bd.committedPoints;
     };
 
-    // The band's burndown THUMBNAIL: one DOM step per burndown step, as tall as
-    // the points it left and as wide as the time it stood. DOM, not a canvas:
-    // zone 3 draws its states as legible elements, like the rest of the roadmap.
-    const BurndownThumb = (bd, fc) => {
-      // A shipped release's thumbnail ends at its ship date, as its chart does.
-      const now = forecastShipped(fc) ? fc.deliveredAt * 1000 : Date.now();
+    // A release is NOT STARTED while its burndown has no step: no cycle of it
+    // has begun, so there is no line yet, only its planned points.
+    const burndownStarted = (bd) => bd.points.length > 0;
+    // The velocity answer for this release, when it is the one answered.
+    const releaseVelocity = (release) => {
+      const v = velocityData.val;
+      return v !== null && v !== undefined && v.release === release ? v : null;
+    };
+    // Not started: the burndown has no step, and the velocity answer, when
+    // there is one, agrees.
+    const releaseNotStarted = (bd) => {
+      if (burndownStarted(bd)) return false;
+      const v = releaseVelocity(bd.release);
+      return v === null || v.stage === "not-started";
+    };
+
+    // The points left as the stepped line the charts draw, `{ ts, remaining }`
+    // vertices in drawing order: level until each step, upright at it, on to
+    // the ship for a shipped release, else to `now`. Empty when not started.
+    const remainingLine = (bd, fc, now) => {
       const points = chartPoints(bd, fc);
-      const steps = points.length > 0 ? points : [{ ts: now, remaining: burndownRemaining(bd, fc) }];
-      const top = Math.max(1, bd.committedPoints, ...steps.map((p) => p.remaining));
-      const first = steps[0].ts;
-      const extent = Math.max(1, Math.max(now, steps[steps.length - 1].ts) - first);
+      const vertices = [];
+      for (const p of points) {
+        if (vertices.length > 0) vertices.push({ ts: p.ts, remaining: vertices[vertices.length - 1].remaining });
+        vertices.push({ ts: p.ts, remaining: p.remaining });
+      }
+      const end = forecastShipped(fc) ? fc.deliveredAt * 1000 : now;
+      const last = vertices[vertices.length - 1];
+      if (last !== undefined && last.ts < end) vertices.push({ ts: end, remaining: last.remaining });
+      return vertices;
+    };
+
+    // The steps up of scope added after the start, each its two ends: the
+    // points left before it and after it. The merges are not among them.
+    const addedSteps = (bd, fc) => {
+      const points = chartPoints(bd, fc);
+      return points.flatMap((p, i) =>
+        i > 0 && p.event !== "start" && p.delta > 0
+          ? [[{ ts: p.ts, remaining: points[i - 1].remaining }, { ts: p.ts, remaining: p.remaining }]]
+          : [],
+      );
+    };
+
+    const svg = van.tags("http://www.w3.org/2000/svg");
+
+    // The band's small burndown (F42): the points left as a stepped line, the
+    // ideal line, and each step up of scope added drawn thicker, in the large
+    // chart's colours. Each line carries `data-line`, its vertices in drawing
+    // order as `<epoch ms>,<points>`. A release not started draws no line.
+    const BurndownThumb = (bd, fc) => {
+      const W = 100;
+      const H = 30;
+      const line = remainingLine(bd, fc, Date.now());
+      const ideal = burndownStarted(bd) && Array.isArray(bd.ideal) && bd.ideal.length > 1 ? bd.ideal : [];
+      const added = addedSteps(bd, fc);
+      const all = [...line, ...ideal];
+      const first = all.length > 0 ? Math.min(...all.map((v) => v.ts)) : 0;
+      const extent = all.length > 0 ? Math.max(1, Math.max(...all.map((v) => v.ts)) - first) : 1;
+      const top = Math.max(1, bd.committedPoints, ...all.map((v) => v.remaining));
+      const xy = (v) => `${((v.ts - first) / extent) * W},${H - (v.remaining / top) * (H - 2) - 1}`;
+      const drawn = (testid, vertices) =>
+        svg.polyline({
+          "data-testid": testid,
+          class: testid,
+          "data-line": vertices.map((v) => `${v.ts},${v.remaining}`).join(" "),
+          points: vertices.map(xy).join(" "),
+          fill: "none",
+          "vector-effect": "non-scaling-stroke",
+        });
       return div(
         {
           "data-testid": "roadmap-progress-thumb",
@@ -5691,14 +5748,39 @@
           role: "img",
           "aria-label": `${bd.release} burndown thumbnail`,
         },
-        steps.map((p, i) => {
-          const until = i + 1 < steps.length ? steps[i + 1].ts : Math.max(now, p.ts);
-          const share = Math.max(2, Math.round(((until - p.ts) / extent) * 100));
-          return div({
-            class: "app-burn-thumb-step",
-            style: `flex-grow:${share};height:${Math.max(4, Math.round((p.remaining / top) * 100))}%;`,
-          });
-        }),
+        svg.svg(
+          { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", class: "app-burn-thumb-plot" },
+          ideal.length > 0 ? drawn("roadmap-progress-thumb-ideal", ideal) : null,
+          line.length > 0 ? drawn("roadmap-progress-thumb-remaining", line) : null,
+          added.map((step) => drawn("roadmap-progress-thumb-added", step)),
+        ),
+      );
+    };
+
+    // The release's pace beside the pace it needs, both from the velocity
+    // answer for this release: the needed pace only when it is answered, amber
+    // when the release runs slower than it, green when it does not.
+    const ReleasePace = (v) => {
+      const pace = typeof v?.pointsPerDay === "number" ? v.pointsPerDay.toFixed(1) : "—";
+      const needed =
+        typeof v?.paceNeeded === "number"
+          ? [
+              " · needs ",
+              b(
+                {
+                  "data-testid": "roadmap-progress-needed",
+                  class: "app-roadmap-progress-needed",
+                  "data-tone": (v.pointsPerDay ?? 0) < v.paceNeeded ? "amber" : "green",
+                },
+                v.paceNeeded.toFixed(1),
+              ),
+            ]
+          : [];
+      return span(
+        { class: "app-roadmap-progress-text app-roadmap-progress-pace" },
+        b({ "data-testid": "roadmap-progress-pace" }, pace),
+        " pts / day",
+        ...needed,
       );
     };
 
@@ -5742,6 +5824,8 @@
       const fc = held.forecast;
       const dated = forecastDated(fc);
       const unpointed = bd.unpointed ?? [];
+      const v = releaseVelocity(version);
+      const notStarted = releaseNotStarted(bd);
       // The band's total is the release's live total; an older board that
       // answers no `totalPoints` falls back to the start total.
       const total = typeof bd.totalPoints === "number" ? bd.totalPoints : bd.committedPoints;
@@ -5764,14 +5848,22 @@
           },
         },
         BurndownThumb(bd, fc),
-        span(
-          { "data-testid": "roadmap-progress-remaining", class: "app-roadmap-progress-text" },
-          b(version),
-          " · ",
-          b(fmtPoints(burndownRemaining(bd, fc))),
-          ` of ${fmtPoints(total)} pts left`,
-        ),
-        span({ class: "app-roadmap-progress-text" }, `${velocityFigure()} pts / day`),
+        notStarted
+          ? span(
+              { "data-testid": "roadmap-progress-remaining", class: "app-roadmap-progress-text" },
+              b(version),
+              " · not started · ",
+              b(fmtPoints(bd.committedPoints)),
+              " pts planned",
+            )
+          : span(
+              { "data-testid": "roadmap-progress-remaining", class: "app-roadmap-progress-text" },
+              b(version),
+              " · ",
+              b(fmtPoints(burndownRemaining(bd, fc))),
+              ` of ${fmtPoints(total)} pts left`,
+            ),
+        notStarted ? null : ReleasePace(v),
         span(
           { "data-testid": "roadmap-forecast-chip", class: "app-chip app-roadmap-progress-chip" },
           dated
@@ -5865,7 +5957,9 @@
       const remaining = shipped
         ? (last?.remaining ?? bd.committedPoints)
         : burndownRemaining(bd, fc);
-      if (last === undefined || last.ts < end) actual.set(sec(end), remaining);
+      // A release not started draws no line: `now` only holds the x axis.
+      if (last === undefined) actual.set(sec(end), null);
+      else if (last.ts < end) actual.set(sec(end), remaining);
       const ideal = new Map((bd.ideal ?? []).map((p) => [sec(p.ts), p.remaining]));
       const p50 = new Map();
       const p80 = new Map();
@@ -5952,6 +6046,18 @@
       }
       return vertices.length > 1 ? vertices : null;
     };
+    // The ideal line as uPlot drew it, straight through its points; null when
+    // there is none.
+    const idealVertices = (u, px) => {
+      const xs = u.data[0];
+      const ys = u.data[2];
+      const vertices = [];
+      for (let i = 0; i < xs.length; i++) {
+        if (ys[i] === null || ys[i] === undefined) continue;
+        vertices.push({ x: u.valToPos(xs[i], "x", true) / px, y: u.valToPos(ys[i], "y", true) / px });
+      }
+      return vertices.length > 1 ? vertices : null;
+    };
     // A box crosses a line when any of its segments comes within `gap` px of
     // it (the stroke's half-width, its pixel snapping, and a little air).
     const BURNDOWN_LINE_GAP = 2;
@@ -5995,6 +6101,7 @@
       };
       // Every step that moved the line, named by its CR and what moved it.
       const shipped = forecastShipped(fc);
+      const added = addedSteps(bd, fc);
       const steps = chartPoints(bd, fc)
         .filter((p) => p.event !== "start" && p.delta !== 0)
         .map((p) => ({
@@ -6088,6 +6195,18 @@
               });
               const h = BURNDOWN_LABEL_H;
               ctx.save();
+              // Each step up of scope added after the start, drawn over the line
+              // thicker, in the heat colour.
+              const addedLines = added.map((step) => step.map((v) => at(v.ts, v.remaining)));
+              ctx.strokeStyle = cssToken("--heat");
+              ctx.lineWidth = 4 * px;
+              ctx.setLineDash([]);
+              for (const [from, to] of addedLines) {
+                ctx.beginPath();
+                ctx.moveTo(from.x * px, from.y * px);
+                ctx.lineTo(to.x * px, to.y * px);
+                ctx.stroke();
+              }
               ctx.font = `${Math.round(9 * px)}px ${mono}`;
               // uPlot leaves the axes' alignment on the context; labels read
               // left, from the top of their box.
@@ -6257,7 +6376,13 @@
                 const p50Line = traceVertices(u, 3, px);
                 const p80Line = traceVertices(u, 4, px);
                 const band = u.bands.length > 0 && p50Line !== null && p80Line !== null;
-                describe(u, plotCss, items, actualLine, { p50Line, p80Line, band });
+                describe(u, plotCss, items, actualLine, {
+                  p50Line,
+                  p80Line,
+                  band,
+                  idealLine: idealVertices(u, px),
+                  addedLines,
+                });
               }
             },
           ],
@@ -6285,9 +6410,10 @@
       height: Math.max(1, Math.floor(host.clientHeight)),
     });
     // The chart's DOM description, rebuilt on every draw: the host carries the
-    // forecast's state, the plot box, the actual line's drawn vertices, each
-    // forecast trace's drawn vertices (only when drawn) and whether the band
-    // was drawn; one list beside the canvas names every
+    // forecast's state, the plot box, the actual line's drawn vertices, the
+    // ideal line's and each forecast trace's (only when drawn), each step up of
+    // scope added after the start (`data-added-steps`, `;` between steps) and
+    // whether the band was drawn; one list beside the canvas names every
     // label the draw decided about (kind, full text, drawn or not, its box).
     // Each step is also an invisible, focusable target over its point; resting
     // the pointer on one, or focusing it, shows its full label in ONE reused
@@ -6319,9 +6445,11 @@
         chart.setAttribute("data-plot-right", String(plot.right));
         chart.setAttribute("data-plot-bottom", String(plot.bottom));
         chart.setAttribute("data-actual-line", line(actualLine));
+        chart.setAttribute("data-added-steps", drawn.addedLines.map(line).join(";"));
         for (const [name, vertices] of [
           ["data-p50-line", drawn.p50Line],
           ["data-p80-line", drawn.p80Line],
+          ["data-ideal-line", drawn.idealLine],
         ]) {
           if (vertices === null) chart.removeAttribute(name);
           else chart.setAttribute(name, line(vertices));
@@ -6405,16 +6533,19 @@
     };
 
     const burndownCaption = (bd, fc) => {
+      if (releaseNotStarted(bd)) {
+        return `Not started: ${fmtPoints(bd.committedPoints)} pts planned. The line starts when the release's first cycle begins.`;
+      }
       const ideal =
         Array.isArray(bd.ideal) && bd.ideal.length > 0
-          ? `Dashed grey: the ideal line from the ${fmtPoints(bd.committedPoints)} pts committed at the start to 0 on the target. `
+          ? `Dashed grey: the ideal line from the ${fmtPoints(bd.committedPoints)} pts planned when the first cycle began to 0 on the target. `
           : "No target is declared, so there is no ideal line. ";
       const actual =
-        "Orange: points actually remaining; it drops when a CR merges, rises when scope is added, " +
-        "and every step carries its event label.";
+        "Orange: points actually remaining; it drops when a CR merges, and a thicker amber step up is scope " +
+        "added after work began. Every step carries its event label.";
       let band = "";
       if (forecastDated(fc)) {
-        band = ` From today, the band projects the remaining points forward by sampling the release's ${forecastDays(fc)} (P50 green, P80 amber).`;
+        band = ` From today, the band projects the remaining points forward by sampling the project's last ${forecastDays(fc)} (P50 green, P80 amber).`;
       } else if (forecastShipped(fc)) {
         band = ` The line ends where the release shipped: ${shippedText(bd, fc)}.`;
       }
@@ -6442,7 +6573,7 @@
         dated
           ? div(
               { class: "app-card-meta" },
-              `1,000 draws of the release's ${forecastDays(fc)} against the ${fmtPoints(fc.remainingPoints)} pts left`,
+              `1,000 draws of the project's last ${forecastDays(fc)} against the ${fmtPoints(fc.remainingPoints)} pts left`,
             )
           : null,
       );
