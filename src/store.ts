@@ -25,8 +25,11 @@ import {
 import type { HeldStream, StreamBatch, StreamBatchOutcome } from "./run-stream.ts";
 import {
   addSessionStateColumns,
+  countHeldTelemetry,
   createAgentSessionsTable,
+  createOpenSessionsIndex,
   createSessionTelemetryTable,
+  createTelemetryCountsTable,
   deleteProjectSessions,
   insertSession,
   listSessions,
@@ -1312,6 +1315,15 @@ function tableExists(db: Database, table: string): boolean {
       `SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = ?`,
     )
     .get(table);
+  return (row?.n ?? 0) > 0;
+}
+
+function indexExists(db: Database, index: string): boolean {
+  const row = db
+    .query<{ n: number }, [string]>(
+      `SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'index' AND name = ?`,
+    )
+    .get(index);
   return (row?.n ?? 0) > 0;
 }
 
@@ -3509,6 +3521,24 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
         tableExists(db, "session_telemetry") &&
         (!tableExists(db, "agent_sessions") ||
           SESSION_STATE_COLUMNS.every(({ column }) => columnsOf(db, "agent_sessions").has(column)))
+      );
+    },
+  },
+  {
+    description:
+      "session_telemetry_counts + idx_agent_sessions_open_agent: each project's telemetry count is kept (a CREATE, counted once from the reports held), so a report at the cap evicts without counting; and an agent's open sessions are indexed apart from its ended ones (a partial index)",
+    apply(db) {
+      // A store lacking either table gains it later, in its CURRENT shape.
+      if (tableExists(db, "session_telemetry")) {
+        createTelemetryCountsTable(db);
+        countHeldTelemetry(db);
+      }
+      if (tableExists(db, "agent_sessions")) createOpenSessionsIndex(db);
+    },
+    satisfiedBy(db) {
+      return (
+        (!tableExists(db, "session_telemetry") || tableExists(db, "session_telemetry_counts")) &&
+        (!tableExists(db, "agent_sessions") || indexExists(db, "idx_agent_sessions_open_agent"))
       );
     },
   },

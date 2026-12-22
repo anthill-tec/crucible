@@ -12,6 +12,7 @@
 // - `session_telemetry`: each state and spend report, kept with its time.
 //   Telemetry, not a record: past the project's `telemetry_retention` its
 //   oldest reports go, while the session keeps its latest state and totals.
+//   `session_telemetry_counts` holds how many each project has.
 // - A session's status is read, never stored: `ended` once an end is stored,
 //   else `abandoned` once its last sign of life is the project's tombstone
 //   time old, else `open`. An orchestrator's session is never abandoned.
@@ -208,6 +209,39 @@ export function createSessionTelemetryTable(db: Database): void {
     CREATE INDEX IF NOT EXISTS idx_session_telemetry_session
       ON session_telemetry (session_id, id);
   `);
+  createTelemetryCountsTable(db);
+}
+
+/**
+ * How many reports each project's telemetry holds, kept as reports come and
+ * go, so a report at the cap finds how many to evict without counting them.
+ */
+export function createTelemetryCountsTable(db: Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS session_telemetry_counts (
+      project_key TEXT PRIMARY KEY,
+      held INTEGER NOT NULL
+    );
+  `);
+}
+
+/** Count each project's telemetry afresh: a store whose counts were never kept gains them. */
+export function countHeldTelemetry(db: Database): void {
+  db.exec(`
+    INSERT OR REPLACE INTO session_telemetry_counts (project_key, held)
+      SELECT project_key, COUNT(*) FROM session_telemetry GROUP BY project_key;
+  `);
+}
+
+/**
+ * An agent's open sessions, found by its sign of life on every heartbeat and
+ * ingest: indexed apart from its ended ones, so their number costs nothing.
+ */
+export function createOpenSessionsIndex(db: Database): void {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_agent_sessions_open_agent
+      ON agent_sessions (project_key, agent_id) WHERE end_state IS NULL;
+  `);
 }
 
 /** Create the session table in its current shape (the migration step and the base pass alike). */
@@ -253,6 +287,7 @@ export function createAgentSessionsTable(db: Database): void {
     CREATE INDEX IF NOT EXISTS idx_agent_sessions_project_agent
       ON agent_sessions (project_key, agent_id);
   `);
+  createOpenSessionsIndex(db);
 }
 
 // ── Parsing ─────────────────────────────────────────────────────────────
@@ -756,8 +791,10 @@ export function openSessionIdOf(db: Database, projectKey: string, agentId: strin
   return (
     db
       .query<{ id: string }, [string, string]>(
+        // `+started_at` keeps the sort off the start index, so the agent's open
+        // sessions are found by their own index, whatever the project holds.
         `SELECT id FROM agent_sessions WHERE project_key = ? AND agent_id = ? AND end_state IS NULL
-          ORDER BY started_at DESC, rowid DESC LIMIT 1`,
+          ORDER BY +started_at DESC, rowid DESC LIMIT 1`,
       )
       .get(projectKey, agentId)?.id ?? null
   );
@@ -952,8 +989,8 @@ export function writeState(
 
 /**
  * Keep one state or spend report as the session's telemetry, then evict the
- * project's oldest reports past `cap`. Only this table is reached: no event,
- * run or session row is counted or removed.
+ * project's oldest reports past `cap`. Only this table and its counts are
+ * reached: no event, run or session row is counted or removed.
  */
 export function recordTelemetry(
   db: Database,
@@ -974,11 +1011,23 @@ export function recordTelemetry(
     entry.kind === "spend" ? JSON.stringify(entry.spend) : null,
     entry.at,
   );
-  // The newest `cap` stay: every report at or below the one just past them goes.
-  db.query(
-    `DELETE FROM session_telemetry WHERE project_key = ? AND id <= (
-       SELECT id FROM session_telemetry WHERE project_key = ? ORDER BY id DESC LIMIT 1 OFFSET ?)`,
-  ).run(projectKey, projectKey, cap);
+  const held = db
+    .query<{ held: number }, [string]>(
+      `INSERT INTO session_telemetry_counts (project_key, held) VALUES (?, 1)
+         ON CONFLICT (project_key) DO UPDATE SET held = held + 1
+       RETURNING held`,
+    )
+    .get(projectKey)!.held;
+  if (held <= cap) return;
+  // The newest `cap` stay: the oldest past them go, found from the oldest end,
+  // so a report at the cap reads only what it evicts.
+  const evicted = db
+    .query(
+      `DELETE FROM session_telemetry WHERE id IN (
+         SELECT id FROM session_telemetry WHERE project_key = ? ORDER BY id ASC LIMIT ?)`,
+    )
+    .run(projectKey, held - cap).changes;
+  db.query(`UPDATE session_telemetry_counts SET held = held - ? WHERE project_key = ?`).run(evicted, projectKey);
 }
 
 /**
@@ -999,5 +1048,6 @@ export function seeSession(db: Database, projectKey: string, sessionId: string, 
 /** Remove every session of the project and its telemetry: its deletion, and nothing else, does. */
 export function deleteProjectSessions(db: Database, projectKey: string): void {
   db.query(`DELETE FROM session_telemetry WHERE project_key = ?`).run(projectKey);
+  db.query(`DELETE FROM session_telemetry_counts WHERE project_key = ?`).run(projectKey);
   db.query(`DELETE FROM agent_sessions WHERE project_key = ?`).run(projectKey);
 }
