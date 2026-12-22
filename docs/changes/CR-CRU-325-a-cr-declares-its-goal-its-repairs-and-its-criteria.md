@@ -19,8 +19,8 @@ The indices need facts the board does not hold: the goal a CR serves, the CRs it
   the project's own and opaque to Crucible.
 - **`cr-plan --acs <n>`**, when the user approves the spec at gap analysis. A later change is journalled like a
   re-point.
-- **As with points, a declaration not given again stays as it was,** and one can be withdrawn, which is journalled too. A CR
-  can't correct itself. A corrected CR the board doesn't hold is accepted with a warning. None of the three moves the burndown.
+- **As with points, a declaration not given again stays as it was,** and one can be withdrawn
+  (`cr-plan --withdraw goal,corrects,acs`, any of the three), which is journalled too. A CR can't correct itself. A corrected CR the board doesn't hold is accepted with a warning. None of the three moves the burndown.
 - **ACs met** come from the CR's VERIFY session end (CR-CRU-323). The latest VERIFY counts.
 - **`cr-close --late-spec-edits <n>`**, a git count the orchestrator reports at close-out: the commits
   that changed the CR's spec after its branch was cut, the close-out's own COMPLETED edit left out. Not given, it reads
