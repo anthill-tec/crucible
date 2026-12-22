@@ -469,6 +469,38 @@ describe("the points in progress: open plans with an activated cycle, of any rel
       ],
     });
   });
+
+  test("a merged CR whose plan is open again, a voided CR and a superseded CR, each with a cycle active, are not in progress", async () => {
+    const b = board();
+    const key = project(b);
+    const store = b.store;
+    // Live work: the only CR in progress.
+    plan(store, key, "CR-LIVE", "3.2.0", 3, "2026-12-21T08:00:00.000Z");
+    startWork(store, key, "CR-LIVE", "2026-12-21T09:00:00.000Z");
+    // Merged on Monday, then a new plan filed for it and its cycle started.
+    mergedAt(store, key, "CR-REOPENED", "3.2.0", 5, "2026-12-21T10:00:00.000Z");
+    startWork(store, key, "CR-REOPENED", "2026-12-21T11:00:00.000Z");
+    // Under way, then voided.
+    plan(store, key, "CR-VOIDED", "3.2.0", 8, "2026-12-21T08:00:00.000Z");
+    startWork(store, key, "CR-VOIDED", "2026-12-21T12:00:00.000Z");
+    at("2026-12-21T13:00:00.000Z");
+    expect(store.setQueueLifecycle(key, "CR-VOIDED", { state: "VOID", reason: "not needed" })).not.toBeNull();
+    // Under way, then superseded by the live CR.
+    plan(store, key, "CR-SUPERSEDED", "3.2.0", 2, "2026-12-21T08:00:00.000Z");
+    startWork(store, key, "CR-SUPERSEDED", "2026-12-21T14:00:00.000Z");
+    at("2026-12-21T15:00:00.000Z");
+    expect(store.setQueueLifecycle(key, "CR-SUPERSEDED", { state: "SUPERSEDED", by: "CR-LIVE" })).not.toBeNull();
+
+    const { status, body } = await velocityOf(b, key, undefined, "2026-12-22T12:00:00.000Z");
+
+    expect(status).toBe(200);
+    expect(body.inProgress).toEqual({
+      points: 3,
+      crs: [{ cr: "CR-LIVE", points: 3, cyclesDone: 0, cyclesPlanned: 1 }],
+    });
+    // The merged CR's points sit in the week, once, and nowhere else.
+    expect(body.week?.points).toBe(5);
+  });
 });
 
 // ── The pace needed ────────────────────────────────────────────────────────
@@ -614,6 +646,26 @@ describe("the release line says whether the release has started, is under way or
     expect(body.pointsLeft).toBe(5);
     // The project's week is there all the same.
     expect(body.week?.points).toBe(3);
+  });
+
+  test("a release not started has no pace needed though a target is declared, its points left and its target still answered", async () => {
+    const b = board("Asia/Kolkata");
+    const key = project(b);
+    const store = b.store;
+    const targetAt = propose(store, key, "4.3.0", "2026-12-27", "2026-12-18T09:00:00.000Z");
+    plan(store, key, "CR-NOT-YET-A", "4.3.0", 13, "2026-12-21T09:00:00.000Z");
+    plan(store, key, "CR-NOT-YET-B", "4.3.0", 8, "2026-12-21T09:05:00.000Z");
+    mergedAt(store, key, "CR-ELSEWHERE", "4.2.0", 3, "2026-12-21T10:00:00.000Z");
+
+    const { status, body } = await velocityOf(b, key, "4.3.0", "2026-12-22T12:00:00.000Z");
+
+    expect(status).toBe(200);
+    expect(body.stage).toBe("not-started");
+    expect(body.pointsPerDay).toBeUndefined();
+    expect(body.paceNeeded).toBeUndefined();
+    expect(body.pointsLeft).toBe(21);
+    expect(body.totalPoints).toBe(21);
+    expect(body.target).toBe(targetAt);
   });
 
   test("a started, unshipped release is under way, with no ship and no outcome", async () => {

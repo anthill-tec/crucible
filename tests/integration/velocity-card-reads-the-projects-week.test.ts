@@ -145,6 +145,17 @@ const NOT_STARTED: Body = {
   pointsLeft: 20,
 };
 
+/** 1.2.0 not started, against a declared 27 Dec target, as a board answering
+ *  a needed pace before the start answers it: 21 points over 6 days. */
+const NOT_STARTED_WITH_TARGET: Body = {
+  ...NOT_STARTED,
+  totalPoints: 21,
+  pointsLeft: 21,
+  target: dateSeconds("2026-12-27"),
+  daysLeft: 6,
+  paceNeeded: 21 / 6,
+};
+
 /** 1.1.0 under way with no declared target. */
 const NO_TARGET: Body = {
   release: "1.1.0",
@@ -446,6 +457,17 @@ describe("the focused release's line reads its pace beside the pace it needs", (
     expect(maybePart("velocity-release-needed")).toBeNull();
     expect(text(line)).toContain("not started");
     expect(text(line)).toContain("first cycle");
+  });
+
+  test("a release not started with a target declared shows no pace needed, though the answer carries one", async () => {
+    await mountBoard({ proposals: ["1.2.0"], lines: { "1.2.0": NOT_STARTED_WITH_TARGET } });
+    const line = part("velocity-release");
+    expect(line.getAttribute("data-stage")).toBe("not-started");
+    // No needed pace drawn: its part is absent, so it reads as no text.
+    expect(text(maybePart("velocity-release-needed"))).toBe("");
+    expect(text(line)).not.toContain("needs");
+    expect(text(line)).not.toContain("3.5");
+    expect(text(maybePart("velocity-release-pace"))).not.toMatch(/\d/);
   });
 
   test("a shipped release reads 12.6 a day, 88 pts in 7 days, its ship on 18 Dec in the board's zone and 5 days early", async () => {

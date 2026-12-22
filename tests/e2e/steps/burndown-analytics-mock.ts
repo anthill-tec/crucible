@@ -394,8 +394,10 @@ export async function mockManyStepsDatedForecast(
 
 /** A release read from its first cycle (DN §6, amended 2026-12-22;
  *  storyboard F42): 60 points planned when work began, 8 merged a day and a
- *  half ago, 5 more planned in half a day ago, and with a target its ideal
- *  line from the 60 at the start to 0 on the target date. `not-started` is a
+ *  half ago, 5 more planned in half a day ago, and with a target (a calendar
+ *  date five days on, answered as its UTC midnight, as the board answers a
+ *  declared target) its ideal line from the 60 at the start to 0 at that
+ *  instant, as the route answers it. `not-started` is a
  *  release with no activated cycle: its 60 planned points, no steps and no
  *  ideal line, with the target still declared. */
 export type FirstCycleVariant = "under-way" | "no-target" | "not-started";
@@ -405,8 +407,10 @@ export interface FirstCycleExpectation {
   startTs: number;
   mergeTs: number;
   addedTs: number;
-  /** The target instant (ms); null with no target declared. */
+  /** The target instant (ms) as answered: its date's UTC midnight; null with no target declared. */
   targetTs: number | null;
+  /** The end of the target's day on this board (no zone set: UTC), ms; null with no target declared. */
+  targetDayEndTs: number | null;
 }
 
 export async function mockReleaseFromItsFirstCycle(
@@ -418,8 +422,10 @@ export async function mockReleaseFromItsFirstCycle(
   const startTs = now - 2 * DAY_MS;
   const mergeTs = now - 1.5 * DAY_MS;
   const addedTs = now - 0.5 * DAY_MS;
-  const target = variant === "no-target" ? undefined : Math.floor((now + 5 * DAY_MS) / 1000);
+  const targetDay = Math.floor((now + 5 * DAY_MS) / DAY_MS) * DAY_MS;
+  const target = variant === "no-target" ? undefined : targetDay / 1000;
   const targetTs = target === undefined ? null : target * 1000;
+  const targetDayEndTs = target === undefined ? null : targetDay + DAY_MS;
   const burndown: BurndownFixture & { totalPoints: number } =
     variant === "not-started"
       ? { committedPoints: 60, totalPoints: 60, target, points: [], unpointed: [] }
@@ -448,5 +454,5 @@ export async function mockReleaseFromItsFirstCycle(
     status: "insufficient_history",
   };
   await routeAnalytics(page, projectKey, burndown, forecast);
-  return { committed: 60, startTs, mergeTs, addedTs, targetTs };
+  return { committed: 60, startTs, mergeTs, addedTs, targetTs, targetDayEndTs };
 }

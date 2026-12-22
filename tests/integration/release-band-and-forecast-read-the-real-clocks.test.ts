@@ -459,13 +459,17 @@ describe("the band's small burndown draws the points left, the ideal line and th
     }
   });
 
-  test("the ideal line runs from the 60 points committed at the start to 0 on the target date", async () => {
+  test("the ideal line runs from the 60 points committed at the start to 0 at the end of the target's day", async () => {
     await mountApp(UNDER_WAY);
     const ideal = line(thumb().querySelector('[data-testid="roadmap-progress-thumb-ideal"]'), "ideal line");
-    expect(ideal).toEqual([
-      { ts: START, points: 60 },
-      { ts: TARGET * 1000, points: 0 },
-    ]);
+    expect(ideal).toHaveLength(2);
+    expect(ideal[0]).toEqual({ ts: START, points: 60 });
+    // This board sets no zone, so the target's day is its UTC day; it ends at
+    // the next UTC midnight (a reading to the last second of the day is that end too).
+    const endOfTargetDay = (Math.floor((TARGET * 1000) / DAY_MS) + 1) * DAY_MS;
+    expect(ideal[1]!.points).toBe(0);
+    expect(ideal[1]!.ts).toBeGreaterThanOrEqual(endOfTargetDay - 1000);
+    expect(ideal[1]!.ts).toBeLessThanOrEqual(endOfTargetDay);
   });
 
   test("with no declared target the small chart draws the points left and no ideal line", async () => {
@@ -526,4 +530,16 @@ describe("the forecast says it rests on the project's last 14 days", () => {
     expect(card).toMatch(/\b14 days\b/);
     expect(card).not.toContain("of the release");
   });
+
+  test("a forecast dated after the work ahead says the 65 points left in 1.0.1 ahead of it, beside its own 57", async () => {
+    await mountApp({
+      ...UNDER_WAY,
+      forecast: { ...forecastDated(14), pointsAhead: 65, releasesAhead: ["1.0.1"] },
+    });
+    const card = forecastCard(await openPane());
+    expect(card).toMatch(/\b65\b/);
+    expect(card).toContain("1.0.1");
+    expect(card).toMatch(/\b57\b/);
+  });
+
 });

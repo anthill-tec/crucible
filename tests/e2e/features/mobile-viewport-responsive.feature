@@ -170,7 +170,7 @@ Feature: CR-CRU-018 §S1/§S2/§S3 — phone-band responsive layout
     And a CR queue registering cr "CR-MOB-ANALYTICS" titled "phone analytics band fixture" in wave "1" is posted for that project
     When I open the workspace for that project
     And I click the "Roadmap" workspace tab
-    Then the roadmap release band renders as one line measuring at least 44px on the phone profile
+    Then the roadmap release band renders as one tap target measuring at least 44px on the phone profile
     And velocity appears on the project band foot strip
     When I tap the roadmap release band
     Then the page body does not scroll horizontally

@@ -454,7 +454,10 @@ Step(
 // unscrolled\" \u2014 it is not re-implemented here. \u2500\u2500
 
 Step(
-  "the roadmap release band renders as one line measuring at least 44px on the phone profile",
+  // The collapsed band is one compact tap target: storyboard F43 draws the
+  // release and its points left on one line, the pace and the pace needed on
+  // the line beneath, beside the small chart.
+  "the roadmap release band renders as one tap target measuring at least 44px on the phone profile",
   async ({ page }) => {
     const band = page.getByTestId("roadmap-progress");
     await expect(band).toBeVisible();
@@ -465,10 +468,10 @@ Step(
       const box = await band.boundingBox();
       expect(box).not.toBeNull();
       // \"\u2265 44px\" is the CR's own touch-floor wording (this file's existing
-      // AC3/AC4 44px floor, reused as the LOWER bound). \"one line\" is the
-      // CR's own adjective for the COLLAPSED form (vs. the desktop band's
-      // thumbnail-plus-chips block), asserted as an UPPER bound double the
-      // floor \u2014 generous enough for real padding/line-height on a single row,
+      // AC3/AC4 44px floor, reused as the LOWER bound). The COLLAPSED form
+      // (vs. the desktop band's thumbnail-plus-chips block) is asserted as an
+      // UPPER bound double the floor \u2014 generous enough for real
+      // padding/line-height on F43's two short lines beside the small chart,
       // tight enough that a band which rendered its full desktop content
       // (thumbnail + remaining/committed + P50/P80 chip + health chip, each
       // on its own row) could not pass by accident.

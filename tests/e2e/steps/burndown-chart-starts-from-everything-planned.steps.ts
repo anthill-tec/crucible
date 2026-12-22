@@ -8,7 +8,7 @@
 // "I click the … workspace tab"), pane-scroll.steps.ts ("the viewport is …",
 // "the page body does not scroll horizontally"), mobile-viewport.steps.ts
 // ("I tap the roadmap release band", "the roadmap release band renders as one
-// line …") and velocity-card-reads-the-projects-week.steps.ts (the velocity
+// tap target …") and velocity-card-reads-the-projects-week.steps.ts (the velocity
 // mock). The burndown and forecast reads are mocked by
 // burndown-analytics-mock.ts.
 //
@@ -122,7 +122,7 @@ Step("the burndown chart draws the points left as a stepped line from the start"
 });
 
 Step(
-  "the burndown chart draws the ideal line from the points at the start to 0 on the target date",
+  "the burndown chart draws the ideal line from the points at the start to 0 at the end of the target's day",
   async ({ page, world }) => {
     const fixture = expected(world);
     expect(fixture.targetTs, "the mocked release declares no target").not.toBeNull();
@@ -138,9 +138,10 @@ Step(
     // From the 60 points at the start: where the line of points left begins.
     expect(Math.abs(first.x - start.x), "the ideal line does not begin at the start").toBeLessThanOrEqual(PX);
     expect(Math.abs(first.y - start.y), "the ideal line does not begin at the points planned at the start").toBeLessThanOrEqual(PX);
-    // To 0 on the target date.
-    const targetX = await xAt(page, fixture, fixture.targetTs as number);
-    expect(Math.abs(last.x - targetX), `the ideal line ends at x=${last.x}, not the target's x=${targetX}`).toBeLessThanOrEqual(PX);
+    // To 0 at the end of the target's day in the board's zone (this board sets
+    // none: UTC), not at the date's first instant.
+    const targetX = await xAt(page, fixture, fixture.targetDayEndTs as number);
+    expect(Math.abs(last.x - targetX), `the ideal line ends at x=${last.x}, not the end of the target's day at x=${targetX}`).toBeLessThanOrEqual(PX);
     expect(Math.abs(last.y - bottom), `the ideal line ends at y=${last.y}, not on 0 (y=${bottom})`).toBeLessThanOrEqual(PX);
   },
 );
@@ -263,3 +264,120 @@ Step("the burndown chart fits inside 360 px", async ({ page }) => {
   expect(fit.canvasLeft as number, "the canvas starts left of the screen").toBeGreaterThanOrEqual(0);
   expect(fit.canvasRight as number, `the canvas ends at ${String(fit.canvasRight)} px, past the 360 px screen`).toBeLessThanOrEqual(360);
 });
+
+// ── The release band's layout (F43 at 360 px; unchanged wide) ──────────────
+
+interface Box {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+interface BandLayout {
+  viewport: number;
+  band: Box & { scrollWidth: number; clientWidth: number };
+  thumb: Box;
+  remaining: Box & { text: string; lines: number };
+  pace: Box;
+  needed: Box;
+}
+
+/** The band's parts as laid out: their boxes, the points left's text and how many lines it is drawn on. */
+async function bandLayout(page: Page): Promise<BandLayout> {
+  const band = page.getByTestId("roadmap-progress");
+  await expect(band).toBeVisible();
+  return band.evaluate((el) => {
+    const boxOf = (node: Element | null, what: string) => {
+      if (node === null) throw new Error(`the release band draws no ${what}`);
+      const b = node.getBoundingClientRect();
+      return { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
+    };
+    // The lines a node's text is drawn on: its text's boxes, grouped by top.
+    const linesOf = (node: Element): number => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const tops: number[] = [];
+      for (const r of Array.from(range.getClientRects())) {
+        if (r.width <= 0) continue;
+        if (!tops.some((t) => Math.abs(t - r.top) <= 4)) tops.push(r.top);
+      }
+      return tops.length;
+    };
+    const remaining = el.querySelector('[data-testid="roadmap-progress-remaining"]');
+    const b = el.getBoundingClientRect();
+    return {
+      viewport: window.innerWidth,
+      band: { left: b.left, right: b.right, top: b.top, bottom: b.bottom, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth },
+      thumb: boxOf(el.querySelector('[data-testid="roadmap-progress-thumb"]'), "small chart"),
+      remaining: {
+        ...boxOf(remaining, "points left"),
+        text: ((remaining as HTMLElement | null)?.innerText ?? "").replace(/\s+/g, " ").trim(),
+        lines: remaining === null ? 0 : linesOf(remaining),
+      },
+      pace: boxOf(el.querySelector('[data-testid="roadmap-progress-pace"]'), "pace"),
+      needed: boxOf(el.querySelector('[data-testid="roadmap-progress-needed"]'), "pace needed"),
+    };
+  });
+}
+
+const middle = (b: Box): number => (b.top + b.bottom) / 2;
+const overlapsVertically = (a: Box, b: Box): boolean => a.top < b.bottom && a.bottom > b.top;
+
+Step(
+  "the release band reads {string} on one line and the pace with the pace needed on the line beneath, beside the small chart",
+  async ({ page }, pointsLeft: string) => {
+    await expect(async () => {
+      const l = await bandLayout(page);
+      expect(l.remaining.text, "the band's release and points left").toBe(pointsLeft);
+      expect(l.remaining.lines, "the release and its points left are not drawn on one line").toBe(1);
+      // The pace and the pace needed share a line, beneath the points left.
+      expect(Math.abs(middle(l.pace) - middle(l.needed)), "the pace and the pace needed are not on one line").toBeLessThanOrEqual(4);
+      expect(l.pace.top, "the pace is not beneath the points left").toBeGreaterThanOrEqual(l.remaining.bottom - 1);
+      expect(l.needed.top, "the pace needed is not beneath the points left").toBeGreaterThanOrEqual(l.remaining.bottom - 1);
+      // Both lines beside the small chart: to its right, level with it.
+      for (const [what, box] of [
+        ["the points left", l.remaining],
+        ["the pace", l.pace],
+      ] as const) {
+        expect(box.left, `${what} start left of the small chart's right edge`).toBeGreaterThanOrEqual(l.thumb.right - 0.5);
+        expect(overlapsVertically(box, l.thumb), `${what} are not level with the small chart`).toBe(true);
+      }
+      // All of it readable: inside the band and on the 360 px screen.
+      for (const [what, box] of [
+        ["the points left", l.remaining],
+        ["the pace", l.pace],
+        ["the pace needed", l.needed],
+      ] as const) {
+        expect(box.left, `${what} start outside the band`).toBeGreaterThanOrEqual(l.band.left - 0.5);
+        expect(box.right, `${what} end outside the band`).toBeLessThanOrEqual(l.band.right + 0.5);
+        expect(box.right, `${what} end past the ${l.viewport} px screen`).toBeLessThanOrEqual(l.viewport);
+      }
+    }).toPass();
+  },
+);
+
+Step("the release band's text does not scroll sideways", async ({ page }) => {
+  await expect(async () => {
+    const l = await bandLayout(page);
+    expect(
+      l.band.scrollWidth,
+      `the band's content is ${l.band.scrollWidth} px wide in a ${l.band.clientWidth} px band: it scrolls sideways`,
+    ).toBeLessThanOrEqual(l.band.clientWidth + 1);
+  }).toPass();
+});
+
+Step(
+  "the release band reads {string} and then the pace with the pace needed on one row, beside the small chart",
+  async ({ page }, pointsLeft: string) => {
+    await expect(async () => {
+      const l = await bandLayout(page);
+      expect(l.remaining.text, "the band's release and points left").toBe(pointsLeft);
+      expect(l.remaining.lines, "the release and its points left are not drawn on one line").toBe(1);
+      expect(Math.abs(middle(l.pace) - middle(l.remaining)), "the pace is not on the points left's row").toBeLessThanOrEqual(4);
+      expect(Math.abs(middle(l.needed) - middle(l.remaining)), "the pace needed is not on the points left's row").toBeLessThanOrEqual(4);
+      expect(l.pace.left, "the pace does not come after the points left").toBeGreaterThanOrEqual(l.remaining.right - 0.5);
+      expect(l.remaining.left, "the points left start left of the small chart's right edge").toBeGreaterThanOrEqual(l.thumb.right - 0.5);
+    }).toPass();
+  },
+);
