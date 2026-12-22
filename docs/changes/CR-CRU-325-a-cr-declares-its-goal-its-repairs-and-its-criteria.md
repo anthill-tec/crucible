@@ -5,6 +5,8 @@
 **Depends on:** none
 **Release:** 1.1.0, wave 13
 **Points:** 5
+**Gap analysis:** 2026-12-23 (`test-reports/work/reports/cr325-gap-report.md`). Pre-review: none — the user's ruling
+2026-12-16
 **Design reference:** `docs/research/DN-crucible-agent-activity.md`; storyboard `.lavish/crucible-v2-design.html` §telemetry; Model B #1876, #1878, #1893, #1895; Sandesh #1890
 
 ## Context
@@ -17,8 +19,12 @@ The indices need facts the board does not hold: the goal a CR serves, the CRs it
   the project's own and opaque to Crucible.
 - **`cr-plan --acs <n>`**, when the user approves the spec at gap analysis. A later change is journalled like a
   re-point.
+- **As with points, a declaration not given again stays as it was,** and one can be withdrawn, which is journalled too. A CR
+  can't correct itself. A corrected CR the board doesn't hold is accepted with a warning. None of the three moves the burndown.
 - **ACs met** come from the CR's VERIFY session end (CR-CRU-323). The latest VERIFY counts.
-- **`cr-close --late-spec-edits <n>`**, a git count the orchestrator reports at close-out.
+- **`cr-close --late-spec-edits <n>`**, a git count the orchestrator reports at close-out: the commits
+  that changed the CR's spec after its branch was cut, the close-out's own COMPLETED edit left out. Not given, it reads
+  unknown; 0 means none.
 - **The queue, plan and history reads** carry these facts. A CR without a goal reads *no goal declared*, and one
   without ACs reads its ACs as not yet approved.
 
