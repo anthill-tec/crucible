@@ -6919,8 +6919,13 @@ function handleAnalyticsForecast(store: Store, key: string, req: Request, url: U
   }
   const target = declaredTarget(store, key, release);
   const deliveredAt = shipDate(store, key, release);
+  // The roadmap's order is by version: the unshipped releases before this one are ahead of it.
+  const ahead = [...new Set(entries.flatMap((entry) => (entry.release !== undefined ? [entry.release] : [])))]
+    .filter((label) => compareVersionLabels(label, release) < 0 && shipDate(store, key, label) === undefined)
+    .sort(compareVersionLabels);
   const payload = forecast({
     release,
+    releasesAhead: ahead,
     entries,
     plans: store.listPlans(key),
     filedAt: store.queueFiledAt(key),

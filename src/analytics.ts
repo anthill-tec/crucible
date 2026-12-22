@@ -867,6 +867,8 @@ export function seededRandom(seed: number): () => number {
 
 export interface ForecastInput {
   release: string;
+  /** The unshipped releases ahead of this one, in the roadmap's order. Absent: none. */
+  releasesAhead?: string[];
   entries: QueueEntry[];
   plans: Plan[];
   /** Each queued cr's internal `filed_at` (epoch ms) — when a cr held before the journal joined the release. */
@@ -890,14 +892,19 @@ type ShipOutcome = "ahead" | "on-time" | "behind";
 
 export interface ForecastPayload {
   release: string;
+  /** The release's own points left. */
   remainingPoints: number;
+  /** The points left in the unshipped releases ahead, worked through first. Absent when none is left there. */
+  pointsAhead?: number;
+  /** The releases ahead with work left, in the roadmap's order. Absent when none. */
+  releasesAhead?: string[];
   p50Ts?: number;
   p80Ts?: number;
   scheduleHealth?: ScheduleHealth;
   /** How many of the project's local days the forecast rests on. */
   sampleDays: number;
   status: "ok" | "insufficient_history" | "unpointed" | "shipped";
-  /** The release's live, unmerged crs that carry no points. Absent when none. */
+  /** The live, unmerged crs that carry no points, in the releases ahead and in this one. Absent when none. */
   unpointed?: string[];
   /** A shipped release's ship date, epoch SECONDS. */
   deliveredAt?: number;
@@ -917,13 +924,15 @@ function percentile(sorted: number[], p: number): number {
  * last 14 local days, today included, whatever the release (a day with no
  * merge is a real zero); a project younger than that samples the days since
  * its start (`projectStart`). Each of 1,000 draws samples whole days
- * uniformly from that series until the release's remaining points reach 0,
- * completing that many days from `now`. P50/P80 of those instants.
+ * uniformly from that series until the points left in the unshipped releases
+ * ahead (`pointsAhead`, in `releasesAhead`), then the release's own remaining
+ * points, reach 0, completing that many days from `now`: a release ships
+ * before the next one's work starts. P50/P80 of those instants.
  * `sampleDays` says how many days it rests on.
  *
  * Gates, both with NO band values: no pointed merge in those days →
- * `insufficient_history`; any live, unmerged cr unpointed → `unpointed`,
- * naming them (`unpointed` is carried whenever such a cr exists, so the band
+ * `insufficient_history`; any live, unmerged cr unpointed, in a release ahead
+ * or in this one → `unpointed`, naming them (`unpointed` is carried whenever such a cr exists, so the band
  * can say why). `scheduleHealth` only against a declared target, comparing
  * the P50/P80 local dates with the target's date (DN §8).
  *
@@ -938,10 +947,21 @@ export function forecast(input: ForecastInput): ForecastPayload {
   const timeZone = input.timeZone ?? "UTC";
   const asOf = input.deliveredAt !== undefined ? input.deliveredAt * 1000 : input.now;
   const history = projectSampleDays(input.entries, input.plans, asOf, timeZone).map((day) => day.points);
-  const { remainingPoints, unpointed } = releasePointsLeft(input);
+  const own = releasePointsLeft(input);
+  const merged = mergedAtByCr(input.plans);
+  const ahead =
+    input.deliveredAt !== undefined
+      ? []
+      : (input.releasesAhead ?? [])
+          .map((release) => ({ release, ...remainingNow({ ...input, release }, merged) }))
+          .filter((left) => left.remainingPoints > 0 || left.unpointed.length > 0);
+  const remainingPoints = own.remainingPoints;
+  const pointsAhead = ahead.reduce((sum, left) => sum + left.remainingPoints, 0);
+  const unpointed = [...ahead.flatMap((left) => left.unpointed), ...own.unpointed];
   const base = {
     release: input.release,
     remainingPoints,
+    ...(ahead.length > 0 ? { pointsAhead, releasesAhead: ahead.map((left) => left.release) } : {}),
     sampleDays: history.length,
     ...(unpointed.length > 0 ? { unpointed } : {}),
   };
@@ -960,7 +980,7 @@ export function forecast(input: ForecastInput): ForecastPayload {
   for (let draw = 0; draw < FORECAST_DRAWS; draw += 1) {
     let burned = 0;
     let elapsed = 0;
-    while (burned < remainingPoints && elapsed < MAX_SIMULATED_DAYS) {
+    while (burned < pointsAhead + remainingPoints && elapsed < MAX_SIMULATED_DAYS) {
       burned += history[Math.floor(input.random() * history.length)]!;
       elapsed += 1;
     }

@@ -235,15 +235,17 @@ A SCRUM burndown for the **focused release**:
 1. From the **project's** daily pointed merges over its **last 14 local days**, today included, build the empirical
    distribution of points per day; days with no merge are zeros (amended 2026-12-22). A project younger than 14 days uses
    the days since its first activated cycle.
-2. For each of `N = 1000` draws: sample days until the release's **remaining points** reach 0; record the
-   completion date. Waves order the work inside the release but do not change the total.
+2. For each of `N = 1000` draws: sample days until the points left in the **unshipped releases ahead** of this one,
+   in the roadmap's order (by version), and then the release's own **remaining points** reach 0; record the completion
+   date. A release ships before the next one's work starts. A shipped release ahead counts for nothing. Waves order the
+   work inside the release but do not change the total.
 3. **P50/P80** completion dates across the draws.
 
 - **Confidence gate (amended 2026-12-22):** with no pointed merge in those days →
   `status: "insufficient_history"`, with no band values. Once dated, the answer says how many days it
   rests on. A release needs no merge of its own to be dated.
-- **Unpointed gate:** any remaining CR in the release unpointed → `status: "unpointed"`, naming them,
-  with no band values.
+- **Unpointed gate:** any remaining CR unpointed, in the release or in a release ahead → `status: "unpointed"`, naming
+  them, with no band values.
 - **Shipped (amended 2026-12-13):** a release the board records as shipped is not simulated. It answers
   `status: "shipped"` with `deliveredAt`, the ship date in epoch seconds: the earliest `deliveredAt` among
   the label's delivered records. Against a declared target it adds `outcome` (`ahead`, `on-time` or
@@ -272,9 +274,9 @@ same target.
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/v2/projects/<key>/analytics/velocity[?release=<label>]` | `{week:{start, points, days:[{day, points}]}, lastWeek:{start, points, days:[…seven]}, weeks:[{start, points}], inProgress:{points, crs:[{cr, points?, cyclesDone, cyclesPlanned}]}, flow:{execMsPerCycle?, gateMsPerCycle?, sampleCycles}}`, and with a release also `{release, startTs?, pointsPerDay?, days:[{day, points}], sampleDays, stage, totalPoints, pointsLeft, target?, daysLeft?, paceNeeded?, deliveredAt?, outcome?, outcomeDays?}` (amended 2026-10-07; the flow is project-level). Amended 2026-12-22: `release` is optional on this read, and without it every release field is absent. `week` runs Monday to today and `lastWeek` Monday to Sunday, each `start` a Monday's local date; `weeks` holds the last six, oldest first, this one last. `stage` is `not-started`, `under-way` or `shipped`; `startTs` is absent until the release starts. `totalPoints` is the release's live total, as on the burndown; `pointsLeft` its live, unmerged points, as of the ship once shipped. `target` is the declared target, epoch seconds. `daysLeft` and `paceNeeded` follow §5's rule. A shipped release carries `deliveredAt`, `outcome` and `outcomeDays` as the forecast does |
-| `GET …/analytics/burndown?release=<label>` | `{release, committedPoints, totalPoints, target?, ideal?:[…], points:[{ts, remaining, event, cr, verb, delta}], unpointed:[cr]}` (amended 2026-10-08: `totalPoints` is the release's live total — the current points of its live CRs, merged and pending, voided and superseded excluded; `committedPoints` stays the start total the ideal line starts from) |
-| `GET …/analytics/forecast?release=<label>` | `{release, remainingPoints, p50Ts?, p80Ts?, scheduleHealth?, sampleDays, status, unpointed?:[cr], deliveredAt?, outcome?, outcomeDays?}` (amended 2026-10-07; amended 2026-12-22: `sampleDays` counts the project's sampled days, §7; amended 2026-12-13: `status` is `ok`, `insufficient_history`, `unpointed` or `shipped`; a shipped answer carries `deliveredAt`, plus `outcome` and `outcomeDays` against a declared target, and no `p50Ts`, `p80Ts` or `scheduleHealth`) |
+| `GET /api/v2/projects/<key>/analytics/velocity[?release=<label>]` | `{week:{start, points, days:[{day, points}]}, lastWeek:{start, points, days:[…seven]}, weeks:[{start, points}], inProgress:{points, crs:[{cr, points?, cyclesDone, cyclesPlanned}]}, flow:{execMsPerCycle?, gateMsPerCycle?, sampleCycles}}`, and with a release also `{release, startTs?, pointsPerDay?, days:[{day, points}], sampleDays, stage, totalPoints, pointsLeft, target?, daysLeft?, paceNeeded?, deliveredAt?, outcome?, outcomeDays?}` (amended 2026-10-07; the flow is project-level). Amended 2026-12-22: `release` is optional on this read, and without it every release field is absent. `week` runs Monday to today and `lastWeek` Monday to Sunday, each `start` a Monday's local date; `weeks` holds the last six, oldest first, this one last. `stage` is `not-started`, `under-way` or `shipped`; `startTs` is absent until the release starts. `totalPoints` is the release's total, as on the burndown; `pointsLeft` its live, unmerged points, as of the ship once shipped. `target` is the declared target, epoch seconds. `daysLeft` and `paceNeeded` follow §5's rule. A shipped release carries `deliveredAt`, `outcome` and `outcomeDays` as the forecast does |
+| `GET …/analytics/burndown?release=<label>` | `{release, committedPoints, totalPoints, target?, ideal?:[…], points:[{ts, remaining, event, cr, verb, delta}], unpointed:[cr]}` (`totalPoints` is the release's total: the points of the CRs merged while it held them, and of its live CRs not yet merged, voided and superseded excluded, as at its ship once shipped (rule 9); `committedPoints` stays the start total the ideal line starts from) |
+| `GET …/analytics/forecast?release=<label>` | `{release, remainingPoints, pointsAhead?, releasesAhead?:[label], p50Ts?, p80Ts?, scheduleHealth?, sampleDays, status, unpointed?:[cr], deliveredAt?, outcome?, outcomeDays?}` (`remainingPoints` is the release's own; `pointsAhead` is the points left in the unshipped releases ahead, worked through first, and `releasesAhead` those with work left, in the roadmap's order, both absent when none is, and on a shipped release, §7; amended 2026-10-07; amended 2026-12-22: `sampleDays` counts the project's sampled days, §7; amended 2026-12-13: `status` is `ok`, `insufficient_history`, `unpointed` or `shipped`; a shipped answer carries `deliveredAt`, plus `outcome` and `outcomeDays` against a declared target, and no `p50Ts`, `p80Ts` or `scheduleHealth`) |
 
 Plus: `points` on queue entries (set via `cr-plan --points`); the declaration journal. JSON only, like
 every v2 GET (CR-CRU-132 retired TOON rendering). No new SSE event kinds — the UI recomputes on the
@@ -290,8 +292,8 @@ existing plan/queue ticks.
   - Every tab. With no release in focus, the week still shows and the release line says so.
 - **Release band** in the **header of zone 3**, above the release-scoped table (testid
   `roadmap-progress`): a small burndown (§6's lines), `<release> · <remaining> of <total> pts left` (amended
-  2026-10-08: `<total>` is the release's live total, `totalPoints`, so a CR added, voided, superseded,
-  moved out or re-pointed moves it; the chart's ideal line still starts from the start total,
+  2026-10-08: `<total>` is the release's total, `totalPoints`, so until the ship a CR added, voided,
+  superseded, moved out before its merge or re-pointed moves it; the chart's ideal line still starts from the start total,
   `committedPoints`), the release's pace beside the pace it needs (amended 2026-12-22), the P50/P80 chip,
   and the schedule-health chip when a target is declared, plus (amended 2026-10-07) a
   `verified · N runs ↗` chip (`roadmap-verified-chip`, singular `1 run`) when runs are filed under the
@@ -302,7 +304,8 @@ existing plan/queue ticks.
     not, and shows only when the answer carries it. A shipped release shows its pace alone.
   - A release not started reads `<release> · not started · <committed> pts planned`, with no pace.
 - **Forecast's words:** the forecast card and the chart's caption say the forecast draws from the project's last N days
-  (`sampleDays`). A refusal for want of history says that no pointed CR of the project merged in them.
+  (`sampleDays`). With work ahead, the card says the points left in the releases ahead and names them, then the release's
+  own points left. A refusal for want of history says that no pointed CR of the project merged in them.
 - **Analytics pane** (testid `analytics-pane`; F14¾): the Roadmap pane swaps to the release's SCRUM
   burndown (testid `burndown-chart`) and the forecast; `← roadmap`, Esc or back restores the roadmap with
   scroll intact (CR-016 one-rule pane state). Velocity is not duplicated into the pane.

@@ -6553,6 +6553,15 @@
       return ideal + actual + band;
     };
 
+    // The points the draws work through: those left in the releases ahead
+    // first, when there are any, then the release's own.
+    const forecastWorkText = (fc) => {
+      const own = `${fmtPoints(fc.remainingPoints)} pts left`;
+      const ahead = Array.isArray(fc.releasesAhead) ? fc.releasesAhead : [];
+      if (ahead.length === 0 || typeof fc.pointsAhead !== "number") return `the ${own}`;
+      return `the ${fmtPoints(fc.pointsAhead)} pts left in ${ahead.join(", ")} ahead, then its own ${own}`;
+    };
+
     const AnalyticsForecast = (bd, fc) => {
       const dated = forecastDated(fc);
       return div(
@@ -6574,7 +6583,7 @@
         dated
           ? div(
               { class: "app-card-meta" },
-              `1,000 draws of the project's last ${forecastDays(fc)} against the ${fmtPoints(fc.remainingPoints)} pts left`,
+              `1,000 draws of the project's last ${forecastDays(fc)} against ${forecastWorkText(fc)}`,
             )
           : null,
       );
