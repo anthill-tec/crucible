@@ -5849,9 +5849,10 @@ interface CrDeclarations {
 
 /**
  * `cr-plan`'s `goal`, `corrects` and `acs`, validated. Absent leaves the held
- * value alone and `null` withdraws it, an empty `corrects` included. A goal is
- * any non-empty text, kept as given; `corrects` is a list of non-empty CR names
- * that never names the CR itself; `acs` is a whole number, 0 included.
+ * value alone and `null` withdraws it. A goal is any non-empty text, kept as
+ * given; `corrects` is a list of one or more CR names, none blank, that never
+ * names the CR itself, and an empty one is refused; `acs` is a whole number, 0
+ * included.
  */
 function parseCrDeclarations(
   body: Pick<V2Body, "goal" | "corrects" | "acs">,
@@ -5867,16 +5868,24 @@ function parseCrDeclarations(
   if (body.corrects !== undefined) {
     const corrects: unknown = body.corrects;
     if (corrects !== null) {
-      if (!Array.isArray(corrects) || corrects.some((name) => typeof name !== "string" || name.length === 0)) {
+      if (
+        !Array.isArray(corrects) ||
+        corrects.length === 0 ||
+        corrects.some((name) => typeof name !== "string" || name.trim().length === 0)
+      ) {
         return {
-          fail: fail(400, `\`corrects\` must be a list of CR names — got ${JSON.stringify(corrects)}`),
+          fail: fail(
+            400,
+            `\`corrects\` must be a list of one or more CR names — got ${JSON.stringify(corrects)}; ` +
+              `null withdraws it`,
+          ),
         };
       }
       if (corrects.includes(cr)) {
         return { fail: fail(400, `\`corrects\` names ${cr} itself — a CR cannot correct itself`) };
       }
     }
-    facts.corrects = corrects === null || corrects.length === 0 ? null : (corrects as string[]);
+    facts.corrects = corrects === null ? null : (corrects as string[]);
   }
   if (body.acs !== undefined) {
     if (body.acs !== null && (typeof body.acs !== "number" || !Number.isInteger(body.acs) || body.acs < 0)) {

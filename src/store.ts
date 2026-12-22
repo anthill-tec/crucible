@@ -468,7 +468,7 @@ export interface QueuePlanInput {
   /**
    * The CR's declarations (`CrFacts`), each kept like `points`: ABSENT leaves
    * the held value alone, `null` withdraws it, a value declares it. The route
-   * has validated each, and folded an empty `corrects` into `null`.
+   * has validated each, and refused an empty `corrects`.
    */
   goal?: string | null;
   corrects?: string[] | null;

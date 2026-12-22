@@ -603,7 +603,7 @@ def add_late_spec_edits_arg(parser):
 def cr_declarations(args):
     """`(fields, error)`: the declared facts a `cr-plan` body carries (a
     withdrawn one as None, one not given absent), or the usage error naming
-    a fact both given and withdrawn."""
+    a fact both given and withdrawn, or a `--corrects` that names no CR."""
     withdrawn = getattr(args, "withdraw", None) or []
     fields = {}
     for name in CR_DECLARATIONS:
@@ -615,6 +615,9 @@ def cr_declarations(args):
         elif value is not None:
             fields[name] = (_core.parse_crs(value) if name == "corrects"
                             else value)
+            if name == "corrects" and not fields[name]:
+                return {}, (f"--corrects {value!r} names no CR: name one or "
+                             f"more, or withdraw it with --withdraw corrects")
     return fields, None
 
 
