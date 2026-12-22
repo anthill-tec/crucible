@@ -727,6 +727,9 @@ export interface Plan {
   merge?: PlanMerge;
   closedAt?: number;
   commitBoundary?: CommitBoundary;
+  // The commits that changed the CR's spec after its branch was cut, as given
+  // at the close; absent (never 0) when the close gave none.
+  lateSpecEdits?: number;
   // CR-CRU-165 S2b (additive) - an abort's record; absent on every plan
   // aborted before this CR (never back-filled).
   reason?: string;
@@ -832,14 +835,18 @@ export interface QueueEntry {
  * What a CR declares about itself on `cr-plan`, read back from its latest
  * declarations in the declaration journal: the goal it serves (opaque text),
  * the CRs it corrects and its acceptance-criteria count. `correctedBy` is the
- * other direction: the live CRs whose `corrects` names it. Each is absent when
- * undeclared — never "", [] or 0.
+ * other direction: the live CRs whose `corrects` names it. `acsMet` is the
+ * count its latest-ended VERIFY session reported; `lateSpecEdits` is its
+ * latest closed plan's. Each is absent when undeclared or unreported — never
+ * "", [] or 0.
  */
 export interface CrFacts {
   goal?: string;
   corrects?: string[];
   correctedBy?: string[];
   acs?: number;
+  acsMet?: number;
+  lateSpecEdits?: number;
 }
 
 /**

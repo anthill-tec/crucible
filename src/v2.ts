@@ -166,6 +166,8 @@ interface V2Body {
   label?: unknown;
   kind?: unknown;
   merge?: unknown;
+  // A plan close's count of the spec's edits after the CR's branch was cut.
+  lateSpecEdits?: unknown;
   // CR-CRU-013 §S1 (gate object) + §S4b/§S4c (milestone commit)
   gate?: unknown;
   // CR-CRU-162 §G4 — the gate decision a POST /api/v2/gate-decisions records.
@@ -3707,7 +3709,19 @@ async function handlePlanClose(
     }
     merge = { commit, ...(reason !== undefined ? { acceptedFailingGateReason: reason } : {}) };
   }
-  const plan = store.closePlan(pk.key, planId, merge);
+  // OPTIONAL; when given, a whole number of 0 or more, refused before any write.
+  const lateSpecEdits = body.lateSpecEdits;
+  if (
+    lateSpecEdits !== undefined &&
+    (typeof lateSpecEdits !== "number" || !Number.isInteger(lateSpecEdits) || lateSpecEdits < 0)
+  ) {
+    return fail(
+      400,
+      `lateSpecEdits must be a whole number of 0 or more (got ${JSON.stringify(lateSpecEdits)})`,
+      { help: hints.closedPlan },
+    );
+  }
+  const plan = store.closePlan(pk.key, planId, merge, lateSpecEdits);
   if ("error" in plan) {
     return fail(
       plan.notFound === true ? 404 : 400,
@@ -3932,9 +3946,15 @@ function handlePlansGlobalList(store: Store, req: Request, url: URL): Response {
   return reply(req, url, { ok: true, plans });
 }
 
-/** Each plan with its CR's facts (`Store.crFacts`) as top-level keys, absent when undeclared. */
+/**
+ * Each plan with its CR's facts (`Store.crFacts`) as top-level keys, absent when
+ * undeclared. `lateSpecEdits` is the plan's own, never its CR's.
+ */
 function withCrFacts(plans: Plan[], facts: Map<string, CrFacts>): Array<Plan & CrFacts> {
-  return plans.map((plan) => ({ ...plan, ...facts.get(plan.cr) }));
+  return plans.map((plan) => {
+    const { lateSpecEdits: _crs, ...crFacts } = facts.get(plan.cr) ?? {};
+    return { ...plan, ...crFacts };
+  });
 }
 
 /**

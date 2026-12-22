@@ -244,6 +244,20 @@ export function createOpenSessionsIndex(db: Database): void {
   `);
 }
 
+/**
+ * The ended VERIFY sessions that reported a count of criteria met, by CR and
+ * end time: a CR's latest count is read from them alone, never from every
+ * session the project had. A read seeking it repeats its predicate verbatim
+ * (`Store.crFacts`).
+ */
+export function createVerifyCountsIndex(db: Database): void {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_agent_sessions_verify_counts
+      ON agent_sessions (project_key, cr, ended_at, acs_met)
+      WHERE role = 'VERIFY' AND acs_met IS NOT NULL AND ended_at IS NOT NULL AND cr IS NOT NULL;
+  `);
+}
+
 /** Create the session table in its current shape (the migration step and the base pass alike). */
 export function createAgentSessionsTable(db: Database): void {
   db.exec(`
@@ -288,6 +302,7 @@ export function createAgentSessionsTable(db: Database): void {
       ON agent_sessions (project_key, agent_id);
   `);
   createOpenSessionsIndex(db);
+  createVerifyCountsIndex(db);
 }
 
 // ── Parsing ─────────────────────────────────────────────────────────────
