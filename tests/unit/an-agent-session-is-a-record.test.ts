@@ -164,7 +164,8 @@ describe("a session outlasts the board and its runs", () => {
 
     let firstRun = "";
     for (let i = 0; i < (cap as number) * 3; i++) {
-      const run = h.store.recordTestEvent(key, "alpha-red", {
+      // Another agent's runs: a run by the session's own agent is a sign of life and moves its lastSeen.
+      const run = h.store.recordTestEvent(key, "beta-green", {
         summary: { total: 1, passed: 1, failed: 0, pending: 0, duration_ms: 1 },
         tree: [],
       });
