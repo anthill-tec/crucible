@@ -5,6 +5,8 @@
 **Depends on:** none
 **Release:** 1.1.0, wave 13
 **Points:** 8
+**Gap analysis:** 2026-12-22 (`test-reports/work/reports/cr323-gap-report.md`). Pre-review: none — the user's ruling
+2026-12-16
 **Design reference:** `docs/research/DN-crucible-agent-activity.md`; storyboard `.lavish/crucible-v2-design.html` §telemetry; Model B #1876, #1878, #1893, #1895; Sandesh #1890
 
 ## Context
@@ -23,6 +25,10 @@ Model B's dispatcher starts each role agent and reports for it. Today the board 
   - the role's cap, and its spend (§S3).
 
   A session is a record: retention never evicts it.
+  - It has its own id, which `session-start` answers. An agent id may be used again, so the later verbs name the session, or
+    mean the agent's open one. Starting a session for an agent that still has one open ends the earlier one as unknown.
+  - The verdict is kept as reported: its words are Model B's.
+  - A role agent's session may name only a CR, or neither; its live row is then bound to no cycle.
 - **The client verbs, on every stack client** (a new shared module):
   - `session-start`, `session-state` (working, blocked or done), `session-spend` and `session-end`.
   - Every report also counts as the agent's heartbeat.
@@ -33,10 +39,15 @@ Model B's dispatcher starts each role agent and reports for it. Today the board 
     reports them apart.
   - Plan or pay-per-token, and any cost the harness reports itself.
   - Spend not given reads unknown, never 0.
+  - Each report gives the running totals so far, so a repeated or lost report does no harm: the latest wins.
 - **Telemetry and records.** State changes and spend reports are telemetry: they feed the live view, and retention
-  may evict them. The session keeps its latest totals.
+  may evict them. The session keeps its latest totals. Telemetry has its own cap: it never counts against test runs or pushes
+  one out.
 - **Abandoned.** A session never reported as ended becomes abandoned once its agent's liveness decays to a
   tombstone, and it keeps the spend last reported.
+  - Silence is measured from the last sign of life, the session's own reports or its agent's, and outlasts the agent's row.
+  - It is a reading, not an end: a later report brings the session back, and a reported end always stands.
+  - An orchestrator's session is never abandoned for silence.
 - **A versioned report schema** describes each verb's report, shipped with the clients.
 - **The sessions read** answers a project's sessions, filterable by cycle, CR and agent.
 
