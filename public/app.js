@@ -739,10 +739,26 @@
     // only when it has the shape its route answers, so a degraded or foreign
     // response draws nothing rather than a band of undefineds. A failed read
     // keeps the last-known value for the SAME release; a different release
-    // never inherits another's numbers.
-    const isVelocityBody = (body, release) =>
-      body !== null && typeof body === "object" && body.release === release &&
-      Array.isArray(body.days) && typeof body.sampleDays === "number";
+    // never inherits another's numbers. The velocity read answers the
+    // project's week with or without a release: with no release in focus a
+    // body holding the week alone is a good answer.
+    const isVelocityBody = (body, release) => {
+      if (body === null || typeof body !== "object") return false;
+      if (release === undefined) return body.week !== null && typeof body.week === "object";
+      return body.release === release && Array.isArray(body.days) && typeof body.sampleDays === "number";
+    };
+    // The project's part of a velocity answer, with no release's figure in it:
+    // what the card keeps while a new release's read is under way, or failed.
+    const projectVelocity = (body) =>
+      body === null
+        ? null
+        : {
+            week: body.week,
+            lastWeek: body.lastWeek,
+            weeks: body.weeks,
+            inProgress: body.inProgress,
+            flow: body.flow,
+          };
     const isBurndownBody = (body, release) =>
       body !== null && typeof body === "object" && body.release === release &&
       typeof body.committedPoints === "number" && Array.isArray(body.points);
@@ -771,22 +787,30 @@
       const projectKey = state.route.projectKey;
       const base = `/api/v2/projects/${encodeURIComponent(projectKey)}/analytics`;
       const release = focusedReleaseLabel();
+      // The project's week is read whatever the focus; a release in focus adds
+      // its line. When the focus moves, the last release's figures go at once,
+      // and the project's week stays while the new read is under way.
+      const heldVelocity = velocityData.val;
+      const sameVelocity = heldVelocity !== null && heldVelocity.release === release;
+      if (heldVelocity !== null && !sameVelocity) setIfChanged(velocityData, projectVelocity(heldVelocity));
+      let velocity = sameVelocity ? heldVelocity : projectVelocity(heldVelocity);
+      try {
+        const body = await getJson(
+          release === undefined ? `${base}/velocity` : `${base}/velocity?release=${encodeURIComponent(release)}`,
+        );
+        if (isVelocityBody(body, release)) velocity = release === undefined ? projectVelocity(body) : body;
+        else velocity = projectVelocity(velocity);
+      } catch {
+        // Unreachable: keep the last-known velocity of the SAME release, and of
+        // another release only the project's week.
+      }
       if (release === undefined) {
-        // Velocity is the focused release's pace: with no release in focus
-        // there is nothing to read, and no other release's figure may linger.
-        velocityData.val = null;
+        if (state.route.projectKey !== projectKey || focusedReleaseLabel() !== undefined) return;
+        setIfChanged(velocityData, velocity);
         releaseAnalytics.val = null;
         return;
       }
       const query = `release=${encodeURIComponent(release)}`;
-      const heldVelocity = velocityData.val;
-      let velocity = heldVelocity !== null && heldVelocity.release === release ? heldVelocity : null;
-      try {
-        const body = await getJson(`${base}/velocity?${query}`);
-        velocity = isVelocityBody(body, release) ? body : null;
-      } catch {
-        // Keep the last-known velocity of the SAME release while unreachable.
-      }
       const held = releaseAnalytics.val;
       const same = held !== null && held.projectKey === projectKey && held.release === release;
       let burndown = same ? held.burndown : null;
@@ -1230,6 +1254,11 @@
     const velocityFigure = () => {
       const rate = velocityData.val?.pointsPerDay;
       return typeof rate === "number" ? fmtPoints(rate) : "—";
+    };
+    // The project's points merged this week, local time, whatever the release.
+    const weekFigure = () => {
+      const points = velocityData.val?.week?.points;
+      return typeof points === "number" ? fmtPoints(points) : "—";
     };
 
     // CR-CRU-021 §S3 — cycle-timer format: OWN zero-padded-seconds form
@@ -3379,34 +3408,47 @@
           { class: "app-card-meta" },
           `${project.agentsOnline}/${project.agentsTotal} agents online`,
         ),
-        // CR-CRU-022 §S5 — on the phone band velocity rides the foot strip.
+        // On the phone band the project's week rides the foot strip.
         span(
           { "data-testid": "project-band-velocity", class: "app-card-meta" },
-          () => `${velocityFigure()} pts / day`,
+          () => `${weekFigure()} pts this week`,
         ),
         span({ class: "app-band-foot-open" }, "open"),
       );
 
-    // CR-CRU-022 §S5 / F18 §1 — the Project band's Velocity card: the FOCUSED
-    // release's pace so far (its points merged since it started ÷ the days
-    // since, today included), what that covers, one bar per day with the
-    // dashed rate line, and the secondary FLOW line (exec · gate per cycle),
-    // which is never summed into velocity. It rides the Project pane and is
-    // the same on every tab; with no release in focus it states so and shows
-    // no figure. Its heading is a plain section title, not a
+    // The Project band's Velocity card (storyboard F40, F41): the project's
+    // points merged this week, local time, whatever the release, as its main
+    // number; Monday to Sunday over last week's days, or the last six weeks;
+    // the points in progress on their own line, in no total; the focused
+    // release's pace beside the pace it needs; then the secondary FLOW line
+    // (exec · gate per cycle), never summed into velocity. It draws the
+    // velocity answer as answered: which day is today, which week is open and
+    // what a release needs all come from it. It rides the Project pane and is
+    // the same on every tab. Its heading is a plain section title, not a
     // `pane-section-title` handle: the pane's two named sections (Project,
     // Vitals) are unchanged.
-    const dayLabel = (day) => `${Number(day.slice(5, 7))}/${day.slice(8, 10)}`;
-    // F18 · 1b — the card reads per day (as above) or per week, through a
-    // day | week switch on the card. The choice is a persisted preference,
-    // stored like the density mode and the rail flag: ONE key, a closed value
-    // set, an `includes` guard (anything else means "day"), and a storage
-    // accessor that throws costs the preference, never the boot. It changes
-    // this card only — the phone foot strip, the release band and the forecast
-    // read `velocityFigure()`, which stays per day. The week view is computed
-    // here from the velocity answer already read; it makes no request.
+    const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    // A `YYYY-MM-DD` date as the card prints it: `27 Dec`; `27` alone.
+    const cardDate = (iso) => `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]}`;
+    const cardDay = (iso) => String(Number(iso.slice(8, 10)));
+    // Calendar arithmetic on a `YYYY-MM-DD` date: no zone enters it.
+    const addIsoDays = (iso, n) =>
+      new Date(
+        Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)) + n),
+      )
+        .toISOString()
+        .slice(0, 10);
+    const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    // The card reads by days or by weeks, through a days | weeks switch on the
+    // card. The choice is a persisted preference, stored like the density mode
+    // and the rail flag: ONE key, a closed value set, an `includes` guard
+    // (anything else means "day"), and a storage accessor that throws costs
+    // the preference, never the boot. It changes this card's bars only.
     const VELOCITY_VIEW_STORAGE_KEY = "crucible.velocity.view";
     const VELOCITY_VIEWS = ["day", "week"];
+    const VELOCITY_VIEW_LABELS = { day: "days", week: "weeks" };
     let storedVelocityView = null;
     try {
       storedVelocityView = window.localStorage.getItem(VELOCITY_VIEW_STORAGE_KEY);
@@ -3438,64 +3480,168 @@
               "aria-pressed": () => String(velocityView.val === view),
               onclick: () => chooseVelocityView(view),
             },
-            view,
+            VELOCITY_VIEW_LABELS[view],
           ),
         ),
       );
-    // Weeks count from the release's first day, not the calendar: one block
-    // per 7 days from `days[0]`; the last block may hold fewer than 7.
-    const velocityWeeks = (days) => {
-      const weeks = [];
-      for (let i = 0; i < days.length; i += 7) {
-        const block = days.slice(i, i + 7);
-        weeks.push({
-          first: block[0].day,
-          length: block.length,
-          points: block.reduce((sum, d) => sum + d.points, 0),
-        });
-      }
-      return weeks;
-    };    const VelocityCard = () => {
-      const v = velocityData.val;
-      const heading = div({ class: "app-pane-section-title" }, "Velocity");
-      if (v === null) {
-        const release = focusedReleaseLabel();
-        return div(
-          { class: "app-rail-section app-velocity" },
-          heading,
-          div(
-            { "data-testid": "project-velocity", class: "app-card app-velocity-card" },
+    // A bar's height on the card's one scale, in percent of the bars' box.
+    const barHeight = (points, top) => `height:${((points / top) * 100).toFixed(2)}%;`;
+    const slotFoot = (points, label) => [
+      div({ class: "app-velocity-slot-points" }, points),
+      div({ class: "app-velocity-slot-label" }, label),
+    ];
+    // Days: Monday to Sunday, this week's points over last week's days
+    // outlined, on one scale. The answer's `week.days` runs Monday to today; a
+    // day past it is still to come, and draws no bar and no number.
+    const VelocityDays = (week, lastWeek) => {
+      const thisDays = week.days ?? [];
+      const lastDays = lastWeek?.days ?? [];
+      const top = Math.max(1, ...thisDays.map((d) => d.points), ...lastDays.map((d) => d.points));
+      return div(
+        {
+          "data-testid": "velocity-bars",
+          class: "app-velocity-bars",
+          role: "img",
+          "aria-label": "points merged each day this week, Monday to Sunday, over last week's days outlined",
+        },
+        WEEKDAYS.map((name, i) => {
+          const today = thisDays[i];
+          const last = lastDays[i];
+          return div(
+            { "data-testid": "velocity-day-slot", class: "app-velocity-slot", "data-day": addIsoDays(week.start, i) },
             div(
-              { class: "app-card-meta" },
-              release === undefined ? "no release in focus" : `${release} · no pace read yet`,
+              { class: "app-velocity-slot-bars" },
+              div({
+                "data-testid": "velocity-day-last",
+                class: "app-velocity-last",
+                style: barHeight(last?.points ?? 0, top),
+              }),
+              today === undefined
+                ? null
+                : div({ "data-testid": "velocity-day-bar", class: "app-velocity-bar", style: barHeight(today.points, top) }),
             ),
-          ),
-        );
+            ...slotFoot(
+              span({ "data-testid": "velocity-day-points" }, today === undefined ? "" : fmtPoints(today.points)),
+              name,
+            ),
+          );
+        }),
+      );
+    };
+    // Weeks: the last six by their Mondays, the open one outlined.
+    const VelocityWeeks = (weeks, openStart) => {
+      const top = Math.max(1, ...weeks.map((w) => w.points));
+      return div(
+        {
+          "data-testid": "velocity-bars",
+          class: "app-velocity-bars",
+          role: "img",
+          "aria-label": "points merged in each of the last six weeks, this week outlined",
+        },
+        weeks.map((w) => {
+          const open = w.start === openStart;
+          return div(
+            { "data-testid": "velocity-week-slot", class: "app-velocity-slot", "data-week": w.start, "data-open": String(open) },
+            div(
+              { class: "app-velocity-slot-bars" },
+              div({ class: open ? "app-velocity-bar app-velocity-bar-open" : "app-velocity-bar", style: barHeight(w.points, top) }),
+            ),
+            ...slotFoot(
+              span({ "data-testid": "velocity-week-points" }, fmtPoints(w.points)),
+              span({ "data-testid": "velocity-week-label" }, cardDate(w.start)),
+            ),
+          );
+        }),
+      );
+    };
+    // `Mon 21 – Tue 22 Dec · last week 86, 46 by Tuesday`.
+    const weekSpanText = (week, lastWeek) => {
+      const thisDays = week.days ?? [];
+      const at = Math.max(0, thisDays.length - 1);
+      const today = thisDays.length > 0 ? thisDays[at].day : week.start;
+      const first = today.slice(0, 7) === week.start.slice(0, 7) ? cardDay(week.start) : cardDate(week.start);
+      const span = at === 0 ? `Mon ${cardDate(week.start)}` : `Mon ${first} – ${WEEKDAYS[at]} ${cardDate(today)}`;
+      if (lastWeek === undefined || lastWeek === null) return span;
+      const byNow = (lastWeek.days ?? []).slice(0, at + 1).reduce((sum, d) => sum + d.points, 0);
+      return `${span} · last week ${fmtPoints(lastWeek.points)}, ${fmtPoints(byNow)} by ${WEEKDAY_NAMES[at]}`;
+    };
+    // `5 full weeks before it · average 79`: the weeks before the open one.
+    const weeksAverageText = (weeks, openStart) => {
+      const full = weeks.filter((w) => w.start !== openStart);
+      if (full.length === 0) return "no full week before it";
+      const average = Math.round(full.reduce((sum, w) => sum + w.points, 0) / full.length);
+      return `${plural(full.length, "full week")} before it · average ${average}`;
+    };
+    // The points in progress, in no total: one CR by name, several by count,
+    // each with its cycles done of planned; an unpointed CR is named.
+    const inProgressText = (inProgress) => {
+      const crs = Array.isArray(inProgress?.crs) ? inProgress.crs : [];
+      if (crs.length === 0) return "nothing in progress";
+      const points = `${fmtPoints(inProgress.points ?? 0)} pts in progress`;
+      const done = crs.reduce((sum, c) => sum + c.cyclesDone, 0);
+      const planned = crs.reduce((sum, c) => sum + c.cyclesPlanned, 0);
+      const unpointed = crs.filter((c) => typeof c.points !== "number").map((c) => c.cr);
+      const parts = [points, crs.length === 1 ? crs[0].cr : `${crs.length} CRs`, `${done} of ${planned} cycles done`];
+      if (unpointed.length > 0) parts.push(crs.length === 1 ? "unpointed" : `unpointed: ${unpointed.join(", ")}`);
+      return parts.join(" · ");
+    };
+    // The focused release's line, by its stage.
+    const releaseOutcomeText = (v) => {
+      if (v.outcome === "ahead") return `${plural(v.outcomeDays ?? 0, "day")} early`;
+      if (v.outcome === "behind") return `${plural(v.outcomeDays ?? 0, "day")} late`;
+      if (v.outcome === "on-time") return "on time";
+      return "no target";
+    };
+    const releaseDetailText = (v) => {
+      if (v.stage === "not-started") return "not started · the clock starts at its first cycle";
+      if (v.stage === "shipped") {
+        const merged = (v.days ?? []).reduce((sum, d) => sum + d.points, 0);
+        const shipped = typeof v.deliveredAt === "number" ? ` · shipped ${cardDate(isoDay(v.deliveredAt * 1000))}` : "";
+        return `${fmtPoints(merged)} pts in ${plural(v.sampleDays, "day")}${shipped}, ${releaseOutcomeText(v)}`;
       }
-      const rate = v.pointsPerDay;
-      const days = v.days;
-      const merged = days.reduce((sum, d) => sum + d.points, 0);
-      // The day view draws only the last seven days (all of them for a
-      // younger release); its scale takes in the release's rate, so the
-      // dashed line always sits within the chart.
-      const drawn = days.slice(-Math.min(7, days.length));
-      const drawnLabel = `${drawn.length} day${drawn.length === 1 ? "" : "s"}`;
-      const top = Math.max(1, typeof rate === "number" ? rate : 0, ...drawn.map((d) => d.points));
-      const covers =
-        days.length === 0
-          ? `${v.release} · not started`
-          : `${v.release} so far · ${v.sampleDays} day${v.sampleDays === 1 ? "" : "s"} · ${fmtPoints(merged)} pts`;
-      // Per week = the points merged since the start ÷ the weeks since
-      // (days ÷ 7), always shown to one decimal.
-      const weeksSince = v.sampleDays / 7;
-      const weekRate = days.length > 0 && v.sampleDays > 0 ? merged / weeksSince : null;
-      const weeks = velocityWeeks(days);
-      const weekTop = Math.max(1, weekRate ?? 0, ...weeks.map((w) => w.points));
-      const weekCovers =
-        days.length === 0
-          ? `${v.release} · not started`
-          : `${v.release} so far · ${weeksSince.toFixed(1)} weeks · ${fmtPoints(merged)} pts`;
-      const lastWeek = weeks[weeks.length - 1];
+      const parts = [`${fmtPoints(v.pointsLeft ?? 0)} of ${fmtPoints(v.totalPoints ?? 0)} left`, `day ${v.sampleDays}`];
+      if (typeof v.target !== "number") parts.push("no target");
+      else if (typeof v.daysLeft === "number") {
+        parts.push(`${plural(v.daysLeft, "day")} to ${cardDate(calendarDay(v.target * 1000))}, today included`);
+      } else parts.push(`target ${cardDate(calendarDay(v.target * 1000))} passed`);
+      return parts.join(" · ");
+    };
+    const ReleaseLine = (v) => {
+      if (typeof v.release !== "string") {
+        return div({ "data-testid": "velocity-release", class: "app-velocity-release" }, "no release in focus");
+      }
+      const pace = typeof v.pointsPerDay === "number" ? v.pointsPerDay.toFixed(1) : "—";
+      const needed =
+        typeof v.paceNeeded === "number"
+          ? [
+              " · needs ",
+              b(
+                {
+                  "data-testid": "velocity-release-needed",
+                  class: "app-velocity-needed",
+                  "data-tone": (v.pointsPerDay ?? 0) < v.paceNeeded ? "amber" : "green",
+                },
+                v.paceNeeded.toFixed(1),
+              ),
+            ]
+          : [];
+      return div(
+        { "data-testid": "velocity-release", class: "app-velocity-release", "data-stage": v.stage ?? "" },
+        div(
+          { class: "app-velocity-release-pace" },
+          `${v.release} · `,
+          b({ "data-testid": "velocity-release-pace" }, pace),
+          " pts / day",
+          ...needed,
+        ),
+        " ",
+        div({ class: "app-velocity-release-detail" }, releaseDetailText(v)),
+      );
+    };
+    const VelocityCard = () => {
+      const v = velocityData.val ?? {};
+      const week = v.week !== null && typeof v.week === "object" ? v.week : null;
+      const weeks = Array.isArray(v.weeks) ? v.weeks : [];
       const isWeek = () => velocityView.val === "week";
       const flow = v.flow ?? {};
       const flowText =
@@ -3506,82 +3652,39 @@
           : "flow · no timed cycles yet";
       return div(
         { class: "app-rail-section app-velocity" },
-        heading,
+        div({ class: "app-pane-section-title" }, "Velocity"),
         div(
           { "data-testid": "project-velocity", class: "app-card app-velocity-card" },
           div(
             { class: "app-velocity-head" },
-            () =>
-              isWeek()
-                ? div(
-                    { class: "app-velocity-value" },
-                    b(weekRate === null ? "—" : weekRate.toFixed(1)),
-                    " pts / week",
-                  )
-                : div({ class: "app-velocity-value" }, b(velocityFigure()), " pts / day"),
+            div(
+              { "data-testid": "velocity-this-week", class: "app-velocity-value" },
+              b(week === null ? "—" : fmtPoints(week.points)),
+              " pts this week",
+            ),
             VelocityViewToggle(),
           ),
-          () => div({ class: "app-card-meta" }, isWeek() ? weekCovers : covers),
-          days.length === 0
-            ? null
+          week === null
+            ? div({ class: "app-velocity-sub" }, "no week read yet")
             : () =>
                 isWeek()
                   ? div(
-                      {
-                        "data-testid": "velocity-bars",
-                        class: "app-velocity-bars app-velocity-bars-week",
-                        role: "img",
-                        "aria-label": `story points of ${v.release} merged per week since it started`,
-                      },
-                      weeks.map((w, i) =>
-                        div({
-                          class: "app-velocity-bar",
-                          "data-hollow-week": String(w.length < 7),
-                          title: `wk ${i + 1} from ${w.first} · ${w.points} pts`,
-                          style: `height:${Math.round((w.points / weekTop) * 100)}%;`,
-                        }),
-                      ),
-                      weekRate === null
-                        ? null
-                        : div({
-                            class: "app-velocity-mean",
-                            style: `bottom:${Math.round((weekRate / weekTop) * 100)}%;`,
-                          }),
+                      div({ "data-testid": "velocity-weeks-average", class: "app-velocity-sub" }, weeksAverageText(weeks, week.start)),
+                      VelocityWeeks(weeks, week.start),
+                      div({ class: "app-velocity-note" }, "weeks start on Monday · outlined = this week, still open"),
                     )
                   : div(
-                      {
-                        "data-testid": "velocity-bars",
-                        class: "app-velocity-bars",
-                        role: "img",
-                        "aria-label": `story points of ${v.release} merged per day over the last ${drawnLabel}`,
-                      },
-                      drawn.map((d) =>
-                        div({
-                          class: "app-velocity-bar",
-                          title: `${d.day} · ${d.points} pts`,
-                          style: `height:${Math.round((d.points / top) * 100)}%;`,
-                        }),
-                      ),
-                      typeof rate === "number"
-                        ? div({
-                            class: "app-velocity-mean",
-                            style: `bottom:${Math.round((rate / top) * 100)}%;`,
-                          })
-                        : null,
+                      div({ "data-testid": "velocity-week-span", class: "app-velocity-sub" }, weekSpanText(week, v.lastWeek)),
+                      VelocityDays(week, v.lastWeek),
                     ),
-          days.length === 0
-            ? null
-            : () =>
-                div(
-                  { class: "app-card-meta" },
-                  isWeek()
-                    ? `wk 1 from ${dayLabel(days[0].day)} … wk ${weeks.length} so far (${lastWeek.length} day${
-                        lastWeek.length === 1 ? "" : "s"
-                      }) · dashed = the rate`
-                    : `last ${drawnLabel} · ${dayLabel(drawn[0].day)} … ${dayLabel(
-                        drawn[drawn.length - 1].day,
-                      )} · dashed = the release's rate · today counts`,
-                ),
+          div(
+            {
+              "data-testid": "velocity-in-progress",
+              class: (v.inProgress?.crs ?? []).length > 0 ? "app-velocity-note app-velocity-busy" : "app-velocity-note",
+            },
+            inProgressText(v.inProgress),
+          ),
+          ReleaseLine(v),
           div({ "data-testid": "velocity-flow", class: "app-card-meta app-velocity-flow" }, flowText),
         ),
       );
