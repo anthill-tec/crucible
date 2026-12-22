@@ -21,8 +21,9 @@
 // ships (1,2,3,5,8,13) even though this file calls the store door directly
 // (which does not itself enforce the scale) — so nothing here could only
 // pass against a value the real `cr-plan --points` route would refuse:
-//   * CR-TOTAL-A, 5 pts, filed first — the release's start, so
-//     committedPoints === 5 for the rest of the file.
+//   * CR-TOTAL-A, 5 pts, filed first and its cycle activated at once — the
+//     release's start (its first activated cycle), so committedPoints === 5
+//     for the rest of the file.
 //   * CR-TOTAL-B, 8 pts, filed after start — a live member throughout.
 //   * CR-TOTAL-C, 3 pts, filed after B, then VOIDed (add, then void).
 //   * CR-TOTAL-D, 2 pts, filed after C's void, then SUPERSEDEd (add, then
@@ -118,8 +119,12 @@ describe("CR-CRU-174 §S1 — the burndown answer's live total points", () => {
     const RELEASE = "7.7.0";
     const OTHER_RELEASE = "7.8.0";
 
-    // RELEASE START — CR-TOTAL-A, 5 points, the earliest filed_at.
+    // RELEASE START — CR-TOTAL-A, 5 points, filed and its cycle activated.
     fileWithPoints(key, "CR-TOTAL-A", RELEASE, 5, "2027-01-01T00:00:00.000Z");
+    const planA = planned(
+      handle!.store.filePlan(key, { cr: "CR-TOTAL-A", cycles: [{ label: "c1", kind: "red-green" }] }),
+    );
+    planned(handle!.store.transitionCycle(key, planA.planId, planA.cycles[0]!.id, "active"));
     // A live member filed after start.
     fileWithPoints(key, "CR-TOTAL-B", RELEASE, 8, "2027-01-01T01:00:00.000Z");
 
@@ -171,10 +176,6 @@ describe("CR-CRU-174 §S1 — the burndown answer's live total points", () => {
 
     // ── merging one does NOT change it ──────────────────────────────────── 
     setSystemTime(new Date("2027-01-01T07:30:00.000Z"));
-    const planA = planned(
-      handle!.store.filePlan(key, { cr: "CR-TOTAL-A", cycles: [{ label: "c1", kind: "red-green" }] }),
-    );
-    planned(handle!.store.transitionCycle(key, planA.planId, planA.cycles[0]!.id, "active"));
     planned(handle!.store.transitionCycle(key, planA.planId, planA.cycles[0]!.id, "done"));
     setSystemTime(new Date("2027-01-01T08:00:00.000Z"));
     planned(handle!.store.closePlan(key, planA.planId, { commit: "aaa0001" }));

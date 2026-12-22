@@ -65,14 +65,17 @@ function entry(cr: string, release: string, points?: number): QueueEntry {
 }
 
 let planId = 0;
-function mergedPlan(cr: string, closedAt: number): Plan {
+function mergedPlan(cr: string, closedAt: number, activatedAt?: number): Plan {
   planId += 1;
   return {
     planId,
     projectKey: "proj",
     cr,
     status: "closed",
-    cycles: [],
+    cycles:
+      activatedAt === undefined
+        ? []
+        : [{ id: planId, label: "c1", kind: "red-green", status: "done", activatedAt, doneAt: closedAt }],
     merge: { commit: `${cr.toLowerCase()}c0de` },
     closedAt,
   };
@@ -94,14 +97,15 @@ describe("CR-CRU-161 §S1 — velocity: the release's pace so far", () => {
       entry("CR-OTHER", "9.9.0", 100),
     ];
     const filedAt = new Map<string, number>([
-      ["CR-REL-1", start], // the earliest filed_at — the release's start
+      ["CR-REL-1", start], // filed as its cycle is activated, below
       ["CR-REL-2", Date.parse("2026-09-01T09:05:00.000Z")],
       ["CR-REL-3", Date.parse("2026-09-01T09:10:00.000Z")],
       ["CR-REL-UNPOINTED", Date.parse("2026-09-01T09:15:00.000Z")],
       ["CR-OTHER", Date.parse("2026-08-01T00:00:00.000Z")],
     ]);
     const plans: Plan[] = [
-      mergedPlan("CR-REL-1", Date.parse("2026-09-01T15:00:00.000Z")), // the first day
+      // The first day; its cycle, activated at `start`, is the release's first activated cycle.
+      mergedPlan("CR-REL-1", Date.parse("2026-09-01T15:00:00.000Z"), start),
       mergedPlan("CR-REL-2", Date.parse("2026-09-05T10:00:00.000Z")), // after 3 idle days
       mergedPlan("CR-REL-3", Date.parse("2026-09-10T11:00:00.000Z")), // today
       mergedPlan("CR-REL-UNPOINTED", Date.parse("2026-09-07T10:00:00.000Z")),
@@ -111,7 +115,7 @@ describe("CR-CRU-161 §S1 — velocity: the release's pace so far", () => {
     const body = callVelocity({ release: RELEASE, entries, plans, filedAt, execByCycle: new Map(), now });
 
     expect(body.release).toBe(RELEASE);
-    // The release's start: CR-REL-1's filed_at, the earliest among 9.8.0's CRs.
+    // The release's start: CR-REL-1's activated cycle, the first among 9.8.0's CRs.
     expect(body.startTs).toBe(start);
     // 2026-09-01 .. 2026-09-10 inclusive = 10 days.
     expect(body.sampleDays).toBe(10);

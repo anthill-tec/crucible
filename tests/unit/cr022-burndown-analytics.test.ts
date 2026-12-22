@@ -15,8 +15,9 @@
 // is expected to FAIL.
 //
 // FIXTURE DESIGN:
-//   * Release "9.9.0" starts when CR-BURN-A is filed (points 5) — the
-//     EARLIEST filed_at among its CRs — so committedPoints === 5 (§S3's own
+//   * Release "9.9.0" starts when CR-BURN-A's cycle is activated, right as
+//     it is filed (points 5) — the release's first activated cycle (DN §6,
+//     amended 2026-12-22) — so committedPoints === 5 (§S3's own
 //     words: "its point total THEN", i.e. at that instant, before anything
 //     else is declared). CR-BURN-B is filed a day later with 3 points: a
 //     release-established CR's OWN points are the baseline and must not
@@ -150,9 +151,14 @@ describe("CR-CRU-022 §S3 — burndown: GET …/analytics/burndown", () => {
       targetAt: TARGET_AT_SECONDS,
     });
 
-    // RELEASE START — CR-BURN-A, 5 points, the earliest filed_at.
+    // RELEASE START — CR-BURN-A, 5 points, filed and its cycle activated:
+    // the release's first activated cycle.
     const RELEASE_START = "2026-09-07T09:00:00.000Z";
     fileWithPoints(key, "CR-BURN-A", RELEASE, 5, RELEASE_START);
+    const planA = planned(
+      handle!.store.filePlan(key, { cr: "CR-BURN-A", cycles: [{ label: "c1", kind: "red-green" }] }),
+    );
+    planned(handle!.store.transitionCycle(key, planA.planId, planA.cycles[0]!.id, "active"));
 
     // Scope addition the next day: CR-BURN-B, 3 points, filed AFTER start.
     fileWithPoints(key, "CR-BURN-B", RELEASE, 3, "2026-09-08T09:00:00.000Z");
@@ -164,10 +170,6 @@ describe("CR-CRU-022 §S3 — burndown: GET …/analytics/burndown", () => {
     fileWithPoints(key, "CR-BURN-D", RELEASE, undefined, "2026-09-08T11:00:00.000Z");
 
     // CR-BURN-A's plan closes with a merge.
-    const planA = planned(
-      handle!.store.filePlan(key, { cr: "CR-BURN-A", cycles: [{ label: "c1", kind: "red-green" }] }),
-    );
-    planned(handle!.store.transitionCycle(key, planA.planId, planA.cycles[0]!.id, "active"));
     planned(handle!.store.transitionCycle(key, planA.planId, planA.cycles[0]!.id, "done"));
     setSystemTime(new Date("2026-09-10T09:00:00.000Z"));
     planned(handle!.store.closePlan(key, planA.planId, { commit: "aaa0001" }));
