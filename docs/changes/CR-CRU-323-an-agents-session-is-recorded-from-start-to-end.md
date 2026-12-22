@@ -29,7 +29,11 @@ Model B's dispatcher starts each role agent and reports for it. Today the board 
     mean the agent's open one. Starting a session for an agent that still has one open ends the earlier one: as abandoned at
     its last sign of life when it already reads so, else as unknown.
   - The verdict is kept as reported: its words are Model B's.
-  - A role agent's session may name only a CR, or neither; its live row is then bound to no cycle.
+  - A role agent's session may name only a CR, or neither. Such a start binds the live row to no cycle, and leaves in place a
+    cycle the agent has already registered with.
+  - A session never ends before it starts. A reported time further ahead of the board's clock than a small skew is refused, and
+    an end with no time given is now, or the start when that is later.
+  - A report naming a session and an agent that isn't its own is refused, and so is a field the report doesn't have.
 - **The client verbs, on every stack client** (a new shared module):
   - `session-start`, `session-state` (working, blocked or done), `session-spend` and `session-end`.
   - Every report also counts as the agent's heartbeat.
@@ -43,11 +47,12 @@ Model B's dispatcher starts each role agent and reports for it. Today the board 
   - Each report gives the running totals so far, so a repeated or lost report does no harm: the latest wins.
 - **Telemetry and records.** State changes and spend reports are telemetry: they feed the live view, and retention
   may evict them. The session keeps its latest totals. Telemetry has its own cap: it never counts against test runs or pushes
-  one out.
+  one out. One session's read gives its newest reports and says how many there are; the rest are read in pages.
 - **Abandoned.** A session never reported as ended becomes abandoned once its agent's liveness decays to a
   tombstone, and it keeps the spend last reported.
   - Silence is measured from the last sign of life, the session's own reports or its agent's, and outlasts the agent's row.
   - It is a reading, not an end: a later report brings the session back, and a reported end always stands.
+  - Spend may still arrive after the end. It updates that session alone, and is no sign of life for a newer one.
   - An orchestrator's session is never abandoned for silence.
 - **A versioned report schema** describes each verb's report, shipped with the clients.
 - **The sessions read** answers a project's sessions, filterable by cycle, CR and agent.
