@@ -5,6 +5,8 @@
 **Depends on:** none
 **Release:** 1.1.0, wave 13, next after CR-CRU-332 (the user, 2026-12-22)
 **Points:** 13 (the user, 2026-12-22)
+**Gap analysis:** 2026-12-22 (`test-reports/work/reports/cr337-gap-report.md`). Pre-review: none — the user's ruling
+2026-12-16
 **Design reference:** `docs/research/DN-crucible-analytics.md`, "What changed on 2026-12-22" and §5 to §11; storyboard F40 to
 F43 (approved 2026-12-22)
 
@@ -23,9 +25,9 @@ The scoring does not change: a CR earns its points when it merges, and only then
 ## Scope
 
 - **One release clock** (DN §5), read by velocity and burndown alike: from the release's first activated cycle to its ship,
-  else now, in local days.
+  else now, in local calendar days. A CR moved in from another release counts its cycles from when it joined.
 - **The velocity answer** adds the project's week, last week's days, the last six weeks' totals, the points in progress and the
-  pace needed.
+  pace needed. The project's week is answered with or without a release in focus.
 - **The burndown answer** starts from the points of the release's live CRs at its start. A declaration made before the start
   draws no step, and nothing after the ship moves it.
 - **The forecast** samples the project's last 14 local days (DN §7). Its schedule health and a shipped release's outcome
@@ -37,7 +39,8 @@ The scoring does not change: a CR earns its points when it merges, and only then
 ## Acceptance criteria
 
 - **AC1:** the card's main number is the project's points merged since Monday, local time, across releases. A merge at 02:00
-  local on Monday counts in the new week. A new release with nothing merged does not make it 0.
+  local on Monday counts in the new week. A new release with nothing merged does not make it 0, and it
+  shows with no release in focus.
 - **AC2:** the days view draws Monday to Sunday with last week's days behind; the weeks view draws the last six weeks.
 - **AC3:** the points in progress show with their cycles done of planned, and are in no total. They move to the week's points
   when the CR merges.
@@ -60,10 +63,7 @@ The scoring does not change: a CR earns its points when it merges, and only then
 - The indices (CR-CRU-328).
 - Chores: the board has none yet, and CR-CRU-334 keeps them out of these numbers.
 
-## Open for the gap analysis
+## Notes
 
-- The answers' new field names.
-- Where the board takes its time zone from, and that a test can set it.
-- The existing tests that pin the old rules: at least `release-so-far-*`, `velocity-*`, `cr022-*-analytics` and
-  `forecast-of-a-shipped-release`.
-- How AC8's records reach a test without the dev board's own database.
+- The time zone is the server process's own, so a test sets it with `TZ`.
+- AC8 reads a fixture copied from this board's records, never the board's own database.
