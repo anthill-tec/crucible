@@ -256,31 +256,64 @@ describe("a session's end", () => {
   });
 
   test("ending it again with the same facts changes nothing", async () => {
+    setSystemTime(new Date(T0));
     const h = boot();
     const { key, id } = await greenSession(h);
     const end = { projectKey: key, session: id, endedAt: T0, endState: "done", verdict: "green" };
-    await endSession(h, end);
+    setSystemTime(new Date(T0 + 1_000));
+    expect((await endSession(h, end)).status).toBe(200);
     const before = await readSession(h, key, id);
 
+    // The repeat lands later: were it taken for a sign of life, lastSeen would move.
+    setSystemTime(new Date(T0 + 5_000));
     const again = await endSession(h, end);
 
     expect(again.status).toBe(200);
     expect(again.body.changed).toBe(false);
-    expect(await readSession(h, key, id)).toEqual(before);
+    const after = await readSession(h, key, id);
+    expect(after.lastSeen).toBe(before.lastSeen);
+    expect(after).toEqual(before);
   });
 
   test("ending it again with other facts is refused, and the first end stands", async () => {
+    setSystemTime(new Date(T0));
     const h = boot();
     const { key, id } = await greenSession(h);
+    setSystemTime(new Date(T0 + 1_000));
     await endSession(h, { projectKey: key, session: id, endedAt: T0, endState: "done", verdict: "green" });
     const before = await readSession(h, key, id);
 
+    setSystemTime(new Date(T0 + 5_000));
     const other = await endSession(h, { projectKey: key, session: id, endedAt: T0, endState: "done", verdict: "red" });
 
     expect(other.status).toBe(409);
     expect(other.body.ok).toBe(false);
     expect(await readSession(h, key, id)).toEqual(before);
     expect(before.verdict).toBe("green");
+  });
+
+  test("spend reported after the end changes its totals and leaves its last sign of life where it was", async () => {
+    setSystemTime(new Date(T0));
+    const h = boot();
+    const { key, id } = await greenSession(h);
+    await reportSpend(h, { projectKey: key, session: id, spend: FIRST_SPEND });
+    setSystemTime(new Date(T0 + 1_000));
+    const end = { projectKey: key, session: id, endedAt: T0 + 1_000, endState: "done", verdict: "green" };
+    expect((await endSession(h, end)).status).toBe(200);
+    const ended = await readSession(h, key, id);
+    expect(ended.spend).toEqual(FIRST_SPEND);
+    expect(ended.lastSeen).toBeLessThanOrEqual(T0 + 1_000);
+
+    setSystemTime(new Date(T0 + 30_000));
+    const res = await reportSpend(h, { projectKey: key, session: id, spend: LATER_SPEND });
+
+    expect(res.status).toBe(200);
+    expect(res.body.changed).toBe(true);
+    const after = await readSession(h, key, id);
+    expect(after.spend).toEqual(LATER_SPEND);
+    expect(after.lastSeen).toBe(ended.lastSeen);
+    expect(after.status).toBe("ended");
+    expect(after.endedAt).toBe(T0 + 1_000);
   });
 
   test("a spend report after the end is accepted and read", async () => {

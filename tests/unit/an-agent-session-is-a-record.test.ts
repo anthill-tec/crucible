@@ -95,10 +95,12 @@ async function recordedSession(h: BoardHandle, key: string): Promise<SessionWire
 
 describe("a session outlasts its agent's live row", () => {
   test("its agent unregistering leaves the session in place, every field as it was", async () => {
+    setSystemTime(new Date(T0));
     const h = boot();
     const key = addProject(h);
     const session = await recordedSession(h, key);
 
+    setSystemTime(new Date(T0 + 5_000));
     const gone = await postJson(h, "/api/v2/agents/unregister", { projectKey: key, agentId: "alpha-red" });
     expect(gone.status).toBe(200);
     expect(await liveAgent(h, key, "alpha-red")).toBeUndefined();
@@ -130,10 +132,12 @@ describe("a session outlasts its agent's live row", () => {
 
 describe("a session outlasts the board and its runs", () => {
   test("a restart of the board on the same store keeps the session, ended, with its spend", async () => {
+    setSystemTime(new Date(T0));
     const dbPath = scratchDb();
     const first = boot(dbPath);
     const key = addProject(first);
     const recorded = await recordedSession(first, key);
+    setSystemTime(new Date(T0 + 300_000));
     const ended = await endSession(first, {
       projectKey: key,
       session: recorded.id,
@@ -144,6 +148,7 @@ describe("a session outlasts the board and its runs", () => {
     expect(ended.status).toBe(200);
     const before = await readSession(first, key, recorded.id);
     handles.pop()!.stop();
+    setSystemTime(new Date(T0 + 305_000));
 
     const second = boot(dbPath);
     const after = await readSession(second, key, recorded.id);
@@ -154,6 +159,7 @@ describe("a session outlasts the board and its runs", () => {
   });
 
   test("retention evicting the project's runs leaves the session in place", async () => {
+    setSystemTime(new Date(T0));
     const h = boot();
     const key = addProject(h);
     const capped = await patchProject(h, key, { retention: 2 });
@@ -162,6 +168,7 @@ describe("a session outlasts the board and its runs", () => {
     expect(typeof cap).toBe("number");
     const session = await recordedSession(h, key);
 
+    setSystemTime(new Date(T0 + 5_000));
     let firstRun = "";
     for (let i = 0; i < (cap as number) * 3; i++) {
       // Another agent's runs: a run by the session's own agent is a sign of life and moves its lastSeen.
@@ -198,11 +205,13 @@ describe("a session goes with its project", () => {
   });
 
   test("an archived project refuses a new session and still answers the read", async () => {
+    setSystemTime(new Date(T0));
     const h = boot();
     const key = addProject(h);
     const session = await recordedSession(h, key);
     expect(h.store.archiveProject(key)).toBe(true);
 
+    setSystemTime(new Date(T0 + 5_000));
     const refused = await startSession(h, { projectKey: key, agentId: "late-red", role: "ORCHESTRATOR" });
     expect(refused.status).toBe(404);
     expect(String(refused.body.error)).toContain("archived");
