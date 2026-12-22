@@ -141,6 +141,12 @@ A hook that receives `ok:true` together with a `status-unavailable` warning rend
 envelope (`queue`, `crMerged`, `count`, `help`, `context`, `warnings`) as one
 unwrapped JSON object, with `--fields`/`--full` selecting the same columns as in TOON.
 
+`queue --fields` also offers a CR's declared facts: `goal`, `corrects` and
+`correctedBy` (the CR ids space-separated), `acs`, `acsMet` and `lateSpecEdits`. Each
+reads null when undeclared, and a count of 0 reads 0. They are not among the default
+columns, and `--full` does not add them. A `cr-close` given `--late-spec-edits <n>`
+states `lateSpecEdits` in its envelope; one not given it states nothing.
+
 A work-in-flight read with `--format json`:
 
 ```json

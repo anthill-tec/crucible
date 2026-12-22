@@ -957,6 +957,97 @@ skipped. Those reports are telemetry: past the project's
 `telemetry_retention` the oldest go, while the session keeps its latest
 state and spend totals.
 
+## What a CR declares, and what its close records
+
+Beside its release, wave, title and points, a CR declares three facts with
+`cr-plan`, and its close records one more with `cr-close`.
+
+**The goal it serves.** `--goal <id>` names the goal, in the project's own
+words; the board keeps it as given and reads nothing into it.
+
+```bash
+.venv/bin/python clients/python-crucible.py cr-plan --cr CR-42 --release 1.2.0 \
+  --wave 3 --title "faster feedback" --goal G-faster-feedback --agent <orchestrator>
+```
+
+**The CRs it corrects.** `--corrects <cr>[,<cr>…]` names them, comma-separated.
+A CR cannot correct itself: the board refuses it, and the client shows that
+refusal and its help. A corrected CR the board does not hold is accepted, with an
+`unknown-corrected` warning in the envelope. A corrected CR reads the CRs that
+correct it as `correctedBy`.
+
+```bash
+.venv/bin/python clients/python-crucible.py cr-plan --cr CR-42 --release 1.2.0 \
+  --wave 3 --title "faster feedback" --corrects CR-17,CR-19 --agent <orchestrator>
+```
+
+**Its approved acceptance criteria.** `--acs <n>` is how many there are, a whole
+number of 0 or more; anything else is refused with exit 2 before anything is sent.
+
+```bash
+.venv/bin/python clients/python-crucible.py cr-plan --cr CR-42 --release 1.2.0 \
+  --wave 3 --title "faster feedback" --acs 4 --agent <orchestrator>
+```
+
+**When each is given.** The goal and the CRs it corrects are given when the CR is
+filed. The criteria are given when the user approves the spec at gap analysis,
+and given again when the count changes.
+
+**They stay until changed.** A `cr-plan` that leaves a flag out leaves that fact
+as it was. To withdraw one, name it in `--withdraw`, any of `goal`, `corrects` and
+`acs`, comma-separated:
+
+```bash
+.venv/bin/python clients/python-crucible.py cr-plan --cr CR-42 --release 1.2.0 \
+  --wave 3 --title "faster feedback" --withdraw goal,acs --agent <orchestrator>
+```
+
+A withdrawn fact reads undeclared again. A name that is not one of the three,
+or a fact both given and withdrawn in one call, is refused with exit 2 and
+nothing is sent. Every declaration, change and withdrawal is journalled with its
+author and time. None of them moves the burndown. When `cr-plan` asks for a
+missing `--release` or `--wave`, the commands it offers keep the facts given.
+
+**Criteria met.** How many criteria were met is not declared: it is the count
+the CR's latest VERIFY session reported when it ended (`session-end --acs-met
+<n>`). A later VERIFY replaces an earlier one's count.
+
+**Late spec edits.** `cr-close --late-spec-edits <n>` records, on the plan it
+closes, how many commits changed the CR's spec after its branch was cut, the
+close-out's own edit left out. The orchestrator counts them with git, once the
+close-out's edit to the spec is committed:
+
+```bash
+spec=docs/changes/CR-42-faster-feedback.md
+base=$(git merge-base develop HEAD)
+closeout=$(git log -1 --format=%H -- "$spec")
+git rev-list --count "$base..$closeout^" -- "$spec"
+```
+
+`closeout` is the spec's last commit, the close-out's own edit, and the range
+ends just before it. The count is a whole number of 0 or more; anything else is
+refused with exit 2 before anything is read or closed. A refusal that offers a
+re-run of `cr-close` keeps the count in the command it offers, and the envelope
+of a close states the count it recorded.
+
+**What reads unknown.** A CR with no goal reads its goal as null: no goal
+declared. One with no criteria reads `acs` as null: not yet approved. With no
+VERIFY count, `acsMet` reads null, and a close not given `--late-spec-edits` reads
+null: unknown. A count of 0 reads 0, which means none.
+
+**Reading them back.** The queue reads every fact for each CR, with the columns
+asked for by name; the default columns stay as they are:
+
+```bash
+.venv/bin/python clients/python-crucible.py queue \
+  --fields goal,corrects,correctedBy,acs,acsMet,lateSpecEdits
+```
+
+The plans list (`GET /api/v2/projects/<key>/plans`) carries the CR's facts on each
+plan, with that plan's own `lateSpecEdits`, and the history
+(`GET /api/v2/projects/<key>/history`) carries them in each release row's
+`crFacts`.
+
 ## Filing a plan: one open CR per lane
 
 A plan is filed with `plan-file` (`POST /api/v2/projects/<key>/plans`). **One lane

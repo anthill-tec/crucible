@@ -3897,7 +3897,10 @@ def build_queue_rows(entries):
              "title": e.get("title"), "lifecycle": _lifecycle_state(e),
              "release": e.get("release"), "seq": e.get("seq"),
              "points": e.get("points"),
-             "dependsOn": " ".join(e.get("dependsOn") or [])}
+             "dependsOn": " ".join(e.get("dependsOn") or []),
+             **{k: e.get(k) for k in QUEUE_DECLARED_FIELDS},
+             **{k: " ".join(e.get(k) or []) or None
+                for k in ("corrects", "correctedBy")}}
             for e in entries or []]
 
 
@@ -3910,6 +3913,8 @@ def build_queue_rows(entries):
 # be a trap for its reader (orchestrator ruling, cycle 647).
 QUEUE_BASE_FIELDS = ("cr", "wave", "status", "planId", "title", "lifecycle")
 QUEUE_PLACE_FIELDS = ("release", "seq", "points", "dependsOn")
+# A CR's declared facts, offered by `--fields` only; null when undeclared.
+QUEUE_DECLARED_FIELDS = ("goal", "acs", "acsMet", "lateSpecEdits")
 QUEUE_WARNING_FIELD = "warning"
 BEFORE_ITS_DEPENDENCY = "before-its-dependency"
 
@@ -3922,7 +3927,9 @@ def add_queue_view_args(parser):
         "--fields",
         help="Comma-separated EXTRA columns to add to the default "
              "cr,wave,status,planId,title,lifecycle set \u2014 release, seq, "
-             "points, dependsOn (any of them also adds `warning`).")
+             "points, dependsOn (any of them also adds `warning`); goal, "
+             "corrects, correctedBy, acs, acsMet, lateSpecEdits (null "
+             "when undeclared).")
     parser.add_argument(
         "--full", action="store_true",
         help="Print every column: the default set, the place-in-plan "
@@ -4502,6 +4509,7 @@ def add_cr_close_gate_arg(p):
     p.description = CR_CLOSE_GATE_DESCRIPTION
     p.add_argument("--accept-failing-gate", metavar="REASON",
                    help=ACCEPT_FAILING_GATE_HELP)
+    add_late_spec_edits_arg(p)
 
 
 # A board event id: `evt-<ms>-<seq>`, its numeric parts in filing order.
@@ -4776,7 +4784,7 @@ def gate_close_verdict(args, cr, project_dir, ops, *, surface=None, stack=None):
         fields["gate"] = {key: gate.get(key) for key in
                           ("id", "outcome", "passed", "failed", "failingTests")
                           if gate.get(key) is not None}
-    fields["help"] = help_steps
+    fields["help"] = carry_late_spec_edits(help_steps, args)
     ops.emit("cr-close", False, fields, context, [], f"[crucible] ERROR: {error}")
     return None, [], 1
 
@@ -4831,15 +4839,18 @@ def cmd_cr_close(args, project_dir, ops, *, surface=None, stack=None):
             rerun += ' --accept-failing-gate "<reason>"'
         ops.emit("cr-close", False,
                  {"commit": args.commit, "cr": cr_label, "error": error,
-                  "help": [rerun]},
+                  "help": carry_late_spec_edits([rerun], args)},
                  ops.context(project_dir, cr=cr_label), [],
                  f"[crucible] ERROR: {error}")
         return 1
     merge = {"commit": commit}
     if accepted is not None:
         merge["acceptedFailingGateReason"] = accepted
-    resp = ops.patch(f"{ops.plans_path(project_dir)}/{plan['planId']}",
-                     {"status": "closed", "merge": merge, "agentId": agent_id})
+    body = {"status": "closed", "merge": merge, "agentId": agent_id}
+    late = getattr(args, "late_spec_edits", None)
+    if late is not None:
+        body["lateSpecEdits"] = late
+    resp = ops.patch(f"{ops.plans_path(project_dir)}/{plan['planId']}", body)
     ok = resp.get("ok", False)
     status_tail = (f"plan={plan['planId']} cr={cr_label} commit={commit}"
                    + (f" error={resp.get('error')}" if resp.get("error") else ""))
@@ -4847,6 +4858,8 @@ def cmd_cr_close(args, project_dir, ops, *, surface=None, stack=None):
     result_fields = {"plan": plan["planId"], "cr": cr_label, "commit": commit}
     if accepted is not None:
         result_fields["acceptedFailingGateReason"] = accepted
+    if late is not None:
+        result_fields["lateSpecEdits"] = late
     result_fields["help"] = HELP_STEPS["cr-close"]
     if not ok:
         ops.emit("cr-close", False, result_fields,
@@ -5958,7 +5971,7 @@ def proposal_candidates(resp):
             if isinstance(p, dict)]
 
 
-def cr_plan_ask_help(candidates, cr, title):
+def cr_plan_ask_help(candidates, cr, title, declared=""):
     """P9 (PURE) — the pre-filled next-step templates: one `cr-plan` line per
     candidate release/wave with the caller's OWN `--cr` and `--title` already
     substituted, plus the `release-propose` line for the case where the
@@ -5969,7 +5982,7 @@ def cr_plan_ask_help(candidates, cr, title):
         waves = candidate.get("waves") or ["<n>"]
         for wave in waves:
             steps.append(f'cr-plan --cr {cr} --release {candidate["label"]} '
-                         f'--wave {wave} --title "{title}"')
+                         f'--wave {wave} --title "{title}"{declared}')
     steps.append("release-propose --label <v>")
     return steps
 
@@ -6004,7 +6017,8 @@ def emit_cr_plan_ask(args, project_dir, ops, needs, agent_id):
               "releases": visible,
               "totalCount": len(candidates),
               "requiredRole": ROADMAP_ROLE,
-              "help": cr_plan_ask_help(candidates, args.cr, args.title)},
+              "help": cr_plan_ask_help(candidates, args.cr, args.title,
+                                        cr_declaration_flags(args))},
              ops.context(project_dir, agent_id=agent_id, cr=args.cr),
              warnings,
              f"cr-plan: ok=False needs={','.join(needs)} — nothing was posted; "
@@ -6066,6 +6080,15 @@ def cmd_cr_plan(args, project_dir, ops):
     §S6 — a call missing `--release` or `--wave` is resolved HERE and never
     reaches the server."""
     agent_id = ops.agent_id(args)
+    declared, refusal = cr_declarations(args)
+    if refusal:
+        ops.emit("cr-plan", False,
+                 {"converged": False, "error": refusal,
+                  "requiredRole": ROADMAP_ROLE, "totalCount": 0,
+                  "help": ["cr-plan --help"]},
+                 ops.context(project_dir, agent_id=agent_id, cr=args.cr), [],
+                 f"cr-plan: ok=False error={refusal}")
+        return EXIT_USAGE
     needs = undeclared_cr_plan_fields(args)
     if needs:
         return emit_cr_plan_ask(args, project_dir, ops, needs, agent_id)
@@ -6079,6 +6102,7 @@ def cmd_cr_plan(args, project_dir, ops):
     points = getattr(args, "points", None)
     if points is not None:
         body["points"] = points
+    body.update(declared)
     resp = ops.post(queue_plan_path(ops.project_key(project_dir)), body) or {}
     ok = bool(resp.get("ok", False))
     context = ops.context(project_dir, agent_id=agent_id, cr=args.cr)
@@ -6451,6 +6475,7 @@ def add_roadmap_verbs(sub, funcs, *, parents=(), add_args=()):
                     help="The CR's story points on the planning-poker "
                          "Fibonacci scale 1, 2, 3, 5, 8, 13; anything else is "
                          "refused. Omitted → the stored points are left alone.")
+    add_cr_declaration_args(cp)
     add_roadmap_projection_args(cp)
     _common(cp)
     cp.set_defaults(func=funcs["cr-plan"])
@@ -7166,7 +7191,14 @@ _RUN = _load_sibling_module("_crucible_run.py", "_run")
 _reexport_run_module(_RUN)
 # The release notes verb's module, loaded and re-exported the same way.
 _reexport_module(_load_sibling_module("_crucible_release.py", "_release"))
-_reexport_module(_load_sibling_module("_crucible_project.py", "_project"))
+_PROJECT = _load_sibling_module("_crucible_project.py", "_project")
+# A CR's declared facts: the names this module uses itself, bound by name.
+add_cr_declaration_args = _PROJECT.add_cr_declaration_args
+add_late_spec_edits_arg = _PROJECT.add_late_spec_edits_arg
+cr_declarations = _PROJECT.cr_declarations
+cr_declaration_flags = _PROJECT.cr_declaration_flags
+carry_late_spec_edits = _PROJECT.carry_late_spec_edits
+_reexport_module(_PROJECT)
 _reexport_module(_load_sibling_module("_crucible_session.py", "_session"))
 # The shared lint runner, loaded the same way; `runs` and `run` read it.
 _reexport_module(_LINT := _load_sibling_module("_crucible_lint.py", "_lint"))
