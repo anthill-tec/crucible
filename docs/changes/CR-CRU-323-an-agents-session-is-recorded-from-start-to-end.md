@@ -26,7 +26,8 @@ Model B's dispatcher starts each role agent and reports for it. Today the board 
 
   A session is a record: retention never evicts it.
   - It has its own id, which `session-start` answers. An agent id may be used again, so the later verbs name the session, or
-    mean the agent's open one. Starting a session for an agent that still has one open ends the earlier one as unknown.
+    mean the agent's open one. Starting a session for an agent that still has one open ends the earlier one: as abandoned at
+    its last sign of life when it already reads so, else as unknown.
   - The verdict is kept as reported: its words are Model B's.
   - A role agent's session may name only a CR, or neither; its live row is then bound to no cycle.
 - **The client verbs, on every stack client** (a new shared module):
