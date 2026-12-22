@@ -1,51 +1,21 @@
-// Velocity card reads a per-day OR a per-week pace, with a day/week switch
-// on the card, and the choice is remembered in this browser.
+// The Velocity card reads the project's week in one of two views, days or
+// weeks, through a days | weeks switch on the card, and the choice is kept in
+// this browser: under `crucible.velocity.view`, a choice stored before the card
+// read the project's week included. The switch changes the card's bars only:
+// the main number is the same week's in both views, and the release band and
+// the forecast keep reading the release's pace per day.
 //
-// Spec: docs/changes/CR-CRU-174-0.3.0s-fix-list-the-page.md §S2 ("the
-// Velocity card reads per day or per week, and only its switch is
-// clickable") — "Per week = the release's points merged since it started ÷
-// the weeks since (days ÷ 7), one bar per week, weeks counted from the
-// release's first day (not the calendar), the last partial week drawn
-// hollow; the caption `<release> so far · <n> weeks · <points> pts`. The
-// choice is remembered in this browser and changes the card only — the
-// phone foot strip, the release band and the forecast stay per day."
-// Storyboard: F18 "1b · per day or per week" (.lavish/crucible-v2-design.html,
-// APPROVED 2026-10-08, `data-mock="project-velocity-day-week-day"` /
-// `…-week`), card a ("a day | week switch on the card... one bar per
-// week"), card b ("the choice is remembered in this browser. It changes
-// the card only: the phone foot strip, the release band and the forecast
-// stay per day").
+// Spec: the 0.3.0 fix list's page change, §S2 (the switch, its persistence,
+// only it clickable); the views as storyboard F40 and F41
+// draw them (.lavish/crucible-v2-design.html; docs/research/
+// DN-crucible-analytics.md §10): days draws Monday to Sunday over last week's
+// days, weeks the last six weeks by their Mondays.
 //
-// THIS FILE PINS THE DOM CONTRACT GREEN MUST BUILD (none of it exists on
-// this branch yet — every assertion below is new behaviour, not a
-// re-pin):
-//   - `[data-testid="velocity-view-toggle"]` wraps two buttons,
-//     `[data-testid="velocity-view-day"]` ("day") and
-//     `[data-testid="velocity-view-week"]` ("week"), each carrying
-//     `aria-pressed` for the current selection; `day` is selected with no
-//     stored preference.
-//   - the per-week figure is `<rate>` formatted to EXACTLY one decimal
-//     (never `fmtPoints`'s variable integer-vs-decimal form) — `rate =
-//     merged / (sampleDays / 7)`.
-//   - the caption is `<release> so far · <weeks> weeks · <merged> pts`,
-//     `<weeks>` = `sampleDays / 7` rounded to one decimal, `<merged>` the
-//     SAME total the per-day caption already shows.
-//   - one bar per 7-day block counted from `days[0]` (NOT a calendar-week
-//     boundary); the LAST block, when it holds fewer than 7 days, carries
-//     `data-hollow-week="true"` on its bar — no earlier bar does.
-//   - the bars container's `aria-label` is `story points of <release>
-//     merged per week since it started` (F18 1b's own SVG `aria-label`,
-//     "day" swapped for "week").
-//   - the foot line reads `wk 1 from <firstDayLabel> … wk <n> so far (<k>
-//     day(s)) · dashed = the rate` — never "today counts" (that phrase is
-//     per-day only).
-//   - the choice persists to `localStorage` under
-//     `"crucible.velocity.view"` (`"day"` | `"week"`) and is honored as
-//     the default view on the next mount — same idiom as
-//     `"crucible.density.mode"` / `"crucible.rail.collapsed"`.
-//   - toggling the card's view never touches `project-band-velocity`,
-//     `roadmap-progress`'s rate text or the forecast card: all three keep
-//     reading `pts / day`.
+// The card's parts, by test id, as velocity-card-reads-the-projects-week.test.ts
+// lists them: `velocity-view-toggle` wraps `velocity-view-day` ("days") and
+// `velocity-view-week` ("weeks"), each with `aria-pressed`;
+// `velocity-this-week` is the main number; the days view draws seven
+// `velocity-day-slot`s, the weeks view six `velocity-week-slot`s.
 import { describe, test, expect, afterEach } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { readFileSync } from "node:fs";
@@ -73,34 +43,31 @@ const QUEUE = [
   { cr: "CR-CADENCE-001", title: "cadence fixture", wave: "1", dependsOn: [], status: "IN_PROGRESS", seq: 10, release: RELEASE, points: 5 },
 ];
 
-/** A FIXED, hand-computed 15-day velocity series: three 7-day blocks from
- *  the release's first day (02/02), the third holding a single day —
- *  2026-02-02 is a Monday, deliberately NOT aligned on a Sunday/Monday
- *  calendar-week boundary near the end, so a bug that buckets by the
- *  CALENDAR week (not the release's own start) would draw different
- *  bars than this fixture expects.
- *    week 1 (02/02 … 02/08): 3+1+2+4+0+2+2 = 14
- *    week 2 (02/09 … 02/15): 2+3+1+0+4+2+2 = 14
- *    week 3 (02/16, partial — 1 day):        2
- *  merged = 30 pts over 15 days -> pointsPerDay = 2 (clean, matches the
- *  per-day figure the series already carries).
- *  weeksSince = 15 / 7 = 2.142857… -> "2.1" (one decimal).
- *  pointsPerWeek = 30 / (15/7) = 14 exactly -> "14.0" (STILL one decimal —
- *  the per-week figure is never shown as a bare integer). */
-const DAY_POINTS = [3, 1, 2, 4, 0, 2, 2, 2, 3, 1, 0, 4, 2, 2, 2];
-const VELOCITY_DAYS = DAY_POINTS.map((points, i) => ({
-  day: `2026-02-${String(2 + i).padStart(2, "0")}`,
-  points,
-}));
-const VELOCITY_MERGED = DAY_POINTS.reduce((sum, n) => sum + n, 0); // 30
+/** The project's week on Tuesday 2026-12-22 (F40, F41): 8 points this week,
+ *  86 last week, the six weeks 67 111 121 10 86 8. The release line is 4.2.0
+ *  at 2 a day, which the release band reads. */
 const VELOCITY_BODY = {
   ok: true,
+  week: { start: "2026-12-21", points: 8, days: [{ day: "2026-12-21", points: 0 }, { day: "2026-12-22", points: 8 }] },
+  lastWeek: {
+    start: "2026-12-14",
+    points: 86,
+    days: [30, 16, 0, 20, 10, 0, 10].map((points, i) => ({ day: `2026-12-${String(14 + i)}`, points })),
+  },
+  weeks: ["2026-11-16", "2026-11-23", "2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21"].map((start, i) => ({
+    start,
+    points: [67, 111, 121, 10, 86, 8][i],
+  })),
+  inProgress: { points: 0, crs: [] },
+  flow: { execMsPerCycle: 1_000_000, gateMsPerCycle: 500_000, sampleCycles: 15 },
   release: RELEASE,
   startTs: 1_770_000_000_000,
   pointsPerDay: 2,
-  days: VELOCITY_DAYS,
-  sampleDays: VELOCITY_DAYS.length, // 15
-  flow: { execMsPerCycle: 1_000_000, gateMsPerCycle: 500_000, sampleCycles: 15 },
+  days: [{ day: "2026-12-21", points: 0 }, { day: "2026-12-22", points: 4 }],
+  sampleDays: 2,
+  stage: "under-way",
+  totalPoints: 40,
+  pointsLeft: 36,
 };
 
 const BURNDOWN_BODY = {
@@ -229,8 +196,12 @@ function weekToggle(): HTMLElement {
   return el as HTMLElement;
 }
 
-describe("CR-CRU-174 §S2 — the Velocity card reads per day or per week", () => {
-  test("the switch exists on the card with day selected by default", async () => {
+const daySlots = (): Element[] => Array.from(velocityCard().querySelectorAll('[data-testid="velocity-day-slot"]'));
+const weekSlots = (): Element[] => Array.from(velocityCard().querySelectorAll('[data-testid="velocity-week-slot"]'));
+const thisWeek = (): string => text(velocityCard().querySelector('[data-testid="velocity-this-week"]'));
+
+describe("the Velocity card reads the project's week by days or by weeks", () => {
+  test("the switch sits on the card, reading days and weeks, with days chosen by default", async () => {
     await mountApp();
     const card = velocityCard();
     const toggle = card.querySelector('[data-testid="velocity-view-toggle"]');
@@ -238,88 +209,50 @@ describe("CR-CRU-174 §S2 — the Velocity card reads per day or per week", () =
 
     const day = dayToggle();
     const week = weekToggle();
-    expect(text(day)).toBe("day");
-    expect(text(week)).toBe("week");
+    expect(text(day)).toBe("days");
+    expect(text(week)).toBe("weeks");
     // Both switch options live ON the card (never floated outside it).
     expect(card.contains(day)).toBe(true);
     expect(card.contains(week)).toBe(true);
 
     expect(day.getAttribute("aria-pressed")).toBe("true");
     expect(week.getAttribute("aria-pressed")).toBe("false");
-
-    const cardText = text(card);
-    expect(cardText).toContain("2 pts / day");
-    expect(cardText).not.toContain("pts / week");
+    expect(daySlots().length).toBe(7);
+    expect(weekSlots().length).toBe(0);
   });
 
-  test("choosing week shows the exact per-week figure, caption, one bar per 7-day block from the release's first day, and marks the trailing partial block hollow", async () => {
+  test("choosing weeks draws the six weeks in place of the seven days and keeps the week's 8 points as the main number", async () => {
     await mountApp();
-    const week = weekToggle();
-    week.click();
+    expect(thisWeek()).toBe("8 pts this week");
+    weekToggle().click();
     await settleDom({ ticks: 4 });
 
-    const card = velocityCard();
-    const cardText = text(card);
-
-    // The figure: rate = 30 / (15/7) = 14 exactly, shown at a FIXED one
-    // decimal ("14.0"), never fmtPoints' bare "14".
-    expect(cardText).toContain("14.0 pts / week");
-    expect(cardText).not.toContain("14.0 pts / day");
-    expect(cardText).not.toContain("2 pts / day");
-
-    // The caption: "<release> so far · <weeks> weeks · <merged> pts".
-    expect(cardText).toContain(`${RELEASE} so far · 2.1 weeks · ${VELOCITY_MERGED} pts`);
-
-    // One bar per 7-day block from days[0] (NOT the calendar week): three
-    // blocks (14, 14, 2 over 15 days), never 15 daily bars.
-    const bars = card.querySelectorAll('[data-testid="velocity-bars"] .app-velocity-bar');
-    expect(bars.length).toBe(3);
-
-    // The trailing partial block (1 of 7 days) is the ONLY hollow bar.
-    const hollowFlags = [...bars].map((b) => b.getAttribute("data-hollow-week"));
-    expect(hollowFlags[0]).not.toBe("true");
-    expect(hollowFlags[1]).not.toBe("true");
-    expect(hollowFlags[2]).toBe("true");
-
-    const barsContainer = card.querySelector('[data-testid="velocity-bars"]');
-    expect(barsContainer?.getAttribute("aria-label")).toBe(
-      `story points of ${RELEASE} merged per week since it started`,
+    expect(weekSlots().map((s) => s.getAttribute("data-week"))).toEqual(
+      VELOCITY_BODY.weeks.map((w) => w.start),
     );
-
-    // The foot line: "wk 1 from <firstDayLabel> … wk <n> so far (<k>
-    // day(s)) · dashed = the rate" — never the per-day "today counts".
-    expect(cardText).toContain("wk 1 from 2/02 … wk 3 so far (1 day) · dashed = the rate");
-    expect(cardText).not.toContain("today counts");
-
-    expect(week.getAttribute("aria-pressed")).toBe("true");
+    expect(daySlots().length).toBe(0);
+    expect(thisWeek()).toBe("8 pts this week");
     expect(dayToggle().getAttribute("aria-pressed")).toBe("false");
+    expect(weekToggle().getAttribute("aria-pressed")).toBe("true");
   });
 
-  test("switching back to day restores the exact per-day figure, caption and one bar per day of the last seven days", async () => {
+  test("switching back to days draws Monday to Sunday again and keeps the main number", async () => {
     await mountApp();
     weekToggle().click();
     await settleDom({ ticks: 4 });
     dayToggle().click();
     await settleDom({ ticks: 4 });
 
-    const card = velocityCard();
-    const cardText = text(card);
-    expect(cardText).toContain("2 pts / day");
-    expect(cardText).toContain(`${RELEASE} so far · 15 days · ${VELOCITY_MERGED} pts`);
-    expect(cardText).not.toContain("pts / week");
-
-    const bars = card.querySelectorAll('[data-testid="velocity-bars"] .app-velocity-bar');
-    // The day view draws the last seven of the fifteen days, not all of them.
-    expect(bars.length).toBe(7);
-    expect([...bars].map((b) => b.getAttribute("title"))).toEqual(
-      VELOCITY_DAYS.slice(-7).map((d) => `${d.day} · ${d.points} pts`),
+    expect(daySlots().map((s) => s.getAttribute("data-day"))).toEqual(
+      ["21", "22", "23", "24", "25", "26", "27"].map((d) => `2026-12-${d}`),
     );
-
+    expect(weekSlots().length).toBe(0);
+    expect(thisWeek()).toBe("8 pts this week");
     expect(dayToggle().getAttribute("aria-pressed")).toBe("true");
     expect(weekToggle().getAttribute("aria-pressed")).toBe("false");
   });
 
-  test("the week choice is written to localStorage under crucible.velocity.view and survives a remount", async () => {
+  test("the weeks choice is written to localStorage under crucible.velocity.view and survives a remount", async () => {
     await mountApp();
     expect(window.localStorage.getItem(VELOCITY_VIEW_STORAGE_KEY)).not.toBe("week");
     weekToggle().click();
@@ -329,20 +262,27 @@ describe("CR-CRU-174 §S2 — the Velocity card reads per day or per week", () =
     // Simulate reload: fresh mount (fresh Storage per GlobalRegistrator.register)
     // seeded with the persisted value — never a click to re-derive it.
     await mountApp({ localStorageSeed: { [VELOCITY_VIEW_STORAGE_KEY]: "week" } });
-    const card = velocityCard();
-    const cardText = text(card);
-    expect(cardText).toContain("14.0 pts / week");
+    expect(weekSlots().length).toBe(6);
+    expect(daySlots().length).toBe(0);
     expect(dayToggle().getAttribute("aria-pressed")).toBe("false");
     expect(weekToggle().getAttribute("aria-pressed")).toBe("true");
   });
 
-  test("choosing week on the card leaves the release band and the forecast reading pts per day", async () => {
+  test("a week view stored before the card read the project's week opens the card on the weeks view", async () => {
+    // The value the per-release card stored; the user's choice outlives the change.
+    await mountApp({ localStorageSeed: { [VELOCITY_VIEW_STORAGE_KEY]: "week" } });
+    expect(weekSlots().length).toBe(6);
+    expect(thisWeek()).toBe("8 pts this week");
+    expect(weekToggle().getAttribute("aria-pressed")).toBe("true");
+  });
+
+  test("choosing weeks on the card leaves the release band and the forecast reading pts per day", async () => {
     await mountApp();
     weekToggle().click();
     await settleDom({ ticks: 4 });
-    // The card itself really did flip to week — the guard this test needs
+    // The card itself really did flip to weeks — the guard this test needs
     // to mean anything.
-    expect(text(velocityCard())).toContain("14.0 pts / week");
+    expect(weekSlots().length).toBe(6);
 
     const band = document.querySelector<HTMLElement>('[data-testid="roadmap-progress"]');
     expect(band).not.toBeNull();

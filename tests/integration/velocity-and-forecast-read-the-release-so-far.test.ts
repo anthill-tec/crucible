@@ -64,9 +64,17 @@ const QUEUE = [
 /** DN §5/§9 — the real `GET …/analytics/velocity?release=` shape (C1,
  * 1ba5507): `days` zero-filled since the release's start, `sampleDays` how
  * many it covers, `pointsPerDay` the mean (merged / sampleDays — 10 pts
- * over 4 days here, so 2.5, consistent with the fixture's own day points). */
+ * over 4 days here, so 2.5, consistent with the fixture's own day points),
+ * beside the project's week every velocity answer now carries (DN §9,
+ * amended 2026-12-22). The Velocity card's own reading is proved in
+ * velocity-card-reads-the-projects-week.test.ts; this file keeps the
+ * release's query, the band and the forecast. */
 const VELOCITY_BODY = {
   ok: true,
+  week: { start: "2026-09-28", points: 8, days: [{ day: "2026-09-28", points: 8 }] },
+  lastWeek: { start: "2026-09-21", points: 0, days: [21, 22, 23, 24, 25, 26, 27].map((d) => ({ day: `2026-09-${d}`, points: 0 })) },
+  weeks: ["2026-08-24", "2026-08-31", "2026-09-07", "2026-09-14", "2026-09-21", "2026-09-28"].map((start) => ({ start, points: 0 })),
+  inProgress: { points: 0, crs: [] },
   release: RELEASE,
   startTs: 1_789_000_000_000,
   pointsPerDay: 2.5,
@@ -77,19 +85,10 @@ const VELOCITY_BODY = {
     { day: "2026-10-04", points: 3 },
   ],
   sampleDays: 4,
+  stage: "under-way",
+  totalPoints: 15,
+  pointsLeft: 5,
   flow: { execMsPerCycle: 1_000_000, gateMsPerCycle: 500_000, sampleCycles: 4 },
-};
-
-/** A velocity body only a BUG would ever surface: the page should never
- * fetch velocity (let alone render it) when there is no focused release. */
-const STALE_VELOCITY_BODY = {
-  ok: true,
-  release: "unexpected-release",
-  startTs: 1,
-  pointsPerDay: 42,
-  days: [{ day: "2020-01-01", points: 42 }],
-  sampleDays: 1,
-  flow: {},
 };
 
 const BURNDOWN_BODY = {
@@ -171,7 +170,7 @@ async function mountApp(opts: MountOpts = {}): Promise<void> {
   const scriptedFetch = async (url: string): Promise<Response> => {
     fetchLog.push(url);
     if (/\/analytics\/velocity/.test(url)) {
-      return okResponse(focused ? VELOCITY_BODY : STALE_VELOCITY_BODY);
+      return okResponse(VELOCITY_BODY);
     }
     if (/\/analytics\/burndown/.test(url)) return okResponse(BURNDOWN_BODY);
     if (/\/analytics\/forecast/.test(url)) return okResponse(opts.forecast ?? FORECAST_BODY);
@@ -226,31 +225,6 @@ describe("CR-CRU-161 §S3/AC1 — velocity and the forecast follow the release s
     expect(velocityCalls[0]).toContain(`release=${encodeURIComponent(RELEASE)}`);
   });
 
-  test("the Velocity card shows the release's exact per-day rate, in pts / day, never pts / week", async () => {
-    await mountApp();
-    const card = document.querySelector('[data-testid="project-velocity"]');
-    expect(card).not.toBeNull();
-    const cardText = text(card);
-    expect(cardText).toContain("2.5");
-    expect(cardText).toContain("pts / day");
-    expect(cardText).not.toContain("pts / week");
-  });
-
-  test("the Velocity card states what it covers: the release, the days since its start, and the points merged", async () => {
-    await mountApp();
-    const card = document.querySelector('[data-testid="project-velocity"]');
-    const cardText = text(card);
-    expect(cardText).toContain(`${RELEASE} so far`);
-    expect(cardText).toContain("4 days");
-    expect(cardText).toContain("10 pts"); // 2 + 0 + 5 + 3 merged across the series
-  });
-
-  test("the Velocity card draws one bar for each of a four-day release's days", async () => {
-    await mountApp();
-    const bars = document.querySelectorAll('[data-testid="velocity-bars"] .app-velocity-bar');
-    expect(bars.length).toBe(4);
-  });
-
   test("the release band's rate reads pts / day, never pts/wk", async () => {
     await mountApp();
     const band = document.querySelector('[data-testid="roadmap-progress"]');
@@ -259,18 +233,6 @@ describe("CR-CRU-161 §S3/AC1 — velocity and the forecast follow the release s
     expect(bandText).toContain("2.5");
     expect(bandText).toContain("pts / day");
     expect(bandText).not.toContain("pts/wk");
-  });
-
-  test("with no focused release, the Velocity card neither fetches velocity nor shows a stale figure", async () => {
-    await mountApp({ focused: false });
-    const velocityCalls = fetchLog.filter((u) => u.includes("/analytics/velocity"));
-    expect(velocityCalls.length).toBe(0);
-    const card = document.querySelector('[data-testid="project-velocity"]');
-    expect(card).not.toBeNull();
-    const cardText = text(card);
-    expect(cardText.length).toBeGreaterThan(0);
-    expect(cardText).not.toContain("42"); // STALE_VELOCITY_BODY's figure, never leaked
-    expect(/\d[\d.]*\s*pts\s*\/\s*day/.test(cardText)).toBe(false);
   });
 
   test("the burndown caption and the dated forecast card say how many days the forecast rests on, never 'week'", async () => {

@@ -481,13 +481,13 @@ Step(
 Step("velocity appears on the project band foot strip", async ({ page }) => {
   const foot = page.getByTestId("project-band-foot");
   await expect(foot).toBeVisible();
-  const text = (await foot.innerText()).toLowerCase();
-  // The exact wording tests/integration/cr022-analytics-ui.test.ts's Velocity-card unit
-  // test already pins for the Project band (CR-CRU-161 \u00a7S3: \"N pts / day\",
-  // the release's per-day rate, not the project's weekly one) \u2014 matched here
-  // rather than a bare non-empty check, so a foot strip that renders SOME
-  // extra text but never the velocity figure still fails this.
-  expect(text).toContain("pts / day");
+  // The foot strip reads the project's week (DN-crucible-analytics \u00a710,
+  // amended 2026-12-22; storyboard F43's phone): this fresh project has merged
+  // nothing, so its week is 0 \u2014 the real server's answer, read whole, so a
+  // foot strip that renders SOME extra text but never the week still fails.
+  const figure = foot.getByTestId("project-band-velocity");
+  await expect(figure).toHaveText("0 pts this week", { useInnerText: true });
+  expect((await foot.innerText()).toLowerCase()).not.toContain("pts / day");
 });
 
 Step("I tap the roadmap release band", async ({ page }) => {

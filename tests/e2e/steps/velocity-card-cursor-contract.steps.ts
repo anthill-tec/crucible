@@ -25,38 +25,14 @@
 // Velocity needs a MOCKED velocity read (not the real timing-sensitive one)
 // so the day/week switch is guaranteed to render regardless of real merge
 // history — same reasoning burndown-analytics-mock.ts gives for mocking
-// burndown/forecast, applied here to velocity instead.
-import { expect, type Locator, type Page } from "@playwright/test";
+// burndown/forecast, applied here to velocity instead. The mocked answer is
+// the project's week (velocity-week-mock.ts), the shape the card reads.
+import { expect, type Locator } from "@playwright/test";
 import { Step } from "./world.ts";
-
-async function routeVelocity(page: Page, projectKey: string): Promise<void> {
-  await page.route(
-    `**/api/v2/projects/${projectKey}/analytics/velocity*`,
-    async (route) => {
-      const url = new URL(route.request().url());
-      const release = url.searchParams.get("release") ?? "";
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          ok: true,
-          release,
-          startTs: Date.now() - 15 * 86_400_000,
-          pointsPerDay: 2,
-          days: Array.from({ length: 15 }, (_, i) => ({
-            day: new Date(Date.now() - (14 - i) * 86_400_000).toISOString().slice(0, 10),
-            points: [3, 1, 2, 4, 0, 2, 2, 2, 3, 1, 0, 4, 2, 2, 2][i],
-          })),
-          sampleDays: 15,
-          flow: { execMsPerCycle: 1_000_000, gateMsPerCycle: 500_000, sampleCycles: 15 },
-        }),
-      });
-    },
-  );
-}
+import { routeProjectWeek } from "./velocity-week-mock.ts";
 
 Step("velocity reads for that project are mocked with a day or week switch fixture", async ({ page, world }) => {
-  await routeVelocity(page, world.projectKey as string);
+  await routeProjectWeek(page, world.projectKey as string);
 });
 
 async function cursorOf(locator: Locator): Promise<string> {
