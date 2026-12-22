@@ -25,8 +25,11 @@ import {
   projectDeleteHints,
   projectMetadataHints,
   roadmapHints,
+  sessionHints,
   waveHints,
 } from "./hints.ts";
+import { parseSessionEnd, parseSessionStart, parseSpend } from "./agent-sessions.ts";
+import type { SessionFilter } from "./agent-sessions.ts";
 import {
   compareContainers,
   compareVersionLabels,
@@ -868,6 +871,145 @@ async function handleAgentTouch(
     );
   }
   return json({ ok: true, changed: !existed, help: hints.registered });
+}
+
+// ── Agent sessions ─────────────────────────────────────────────────────────
+//
+// The dispatcher is the caller: no route here needs a registered agent. A
+// start's cycle is held to the registration's own rule (`validateCycleBinding`),
+// though a role agent may start with no cycle at all.
+
+/**
+ * POST /api/v2/sessions/start: a new session, answered by its id. Every fact
+ * is checked before anything is stored; the agent's live row is upserted.
+ */
+async function handleSessionStart(store: Store, req: Request): Promise<Response> {
+  const body = await readBody(req);
+  if (body === null) return fail(400, "malformed JSON body");
+  const pk = requireProject(store, body.projectKey);
+  if ("fail" in pk) return pk.fail;
+  const parsed = parseSessionStart(body as Record<string, unknown>);
+  if (!parsed.ok) return fail(400, parsed.error, { help: sessionHints.startFields });
+  const start = parsed.value;
+  if (start.cycleId !== undefined) {
+    const binding = validateCycleBinding(store, pk.key, start.cycleId);
+    if (binding.fail !== undefined) return binding.fail;
+    const found = store.findCycle(pk.key, start.cycleId)!;
+    const cr = store.listPlans(pk.key).find((plan) => plan.planId === found.planId)!.cr;
+    if (start.cr !== undefined && start.cr !== cr) {
+      return fail(409, `cr ${start.cr} is not the CR of cycle ${start.cycleId}, which is ${cr}`, {
+        help: sessionHints.crMismatch(start.cycleId, cr),
+      });
+    }
+    start.cr = cr;
+  }
+  const id = store.startAgentSession(pk.key, start);
+  return json({ ok: true, changed: true, session: id, help: sessionHints.afterReport(id) }, 201);
+}
+
+/**
+ * The session a report names: its `session` id, or its `agentId` meaning that
+ * agent's open session. Refused with a 404 naming an unknown id, or a 409 when
+ * the agent holds no open session.
+ */
+function resolveReportedSession(
+  store: Store,
+  projectKey: string,
+  body: V2Body,
+): { sessionId: string } | { fail: Response } {
+  const named = (body as Record<string, unknown>).session;
+  if (named !== undefined) {
+    if (typeof named !== "string" || named.length === 0) {
+      return { fail: fail(400, `session must be a session id (got ${JSON.stringify(named)})`, { help: sessionHints.noTarget }) };
+    }
+    if (store.getAgentSession(projectKey, named) === null) {
+      return { fail: fail(404, `unknown session: ${named}`, { help: sessionHints.unknownSession(named) }) };
+    }
+    return { sessionId: named };
+  }
+  const agentId = body.agentId;
+  if (typeof agentId !== "string" || agentId.length === 0) {
+    return { fail: fail(400, "session or agentId is required", { help: sessionHints.noTarget }) };
+  }
+  const open = store.openAgentSessionId(projectKey, agentId);
+  if (open === null) {
+    return {
+      fail: fail(409, `agent ${agentId} has no open session in this project`, {
+        help: sessionHints.noOpenSession(agentId),
+      }),
+    };
+  }
+  return { sessionId: open };
+}
+
+/** POST /api/v2/sessions/spend: the session's running totals; the latest report wins. */
+async function handleSessionSpend(store: Store, req: Request): Promise<Response> {
+  const body = await readBody(req);
+  if (body === null) return fail(400, "malformed JSON body");
+  const pk = requireProject(store, body.projectKey);
+  if ("fail" in pk) return pk.fail;
+  const spend = parseSpend((body as Record<string, unknown>).spend);
+  if (!spend.ok) return fail(400, spend.error, { help: sessionHints.spendFields });
+  const target = resolveReportedSession(store, pk.key, body);
+  if ("fail" in target) return target.fail;
+  const changed = store.reportAgentSessionSpend(pk.key, target.sessionId, spend.value);
+  return json({ ok: true, changed, session: target.sessionId, help: sessionHints.afterReport(target.sessionId) });
+}
+
+/** POST /api/v2/sessions/end: the session's end, final once stored. */
+async function handleSessionEnd(store: Store, req: Request): Promise<Response> {
+  const body = await readBody(req);
+  if (body === null) return fail(400, "malformed JSON body");
+  const pk = requireProject(store, body.projectKey);
+  if ("fail" in pk) return pk.fail;
+  const end = parseSessionEnd(body as Record<string, unknown>);
+  if (!end.ok) return fail(400, end.error, { help: sessionHints.endFields });
+  const target = resolveReportedSession(store, pk.key, body);
+  if ("fail" in target) return target.fail;
+  const { outcome, changed } = store.endAgentSession(pk.key, target.sessionId, end.value);
+  if (outcome.kind === "differs") {
+    return fail(
+      409,
+      `session ${target.sessionId} has ended already; this end differs in ${outcome.fields.join(", ")}`,
+      { help: sessionHints.ended(target.sessionId, outcome.fields) },
+    );
+  }
+  return json({ ok: true, changed, session: target.sessionId, help: sessionHints.afterReport(target.sessionId) });
+}
+
+/**
+ * GET /api/v2/projects/<key>/sessions?cycleId=&cr=&agentId=: the project's
+ * sessions, newest first, the filters combined. An archived project still
+ * answers.
+ */
+function handleSessionsList(store: Store, key: string, req: Request, url: URL): Response {
+  const missing = requireHeldProject(store, key);
+  if (missing !== null) return missing;
+  const filter: SessionFilter = {};
+  const cycleId = url.searchParams.get("cycleId");
+  if (cycleId !== null) {
+    if (!/^-?\d+$/.test(cycleId)) {
+      return fail(400, `cycleId must be an integer cycle id (got ${JSON.stringify(cycleId)})`);
+    }
+    filter.cycleId = Number(cycleId);
+  }
+  const cr = url.searchParams.get("cr");
+  if (cr !== null && cr.length > 0) filter.cr = cr;
+  const agentId = url.searchParams.get("agentId");
+  if (agentId !== null && agentId.length > 0) filter.agentId = agentId;
+  const sessions = store.listAgentSessions(key, filter);
+  return reply(req, url, { ok: true, sessions, totalCount: sessions.length });
+}
+
+/** GET /api/v2/projects/<key>/sessions/<id>: one session; 404 when the project holds no such id. */
+function handleSessionGet(store: Store, key: string, sessionId: string, req: Request, url: URL): Response {
+  const missing = requireHeldProject(store, key);
+  if (missing !== null) return missing;
+  const session = store.getAgentSession(key, sessionId);
+  if (session === null) {
+    return fail(404, `unknown session: ${sessionId}`, { help: sessionHints.unknownSession(sessionId) });
+  }
+  return reply(req, url, { ok: true, session });
 }
 
 async function handleAgentUnregister(store: Store, req: Request): Promise<Response> {
@@ -6698,6 +6840,23 @@ export function handleV2(
     if (req.method === "GET" && segments.length === 2 && segments[1] === "next") {
       return handleNextGet(store, segments[0]!, req, url);
     }
+    // The project's agent sessions, and one session by its id.
+    if (req.method === "GET" && segments[1] === "sessions") {
+      if (segments.length === 2) return handleSessionsList(store, segments[0]!, req, url);
+      if (segments.length === 3) {
+        return handleSessionGet(store, segments[0]!, decodeURIComponent(segments[2]!), req, url);
+      }
+    }
+  }
+  // An agent's session: its start, spend and end, reported by its dispatcher.
+  if (req.method === "POST" && pathname === "/api/v2/sessions/start") {
+    return handleSessionStart(store, req);
+  }
+  if (req.method === "POST" && pathname === "/api/v2/sessions/spend") {
+    return handleSessionSpend(store, req);
+  }
+  if (req.method === "POST" && pathname === "/api/v2/sessions/end") {
+    return handleSessionEnd(store, req);
   }
   // CR-CRU-044 §S1(a) — the two routes SPLIT on one flag: register must
   // declare a role, heartbeat must not be forced to re-declare it.

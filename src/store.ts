@@ -23,6 +23,17 @@ import {
   storeRunTestList,
 } from "./run-stream.ts";
 import type { HeldStream, StreamBatch, StreamBatchOutcome } from "./run-stream.ts";
+import {
+  createAgentSessionsTable,
+  deleteProjectSessions,
+  insertSession,
+  listSessions,
+  openSessionIdOf,
+  sessionById,
+  writeEnd,
+  writeSpend,
+} from "./agent-sessions.ts";
+import type { AgentSession, EndOutcome, SessionEnd, SessionFilter, SessionSpend, SessionStart } from "./agent-sessions.ts";
 import { DEFAULT_LIVENESS } from "./types.ts";
 import type {
   Agent,
@@ -3443,6 +3454,16 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
       );
     },
   },
+  {
+    description:
+      "agent_sessions: an agent's session is its own record, from its start to its end. A new table only: no session is derived from the agents or events held before it",
+    apply(db) {
+      createAgentSessionsTable(db);
+    },
+    satisfiedBy(db) {
+      return tableExists(db, "agent_sessions");
+    },
+  },
 ];
 
 /** The tables a binding to a finished cycle is read across. */
@@ -4185,6 +4206,8 @@ export class Store {
     // An open run's test list: a table no older store had, so the base pass
     // alone writes it, in its current shape.
     createRunTestListTable(this.db);
+    // The agents' sessions, by the same base pass as the migration step's.
+    createAgentSessionsTable(this.db);
   }
 
   /**
@@ -4489,6 +4512,8 @@ export class Store {
       this.db.query(`DELETE FROM project_metadata WHERE project_key = ?`).run(key);
       // And the reasons its plans closed over a red gate, with those plans.
       this.db.query(`DELETE FROM plan_gate_acceptances WHERE project_key = ?`).run(key);
+      // Its agents' sessions: records, which only the project's deletion removes.
+      deleteProjectSessions(this.db, key);
       this.db.query(`DELETE FROM projects WHERE key = ?`).run(key);
     })();
     // Emitted only after the transaction COMMITS — a rolled-back teardown
@@ -4497,6 +4522,95 @@ export class Store {
     this.emit("agents", key);
     this.emit("events", key);
     return counts;
+  }
+
+  // ── Agent sessions (records: retention never reaches them) ─────────────
+
+  /**
+   * Start a session and upsert its agent's live row as a registration does:
+   * its role, and its cycle when the session has one; a session with no cycle
+   * leaves the row bound to none. An earlier session the agent holds open is
+   * ended as `unknown`. The route has validated every fact and the binding.
+   */
+  startAgentSession(projectKey: string, start: SessionStart): string {
+    const startedAt = start.startedAt ?? Date.now();
+    const id = this.db.transaction(() => {
+      const sessionId = insertSession(this.db, projectKey, { ...start, startedAt });
+      this.touchAgent(projectKey, start.agentId, {
+        role: start.role,
+        ...(start.cycleId !== undefined ? { boundCycleId: start.cycleId } : {}),
+      });
+      if (start.cycleId === undefined) {
+        this.db
+          .query(`UPDATE agents SET bound_cycle_id = NULL WHERE project_key = ? AND agent_id = ?`)
+          .run(projectKey, start.agentId);
+      }
+      return sessionId;
+    })();
+    this.emit("events", projectKey);
+    return id;
+  }
+
+  /** One session of the project by its id, or null. */
+  getAgentSession(projectKey: string, sessionId: string): AgentSession | null {
+    return sessionById(this.db, projectKey, sessionId);
+  }
+
+  /** The id of the agent's open session in the project, or null. */
+  openAgentSessionId(projectKey: string, agentId: string): string | null {
+    return openSessionIdOf(this.db, projectKey, agentId);
+  }
+
+  /** The project's sessions under `filter`, newest start first. */
+  listAgentSessions(projectKey: string, filter: SessionFilter = {}): AgentSession[] {
+    return listSessions(this.db, projectKey, filter);
+  }
+
+  /**
+   * A spend report on a session of the project: the latest totals win. It is
+   * its agent's sign of life while the agent's live row stands. Answers
+   * whether any figure moved.
+   */
+  reportAgentSessionSpend(projectKey: string, sessionId: string, spend: SessionSpend): boolean {
+    const changed = writeSpend(this.db, projectKey, sessionId, spend);
+    this.signOfLife(projectKey, sessionId);
+    if (changed) this.emit("events", projectKey);
+    return changed;
+  }
+
+  /**
+   * End a session of the project. An end's spend is written as a spend report;
+   * a refused end writes nothing. Answers the end's outcome and whether the
+   * session changed.
+   */
+  endAgentSession(
+    projectKey: string,
+    sessionId: string,
+    end: SessionEnd,
+  ): { outcome: EndOutcome; changed: boolean } {
+    const result = this.db.transaction(() => {
+      const outcome = writeEnd(
+        this.db,
+        projectKey,
+        sessionId,
+        { ...end, endedAt: end.endedAt ?? Date.now() },
+        { endedAt: end.endedAt !== undefined },
+      );
+      if (outcome.kind === "differs") return { outcome, changed: false };
+      const spent = end.spend !== undefined && writeSpend(this.db, projectKey, sessionId, end.spend);
+      return { outcome, changed: outcome.kind === "ended" || spent };
+    })();
+    if (result.outcome.kind !== "differs") this.signOfLife(projectKey, sessionId);
+    if (result.changed) this.emit("events", projectKey);
+    return result;
+  }
+
+  /** A session's report refreshes its agent's live row, when that row still stands. */
+  private signOfLife(projectKey: string, sessionId: string): void {
+    const session = sessionById(this.db, projectKey, sessionId);
+    if (session !== null && this.hasAgent(projectKey, session.agentId)) {
+      this.touchAgent(projectKey, session.agentId);
+    }
   }
 
   private static toProject(row: ProjectRow): Project {
