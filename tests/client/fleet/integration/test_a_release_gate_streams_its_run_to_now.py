@@ -77,14 +77,21 @@ REVIEW_RUNNING = pipeline_steps(intent="completed", rebase="completed", review="
 REVIEW_FIXING = pipeline_steps(intent="completed", rebase="completed", review="fixing")
 TEST_RUNNING = pipeline_steps(intent="completed", rebase="completed", review="completed",
                               test="running")
+DOCUMENT_FIXING = pipeline_steps(intent="completed", rebase="completed", review="completed",
+                                 test="completed", document="fixing")
 REVIEW_FAILED = pipeline_steps(intent="completed", rebase="completed", review="failed")
 
 #: The ladder of a run parked at its review gate.
 PARKED_AT_REVIEW = pipeline_steps(intent="completed", rebase="completed",
                                   review="awaiting_approval")
+#: The ladder of a run parked at its document gate.
+PARKED_AT_DOCUMENT = pipeline_steps(intent="completed", rebase="completed", review="completed",
+                                    test="completed", document="awaiting_approval")
 
 DOC_FINDING = ("readme-stale-greet", "error", "README.md", "auto-fix",
                "README.md still says \"Call `greet(name)`\", but the function is now `hello`.")
+USAGE_FINDING = ("doc-usage", "warning", "docs/usage.txt", "auto-fix",
+                 "docs/usage.txt names `greet`.")
 
 
 def gate_ladder(steps):
@@ -247,18 +254,19 @@ class AGateWhoseRunPassesStreamsItsLadderTest(StreamingGateCase):
 
 class AGateThatAnswersAParkedRunStreamsEachAnswerTest(StreamingGateCase):
     """The run parks at review with a doc finding, which the gate has fixed;
-    the respond holds while review is fixing and parks again with nothing
-    left, which the gate approves; that respond holds while test runs, then
-    answers the run passed with the fix preserved."""
+    the respond holds while review is fixing and test runs, and parks at
+    document with another doc finding, which the gate has fixed too; that
+    respond holds while document is fixing, then answers the run passed with
+    the fix preserved."""
 
     def drive_parked(self, client):
         _axi, where = self.drive_streamed(client, [
             holding(answer(self.parked("review", "awaiting_approval", [DOC_FINDING])),
                     self.ladder(INTENT_RUNNING), self.ladder(REVIEW_RUNNING)),
-            holding(answer(self.parked("review", "awaiting_approval", [])),
-                    self.ladder(REVIEW_FIXING)),
+            holding(answer(self.parked("document", "awaiting_approval", [USAGE_FINDING])),
+                    self.ladder(REVIEW_FIXING), self.ladder(TEST_RUNNING)),
             holding(answer(self.ended("passed", preserved=True), ended=True, preserves=True),
-                    self.ladder(TEST_RUNNING)),
+                    self.ladder(DOCUMENT_FIXING)),
         ])
         return f"{where} posts={self.posts()!r}"
 
@@ -293,8 +301,10 @@ class AGateThatAnswersAParkedRunStreamsEachAnswerTest(StreamingGateCase):
                 self.assertEqual(firsts, [
                     gate_ladder(INTENT_RUNNING), gate_ladder(REVIEW_RUNNING),
                     gate_ladder(PARKED_AT_REVIEW), gate_ladder(REVIEW_FIXING),
-                    gate_ladder(TEST_RUNNING)], where)
-                for streamed in (INTENT_RUNNING, REVIEW_RUNNING, REVIEW_FIXING, TEST_RUNNING):
+                    gate_ladder(TEST_RUNNING), gate_ladder(PARKED_AT_DOCUMENT),
+                    gate_ladder(DOCUMENT_FIXING)], where)
+                for streamed in (INTENT_RUNNING, REVIEW_RUNNING, REVIEW_FIXING, TEST_RUNNING,
+                                 DOCUMENT_FIXING):
                     self.assertEqual(ladders.count(gate_ladder(streamed)), 1, where)
 
     def test_every_answer_the_gate_gives_is_recorded_as_a_decision_under_the_caller(self):
@@ -308,7 +318,8 @@ class AGateThatAnswersAParkedRunStreamsEachAnswerTest(StreamingGateCase):
                 self.assertEqual([d.get("decision") for d in decisions], [
                     {"action": "fix", "step": "review", "findings": [DOC_FINDING[0]],
                      "runId": RUN_ID},
-                    {"action": "approve", "step": "review", "runId": RUN_ID},
+                    {"action": "fix", "step": "document", "findings": [USAGE_FINDING[0]],
+                     "runId": RUN_ID},
                 ], where)
 
     def test_the_seal_follows_the_last_answer_and_the_identity_is_removed(self):

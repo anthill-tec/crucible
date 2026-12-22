@@ -6,7 +6,12 @@ finding the gate may not answer, on every client.
 The gate answers one kind of gate by itself: one holding only documentation
 findings no-mistakes may fix. Any other finding hands the whole gate over: one
 marked `ask-user` (a documentation file included), one outside the
-documentation or on no file, and a review question (`question-<id>`).
+documentation or on no file, and a review question (`question-<id>`). The gate
+never approves: a step parked with no findings is handed over too, and so is a
+gate listing fewer findings than its step counts (a cut list).
+
+- The envelope carries what the parked gate says beyond its findings, as
+  no-mistakes gave it, so the user sees why it stopped.
 
 - The run is left parked: no answer is sent, nothing is brought home, and
   neither the release checks nor the verification runs.
@@ -25,10 +30,16 @@ no-mistakes v1.106.1 gave. The board is a scripted fake of
 import unittest
 
 from tests.client.a_release_gate_files_its_record_helpers import (
+    GATE_DECISIONS_PATH,
     HandoverCase,
     without_severity_and_description,
 )
-from tests.client.a_release_gate_reviews_the_release_helpers import answer
+from tests.client.a_release_gate_reviews_the_release_helpers import (
+    RUN_ID,
+    answer,
+    flag_values,
+    listed_ids,
+)
 
 DOC_FINDING = ("readme-stale-greet", "error", "README.md", "auto-fix",
                "README.md still says \"Call `greet(name)`\", but the function is now `hello`.")
@@ -40,6 +51,29 @@ NO_FILE_FINDING = ("test-no-coverage", "warning", "", "auto-fix",
                    "No test covers the renamed function.")
 QUESTION = ("question-rename-scope", "warning", "greet.py", "ask-user",
             "Should `greet` stay as an alias? Options: keep it, or drop it.")
+USAGE_FINDING = ("doc-usage", "warning", "docs/usage.txt", "auto-fix",
+                 "docs/usage.txt names `greet`.")
+
+#: What a parked gate says beyond its findings, on its `note:` line: the
+#: review gate's own note, as the gate payload probe recorded it, and the note
+#: of a test step parked with no findings.
+REVIEW_NOTE = ("Review auto-fix is disabled by default (`auto_fix.review: 0`; a repo or "
+               "global `auto_fix.review > 0` override re-enables it), so blocking and "
+               "ask-user review findings park for your decision rather than being "
+               "silently self-fixed.")
+REFUSAL_NOTE = ("The test step changed .github/workflows/ci.yml, a protected path; "
+                "the step is parked until it is answered.")
+
+
+def said_beyond_findings(value, key=None):
+    """Every text an envelope holds outside its `findings`, joined."""
+    if key == "findings":
+        return ""
+    if isinstance(value, dict):
+        return " ".join(said_beyond_findings(v, k) for k, v in value.items())
+    if isinstance(value, list):
+        return " ".join(said_beyond_findings(v) for v in value)
+    return str(value) if isinstance(value, str) else ""
 
 
 class AGateTheUserMustAnswerIsHandedOverTest(HandoverCase):
@@ -113,6 +147,114 @@ class AHandoverOffersTheAnswersTest(HandoverCase):
                 self.assertIn("--text", " ".join(self.offered(axi, "--answer")), where)
                 self.assertEqual(self.offered(axi, "--respond"), [],
                                  f"{where} no-mistakes takes no respond while a question is open")
+
+
+class AStepParkedWithNoFindingsIsHandedOverTest(HandoverCase):
+    """The test step parks with no findings (as a protected-path refusal
+    does). Were the gate to approve it, the run would end passed."""
+
+    def park_with_nothing_listed(self, *drive):
+        self.play(*drive, parked=self.parked("test", "awaiting_approval", [],
+                                             note=REFUSAL_NOTE))
+
+    def test_the_gate_sends_no_answer_and_leaves_the_run_parked_in_now(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                self.play(answer(self.parked("test", "awaiting_approval", [],
+                                             note=REFUSAL_NOTE)),
+                          answer(self.ended("passed"), ended=True))
+                code, axi, where = self.gate(client)
+                self.assertEqual([c["argv"] for c in self.respond_calls()], [], where)
+                self.assertEqual([c["argv"] for c in self.answer_calls()], [], where)
+                self.assert_handed_over(client, code, axi, [], where)
+                self.assert_left_parked_on_the_board([], where)
+                self.assertEqual(self.decisions(), [], where)
+
+    def test_running_the_gate_again_hands_it_over_again(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                self.park_with_nothing_listed(answer(self.ended("passed"), ended=True))
+                self.gate(client)
+                code, axi, where = self.gate(client)
+                self.assertEqual([c["argv"] for c in self.respond_calls()], [], where)
+                self.assertEqual(self.runs_started(), [], where)
+                self.assert_handed_over(client, code, axi, [], where)
+
+    def test_the_help_offers_a_fix_that_names_no_findings(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                self.park_with_nothing_listed()
+                _code, axi, where = self.gate(client)
+                fixes = [args for args in self.offered(axi, "--respond")
+                         if args.split()[:1] == ["fix"]]
+                self.assertNotEqual(fixes, [], where)
+                self.assertEqual([args for args in fixes if "--findings" in args], [], where)
+                self.assertEqual([c["argv"] for c in self.respond_calls()], [], where)
+
+    def test_the_users_fix_is_sent_once_recorded_and_drives_the_run_on(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                self.park_with_nothing_listed(answer(self.ended("passed"), ended=True))
+                code, axi, where = self.gate(client, "--respond", "fix")
+                responds = [c["argv"] for c in self.respond_calls()]
+                self.assertEqual([flag_values(r, "--action") for r in responds], [["fix"]],
+                                 where)
+                self.assertEqual(listed_ids(responds[0], "--findings"), set(), where)
+                self.assertEqual(self.runs_started(), [], where)
+                self.assertEqual(len(self.posted(GATE_DECISIONS_PATH)), 1, where)
+                self.assertEqual(self.decisions(),
+                                 [{"runId": RUN_ID, "action": "fix", "step": "test"}], where)
+                self.assert_passed(client, code, axi, where)
+
+
+class AGateWhoseListIsCutIsHandedOverTest(HandoverCase):
+    """The review gate lists documentation findings only, but its step holds
+    one more that the list leaves out: the step's row counts it. Were the gate
+    to fix the ones it lists, the run would end passed."""
+
+    def test_the_listed_documentation_is_not_fixed_and_the_gate_is_handed_over(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                self.play(answer(self.parked("review", "awaiting_approval", [DOC_FINDING]),
+                                 cut=[USAGE_FINDING]),
+                          answer(self.ended("passed"), ended=True))
+                code, axi, where = self.gate(client)
+                self.assertEqual([c["argv"] for c in self.respond_calls()], [], where)
+                self.assert_handed_over(client, code, axi, [DOC_FINDING], where)
+                self.assert_left_parked_on_the_board([DOC_FINDING], where)
+                self.assertEqual(self.decisions(), [], where)
+
+    def test_a_list_holding_every_finding_its_step_counts_is_still_fixed(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                self.play(answer(self.parked("review", "awaiting_approval",
+                                             [DOC_FINDING, USAGE_FINDING])),
+                          answer(self.ended("passed"), ended=True))
+                code, axi, where = self.gate(client)
+                self.assertEqual([(flag_values(c["argv"], "--action"),
+                                   listed_ids(c["argv"], "--findings"))
+                                  for c in self.respond_calls()],
+                                 [(["fix"], {DOC_FINDING[0], USAGE_FINDING[0]})], where)
+                self.assert_passed(client, code, axi, where)
+
+
+class AHandoverSaysWhyTheGateStoppedTest(HandoverCase):
+    """The parked gate says more than its findings on its `note:` line."""
+
+    def assert_the_note_is_carried(self, step, findings, note):
+        for client in self.clients:
+            with self.subTest(client=client):
+                self.play(answer(self.parked(step, "awaiting_approval", findings, note=note)),
+                          answer(self.ended("passed"), ended=True))
+                code, axi, where = self.gate(client)
+                self.assert_handed_over(client, code, axi, findings, where)
+                self.assertIn(note, said_beyond_findings(axi), where)
+
+    def test_a_gate_with_findings_carries_its_note(self):
+        self.assert_the_note_is_carried("review", [ASK_USER_ON_A_DOC], REVIEW_NOTE)
+
+    def test_a_step_parked_with_no_findings_carries_its_note(self):
+        self.assert_the_note_is_carried("test", [], REFUSAL_NOTE)
 
 
 class AHandedOverRunStaysOnTheBoardTest(HandoverCase):

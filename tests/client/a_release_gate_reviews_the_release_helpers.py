@@ -90,7 +90,11 @@ from tests.client.a_release_start_is_recorded_through_the_client_helpers import 
     ScriptedBoard,
 )
 from tests.client.client_fleet_envelope_census_helpers import declare_and_require_board
-from tests.client.live_run_harness import ENV_KEYS_TO_SCRUB, INGEST_PATHS, RecordingBoard
+from tests.client.live_run_harness import (
+    ENV_KEYS_TO_SCRUB,
+    INGEST_PATHS,
+    RecordingBoard,
+)
 from tests.client.plan_file_names_the_release_it_plans_helpers import (
     _load_module_by_path,
     _run_main,
@@ -390,10 +394,11 @@ def note_rounds(state, answer, before):
             rounds[before["step"]][-1]["selected_finding_ids"] = ids_in("--findings")
     if answer["active"] and gate is None:
         return
+    held = (gate["findings"] + answer.get("cut", [])) if gate else []
     fixed = state.pop("fixing", None)
     if fixed is not None:
         listed = rounds.setdefault(fixed, [])
-        left = gate["findings"] if gate and gate["step"] == fixed else []
+        left = held if gate and gate["step"] == fixed else []
         listed.append(a_round(len(listed) + 1, "auto_fix", left,
                               CHANGES_APPLIED if answer.get("changed", True)
                               else NO_CHANGES_APPLIED))
@@ -401,7 +406,7 @@ def note_rounds(state, answer, before):
         listed = rounds.setdefault(gate["step"], [])
         if not listed:
             listed.append(a_round(1, "initial", [], None))
-        listed[-1]["findings"] = [dict(f, line=1) for f in gate["findings"]]
+        listed[-1]["findings"] = [dict(f, line=1) for f in held]
 
 
 def counted(state, text):
@@ -682,10 +687,13 @@ _GATE_HELP = (
     "and a finding that round chose to fix cannot be declined by a later response\"\n")
 
 
-def parked_text(branch, head, gate_step, gate_status, findings, *, run_id=RUN_ID, steps=None):
+def parked_text(branch, head, gate_step, gate_status, findings, *, run_id=RUN_ID, steps=None,
+                note=None):
     """An active run parked at a gate, as `axi run`, `axi respond` and `axi
     status` answer it. `findings` are `(id, severity, file, action,
-    description)` rows; a file of "" is a finding on no file."""
+    description)` rows; a file of "" is a finding on no file. `note` is the
+    gate's own `note:` line, after its risk, as the gate payload probe
+    recorded one."""
     if steps is None:
         done = _STEP_ORDER[:_STEP_ORDER.index(gate_step)]
         steps = pipeline_steps(**dict.fromkeys(done, "completed"), **{gate_step: gate_status})
@@ -700,7 +708,8 @@ def parked_text(branch, head, gate_step, gate_status, findings, *, run_id=RUN_ID
             f"  step: {gate_step}\n"
             f"  status: {gate_status}\n"
             "  risk: medium\n"
-            f"  findings[{len(findings)}]{{id,severity,file,action,description}}:\n"
+            + (f"  note: {_quoted(note)}\n" if note is not None else "")
+            + f"  findings[{len(findings)}]{{id,severity,file,action,description}}:\n"
             + "".join(row + "\n" for row in rows)
             + _GATE_HELP)
 
@@ -721,11 +730,17 @@ def ended_text(branch, head, outcome, *, run_id=RUN_ID, steps=None, preserved_he
     return text + f"outcome: {outcome}\n"
 
 
-def answer(text, *, ended=False, preserves=False, changed=True):
+def answer(text, *, ended=False, preserves=False, changed=True, cut=()):
     """One scripted answer to an `axi run`, `axi respond` or `axi answer`.
-    `changed` is whether the fix it ends, if it ends one, applied a change."""
+    `changed` is whether the fix it ends, if it ends one, applied a change.
+    `cut` are finding rows the step holds past the ones its gate lists: its
+    newest round, and so its row in the run's steps, counts them too, as
+    no-mistakes counts a findings list it cut."""
     return {"stdout": text, "active": not ended, "preserves": preserves, "code": 0,
-            "changed": changed}
+            "changed": changed,
+            "cut": [{"id": fid, "severity": severity, "file": file, "action": action,
+                     "description": said}
+                    for fid, severity, file, action, said in cut]}
 
 
 def snapshot_seen(toon, text):

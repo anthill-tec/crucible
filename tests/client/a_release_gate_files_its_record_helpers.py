@@ -337,6 +337,59 @@ def listed(finding):
     return dict(zip(FINDING_FIELDS, finding, strict=True))
 
 
+#: The board's events read, and the read of one event under it.
+EVENTS_PATH = "/api/v2/events"
+
+#: When the first event `holding_decisions` serves was stored, in epoch ms.
+_EVENTS_FROM_MS = 1797000000000
+
+
+def holding_decisions(board, gates, decisions):
+    """`board`, its events reads serving the gate snapshots `gates` and the
+    gate decisions `decisions` (the bodies of `POST /api/v2/gates` and `POST
+    /api/v2/gate-decisions`, in the order posted) as the board stores and
+    serves them (`src/v2.ts`):
+
+    - `GET /api/v2/events?...` lists each snapshot newest first as an event
+      brief, `kind: "gate"`, with its `gate` (whose `run.id` names the run)
+      and its `version`; a brief carries no `runId` and no decisions;
+    - `GET /api/v2/events/<id>` answers that event whole: the run id the
+      board lifts from `gate.run.id` as `runId`, and the decisions recorded
+      for that run, in posting order, as `decisions` (the key absent when
+      there are none). Each decision is the one posted, with the board's `id`,
+      `projectKey`, `agentId` and `timestamp`.
+
+    None of these snapshots is a seal, so no brief carries a
+    `decisionSummary`."""
+    recorded = [dict(body.get("decision") or {}, id=f"dec-{_EVENTS_FROM_MS + i}-{i + 1}",
+                     projectKey=body.get("projectKey"), agentId=body.get("agentId"),
+                     timestamp=_EVENTS_FROM_MS + i)
+                for i, body in enumerate(decisions)]
+    briefs = []
+    for i, body in enumerate(gates):
+        gate = body.get("gate") or {}
+        run_id = (gate.get("run") or {}).get("id")
+        event = {"id": f"evt-{_EVENTS_FROM_MS + i}-{i + 1}",
+                 "projectKey": body.get("projectKey"), "agentId": body.get("agentId"),
+                 "kind": "gate", "tier": "unit", "codec": "no-mistakes",
+                 "timestamp": _EVENTS_FROM_MS + i, "gate": gate}
+        if body.get("version"):
+            event["version"] = body["version"]
+        if isinstance(body.get("context"), dict):
+            event["context"] = body["context"]
+        briefs.append(dict(event, total=0, passed=0, failed=0, pending=0, duration_ms=0,
+                           hasCoverage=False))
+        whole = dict(event, runId=run_id) if run_id else dict(event)
+        held = [d for d in recorded if run_id and d.get("runId") == run_id]
+        if held:
+            whole["decisions"] = held
+        board.answers[("GET", f"{EVENTS_PATH}/{event['id']}")] = (
+            200, {"ok": True, "event": whole})
+    board.answers[("GET", EVENTS_PATH)] = (
+        200, {"ok": True, "events": list(reversed(briefs)), "openRuns": []})
+    return board
+
+
 class HandoverCase(RecordFilingCase):
     """A `RecordFilingCase` whose run parks for the user: it scripts a run
     (`play`), drives a client's gate on it as many times as a test needs

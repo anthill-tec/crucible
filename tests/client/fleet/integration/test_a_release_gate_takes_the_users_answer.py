@@ -15,6 +15,13 @@ client, and the answer settles what it answers.
   answer no-mistakes refuses leaves the run parked, with no-mistakes' error.
 - A finding the user approved or skipped does not stop the release, whether
   the run then ends `passed` or `passed-with-override`.
+- A run ending `passed-with-override` passes the gate only on the user's
+  approval at the `test` step: given in this call, or recorded on the board as
+  a gate decision for that run by an earlier one. An approval at another step,
+  one the board holds for another run, none on record, or a board that cannot
+  be read refuses it. Either way the run is sealed: `passed` when the gate
+  accepts the override, `failed` when it refuses it.
+- `--status` with an answer flag is refused: nothing is sent or read.
 
 INTEGRATION: a scratch git-flow repository built by a real local `git`; the
 `no-mistakes` on PATH is a recording double playing a run in the shapes
@@ -23,6 +30,7 @@ no-mistakes v1.106.1 gave. The board is a scripted fake of
 `main()`, with a stand-in for the full verification.
 """
 
+import json
 import unittest
 
 from tests.client.a_release_gate_files_its_record_helpers import (
@@ -32,14 +40,18 @@ from tests.client.a_release_gate_files_its_record_helpers import (
     STOPPED,
     HandoverCase,
     answering_board,
+    holding_decisions,
     holding_records,
+    record_stopping_on,
 )
 from tests.client.a_release_gate_reviews_the_release_helpers import (
     AGENT,
     FINDINGS_LEFT_OUT_ERROR,
     FULL_WAIT_SECONDS,
+    NEW_RUN_ID,
     NO_SUCH_QUESTION_ERROR,
     QUESTION_OPEN_ERROR,
+    RELEASE,
     RUN_ID,
     answer,
     declare_release_gate_wait,
@@ -47,6 +59,7 @@ from tests.client.a_release_gate_reviews_the_release_helpers import (
     is_recover,
     listed_ids,
     pipeline_steps,
+    stopping,
     wait_flag,
 )
 
@@ -70,6 +83,26 @@ TEXT = "Drop it: nothing calls `greet`, inside or out"
 
 LINT_RUNNING = pipeline_steps(intent="completed", rebase="completed", review="completed",
                               test="completed", document="completed", lint="running")
+
+OVERRIDE = "passed-with-override"
+
+#: What `axi rounds` answers when it cannot read a run's rounds.
+ROUNDS_UNREAD = "error: no rounds could be read for this run\n"
+
+
+def gate_runs(gates):
+    """The run each posted gate body names."""
+    return [(body.get("gate", {}).get("run") or {}).get("id") for body in gates]
+
+
+def rounds_left_at(step, finding):
+    """An `axi rounds --json` answer for `step` of the run, whose one round
+    still lists `finding`: the step was approved past it."""
+    fid, severity, file, action, text = finding
+    return json.dumps({"schema_version": 1, "run_id": RUN_ID, "step": step, "rounds": [
+        {"round": 1, "trigger": "initial", "selected_finding_ids": None, "fix_summary": None,
+         "findings": [{"id": fid, "severity": severity, "file": file, "action": action,
+                       "description": text, "line": 1}]}]}) + "\n"
 
 
 class ARespondAnswersTheParkedRunTest(HandoverCase):
@@ -289,6 +322,8 @@ class AnOverrideTheUserMadePassesTheGateTest(HandoverCase):
                 self.assert_passed(client, code, axi, where)
 
     def test_an_override_a_later_gate_sees_passes_too(self):
+        """The later gate reads the approval from the board alone: the run's
+        rounds cannot be read in that call."""
         declare_release_gate_wait(self.tmpdir, 60_000)
         for client in self.clients:
             with self.subTest(client=client):
@@ -300,7 +335,11 @@ class AnOverrideTheUserMadePassesTheGateTest(HandoverCase):
                 self.assertIn(flag_values(self.respond_calls()[0]["argv"], "--wait"),
                               ([wait_flag(60)], [wait_flag(59)]), where)
                 self.assertEqual([d.get("action") for d in self.decisions()], ["approve"], where)
-                board = holding_records(answering_board(), self.snapshots())
+                self.assertIn(RUN_ID, gate_runs(self.posted(GATES_PATH)), where)
+                board = holding_decisions(holding_records(answering_board(), self.snapshots()),
+                                          self.posted(GATES_PATH),
+                                          self.posted(GATE_DECISIONS_PATH))
+                self.answer_rounds_with(ROUNDS_UNREAD, 1)
                 code, axi, where = self.gate(client, board=board)
                 self.assertEqual(self.runs_started(), [], where)
                 self.assertEqual([c["argv"] for c in self.respond_calls()], [], where)
@@ -315,6 +354,184 @@ class AnOverrideTheUserMadePassesTheGateTest(HandoverCase):
                 self.assertIs(axi.get("ok"), False, where)
                 self.assertEqual(code, 1, where)
                 self.assertEqual(self.envelope_list(client, axi, "stopped"), [], where)
+                self.assertNotIn(RELEASE_CHECKS, [s.get("step") for s in axi.get("steps") or []],
+                                 where)
+
+
+class AnOverrideWithoutTheUsersApprovalAtTestIsRefusedTest(HandoverCase):
+    """The run ends `passed-with-override`, but no approval of the user's at
+    its `test` step is on record for it."""
+
+    def assert_refused(self, client, code, axi, where):
+        self.assertEqual(axi.get("outcome"), OVERRIDE, where)
+        self.assertIs(axi.get("ok"), False, where)
+        self.assertEqual(code, 1, where)
+        self.assertNotIn(RELEASE_CHECKS, [s.get("step") for s in axi.get("steps") or []], where)
+        self.assertIsNone(self.filed_at_verification, where)
+
+    def approve_and_run_out(self, client, step, finding):
+        """A first gate gives the user's approval at `step`, parked on
+        `finding`; the run then goes on past the gate's wait, so the gate
+        leaves it running. Answers the bodies of the gates and the decisions
+        it posted."""
+        self.play(self.elapsed(60, self.running_status(steps=LINT_RUNNING)),
+                  answer(self.ended(OVERRIDE), ended=True),
+                  parked=self.parked(step, "awaiting_approval", [finding]))
+        _code, axi, where = self.gate(client, "--respond", "approve")
+        self.assertEqual(axi.get("outcome"), "running", where)
+        self.assertEqual([(d.get("action"), d.get("step")) for d in self.decisions()],
+                         [("approve", step)], where)
+        self.assertIn(RUN_ID, gate_runs(self.posted(GATES_PATH)), where)
+        return self.posted(GATES_PATH), self.posted(GATE_DECISIONS_PATH)
+
+    def test_an_approval_at_another_step_in_this_call_is_refused(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                self.play(answer(self.ended(OVERRIDE), ended=True),
+                          parked=self.parked("review", "awaiting_approval", [CODE_FINDING]))
+                code, axi, where = self.gate(client, "--respond", "approve")
+                self.assertEqual(len(self.respond_calls()), 1, where)
+                self.assert_refused(client, code, axi, where)
+
+    def test_an_approval_at_another_step_on_the_board_is_refused(self):
+        declare_release_gate_wait(self.tmpdir, 60_000)
+        for client in self.clients:
+            with self.subTest(client=client):
+                gates, decisions = self.approve_and_run_out(client, "review", CODE_FINDING)
+                board = holding_decisions(holding_records(answering_board(), self.snapshots()),
+                                          gates, decisions)
+                code, axi, where = self.gate(client, board=board)
+                self.assertEqual([c["argv"] for c in self.respond_calls()], [], where)
+                self.assert_refused(client, code, axi, where)
+
+    def test_an_approval_the_board_holds_for_another_run_is_refused(self):
+        declare_release_gate_wait(self.tmpdir, 60_000)
+        for client in self.clients:
+            with self.subTest(client=client):
+                gates, decisions = self.approve_and_run_out(client, "test", TEST_FINDING)
+                gates, decisions = (json.loads(json.dumps(posted).replace(RUN_ID, NEW_RUN_ID))
+                                    for posted in (gates, decisions))
+                board = holding_decisions(holding_records(answering_board(), self.snapshots()),
+                                          gates, decisions)
+                code, axi, where = self.gate(client, board=board)
+                self.assert_refused(client, code, axi, where)
+
+    def test_an_approval_with_none_on_record_is_refused(self):
+        """The run was handed over at its test step, then approved outside
+        the client: its rounds show the step approved past its finding, and
+        the board holds the gate's snapshots of the run and no decision."""
+        for client in self.clients:
+            with self.subTest(client=client):
+                self.play(answer(self.parked("test", "awaiting_approval", [TEST_FINDING])),
+                          answer(self.ended(OVERRIDE), ended=True))
+                _code, axi, where = self.gate(client)
+                self.assertEqual(axi.get("outcome"), "awaiting", where)
+                gates = self.posted(GATES_PATH)
+                self.script_run([answer(self.ended(OVERRIDE), ended=True)],
+                                status=self.running_status(steps=LINT_RUNNING), active=True)
+                self.answer_rounds_with(rounds_left_at("test", TEST_FINDING), 0)
+                board = holding_decisions(holding_records(answering_board(), self.snapshots()),
+                                          gates, [])
+                code, axi, where = self.gate(client, board=board)
+                self.assertEqual([c["argv"] for c in self.respond_calls()], [], where)
+                self.assert_refused(client, code, axi, where)
+
+    def test_an_approval_on_a_board_that_cannot_be_read_is_refused(self):
+        declare_release_gate_wait(self.tmpdir, 60_000)
+        for client in self.clients:
+            with self.subTest(client=client):
+                self.approve_and_run_out(client, "test", TEST_FINDING)
+                board = holding_records(answering_board(), self.snapshots())
+                code, axi, where = self.gate(client, board=board)
+                self.assertEqual([c["argv"] for c in self.respond_calls()], [], where)
+                self.assert_refused(client, code, axi, where)
+
+
+class AnOverriddenRunIsSealedTest(HandoverCase):
+    """A run ending `passed-with-override` is sealed on the board like any
+    other, so Now clears."""
+
+    def assert_sealed(self, outcome, where):
+        gates = self.posted(GATES_PATH)
+        requests = [(path, (body or {}).get("agentId"))
+                    for method, path, body in getattr(self.current_board, "requests", [])
+                    if method == "POST"]
+        where = f"{where} gates={gates!r} posts={requests!r}"
+        self.assertNotEqual(gates, [], where)
+        seal = gates[-1]
+        self.assertNotIn("inFlight", seal["gate"], where)
+        self.assertEqual(seal["gate"].get("outcome"), outcome, where)
+        self.assertEqual((seal["gate"].get("run") or {}).get("id"), RUN_ID, where)
+        self.assertEqual(seal.get("version"), RELEASE, where)
+        self.assertEqual([g for g in gates[:-1] if "inFlight" not in g["gate"]], [], where)
+        last_gate = max(i for i, (path, _) in enumerate(requests) if path == GATES_PATH)
+        self.assertIn(("/api/v2/agents/unregister", seal.get("agentId")),
+                      requests[last_gate + 1:], where)
+
+    def test_an_override_the_gate_accepts_is_sealed_passed(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                self.play(answer(self.ended(OVERRIDE), ended=True),
+                          parked=self.parked("test", "awaiting_approval", [TEST_FINDING]))
+                code, axi, where = self.gate(client, "--respond", "approve")
+                self.assert_passed(client, code, axi, where)
+                self.assert_sealed("passed", where)
+
+    def test_an_override_the_gate_refuses_is_sealed_failed(self):
+        for client in self.clients:
+            with self.subTest(client=client):
+                self.play(answer(self.parked("review", "awaiting_approval", [DOC_FINDING])),
+                          answer(self.ended(OVERRIDE), ended=True))
+                code, axi, where = self.gate(client)
+                self.assertIs(axi.get("ok"), False, where)
+                self.assertEqual(code, 1, where)
+                self.assert_sealed("failed", where)
+
+
+class AStatusReadWithAnAnswerIsRefusedTest(HandoverCase):
+    """`--status` is given with an answer flag, the run parked and the
+    board holding a record of it."""
+
+    ANSWER_FLAGS = (("--respond", "approve"), ("--answer", QUESTION[0]),
+                    ("--findings", CODE_FINDING[0]), ("--ignore", CODE_FINDING[0]),
+                    ("--instructions", INSTRUCTIONS), ("--text", TEXT))
+
+    def test_each_answer_flag_is_refused_with_nothing_sent_or_read(self):
+        for client in self.clients:
+            for flag, value in self.ANSWER_FLAGS:
+                with self.subTest(client=client, flag=flag):
+                    self.play(answer(self.ended("passed"), ended=True),
+                              parked=self.parked("review", "awaiting_approval", [CODE_FINDING]))
+                    board = holding_records(answering_board(),
+                                            [record_stopping_on(stopping("review",
+                                                                         CODE_FINDING))])
+                    code, axi, where = self.gate(client, "--status", flag, value, board=board)
+                    self.assertIs(axi.get("ok"), False, where)
+                    self.assertNotEqual(code, 0, where)
+                    self.assertEqual([c["argv"] for c in self.calls()], [], where)
+                    self.assertEqual([(m, p) for m, p, _b in board.requests if m == "GET"], [],
+                                     where)
+                    self.assertEqual(self.decisions(), [], where)
+
+
+class AnAcceptedAnswerClearsTheStopFiledForItTest(HandoverCase):
+    """An earlier gate filed stops for the run: the finding the parked
+    review lists, the same id at the test step, and another review finding
+    the gate no longer lists. The user approves the review."""
+
+    def test_only_the_stop_for_the_answered_finding_at_its_step_is_cleared(self):
+        kept = [stopping("test", CODE_FINDING), stopping("review", SECOND_FINDING)]
+        for client in self.clients:
+            with self.subTest(client=client):
+                self.play(answer(self.ended("passed"), ended=True),
+                          parked=self.parked("review", "awaiting_approval", [CODE_FINDING]))
+                board = holding_records(answering_board(), [record_stopping_on(
+                    stopping("review", CODE_FINDING), *kept)])
+                code, axi, where = self.gate(client, "--respond", "approve", board=board)
+                self.assertEqual(len(self.respond_calls()), 1, where)
+                self.assert_stopped(client, axi, kept)
+                self.assertIs(axi.get("ok"), False, where)
+                self.assertEqual(code, 1, where)
                 self.assertNotIn(RELEASE_CHECKS, [s.get("step") for s in axi.get("steps") or []],
                                  where)
 
