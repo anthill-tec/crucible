@@ -734,6 +734,9 @@ red dot + `server unreachable · retrying…`; it never shows version or event c
   weighted burndown with queue snapshots, confidence-gated Monte Carlo P50/P80
   bands, schedule health; zero new agent reporting) — implemented by
   CR-CRU-022 on the Roadmap tab.
+  **Velocity leads with the project's week** (the user, 2026-12-22, F40 to F43; CR-CRU-337): the points merged since
+  Monday, then the points in progress, then the release's pace beside the pace it needs. A release's clock runs from its
+  first cycle to its ship, on local days. Points count only at the merge.
   All in v0.1.0: plan API + lens in CR-CRU-011, fleet plan verbs
   (plan-file / cycle-activate / cycle-done / cr-close) in
   CR-CRU-008.

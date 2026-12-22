@@ -4,7 +4,8 @@
 **Co-author:** claude (orchestrator — crucible)
 **Date:** 2026-07-16 · **amended 2026-09-24** (CR-CRU-022 gap analysis + user rulings) ·
 **amended 2026-09-27** (velocity follows the flow — CR-CRU-161, user rulings) ·
-**amended 2026-10-08** (the release band reads remaining of the release's live total — CR-CRU-174 §S1)
+**amended 2026-10-08** (the release band reads remaining of the release's live total — CR-CRU-174 §S1) ·
+**amended 2026-12-22** (accurate clocks, and the project's week first — CR-CRU-337, user rulings)
 **Status:** LOCKED 2026-07-16; **AMENDED and APPROVED 2026-09-24** — the SCRUM model below supersedes
 the size-weighted, per-wave, snapshot-based model this note first locked. Ships **0.3.0**.
 **Consumed by:** [PRD-crucible-v2.md](PRD-crucible-v2.md) (design input) · CR-CRU-022 (implementation) ·
@@ -59,10 +60,10 @@ because whole-week samples give the Monte Carlo only a few distinct outcomes.
 | Forecast samples the window's days; refuses until the history spans one window | **Forecast samples every day since the release started** (idle days are zeros); **dated as soon as one pointed CR of the release has merged** | user, 2026-10-07 |
 | The window is per project, set in the projects manager | **No window setting**: the release's start bounds the history | user, 2026-10-07 |
 
-## Proposed 2026-12-22 (not approved yet): accurate clocks, and the project's week first
+## What changed on 2026-12-22, and why
 
-**Status: PROPOSED.** §5 to §10 below state what is built today. They change only once the user approves this section and
-storyboard frames **F40 to F43**.
+Approved by the user on 2026-12-22 with storyboard frames **F40 to F43**. §5 to §11 below state the approved design;
+CR-CRU-337 builds it.
 
 **What the user saw.** On the second day of a working week the Velocity card read `0 pts / day`. It was right by the rules:
 1.1.0 had merged nothing yet. The rules were the problem. Recomputed from the dev board's plans and queue on 2026-12-22:
@@ -75,13 +76,14 @@ storyboard frames **F40 to F43**.
 | Days are UTC | 67 of the board's merges, made between 00:00 and 05:30 local time, count for the day before |
 | Weeks count from the release's first day | no bar means "this week" |
 
-**Ruled by the user, 2026-12-22:**
+**The user's rulings, 2026-12-22:**
 
 - The Velocity card's main number is the **project's points this week**, with the release's pace beneath it.
 - A part-finished CR earns nothing. Points count at the merge; progress is shown apart.
 - The scoring does not change. Only the computation does, to be as accurate as possible.
+- The forecast samples the **project's last 14 days**, not the release's own. This replaces the ruling of 2026-10-07.
 
-**Proposed rules:**
+**The rules:**
 
 1. **Release start:** the earliest `activatedAt` among the cycles of the release's CRs. With none, the release has not
    started, and it has no pace.
@@ -100,14 +102,14 @@ storyboard frames **F40 to F43**.
 
 Chores stay out of every number (DN-crucible-chores).
 
-**Open, for the user:** which days the forecast samples (§7). Today it samples the release's own, by the ruling of
-2026-10-07. Tested on each of the 85 days of 0.3.0 to 1.0.0, against the pace the release really held from then on:
+**Why the forecast's days changed (§7).** Each pace was tested on each of the 85 days of 0.3.0 to 1.0.0, against the pace
+the release really held from then on:
 
 | Pace taken from | Average miss | In a release's first 5 days |
 | --- | --- | --- |
-| the release, from its first filing (built) | 10.9 pts / day | 12.5 |
+| the release, from its first filing (before) | 10.9 pts / day | 12.5 |
 | the release, from its first cycle | 7.4 | 8.7 |
-| **the project's last 14 days (proposed)** | 6.5 | 4.9 |
+| **the project's last 14 days (chosen)** | 6.5 | 4.9 |
 | the project's last 28 days | 6.7 | 5.4 |
 
 This compares paces, not the forecast's own dates. Every option misses by a wide margin, so the forecast stays a range.
@@ -177,20 +179,23 @@ cycle-linked) and orchestrator gate runs bound to a cycle — resolving former o
 - **Unpointed CRs are never counted as 1.** A release containing unpointed CRs lists them as
   *unpointed* on its band, excludes them from its point totals, and its forecast refuses (§7).
 
-## 5 Velocity (the focused release's pace)
+## 5 Velocity (the project's week, and the release's pace)
 
-- **Definition (amended 2026-10-07):** story points of the focused release's CRs whose plans **closed
-  with a merge** since the release started (§6, the earliest `filed_at` among its CRs), divided by the
-  days since that start, today included: **points per day**. It changes on every merge and every day.
-  Crucible has no sprints; the release is the iteration that matters, and its target is what the pace
-  is judged against.
-- **Displayed value:** the per-day rate (`2.4 pts / day`) with what it covers (`0.3.0 so far · 27
-  days`) and the release's daily bars.
-- **Scope:** the focused release (the one the Roadmap's release band and burndown show). It lives in
-  the **Project band**, the same on every tab (F16). The flow line (exec · gate per cycle) stays
+Amended 2026-12-22. All days are local days: those of the board machine's time zone.
+
+- **This week:** the story points of every CR of the project whose plan closed with a merge since Monday, whatever its
+  release. This is the card's main number. The payload also carries last week's days and the last six weeks' totals.
+- **In progress:** the points of the CRs with an open plan and at least one activated cycle, with their cycles done of
+  cycles planned. Shown on its own line and never added to a total. An unpointed one is named, with no points.
+- **The release's clock** starts at the earliest `activatedAt` among the cycles of its CRs, and stops at its ship. A release
+  with no activated cycle has not started: it has no pace, and the card says so.
+- **The release's pace:** its points merged from start to end (its ship, else now), over the local days from start to end,
+  both counted.
+- **The pace needed:** its points left, over the days left, today and the target day both counted. Absent with no declared
+  target, once the target day has passed, once nothing is left, and once shipped.
+- **Unpointed CRs** count in no number, and are named where they would have.
+- **Scope:** the card lives in the **Project band**, the same on every tab. The flow line (exec · gate per cycle) stays
   project-level.
-- **Payload:** carries the release, its start, the daily series since then and how many days it
-  covers, so a consumer can judge it.
 
 ## 6 Burndown (release-level)
 
@@ -198,7 +203,11 @@ A SCRUM burndown for the **focused release**:
 
 - **y:** story points remaining in the release; **x:** days, from the release's start to its declared
   target (CR-CRU-091) or to today if later.
-- **Release start:** the earliest `filed_at` among the release's CRs.
+- **Release start (amended 2026-12-22):** the release's clock start (§5), its first activated cycle. A release that has not
+  started draws its planned points, with no actual line and no ideal line.
+- **Release end:** its ship. A shipped release's lines stop there.
+- **Committed points (amended 2026-12-22):** the points of the release's live CRs at its start. Planning done before the
+  start is in this total and draws no step.
 - **Ideal line:** a straight line from the points committed at release start to 0 on the target date.
   With no declared target there is no ideal line (absent, not defaulted).
 - **Actual line:** steps **down** when a CR's plan closes with a merge; steps **up** when points are
@@ -214,21 +223,22 @@ A SCRUM burndown for the **focused release**:
 
 ## 7 Forecast (Monte Carlo, release-level)
 
-1. From the focused release's **daily** pointed throughput since it started (§5), build the empirical
-   distribution of points per day; days with no merge are zeros.
+1. From the **project's** daily pointed merges over its **last 14 local days**, today included, build the empirical
+   distribution of points per day; days with no merge are zeros (amended 2026-12-22). A project younger than 14 days uses
+   the days since its first activated cycle.
 2. For each of `N = 1000` draws: sample days until the release's **remaining points** reach 0; record the
    completion date. Waves order the work inside the release but do not change the total.
 3. **P50/P80** completion dates across the draws.
 
-- **Confidence gate (amended 2026-10-07):** until one pointed CR of the release has merged →
+- **Confidence gate (amended 2026-12-22):** with no pointed merge in those days →
   `status: "insufficient_history"`, with no band values. Once dated, the answer says how many days it
-  rests on.
+  rests on. A release needs no merge of its own to be dated.
 - **Unpointed gate:** any remaining CR in the release unpointed → `status: "unpointed"`, naming them,
   with no band values.
 - **Shipped (amended 2026-12-13):** a release the board records as shipped is not simulated. It answers
   `status: "shipped"` with `deliveredAt`, the ship date in epoch seconds: the earliest `deliveredAt` among
   the label's delivered records. Against a declared target it adds `outcome` (`ahead`, `on-time` or
-  `behind`) and `outcomeDays`, comparing the UTC calendar day of the ship with the target's: whole days,
+  `behind`) and `outcomeDays`, comparing the local calendar day of the ship (amended 2026-12-22) with the target's date: whole days,
   never negative, `0` for `on-time`. With no target both are absent. It carries no P50, P80 or schedule
   health, and it reads the same on any later day. Its `remainingPoints` and `unpointed` are read as of
   the ship: the CRs that were in the release at that instant, by the journal as the burndown reads it,
@@ -237,6 +247,9 @@ A SCRUM burndown for the **focused release**:
 - Never persisted.
 
 ## 8 Schedule health
+
+A declared target is a calendar date, and finishing on that date meets it (amended 2026-12-22): the comparisons below are
+between dates.
 
 Against the **release's declared target** (CR-CRU-091): `P80 ≤ target` → `ahead`;
 `P50 ≤ target < P80` → `at-risk`; `P50 > target` → `behind`. No declared target → the field is
@@ -250,7 +263,7 @@ same target.
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/v2/projects/<key>/analytics/velocity?release=<label>` | `{release, startTs, pointsPerDay?, days:[{day, points}], sampleDays, flow:{execMsPerCycle, gateMsPerCycle, sampleCycles}}` (amended 2026-10-07; the flow is project-level) |
+| `GET /api/v2/projects/<key>/analytics/velocity?release=<label>` | `{release, startTs, pointsPerDay?, days:[{day, points}], sampleDays, flow:{execMsPerCycle, gateMsPerCycle, sampleCycles}}` (amended 2026-10-07; the flow is project-level). Amended 2026-12-22: it adds the project's week, last week's days, the last six weeks' totals, the points in progress and the pace needed, and `startTs` is absent until the release starts. CR-CRU-337 names the fields |
 | `GET …/analytics/burndown?release=<label>` | `{release, committedPoints, totalPoints, target?, ideal?:[…], points:[{ts, remaining, event, cr, verb, delta}], unpointed:[cr]}` (amended 2026-10-08: `totalPoints` is the release's live total — the current points of its live CRs, merged and pending, voided and superseded excluded; `committedPoints` stays the start total the ideal line starts from) |
 | `GET …/analytics/forecast?release=<label>` | `{release, remainingPoints, p50Ts?, p80Ts?, scheduleHealth?, sampleDays, status, unpointed?:[cr], deliveredAt?, outcome?, outcomeDays?}` (amended 2026-10-07; amended 2026-12-13: `status` is `ok`, `insufficient_history`, `unpointed` or `shipped`; a shipped answer carries `deliveredAt`, plus `outcome` and `outcomeDays` against a declared target, and no `p50Ts`, `p80Ts` or `scheduleHealth`) |
 
@@ -260,15 +273,17 @@ existing plan/queue ticks.
 
 ## 10 UI surfaces (F16 + F14¾, approved 2026-09-24)
 
-- **Project band → Velocity card (amended 2026-10-07):** the focused release's pace, `N pts / day`,
-  what it covers (`0.3.0 so far · 29 days · 188 pts`), the release's daily bars with the dashed rate,
-  and a secondary *flow* line with the exec/gate split (project-level). Every tab; with no release in
-  focus it says so.
+- **Project band → Velocity card (amended 2026-12-22, F40 and F41):** `N pts this week`, with a **days | weeks** switch.
+  - **Days** draws Monday to Sunday, with last week's days outlined behind.
+  - **Weeks** draws the last six weeks, the open one outlined.
+  - Beneath: the points in progress; then the focused release's pace beside the pace it needs, amber when the release is
+    slower than it and green when it is not; then the *flow* line (project-level).
+  - Every tab. With no release in focus, the week still shows and the release line says so.
 - **Release band** in the **header of zone 3**, above the release-scoped table (testid
   `roadmap-progress`): a burndown thumbnail, `<release> · <remaining> of <total> pts left` (amended
   2026-10-08: `<total>` is the release's live total, `totalPoints`, so a CR added, voided, superseded,
   moved out or re-pointed moves it; the chart's ideal line still starts from the start total,
-  `committedPoints`), velocity, the P50/P80 chip,
+  `committedPoints`), the release's pace beside the pace it needs (amended 2026-12-22), the P50/P80 chip,
   and the schedule-health chip when a target is declared, plus (amended 2026-10-07) a
   `verified · N runs ↗` chip (`roadmap-verified-chip`, singular `1 run`) when runs are filed under the
   focused release — it opens the Runs tab filtered to that release (`?release=`); none at 0. Tap
@@ -291,9 +306,11 @@ existing plan/queue ticks.
 |---|---|
 | story point | the planning-game estimate on a CR; Fibonacci 1·2·3·5·8·13 |
 | planning game | the orchestrator proposes points at gap analysis; the user confirms |
-| velocity | the focused release's story points merged since it started, per day (amended 2026-10-07) |
+| velocity | the project's story points merged this week, Monday to today (amended 2026-12-22) |
+| pace | a release's story points merged per local day, from its first activated cycle to its ship, or to today |
+| pace needed | the points a release has left, per day left to its declared target |
 | flow | the two clocks — exec and gate time per cycle; not velocity |
-| committed points | a release's points at its start |
+| committed points | the points of a release's live CRs at its first activated cycle |
 | scope-change step | a journalled declaration that moved the release's remaining points |
 | band | a P50/P80 range; the only legal estimate form |
 | unpointed | a CR with no story points; never defaulted |

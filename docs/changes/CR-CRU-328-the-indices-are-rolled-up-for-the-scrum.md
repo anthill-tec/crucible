@@ -25,8 +25,8 @@ Model B #1878 and #1895 ask for indices read at the SCRUM as a judgement, never 
   - work by goal.
 
   Each carries its inputs, with no target, threshold, colour or ranking.
-- **The Indices tab (F33)** beside Velocity and Burndown, with scope chips for a CR, a wave or a release. Velocity,
-  burndown and forecast are unchanged.
+- **The Indices tab (F33)** beside Velocity and Burndown, with scope chips for a CR, a wave or a release. This CR
+  leaves velocity, burndown and forecast as CR-CRU-337 defines them.
 - **The Roadmap's CR table (F31)** gains ACs (met of approved), goal and repairs both ways.
 
 ## Acceptance criteria
@@ -34,7 +34,7 @@ Model B #1878 and #1895 ask for indices read at the SCRUM as a judgement, never 
 - **AC1:** `activity` returns each index for each scope and grouping, and its figures match the records;
 - **AC2:** an input that is unknown leaves its index reading unknown, never a guess;
 - **AC3:** the Indices tab follows its scope chips; the Roadmap table shows the three columns;
-- **AC4:** points-based velocity, burndown and forecast read as before;
+- **AC4:** points-based velocity, burndown and forecast read as they did before this CR;
 - **AC5:** the help and the RUNBOOK describe `activity` and each index's definition.
 
 ## Non-goals
