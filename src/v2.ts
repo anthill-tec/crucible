@@ -5410,11 +5410,12 @@ function shippedReleaseHolding(store: Store, key: string): (cr: string) => strin
 }
 
 /**
- * The fields a `cr-plan` call would change on a CR its shipped release holds,
- * in the order release, wave, title, points; none when the CR's entry does not
- * sit in the release that holds it. Such a CR takes a goal, corrections and
- * ACs, and nothing else: its release, wave, title and points stand as they
- * shipped. Points not given change nothing.
+ * The fields a `cr-plan` call would change on a CR whose entry stands in a
+ * shipped release (the one that holds it, or, declared on by its name alone,
+ * the one it was left unmerged in), in the order release, wave, title, points;
+ * none when the CR's entry does not sit in that release. Such a CR takes a
+ * goal, corrections and ACs, and nothing else: its release, wave, title and
+ * points stand as held. Points not given change nothing.
  */
 function shippedFieldsChanged(
   entry: QueueEntry | undefined,
@@ -5770,7 +5771,26 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
   // nothing.
   const shippedIn = shippedReleaseHolding(store, pk.key);
   const holder = shippedIn(body.cr);
-  const shippedChanges = shippedFieldsChanged(held, holder, { release, wave, title, points });
+  const live = liveProposalLabels(store, pk.key);
+  // A filed CR whose entry sits in a shipped release it did not ship in,
+  // declared on by its name alone, stays there as held: it takes a goal,
+  // corrections and ACs, and its points stand until it is planned into a live
+  // release.
+  const leftIn =
+    byName && !live.has(release) && store.listReleases(pk.key).some((shipped) => shipped.label === release)
+      ? release
+      : undefined;
+  const standsIn = holder !== undefined && held?.release === holder ? holder : leftIn;
+  const shippedChanges = shippedFieldsChanged(held, standsIn, { release, wave, title, points });
+  if (shippedChanges.length > 0 && standsIn !== holder) {
+    return fail(
+      409,
+      `${body.cr} is left unmerged in release ${standsIn}, which has shipped: its release, wave, title and ` +
+        `points stand as held until it is planned into a live release, and this call would change its ` +
+        shippedChanges.join(", "),
+      { help: roadmapHints.unmergedInShippedRelease(body.cr) },
+    );
+  }
   if (shippedChanges.length > 0) {
     return fail(
       409,
@@ -5790,10 +5810,10 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
   // history per request, and the same one §S2's insert rung reads.
   const recorded = recordedReleaseClaiming(store, pk.key);
   const membership = declareMembership(
-    liveProposalLabels(store, pk.key),
+    live,
     { release, cr: body.cr },
     undefined,
-    (cr) => recorded(cr) ?? shippedIn(cr),
+    (cr) => (cr === body.cr && leftIn !== undefined ? leftIn : (recorded(cr) ?? shippedIn(cr))),
   );
   if ("fail" in membership) return membership.fail;
   // §S5 — the cycle refusal runs BEFORE the write. THIS verb edits no
