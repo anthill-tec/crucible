@@ -19,7 +19,7 @@
 import type { Database } from "bun:sqlite";
 import { got, isCount, optionalInstant, optionalInteger, optionalText, optionalWords, present, unknownField } from "./report-fields.ts";
 import type { Parsed } from "./report-fields.ts";
-import type { DerivedCost } from "./prices.ts";
+import type { DerivedCost, PricedSession } from "./prices.ts";
 import { AGENT_ROLES } from "./types.ts";
 import type { AgentRole } from "./types.ts";
 
@@ -798,6 +798,43 @@ export function listSessions(
     )
     .all(projectKey, cycleId, cycleId, cr, cr, agentId, agentId)
     .map((row) => sessionOf(row, reading));
+}
+
+/** What a session's cost and cap are read from, with the CR it belongs to. */
+export interface SessionCostFacts extends PricedSession {
+  cr: string;
+  /** Its dollar cap; absent when it has none. */
+  capUsd?: number;
+}
+
+/** Every session of the project that names a CR, as what its cost and cap are read from: one statement. */
+export function sessionCostFacts(db: Database, projectKey: string): SessionCostFacts[] {
+  type Row = Pick<SessionRow, "provider" | "model" | "billing" | "cap_cost_usd" | (typeof TOKEN_CATEGORIES)[number]["column"]> & {
+    cr: string;
+  };
+  return db
+    .query<Row, [string]>(
+      `SELECT cr, provider, model, billing, cap_cost_usd, tokens_input, tokens_output, tokens_cache_read,
+              tokens_cache_creation, tokens_thinking
+         FROM agent_sessions
+        WHERE project_key = ? AND cr IS NOT NULL`,
+    )
+    .all(projectKey)
+    .map((row) => {
+      const tokens: SessionTokens = {};
+      for (const { name, column } of TOKEN_CATEGORIES) {
+        const value = row[column];
+        if (value !== null) tokens[name] = value;
+      }
+      return {
+        cr: row.cr,
+        ...present("provider", row.provider),
+        ...present("model", row.model),
+        ...present("billing", row.billing as SessionBilling | null),
+        ...(Object.keys(tokens).length > 0 ? { spend: { tokens } } : {}),
+        ...present("capUsd", row.cap_cost_usd),
+      };
+    });
 }
 
 /**

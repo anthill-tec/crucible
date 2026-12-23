@@ -42,6 +42,7 @@ import {
   seeOpenSessions,
   seeSession,
   sessionById,
+  sessionCostFacts,
   sessionHolder,
   SESSION_STATE_COLUMNS,
   telemetryPage,
@@ -68,8 +69,11 @@ import type {
   SandeshMessagesPage,
   TimeWindow,
 } from "./interactions.ts";
+import { budgetRows, createWaveBudgetsTable, deleteProjectWaveBudgets, writeBudget } from "./wave-budgets.ts";
+import type { StoredBudgetRow } from "./wave-budgets.ts";
 import type {
   AgentSession,
+  SessionCostFacts,
   EndOutcome,
   SessionEnd,
   SessionFilter,
@@ -3654,6 +3658,16 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
       );
     },
   },
+  {
+    description:
+      "wave_budgets: a wave's budget is journalled, each declaration and withdrawal with its author and time (a CREATE, with its index by project, release and wave)",
+    apply(db) {
+      createWaveBudgetsTable(db);
+    },
+    satisfiedBy(db) {
+      return tableExists(db, "wave_budgets") && indexExists(db, "idx_wave_budgets_project_wave");
+    },
+  },
 ];
 
 /** The tables a binding to a finished cycle is read across. */
@@ -4452,6 +4466,8 @@ export class Store {
     // pass as the migration step's.
     createOrchestratorEventsTable(this.db);
     createSandeshMessagesTables(this.db);
+    // The waves' budget journal, by the same base pass as the migration step's.
+    createWaveBudgetsTable(this.db);
   }
 
   /**
@@ -4764,6 +4780,8 @@ export class Store {
       deleteProjectSessions(this.db, key);
       // Its interactions: records, which only the project's deletion removes.
       deleteProjectInteractions(this.db, key);
+      // Its waves' budget journal: not a reported count.
+      deleteProjectWaveBudgets(this.db, key);
       this.db.query(`DELETE FROM projects WHERE key = ?`).run(key);
     })();
     // Emitted only after the transaction COMMITS — a rolled-back teardown
@@ -4879,6 +4897,27 @@ export class Store {
   /** The id of the agent's open session in the project, or null. */
   openAgentSessionId(projectKey: string, agentId: string): string | null {
     return openSessionIdOf(this.db, projectKey, agentId);
+  }
+
+  /** Every session of the project that names a CR, as what its cost and cap are read from: one statement. */
+  listSessionCostFacts(projectKey: string): SessionCostFacts[] {
+    return sessionCostFacts(this.db, projectKey);
+  }
+
+  /** Every wave budget row of the project, declarations and withdrawals, oldest first: one statement. */
+  listWaveBudgetRows(projectKey: string): StoredBudgetRow[] {
+    return budgetRows(this.db, projectKey);
+  }
+
+  /**
+   * Declare a wave's budget, or withdraw it with `usd` null, journalled with
+   * its author and the time now. Answers whether it changed what stands.
+   */
+  declareWaveBudget(
+    projectKey: string,
+    budget: { release: string; wave: string; usd: number | null; author: string },
+  ): boolean {
+    return writeTransaction(this.db, () => writeBudget(this.db, projectKey, { ...budget, at: Date.now() }))();
   }
 
   /** The project's sessions under `filter`, newest start first. */
@@ -8318,7 +8357,7 @@ export class Store {
    *
    * Activeness is DERIVED, never stored: a wave is active while it holds a cr
    * `queueStatusOf` reads as `IN_PROGRESS` — the ONE in-flight rule, shared
-   * verbatim with `deriveQueueStatus`, so `aborted` (which is not `open`)
+   * verbatim with `listQueue`, so `aborted` (which is not `open`)
    * confers nothing. Every wave read here is the QUEUE's, never `plan.wave`:
    * the two disagree in live data and a mislabelled plan must not be able to
    * move the constraint.
@@ -8392,28 +8431,15 @@ export class Store {
 
   /**
    * CR-CRU-116 §S1 — every queued cr's derived status from ONE plans read.
-   * `listQueue` derives per cr (a plans query each, cycles and commit
-   * boundary included) because it PUBLISHES plans; the wave question needs
-   * neither, and this runs on a write path, so the rows are grouped once and
-   * handed to the same `queueStatusOf` the read path uses. No second
-   * in-flight rule is written here.
+   * The rows are grouped once (`planStatusFactsByCr`) and handed to the same
+   * `queueStatusOf` the read path uses. No second in-flight rule is written
+   * here.
    */
   private queueStatuses(
     projectKey: string,
     rows: readonly WaveScopeRow[],
   ): Map<string, QueueStatus> {
-    const byCr = new Map<string, PlanStatusFacts[]>();
-    for (const row of this.db
-      .query<PlanRow, [string]>(
-        `SELECT plan_id, cr, status, merge_commit FROM plans
-         WHERE project_key = ? ORDER BY plan_id ASC`,
-      )
-      .all(projectKey)) {
-      const facts = Store.statusFactsOf(row);
-      const held = byCr.get(row.cr);
-      if (held === undefined) byCr.set(row.cr, [facts]);
-      else held.push(facts);
-    }
+    const byCr = this.planStatusFactsByCr(projectKey);
     const shipped = new Set<string>();
     for (const release of this.listReleases(projectKey)) {
       for (const shippedCr of release.crs ?? []) {
@@ -9104,11 +9130,13 @@ export class Store {
     // off the declaration journal (its latest points-bearing row).
     const points = this.latestPointsByCr(projectKey);
     const facts = this.crFacts(projectKey);
+    // Every CR's plans as their status facts, from one read for the project.
+    const plans = this.planStatusFactsByCr(projectKey);
     // CR-CRU-095 §S1 — published in the canonical order, and ONLY here: every
     // reader (the routes, the roadmap, the clients) consumes this verbatim.
     return rows
       .map((row): QueueEntry => {
-        const derived = this.deriveQueueStatus(projectKey, row.cr, shipped);
+        const derived = Store.queueStatusOf(row.cr, plans.get(row.cr) ?? [], shipped);
         const declared = points.get(row.cr);
         return {
           cr: row.cr,
@@ -9680,47 +9708,26 @@ export class Store {
   }
 
   /**
-   * CR-CRU-014 §S1 — derive a cr's queue status + plan link from its plans.
-   *
-   * CR-CRU-083 §S2/AC4 (amended) — `shipped` (every cr id any release's
-   * `crs` names, built once by the caller) is consulted on BOTH non-evidence
-   * paths: the cr has no plan at all, and the cr's plans are ALL abandoned
-   * (closed or aborted without a merge commit). A plan record outranks
-   * release membership only where it is EVIDENCE OF WORK — an open plan
-   * (IN_PROGRESS) or a plan closed WITH a merge (COMPLETED). An abandoned
-   * plan does not un-ship a release, so a cr some release names stays
-   * COMPLETED_UNTRACKED, and an implemented cr never reads back PENDING
-   * (AC9). A cr in NO release's `crs` keeps its prior answer, PENDING with
-   * the trailing plan's id.
+   * Every cr's plan rows as the status facts alone, keyed by cr, from ONE
+   * read of the project's plans in plan_id order: the read path (`listQueue`)
+   * and the write path (`queueStatuses`) both derive through it and through
+   * `queueStatusOf`, so the queue read costs one plans query whatever the
+   * number of crs, and the two paths cannot drift.
    */
-  private deriveQueueStatus(
-    projectKey: string,
-    cr: string,
-    shipped: ReadonlySet<string>,
-  ): { status: QueueStatus; planId?: number } {
-    // CR-CRU-126 §S1 (DRIFT-2) — the STATUS FACTS, not whole plans. This ran
-    // `listPlans({cr})` once per queue row, so a 125-row queue reached the
-    // commit-boundary derivation 125 times over for plans whose boundary it
-    // never reads (and whose cycles it never reads either). The answer is
-    // unchanged by construction: `queueStatusOf` consumes `PlanStatusFacts`,
-    // which is exactly these four columns, in the same plan_id order.
-    return Store.queueStatusOf(cr, this.planStatusFacts(projectKey, cr), shipped);
-  }
-
-  /**
-   * CR-CRU-116 §S1 / CR-CRU-126 §S1 — a cr's plan rows as the status facts
-   * alone. The ONE place the `PlanRow` -> `PlanStatusFacts` mapping is written
-   * for a single cr; `queueStatuses` does the same for a whole project through
-   * `Store.statusFactsOf`, so the read path and the write path cannot drift.
-   */
-  private planStatusFacts(projectKey: string, cr: string): PlanStatusFacts[] {
-    return this.db
-      .query<PlanRow, [string, string]>(
+  private planStatusFactsByCr(projectKey: string): Map<string, PlanStatusFacts[]> {
+    const byCr = new Map<string, PlanStatusFacts[]>();
+    for (const row of this.db
+      .query<PlanRow, [string]>(
         `SELECT plan_id, cr, status, merge_commit FROM plans
-         WHERE project_key = ? AND cr = ? ORDER BY plan_id ASC`,
+         WHERE project_key = ? ORDER BY plan_id ASC`,
       )
-      .all(projectKey, cr)
-      .map((row) => Store.statusFactsOf(row));
+      .all(projectKey)) {
+      const facts = Store.statusFactsOf(row);
+      const held = byCr.get(row.cr);
+      if (held === undefined) byCr.set(row.cr, [facts]);
+      else held.push(facts);
+    }
+    return byCr;
   }
 
   /** CR-CRU-126 §S1 — one plan row reduced to what `queueStatusOf` reads. */
@@ -9735,8 +9742,8 @@ export class Store {
   /**
    * CR-CRU-116 §S1 — the derivation ABOVE over the plan facts alone, so the
    * in-flight rule (`a plan of status open exists`) is written ONCE and read
-   * by both callers: `deriveQueueStatus` on the read path, per cr, and
-   * `queueStatuses` on the plans-write path, batched. Neither restates it.
+   * by both callers: `listQueue` on the read path and `queueStatuses` on the
+   * plans-write path, each over `planStatusFactsByCr`. Neither restates it.
    */
   private static queueStatusOf(
     cr: string,

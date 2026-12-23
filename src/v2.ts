@@ -41,6 +41,8 @@ import type { SessionFilter } from "./agent-sessions.ts";
 import { parseOrchestratorEvent, parseSandeshMessage } from "./interactions.ts";
 import type { OrchestratorEventFilter, TimeWindow } from "./interactions.ts";
 import { got } from "./report-fields.ts";
+import { resolvePrices } from "./prices.ts";
+import { isBudget, queueSpend } from "./wave-budgets.ts";
 import {
   compareContainers,
   compareVersionLabels,
@@ -187,6 +189,8 @@ interface V2Body {
   // date (epoch seconds), which makes the post a lost-landing recovery.
   mergedAt?: unknown;
   crs?: unknown;
+  // `wave-sequence`: the wave's budget in US dollars, or null to withdraw it.
+  budget?: unknown;
   // CR-CRU-084 §S1 — the packages that release delivered, declared by the
   // ceremony (registry + name + version per artifact).
   packages?: unknown;
@@ -4841,8 +4845,17 @@ function handleQueueGet(store: Store, key: string, req: Request, url: URL): Resp
   if (store.getProject(key) === null) {
     return fail(404, `unknown project: ${key}`, { help: hints.unknownProject });
   }
-  const entries = store.listQueue(key);
-  return reply(req, url, { ok: true, entries, tracks: declaredTracks(entries) });
+  const listed = store.listQueue(key);
+  // Each CR's spend and each wave's budget and spend: every session and every
+  // budget row read once, and the price table resolved once, whatever the
+  // number of crs, waves and sessions.
+  const { entries, waves } = queueSpend(
+    listed,
+    store.listSessionCostFacts(key),
+    store.listWaveBudgetRows(key),
+    resolvePrices(),
+  );
+  return reply(req, url, { ok: true, entries, tracks: declaredTracks(listed), waves });
 }
 
 /**
@@ -6103,13 +6116,22 @@ async function handleWaveSequence(store: Store, key: string, req: Request): Prom
   if (body.wave === undefined || body.wave === null || String(body.wave).length === 0) {
     return fail(400, "`wave` is required — the wave whose order this call authors");
   }
-  if (!Array.isArray(body.crs) || body.crs.length === 0) {
+  // The wave's budget, in US dollars: a number of 0 or more, `null` to
+  // withdraw it, absent to leave it as it is. Refused before anything is
+  // written, so a bad budget beside `crs` applies the order neither.
+  const budget = body.budget;
+  if (budget !== undefined && budget !== null && !isBudget(budget)) {
+    return fail(400, `\`budget\` must be a number of US dollars, 0 or more, or null to withdraw it (got ${got(budget)})`);
+  }
+  const budgetOnly = body.crs === undefined && budget !== undefined;
+  if (!budgetOnly && (!Array.isArray(body.crs) || body.crs.length === 0)) {
     return fail(400, "`crs` is required — the whole ordered list of the wave's crs");
   }
   // handleQueuePost's precedent: the offending field AND its index.
   const crs: string[] = [];
-  for (let index = 0; index < body.crs.length; index++) {
-    const cr: unknown = body.crs[index];
+  const posted: unknown[] = Array.isArray(body.crs) ? body.crs : [];
+  for (let index = 0; index < posted.length; index++) {
+    const cr: unknown = posted[index];
     if (typeof cr !== "string" || cr.length === 0) {
       return fail(400, `\`crs\` entry at index ${index} is not a non-empty cr id`);
     }
@@ -6129,10 +6151,19 @@ async function handleWaveSequence(store: Store, key: string, req: Request): Prom
   });
   if ("fail" in membership) return membership.fail;
   const { track } = membership;
+  const wave = String(body.wave);
+  const declareBudget = (): boolean =>
+    budget === undefined
+      ? false
+      : store.declareWaveBudget(pk.key, { release: body.release as string, wave, usd: budget, author: caller.agentId });
+  // A budget alone takes a wave of a proposed release whether it holds a cr
+  // yet or not, and leaves the wave's order as it is.
+  if (budgetOnly) {
+    return json({ ok: true, converged: !declareBudget(), entries: [], warnings: [], unknownDependencies: [] });
+  }
 
   // §S4 — sequencing never PLANS: every named cr must already hold a row in
   // exactly this container, and one that does not refuses the whole call.
-  const wave = String(body.wave);
   const container = `${body.release}/${wave}`;
   const entries = store.listQueue(pk.key);
   const byCr = new Map(entries.map((entry) => [entry.cr, entry]));
@@ -6180,6 +6211,7 @@ async function handleWaveSequence(store: Store, key: string, req: Request): Prom
     crs,
     ...(track !== undefined ? { track } : {}),
   });
+  const budgetChanged = declareBudget();
   const sequenced = store.listQueue(pk.key);
   const touched = new Set([...crs, ...omitted]);
   const warnings = changed ? dependencyWarnings(sequenced, touched) : [];
@@ -6196,7 +6228,7 @@ async function handleWaveSequence(store: Store, key: string, req: Request): Prom
   }
   return json({
     ok: true,
-    converged: !changed,
+    converged: !changed && !budgetChanged,
     entries: sequenced.filter((entry) => touched.has(entry.cr)),
     warnings,
     unknownDependencies: unknownDependencies(sequenced, touched),

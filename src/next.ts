@@ -30,7 +30,7 @@ const EXIT_USAGE = 2;
 
 /**
  * A CR has LANDED iff its server-derived status is one of these
- * (`deriveQueueStatus`). Anything else — PENDING, IN_PROGRESS — is unmerged.
+ * (`Store.queueStatusOf`). Anything else — PENDING, IN_PROGRESS — is unmerged.
  */
 const LANDED_STATUSES: ReadonlySet<string> = new Set(["COMPLETED", "COMPLETED_UNTRACKED"]);
 
