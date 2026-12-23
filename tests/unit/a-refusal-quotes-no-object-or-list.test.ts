@@ -108,7 +108,7 @@ describe("a refusal of a session start", () => {
 
   /** Each field, the names its refusal carries, the shapes it is sent in, and the start holding a value in its place. */
   const cases: Array<[string, string[], Array<[string, unknown]>, (key: string, value: unknown) => Record<string, unknown>]> = [
-    ...["agentId", "role", "actor", "billing", "harness", "provider", "model", "effort", "cr", "startedAt", "cycleId", "dispatchedBy"].map(
+    ...["agentId", "role", "actor", "billing", "harness", "provider", "model", "effort", "cr", "startedAt", "cycleId", "dispatchedBy", "plan"].map(
       (field): [string, string[], Array<[string, unknown]>, (key: string, value: unknown) => Record<string, unknown>] => [
         field,
         [field],

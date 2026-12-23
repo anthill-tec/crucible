@@ -1,7 +1,8 @@
 // A store the build before wave budgets wrote opens on this build, keeps every
 // row it had, and gains every table, column and index a new store has. A
 // second open changes nothing. Its sessions' spend then reads against their
-// caps on their CR, and its waves take a budget that is read back.
+// caps on their CR, and its waves take a budget that is read back. It takes a
+// plan's quota reports too, and a session start that names its plan.
 //
 // The old store is `tests/fixtures/store-before-wave-budgets.sql`: a project,
 // its orchestrator's live row, release 1.1.0 proposed with CRs `AGED-BUD-1`
@@ -20,7 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
 import { SCHEMA_VERSION, Store } from "../../src/store.ts";
-import { bootInProcess } from "../helpers/run-stream-harness.ts";
+import { bootInProcess, postJson } from "../helpers/run-stream-harness.ts";
 import { restoreServerLimitsFixture, serverConfigDir, writeRaw } from "../helpers/server-limits-fixture.ts";
 import {
   FLAT_PRICES,
@@ -32,6 +33,8 @@ import {
   spendOf,
   waveOf,
 } from "../helpers/wave-budgets.ts";
+import { listSessions, readSession } from "../helpers/agent-sessions.ts";
+import { DISPATCHER, partOf, planOf, planSession, readPlans, reportQuota, sharesOf, windowOf } from "../helpers/plan-quota.ts";
 
 const FIXTURE = join(import.meta.dir, "../fixtures/store-before-wave-budgets.sql");
 
@@ -195,5 +198,30 @@ describe("a store from the build before wave budgets", () => {
     expect(read.spend?.usd).toBeCloseTo(3, 9);
     expect(read.spend?.over).toBe(false);
     expect(entryOf(budgeted, "AGED-BUD-2").seq).toBeLessThan(entryOf(budgeted, "AGED-BUD-1").seq);
+  });
+
+  test("once opened takes a plan's quota reports, and a session naming its plan takes its share beside the held sessions, which name none", async () => {
+    const dbPath = agedStore();
+    openAndClose(dbPath);
+    writeRaw(serverConfigDir(), FLAT_PRICES);
+    const h = boot(dbPath);
+    const registered = await postJson(h, "/api/v2/agents/register", { projectKey: AGED_KEY, agentId: DISPATCHER, role: "ORCHESTRATOR" });
+    expect(registered.status, JSON.stringify(registered.body)).toBe(200);
+
+    const held = await listSessions(h, AGED_KEY);
+    expect(held.length).toBe(2);
+    for (const session of held) expect(session, session.agentId).not.toHaveProperty("plan");
+
+    const resetsAt = Date.now() + 7 * 86_400_000;
+    await reportQuota(h, AGED_KEY, "acme", "pro", [{ name: "week", usedPercent: 4, resetsAt }]);
+    const id = await planSession(h, AGED_KEY, 1, { plan: "pro" });
+    expect((await readSession(h, AGED_KEY, id)).plan).toBe("pro");
+    await reportQuota(h, AGED_KEY, "acme", "pro", [{ name: "week", usedPercent: 10, resetsAt }]);
+
+    const plan = planOf(await readPlans(h), "acme", "pro");
+    expect(plan.projectKey).toBe(AGED_KEY);
+    const shares = sharesOf(windowOf(plan, "week"));
+    expect(partOf(shares, AGED_KEY)).toBeCloseTo(6, 9);
+    expect(shares.outside).toBeCloseTo(4, 9);
   });
 });
