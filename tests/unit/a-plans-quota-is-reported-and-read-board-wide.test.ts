@@ -17,6 +17,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
+import type { ChangeKind } from "../../src/store.ts";
 import { bootInProcess, send } from "../helpers/run-stream-harness.ts";
 import type { Answer } from "../helpers/run-stream-harness.ts";
 import { errorOf } from "../helpers/agent-sessions.ts";
@@ -195,7 +196,7 @@ describe("a plan's quota report", () => {
   test("is announced once to every live page, as kind quota with no project", async () => {
     const h = boot();
     const crucible = await quotaProject(h, "crucible");
-    const heard: Array<[string, string | undefined]> = [];
+    const heard: Array<[ChangeKind, string | undefined]> = [];
     const stop = h.store.onChange((kind, projectKey) => heard.push([kind, projectKey]));
     try {
       at(MINUTE);
@@ -203,7 +204,7 @@ describe("a plan's quota report", () => {
     } finally {
       stop();
     }
-    expect(heard.filter(([kind]) => (kind as string) === "quota")).toEqual([["quota", undefined]]);
+    expect(heard.filter(([kind]) => kind === "quota")).toEqual([["quota", undefined]]);
   });
 });
 
@@ -242,14 +243,14 @@ describe("a bad quota report", () => {
     test(`with ${scenario} is refused naming ${field}, and nothing is kept or announced`, async () => {
       const h = boot();
       const crucible = await quotaProject(h, "crucible");
-      const heard: string[] = [];
+      const heard: ChangeKind[] = [];
       const stop = h.store.onChange((kind) => heard.push(kind));
       try {
         expectRefusedNaming(await postQuota(h, body(crucible)), field);
       } finally {
         stop();
       }
-      expect(heard.filter((kind) => (kind as string) === "quota")).toEqual([]);
+      expect(heard.filter((kind) => kind === "quota")).toEqual([]);
       const read = await readQuotaRaw(h);
       expect(read.status).toBe(200);
       expect(read.body.plans).toEqual([]);

@@ -1,7 +1,7 @@
 // CR-CRU-001 §S2 (events methods) + §S4 (retention + rollup) + §S1 (RunEvent shape)
 import { describe, test, expect } from "bun:test";
 import type { Coverage, Project, RunContext, RunSummary, SuiteNode } from "../../src/types.ts";
-import { Store } from "../../src/store.ts";
+import { Store, type ChangeKind } from "../../src/store.ts";
 import { parseCompile } from "../../src/codecs/compile.ts";
 
 function seedProject(store: Store, extra?: Partial<Project>): string {
@@ -233,7 +233,7 @@ describe("Store#clearEvents", () => {
 describe("Store#onChange", () => {
   test("fires for projects/agents/events and stops after unsubscribe", () => {
     const store = new Store(":memory:");
-    const calls: Array<["projects" | "agents" | "events", string | undefined]> = [];
+    const calls: Array<[ChangeKind, string | undefined]> = [];
     const unsubscribe = store.onChange((kind, projectKey) => {
       calls.push([kind, projectKey]);
     });
