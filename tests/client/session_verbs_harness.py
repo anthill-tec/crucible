@@ -8,7 +8,9 @@ Not a test module: it holds no `TestCase`.
 THE CONTRACT the suites pin, on every client:
 
 - `session-start --agent <id>` posts `POST /api/v2/sessions/start` and answers
-  the session id the board gives, as the envelope's `session`.
+  the session id the board gives, as the envelope's `session`. It alone may
+  name who dispatched the session (`--dispatched-by <actor>`, sent as
+  `dispatchedBy`).
 - `session-state`, `session-spend` and `session-end` post
   `/api/v2/sessions/{state,spend,end}` and name the session by `--session
   <id>` (sent as `session`) or by `--agent <id>` (sent as `agentId`, meaning
@@ -106,6 +108,7 @@ FIELD_FLAGS = {
         ("--started-at", ("startedAt",)),
         ("--cycle", ("cycleId",)),
         ("--cr", ("cr",)),
+        ("--dispatched-by", ("dispatchedBy",)),
     ) + SPEND_FLAGS,
     "session-state": (
         ("--state", ("state",)),
@@ -136,6 +139,7 @@ FULL_REPORTS = {
         "provider": "anthropic", "model": "claude-opus-4-5", "effort": "high",
         "billing": "plan", "cap": {"costUsd": 4.5, "tokens": 2000000},
         "startedAt": 1797930000000, "cycleId": 12, "cr": "ALPHA-1",
+        "dispatchedBy": "Mainline – Crucible",
         "spend": FULL_SPEND,
     },
     "session-state": {"state": "blocked", "message": "waiting on a ruling"},
