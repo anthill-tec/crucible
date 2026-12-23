@@ -281,6 +281,15 @@ const RECIPIENT_ROLES = ["to", "cc"] as const;
 /** A time as Sandesh writes it: UTC, to the second. */
 const SENT_AT_SHAPE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
+// A message is never deleted, so what one keeps is bounded. Characters are
+// counted as code points.
+/** The most characters a message's subject holds. */
+export const MESSAGE_SUBJECT_MAX = 1_000;
+/** The most recipients a message names. */
+export const MESSAGE_RECIPIENTS_MAX = 100;
+/** The most characters each other text a message keeps holds: its store, and each party's address and project. */
+export const MESSAGE_TEXT_MAX = 500;
+
 /** A party of a message as sent: an address and the Sandesh project it is of. */
 export interface SandeshParty {
   address: string;
@@ -391,12 +400,23 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** A required text field holding more than blanks and at most `max` characters; kept as given. */
+function boundedWords(body: Record<string, unknown>, field: string, max: number): Parsed<string> {
+  const parsed = requiredWords(body, field);
+  if (!parsed.ok) return parsed;
+  const length = [...parsed.value].length;
+  if (length > max) {
+    return { ok: false, error: `${field} holds at most ${max} characters (got ${length})` };
+  }
+  return parsed;
+}
+
 /** A party at `path` (`from`, `recipients[1]`): an object with an address and a project. */
 function partyOf(value: unknown, path: string): Parsed<SandeshParty> {
   if (!isObject(value)) return { ok: false, error: `${path} must be an object {address, project} (got ${got(value)})` };
-  const address = requiredWords(value, "address");
+  const address = boundedWords(value, "address", MESSAGE_TEXT_MAX);
   if (!address.ok) return { ok: false, error: `${path}.${address.error}` };
-  const project = requiredWords(value, "project");
+  const project = boundedWords(value, "project", MESSAGE_TEXT_MAX);
   if (!project.ok) return { ok: false, error: `${path}.${project.error}` };
   return { ok: true, value: { address: address.value, project: project.value } };
 }
@@ -416,7 +436,7 @@ function sentAtOf(value: unknown): Parsed<number> {
  */
 export function parseSandeshMessage(body: Record<string, unknown>): Parsed<SandeshMessageReport> {
   if (body.version !== 1) return { ok: false, error: `version must be 1 (got ${got(body.version)})` };
-  const store = requiredWords(body, "store");
+  const store = boundedWords(body, "store", MESSAGE_TEXT_MAX);
   if (!store.ok) return store;
   const id = positiveWhole(body, "id", true);
   if (!id.ok) return id;
@@ -428,13 +448,35 @@ export function parseSandeshMessage(body: Record<string, unknown>): Parsed<Sande
   if (kind !== undefined && !MESSAGE_KINDS.includes(kind as (typeof MESSAGE_KINDS)[number])) {
     return { ok: false, error: `kind must be one of ${MESSAGE_KINDS.join(", ")} (got ${got(kind)})` };
   }
-  const subject = requiredWords(body, "subject");
+  const subject = boundedWords(body, "subject", MESSAGE_SUBJECT_MAX);
   if (!subject.ok) return subject;
   const from = partyOf(body.from, "from");
   if (!from.ok) return from;
-  const raw = body.recipients;
+  const recipients = recipientsOf(body.recipients);
+  if (!recipients.ok) return recipients;
+  return {
+    ok: true,
+    value: {
+      store: store.value,
+      id: id.value!,
+      ...(inReplyTo.value !== undefined ? { inReplyTo: inReplyTo.value } : {}),
+      sentAt: body.sentAt as string,
+      sentMs: sentMs.value,
+      ...(kind !== undefined ? { kind: kind as SandeshMessageReport["kind"] } : {}),
+      subject: subject.value,
+      from: from.value,
+      recipients: recipients.value,
+    },
+  };
+}
+
+/** `recipients`: a list of one to the most a message names, each a party with a role. */
+function recipientsOf(raw: unknown): Parsed<SandeshRecipient[]> {
   if (!Array.isArray(raw) || raw.length === 0) {
     return { ok: false, error: `recipients must be a list of at least one {address, project, role} (got ${got(raw)})` };
+  }
+  if (raw.length > MESSAGE_RECIPIENTS_MAX) {
+    return { ok: false, error: `recipients holds at most ${MESSAGE_RECIPIENTS_MAX} recipients (got ${raw.length})` };
   }
   const recipients: SandeshRecipient[] = [];
   for (const [index, entry] of raw.entries()) {
@@ -447,20 +489,7 @@ export function parseSandeshMessage(body: Record<string, unknown>): Parsed<Sande
     }
     recipients.push({ ...party.value, role: role as SandeshRecipient["role"] });
   }
-  return {
-    ok: true,
-    value: {
-      store: store.value,
-      id: id.value!,
-      ...(inReplyTo.value !== undefined ? { inReplyTo: inReplyTo.value } : {}),
-      sentAt: body.sentAt as string,
-      sentMs: sentMs.value,
-      ...(kind !== undefined ? { kind: kind as SandeshMessageReport["kind"] } : {}),
-      subject: subject.value,
-      from: from.value,
-      recipients,
-    },
-  };
+  return { ok: true, value: recipients };
 }
 
 /** The Sandesh projects a message names, each once, the sender's first. */

@@ -1038,6 +1038,13 @@ curl -s -X POST -H 'content-type: application/json' \
   "http://<host>:<port>/api/v2/messages"
 ```
 
+**How much a message may hold.** A message is never deleted, so what one keeps
+is bounded. Its `subject` holds at most 1,000 characters, and it names at most
+100 `recipients`. Its `store`, and each `address` and `project` of a party,
+hold at most 500 characters each. A character is a Unicode code point, not a
+byte: `ü` and `😀` count one each. A record beyond any of these is malformed: it is refused 400
+naming the field and its limit, and nothing is kept.
+
 **Which project reads a message.** The board maps a message when it is read,
 through three keys of a project's metadata:
 
