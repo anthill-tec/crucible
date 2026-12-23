@@ -1,6 +1,6 @@
 # Crucible `status` envelope contract
 
-**Version: 3.3.0**
+**Version: 3.4.0**
 
 This is the stable, versioned contract for the `status` (alias `plans`) read verb
 emitted by every `*-crucible.py` client in this directory. It is committed WITH the
@@ -290,6 +290,44 @@ axi:
   session, by its agent id on the board (such as `mainline`): the id a message's
   orchestrator reads as, `WORKFLOW_ORCHESTRATOR`. The board takes any text and
   checks none; an empty or blank one is refused with exit 2.
+- `session-start --plan <name>` sends `plan`, the provider plan the session uses,
+  exactly as given, by the name the plan's `quota` reports give it. Not given, the
+  session's plan is its provider's only plan, or unknown. An empty or blank one is
+  refused with exit 2.
+
+## The quota envelope
+
+`quota --agent <id> --provider <provider> --plan <plan> --window <name>
+--used-percent <n> --resets-at <ms>` reports one window of a provider plan;
+`quota --agent <id> --report <file|->` reports one window or several, as the JSON
+object the session report schema describes under `quota`: `version`, `provider`,
+`plan` and `windows`, each window `{name, usedPercent, resetsAt}`. Either way it
+sends one `POST /api/v2/quota` holding `projectKey`, `agentId`, `provider`, `plan`
+and `windows`, in the order given, and nothing else: no registration, no heartbeat.
+Its envelope adds one field to the top-level ones above:
+
+```
+axi:
+  verb: quota
+  ok: <bool>
+  changed: <bool>
+  help[]
+  context: { projectKey, agentId? }
+  warnings[]
+```
+
+| Field     | Meaning |
+|-----------|---------|
+| `changed` | Whether the report changed the board, as the board says. |
+
+- A report missing `--agent`, or one the schema refuses (a text empty or only
+  blanks, no window, a window without a name or a name given twice, a share used
+  below 0 or not a finite number, a reset that is not a whole number of 0 or more,
+  a field the report does not take, a wrong `version`) sends nothing: `ok:false`,
+  an `error` naming the flag or the field, `help[]` naming `quota --help`, exit 2.
+  A share used above 100 is sent as given.
+- A report the board refuses, or never answers, is `ok:false` with the board's
+  `error` and `help[]`, exit 1.
 
 ## The orchestrator-event envelope
 
@@ -336,6 +374,7 @@ the VERSION above on any change to the envelope shape, the row schema, the termi
 states, or the tolerant-degrade shape. Additive `--fields` columns do not change the
 base contract and do not require a version bump.
 
+- **3.4.0** — additive: `session-start --plan`, and the `quota` envelope.
 - **3.3.0** — additive: `session-start --dispatched-by`, and the `orchestrator-event`
   envelope.
 - **3.2.0** — additive: the session verbs' envelope.

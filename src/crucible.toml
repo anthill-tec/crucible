@@ -187,8 +187,12 @@ max = 10000
 # when it is read, never stored: input × `input`, output × `output` (thinking
 # tokens are part of output), cache-read tokens × `cache_read` and
 # cache-creation tokens × `cache_write`, summed. On a plan the cost is notional,
-# at list price. A model with no entry, a session without tokens, or tokens of
-# a category the entry has no price for, has an unknown cost, never 0.
+# at list price, and reads `notional`; a session that never said how it is
+# billed reads no `notional`, so whether its cost is real is unknown. A cost
+# the harness reports itself is kept beside the derived one. A model with no
+# entry, a session without tokens, or tokens of a category the entry has no
+# price for, has an unknown cost, never 0. A role's cap and a wave's budget
+# are read against these costs and never enforced.
 #
 # Each price is the vendor's published one: standard tier, base (short)
 # context. Batch, fast, flex, priority and regional prices are left out, as a

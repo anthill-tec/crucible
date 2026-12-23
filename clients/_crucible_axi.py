@@ -34,6 +34,7 @@ import http.client
 import importlib.util
 import io
 import json
+import math
 import os
 import re
 import shlex
@@ -6151,6 +6152,26 @@ def cmd_cr_plan(args, project_dir, ops):
     return 0
 
 
+def _wave_budget(raw):
+    """`--budget`'s value: a finite number of US dollars, 0 or more."""
+    try:
+        value = float(str(raw).strip())
+    except ValueError:
+        value = None
+    if value is None or not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(
+            f"--budget takes a finite number of US dollars, 0 or more, not {raw!r}")
+    return int(value) if value.is_integer() else value
+
+
+def _withdrawn_budget(raw):
+    """`--withdraw`'s value on `wave-sequence`: `budget`, and nothing else."""
+    if raw != "budget":
+        raise argparse.ArgumentTypeError(
+            f"--withdraw takes budget alone, not {raw!r}")
+    return raw
+
+
 def cmd_wave_sequence(args, project_dir, ops):
     """§S4 — ONE call carrying the WHOLE ordered list: the array position of
     `--crs` becomes `seq`, because the order IS the payload. Insert and
@@ -6161,13 +6182,31 @@ def cmd_wave_sequence(args, project_dir, ops):
     for one track."""
     agent_id = ops.agent_id(args)
     full = bool(getattr(args, "full", False))
-    body = {"release": args.release, "wave": str(args.wave),
-            "crs": parse_crs(args.crs), "agentId": agent_id}
+    context = ops.context(project_dir, agent_id=agent_id)
+    budget = getattr(args, "budget", None)
+    withdrawn = getattr(args, "withdraw", None) is not None
+    refusal = None
+    if budget is not None and withdrawn:
+        refusal = "--budget is both given and withdrawn: drop one"
+    elif args.crs is None and budget is None and not withdrawn:
+        refusal = ("wave-sequence needs --crs, --budget or --withdraw budget: "
+                   "the wave's order, its budget, or both")
+    if refusal:
+        ops.emit("wave-sequence", False,
+                 {"converged": False, "error": refusal,
+                  "requiredRole": ROADMAP_ROLE, "totalCount": 0,
+                  "help": ["wave-sequence --help"]},
+                 context, [], f"wave-sequence: ok=False error={refusal}")
+        return EXIT_USAGE
+    body = {"release": args.release, "wave": str(args.wave), "agentId": agent_id}
+    if args.crs is not None:
+        body["crs"] = parse_crs(args.crs)
+    if budget is not None or withdrawn:
+        body["budget"] = budget
     if getattr(args, "track", None):
         body["track"] = args.track
     resp = ops.post(queue_sequence_path(ops.project_key(project_dir)), body) or {}
     ok = bool(resp.get("ok", False))
-    context = ops.context(project_dir, agent_id=agent_id)
     if not ok:
         ops.emit("wave-sequence", False,
                  roadmap_failure_fields("wave-sequence", resp, ops, full),
@@ -6520,18 +6559,32 @@ def add_roadmap_verbs(sub, funcs, *, parents=(), add_args=()):
     _common(cp)
     cp.set_defaults(func=funcs["cr-plan"])
 
+    ws_help = ("Author a whole wave's order in ONE call, its budget, or both "
+               "→ POST …/queue/sequence: the position of each cr in --crs "
+               "becomes its seq. ORCHESTRATOR only.")
     ws = sub.add_parser(
-        "wave-sequence", parents=list(parents),
-        help="Author a whole wave's order in ONE call → POST …/queue/sequence "
-             "(§S4): the position of each cr in --crs becomes its seq. "
-             "ORCHESTRATOR only.")
+        "wave-sequence", parents=list(parents), help=ws_help,
+        description=ws_help + " Give --crs, --budget or --withdraw budget, "
+                    "or several. For example: wave-sequence --release 1.1.0 "
+                    "--wave 13 --budget 12.50 --agent <id>; wave-sequence "
+                    "--release 1.1.0 --wave 13 --withdraw budget --agent <id>.")
     ws.add_argument("--release", required=True,
                     help="The release whose wave is being sequenced.")
     ws.add_argument("--wave", required=True,
                     help="The wave whose order this call authors.")
-    ws.add_argument("--crs", required=True,
+    ws.add_argument("--crs",
                     help="The WHOLE ordered list, comma-separated. Insert and "
-                         "reorder are the same call: re-send the list.")
+                         "reorder are the same call: re-send the list. Not "
+                         "given, the order stands.")
+    ws.add_argument("--budget", type=_wave_budget, metavar="DOLLARS",
+                    help="The wave's budget in US dollars, a finite number of "
+                         "0 or more; 0 is a budget. It is shown beside the "
+                         "wave's spend and never enforced; the board journals "
+                         "each change with its author and time. Not given, "
+                         "the budget stands.")
+    ws.add_argument("--withdraw", type=_withdrawn_budget, metavar="budget",
+                    help="Withdraw the wave's budget (the one value it takes "
+                         "is budget): the wave reads no budget again.")
     ws.add_argument("--track",
                     help="The track this wave's crs run in — 2, track-2 or "
                          '"Track 2". The SERVER normalises to track-<n>.')

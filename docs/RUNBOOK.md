@@ -908,8 +908,12 @@ tokens (`--context-tokens`), and any cost the harness reports itself
 (`--cost-usd`). Each figure is a running total so far, not an increment: the
 latest report wins, so a repeated or lost report does no harm. A spend gives
 at least one figure: one that gives none reports nothing, and is refused.
-`session-start` also takes `--billing plan` or `pay-per-token`, and the role's
-cap (`--cap-cost-usd`, `--cap-tokens`).
+`session-start` also takes `--billing plan` or `pay-per-token`, the role's
+cap (`--cap-cost-usd`, `--cap-tokens`), and `--plan <name>`, the provider plan
+the session uses, by the name that plan's `quota` reports give it (see "What
+work costs: prices, budgets and plan quota" below). The plan is sent exactly
+as given; an empty or blank one is refused before anything is sent. Not
+given, the session's plan is its provider's only plan, or unknown.
 
 **Spend after the end.** Spend may still arrive once a session has ended,
 named by `--session <id>` (`--agent` means the agent's open session). It
@@ -936,10 +940,12 @@ project. A start with no `--cycle` leaves in place a cycle the agent already
 registered with.
 
 **The schema.** `crucible-session-report.schema.json` describes each verb's
-report: its fields, their types, the values a field may take, the text a
-field may not leave empty (`minLength`), the text that must hold more than
-blanks (`words`), the fewest fields an object must
-give (`minFields`), and which are required. Its `version` is 1, and a JSON report states the version it was
+report, and the report `quota` sends: its fields, their types, the values a
+field may take, the text a field may not leave empty (`minLength`), the text
+that must hold more than blanks (`words`), the fewest fields an object must
+give (`minFields`), for a list its `items`, the fewest it must hold
+(`minItems`) and the item field no two items may share (`uniqueBy`), and which
+are required. Its `version` is 1, and a JSON report states the version it was
 written to. It ships beside the clients, and an install lays it down at
 `<target-dir>/clients/crucible-session-report.schema.json` and lists it in
 `crucible-clients.json` under `session_report_schema` as `{path, version}`. A
@@ -975,6 +981,168 @@ that arrive while the pages are read are never met again, and none is
 skipped. Those reports are telemetry: past the project's
 `telemetry_retention` the oldest go, while the session keeps its latest
 state and spend totals.
+
+## What work costs: prices, budgets and plan quota
+
+The board shows what work costs, in US dollars, and how much of a provider
+plan it used. It never enforces either: spend over a cap or a budget reads as
+over, and nothing is refused or stopped.
+
+**The price table.** The shipped `crucible.toml` (`src/crucible.toml`, beside
+the shipped limits) holds the price table under
+`[prices.<provider>."<model>"]`: US dollars per million tokens for `input`,
+`output`, `cache_read` and `cache_write`, with the vendor's published `source`,
+the date it was read (`as_of`) and a `note`. Those three are for the reader
+and price nothing. A session's cost is derived from its tokens when it is
+read, and never stored: input × `input`, output × `output`, cache-read tokens
+× `cache_read` and cache-creation tokens × `cache_write`, summed. Thinking
+tokens are part of output and are never added to it. A cost the harness
+reports itself (`--cost-usd`) is kept beside the derived one, as
+`spend.costUsd`.
+
+To override a price, or add a model or a provider, write it in the
+`crucible.toml` beside the board's database (the file its limits and
+`[server]` table live in). A field set there replaces the shipped one, and the
+fields it leaves out keep the shipped values:
+
+```toml
+[prices.anthropic."claude-opus-5-6"]
+output = 18.0
+
+[prices.acme."flat-1"]
+input = 1.0
+output = 2.0
+```
+
+The table is read when a cost is, so an edit prices the next read with
+nothing restarted. A price there that is no number of 0 or more is refused,
+keeps the shipped price, and is named on the boot banner.
+
+- **A cost is unknown, never 0,** when the session names no provider or no
+  model, the table has no entry for that provider and model as written, the
+  entry has no `input` or `output` price, the session reported no input or
+  output tokens, or it reported more than 0 tokens of a category its entry has
+  no price for.
+- **A cost on a plan is notional:** the list price of the tokens, which the
+  plan does not bill. A session started with `--billing plan` reads
+  `notional: true`, one with `--billing pay-per-token` reads
+  `notional: false`, and one that never said how it is billed reads no
+  `notional` at all: whether its cost is real is unknown.
+- **A long prompt is priced at the base price.** Some models cost more per
+  token past a prompt length; a session's totals do not tell how long each
+  prompt was, so the table holds the base price and the entry's `note` says
+  so. Batch, fast, flex, priority and regional prices are left out too.
+
+A session's derived cost reads back on the session as `derivedCost`, with
+its `usd` and, when the billing was said, `notional`:
+
+```bash
+curl -s "http://<host>:<port>/api/v2/projects/<key>/sessions?cr=CR-A"
+# → {"ok":true,"sessions":[{…,"billing":"plan","plan":"max",
+#     "derivedCost":{"usd":0.01092,"notional":true}}],"totalCount":1}
+```
+
+**A role's cap.** The dispatcher reports the role's cap with each session
+(`session-start --cap-cost-usd`). A CR's spend is the sum of its sessions'
+derived costs, read against the sum of their caps.
+
+**A wave's budget.** The orchestrator declares a wave's budget, in US
+dollars, through `wave-sequence`, with or without `--crs`:
+
+```bash
+.venv/bin/python clients/python-crucible.py wave-sequence --release 1.1.0 \
+  --wave 13 --budget 12.50 --agent mainline
+.venv/bin/python clients/python-crucible.py wave-sequence --release 1.1.0 \
+  --wave 13 --crs CR-A --budget 0.05 --agent mainline
+.venv/bin/python clients/python-crucible.py wave-sequence --release 1.1.0 \
+  --wave 13 --withdraw budget --agent mainline
+```
+
+- `--budget` takes a finite number of 0 or more; 0 is a budget, not a
+  withdrawal. `--withdraw budget` withdraws it. A budget both given and
+  withdrawn, a budget below 0 or not a number, and a call with none of
+  `--crs`, `--budget` and `--withdraw budget` are refused before anything is
+  sent, with exit 2.
+- A call without `--budget` or `--withdraw` leaves the budget as it stands,
+  and one without `--crs` leaves the order as it stands.
+- A budget alone takes any wave of a proposed release, whether or not it holds
+  a CR yet; a release with no live proposal is refused (exit 1, with the
+  board's help).
+- The board journals every change with its author and time, and the same
+  budget again changes nothing (`converged: true`).
+
+**Reading spend back.** The queue read gives each entry's `spend` and each
+wave's budget, journal and `spend`:
+
+```bash
+curl -s "http://<host>:<port>/api/v2/projects/<key>/queue"
+# entries[]: {…,"cr":"CR-A","spend":{"usd":0.01092,"capUsd":0.02,
+#             "sessions":1,"unpriced":0,"uncapped":0,"over":false}}
+# waves[]:   {"release":"1.1.0","wave":"13",
+#             "budget":{"usd":0.05,"author":"mainline","at":…},
+#             "budgetJournal":[{"usd":12.5,…},{"usd":0.05,…}],
+#             "spend":{"usd":0.01092,"sessions":1,"unpriced":0,
+#                      "uncapped":0,"over":false}}
+```
+
+A CR's `spend.usd` is the sum of its priced sessions' costs, and `capUsd` the
+sum of their caps; a wave's `spend.usd` is the sum over the CRs it holds now,
+against its `budget.usd`. Each is absent when nothing in it is priced or
+capped, never 0. `sessions` counts the sessions, `unpriced` those whose cost
+is unknown, and `uncapped` those reported without a cap. `over` is true when
+the spend is above the caps or the budget. A withdrawal is a journal row
+`{"withdrawn":true,"author":…,"at":…}`, and the wave then reads no `budget`.
+
+**A plan's quota.** A provider plan's windows (each window's name, the share
+of it used and when it resets) are reported by any project's agent through
+`quota`, as the vendor shows them. Reading them from the vendor is the
+dispatcher's work, not the board's. One window by flags, or one or several
+whole as JSON, from a file or stdin:
+
+```bash
+.venv/bin/python clients/python-crucible.py quota --agent mainline \
+  --provider anthropic --plan max --window week --used-percent 30 \
+  --resets-at 1798761600000
+echo '{"version": 1, "provider": "anthropic", "plan": "max", "windows": [
+  {"name": "session", "usedPercent": 81, "resetsAt": 1798700400000},
+  {"name": "week", "usedPercent": 37.5, "resetsAt": 1798761600000}]}' |
+  .venv/bin/python clients/python-crucible.py quota --agent mainline --report -
+```
+
+`--used-percent` is a number of 0 or more, above 100 when the vendor reports
+it so; `--resets-at` is a whole number of epoch milliseconds. A report
+missing `--agent`, a provider, a plan or a window, a window without a name or
+a name given twice, or a field the report does not take, is refused before
+anything is sent, with exit 2 and an error naming the flag or the field. The
+session report schema describes the JSON report under `quota`. `quota` sends
+one `POST /api/v2/quota` and answers `verb`, `ok` and `changed`; it needs no
+registration and is no heartbeat.
+
+Quota is board-wide: one plan, whichever project's agent reports it. Every
+report is kept. A window past its reset reads unknown until it is reported
+again. Name the plan a session uses with `session-start --plan`, by the same
+name.
+
+**How a project's share is estimated.** The vendor gives one figure for the
+whole login, so a project's share is an estimate, and it reads
+`estimate: true`. What a window grew by between two reports goes to the
+projects whose sessions on that plan spent in between, in proportion to their
+cost through the price table. A session counts for a plan when it is billed
+on a plan and names that plan, or names none while its provider has exactly
+one plan. Three things are *outside tracked projects*: growth while no priced
+session spent, what was used before the window's first report, and the share
+of a deleted project. After a reset a window counts from 0 again. The parts,
+`projects[].usedPercent` and `outside`, add up to the vendor's figure;
+`unpriced` counts the sessions that spent on the plan without a price.
+
+```bash
+curl -s "http://<host>:<port>/api/v2/quota"
+# → {"ok":true,"plans":[{"provider":"anthropic","plan":"max",
+#     "reportedAt":…,"projectKey":"<reporter's project>","windows":[
+#     {"name":"week","usedPercent":37.5,"resetsAt":1798761600000,
+#      "shares":{"estimate":true,"projects":[{"projectKey":"<key>",
+#      "usedPercent":7.5}],"outside":30,"unpriced":0}}, …]}]}
+```
 
 ## Recording an orchestrator's events
 
