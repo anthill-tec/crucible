@@ -9,9 +9,24 @@ export function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 
-/** A value as a refusal quotes it. */
+/** The most characters of a text a refusal quotes; a longer text is quoted cut short. */
+const QUOTED_TEXT_MAX = 60;
+
+/**
+ * A value as a refusal quotes it: an object or a list only by its kind, never
+ * what it holds, and a long text cut short.
+ */
 export function got(value: unknown): string {
-  return value === undefined ? "nothing" : JSON.stringify(value);
+  if (value === undefined) return "nothing";
+  if (Array.isArray(value)) return "a list";
+  if (typeof value === "object" && value !== null) return "an object";
+  if (typeof value === "string") {
+    const characters = [...value];
+    if (characters.length > QUOTED_TEXT_MAX) {
+      return `${JSON.stringify(characters.slice(0, QUOTED_TEXT_MAX).join(""))}… (${characters.length} characters)`;
+    }
+  }
+  return JSON.stringify(value);
 }
 
 /** `{[key]: value}`, or nothing when the value is null: a fact never given reads absent. */

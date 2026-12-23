@@ -40,6 +40,7 @@ import {
 import type { SessionFilter } from "./agent-sessions.ts";
 import { parseOrchestratorEvent, parseSandeshMessage } from "./interactions.ts";
 import type { OrchestratorEventFilter, TimeWindow } from "./interactions.ts";
+import { got } from "./report-fields.ts";
 import {
   compareContainers,
   compareVersionLabels,
@@ -957,7 +958,7 @@ function resolveReportedSession(
   const named = (body as Record<string, unknown>).session;
   if (named !== undefined) {
     if (typeof named !== "string" || named.length === 0) {
-      return { fail: fail(400, `session must be a session id (got ${JSON.stringify(named)})`, { help: sessionHints.noTarget }) };
+      return { fail: fail(400, `session must be a session id (got ${got(named)})`, { help: sessionHints.noTarget }) };
     }
     const holder = store.agentSessionHolder(projectKey, named);
     if (holder === null) {
@@ -966,7 +967,7 @@ function resolveReportedSession(
     const given = body.agentId;
     if (given !== undefined && given !== holder.agentId) {
       return {
-        fail: fail(409, `session ${named} is agent ${holder.agentId}'s, not agent ${JSON.stringify(given)}'s`, {
+        fail: fail(409, `session ${named} is agent ${holder.agentId}'s, not agent ${got(given)}'s`, {
           help: sessionHints.notTheAgentsSession(named, holder.agentId),
         }),
       };
