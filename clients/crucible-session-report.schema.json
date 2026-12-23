@@ -86,7 +86,7 @@
         },
         "dispatchedBy": {
           "type": "string",
-          "description": "Who dispatched the session, in any words. The start is the dispatch, and an end as done is the report back to that actor; not given, it reads unknown.",
+          "description": "Who dispatched the session, by its agent id on the board: the id a message's orchestrator reads as (WORKFLOW_ORCHESTRATOR), such as mainline. The board takes any text and checks none. The start is the dispatch, and an end as done is the report back to that actor; not given, it reads unknown.",
           "minLength": 1,
           "words": true
         },
