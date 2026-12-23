@@ -86,7 +86,8 @@ Model B asks Crucible for four things:
   per-role cap.
   - **Per role:** the cap for one agent's run, held in Model B's project configuration beside the role's model and
     effort. The dispatcher reports it with each session.
-  - **Per wave:** set by the user at the SCRUM that opens the wave, and declared on the board.
+  - **Per wave:** set by the user at the SCRUM that opens the wave, and declared on the board, in dollars (the user,
+    2026-12-23: a plan's window resets while a wave runs, so its share measures no wave).
   - **A CR has no budget of its own:** its spend is shown against the sum of its sessions' role caps.
   - **A budget does not follow the model:** a cost budget stays the same when a role's model changes.
 - **Interaction:** an edge from one actor to another:
@@ -191,11 +192,12 @@ finished per period against past releases, before anything changes (§8).
 
 - **#1880 → #1893 (answered):** pricing, plan cost, currency, quota and budgets, as §3 describes. Crucible's side,
   ruled by the user 2026-12-19:
-  - **The price table is configuration,** like the limits: a shipped default in Crucible's `crucible.toml`, which a
-    project or install can override. A release refreshes the default.
+  - **The price table is configuration,** like the limits: a shipped default in Crucible's `crucible.toml`, which an
+    install can override. A release refreshes the default.
   - **The dispatcher converts** any other currency to dollars before reporting, so the board holds no exchange rate.
   - **The quota view adds up to the vendor's figure:** each tracked project's share, plus the remainder shown as
-    *outside tracked projects*.
+    *outside tracked projects*. The vendor gives one figure for the login, so a share is an estimate, by what each project
+    spent while the figure grew, and is marked as one (the user, 2026-12-23).
 - **#1881 → #1895 (answered):** points stay for sizing and the forecast; ACs sit beside them; the points-against-ACs index; the AC count at spec approval; cost per accepted AC beside first-pass yield. **The forecast backtest** (the user, 2026-12-19): Model B runs it on its own board, which holds its history, and reports the result. Crucible never touches the production board.
 - **#1882 → #1883 → #1884 (answered):** the message fields, and no body. Sandesh reports messages itself (the user,
   2026-12-19).

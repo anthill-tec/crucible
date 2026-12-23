@@ -9,34 +9,49 @@
 
 ## Context
 
-Budgets are in cost and in quota share (the user's ruling). Model B's answers are in #1893, and storyboard F34 is approved.
+The user chooses each role's model and plan by what the work costs, and nothing shows that cost. Model B's answers are in #1893, and storyboard F34 is approved.
 
 ## Scope
 
-- **A price table per provider and model** in configuration: a shipped default in Crucible's `crucible.toml`,
-  which a project or install can override.
-  - Cost is derived from tokens by category.
-  - On a plan, the cost is notional, at list price, and marked notional.
+- **A price table per provider and model** in configuration: a shipped default beside the shipped limits, which the board's own
+  `crucible.toml` can override or add to. Each shipped price is the vendor's published one, with its source and date.
+  - A session's cost is derived when it is read, from its tokens by category: input, output, cache read and cache creation.
+    Thinking tokens are part of output and are never added to it.
+  - On a plan, the cost is notional, at list price, and marked notional. When nobody said how it is billed, that reads unknown.
+  - A model without a price, a session without tokens, or tokens of a category the table has no price for, has an unknown cost, never 0.
+  - A model whose price rises with a long prompt is priced at its base price, and its entry says so: a session's totals don't tell how long
+    each prompt was.
   - A cost the harness reports itself is kept beside the derived one.
   - The currency is US dollars. The dispatcher converts any other currency before reporting.
-- **Budgets.**
-  - Per role: the cap the dispatcher reports with each session.
-  - Per wave: set at the SCRUM and declared with `wave-sequence --budget`, journalled.
-  - A CR's spend is shown against the sum of its sessions' caps.
-  - Budgets are shown, never enforced.
-- **`quota`, a client verb:** a provider plan's windows (share used, reset time), as reported. Quota is board-wide.
-- **The Plans strip (F34)** under the title bar, on every page.
+- **Budgets,** in dollars. They are shown, never enforced.
+  - Per role: the cap the dispatcher reports with each session (CR-CRU-323).
+  - Per wave: `wave-sequence --release <r> --wave <w> --budget <dollars>`, with or without `--crs`, journalled with its author and time. A
+    budget can be changed or withdrawn.
+  - A CR's spend is the sum of its sessions' costs, read against the sum of their caps; a wave's is its CRs', against its budget. Each says how
+    many sessions it couldn't price or found without a cap.
+  - Spend over a cap or a budget reads as over. The card and the lanes draw it (CR-CRU-326, CR-CRU-329).
+- **`quota`, a client verb:** a provider plan's windows (name, share used, reset time), as reported, by a project's agent. Quota is
+  board-wide. Every report is kept. A window past its reset reads unknown until it is reported again.
+  - `session-start --plan <name>` says which plan a session uses. Not given, it is the provider's only plan, or unknown.
+- **Shares by project.** The vendor gives one figure for the whole login, so a project's share is an estimate, and says so. What a window
+  grew by between two reports goes to the projects whose sessions on that plan spent in between, by their cost; growth with none is
+  *outside tracked projects*, as is what was used before the first report. The parts add up to the vendor's figure.
+- **The Plans strip (F34)** under the title bar, on every page; absent until a plan is reported.
   - One chip per plan, with its windows and the time last reported.
-  - A click opens its shares by project, plus *outside tracked projects*, adding up to the vendor's figure.
+  - A click opens its shares by project.
+  - On a narrow screen it scrolls in its own row and never widens the page. Its phone form comes with the bands (F35).
+- **Folded in** (the user, 2026-12-23):
+  - a report that arrives while another process holds the store waits briefly for it, and isn't lost;
+  - the source passes the typecheck of TypeScript 7 as well as the pinned version.
 
 ## Acceptance criteria
 
-- **AC1:** a session's cost is derived from its tokens through the table, marked notional on a plan, and an override changes it;
+- **AC1:** a session's cost is derived from its tokens through the table, marked notional on a plan, unknown without a price, and an override changes it;
 - **AC2:** a wave budget is declared, journalled and read back; a CR's spend reads against its sessions' caps;
-- **AC3:** a quota report shows in the Plans strip on every page, with its time; its shares add up to the vendor's figure;
-- **AC4:** spend over a cap is shown and nothing is refused or stopped;
-- **AC5:** the help, the RUNBOOK and the shipped configuration describe the table, the budgets and `quota`.
+- **AC3:** a quota report shows in the Plans strip on every page, with its time; its shares by project, marked as estimates, add up to the vendor's figure;
+- **AC4:** spend over a cap or a budget reads as over, and nothing is refused or stopped;
+- **AC5:** the help, the RUNBOOK and the shipped configuration describe the table, the budgets and `quota` (reviewed, not tested).
 
 ## Non-goals
 
-- enforcing a budget; reading quota from a vendor (the dispatcher does).
+- enforcing a budget; a budget in quota share; a price per project; prices by context length or time of day; reading quota from a vendor (the dispatcher does); the agent card (CR-CRU-326) and the Timeline (CR-CRU-329).
