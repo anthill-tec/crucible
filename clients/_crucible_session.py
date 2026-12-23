@@ -22,10 +22,11 @@ sends no heartbeat of its own (the board counts the report as one).
 - A report the schema refuses answers the usage envelope (exit 2, `ok:false`,
   `help` naming `<verb> --help`) with an error naming the field; one the board
   refuses answers the board's error and help (exit 1).
-- `session-start --dispatched-by <actor>` names who dispatched the session.
+- `session-start --dispatched-by <id>` names who dispatched the session, by
+  its agent id on the board.
 - `orchestrator-event` sends one POST to the board's event route: its
-  reporter (`--agent`, sent as `reporter`), its type and text, each more than
-  blanks, and the cycle, CR and time given. It takes `--format toon|json`.
+  reporter (`--agent`, its agent id on the board, sent as `reporter`), its
+  type and text, each more than blanks, and the cycle, CR and time given. It takes `--format toon|json`.
   It is refused and answered as the session verbs are.
 
 No client loads this module. The core, `_crucible_axi.py`, loads it by file
@@ -97,8 +98,11 @@ SESSION_FLAGS = {
         ("--cycle", ("cycleId",), "The cycle the session works in."),
         ("--cr", ("cr",), "The CR the session works on, before a plan exists."),
         ("--dispatched-by", ("dispatchedBy",),
-         "Who dispatched the session, in any words. The start is the dispatch, "
-         "and an end as done is the report back to it; not given, it reads unknown."),
+         "Who dispatched the session, by its agent id on the board: the id a "
+         "message's orchestrator reads as (WORKFLOW_ORCHESTRATOR), such as "
+         "mainline. The board takes any text and checks none. The start is the "
+         "dispatch, and an end as done is the report back to it; not given, it "
+         "reads unknown."),
     ) + _SPEND_FLAGS,
     "session-state": (
         ("--state", ("state",), "working, blocked or done (required)."),
@@ -127,7 +131,7 @@ SESSION_HELP = {
 #: One short example per verb, by flags.
 _EXAMPLES = {
     "session-start": ("--agent <id> --role VERIFY --harness pi --model <model> --cycle <id> "
-                      "--dispatched-by 'Mainline - Crucible'"),
+                      "--dispatched-by mainline"),
     "session-state": "--agent <id> --state blocked --message 'waiting on a ruling'",
     "session-spend": "--session <id> --input-tokens 1200 --output-tokens 340 --cost-usd 0.42",
     "session-end": "--agent <id> --end-state done --verdict PASS --acs-met 5",
@@ -144,10 +148,12 @@ EVENT_HELP = "Record an orchestrator's event: a type in its own words, a text, "
 _EVENT_DESCRIPTION = (
     f"{EVENT_HELP}\n\n"
     "The event is a record: the type is the reporter's own word, and the board "
-    "gives it no meaning. --agent, --type and --text are required and must hold "
+    "gives it no meaning. --agent names the reporter by its agent id on the "
+    "board, the id a message's orchestrator reads as (WORKFLOW_ORCHESTRATOR). "
+    "--agent, --type and --text are required and must hold "
     "more than blanks; --cycle and --at are whole numbers. One POST to "
     f"{EVENT_ROUTE}, and nothing else: no registration, no heartbeat.\n\n"
-    f"example: {EVENT_VERB} --agent 'Mainline - Crucible' --type ruling-asked "
+    f"example: {EVENT_VERB} --agent mainline --type ruling-asked "
     "--text 'asked the user about the gate' --cycle 1290")
 
 #: The event's text flags, each with its body key and its `args` name.
@@ -219,9 +225,12 @@ def _add_event_verb(sub, func, add_project_dir_arg):
         EVENT_VERB, help=EVENT_HELP, description=_EVENT_DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--agent", dest="event_reporter", required=True,
-                        metavar="REPORTER",
-                        help="Who reports the event, in any words (required; sent "
-                             "as reporter).")
+                        metavar="ID",
+                        help="Who reports the event, by its agent id on the board: "
+                             "the id a message's orchestrator reads as "
+                             "(WORKFLOW_ORCHESTRATOR), such as mainline. The board "
+                             "takes any text and checks none (required; sent as "
+                             "reporter).")
     parser.add_argument("--type", dest="event_type", required=True, metavar="TYPE",
                         help="The event's type, in the reporter's own words "
                              "(required). The board gives it no meaning.")

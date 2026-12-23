@@ -494,7 +494,7 @@ export const orchestratorEventHints = {
   /** An event with a missing or ill-typed field, or a cycle the project does not hold. */
   fields: [
     "POST /api/v2/orchestrator-events {projectKey, type, reporter, text, cycleId?, cr?, at?}",
-    "type, reporter and text are texts of more than blanks, the type in the reporter's own words; cycleId is a cycle of this project's plans, in any state; at is epoch milliseconds",
+    "type, reporter and text are texts of more than blanks, the type in the reporter's own words; reporter is the reporter's agent id on the board, such as mainline, the id a message's orchestrator reads as (WORKFLOW_ORCHESTRATOR); cycleId is a cycle of this project's plans, in any state; at is epoch milliseconds",
   ],
   /** A page of events read from a cursor no page answered. */
   page: [
@@ -532,7 +532,7 @@ export const sessionHints = {
   /** A start with a missing or ill-typed field. */
   startFields: [
     "POST /api/v2/sessions/start {projectKey, agentId, role, actor?, harness?, provider?, model?, effort?, billing?, cap?:{costUsd?, tokens?}, startedAt?, cycleId?, cr?, spend?, dispatchedBy?}",
-    "role is one of RED | GREEN | FIX | VERIFY | ORCHESTRATOR | report; actor is agent | orchestrator; billing is plan | pay-per-token; startedAt is epoch milliseconds; dispatchedBy names who dispatched the session",
+    "role is one of RED | GREEN | FIX | VERIFY | ORCHESTRATOR | report; actor is agent | orchestrator; billing is plan | pay-per-token; startedAt is epoch milliseconds; dispatchedBy names who dispatched the session by its agent id on the board, such as mainline, the id a message's orchestrator reads as (WORKFLOW_ORCHESTRATOR)",
   ],
   /** A spend report with a missing or ill-typed figure. */
   spendFields: [

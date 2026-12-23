@@ -286,14 +286,18 @@ axi:
   `<verb> --help`, exit 2.
 - A report the board refuses, or never answers, is `ok:false` with the board's `error`
   and `help[]`, exit 1.
-- `session-start --dispatched-by <actor>` sends `dispatchedBy`, who dispatched the
-  session, in any words; an empty or blank one is refused with exit 2.
+- `session-start --dispatched-by <id>` sends `dispatchedBy`, who dispatched the
+  session, by its agent id on the board (such as `mainline`): the id a message's
+  orchestrator reads as, `WORKFLOW_ORCHESTRATOR`. The board takes any text and
+  checks none; an empty or blank one is refused with exit 2.
 
 ## The orchestrator-event envelope
 
-`orchestrator-event --agent <reporter> --type <type> --text <text> [--cycle <id>]
+`orchestrator-event --agent <id> --type <type> --text <text> [--cycle <id>]
 [--cr <cr>] [--at <ms>]` records one orchestrator's event, as one
-`POST /api/v2/orchestrator-events`. Its envelope adds two fields to the top-level
+`POST /api/v2/orchestrator-events`. `--agent` is the reporter's agent id on the
+board (such as `mainline`), the same id `--dispatched-by` names, sent as
+`reporter`; the board takes any text and checks none. Its envelope adds two fields to the top-level
 ones above, as TOON or, with `--format json`, as one JSON object:
 
 ```

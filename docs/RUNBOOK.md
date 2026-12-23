@@ -841,13 +841,22 @@ its end included, as the agent's heartbeat.
   open ends the earlier one: as `abandoned` at its last sign of life when it
   already reads abandoned, else as `unknown` at the new start. Neither end is
   ever earlier than that session's own start.
-- `session-start --dispatched-by <actor>` names who dispatched the session, in
-  any words, such as `--dispatched-by 'Mainline - Crucible'`. The start is the
-  dispatch, from that actor to the agent, and an end as `done` is the agent's
+- `session-start --dispatched-by <id>` names who dispatched the session, by
+  its agent id on the board, such as `--dispatched-by mainline`. The start is
+  the dispatch, from that actor to the agent, and an end as `done` is the agent's
   report back to it, so neither is reported a second time. A session started
   without it reads no `dispatchedBy`: who dispatched it is unknown. An empty or
   blank dispatcher is refused before anything is sent. The later three verbs
   take no dispatcher.
+
+**Who is named, and why by agent id.** A dispatcher, an event's reporter and
+a message's orchestrator are one actor, named the same way: by the agent id
+the orchestrator has on the board. That is the id a message's orchestrator
+reads as, the project's `WORKFLOW_ORCHESTRATOR` (see "Recording Sandesh's
+messages" below), so a dispatch, an event and a message meet on one actor. A
+Sandesh address, such as `Mainline - Crucible`, names a party only in a
+message's record and in the project's `SANDESH_ADDRESS`. The board takes any
+text as a dispatcher or a reporter, and resolves or checks none.
 - `session-state` reports the state the session works in: `working`, `blocked`
   or `done`, with an optional `--message`. Done is a state, not an end.
 - `session-spend` reports the spend so far.
@@ -976,8 +985,8 @@ and refuses no type for its name. The event's cycle may have finished.
 
 Every client records one with `orchestrator-event`, which sends one
 `POST /api/v2/orchestrator-events` and nothing else: no registration first, no
-heartbeat and no test tool. `--agent` names the reporter in any words, and is
-sent as `reporter`. `--agent`, `--type` and `--text` are required and must hold
+heartbeat and no test tool. `--agent` names the reporter by its agent id on
+the board, the same id a dispatcher is named by, and is sent as `reporter`. `--agent`, `--type` and `--text` are required and must hold
 more than blanks; no environment variable stands in for `--agent`. `--cycle`
 and `--at` (epoch milliseconds, the board's clock when not given) are whole
 numbers. An event on a cycle counts against that cycle's CR, and a `--cr` given
@@ -985,7 +994,7 @@ with a `--cycle` must be the cycle's CR. One on a cycle:
 
 ```bash
 .venv/bin/python clients/python-crucible.py orchestrator-event \
-  --agent 'Mainline - Crucible' --type ruling-asked \
+  --agent mainline --type ruling-asked \
   --text 'asked the user whether the gate may skip lint' --cycle 12
 ```
 
@@ -993,7 +1002,7 @@ and one on neither a cycle nor a CR:
 
 ```bash
 .venv/bin/python clients/python-crucible.py orchestrator-event \
-  --agent 'Mainline - Crucible' --type routing-changed \
+  --agent mainline --type routing-changed \
   --text 'moved the work to Track 2'
 ```
 
