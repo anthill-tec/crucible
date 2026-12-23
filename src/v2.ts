@@ -26,6 +26,7 @@ import {
   projectMetadataHints,
   roadmapHints,
   orchestratorEventHints,
+  messageHints,
   sessionHints,
   waveHints,
 } from "./hints.ts";
@@ -37,8 +38,8 @@ import {
   SESSION_TELEMETRY_READ,
 } from "./agent-sessions.ts";
 import type { SessionFilter } from "./agent-sessions.ts";
-import { parseOrchestratorEvent } from "./interactions.ts";
-import type { OrchestratorEventFilter } from "./interactions.ts";
+import { parseOrchestratorEvent, parseSandeshMessage } from "./interactions.ts";
+import type { OrchestratorEventFilter, TimeWindow } from "./interactions.ts";
 import {
   compareContainers,
   compareVersionLabels,
@@ -1186,14 +1187,59 @@ function handleOrchestratorEventsRead(store: Store, key: string, req: Request, u
   if (cycleId.value !== undefined) filter.cycleId = cycleId.value;
   const cr = url.searchParams.get("cr");
   if (cr !== null && cr.length > 0) filter.cr = cr;
-  for (const bound of ["since", "until"] as const) {
-    const instant = integerParam(url, bound, "instant in epoch milliseconds");
-    if ("fail" in instant) return instant.fail;
-    if (instant.value !== undefined) filter[bound] = instant.value;
-  }
+  const window = windowAsked(url);
+  if ("fail" in window) return window.fail;
+  Object.assign(filter, window.window);
   const asked = pageAsked(url, orchestratorEventHints.page);
   if ("fail" in asked) return asked.fail;
   return reply(req, url, { ok: true, ...store.orchestratorEvents(key, filter, asked.page) });
+}
+
+/** The window a read asks for: `since` inclusive and `until` exclusive, each epoch milliseconds. */
+function windowAsked(url: URL): { window: TimeWindow } | { fail: Response } {
+  const window: TimeWindow = {};
+  for (const bound of ["since", "until"] as const) {
+    const instant = integerParam(url, bound, "instant in epoch milliseconds");
+    if ("fail" in instant) return instant;
+    if (instant.value !== undefined) window[bound] = instant.value;
+  }
+  return { window };
+}
+
+// ── Sandesh's messages ─────────────────────────────────────────────────────────
+//
+// A record Sandesh reports of each message it carries: board-level, needing
+// no project key and no registered caller. Filed, then answered.
+
+/**
+ * POST /api/v2/messages: a message, 201 when filed, 200 `changed: false` for
+ * a repeat of its `(store, id)`, the first standing whole. Every field the
+ * contract names is checked before anything is stored.
+ */
+async function handleSandeshMessagePost(store: Store, req: Request): Promise<Response> {
+  const body = await readBody(req);
+  if (body === null || Array.isArray(body)) {
+    return fail(400, "malformed JSON body: a message is one JSON object", { help: messageHints.fields });
+  }
+  const parsed = parseSandeshMessage(body as Record<string, unknown>);
+  if (!parsed.ok) return fail(400, parsed.error, { help: messageHints.fields });
+  const changed = store.recordSandeshMessage(parsed.value);
+  return json({ ok: true, changed, help: messageHints.afterRecord }, changed ? 201 : 200);
+}
+
+/**
+ * GET /api/v2/projects/<key>/messages?since=&until=&before=&limit=: one page
+ * of the messages the project's `SANDESH_PROJECT` names, newest first;
+ * `totalCount` counts every one the window matches. An archived project still answers.
+ */
+function handleSandeshMessagesRead(store: Store, key: string, req: Request, url: URL): Response {
+  const missing = requireHeldProject(store, key);
+  if (missing !== null) return missing;
+  const window = windowAsked(url);
+  if ("fail" in window) return window.fail;
+  const asked = pageAsked(url, messageHints.page);
+  if ("fail" in asked) return asked.fail;
+  return reply(req, url, { ok: true, ...store.sandeshMessages(key, window.window, asked.page) });
 }
 
 async function handleAgentUnregister(store: Store, req: Request): Promise<Response> {
@@ -7262,6 +7308,10 @@ export function handleV2(
     if (req.method === "GET" && segments.length === 2 && segments[1] === "orchestrator-events") {
       return handleOrchestratorEventsRead(store, segments[0]!, req, url);
     }
+    // The Sandesh messages the project's metadata names.
+    if (req.method === "GET" && segments.length === 2 && segments[1] === "messages") {
+      return handleSandeshMessagesRead(store, segments[0]!, req, url);
+    }
   }
   // An agent's session: its start, spend and end, reported by its dispatcher.
   if (req.method === "POST" && pathname === "/api/v2/sessions/start") {
@@ -7279,6 +7329,10 @@ export function handleV2(
   // An orchestrator's event, reported by the orchestrator itself.
   if (req.method === "POST" && pathname === "/api/v2/orchestrator-events") {
     return handleOrchestratorEventPost(store, req);
+  }
+  // A message Sandesh carries, reported by Sandesh itself.
+  if (req.method === "POST" && pathname === "/api/v2/messages") {
+    return handleSandeshMessagePost(store, req);
   }
   // CR-CRU-044 §S1(a) — the two routes SPLIT on one flag: register must
   // declare a role, heartbeat must not be forced to re-declare it.

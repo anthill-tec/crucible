@@ -11,8 +11,24 @@
 // - Each read is served by an index: the project's events in time order, and
 //   by cycle or by CR in time order. A page's cursor is an event's id, and the
 //   page holds the events ordered after it by (at, id), newest first.
+// - `sandesh_messages`: one row per message Sandesh carries, board-level, kept
+//   once as sent and keyed by its `(store, id)`; it holds the fields the
+//   contract names and no other. `sandesh_message_projects` indexes it by
+//   each Sandesh project it names, in time order: a project's messages are
+//   read through it, however many other projects have. Which board project a
+//   Sandesh project is, is worked out from the metadata when read, and never
+//   stored. A record: neither retention nor any project's deletion reaches
+//   these tables.
 import type { Database } from "bun:sqlite";
-import { optionalInstant, optionalInteger, optionalText, present, requiredWords, unknownField } from "./report-fields.ts";
+import {
+  got,
+  optionalInstant,
+  optionalInteger,
+  optionalText,
+  present,
+  requiredWords,
+  unknownField,
+} from "./report-fields.ts";
 import type { Parsed } from "./report-fields.ts";
 
 /** The fields an orchestrator's event has. */
@@ -39,12 +55,16 @@ export interface OrchestratorEvent {
   cr?: string;
 }
 
-/** The filters the events read combines: `since` inclusive, `until` exclusive. */
-export interface OrchestratorEventFilter {
-  cycleId?: number;
-  cr?: string;
+/** A read's window in time, epoch milliseconds: `since` inclusive, `until` exclusive. */
+export interface TimeWindow {
   since?: number;
   until?: number;
+}
+
+/** The filters the events read combines: `since` inclusive, `until` exclusive. */
+export interface OrchestratorEventFilter extends TimeWindow {
+  cycleId?: number;
+  cr?: string;
 }
 
 /** One page of a project's orchestrator events, and how many the filters match in all. */
@@ -183,6 +203,28 @@ const EVENT_READS = {
 /** The bound past every instant and every id: what an open time or a first page binds. */
 const UNBOUNDED = Number.MAX_SAFE_INTEGER;
 
+/** The window's bounds as a statement binds them, an open side bound past every instant. */
+function windowBounds(window: TimeWindow): [number, number] {
+  return [window.since ?? -UNBOUNDED, window.until ?? UNBOUNDED];
+}
+
+/**
+ * A page cut from `rows`, read one past `limit`: the row past it says an older
+ * page follows, and `next` is the cursor of the last row kept.
+ */
+function pageCut<R, T>(
+  rows: R[],
+  limit: number,
+  read: (row: R) => T,
+  cursor: (row: R) => number,
+): { items: T[]; next?: string } {
+  const kept = rows.slice(0, limit);
+  return {
+    items: kept.map(read),
+    ...(rows.length > limit ? { next: String(cursor(kept[kept.length - 1]!)) } : {}),
+  };
+}
+
 /**
  * The project's events under `filter`, ordered after the cursor `before` (the
  * newest when it is null), at most `limit`, newest first by time, a tie the
@@ -205,7 +247,7 @@ export function orchestratorEventsPage(
   const keys: Array<string | number> = [projectKey];
   if (filter.cycleId !== undefined) keys.push(filter.cycleId);
   if (filter.cr !== undefined) keys.push(filter.cr);
-  const window = [filter.since ?? 0, filter.until ?? UNBOUNDED];
+  const window = windowBounds(filter);
   const totalCount = db
     .query<{ n: number }, Array<string | number>>(EVENT_READS[way].count)
     .get(...keys, ...window)!.n;
@@ -224,12 +266,368 @@ export function orchestratorEventsPage(
       : db
           .query<EventRow, Array<string | number>>(EVENT_READS[way].page)
           .all(...keys, ...window, cursor.at, cursor.id, page.limit + 1);
-  const kept = rows.slice(0, page.limit);
+  const { items, next } = pageCut(rows, page.limit, eventOf, (row) => row.id);
+  return { events: items, totalCount, ...(next !== undefined ? { next } : {}) };
+}
+
+// ── Sandesh's messages ──────────────────────────────────────────────────────
+
+/** The kinds a message may be of. */
+const MESSAGE_KINDS = ["request", "directive", "fyi", "reply"] as const;
+
+/** The roles a recipient may have. */
+const RECIPIENT_ROLES = ["to", "cc"] as const;
+
+/** A time as Sandesh writes it: UTC, to the second. */
+const SENT_AT_SHAPE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+/** A party of a message as sent: an address and the Sandesh project it is of. */
+export interface SandeshParty {
+  address: string;
+  project: string;
+}
+
+/** A recipient as sent. */
+export interface SandeshRecipient extends SandeshParty {
+  role: (typeof RECIPIENT_ROLES)[number];
+}
+
+/** A message Sandesh reported, validated; only the fields its contract names. */
+export interface SandeshMessageReport {
+  store: string;
+  id: number;
+  inReplyTo?: number;
+  /** As sent. */
+  sentAt: string;
+  /** `sentAt` in epoch milliseconds: what the reads filter and order by. */
+  sentMs: number;
+  kind?: (typeof MESSAGE_KINDS)[number];
+  subject: string;
+  from: SandeshParty;
+  recipients: SandeshRecipient[];
+}
+
+/** A party as a project reads it: mapped through the board's metadata when read. */
+export interface MessageParty {
+  address: string;
+  project: string;
+  role?: string;
+  external: boolean;
+  projectKey?: string;
+  orchestrator?: string;
+}
+
+/** A message as a project reads it; a fact never given is absent. */
+export interface SandeshMessage {
+  store: string;
+  id: number;
+  inReplyTo?: number;
+  sentAt: string;
+  kind?: string;
+  subject: string;
+  from: MessageParty;
+  recipients: MessageParty[];
+}
+
+/** One page of a project's messages, and how many the window matches in all. */
+export interface SandeshMessagesPage {
+  messages: SandeshMessage[];
+  totalCount: number;
+  /** The cursor the next, older page is read from; absent on the last page. */
+  next?: string;
+}
+
+interface MessageRow {
+  seq: number;
+  store: string;
+  id: number;
+  in_reply_to: number | null;
+  sent_at: string;
+  kind: string | null;
+  subject: string;
+  from_address: string;
+  from_project: string;
+  recipients: string;
+}
+
+/** Create the messages table and its index by project (the migration step and the base pass alike). */
+export function createSandeshMessagesTables(db: Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sandesh_messages (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      store TEXT NOT NULL,
+      id INTEGER NOT NULL,
+      in_reply_to INTEGER,
+      sent_at TEXT NOT NULL,
+      sent_ms INTEGER NOT NULL,
+      kind TEXT,
+      subject TEXT NOT NULL,
+      from_address TEXT NOT NULL,
+      from_project TEXT NOT NULL,
+      recipients TEXT NOT NULL,
+      UNIQUE (store, id)
+    );
+
+    CREATE TABLE IF NOT EXISTS sandesh_message_projects (
+      project TEXT NOT NULL,
+      sent_ms INTEGER NOT NULL,
+      seq INTEGER NOT NULL,
+      PRIMARY KEY (project, sent_ms, seq)
+    ) WITHOUT ROWID;
+  `);
+}
+
+/** A field holding a whole number above 0, or absent when `required` is false. */
+function positiveWhole(body: Record<string, unknown>, field: string, required: boolean): Parsed<number | undefined> {
+  const value = body[field];
+  if (value === undefined && !required) return { ok: true, value: undefined };
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
+    return { ok: false, error: `${field} must be a whole number above 0 (got ${got(value)})` };
+  }
+  return { ok: true, value };
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A party at `path` (`from`, `recipients[1]`): an object with an address and a project. */
+function partyOf(value: unknown, path: string): Parsed<SandeshParty> {
+  if (!isObject(value)) return { ok: false, error: `${path} must be an object {address, project} (got ${got(value)})` };
+  const address = requiredWords(value, "address");
+  if (!address.ok) return { ok: false, error: `${path}.${address.error}` };
+  const project = requiredWords(value, "project");
+  if (!project.ok) return { ok: false, error: `${path}.${project.error}` };
+  return { ok: true, value: { address: address.value, project: project.value } };
+}
+
+/** `sentAt`: a real UTC instant written to the second; answers it in epoch milliseconds. */
+function sentAtOf(value: unknown): Parsed<number> {
+  const ms = typeof value === "string" && SENT_AT_SHAPE.test(value) ? Date.parse(value) : Number.NaN;
+  if (Number.isNaN(ms) || new Date(ms).toISOString() !== (value as string).replace(/Z$/, ".000Z")) {
+    return { ok: false, error: `sentAt must be a UTC time to the second, as 2026-12-19T03:22:56Z (got ${got(value)})` };
+  }
+  return { ok: true, value: ms };
+}
+
+/**
+ * A Sandesh message, every field the contract names checked before anything
+ * is stored. A field it doesn't name is passed over: kept nowhere.
+ */
+export function parseSandeshMessage(body: Record<string, unknown>): Parsed<SandeshMessageReport> {
+  if (body.version !== 1) return { ok: false, error: `version must be 1 (got ${got(body.version)})` };
+  const store = requiredWords(body, "store");
+  if (!store.ok) return store;
+  const id = positiveWhole(body, "id", true);
+  if (!id.ok) return id;
+  const inReplyTo = positiveWhole(body, "inReplyTo", false);
+  if (!inReplyTo.ok) return inReplyTo;
+  const sentMs = sentAtOf(body.sentAt);
+  if (!sentMs.ok) return sentMs;
+  const kind = body.kind;
+  if (kind !== undefined && !MESSAGE_KINDS.includes(kind as (typeof MESSAGE_KINDS)[number])) {
+    return { ok: false, error: `kind must be one of ${MESSAGE_KINDS.join(", ")} (got ${got(kind)})` };
+  }
+  const subject = requiredWords(body, "subject");
+  if (!subject.ok) return subject;
+  const from = partyOf(body.from, "from");
+  if (!from.ok) return from;
+  const raw = body.recipients;
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return { ok: false, error: `recipients must be a list of at least one {address, project, role} (got ${got(raw)})` };
+  }
+  const recipients: SandeshRecipient[] = [];
+  for (const [index, entry] of raw.entries()) {
+    const path = `recipients[${index}]`;
+    const party = partyOf(entry, path);
+    if (!party.ok) return party;
+    const role = (entry as Record<string, unknown>).role;
+    if (!RECIPIENT_ROLES.includes(role as SandeshRecipient["role"])) {
+      return { ok: false, error: `${path}.role must be one of ${RECIPIENT_ROLES.join(", ")} (got ${got(role)})` };
+    }
+    recipients.push({ ...party.value, role: role as SandeshRecipient["role"] });
+  }
   return {
-    events: kept.map(eventOf),
-    totalCount,
-    ...(rows.length > page.limit ? { next: String(kept[kept.length - 1]!.id) } : {}),
+    ok: true,
+    value: {
+      store: store.value,
+      id: id.value!,
+      ...(inReplyTo.value !== undefined ? { inReplyTo: inReplyTo.value } : {}),
+      sentAt: body.sentAt as string,
+      sentMs: sentMs.value,
+      ...(kind !== undefined ? { kind: kind as SandeshMessageReport["kind"] } : {}),
+      subject: subject.value,
+      from: from.value,
+      recipients,
+    },
   };
+}
+
+/** The Sandesh projects a message names, each once, the sender's first. */
+export function projectsNamed(message: { from: SandeshParty; recipients: SandeshParty[] }): string[] {
+  return [...new Set([message.from.project, ...message.recipients.map((party) => party.project)])];
+}
+
+/**
+ * File a message, and index it by each Sandesh project it names. A repeat of
+ * its `(store, id)` adds nothing, the first standing whole: answers whether it
+ * was filed. The caller holds the transaction.
+ */
+export function insertSandeshMessage(db: Database, message: SandeshMessageReport): boolean {
+  const filed = db
+    .query<
+      { seq: number },
+      [string, number, number | null, string, number, string | null, string, string, string, string]
+    >(
+      `INSERT INTO sandesh_messages
+         (store, id, in_reply_to, sent_at, sent_ms, kind, subject, from_address, from_project, recipients)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (store, id) DO NOTHING RETURNING seq`,
+    )
+    .get(
+      message.store,
+      message.id,
+      message.inReplyTo ?? null,
+      message.sentAt,
+      message.sentMs,
+      message.kind ?? null,
+      message.subject,
+      message.from.address,
+      message.from.project,
+      JSON.stringify(message.recipients.map(({ address, project, role }) => ({ address, project, role }))),
+    );
+  if (filed === null) return false;
+  const index = db.query(`INSERT INTO sandesh_message_projects (project, sent_ms, seq) VALUES (?, ?, ?)`);
+  for (const project of projectsNamed(message)) index.run(project, message.sentMs, filed.seq);
+  return true;
+}
+
+/** A board project a Sandesh project maps to, by its metadata. */
+interface MappedProject {
+  key: string;
+  address: string | null;
+  orchestrator: string | null;
+}
+
+/**
+ * The board projects each of `names` maps to, by `SANDESH_PROJECT` as written,
+ * in the order they were added: one read of the metadata for them all.
+ */
+export function sandeshMapping(db: Database, names: string[]): Map<string, MappedProject[]> {
+  const mapping = new Map<string, MappedProject[]>();
+  if (names.length === 0) return mapping;
+  const rows = db
+    .query<{ project: string; key: string; address: string | null; orchestrator: string | null }, [string]>(
+      `SELECT sp.meta_value AS project, sp.project_key AS key, ad.meta_value AS address, wo.meta_value AS orchestrator
+         FROM project_metadata sp
+         JOIN projects p ON p.key = sp.project_key
+         LEFT JOIN project_metadata ad ON ad.project_key = sp.project_key AND ad.meta_key = 'SANDESH_ADDRESS'
+         LEFT JOIN project_metadata wo ON wo.project_key = sp.project_key AND wo.meta_key = 'WORKFLOW_ORCHESTRATOR'
+        WHERE sp.meta_key = 'SANDESH_PROJECT' AND sp.meta_value IN (SELECT value FROM json_each(?))
+        ORDER BY p.created_at, p.rowid`,
+    )
+    .all(JSON.stringify(names));
+  for (const row of rows) {
+    const mapped = mapping.get(row.project) ?? [];
+    mapped.push({ key: row.key, address: row.address, orchestrator: row.orchestrator });
+    mapping.set(row.project, mapped);
+  }
+  return mapping;
+}
+
+/**
+ * A party as `readerKey` reads it. Of a Sandesh project two board projects
+ * name, it is the reader's own when the reader is one of them, else the one
+ * added first; its orchestrator shows at that project's own address.
+ */
+function partyRead(
+  party: SandeshParty & { role?: string },
+  mapping: Map<string, MappedProject[]>,
+  readerKey: string,
+): MessageParty {
+  const base = { address: party.address, project: party.project, ...(party.role !== undefined ? { role: party.role } : {}) };
+  const candidates = mapping.get(party.project);
+  if (candidates === undefined) return { ...base, external: true };
+  const mapped = candidates.find((candidate) => candidate.key === readerKey) ?? candidates[0]!;
+  return {
+    ...base,
+    external: false,
+    projectKey: mapped.key,
+    ...(mapped.address === party.address ? present("orchestrator", mapped.orchestrator) : {}),
+  };
+}
+
+/**
+ * The messages naming the reader's `SANDESH_PROJECT`, in `window` (against
+ * when each was sent), ordered after the cursor `before` (the newest when it
+ * is null), at most `limit`, newest first, a tie the later recorded first.
+ * A reader with no `SANDESH_PROJECT` reads none; so does a cursor no page
+ * of its answered. Each party is mapped by one read of the metadata.
+ */
+export function sandeshMessagesPage(
+  db: Database,
+  readerKey: string,
+  window: TimeWindow,
+  page: { before: number | null; limit: number },
+): SandeshMessagesPage {
+  const own = db
+    .query<{ meta_value: string }, [string]>(
+      `SELECT meta_value FROM project_metadata WHERE project_key = ? AND meta_key = 'SANDESH_PROJECT'`,
+    )
+    .get(readerKey);
+  if (own === null) return { messages: [], totalCount: 0 };
+  const bounds = windowBounds(window);
+  const totalCount = db
+    .query<{ n: number }, [string, number, number]>(
+      `SELECT COUNT(*) AS n FROM sandesh_message_projects WHERE project = ? AND sent_ms >= ? AND sent_ms < ?`,
+    )
+    .get(own.meta_value, ...bounds)!.n;
+  const cursor =
+    page.before === null
+      ? { sent_ms: UNBOUNDED, seq: UNBOUNDED }
+      : db
+          .query<{ sent_ms: number; seq: number }, [string, number, number]>(
+            `SELECT sent_ms, seq FROM sandesh_message_projects
+              WHERE project = ? AND sent_ms = (SELECT sent_ms FROM sandesh_messages WHERE seq = ?) AND seq = ?`,
+          )
+          .get(own.meta_value, page.before, page.before);
+  // One row past the page says whether an older page follows.
+  const rows =
+    cursor === null
+      ? []
+      : db
+          .query<MessageRow, [string, number, number, number, number, number]>(
+            `SELECT m.seq, m.store, m.id, m.in_reply_to, m.sent_at, m.kind, m.subject,
+                    m.from_address, m.from_project, m.recipients
+               FROM sandesh_message_projects p JOIN sandesh_messages m ON m.seq = p.seq
+              WHERE p.project = ? AND p.sent_ms >= ? AND p.sent_ms < ? AND (p.sent_ms, p.seq) < (?, ?)
+              ORDER BY p.sent_ms DESC, p.seq DESC LIMIT ?`,
+          )
+          .all(own.meta_value, ...bounds, cursor.sent_ms, cursor.seq, page.limit + 1);
+  const kept = rows.slice(0, page.limit);
+  const sent = kept.map((row) => ({
+    row,
+    from: { address: row.from_address, project: row.from_project },
+    recipients: JSON.parse(row.recipients) as SandeshRecipient[],
+  }));
+  const mapping = sandeshMapping(db, [...new Set(sent.flatMap((message) => projectsNamed(message)))]);
+  const read = new Map(
+    sent.map(({ row, from, recipients }) => [
+      row.seq,
+      {
+        store: row.store,
+        id: row.id,
+        ...present("inReplyTo", row.in_reply_to),
+        sentAt: row.sent_at,
+        ...present("kind", row.kind),
+        subject: row.subject,
+        from: partyRead(from, mapping, readerKey),
+        recipients: recipients.map((party) => partyRead(party, mapping, readerKey)),
+      },
+    ]),
+  );
+  const { items, next } = pageCut(rows, page.limit, (row) => read.get(row.seq)!, (row) => row.seq);
+  return { messages: items, totalCount, ...(next !== undefined ? { next } : {}) };
 }
 
 /** Remove every interaction of the project: its deletion, and nothing else, does. */

@@ -505,6 +505,24 @@ export const orchestratorEventHints = {
   afterRecord: ["GET /api/v2/projects/<key>/orchestrator-events — the project's events, newest first"],
 };
 
+/** A message Sandesh carries: its post, and a project's read. */
+export const messageHints = {
+  /** A record that is not a JSON object, or a field missing, ill-typed or out of range. */
+  fields: [
+    "POST /api/v2/messages {version: 1, store, id, inReplyTo?, sentAt, kind?, subject, from: {address, project}, recipients: [{address, project, role}, …]}",
+    "id and inReplyTo are whole numbers above 0; sentAt is UTC to the second (2026-12-19T03:22:56Z); kind is request | directive | fyi | reply; role is to | cc; recipients holds at least one",
+  ],
+  /** A page of messages read from a malformed cursor. */
+  page: [
+    "GET /api/v2/projects/<key>/messages?since=&until=&limit=<n> — the newest page, and next, the cursor of the older ones",
+    "GET /api/v2/projects/<key>/messages?before=<next>&limit=<n> — the page after, and its own next",
+  ],
+  /** After a message is filed, or found filed already: where it is read back. */
+  afterRecord: [
+    "GET /api/v2/projects/<key>/messages — the messages a project's SANDESH_PROJECT metadata names, newest first",
+  ],
+};
+
 /**
  * An agent's session: its start, state, spend and end reports, and the read. Each
  * refusal names the call that fixes it, and each answer the read that shows it.
