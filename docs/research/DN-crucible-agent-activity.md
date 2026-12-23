@@ -90,8 +90,8 @@ Model B asks Crucible for four things:
   - **A CR has no budget of its own:** its spend is shown against the sum of its sessions' role caps.
   - **A budget does not follow the model:** a cost budget stays the same when a role's model changes.
 - **Interaction:** an edge from one actor to another:
-  - **dispatch:** the orchestrator starts an agent;
-  - **report:** the agent reports back;
+  - **dispatch:** the orchestrator starts an agent. It is the session's start, from the actor its start names;
+  - **report:** the agent reports back. It is the session's end as done, to that actor;
   - **message:** one orchestrator writes to another. This is ruling 7b, a special case of agent-to-agent. It is
     reported mechanically by Sandesh itself, never by an agent (Model B #1884). A send never waits on Crucible and
     never fails because of it: the report is best effort. Until Sandesh reports, no messages appear.
@@ -110,7 +110,7 @@ Model B asks Crucible for four things:
 | --- | --- | --- |
 | Session | record | the fields in §3, the reporter (the dispatcher), the last spend reported and when |
 | Session state / spend tick | telemetry | working, blocked or done; spend so far. Feeds the live view, evictable |
-| Interaction | record | from, to (one or more), kind, attribution, at. For a message (Model B #1883): the sender; each recipient, marked To or Cc; kind (request, directive, fyi); subject; the Sandesh message id and the id it replies to; the time sent; each party's Sandesh project. **No body or summary, ever:** the message stays in Sandesh, which is DRY |
+| Interaction | record | A dispatch and a report are read from the session, which names who dispatched it, and are not reported a second time (the user, 2026-12-23). For a message (Model B #1883): the sender; each recipient, marked To or Cc; kind (request, directive, fyi); subject; the Sandesh message id and the id it replies to; the time sent; each party's Sandesh project. **No body or summary, ever:** the message stays in Sandesh, which is DRY |
 | Orchestrator event | record | the reporter-named type, attribution, at, a short text |
 | Quota report | record, board-wide | provider, plan, window, share used, reset time, reported at, reporting project |
 | CR declarations | journalled, like points | the goal it serves (the project's own goal ids, opaque to Crucible) and the CRs it corrects or overrides, at filing. **The AC count when the user approves the spec** at gap analysis (#1895): a seed has none until then, and a later change is journalled like a re-point and should be rare |
@@ -127,8 +127,7 @@ A new shared client module carries the verbs on every stack client. `_crucible_a
 a ceiling of 9,120. A versioned report schema, like the declaration schema, describes each report.
 
 - **`session-start`, `session-state`, `session-spend`, `session-end`:** the dispatcher reports for an agent. Any
-  report also counts as the agent's heartbeat.
-- **`interaction`:** dispatch, report or message.
+  report also counts as the agent's heartbeat. The start names who dispatched it (`--dispatched-by`).
 - **`orchestrator-event`:** a reporter-named type.
 - **`quota`:** a plan's windows, as the dispatcher reads them.
 - **Sandesh's REST endpoint** (not a client verb). **Agreed with Sandesh 2026-12-19 (#1890), approved by the user;**
@@ -145,9 +144,9 @@ a ceiling of 9,120. A versioned report schema, like the declaration schema, desc
     `inReplyTo` and `kind` are absent when Sandesh has none. There is no body or summary, ever.
   - It is idempotent on `(store, id)`. A new record answers 201, a repeat answers 200 with `changed: false`, and a
     malformed record answers 400 with the reason.
-  - The board answers before it files, and Sandesh's timeout is 1 s with no retry. No token: the board has no auth.
-  - The board maps each address to an actor through project metadata, files each end into its own project, and draws
-    unmapped addresses, or projects not on the board, as external lanes.
+  - The board files, then answers, well within Sandesh's timeout of 1 s, which has no retry. No token: the board has no auth.
+  - The board keeps each record once, as sent, and maps its addresses through project metadata when it is read. It draws
+    the addresses of projects it doesn't map as external lanes.
   - A 1.0.x board answers 404, which Sandesh ignores.
 - **`activity`:** the roll-up, read by the orchestrator at the SCRUM. It is scoped to a cycle, CR, wave or release,
   and grouped by role, harness, provider or model.
@@ -223,7 +222,7 @@ answered §8. The split, in order:
 1. **Activity records and verbs:**
    - sessions, interactions and orchestrator events, with attribution and the record/telemetry split;
    - the report schema and the new client module;
-   - `session-*`, `interaction`, `orchestrator-event`.
+   - `session-*`, `orchestrator-event`.
 2. **CR declarations and close-out facts:** goal and corrects links at filing; the AC count at spec approval; ACs met; late spec edits.
 3. **The live agent card and the session history:** F27, F29, F30.
 4. **Spend, budgets and quota:** the price table and cost, quota share, role caps and wave budgets, and the
