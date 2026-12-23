@@ -168,8 +168,13 @@ describe("an orchestrator event's cycle and CR", () => {
   test("a cycle unknown to the project is refused with a 400 naming cycleId, another project's included", async () => {
     const { h, key } = project();
     const other = addProject(h, "other-subject");
+    // Cycle ids are numbered within each project: the other project files one
+    // cycle more than this one, so its active cycle's id is one this project lacks.
+    pendingCycle(h, other, "THEIRS-0");
     const theirs = activeCycle(h, other, "THEIRS-1");
     activeCycle(h, key, "OURS-1");
+    expect(h.store.findCyclePlanEntry(other, theirs.cycleId)?.id).toBe(theirs.cycleId);
+    expect(h.store.findCyclePlanEntry(key, theirs.cycleId)).toBeNull();
 
     await expectRefusedNaming(h, key, await postEvent(h, event(key, { cycleId: 987_654_321 })), "cycleId");
     await expectRefusedNaming(h, key, await postEvent(h, event(key, { cycleId: theirs.cycleId })), "cycleId");
