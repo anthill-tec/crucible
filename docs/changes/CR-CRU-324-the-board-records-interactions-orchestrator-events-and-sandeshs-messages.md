@@ -1,6 +1,6 @@
 # CR-CRU-324 — the board records interactions, orchestrator events and Sandesh's messages
 
-**Status:** FILED 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19)
+**Status:** COMPLETED 2026-12-23 · filed 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19)
 **Type:** feature
 **Depends on:** CR-CRU-323
 **Release:** 1.1.0, wave 13
@@ -17,6 +17,8 @@ The timeline draws who dispatched, reported to and wrote to whom. Each tool repo
   - A dispatch is the session's start, from the actor named to the agent. A report is its end as `done`, back to that actor. Neither
     is reported a second time.
   - Not given, it reads unknown. A session abandoned or ended as unknown has no report.
+  - The actor is named by its agent id on the board, as is an event's reporter. It is the id `WORKFLOW_ORCHESTRATOR` gives a
+    message's orchestrator, so the three meet on one lane.
 - **`orchestrator-event`, a client verb:** a type named by the reporter (a ruling asked, an override consented, a
   routing change, a gap analysis started or finished, …), its reporter, a short text, and a cycle, a CR or neither. It is a record,
   and Crucible attaches no meaning of its own to the type. Its cycle may have finished.
@@ -26,6 +28,9 @@ The timeline draws who dispatched, reported to and wrote to whom. Each tool repo
   - it carries no body or summary, and the board keeps no field the contract doesn't name;
   - it is idempotent on `(store, id)`: 201 for new, 200 with `changed: false` for a repeat, 400 with the reason
     when malformed;
+  - it is bounded, since a message is never deleted: a subject of at most 1,000 characters, at most 100 recipients, and a `sentAt` no
+    further ahead than the board allows any report. Anything beyond is malformed;
+  - a refusal never repeats an object or a list it was sent;
   - it is filed, then answered, well within Sandesh's one second.
 - **Mapping, when read.** The board keeps each record once, as sent. A project reads the messages its `SANDESH_PROJECT`
   metadata names as sender or recipient, those sent before it was recorded included.

@@ -17,8 +17,12 @@
 //   else `abandoned` once its last sign of life is the project's tombstone
 //   time old, else `open`. An orchestrator's session is never abandoned.
 import type { Database } from "bun:sqlite";
+import { got, isCount, optionalInstant, optionalInteger, optionalText, optionalWords, present, unknownField } from "./report-fields.ts";
+import type { Parsed } from "./report-fields.ts";
 import { AGENT_ROLES } from "./types.ts";
 import type { AgentRole } from "./types.ts";
+
+export type { Parsed } from "./report-fields.ts";
 
 /** The kinds of actor a session runs as. */
 export const SESSION_ACTORS = ["agent", "orchestrator"] as const;
@@ -110,6 +114,8 @@ export interface AgentSession {
   acsMet?: number;
   spend?: SessionSpend;
   attribution: SessionAttribution;
+  /** Who dispatched it, as its start named them; absent when the start named none. */
+  dispatchedBy?: string;
   latestState?: LatestState;
   status: SessionStatus;
   /** When its last sign of life came: its own reports, or its agent's activity. */
@@ -137,6 +143,7 @@ export interface SessionStart {
   cycleId?: number;
   cr?: string;
   spend?: SessionSpend;
+  dispatchedBy?: string;
 }
 
 /** An end's facts, validated. */
@@ -154,9 +161,6 @@ export interface SessionFilter {
   cr?: string;
   agentId?: string;
 }
-
-/** A parse that either holds its value or names the field it refused. */
-export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
 /**
  * The columns a session's state and last sign of life are held in: in the
@@ -251,6 +255,12 @@ export function createOpenSessionsIndex(db: Database): void {
 export const SESSION_PLAN_DDL = "ALTER TABLE agent_sessions ADD COLUMN plan_id INTEGER";
 
 /**
+ * The column holding who dispatched a session, as its start named them, added
+ * where a store's table lacks it; a session started before it reads none.
+ */
+export const SESSION_DISPATCHER_DDL = "ALTER TABLE agent_sessions ADD COLUMN dispatched_by TEXT";
+
+/**
  * The ended VERIFY sessions that reported a count of criteria met, by CR, the
  * plan each belongs to, and end time: each plan's latest count is read from
  * them alone, never from every session the project had. A read seeking it
@@ -302,7 +312,9 @@ export function createAgentSessionsTable(db: Database): void {
       context_tokens INTEGER,
       cost_usd REAL,
       -- The latest state reported, and the last sign of life.
-      ${SESSION_STATE_COLUMNS.map(({ definition }) => definition).join(",\n      ")}
+      ${SESSION_STATE_COLUMNS.map(({ definition }) => definition).join(",\n      ")},
+      -- Who dispatched the session, as its start named them.
+      dispatched_by TEXT
     );
 
     CREATE INDEX IF NOT EXISTS idx_agent_sessions_project_started
@@ -321,20 +333,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isCount(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 0;
-}
-
 function isAmount(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T {
   return typeof value === "string" && (allowed as readonly string[]).includes(value);
-}
-
-function got(value: unknown): string {
-  return value === undefined ? "nothing" : JSON.stringify(value);
 }
 
 /** The spend's token categories: the wire name and the column it is held in. */
@@ -348,7 +352,7 @@ const TOKEN_CATEGORIES = [
 
 /** The fields each report has, below the project and the session it names. */
 const REPORT_FIELDS = {
-  start: ["projectKey", "agentId", "role", "actor", "harness", "provider", "model", "effort", "billing", "cap", "startedAt", "cycleId", "cr", "spend"],
+  start: ["projectKey", "agentId", "role", "actor", "harness", "provider", "model", "effort", "billing", "cap", "startedAt", "cycleId", "cr", "spend", "dispatchedBy"],
   state: ["projectKey", "agentId", "session", "state", "message"],
   spend: ["projectKey", "agentId", "session", "spend"],
   end: ["projectKey", "agentId", "session", "endState", "endedAt", "verdict", "acsMet", "spend"],
@@ -356,24 +360,6 @@ const REPORT_FIELDS = {
 
 const SPEND_FIELDS = ["tokens", "contextTokens", "costUsd"] as const;
 const CAP_FIELDS = ["costUsd", "tokens"] as const;
-
-/**
- * The refusal of the first key of `raw` that is not one of `allowed`, naming
- * it by its path under `prefix`; null when every key is allowed.
- */
-function unknownField(
-  raw: Record<string, unknown>,
-  allowed: readonly string[],
-  prefix: string,
-  what: string,
-): { ok: false; error: string } | null {
-  const extra = Object.keys(raw).find((key) => !allowed.includes(key));
-  if (extra === undefined) return null;
-  return {
-    ok: false,
-    error: `${prefix}${extra} is not a field of ${what}, which has ${allowed.map((key) => prefix + key).join(", ")}`,
-  };
-}
 
 /**
  * A spend report's running totals, every given figure checked; `field` names
@@ -450,42 +436,6 @@ function parseCap(raw: unknown): Parsed<SessionCap> {
   return { ok: true, value: cap };
 }
 
-/** An optional non-empty string field. */
-function optionalText(body: Record<string, unknown>, field: string): Parsed<string | undefined> {
-  const value = body[field];
-  if (value === undefined) return { ok: true, value: undefined };
-  if (typeof value !== "string" || value.length === 0) {
-    return { ok: false, error: `${field} must be a non-empty string (got ${got(value)})` };
-  }
-  return { ok: true, value };
-}
-
-/**
- * How far ahead of the board's clock a reported time may be: a caller's clock
- * a little ahead is accepted, one further ahead is refused, so no stored
- * session ends before it starts.
- */
-const SESSION_CLOCK_SKEW_MS = 5 * 60_000;
-
-/** An optional instant in epoch milliseconds, no further ahead of the board's clock than the skew. */
-function optionalInstant(body: Record<string, unknown>, field: string): Parsed<number | undefined> {
-  const value = body[field];
-  if (value === undefined) return { ok: true, value: undefined };
-  if (!isCount(value)) {
-    return { ok: false, error: `${field} must be an instant in epoch milliseconds (got ${got(value)})` };
-  }
-  const now = Date.now();
-  if (value > now + SESSION_CLOCK_SKEW_MS) {
-    return {
-      ok: false,
-      error:
-        `${field} ${value} is more than ${SESSION_CLOCK_SKEW_MS / 60_000} minutes ahead of the board's clock (${now}); ` +
-        `report it on a clock within that of the board's, or leave it out for the board's own`,
-    };
-  }
-  return { ok: true, value };
-}
-
 /** A start's body, every given fact checked before anything is stored. */
 export function parseSessionStart(body: Record<string, unknown>): Parsed<SessionStart> {
   const extra = unknownField(body, REPORT_FIELDS.start, "", "a session start");
@@ -523,12 +473,12 @@ export function parseSessionStart(body: Record<string, unknown>): Parsed<Session
   const startedAt = optionalInstant(body, "startedAt");
   if (!startedAt.ok) return startedAt;
   if (startedAt.value !== undefined) start.startedAt = startedAt.value;
-  if (body.cycleId !== undefined) {
-    if (typeof body.cycleId !== "number" || !Number.isInteger(body.cycleId)) {
-      return { ok: false, error: `cycleId must be an integer cycle id (got ${got(body.cycleId)})` };
-    }
-    start.cycleId = body.cycleId;
-  }
+  const cycleId = optionalInteger(body, "cycleId", "cycle id");
+  if (!cycleId.ok) return cycleId;
+  if (cycleId.value !== undefined) start.cycleId = cycleId.value;
+  const dispatchedBy = optionalWords(body, "dispatchedBy");
+  if (!dispatchedBy.ok) return dispatchedBy;
+  if (dispatchedBy.value !== undefined) start.dispatchedBy = dispatchedBy.value;
   if (body.spend !== undefined) {
     const spend = parseSpend(body.spend);
     if (!spend.ok) return spend;
@@ -628,6 +578,7 @@ interface SessionRow {
   latest_message: string | null;
   latest_state_at: number | null;
   last_seen: number | null;
+  dispatched_by: string | null;
 }
 
 interface TelemetryRow {
@@ -648,10 +599,6 @@ const SPEND_COLUMNS: ReadonlyArray<{ column: keyof SessionRow; of: (spend: Sessi
   { column: "context_tokens", of: (spend) => spend.contextTokens },
   { column: "cost_usd", of: (spend) => spend.costUsd },
 ];
-
-function present<K extends string, V>(key: K, value: V | null): { [P in K]?: V } {
-  return (value === null ? {} : { [key]: value }) as { [P in K]?: V };
-}
 
 function attributionOf(row: SessionRow): SessionAttribution {
   if (row.cycle_id !== null && row.cr !== null) return { scope: "cycle", cycleId: row.cycle_id, cr: row.cr };
@@ -714,6 +661,7 @@ function sessionOf(row: SessionRow, reading: StatusReading): AgentSession {
     ...present("acsMet", row.acs_met),
     ...(Object.keys(spend).length > 0 ? { spend } : {}),
     attribution: attributionOf(row),
+    ...present("dispatchedBy", row.dispatched_by),
     ...present("latestState", latestStateOf(row)),
     status: statusOf(row, reading),
     lastSeen: lastSeenOf(row),
@@ -894,8 +842,8 @@ export function insertSession(
   const id = `ses-${crypto.randomUUID()}`;
   db.query(
     `INSERT INTO agent_sessions (id, project_key, agent_id, role, actor, harness, provider, model, effort,
-       billing, cap_cost_usd, cap_tokens, started_at, cycle_id, cr, last_seen)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       billing, cap_cost_usd, cap_tokens, started_at, cycle_id, cr, last_seen, dispatched_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     projectKey,
@@ -913,6 +861,7 @@ export function insertSession(
     start.cycleId ?? null,
     start.cr ?? null,
     start.startedAt,
+    start.dispatchedBy ?? null,
   );
   if (start.spend !== undefined) writeSpend(db, projectKey, id, start.spend);
   return id;

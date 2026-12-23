@@ -25,6 +25,8 @@ import {
   projectDeleteHints,
   projectMetadataHints,
   roadmapHints,
+  orchestratorEventHints,
+  messageHints,
   sessionHints,
   waveHints,
 } from "./hints.ts";
@@ -36,6 +38,9 @@ import {
   SESSION_TELEMETRY_READ,
 } from "./agent-sessions.ts";
 import type { SessionFilter } from "./agent-sessions.ts";
+import { parseOrchestratorEvent, parseSandeshMessage } from "./interactions.ts";
+import type { OrchestratorEventFilter, TimeWindow } from "./interactions.ts";
+import { got } from "./report-fields.ts";
 import {
   compareContainers,
   compareVersionLabels,
@@ -907,17 +912,36 @@ async function handleSessionStart(store: Store, req: Request): Promise<Response>
   if (start.cycleId !== undefined) {
     const binding = validateCycleBinding(store, pk.key, start.cycleId);
     if (binding.fail !== undefined) return binding.fail;
-    const found = store.findCycle(pk.key, start.cycleId)!;
-    const cr = store.listPlans(pk.key).find((plan) => plan.planId === found.planId)!.cr;
-    if (start.cr !== undefined && start.cr !== cr) {
-      return fail(409, `cr ${start.cr} is not the CR of cycle ${start.cycleId}, which is ${cr}`, {
-        help: sessionHints.crMismatch(start.cycleId, cr),
-      });
-    }
-    start.cr = cr;
+    // The binding found the cycle, so its CR resolves.
+    const resolved = cycleCr(store, pk.key, start.cycleId, start.cr)!;
+    if ("fail" in resolved) return resolved.fail;
+    start.cr = resolved.cr;
   }
   const id = store.startAgentSession(pk.key, start);
   return json({ ok: true, changed: true, session: id, help: sessionHints.afterReport(id) }, 201);
+}
+
+/**
+ * The CR of a cycle the project holds: its plan's. A CR given beside the cycle
+ * must be that one, else the 409 naming both; null when no plan holds it.
+ */
+function cycleCr(
+  store: Store,
+  projectKey: string,
+  cycleId: number,
+  given: string | undefined,
+): { cr: string } | { fail: Response } | null {
+  const found = store.findCycle(projectKey, cycleId);
+  if (found === null) return null;
+  const cr = store.listPlans(projectKey).find((plan) => plan.planId === found.planId)!.cr;
+  if (given !== undefined && given !== cr) {
+    return {
+      fail: fail(409, `cr ${given} is not the CR of cycle ${cycleId}, which is ${cr}`, {
+        help: sessionHints.crMismatch(cycleId, cr),
+      }),
+    };
+  }
+  return { cr };
 }
 
 /**
@@ -934,7 +958,7 @@ function resolveReportedSession(
   const named = (body as Record<string, unknown>).session;
   if (named !== undefined) {
     if (typeof named !== "string" || named.length === 0) {
-      return { fail: fail(400, `session must be a session id (got ${JSON.stringify(named)})`, { help: sessionHints.noTarget }) };
+      return { fail: fail(400, `session must be a session id (got ${got(named)})`, { help: sessionHints.noTarget }) };
     }
     const holder = store.agentSessionHolder(projectKey, named);
     if (holder === null) {
@@ -943,7 +967,7 @@ function resolveReportedSession(
     const given = body.agentId;
     if (given !== undefined && given !== holder.agentId) {
       return {
-        fail: fail(409, `session ${named} is agent ${holder.agentId}'s, not agent ${JSON.stringify(given)}'s`, {
+        fail: fail(409, `session ${named} is agent ${holder.agentId}'s, not agent ${got(given)}'s`, {
           help: sessionHints.notTheAgentsSession(named, holder.agentId),
         }),
       };
@@ -1043,13 +1067,9 @@ function handleSessionsList(store: Store, key: string, req: Request, url: URL): 
   const missing = requireHeldProject(store, key);
   if (missing !== null) return missing;
   const filter: SessionFilter = {};
-  const cycleId = url.searchParams.get("cycleId");
-  if (cycleId !== null) {
-    if (!/^-?\d+$/.test(cycleId)) {
-      return fail(400, `cycleId must be an integer cycle id (got ${JSON.stringify(cycleId)})`);
-    }
-    filter.cycleId = Number(cycleId);
-  }
+  const cycleId = integerParam(url, "cycleId", "cycle id");
+  if ("fail" in cycleId) return cycleId.fail;
+  if (cycleId.value !== undefined) filter.cycleId = cycleId.value;
   const cr = url.searchParams.get("cr");
   if (cr !== null && cr.length > 0) filter.cr = cr;
   const agentId = url.searchParams.get("agentId");
@@ -1085,20 +1105,142 @@ function handleSessionTelemetry(store: Store, key: string, sessionId: string, re
   if (store.agentSessionHolder(key, sessionId) === null) {
     return fail(404, `unknown session: ${sessionId}`, { help: sessionHints.unknownSession(sessionId) });
   }
+  const asked = pageAsked(url, sessionHints.telemetryPage(sessionId));
+  if ("fail" in asked) return asked.fail;
+  const page = store.agentSessionTelemetry(key, sessionId, asked.page);
+  return reply(req, url, { ok: true, ...page });
+}
+
+/** An optional integer query parameter, `what` naming it in a refusal. */
+function integerParam(url: URL, name: string, what: string): { value: number | undefined } | { fail: Response } {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return { value: undefined };
+  if (!/^-?\d+$/.test(raw)) {
+    return { fail: fail(400, `${name} must be an integer ${what} (got ${JSON.stringify(raw)})`) };
+  }
+  return { value: Number(raw) };
+}
+
+/**
+ * The page a paged read asks for: `before`, a cursor a page answered as
+ * `next` (the newest when not given), and `limit`, by default the newest
+ * hundred and at most a thousand. A malformed cursor is refused with `help`.
+ */
+function pageAsked(
+  url: URL,
+  help: string[],
+): { page: { before: number | null; limit: number } } | { fail: Response } {
   const rawBefore = url.searchParams.get("before");
   if (rawBefore !== null && !/^\d+$/.test(rawBefore)) {
-    return fail(400, `before must be a cursor a page answered as next (got ${JSON.stringify(rawBefore)})`, {
-      help: sessionHints.telemetryPage(sessionId),
-    });
+    return {
+      fail: fail(400, `before must be a cursor a page answered as next (got ${JSON.stringify(rawBefore)})`, { help }),
+    };
   }
   const rawLimit = Number(url.searchParams.get("limit") ?? "");
   const limit =
     Number.isInteger(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, TELEMETRY_PAGE_MAX) : SESSION_TELEMETRY_READ;
-  const page = store.agentSessionTelemetry(key, sessionId, {
-    before: rawBefore === null ? null : Number(rawBefore),
-    limit,
-  });
-  return reply(req, url, { ok: true, ...page });
+  return { page: { before: rawBefore === null ? null : Number(rawBefore), limit } };
+}
+
+// ── Orchestrator events ────────────────────────────────────────────────────
+//
+// A record the orchestrator reports of its own work. Its reporter is the
+// caller, needing no registration, as a session's dispatcher needs none.
+
+/**
+ * POST /api/v2/orchestrator-events: an event, answered by its id. Every fact
+ * is checked before anything is stored; its cycle must be the project's, in
+ * any state, and a CR given beside it must be the cycle's.
+ */
+async function handleOrchestratorEventPost(store: Store, req: Request): Promise<Response> {
+  const body = await readBody(req);
+  if (body === null) return fail(400, "malformed JSON body");
+  const pk = requireProject(store, body.projectKey);
+  if ("fail" in pk) return pk.fail;
+  const parsed = parseOrchestratorEvent(body as Record<string, unknown>);
+  if (!parsed.ok) return fail(400, parsed.error, { help: orchestratorEventHints.fields });
+  const report = parsed.value;
+  if (report.cycleId !== undefined) {
+    const resolved = cycleCr(store, pk.key, report.cycleId, report.cr);
+    if (resolved === null) {
+      return fail(400, `unknown cycleId: ${report.cycleId} — no such cycle in this project's plans`, {
+        help: orchestratorEventHints.fields,
+      });
+    }
+    if ("fail" in resolved) return resolved.fail;
+    report.cr = resolved.cr;
+  }
+  const id = store.recordOrchestratorEvent(pk.key, report);
+  return json({ ok: true, changed: true, id, help: orchestratorEventHints.afterRecord }, 201);
+}
+
+/**
+ * GET /api/v2/projects/<key>/orchestrator-events?cycleId=&cr=&since=&until=&before=&limit=:
+ * one page of the project's events, newest first, the filters combined;
+ * `totalCount` counts every event they match. An archived project still answers.
+ */
+function handleOrchestratorEventsRead(store: Store, key: string, req: Request, url: URL): Response {
+  const missing = requireHeldProject(store, key);
+  if (missing !== null) return missing;
+  const filter: OrchestratorEventFilter = {};
+  const cycleId = integerParam(url, "cycleId", "cycle id");
+  if ("fail" in cycleId) return cycleId.fail;
+  if (cycleId.value !== undefined) filter.cycleId = cycleId.value;
+  const cr = url.searchParams.get("cr");
+  if (cr !== null && cr.length > 0) filter.cr = cr;
+  const window = windowAsked(url);
+  if ("fail" in window) return window.fail;
+  Object.assign(filter, window.window);
+  const asked = pageAsked(url, orchestratorEventHints.page);
+  if ("fail" in asked) return asked.fail;
+  return reply(req, url, { ok: true, ...store.orchestratorEvents(key, filter, asked.page) });
+}
+
+/** The window a read asks for: `since` inclusive and `until` exclusive, each epoch milliseconds. */
+function windowAsked(url: URL): { window: TimeWindow } | { fail: Response } {
+  const window: TimeWindow = {};
+  for (const bound of ["since", "until"] as const) {
+    const instant = integerParam(url, bound, "instant in epoch milliseconds");
+    if ("fail" in instant) return instant;
+    if (instant.value !== undefined) window[bound] = instant.value;
+  }
+  return { window };
+}
+
+// ── Sandesh's messages ─────────────────────────────────────────────────────────
+//
+// A record Sandesh reports of each message it carries: board-level, needing
+// no project key and no registered caller. Filed, then answered.
+
+/**
+ * POST /api/v2/messages: a message, 201 when filed, 200 `changed: false` for
+ * a repeat of its `(store, id)`, the first standing whole. Every field the
+ * contract names is checked before anything is stored.
+ */
+async function handleSandeshMessagePost(store: Store, req: Request): Promise<Response> {
+  const body = await readBody(req);
+  if (body === null || Array.isArray(body)) {
+    return fail(400, "malformed JSON body: a message is one JSON object", { help: messageHints.fields });
+  }
+  const parsed = parseSandeshMessage(body as Record<string, unknown>);
+  if (!parsed.ok) return fail(400, parsed.error, { help: messageHints.fields });
+  const changed = store.recordSandeshMessage(parsed.value);
+  return json({ ok: true, changed, help: messageHints.afterRecord }, changed ? 201 : 200);
+}
+
+/**
+ * GET /api/v2/projects/<key>/messages?since=&until=&before=&limit=: one page
+ * of the messages the project's `SANDESH_PROJECT` names, newest first;
+ * `totalCount` counts every one the window matches. An archived project still answers.
+ */
+function handleSandeshMessagesRead(store: Store, key: string, req: Request, url: URL): Response {
+  const missing = requireHeldProject(store, key);
+  if (missing !== null) return missing;
+  const window = windowAsked(url);
+  if ("fail" in window) return window.fail;
+  const asked = pageAsked(url, messageHints.page);
+  if ("fail" in asked) return asked.fail;
+  return reply(req, url, { ok: true, ...store.sandeshMessages(key, window.window, asked.page) });
 }
 
 async function handleAgentUnregister(store: Store, req: Request): Promise<Response> {
@@ -7163,6 +7305,14 @@ export function handleV2(
         return handleSessionTelemetry(store, segments[0]!, decodeURIComponent(segments[2]!), req, url);
       }
     }
+    // The project's orchestrator events.
+    if (req.method === "GET" && segments.length === 2 && segments[1] === "orchestrator-events") {
+      return handleOrchestratorEventsRead(store, segments[0]!, req, url);
+    }
+    // The Sandesh messages the project's metadata names.
+    if (req.method === "GET" && segments.length === 2 && segments[1] === "messages") {
+      return handleSandeshMessagesRead(store, segments[0]!, req, url);
+    }
   }
   // An agent's session: its start, spend and end, reported by its dispatcher.
   if (req.method === "POST" && pathname === "/api/v2/sessions/start") {
@@ -7176,6 +7326,14 @@ export function handleV2(
   }
   if (req.method === "POST" && pathname === "/api/v2/sessions/end") {
     return handleSessionEnd(store, req);
+  }
+  // An orchestrator's event, reported by the orchestrator itself.
+  if (req.method === "POST" && pathname === "/api/v2/orchestrator-events") {
+    return handleOrchestratorEventPost(store, req);
+  }
+  // A message Sandesh carries, reported by Sandesh itself.
+  if (req.method === "POST" && pathname === "/api/v2/messages") {
+    return handleSandeshMessagePost(store, req);
   }
   // CR-CRU-044 §S1(a) — the two routes SPLIT on one flag: register must
   // declare a role, heartbeat must not be forced to re-declare it.

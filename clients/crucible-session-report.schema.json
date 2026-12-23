@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "The report each session verb sends to the board: session-start, session-state, session-spend and session-end. A report is given by flags or whole as a JSON object holding this schema's `version` and the verb's fields; the board receives the same body either way. A field not given is not sent, and the board reads it as unknown, never as 0. A descriptor gives the field's `type` (string, integer, number or object), and may give the exact `values` it takes, its `min`, for text the `minLength` it must have, whether it is `required`, and for an object its own `fields` and the fewest of them it must give, `minFields`. Every report also counts as the agent's heartbeat.",
+  "description": "The report each session verb sends to the board: session-start, session-state, session-spend and session-end. A report is given by flags or whole as a JSON object holding this schema's `version` and the verb's fields; the board receives the same body either way. A field not given is not sent, and the board reads it as unknown, never as 0. A descriptor gives the field's `type` (string, integer, number or object), and may give the exact `values` it takes, its `min`, for text the `minLength` it must have and whether it must hold more than blanks (`words`), whether it is `required`, and for an object its own `fields` and the fewest of them it must give, `minFields`. Every report also counts as the agent's heartbeat.",
   "verbs": {
     "session-start": {
       "description": "Start an agent's session; the board answers the session's id. Starting a session for an agent that still has one open ends the earlier one.",
@@ -83,6 +83,12 @@
           "type": "string",
           "description": "The CR the session works on, for work before a plan exists.",
           "minLength": 1
+        },
+        "dispatchedBy": {
+          "type": "string",
+          "description": "Who dispatched the session, by its agent id on the board: the id a message's orchestrator reads as (WORKFLOW_ORCHESTRATOR), such as mainline. The board takes any text and checks none. The start is the dispatch, and an end as done is the report back to that actor; not given, it reads unknown.",
+          "minLength": 1,
+          "words": true
         },
         "spend": {
           "type": "object",

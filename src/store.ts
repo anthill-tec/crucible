@@ -30,6 +30,7 @@ import {
   createOpenSessionsIndex,
   createSessionTelemetryTable,
   createVerifyCountsIndex,
+  SESSION_DISPATCHER_DDL,
   SESSION_PLAN_DDL,
   createTelemetryCountsTable,
   deleteProjectSessions,
@@ -47,6 +48,25 @@ import {
   writeSpend,
   writeState,
 } from "./agent-sessions.ts";
+import {
+  createOrchestratorEventsTable,
+  createSandeshMessagesTables,
+  deleteProjectInteractions,
+  insertOrchestratorEvent,
+  insertSandeshMessage,
+  orchestratorEventsPage,
+  projectsNamed,
+  sandeshMapping,
+  sandeshMessagesPage,
+} from "./interactions.ts";
+import type {
+  OrchestratorEventFilter,
+  OrchestratorEventReport,
+  OrchestratorEventsPage,
+  SandeshMessageReport,
+  SandeshMessagesPage,
+  TimeWindow,
+} from "./interactions.ts";
 import type {
   AgentSession,
   EndOutcome,
@@ -3589,6 +3609,26 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
       );
     },
   },
+  {
+    description:
+      "agent_sessions + orchestrator_events: a session keeps who dispatched it (nullable `dispatched_by`, an additive ALTER only where missing; every session held reads none); a project's orchestrator events are kept as records (a CREATE, with its indexes by time, by cycle and by CR); and Sandesh's messages are kept as records (a CREATE, with its index by the projects each names, in time order)",
+    apply(db) {
+      // A store with no session table gains it later, in its CURRENT shape.
+      if (tableExists(db, "agent_sessions") && !columnsOf(db, "agent_sessions").has("dispatched_by")) {
+        db.exec(SESSION_DISPATCHER_DDL);
+      }
+      createOrchestratorEventsTable(db);
+      createSandeshMessagesTables(db);
+    },
+    satisfiedBy(db) {
+      return (
+        tableExists(db, "orchestrator_events") &&
+        tableExists(db, "sandesh_messages") &&
+        tableExists(db, "sandesh_message_projects") &&
+        (!tableExists(db, "agent_sessions") || columnsOf(db, "agent_sessions").has("dispatched_by"))
+      );
+    },
+  },
 ];
 
 /** The tables a binding to a finished cycle is read across. */
@@ -4380,6 +4420,10 @@ export class Store {
     // migration steps'.
     createAgentSessionsTable(this.db);
     createSessionTelemetryTable(this.db);
+    // The project's interactions, and Sandesh's messages, by the same base
+    // pass as the migration step's.
+    createOrchestratorEventsTable(this.db);
+    createSandeshMessagesTables(this.db);
   }
 
   /**
@@ -4690,6 +4734,8 @@ export class Store {
       this.db.query(`DELETE FROM queue_entries WHERE project_key = ?`).run(key);
       // Its agents' sessions: records, which only the project's deletion removes.
       deleteProjectSessions(this.db, key);
+      // Its interactions: records, which only the project's deletion removes.
+      deleteProjectInteractions(this.db, key);
       this.db.query(`DELETE FROM projects WHERE key = ?`).run(key);
     })();
     // Emitted only after the transaction COMMITS — a rolled-back teardown
@@ -4722,6 +4768,58 @@ export class Store {
     })();
     this.emit("events", projectKey);
     return id;
+  }
+
+  // ── Orchestrator events (records: retention never reaches them) ────────
+
+  /**
+   * Record an orchestrator's event, timed now when it gives no time. Its
+   * reporter is not an agent row: none is made or touched. The route has
+   * validated every fact and resolved its CR. Answers the event's id.
+   */
+  recordOrchestratorEvent(projectKey: string, report: OrchestratorEventReport): number {
+    const id = insertOrchestratorEvent(this.db, projectKey, { ...report, at: report.at ?? Date.now() });
+    this.emit("events", projectKey);
+    return id;
+  }
+
+  /** One page of the project's orchestrator events under `filter`, newest first. */
+  orchestratorEvents(
+    projectKey: string,
+    filter: OrchestratorEventFilter,
+    page: { before: number | null; limit: number },
+  ): OrchestratorEventsPage {
+    return orchestratorEventsPage(this.db, projectKey, filter, page);
+  }
+
+  // ── Sandesh's messages (board-level records: retention and a project's
+  //    deletion never reach them) ─────────────────────────────────────────
+
+  /**
+   * File a Sandesh message in one transaction, whole or not at all; a repeat
+   * of its `(store, id)` adds nothing. A new one is announced on `events` to
+   * each board project its metadata maps to a Sandesh project the message
+   * names, once each. Answers whether it was filed. The route has validated
+   * every field.
+   */
+  recordSandeshMessage(message: SandeshMessageReport): boolean {
+    const filed = this.db.transaction(() => insertSandeshMessage(this.db, message))();
+    if (!filed) return false;
+    const concerned = new Set<string>();
+    for (const mapped of sandeshMapping(this.db, projectsNamed(message)).values()) {
+      for (const project of mapped) concerned.add(project.key);
+    }
+    for (const key of concerned) this.emit("events", key);
+    return true;
+  }
+
+  /** One page of the messages the project's `SANDESH_PROJECT` names, newest first. */
+  sandeshMessages(
+    projectKey: string,
+    window: TimeWindow,
+    page: { before: number | null; limit: number },
+  ): SandeshMessagesPage {
+    return sandeshMessagesPage(this.db, projectKey, window, page);
   }
 
   /** One session of the project by its id, with its telemetry, or null. */

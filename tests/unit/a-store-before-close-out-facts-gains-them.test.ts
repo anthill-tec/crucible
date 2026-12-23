@@ -32,7 +32,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
-import { SCHEMA_VERSION, Store } from "../../src/store.ts";
+import { MIGRATIONS, SCHEMA_VERSION, Store } from "../../src/store.ts";
 import { bootInProcess } from "../helpers/run-stream-harness.ts";
 import {
   ORCH,
@@ -388,13 +388,40 @@ function stopAndClose(handle: Board): void {
 }
 
 /**
+ * The version the build before close-out facts wrote: the `from` of the one
+ * migration step whose "already applied" probe turns true exactly when a plan
+ * gains its late spec edits. A step added after it never moves it.
+ */
+function buildBeforeCloseOutVersion(): number {
+  const probe = (step: (typeof MIGRATIONS)[number], withEdits: boolean): boolean | undefined => {
+    const db = new Database(":memory:");
+    try {
+      db.run("CREATE TABLE plans (project_key TEXT NOT NULL)");
+      if (withEdits) db.run("ALTER TABLE plans ADD COLUMN late_spec_edits INTEGER");
+      return step.satisfiedBy?.(db);
+    } catch {
+      return undefined;
+    } finally {
+      db.close();
+    }
+  };
+  const steps = MIGRATIONS.filter((step) => probe(step, false) === false && probe(step, true) === true);
+  if (steps.length !== 1) throw new Error(`fixture: expected one close-out step, found ${steps.length}`);
+  const version = steps[0]!.from;
+  if (!Number.isSafeInteger(version) || version < 1 || version >= SCHEMA_VERSION) {
+    throw new Error(`unexpected close-out version: ${version}`);
+  }
+  return version;
+}
+
+/**
  * Brings the stopped store back to the shape the build before close-out facts
  * wrote: no plan on a session, no late spec edits on a plan, no index keyed by
- * the plan, and that build's version.
+ * the plan, and that build's version. What later steps add is left in place:
+ * each adds only where missing, so the upgrade needs none of it undone.
  */
 function toTheBuildBefore(dbPath: string): void {
-  const version = SCHEMA_VERSION - 1;
-  if (!Number.isSafeInteger(version) || version < 1) throw new Error(`unexpected schema version: ${version}`);
+  const version = buildBeforeCloseOutVersion();
   const raw = new Database(dbPath);
   try {
     raw.run("DROP INDEX idx_agent_sessions_verify_counts");
