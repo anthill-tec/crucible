@@ -74,6 +74,7 @@ import type {
   AgentRole,
   ChangeRecord,
   Coverage,
+  CrFacts,
   CycleKind,
   CycleStatus,
   GateDecision,
@@ -119,6 +120,10 @@ interface V2Body {
   agentId?: unknown;
   /** CR-CRU-044 §S1 — declared role (required on register). */
   role?: unknown;
+  // `cr-plan`'s declarations: the CR's goal, the CRs it corrects, its AC count
+  goal?: unknown;
+  corrects?: unknown;
+  acs?: unknown;
   /** CR-CRU-056 §S1 — optional explicit cycle binding on register. */
   cycleId?: unknown;
   status?: unknown;
@@ -161,6 +166,8 @@ interface V2Body {
   label?: unknown;
   kind?: unknown;
   merge?: unknown;
+  // A plan close's count of the spec's edits after the CR's branch was cut.
+  lateSpecEdits?: unknown;
   // CR-CRU-013 §S1 (gate object) + §S4b/§S4c (milestone commit)
   gate?: unknown;
   // CR-CRU-162 §G4 — the gate decision a POST /api/v2/gate-decisions records.
@@ -3702,7 +3709,19 @@ async function handlePlanClose(
     }
     merge = { commit, ...(reason !== undefined ? { acceptedFailingGateReason: reason } : {}) };
   }
-  const plan = store.closePlan(pk.key, planId, merge);
+  // OPTIONAL; when given, a whole number of 0 or more, refused before any write.
+  const lateSpecEdits = body.lateSpecEdits;
+  if (
+    lateSpecEdits !== undefined &&
+    (typeof lateSpecEdits !== "number" || !Number.isInteger(lateSpecEdits) || lateSpecEdits < 0)
+  ) {
+    return fail(
+      400,
+      `lateSpecEdits must be a whole number of 0 or more (got ${JSON.stringify(lateSpecEdits)})`,
+      { help: hints.closedPlan },
+    );
+  }
+  const plan = store.closePlan(pk.key, planId, merge, lateSpecEdits);
   if ("error" in plan) {
     return fail(
       plan.notFound === true ? 404 : 400,
@@ -3857,7 +3876,7 @@ function handlePlansList(store: Store, key: string, req: Request, url: URL): Res
     status === "closed" && track === undefined ? recoveredLandings(store, pk.key, plans, cr) : undefined;
   return reply(req, url, {
     ok: true,
-    plans,
+    plans: withCrFacts(plans, store.factsHeld(pk.key)),
     lastClosedCr,
     filed,
     ...(recovered !== undefined ? { recoveredLandings: recovered } : {}),
@@ -3920,8 +3939,24 @@ function handlePlansGlobalList(store: Store, req: Request, url: URL): Response {
     ...(cr !== undefined ? { cr } : {}),
     ...(status !== undefined ? { status } : {}),
   };
-  const plans = store.listProjects().flatMap((project) => store.listPlans(project.key, filter));
+  const plans = store.listProjects().flatMap((project) => {
+    const own = store.listPlans(project.key, filter);
+    return own.length === 0 ? [] : withCrFacts(own, store.factsHeld(project.key));
+  });
   return reply(req, url, { ok: true, plans });
+}
+
+/**
+ * Each plan with its CR's facts (`Store.factsHeld`) as top-level keys, absent
+ * when undeclared. `lateSpecEdits` and `acsMet` are the plan's own, never its
+ * CR's.
+ */
+function withCrFacts(plans: Plan[], held: ReturnType<Store["factsHeld"]>): Array<Plan & CrFacts> {
+  return plans.map((plan) => {
+    const { lateSpecEdits: _edits, acsMet: _met, ...crFacts } = held.crs.get(plan.cr) ?? {};
+    const acsMet = held.acsMetOfPlan.get(plan.planId);
+    return { ...plan, ...crFacts, ...(acsMet !== undefined ? { acsMet } : {}) };
+  });
 }
 
 /**
@@ -4125,6 +4160,8 @@ interface HistoryRelease {
   /** Each wave's completed CRs, and how many of its CRs are not completed yet. */
   waves: { wave: string; crs: string[]; pendingCount: number }[];
   workflows: HistoryWorkflow[];
+  /** The facts (`Store.crFacts`) of each of the release's CRs that has one; absent when none has. */
+  crFacts?: Record<string, CrFacts>;
 }
 
 /** A release record as the history read holds it while composing the rows. */
@@ -4200,6 +4237,7 @@ function acceptedFailingGates(plans: Plan[]): HistoryAcceptedFailingGate[] {
 
 function projectHistory(store: Store, key: string): HistoryRelease[] {
   const queue = store.listQueue(key);
+  const facts = store.crFacts(key);
   const plans = store.listPlans(key);
   // A CR's wave: its queue entry's, else its plan's (a wave-less plan is the
   // "" wave the page bands it under).
@@ -4275,7 +4313,13 @@ function projectHistory(store: Store, key: string): HistoryRelease[] {
 
   return past
     .sort((a, b) => compareVersionLabels(b.label, a.label))
-    .map((entry) => historyRow(entry, waveOfCr, completed, gateRuns, verification, releaseGates));
+    .map((entry) => {
+      const row = historyRow(entry, waveOfCr, completed, gateRuns, verification, releaseGates);
+      const crFacts = Object.fromEntries(
+        entry.crs.flatMap((cr) => (facts.has(cr) ? [[cr, facts.get(cr)!] as const] : [])),
+      );
+      return Object.keys(crFacts).length > 0 ? { ...row, crFacts } : row;
+    });
 }
 
 /**
@@ -5002,7 +5046,8 @@ interface QueueWarning {
     | "defaulted-seq"
     | "unsequenced-members"
     | "inherited-release-less"
-    | "deprecated-route";
+    | "deprecated-route"
+    | "unknown-corrected";
   message: string;
   crs?: string[];
   containers?: string[];
@@ -5346,6 +5391,47 @@ function recordedReleaseClaiming(store: Store, key: string): (cr: string) => str
 }
 
 /**
+ * The shipped release that holds each CR: the label whose derived list
+ * (`Store.derivedReleaseCrs`) names it, the first to, or `undefined`. A ship
+ * stores no list of its own, so a merged CR is held by the release it shipped
+ * in through this list alone. `cr-plan` alone reads it, beside
+ * `recordedReleaseClaiming`: such a CR may be declared on in its shipped
+ * release, and `shippedFieldsChanged` keeps everything but its declarations as
+ * it shipped.
+ */
+function shippedReleaseHolding(store: Store, key: string): (cr: string) => string | undefined {
+  const holding = new Map<string, string>();
+  for (const [label, derived] of store.derivedReleaseCrs(key)) {
+    for (const cr of derived.crs) {
+      if (!holding.has(cr)) holding.set(cr, label);
+    }
+  }
+  return (cr) => holding.get(cr);
+}
+
+/**
+ * The fields a `cr-plan` call would change on a CR whose entry stands in a
+ * shipped release (the one that holds it, or, declared on by its name alone,
+ * the one it was left unmerged in), in the order release, wave, title, points;
+ * none when the CR's entry does not sit in that release. Such a CR takes a
+ * goal, corrections and ACs, and nothing else: its release, wave, title and
+ * points stand as held. Points not given change nothing.
+ */
+function shippedFieldsChanged(
+  entry: QueueEntry | undefined,
+  holder: string | undefined,
+  given: { release: string; wave: string; title: string; points: number | undefined },
+): string[] {
+  if (entry === undefined || holder === undefined || entry.release !== holder) return [];
+  return [
+    ...(given.release !== entry.release ? ["release"] : []),
+    ...(given.wave !== entry.wave ? ["wave"] : []),
+    ...(given.title !== entry.title ? ["title"] : []),
+    ...(given.points !== undefined && given.points !== entry.points ? ["points"] : []),
+  ];
+}
+
+/**
  * CR-CRU-104 §S1 — the ONE membership-declaration decision, and the only
  * place the rules of declaring release membership are written: the
  * live-proposal requirement (CR-CRU-091 §S1/§S3 — the super container exists
@@ -5426,10 +5512,13 @@ function declareMembership(
   }
   if (release !== undefined && !proposed.has(release)) {
     // CR-CRU-118 §S3a — the SECOND door, and the only one this CR opens: a
-    // label naming a RECORDED release is accepted where that release's own
-    // `crs` set already names the cr. A derivation from settled fact, so it
-    // cannot add scope to a closed release (the release must already claim the
-    // cr) and cannot admit a genuinely new one (a shipped release claims none).
+    // label naming a RECORDED release is accepted where `claimingRelease`
+    // answers that label for the cr. The bulk post and plan-file hand in
+    // `recordedReleaseClaiming`, the release's own stored `crs`; `cr-plan`
+    // hands in that and `shippedReleaseHolding`, the release's derived list,
+    // and keeps a CR it holds as it shipped (`shippedFieldsChanged`). Either
+    // way the release must already hold the cr, so no door adds scope to a
+    // closed release or admits a CR it never held.
     //
     // ORDER IS THE RULE. A LIVE proposal wins above and asks for no `crs`
     // membership at all — an in-flight release has shipped nothing yet — and a
@@ -5612,6 +5701,28 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
   if (typeof body.cr !== "string" || body.cr.length === 0) {
     return fail(400, "`cr` is required — the CR this plan declares");
   }
+  // A CR the board holds is declared on by its name alone: a call giving none
+  // of its release, wave and title, and any of its goal, corrects, acs or
+  // points, keeps the three as held. A CR the board does not hold needs all
+  // three, and a call giving only some of them is refused below.
+  const held = store.listQueue(pk.key).find((entry) => entry.cr === body.cr);
+  const byName =
+    [body.release, body.wave, body.title].every((given) => given === undefined || given === null) &&
+    (body.goal !== undefined ||
+      body.corrects !== undefined ||
+      body.acs !== undefined ||
+      (body.points ?? undefined) !== undefined);
+  if (byName && held === undefined) {
+    return fail(
+      400,
+      `${body.cr} is not on the board: a CR not filed needs its release, wave and title`,
+      { help: roadmapHints.unfiledCr(body.cr) },
+    );
+  }
+  const placed: { release: unknown; wave: unknown; title: unknown } =
+    byName && held !== undefined
+      ? { release: held.release, wave: held.wave, title: held.title }
+      : { release: body.release, wave: body.wave, title: body.title };
   // The REQUIREDNESS is this verb's own — its whole declaration is a release
   // — and the sentence is the one the gate answers for a declared value that
   // carries no label, so the two doors cannot fork it.
@@ -5624,18 +5735,21 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
   // remedy is the caller's own input — and whose help-less envelope is pinned
   // as parity with the bulk door's identical refusal
   // (tests/unit/queue-membership-one-rule.test.ts, CR-CRU-104 §S2/AC3).
-  if (body.release === undefined || body.release === null) {
+  if (placed.release === undefined || placed.release === null) {
     return fail(400, RELEASE_REQUIRED, { help: roadmapHints.missingRelease });
   }
-  if (typeof body.release !== "string" || body.release.length === 0) {
+  if (typeof placed.release !== "string" || placed.release.length === 0) {
     return fail(400, RELEASE_REQUIRED);
   }
-  if (body.wave === undefined || body.wave === null || String(body.wave).length === 0) {
+  if (placed.wave === undefined || placed.wave === null || String(placed.wave).length === 0) {
     return fail(400, "`wave` is required — the wave within the release");
   }
-  if (typeof body.title !== "string" || body.title.length === 0) {
+  if (typeof placed.title !== "string" || placed.title.length === 0) {
     return fail(400, "`title` is required — the CR's brief");
   }
+  const release = placed.release;
+  const wave = String(placed.wave);
+  const title = placed.title;
   // CR-CRU-022 §S1 — story points are optional; when sent they must sit on
   // the planning-poker Fibonacci scale, refused BEFORE anything is written.
   const points = body.points ?? undefined;
@@ -5649,6 +5763,42 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
         `${STORY_POINT_SCALE.join(", ")} — got ${JSON.stringify(points)}`,
     );
   }
+  // The CR's declarations, each refused by name before anything is written.
+  const declared = parseCrDeclarations(body, body.cr);
+  if ("fail" in declared) return declared.fail;
+  // A CR its shipped release holds keeps its release, wave, title and points;
+  // a call that would change any of them is refused, naming each, and writes
+  // nothing.
+  const shippedIn = shippedReleaseHolding(store, pk.key);
+  const holder = shippedIn(body.cr);
+  const live = liveProposalLabels(store, pk.key);
+  // A filed CR whose entry sits in a shipped release it did not ship in,
+  // declared on by its name alone, stays there as held: it takes a goal,
+  // corrections and ACs, and its points stand until it is planned into a live
+  // release.
+  const leftIn =
+    byName && !live.has(release) && store.listReleases(pk.key).some((shipped) => shipped.label === release)
+      ? release
+      : undefined;
+  const standsIn = holder !== undefined && held?.release === holder ? holder : leftIn;
+  const shippedChanges = shippedFieldsChanged(held, standsIn, { release, wave, title, points });
+  if (shippedChanges.length > 0 && standsIn !== holder) {
+    return fail(
+      409,
+      `${body.cr} is left unmerged in release ${standsIn}, which has shipped: its release, wave, title and ` +
+        `points stand as held until it is planned into a live release, and this call would change its ` +
+        shippedChanges.join(", "),
+      { help: roadmapHints.unmergedInShippedRelease(body.cr) },
+    );
+  }
+  if (shippedChanges.length > 0) {
+    return fail(
+      409,
+      `${body.cr} shipped in release ${holder}, and its release, wave, title and points stand as ` +
+        `they shipped: this call would change its ${shippedChanges.join(", ")}`,
+      { help: roadmapHints.shippedCrStands(body.cr) },
+    );
+  }
   // CR-CRU-104 §S1 — the ONE membership rule, the same decision the migration
   // door passes through. `cr-plan` declares no track, so `release` is its
   // whole declaration.
@@ -5658,11 +5808,12 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
   // that cr already names it. The derivation is handed in rather than re-asked
   // inside the gate, the `liveProposalLabels` precedent: one scan of settled
   // history per request, and the same one §S2's insert rung reads.
+  const recorded = recordedReleaseClaiming(store, pk.key);
   const membership = declareMembership(
-    liveProposalLabels(store, pk.key),
-    { release: body.release, cr: body.cr },
+    live,
+    { release, cr: body.cr },
     undefined,
-    recordedReleaseClaiming(store, pk.key),
+    (cr) => (cr === body.cr && leftIn !== undefined ? leftIn : (recorded(cr) ?? shippedIn(cr))),
   );
   if ("fail" in membership) return membership.fail;
   // §S5 — the cycle refusal runs BEFORE the write. THIS verb edits no
@@ -5680,10 +5831,11 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
       pk.key,
       {
         cr: body.cr,
-        release: body.release,
-        wave: String(body.wave),
-        title: body.title,
+        release,
+        wave,
+        title,
         ...(points !== undefined ? { points } : {}),
+        ...declared.facts,
       },
       declarationAuthor(caller),
     );
@@ -5700,10 +5852,89 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
     entry: entries.find((entry) => entry.cr === body.cr),
     // §S7 — a converged call emits no warning it did not earn.
     warnings: changed
-      ? [...dependencyWarnings(entries, touched), ...seqScaleWarnings(report)]
+      ? [
+          ...dependencyWarnings(entries, touched),
+          ...seqScaleWarnings(report),
+          ...unknownCorrectedWarnings(entries, declared.facts.corrects),
+        ]
       : [],
     unknownDependencies: unknownDependencies(entries, touched),
   });
+}
+
+/** The declarations a `cr-plan` call gives, as the store takes them. */
+interface CrDeclarations {
+  goal?: string | null;
+  corrects?: string[] | null;
+  acs?: number | null;
+}
+
+/**
+ * `cr-plan`'s `goal`, `corrects` and `acs`, validated. Absent leaves the held
+ * value alone and `null` withdraws it. A goal is any non-empty text, kept as
+ * given; `corrects` is a list of one or more CR names, none blank, that never
+ * names the CR itself, and an empty one is refused; `acs` is a whole number, 0
+ * included.
+ */
+function parseCrDeclarations(
+  body: Pick<V2Body, "goal" | "corrects" | "acs">,
+  cr: string,
+): { facts: CrDeclarations } | { fail: Response } {
+  const facts: CrDeclarations = {};
+  if (body.goal !== undefined) {
+    if (body.goal !== null && (typeof body.goal !== "string" || body.goal.length === 0)) {
+      return { fail: fail(400, `\`goal\` must be non-empty text — got ${JSON.stringify(body.goal)}`) };
+    }
+    facts.goal = body.goal;
+  }
+  if (body.corrects !== undefined) {
+    const corrects: unknown = body.corrects;
+    if (corrects !== null) {
+      if (
+        !Array.isArray(corrects) ||
+        corrects.length === 0 ||
+        corrects.some((name) => typeof name !== "string" || name.trim().length === 0)
+      ) {
+        return {
+          fail: fail(
+            400,
+            `\`corrects\` must be a list of one or more CR names — got ${JSON.stringify(corrects)}; ` +
+              `null withdraws it`,
+          ),
+        };
+      }
+      if (corrects.includes(cr)) {
+        return { fail: fail(400, `\`corrects\` names ${cr} itself — a CR cannot correct itself`) };
+      }
+    }
+    facts.corrects = corrects === null ? null : (corrects as string[]);
+  }
+  if (body.acs !== undefined) {
+    if (body.acs !== null && (typeof body.acs !== "number" || !Number.isInteger(body.acs) || body.acs < 0)) {
+      return {
+        fail: fail(400, `\`acs\` must be a whole number of acceptance criteria — got ${JSON.stringify(body.acs)}`),
+      };
+    }
+    facts.acs = body.acs;
+  }
+  return { facts };
+}
+
+/** A corrected CR the board does not hold: accepted and stored, and named here. */
+function unknownCorrectedWarnings(
+  entries: QueueEntry[],
+  corrects: string[] | null | undefined,
+): QueueWarning[] {
+  const known = new Set(entries.map((entry) => entry.cr));
+  const unknown = [...new Set(corrects ?? [])].filter((cr) => !known.has(cr));
+  if (unknown.length === 0) return [];
+  return [
+    {
+      code: "unknown-corrected",
+      message: `corrects names ${unknown.join(", ")}, which the board does not hold — stored as declared`,
+      crs: unknown,
+    },
+  ];
 }
 
 /**

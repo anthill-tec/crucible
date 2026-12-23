@@ -99,7 +99,10 @@ SESSION_FLAGS = {
     "session-end": (
         ("--end-state", ("endState",), "done, abandoned or unknown (required)."),
         ("--verdict", ("verdict",), "The verdict, kept as reported."),
-        ("--acs-met", ("acsMet",), "For VERIFY, the acceptance criteria met."),
+        ("--acs-met", ("acsMet",),
+         "For VERIFY, the acceptance criteria met, counted on the plan the "
+         "session worked on; one naming only its CR counts on the plan open "
+         "as it ends, else the CR's latest."),
         ("--ended-at", ("endedAt",), "When the session ended, in epoch milliseconds."),
     ) + _SPEND_FLAGS,
 }

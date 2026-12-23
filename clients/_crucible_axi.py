@@ -3897,7 +3897,10 @@ def build_queue_rows(entries):
              "title": e.get("title"), "lifecycle": _lifecycle_state(e),
              "release": e.get("release"), "seq": e.get("seq"),
              "points": e.get("points"),
-             "dependsOn": " ".join(e.get("dependsOn") or [])}
+             "dependsOn": " ".join(e.get("dependsOn") or []),
+             **{k: e.get(k) for k in QUEUE_DECLARED_FIELDS},
+             **{k: " ".join(e.get(k) or []) or None
+                for k in ("corrects", "correctedBy")}}
             for e in entries or []]
 
 
@@ -3910,6 +3913,8 @@ def build_queue_rows(entries):
 # be a trap for its reader (orchestrator ruling, cycle 647).
 QUEUE_BASE_FIELDS = ("cr", "wave", "status", "planId", "title", "lifecycle")
 QUEUE_PLACE_FIELDS = ("release", "seq", "points", "dependsOn")
+# A CR's declared facts, offered by `--fields` only; null when undeclared.
+QUEUE_DECLARED_FIELDS = ("goal", "acs", "acsMet", "lateSpecEdits")
 QUEUE_WARNING_FIELD = "warning"
 BEFORE_ITS_DEPENDENCY = "before-its-dependency"
 
@@ -3922,7 +3927,9 @@ def add_queue_view_args(parser):
         "--fields",
         help="Comma-separated EXTRA columns to add to the default "
              "cr,wave,status,planId,title,lifecycle set \u2014 release, seq, "
-             "points, dependsOn (any of them also adds `warning`).")
+             "points, dependsOn (any of them also adds `warning`); goal, "
+             "corrects, correctedBy, acs, acsMet, lateSpecEdits (null "
+             "when undeclared).")
     parser.add_argument(
         "--full", action="store_true",
         help="Print every column: the default set, the place-in-plan "
@@ -4502,6 +4509,7 @@ def add_cr_close_gate_arg(p):
     p.description = CR_CLOSE_GATE_DESCRIPTION
     p.add_argument("--accept-failing-gate", metavar="REASON",
                    help=ACCEPT_FAILING_GATE_HELP)
+    add_late_spec_edits_arg(p)
 
 
 # A board event id: `evt-<ms>-<seq>`, its numeric parts in filing order.
@@ -4776,7 +4784,7 @@ def gate_close_verdict(args, cr, project_dir, ops, *, surface=None, stack=None):
         fields["gate"] = {key: gate.get(key) for key in
                           ("id", "outcome", "passed", "failed", "failingTests")
                           if gate.get(key) is not None}
-    fields["help"] = help_steps
+    fields["help"] = carry_late_spec_edits(help_steps, args)
     ops.emit("cr-close", False, fields, context, [], f"[crucible] ERROR: {error}")
     return None, [], 1
 
@@ -4831,15 +4839,18 @@ def cmd_cr_close(args, project_dir, ops, *, surface=None, stack=None):
             rerun += ' --accept-failing-gate "<reason>"'
         ops.emit("cr-close", False,
                  {"commit": args.commit, "cr": cr_label, "error": error,
-                  "help": [rerun]},
+                  "help": carry_late_spec_edits([rerun], args)},
                  ops.context(project_dir, cr=cr_label), [],
                  f"[crucible] ERROR: {error}")
         return 1
     merge = {"commit": commit}
     if accepted is not None:
         merge["acceptedFailingGateReason"] = accepted
-    resp = ops.patch(f"{ops.plans_path(project_dir)}/{plan['planId']}",
-                     {"status": "closed", "merge": merge, "agentId": agent_id})
+    body = {"status": "closed", "merge": merge, "agentId": agent_id}
+    late = getattr(args, "late_spec_edits", None)
+    if late is not None:
+        body["lateSpecEdits"] = late
+    resp = ops.patch(f"{ops.plans_path(project_dir)}/{plan['planId']}", body)
     ok = resp.get("ok", False)
     status_tail = (f"plan={plan['planId']} cr={cr_label} commit={commit}"
                    + (f" error={resp.get('error')}" if resp.get("error") else ""))
@@ -4847,6 +4858,8 @@ def cmd_cr_close(args, project_dir, ops, *, surface=None, stack=None):
     result_fields = {"plan": plan["planId"], "cr": cr_label, "commit": commit}
     if accepted is not None:
         result_fields["acceptedFailingGateReason"] = accepted
+    if late is not None:
+        result_fields["lateSpecEdits"] = late
     result_fields["help"] = HELP_STEPS["cr-close"]
     if not ok:
         ops.emit("cr-close", False, result_fields,
@@ -5958,7 +5971,7 @@ def proposal_candidates(resp):
             if isinstance(p, dict)]
 
 
-def cr_plan_ask_help(candidates, cr, title):
+def cr_plan_ask_help(candidates, cr, title, declared=""):
     """P9 (PURE) — the pre-filled next-step templates: one `cr-plan` line per
     candidate release/wave with the caller's OWN `--cr` and `--title` already
     substituted, plus the `release-propose` line for the case where the
@@ -5969,7 +5982,7 @@ def cr_plan_ask_help(candidates, cr, title):
         waves = candidate.get("waves") or ["<n>"]
         for wave in waves:
             steps.append(f'cr-plan --cr {cr} --release {candidate["label"]} '
-                         f'--wave {wave} --title "{title}"')
+                         f'--wave {wave} --title "{title}"{declared}')
     steps.append("release-propose --label <v>")
     return steps
 
@@ -6004,7 +6017,8 @@ def emit_cr_plan_ask(args, project_dir, ops, needs, agent_id):
               "releases": visible,
               "totalCount": len(candidates),
               "requiredRole": ROADMAP_ROLE,
-              "help": cr_plan_ask_help(candidates, args.cr, args.title)},
+              "help": cr_plan_ask_help(candidates, args.cr, args.title,
+                                        cr_declaration_flags(args))},
              ops.context(project_dir, agent_id=agent_id, cr=args.cr),
              warnings,
              f"cr-plan: ok=False needs={','.join(needs)} — nothing was posted; "
@@ -6063,22 +6077,51 @@ def cmd_cr_plan(args, project_dir, ops):
     with different values is a legitimate re-plan, not an error (§S3), and
     re-running with the same values writes nothing (§S7).
 
-    §S6 — a call missing `--release` or `--wave` is resolved HERE and never
-    reaches the server."""
+    A filed CR is declared on by its name alone: given none of the three and
+    something to declare, the CR and the declarations are sent, and the
+    board keeps the rest as held.
+
+    §S6 — a call giving `--title` and missing `--release` or `--wave` is
+    resolved HERE and never reaches the server."""
     agent_id = ops.agent_id(args)
-    needs = undeclared_cr_plan_fields(args)
-    if needs:
-        return emit_cr_plan_ask(args, project_dir, ops, needs, agent_id)
+    declared, refusal = cr_declarations(args)
+    points = getattr(args, "points", None)
+    placed = [f for f in ("release", "wave", "title") if getattr(args, f, None)]
+    if not refusal and not placed and not declared and points is None:
+        refusal = (f"cr-plan --cr {args.cr} has nothing to declare: a filed CR "
+                   f"takes --goal, --corrects, --acs, --withdraw or --points "
+                   f"by its name alone, and a CR not filed names --release, "
+                   f"--wave and --title")
+    elif not refusal and placed and not getattr(args, "title", None):
+        refusal = ("--title is required with --release or --wave: give all "
+                   "three, or none of them to declare on a filed CR by its "
+                   "name alone")
+    if refusal:
+        ops.emit("cr-plan", False,
+                 {"converged": False, "error": refusal,
+                  "requiredRole": ROADMAP_ROLE, "totalCount": 0,
+                  "help": ["cr-plan --help"]},
+                 ops.context(project_dir, agent_id=agent_id, cr=args.cr), [],
+                 f"cr-plan: ok=False error={refusal}")
+        return EXIT_USAGE
     full = bool(getattr(args, "full", False))
-    body = {"cr": args.cr, "release": args.release,
-            "wave": str(args.wave), "title": args.title,
-            "agentId": agent_id}
+    if placed:
+        needs = undeclared_cr_plan_fields(args)
+        if needs:
+            return emit_cr_plan_ask(args, project_dir, ops, needs, agent_id)
+        body = {"cr": args.cr, "release": args.release,
+                "wave": str(args.wave), "title": args.title,
+                "agentId": agent_id}
+    else:
+        # A filed CR, by its name alone: the board keeps its release, wave
+        # and title, and refuses a CR it does not hold.
+        body = {"cr": args.cr, "agentId": agent_id}
     # CR-CRU-022 §S1 — story points ride only when declared: an omitted
     # `--points` sends no key, never a fabricated default. The Fibonacci
     # scale is the SERVER's refusal, so every client shares one sentence.
-    points = getattr(args, "points", None)
     if points is not None:
         body["points"] = points
+    body.update(declared)
     resp = ops.post(queue_plan_path(ops.project_key(project_dir)), body) or {}
     ok = bool(resp.get("ok", False))
     context = ops.context(project_dir, agent_id=agent_id, cr=args.cr)
@@ -6088,17 +6131,23 @@ def cmd_cr_plan(args, project_dir, ops):
                  context, [], f"cr-plan: ok=False error={resp.get('error')}")
         return 1
     converged = bool(resp.get("converged", False))
+    # The release and wave the board holds: the caller's, or by name alone
+    # the CR's own.
+    entry = resp.get("entry")
+    held = entry if isinstance(entry, dict) else {}
+    release = args.release or held.get("release")
+    wave = args.wave or held.get("wave")
     ops.emit("cr-plan", True,
              {"converged": converged,
               "entry": roadmap_entry(resp, args),
               "unknownDependencies": roadmap_scalar_list(
                   resp, "unknownDependencies"),
               "totalCount": 1,
-              "help": [f"wave-sequence --release {args.release} "
-                       f"--wave {args.wave} --crs <a,b,c>", "queue"]},
+              "help": [f"wave-sequence --release {release} "
+                       f"--wave {wave} --crs <a,b,c>", "queue"]},
              context, resp.get("warnings") or [],
-             f"cr-plan: ok=True cr={args.cr} release={args.release} "
-             f"wave={args.wave} converged={converged}")
+             f"cr-plan: ok=True cr={args.cr} release={release} "
+             f"wave={wave} converged={converged}")
     return 0
 
 
@@ -6434,13 +6483,28 @@ def add_roadmap_verbs(sub, funcs, *, parents=(), add_args=()):
     _common(rp)
     rp.set_defaults(func=funcs["release-propose"])
 
+    cr_plan_help = (
+        "Declare on one CR → POST …/queue/plan. A CR already filed is "
+        "declared on by its name alone: --cr with any of --goal, "
+        "--corrects, --acs, --withdraw and --points, and none of "
+        "--release, --wave and --title, changes those and keeps the "
+        "rest as held. A CR of a shipped release takes a goal, "
+        "corrections and ACs, and nothing else: its release, wave, title "
+        "and points stand as they shipped. A CR not filed names "
+        "its release, wave and title; give --title and omit "
+        "--release/--wave, and the client asks instead of guessing. "
+        "ORCHESTRATOR only.")
     cp = sub.add_parser(
-        "cr-plan", parents=list(parents),
-        help="Declare one CR's release, wave and title → POST …/queue/plan "
-             "(§S3). Omit --release/--wave and the client ASKS (§S6) instead "
-             "of guessing. ORCHESTRATOR only.")
+        "cr-plan", parents=list(parents), help=cr_plan_help,
+        description=cr_plan_help + " For example: cr-plan --cr CR-42 --acs 4 "
+                    "--agent <id>; cr-plan --cr CR-42 --goal G-7 "
+                    "--corrects CR-17 --agent <id>; cr-plan --cr CR-42 "
+                    "--withdraw goal --agent <id>.")
     cp.add_argument("--cr", required=True, help="The CR this plan declares.")
-    cp.add_argument("--title", required=True, help="The CR's brief.")
+    cp.add_argument("--title",
+                    help="The CR's brief. Given with --release and --wave, or "
+                         "with neither to be asked for them; omitted with all "
+                         "three to declare on a filed CR by its name alone.")
     cp.add_argument("--release",
                     help="The release this CR targets. Undeclared → the client "
                          "lists the live proposals and exits 2 (§S6).")
@@ -6451,6 +6515,7 @@ def add_roadmap_verbs(sub, funcs, *, parents=(), add_args=()):
                     help="The CR's story points on the planning-poker "
                          "Fibonacci scale 1, 2, 3, 5, 8, 13; anything else is "
                          "refused. Omitted → the stored points are left alone.")
+    add_cr_declaration_args(cp)
     add_roadmap_projection_args(cp)
     _common(cp)
     cp.set_defaults(func=funcs["cr-plan"])
@@ -7166,7 +7231,14 @@ _RUN = _load_sibling_module("_crucible_run.py", "_run")
 _reexport_run_module(_RUN)
 # The release notes verb's module, loaded and re-exported the same way.
 _reexport_module(_load_sibling_module("_crucible_release.py", "_release"))
-_reexport_module(_load_sibling_module("_crucible_project.py", "_project"))
+_PROJECT = _load_sibling_module("_crucible_project.py", "_project")
+# A CR's declared facts: the names this module uses itself, bound by name.
+add_cr_declaration_args = _PROJECT.add_cr_declaration_args
+add_late_spec_edits_arg = _PROJECT.add_late_spec_edits_arg
+cr_declarations = _PROJECT.cr_declarations
+cr_declaration_flags = _PROJECT.cr_declaration_flags
+carry_late_spec_edits = _PROJECT.carry_late_spec_edits
+_reexport_module(_PROJECT)
 _reexport_module(_load_sibling_module("_crucible_session.py", "_session"))
 # The shared lint runner, loaded the same way; `runs` and `run` read it.
 _reexport_module(_LINT := _load_sibling_module("_crucible_lint.py", "_lint"))

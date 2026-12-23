@@ -4,7 +4,9 @@
 The `project-meta` verb reads and writes a project's metadata map. The
 project key is derived from the project's token (`project_key_for_token`), and
 `read_env_project_key` / `write_env_project_key` are the one reader and the
-one writer of a project's `.env` key line.
+one writer of a project's `.env` key line. The flags a CR's declared facts
+are given by (`cr-plan --goal`, `--corrects`, `--acs`, `--withdraw` and
+`cr-close --late-spec-edits`) are declared here too, once for the fleet.
 
 No client loads this module. The core, `_crucible_axi.py`, loads it by file
 path from its own directory, eagerly, under a name derived from its own
@@ -23,6 +25,7 @@ It imports only the standard library.
 import argparse
 import pathlib
 import re
+import shlex
 import typing
 import uuid
 
@@ -535,3 +538,105 @@ def _emit_project_create(ops, fields, agent_id, stop=None):
     ops.emit(PROJECT_CREATE_VERB, ok, result, context, warnings,
              f"{PROJECT_CREATE_VERB}: ok={ok} key={key} created={fields['created']}")
     return 0 if ok else 1
+
+
+# ── A CR's declared facts: `cr-plan`'s and `cr-close`'s shared flags ────────
+
+#: The facts `cr-plan` declares beside a CR's release and wave, in the order
+#: a body and an offered command carry them.
+CR_DECLARATIONS = ("goal", "corrects", "acs")
+
+
+def _count(flag):
+    """An argparse `type` for `flag`: a whole number of 0 or more."""
+    def parse(raw):
+        text = str(raw).strip()
+        if not text.isdigit():
+            raise argparse.ArgumentTypeError(
+                f"{flag} takes a whole number of 0 or more, not {raw!r}")
+        return int(text)
+    return parse
+
+
+def _withdrawn_names(raw):
+    """`--withdraw`'s value as the list of facts it names, refusing a name
+    that is not one of `CR_DECLARATIONS`."""
+    names = [n.strip() for n in str(raw).split(",") if n.strip()]
+    unknown = [n for n in names if n not in CR_DECLARATIONS]
+    if unknown or not names:
+        raise argparse.ArgumentTypeError(
+            f"cannot withdraw {', '.join(unknown) or repr(raw)}: name any of "
+            f"{', '.join(CR_DECLARATIONS)}")
+    return names
+
+
+def add_cr_declaration_args(parser):
+    """Declare `cr-plan`'s `--goal`, `--corrects`, `--acs` and `--withdraw`."""
+    parser.add_argument(
+        "--goal", help="The goal this CR serves: the project's own id, sent as "
+                       "given. Not given, the stored goal stays.")
+    parser.add_argument(
+        "--corrects", metavar="CR[,CR…]",
+        help="The CRs this CR corrects, comma-separated. A CR the board does "
+             "not hold is accepted with a warning. A value naming no CR is "
+             "refused; --withdraw corrects withdraws the list. Not given, "
+             "the stored list stays.")
+    parser.add_argument(
+        "--acs", type=_count("--acs"), metavar="N",
+        help="The number of acceptance criteria the user approved, a whole "
+             "number of 0 or more. Not given, the stored count stays.")
+    parser.add_argument(
+        "--withdraw", type=_withdrawn_names, metavar="FACT[,FACT…]",
+        help="Withdraw any of goal, corrects and acs, comma-separated: each "
+             "reads undeclared again. A fact cannot be given and withdrawn "
+             "at once.")
+
+
+def add_late_spec_edits_arg(parser):
+    """Declare `cr-close`'s `--late-spec-edits`."""
+    parser.add_argument(
+        "--late-spec-edits", type=_count("--late-spec-edits"), metavar="N",
+        help="The commits that changed the CR's spec after its branch was "
+             "cut, the close-out's own edit left out; recorded on the plan. "
+             "Not given, it reads unknown; 0 means none.")
+
+
+def cr_declarations(args):
+    """`(fields, error)`: the declared facts a `cr-plan` body carries (a
+    withdrawn one as None, one not given absent), or the usage error naming
+    a fact both given and withdrawn, or a `--corrects` that names no CR."""
+    withdrawn = getattr(args, "withdraw", None) or []
+    fields = {}
+    for name in CR_DECLARATIONS:
+        value = getattr(args, name, None)
+        if value is not None and name in withdrawn:
+            return {}, f"--{name} is both given and withdrawn: drop one"
+        if name in withdrawn:
+            fields[name] = None
+        elif value is not None:
+            fields[name] = (_core.parse_crs(value) if name == "corrects"
+                            else value)
+            if name == "corrects" and not fields[name]:
+                return {}, (f"--corrects {value!r} names no CR: name one or "
+                             f"more, or withdraw it with --withdraw corrects")
+    return fields, None
+
+
+def cr_declaration_flags(args):
+    """The declarations given, as the flags of an offered `cr-plan`."""
+    words = [f"--{name} {shlex.quote(str(getattr(args, name)))}"
+             for name in CR_DECLARATIONS if getattr(args, name, None) is not None]
+    withdrawn = getattr(args, "withdraw", None)
+    if withdrawn:
+        words.append(f"--withdraw {','.join(withdrawn)}")
+    return "".join(f" {w}" for w in words)
+
+
+def carry_late_spec_edits(steps, args):
+    """`steps` with each offered `cr-close` command carrying the close's
+    `--late-spec-edits`, when it was given."""
+    count = getattr(args, "late_spec_edits", None)
+    if count is None:
+        return steps
+    return [f"{s} --late-spec-edits {count}" if "cr-close --" in s else s
+            for s in steps]

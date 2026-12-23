@@ -29,6 +29,8 @@ import {
   createAgentSessionsTable,
   createOpenSessionsIndex,
   createSessionTelemetryTable,
+  createVerifyCountsIndex,
+  SESSION_PLAN_DDL,
   createTelemetryCountsTable,
   deleteProjectSessions,
   insertSession,
@@ -56,7 +58,7 @@ import type {
   StatusReading,
   TelemetryPage,
 } from "./agent-sessions.ts";
-import { DEFAULT_LIVENESS } from "./types.ts";
+import { DEFAULT_LIVENESS, isDeadCr } from "./types.ts";
 import type {
   Agent,
   AgentIdentity,
@@ -68,6 +70,7 @@ import type {
   CoverageFile,
   CycleChangeKind,
   CycleKind,
+  CrFacts,
   CycleStatus,
   GateDecision,
   GateDecisionAction,
@@ -331,6 +334,8 @@ interface PlanRow {
   boundary_branch?: string | null;
   boundary_first_commit?: string | null;
   boundary_last_commit?: string | null;
+  // The late spec edits its close was given (NULL when none was given).
+  late_spec_edits?: number | null;
 }
 
 interface PlanCycleRow {
@@ -461,6 +466,14 @@ export interface QueuePlanInput {
    * Fibonacci scale is refused at the route (`STORY_POINT_SCALE`).
    */
   points?: number;
+  /**
+   * The CR's declarations (`CrFacts`), each kept like `points`: ABSENT leaves
+   * the held value alone, `null` withdraws it, a value declares it. The route
+   * has validated each, and refused an empty `corrects`.
+   */
+  goal?: string | null;
+  corrects?: string[] | null;
+  acs?: number | null;
 }
 
 /**
@@ -3542,6 +3555,40 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
       );
     },
   },
+  {
+    description:
+      "plans + agent_sessions + idx_agent_sessions_verify_counts: a plan keeps the late spec edits its close was given (nullable `late_spec_edits`, an additive ALTER only where missing; every plan held reads none); a session keeps the plan its end belongs to (nullable `plan_id`, an additive ALTER only where missing; each ended session bound to a cycle reads its cycle's plan; each ended session naming only a CR reads the plan of its project and CR that was open when it ended, else the CR's latest plan opened by then, else none, a plan reading open from its first cycle's activation until its close, or for an aborted plan until its last cycle's end; every session not ended reads none); and the ended VERIFY sessions that reported a count are indexed by CR, plan and end time (a partial index), so each plan's criteria met are read from the sessions already held",
+    apply(db) {
+      // A table the store never had is created later in its CURRENT shape.
+      if (tableExists(db, "plans") && !columnsOf(db, "plans").has("late_spec_edits")) {
+        db.exec(LATE_SPEC_EDITS_DDL);
+      }
+      if (!tableExists(db, "agent_sessions")) return;
+      if (!columnsOf(db, "agent_sessions").has("plan_id")) {
+        db.exec(SESSION_PLAN_DDL);
+        if (tableExists(db, "plan_cycles")) {
+          db.exec(`
+            UPDATE agent_sessions SET plan_id = (
+              SELECT c.plan_id FROM plan_cycles AS c
+               WHERE c.project_key = agent_sessions.project_key AND c.cycle_id = agent_sessions.cycle_id)
+             WHERE cycle_id IS NOT NULL AND end_state IS NOT NULL;
+          `);
+          if (tableExists(db, "plans")) fillCrOnlySessionPlans(db);
+        }
+      }
+      // The index keyed without the plan gives way to the one keyed by it.
+      db.exec("DROP INDEX IF EXISTS idx_agent_sessions_verify_counts");
+      createVerifyCountsIndex(db);
+    },
+    satisfiedBy(db) {
+      return (
+        (!tableExists(db, "plans") || columnsOf(db, "plans").has("late_spec_edits")) &&
+        (!tableExists(db, "agent_sessions") ||
+          (columnsOf(db, "agent_sessions").has("plan_id") &&
+            indexExists(db, "idx_agent_sessions_verify_counts")))
+      );
+    },
+  },
 ];
 
 /** The tables a binding to a finished cycle is read across. */
@@ -3669,6 +3716,50 @@ const SUPERSEDED_ORPHAN_SNAPSHOT = `g.retired_at IS NULL
                WHERE later.project_key = g.project_key
                  AND (later.timestamp > g.timestamp
                       OR (later.timestamp = g.timestamp AND later.rowid > g.rowid)))`;
+
+/** A plan's late spec edits: the additive DDL; the base `plans` DDL carries the same column. */
+const LATE_SPEC_EDITS_DDL = "ALTER TABLE plans ADD COLUMN late_spec_edits INTEGER";
+
+/**
+ * Give each ended session that names only a CR the plan its end belongs to,
+ * from the times the store holds; a plan stores no filed time. A plan was open
+ * at an instant when one of its cycles had been activated by then and it had
+ * not yet closed (`closed_at`) or, aborted, its last cycle had not yet ended
+ * (`done_at`, which the abort stamps on its active and pending cycles). The
+ * session reads the plan of its project and CR open when it ended, else the
+ * CR's latest plan opened by then, else none. A tie goes to the later plan.
+ *
+ * One pass over `plan_cycles`, grouped by plan, joined to `plans` by its key,
+ * fills a temporary table keyed by plan; one pass over `agent_sessions` then
+ * seeks each CR's plans through `idx_plans_project_cr` and their spans by
+ * that key. The temporary table is dropped before the step ends.
+ */
+function fillCrOnlySessionPlans(db: Database): void {
+  db.exec(`
+    CREATE TEMP TABLE session_plan_spans (
+      plan_id INTEGER PRIMARY KEY,
+      opened_at INTEGER NOT NULL,
+      still_open INTEGER NOT NULL,
+      shut_at INTEGER
+    );
+    INSERT INTO temp.session_plan_spans (plan_id, opened_at, still_open, shut_at)
+      SELECT p.plan_id, s.opened_at, p.status = 'open',
+             CASE p.status WHEN 'closed' THEN p.closed_at WHEN 'aborted' THEN s.last_done_at END
+        FROM (SELECT project_key, plan_id, MIN(activated_at) AS opened_at, MAX(done_at) AS last_done_at
+                FROM plan_cycles GROUP BY project_key, plan_id) AS s
+        CROSS JOIN plans AS p ON p.plan_id = s.plan_id AND p.project_key = s.project_key
+       WHERE s.opened_at IS NOT NULL;
+    UPDATE agent_sessions SET plan_id = (
+      SELECT p.plan_id FROM plans AS p
+        CROSS JOIN temp.session_plan_spans AS s ON s.plan_id = p.plan_id
+       WHERE p.project_key = agent_sessions.project_key AND p.cr = agent_sessions.cr
+         AND s.opened_at <= agent_sessions.ended_at
+       ORDER BY COALESCE(s.still_open OR s.shut_at > agent_sessions.ended_at, 0) DESC, p.plan_id DESC
+       LIMIT 1)
+     WHERE cycle_id IS NULL AND cr IS NOT NULL AND end_state IS NOT NULL;
+    DROP TABLE temp.session_plan_spans;
+  `);
+}
 
 /** The stored commit-boundary columns, each with its literal additive DDL. */
 const BOUNDARY_COLUMNS: ReadonlyArray<{ column: keyof BoundaryColumns; ddl: string }> = [
@@ -4160,7 +4251,8 @@ export class Store {
         abort_spec_ref TEXT,
         boundary_branch TEXT,
         boundary_first_commit TEXT,
-        boundary_last_commit TEXT
+        boundary_last_commit TEXT,
+        late_spec_edits INTEGER
       );
 
       CREATE INDEX IF NOT EXISTS idx_plans_project_cr
@@ -4592,6 +4684,10 @@ export class Store {
       this.db.query(`DELETE FROM project_metadata WHERE project_key = ?`).run(key);
       // And the reasons its plans closed over a red gate, with those plans.
       this.db.query(`DELETE FROM plan_gate_acceptances WHERE project_key = ?`).run(key);
+      // Its queue and the declaration journal that holds each CR's points and
+      // facts: not a reported count.
+      this.db.query(`DELETE FROM queue_declarations WHERE project_key = ?`).run(key);
+      this.db.query(`DELETE FROM queue_entries WHERE project_key = ?`).run(key);
       // Its agents' sessions: records, which only the project's deletion removes.
       deleteProjectSessions(this.db, key);
       this.db.query(`DELETE FROM projects WHERE key = ?`).run(key);
@@ -4752,6 +4848,7 @@ export class Store {
         { endedAt: end.endedAt !== undefined },
       );
       if (outcome.kind === "differs") return { outcome, changed: false };
+      if (outcome.kind === "ended") this.recordSessionPlan(projectKey, sessionId);
       const spent = end.spend !== undefined && writeSpend(this.db, projectKey, sessionId, end.spend);
       if (spent) this.keepSpendTelemetry(projectKey, sessionId, end.spend!);
       return { outcome, changed: outcome.kind === "ended" || spent };
@@ -4760,6 +4857,29 @@ export class Store {
     if (result.outcome.kind === "ended") this.signOfLife(projectKey, sessionId);
     if (result.changed) this.emit("events", projectKey);
     return result;
+  }
+
+  /**
+   * The plan a session's end belongs to, kept on the session as its end is
+   * recorded: its cycle's plan; for a session naming only its CR, the CR's
+   * open plan, else its latest; else none. A plan filed after the end never
+   * takes it.
+   */
+  private recordSessionPlan(projectKey: string, sessionId: string): void {
+    this.db
+      .query(
+        `UPDATE agent_sessions SET plan_id = CASE
+            WHEN cycle_id IS NOT NULL THEN (
+              SELECT c.plan_id FROM plan_cycles AS c
+               WHERE c.project_key = agent_sessions.project_key AND c.cycle_id = agent_sessions.cycle_id)
+            WHEN cr IS NOT NULL THEN (
+              SELECT p.plan_id FROM plans AS p
+               WHERE p.project_key = agent_sessions.project_key AND p.cr = agent_sessions.cr
+               ORDER BY p.status = 'open' DESC, p.plan_id DESC LIMIT 1)
+          END
+          WHERE project_key = ? AND id = ?`,
+      )
+      .run(projectKey, sessionId);
   }
 
   /**
@@ -8238,11 +8358,15 @@ export class Store {
     };
   }
 
-  /** §S0 — the CR close (feature merge). Rejects while any cycle is non-terminal. */
+  /**
+   * §S0 — the CR close (feature merge). Rejects while any cycle is non-terminal.
+   * `lateSpecEdits`, when given, is kept on the plan in the same write.
+   */
   closePlan(
     projectKey: string,
     planId: number,
     merge?: PlanMerge,
+    lateSpecEdits?: number,
   ): Plan | PlanOpError {
     const row = this.getPlanRow(projectKey, planId);
     if (row === null) {
@@ -8267,6 +8391,7 @@ export class Store {
     }
     const closedAt = Date.now();
     const mergeCommit = merge?.commit ?? null;
+    const edits = lateSpecEdits ?? null;
     // The boundary is derived ONCE, here, and stored: a later run, gate or
     // milestone, or retention evicting one, never moves a closed plan's record.
     const close = this.db.transaction((): BoundaryColumns => {
@@ -8281,7 +8406,8 @@ export class Store {
       this.db
         .query(
           `UPDATE plans SET status = 'closed', merge_commit = ?, closed_at = ?,
-             boundary_branch = ?, boundary_first_commit = ?, boundary_last_commit = ?
+             boundary_branch = ?, boundary_first_commit = ?, boundary_last_commit = ?,
+             late_spec_edits = ?
            WHERE plan_id = ?`,
         )
         .run(
@@ -8290,6 +8416,7 @@ export class Store {
           boundary.boundary_branch,
           boundary.boundary_first_commit,
           boundary.boundary_last_commit,
+          edits,
           planId,
         );
       // A close over a gate that was not green stores the closer's reason in
@@ -8315,6 +8442,7 @@ export class Store {
       status: "closed",
       merge_commit: mergeCommit,
       closed_at: closedAt,
+      late_spec_edits: edits,
       ...boundary,
     });
   }
@@ -8845,6 +8973,7 @@ export class Store {
     // CR-CRU-022 §S1 — every cr's CURRENT points, read once for the project
     // off the declaration journal (its latest points-bearing row).
     const points = this.latestPointsByCr(projectKey);
+    const facts = this.crFacts(projectKey);
     // CR-CRU-095 §S1 — published in the canonical order, and ONLY here: every
     // reader (the routes, the roadmap, the clients) consumes this verbatim.
     return rows
@@ -8867,6 +8996,7 @@ export class Store {
             : {}),
           // CR-CRU-022 §S1 — absent when never pointed: never defaulted.
           ...(declared !== undefined ? { points: declared } : {}),
+          ...facts.get(row.cr),
         };
       })
       .sort(compareQueueOrder);
@@ -8887,6 +9017,133 @@ export class Store {
       )
       .all(projectKey);
     return new Map(rows.map((row) => [row.cr, row.points]));
+  }
+
+  /**
+   * Every CR's facts (`CrFacts`), keyed by CR; a CR with none is absent. The
+   * ONE reader of them: the queue, the plans lists and the history all read
+   * this. One statement over the project's declaration journal: each CR's
+   * latest `goal`, `corrects` and `acs` declarations replayed in append order,
+   * beside the CR's own lifecycle. `correctedBy` names the CRs whose
+   * `corrects` names this one, a voided or superseded corrector left out.
+   * Then one statement each for the close-out facts: `acsMet`, the count of
+   * the CR's latest plan (`latestVerifyCounts`), else, for a CR with no plan,
+   * the count of the VERIFY that named the CR alone; and `lateSpecEdits`, its
+   * latest closed plan's.
+   */
+  crFacts(projectKey: string): Map<string, CrFacts> {
+    return this.factsHeld(projectKey).crs;
+  }
+
+  /**
+   * Every CR's facts (`crFacts`), and each plan's own criteria met, keyed by
+   * plan id: a plan with no count is absent. Both are read from the one
+   * lookup of the project's VERIFY counts, so the plans lists read their
+   * plans' counts and their CRs' facts in one pass.
+   */
+  factsHeld(projectKey: string): { crs: Map<string, CrFacts>; acsMetOfPlan: Map<number, number> } {
+    const rows = this.db
+      .query<{ cr: string; change_json: string; lifecycle_json: string | null }, [string]>(
+        `SELECT d.cr, d.change_json, q.lifecycle_json FROM queue_declarations d
+           LEFT JOIN queue_entries q ON q.project_key = d.project_key AND q.cr = d.cr
+          WHERE d.project_key = ? AND d.verb = 'cr-plan'
+            AND (json_type(d.change_json, '$.goal') IS NOT NULL
+              OR json_type(d.change_json, '$.corrects') IS NOT NULL
+              OR json_type(d.change_json, '$.acs') IS NOT NULL)
+          ORDER BY d.id ASC`,
+      )
+      .all(projectKey);
+    const facts = new Map<string, CrFacts>();
+    const dead = new Set<string>();
+    for (const row of rows) {
+      const change = JSON.parse(row.change_json) as Record<string, { to: unknown }>;
+      const held: CrFacts = facts.get(row.cr) ?? {};
+      if (change.goal !== undefined) {
+        if (typeof change.goal.to === "string") held.goal = change.goal.to;
+        else delete held.goal;
+      }
+      if (change.corrects !== undefined) {
+        if (Array.isArray(change.corrects.to)) held.corrects = change.corrects.to as string[];
+        else delete held.corrects;
+      }
+      if (change.acs !== undefined) {
+        if (typeof change.acs.to === "number") held.acs = change.acs.to;
+        else delete held.acs;
+      }
+      facts.set(row.cr, held);
+      const lifecycle =
+        row.lifecycle_json !== null ? (JSON.parse(row.lifecycle_json) as QueueLifecycle) : null;
+      if (isDeadCr({ lifecycle })) dead.add(row.cr);
+    }
+    const acsMetOfPlan = new Map<number, number>();
+    for (const row of this.latestVerifyCounts(projectKey)) {
+      if (row.plan_id !== null) acsMetOfPlan.set(row.plan_id, row.acs_met);
+      // A CR reads its latest plan's count; a CR with no plan, its own.
+      if (row.plan_id === row.latest_plan_id) {
+        facts.set(row.cr, { ...facts.get(row.cr), acsMet: row.acs_met });
+      }
+    }
+    for (const row of this.latestClosedPlanEdits(projectKey)) {
+      if (row.late_spec_edits !== null) {
+        facts.set(row.cr, { ...facts.get(row.cr), lateSpecEdits: row.late_spec_edits });
+      }
+    }
+    for (const [cr, held] of [...facts]) {
+      if (dead.has(cr)) continue;
+      for (const corrected of held.corrects ?? []) {
+        const target: CrFacts = facts.get(corrected) ?? {};
+        target.correctedBy = [...(target.correctedBy ?? []), cr];
+        facts.set(corrected, target);
+      }
+    }
+    for (const [cr, held] of facts) if (Object.keys(held).length === 0) facts.delete(cr);
+    return { crs: facts, acsMetOfPlan };
+  }
+
+  /**
+   * Each plan's latest criteria-met count, and each CR's own for the VERIFYs
+   * that belong to no plan (`plan_id` NULL): the count of the VERIFY session
+   * that ended last, and of two ending at the same instant the one recorded
+   * last (`rowid`). A VERIFY that reported no count is not among them, so it
+   * leaves the earlier count standing. Each row carries its CR's latest plan
+   * (NULL when it has none). One seek on the partial index
+   * `idx_agent_sessions_verify_counts`, whose predicate this repeats, read in
+   * the index's order: the last row of each (CR, plan) is the one with no row
+   * after it.
+   */
+  private latestVerifyCounts(
+    projectKey: string,
+  ): Array<{ cr: string; plan_id: number | null; acs_met: number; latest_plan_id: number | null }> {
+    return this.db
+      .query<{ cr: string; plan_id: number | null; acs_met: number; latest_plan_id: number | null }, [string]>(
+        `SELECT v.cr, v.plan_id, v.acs_met,
+                (SELECT MAX(p.plan_id) FROM plans AS p
+                  WHERE p.project_key = ?1 AND p.cr = v.cr) AS latest_plan_id
+           FROM (SELECT cr, plan_id, acs_met,
+                        LEAD(1) OVER (PARTITION BY cr, plan_id ORDER BY ended_at, rowid) IS NULL AS last
+                   FROM agent_sessions
+                  WHERE project_key = ?1
+                    AND role = 'VERIFY' AND acs_met IS NOT NULL AND ended_at IS NOT NULL AND cr IS NOT NULL) AS v
+          WHERE v.last`,
+      )
+      .all(projectKey);
+  }
+
+  /**
+   * Each CR's latest closed plan and the late spec edits its close was given
+   * (NULL when none). One grouped read on `idx_plans_project_cr`; SQLite takes
+   * the bare `late_spec_edits` from the row that supplied `MAX(plan_id)`.
+   */
+  private latestClosedPlanEdits(
+    projectKey: string,
+  ): Array<{ cr: string; late_spec_edits: number | null }> {
+    return this.db
+      .query<{ cr: string; late_spec_edits: number | null; plan_id: number }, [string]>(
+        `SELECT cr, late_spec_edits, MAX(plan_id) AS plan_id FROM plans
+          WHERE project_key = ? AND status = 'closed'
+          GROUP BY cr`,
+      )
+      .all(projectKey);
   }
 
   /** CR-CRU-022 §S1 — one cr's CURRENT story points, or undefined when never pointed. */
@@ -8971,12 +9228,33 @@ export class Store {
     // present one moves it only when it differs from the journal's latest.
     const heldPoints = this.latestPoints(projectKey, input.cr);
     const pointsMoved = input.points !== undefined && input.points !== heldPoints;
+    // The declarations move like points: absent leaves the held value, and
+    // `corrects` compares as a set.
+    const heldFacts = this.crFacts(projectKey).get(input.cr) ?? {};
+    const declared: Record<string, { from: unknown; to: unknown }> = {};
+    if (input.goal !== undefined && input.goal !== (heldFacts.goal ?? null)) {
+      declared.goal = { from: heldFacts.goal ?? null, to: input.goal };
+    }
+    if (input.corrects !== undefined) {
+      const to = input.corrects === null ? null : [...new Set(input.corrects)];
+      const from = heldFacts.corrects ?? null;
+      const same =
+        to === null || from === null
+          ? to === from
+          : to.length === new Set(from).size && to.every((cr) => from.includes(cr));
+      if (!same) declared.corrects = { from, to };
+    }
+    if (input.acs !== undefined && input.acs !== (heldFacts.acs ?? null)) {
+      declared.acs = { from: heldFacts.acs ?? null, to: input.acs };
+    }
+    const factsMoved = Object.keys(declared).length > 0;
     if (
       held !== null &&
       held.release === input.release &&
       held.wave === input.wave &&
       held.title === input.title &&
-      !pointsMoved
+      !pointsMoved &&
+      !factsMoved
     ) {
       return { changed: false, defaultedSeq: [], preservedSeq: [] };
     }
@@ -9024,6 +9302,7 @@ export class Store {
         change.release = { from: heldRelease, to: input.release };
       }
       if (pointsMoved) change.points = { from: heldPoints ?? null, to: input.points };
+      Object.assign(change, declared);
       if (Object.keys(change).length > 0) {
         this.appendDeclaration(projectKey, {
           cr: input.cr,
@@ -9521,6 +9800,7 @@ export class Store {
       ...(typeof row.abort_reason === "string" ? { reason: row.abort_reason } : {}),
       ...(typeof row.abort_cause === "string" ? { cause: row.abort_cause as ChangeCause } : {}),
       ...(typeof row.abort_spec_ref === "string" ? { specRef: row.abort_spec_ref } : {}),
+      ...(typeof row.late_spec_edits === "number" ? { lateSpecEdits: row.late_spec_edits } : {}),
     };
     // The boundary a closed, merged plan stored when it closed: READ, never
     // derived (the merge commit and close time are its own columns).
