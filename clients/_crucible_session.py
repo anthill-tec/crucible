@@ -1,5 +1,6 @@
-"""The four session verbs the client fleet shares: `session-start`,
-`session-state`, `session-spend` and `session-end`.
+"""The verbs a dispatcher reports through, shared by the client fleet: the
+four session verbs, `session-start`, `session-state`, `session-spend` and
+`session-end`, and the orchestrator's `orchestrator-event`.
 
 A dispatcher reports an agent's session through them: its start, the states it
 works through, its spend so far and its end. Each verb sends one report, one
@@ -21,11 +22,16 @@ sends no heartbeat of its own (the board counts the report as one).
 - A report the schema refuses answers the usage envelope (exit 2, `ok:false`,
   `help` naming `<verb> --help`) with an error naming the field; one the board
   refuses answers the board's error and help (exit 1).
+- `session-start --dispatched-by <actor>` names who dispatched the session.
+- `orchestrator-event` sends one POST to the board's event route: its
+  reporter (`--agent`, sent as `reporter`), its type and text, each more than
+  blanks, and the cycle, CR and time given. It takes `--format toon|json`.
+  It is refused and answered as the session verbs are.
 
 No client loads this module. The core, `_crucible_axi.py`, loads it by file
 path from its own directory under a name derived from its own, and re-exports
 every name it defines: a client reaches `_axi().add_session_verbs` and
-`_axi().cmd_session`. Once loaded, the core binds `_core` to a live view of
+`_axi().cmd_session`, which runs the event verb too. Once loaded, the core binds `_core` to a live view of
 its own namespace, and every core name this module uses is read through that
 view at call time.
 
@@ -90,6 +96,9 @@ SESSION_FLAGS = {
          "When the session started, in epoch milliseconds."),
         ("--cycle", ("cycleId",), "The cycle the session works in."),
         ("--cr", ("cr",), "The CR the session works on, before a plan exists."),
+        ("--dispatched-by", ("dispatchedBy",),
+         "Who dispatched the session, in any words. The start is the dispatch, "
+         "and an end as done is the report back to it; not given, it reads unknown."),
     ) + _SPEND_FLAGS,
     "session-state": (
         ("--state", ("state",), "working, blocked or done (required)."),
@@ -117,11 +126,38 @@ SESSION_HELP = {
 
 #: One short example per verb, by flags.
 _EXAMPLES = {
-    "session-start": "--agent <id> --role VERIFY --harness pi --model <model> --cycle <id>",
+    "session-start": ("--agent <id> --role VERIFY --harness pi --model <model> --cycle <id> "
+                      "--dispatched-by 'Mainline - Crucible'"),
     "session-state": "--agent <id> --state blocked --message 'waiting on a ruling'",
     "session-spend": "--session <id> --input-tokens 1200 --output-tokens 340 --cost-usd 0.42",
     "session-end": "--agent <id> --end-state done --verdict PASS --acs-met 5",
 }
+
+#: The orchestrator's event verb, and the board route it posts to.
+EVENT_VERB = "orchestrator-event"
+EVENT_ROUTE = "/api/v2/orchestrator-events"
+
+#: Its one-line help in its client's verb list.
+EVENT_HELP = "Record an orchestrator's event: a type in its own words, a text, " \
+             "and a cycle, a CR or neither."
+
+_EVENT_DESCRIPTION = (
+    f"{EVENT_HELP}\n\n"
+    "The event is a record: the type is the reporter's own word, and the board "
+    "gives it no meaning. --agent, --type and --text are required and must hold "
+    "more than blanks; --cycle and --at are whole numbers. One POST to "
+    f"{EVENT_ROUTE}, and nothing else: no registration, no heartbeat.\n\n"
+    f"example: {EVENT_VERB} --agent 'Mainline - Crucible' --type ruling-asked "
+    "--text 'asked the user about the gate' --cycle 1290")
+
+#: The event's text flags, each with its body key and its `args` name.
+_EVENT_WORDS = (("--agent", "reporter", "event_reporter"),
+                ("--type", "type", "event_type"),
+                ("--text", "text", "event_text"))
+
+#: The event's whole-number flags, each with its body key and its `args` name.
+_EVENT_NUMBERS = (("--cycle", "cycleId", "event_cycle"),
+                  ("--at", "at", "event_at"))
 
 _TARGET_HELP = (
     "Name the session by --session <id>, or by --agent <id>, which means that "
@@ -173,6 +209,35 @@ def add_session_verbs(sub, func, add_project_dir_arg):
                                 metavar=flag.lstrip("-").upper(), help=text)
         add_project_dir_arg(parser)
         parser.set_defaults(func=func, session_verb=verb)
+    _add_event_verb(sub, func, add_project_dir_arg)
+
+
+def _add_event_verb(sub, func, add_project_dir_arg):
+    """Add `orchestrator-event` to a client's verb list `sub`, running `func`
+    as the session verbs do."""
+    parser = sub.add_parser(
+        EVENT_VERB, help=EVENT_HELP, description=_EVENT_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--agent", dest="event_reporter", required=True,
+                        metavar="REPORTER",
+                        help="Who reports the event, in any words (required; sent "
+                             "as reporter).")
+    parser.add_argument("--type", dest="event_type", required=True, metavar="TYPE",
+                        help="The event's type, in the reporter's own words "
+                             "(required). The board gives it no meaning.")
+    parser.add_argument("--text", dest="event_text", required=True, metavar="TEXT",
+                        help="A short text saying what happened (required).")
+    parser.add_argument("--cycle", dest="event_cycle", metavar="ID",
+                        help="The cycle the event belongs to; it may have finished.")
+    parser.add_argument("--cr", dest="event_cr", metavar="CR",
+                        help="The CR the event belongs to; with --cycle, it must "
+                             "be the cycle's CR.")
+    parser.add_argument("--at", dest="event_at", metavar="MS",
+                        help="When it happened, in epoch milliseconds; the "
+                             "board's clock when not given.")
+    _core.add_status_format_arg(parser)
+    add_project_dir_arg(parser)
+    parser.set_defaults(func=func, session_verb=EVENT_VERB)
 
 
 # ── The schema and the report ───────────────────────────────────────────────
@@ -312,13 +377,24 @@ def _check_value(name, value, descriptor):
     if values and value not in values:
         raise _Refused(f"{name} must be one of {' | '.join(values)} "
                        f"(got {json.dumps(value)})")
+    if kind == "string":
+        _check_text(name, value, descriptor)
+        return
+    minimum = descriptor.get("min")
+    if minimum is not None and value < minimum:
+        raise _Refused(f"{name} must be {minimum} or more (got {json.dumps(value)})")
+
+
+def _check_text(name, value, descriptor):
+    """Check a text against its descriptor's `minLength`, and, when it gives
+    `words`, that it holds more than blanks."""
     shortest = descriptor.get("minLength")
     if shortest is not None and len(value) < shortest:
         raise _Refused(f"{name} must be at least {shortest} character"
                        f"{'' if shortest == 1 else 's'} long (got {json.dumps(value)})")
-    minimum = descriptor.get("min")
-    if minimum is not None and value < minimum:
-        raise _Refused(f"{name} must be {minimum} or more (got {json.dumps(value)})")
+    if descriptor.get("words") is True and not value.strip():
+        raise _Refused(f"{name} must be a text of more than blanks "
+                       f"(got {json.dumps(value)})")
 
 
 def _check_fields(report, fields, prefix=""):
@@ -375,13 +451,66 @@ def _target(args, verb):
 
 # ── The verb ────────────────────────────────────────────────────────────────
 
-def _refuse_usage(verb, detail):
+def _refuse_usage(verb, detail, fmt=None):
     """The usage envelope for a report refused before anything is sent, and
     its exit."""
     context = {k: v for k, v in _core.axi_context(None).items() if v is not None}
     _core.emit_axi(verb, False, {"error": detail, "help": [f"{verb} --help"]},
-                   context, [], legacy_line=f"{verb}: ok=False error={detail}")
+                   context, [], legacy_line=f"{verb}: ok=False error={detail}",
+                   fmt=fmt or _core.AXI_FORMAT_TOON)
     return 2
+
+
+def build_event(args):
+    """The event `args` gives, as the body's `reporter`, `type`, `text` and
+    whichever of `cycleId`, `cr` and `at` are given; `_Refused` naming the
+    flag of a text missing or blank, or of a number that is not whole."""
+    event = {}
+    for flag, key, dest in _EVENT_WORDS:
+        value = getattr(args, dest, None)
+        if value is None or not value.strip():
+            raise _Refused(f"{EVENT_VERB} needs {flag} <text> of more than blanks "
+                           f"(sent as {key}; got {json.dumps(value)})")
+        event[key] = value
+    for flag, key, dest in _EVENT_NUMBERS:
+        raw = getattr(args, dest, None)
+        if raw is None:
+            continue
+        try:
+            event[key] = int(raw)
+        except ValueError:
+            raise _Refused(f"{flag} must be a whole number (got {raw!r})") from None
+    cr = getattr(args, "event_cr", None)
+    if cr is not None:
+        event["cr"] = cr
+    return event
+
+
+def cmd_orchestrator_event(args, project_dir, ops):
+    """Record one orchestrator's event: one POST to the event route, the
+    event checked first. Answers the event's id and whether it changed the
+    board, as TOON or, with `--format json`, as one JSON object."""
+    fmt = getattr(args, "format", None)
+    try:
+        event = build_event(args)
+    except _Refused as refusal:
+        return _refuse_usage(EVENT_VERB, str(refusal), fmt)
+    emit = _core._status_emitter(args, ops)
+    body = {"projectKey": ops.project_key(project_dir), **event}
+    resp = ops.post(EVENT_ROUTE, body) or {}
+    context = ops.context(project_dir)
+    if not resp.get("ok"):
+        fields = _refusal_fields(resp, ops.base_url, EVENT_VERB)
+        emit(EVENT_VERB, False, fields, context, [],
+             f"{EVENT_VERB}: ok=False error={fields['error']}")
+        return 1
+    steps = resp.get("help")
+    fields = {"changed": bool(resp.get("changed", False)), "id": resp.get("id"),
+              "help": ([str(s) for s in steps] if isinstance(steps, list) and steps
+                       else [f"{EVENT_VERB} --help"])}
+    emit(EVENT_VERB, True, fields, context, [],
+         f"{EVENT_VERB}: ok=True id={fields['id']} changed={fields['changed']}")
+    return 0
 
 
 def _refusal_fields(resp, base_url, verb):
@@ -405,6 +534,8 @@ def cmd_session(args, project_dir, ops):
     the verb's route. Answers the session the board reported on, and whether
     the report changed it."""
     verb = args.session_verb
+    if verb == EVENT_VERB:
+        return cmd_orchestrator_event(args, project_dir, ops)
     try:
         report = build_session_report(args, verb)
         target = _target(args, verb)

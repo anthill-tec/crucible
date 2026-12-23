@@ -841,6 +841,13 @@ its end included, as the agent's heartbeat.
   open ends the earlier one: as `abandoned` at its last sign of life when it
   already reads abandoned, else as `unknown` at the new start. Neither end is
   ever earlier than that session's own start.
+- `session-start --dispatched-by <actor>` names who dispatched the session, in
+  any words, such as `--dispatched-by 'Mainline - Crucible'`. The start is the
+  dispatch, from that actor to the agent, and an end as `done` is the agent's
+  report back to it, so neither is reported a second time. A session started
+  without it reads no `dispatchedBy`: who dispatched it is unknown. An empty or
+  blank dispatcher is refused before anything is sent. The later three verbs
+  take no dispatcher.
 - `session-state` reports the state the session works in: `working`, `blocked`
   or `done`, with an optional `--message`. Done is a state, not an end.
 - `session-spend` reports the spend so far.
@@ -919,7 +926,8 @@ registered with.
 
 **The schema.** `crucible-session-report.schema.json` describes each verb's
 report: its fields, their types, the values a field may take, the text a
-field may not leave empty (`minLength`), the fewest fields an object must
+field may not leave empty (`minLength`), the text that must hold more than
+blanks (`words`), the fewest fields an object must
 give (`minFields`), and which are required. Its `version` is 1, and a JSON report states the version it was
 written to. It ships beside the clients, and an install lays it down at
 `<target-dir>/clients/crucible-session-report.schema.json` and lists it in
@@ -956,6 +964,122 @@ that arrive while the pages are read are never met again, and none is
 skipped. Those reports are telemetry: past the project's
 `telemetry_retention` the oldest go, while the session keeps its latest
 state and spend totals.
+
+## Recording an orchestrator's events
+
+An orchestrator's event is a record of something the orchestrator did that no
+run or session shows: a ruling asked, an override consented to, a routing
+changed, a gap analysis started or finished. It holds its type, its reporter,
+a short text, the time it happened, and a cycle, a CR or neither. The type is
+the reporter's own word, kept exactly as given: the board gives it no meaning
+and refuses no type for its name. The event's cycle may have finished.
+
+Every client records one with `orchestrator-event`, which sends one
+`POST /api/v2/orchestrator-events` and nothing else: no registration first, no
+heartbeat and no test tool. `--agent` names the reporter in any words, and is
+sent as `reporter`. `--agent`, `--type` and `--text` are required and must hold
+more than blanks; no environment variable stands in for `--agent`. `--cycle`
+and `--at` (epoch milliseconds, the board's clock when not given) are whole
+numbers. An event on a cycle counts against that cycle's CR, and a `--cr` given
+with a `--cycle` must be the cycle's CR. One on a cycle:
+
+```bash
+.venv/bin/python clients/python-crucible.py orchestrator-event \
+  --agent 'Mainline - Crucible' --type ruling-asked \
+  --text 'asked the user whether the gate may skip lint' --cycle 12
+```
+
+and one on neither a cycle nor a CR:
+
+```bash
+.venv/bin/python clients/python-crucible.py orchestrator-event \
+  --agent 'Mainline - Crucible' --type routing-changed \
+  --text 'moved the work to Track 2'
+```
+
+The verb answers `verb`, `ok`, `changed`, the event's `id` and the board's
+`help`, as TOON, or as one JSON object with `--format json`. An event missing a
+required flag, with a blank one, or with a `--cycle` or `--at` that is not a
+whole number is refused before anything is sent: exit 2, `ok:false`, an error
+naming the flag. A cycle the project does not hold is refused by the board
+(400), and so is a CR that is not the cycle's (409): the client answers the
+board's error and help, with exit 1, and nothing is recorded.
+
+**Reading events back.**
+
+```bash
+curl -s "http://<host>:<port>/api/v2/projects/<key>/orchestrator-events?cycleId=12"
+curl -s "http://<host>:<port>/api/v2/projects/<key>/orchestrator-events?cr=<cr>"
+curl -s "http://<host>:<port>/api/v2/projects/<key>/orchestrator-events?since=<ms>&until=<ms>"
+```
+
+The read answers the project's events, newest first, with `totalCount`, how
+many match in all. It is filtered by any of `cycleId`, `cr`, and the time from
+`since` (included) to `until` (left out), both in epoch milliseconds. It gives
+the newest hundred, or `limit` (1000 at most); while older events remain,
+`next` is the cursor they are read from, with `before=<next>`.
+
+## Recording Sandesh's messages
+
+Sandesh reports each message it carries to the board itself, as one
+`POST /api/v2/messages`. The record holds `version` (1), `store`, `id`,
+`inReplyTo`, `sentAt` (UTC to the second), `kind` (`request`, `directive`,
+`fyi` or `reply`), `subject`, `from` (`address` and `project`) and
+`recipients` (each an `address`, a `project` and a `role`, `to` or `cc`). It
+carries no body or summary, and the board keeps no field the record does not
+name. The board keeps each record once, as sent, by its `store` and `id`: a new
+one is answered 201 with `changed: true`, a repeat 200 with `changed: false`,
+adding nothing, and a malformed one 400 with the reason. The post needs no
+project key and no registered caller.
+
+```bash
+curl -s -X POST -H 'content-type: application/json' \
+  -d '{"version":1,"store":"sandesh-main","id":17,"sentAt":"2026-12-19T03:22:56Z","kind":"request","subject":"the gate is red","from":{"address":"Mainline - Crucible","project":"Crucible"},"recipients":[{"address":"Track 1 - Crucible","project":"Crucible","role":"to"}]}' \
+  "http://<host>:<port>/api/v2/messages"
+```
+
+**Which project reads a message.** The board maps a message when it is read,
+through three keys of a project's metadata:
+
+- `SANDESH_PROJECT`, the project's name in Sandesh. A project reads every
+  message that names it as sender or recipient, those sent before the key was
+  recorded included. A project without it reads no messages.
+- `SANDESH_ADDRESS`, the address of the project's orchestrator in Sandesh.
+- `WORKFLOW_ORCHESTRATOR`, that orchestrator's agent id on the board.
+
+A party at the project's `SANDESH_ADDRESS` reads as the project's
+orchestrator, with `orchestrator` set to its `WORKFLOW_ORCHESTRATOR`. Another
+address of the project, such as a Track's, reads as the project's own, under
+its address. A party of another project the board maps the same way reads as
+that project's, with its `projectKey`. A party of a project the board does not
+map is an external party: it reads `external: true`, under its own address and
+project.
+
+The keys are recorded on a project by its orchestrator, a registered
+`ORCHESTRATOR`, with `project-meta`:
+
+```bash
+.venv/bin/python clients/python-crucible.py register --agent mainline --role ORCHESTRATOR
+.venv/bin/python clients/python-crucible.py project-meta --agent mainline \
+  --set SANDESH_PROJECT=Crucible --set 'SANDESH_ADDRESS=Mainline - Crucible' \
+  --set WORKFLOW_ORCHESTRATOR=mainline
+```
+
+**What may be missed.** Sandesh reports a project's messages only once it is
+told to. It tries each report once, within its one second, and never retries,
+so the board may miss a message.
+
+**Reading messages back.**
+
+```bash
+curl -s "http://<host>:<port>/api/v2/projects/<key>/messages?since=<ms>&until=<ms>"
+```
+
+The read answers the messages the project reads, newest first by `sentAt`,
+with `totalCount`, how many match in all. A message names no CR, so it is read
+by time alone: from `since` (included) to `until` (left out), both in epoch
+milliseconds. It pages as the events read does, with `limit`, `next` and
+`before`.
 
 ## What a CR declares, and what its close records
 

@@ -1,6 +1,6 @@
 # Crucible `status` envelope contract
 
-**Version: 3.2.0**
+**Version: 3.3.0**
 
 This is the stable, versioned contract for the `status` (alias `plans`) read verb
 emitted by every `*-crucible.py` client in this directory. It is committed WITH the
@@ -286,6 +286,37 @@ axi:
   `<verb> --help`, exit 2.
 - A report the board refuses, or never answers, is `ok:false` with the board's `error`
   and `help[]`, exit 1.
+- `session-start --dispatched-by <actor>` sends `dispatchedBy`, who dispatched the
+  session, in any words; an empty or blank one is refused with exit 2.
+
+## The orchestrator-event envelope
+
+`orchestrator-event --agent <reporter> --type <type> --text <text> [--cycle <id>]
+[--cr <cr>] [--at <ms>]` records one orchestrator's event, as one
+`POST /api/v2/orchestrator-events`. Its envelope adds two fields to the top-level
+ones above, as TOON or, with `--format json`, as one JSON object:
+
+```
+axi:
+  verb: orchestrator-event
+  ok: <bool>
+  changed: <bool>
+  id: <int>
+  help[]
+  context: { projectKey }
+  warnings[]
+```
+
+| Field     | Meaning |
+|-----------|---------|
+| `changed` | Whether the event changed the board, as the board says. |
+| `id`      | The id the board gave the event. |
+
+- An event missing `--agent`, `--type` or `--text`, with one of them blank, or with a
+  `--cycle` or `--at` that is not a whole number sends nothing: `ok:false`, an `error`
+  naming the flag, `help[]` naming `orchestrator-event --help`, exit 2.
+- An event the board refuses, or never answers, is `ok:false` with the board's
+  `error` and `help[]`, exit 1.
 
 ## Bounded fetch
 
@@ -301,6 +332,8 @@ the VERSION above on any change to the envelope shape, the row schema, the termi
 states, or the tolerant-degrade shape. Additive `--fields` columns do not change the
 base contract and do not require a version bump.
 
+- **3.3.0** — additive: `session-start --dispatched-by`, and the `orchestrator-event`
+  envelope.
 - **3.2.0** — additive: the session verbs' envelope.
 - **3.1.0** — additive: `queue` accepts `--format json`.
 - **3.0.0 (CR-CRU-150)** — a BREAKING change to the rows a consumer gets: `plans[]`
