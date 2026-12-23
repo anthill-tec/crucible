@@ -9,6 +9,12 @@
 // others. A new record is announced to each mapped project it concerns, on the
 // stream the orchestrator events use; a repeat announces nothing.
 //
+// A record is bounded, since a message is never deleted: a subject of at most
+// 1,000 characters, at most 100 recipients, every other text it keeps bounded
+// too, and a `sentAt` no further ahead of the board's clock than the board
+// allows any report. A refusal names the field and never repeats an object or
+// a list it was sent.
+//
 // Every board runs in process; the restart is a second board on the same
 // scratch file. The clock is fixed with bun:test's `setSystemTime`.
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
@@ -20,7 +26,7 @@ import type { BoardHandle } from "../../src/server.ts";
 import { bootInProcess, getJson, send } from "../helpers/run-stream-harness.ts";
 import type { Answer } from "../helpers/run-stream-harness.ts";
 import { restoreServerLimitsFixture, serverConfigDir, writeConfig } from "../helpers/server-limits-fixture.ts";
-import { errorOf, startedSession } from "../helpers/agent-sessions.ts";
+import { errorOf, startSession, startedSession } from "../helpers/agent-sessions.ts";
 import {
   SANDESH_STORE,
   filedMessage,
@@ -30,6 +36,7 @@ import {
   readMessagesRaw,
   sandeshMetadata,
   sandeshRecord,
+  sentAtOf,
 } from "../helpers/sandesh-messages.ts";
 
 /** 2026-12-19T04:00:00Z: after the agreed example was sent. */
@@ -330,6 +337,264 @@ describe("a malformed Sandesh record", () => {
     test(`whose second recipient's ${field} is ${name} is refused 400 naming recipients and ${field}`, async () => {
       const recipients = [{ address: "Mainline - Crucible", project: "Crucible", role: "to" }, recipient];
       await expectRefused(sandeshRecord({ recipients }), ["recipients", field]);
+    });
+  }
+});
+
+/**
+ * A 400 naming each of `names`, nothing stored: neither mapped project reads a
+ * message, and the well-formed record of the same store and id is then filed
+ * as new. Answers the refusal.
+ */
+async function refusedAndNothingStored(body: unknown, names: string[]): Promise<Answer> {
+  const { h, sandesh, crucible } = mappedBoard();
+  const res: Answer = await postMessage(h, body);
+  expect(res.status, JSON.stringify(res.body)).toBe(400);
+  expect(res.body.ok).toBe(false);
+  for (const name of names) expect(errorOf(res), JSON.stringify(res.body)).toContain(name.toLowerCase());
+  for (const key of [sandesh, crucible]) {
+    const page = await readMessages(h, key);
+    expect(page.messages).toEqual([]);
+    expect(page.totalCount).toBe(0);
+  }
+  await filedMessage(h, sandeshRecord());
+  return res;
+}
+
+/** `count` recipients, each its own address, alternating to and cc. */
+function recipientsOf(count: number): Array<{ address: string; project: string; role: string }> {
+  return Array.from({ length: count }, (_, index) => ({
+    address: `Track ${index + 1} - Elsewhere`,
+    project: "Elsewhere",
+    role: index % 2 === 0 ? "to" : "cc",
+  }));
+}
+
+/** The one message the sender's project reads, answered whole. */
+async function onlyMessageRead(h: BoardHandle, key: string): Promise<Record<string, unknown>> {
+  const page = await readMessages(h, key);
+  expect(page.totalCount).toBe(1);
+  expect(page.messages.length).toBe(1);
+  return page.messages[0] as unknown as Record<string, unknown>;
+}
+
+describe("a Sandesh record's subject", () => {
+  test("of 1,000 characters is filed and read back whole", async () => {
+    const { h, sandesh } = mappedBoard();
+    const subject = "abcdefghij".repeat(100);
+
+    await filedMessage(h, sandeshRecord({ subject }));
+
+    expect((await onlyMessageRead(h, sandesh)).subject).toBe(subject);
+  });
+
+  test("of 1,000 non-ASCII characters, emoji included, is filed and read back whole: characters, not bytes", async () => {
+    const { h, sandesh } = mappedBoard();
+    // 250 each of a two-byte letter, a three-byte letter, and two four-byte emoji.
+    const subject = "ü".repeat(250) + "क".repeat(250) + "😀".repeat(250) + "🚀".repeat(250);
+    expect([...subject].length).toBe(1000);
+
+    await filedMessage(h, sandeshRecord({ subject }));
+
+    expect((await onlyMessageRead(h, sandesh)).subject).toBe(subject);
+  });
+
+  test("of 1,001 characters is refused 400 naming subject, and nothing is stored", async () => {
+    await refusedAndNothingStored(sandeshRecord({ subject: "abcdefghij".repeat(100) + "k" }), ["subject"]);
+  });
+
+  test("of 1,001 emoji is refused 400 naming subject, and nothing is stored", async () => {
+    await refusedAndNothingStored(sandeshRecord({ subject: "😀".repeat(1001) }), ["subject"]);
+  });
+});
+
+describe("a Sandesh record's recipients", () => {
+  test("100 of them are filed and read back in the order sent", async () => {
+    const { h, sandesh } = mappedBoard();
+    const recipients = recipientsOf(100);
+
+    await filedMessage(h, sandeshRecord({ recipients }));
+
+    const read = (await onlyMessageRead(h, sandesh)).recipients as Array<Record<string, unknown>>;
+    expect(read.map(({ address, project, role }) => ({ address, project, role }))).toEqual(recipients);
+  });
+
+  test("101 of them are refused 400 naming recipients, and nothing is stored", async () => {
+    await refusedAndNothingStored(sandeshRecord({ recipients: recipientsOf(101) }), ["recipients"]);
+  });
+});
+
+describe("every other text a Sandesh record keeps", () => {
+  type Party = Record<string, unknown>;
+  /**
+   * Each text the record keeps besides its subject: the names its refusal
+   * carries, the record holding `value` in its place, the mapped project that
+   * still reads the record, and where the read keeps the text.
+   */
+  const textCases: Array<
+    [string, string[], (value: string) => Record<string, unknown>, "sandesh" | "crucible", (message: Party) => unknown]
+  > = [
+    ["store", ["store"], (value) => sandeshRecord({ store: value }), "sandesh", (message) => message.store],
+    [
+      "sender's address",
+      ["from", "address"],
+      (value) => sandeshRecord({ from: { address: value, project: "Sandesh" } }),
+      "sandesh",
+      (message) => (message.from as Party).address,
+    ],
+    [
+      "sender's project",
+      ["from", "project"],
+      (value) => sandeshRecord({ from: { address: "Mainline - Sandesh", project: value } }),
+      "crucible",
+      (message) => (message.from as Party).project,
+    ],
+    [
+      "recipient's address",
+      ["recipients", "address"],
+      (value) => sandeshRecord({ recipients: [{ address: value, project: "Crucible", role: "to" }] }),
+      "sandesh",
+      (message) => (message.recipients as Party[])[0]!.address,
+    ],
+    [
+      "recipient's project",
+      ["recipients", "project"],
+      (value) => sandeshRecord({ recipients: [{ address: "Mainline - Crucible", project: value, role: "to" }] }),
+      "sandesh",
+      (message) => (message.recipients as Party[])[0]!.project,
+    ],
+  ];
+
+  for (const [name, names, record, reader, kept] of textCases) {
+    test(`a ${name} of 200 characters is filed and read back whole`, async () => {
+      const board = mappedBoard();
+      const value = "x".repeat(199) + "y";
+
+      await filedMessage(board.h, record(value));
+
+      expect(kept(await onlyMessageRead(board.h, board[reader]))).toBe(value);
+    });
+
+    test(`a ${name} of 1,001 characters is refused 400 naming it, and nothing is stored`, async () => {
+      await refusedAndNothingStored(record("x".repeat(1001)), names);
+    });
+  }
+});
+
+/** How far ahead of the board's clock a reported time may be, as the session suite pins it for `startedAt`. */
+const REPORT_SKEW_MS = 5 * 60_000;
+
+describe("a Sandesh record's sentAt", () => {
+  for (const [name, sentAt] of [
+    ["a second further ahead than the board allows any report", sentAtOf(NOW + REPORT_SKEW_MS + 1000)],
+    ["a day ahead", sentAtOf(NOW + 24 * 3600_000)],
+    ["the last second of the year 9999", "9999-12-31T23:59:59Z"],
+  ] as Array<[string, string]>) {
+    test(`${name} is refused 400 naming sentAt, and nothing is stored`, async () => {
+      await refusedAndNothingStored(sandeshRecord({ sentAt }), ["sentAt"]);
+    });
+  }
+
+  for (const [name, sentAt] of [
+    ["as far ahead as the board allows any report", sentAtOf(NOW + REPORT_SKEW_MS)],
+    ["on the board's own clock", sentAtOf(NOW)],
+    ["years old", "2019-06-01T00:00:00Z"],
+  ] as Array<[string, string]>) {
+    test(`${name} is filed and read back as sent`, async () => {
+      const { h, sandesh } = mappedBoard();
+
+      await filedMessage(h, sandeshRecord({ sentAt }));
+
+      expect((await onlyMessageRead(h, sandesh)).sentAt).toBe(sentAt);
+    });
+  }
+
+  test("is held to the bound a session's startedAt is held to: the furthest one accepts is the furthest the other files", async () => {
+    const { h, sandesh } = mappedBoard();
+    const furthest = NOW + REPORT_SKEW_MS;
+    const beyond = furthest + 1000;
+
+    const startBeyond = await startSession(h, { projectKey: sandesh, agentId: "skew-red", role: "RED", startedAt: beyond });
+    const messageBeyond = await postMessage(h, sandeshRecord({ id: 1, sentAt: sentAtOf(beyond) }));
+    expect(startBeyond.status, JSON.stringify(startBeyond.body)).toBe(400);
+    expect(messageBeyond.status, JSON.stringify(messageBeyond.body)).toBe(400);
+    expect(errorOf(messageBeyond)).toContain("sentat");
+
+    await startedSession(h, { projectKey: sandesh, agentId: "skew-red", role: "RED", startedAt: furthest });
+    await filedMessage(h, sandeshRecord({ id: 2, sentAt: sentAtOf(furthest) }));
+    const page = await readMessages(h, sandesh);
+    expect(page.messages.map((message) => message.id)).toEqual([2]);
+  });
+});
+
+/** A value no refusal may repeat: it is only ever put inside an object or a list. */
+const MARKER = "marker-held-inside-7c41";
+
+/** An object or a list holding the marker, each a shape a text or number field may be sent in. */
+const CONTAINERS: Array<[string, unknown]> = [
+  ["an object", { note: MARKER }],
+  ["a list", [MARKER]],
+  ["a nested list", [[MARKER]]],
+  ["a nested object", { outer: { inner: MARKER } }],
+  ["a list holding an object", [{ note: MARKER }]],
+];
+
+/** A list holding the marker, each a shape an object field may be sent in. */
+const LISTS = CONTAINERS.filter(([, value]) => Array.isArray(value));
+
+/** An object holding the marker, or a list of lists, each a shape a list field may be sent in. */
+const NOT_LISTS_OF_PARTIES: Array<[string, unknown]> = [
+  ["an object", { note: MARKER }],
+  ["a nested object", { outer: { inner: MARKER } }],
+  ["a list holding a list", [[MARKER]]],
+];
+
+describe("a refusal of a Sandesh record", () => {
+  const recipient = (fields: Record<string, unknown>) => [
+    { address: "Mainline - Crucible", project: "Crucible", role: "to" },
+    { address: "Track 1 - Crucible", project: "Crucible", role: "cc", ...fields },
+  ];
+  /** Each field, the names its refusal carries, the shapes it is sent in, and the record holding a value in its place. */
+  const fieldCases: Array<[string, string[], Array<[string, unknown]>, (value: unknown) => Record<string, unknown>]> = [
+    ["version", ["version"], CONTAINERS, (value) => sandeshRecord({ version: value })],
+    ["store", ["store"], CONTAINERS, (value) => sandeshRecord({ store: value })],
+    ["id", ["id"], CONTAINERS, (value) => sandeshRecord({ id: value })],
+    ["inReplyTo", ["inReplyTo"], CONTAINERS, (value) => sandeshRecord({ inReplyTo: value })],
+    ["sentAt", ["sentAt"], CONTAINERS, (value) => sandeshRecord({ sentAt: value })],
+    ["kind", ["kind"], CONTAINERS, (value) => sandeshRecord({ kind: value })],
+    ["subject", ["subject"], CONTAINERS, (value) => sandeshRecord({ subject: value })],
+    ["from", ["from"], LISTS, (value) => sandeshRecord({ from: value })],
+    ["from.address", ["from", "address"], CONTAINERS, (value) => sandeshRecord({ from: { address: value, project: "Sandesh" } })],
+    ["from.project", ["from", "project"], CONTAINERS, (value) => sandeshRecord({ from: { address: "Mainline - Sandesh", project: value } })],
+    ["recipients", ["recipients"], NOT_LISTS_OF_PARTIES, (value) => sandeshRecord({ recipients: value })],
+    [
+      "a recipient",
+      ["recipients"],
+      LISTS,
+      (value) => sandeshRecord({ recipients: [{ address: "Mainline - Crucible", project: "Crucible", role: "to" }, value] }),
+    ],
+    ["a recipient's address", ["recipients", "address"], CONTAINERS, (value) => sandeshRecord({ recipients: recipient({ address: value }) })],
+    ["a recipient's project", ["recipients", "project"], CONTAINERS, (value) => sandeshRecord({ recipients: recipient({ project: value }) })],
+    ["a recipient's role", ["recipients", "role"], CONTAINERS, (value) => sandeshRecord({ recipients: recipient({ role: value }) })],
+  ];
+
+  for (const [field, names, shapes, record] of fieldCases) {
+    test(`repeats nothing an object or a list held in place of ${field}, still naming it, and nothing is stored`, async () => {
+      for (const [shape, value] of shapes) {
+        const res = await refusedAndNothingStored(record(value), names);
+        expect(JSON.stringify(res.body), `${field} sent as ${shape}`).not.toContain(MARKER);
+      }
+    });
+  }
+
+  for (const [field, value, record] of [
+    ["kind", "question-of-sorts", sandeshRecord({ kind: "question-of-sorts" })],
+    ["a recipient's role", "bcc-of-sorts", sandeshRecord({ recipients: recipient({ role: "bcc-of-sorts" }) })],
+    ["id", "1890", sandeshRecord({ id: "1890" })],
+  ] as Array<[string, string, Record<string, unknown>]>) {
+    test(`still quotes the short plain value sent as ${field}`, async () => {
+      const res = await refusedAndNothingStored(record, []);
+      expect(String(res.body.error)).toContain(value);
     });
   }
 });
