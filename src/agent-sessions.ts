@@ -119,6 +119,8 @@ export interface AgentSession {
   attribution: SessionAttribution;
   /** Who dispatched it, as its start named them; absent when the start named none. */
   dispatchedBy?: string;
+  /** The provider plan it uses, as its start named it; absent when the start named none. */
+  plan?: string;
   latestState?: LatestState;
   status: SessionStatus;
   /** When its last sign of life came: its own reports, or its agent's activity. */
@@ -147,6 +149,7 @@ export interface SessionStart {
   cr?: string;
   spend?: SessionSpend;
   dispatchedBy?: string;
+  plan?: string;
 }
 
 /** An end's facts, validated. */
@@ -264,6 +267,25 @@ export const SESSION_PLAN_DDL = "ALTER TABLE agent_sessions ADD COLUMN plan_id I
 export const SESSION_DISPATCHER_DDL = "ALTER TABLE agent_sessions ADD COLUMN dispatched_by TEXT";
 
 /**
+ * The columns holding the provider plan a session's start named, and when its
+ * spend totals last moved on the board's clock, added where a store's table
+ * lacks them. A quota report weighs only the sessions whose spend moved since
+ * the plan's last report, found by `createSpendMovedIndex`.
+ */
+export const SESSION_QUOTA_COLUMNS = [
+  { column: "provider_plan", ddl: "ALTER TABLE agent_sessions ADD COLUMN provider_plan TEXT" },
+  { column: "spend_moved_at", ddl: "ALTER TABLE agent_sessions ADD COLUMN spend_moved_at INTEGER" },
+] as const;
+
+/** The sessions whose spend moved, by provider and when: a quota report seeks them alone. */
+export function createSpendMovedIndex(db: Database): void {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_agent_sessions_spend_moved
+      ON agent_sessions (provider, spend_moved_at) WHERE spend_moved_at IS NOT NULL;
+  `);
+}
+
+/**
  * The ended VERIFY sessions that reported a count of criteria met, by CR, the
  * plan each belongs to, and end time: each plan's latest count is read from
  * them alone, never from every session the project had. A read seeking it
@@ -317,7 +339,10 @@ export function createAgentSessionsTable(db: Database): void {
       -- The latest state reported, and the last sign of life.
       ${SESSION_STATE_COLUMNS.map(({ definition }) => definition).join(",\n      ")},
       -- Who dispatched the session, as its start named them.
-      dispatched_by TEXT
+      dispatched_by TEXT,
+      -- The provider plan its start named, and when its spend last moved.
+      provider_plan TEXT,
+      spend_moved_at INTEGER
     );
 
     CREATE INDEX IF NOT EXISTS idx_agent_sessions_project_started
@@ -328,6 +353,7 @@ export function createAgentSessionsTable(db: Database): void {
   `);
   createOpenSessionsIndex(db);
   createVerifyCountsIndex(db);
+  createSpendMovedIndex(db);
 }
 
 // ── Parsing ─────────────────────────────────────────────────────────────
@@ -355,7 +381,7 @@ const TOKEN_CATEGORIES = [
 
 /** The fields each report has, below the project and the session it names. */
 const REPORT_FIELDS = {
-  start: ["projectKey", "agentId", "role", "actor", "harness", "provider", "model", "effort", "billing", "cap", "startedAt", "cycleId", "cr", "spend", "dispatchedBy"],
+  start: ["projectKey", "agentId", "role", "actor", "harness", "provider", "model", "effort", "billing", "cap", "startedAt", "cycleId", "cr", "spend", "dispatchedBy", "plan"],
   state: ["projectKey", "agentId", "session", "state", "message"],
   spend: ["projectKey", "agentId", "session", "spend"],
   end: ["projectKey", "agentId", "session", "endState", "endedAt", "verdict", "acsMet", "spend"],
@@ -482,6 +508,9 @@ export function parseSessionStart(body: Record<string, unknown>): Parsed<Session
   const dispatchedBy = optionalWords(body, "dispatchedBy");
   if (!dispatchedBy.ok) return dispatchedBy;
   if (dispatchedBy.value !== undefined) start.dispatchedBy = dispatchedBy.value;
+  const plan = optionalWords(body, "plan");
+  if (!plan.ok) return plan;
+  if (plan.value !== undefined) start.plan = plan.value;
   if (body.spend !== undefined) {
     const spend = parseSpend(body.spend);
     if (!spend.ok) return spend;
@@ -582,6 +611,7 @@ interface SessionRow {
   latest_state_at: number | null;
   last_seen: number | null;
   dispatched_by: string | null;
+  provider_plan: string | null;
 }
 
 interface TelemetryRow {
@@ -665,6 +695,7 @@ function sessionOf(row: SessionRow, reading: StatusReading): AgentSession {
     ...(Object.keys(spend).length > 0 ? { spend } : {}),
     attribution: attributionOf(row),
     ...present("dispatchedBy", row.dispatched_by),
+    ...present("plan", row.provider_plan),
     ...present("latestState", latestStateOf(row)),
     status: statusOf(row, reading),
     lastSeen: lastSeenOf(row),
@@ -882,8 +913,8 @@ export function insertSession(
   const id = `ses-${crypto.randomUUID()}`;
   db.query(
     `INSERT INTO agent_sessions (id, project_key, agent_id, role, actor, harness, provider, model, effort,
-       billing, cap_cost_usd, cap_tokens, started_at, cycle_id, cr, last_seen, dispatched_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       billing, cap_cost_usd, cap_tokens, started_at, cycle_id, cr, last_seen, dispatched_by, provider_plan)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     projectKey,
@@ -902,6 +933,7 @@ export function insertSession(
     start.cr ?? null,
     start.startedAt,
     start.dispatchedBy ?? null,
+    start.plan ?? null,
   );
   if (start.spend !== undefined) writeSpend(db, projectKey, id, start.spend);
   return id;
@@ -909,8 +941,9 @@ export function insertSession(
 
 /**
  * Write a spend report's running totals onto the session: each given category
- * replaces its last value, a category left out keeps it. Answers whether any
- * figure moved; false too when the session is not the project's.
+ * replaces its last value, a category left out keeps it, and the board's clock
+ * marks when they moved. Answers whether any figure moved; false too when the
+ * session is not the project's.
  */
 export function writeSpend(db: Database, projectKey: string, sessionId: string, spend: SessionSpend): boolean {
   const row = rowById(db, projectKey, sessionId);
@@ -929,7 +962,8 @@ export function writeSpend(db: Database, projectKey: string, sessionId: string, 
        tokens_cache_creation = COALESCE(?, tokens_cache_creation),
        tokens_thinking = COALESCE(?, tokens_thinking),
        context_tokens = COALESCE(?, context_tokens),
-       cost_usd = COALESCE(?, cost_usd)
+       cost_usd = COALESCE(?, cost_usd),
+       spend_moved_at = ?
      WHERE project_key = ? AND id = ?`,
   ).run(
     spend.tokens?.input ?? null,
@@ -939,6 +973,7 @@ export function writeSpend(db: Database, projectKey: string, sessionId: string, 
     spend.tokens?.thinking ?? null,
     spend.contextTokens ?? null,
     spend.costUsd ?? null,
+    Date.now(),
     projectKey,
     sessionId,
   );

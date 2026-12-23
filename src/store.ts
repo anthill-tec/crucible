@@ -30,9 +30,11 @@ import {
   createAgentSessionsTable,
   createOpenSessionsIndex,
   createSessionTelemetryTable,
+  createSpendMovedIndex,
   createVerifyCountsIndex,
   SESSION_DISPATCHER_DDL,
   SESSION_PLAN_DDL,
+  SESSION_QUOTA_COLUMNS,
   createTelemetryCountsTable,
   deleteProjectSessions,
   insertSession,
@@ -69,6 +71,8 @@ import type {
   SandeshMessagesPage,
   TimeWindow,
 } from "./interactions.ts";
+import { QUOTA_INDEXES, QUOTA_TABLES, createQuotaTables, readQuotaPlans, writeQuotaReport } from "./plan-quota.ts";
+import type { QuotaPlanRead, QuotaReport } from "./plan-quota.ts";
 import { budgetRows, createWaveBudgetsTable, deleteProjectWaveBudgets, writeBudget } from "./wave-budgets.ts";
 import type { StoredBudgetRow } from "./wave-budgets.ts";
 import type {
@@ -1038,7 +1042,7 @@ export interface RecordEventMeta {
   leaks?: LeakRecord[];
 }
 
-export type ChangeKind = "projects" | "agents" | "events";
+export type ChangeKind = "projects" | "agents" | "events" | "quota";
 export type ChangeListener = (kind: ChangeKind, projectKey?: string) => void;
 
 /**
@@ -3660,12 +3664,35 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
   },
   {
     description:
-      "wave_budgets: a wave's budget is journalled, each declaration and withdrawal with its author and time (a CREATE, with its index by project, release and wave)",
+      "wave_budgets + quota + agent_sessions: a wave's budget is journalled, each declaration and withdrawal with its author and time (a CREATE, with its index by project, release and wave); a provider plan's quota reports are kept as records, with their windows and the sessions' spend each weighs its shares by (CREATEs, with their indexes); and a session keeps the provider plan its start named and when its spend last moved (nullable `provider_plan` and `spend_moved_at`, additive ALTERs only where missing, with a partial index by provider; every session held reads no plan, and one holding spend reads it moved at its last sign of life)",
     apply(db) {
       createWaveBudgetsTable(db);
+      createQuotaTables(db);
+      // A store with no session table gains it later, in its CURRENT shape.
+      if (!tableExists(db, "agent_sessions")) return;
+      const present = columnsOf(db, "agent_sessions");
+      for (const { column, ddl } of SESSION_QUOTA_COLUMNS) {
+        if (!present.has(column)) db.exec(ddl);
+      }
+      if (!present.has("spend_moved_at")) {
+        db.exec(`
+          UPDATE agent_sessions SET spend_moved_at = COALESCE(last_seen, started_at)
+           WHERE tokens_input IS NOT NULL OR tokens_output IS NOT NULL
+              OR tokens_cache_read IS NOT NULL OR tokens_cache_creation IS NOT NULL;
+        `);
+      }
+      createSpendMovedIndex(db);
     },
     satisfiedBy(db) {
-      return tableExists(db, "wave_budgets") && indexExists(db, "idx_wave_budgets_project_wave");
+      return (
+        tableExists(db, "wave_budgets") &&
+        indexExists(db, "idx_wave_budgets_project_wave") &&
+        QUOTA_TABLES.every((table) => tableExists(db, table)) &&
+        QUOTA_INDEXES.every((index) => indexExists(db, index)) &&
+        (!tableExists(db, "agent_sessions") ||
+          (SESSION_QUOTA_COLUMNS.every(({ column }) => columnsOf(db, "agent_sessions").has(column)) &&
+            indexExists(db, "idx_agent_sessions_spend_moved")))
+      );
     },
   },
 ];
@@ -4466,8 +4493,10 @@ export class Store {
     // pass as the migration step's.
     createOrchestratorEventsTable(this.db);
     createSandeshMessagesTables(this.db);
-    // The waves' budget journal, by the same base pass as the migration step's.
+    // The waves' budget journal and the plans' quota reports, by the same
+    // base pass as the migration step's.
     createWaveBudgetsTable(this.db);
+    createQuotaTables(this.db);
   }
 
   /**
@@ -4918,6 +4947,23 @@ export class Store {
     budget: { release: string; wave: string; usd: number | null; author: string },
   ): boolean {
     return writeTransaction(this.db, () => writeBudget(this.db, projectKey, { ...budget, at: Date.now() }))();
+  }
+
+  // ── Plan quota (records: board-wide; a project's deletion keeps them) ──
+
+  /**
+   * Keep a quota report from a project's agent, stamped with the board's
+   * clock, and announce it to every live page, whichever project it shows.
+   * The route has validated every fact and the project.
+   */
+  reportQuota(projectKey: string, report: QuotaReport): void {
+    writeTransaction(this.db, () => writeQuotaReport(this.db, projectKey, report, Date.now()))();
+    this.emit("quota");
+  }
+
+  /** Every plan the board holds, with its windows and their shares by project, priced now. */
+  readQuota(): QuotaPlanRead[] {
+    return readQuotaPlans(this.db, resolvePrices(), Date.now());
   }
 
   /** The project's sessions under `filter`, newest start first. */

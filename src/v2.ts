@@ -43,6 +43,7 @@ import type { OrchestratorEventFilter, TimeWindow } from "./interactions.ts";
 import { got } from "./report-fields.ts";
 import { resolvePrices } from "./prices.ts";
 import { isBudget, queueSpend } from "./wave-budgets.ts";
+import { parseQuotaReport } from "./plan-quota.ts";
 import {
   compareContainers,
   compareVersionLabels,
@@ -929,6 +930,28 @@ async function handleSessionStart(store: Store, req: Request): Promise<Response>
   }
   const id = store.startAgentSession(pk.key, start);
   return json({ ok: true, changed: true, session: id, help: sessionHints.afterReport(id) }, 201);
+}
+
+// ── Plan quota ─────────────────────────────────────────────────────────────
+//
+// A project's dispatcher reports a provider plan's windows; no registration is
+// needed, as for a session. The plans are read board-wide.
+
+/** POST /api/v2/quota: a plan's windows as reported, kept and announced. */
+async function handleQuotaReport(store: Store, req: Request): Promise<Response> {
+  const body = await readBody(req);
+  if (body === null) return fail(400, "malformed JSON body");
+  const pk = requireProject(store, body.projectKey);
+  if ("fail" in pk) return pk.fail;
+  const parsed = parseQuotaReport(body as Record<string, unknown>);
+  if (!parsed.ok) return fail(400, parsed.error);
+  store.reportQuota(pk.key, parsed.value);
+  return json({ ok: true, changed: true }, 201);
+}
+
+/** GET /api/v2/quota: every plan the board holds, with its windows and their shares by project. */
+function handleQuotaRead(store: Store): Response {
+  return json({ ok: true, plans: store.readQuota() });
 }
 
 /**
@@ -7364,6 +7387,11 @@ export function handleV2(
   }
   if (req.method === "POST" && pathname === "/api/v2/sessions/end") {
     return handleSessionEnd(store, req);
+  }
+  // A provider plan's quota: reported by a project's dispatcher, read board-wide.
+  if (pathname === "/api/v2/quota") {
+    if (req.method === "POST") return handleQuotaReport(store, req);
+    if (req.method === "GET") return handleQuotaRead(store);
   }
   // An orchestrator's event, reported by the orchestrator itself.
   if (req.method === "POST" && pathname === "/api/v2/orchestrator-events") {
