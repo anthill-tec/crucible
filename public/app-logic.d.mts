@@ -192,6 +192,12 @@ export declare function shippedOutcomeText(
  * that zone; epoch MILLISECONDS in. */
 export declare function clockTime(ts: number, now: number, timeZone?: string): string;
 
+/** When a quota window resets, in its largest whole unit (`resets in 2d`); `""` once passed. */
+export declare function quotaResetText(resetsAt: number, now: number): string;
+
+/** Whole-percent parts, in the order given, adding up to `total` rounded (largest remainder). */
+export declare function roundSharesTo(total: number, values: number[]): number[];
+
 /** CR-CRU-078 §S3 — the kind of gate the strip is resolving a date for. The
  *  caller declares it from the slice it iterated; it is never sniffed. */
 export type ReleaseGateKind = "shipped" | "proposed";
