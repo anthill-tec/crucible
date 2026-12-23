@@ -10,6 +10,13 @@
 //   change.
 // - A CR left unmerged in a shipped release is not held by it, and can still
 //   be moved to a live release.
+// - Such a CR, filed, is declared on by its name alone: it takes a goal,
+//   corrections and ACs, and a withdrawal of each, journalled, its release,
+//   wave, title and points as held; points by its name alone are refused, as
+//   for any CR of a shipped release. The burndown and velocity never move,
+//   and the history moves only by the facts it carries for the CR. Moved to a
+//   live release, it takes points by its name; the full form naming the
+//   shipped release for it answers as before.
 // - The bulk queue post and the plan-file route answer for a shipped release's
 //   CR as they always have: its release holds no live proposal, so the label
 //   is refused there, and a release-less row the live queue no longer holds is
@@ -276,5 +283,141 @@ describe("the bulk queue post and the plan-file route answer for a shipped relea
     expect(refused.body.help).toEqual(unproposedHelp(RELEASE));
     expect(board.store.listPlans(key)).toEqual(plansBefore);
     expect(await everyRead(board, key, "CR-SH-A")).toBe(before);
+  });
+});
+
+/** The history's body with each release row's `crFacts` left out. */
+function historyWithoutFacts(history: unknown): unknown {
+  const body = history as { releases: Array<Record<string, unknown>> };
+  return {
+    ...body,
+    releases: body.releases.map(({ crFacts: _facts, ...row }) => row),
+  };
+}
+
+/** The shipped release's row's `crFacts` on the history's body (undefined when absent). */
+function shippedRowFacts(history: unknown): unknown {
+  const row = (history as { releases: Array<{ labels: string[]; crFacts?: unknown }> }).releases.find((r) =>
+    r.labels.includes(RELEASE),
+  );
+  if (row === undefined) throw new Error(`no history row for ${RELEASE}`);
+  return row.crFacts;
+}
+
+describe("a CR left unmerged in a shipped release, declared on by its name alone", () => {
+  test("takes a goal, corrections and ACs and a withdrawal of each, each journalled, with its release, wave, title and points as held", async () => {
+    const { board, key } = await shippedBoard("shipped-unmerged-by-name");
+    const before = JSON.parse(await everyRead(board, key, "CR-SH-B")) as unknown[];
+    expect(shippedRowFacts(before[3])).toBeUndefined();
+
+    const steps: Array<{ fields: Record<string, unknown>; facts: Record<string, unknown> }> = [
+      { fields: { goal: "G-unmerged" }, facts: { goal: "G-unmerged" } },
+      { fields: { corrects: ["CR-SH-A"] }, facts: { goal: "G-unmerged", corrects: ["CR-SH-A"] } },
+      { fields: { acs: 4 }, facts: { goal: "G-unmerged", corrects: ["CR-SH-A"], acs: 4 } },
+      { fields: { goal: null }, facts: { corrects: ["CR-SH-A"], acs: 4 } },
+      { fields: { corrects: null }, facts: { acs: 4 } },
+      { fields: { acs: null }, facts: {} },
+    ];
+    let minute = 0;
+    for (const { fields, facts } of steps) {
+      minute += 1;
+      const now = AFTER_SHIP + minute * 60_000;
+      setSystemTime(new Date(now));
+      const journalBefore = journalFor(board, key, "CR-SH-B");
+      const step = JSON.stringify(fields);
+
+      const declared = await declareByName(board, key, "CR-SH-B", fields);
+
+      expect({ step, status: declared.status, error: declared.body.error }).toEqual({ step, status: 200, error: undefined });
+      const entry = await queueEntry(board, key, "CR-SH-B");
+      const read: Record<string, unknown> = {
+        step,
+        release: entry.release,
+        wave: entry.wave,
+        title: entry.title,
+        points: entry.points,
+        goal: entry.goal,
+        corrects: entry.corrects,
+        acs: entry.acs,
+      };
+      expect(read).toEqual({ step, release: RELEASE, wave: "1", title: "story for CR-SH-B", points: 2, ...facts });
+      for (const field of ["goal", "corrects", "acs"]) {
+        if (!(field in facts)) expect({ step, field, held: field in entry }).toEqual({ step, field, held: false });
+      }
+
+      const journal = journalFor(board, key, "CR-SH-B");
+      expect(journal).toHaveLength(journalBefore.length + 1);
+      const row = journal[journal.length - 1]!;
+      const [field, value] = Object.entries(fields)[0]!;
+      expect({ author: row.author, at: row.at, changed: Object.keys(row.change), to: row.change[field]?.to }).toEqual({
+        author: ORCH,
+        at: now,
+        changed: [field],
+        to: value,
+      });
+
+      const reads = JSON.parse(await everyRead(board, key, "CR-SH-B")) as unknown[];
+      expect(reads.slice(0, 3)).toEqual(before.slice(0, 3));
+      expect(historyWithoutFacts(reads[3])).toEqual(historyWithoutFacts(before[3]));
+      const expectedFacts =
+        Object.keys(facts).length === 0
+          ? undefined
+          : {
+              "CR-SH-B": facts,
+              ...("corrects" in facts ? { "CR-SH-A": { correctedBy: ["CR-SH-B"] } } : {}),
+            };
+      expect({ step, crFacts: shippedRowFacts(reads[3]) }).toEqual({ step, crFacts: expectedFacts });
+    }
+    expect(JSON.parse(await everyRead(board, key, "CR-SH-B"))[3]).toEqual(before[3]);
+  });
+
+  const pointed: Array<{ name: string; fields: Record<string, unknown> }> = [
+    { name: "its points alone", fields: { points: 8 } },
+    { name: "its points with ACs riding the same call", fields: { points: 8, acs: 2 } },
+  ];
+  for (const { name, fields } of pointed) {
+    test(`${name} by its name alone are refused naming the points, and nothing is written`, async () => {
+      const { board, key } = await shippedBoard(`shipped-unmerged-points-${Object.keys(fields).join("-")}`);
+      const before = await everyRead(board, key, "CR-SH-B");
+
+      const refused = await declareByName(board, key, "CR-SH-B", fields);
+
+      expectRefusedNaming(refused, ["points"]);
+      expect(await everyRead(board, key, "CR-SH-B")).toBe(before);
+      const entry = await queueEntry(board, key, "CR-SH-B");
+      expect({ release: entry.release, points: entry.points }).toEqual({ release: RELEASE, points: 2 });
+      expect("acs" in entry).toBe(false);
+    });
+  }
+
+  test("pin: moved to a live release in full, it then takes its points by its name alone", async () => {
+    const { board, key } = await shippedBoard("shipped-unmerged-moved-points");
+    const moved = await planCr(board, key, "CR-SH-B", { release: NEXT, wave: "2" });
+    expect({ status: moved.status, error: moved.body.error }).toEqual({ status: 200, error: undefined });
+
+    const pointedByName = await declareByName(board, key, "CR-SH-B", { points: 8 });
+
+    expect({ status: pointedByName.status, error: pointedByName.body.error }).toEqual({ status: 200, error: undefined });
+    const entry = await queueEntry(board, key, "CR-SH-B");
+    expect({ release: entry.release, wave: entry.wave, points: entry.points }).toEqual({
+      release: NEXT,
+      wave: "2",
+      points: 8,
+    });
+  });
+
+  test("pin: the full form naming the shipped release for it is refused as before: the label holds no live proposal", async () => {
+    const { board, key } = await shippedBoard("shipped-unmerged-full-form");
+    const before = await everyRead(board, key, "CR-SH-B");
+
+    const refused = await planCr(board, key, "CR-SH-B", { goal: "G-full", acs: 3 });
+
+    expect({ status: refused.status, ok: refused.body.ok, error: refused.body.error }).toEqual({
+      status: 404,
+      ok: false,
+      error: `release ${RELEASE} has no live proposal — it is not a plannable target`,
+    });
+    expect(refused.body.help).toEqual(unproposedHelp(RELEASE));
+    expect(await everyRead(board, key, "CR-SH-B")).toBe(before);
   });
 });
