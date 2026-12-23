@@ -489,6 +489,22 @@ export const authHints = {
   ],
 };
 
+/** An orchestrator's event: its post, and the read. */
+export const orchestratorEventHints = {
+  /** An event with a missing or ill-typed field, or a cycle the project does not hold. */
+  fields: [
+    "POST /api/v2/orchestrator-events {projectKey, type, reporter, text, cycleId?, cr?, at?}",
+    "type, reporter and text are texts of more than blanks, the type in the reporter's own words; cycleId is a cycle of this project's plans, in any state; at is epoch milliseconds",
+  ],
+  /** A page of events read from a cursor no page answered. */
+  page: [
+    "GET /api/v2/projects/<key>/orchestrator-events?cycleId=&cr=&since=&until=&limit=<n> — the newest page, and next, the cursor of the older ones",
+    "GET /api/v2/projects/<key>/orchestrator-events?before=<next>&limit=<n> — the page after, and its own next",
+  ],
+  /** After an event is recorded: where it is read back. */
+  afterRecord: ["GET /api/v2/projects/<key>/orchestrator-events — the project's events, newest first"],
+};
+
 /**
  * An agent's session: its start, state, spend and end reports, and the read. Each
  * refusal names the call that fixes it, and each answer the read that shows it.
@@ -496,8 +512,8 @@ export const authHints = {
 export const sessionHints = {
   /** A start with a missing or ill-typed field. */
   startFields: [
-    "POST /api/v2/sessions/start {projectKey, agentId, role, actor?, harness?, provider?, model?, effort?, billing?, cap?:{costUsd?, tokens?}, startedAt?, cycleId?, cr?, spend?}",
-    "role is one of RED | GREEN | FIX | VERIFY | ORCHESTRATOR | report; actor is agent | orchestrator; billing is plan | pay-per-token; startedAt is epoch milliseconds",
+    "POST /api/v2/sessions/start {projectKey, agentId, role, actor?, harness?, provider?, model?, effort?, billing?, cap?:{costUsd?, tokens?}, startedAt?, cycleId?, cr?, spend?, dispatchedBy?}",
+    "role is one of RED | GREEN | FIX | VERIFY | ORCHESTRATOR | report; actor is agent | orchestrator; billing is plan | pay-per-token; startedAt is epoch milliseconds; dispatchedBy names who dispatched the session",
   ],
   /** A spend report with a missing or ill-typed figure. */
   spendFields: [
