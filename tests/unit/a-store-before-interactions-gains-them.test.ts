@@ -1,8 +1,9 @@
 // A store the build before interactions wrote opens on this build, keeps
 // every row it had, and gains every table, column and index a new store has.
 // Its sessions read no dispatcher; from then on a session keeps who dispatched
-// it, and the project records its orchestrator's events. A second open
-// changes nothing.
+// it, the project records its orchestrator's events, and the board files
+// Sandesh's messages, which the project reads once its metadata maps it. A
+// second open changes nothing.
 //
 // The old store is `tests/fixtures/store-before-interactions.sql`: a project,
 // an orchestrator's live row, CR `AGED-IX-1` whose plan holds an active cycle,
@@ -23,6 +24,7 @@ import { SCHEMA_VERSION, Store } from "../../src/store.ts";
 import { bootInProcess } from "../helpers/run-stream-harness.ts";
 import { listSessions, readSession, startedSession } from "../helpers/agent-sessions.ts";
 import { readEvents, recordedEvent } from "../helpers/orchestrator-events.ts";
+import { SANDESH_STORE, filedMessage, readMessages, sandeshMetadata, sandeshRecord } from "../helpers/sandesh-messages.ts";
 
 const FIXTURE = join(import.meta.dir, "../fixtures/store-before-interactions.sql");
 
@@ -142,7 +144,7 @@ function boot(dbPath: string): BoardHandle {
 }
 
 describe("a store from the build before interactions", () => {
-  test("opens keeping every row, gains a new store's tables and indexes, a second open changes nothing, and then records dispatchers and events", async () => {
+  test("opens keeping every row, gains a new store's tables and indexes, a second open changes nothing, and then records dispatchers, events and messages", async () => {
     const dbPath = agedStore();
     const before = snapshot(dbPath);
     expect(before.rows.agent_sessions!.length).toBe(3);
@@ -189,11 +191,31 @@ describe("a store from the build before interactions", () => {
     expect((await readEvents(board, AGED_KEY)).events).toEqual([
       { id: eventId, type: "ruling asked", reporter: "orchestrator-1", text: "after the upgrade", at: 1_000, cr: "AGED-IX-2" },
     ]);
+
+    // A Sandesh message is filed, and the project reads it once its metadata maps it.
+    await filedMessage(board, sandeshRecord());
+    expect((await readMessages(board, AGED_KEY)).messages).toEqual([]);
+    board.store.applyProjectMetadata(AGED_KEY, {
+      set: sandeshMetadata("Crucible", "Mainline - Crucible", "orchestrator-1"),
+      unset: [],
+    });
+    const messages = (await readMessages(board, AGED_KEY)).messages;
+    expect(messages.map((message) => [message.store, message.id])).toEqual([[SANDESH_STORE, 1890]]);
+    expect(messages[0]!.recipients).toEqual([
+      {
+        address: "Mainline - Crucible",
+        project: "Crucible",
+        role: "to",
+        external: false,
+        projectKey: AGED_KEY,
+        orchestrator: "orchestrator-1",
+      },
+    ]);
   });
 });
 
 describe("a new store", () => {
-  test("records a session's dispatcher and an orchestrator's event from the start", async () => {
+  test("records a session's dispatcher, an orchestrator's event and a Sandesh message from the start", async () => {
     const board = boot(join(scratchDir(), "fresh.db"));
     const key = crypto.randomUUID();
     board.store.addProject({ key, name: "fresh", type: "backend", sutRoot: "/tmp/fresh" });
@@ -202,5 +224,8 @@ describe("a new store", () => {
     expect((await readSession(board, key, id)).dispatchedBy).toBe("mainline");
     const eventId = await recordedEvent(board, { projectKey: key, type: "t", reporter: "mainline", text: "x", at: 5 });
     expect((await readEvents(board, key)).events).toEqual([{ id: eventId, type: "t", reporter: "mainline", text: "x", at: 5 }]);
+    board.store.applyProjectMetadata(key, { set: { SANDESH_PROJECT: "Crucible" }, unset: [] });
+    await filedMessage(board, sandeshRecord());
+    expect((await readMessages(board, key)).messages.map((message) => message.id)).toEqual([1890]);
   });
 });
