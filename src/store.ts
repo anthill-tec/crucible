@@ -3557,7 +3557,7 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
   },
   {
     description:
-      "plans + agent_sessions + idx_agent_sessions_verify_counts: a plan keeps the late spec edits its close was given (nullable `late_spec_edits`, an additive ALTER only where missing; every plan held reads none); a session keeps the plan its end belongs to (nullable `plan_id`, an additive ALTER only where missing; each ended session bound to a cycle reads its cycle's plan, every other session none); and the ended VERIFY sessions that reported a count are indexed by CR, plan and end time (a partial index), so each plan's criteria met are read from the sessions already held",
+      "plans + agent_sessions + idx_agent_sessions_verify_counts: a plan keeps the late spec edits its close was given (nullable `late_spec_edits`, an additive ALTER only where missing; every plan held reads none); a session keeps the plan its end belongs to (nullable `plan_id`, an additive ALTER only where missing; each ended session bound to a cycle reads its cycle's plan; each ended session naming only a CR reads the plan of its project and CR that was open when it ended, else the CR's latest plan opened by then, else none, a plan reading open from its first cycle's activation until its close, or for an aborted plan until its last cycle's end; every session not ended reads none); and the ended VERIFY sessions that reported a count are indexed by CR, plan and end time (a partial index), so each plan's criteria met are read from the sessions already held",
     apply(db) {
       // A table the store never had is created later in its CURRENT shape.
       if (tableExists(db, "plans") && !columnsOf(db, "plans").has("late_spec_edits")) {
@@ -3573,6 +3573,7 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
                WHERE c.project_key = agent_sessions.project_key AND c.cycle_id = agent_sessions.cycle_id)
              WHERE cycle_id IS NOT NULL AND end_state IS NOT NULL;
           `);
+          if (tableExists(db, "plans")) fillCrOnlySessionPlans(db);
         }
       }
       // The index keyed without the plan gives way to the one keyed by it.
@@ -3718,6 +3719,47 @@ const SUPERSEDED_ORPHAN_SNAPSHOT = `g.retired_at IS NULL
 
 /** A plan's late spec edits: the additive DDL; the base `plans` DDL carries the same column. */
 const LATE_SPEC_EDITS_DDL = "ALTER TABLE plans ADD COLUMN late_spec_edits INTEGER";
+
+/**
+ * Give each ended session that names only a CR the plan its end belongs to,
+ * from the times the store holds; a plan stores no filed time. A plan was open
+ * at an instant when one of its cycles had been activated by then and it had
+ * not yet closed (`closed_at`) or, aborted, its last cycle had not yet ended
+ * (`done_at`, which the abort stamps on its active and pending cycles). The
+ * session reads the plan of its project and CR open when it ended, else the
+ * CR's latest plan opened by then, else none. A tie goes to the later plan.
+ *
+ * One pass over `plan_cycles`, grouped by plan, joined to `plans` by its key,
+ * fills a temporary table keyed by plan; one pass over `agent_sessions` then
+ * seeks each CR's plans through `idx_plans_project_cr` and their spans by
+ * that key. The temporary table is dropped before the step ends.
+ */
+function fillCrOnlySessionPlans(db: Database): void {
+  db.exec(`
+    CREATE TEMP TABLE session_plan_spans (
+      plan_id INTEGER PRIMARY KEY,
+      opened_at INTEGER NOT NULL,
+      still_open INTEGER NOT NULL,
+      shut_at INTEGER
+    );
+    INSERT INTO temp.session_plan_spans (plan_id, opened_at, still_open, shut_at)
+      SELECT p.plan_id, s.opened_at, p.status = 'open',
+             CASE p.status WHEN 'closed' THEN p.closed_at WHEN 'aborted' THEN s.last_done_at END
+        FROM (SELECT project_key, plan_id, MIN(activated_at) AS opened_at, MAX(done_at) AS last_done_at
+                FROM plan_cycles GROUP BY project_key, plan_id) AS s
+        CROSS JOIN plans AS p ON p.plan_id = s.plan_id AND p.project_key = s.project_key
+       WHERE s.opened_at IS NOT NULL;
+    UPDATE agent_sessions SET plan_id = (
+      SELECT p.plan_id FROM plans AS p
+        CROSS JOIN temp.session_plan_spans AS s ON s.plan_id = p.plan_id
+       WHERE p.project_key = agent_sessions.project_key AND p.cr = agent_sessions.cr
+         AND s.opened_at <= agent_sessions.ended_at
+       ORDER BY COALESCE(s.still_open OR s.shut_at > agent_sessions.ended_at, 0) DESC, p.plan_id DESC
+       LIMIT 1)
+     WHERE cycle_id IS NULL AND cr IS NOT NULL AND end_state IS NOT NULL;
+    DROP TABLE temp.session_plan_spans;
+  `);
+}
 
 /** The stored commit-boundary columns, each with its literal additive DDL. */
 const BOUNDARY_COLUMNS: ReadonlyArray<{ column: keyof BoundaryColumns; ddl: string }> = [
