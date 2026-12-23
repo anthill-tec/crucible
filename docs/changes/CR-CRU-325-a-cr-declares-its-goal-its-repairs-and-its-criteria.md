@@ -1,6 +1,6 @@
 # CR-CRU-325 — a CR declares its goal, its repairs and its criteria
 
-**Status:** FILED 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19)
+**Status:** COMPLETED 2026-12-23 · filed 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19)
 **Type:** feature
 **Depends on:** none
 **Release:** 1.1.0, wave 13
