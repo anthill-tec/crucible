@@ -26,6 +26,7 @@ import {
   optionalInteger,
   optionalText,
   present,
+  REPORT_CLOCK_SKEW_MS,
   requiredWords,
   unknownField,
 } from "./report-fields.ts";
@@ -421,11 +422,23 @@ function partyOf(value: unknown, path: string): Parsed<SandeshParty> {
   return { ok: true, value: { address: address.value, project: project.value } };
 }
 
-/** `sentAt`: a real UTC instant written to the second; answers it in epoch milliseconds. */
+/**
+ * `sentAt`: a real UTC instant written to the second, no further ahead of the
+ * board's clock than any reported time may be; answers it in epoch milliseconds.
+ */
 function sentAtOf(value: unknown): Parsed<number> {
   const ms = typeof value === "string" && SENT_AT_SHAPE.test(value) ? Date.parse(value) : Number.NaN;
   if (Number.isNaN(ms) || new Date(ms).toISOString() !== (value as string).replace(/Z$/, ".000Z")) {
     return { ok: false, error: `sentAt must be a UTC time to the second, as 2026-12-19T03:22:56Z (got ${got(value)})` };
+  }
+  const now = Date.now();
+  if (ms > now + REPORT_CLOCK_SKEW_MS) {
+    return {
+      ok: false,
+      error:
+        `sentAt ${value as string} is more than ${REPORT_CLOCK_SKEW_MS / 60_000} minutes ahead of the board's clock ` +
+        `(${new Date(now).toISOString()}); send it on a clock within that of the board's`,
+    };
   }
   return { ok: true, value: ms };
 }

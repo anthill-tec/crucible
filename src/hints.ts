@@ -510,7 +510,7 @@ export const messageHints = {
   /** A record that is not a JSON object, or a field missing, ill-typed or out of range. */
   fields: [
     "POST /api/v2/messages {version: 1, store, id, inReplyTo?, sentAt, kind?, subject, from: {address, project}, recipients: [{address, project, role}, …]}",
-    "id and inReplyTo are whole numbers above 0; sentAt is UTC to the second (2026-12-19T03:22:56Z); kind is request | directive | fyi | reply; role is to | cc; recipients holds at least one",
+    "id and inReplyTo are whole numbers above 0; sentAt is UTC to the second (2026-12-19T03:22:56Z), no more than 5 minutes ahead of the board's clock; kind is request | directive | fyi | reply; role is to | cc; recipients holds at least one",
     "subject holds at most 1000 characters; recipients holds at most 100; store, and each address and project, hold at most 500 characters each",
   ],
   /** A page of messages read from a malformed cursor. */

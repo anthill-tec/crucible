@@ -83,9 +83,10 @@ export function requiredWords(body: Record<string, unknown>, field: string): Par
 /**
  * How far ahead of the board's clock a reported time may be: a caller's clock
  * a little ahead is accepted, one further ahead is refused, so no stored
- * session ends before it starts.
+ * session ends before it starts and no message is dated in the future. Every
+ * reported time is held to it: a session's, an event's and a message's.
  */
-const REPORT_CLOCK_SKEW_MS = 5 * 60_000;
+export const REPORT_CLOCK_SKEW_MS = 5 * 60_000;
 
 /** An optional instant in epoch milliseconds, no further ahead of the board's clock than the skew. */
 export function optionalInstant(body: Record<string, unknown>, field: string): Parsed<number | undefined> {
