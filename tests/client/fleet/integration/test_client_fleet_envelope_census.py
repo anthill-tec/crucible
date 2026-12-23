@@ -631,9 +631,12 @@ CR091_ROADMAP_ROLE = "ORCHESTRATOR"
 # What a roadmap drive declares beyond the options argparse requires. A
 # `cr-plan` with nothing to declare is refused before it asks, so its drive
 # gives it a title: with `--release` and `--wave` undeclared it then reaches
-# the ask the census is about.
+# the ask the census is about. A `wave-sequence` takes `--crs`, a budget or
+# both, and with neither is refused before it posts, so its drive gives it an
+# order: it then reaches the wire, as the other three do.
 CR091_DRIVE_EXTRA_ARGV = {
     "cr-plan": ("--title", "detector-title"),
+    "wave-sequence": ("--crs", "detector-crs"),
 }
 
 _ROADMAP_DRIVE_CACHE = None
