@@ -15,6 +15,7 @@ import {
   serverConfigPath,
   shippedLimits,
 } from "./limits.ts";
+import { priceDisclosures } from "./prices.ts";
 import {
   resolveStore,
   type ResolveDbPathOpts,
@@ -603,6 +604,12 @@ if (import.meta.main) {
   // at a number its operator did not choose. Silent when the file is readable
   // and every value is legal.
   for (const disclosure of limitDisclosures()) {
+    console.log(disclosure);
+  }
+  // A `[prices]` field that is no price is refused on the same channel: the
+  // field keeps its shipped price, or has none, and the operator is told which
+  // file, entry, field and value.
+  for (const disclosure of priceDisclosures()) {
     console.log(disclosure);
   }
   // A `time_zone` that is no time zone is refused on the same channel: the

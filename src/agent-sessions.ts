@@ -19,6 +19,7 @@
 import type { Database } from "bun:sqlite";
 import { got, isCount, optionalInstant, optionalInteger, optionalText, optionalWords, present, unknownField } from "./report-fields.ts";
 import type { Parsed } from "./report-fields.ts";
+import type { DerivedCost } from "./prices.ts";
 import { AGENT_ROLES } from "./types.ts";
 import type { AgentRole } from "./types.ts";
 
@@ -113,6 +114,8 @@ export interface AgentSession {
   verdict?: string;
   acsMet?: number;
   spend?: SessionSpend;
+  /** Its cost, derived when it is read from its tokens through the price table; absent when unknown. */
+  derivedCost?: DerivedCost;
   attribution: SessionAttribution;
   /** Who dispatched it, as its start named them; absent when the start named none. */
   dispatchedBy?: string;

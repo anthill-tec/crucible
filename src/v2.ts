@@ -108,7 +108,7 @@ import type {
 // The runtime's own web classes, captured as this module loads, so every v2
 // answer is a native Response even while another library's globals are
 // installed (see the matching capture in src/server.ts).
-const { Blob, Request, Response } = globalThis;
+const { Request, Response } = globalThis;
 
 export interface V2Deps {
   version: string;
@@ -330,7 +330,13 @@ async function readIngestBody(req: Request): Promise<V2Body | null | Response> {
     }
     chunks.push(value);
   }
-  return readBody(new Request(req.url, { method: "POST", body: new Blob(chunks) }));
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return readBody(new Request(req.url, { method: "POST", body }));
 }
 
 /** Read a body stream to its end, keeping nothing. */

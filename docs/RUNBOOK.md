@@ -124,7 +124,7 @@ who reads the install output therefore knows which file to edit without
 guessing.
 
 When the board runs on another machine, that file lives on THAT machine — these
-six limits cannot be set from a project checkout, and an install here writes
+seven limits cannot be set from a project checkout, and an install here writes
 nothing for a board over there. The distribution's own copy,
 `src/crucible.toml`, is package data replaced wholesale on upgrade and is
 **not** the file you edit.
@@ -132,8 +132,9 @@ nothing for a board over there. The distribution's own copy,
 Every recommendation below is the value the server ran at before its limits
 became configuration, except `raw_output_chars`: a run's captured output used
 to be stored whole, so a server with no operator file now caps it at
-`2000000` characters; and `telemetry_retention`, which bounds session state and
-spend reports no earlier server kept. `GET /api/health` advertises the `ingest_body_bytes`
+`2000000` characters; `telemetry_retention`, which bounds session state and
+spend reports no earlier server kept; and `store_lock_wait_ms`: a write that
+met a store another process held used to fail at once. `GET /api/health` advertises the `ingest_body_bytes`
 it runs at under `limits`, so a client can refuse an oversized body before
 sending it.
 
@@ -145,6 +146,7 @@ sending it.
 | `ingest_body_bytes` | Bytes of request body the server reads on an ingest route, and the most a run's test stream may hold — a stream's total. A larger body is drained and refused with a JSON 413 naming this limit, and a batch that would take a stream past it is refused the same way. Raise it when a project's reports, captured output or streams legitimately exceed it; lower it to refuse oversized ingests sooner. | `134217728` (128 MiB, Bun's default the server ran at before) | `1048576` (1 MiB) | `1073741824` (1 GiB) |
 | `raw_output_chars` | Characters of captured runner output a run stores; longer output keeps its first and last halves around a line naming how much was cut. Raise it to keep more of long logs; lower it to save store space. | `2000000` | `10000` | `50000000` |
 | `telemetry_retention` | Session state and spend reports kept per project, across all its sessions; past it the oldest go. The sessions themselves, with their latest state and spend totals, are records and are never evicted, and these reports never count against `retention`. Raise it to keep a longer history of how sessions progressed; lower it to save store space. | `50000` (some weeks of a busy project's reports) | `100` | `10000000` |
+| `store_lock_wait_ms` | Milliseconds a write waits for the store while another process holds it, before it is refused. A report that meets a moment's lock is answered as if nothing had happened; a lock held longer ends in a refusal the sender can resend. Raise it when another process holds the store longer; lower it to answer sooner. | `500` | `0` (no wait) | `10000` (10 seconds) |
 
 ### The project's limits — in the project directory
 

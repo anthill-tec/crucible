@@ -4,6 +4,7 @@ import { Database } from "bun:sqlite";
 import { renameSync } from "node:fs";
 import { releaseMembers } from "./analytics.ts";
 import { configuredRetention, resolveLimit } from "./limits.ts";
+import { resolvePrices, withDerivedCost } from "./prices.ts";
 import type { CompileReport } from "./codecs/compile.ts";
 import { coveragePercent } from "./codecs/coverage.ts";
 import { suiteStatus } from "./codecs/junit.ts";
@@ -1386,6 +1387,30 @@ function stampUserVersion(db: Database, version: number): void {
 }
 
 /**
+ * How long a write waits for the store while another process holds it:
+ * `store_lock_wait_ms`, read at the point of use. Interpolated, not bound, for
+ * the reason `stampUserVersion` gives.
+ */
+function applyLockWait(db: Database): void {
+  db.exec(`PRAGMA busy_timeout = ${Math.trunc(resolveLimit("store_lock_wait_ms"))}`);
+}
+
+/**
+ * A write transaction that takes the store's write lock at its start
+ * (`BEGIN IMMEDIATE`), waiting up to `store_lock_wait_ms` for another process
+ * that holds it. A deferred one that reads first would meet a lock taken
+ * meanwhile with a stale snapshot, which SQLite refuses at once, waiting for
+ * nothing. Inside another transaction it is a savepoint of that one.
+ */
+function writeTransaction<A extends unknown[], T>(db: Database, fn: (...args: A) => T): (...args: A) => T {
+  const run = db.transaction(fn).immediate;
+  return (...args: A): T => {
+    if (!db.inTransaction) applyLockWait(db);
+    return run(...args);
+  };
+}
+
+/**
  * The rows CR-CRU-057 §S4's backfill still has work for: `role IS NULL` AND an
  * agent id whose suffix parses. Empty means the backfill is DONE — which is
  * also how a pre-071 store proves that retrofit is already applied (AC2), so
@@ -2575,7 +2600,7 @@ export function migrateMilestoneRecords(db: Database): MilestoneRecordMigrationR
       db.query(`DELETE FROM ${table} WHERE event_id = ?`),
     );
 
-    db.transaction(() => {
+    writeTransaction(db, () => {
       for (const row of rows) {
         const isGate = row.kind === "gate";
         const held = (isGate ? heldGate : heldMilestone).get(row.id)!.n > 0;
@@ -2775,7 +2800,7 @@ function unifyReleaseRecords(db: Database): void {
       WHERE id = ?`,
   );
   const drop = db.query(`DELETE FROM milestones WHERE id = ?`);
-  db.transaction(() => {
+  writeTransaction(db, () => {
     for (const [groupKey, members] of byLabel) {
       const [projectKey, label] = groupKey.split("\u0000") as [string, string];
       // The LIVE proposal's target, else the newest one's — the rows arrive
@@ -3988,6 +4013,9 @@ export class Store {
     // NOW, before anything is written, so a genuinely unreadable file still
     // reaches open()'s quarantine path.
     this.db.query("PRAGMA schema_version").get();
+    // Every write, its own transaction or not, waits for a store another
+    // process holds, up to `store_lock_wait_ms`.
+    applyLockWait(this.db);
     const chain = opts?.migrations ?? MIGRATIONS;
     const found = readUserVersion(this.db);
     // CR-CRU-071 AC5 — AFTER the corruption probe, BEFORE the chain and before
@@ -4016,7 +4044,7 @@ export class Store {
       // A brand-new store (or `:memory:`): the base schema IS `target`, so it
       // is created and stamped in ONE transaction (AC1). Nothing was migrated
       // and there is nothing to recover, so no backup and no report.
-      const create = this.db.transaction(() => {
+      const create = writeTransaction(this.db, () => {
         this.createBaseTables();
         stampUserVersion(this.db, target);
       });
@@ -4082,7 +4110,7 @@ export class Store {
     let compact = false;
     for (const step of chain) {
       if (step.from < resume) continue;
-      const run = this.db.transaction(() => {
+      const run = writeTransaction(this.db, () => {
         step.apply(this.db);
         stampUserVersion(this.db, step.to);
       });
@@ -4104,7 +4132,7 @@ export class Store {
     }
     if (readUserVersion(this.db) !== target) {
       // A baseline with nothing left to apply still has to be STAMPED (AC2).
-      const stamp = this.db.transaction(() => {
+      const stamp = writeTransaction(this.db, () => {
         stampUserVersion(this.db, target);
       });
       stamp();
@@ -4537,7 +4565,7 @@ export class Store {
     change: { set: Record<string, string>; unset: string[] },
   ): { metadata: Record<string, string>; changed: boolean } {
     let changed = false;
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       for (const [metaKey, value] of Object.entries(change.set)) {
         const result = this.db
           .query(
@@ -4695,7 +4723,7 @@ export class Store {
       planCycles: 0,
       rollups: 0,
     };
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       // CR-CRU-129 §S1 — the project's records die with it too. Folded into
       // the SAME `events` count: `ProjectDeleteCounts` is the CR-CRU-052 wire
       // shape and stays it, and the number still means "every event row this
@@ -4757,7 +4785,7 @@ export class Store {
    */
   startAgentSession(projectKey: string, start: SessionStart): string {
     const startedAt = start.startedAt ?? Date.now();
-    const id = this.db.transaction(() => {
+    const id = writeTransaction(this.db, () => {
       const sessionId = insertSession(this.db, projectKey, { ...start, startedAt }, this.statusReading(projectKey));
       if (start.spend !== undefined) this.keepSpendTelemetry(projectKey, sessionId, start.spend);
       this.touchAgent(projectKey, start.agentId, {
@@ -4803,7 +4831,7 @@ export class Store {
    * every field.
    */
   recordSandeshMessage(message: SandeshMessageReport): boolean {
-    const filed = this.db.transaction(() => insertSandeshMessage(this.db, message))();
+    const filed = writeTransaction(this.db, () => insertSandeshMessage(this.db, message))();
     if (!filed) return false;
     const concerned = new Set<string>();
     for (const mapped of sandeshMapping(this.db, projectsNamed(message)).values()) {
@@ -4824,7 +4852,8 @@ export class Store {
 
   /** One session of the project by its id, with its telemetry, or null. */
   getAgentSession(projectKey: string, sessionId: string): AgentSession | null {
-    return sessionById(this.db, projectKey, sessionId, this.statusReading(projectKey));
+    const session = sessionById(this.db, projectKey, sessionId, this.statusReading(projectKey));
+    return session === null ? null : withDerivedCost(session, resolvePrices());
   }
 
   /**
@@ -4854,7 +4883,10 @@ export class Store {
 
   /** The project's sessions under `filter`, newest start first. */
   listAgentSessions(projectKey: string, filter: SessionFilter = {}): AgentSession[] {
-    return listSessions(this.db, projectKey, filter, this.statusReading(projectKey));
+    const prices = resolvePrices();
+    return listSessions(this.db, projectKey, filter, this.statusReading(projectKey)).map((session) =>
+      withDerivedCost(session, prices),
+    );
   }
 
   /**
@@ -4865,7 +4897,7 @@ export class Store {
    */
   reportAgentSessionSpend(projectKey: string, sessionId: string, spend: SessionSpend): boolean {
     const ended = sessionHolder(this.db, projectKey, sessionId)?.ended ?? false;
-    const changed = this.db.transaction(() => {
+    const changed = writeTransaction(this.db, () => {
       const moved = writeSpend(this.db, projectKey, sessionId, spend);
       if (moved) this.keepSpendTelemetry(projectKey, sessionId, spend);
       return moved;
@@ -4889,7 +4921,7 @@ export class Store {
     if (holder === null) throw new Error(`session ${sessionId} is not held by project ${projectKey}`);
     if (holder.ended) return { ended: true };
     const at = Date.now();
-    const changed = this.db.transaction(() => {
+    const changed = writeTransaction(this.db, () => {
       const moved = writeState(this.db, projectKey, sessionId, report, at);
       if (moved) {
         recordTelemetry(
@@ -4935,7 +4967,7 @@ export class Store {
     sessionId: string,
     end: SessionEnd,
   ): { outcome: EndOutcome; changed: boolean } {
-    const result = this.db.transaction(() => {
+    const result = writeTransaction(this.db, () => {
       const holder = sessionHolder(this.db, projectKey, sessionId);
       if (holder === null) throw new Error(`session ${sessionId} is not held by project ${projectKey}`);
       const outcome = writeEnd(
@@ -5752,7 +5784,7 @@ export class Store {
     };
     if (version !== undefined) {
       const at = Date.now();
-      this.db.transaction(() => {
+      writeTransaction(this.db, () => {
         this.insertEvent(event);
         this.stampGatesRetired(projectKey, version, at);
         // CR-CRU-130 §S2 — and NOTHING is retired for the label itself. The
@@ -5830,7 +5862,7 @@ export class Store {
     if (live === undefined) {
       this.insertEvent(event);
     } else {
-      this.db.transaction(() => {
+      writeTransaction(this.db, () => {
         this.stampProposalRetired(projectKey, meta.label, Date.now());
         this.insertEvent(event);
       })();
@@ -5983,7 +6015,7 @@ export class Store {
   ): RunEvent {
     const delivered: RunEvent = { ...held, ...delivery };
     const at = Date.now();
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       this.db
         .query(
           `UPDATE milestones SET payload = ?, target_at = ?, delivered_at = ?, context = ?,
@@ -6152,7 +6184,7 @@ export class Store {
     batch: StreamBatch,
   ): StreamBatchOutcome | { ok: false; refused: "settled"; run: RunRecord | null } {
     let changed: string | null = null;
-    const answer = this.db.transaction(() => {
+    const answer = writeTransaction(this.db, () => {
       const run = this.getRun(runId);
       if (run === null || run.state !== "open") return { ok: false as const, refused: "settled" as const, run };
       const before = liveStateToken(this.db, runId);
@@ -6222,7 +6254,7 @@ export class Store {
    * back.
    */
   closeStreamedRun<T>(runId: string, close: (held: HeldStream | null) => T): T | null {
-    return this.db.transaction((): T | null => {
+    return writeTransaction(this.db, (): T | null => {
       const run = this.getRun(runId);
       if (run === null || run.state !== "open") return null;
       return close(heldStreamOf(this.db, runId));
@@ -6249,7 +6281,7 @@ export class Store {
     total: number,
   ): { ok: true } | { ok: false; refused: "held" } | { ok: false; refused: "settled"; run: RunRecord | null } {
     let changed: string | null = null;
-    const answer = this.db.transaction(() => {
+    const answer = writeTransaction(this.db, () => {
       const run = this.getRun(runId);
       if (run === null || run.state !== "open") return { ok: false as const, refused: "settled" as const, run };
       const before = liveStateToken(this.db, runId);
@@ -6295,7 +6327,7 @@ export class Store {
    * has already refused the second close with a 409).
    */
   endRun(runId: string, eventId: string, endedAt: number): boolean {
-    return this.db.transaction((): boolean => {
+    return writeTransaction(this.db, (): boolean => {
       const { changes } = this.db
         .query(
           `UPDATE runs SET run_state = 'ended', settled_at = ?, event_id = ?
@@ -6351,7 +6383,7 @@ export class Store {
    * null then, and the caller answers 409.
    */
   abortOpenRun(runId: string, reason: string, now: number = Date.now()): RunEvent | null {
-    return this.db.transaction((): RunEvent | null => {
+    return writeTransaction(this.db, (): RunEvent | null => {
       const run = this.getRun(runId);
       if (run === null || run.state !== "open") return null;
       const agent = this.getAgent(run.projectKey, run.agentId, now);
@@ -6380,7 +6412,7 @@ export class Store {
     at: number,
     role?: AgentRole,
   ): RunEvent {
-    return this.db.transaction((): RunEvent => {
+    return writeTransaction(this.db, (): RunEvent => {
       const held = heldStreamOf(this.db, run.runId);
       // Only a RECORD stream is decoded; a view stream's run keeps nothing of it.
       const kept = held !== null ? abortedStreamRecord(held) : null;
@@ -7145,7 +7177,7 @@ export class Store {
         .get(id);
       if (row === null) continue;
       if (row.project_key !== projectKey) return false;
-      this.db.transaction(() => {
+      writeTransaction(this.db, () => {
         // A run's detail rows go with it.
         if (table === "events") this.deleteRunDetail(id);
         this.db.query(`DELETE FROM ${table} WHERE id = ?`).run(id);
@@ -7158,7 +7190,7 @@ export class Store {
 
   clearEvents(projectKey: string): number {
     let changes = 0;
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       // Every cleared run's detail rows go with it.
       this.deleteProjectRunDetail(projectKey);
       for (const table of ["events", "milestones", "gates"]) {
@@ -7341,7 +7373,7 @@ export class Store {
     // A run's raw output is stored as a detail row, never inside `payload`.
     const payload = Store.payloadColumn({ ...event, raw: undefined });
     // The event row and its detail rows land together or not at all.
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       this.db
         .query(
           `INSERT INTO events (id, project_key, agent_id, kind, tier, stack, codec,
@@ -7747,7 +7779,7 @@ export class Store {
       .all(projectKey, ...DISPOSABLE_KIND_PARAMS, overflow);
     // Fold + delete atomically so a crash can never leave an expired event
     // both counted in rollups and still present for a later re-fold.
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       for (const row of expired) {
         // CR-CRU-013 §S1 — an evicted test/compile row still folds into its
         // day rollup before it goes; `lifecycle` contributes nothing.
@@ -7990,7 +8022,7 @@ export class Store {
     },
     author?: string,
   ): { plan: Plan; report: QueueSeqReport & { changed: boolean } } | PlanOpError {
-    const compose = this.db.transaction(() => {
+    const compose = writeTransaction(this.db, () => {
       const report = this.upsertQueueEntry(projectKey, entry, author);
       const filed = this.filePlan(projectKey, plan);
       if ("error" in filed) throw new PlanRegistrationRefused(filed);
@@ -8492,7 +8524,7 @@ export class Store {
     const edits = lateSpecEdits ?? null;
     // The boundary is derived ONCE, here, and stored: a later run, gate or
     // milestone, or retention evicting one, never moves a closed plan's record.
-    const close = this.db.transaction((): BoundaryColumns => {
+    const close = writeTransaction(this.db, (): BoundaryColumns => {
       const boundary =
         mergeCommit === null
           ? { boundary_branch: null, boundary_first_commit: null, boundary_last_commit: null }
@@ -8910,7 +8942,7 @@ export class Store {
       }
       tracks.set(entry.cr, normalized);
     }
-    const replace = this.db.transaction(() => {
+    const replace = writeTransaction(this.db, () => {
       const held = new Map<string, QueueEntryRow>();
       for (const row of this.db
         .query<QueueEntryRow, [string]>(`SELECT * FROM queue_entries WHERE project_key = ?`)
@@ -9371,7 +9403,7 @@ export class Store {
         )
       : held!.seq;
     const now = Date.now();
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       if (held === null) {
         this.db
           .query(
@@ -9519,7 +9551,7 @@ export class Store {
       return input.track === undefined || index >= input.crs.length || row.track === input.track;
     });
     if (converged) return { changed: false, omitted };
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       const reposition = this.db.query(
         `UPDATE queue_entries SET seq = ? WHERE project_key = ? AND cr = ?`,
       );
@@ -9583,7 +9615,7 @@ export class Store {
     };
     const previous =
       held.lifecycle_json === null ? null : (JSON.parse(held.lifecycle_json) as QueueLifecycle);
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       this.db
         .query(`UPDATE queue_entries SET lifecycle_json = ? WHERE project_key = ? AND cr = ?`)
         .run(JSON.stringify(stamped), projectKey, cr);
