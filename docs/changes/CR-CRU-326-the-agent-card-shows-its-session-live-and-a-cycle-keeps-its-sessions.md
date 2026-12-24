@@ -15,8 +15,8 @@ The user sees an agent's work only when its final report arrives. Storyboard F27
 
 - **The agent card (F27)** shows its agent's newest session. An agent without one keeps today's card.
   - Compact by default, in three lines: who; then state, role, cycle, model and time so far; then spend against
-    the session's cap. In the narrowest pane it is still three lines, all inside the card: a long name is cut short, and the model
-    always keeps room to be read.
+    the session's cap. In the narrowest pane it is still three lines, all inside the card: a long agent id is cut at its start, so
+    its cycle and role still show, and the model always keeps room to be read.
   - ▾ expands it in place to the session: harness, provider, model, effort, plan, recent actions (the reported events
     only: start, state changes, runs, spend, end), and spend with the start-of-session context apart.
   - It updates live over the SSE feed. What nobody reported reads unknown.
