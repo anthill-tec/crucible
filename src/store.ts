@@ -4017,6 +4017,11 @@ export class Store {
   private seq = 0;
   private readonly listeners = new Set<ChangeListener>();
   /**
+   * The changes a page has yet to hear of, while `atomically` holds a
+   * request's writes in one transaction; null outside one.
+   */
+  private heldChanges: Array<[ChangeKind, string | undefined]> | null = null;
+  /**
    * CR-CRU-023 §S3 (a) — per-Store boot anchor: the live attention epoch of
    * an active cycle starts at max(activatedAt, bootedAt), so time the
    * service spent DOWN is never counted as attention.
@@ -10034,7 +10039,52 @@ export class Store {
     return this.listeners.size;
   }
 
+  /**
+   * One request's writes as one: `fn` runs in a single write transaction, so
+   * they are all stored or none is, and what a page hears of them goes out
+   * after the commit, in the order it was made, and never when they roll
+   * back. The write lock is taken at the start (`writeTransaction`), so a
+   * wait for another process that runs out finds nothing stored, whatever the
+   * request goes on to write; and since `fn` is synchronous, the lock is
+   * never held across an `await`. A throw from `fn` rolls everything back,
+   * the attention anchors a cycle read may have moved included, and is
+   * rethrown. Inside another `atomically`, it is a part of that one.
+   */
+  atomically<T>(fn: () => T): T {
+    const outer = this.heldChanges;
+    const held: Array<[ChangeKind, string | undefined]> = [];
+    const anchors = new Map(this.epochCheckpointAt);
+    this.heldChanges = held;
+    let answer: T;
+    try {
+      answer = writeTransaction(this.db, () => {
+        const result = fn();
+        if (typeof (result as { then?: unknown } | null)?.then === "function") {
+          throw new Error("atomically: its work must be synchronous; a promise would outlive the transaction");
+        }
+        return result;
+      })();
+    } catch (error) {
+      this.heldChanges = outer;
+      this.epochCheckpointAt.clear();
+      for (const [key, at] of anchors) this.epochCheckpointAt.set(key, at);
+      throw error;
+    }
+    this.heldChanges = outer;
+    if (outer !== null) outer.push(...held);
+    else for (const [kind, projectKey] of held) this.announce(kind, projectKey);
+    return answer;
+  }
+
   private emit(kind: ChangeKind, projectKey?: string): void {
+    if (this.heldChanges !== null) {
+      this.heldChanges.push([kind, projectKey]);
+      return;
+    }
+    this.announce(kind, projectKey);
+  }
+
+  private announce(kind: ChangeKind, projectKey?: string): void {
     for (const listener of this.listeners) {
       listener(kind, projectKey);
     }
