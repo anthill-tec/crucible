@@ -2903,14 +2903,13 @@ button.app-run-coverage:hover { color: var(--ink); }
   min-width: 0;
 }
 .app-cr-sessions { margin-left: 0; }
-.app-session-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 6px;
-  min-width: 0;
+.app-session-entry {
+  display: block;
+  font-size: 11px;
   color: var(--ink-dim);
+  overflow-wrap: anywhere;
 }
-.app-session-row > span { min-width: 0; overflow-wrap: anywhere; }
+.app-session-entry > .app-session-sep { margin: 0 5px; }
 .app-cycle-spend-kind { font-weight: 600; }
 
 /* History told by release (F22): a release row is one line until opened;

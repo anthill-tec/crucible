@@ -7839,7 +7839,7 @@
       const end = s.status === "ended" ? (s.endedAt ?? s.lastSeen) : s.lastSeen;
       const verdict = typeof s.verdict === "string" && s.verdict !== "" ? s.verdict : null;
       return div(
-        { "data-testid": "session-line", "data-session-id": s.id, class: "app-session-row" },
+        { "data-testid": "session-line", "data-session-id": s.id, class: "app-session-entry" },
         span({ "data-testid": "session-line-role" }, s.role ?? UNKNOWN),
         sep(),
         span({ "data-testid": "session-line-model" }, s.model ?? UNKNOWN),
