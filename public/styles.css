@@ -2905,6 +2905,7 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-cr-sessions { margin-left: 0; }
 .app-session-entry {
   display: block;
+  font-family: var(--mono);
   font-size: 11px;
   color: var(--ink-dim);
   overflow-wrap: anywhere;
