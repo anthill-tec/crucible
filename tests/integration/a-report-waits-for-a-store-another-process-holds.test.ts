@@ -18,7 +18,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BoardHandle } from "../../src/server.ts";
-import { bootInProcess as bootOnFile } from "../helpers/run-stream-harness.ts";
+import { bootInProcess as bootOnFile, send } from "../helpers/run-stream-harness.ts";
 import { addProject, listSessions, startSession } from "../helpers/agent-sessions.ts";
 import {
   mappedProject,
@@ -145,6 +145,67 @@ describe("a report posted while another process holds the store for a moment", (
     const page = await readMessages(h, crucible);
     expect(page.totalCount).toBe(1);
     expect(page.messages.map((message) => [message.store, message.id])).toEqual([[record.store as string, record.id as number]]);
+  }, 60_000);
+});
+
+/** POST `body` to `route` on the board, answering the response itself, its headers included. */
+function post(h: BoardHandle, route: string, body: unknown): Promise<Response> {
+  return send(h, route, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+}
+
+/**
+ * The answer to a write whose wait for the store ran out: 503, the status that
+ * says to try again, with `Retry-After` in whole seconds, and a body that says
+ * the board was busy and to send it again.
+ */
+async function expectBusyAnswer(res: Response): Promise<void> {
+  const text = await res.text();
+  expect(res.status, `the answer: ${res.status} ${JSON.stringify(text)}`).toBe(503);
+  const body = JSON.parse(text) as Record<string, unknown>;
+  expect(body.ok).toBe(false);
+  expect(typeof body.error, text).toBe("string");
+  expect(body.error as string).toMatch(/busy/i);
+  expect(body.error as string).toMatch(/again/i);
+  expect(res.headers.get("retry-after"), "Retry-After").toMatch(/^[1-9]\d*$/);
+}
+
+describe("a write whose wait for a held store runs out says the board was busy and to send it again", () => {
+  test("a session's start is answered 503 busy, send it again, with Retry-After; stores nothing; and sent again once the lock goes, is stored once", async () => {
+    const { h, dbPath, dir } = boardOnFile();
+    const key = addProject(h, "busy-session-subject");
+
+    const holder = await holdLock(dir, dbPath, 2_000);
+    const res = await post(h, "/api/v2/sessions/start", { projectKey: key, agentId: "busy-red", role: "RED" });
+    await expectBusyAnswer(res);
+    await releasedAt(holder);
+
+    expect(await listSessions(h, key)).toEqual([]);
+    const again = await startSession(h, { projectKey: key, agentId: "busy-red", role: "RED" });
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    expect((await listSessions(h, key)).map((entry) => entry.agentId)).toEqual(["busy-red"]);
+  }, 60_000);
+
+  test("an agent's registration is answered 503 busy, send it again, with Retry-After", async () => {
+    const { h, dbPath, dir } = boardOnFile();
+    const key = addProject(h, "busy-register-subject");
+
+    const holder = await holdLock(dir, dbPath, 2_000);
+    const res = await post(h, "/api/v2/agents/register", { projectKey: key, agentId: "busy-orch", role: "ORCHESTRATOR" });
+    await expectBusyAnswer(res);
+    await releasedAt(holder);
+  }, 60_000);
+
+  test("a Sandesh message is answered 503 busy, send it again, with Retry-After, and is not filed", async () => {
+    const { h, dbPath, dir } = boardOnFile();
+    const crucible = mappedProject(h, "crucible", sandeshMetadata("Crucible", "Mainline - Crucible", "crucible-mainline"));
+    const record = sandeshRecord({ sentAt: sentAtOf(Date.now()) });
+
+    const holder = await holdLock(dir, dbPath, 2_000);
+    const res = await post(h, "/api/v2/messages", record);
+    await expectBusyAnswer(res);
+    await releasedAt(holder);
+
+    expect((await readMessages(h, crucible)).totalCount).toBe(0);
   }, 60_000);
 });
 

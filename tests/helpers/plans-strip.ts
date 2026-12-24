@@ -58,6 +58,8 @@ export interface BoardScript {
   quota: () => QuotaAnswer;
   /** Install a scriptable stream, so the test can send the frame a report is announced by. */
   stream?: boolean;
+  /** Run once the window is registered and before app.js evaluates, after the stream is installed. */
+  beforeBoot?: () => void;
 }
 
 /** The mounted page's live stream, when the mount installed one. */
@@ -117,6 +119,7 @@ export async function mountBoard(script: BoardScript): Promise<void> {
           },
         );
       }
+      script.beforeBoot?.();
     },
     fetch: (url) => {
       const pathOnly = url.replace(/^https?:\/\/[^/]+/, "").split("?")[0]!;
@@ -149,6 +152,13 @@ export async function mountBoard(script: BoardScript): Promise<void> {
 export async function announceQuotaReport(): Promise<void> {
   if (liveStream === null) throw new Error("announceQuotaReport: the mount installed no stream (pass stream: true)");
   liveStream.dispatchRaw(JSON.stringify({ type: "quota" }));
+  await settleReads();
+}
+
+/** The mounted page's stream opens, as a board's stream does once it answers. */
+export async function openStream(): Promise<void> {
+  if (liveStream === null) throw new Error("openStream: the mount installed no stream (pass stream: true)");
+  liveStream.open();
   await settleReads();
 }
 

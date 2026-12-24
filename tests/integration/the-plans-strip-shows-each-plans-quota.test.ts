@@ -5,7 +5,7 @@
 // happy-dom through tests/helpers/plans-strip.ts, which describes what the page
 // draws and answers the board-wide quota read the way the board does. Layout,
 // width and scrolling are the e2e feature's (plans-strip-scrolls-in-its-own-row).
-import { describe, test, expect } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { settleReads, waitUntil } from "../helpers/ui-mount";
 import {
   ALPHA,
@@ -21,6 +21,7 @@ import {
   clockIn,
   mountBoard,
   openShares,
+  openStream,
   pressEnter,
   pressEscape,
   quotaReadCount,
@@ -250,6 +251,128 @@ describe("the Plans strip — a chip's windows and times", () => {
 
     const week = windowIn(chipOf("max"), "week");
     expect(showsAPercent(week)).toBe(false);
+    expect(shownPercent(windowIn(chipOf("max"), "5h"))).toBe(40);
+  });
+});
+
+// A page left open on a quiet board: its stream is open and sends nothing, so
+// no quota read comes. The wall clock is set with `setSystemTime`, never slept
+// for. Every timer the page asks for above 0 ms is recorded and never armed;
+// moving the clock runs each one a page left open that long would have run:
+// a timeout once it is due, an interval once its period has passed. Which
+// timer the page keeps its times right with is the page's own business.
+interface PageTimer {
+  fn: (...args: unknown[]) => unknown;
+  ms: number;
+  args: unknown[];
+  repeats: boolean;
+  /** When it was armed, or last ran (an interval). */
+  from: number;
+  done: boolean;
+}
+
+const pageTimers = new Map<number, PageTimer>();
+const timerSpies: Array<{ mockRestore(): void }> = [];
+const FIRST_HANDLE = 1_000_000_000;
+let nextHandle = FIRST_HANDLE;
+
+/** Record every timer above 0 ms the page asks for; a 0 ms one (a render step) is armed as asked. */
+function recordPageTimers(): void {
+  pageTimers.clear();
+  const realTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const realClearInterval = globalThis.clearInterval;
+  const record = (repeats: boolean) =>
+    ((fn: PageTimer["fn"], ms?: number, ...args: unknown[]) => {
+      if (!repeats && (typeof ms !== "number" || ms <= 0)) return realTimeout(fn as () => void, ms, ...args);
+      nextHandle += 1;
+      pageTimers.set(nextHandle, { fn, ms: ms ?? 0, args, repeats, from: Date.now(), done: false });
+      return nextHandle;
+    }) as unknown;
+  const clear = (real: (handle: unknown) => void) =>
+    ((handle: unknown) => {
+      const timer = typeof handle === "number" ? pageTimers.get(handle) : undefined;
+      if (timer !== undefined) timer.done = true;
+      else real(handle);
+    }) as unknown;
+  timerSpies.push(
+    spyOn(globalThis, "setTimeout").mockImplementation(record(false) as typeof setTimeout),
+    spyOn(globalThis, "setInterval").mockImplementation(record(true) as typeof setInterval),
+    spyOn(globalThis, "clearTimeout").mockImplementation(clear(realClearTimeout as (h: unknown) => void) as typeof clearTimeout),
+    spyOn(globalThis, "clearInterval").mockImplementation(clear(realClearInterval as (h: unknown) => void) as typeof clearInterval),
+  );
+}
+
+/** Move the wall clock to `at`, and run what the page's own timers would have run by then. */
+async function leaveOpenUntil(at: number): Promise<void> {
+  setSystemTime(at);
+  for (let pass = 0; pass < 5; pass += 1) {
+    const due = [...pageTimers.values()].filter((t) => !t.done && t.from + t.ms <= at);
+    if (due.length === 0) break;
+    for (const timer of due) {
+      if (timer.repeats) timer.from = at;
+      else timer.done = true;
+      await timer.fn(...timer.args);
+    }
+    await settleReads();
+  }
+}
+
+/** 2026-12-23 23:59:30 in Pacific/Chatham (UTC+13:45): 10:14:30 UTC. */
+const BEFORE_MIDNIGHT = Date.UTC(2026, 11, 23, 10, 14, 30);
+
+describe("the Plans strip — its times stay right on a page left open", () => {
+  afterEach(() => {
+    for (const spy of timerSpies.splice(0)) spy.mockRestore();
+    pageTimers.clear();
+    setSystemTime();
+  });
+
+  /** anthropic max, reported at 23:40 in the board's zone, its 5h window resetting 3h 00m 30s after BEFORE_MIDNIGHT. */
+  function lateEveningPlan(): PlanWire {
+    return maxPlan(BEFORE_MIDNIGHT, {
+      reportedAt: BEFORE_MIDNIGHT - 19 * MINUTE - 30_000,
+      windows: [
+        { ...maxPlan(BEFORE_MIDNIGHT).windows[0]! },
+        { ...maxPlan(BEFORE_MIDNIGHT).windows[1]!, resetsAt: BEFORE_MIDNIGHT + 3 * HOUR + 30_000 },
+      ],
+    });
+  }
+
+  async function mountLateEvening(): Promise<PlanWire> {
+    setSystemTime(BEFORE_MIDNIGHT);
+    const plan = lateEveningPlan();
+    await mountBoard({ quota: () => plansAnswer([plan]), stream: true, beforeBoot: recordPageTimers });
+    await openStream();
+    const readsAtMount = quotaReadCount();
+    expect(readsAtMount).toBe(1);
+    // Where the page starts: the board's day, and no date beside the clock.
+    expect(clockIn(BEFORE_MIDNIGHT, BOARD_ZONE)).toBe("23:59");
+    expect(textOf(chipOf("max").querySelector('[data-testid="plan-reported"]'))).toBe("· as of 23:40");
+    expect(textOf(windowIn(chipOf("max"), "5h"))).toContain("resets in 3h");
+    return plan;
+  }
+
+  test("past the board's midnight, the time last reported carries the day it was reported: as of 2026-12-23 23:40", async () => {
+    await mountLateEvening();
+
+    // 00:00:31 on 2026-12-24 in the board's zone; no report comes.
+    await leaveOpenUntil(BEFORE_MIDNIGHT + MINUTE + 1000);
+
+    expect(quotaReadCount()).toBe(1);
+    const reported = textOf(chipOf("max").querySelector('[data-testid="plan-reported"]'));
+    expect(reported).toBe("· as of 2026-12-23 23:40");
+  });
+
+  test("a window's reset counts down a minute later: resets in 3h at mount, resets in 2h once 2h 59m are left", async () => {
+    await mountLateEvening();
+
+    await leaveOpenUntil(BEFORE_MIDNIGHT + MINUTE + 1000);
+
+    expect(quotaReadCount()).toBe(1);
+    const fiveHour = textOf(windowIn(chipOf("max"), "5h"));
+    expect(fiveHour).toContain("resets in 2h");
+    expect(fiveHour).not.toContain("resets in 3h");
     expect(shownPercent(windowIn(chipOf("max"), "5h"))).toBe(40);
   });
 });

@@ -21,8 +21,12 @@
 // A sum is never shown as the whole when a session in it is unpriced: `usd`
 // is the priced part and `unpriced` counts the rest. Unknown is absent, never
 // 0: no session, or none priced, carries no `usd`; no session with a dollar
-// cap carries no `capUsd`. `over` is true when the spend exceeds the caps (a
-// CR) or the budget (a wave); it never refuses, stops or hides anything.
+// cap carries no `capUsd`. A CR's spend carries `cappedUsd` beside `usd`: the
+// cost of its priced sessions that have a dollar cap, absent when none is.
+// `over` is true when a wave's spend exceeds its budget, or when a CR's capped
+// sessions cost more than their caps (`cappedUsd` > `capUsd`): a session
+// without a cap counts in `usd`, never in whether the CR is over. `over` never
+// refuses, stops or hides anything.
 import { expect } from "bun:test";
 import type { BoardHandle } from "../../src/server.ts";
 import { getJson, postJson } from "./run-stream-harness.ts";
@@ -49,13 +53,15 @@ export interface SpendWire {
   usd?: number;
   /** A CR's: the sum of its sessions' dollar caps; absent when none has one. */
   capUsd?: number;
+  /** A CR's: the sum of the derived costs of its priced sessions that have a dollar cap; absent when none is. */
+  cappedUsd?: number;
   /** How many sessions the sum is over. */
   sessions?: number;
   /** How many of them it could not price. */
   unpriced?: number;
   /** How many of them it found without a dollar cap. */
   uncapped?: number;
-  /** True when the spend exceeds the caps (a CR) or the budget (a wave). */
+  /** True when a CR's capped sessions cost more than their caps, or a wave's spend exceeds its budget. */
   over?: boolean;
   [key: string]: unknown;
 }

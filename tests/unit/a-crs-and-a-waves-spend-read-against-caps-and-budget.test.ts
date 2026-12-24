@@ -10,6 +10,10 @@
 //     dollar cap at all is no `capUsd`, never 0.
 //   - Over a cap or a budget reads `over: true`; at it, not. Nothing is ever
 //     refused, stopped or hidden because it is over.
+//   - A CR is over when the sessions that have a dollar cap cost more than
+//     their caps. A session without one counts in the CR's spend (`usd`),
+//     never in whether it is over; the read gives the capped sessions' cost
+//     (`cappedUsd`) beside the whole.
 //   - A CR moved to another wave takes its spend with it; a wave's spend
 //     belongs to that wave of that release.
 //
@@ -34,7 +38,7 @@ import {
   unpricedSession,
   waveOf,
 } from "../helpers/wave-budgets.ts";
-import type { Board } from "../helpers/wave-budgets.ts";
+import type { Board, SpendWire } from "../helpers/wave-budgets.ts";
 
 afterEach(() => {
   restoreServerLimitsFixture();
@@ -145,6 +149,97 @@ describe("a CR's spend reads against the sum of its sessions' caps", () => {
     expect(spend.capUsd).toBeCloseTo(2.5, 9);
     expect(spend.unpriced).toBe(1);
     expect(spend.over).toBe(true);
+  });
+});
+
+/** A CR's capped sessions' cost, which its spend must carry beside the whole. */
+function cappedOf(spend: SpendWire): number {
+  expect(typeof spend.cappedUsd, `the spend carries cappedUsd beside usd: ${JSON.stringify(spend)}`).toBe("number");
+  return spend.cappedUsd as number;
+}
+
+describe("a CR is over only when its capped sessions cost more than their caps", () => {
+  test("$0.50 of a $1.00 cap beside an uncapped $5.00 session reads $5.50 spent and $0.50 of it capped, not over", async () => {
+    const b = await board(["S-A"]);
+    await pricedSession(b, "S-A", 0.5, { cap: { costUsd: 1 } });
+    await pricedSession(b, "S-A", 5);
+
+    const spend = spendOf(await readEntries(b), "S-A");
+    expect(spend.usd).toBeCloseTo(5.5, 9);
+    expect(cappedOf(spend)).toBeCloseTo(0.5, 9);
+    expect(spend.capUsd).toBeCloseTo(1, 9);
+    expect(spend.sessions).toBe(2);
+    expect(spend.unpriced).toBe(0);
+    expect(spend.uncapped).toBe(1);
+    expect(spend.over).toBe(false);
+  });
+
+  test("$1.50 of a $1.00 cap beside an uncapped $0.20 session reads over, its capped cost $1.50 of the $1.70 spent", async () => {
+    const b = await board(["S-A"]);
+    await pricedSession(b, "S-A", 1.5, { cap: { costUsd: 1 } });
+    await pricedSession(b, "S-A", 0.2);
+
+    const spend = spendOf(await readEntries(b), "S-A");
+    expect(spend.usd).toBeCloseTo(1.7, 9);
+    expect(cappedOf(spend)).toBeCloseTo(1.5, 9);
+    expect(spend.capUsd).toBeCloseTo(1, 9);
+    expect(spend.uncapped).toBe(1);
+    expect(spend.over).toBe(true);
+  });
+
+  test("capped sessions spent exactly to their caps are not tipped over by an uncapped one: $1.00 of $1.00 and an uncapped $0.01", async () => {
+    const b = await board(["S-A"]);
+    await pricedSession(b, "S-A", 1, { cap: { costUsd: 1 } });
+    await pricedSession(b, "S-A", 0.01, { cap: { tokens: 500_000 } });
+
+    const spend = spendOf(await readEntries(b), "S-A");
+    expect(spend.usd).toBeCloseTo(1.01, 9);
+    expect(cappedOf(spend)).toBeCloseTo(1, 9);
+    expect(spend.capUsd).toBeCloseTo(1, 9);
+    expect(spend.uncapped).toBe(1);
+    expect(spend.over).toBe(false);
+  });
+
+  test("a capped session that can't be priced adds its cap and no cost: $0.50 capped of $2.00 of caps, an uncapped $3.00 beside, not over", async () => {
+    const b = await board(["S-A"]);
+    await pricedSession(b, "S-A", 0.5, { cap: { costUsd: 1 } });
+    await unpricedSession(b, "S-A", { cap: { costUsd: 1 } });
+    await pricedSession(b, "S-A", 3);
+
+    const spend = spendOf(await readEntries(b), "S-A");
+    expect(spend.usd).toBeCloseTo(3.5, 9);
+    expect(cappedOf(spend)).toBeCloseTo(0.5, 9);
+    expect(spend.capUsd).toBeCloseTo(2, 9);
+    expect(spend.sessions).toBe(3);
+    expect(spend.unpriced).toBe(1);
+    expect(spend.uncapped).toBe(1);
+    expect(spend.over).toBe(false);
+  });
+
+  test("a CR whose only capped session can't be priced has no capped cost and is not over, whatever its uncapped sessions spent", async () => {
+    const b = await board(["S-A"]);
+    await unpricedSession(b, "S-A", { cap: { costUsd: 1 } });
+    await pricedSession(b, "S-A", 5);
+
+    const spend = spendOf(await readEntries(b), "S-A");
+    expect(spend.usd).toBeCloseTo(5, 9);
+    expect(spend.capUsd).toBeCloseTo(1, 9);
+    expect(spend).not.toHaveProperty("cappedUsd");
+    expect(spend.unpriced).toBe(1);
+    expect(spend.uncapped).toBe(1);
+    expect(spend.over).toBe(false);
+  });
+
+  test("with every session capped, the capped cost is the whole spend: $2.00 of $5.00 of caps", async () => {
+    const b = await board(["S-A"]);
+    await pricedSession(b, "S-A", 1.5, { cap: { costUsd: 2 } });
+    await pricedSession(b, "S-A", 0.5, { cap: { costUsd: 3 } });
+
+    const spend = spendOf(await readEntries(b), "S-A");
+    expect(spend.usd).toBeCloseTo(2, 9);
+    expect(cappedOf(spend)).toBeCloseTo(2, 9);
+    expect(spend.capUsd).toBeCloseTo(5, 9);
+    expect(spend.over).toBe(false);
   });
 });
 
