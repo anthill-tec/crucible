@@ -653,12 +653,18 @@
 
     // Files a sessions answer by attribution, under only what was asked for:
     // a session lists on its cycle, or on its CR when it names no cycle. A
-    // whole read replaces what was held; a CR's own read adds to it.
+    // whole read replaces what was held, apart from what Workflow opened
+    // while it was out and it did not ask for; a CR's own read adds to it.
     function holdWorkflowSessions(projectKey, asked, sessions, whole) {
       const prior = workflowSessions.val;
-      const keep = !whole && prior !== null && prior.projectKey === projectKey;
-      const byCycle = new Map(keep ? prior.byCycle : []);
-      const byCr = new Map(keep ? prior.byCr : []);
+      const same = prior !== null && prior.projectKey === projectKey;
+      const byCycle = new Map(same && !whole ? prior.byCycle : []);
+      const byCr = new Map(same && !whole ? prior.byCr : []);
+      if (same && whole) {
+        const shown = workflowSessionSelection();
+        for (const [id, held] of prior.byCycle) if (shown.cycles.has(id) && !asked.cycles.has(id)) byCycle.set(id, held);
+        for (const [cr, held] of prior.byCr) if (shown.crs.has(cr) && !asked.crs.has(cr)) byCr.set(cr, held);
+      }
       for (const id of asked.cycles) byCycle.set(id, []);
       for (const cr of asked.crs) byCr.set(cr, []);
       for (const s of sessions) {
