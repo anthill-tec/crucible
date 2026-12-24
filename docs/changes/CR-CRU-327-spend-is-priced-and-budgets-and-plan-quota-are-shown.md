@@ -44,7 +44,8 @@ The user chooses each role's model and plan by what the work costs, and nothing 
   - On a narrow screen it scrolls in its own row and never widens the page. Its phone form comes with the bands (F35).
 - **Folded in** (the user, 2026-12-23):
   - a report that arrives while another process holds the store waits briefly for it, and isn't lost. When the wait runs out, the answer
-    says that the board was busy and to send it again;
+    says that the board was busy and to send it again. A request answered so has stored nothing, however many things it writes, and sent
+    again it ends as if it had been sent once;
   - the source passes the typecheck of TypeScript 7 as well as the pinned version.
 
 ## Acceptance criteria
