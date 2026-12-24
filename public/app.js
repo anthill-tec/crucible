@@ -1487,14 +1487,30 @@
         },
         // The agent's newest session, once a read has served one; a session
         // read again unchanged keeps its node, so the focus on its toggle
-        // survives the read.
+        // survives the read. A changed session is drawn anew, and its toggle
+        // takes back the keyboard's focus the old one held, once the new block
+        // is in place and only if nothing else has taken it meanwhile.
         (dom) => {
           const session = shownSession(agent.agentId);
           if (session === null) return "";
           const key = JSON.stringify(session);
           if (dom?.nodeType === 1 && sessionBlockKeys.get(dom) === key) return dom;
+          const focused = document.activeElement;
+          const toggleHadFocus =
+            dom?.nodeType === 1 &&
+            focused !== null &&
+            dom.contains(focused) &&
+            focused.matches('[data-testid="session-toggle"]');
           const block = SessionBlock(session);
           sessionBlockKeys.set(block, key);
+          if (toggleHadFocus) {
+            // The old block leaves the page once this binding returns.
+            queueMicrotask(() => {
+              const now = document.activeElement;
+              if (now !== null && now !== document.body && now !== focused) return;
+              block.querySelector('[data-testid="session-toggle"]')?.focus({ preventScroll: true });
+            });
+          }
           return block;
         },
       );
