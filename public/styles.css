@@ -3069,6 +3069,7 @@ button.app-run-coverage:hover { color: var(--ink); }
   column-gap: 6px;
   align-items: baseline;
 }
+.app-agent-row.app-agent-has-session > .app-agent-id,
 .app-agent-row.app-agent-has-session > .app-agent-msg {
   white-space: nowrap;
   overflow: hidden;
@@ -3086,10 +3087,16 @@ button.app-run-coverage:hover { color: var(--ink); }
 }
 .app-session-line { display: flex; align-items: baseline; gap: 5px; min-width: 0; white-space: nowrap; }
 .app-session-line > * { flex: 0 0 auto; }
-.app-session-line > .app-session-model { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* In a narrow pane the state, role and cycle give way first; the model keeps
+   room for its first four letters, and ▾ never shrinks. */
+.app-session-line > .app-session-yield { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.app-session-line > .app-session-model { flex: 0 1 auto; min-width: 4ch; overflow: hidden; text-overflow: ellipsis; }
 .app-session-state { color: var(--ink); }
 .app-session-sep, .app-session-faint { color: var(--ink-faint); }
-.app-session-spend-line > .app-session-faint { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.app-session-spend-line > .app-session-faint,
+.app-session-spend-line > .app-session-tokens,
+.app-session-spend-line > .app-session-cost,
+.app-session-spend-line > .app-session-over { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .app-session-over { color: var(--ink); font-weight: 600; }
 .app-session-toggle {
   margin-left: auto;

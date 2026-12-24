@@ -1535,6 +1535,7 @@
       return span(
         {
           "data-testid": "session-spend",
+          class: "app-session-cost",
           "data-cost-source": cost.source,
           title: cost.source === "board" ? "the board's cost" : "the cost the harness reported",
         },
@@ -1554,11 +1555,11 @@
         { "data-testid": "agent-session", "data-session-id": s.id, class: "app-session" },
         div(
           { class: "app-session-line" },
-          span({ "data-testid": "session-state", class: "app-session-state" }, sessionStateText(s)),
+          span({ "data-testid": "session-state", class: "app-session-state app-session-yield" }, sessionStateText(s)),
           sep(),
-          span({ "data-testid": "session-role" }, s.role ?? UNKNOWN),
+          span({ "data-testid": "session-role", class: "app-session-yield" }, s.role ?? UNKNOWN),
           sep(),
-          span({ "data-testid": "session-cycle" }, sessionCycleText(s)),
+          span({ "data-testid": "session-cycle", class: "app-session-yield" }, sessionCycleText(s)),
           sep(),
           span({ "data-testid": "session-model", class: "app-session-model", title: s.model ?? UNKNOWN }, s.model ?? UNKNOWN),
           sep(),
