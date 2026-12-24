@@ -97,7 +97,8 @@
 
     // The Plans strip's reads: every plan the board holds, as last read
     // (GET /api/v2/quota, replaced wholesale), a tick bumped when a window's
-    // reset passes so it turns unknown without a read, and the plan whose
+    // reset passes so it turns unknown without a read, and at the turn of
+    // each minute while the strip is drawn, so its times stay right; and the plan whose
     // shares are open (`provider\u0000plan`, null when none).
     const quotaPlans = van.state([]);
     const quotaClock = van.state(0);
@@ -595,11 +596,28 @@
             .map((w) => w.resetsAt),
         ),
       );
+      scheduleQuotaMinute();
       if (!Number.isFinite(next)) return;
       quotaResetTimer = setTimeout(() => {
         quotaClock.val += 1;
         scheduleQuotaReset();
       }, Math.min(next - now + 50, 2 ** 31 - 1));
+    }
+
+    // One timer, at the turn of the next minute, while the strip is drawn (a
+    // plan is held): it bumps the tick, so a reset's countdown and the day
+    // beside a time last reported stay right on a page left open. No plan, no
+    // strip, and nothing ticks.
+    let quotaMinuteTimer = null;
+    function scheduleQuotaMinute() {
+      if (quotaMinuteTimer !== null) clearTimeout(quotaMinuteTimer);
+      quotaMinuteTimer = null;
+      if (quotaPlans.val.length === 0) return;
+      quotaMinuteTimer = setTimeout(() => {
+        quotaMinuteTimer = null;
+        quotaClock.val += 1;
+        scheduleQuotaMinute();
+      }, 60_000 - (Date.now() % 60_000) + 50);
     }
 
     async function refetchHealth() {
