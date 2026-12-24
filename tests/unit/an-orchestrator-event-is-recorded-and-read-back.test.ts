@@ -388,19 +388,20 @@ describe("orchestrator events are a record", () => {
 });
 
 describe("recording an orchestrator event", () => {
-  test("announces a change on the stream the session routes announce on, for its project only", async () => {
+  test("announces a change on the project's events stream, for its project only", async () => {
     const { h, key } = project();
     const heard: Array<[string, string | undefined]> = [];
     const stop = h.store.onChange((kind, projectKey) => heard.push([kind, projectKey]));
     try {
       await startedSession(h, { projectKey: key, agentId: "alpha-red", role: "RED" });
-      // A start announces its session on the project's `events` stream (and its agent's row on `agents`).
-      expect(heard).toContainEqual(["events", key]);
+      // A start announces its session as a `sessions` change (and its agent's row on `agents`), never on `events`.
+      expect(heard).toContainEqual(["sessions", key]);
+      expect(heard).not.toContainEqual(["events", key]);
       heard.length = 0;
 
       await recordedEvent(h, event(key));
 
-      // The event is announced on that same stream, once, and touches no agent row.
+      // The event is announced on the `events` stream, once, and touches no agent row.
       expect(heard).toEqual([["events", key]]);
     } finally {
       stop();
