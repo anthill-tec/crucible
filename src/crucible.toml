@@ -171,7 +171,7 @@ min = 100
 max = 10000000
 
 [limits.store_lock_wait_ms]
-description = "Milliseconds a write waits for the store while another process holds it, before it is refused. A report that meets a moment's lock is answered as if nothing had happened; a lock held longer is answered 503 with Retry-After, saying that the board was busy and to send it again, and nothing is stored. Raise it when another process holds the store longer; lower it to answer sooner."
+description = "Milliseconds a write waits for the store while another process holds it, before it is refused. A report that meets a moment's lock is answered as if nothing had happened; a lock held longer is answered 503 with Retry-After, saying that the board was busy and to send it again, and nothing is stored. While a write waits, the whole board waits with it: every other request, reads and the live stream included, pauses until the lock goes or the wait runs out. Raise it when another process holds the store longer, knowing the board pauses that long; lower it to answer sooner."
 # No earlier value: a write met a held store and failed at once. Half a second
 # outlasts a moment's lock and still answers well inside a second.
 recommended = 500
