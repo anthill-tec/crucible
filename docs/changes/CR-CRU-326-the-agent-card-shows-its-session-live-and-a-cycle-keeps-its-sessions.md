@@ -1,6 +1,6 @@
 # CR-CRU-326 — the agent card shows its session live, and a cycle keeps its sessions
 
-**Status:** FILED 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19)
+**Status:** COMPLETED 2026-12-25 · filed 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19)
 **Type:** feature
 **Depends on:** CR-CRU-323
 **Release:** 1.1.0, wave 13
