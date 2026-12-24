@@ -46,7 +46,7 @@ afterEach(async () => {
 /** The lock holder: opens the store, takes its write lock, holds it `HOLD_MS`, commits. */
 const HOLDER = `
 import { Database } from "bun:sqlite";
-const db = new Database(process.env.HOLD_DB, { create: false });
+const db = new Database(process.env.HOLD_DB, { create: false, readwrite: true });
 db.exec("PRAGMA busy_timeout = 5000");
 db.exec("BEGIN IMMEDIATE");
 console.log("locked " + Date.now());
