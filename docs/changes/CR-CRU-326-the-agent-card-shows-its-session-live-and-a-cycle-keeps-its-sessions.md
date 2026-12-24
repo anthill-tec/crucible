@@ -13,23 +13,30 @@ The user sees an agent's work only when its final report arrives. Storyboard F27
 
 ## Scope
 
-- **The agent card (F27).**
+- **The agent card (F27)** shows its agent's newest session. An agent without one keeps today's card.
   - Compact by default, in three lines: who; then state, role, cycle, model and time so far; then spend against
-    the role's cap.
-  - ▾ expands it in place to the session: harness, provider, model, effort, recent actions (the reported events
-    only), and spend with the start-of-session context apart.
-  - It updates live over the SSE feed. Unknown spend reads unknown.
-- **A crashed agent (F29)** leaves its session as abandoned, with its last spend.
-- **Workflow (F30).** A cycle lists its sessions with build, check or rework spend by the cycle's kind, and a CR
-  shows its pre-plan sessions.
+    the session's cap.
+  - ▾ expands it in place to the session: harness, provider, model, effort, plan, recent actions (the reported events
+    only: start, state changes, runs, spend, end), and spend with the start-of-session context apart.
+  - It updates live over the SSE feed. What nobody reported reads unknown.
+  - Spend is its cost and its tokens; a cost on a plan is marked notional. Over its cap it says so, and nothing turns red.
+- **A crashed agent (F29)** leaves its session as abandoned, with its last spend and when that was reported.
+- **Workflow (F30),** in Now and in History.
+  - A cycle lists its sessions: role, model, how each ended, its verdict and its time; and their spend as build, check or rework by the
+    cycle's kind: red-green is build, verify is check, fix is rework.
+  - A CR lists the sessions that name it and no cycle, such as a gap analysis, apart from its cycles.
+  - A sum says how many of its sessions it couldn't price.
+- **Reads.** A page reads only the sessions it shows, however many the project holds. A session's report is announced as a change of its own kind,
+  and a page re-reads nothing else for it.
 
 ## Acceptance criteria
 
 - **AC1:** a live session's card updates as its reports arrive, without a reload;
 - **AC2:** the card expands and collapses in place, in the Project pane at its narrowest width;
 - **AC3:** an abandoned session stays visible under its cycle after its agent is pruned from the rail;
-- **AC4:** a CR's pre-plan work shows on the CR, not on a cycle.
+- **AC4:** a CR's work outside any cycle shows on the CR, not on a cycle;
+- **AC5:** a cycle's spend reads as build, check or rework by its kind, and says when part of it is unknown.
 
 ## Non-goals
 
-- vendor tool calls; the phone and tablet bands (deferred past 1.1.0).
+- vendor tool calls; an agent's share of a plan's quota; a gate's own spend; the phone and tablet bands (deferred past 1.1.0).
