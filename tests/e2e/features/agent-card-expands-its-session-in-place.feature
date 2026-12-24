@@ -49,6 +49,26 @@ Feature: An agent's card expands its session in place in the Project pane
       | Session Card Narrowest Notional | CR-ACME-412-2208-GREEN-builder   | gpt-6-sol | notional  |
       | Session Card Narrowest Over Cap | CR-ACME-412-2209-FIX-reworker    | opus      | over cap  |
 
+  # The model gives way last on its line: while the state, role or cycle
+  # beside it still has room to give, the model is drawn whole; a model too
+  # long for the line even once they have given all of it is cut, and nothing
+  # leaves the card. What is measured is what the card draws.
+  Scenario Outline: at the desktop band's narrowest a model <fit> gives way last on its line, after its state, role and cycle
+    Given a project named "<project>" is registered
+    And an online agent "<agent>" with message "orchestrating the wave" is registered on that project
+    And agent "<agent>" has started a live session on model "<model>" with a long state, role and cycle
+    And the viewport is 1025x800
+    When I open the workspace for that project
+    Then the card of agent "<agent>" shows that session, collapsed
+    And that card's model "<model>" can be read
+    And that card's model is drawn "<drawn>" on its line
+    And that card is three lines, everything on it drawn inside the card, its session toggle included
+
+    Examples:
+      | fit                                | project                      | agent            | model                                                  | drawn |
+      | that fits once the others give way | Session Card Model Last Fits | model-fits-agent | gpt-6-sol                                              | whole |
+      | too long for the line even then    | Session Card Model Last Cut  | model-cut-agent  | gpt-6-sol-ultralongcontextexperimentalpreview-20271219 | cut   |
+
   # A long agent id is cut at its start, so its cycle and role still show:
   # two agents of one change, whose ids differ only in their cycle and role,
   # read apart. What a card draws of an id is measured character by

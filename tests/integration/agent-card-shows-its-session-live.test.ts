@@ -888,3 +888,144 @@ describe("the card expands and collapses in place", () => {
     expect(context).toContain("179k");
   });
 });
+
+// ── the keyboard's focus on a card's ▾ ─────────────────────────────────────
+
+/** What holds the keyboard's focus: a part by its `data-testid`, and the agent whose card holds it. */
+function whoHasFocus(): string {
+  const el = document.activeElement;
+  if (el === null || el === document.body) return "nothing (the page's body)";
+  const part = el.getAttribute("data-testid") ?? el.tagName.toLowerCase();
+  const row = el.closest('[data-testid="agent-row"]');
+  if (row === null) return part;
+  // The card's agent id, less the ⌁ mark the card draws before it.
+  const agentId = squash(row.querySelector(".app-agent-id")).replace(/^⌁\s*/, "");
+  return `${part} of ${agentId}`;
+}
+
+/**
+ * A key pressed on whatever holds the keyboard's focus, worked as a browser
+ * works a focused button: Enter on its keydown, Space on its keyup, each unless
+ * the page prevented it. happy-dom dispatches the key events but works no
+ * button from the keyboard itself, so that half of the browser is done here.
+ */
+function pressOnFocus(key: "Enter" | " "): void {
+  const target = (document.activeElement ?? document.body) as HTMLElement;
+  const down = target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  const up = target.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true, cancelable: true }));
+  const works = key === "Enter" ? down : down && up;
+  if (works && target.tagName === "BUTTON") target.click();
+}
+
+/** The first workspace tab that can be pressed: a control elsewhere on the page. */
+function aWorkspaceTab(): HTMLElement {
+  const tab = document.querySelector<HTMLElement>('[data-testid="workspace-tab"]:not([disabled])');
+  expect(tab, "the workspace draws a tab that can be pressed").not.toBeNull();
+  return tab!;
+}
+
+describe("a card's ▾ that has the keyboard's focus keeps it when a report changes that session", () => {
+  test("a closed card's ▾ keeps the focus through a report, and Enter opens the card at once", async () => {
+    setSystemTime(T0);
+    const board = boardOf([agent("focused-closed")], [liveGreen("focused-closed")]);
+    await mount(board);
+    toggleOf(cardOf("focused-closed")).focus();
+    expect(whoHasFocus()).toBe("session-toggle of focused-closed");
+
+    board.sessions = [liveGreen("focused-closed", { latestState: { state: "blocked", at: T0 - 1_000 } })];
+    await frame("sessions");
+
+    const card = cardOf("focused-closed");
+    expect(compact(card, "state"), "the report changed the session").toBe("blocked");
+    expect(whoHasFocus(), "the ▾ keeps the keyboard's focus through the report").toBe(
+      "session-toggle of focused-closed",
+    );
+    expect(toggleOf(card).getAttribute("aria-expanded")).toBe("false");
+
+    await actThenSettle(() => pressOnFocus("Enter"));
+
+    const after = cardOf("focused-closed");
+    expect(toggleOf(after).getAttribute("aria-expanded"), "Enter opened the card").toBe("true");
+    expect(detailOf(after), "the card is expanded").not.toBeNull();
+    expect(squash(detailOf(after))).toContain("blocked");
+  });
+
+  test("an open card's ▾ keeps the focus through a report, and Space closes the card at once", async () => {
+    setSystemTime(T0);
+    const board = boardOf([agent("focused-open")], [liveGreen("focused-open")]);
+    await mount(board);
+    await expand(cardOf("focused-open"));
+    toggleOf(cardOf("focused-open")).focus();
+    expect(whoHasFocus()).toBe("session-toggle of focused-open");
+
+    const spend = { tokens: { input: 200_000, output: 46_900 }, contextTokens: 3_100, costUsd: 2.1 };
+    board.sessions = [
+      liveGreen("focused-open", {
+        spend,
+        telemetry: [{ kind: "spend", spend, at: T0 - 1_000 }, ...(liveGreen("focused-open").telemetry ?? [])],
+      }),
+    ];
+    await frame("sessions");
+
+    const card = cardOf("focused-open");
+    expect(squash(detailOf(card)), "the report changed the open session").toContain("$2.10");
+    expect(toggleOf(card).getAttribute("aria-expanded")).toBe("true");
+    expect(whoHasFocus(), "the ▾ keeps the keyboard's focus through the report").toBe(
+      "session-toggle of focused-open",
+    );
+
+    await actThenSettle(() => pressOnFocus(" "));
+
+    const after = cardOf("focused-open");
+    expect(toggleOf(after).getAttribute("aria-expanded"), "Space closed the card").toBe("false");
+    expect(detailOf(after), "the card is collapsed").toBeNull();
+  });
+
+  test("when two cards' sessions change, the focus stays on the ▾ that had it and goes to no other card", async () => {
+    setSystemTime(T0);
+    const board = boardOf(
+      [agent("first-changed"), agent("second-changed")],
+      [liveGreen("first-changed"), liveGreen("second-changed")],
+    );
+    await mount(board);
+    toggleOf(cardOf("second-changed")).focus();
+    expect(whoHasFocus()).toBe("session-toggle of second-changed");
+
+    const blocked = { latestState: { state: "blocked", at: T0 - 1_000 } };
+    board.sessions = [liveGreen("first-changed", blocked), liveGreen("second-changed", blocked)];
+    await frame("sessions");
+
+    expect(compact(cardOf("first-changed"), "state")).toBe("blocked");
+    expect(compact(cardOf("second-changed"), "state")).toBe("blocked");
+    expect(whoHasFocus(), "the focus stays on the ▾ that had it, and no other card takes it").toBe(
+      "session-toggle of second-changed",
+    );
+  });
+
+  test("a report takes no focus from elsewhere on the page, and gives none to a card that had none", async () => {
+    setSystemTime(T0);
+    const board = boardOf([agent("unfocused")], [liveGreen("unfocused")]);
+    await mount(board);
+    // The ▾ had the focus once, and the keyboard moved on to a tab.
+    toggleOf(cardOf("unfocused")).focus();
+    const tab = aWorkspaceTab();
+    tab.focus();
+    expect(whoHasFocus()).toBe("workspace-tab");
+
+    board.sessions = [liveGreen("unfocused", { latestState: { state: "blocked", at: T0 - 1_000 } })];
+    await frame("sessions");
+
+    expect(compact(cardOf("unfocused"), "state"), "the report changed the session").toBe("blocked");
+    expect(whoHasFocus(), "the tab keeps the focus").toBe("workspace-tab");
+    expect(document.activeElement, "the very tab that had it").toBe(tab);
+
+    // With the focus nowhere, the next report gives it to no card.
+    tab.blur();
+    expect(whoHasFocus()).toBe("nothing (the page's body)");
+    board.sessions = [liveGreen("unfocused", { latestState: { state: "done", at: T0 - 500 } })];
+    await frame("sessions");
+
+    expect(compact(cardOf("unfocused"), "state"), "the second report changed the session").toBe("done");
+    expect(whoHasFocus(), "no card takes a focus it never had").toBe("nothing (the page's body)");
+  });
+});

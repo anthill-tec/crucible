@@ -213,6 +213,41 @@ Step(
   },
 );
 
+/** A role, and a CR whose name reads in the cycle's place, as long as the board allows. */
+const LONG_ROLE = "ORCHESTRATOR";
+const LONG_CYCLE = "ACMEROCKETPOWEREDROLLERSKATES-412";
+
+Step(
+  "agent {string} has started a live session on model {string} with a long state, role and cycle",
+  async ({ request, world }, agentId: string, model: string) => {
+    const projectKey = world.projectKey as string;
+    const start = await request.post("/api/v2/sessions/start", {
+      data: {
+        projectKey,
+        agentId,
+        role: LONG_ROLE,
+        harness: "codex",
+        provider: "openai",
+        model,
+        effort: "high",
+        billing: "pay-per-token",
+        cap: { costUsd: 4 },
+        cr: LONG_CYCLE,
+        spend: { tokens: { input: 150_000, output: 29_000 }, contextTokens: 3_100, costUsd: 1.84 },
+      },
+    });
+    expect(start.status(), await start.text()).toBe(201);
+    const body = (await start.json()) as { session: string };
+    world.sessionId = body.session;
+    world.sessionAgentId = agentId;
+    // The longest state a live session takes.
+    const state = await request.post("/api/v2/sessions/state", {
+      data: { projectKey, agentId, state: "working" },
+    });
+    expect(state.status(), await state.text()).toBe(200);
+  },
+);
+
 interface DrawnPart {
   what: string;
   left: number;
@@ -356,49 +391,128 @@ Step("that card's agent id is cut to its one line, the whole id still to be had"
     .toBe(true);
 });
 
+/** One part of the session's compact line, as drawn. */
+interface DrawnLinePart {
+  name: string;
+  /** How wide it is drawn, after the clipping of the parts that hold it, the card's own included. */
+  shown: number;
+  /** How wide its whole text is, in its own font. */
+  whole: number;
+  /** How wide its first four characters are, in its own font. */
+  firstFour: number;
+  /** How much narrower it could still be drawn: its drawn width past the least it may be. */
+  room: number;
+}
+
+/**
+ * The compact session line's model, and the state, role and cycle that give
+ * way before it, each as drawn on the card.
+ */
+async function sessionLineOf(card: Locator): Promise<{ model: DrawnLinePart; yields: DrawnLinePart[] }> {
+  return card.evaluate((row) => {
+    const compactPart = (name: string): Element => {
+      const found = Array.from(row.querySelectorAll(`[data-testid="session-${name}"]`)).filter(
+        (el) => el.closest('[data-testid="session-detail"]') === null,
+      );
+      if (found.length !== 1) throw new Error(`the card draws ${found.length} compact session-${name} parts, not one`);
+      return found[0]!;
+    };
+    const measure = (name: string) => {
+      const el = compactPart(name);
+      const r = el.getBoundingClientRect();
+      let left = r.left;
+      let right = r.right;
+      for (let a: Element | null = el.parentElement; a !== null; a = a === row ? null : a.parentElement) {
+        if (a === row || getComputedStyle(a).overflowX !== "visible") {
+          const ar = a.getBoundingClientRect();
+          left = Math.max(left, ar.left);
+          right = Math.min(right, ar.right);
+        }
+      }
+      // Text widths in the part's own font, as the page draws it.
+      const style = getComputedStyle(el);
+      const widthOf = (text: string): number => {
+        const probe = document.createElement("span");
+        probe.textContent = text;
+        probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;left:0;top:0";
+        for (const prop of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "fontVariantNumeric"] as const) {
+          probe.style[prop] = style[prop];
+        }
+        document.body.append(probe);
+        const width = probe.getBoundingClientRect().width;
+        probe.remove();
+        return width;
+      };
+      const text = el.textContent ?? "";
+      const shown = Math.max(0, right - left);
+      // The least it may be drawn: its own minimum width, none when it has none.
+      const least = Number.parseFloat(style.minWidth);
+      return {
+        name,
+        shown,
+        whole: widthOf(text),
+        firstFour: widthOf(text.slice(0, 4)),
+        room: Math.max(0, shown - (Number.isFinite(least) ? least : 0)),
+      };
+    };
+    return { model: measure("model"), yields: ["state", "role", "cycle"].map(measure) };
+  });
+}
+
+/** The state, role and cycle that still have room to give, as `name (Npx)`. */
+function withRoom(yields: DrawnLinePart[]): string[] {
+  return yields.filter((y) => y.room > 0.5).map((y) => `${y.name} (${y.room.toFixed(1)}px)`);
+}
+
 Step("that card's model {string} can be read", async ({ page, world }, model: string) => {
-  const el = cardOf(page, world.sessionAgentId as string).locator('[data-testid="session-model"]');
+  const card = cardOf(page, world.sessionAgentId as string);
+  const el = card.locator('[data-testid="session-model"]');
   await expect(el).toHaveCount(1);
   await expect(el).toHaveText(model);
-  // Readable: a short model whole, a long one by at least its first four
-  // characters, measured in the model's own font, after the card's clipping.
-  const drawn = await el.evaluate((m) => {
-    const r = m.getBoundingClientRect();
-    let left = r.left;
-    let right = r.right;
-    const row = m.closest('[data-testid="agent-row"]')!;
-    for (let a: Element | null = m.parentElement; a !== null; a = a === row ? null : a.parentElement) {
-      if (a === row || getComputedStyle(a).overflowX !== "visible") {
-        const ar = a.getBoundingClientRect();
-        left = Math.max(left, ar.left);
-        right = Math.min(right, ar.right);
-      }
-    }
-    // Text widths in the model's own font, as the page draws it.
-    const style = getComputedStyle(m);
-    const widthOf = (text: string): number => {
-      const probe = document.createElement("span");
-      probe.textContent = text;
-      probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;left:0;top:0";
-      for (const prop of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing", "fontVariantNumeric"] as const) {
-        probe.style[prop] = style[prop];
-      }
-      document.body.append(probe);
-      const width = probe.getBoundingClientRect().width;
-      probe.remove();
-      return width;
-    };
-    const text = m.textContent ?? "";
-    return {
-      shown: Math.max(0, right - left),
-      whole: widthOf(text),
-      firstFour: widthOf(text.slice(0, 4)),
-    };
-  });
-  const needed = Math.min(drawn.whole, drawn.firstFour);
+  // Readable: the model gives way last on its line, so it is drawn whole while
+  // its state, role or cycle still has room to give; and even past that a long
+  // one keeps at least its first four characters. Measured in the model's own
+  // font, after the card's clipping.
+  const drawn = await sessionLineOf(card);
+  const m = drawn.model;
+  const roomy = withRoom(drawn.yields);
+  if (roomy.length > 0) {
+    expect
+      .soft(
+        m.shown,
+        `the model is drawn ${m.shown}px wide of its ${m.whole}px while ${roomy.join(", ")} still has room to give`,
+      )
+      .toBeGreaterThanOrEqual(m.whole - 0.5);
+  }
+  const needed = Math.min(m.whole, m.firstFour);
   expect
-    .soft(drawn.shown, `the model is drawn ${drawn.shown}px wide inside the card; reading it needs ${needed}px`)
+    .soft(m.shown, `the model is drawn ${m.shown}px wide inside the card; reading it needs ${needed}px`)
     .toBeGreaterThanOrEqual(needed - 0.5);
+});
+
+Step("that card's model is drawn {string} on its line", async ({ page, world }, how: string) => {
+  expect(["whole", "cut"], `a model is drawn whole or cut, not ${how}`).toContain(how);
+  const drawn = await sessionLineOf(cardOf(page, world.sessionAgentId as string));
+  const m = drawn.model;
+  if (how === "whole") {
+    // The line is too long for the card, so something beside the model gave way.
+    expect
+      .soft(
+        drawn.yields.filter((y) => y.shown < y.whole - 0.5).map((y) => y.name),
+        "the state, role or cycle is cut to make room on the line",
+      )
+      .not.toEqual([]);
+    expect
+      .soft(m.shown, `the model is drawn ${m.shown}px wide of its ${m.whole}px`)
+      .toBeGreaterThanOrEqual(m.whole - 0.5);
+  } else {
+    expect
+      .soft(m.shown, `the model, too long for the line, is cut: drawn ${m.shown}px of its ${m.whole}px`)
+      .toBeLessThan(m.whole - 0.5);
+    expect
+      .soft(withRoom(drawn.yields), "the model is cut only once its state, role and cycle have no room left to give")
+      .toEqual([]);
+  }
 });
 
 Step("that card's spend line reads {string}, inside the card", async ({ page, world }, label: string) => {
