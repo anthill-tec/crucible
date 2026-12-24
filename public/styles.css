@@ -3034,3 +3034,65 @@ button.app-run-coverage:hover { color: var(--ink); }
    so a long message ends in an ellipsis instead of widening the card. */
 .app-diag-preview { contain: inline-size; }
 .app-pane-content { overflow-anchor: none; }
+
+/* An agent's card with a session is three lines while collapsed: who (the
+   name, its message cut to the line, its time), then the session's state,
+   role, cycle, model and time so far, then its spend against its cap and ▾.
+   Expanded, the session opens below them inside the card. Nothing on it turns
+   red: over its cap reads in the card's own ink. */
+.app-agent-row.app-agent-has-session {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto auto;
+  column-gap: 6px;
+  align-items: baseline;
+}
+.app-agent-row.app-agent-has-session > .app-agent-msg {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+.app-session {
+  grid-column: 1 / -1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--ink-dim);
+  font: 10.5px var(--mono);
+}
+.app-session-line { display: flex; align-items: baseline; gap: 5px; min-width: 0; white-space: nowrap; }
+.app-session-line > * { flex: 0 0 auto; }
+.app-session-line > .app-session-model { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.app-session-state { color: var(--ink); }
+.app-session-sep, .app-session-faint { color: var(--ink-faint); }
+.app-session-spend-line > .app-session-faint { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.app-session-over { color: var(--ink); font-weight: 600; }
+.app-session-toggle {
+  margin-left: auto;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-dim);
+  font: 10px var(--mono);
+  line-height: 1.4;
+  cursor: pointer;
+}
+.app-session-toggle:hover, .app-session-toggle:focus-visible { color: var(--ember); border-color: var(--ember-dim); }
+.app-session-toggle:focus-visible { outline: 1px solid var(--ember); outline-offset: 1px; }
+.app-session-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+  cursor: default;
+}
+.app-session-row { display: grid; grid-template-columns: 7ch minmax(0, 1fr); column-gap: 6px; min-width: 0; }
+.app-session-row > * { min-width: 0; overflow-wrap: break-word; }
+.app-session-label { color: var(--ink-faint); }
+.app-session-value { color: var(--ink); }
+.app-session-actions { display: flex; flex-direction: column; gap: 1px; }

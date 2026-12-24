@@ -198,6 +198,34 @@ export declare function quotaResetText(resetsAt: number, now: number): string;
 /** Whole-percent parts, in the order given, adding up to `total` rounded (largest remainder). */
 export declare function roundSharesTo(total: number, values: number[]): number[];
 
+/** The parts of a session its cost and tokens are read from, as the board answers them. */
+export interface SessionSpendLike {
+  spend?: { tokens?: Record<string, number>; contextTokens?: number; costUsd?: number };
+  derivedCost?: { usd: number; notional?: boolean };
+  cap?: { costUsd?: number; tokens?: number };
+}
+
+export interface SessionCost {
+  usd: number;
+  /** Whose figure it is: the board's own derived cost, or the harness's reported one. */
+  source: "board" | "harness";
+  notional: boolean;
+  /** True when `usd` exceeds the session's cap in dollars. */
+  over: boolean;
+}
+
+/** A session's cost, the board's when there is one, else the harness's; `null` when neither was reported. */
+export declare function sessionCost(session: SessionSpendLike | null | undefined): SessionCost | null;
+
+export interface SessionTokens {
+  work: number;
+  context: number;
+  total: number;
+}
+
+/** A session's tokens, the work's and the start-of-session context apart; `null` when none was reported. */
+export declare function sessionTokens(session: SessionSpendLike | null | undefined): SessionTokens | null;
+
 /** CR-CRU-078 §S3 — the kind of gate the strip is resolving a date for. The
  *  caller declares it from the slice it iterated; it is never sniffed. */
 export type ReleaseGateKind = "shipped" | "proposed";

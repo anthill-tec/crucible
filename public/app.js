@@ -122,6 +122,15 @@
     const openRunsReplaced = van.state(0);
     const agentsReplaced = van.state(0);
 
+    // The newest session of each agent the workspace shows, as last read
+    // (`projectKey\u0000agentId` → session, replaced wholesale on every read);
+    // the sessions whose card is expanded, by session id, held here rather
+    // than in the card, which is rebuilt on every replacement of the agents;
+    // and each expanded session's reported events, newest first, by id.
+    const agentSessions = van.state(new Map());
+    const expandedSessions = van.state(new Set());
+    const sessionTelemetry = van.state(new Map());
+
     // CR-CRU-022 §S5 — the analytics reads (DN-crucible-analytics §10). Velocity
     // (the release's pace so far), burndown and forecast all belong to the
     // FOCUSED release; burndown + forecast are held as one pair keyed by that
@@ -425,6 +434,8 @@
       agents: ["projects", "agents", "health"],
       projects: ["projects"],
       events: ["projects", "events"],
+      // A session's report: the shown agents' sessions, and nothing else.
+      sessions: ["sessions"],
     };
     let refreshInFlight = false;
     let refreshStale = null; // null | Set of slice names
@@ -470,6 +481,8 @@
           if (!scopeMoved() && onWorkflow) await refetchHistory();
           if (!scopeMoved()) await refetchRoadmap();
         }
+        // The agents read again may show other agents: their sessions follow.
+        if ((slices.has("sessions") || slices.has("agents")) && !scopeMoved()) await refetchSessions();
       } finally {
         refreshInFlight = false;
       }
@@ -550,6 +563,73 @@
       } catch {
         // Keep the last-known agents visible.
       }
+    }
+
+    // The newest session of each agent a workspace shows, in one read naming
+    // them all; no agent shown, or no workspace, reads nothing. A read that
+    // fails, or answers no sessions, keeps what the cards last showed. An
+    // expanded card's reported events are read again with it.
+    async function refetchSessions() {
+      if (state.route.page !== "workspace") return;
+      const projectKey = state.route.projectKey;
+      const ids = visibleAgents().map((a) => a.agentId);
+      if (typeof projectKey !== "string" || ids.length === 0) return;
+      const query = new URLSearchParams();
+      for (const id of ids) query.append("newestOf", id);
+      let body;
+      try {
+        body = await getJson(`/api/v2/projects/${encodeURIComponent(projectKey)}/sessions?${query}`);
+      } catch {
+        return; // Keep the last-known sessions visible.
+      }
+      if (!Array.isArray(body?.sessions)) return;
+      if (state.route.page !== "workspace" || state.route.projectKey !== projectKey) return;
+      const next = new Map();
+      for (const s of body.sessions) {
+        if (s === null || typeof s !== "object" || !ids.includes(s.agentId)) continue;
+        const key = sessionKey(projectKey, s.agentId);
+        const held = next.get(key);
+        if (held === undefined || s.startedAt > held.startedAt) next.set(key, s);
+      }
+      agentSessions.val = next;
+      markSynced();
+      const shown = new Set([...next.values()].map((s) => s.id));
+      await Promise.all(
+        [...expandedSessions.val].filter((id) => shown.has(id)).map((id) => readSessionTelemetry(projectKey, id)),
+      );
+    }
+
+    const sessionKey = (projectKey, agentId) => `${projectKey}\u0000${agentId}`;
+
+    function shownSession(agentId) {
+      return agentSessions.val.get(sessionKey(state.route.projectKey, agentId)) ?? null;
+    }
+
+    // One session's reported events, newest first. A failed read keeps what
+    // the expanded card last showed.
+    async function readSessionTelemetry(projectKey, sessionId) {
+      let body;
+      try {
+        body = await getJson(
+          `/api/v2/projects/${encodeURIComponent(projectKey)}/sessions/${encodeURIComponent(sessionId)}`,
+        );
+      } catch {
+        return;
+      }
+      const telemetry = body?.session?.telemetry;
+      if (!Array.isArray(telemetry)) return;
+      sessionTelemetry.val = new Map(sessionTelemetry.val).set(sessionId, telemetry);
+    }
+
+    function toggleSession(session) {
+      const next = new Set(expandedSessions.val);
+      if (next.has(session.id)) next.delete(session.id);
+      else {
+        next.add(session.id);
+        const projectKey = state.route.projectKey;
+        if (typeof projectKey === "string") void readSessionTelemetry(projectKey, session.id);
+      }
+      expandedSessions.val = next;
     }
 
     // The quota read is its own single flight, outside the slices: the page
@@ -1229,7 +1309,9 @@
             void openRunsReplaced.val;
             return `app-agent-row app-card app-agent-subrow${glyph.tombstone ? " tombstoned" : ""}${
               state.selectedAgent === agent.agentId ? " on" : ""
-            }${isStreamingAgent(agent) ? " app-agent-streaming" : ""}`;
+            }${isStreamingAgent(agent) ? " app-agent-streaming" : ""}${
+              shownSession(agent.agentId) !== null ? " app-agent-has-session" : ""
+            }`;
           },
           onclick: () => {
             state.selectedAgent =
@@ -1291,6 +1373,206 @@
               ? span({ class: "app-card-meta" }, `seen ${rel(agent.lastSeen)}`)
               : "";
         },
+        // The agent's newest session, once a read has served one; a session
+        // read again unchanged keeps its node, so the focus on its toggle
+        // survives the read.
+        (dom) => {
+          const session = shownSession(agent.agentId);
+          if (session === null) return "";
+          const key = JSON.stringify(session);
+          if (dom?.nodeType === 1 && sessionBlockKeys.get(dom) === key) return dom;
+          const block = SessionBlock(session);
+          sessionBlockKeys.set(block, key);
+          return block;
+        },
+      );
+    };
+
+    // ── An agent's session on its card ─────────────────────────────────────
+    // Compact: its state, role, cycle, model and time so far; then its tokens
+    // and cost against its cap. ▾ expands it in place to the whole session.
+    // What nobody reported reads unknown. Reported text is drawn as text.
+    const sessionBlockKeys = new WeakMap();
+    const UNKNOWN = "unknown";
+    const fmtUsd = (usd) => `$${usd.toFixed(2)}`;
+
+    function fmtTokens(n) {
+      if (n < 1000) return String(Math.round(n));
+      if (n < 10_000) return `${(n / 1000).toFixed(1)}k`;
+      if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
+      return `${(n / 1_000_000).toFixed(1)}M`;
+    }
+
+    function sessionStateText(s) {
+      if (s.status === "abandoned") return "abandoned";
+      if (s.status === "ended") return s.endState ?? "ended";
+      return s.latestState?.state ?? UNKNOWN;
+    }
+
+    function sessionCycleText(s) {
+      const at = s.attribution;
+      if (at?.scope === "cycle") return String(at.cycleId);
+      if (at?.scope === "cr") return String(at.cr);
+      return "project";
+    }
+
+    // Time so far: to now while open, to its end once ended, and to its last
+    // sign of life once abandoned.
+    function sessionElapsed(s) {
+      if (s.status === "open") {
+        return span({ "data-testid": "session-elapsed" }, () => {
+          void runTickNow.val;
+          return fmtDuration(Date.now() - s.startedAt);
+        });
+      }
+      const end = s.status === "ended" ? (s.endedAt ?? s.lastSeen) : s.lastSeen;
+      return span({ "data-testid": "session-elapsed" }, fmtDuration(end - s.startedAt));
+    }
+
+    // The cost, whose figure it is, and whether it is notional.
+    function sessionSpend(cost) {
+      if (cost === null) return span({ "data-testid": "session-spend" }, UNKNOWN);
+      return span(
+        {
+          "data-testid": "session-spend",
+          "data-cost-source": cost.source,
+          title: cost.source === "board" ? "the board's cost" : "the cost the harness reported",
+        },
+        fmtUsd(cost.usd),
+        cost.notional ? span({ class: "app-session-faint" }, " notional") : "",
+        cost.source === "harness" ? span({ class: "app-session-faint" }, " harness's") : "",
+      );
+    }
+
+    const SessionBlock = (s) => {
+      const cost = L.sessionCost(s);
+      const tokens = L.sessionTokens(s);
+      const capUsd = s.cap?.costUsd;
+      const sep = () => span({ class: "app-session-sep" }, "·");
+      const time = van.tags.time;
+      return div(
+        { "data-testid": "agent-session", "data-session-id": s.id, class: "app-session" },
+        div(
+          { class: "app-session-line" },
+          span({ "data-testid": "session-state", class: "app-session-state" }, sessionStateText(s)),
+          sep(),
+          span({ "data-testid": "session-role" }, s.role ?? UNKNOWN),
+          sep(),
+          span({ "data-testid": "session-cycle" }, sessionCycleText(s)),
+          sep(),
+          span({ "data-testid": "session-model", class: "app-session-model", title: s.model ?? UNKNOWN }, s.model ?? UNKNOWN),
+          sep(),
+          sessionElapsed(s),
+        ),
+        div(
+          { class: "app-session-line app-session-spend-line" },
+          tokens !== null ? span({ class: "app-session-tokens" }, `${fmtTokens(tokens.total)} tok`) : "",
+          tokens !== null ? sep() : "",
+          sessionSpend(cost),
+          Number.isFinite(capUsd)
+            ? span(span({ class: "app-session-faint" }, " / "), span({ "data-testid": "session-cap" }, fmtUsd(capUsd)))
+            : "",
+          cost?.over === true
+            ? span({ "data-testid": "session-over-cap", class: "app-session-over" }, "over cap")
+            : "",
+          s.status === "abandoned"
+            ? time(
+                {
+                  "data-testid": "session-last-report",
+                  class: "app-session-faint",
+                  datetime: new Date(s.lastSeen).toISOString(),
+                },
+                () => {
+                  void tickNow.val;
+                  return `last report ${rel(s.lastSeen)}`;
+                },
+              )
+            : "",
+          button(
+            {
+              type: "button",
+              "data-testid": "session-toggle",
+              class: "app-session-toggle",
+              "aria-label": "the whole session",
+              "aria-expanded": () => (expandedSessions.val.has(s.id) ? "true" : "false"),
+              onclick: (e) => {
+                // ▾ opens the session, never selects the agent.
+                e.stopPropagation();
+                toggleSession(s);
+              },
+            },
+            () => (expandedSessions.val.has(s.id) ? "▴" : "▾"),
+          ),
+        ),
+        () => (expandedSessions.val.has(s.id) ? SessionDetail(s, cost, tokens) : ""),
+      );
+    };
+
+    // A recent reported event: start, a state change, a run, a spend report, or end.
+    function sessionActionText(entry) {
+      if (entry.kind === "start") return "started";
+      if (entry.kind === "end") return `ended ${entry.endState ?? ""}`.trim();
+      if (entry.kind === "state") return `state: ${entry.state ?? UNKNOWN}${entry.message ? ` — ${entry.message}` : ""}`;
+      // A spend report is the running total so far, shown once in the spend
+      // row, so the action says only that one arrived.
+      if (entry.kind === "spend") return "spend reported";
+      return String(entry.kind);
+    }
+
+    const SessionDetail = (s, cost, tokens) => {
+      const field = (name, value) =>
+        span({ "data-testid": `session-${name}`, class: "app-session-value" }, value ?? UNKNOWN);
+      const row = (label, ...parts) =>
+        div({ class: "app-session-row" }, span({ class: "app-session-label" }, label), span(...parts));
+      // Spaced, so a line of the expanded session wraps between its parts.
+      const sep = () => [" ", span({ class: "app-session-sep" }, "·"), " "];
+      const capUsd = s.cap?.costUsd;
+      return div(
+        { "data-testid": "session-detail", class: "app-session-detail" },
+        row("session", field("harness", s.harness), sep(), field("provider", s.provider), sep(), field("model", s.model), sep(), field("effort", s.effort)),
+        row("plan", field("plan", s.plan)),
+        row("recent", () => {
+          const reported = sessionTelemetry.val.get(s.id) ?? [];
+          const actions = [
+            ...reported.filter((e) => e !== null && typeof e === "object" && Number.isFinite(e.at)),
+            { kind: "start", at: s.startedAt },
+            ...(Number.isFinite(s.endedAt) ? [{ kind: "end", at: s.endedAt, endState: s.endState }] : []),
+          ].sort((x, y) => y.at - x.at);
+          return div(
+            { class: "app-session-actions" },
+            actions.map((e) =>
+              div(
+                { "data-testid": "session-action", "data-kind": String(e.kind), class: "app-session-action" },
+                sessionActionText(e),
+                span({ class: "app-session-faint" }, ` · ${rel(e.at)}`),
+              ),
+            ),
+          );
+        }),
+        row(
+          "spend",
+          tokens !== null ? `${fmtTokens(tokens.total)} tok` : `${UNKNOWN} tok`,
+          sep(),
+          cost !== null ? fmtUsd(cost.usd) : UNKNOWN,
+          cost?.notional === true ? span({ class: "app-session-faint" }, " notional") : "",
+          Number.isFinite(capUsd) ? ` of ${fmtUsd(capUsd)}` : "",
+          cost?.over === true ? span({ class: "app-session-over" }, " over cap") : "",
+          cost?.source === "board" && Number.isFinite(s.spend?.costUsd)
+            ? span(
+                { "data-testid": "session-harness-cost", class: "app-session-faint" },
+                ` · harness's own ${fmtUsd(s.spend.costUsd)}`,
+              )
+            : "",
+        ),
+        tokens !== null
+          ? row(
+              "context",
+              span(
+                { "data-testid": "session-context" },
+                `start ${fmtTokens(tokens.context)} · work ${fmtTokens(tokens.work)}`,
+              ),
+            )
+          : "",
       );
     };
 
