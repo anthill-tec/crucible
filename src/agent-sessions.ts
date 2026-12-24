@@ -161,11 +161,19 @@ export interface SessionEnd {
   spend?: SessionSpend;
 }
 
-/** The filters the sessions read combines. */
+/**
+ * The filters the sessions read combines, and the selections whose union it
+ * answers when any is given: the newest session of each agent in `newestOf`,
+ * every session of each cycle in `ofCycle`, and every session naming a CR in
+ * `ofCr` and no cycle.
+ */
 export interface SessionFilter {
   cycleId?: number;
   cr?: string;
   agentId?: string;
+  newestOf?: readonly string[];
+  ofCycle?: readonly number[];
+  ofCr?: readonly string[];
 }
 
 /**
@@ -299,6 +307,24 @@ export function createVerifyCountsIndex(db: Database): void {
   `);
 }
 
+/**
+ * The sessions a page selects, each found by a seek, whatever the project
+ * holds: an agent's newest by its start, and a cycle's, or a CR's that name no
+ * cycle (NULL `cycle_id`), by their attribution.
+ */
+export function createSessionSelectionIndexes(db: Database): void {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_agent_sessions_agent_started
+      ON agent_sessions (project_key, agent_id, started_at);
+
+    CREATE INDEX IF NOT EXISTS idx_agent_sessions_attribution
+      ON agent_sessions (project_key, cycle_id, cr);
+  `);
+}
+
+/** The indexes `createSessionSelectionIndexes` makes. */
+export const SESSION_SELECTION_INDEXES = ["idx_agent_sessions_agent_started", "idx_agent_sessions_attribution"] as const;
+
 /** Create the session table in its current shape (the migration step and the base pass alike). */
 export function createAgentSessionsTable(db: Database): void {
   db.exec(`
@@ -354,6 +380,7 @@ export function createAgentSessionsTable(db: Database): void {
   createOpenSessionsIndex(db);
   createVerifyCountsIndex(db);
   createSpendMovedIndex(db);
+  createSessionSelectionIndexes(db);
 }
 
 // ── Parsing ─────────────────────────────────────────────────────────────
@@ -818,6 +845,14 @@ export function listSessions(
   const cycleId = filter.cycleId ?? null;
   const cr = filter.cr ?? null;
   const agentId = filter.agentId ?? null;
+  const newestOf = filter.newestOf ?? [];
+  const ofCycle = filter.ofCycle ?? [];
+  const ofCr = filter.ofCr ?? [];
+  if (newestOf.length + ofCycle.length + ofCr.length > 0) {
+    return selectedSessions(db, projectKey, { newestOf, ofCycle, ofCr }, { cycleId, cr, agentId }).map((row) =>
+      sessionOf(row, reading),
+    );
+  }
   return db
     .query<SessionRow, [string, number | null, number | null, string | null, string | null, string | null, string | null]>(
       `SELECT * FROM agent_sessions
@@ -829,6 +864,47 @@ export function listSessions(
     )
     .all(projectKey, cycleId, cycleId, cr, cr, agentId, agentId)
     .map((row) => sessionOf(row, reading));
+}
+
+/**
+ * The union of the selections, each session once, under the plain filters,
+ * newest start first. Each selection is a seek on its own index
+ * (`createSessionSelectionIndexes`), so the read costs what it answers.
+ */
+function selectedSessions(
+  db: Database,
+  projectKey: string,
+  selections: { newestOf: readonly string[]; ofCycle: readonly number[]; ofCr: readonly string[] },
+  plain: { cycleId: number | null; cr: string | null; agentId: string | null },
+): SessionRow[] {
+  return db
+    .query<SessionRow, [string, string, string, string, number | null, string | null, string | null]>(
+      `SELECT * FROM agent_sessions
+        WHERE rowid IN (
+                SELECT (SELECT s.rowid FROM agent_sessions AS s
+                         WHERE s.project_key = ?1 AND s.agent_id = a.value
+                         ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1)
+                  FROM json_each(?2) AS a
+                UNION
+                SELECT rowid FROM agent_sessions
+                 WHERE project_key = ?1 AND cycle_id IN (SELECT value FROM json_each(?3))
+                UNION
+                SELECT rowid FROM agent_sessions
+                 WHERE project_key = ?1 AND cycle_id IS NULL AND cr IN (SELECT value FROM json_each(?4)))
+          AND (?5 IS NULL OR cycle_id = ?5)
+          AND (?6 IS NULL OR cr = ?6)
+          AND (?7 IS NULL OR agent_id = ?7)
+        ORDER BY started_at DESC, rowid DESC`,
+    )
+    .all(
+      projectKey,
+      JSON.stringify(selections.newestOf),
+      JSON.stringify(selections.ofCycle),
+      JSON.stringify(selections.ofCr),
+      plain.cycleId,
+      plain.cr,
+      plain.agentId,
+    );
 }
 
 /** What a session's cost and cap are read from, with the CR it belongs to. */

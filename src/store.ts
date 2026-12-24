@@ -29,12 +29,14 @@ import {
   countHeldTelemetry,
   createAgentSessionsTable,
   createOpenSessionsIndex,
+  createSessionSelectionIndexes,
   createSessionTelemetryTable,
   createSpendMovedIndex,
   createVerifyCountsIndex,
   SESSION_DISPATCHER_DDL,
   SESSION_PLAN_DDL,
   SESSION_QUOTA_COLUMNS,
+  SESSION_SELECTION_INDEXES,
   createTelemetryCountsTable,
   deleteProjectSessions,
   insertSession,
@@ -1042,7 +1044,7 @@ export interface RecordEventMeta {
   leaks?: LeakRecord[];
 }
 
-export type ChangeKind = "projects" | "agents" | "events" | "quota";
+export type ChangeKind = "projects" | "agents" | "events" | "quota" | "sessions";
 export type ChangeListener = (kind: ChangeKind, projectKey?: string) => void;
 
 /**
@@ -3695,6 +3697,19 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
       );
     },
   },
+  {
+    description:
+      "idx_agent_sessions_agent_started + idx_agent_sessions_attribution: a page's reads of only the sessions it shows each seek what they answer, an agent's newest session by its start, and a cycle's sessions or a CR's that name no cycle by their attribution (CREATE INDEXes only, no row changes)",
+    apply(db) {
+      // A store with no session table gains it later, in its CURRENT shape.
+      if (tableExists(db, "agent_sessions")) createSessionSelectionIndexes(db);
+    },
+    satisfiedBy(db) {
+      return (
+        !tableExists(db, "agent_sessions") || SESSION_SELECTION_INDEXES.every((index) => indexExists(db, index))
+      );
+    },
+  },
 ];
 
 /** The tables a binding to a finished cycle is read across. */
@@ -4846,7 +4861,7 @@ export class Store {
       });
       return sessionId;
     })();
-    this.emit("events", projectKey);
+    this.emit("sessions", projectKey);
     return id;
   }
 
@@ -4993,7 +5008,7 @@ export class Store {
       return moved;
     })();
     if (!ended) this.signOfLife(projectKey, sessionId);
-    if (changed) this.emit("events", projectKey);
+    if (changed) this.emit("sessions", projectKey);
     return changed;
   }
 
@@ -5026,7 +5041,7 @@ export class Store {
     })();
     const message = report.message === undefined ? report.state : `${report.state}: ${report.message}`;
     this.signOfLife(projectKey, sessionId, message);
-    if (changed) this.emit("events", projectKey);
+    if (changed) this.emit("sessions", projectKey);
     return { ended: false, changed };
   }
 
@@ -5075,7 +5090,7 @@ export class Store {
     })();
     // A repeat of a stored end comes after the end: the session's last sign of life stands.
     if (result.outcome.kind === "ended") this.signOfLife(projectKey, sessionId);
-    if (result.changed) this.emit("events", projectKey);
+    if (result.changed) this.emit("sessions", projectKey);
     return result;
   }
 

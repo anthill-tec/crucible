@@ -1096,7 +1096,10 @@ async function handleSessionEnd(store: Store, req: Request): Promise<Response> {
 /**
  * GET /api/v2/projects/<key>/sessions?cycleId=&cr=&agentId=: the project's
  * sessions, newest first, the filters combined. An archived project still
- * answers.
+ * answers. Given any of the repeatable selections `newestOf=<agentId>`,
+ * `ofCycle=<cycleId>` and `ofCr=<cr>`, it answers their union alone: each
+ * agent's newest session, each cycle's sessions, and each CR's sessions that
+ * name no cycle, each session once.
  */
 function handleSessionsList(store: Store, key: string, req: Request, url: URL): Response {
   const missing = requireHeldProject(store, key);
@@ -1109,6 +1112,15 @@ function handleSessionsList(store: Store, key: string, req: Request, url: URL): 
   if (cr !== null && cr.length > 0) filter.cr = cr;
   const agentId = url.searchParams.get("agentId");
   if (agentId !== null && agentId.length > 0) filter.agentId = agentId;
+  const ofCycle: number[] = [];
+  for (const raw of url.searchParams.getAll("ofCycle")) {
+    if (!/^-?\d+$/.test(raw)) return fail(400, `ofCycle must be an integer cycle id (got ${JSON.stringify(raw)})`);
+    ofCycle.push(Number(raw));
+  }
+  const nonEmpty = (name: string): string[] => url.searchParams.getAll(name).filter((value) => value.length > 0);
+  filter.newestOf = nonEmpty("newestOf");
+  filter.ofCycle = ofCycle;
+  filter.ofCr = nonEmpty("ofCr");
   const sessions = store.listAgentSessions(key, filter);
   return reply(req, url, { ok: true, sessions, totalCount: sessions.length });
 }
