@@ -7,8 +7,10 @@
 //   never updated; only the project's deletion removes its rows. The budget
 //   that stands is the wave's latest row, when that row is a declaration.
 // - No sum is stored. A CR's spend is the sum of its sessions' costs, derived
-//   when it is read through the price table, against the sum of their dollar
-//   caps; a wave's is the sum over the CRs it holds now, against its budget.
+//   when it is read through the price table; the sessions that have a dollar
+//   cap are read against the sum of those caps, and a session without one
+//   counts in the spend, never in whether it is over. A wave's is the sum
+//   over the CRs it holds now, against its budget.
 // - A budget is shown, never enforced: spend past it reads `over`, and nothing
 //   is refused or stopped.
 import type { Database } from "bun:sqlite";
@@ -33,10 +35,12 @@ export interface Spend {
   usd?: number;
   /** A CR's: the sum of its sessions' dollar caps; absent when none has one. */
   capUsd?: number;
+  /** A CR's: the sum of its priced capped sessions' costs; absent when none is both. */
+  cappedUsd?: number;
   sessions: number;
   unpriced: number;
   uncapped: number;
-  /** True when `usd` exceeds the caps (a CR) or the budget (a wave). */
+  /** True when `cappedUsd` exceeds `capUsd` (a CR), or `usd` the budget (a wave). */
   over: boolean;
 }
 
@@ -126,6 +130,7 @@ export function deleteProjectWaveBudgets(db: Database, projectKey: string): void
 interface Tally {
   usd?: number;
   capUsd?: number;
+  cappedUsd?: number;
   sessions: number;
   unpriced: number;
   uncapped: number;
@@ -138,19 +143,33 @@ function emptyTally(): Tally {
 function addTally(into: Tally, from: Tally): void {
   if (from.usd !== undefined) into.usd = (into.usd ?? 0) + from.usd;
   if (from.capUsd !== undefined) into.capUsd = (into.capUsd ?? 0) + from.capUsd;
+  if (from.cappedUsd !== undefined) into.cappedUsd = (into.cappedUsd ?? 0) + from.cappedUsd;
   into.sessions += from.sessions;
   into.unpriced += from.unpriced;
   into.uncapped += from.uncapped;
 }
 
-function spendOf(tally: Tally, limit: number | undefined, withCap: boolean): Spend {
+/** A CR's spend: its capped sessions' cost read against their caps. */
+function crSpendOf(tally: Tally): Spend {
   return {
     ...(tally.usd !== undefined ? { usd: tally.usd } : {}),
-    ...(withCap && tally.capUsd !== undefined ? { capUsd: tally.capUsd } : {}),
+    ...(tally.capUsd !== undefined ? { capUsd: tally.capUsd } : {}),
+    ...(tally.cappedUsd !== undefined ? { cappedUsd: tally.cappedUsd } : {}),
     sessions: tally.sessions,
     unpriced: tally.unpriced,
     uncapped: tally.uncapped,
-    over: tally.usd !== undefined && limit !== undefined && tally.usd > limit,
+    over: tally.cappedUsd !== undefined && tally.capUsd !== undefined && tally.cappedUsd > tally.capUsd,
+  };
+}
+
+/** A wave's spend: its whole cost read against its budget. */
+function waveSpendOf(tally: Tally, budget: number | undefined): Spend {
+  return {
+    ...(tally.usd !== undefined ? { usd: tally.usd } : {}),
+    sessions: tally.sessions,
+    unpriced: tally.unpriced,
+    uncapped: tally.uncapped,
+    over: tally.usd !== undefined && budget !== undefined && tally.usd > budget,
   };
 }
 
@@ -177,7 +196,10 @@ export function queueSpend<E extends QueueEntry>(
     if (cost === undefined) tally.unpriced += 1;
     else tally.usd = (tally.usd ?? 0) + cost.usd;
     if (session.capUsd === undefined) tally.uncapped += 1;
-    else tally.capUsd = (tally.capUsd ?? 0) + session.capUsd;
+    else {
+      tally.capUsd = (tally.capUsd ?? 0) + session.capUsd;
+      if (cost !== undefined) tally.cappedUsd = (tally.cappedUsd ?? 0) + cost.usd;
+    }
     byCr.set(session.cr, tally);
   }
 
@@ -195,7 +217,7 @@ export function queueSpend<E extends QueueEntry>(
   const spent = entries.map((entry) => {
     const tally = byCr.get(entry.cr) ?? emptyTally();
     if (entry.release !== undefined) addTally(waveOf(entry.release, entry.wave).tally, tally);
-    return { ...entry, spend: spendOf(tally, tally.capUsd, true) };
+    return { ...entry, spend: crSpendOf(tally) };
   });
   for (const row of journal) waveOf(row.release, row.wave).journal.push(row);
 
@@ -212,7 +234,7 @@ export function queueSpend<E extends QueueEntry>(
           ? { withdrawn: true as const, author: row.author, at: row.at }
           : { usd: row.usd, author: row.author, at: row.at },
       ),
-      spend: spendOf(tally, budget?.usd, false),
+      spend: waveSpendOf(tally, budget?.usd),
     };
   });
   return { entries: spent, waves: read };

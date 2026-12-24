@@ -1044,7 +1044,9 @@ curl -s "http://<host>:<port>/api/v2/projects/<key>/sessions?cr=CR-A"
 
 **A role's cap.** The dispatcher reports the role's cap with each session
 (`session-start --cap-cost-usd`). A CR's spend is the sum of its sessions'
-derived costs, read against the sum of their caps.
+derived costs. Its sessions that have a cap are read against the sum of those
+caps; a session without one counts in the spend, never in whether the CR is
+over.
 
 **A wave's budget.** The orchestrator declares a wave's budget, in US
 dollars, through `wave-sequence`, with or without `--crs`:
@@ -1077,7 +1079,7 @@ wave's budget, journal and `spend`:
 ```bash
 curl -s "http://<host>:<port>/api/v2/projects/<key>/queue"
 # entries[]: {…,"cr":"CR-A","spend":{"usd":0.01092,"capUsd":0.02,
-#             "sessions":1,"unpriced":0,"uncapped":0,"over":false}}
+#             "cappedUsd":0.01092,"sessions":1,"unpriced":0,"uncapped":0,"over":false}}
 # waves[]:   {"release":"1.1.0","wave":"13",
 #             "budget":{"usd":0.05,"author":"mainline","at":…},
 #             "budgetJournal":[{"usd":12.5,…},{"usd":0.05,…}],
@@ -1085,12 +1087,15 @@ curl -s "http://<host>:<port>/api/v2/projects/<key>/queue"
 #                      "uncapped":0,"over":false}}
 ```
 
-A CR's `spend.usd` is the sum of its priced sessions' costs, and `capUsd` the
-sum of their caps; a wave's `spend.usd` is the sum over the CRs it holds now,
+A CR's `spend.usd` is the sum of its priced sessions' costs, `capUsd` the sum
+of their caps, and `cappedUsd` the sum of the costs of its priced sessions
+that have a cap; a wave's `spend.usd` is the sum over the CRs it holds now,
 against its `budget.usd`. Each is absent when nothing in it is priced or
 capped, never 0. `sessions` counts the sessions, `unpriced` those whose cost
-is unknown, and `uncapped` those reported without a cap. `over` is true when
-the spend is above the caps or the budget. A withdrawal is a journal row
+is unknown, and `uncapped` those reported without a cap. A CR's `over` is true
+when `cappedUsd` is above `capUsd`, so a session without a cap never decides
+it, and a capped session whose cost is unknown adds its cap and no cost. A
+wave's `over` is true when its `spend.usd` is above its `budget.usd`. A withdrawal is a journal row
 `{"withdrawn":true,"author":…,"at":…}`, and the wave then reads no `budget`.
 
 **A plan's quota.** A provider plan's windows (each window's name, the share
