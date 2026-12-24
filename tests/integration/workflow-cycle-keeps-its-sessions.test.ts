@@ -52,7 +52,8 @@
 // time, and the shared fake EventSource, so a test fires a real stream frame.
 // The clock is set with `setSystemTime`, never slept for.
 import { describe, test, expect, afterEach, setSystemTime } from "bun:test";
-import { actThenSettle, mountUi, settleReads, uiFetchLog, unmountUi } from "../helpers/ui-mount";
+import { actThenSettle, mountUi, settleReads, uiFetchLog, unmountUi, waitUntil } from "../helpers/ui-mount";
+import { settleDom } from "../helpers/dom-settle";
 import { singleReleaseHistoryStub, type HistoryStubResponse } from "../helpers/history-stub";
 import { FakeEventSource, installEventSource, restoreEventSource } from "../helpers/stream-workspace-harness";
 
@@ -135,6 +136,11 @@ interface Board {
   history?: HistoryStubResponse;
   /** When true, the sessions list read is answered 500. */
   sessionsReadFails: boolean;
+  /** The roadmap's queue entries and release proposals; none when absent. */
+  queue?: unknown[];
+  proposals?: unknown[];
+  /** While set, each sessions list read it holds waits for the promise it returns, then is answered from the board as it is then. */
+  holdSessionsRead?: (url: URL) => Promise<void> | null;
 }
 
 function boardOf(parts: Partial<Board>): Board {
@@ -288,7 +294,7 @@ function sessionsAnswer(board: Board, params: URLSearchParams): SessionRecord[] 
 }
 
 function answerFrom(board: Board) {
-  return (raw: string): Response => {
+  return (raw: string): Response | Promise<Response> => {
     const url = new URL(raw, "http://localhost");
     const p = url.pathname;
     const one = /^\/api\/v2\/projects\/[^/]+\/sessions\/([^/]+)$/.exec(p);
@@ -298,6 +304,13 @@ function answerFrom(board: Board) {
       return json(200, { ok: true, session: { ...s, telemetry: [], telemetryCount: 0 } });
     }
     if (/^\/api\/v2\/projects\/[^/]+\/sessions$/.test(p)) {
+      const held = board.holdSessionsRead?.(url) ?? null;
+      if (held !== null) {
+        return held.then(() => {
+          const sessions = sessionsAnswer(board, url.searchParams);
+          return json(200, { ok: true, sessions, totalCount: sessions.length });
+        });
+      }
       if (board.sessionsReadFails) return json(500, { ok: false, error: "the board failed the read" });
       const sessions = sessionsAnswer(board, url.searchParams);
       return json(200, { ok: true, sessions, totalCount: sessions.length });
@@ -307,10 +320,11 @@ function answerFrom(board: Board) {
     }
     if (/^\/api\/v2\/projects\/[^/]+\/plans/.test(p)) return json(200, { ok: true, plans: board.plans });
     if (/^\/api\/v2\/projects\/[^/]+\/release-proposals/.test(p)) {
-      return json(200, { ok: true, proposals: [], totalCount: 0 });
+      const proposals = board.proposals ?? [];
+      return json(200, { ok: true, proposals, totalCount: proposals.length });
     }
     if (/^\/api\/v2\/projects\/[^/]+\/releases/.test(p)) return json(200, { ok: true, releases: [] });
-    if (/^\/api\/v2\/projects\/[^/]+\/queue/.test(p)) return json(200, { ok: true, entries: [] });
+    if (/^\/api\/v2\/projects\/[^/]+\/queue/.test(p)) return json(200, { ok: true, entries: board.queue ?? [] });
     if (p === "/api/v2/projects") {
       return json(200, {
         ok: true,
@@ -1018,5 +1032,165 @@ describe("reported text is drawn as text", () => {
     const gap = lineOf(crSessionsIn(workflow(), CR)[0] ?? workflow(), "ses-markup-gap");
     expect(part(gap, "model")).toBe(model);
     expect(document.querySelectorAll("[data-injected]")).toHaveLength(0);
+  });
+});
+
+// ── a CR shows its sessions as soon as it is open, however it was opened ─────
+//
+// The CR here is History's: its plan is closed, so nothing in Now asks for its
+// sessions, and no stream frame and no poll arrives in these tests. What the
+// CR shows is what opening it read.
+
+const GAMMA = "GAMMA-4";
+
+/** A closed plan for GAMMA-4, with its own work and a session on its cycle 701, and the run that marks 701 in Runs. */
+function gammaBoard(extra: Partial<Board> = {}): Board {
+  const closed = plan(51, GAMMA, "closed", "12", [cycle(701, "the first cycle", "red-green", "done")]);
+  const run: TestRunEvent = {
+    id: "evt-gamma-701",
+    projectKey: KEY,
+    agentId: "gamma-red",
+    kind: "test",
+    tier: "unit",
+    timestamp: T0 - 4 * 60 * MIN + MIN,
+    total: 4,
+    passed: 4,
+    failed: 0,
+    pending: 0,
+    context: { cycleId: 701 },
+  };
+  return boardOf({
+    plans: [closed],
+    events: [run],
+    sessions: [
+      endedSession("ses-gamma-gap", "gamma-orchestrator", "ORCHESTRATOR", onCr(GAMMA), 5),
+      endedSession("ses-gamma-red", "gamma-red", "RED", onCycle(701, GAMMA), 8),
+    ],
+    ...extra,
+  });
+}
+
+/** Mount the project's workspace at `pathname` on `board`, with its stream open; no tab is chosen. */
+async function mountAt(board: Board, pathname: string): Promise<void> {
+  stream = null;
+  await mountUi({
+    pathname,
+    fetch: answerFrom(board),
+    beforeBoot: () =>
+      installEventSource(
+        class extends FakeEventSource {
+          constructor(url: string) {
+            super(url);
+            stream = this;
+          }
+        },
+      ),
+  });
+  live().open();
+  await settleReads();
+}
+
+async function clickTab(name: string): Promise<void> {
+  const tab = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="workspace-tab"]')).find(
+    (t) => squash(t) === name,
+  );
+  expect(tab, `the workspace has a ${name} tab`).toBeDefined();
+  await actThenSettle(() => tab!.click());
+}
+
+/** GAMMA-4's own work and its cycle's sessions, as its open group shows them. */
+function gammaShows(): { own: string[][]; cycle: string[] } {
+  const group = groupOf(GAMMA);
+  return { own: crSessionsIn(group, GAMMA).map((b) => idsIn(b)), cycle: idsIn(rowOf(701)) };
+}
+
+describe("a CR shows its sessions as soon as it is open, however it was opened, and keeps them while the page reads again", () => {
+  test("a CR opened by the roadmap's drill-through shows its own work and its cycle's sessions, with no live change arriving", async () => {
+    setSystemTime(T0);
+    const board = gammaBoard({
+      queue: [
+        { cr: GAMMA, title: "GAMMA-4 — shipped", wave: "12", dependsOn: [], status: "COMPLETED", planId: 51, seq: 10, release: "0.0.0-test" },
+      ],
+      proposals: [{ label: "0.0.0-test", targetAt: Math.floor(T0 / 1000) + 86_400, timestamp: T0 - 86_400_000, waves: ["12"] }],
+    });
+    await mountAt(board, `/p/${KEY}/roadmap`);
+    const row = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="roadmap-row"]')).find(
+      (r) => r.getAttribute("data-cr") === GAMMA,
+    );
+    expect(row, "the roadmap shows GAMMA-4's row").toBeDefined();
+    expect(row!.getAttribute("data-drill-source"), "its row drills through").toBe("true");
+    const from = uiFetchLog.length;
+
+    await actThenSettle(() => row!.click());
+    await waitUntil(() => document.querySelector(`[data-testid="lens-cycle-row"][data-cycle-id="701"]`) !== null, "GAMMA-4's group open with its cycle");
+    await settleReads();
+
+    expect(gammaShows()).toEqual({ own: [["ses-gamma-gap"]], cycle: ["ses-gamma-red"] });
+    expect(askedCrs(sessionListReads(from)), "opening the CR read its own work").toContain(GAMMA);
+    expect(askedCycles(sessionListReads(from)), "and its cycle's sessions").toContain(701);
+  });
+
+  test("a CR opened by the cycle jump from Runs shows its own work and its cycle's sessions, with no live change arriving", async () => {
+    setSystemTime(T0);
+    await mountAt(gammaBoard(), `/p/${KEY}`);
+    await clickTab("Runs");
+    const badge = document.querySelector<HTMLElement>(
+      '[data-testid="declared-marker"][data-cycle-id="701"] [data-testid="boundary-to-cycle"]',
+    );
+    expect(badge, "Runs marks cycle 701 with its jump").not.toBeNull();
+    const from = uiFetchLog.length;
+
+    await actThenSettle(() => badge!.click());
+    await waitUntil(() => document.querySelector(`[data-testid="lens-cycle-row"][data-cycle-id="701"]`) !== null, "the jump lands on cycle 701");
+    await settleReads();
+
+    expect(gammaShows()).toEqual({ own: [["ses-gamma-gap"]], cycle: ["ses-gamma-red"] });
+    expect(askedCrs(sessionListReads(from)), "opening the CR read its own work").toContain(GAMMA);
+    expect(askedCycles(sessionListReads(from)), "and its cycle's sessions").toContain(701);
+  });
+
+  test("a CR opened while a whole re-read is under way keeps its sessions when that read lands", async () => {
+    setSystemTime(T0);
+    // An agent on the rail, so a sessions frame re-reads the page's whole selection.
+    const board = gammaBoard({
+      agents: [agent("beta-fix")],
+    });
+    board.sessions.push({
+      id: "ses-beta-fix",
+      agentId: "beta-fix",
+      role: "FIX",
+      model: "sonnet",
+      startedAt: T0 - 20 * MIN,
+      attribution: { scope: "project" },
+      latestState: { state: "working", at: T0 - 19 * MIN },
+      status: "open",
+      lastSeen: T0 - 10_000,
+    });
+    await mountWorkflow(board);
+    expect(crSessionsIn(groupOf(GAMMA), GAMMA), "GAMMA-4 is folded").toHaveLength(0);
+
+    // The whole re-read starts, and is held open by hand.
+    let land: (() => void) | null = null;
+    board.holdSessionsRead = (url) =>
+      url.searchParams.getAll("ofCr").includes(GAMMA) ? null : new Promise<void>((resolve) => (land = resolve));
+    live().dispatch("sessions", KEY);
+    await waitUntil(() => land !== null, "the whole re-read has started");
+    const whole = sessionListReads().at(-1)!;
+    expect(whole.searchParams.getAll("ofCr"), "the re-read began before GAMMA-4 was open").not.toContain(GAMMA);
+
+    // GAMMA-4 is opened while that read is out; its own read lands.
+    const toggle = groupOf(GAMMA).querySelector<HTMLElement>('[data-testid="cr-group-toggle"]');
+    expect(toggle).not.toBeNull();
+    toggle!.click();
+    await waitUntil(() => crSessionsIn(groupOf(GAMMA), GAMMA).length === 1, "GAMMA-4 shows its own work");
+    await settleDom({ ticks: 8 });
+    expect(gammaShows(), "GAMMA-4 shows its sessions once opened").toEqual({ own: [["ses-gamma-gap"]], cycle: ["ses-gamma-red"] });
+
+    // The whole re-read lands.
+    board.holdSessionsRead = undefined;
+    land!();
+    await settleReads();
+
+    expect(gammaShows(), "GAMMA-4 keeps its sessions").toEqual({ own: [["ses-gamma-gap"]], cycle: ["ses-gamma-red"] });
   });
 });
