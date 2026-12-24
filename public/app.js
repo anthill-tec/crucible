@@ -5052,6 +5052,7 @@
       const crKey = lensKey("cr", entry.cr);
       lensOpenOn(crKey);
       selectWorkspaceTab("Workflow");
+      void readHistoryCrSessions(entry.cr);
       revealDrillTarget(entry.cr);
     };
     // §S2 — `← roadmap`: the target is consumed and the roadmap is re-entered
@@ -7675,7 +7676,13 @@
     // per jump (`unfolded`), so a frame that has not yet repainted never folds
     // it back.
     const unfoldHistoryTo = (cr, unfolded) => {
-      lensOpenOn(lensKey("cr", cr));
+      const crKey = lensKey("cr", cr);
+      lensOpenOn(crKey);
+      // The CR's sessions are read once per jump, as its own toggle reads them.
+      if (!unfolded.has(crKey)) {
+        unfolded.add(crKey);
+        void readHistoryCrSessions(cr);
+      }
       const held = historyReleases.val;
       if (held === null || held.projectKey !== state.route.projectKey) return;
       const release = held.releases.find((r) => (r.waves ?? []).some((w) => (w.crs ?? []).includes(cr)));
