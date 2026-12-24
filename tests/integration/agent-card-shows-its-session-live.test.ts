@@ -932,7 +932,16 @@ describe("a card's ▾ that has the keyboard's focus keeps it when a report chan
     toggleOf(cardOf("focused-closed")).focus();
     expect(whoHasFocus()).toBe("session-toggle of focused-closed");
 
-    board.sessions = [liveGreen("focused-closed", { latestState: { state: "blocked", at: T0 - 1_000 } })];
+    // A real board logs each state report as it records it, newest first, at the same instant.
+    board.sessions = [
+      liveGreen("focused-closed", {
+        latestState: { state: "blocked", at: T0 - 1_000 },
+        telemetry: [
+          { kind: "state", state: "blocked", at: T0 - 1_000 },
+          ...(liveGreen("focused-closed").telemetry ?? []),
+        ],
+      }),
+    ];
     await frame("sessions");
 
     const card = cardOf("focused-closed");
