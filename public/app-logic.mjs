@@ -2169,11 +2169,61 @@ export function diagnosticLine(diag, withCol) {
   return loc === "" ? `${diag.message}` : `${loc} \u2014 ${diag.message}`;
 }
 
+/**
+ * When a quota window resets, as the Plans strip says it: the time left in its
+ * largest whole unit (`resets in 2d`, `in 3h`, `in 12m`), so a window's reset
+ * never reads like another window's name. A reset already passed reads `""`.
+ */
+export function quotaResetText(resetsAt, now) {
+  const left = resetsAt - now;
+  if (!Number.isFinite(left) || left <= 0) return "";
+  const minute = 60_000;
+  const hour = 60 * minute;
+  const day = 24 * hour;
+  if (left >= day) return `resets in ${Math.floor(left / day)}d`;
+  if (left >= hour) return `resets in ${Math.floor(left / hour)}h`;
+  if (left >= minute) return `resets in ${Math.floor(left / minute)}m`;
+  return "resets in <1m";
+}
+
+/**
+ * A window's parts in whole percents that add up to its figure rounded, by
+ * largest remainder: each part is floored, and the points the floors fall short
+ * by go to the parts with the largest remainders (taken back from the smallest
+ * when the parts overshoot). Parts are answered in the order given.
+ */
+export function roundSharesTo(total, values) {
+  const target = Math.round(total);
+  const kept = values.map((v) => (Number.isFinite(v) && v > 0 ? v : 0));
+  const floors = kept.map((v) => Math.floor(v));
+  let gap = target - floors.reduce((sum, v) => sum + v, 0);
+  if (values.length === 0 || gap === 0) return floors;
+  const order = kept.map((v, i) => ({ i, rest: v - floors[i] }));
+  if (gap > 0) {
+    order.sort((x, y) => y.rest - x.rest || x.i - y.i);
+    for (let k = 0; gap > 0; k = (k + 1) % order.length) {
+      floors[order[k].i] += 1;
+      gap -= 1;
+    }
+  } else {
+    order.sort((x, y) => x.rest - y.rest || y.i - x.i);
+    for (let k = 0; gap < 0; k = (k + 1) % order.length) {
+      if (floors[order[k].i] > 0) {
+        floors[order[k].i] -= 1;
+        gap += 1;
+      }
+    }
+  }
+  return floors;
+}
+
 // Bridge for the nomodule app shell (app.js consumes window.CrucibleLogic).
 if (typeof window !== "undefined") {
   window.CrucibleLogic = {
     filterEvents,
     diagnosticLine,
+    quotaResetText,
+    roundSharesTo,
     relativeTime,
     formatReleaseDate,
     calendarDaysBetween,

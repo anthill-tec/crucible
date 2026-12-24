@@ -32,6 +32,7 @@
 // store is ":memory:" — `data/crucible.db` is never opened.
 import { describe, test, expect, afterEach } from "bun:test";
 import type { BoardHandle } from "../../src/server.ts";
+import type { ChangeKind } from "../../src/store.ts";
 import { shippedLimits } from "../../src/limits.ts";
 import {
   declare,
@@ -177,7 +178,7 @@ describe("POST /api/v2/runs/<runId>/abort — the opening agent closes its own o
     await register(handle, key, "abort-a");
     const started = await startRun(handle, key, "abort-a");
 
-    const changes: Array<["projects" | "agents" | "events", string | undefined]> = [];
+    const changes: Array<[ChangeKind, string | undefined]> = [];
     const unsubscribe = handle.store.onChange((kind, projectKey) => {
       changes.push([kind, projectKey]);
     });

@@ -24,6 +24,12 @@ sends no heartbeat of its own (the board counts the report as one).
   refuses answers the board's error and help (exit 1).
 - `session-start --dispatched-by <id>` names who dispatched the session, by
   its agent id on the board.
+- `session-start --plan <name>` names the provider plan the session uses.
+- `quota` reports a provider plan's windows (each window's name, the share of
+  it used and when it resets): one window by flags, or one or several as a
+  JSON report the schema describes under `quota`, as one POST to the board's
+  quota route with the `--agent` given. It is refused and answered as the
+  session verbs are, and its `--agent` must hold more than blanks.
 - `orchestrator-event` sends one POST to the board's event route: its
   reporter (`--agent`, its agent id on the board, sent as `reporter`), its
   type and text, each more than blanks, and the cycle, CR and time given. It takes `--format toon|json`.
@@ -32,7 +38,7 @@ sends no heartbeat of its own (the board counts the report as one).
 No client loads this module. The core, `_crucible_axi.py`, loads it by file
 path from its own directory under a name derived from its own, and re-exports
 every name it defines: a client reaches `_axi().add_session_verbs` and
-`_axi().cmd_session`, which runs the event verb too. Once loaded, the core binds `_core` to a live view of
+`_axi().cmd_session`, which runs the event verb and `quota` too. Once loaded, the core binds `_core` to a live view of
 its own namespace, and every core name this module uses is read through that
 view at call time.
 
@@ -91,6 +97,10 @@ SESSION_FLAGS = {
         ("--model", ("model",), "The model."),
         ("--effort", ("effort",), "The reasoning effort, in the harness's words."),
         ("--billing", ("billing",), "plan or pay-per-token."),
+        ("--plan", ("plan",),
+         "The provider plan the session uses, by the name its quota reports "
+         "give it, sent as given. Not given, it is the provider's only plan, "
+         "or unknown."),
         ("--cap-cost-usd", ("cap", "costUsd"), "The role's cost cap, in US dollars."),
         ("--cap-tokens", ("cap", "tokens"), "The role's token cap."),
         ("--started-at", ("startedAt",),
@@ -136,6 +146,46 @@ _EXAMPLES = {
     "session-spend": "--session <id> --input-tokens 1200 --output-tokens 340 --cost-usd 0.42",
     "session-end": "--agent <id> --end-state done --verdict PASS --acs-met 5",
 }
+
+#: The quota verb, and the board route it posts to.
+QUOTA_VERB = "quota"
+QUOTA_ROUTE = "/api/v2/quota"
+
+#: Its one-line help in its client's verb list.
+QUOTA_HELP = ("Report a provider plan's quota: each window's name, the share "
+              "of it used and when it resets.")
+
+#: The quota report's top-level flags: the flag, the field and its help.
+_QUOTA_FLAGS = (
+    ("--provider", ("provider",), "The plan's provider (required)."),
+    ("--plan", ("plan",),
+     "The plan, by the name sessions give it with session-start --plan "
+     "(required)."),
+)
+
+#: The flags giving one window: the flag, its field in the window and its help.
+_QUOTA_WINDOW_FLAGS = (
+    ("--window", "name", "The window's name, as the vendor gives it."),
+    ("--used-percent", "usedPercent",
+     "The share of the window used, in percent: a number of 0 or more, "
+     "above 100 when the vendor reports it so."),
+    ("--resets-at", "resetsAt", "When the window resets, in epoch milliseconds."),
+)
+
+_QUOTA_DESCRIPTION = (
+    f"{QUOTA_HELP}\n\n"
+    "--agent <id> names the project's agent that read the figures (required). "
+    "Give one window by flags (--provider, --plan, --window, --used-percent, "
+    "--resets-at), or one or several whole as JSON with --report <file> "
+    "(--report - reads stdin): an object holding the schema's `version`, "
+    "`provider`, `plan` and `windows`, each window {name, usedPercent, "
+    f"resetsAt}}, in the shape {SESSION_SCHEMA_FILE} describes under quota. "
+    "Quota is board-wide: every report is kept, a window past its reset "
+    "reads unknown until it is reported again, and the board estimates each "
+    "project's share from its sessions' cost on the plan. One POST to "
+    f"{QUOTA_ROUTE}, and nothing else: no registration, no heartbeat.\n\n"
+    f"example: {QUOTA_VERB} --agent <id> --provider anthropic --plan max "
+    "--window week --used-percent 37.5 --resets-at 1798761600000")
 
 #: The orchestrator's event verb, and the board route it posts to.
 EVENT_VERB = "orchestrator-event"
@@ -216,6 +266,30 @@ def add_session_verbs(sub, func, add_project_dir_arg):
         add_project_dir_arg(parser)
         parser.set_defaults(func=func, session_verb=verb)
     _add_event_verb(sub, func, add_project_dir_arg)
+    _add_quota_verb(sub, func, add_project_dir_arg)
+
+
+def _add_quota_verb(sub, func, add_project_dir_arg):
+    """Add `quota` to a client's verb list `sub`, running `func` as the
+    session verbs do."""
+    parser = sub.add_parser(
+        QUOTA_VERB, help=QUOTA_HELP, description=_QUOTA_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--agent", metavar="ID",
+                        help="The project's agent that read the figures "
+                             "(required; sent as agentId).")
+    parser.add_argument(
+        "--report", dest="session_report", metavar="FILE|-",
+        help=(f"The whole report as JSON, from a file or from stdin (-), in "
+              f"the shape {SESSION_SCHEMA_FILE} describes under quota."))
+    for flag, path, text in _QUOTA_FLAGS:
+        parser.add_argument(flag, dest=_dest(path), default=None,
+                            metavar=flag.lstrip("-").upper(), help=text)
+    for flag, key, text in _QUOTA_WINDOW_FLAGS:
+        parser.add_argument(flag, dest=_dest(("windows", key)), default=None,
+                            metavar=flag.lstrip("-").upper(), help=text)
+    add_project_dir_arg(parser)
+    parser.set_defaults(func=func, session_verb=QUOTA_VERB)
 
 
 def _add_event_verb(sub, func, add_project_dir_arg):
@@ -311,6 +385,8 @@ def _descriptor_at(fields, path):
             return None
         descriptor = fields[key]
         fields = descriptor.get("fields")
+        if fields is None and isinstance(descriptor.get("items"), dict):
+            fields = descriptor["items"].get("fields")
     return descriptor
 
 
@@ -338,11 +414,11 @@ def _flag_value(flag, path, raw, fields):
     return raw
 
 
-def _flag_report(args, verb, report, fields):
-    """`report` with every field given by flag set in it; a field the JSON
-    report already gives is refused."""
+def _flag_report(args, flags, report, fields):
+    """`report` with every field given by one of `flags` set in it; a field
+    the JSON report already gives is refused."""
     merged = json.loads(json.dumps(report))
-    for flag, path, _ in SESSION_FLAGS[verb]:
+    for flag, path, _ in flags:
         raw = getattr(args, _dest(path), None)
         if raw is None:
             continue
@@ -361,8 +437,43 @@ def _flag_report(args, verb, report, fields):
     return merged
 
 
+def _check_list(name, value, descriptor):
+    """Check a list against its descriptor: each item against `items`, at
+    least `minItems` of them, and no two sharing their `uniqueBy` field."""
+    if not isinstance(value, list):
+        raise _Refused(f"{name} must be a list (got {json.dumps(value)})")
+    fewest = descriptor.get("minItems")
+    if fewest is not None and len(value) < fewest:
+        raise _Refused(f"{name} must hold at least {fewest} item"
+                       f"{'' if fewest == 1 else 's'} (got {json.dumps(value)})")
+    item = descriptor.get("items") or {}
+    for index, element in enumerate(value):
+        _check_value(f"{name}[{index}]", element, item)
+    key = descriptor.get("uniqueBy")
+    if key:
+        seen = set()
+        for index, element in enumerate(value):
+            if element[key] in seen:
+                raise _Refused(f"{name}[{index}].{key} {json.dumps(element[key])} "
+                               f"is given twice in {name}: give each {key} once")
+            seen.add(element[key])
+
+
+def _is_kind(kind, value):
+    """Whether `value` is of the scalar `kind`: a string, an integer, or a
+    finite number."""
+    if kind == "string":
+        return isinstance(value, str)
+    if kind == "integer":
+        return type(value) is int
+    return type(value) in (int, float) and math.isfinite(value)
+
+
 def _check_value(name, value, descriptor):
     kind = descriptor.get("type")
+    if kind == "list":
+        _check_list(name, value, descriptor)
+        return
     if kind == "object":
         if not isinstance(value, dict):
             raise _Refused(f"{name} must be an object (got {json.dumps(value)})")
@@ -373,13 +484,7 @@ def _check_value(name, value, descriptor):
                            f"{', '.join(descriptor.get('fields') or {})}: one with "
                            f"fewer reports nothing")
         return
-    if kind == "string":
-        ok = isinstance(value, str)
-    elif kind == "integer":
-        ok = type(value) is int
-    else:
-        ok = type(value) in (int, float) and math.isfinite(value)
-    if not ok:
+    if not _is_kind(kind, value):
         raise _Refused(f"{name} must be {'a' if kind != 'integer' else 'an'} "
                        f"{kind} (got {json.dumps(value)})")
     values = descriptor.get("values")
@@ -431,8 +536,29 @@ def build_session_report(args, verb):
         raise _Refused(f"the session report schema describes no {verb} report")
     source = getattr(args, "session_report", None)
     report = _read_report(source, schema) if source is not None else {}
-    report = _flag_report(args, verb, report, fields)
+    if verb == QUOTA_VERB:
+        report = _flag_report(args, _QUOTA_FLAGS, report, fields)
+        report = _window_report(args, report, fields)
+    else:
+        report = _flag_report(args, SESSION_FLAGS[verb], report, fields)
     _check_fields(report, fields)
+    return report
+
+
+def _window_report(args, report, fields):
+    """`report` with the one window its window flags give, when any is
+    given; a report that already gives its windows is refused."""
+    window = {}
+    for flag, key, _ in _QUOTA_WINDOW_FLAGS:
+        raw = getattr(args, _dest(("windows", key)), None)
+        if raw is None:
+            continue
+        if "windows" in report:
+            raise _Refused(f"windows is given both in the report and by {flag}; "
+                           f"give the windows once")
+        window[key] = _flag_value(flag, ("windows", key), raw, fields)
+    if window:
+        report["windows"] = [window]
     return report
 
 
@@ -522,6 +648,36 @@ def cmd_orchestrator_event(args, project_dir, ops):
     return 0
 
 
+def cmd_quota(args, project_dir, ops):
+    """Report a provider plan's quota: one POST to the quota route, the
+    report checked against the schema first. Answers whether it changed the
+    board."""
+    agent = getattr(args, "agent", None)
+    try:
+        if agent is None or not agent.strip():
+            raise _Refused(f"{QUOTA_VERB} needs --agent <id> of more than blanks: "
+                           f"the project's agent that read the figures (sent "
+                           f"as agentId; got {json.dumps(agent)})")
+        report = build_session_report(args, QUOTA_VERB)
+    except _Refused as refusal:
+        return _refuse_usage(QUOTA_VERB, str(refusal))
+    body = {"projectKey": ops.project_key(project_dir), "agentId": agent, **report}
+    resp = ops.post(QUOTA_ROUTE, body) or {}
+    context = ops.context(project_dir, agent_id=agent)
+    if not resp.get("ok"):
+        fields = _refusal_fields(resp, ops.base_url, QUOTA_VERB)
+        ops.emit(QUOTA_VERB, False, fields, context, [],
+                 f"{QUOTA_VERB}: ok=False error={fields['error']}")
+        return 1
+    steps = resp.get("help")
+    fields = {"changed": bool(resp.get("changed", False)),
+              "help": ([str(s) for s in steps] if isinstance(steps, list) and steps
+                       else [f"{QUOTA_VERB} --help"])}
+    ops.emit(QUOTA_VERB, True, fields, context, [],
+             f"{QUOTA_VERB}: ok=True changed={fields['changed']}")
+    return 0
+
+
 def _refusal_fields(resp, base_url, verb):
     """The error and help of a report the board refused or never answered."""
     parsed = _core.server_failure_body(resp) or {}
@@ -545,6 +701,8 @@ def cmd_session(args, project_dir, ops):
     verb = args.session_verb
     if verb == EVENT_VERB:
         return cmd_orchestrator_event(args, project_dir, ops)
+    if verb == QUOTA_VERB:
+        return cmd_quota(args, project_dir, ops)
     try:
         report = build_session_report(args, verb)
         target = _target(args, verb)

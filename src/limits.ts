@@ -68,10 +68,11 @@ export interface LimitDeclaration {
  * the retired constants, which would carry an accident of the old source into
  * the file an operator reads.
  *
- * Six: the three the server always enforced, then `ingest_body_bytes` (the
+ * Seven: the three the server always enforced, then `ingest_body_bytes` (the
  * largest ingest body it reads), `raw_output_chars` (the most captured
- * runner output a run stores) and `telemetry_retention` (the most session
- * state and spend reports a project keeps). `TOON_MAX_BYTES` is deliberately absent because
+ * runner output a run stores), `telemetry_retention` (the most session
+ * state and spend reports a project keeps) and `store_lock_wait_ms` (how long
+ * a write waits for a store another process holds). `TOON_MAX_BYTES` is deliberately absent because
  * CR-CRU-132 deletes the feature it bounds (CR-CRU-131 Risk).
  */
 export const SERVER_LIMIT_NAMES: readonly string[] = [
@@ -81,6 +82,7 @@ export const SERVER_LIMIT_NAMES: readonly string[] = [
   "ingest_body_bytes",
   "raw_output_chars",
   "telemetry_retention",
+  "store_lock_wait_ms",
 ];
 
 /**
@@ -92,7 +94,7 @@ export const SERVER_LIMIT_NAMES: readonly string[] = [
  * operator reads can then disagree with the numbers the code falls back to
  * with nothing saying so.
  *
- * It documents the six limits THIS distribution enforces and no others: the
+ * It documents the seven limits THIS distribution enforces and no others: the
  * clients are a separate package on a possibly different host at an
  * independently resolved version, and a table for a limit this side does not
  * enforce is ignored rather than adopted.

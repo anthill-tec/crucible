@@ -132,6 +132,7 @@ async function mountRoadmap(
       if (/\/releases/.test(url)) return ok({ ok: true, releases: [] });
       if (/\/queue/.test(url)) return ok({ ok: true, entries: QUEUE });
       if (/\/plans/.test(url)) return ok({ ok: true, plans: [] });
+      if (url.includes("/api/v2/quota")) return ok({ ok: true, plans: [] });
       if (url.includes("/api/v2/events")) return ok({ ok: true, events: [] });
       if (url.includes("/api/v2/projects")) {
         return ok({

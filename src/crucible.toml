@@ -169,3 +169,294 @@ recommended = 50000
 min = 100
 # Ten million rows for one project is where disk, not usefulness, binds.
 max = 10000000
+
+[limits.store_lock_wait_ms]
+description = "Milliseconds a write waits for the store while another process holds it, before it is refused. A report that meets a moment's lock is answered as if nothing had happened; a lock held longer is answered 503 with Retry-After, saying that the board was busy and to send it again, and nothing is stored. While a write waits, the whole board waits with it: every other request, reads and the live stream included, pauses until the lock goes or the wait runs out. Raise it when another process holds the store longer, knowing the board pauses that long; lower it to answer sooner."
+# No earlier value: a write met a held store and failed at once. Half a second
+# outlasts a moment's lock and still answers well inside a second.
+recommended = 500
+# 0 waits not at all: a write meeting a held store is refused at once.
+min = 0
+# Ten seconds. Past it a report is left hanging, not waiting.
+max = 10000
+
+# ── The PRICE TABLE ───────────────────────────────────────────────────────
+#
+# US dollars per million tokens, per provider and model, under
+# `[prices.<provider>."<model>"]`. A session's cost is derived from its tokens
+# when it is read, never stored: input × `input`, output × `output` (thinking
+# tokens are part of output), cache-read tokens × `cache_read` and
+# cache-creation tokens × `cache_write`, summed. On a plan the cost is notional,
+# at list price, and reads `notional`; a session that never said how it is
+# billed reads no `notional`, so whether its cost is real is unknown. A cost
+# the harness reports itself is kept beside the derived one. A model with no
+# entry, a session without tokens, or tokens of a category the entry has no
+# price for, has an unknown cost, never 0. A role's cap and a wave's budget
+# are read against these costs and never enforced.
+#
+# Each price is the vendor's published one: standard tier, base (short)
+# context. Batch, fast, flex, priority and regional prices are left out, as a
+# session does not say it used them; a category the vendor publishes no price
+# for is left out of its entry. `source`, `as_of` and `note` are for the reader
+# and price nothing. A model whose price rises with a long prompt is priced at
+# its base price, and its `note` says so: a session's totals do not tell how
+# long each prompt was.
+#
+# Override a price, or add a model or a provider, in the `crucible.toml`
+# beside the board's database: a field set there replaces this one, and the
+# fields it leaves out keep these. A price there that is no number of 0 or
+# more is refused, keeps the price here, and is named at boot.
+
+[prices.anthropic."claude-fable-5-2"]
+input = 8.0
+output = 40.0
+cache_read = 0.2
+cache_write = 10.0
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 5-minute price; a 1-hour write costs 1.6 times that."
+
+[prices.anthropic."claude-fable-5-1"]
+input = 10.0
+output = 50.0
+cache_read = 0.25
+cache_write = 12.5
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 5-minute price; a 1-hour write costs 1.6 times that."
+
+[prices.anthropic."claude-fable-5"]
+input = 10.0
+output = 50.0
+cache_read = 1.0
+cache_write = 12.5
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 5-minute price; a 1-hour write costs 1.6 times that."
+
+[prices.anthropic."claude-opus-5-6"]
+input = 4.0
+output = 20.0
+cache_read = 0.2
+cache_write = 5.0
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 5-minute price; a 1-hour write costs 1.6 times that."
+
+[prices.anthropic."claude-opus-5-5"]
+input = 4.0
+output = 20.0
+cache_read = 0.2
+cache_write = 5.0
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 5-minute price; a 1-hour write costs 1.6 times that."
+
+[prices.anthropic."claude-opus-5"]
+input = 5.0
+output = 25.0
+cache_read = 0.5
+cache_write = 6.25
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 5-minute price; a 1-hour write costs 1.6 times that."
+
+[prices.anthropic."claude-sonnet-5-6"]
+input = 2.0
+output = 10.0
+cache_read = 0.1
+cache_write = 2.5
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 5-minute price; a 1-hour write costs 1.6 times that."
+
+[prices.anthropic."claude-sonnet-5-5"]
+input = 2.0
+output = 10.0
+cache_read = 0.1
+cache_write = 2.5
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 5-minute price; a 1-hour write costs 1.6 times that."
+
+[prices.anthropic."claude-sonnet-5"]
+input = 2.0
+output = 10.0
+cache_read = 0.2
+cache_write = 2.5
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 5-minute price; a 1-hour write costs 1.6 times that."
+
+[prices.anthropic."claude-haiku-5-5"]
+input = 0.1
+output = 0.5
+cache_read = 0.01
+cache_write = 0.125
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 5-minute price; a 1-hour write costs 1.6 times that. Priced at the base price: 5 times these prices when a prompt is over 100,000 tokens."
+
+[prices.anthropic."claude-haiku-4-5"]
+input = 1.0
+output = 5.0
+cache_read = 0.1
+cache_write = 1.25
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 5-minute price; a 1-hour write costs 1.6 times that."
+
+[prices.openai."gpt-6.3-astra"]
+input = 8.0
+output = 40.0
+cache_read = 0.4
+cache_write = 10.0
+source = "https://developers.openai.com/api/docs/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 30-minute price; a 12-hour write costs twice that. Priced at the base price: above 272,000 input tokens in one request it costs twice the input and cache prices and 1.5 times the output."
+
+[prices.openai."gpt-6.2-astra"]
+input = 8.0
+output = 40.0
+cache_read = 0.4
+cache_write = 10.0
+source = "https://developers.openai.com/api/docs/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 30-minute price; a 12-hour write costs twice that. Priced at the base price: above 272,000 input tokens in one request it costs twice the input and cache prices and 1.5 times the output."
+
+[prices.openai."gpt-6-astra"]
+input = 10.0
+output = 50.0
+cache_read = 1.0
+cache_write = 12.5
+source = "https://developers.openai.com/api/docs/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 30-minute price; a 12-hour write costs twice that. Priced at the base price: above 272,000 input tokens in one request it costs twice the input and cache prices and 1.5 times the output."
+
+[prices.openai."gpt-6.2-sol"]
+input = 2.0
+output = 10.0
+cache_read = 0.1
+cache_write = 2.5
+source = "https://developers.openai.com/api/docs/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 30-minute price; a 12-hour write costs twice that. Priced at the base price: above 272,000 input tokens in one request it costs twice the input and cache prices and 1.5 times the output."
+
+[prices.openai."gpt-6.1-sol"]
+input = 2.0
+output = 10.0
+cache_read = 0.1
+cache_write = 2.5
+source = "https://developers.openai.com/api/docs/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 30-minute price; a 12-hour write costs twice that. Priced at the base price: above 272,000 input tokens in one request it costs twice the input and cache prices and 1.5 times the output."
+
+[prices.openai."gpt-6-sol"]
+input = 2.0
+output = 10.0
+cache_read = 0.2
+cache_write = 2.5
+source = "https://developers.openai.com/api/docs/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 30-minute price; a 12-hour write costs twice that. Priced at the base price: above 272,000 input tokens in one request it costs twice the input and cache prices and 1.5 times the output."
+
+[prices.openai."gpt-6.1-terra"]
+input = 1.0
+output = 5.0
+cache_read = 0.05
+cache_write = 1.25
+source = "https://developers.openai.com/api/docs/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 30-minute price; a 12-hour write costs twice that. Priced at the base price: above 272,000 input tokens in one request it costs twice the input and cache prices and 1.5 times the output."
+
+[prices.openai."gpt-6-luna"]
+input = 0.1
+output = 0.5
+cache_read = 0.01
+cache_write = 0.125
+source = "https://developers.openai.com/api/docs/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 30-minute price; a 12-hour write costs twice that. Priced at the base price: above 272,000 input tokens in one request it costs twice the input and cache prices and 1.5 times the output."
+
+[prices.openai."gpt-5.6-sol"]
+input = 5.0
+output = 30.0
+cache_read = 0.5
+cache_write = 6.25
+source = "https://developers.openai.com/api/docs/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 30-minute price; a 12-hour write costs twice that. Priced at the base price: above 272,000 input tokens in one request it costs twice the input and cache prices and 1.5 times the output."
+
+[prices.openai."gpt-5.6-terra"]
+input = 2.0
+output = 12.0
+cache_read = 0.2
+cache_write = 2.5
+source = "https://developers.openai.com/api/docs/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 30-minute price; a 12-hour write costs twice that. Priced at the base price: above 272,000 input tokens in one request it costs twice the input and cache prices and 1.5 times the output."
+
+[prices.openai."gpt-5.6-luna"]
+input = 0.2
+output = 1.2
+cache_read = 0.02
+cache_write = 0.25
+source = "https://developers.openai.com/api/docs/pricing"
+as_of = "2026-12-23"
+note = "Cache write is the 30-minute price; a 12-hour write costs twice that. Priced at the base price: above 272,000 input tokens in one request it costs twice the input and cache prices and 1.5 times the output."
+
+[prices.openai."gpt-5.3-codex"]
+input = 1.75
+output = 14.0
+cache_read = 0.175
+source = "https://developers.openai.com/api/docs/pricing"
+as_of = "2026-12-23"
+note = "No cache write price is published."
+
+[prices.google."gemini-4-carbon"]
+input = 4.0
+output = 20.0
+cache_read = 0.2
+source = "https://aistudio.google.com/docs/pricing"
+as_of = "2026-12-23"
+note = "From 2027-01-12 a cache write costs 1.25 times the input price; until then none is published, so the entry has no cache_write. Hourly cache storage is left out."
+
+[prices.google."gemini-4-neon"]
+input = 3.0
+output = 15.0
+cache_read = 0.15
+source = "https://aistudio.google.com/docs/pricing"
+as_of = "2026-12-23"
+note = "From 2027-01-12 a cache write costs 1.25 times the input price; until then none is published, so the entry has no cache_write. Hourly cache storage is left out."
+
+[prices.google."gemini-helium"]
+input = 1.5
+output = 7.5
+cache_read = 0.075
+source = "https://aistudio.google.com/docs/pricing"
+as_of = "2026-12-23"
+note = "No cache write price is published. Hourly cache storage is left out."
+
+[prices.google."gemini-4-hydrogen"]
+input = 1.5
+output = 7.5
+cache_read = 0.075
+source = "https://aistudio.google.com/docs/pricing"
+as_of = "2026-12-23"
+note = "From 2027-01-12 a cache write costs 1.25 times the input price; until then none is published, so the entry has no cache_write. Hourly cache storage is left out."
+
+[prices.google."gemini-3.8-flash"]
+input = 1.5
+output = 7.5
+cache_read = 0.15
+source = "https://aistudio.google.com/docs/pricing"
+as_of = "2026-12-23"
+note = "The price from 2027-01-01; until 2026-12-31 it is half. No cache write price is published. Hourly cache storage is left out."
+
+[prices.google."gemini-3.5-flash-lite"]
+input = 0.3
+output = 2.5
+cache_read = 0.03
+source = "https://aistudio.google.com/docs/pricing"
+as_of = "2026-12-23"
+note = "No cache write price is published. Hourly cache storage is left out."

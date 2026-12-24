@@ -10,7 +10,8 @@ THE CONTRACT the suites pin, on every client:
 - `session-start --agent <id>` posts `POST /api/v2/sessions/start` and answers
   the session id the board gives, as the envelope's `session`. It alone may
   name who dispatched the session (`--dispatched-by <actor>`, sent as
-  `dispatchedBy`).
+  `dispatchedBy`) and the provider plan it uses (`--plan <name>`, sent as
+  `plan`).
 - `session-state`, `session-spend` and `session-end` post
   `/api/v2/sessions/{state,spend,end}` and name the session by `--session
   <id>` (sent as `session`) or by `--agent <id>` (sent as `agentId`, meaning
@@ -109,6 +110,7 @@ FIELD_FLAGS = {
         ("--cycle", ("cycleId",)),
         ("--cr", ("cr",)),
         ("--dispatched-by", ("dispatchedBy",)),
+        ("--plan", ("plan",)),
     ) + SPEND_FLAGS,
     "session-state": (
         ("--state", ("state",)),
@@ -140,6 +142,7 @@ FULL_REPORTS = {
         "billing": "plan", "cap": {"costUsd": 4.5, "tokens": 2000000},
         "startedAt": 1797930000000, "cycleId": 12, "cr": "ALPHA-1",
         "dispatchedBy": "Mainline – Crucible",
+        "plan": "max",
         "spend": FULL_SPEND,
     },
     "session-state": {"state": "blocked", "message": "waiting on a ruling"},

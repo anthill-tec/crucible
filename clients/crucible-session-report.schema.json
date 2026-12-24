@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "The report each session verb sends to the board: session-start, session-state, session-spend and session-end. A report is given by flags or whole as a JSON object holding this schema's `version` and the verb's fields; the board receives the same body either way. A field not given is not sent, and the board reads it as unknown, never as 0. A descriptor gives the field's `type` (string, integer, number or object), and may give the exact `values` it takes, its `min`, for text the `minLength` it must have and whether it must hold more than blanks (`words`), whether it is `required`, and for an object its own `fields` and the fewest of them it must give, `minFields`. Every report also counts as the agent's heartbeat.",
+  "description": "The report each session verb sends to the board (session-start, session-state, session-spend and session-end), and the report quota sends. A report is given by flags or whole as a JSON object holding this schema's `version` and the verb's fields; the board receives the same body either way. A field not given is not sent, and the board reads it as unknown, never as 0. A descriptor gives the field's `type` (string, integer, number, object or list), and may give the exact `values` it takes, its `min`, for text the `minLength` it must have and whether it must hold more than blanks (`words`), whether it is `required`, and for an object its own `fields` and the fewest of them it must give, `minFields`, and for a list the descriptor of each of its `items`, the fewest it must hold, `minItems`, and the item field no two items may share, `uniqueBy`. Every report also counts as the agent's heartbeat.",
   "verbs": {
     "session-start": {
       "description": "Start an agent's session; the board answers the session's id. Starting a session for an agent that still has one open ends the earlier one.",
@@ -53,6 +53,12 @@
             "pay-per-token"
           ],
           "description": "How the model's use is paid for."
+        },
+        "plan": {
+          "type": "string",
+          "description": "The provider plan the session uses, by the name its quota reports give it. Not given, it is the provider's only plan, or unknown.",
+          "minLength": 1,
+          "words": true
         },
         "cap": {
           "type": "object",
@@ -291,6 +297,57 @@
             }
           },
           "minFields": 1
+        }
+      }
+    },
+    "quota": {
+      "description": "A provider plan's quota windows, as a project's agent read them: each window's name, the share of it used and when it resets. Quota is board-wide: every report is kept, and a window past its reset reads unknown until it is reported again. It is not a session report and counts as no heartbeat.",
+      "fields": {
+        "provider": {
+          "type": "string",
+          "description": "The plan's provider.",
+          "required": true,
+          "minLength": 1,
+          "words": true
+        },
+        "plan": {
+          "type": "string",
+          "description": "The plan, by the name sessions give it with session-start --plan.",
+          "required": true,
+          "minLength": 1,
+          "words": true
+        },
+        "windows": {
+          "type": "list",
+          "description": "The plan's windows, in the order given; at least one, each name once.",
+          "required": true,
+          "minItems": 1,
+          "uniqueBy": "name",
+          "items": {
+            "type": "object",
+            "description": "One window.",
+            "fields": {
+              "name": {
+                "type": "string",
+                "description": "The window's name, as the vendor gives it.",
+                "required": true,
+                "minLength": 1,
+                "words": true
+              },
+              "usedPercent": {
+                "type": "number",
+                "min": 0,
+                "description": "The share of the window used, in percent; above 100 when the vendor reports it so.",
+                "required": true
+              },
+              "resetsAt": {
+                "type": "integer",
+                "min": 0,
+                "description": "When the window resets, in epoch milliseconds.",
+                "required": true
+              }
+            }
+          }
         }
       }
     }

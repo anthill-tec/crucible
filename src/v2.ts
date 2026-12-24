@@ -41,6 +41,9 @@ import type { SessionFilter } from "./agent-sessions.ts";
 import { parseOrchestratorEvent, parseSandeshMessage } from "./interactions.ts";
 import type { OrchestratorEventFilter, TimeWindow } from "./interactions.ts";
 import { got } from "./report-fields.ts";
+import { resolvePrices } from "./prices.ts";
+import { isBudget, queueSpend } from "./wave-budgets.ts";
+import { parseQuotaReport } from "./plan-quota.ts";
 import {
   compareContainers,
   compareVersionLabels,
@@ -108,7 +111,7 @@ import type {
 // The runtime's own web classes, captured as this module loads, so every v2
 // answer is a native Response even while another library's globals are
 // installed (see the matching capture in src/server.ts).
-const { Blob, Request, Response } = globalThis;
+const { Request, Response } = globalThis;
 
 export interface V2Deps {
   version: string;
@@ -187,6 +190,8 @@ interface V2Body {
   // date (epoch seconds), which makes the post a lost-landing recovery.
   mergedAt?: unknown;
   crs?: unknown;
+  // `wave-sequence`: the wave's budget in US dollars, or null to withdraw it.
+  budget?: unknown;
   // CR-CRU-084 §S1 — the packages that release delivered, declared by the
   // ceremony (registry + name + version per artifact).
   packages?: unknown;
@@ -330,7 +335,13 @@ async function readIngestBody(req: Request): Promise<V2Body | null | Response> {
     }
     chunks.push(value);
   }
-  return readBody(new Request(req.url, { method: "POST", body: new Blob(chunks) }));
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return readBody(new Request(req.url, { method: "POST", body }));
 }
 
 /** Read a body stream to its end, keeping nothing. */
@@ -840,7 +851,6 @@ async function handleAgentTouch(
     }
   }
 
-  const existed = store.hasAgent(pk.key, agentId);
   const opts: TouchAgentOpts = {};
   if (body.status === "busy" || body.status === "online") {
     opts.status = body.status;
@@ -869,25 +879,28 @@ async function handleAgentTouch(
     if (binding.fail !== undefined) return binding.fail;
     opts.boundCycleId = body.cycleId;
   }
-  store.touchAgent(pk.key, agentId, opts);
-  // CR-CRU-011 §S1 — a REAL registration (row created) appends a lifecycle
-  // event; a heartbeat on an existing agent never does.
-  // CR-CRU-057 §S1 — the journal entry carries the DECLARED role (the very
-  // value just validated at this boundary), so a finished agent's registration
-  // stays classifiable after its row is deleted.
-  if (!existed) {
-    // CR-CRU-094 §S2 — and the cycle binding validated one statement above,
-    // so an agent that registers bound is attributable from its registration
-    // alone — before any run, and after its row is pruned for silence.
-    store.recordLifecycleEvent(
-      pk.key,
-      agentId,
-      "registered",
-      undefined,
-      opts.role,
-      opts.boundCycleId,
-    );
-  }
+  // The touch and the registration it may be are stored as one, or not at all.
+  const existed = store.atomically(() => {
+    const held = store.hasAgent(pk.key, agentId);
+    store.touchAgent(pk.key, agentId, opts);
+    // A REAL registration (row created) appends a lifecycle event; a heartbeat
+    // on an existing agent never does. The journal entry carries the DECLARED
+    // role (the very value just validated at this boundary), so a finished
+    // agent's registration stays classifiable after its row is deleted.
+    if (!held) {
+      // And the cycle binding validated above, so an agent that registers bound is attributable from its registration
+      // alone — before any run, and after its row is pruned for silence.
+      store.recordLifecycleEvent(
+        pk.key,
+        agentId,
+        "registered",
+        undefined,
+        opts.role,
+        opts.boundCycleId,
+      );
+    }
+    return held;
+  });
   return json({ ok: true, changed: !existed, help: hints.registered });
 }
 
@@ -919,6 +932,28 @@ async function handleSessionStart(store: Store, req: Request): Promise<Response>
   }
   const id = store.startAgentSession(pk.key, start);
   return json({ ok: true, changed: true, session: id, help: sessionHints.afterReport(id) }, 201);
+}
+
+// ── Plan quota ─────────────────────────────────────────────────────────────
+//
+// A project's dispatcher reports a provider plan's windows; no registration is
+// needed, as for a session. The plans are read board-wide.
+
+/** POST /api/v2/quota: a plan's windows as reported, kept and announced. */
+async function handleQuotaReport(store: Store, req: Request): Promise<Response> {
+  const body = await readBody(req);
+  if (body === null) return fail(400, "malformed JSON body");
+  const pk = requireProject(store, body.projectKey);
+  if ("fail" in pk) return pk.fail;
+  const parsed = parseQuotaReport(body as Record<string, unknown>);
+  if (!parsed.ok) return fail(400, parsed.error);
+  store.reportQuota(pk.key, parsed.value);
+  return json({ ok: true, changed: true }, 201);
+}
+
+/** GET /api/v2/quota: every plan the board holds, with its windows and their shares by project. */
+function handleQuotaRead(store: Store): Response {
+  return json({ ok: true, plans: store.readQuota() });
 }
 
 /**
@@ -999,7 +1034,7 @@ async function handleSessionSpend(store: Store, req: Request): Promise<Response>
   if (!spend.ok) return fail(400, spend.error, { help: sessionHints.spendFields });
   const target = resolveReportedSession(store, pk.key, body);
   if ("fail" in target) return target.fail;
-  const changed = store.reportAgentSessionSpend(pk.key, target.sessionId, spend.value);
+  const changed = store.atomically(() => store.reportAgentSessionSpend(pk.key, target.sessionId, spend.value));
   return json({ ok: true, changed, session: target.sessionId, help: sessionHints.afterReport(target.sessionId) });
 }
 
@@ -1017,7 +1052,7 @@ async function handleSessionState(store: Store, req: Request): Promise<Response>
   if (!report.ok) return fail(400, report.error, { help: sessionHints.stateFields });
   const target = resolveReportedSession(store, pk.key, body);
   if ("fail" in target) return target.fail;
-  const outcome = store.reportAgentSessionState(pk.key, target.sessionId, report.value);
+  const outcome = store.atomically(() => store.reportAgentSessionState(pk.key, target.sessionId, report.value));
   if (outcome.ended) {
     return fail(409, `session ${target.sessionId} has ended; an ended session takes no state`, {
       help: sessionHints.stateAfterEnd(target.sessionId),
@@ -1047,7 +1082,7 @@ async function handleSessionEnd(store: Store, req: Request): Promise<Response> {
       help: sessionHints.endFields,
     });
   }
-  const { outcome, changed } = store.endAgentSession(pk.key, target.sessionId, end.value);
+  const { outcome, changed } = store.atomically(() => store.endAgentSession(pk.key, target.sessionId, end.value));
   if (outcome.kind === "differs") {
     return fail(
       409,
@@ -1252,29 +1287,31 @@ async function handleAgentUnregister(store: Store, req: Request): Promise<Respon
   if (typeof agentId !== "string" || agentId.length === 0) {
     return fail(400, "agentId is required");
   }
-  // CR-CRU-011 §S1 — snapshot firstSeen BEFORE removeAgent hard-deletes the
-  // row (the round-11 audit's gap: the final runtime must survive deletion).
-  const agent = store.getAgent(pk.key, agentId);
-  store.removeAgent(pk.key, agentId);
-  // CR-CRU-008 §S4 precondition 4 — {silent:true} removes the agent WITHOUT
-  // journaling the lifecycle event (the clients' anti-ghost cleanup path);
-  // any other value keeps the non-silent journaling byte-unchanged.
-  // CR-CRU-057 §S1 — role joins firstSeen in the pre-deletion snapshot above:
-  // the final journal entry names the role the agent actually declared, read
-  // from the row while it still existed.
-  if (agent !== null && body.silent !== true) {
-    // CR-CRU-094 §S2 — the cycle binding joins firstSeen/role in that SAME
-    // pre-deletion snapshot: the closing entry names the cycle the agent was
-    // bound to while the row still said so.
-    store.recordLifecycleEvent(
-      pk.key,
-      agentId,
-      "unregistered",
-      agent.firstSeen,
-      agent.role,
-      agent.boundCycleId,
-    );
-  }
+  // The removal and its journal entry are stored as one, or not at all.
+  const agent = store.atomically(() => {
+    // firstSeen is snapshot BEFORE removeAgent hard-deletes the row: the final
+    // runtime must survive deletion.
+    const held = store.getAgent(pk.key, agentId);
+    store.removeAgent(pk.key, agentId);
+    // {silent:true} removes the agent WITHOUT journaling the lifecycle event
+    // (the clients' anti-ghost cleanup path); any other value journals it.
+    // Role joins firstSeen in the pre-deletion snapshot above: the final
+    // journal entry names the role the agent actually declared, read from the
+    // row while it still existed.
+    if (held !== null && body.silent !== true) {
+      // The cycle binding joins firstSeen and role in that SAME pre-deletion snapshot: the closing entry names the cycle the agent was
+      // bound to while the row still said so.
+      store.recordLifecycleEvent(
+        pk.key,
+        agentId,
+        "unregistered",
+        held.firstSeen,
+        held.role,
+        held.boundCycleId,
+      );
+    }
+    return held;
+  });
   return json({ ok: true, changed: agent !== null });
 }
 
@@ -1755,7 +1792,7 @@ function refuseIngest(
   attach: { fail: Response; refusal?: string },
 ): Response {
   if (attach.refusal !== undefined) {
-    store.touchAgent(projectKey, agentId, { message: attach.refusal });
+    store.atomically(() => store.touchAgent(projectKey, agentId, { message: attach.refusal }));
   }
   return attach.fail;
 }
@@ -1894,12 +1931,14 @@ async function handleRunStart(store: Store, req: Request): Promise<Response> {
   const attach = resolveIngestAttach(store, pk.key, agentId, body, true);
   if (attach.fail !== undefined) return attach.fail;
 
-  const run = store.startRun(pk.key, agentId, {
-    ...runMeta(body),
-    ...(attach.context !== undefined ? { context: attach.context } : {}),
-    ...(releaseRef.release !== undefined ? { release: releaseRef.release } : {}),
-    ...(typeof total === "number" ? { total } : {}),
-  });
+  const run = store.atomically(() =>
+    store.startRun(pk.key, agentId, {
+      ...runMeta(body),
+      ...(attach.context !== undefined ? { context: attach.context } : {}),
+      ...(releaseRef.release !== undefined ? { release: releaseRef.release } : {}),
+      ...(typeof total === "number" ? { total } : {}),
+    }),
+  );
   return json(
     {
       ok: true,
@@ -2303,36 +2342,39 @@ async function handleRuns(store: Store, req: Request): Promise<Response> {
     // stream codec.
     const streamedRun = refuseStreamedRunClose(store, close.runId);
     if (streamedRun !== null) return streamedRun;
-    filed = fileRun(parsed);
+    // The run's touch, its event, retention and its end are stored as one.
+    filed = store.atomically(() => fileRun(parsed));
   } else {
     // CR-CRU-200 §S3 — the decode, the event, `endRun` and the deletion of the
     // batches and live state are one transaction that re-reads the run's open
     // state inside it.
     const runId = close.runId ?? String(body.runId);
-    const closed = store.closeStreamedRun(runId, (held) => {
-      if (held === null) {
-        return {
-          error: `run ${runId} holds no stream — codec ${codecName} closes a run's held stream; run NOT stored`,
-        };
-      }
-      // The close names the stream codec the run's first batch fixed.
-      if (held.codec !== codecName) {
-        return {
-          error: `run ${runId} streams its record with codec \`${held.codec}\`; close it with that codec, not ${codecName} — run NOT stored`,
-        };
-      }
-      const decoded = parseStreamBody(codec, held, body, codecName, framework);
-      if ("error" in decoded) return decoded;
-      const incomplete = streamIncompleteness(decoded, body.runnerExit, runId);
-      if (typeof incomplete === "object") return incomplete;
-      if (incomplete !== undefined) {
-        decoded.warnings.push({
-          code: "stream-incomplete",
-          detail: `the stream cannot be trusted: ${incomplete} — the run is stored flagged incomplete`,
-        });
-      }
-      return fileRun(decoded, incomplete);
-    });
+    const closed = store.atomically(() =>
+      store.closeStreamedRun(runId, (held) => {
+        if (held === null) {
+          return {
+            error: `run ${runId} holds no stream — codec ${codecName} closes a run's held stream; run NOT stored`,
+          };
+        }
+        // The close names the stream codec the run's first batch fixed.
+        if (held.codec !== codecName) {
+          return {
+            error: `run ${runId} streams its record with codec \`${held.codec}\`; close it with that codec, not ${codecName} — run NOT stored`,
+          };
+        }
+        const decoded = parseStreamBody(codec, held, body, codecName, framework);
+        if ("error" in decoded) return decoded;
+        const incomplete = streamIncompleteness(decoded, body.runnerExit, runId);
+        if (typeof incomplete === "object") return incomplete;
+        if (incomplete !== undefined) {
+          decoded.warnings.push({
+            code: "stream-incomplete",
+            detail: `the stream cannot be trusted: ${incomplete} — the run is stored flagged incomplete`,
+          });
+        }
+        return fileRun(decoded, incomplete);
+      }),
+    );
     if (closed === null) {
       const settled = store.getRun(runId);
       return fail(409, `run ${runId} settled before it could be closed — run NOT stored`, {
@@ -2493,21 +2535,25 @@ async function handleRunsParsed(store: Store, req: Request): Promise<Response> {
   const streamedRun = refuseStreamedRunClose(store, close.runId);
   if (streamedRun !== null) return streamedRun;
 
-  const event = store.recordTestEvent(pk.key, agentId, run, {
-    codec: "parsed",
-    ...(typeof body.name === "string" ? { name: body.name } : {}),
-    ...close.started,
-    ...runMeta(body),
-    ...(attach.context !== undefined ? { context: attach.context } : {}),
-    // CR-CRU-057 §S1 — the declared role off the same seam read.
-    ...(attach.role !== undefined ? { role: attach.role } : {}),
-    ...(close.lifecycle !== undefined ? { lifecycle: close.lifecycle } : {}),
-    ...(releaseRef.release !== undefined ? { release: releaseRef.release } : {}),
-    ...(parsedLeaks.leaks !== undefined ? { leaks: parsedLeaks.leaks } : {}),
+  // The run's touch, its event, retention and its end are stored as one.
+  const event = store.atomically(() => {
+    const filed = store.recordTestEvent(pk.key, agentId, run, {
+      codec: "parsed",
+      ...(typeof body.name === "string" ? { name: body.name } : {}),
+      ...close.started,
+      ...runMeta(body),
+      ...(attach.context !== undefined ? { context: attach.context } : {}),
+      // The declared role off the same seam read.
+      ...(attach.role !== undefined ? { role: attach.role } : {}),
+      ...(close.lifecycle !== undefined ? { lifecycle: close.lifecycle } : {}),
+      ...(releaseRef.release !== undefined ? { release: releaseRef.release } : {}),
+      ...(parsedLeaks.leaks !== undefined ? { leaks: parsedLeaks.leaks } : {}),
+    });
+    if (close.runId !== undefined && close.lifecycle !== undefined) {
+      store.endRun(close.runId, filed.id, close.lifecycle.startedAt + close.lifecycle.runtimeMs);
+    }
+    return filed;
   });
-  if (close.runId !== undefined && close.lifecycle !== undefined) {
-    store.endRun(close.runId, event.id, close.lifecycle.startedAt + close.lifecycle.runtimeMs);
-  }
   // §S3 — RED transition hint; coverage arrived but the store dropped it
   // (failing run) — say so in help too. §S7 adds the stale-cycle note.
   const dropped = hasCoverage && event.coverage === undefined;
@@ -2583,19 +2629,23 @@ async function handleRunsCompile(store: Store, req: Request): Promise<Response> 
   // CR-CRU-200 §S3 — a run that streams its record closes only with its stream codec.
   const streamedRun = refuseStreamedRunClose(store, close.runId);
   if (streamedRun !== null) return streamedRun;
-  const event = store.recordCompileEvent(pk.key, agentId, report, {
-    codec: report.format,
-    ...close.started,
-    ...runMeta(body),
-    ...(attach.context !== undefined ? { context: attach.context } : {}),
-    ...(attach.role !== undefined ? { role: attach.role } : {}),
-    ...(close.lifecycle !== undefined ? { lifecycle: close.lifecycle } : {}),
-    ...(releaseRef.release !== undefined ? { release: releaseRef.release } : {}),
-    ...(lint !== undefined ? { lint } : {}),
+  // The run's touch, its event, retention and its end are stored as one.
+  const event = store.atomically(() => {
+    const filed = store.recordCompileEvent(pk.key, agentId, report, {
+      codec: report.format,
+      ...close.started,
+      ...runMeta(body),
+      ...(attach.context !== undefined ? { context: attach.context } : {}),
+      ...(attach.role !== undefined ? { role: attach.role } : {}),
+      ...(close.lifecycle !== undefined ? { lifecycle: close.lifecycle } : {}),
+      ...(releaseRef.release !== undefined ? { release: releaseRef.release } : {}),
+      ...(lint !== undefined ? { lint } : {}),
+    });
+    if (close.runId !== undefined && close.lifecycle !== undefined) {
+      store.endRun(close.runId, filed.id, close.lifecycle.startedAt + close.lifecycle.runtimeMs);
+    }
+    return filed;
   });
-  if (close.runId !== undefined && close.lifecycle !== undefined) {
-    store.endRun(close.runId, event.id, close.lifecycle.startedAt + close.lifecycle.runtimeMs);
-  }
   const noun = lint !== undefined ? "LINT" : "COMPILE";
   const verdict =
     report.errorCount > 0
@@ -2715,12 +2765,15 @@ async function handleGates(store: Store, req: Request): Promise<Response> {
   // first-class on the event. Ignored unless it is a non-empty string.
   const version =
     typeof body.version === "string" && body.version.length > 0 ? body.version : undefined;
-  const event = store.recordGateEvent(pk.key, agentId, gate, {
-    ...(attach.context !== undefined ? { context: attach.context } : eventContext(body)),
-    // CR-CRU-057 §S1 — the declared role off the same seam read.
-    ...(attach.role !== undefined ? { role: attach.role } : {}),
-    ...(version !== undefined ? { version } : {}),
-  });
+  // The caller's touch and the gate are stored as one.
+  const event = store.atomically(() =>
+    store.recordGateEvent(pk.key, agentId, gate, {
+      ...(attach.context !== undefined ? { context: attach.context } : eventContext(body)),
+      // The declared role off the same seam read.
+      ...(attach.role !== undefined ? { role: attach.role } : {}),
+      ...(version !== undefined ? { version } : {}),
+    }),
+  );
   // CR-CRU-056 §S3 (C5) — the second stamped surface echoes its attachment on
   // exactly the same `context.cycleId` path as the run-ingest response.
   return evidenceResponse(
@@ -2811,24 +2864,27 @@ async function handleGateDecisions(store: Store, req: Request): Promise<Response
   // binding (validateUnbound stays false, exactly as a gate snapshot's).
   const attach = resolveIngestAttach(store, pk.key, agentId, body, false);
   if (attach.fail !== undefined) return attach.fail;
-  const decision = store.recordGateDecision(
-    pk.key,
-    agentId,
-    {
-      runId: d.runId,
-      action: d.action as GateDecisionAction,
-      ...(text.step !== undefined ? { step: text.step } : {}),
-      ...(Array.isArray(findings) ? { findings: findings as string[] } : {}),
-      ...(typeof addedFinding === "object" && addedFinding !== null
-        ? { addedFinding: addedFinding as Record<string, unknown> }
-        : {}),
-      ...(text.instructions !== undefined ? { instructions: text.instructions } : {}),
-      ...(text.reason !== undefined ? { reason: text.reason } : {}),
-    },
-    {
-      ...(attach.context !== undefined ? { context: attach.context } : eventContext(body)),
-      ...(attach.role !== undefined ? { role: attach.role } : {}),
-    },
+  // The caller's touch and the decision are stored as one.
+  const decision = store.atomically(() =>
+    store.recordGateDecision(
+      pk.key,
+      agentId,
+      {
+        runId: d.runId as string,
+        action: d.action as GateDecisionAction,
+        ...(text.step !== undefined ? { step: text.step } : {}),
+        ...(Array.isArray(findings) ? { findings: findings as string[] } : {}),
+        ...(typeof addedFinding === "object" && addedFinding !== null
+          ? { addedFinding: addedFinding as Record<string, unknown> }
+          : {}),
+        ...(text.instructions !== undefined ? { instructions: text.instructions } : {}),
+        ...(text.reason !== undefined ? { reason: text.reason } : {}),
+      },
+      {
+        ...(attach.context !== undefined ? { context: attach.context } : eventContext(body)),
+        ...(attach.role !== undefined ? { role: attach.role } : {}),
+      },
+    ),
   );
   // A decision is not an event: its id is answered as `decision`, and the
   // reply names the one read that shows it (the gate's), never the cycle's.
@@ -3325,7 +3381,9 @@ async function handleMilestones(store: Store, req: Request): Promise<Response> {
   }
   let written: ReturnType<Store["recordMilestoneEvent"]>;
   try {
-    written = store.recordMilestoneEvent(pk.key, agentId, body.type, {
+    // The caller's touch and the milestone are stored as one.
+    const type = body.type;
+    written = store.atomically(() => store.recordMilestoneEvent(pk.key, agentId, type, {
       ...(gate !== undefined ? { gate } : {}),
       ...(acceptedFailingGateReason !== undefined ? { acceptedFailingGateReason } : {}),
       ...(mergedAt !== undefined ? { mergedAt } : {}),
@@ -3344,7 +3402,7 @@ async function handleMilestones(store: Store, req: Request): Promise<Response> {
       // refuses outright when the two name different cycles), and an unbound
       // poster's body context is carried verbatim as before.
       ...(attach.context !== undefined ? { context: attach.context } : eventContext(body)),
-    });
+    }));
   } catch (error) {
     // A repair that matched no delivered record of its label wrote nothing:
     // the answer names the commits the label holds, so the caller can re-run
@@ -3575,7 +3633,8 @@ async function handlePlanFile(store: Store, key: string, req: Request): Promise<
   let registration: QueueSeqReport & { changed: boolean } | undefined;
   let plan: Plan | PlanOpError;
   if (entry === undefined) {
-    plan = store.filePlan(pk.key, planInput);
+    // The plan and its cycles are stored as one.
+    plan = store.atomically(() => store.filePlan(pk.key, planInput));
   } else {
     // `cr-plan`'s own catch: a wave whose seq block is full refuses in
     // `wave-sequence`'s envelope, with nothing written.
@@ -3613,7 +3672,7 @@ async function handlePlanFile(store: Store, key: string, req: Request): Promise<
       ...(registration !== undefined
         ? {
             converged: !registration.changed,
-            entry: store.listQueue(pk.key).find((row) => row.cr === plan.cr),
+            entry: queueRead(store, pk.key).entries.find((row) => row.cr === plan.cr),
           }
         : {}),
     },
@@ -3667,7 +3726,7 @@ async function handleCycleAppend(
     if ("fail" in record) return record.fail;
     change = record;
   }
-  const cycle = store.appendCycle(pk.key, planId, parsed, before, change);
+  const cycle = store.atomically(() => store.appendCycle(pk.key, planId, parsed, before, change));
   if ("error" in cycle) {
     const help =
       cycle.code === "insert-before-active"
@@ -3730,7 +3789,8 @@ async function handleCycleTransition(
     // CR-CRU-165 §S1 — a rename is a recorded plan change.
     const record = requirePlanChange(store, pk.key, body, `renaming cycle ${cycleId}`);
     if ("fail" in record) return record.fail;
-    const edited = store.editCycleLabel(pk.key, planId, cycleId, body.label, record);
+    const label = body.label;
+    const edited = store.atomically(() => store.editCycleLabel(pk.key, planId, cycleId, label, record));
     if ("error" in edited) {
       const help =
         edited.code === "locked"
@@ -3757,7 +3817,8 @@ async function handleCycleTransition(
     if ("fail" in record) return record.fail;
     change = record;
   }
-  const cycle = store.transitionCycle(pk.key, planId, cycleId, body.status as CycleStatus, change);
+  const status = body.status as CycleStatus;
+  const cycle = store.atomically(() => store.transitionCycle(pk.key, planId, cycleId, status, change));
   if ("error" in cycle) {
     // CR-CRU-024 §S4 — attach the help[] matching the store's refusal code.
     const help =
@@ -3803,7 +3864,8 @@ async function handlePlanClose(
     if (typeof body.orchestrator !== "string") {
       return fail(400, "orchestrator must be a string", { help: hints.planFileInput });
     }
-    const stamped = store.stampOrchestrator(pk.key, planId, body.orchestrator);
+    const orchestrator = body.orchestrator;
+    const stamped = store.atomically(() => store.stampOrchestrator(pk.key, planId, orchestrator));
     if ("error" in stamped) {
       return fail(stamped.notFound === true ? 404 : 400, stamped.error, {
         help: stamped.notFound === true ? hints.planCycleNotFound : hints.closedPlan,
@@ -3820,7 +3882,7 @@ async function handlePlanClose(
       return fail(400, "wave must be a string", { help: hints.planFileInput });
     }
     const wave = typeof body.wave === "string" ? body.wave : String(body.wave);
-    const stamped = store.stampWave(pk.key, planId, wave);
+    const stamped = store.atomically(() => store.stampWave(pk.key, planId, wave));
     if ("error" in stamped) {
       return fail(stamped.notFound === true ? 404 : 400, stamped.error, {
         help: hints.planCycleNotFound,
@@ -3863,7 +3925,7 @@ async function handlePlanClose(
       { help: hints.closedPlan },
     );
   }
-  const plan = store.closePlan(pk.key, planId, merge, lateSpecEdits);
+  const plan = store.atomically(() => store.closePlan(pk.key, planId, merge, lateSpecEdits));
   if ("error" in plan) {
     return fail(
       plan.notFound === true ? 404 : 400,
@@ -3960,7 +4022,7 @@ async function handlePlanAbort(
   if (planId === null) {
     return fail(404, `plan not found: ${planIdRaw}`, { help: hints.planCycleNotFound });
   }
-  const plan = store.abortPlan(pk.key, planId, record);
+  const plan = store.atomically(() => store.abortPlan(pk.key, planId, record));
   if ("error" in plan) {
     return fail(plan.notFound === true ? 404 : 400, plan.error, {
       help: plan.notFound === true ? hints.planCycleNotFound : hints.closedPlan,
@@ -3980,7 +4042,7 @@ async function handleProjectStop(store: Store, key: string, req: Request): Promi
   const body = (await readBody(req)) ?? {};
   const caller = requireRegisteredCaller(store, pk.key, body);
   if ("fail" in caller) return caller.fail;
-  const checkpointed = store.stopProject(pk.key);
+  const checkpointed = store.atomically(() => store.stopProject(pk.key));
   return json({ ok: true, checkpointed });
 }
 
@@ -4835,8 +4897,23 @@ function handleQueueGet(store: Store, key: string, req: Request, url: URL): Resp
   if (store.getProject(key) === null) {
     return fail(404, `unknown project: ${key}`, { help: hints.unknownProject });
   }
-  const entries = store.listQueue(key);
-  return reply(req, url, { ok: true, entries, tracks: declaredTracks(entries) });
+  const { entries, waves } = queueRead(store, key);
+  return reply(req, url, { ok: true, entries, tracks: declaredTracks(entries), waves });
+}
+
+/**
+ * The queue as its read gives it: each entry with its CR's spend, and each
+ * wave with its budget and spend. Every answer that gives a queue row takes it
+ * from here. Every session and every budget row is read once, and the price
+ * table resolved once, whatever the number of crs, waves and sessions.
+ */
+function queueRead(store: Store, key: string): ReturnType<typeof queueSpend<QueueEntry>> {
+  return queueSpend(
+    store.listQueue(key),
+    store.listSessionCostFacts(key),
+    store.listWaveBudgetRows(key),
+    resolvePrices(),
+  );
 }
 
 /**
@@ -5154,7 +5231,7 @@ async function handleQueuePost(store: Store, key: string, req: Request): Promise
   ];
   return json({
     ok: true,
-    entries: store.listQueue(key),
+    entries: queueRead(store, key).entries,
     unknownDependencies,
     // CR-CRU-091 §S2/AC23 — warn-and-write: the post landed, and the crs whose
     // position this write invented are named rather than left to read as
@@ -5778,11 +5855,14 @@ async function handleReleasePropose(store: Store, key: string, req: Request): Pr
     return fail(400, "`targetAt` must be a positive number of epoch SECONDS");
   }
   const targetAt: number = body.targetAt;
-  const { event, changed } = store.recordReleaseProposal(pk.key, caller.agentId, {
-    label: body.label,
-    targetAt,
-    ...eventContext(body),
-  });
+  const label: string = body.label;
+  const { event, changed } = store.atomically(() =>
+    store.recordReleaseProposal(pk.key, caller.agentId, {
+      label,
+      targetAt,
+      ...eventContext(body),
+    }),
+  );
   return json({
     ok: true,
     converged: !changed,
@@ -5813,7 +5893,8 @@ async function handleReleaseStart(
   if (typeof body.commit !== "string" || body.commit.length === 0) {
     return fail(400, "`commit` is required — the commit the release's branch was cut at");
   }
-  const result = store.recordReleaseStart(pk.key, caller.agentId, { label, commit: body.commit });
+  const commit: string = body.commit;
+  const result = store.atomically(() => store.recordReleaseStart(pk.key, caller.agentId, { label, commit }));
   if ("refused" in result) {
     return result.refused === "shipped"
       ? fail(409, `release ${label} has shipped; a shipped release does not start`)
@@ -5986,7 +6067,7 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
     throw error;
   }
   const { changed } = report;
-  const entries = store.listQueue(pk.key);
+  const { entries } = queueRead(store, pk.key);
   const touched = new Set([body.cr]);
   return json({
     ok: true,
@@ -6097,13 +6178,22 @@ async function handleWaveSequence(store: Store, key: string, req: Request): Prom
   if (body.wave === undefined || body.wave === null || String(body.wave).length === 0) {
     return fail(400, "`wave` is required — the wave whose order this call authors");
   }
-  if (!Array.isArray(body.crs) || body.crs.length === 0) {
+  // The wave's budget, in US dollars: a number of 0 or more, `null` to
+  // withdraw it, absent to leave it as it is. Refused before anything is
+  // written, so a bad budget beside `crs` applies the order neither.
+  const budget = body.budget;
+  if (budget !== undefined && budget !== null && !isBudget(budget)) {
+    return fail(400, `\`budget\` must be a number of US dollars, 0 or more, or null to withdraw it (got ${got(budget)})`);
+  }
+  const budgetOnly = body.crs === undefined && budget !== undefined;
+  if (!budgetOnly && (!Array.isArray(body.crs) || body.crs.length === 0)) {
     return fail(400, "`crs` is required — the whole ordered list of the wave's crs");
   }
   // handleQueuePost's precedent: the offending field AND its index.
   const crs: string[] = [];
-  for (let index = 0; index < body.crs.length; index++) {
-    const cr: unknown = body.crs[index];
+  const posted: unknown[] = Array.isArray(body.crs) ? body.crs : [];
+  for (let index = 0; index < posted.length; index++) {
+    const cr: unknown = posted[index];
     if (typeof cr !== "string" || cr.length === 0) {
       return fail(400, `\`crs\` entry at index ${index} is not a non-empty cr id`);
     }
@@ -6123,10 +6213,19 @@ async function handleWaveSequence(store: Store, key: string, req: Request): Prom
   });
   if ("fail" in membership) return membership.fail;
   const { track } = membership;
+  const wave = String(body.wave);
+  const declareBudget = (): boolean =>
+    budget === undefined
+      ? false
+      : store.declareWaveBudget(pk.key, { release: body.release as string, wave, usd: budget, author: caller.agentId });
+  // A budget alone takes a wave of a proposed release whether it holds a cr
+  // yet or not, and leaves the wave's order as it is.
+  if (budgetOnly) {
+    return json({ ok: true, converged: !declareBudget(), entries: [], warnings: [], unknownDependencies: [] });
+  }
 
   // §S4 — sequencing never PLANS: every named cr must already hold a row in
   // exactly this container, and one that does not refuses the whole call.
-  const wave = String(body.wave);
   const container = `${body.release}/${wave}`;
   const entries = store.listQueue(pk.key);
   const byCr = new Map(entries.map((entry) => [entry.cr, entry]));
@@ -6168,13 +6267,18 @@ async function handleWaveSequence(store: Store, key: string, req: Request): Prom
   const cycle = refuseDependencyCycle(entries, crs);
   if (cycle !== null) return cycle;
 
-  const { changed, omitted } = store.sequenceQueueWave(pk.key, {
-    release: body.release,
-    wave,
-    crs,
-    ...(track !== undefined ? { track } : {}),
-  });
-  const sequenced = store.listQueue(pk.key);
+  // The wave's order and its budget are stored as one.
+  const release: string = body.release;
+  const { changed, omitted, budgetChanged } = store.atomically(() => ({
+    ...store.sequenceQueueWave(pk.key, {
+      release,
+      wave,
+      crs,
+      ...(track !== undefined ? { track } : {}),
+    }),
+    budgetChanged: declareBudget(),
+  }));
+  const sequenced = queueRead(store, pk.key).entries;
   const touched = new Set([...crs, ...omitted]);
   const warnings = changed ? dependencyWarnings(sequenced, touched) : [];
   if (changed && omitted.length > 0) {
@@ -6190,7 +6294,7 @@ async function handleWaveSequence(store: Store, key: string, req: Request): Prom
   }
   return json({
     ok: true,
-    converged: !changed,
+    converged: !changed && !budgetChanged,
     entries: sequenced.filter((entry) => touched.has(entry.cr)),
     warnings,
     unknownDependencies: unknownDependencies(sequenced, touched),
@@ -6268,7 +6372,7 @@ async function handleCrDepends(store: Store, key: string, req: Request): Promise
       help: roadmapHints.unregisteredCr(body.cr),
     });
   }
-  const declared = store.listQueue(pk.key);
+  const declared = queueRead(store, pk.key).entries;
   // AC9 — the same reporting envelope `cr-plan` answers with, scoped to the
   // ONE cr this call touched: `dependencyWarnings` names a pair only when it
   // involves a touched cr, so a verb that forgot to name its subject here
@@ -6348,7 +6452,7 @@ async function handleCrLifecycle(
   return json({
     ok: true,
     converged: !result.changed,
-    entry: store.listQueue(pk.key).find((entry) => entry.cr === cr),
+    entry: queueRead(store, pk.key).entries.find((entry) => entry.cr === cr),
     ...(verb === "supersede"
       ? { resolvedDependants: dependants }
       : { brokenDependants: dependants }),
@@ -6667,7 +6771,7 @@ async function handleProjectPatch(store: Store, key: string, req: Request): Prom
     // codebase's uniform "nothing changed" answer, not a 400.
     return json({ ok: true, changed: false });
   }
-  const changed = store.updateProject(pk.key, patch);
+  const changed = store.atomically(() => store.updateProject(pk.key, patch));
   return json({ ok: true, changed });
 }
 
@@ -7326,6 +7430,11 @@ export function handleV2(
   }
   if (req.method === "POST" && pathname === "/api/v2/sessions/end") {
     return handleSessionEnd(store, req);
+  }
+  // A provider plan's quota: reported by a project's dispatcher, read board-wide.
+  if (pathname === "/api/v2/quota") {
+    if (req.method === "POST") return handleQuotaReport(store, req);
+    if (req.method === "GET") return handleQuotaRead(store);
   }
   // An orchestrator's event, reported by the orchestrator itself.
   if (req.method === "POST" && pathname === "/api/v2/orchestrator-events") {

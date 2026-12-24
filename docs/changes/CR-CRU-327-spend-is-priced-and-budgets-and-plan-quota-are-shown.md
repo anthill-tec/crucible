@@ -1,6 +1,6 @@
 # CR-CRU-327 — spend is priced, and budgets and plan quota are shown
 
-**Status:** FILED 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19)
+**Status:** COMPLETED 2026-12-24 · filed 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19)
 **Type:** feature
 **Depends on:** CR-CRU-323
 **Release:** 1.1.0, wave 13
@@ -30,6 +30,8 @@ The user chooses each role's model and plan by what the work costs, and nothing 
   - A CR's spend is the sum of its sessions' costs, read against the sum of their caps; a wave's is its CRs', against its budget. Each says how
     many sessions it couldn't price or found without a cap.
   - Spend over a cap or a budget reads as over. The card and the lanes draw it (CR-CRU-326, CR-CRU-329).
+  - A CR is over when the sessions that have a cap cost more than their caps. A session without one counts in the CR's spend, never in
+    whether it is over; the read gives the capped sessions' cost beside the whole.
 - **`quota`, a client verb:** a provider plan's windows (name, share used, reset time), as reported, by a project's agent. Quota is
   board-wide. Every report is kept. A window past its reset reads unknown until it is reported again.
   - `session-start --plan <name>` says which plan a session uses. Not given, it is the provider's only plan, or unknown.
@@ -37,11 +39,13 @@ The user chooses each role's model and plan by what the work costs, and nothing 
   grew by between two reports goes to the projects whose sessions on that plan spent in between, by their cost; growth with none is
   *outside tracked projects*, as is what was used before the first report. The parts add up to the vendor's figure.
 - **The Plans strip (F34)** under the title bar, on every page; absent until a plan is reported.
-  - One chip per plan, with its windows and the time last reported.
+  - One chip per plan, with its windows and the time last reported. Its times stay right on a page left open, past midnight included.
   - A click opens its shares by project.
   - On a narrow screen it scrolls in its own row and never widens the page. Its phone form comes with the bands (F35).
 - **Folded in** (the user, 2026-12-23):
-  - a report that arrives while another process holds the store waits briefly for it, and isn't lost;
+  - a report that arrives while another process holds the store waits briefly for it, and isn't lost. When the wait runs out, the answer
+    says that the board was busy and to send it again. A request answered so has stored nothing, however many things it writes, and sent
+    again it ends as if it had been sent once;
   - the source passes the typecheck of TypeScript 7 as well as the pinned version.
 
 ## Acceptance criteria

@@ -4,6 +4,7 @@ import { Database } from "bun:sqlite";
 import { renameSync } from "node:fs";
 import { releaseMembers } from "./analytics.ts";
 import { configuredRetention, resolveLimit } from "./limits.ts";
+import { resolvePrices, withDerivedCost } from "./prices.ts";
 import type { CompileReport } from "./codecs/compile.ts";
 import { coveragePercent } from "./codecs/coverage.ts";
 import { suiteStatus } from "./codecs/junit.ts";
@@ -29,9 +30,11 @@ import {
   createAgentSessionsTable,
   createOpenSessionsIndex,
   createSessionTelemetryTable,
+  createSpendMovedIndex,
   createVerifyCountsIndex,
   SESSION_DISPATCHER_DDL,
   SESSION_PLAN_DDL,
+  SESSION_QUOTA_COLUMNS,
   createTelemetryCountsTable,
   deleteProjectSessions,
   insertSession,
@@ -41,6 +44,7 @@ import {
   seeOpenSessions,
   seeSession,
   sessionById,
+  sessionCostFacts,
   sessionHolder,
   SESSION_STATE_COLUMNS,
   telemetryPage,
@@ -67,8 +71,13 @@ import type {
   SandeshMessagesPage,
   TimeWindow,
 } from "./interactions.ts";
+import { QUOTA_INDEXES, QUOTA_TABLES, createQuotaTables, readQuotaPlans, writeQuotaReport } from "./plan-quota.ts";
+import type { QuotaPlanRead, QuotaReport } from "./plan-quota.ts";
+import { budgetRows, createWaveBudgetsTable, deleteProjectWaveBudgets, writeBudget } from "./wave-budgets.ts";
+import type { StoredBudgetRow } from "./wave-budgets.ts";
 import type {
   AgentSession,
+  SessionCostFacts,
   EndOutcome,
   SessionEnd,
   SessionFilter,
@@ -1033,7 +1042,7 @@ export interface RecordEventMeta {
   leaks?: LeakRecord[];
 }
 
-export type ChangeKind = "projects" | "agents" | "events";
+export type ChangeKind = "projects" | "agents" | "events" | "quota";
 export type ChangeListener = (kind: ChangeKind, projectKey?: string) => void;
 
 /**
@@ -1383,6 +1392,30 @@ function readUserVersion(db: Database): number {
 /** Interpolated, not bound: sqlite never parameterizes a PRAGMA value. */
 function stampUserVersion(db: Database, version: number): void {
   db.exec(`PRAGMA user_version = ${Math.trunc(version)}`);
+}
+
+/**
+ * How long a write waits for the store while another process holds it:
+ * `store_lock_wait_ms`, read at the point of use. Interpolated, not bound, for
+ * the reason `stampUserVersion` gives.
+ */
+function applyLockWait(db: Database): void {
+  db.exec(`PRAGMA busy_timeout = ${Math.trunc(resolveLimit("store_lock_wait_ms"))}`);
+}
+
+/**
+ * A write transaction that takes the store's write lock at its start
+ * (`BEGIN IMMEDIATE`), waiting up to `store_lock_wait_ms` for another process
+ * that holds it. A deferred one that reads first would meet a lock taken
+ * meanwhile with a stale snapshot, which SQLite refuses at once, waiting for
+ * nothing. Inside another transaction it is a savepoint of that one.
+ */
+function writeTransaction<A extends unknown[], T>(db: Database, fn: (...args: A) => T): (...args: A) => T {
+  const run = db.transaction(fn).immediate;
+  return (...args: A): T => {
+    if (!db.inTransaction) applyLockWait(db);
+    return run(...args);
+  };
 }
 
 /**
@@ -2575,7 +2608,7 @@ export function migrateMilestoneRecords(db: Database): MilestoneRecordMigrationR
       db.query(`DELETE FROM ${table} WHERE event_id = ?`),
     );
 
-    db.transaction(() => {
+    writeTransaction(db, () => {
       for (const row of rows) {
         const isGate = row.kind === "gate";
         const held = (isGate ? heldGate : heldMilestone).get(row.id)!.n > 0;
@@ -2775,7 +2808,7 @@ function unifyReleaseRecords(db: Database): void {
       WHERE id = ?`,
   );
   const drop = db.query(`DELETE FROM milestones WHERE id = ?`);
-  db.transaction(() => {
+  writeTransaction(db, () => {
     for (const [groupKey, members] of byLabel) {
       const [projectKey, label] = groupKey.split("\u0000") as [string, string];
       // The LIVE proposal's target, else the newest one's — the rows arrive
@@ -3629,6 +3662,39 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
       );
     },
   },
+  {
+    description:
+      "wave_budgets + quota + agent_sessions: a wave's budget is journalled, each declaration and withdrawal with its author and time (a CREATE, with its index by project, release and wave); a provider plan's quota reports are kept as records, with their windows and the sessions' spend each weighs its shares by (CREATEs, with their indexes); and a session keeps the provider plan its start named and when its spend last moved (nullable `provider_plan` and `spend_moved_at`, additive ALTERs only where missing, with a partial index by provider; every session held reads no plan, and one holding spend reads it moved at its last sign of life)",
+    apply(db) {
+      createWaveBudgetsTable(db);
+      createQuotaTables(db);
+      // A store with no session table gains it later, in its CURRENT shape.
+      if (!tableExists(db, "agent_sessions")) return;
+      const present = columnsOf(db, "agent_sessions");
+      for (const { column, ddl } of SESSION_QUOTA_COLUMNS) {
+        if (!present.has(column)) db.exec(ddl);
+      }
+      if (!present.has("spend_moved_at")) {
+        db.exec(`
+          UPDATE agent_sessions SET spend_moved_at = COALESCE(last_seen, started_at)
+           WHERE tokens_input IS NOT NULL OR tokens_output IS NOT NULL
+              OR tokens_cache_read IS NOT NULL OR tokens_cache_creation IS NOT NULL;
+        `);
+      }
+      createSpendMovedIndex(db);
+    },
+    satisfiedBy(db) {
+      return (
+        tableExists(db, "wave_budgets") &&
+        indexExists(db, "idx_wave_budgets_project_wave") &&
+        QUOTA_TABLES.every((table) => tableExists(db, table)) &&
+        QUOTA_INDEXES.every((index) => indexExists(db, index)) &&
+        (!tableExists(db, "agent_sessions") ||
+          (SESSION_QUOTA_COLUMNS.every(({ column }) => columnsOf(db, "agent_sessions").has(column)) &&
+            indexExists(db, "idx_agent_sessions_spend_moved")))
+      );
+    },
+  },
 ];
 
 /** The tables a binding to a finished cycle is read across. */
@@ -3951,6 +4017,11 @@ export class Store {
   private seq = 0;
   private readonly listeners = new Set<ChangeListener>();
   /**
+   * The changes a page has yet to hear of, while `atomically` holds a
+   * request's writes in one transaction; null outside one.
+   */
+  private heldChanges: Array<[ChangeKind, string | undefined]> | null = null;
+  /**
    * CR-CRU-023 §S3 (a) — per-Store boot anchor: the live attention epoch of
    * an active cycle starts at max(activatedAt, bootedAt), so time the
    * service spent DOWN is never counted as attention.
@@ -3988,6 +4059,9 @@ export class Store {
     // NOW, before anything is written, so a genuinely unreadable file still
     // reaches open()'s quarantine path.
     this.db.query("PRAGMA schema_version").get();
+    // Every write, its own transaction or not, waits for a store another
+    // process holds, up to `store_lock_wait_ms`.
+    applyLockWait(this.db);
     const chain = opts?.migrations ?? MIGRATIONS;
     const found = readUserVersion(this.db);
     // CR-CRU-071 AC5 — AFTER the corruption probe, BEFORE the chain and before
@@ -4016,7 +4090,7 @@ export class Store {
       // A brand-new store (or `:memory:`): the base schema IS `target`, so it
       // is created and stamped in ONE transaction (AC1). Nothing was migrated
       // and there is nothing to recover, so no backup and no report.
-      const create = this.db.transaction(() => {
+      const create = writeTransaction(this.db, () => {
         this.createBaseTables();
         stampUserVersion(this.db, target);
       });
@@ -4082,7 +4156,7 @@ export class Store {
     let compact = false;
     for (const step of chain) {
       if (step.from < resume) continue;
-      const run = this.db.transaction(() => {
+      const run = writeTransaction(this.db, () => {
         step.apply(this.db);
         stampUserVersion(this.db, step.to);
       });
@@ -4104,7 +4178,7 @@ export class Store {
     }
     if (readUserVersion(this.db) !== target) {
       // A baseline with nothing left to apply still has to be STAMPED (AC2).
-      const stamp = this.db.transaction(() => {
+      const stamp = writeTransaction(this.db, () => {
         stampUserVersion(this.db, target);
       });
       stamp();
@@ -4424,6 +4498,10 @@ export class Store {
     // pass as the migration step's.
     createOrchestratorEventsTable(this.db);
     createSandeshMessagesTables(this.db);
+    // The waves' budget journal and the plans' quota reports, by the same
+    // base pass as the migration step's.
+    createWaveBudgetsTable(this.db);
+    createQuotaTables(this.db);
   }
 
   /**
@@ -4537,7 +4615,7 @@ export class Store {
     change: { set: Record<string, string>; unset: string[] },
   ): { metadata: Record<string, string>; changed: boolean } {
     let changed = false;
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       for (const [metaKey, value] of Object.entries(change.set)) {
         const result = this.db
           .query(
@@ -4695,7 +4773,7 @@ export class Store {
       planCycles: 0,
       rollups: 0,
     };
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       // CR-CRU-129 §S1 — the project's records die with it too. Folded into
       // the SAME `events` count: `ProjectDeleteCounts` is the CR-CRU-052 wire
       // shape and stays it, and the number still means "every event row this
@@ -4736,6 +4814,8 @@ export class Store {
       deleteProjectSessions(this.db, key);
       // Its interactions: records, which only the project's deletion removes.
       deleteProjectInteractions(this.db, key);
+      // Its waves' budget journal: not a reported count.
+      deleteProjectWaveBudgets(this.db, key);
       this.db.query(`DELETE FROM projects WHERE key = ?`).run(key);
     })();
     // Emitted only after the transaction COMMITS — a rolled-back teardown
@@ -4757,7 +4837,7 @@ export class Store {
    */
   startAgentSession(projectKey: string, start: SessionStart): string {
     const startedAt = start.startedAt ?? Date.now();
-    const id = this.db.transaction(() => {
+    const id = writeTransaction(this.db, () => {
       const sessionId = insertSession(this.db, projectKey, { ...start, startedAt }, this.statusReading(projectKey));
       if (start.spend !== undefined) this.keepSpendTelemetry(projectKey, sessionId, start.spend);
       this.touchAgent(projectKey, start.agentId, {
@@ -4803,7 +4883,7 @@ export class Store {
    * every field.
    */
   recordSandeshMessage(message: SandeshMessageReport): boolean {
-    const filed = this.db.transaction(() => insertSandeshMessage(this.db, message))();
+    const filed = writeTransaction(this.db, () => insertSandeshMessage(this.db, message))();
     if (!filed) return false;
     const concerned = new Set<string>();
     for (const mapped of sandeshMapping(this.db, projectsNamed(message)).values()) {
@@ -4824,7 +4904,8 @@ export class Store {
 
   /** One session of the project by its id, with its telemetry, or null. */
   getAgentSession(projectKey: string, sessionId: string): AgentSession | null {
-    return sessionById(this.db, projectKey, sessionId, this.statusReading(projectKey));
+    const session = sessionById(this.db, projectKey, sessionId, this.statusReading(projectKey));
+    return session === null ? null : withDerivedCost(session, resolvePrices());
   }
 
   /**
@@ -4852,9 +4933,50 @@ export class Store {
     return openSessionIdOf(this.db, projectKey, agentId);
   }
 
+  /** Every session of the project that names a CR, as what its cost and cap are read from: one statement. */
+  listSessionCostFacts(projectKey: string): SessionCostFacts[] {
+    return sessionCostFacts(this.db, projectKey);
+  }
+
+  /** Every wave budget row of the project, declarations and withdrawals, oldest first: one statement. */
+  listWaveBudgetRows(projectKey: string): StoredBudgetRow[] {
+    return budgetRows(this.db, projectKey);
+  }
+
+  /**
+   * Declare a wave's budget, or withdraw it with `usd` null, journalled with
+   * its author and the time now. Answers whether it changed what stands.
+   */
+  declareWaveBudget(
+    projectKey: string,
+    budget: { release: string; wave: string; usd: number | null; author: string },
+  ): boolean {
+    return writeTransaction(this.db, () => writeBudget(this.db, projectKey, { ...budget, at: Date.now() }))();
+  }
+
+  // ── Plan quota (records: board-wide; a project's deletion keeps them) ──
+
+  /**
+   * Keep a quota report from a project's agent, stamped with the board's
+   * clock, and announce it to every live page, whichever project it shows.
+   * The route has validated every fact and the project.
+   */
+  reportQuota(projectKey: string, report: QuotaReport): void {
+    writeTransaction(this.db, () => writeQuotaReport(this.db, projectKey, report, Date.now()))();
+    this.emit("quota");
+  }
+
+  /** Every plan the board holds, with its windows and their shares by project, priced now. */
+  readQuota(): QuotaPlanRead[] {
+    return readQuotaPlans(this.db, resolvePrices(), Date.now());
+  }
+
   /** The project's sessions under `filter`, newest start first. */
   listAgentSessions(projectKey: string, filter: SessionFilter = {}): AgentSession[] {
-    return listSessions(this.db, projectKey, filter, this.statusReading(projectKey));
+    const prices = resolvePrices();
+    return listSessions(this.db, projectKey, filter, this.statusReading(projectKey)).map((session) =>
+      withDerivedCost(session, prices),
+    );
   }
 
   /**
@@ -4865,7 +4987,7 @@ export class Store {
    */
   reportAgentSessionSpend(projectKey: string, sessionId: string, spend: SessionSpend): boolean {
     const ended = sessionHolder(this.db, projectKey, sessionId)?.ended ?? false;
-    const changed = this.db.transaction(() => {
+    const changed = writeTransaction(this.db, () => {
       const moved = writeSpend(this.db, projectKey, sessionId, spend);
       if (moved) this.keepSpendTelemetry(projectKey, sessionId, spend);
       return moved;
@@ -4889,7 +5011,7 @@ export class Store {
     if (holder === null) throw new Error(`session ${sessionId} is not held by project ${projectKey}`);
     if (holder.ended) return { ended: true };
     const at = Date.now();
-    const changed = this.db.transaction(() => {
+    const changed = writeTransaction(this.db, () => {
       const moved = writeState(this.db, projectKey, sessionId, report, at);
       if (moved) {
         recordTelemetry(
@@ -4935,7 +5057,7 @@ export class Store {
     sessionId: string,
     end: SessionEnd,
   ): { outcome: EndOutcome; changed: boolean } {
-    const result = this.db.transaction(() => {
+    const result = writeTransaction(this.db, () => {
       const holder = sessionHolder(this.db, projectKey, sessionId);
       if (holder === null) throw new Error(`session ${sessionId} is not held by project ${projectKey}`);
       const outcome = writeEnd(
@@ -5752,7 +5874,7 @@ export class Store {
     };
     if (version !== undefined) {
       const at = Date.now();
-      this.db.transaction(() => {
+      writeTransaction(this.db, () => {
         this.insertEvent(event);
         this.stampGatesRetired(projectKey, version, at);
         // CR-CRU-130 §S2 — and NOTHING is retired for the label itself. The
@@ -5830,7 +5952,7 @@ export class Store {
     if (live === undefined) {
       this.insertEvent(event);
     } else {
-      this.db.transaction(() => {
+      writeTransaction(this.db, () => {
         this.stampProposalRetired(projectKey, meta.label, Date.now());
         this.insertEvent(event);
       })();
@@ -5983,7 +6105,7 @@ export class Store {
   ): RunEvent {
     const delivered: RunEvent = { ...held, ...delivery };
     const at = Date.now();
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       this.db
         .query(
           `UPDATE milestones SET payload = ?, target_at = ?, delivered_at = ?, context = ?,
@@ -6152,7 +6274,7 @@ export class Store {
     batch: StreamBatch,
   ): StreamBatchOutcome | { ok: false; refused: "settled"; run: RunRecord | null } {
     let changed: string | null = null;
-    const answer = this.db.transaction(() => {
+    const answer = writeTransaction(this.db, () => {
       const run = this.getRun(runId);
       if (run === null || run.state !== "open") return { ok: false as const, refused: "settled" as const, run };
       const before = liveStateToken(this.db, runId);
@@ -6222,7 +6344,7 @@ export class Store {
    * back.
    */
   closeStreamedRun<T>(runId: string, close: (held: HeldStream | null) => T): T | null {
-    return this.db.transaction((): T | null => {
+    return writeTransaction(this.db, (): T | null => {
       const run = this.getRun(runId);
       if (run === null || run.state !== "open") return null;
       return close(heldStreamOf(this.db, runId));
@@ -6249,7 +6371,7 @@ export class Store {
     total: number,
   ): { ok: true } | { ok: false; refused: "held" } | { ok: false; refused: "settled"; run: RunRecord | null } {
     let changed: string | null = null;
-    const answer = this.db.transaction(() => {
+    const answer = writeTransaction(this.db, () => {
       const run = this.getRun(runId);
       if (run === null || run.state !== "open") return { ok: false as const, refused: "settled" as const, run };
       const before = liveStateToken(this.db, runId);
@@ -6295,7 +6417,7 @@ export class Store {
    * has already refused the second close with a 409).
    */
   endRun(runId: string, eventId: string, endedAt: number): boolean {
-    return this.db.transaction((): boolean => {
+    return writeTransaction(this.db, (): boolean => {
       const { changes } = this.db
         .query(
           `UPDATE runs SET run_state = 'ended', settled_at = ?, event_id = ?
@@ -6351,7 +6473,7 @@ export class Store {
    * null then, and the caller answers 409.
    */
   abortOpenRun(runId: string, reason: string, now: number = Date.now()): RunEvent | null {
-    return this.db.transaction((): RunEvent | null => {
+    return writeTransaction(this.db, (): RunEvent | null => {
       const run = this.getRun(runId);
       if (run === null || run.state !== "open") return null;
       const agent = this.getAgent(run.projectKey, run.agentId, now);
@@ -6380,7 +6502,7 @@ export class Store {
     at: number,
     role?: AgentRole,
   ): RunEvent {
-    return this.db.transaction((): RunEvent => {
+    return writeTransaction(this.db, (): RunEvent => {
       const held = heldStreamOf(this.db, run.runId);
       // Only a RECORD stream is decoded; a view stream's run keeps nothing of it.
       const kept = held !== null ? abortedStreamRecord(held) : null;
@@ -7145,7 +7267,7 @@ export class Store {
         .get(id);
       if (row === null) continue;
       if (row.project_key !== projectKey) return false;
-      this.db.transaction(() => {
+      writeTransaction(this.db, () => {
         // A run's detail rows go with it.
         if (table === "events") this.deleteRunDetail(id);
         this.db.query(`DELETE FROM ${table} WHERE id = ?`).run(id);
@@ -7158,7 +7280,7 @@ export class Store {
 
   clearEvents(projectKey: string): number {
     let changes = 0;
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       // Every cleared run's detail rows go with it.
       this.deleteProjectRunDetail(projectKey);
       for (const table of ["events", "milestones", "gates"]) {
@@ -7341,7 +7463,7 @@ export class Store {
     // A run's raw output is stored as a detail row, never inside `payload`.
     const payload = Store.payloadColumn({ ...event, raw: undefined });
     // The event row and its detail rows land together or not at all.
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       this.db
         .query(
           `INSERT INTO events (id, project_key, agent_id, kind, tier, stack, codec,
@@ -7747,7 +7869,7 @@ export class Store {
       .all(projectKey, ...DISPOSABLE_KIND_PARAMS, overflow);
     // Fold + delete atomically so a crash can never leave an expired event
     // both counted in rollups and still present for a later re-fold.
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       for (const row of expired) {
         // CR-CRU-013 §S1 — an evicted test/compile row still folds into its
         // day rollup before it goes; `lifecycle` contributes nothing.
@@ -7990,7 +8112,7 @@ export class Store {
     },
     author?: string,
   ): { plan: Plan; report: QueueSeqReport & { changed: boolean } } | PlanOpError {
-    const compose = this.db.transaction(() => {
+    const compose = writeTransaction(this.db, () => {
       const report = this.upsertQueueEntry(projectKey, entry, author);
       const filed = this.filePlan(projectKey, plan);
       if ("error" in filed) throw new PlanRegistrationRefused(filed);
@@ -8286,7 +8408,7 @@ export class Store {
    *
    * Activeness is DERIVED, never stored: a wave is active while it holds a cr
    * `queueStatusOf` reads as `IN_PROGRESS` — the ONE in-flight rule, shared
-   * verbatim with `deriveQueueStatus`, so `aborted` (which is not `open`)
+   * verbatim with `listQueue`, so `aborted` (which is not `open`)
    * confers nothing. Every wave read here is the QUEUE's, never `plan.wave`:
    * the two disagree in live data and a mislabelled plan must not be able to
    * move the constraint.
@@ -8360,28 +8482,15 @@ export class Store {
 
   /**
    * CR-CRU-116 §S1 — every queued cr's derived status from ONE plans read.
-   * `listQueue` derives per cr (a plans query each, cycles and commit
-   * boundary included) because it PUBLISHES plans; the wave question needs
-   * neither, and this runs on a write path, so the rows are grouped once and
-   * handed to the same `queueStatusOf` the read path uses. No second
-   * in-flight rule is written here.
+   * The rows are grouped once (`planStatusFactsByCr`) and handed to the same
+   * `queueStatusOf` the read path uses. No second in-flight rule is written
+   * here.
    */
   private queueStatuses(
     projectKey: string,
     rows: readonly WaveScopeRow[],
   ): Map<string, QueueStatus> {
-    const byCr = new Map<string, PlanStatusFacts[]>();
-    for (const row of this.db
-      .query<PlanRow, [string]>(
-        `SELECT plan_id, cr, status, merge_commit FROM plans
-         WHERE project_key = ? ORDER BY plan_id ASC`,
-      )
-      .all(projectKey)) {
-      const facts = Store.statusFactsOf(row);
-      const held = byCr.get(row.cr);
-      if (held === undefined) byCr.set(row.cr, [facts]);
-      else held.push(facts);
-    }
+    const byCr = this.planStatusFactsByCr(projectKey);
     const shipped = new Set<string>();
     for (const release of this.listReleases(projectKey)) {
       for (const shippedCr of release.crs ?? []) {
@@ -8492,7 +8601,7 @@ export class Store {
     const edits = lateSpecEdits ?? null;
     // The boundary is derived ONCE, here, and stored: a later run, gate or
     // milestone, or retention evicting one, never moves a closed plan's record.
-    const close = this.db.transaction((): BoundaryColumns => {
+    const close = writeTransaction(this.db, (): BoundaryColumns => {
       const boundary =
         mergeCommit === null
           ? { boundary_branch: null, boundary_first_commit: null, boundary_last_commit: null }
@@ -8910,7 +9019,7 @@ export class Store {
       }
       tracks.set(entry.cr, normalized);
     }
-    const replace = this.db.transaction(() => {
+    const replace = writeTransaction(this.db, () => {
       const held = new Map<string, QueueEntryRow>();
       for (const row of this.db
         .query<QueueEntryRow, [string]>(`SELECT * FROM queue_entries WHERE project_key = ?`)
@@ -9072,11 +9181,13 @@ export class Store {
     // off the declaration journal (its latest points-bearing row).
     const points = this.latestPointsByCr(projectKey);
     const facts = this.crFacts(projectKey);
+    // Every CR's plans as their status facts, from one read for the project.
+    const plans = this.planStatusFactsByCr(projectKey);
     // CR-CRU-095 §S1 — published in the canonical order, and ONLY here: every
     // reader (the routes, the roadmap, the clients) consumes this verbatim.
     return rows
       .map((row): QueueEntry => {
-        const derived = this.deriveQueueStatus(projectKey, row.cr, shipped);
+        const derived = Store.queueStatusOf(row.cr, plans.get(row.cr) ?? [], shipped);
         const declared = points.get(row.cr);
         return {
           cr: row.cr,
@@ -9371,7 +9482,7 @@ export class Store {
         )
       : held!.seq;
     const now = Date.now();
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       if (held === null) {
         this.db
           .query(
@@ -9519,7 +9630,7 @@ export class Store {
       return input.track === undefined || index >= input.crs.length || row.track === input.track;
     });
     if (converged) return { changed: false, omitted };
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       const reposition = this.db.query(
         `UPDATE queue_entries SET seq = ? WHERE project_key = ? AND cr = ?`,
       );
@@ -9583,7 +9694,7 @@ export class Store {
     };
     const previous =
       held.lifecycle_json === null ? null : (JSON.parse(held.lifecycle_json) as QueueLifecycle);
-    this.db.transaction(() => {
+    writeTransaction(this.db, () => {
       this.db
         .query(`UPDATE queue_entries SET lifecycle_json = ? WHERE project_key = ? AND cr = ?`)
         .run(JSON.stringify(stamped), projectKey, cr);
@@ -9648,47 +9759,26 @@ export class Store {
   }
 
   /**
-   * CR-CRU-014 §S1 — derive a cr's queue status + plan link from its plans.
-   *
-   * CR-CRU-083 §S2/AC4 (amended) — `shipped` (every cr id any release's
-   * `crs` names, built once by the caller) is consulted on BOTH non-evidence
-   * paths: the cr has no plan at all, and the cr's plans are ALL abandoned
-   * (closed or aborted without a merge commit). A plan record outranks
-   * release membership only where it is EVIDENCE OF WORK — an open plan
-   * (IN_PROGRESS) or a plan closed WITH a merge (COMPLETED). An abandoned
-   * plan does not un-ship a release, so a cr some release names stays
-   * COMPLETED_UNTRACKED, and an implemented cr never reads back PENDING
-   * (AC9). A cr in NO release's `crs` keeps its prior answer, PENDING with
-   * the trailing plan's id.
+   * Every cr's plan rows as the status facts alone, keyed by cr, from ONE
+   * read of the project's plans in plan_id order: the read path (`listQueue`)
+   * and the write path (`queueStatuses`) both derive through it and through
+   * `queueStatusOf`, so the queue read costs one plans query whatever the
+   * number of crs, and the two paths cannot drift.
    */
-  private deriveQueueStatus(
-    projectKey: string,
-    cr: string,
-    shipped: ReadonlySet<string>,
-  ): { status: QueueStatus; planId?: number } {
-    // CR-CRU-126 §S1 (DRIFT-2) — the STATUS FACTS, not whole plans. This ran
-    // `listPlans({cr})` once per queue row, so a 125-row queue reached the
-    // commit-boundary derivation 125 times over for plans whose boundary it
-    // never reads (and whose cycles it never reads either). The answer is
-    // unchanged by construction: `queueStatusOf` consumes `PlanStatusFacts`,
-    // which is exactly these four columns, in the same plan_id order.
-    return Store.queueStatusOf(cr, this.planStatusFacts(projectKey, cr), shipped);
-  }
-
-  /**
-   * CR-CRU-116 §S1 / CR-CRU-126 §S1 — a cr's plan rows as the status facts
-   * alone. The ONE place the `PlanRow` -> `PlanStatusFacts` mapping is written
-   * for a single cr; `queueStatuses` does the same for a whole project through
-   * `Store.statusFactsOf`, so the read path and the write path cannot drift.
-   */
-  private planStatusFacts(projectKey: string, cr: string): PlanStatusFacts[] {
-    return this.db
-      .query<PlanRow, [string, string]>(
+  private planStatusFactsByCr(projectKey: string): Map<string, PlanStatusFacts[]> {
+    const byCr = new Map<string, PlanStatusFacts[]>();
+    for (const row of this.db
+      .query<PlanRow, [string]>(
         `SELECT plan_id, cr, status, merge_commit FROM plans
-         WHERE project_key = ? AND cr = ? ORDER BY plan_id ASC`,
+         WHERE project_key = ? ORDER BY plan_id ASC`,
       )
-      .all(projectKey, cr)
-      .map((row) => Store.statusFactsOf(row));
+      .all(projectKey)) {
+      const facts = Store.statusFactsOf(row);
+      const held = byCr.get(row.cr);
+      if (held === undefined) byCr.set(row.cr, [facts]);
+      else held.push(facts);
+    }
+    return byCr;
   }
 
   /** CR-CRU-126 §S1 — one plan row reduced to what `queueStatusOf` reads. */
@@ -9703,8 +9793,8 @@ export class Store {
   /**
    * CR-CRU-116 §S1 — the derivation ABOVE over the plan facts alone, so the
    * in-flight rule (`a plan of status open exists`) is written ONCE and read
-   * by both callers: `deriveQueueStatus` on the read path, per cr, and
-   * `queueStatuses` on the plans-write path, batched. Neither restates it.
+   * by both callers: `listQueue` on the read path and `queueStatuses` on the
+   * plans-write path, each over `planStatusFactsByCr`. Neither restates it.
    */
   private static queueStatusOf(
     cr: string,
@@ -9949,7 +10039,52 @@ export class Store {
     return this.listeners.size;
   }
 
+  /**
+   * One request's writes as one: `fn` runs in a single write transaction, so
+   * they are all stored or none is, and what a page hears of them goes out
+   * after the commit, in the order it was made, and never when they roll
+   * back. The write lock is taken at the start (`writeTransaction`), so a
+   * wait for another process that runs out finds nothing stored, whatever the
+   * request goes on to write; and since `fn` is synchronous, the lock is
+   * never held across an `await`. A throw from `fn` rolls everything back,
+   * the attention anchors a cycle read may have moved included, and is
+   * rethrown. Inside another `atomically`, it is a part of that one.
+   */
+  atomically<T>(fn: () => T): T {
+    const outer = this.heldChanges;
+    const held: Array<[ChangeKind, string | undefined]> = [];
+    const anchors = new Map(this.epochCheckpointAt);
+    this.heldChanges = held;
+    let answer: T;
+    try {
+      answer = writeTransaction(this.db, () => {
+        const result = fn();
+        if (typeof (result as { then?: unknown } | null)?.then === "function") {
+          throw new Error("atomically: its work must be synchronous; a promise would outlive the transaction");
+        }
+        return result;
+      })();
+    } catch (error) {
+      this.heldChanges = outer;
+      this.epochCheckpointAt.clear();
+      for (const [key, at] of anchors) this.epochCheckpointAt.set(key, at);
+      throw error;
+    }
+    this.heldChanges = outer;
+    if (outer !== null) outer.push(...held);
+    else for (const [kind, projectKey] of held) this.announce(kind, projectKey);
+    return answer;
+  }
+
   private emit(kind: ChangeKind, projectKey?: string): void {
+    if (this.heldChanges !== null) {
+      this.heldChanges.push([kind, projectKey]);
+      return;
+    }
+    this.announce(kind, projectKey);
+  }
+
+  private announce(kind: ChangeKind, projectKey?: string): void {
     for (const listener of this.listeners) {
       listener(kind, projectKey);
     }

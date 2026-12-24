@@ -95,6 +95,15 @@
       runsRelease: releaseInSearch(location.search),
     });
 
+    // The Plans strip's reads: every plan the board holds, as last read
+    // (GET /api/v2/quota, replaced wholesale), a tick bumped when a window's
+    // reset passes so it turns unknown without a read, and at the turn of
+    // each minute while the strip is drawn, so its times stay right; and the plan whose
+    // shares are open (`provider\u0000plan`, null when none).
+    const quotaPlans = van.state([]);
+    const quotaClock = van.state(0);
+    const openPlanKey = van.state(null);
+
     // CR-CRU-014 §S3 — a cold /p/<key>/roadmap deep-link lands on the Roadmap
     // tab (mirrors how a /run/<id> deep-link lands the run overlay); every
     // other workspace entry waits for the project's landing tab (Workflow
@@ -380,7 +389,8 @@
 
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
-      if (paneStateOpen(state.route)) closeDetail();
+      if (openPlanKey.val !== null) openPlanKey.val = null;
+      else if (paneStateOpen(state.route)) closeDetail();
       else if (state.route.manage === true) closeManager();
     });
 
@@ -540,6 +550,74 @@
       } catch {
         // Keep the last-known agents visible.
       }
+    }
+
+    // The quota read is its own single flight, outside the slices: the page
+    // reads it when it opens and when the stream announces a report, and
+    // nothing else. A failed read keeps what the strip last showed, each chip
+    // saying when that was reported.
+    let quotaInFlight = false;
+    let quotaStale = false;
+    let quotaResetTimer = null;
+
+    async function refetchQuota() {
+      if (quotaInFlight) {
+        quotaStale = true;
+        return;
+      }
+      quotaInFlight = true;
+      try {
+        const body = await getJson("/api/v2/quota");
+        if (Array.isArray(body?.plans)) {
+          quotaPlans.val = body.plans;
+          scheduleQuotaReset();
+        }
+      } catch {
+        // Keep the last-read plans visible.
+      } finally {
+        quotaInFlight = false;
+      }
+      if (quotaStale) {
+        quotaStale = false;
+        await refetchQuota();
+      }
+    }
+
+    // One timer, at the next reset of a window that still shows a figure: it
+    // bumps the tick, so that window reads unknown, and waits for the next.
+    function scheduleQuotaReset() {
+      if (quotaResetTimer !== null) clearTimeout(quotaResetTimer);
+      quotaResetTimer = null;
+      const now = Date.now();
+      const next = Math.min(
+        ...quotaPlans.val.flatMap((p) =>
+          (p.windows ?? [])
+            .filter((w) => typeof w.usedPercent === "number" && w.resetsAt > now)
+            .map((w) => w.resetsAt),
+        ),
+      );
+      scheduleQuotaMinute();
+      if (!Number.isFinite(next)) return;
+      quotaResetTimer = setTimeout(() => {
+        quotaClock.val += 1;
+        scheduleQuotaReset();
+      }, Math.min(next - now + 50, 2 ** 31 - 1));
+    }
+
+    // One timer, at the turn of the next minute, while the strip is drawn (a
+    // plan is held): it bumps the tick, so a reset's countdown and the day
+    // beside a time last reported stay right on a page left open. No plan, no
+    // strip, and nothing ticks.
+    let quotaMinuteTimer = null;
+    function scheduleQuotaMinute() {
+      if (quotaMinuteTimer !== null) clearTimeout(quotaMinuteTimer);
+      quotaMinuteTimer = null;
+      if (quotaPlans.val.length === 0) return;
+      quotaMinuteTimer = setTimeout(() => {
+        quotaMinuteTimer = null;
+        quotaClock.val += 1;
+        scheduleQuotaMinute();
+      }, 60_000 - (Date.now() % 60_000) + 50);
     }
 
     async function refetchHealth() {
@@ -880,7 +958,12 @@
       };
       sse.onmessage = (event) => {
         lastFrameAt = Date.now();
-        const slices = FRAME_SLICES[streamFrameType(event)];
+        const type = streamFrameType(event);
+        if (type === "quota") {
+          void refetchQuota();
+          return;
+        }
+        const slices = FRAME_SLICES[type];
         if (slices !== undefined) refetch(slices);
       };
       sse.onerror = () => {
@@ -9983,9 +10066,141 @@
       );
     };
 
+    // ── Plans strip (storyboard F34) ────────────────────────────────────
+    // A provider plan's quota, as last reported, in its own row under the
+    // title bar on every page; not drawn until the board holds a plan. Each
+    // chip opens its plan's shares by project, one plan at a time.
+    const planKeyOf = (plan) => `${plan.provider}\u0000${plan.plan}`;
+    // A window past its reset has no figure, whatever the last read said.
+    const windowFigure = (w, now) =>
+      typeof w.usedPercent === "number" && w.resetsAt > now ? Math.round(w.usedPercent) : null;
+    const projectNameOf = (key) => {
+      const p = state.projects.find((x) => x.key === key);
+      return p?.name || "a project not on this board";
+    };
+
+    const PlanWindow = (w, now) => {
+      const figure = windowFigure(w, now);
+      return span(
+        { "data-testid": "plan-window", class: "app-plan-window" },
+        `${w.name} `,
+        figure === null
+          ? span({ class: "app-plan-unknown" }, "unknown")
+          : [`${figure}%`, span({ class: "app-plan-meta" }, ` \u00b7 ${L.quotaResetText(w.resetsAt, now)}`)],
+      );
+    };
+
+    const PlanChip = (plan, now) => {
+      const key = planKeyOf(plan);
+      const windows = plan.windows ?? [];
+      return button(
+        {
+          "data-testid": "plan-chip",
+          class: () => `app-chip app-plan-chip${openPlanKey.val === key ? " on" : ""}`,
+          "aria-expanded": () => String(openPlanKey.val === key),
+          onclick: () => {
+            openPlanKey.val = openPlanKey.val === key ? null : key;
+          },
+        },
+        `${plan.provider} ${plan.plan}`,
+        windows.flatMap((w) => [" \u00b7 ", PlanWindow(w, now)]),
+        span(
+          { "data-testid": "plan-reported", class: "app-plan-meta" },
+          ` \u00b7 as of ${L.clockTime(plan.reportedAt, now, boardZone())}`,
+        ),
+      );
+    };
+
+    // One window's shares: its parts largest first, then what is outside
+    // tracked projects, each a whole percent, adding up to the figure shown.
+    const PlanSharesWindow = (w, figure) => {
+      const shares = w.shares;
+      const projects = [...(shares.projects ?? [])].sort((x, y) => y.usedPercent - x.usedPercent);
+      const rounded = L.roundSharesTo(figure, [
+        ...projects.map((p) => p.usedPercent),
+        shares.outside ?? 0,
+      ]);
+      const parts = projects
+        .map((p, i) => ({ name: projectNameOf(p.projectKey), value: rounded[i] }))
+        .filter((p) => p.value > 0);
+      const outside = rounded[rounded.length - 1];
+      const tones = ["ember", "heat", "pass"];
+      return div(
+        { "data-testid": "plan-shares-window", class: "app-plan-shares-window" },
+        span({ class: "app-plan-shares-name" }, w.name),
+        " ",
+        span({ "data-testid": "plan-shares-figure" }, `${figure}%`),
+        " used: ",
+        parts.flatMap((p, i) => [
+          i === 0 ? "" : " \u00b7 ",
+          span({ "data-testid": "plan-share" }, `${p.name} ${p.value}%`),
+        ]),
+        outside > 0
+          ? [
+              parts.length === 0 ? "" : " \u00b7 ",
+              span(
+                { "data-testid": "plan-share-outside", class: "app-plan-meta" },
+                `outside tracked projects ${outside}%`,
+              ),
+            ]
+          : "",
+        shares.unpriced > 0
+          ? span(
+              { "data-testid": "plan-shares-unpriced", class: "app-plan-meta" },
+              ` \u00b7 ${shares.unpriced} ${shares.unpriced === 1 ? "session" : "sessions"} couldn't be priced`,
+            )
+          : "",
+        div(
+          { class: "app-plan-bar" },
+          parts.map((p, i) =>
+            van.tags.i({ class: `app-plan-bar-${tones[i % tones.length]}`, style: `width:${p.value}%` }),
+          ),
+          outside > 0 ? van.tags.i({ class: "app-plan-bar-outside", style: `width:${outside}%` }) : "",
+        ),
+      );
+    };
+
+    const PlanShares = (plan, now) => {
+      const windows = (plan.windows ?? [])
+        .map((w) => ({ w, figure: windowFigure(w, now) }))
+        .filter(({ w, figure }) => figure !== null && w.shares !== undefined);
+      return div(
+        { "data-testid": "plan-shares", class: "app-plan-shares" },
+        div(
+          { class: "app-plan-meta" },
+          `${plan.provider} ${plan.plan}: shares by project are estimates`,
+        ),
+        windows.map(({ w, figure }) => PlanSharesWindow(w, figure)),
+      );
+    };
+
+    const PlansStrip = () => {
+      const hasPlans = van.derive(() => quotaPlans.val.length > 0);
+      return () =>
+        hasPlans.val
+          ? div(
+              { "data-testid": "plans-strip", class: "app-plans-strip" },
+              () => {
+                void quotaClock.val;
+                const now = Date.now();
+                return div(
+                  { class: "app-plans-row" },
+                  span({ class: "app-plans-label" }, "Plans"),
+                  quotaPlans.val.map((plan) => PlanChip(plan, now)),
+                );
+              },
+              () => {
+                void quotaClock.val;
+                const open = quotaPlans.val.find((p) => planKeyOf(p) === openPlanKey.val);
+                return open === undefined ? "" : PlanShares(open, Date.now());
+              },
+            )
+          : "";
+    };
+
     // §S5.1/§S5.3 — home chrome is title bar + projects row; the workspace
     // swaps in its own top bar (← projects + project chip + Health Pill).
-    const HomeChrome = () => div(TopBar(), ProjectsRow());
+    const HomeChrome = () => div(TopBar(), PlansStrip(), ProjectsRow());
 
     // CR-CRU-016 AC1 — surface stability: while the surface identity (home,
     // or workspace + projectKey) is unchanged, the SAME chrome/surface DOM
@@ -10008,7 +10223,9 @@
           if (chromeKey !== key) {
             chromeKey = key;
             chromeDom =
-              state.route.page === "workspace" ? WorkspaceHeader() : HomeChrome();
+              state.route.page === "workspace"
+                ? div(WorkspaceHeader(), PlansStrip())
+                : HomeChrome();
           }
           return chromeDom;
         },
@@ -10028,6 +10245,7 @@
     // ── Boot ────────────────────────────────────────────────────────────
     van.add(document.getElementById("app"), App());
     refetch();
+    void refetchQuota();
     connectStream();
     setInterval(watchdogTick, L.intervals.watchdogMs);
   }

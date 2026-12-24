@@ -99,6 +99,57 @@ body {
   white-space: nowrap;
 }
 
+/* ── Plans strip (storyboard F34) — its own row under the title bar; the
+   chips scroll sideways inside it and never widen the page ──────────── */
+.app-plans-strip {
+  min-width: 0;
+  padding: 3px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+  font: 10.5px var(--mono);
+}
+.app-plans-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+}
+.app-plans-label {
+  flex: none;
+  color: var(--ink-faint);
+  font: 600 9px var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.app-plan-chip { flex: none; }
+.app-plan-chip:focus-visible { outline: 1px solid var(--ember); outline-offset: 1px; }
+.app-plan-meta { color: var(--ink-faint); }
+.app-plan-unknown { color: var(--ink-dim); font-style: italic; }
+.app-plan-shares {
+  padding: 6px 0 4px;
+  color: var(--ink-dim);
+  overflow-wrap: anywhere;
+}
+.app-plan-shares-window { margin-top: 4px; }
+.app-plan-shares-name { color: var(--ink); font-weight: 600; }
+.app-plan-bar {
+  display: flex;
+  height: 8px;
+  max-width: 420px;
+  margin-top: 4px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--bg-2);
+}
+.app-plan-bar > i { display: block; height: 100%; }
+.app-plan-bar-ember { background: var(--ember); }
+.app-plan-bar-heat { background: var(--heat); }
+.app-plan-bar-pass { background: var(--pass); }
+.app-plan-bar-outside { background: var(--ink-faint); }
+
 /* ── Projects row (§S5.1 CR-CRU-007 — second header row, flow layout) ───── */
 .app-projects-row {
   border-top: none;

@@ -5,6 +5,7 @@
 // lives in src/v2.ts. The retired contract is archived in
 // tests/archive/v1-contract.test.ts.
 
+import { SQLiteError } from "bun:sqlite";
 import { mkdirSync, readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +16,7 @@ import {
   serverConfigPath,
   shippedLimits,
 } from "./limits.ts";
+import { priceDisclosures } from "./prices.ts";
 import {
   resolveStore,
   type ResolveDbPathOpts,
@@ -191,6 +193,26 @@ function json(body: unknown, status = 200): Response {
 
 function err(status: number, error: string): Response {
   return json({ ok: false, error }, status);
+}
+
+/** SQLite's primary result code for a lock another connection holds. */
+const SQLITE_BUSY = 5;
+
+/** Whether `error` is a wait for the store's lock that ran out (`SQLITE_BUSY`, or one of its extended codes). */
+function isStoreBusy(error: unknown): boolean {
+  return error instanceof SQLiteError && (error.errno & 0xff) === SQLITE_BUSY;
+}
+
+/**
+ * The answer to a request whose wait for the store ran out while another
+ * process held it: 503, nothing stored, and `Retry-After` in whole seconds,
+ * the wait `store_lock_wait_ms` allows rounded up, 1 at the least.
+ */
+function busyAnswer(): Response {
+  const seconds = Math.max(1, Math.ceil(resolveLimit("store_lock_wait_ms") / 1000));
+  const response = err(503, "the board was busy: another process held its store; nothing was stored, send it again");
+  response.headers.set("Retry-After", String(seconds));
+  return response;
 }
 
 /** CR-CRU-004 §S3 — SSE stream: hello frame, store-change frames, keep-alives.
@@ -439,9 +461,11 @@ export function createBoard(opts: CreateBoardOpts): BoardHandle {
         if (streaming) held.add(controller);
         return await route(req, url, controller.signal);
       } catch (error) {
-        // Answered as `Bun.serve` answers a throwing handler: logged, and a 500.
-        console.error(error);
         streaming = false;
+        // A wait for the store that ran out says the board was busy, and to send it again.
+        if (isStoreBusy(error)) return busyAnswer();
+        // Anything else is answered as `Bun.serve` answers a throwing handler: logged, and a 500.
+        console.error(error);
         return new Response(null, { status: 500 });
       } finally {
         if (!streaming) release();
@@ -603,6 +627,12 @@ if (import.meta.main) {
   // at a number its operator did not choose. Silent when the file is readable
   // and every value is legal.
   for (const disclosure of limitDisclosures()) {
+    console.log(disclosure);
+  }
+  // A `[prices]` field that is no price is refused on the same channel: the
+  // field keeps its shipped price, or has none, and the operator is told which
+  // file, entry, field and value.
+  for (const disclosure of priceDisclosures()) {
     console.log(disclosure);
   }
   // A `time_zone` that is no time zone is refused on the same channel: the

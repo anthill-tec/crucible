@@ -52,6 +52,8 @@ export interface SessionWire {
   model?: string;
   effort?: string;
   billing?: string;
+  /** The provider plan its start named. */
+  plan?: string;
   cap?: { costUsd?: number; tokens?: number };
   startedAt?: number;
   endedAt?: number;
