@@ -3090,6 +3090,8 @@ button.app-run-coverage:hover { color: var(--ink); }
   box-sizing: border-box;
   padding-left: 6px;
 }
+/* The runtime is drawn whole or not at all: its figure gives way as one box,
+   and the ellipsis that stands for it is drawn in no colour. */
 .app-agent-row.app-agent-has-session > .app-agent-rest > .app-card-meta {
   flex: 0 1 auto;
   min-width: 0;
@@ -3097,7 +3099,9 @@ button.app-run-coverage:hover { color: var(--ink); }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: transparent;
 }
+.app-agent-row.app-agent-has-session > .app-agent-rest > .app-card-meta > .app-figure { color: var(--ink-faint); }
 .app-agent-row.app-agent-has-session > .app-card-meta { margin-left: 6px; }
 .app-agent-row.app-agent-has-session > .app-agent-id,
 .app-agent-row.app-agent-has-session > .app-agent-rest > .app-agent-msg {
@@ -3144,6 +3148,15 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-session-spend-line > .app-session-tokens,
 .app-session-spend-line > .app-session-cost { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .app-session-over { color: var(--ink); font-weight: 600; }
+/* A figure (a runtime, a count of tokens, a cost, a time) is one box: a part
+   cut short behind an ellipsis loses its words, and its figure only whole,
+   so no figure is ever drawn with some of its digits. The first thing on a
+   line is clipped rather than ellipsed, so a part that starts with its figure
+   starts with an invisible joiner instead. */
+.app-figure { display: inline-block; }
+.app-agent-row.app-agent-has-session > .app-agent-rest > .app-card-meta::before,
+.app-session-tokens::before,
+.app-session-cost::before { content: "\2060"; }
 .app-session-toggle {
   margin-left: auto;
   padding: 0 4px;

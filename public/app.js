@@ -1464,13 +1464,14 @@
           // CR-CRU-011 §S2 — server-computed runtime: live rows tick with each
           // refetched runtime_ms; tombstoned rows render the sealed value.
           // An absent runtime or last seen binds an empty text node, never null:
-          // a binding that returns null drops its node for good.
+          // a binding that returns null drops its node for good. The figure is
+          // its own box, so it is drawn whole or not at all.
           () => {
             void agentsReplaced.val;
             return typeof agent.runtime_ms === "number"
               ? span(
                   { "data-testid": "agent-runtime", class: "app-card-meta" },
-                  fmtDuration(agent.runtime_ms),
+                  span({ class: "app-figure" }, fmtDuration(agent.runtime_ms)),
                 )
               : "";
           },
@@ -1540,7 +1541,9 @@
       return span({ "data-testid": "session-elapsed" }, fmtDuration(end - s.startedAt));
     }
 
-    // The cost, whose figure it is, and whether it is notional.
+    // The cost, whose figure it is, and whether it is notional. Each figure on
+    // the compact card is its own box, so a part that gives way loses its
+    // words first and its figure only whole.
     function sessionSpend(cost) {
       if (cost === null) return span({ "data-testid": "session-spend" }, UNKNOWN);
       return span(
@@ -1550,7 +1553,7 @@
           "data-cost-source": cost.source,
           title: cost.source === "board" ? "the board's cost" : "the cost the harness reported",
         },
-        fmtUsd(cost.usd),
+        span({ class: "app-figure" }, fmtUsd(cost.usd)),
         cost.notional ? span({ class: "app-session-faint" }, " notional") : "",
         cost.source === "harness" ? span({ class: "app-session-faint" }, " harness's") : "",
       );
@@ -1578,7 +1581,9 @@
         ),
         div(
           { class: "app-session-line app-session-spend-line" },
-          tokens !== null ? span({ class: "app-session-tokens" }, `${fmtTokens(tokens.total)} tok`) : "",
+          tokens !== null
+            ? span({ class: "app-session-tokens" }, span({ class: "app-figure" }, fmtTokens(tokens.total)), " tok")
+            : "",
           tokens !== null ? sep() : "",
           sessionSpend(cost),
           Number.isFinite(capUsd)
@@ -1594,10 +1599,11 @@
                   class: "app-session-faint",
                   datetime: new Date(s.lastSeen).toISOString(),
                 },
-                () => {
+                "last report ",
+                span({ class: "app-figure" }, () => {
                   void tickNow.val;
-                  return `last report ${rel(s.lastSeen)}`;
-                },
+                  return rel(s.lastSeen);
+                }),
               )
             : "",
           button(
