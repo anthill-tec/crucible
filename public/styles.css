@@ -2890,6 +2890,29 @@ button.app-run-coverage:hover { color: var(--ink); }
   margin-left: calc(13px + 8px + 13px * 1.2 + 8px);
 }
 
+/* F30: a cycle's sessions beneath its line, indented to its label as the
+   change record is, and a CR's own work above its cycles. Dim text that
+   wraps, so a long model or verdict never widens the pane. */
+.app-cycle-sessions,
+.app-cr-sessions {
+  display: block;
+  margin: 0 0 4px calc(13px * 1.2 + 8px);
+  line-height: 1.55;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.app-cr-sessions { margin-left: 0; }
+.app-session-entry {
+  display: block;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-dim);
+  overflow-wrap: anywhere;
+}
+.app-session-entry > .app-session-sep { margin: 0 5px; }
+.app-cycle-spend-kind { font-weight: 600; }
+
 /* History told by release (F22): a release row is one line until opened;
    opened, its release workflow sits on top, indented one step, and its
    waves beneath it, indented the same step. */
@@ -3034,3 +3057,133 @@ button.app-run-coverage:hover { color: var(--ink); }
    so a long message ends in an ellipsis instead of widening the card. */
 .app-diag-preview { contain: inline-size; }
 .app-pane-content { overflow-anchor: none; }
+
+/* An agent's card with a session is three lines while collapsed: who (the
+   name, its message cut to the line, its time), then the session's state,
+   role, cycle, model and time so far, then its spend against its cap and ▾.
+   Expanded, the session opens below them inside the card. Nothing on it turns
+   red: over its cap reads in the card's own ink. */
+.app-agent-row.app-agent-has-session {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto;
+  column-gap: 0;
+  align-items: baseline;
+}
+/* The first line is the name, then the message and the runtime in one box,
+   then when the agent was last seen. The name's track fills first, so when
+   the line runs out of room the message gives way to it, down to nothing,
+   then the runtime; last seen stays. The 6px between the parts is held
+   inside that box, so a box given way to nothing leaves its room to the
+   name. Without a session the box draws nothing of its own. */
+.app-agent-rest { display: contents; }
+.app-agent-row.app-agent-has-session > .app-agent-rest {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
+}
+/* The message takes only the room the runtime leaves; the runtime shrinks
+   only once the message has none. */
+.app-agent-row.app-agent-has-session > .app-agent-rest > .app-agent-msg {
+  flex: 1 1 0;
+  min-width: 0;
+  box-sizing: border-box;
+  padding-left: 6px;
+}
+/* The runtime is drawn whole or not at all: its figure gives way as one box,
+   and the ellipsis that stands for it is drawn in no colour. */
+.app-agent-row.app-agent-has-session > .app-agent-rest > .app-card-meta {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: transparent;
+}
+.app-agent-row.app-agent-has-session > .app-agent-rest > .app-card-meta > .app-figure { color: var(--ink-faint); }
+.app-agent-row.app-agent-has-session > .app-card-meta { margin-left: 6px; }
+.app-agent-row.app-agent-has-session > .app-agent-id,
+.app-agent-row.app-agent-has-session > .app-agent-rest > .app-agent-msg {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+/* Its name, too long for the line, is cut at its start behind a `…`, so the
+   end of the id (its cycle and role) still shows: the name's box runs right
+   to left, while the name inside is isolated left to right so its characters
+   keep their order. The glyph and the liveness dot never shrink. */
+.app-agent-row.app-agent-has-session > .app-agent-id { display: flex; align-items: baseline; }
+.app-agent-row.app-agent-has-session > .app-agent-id > * { flex: 0 0 auto; white-space: pre; }
+.app-agent-row.app-agent-has-session > .app-agent-id > .app-dot { align-self: center; }
+.app-agent-row.app-agent-has-session > .app-agent-id > .app-agent-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+.app-agent-row.app-agent-has-session .app-agent-name-text { direction: ltr; unicode-bidi: isolate; }
+.app-session {
+  grid-column: 1 / -1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--ink-dim);
+  font: 10.5px var(--mono);
+}
+.app-session-line { display: flex; align-items: baseline; gap: 5px; min-width: 0; white-space: nowrap; }
+.app-session-line > * { flex: 0 0 auto; }
+/* In a narrow pane the state, role and cycle give way first: their shrink
+   outweighs the model's so far that the model gives up nothing while they
+   still have room to give. The model then keeps room for its first four
+   letters, and ▾ never shrinks. */
+.app-session-line > .app-session-yield { flex: 0 1000000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.app-session-line > .app-session-model { flex: 0 1 auto; min-width: 4ch; overflow: hidden; text-overflow: ellipsis; }
+.app-session-state { color: var(--ink); }
+.app-session-sep, .app-session-faint { color: var(--ink-faint); }
+.app-session-spend-line > .app-session-faint,
+.app-session-spend-line > .app-session-tokens,
+.app-session-spend-line > .app-session-cost { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.app-session-over { color: var(--ink); font-weight: 600; }
+/* A figure (a runtime, a count of tokens, a cost, a time) is one box: a part
+   cut short behind an ellipsis loses its words, and its figure only whole,
+   so no figure is ever drawn with some of its digits. The first thing on a
+   line is clipped rather than ellipsed, so a part that starts with its figure
+   starts with an invisible joiner instead. */
+.app-figure { display: inline-block; }
+.app-agent-row.app-agent-has-session > .app-agent-rest > .app-card-meta::before,
+.app-session-tokens::before,
+.app-session-cost::before { content: "\2060"; }
+.app-session-toggle {
+  margin-left: auto;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-dim);
+  font: 10px var(--mono);
+  line-height: 1.4;
+  cursor: pointer;
+}
+.app-session-toggle:hover, .app-session-toggle:focus-visible { color: var(--ember); border-color: var(--ember-dim); }
+.app-session-toggle:focus-visible { outline: 1px solid var(--ember); outline-offset: 1px; }
+.app-session-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+  cursor: default;
+}
+.app-session-row { display: grid; grid-template-columns: 7ch minmax(0, 1fr); column-gap: 6px; min-width: 0; }
+.app-session-row > * { min-width: 0; overflow-wrap: break-word; }
+.app-session-label { color: var(--ink-faint); }
+.app-session-value { color: var(--ink); }
+.app-session-actions { display: flex; flex-direction: column; gap: 1px; }

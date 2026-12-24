@@ -2217,6 +2217,82 @@ export function roundSharesTo(total, values) {
   return floors;
 }
 
+/**
+ * What a session cost and whose figure it is: the board's own derived cost when
+ * there is one (notional when the board marks it so, as a cost on a plan is),
+ * else the cost its harness reported, never notional; `null` when neither was
+ * reported. `over` is true when that cost exceeds the session's cap in dollars,
+ * so the board's figure decides it whenever the board has one.
+ */
+export function sessionCost(session) {
+  const derived = session?.derivedCost;
+  const reported = session?.spend?.costUsd;
+  let cost = null;
+  if (derived !== null && typeof derived === "object" && Number.isFinite(derived.usd)) {
+    cost = { usd: derived.usd, source: "board", notional: derived.notional === true };
+  } else if (Number.isFinite(reported)) {
+    cost = { usd: reported, source: "harness", notional: false };
+  }
+  if (cost === null) return null;
+  const cap = session?.cap?.costUsd;
+  return { ...cost, over: Number.isFinite(cap) && cost.usd > cap };
+}
+
+/**
+ * A session's tokens: the work's (every reported count but the context), the
+ * start-of-session context apart, and the two together; `null` when no token
+ * was reported.
+ */
+export function sessionTokens(session) {
+  const spend = session?.spend;
+  const counts = spend?.tokens !== null && typeof spend?.tokens === "object" ? Object.values(spend.tokens) : [];
+  const reported = counts.filter((n) => Number.isFinite(n));
+  const hasContext = Number.isFinite(spend?.contextTokens);
+  if (reported.length === 0 && !hasContext) return null;
+  const work = reported.reduce((sum, n) => sum + n, 0);
+  const context = hasContext ? spend.contextTokens : 0;
+  return { work, context, total: work + context };
+}
+
+/**
+ * Which spend a cycle's sessions are, by the cycle's kind: red-green (the
+ * default kind) is build, verify is check, fix is rework; `null` for a kind
+ * none of these names.
+ */
+export function cycleSpendKind(kind) {
+  if (kind === undefined || kind === "red-green") return "build";
+  if (kind === "verify") return "check";
+  if (kind === "fix") return "rework";
+  return null;
+}
+
+/**
+ * Sessions' spend summed: their tokens (work and context, `null` when none
+ * reported any), one sum per kind of cost (whose figure, and whether it is
+ * notional; costs of two kinds are never added together), and how many
+ * sessions had no cost at all.
+ */
+export function sumSessionSpend(sessions) {
+  let tokens = null;
+  let unpriced = 0;
+  const costs = [];
+  for (const s of sessions ?? []) {
+    const t = sessionTokens(s);
+    if (t !== null) tokens = (tokens ?? 0) + t.total;
+    const cost = sessionCost(s);
+    if (cost === null) {
+      unpriced += 1;
+      continue;
+    }
+    const held = costs.find((c) => c.source === cost.source && c.notional === cost.notional);
+    if (held !== undefined) held.usd += cost.usd;
+    else costs.push({ source: cost.source, notional: cost.notional, usd: cost.usd });
+  }
+  const rank = (c) => (c.source === "board" ? 0 : 2) + (c.notional ? 1 : 0);
+  costs.sort((a, b) => rank(a) - rank(b));
+  return { tokens, costs, unpriced };
+}
+
 // Bridge for the nomodule app shell (app.js consumes window.CrucibleLogic).
 if (typeof window !== "undefined") {
   window.CrucibleLogic = {
@@ -2224,6 +2300,10 @@ if (typeof window !== "undefined") {
     diagnosticLine,
     quotaResetText,
     roundSharesTo,
+    sessionCost,
+    sessionTokens,
+    cycleSpendKind,
+    sumSessionSpend,
     relativeTime,
     formatReleaseDate,
     calendarDaysBetween,

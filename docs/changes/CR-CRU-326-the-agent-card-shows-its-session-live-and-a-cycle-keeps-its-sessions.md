@@ -1,6 +1,6 @@
 # CR-CRU-326 — the agent card shows its session live, and a cycle keeps its sessions
 
-**Status:** FILED 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19)
+**Status:** COMPLETED 2026-12-25 · filed 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19)
 **Type:** feature
 **Depends on:** CR-CRU-323
 **Release:** 1.1.0, wave 13
@@ -15,7 +15,8 @@ The user sees an agent's work only when its final report arrives. Storyboard F27
 
 - **The agent card (F27)** shows its agent's newest session. An agent without one keeps today's card.
   - Compact by default, in three lines: who; then state, role, cycle, model and time so far; then spend against
-    the session's cap.
+    the session's cap. In the narrowest pane it is still three lines, all inside the card: a long agent id is cut at its start, so
+    its cycle and role still show, and the model always keeps room to be read.
   - ▾ expands it in place to the session: harness, provider, model, effort, plan, recent actions (the reported events
     only: start, state changes, runs, spend, end), and spend with the start-of-session context apart.
   - It updates live over the SSE feed. What nobody reported reads unknown.
@@ -26,6 +27,7 @@ The user sees an agent's work only when its final report arrives. Storyboard F27
     cycle's kind: red-green is build, verify is check, fix is rework.
   - A CR lists the sessions that name it and no cycle, such as a gap analysis, apart from its cycles.
   - A sum says how many of its sessions it couldn't price.
+  - A CR shows its sessions as soon as it is open, however it was opened, and keeps them while the page reads again.
 - **Reads.** A page reads only the sessions it shows, however many the project holds. A session's report is announced as a change of its own kind,
   and a page re-reads nothing else for it.
 

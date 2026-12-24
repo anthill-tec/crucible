@@ -122,6 +122,18 @@
     const openRunsReplaced = van.state(0);
     const agentsReplaced = van.state(0);
 
+    // The newest session of each agent the workspace shows, as last read
+    // (`projectKey\u0000agentId` → session, replaced wholesale on every read);
+    // the sessions whose card is expanded, by session id, held here rather
+    // than in the card, which is rebuilt on every replacement of the agents;
+    // and each expanded session's reported events, newest first, by id.
+    const agentSessions = van.state(new Map());
+    // Workflow's sessions, as last read for what it shows: by cycle id, and
+    // by CR for a CR's work outside any cycle (null until a read lands).
+    const workflowSessions = van.state(null);
+    const expandedSessions = van.state(new Set());
+    const sessionTelemetry = van.state(new Map());
+
     // CR-CRU-022 §S5 — the analytics reads (DN-crucible-analytics §10). Velocity
     // (the release's pace so far), burndown and forecast all belong to the
     // FOCUSED release; burndown + forecast are held as one pair keyed by that
@@ -425,6 +437,8 @@
       agents: ["projects", "agents", "health"],
       projects: ["projects"],
       events: ["projects", "events"],
+      // A session's report: the shown agents' sessions, and nothing else.
+      sessions: ["sessions"],
     };
     let refreshInFlight = false;
     let refreshStale = null; // null | Set of slice names
@@ -470,6 +484,8 @@
           if (!scopeMoved() && onWorkflow) await refetchHistory();
           if (!scopeMoved()) await refetchRoadmap();
         }
+        // The agents read again may show other agents: their sessions follow.
+        if ((slices.has("sessions") || slices.has("agents")) && !scopeMoved()) await refetchSessions();
       } finally {
         refreshInFlight = false;
       }
@@ -550,6 +566,170 @@
       } catch {
         // Keep the last-known agents visible.
       }
+    }
+
+    // The newest session of each agent a workspace shows, in one read naming
+    // them all; no agent shown, or no workspace, reads nothing. A read that
+    // fails, or answers no sessions, keeps what the cards last showed. An
+    // expanded card's reported events are read again with it.
+    // The same read also asks for the sessions of the cycles and CRs Workflow
+    // shows open (`workflowSessionSelection`), so it stays one request.
+    async function refetchSessions() {
+      if (state.route.page !== "workspace") return;
+      const projectKey = state.route.projectKey;
+      const ids = visibleAgents().map((a) => a.agentId);
+      const shownWork = workflowSessionSelection();
+      if (typeof projectKey !== "string") return;
+      if (ids.length === 0 && shownWork.cycles.size === 0 && shownWork.crs.size === 0) return;
+      const query = new URLSearchParams();
+      for (const id of ids) query.append("newestOf", id);
+      for (const id of shownWork.cycles) query.append("ofCycle", String(id));
+      for (const cr of shownWork.crs) query.append("ofCr", cr);
+      let body;
+      try {
+        body = await getJson(`/api/v2/projects/${encodeURIComponent(projectKey)}/sessions?${query}`);
+      } catch {
+        return; // Keep the last-known sessions visible.
+      }
+      if (!Array.isArray(body?.sessions)) return;
+      if (state.route.page !== "workspace" || state.route.projectKey !== projectKey) return;
+      holdWorkflowSessions(projectKey, shownWork, body.sessions, true);
+      markSynced();
+      if (ids.length === 0) return;
+      const next = new Map();
+      for (const s of body.sessions) {
+        if (s === null || typeof s !== "object" || !ids.includes(s.agentId)) continue;
+        const key = sessionKey(projectKey, s.agentId);
+        const held = next.get(key);
+        if (held === undefined || s.startedAt > held.startedAt) next.set(key, s);
+      }
+      agentSessions.val = next;
+      markSynced();
+      const shown = new Set([...next.values()].map((s) => s.id));
+      await Promise.all(
+        [...expandedSessions.val].filter((id) => shown.has(id)).map((id) => readSessionTelemetry(projectKey, id)),
+      );
+    }
+
+    const sessionKey = (projectKey, agentId) => `${projectKey}\u0000${agentId}`;
+
+    // What Workflow shows open, whose sessions it lists: every cycle of Now's
+    // open plans and their CRs, and each CR opened in History with the cycles
+    // of its plans there. A folded CR is not asked for.
+    function workflowSessionSelection() {
+      const cycles = new Set();
+      const crs = new Set();
+      const plans = scopedPlans();
+      for (const plan of plans.filter((p) => p.status === "open")) {
+        crs.add(plan.cr);
+        for (const c of plan.cycles ?? []) cycles.add(c.id);
+      }
+      const held = historyReleases.val;
+      if (held !== null && held.projectKey === state.route.projectKey) {
+        for (const release of held.releases) {
+          for (const wave of release.waves ?? []) {
+            for (const cr of wave.crs ?? []) {
+              if (!lensOpenKeys.has(lensKey("cr", cr))) continue;
+              const own = historyCrSelection(cr);
+              for (const id of own.cycles) cycles.add(id);
+              crs.add(cr);
+            }
+          }
+        }
+      }
+      return { cycles, crs };
+    }
+
+    // One History CR's own selection: the cycles of its plans History draws
+    // (an open plan's are Now's), and its work outside them.
+    function historyCrSelection(cr) {
+      const cycles = new Set();
+      for (const plan of scopedPlans()) {
+        if (plan.cr !== cr || plan.status === "open") continue;
+        for (const c of plan.cycles ?? []) cycles.add(c.id);
+      }
+      return { cycles, crs: new Set([cr]) };
+    }
+
+    // Files a sessions answer by attribution, under only what was asked for:
+    // a session lists on its cycle, or on its CR when it names no cycle. A
+    // whole read replaces what was held, apart from what Workflow opened
+    // while it was out and it did not ask for; a CR's own read adds to it.
+    function holdWorkflowSessions(projectKey, asked, sessions, whole) {
+      const prior = workflowSessions.val;
+      const same = prior !== null && prior.projectKey === projectKey;
+      const byCycle = new Map(same && !whole ? prior.byCycle : []);
+      const byCr = new Map(same && !whole ? prior.byCr : []);
+      if (same && whole) {
+        const shown = workflowSessionSelection();
+        for (const [id, held] of prior.byCycle) if (shown.cycles.has(id) && !asked.cycles.has(id)) byCycle.set(id, held);
+        for (const [cr, held] of prior.byCr) if (shown.crs.has(cr) && !asked.crs.has(cr)) byCr.set(cr, held);
+      }
+      for (const id of asked.cycles) byCycle.set(id, []);
+      for (const cr of asked.crs) byCr.set(cr, []);
+      for (const s of sessions) {
+        if (s === null || typeof s !== "object") continue;
+        const at = s.attribution;
+        if (at?.scope === "cycle" && asked.cycles.has(at.cycleId)) byCycle.get(at.cycleId).push(s);
+        else if (at?.scope === "cr" && asked.crs.has(at.cr)) byCr.get(at.cr).push(s);
+      }
+      workflowSessions.val = { projectKey, byCycle, byCr };
+    }
+
+    // A CR opened in History: its cycles' sessions and its own work, read once.
+    async function readHistoryCrSessions(cr) {
+      if (state.route.page !== "workspace") return;
+      const projectKey = state.route.projectKey;
+      const asked = historyCrSelection(cr);
+      const query = new URLSearchParams();
+      for (const id of asked.cycles) query.append("ofCycle", String(id));
+      query.append("ofCr", cr);
+      let body;
+      try {
+        body = await getJson(`/api/v2/projects/${encodeURIComponent(projectKey)}/sessions?${query}`);
+      } catch {
+        return;
+      }
+      if (!Array.isArray(body?.sessions) || state.route.projectKey !== projectKey) return;
+      holdWorkflowSessions(projectKey, asked, body.sessions, false);
+    }
+
+    // The sessions Workflow holds for a cycle, or for a CR's own work.
+    function heldSessions(kind, id) {
+      const held = workflowSessions.val;
+      if (held === null || held.projectKey !== state.route.projectKey) return [];
+      return (kind === "cycle" ? held.byCycle.get(id) : held.byCr.get(id)) ?? [];
+    }
+
+    function shownSession(agentId) {
+      return agentSessions.val.get(sessionKey(state.route.projectKey, agentId)) ?? null;
+    }
+
+    // One session's reported events, newest first. A failed read keeps what
+    // the expanded card last showed.
+    async function readSessionTelemetry(projectKey, sessionId) {
+      let body;
+      try {
+        body = await getJson(
+          `/api/v2/projects/${encodeURIComponent(projectKey)}/sessions/${encodeURIComponent(sessionId)}`,
+        );
+      } catch {
+        return;
+      }
+      const telemetry = body?.session?.telemetry;
+      if (!Array.isArray(telemetry)) return;
+      sessionTelemetry.val = new Map(sessionTelemetry.val).set(sessionId, telemetry);
+    }
+
+    function toggleSession(session) {
+      const next = new Set(expandedSessions.val);
+      if (next.has(session.id)) next.delete(session.id);
+      else {
+        next.add(session.id);
+        const projectKey = state.route.projectKey;
+        if (typeof projectKey === "string") void readSessionTelemetry(projectKey, session.id);
+      }
+      expandedSessions.val = next;
     }
 
     // The quota read is its own single flight, outside the slices: the page
@@ -1229,7 +1409,9 @@
             void openRunsReplaced.val;
             return `app-agent-row app-card app-agent-subrow${glyph.tombstone ? " tombstoned" : ""}${
               state.selectedAgent === agent.agentId ? " on" : ""
-            }${isStreamingAgent(agent) ? " app-agent-streaming" : ""}`;
+            }${isStreamingAgent(agent) ? " app-agent-streaming" : ""}${
+              shownSession(agent.agentId) !== null ? " app-agent-has-session" : ""
+            }`;
           },
           onclick: () => {
             state.selectedAgent =
@@ -1245,43 +1427,55 @@
           // The name, the runtime and the last-seen line each re-read on every
           // replacement of the agents, so a key the agent's record did not
           // hold when the card was built is shown once a read serves it.
-          () => {
-            void agentsReplaced.val;
-            return agent.identity?.displayName ?? agent.agentId;
-          },
+          // The name sits in its own box so a card with a session can cut it
+          // at its start; its characters stay in their own order.
+          span(
+            { class: "app-agent-name" },
+            span({ class: "app-agent-name-text" }, () => {
+              void agentsReplaced.val;
+              return agent.identity?.displayName ?? agent.agentId;
+            }),
+          ),
         ),
         // Between runs the server serves the agent's composed idle line (role,
         // binding, last run and its age); while a run is open it serves none,
         // and the row reads the agent's own message. CR-CRU-200 §S4 — while
         // the agent's newest live-carrying open run streams, the row reads its
         // `running …` line instead, re-read as `events` frames move the slice.
+        // The message and the runtime share one box, so on a card with a
+        // session the message gives way first, then the runtime, and the name
+        // last; on a card without one the box draws nothing of its own.
         span(
-          { class: "app-agent-msg" },
-          // Reading both counters re-evaluates the line on every replacement
-          // of the open-run slice and of the agents, so a key the records did
-          // not hold when the line last ran is still read once it arrives.
-          // A line whose text is unchanged keeps its node, so its hover title
-          // and a selection in it survive the frame.
-          (dom) => {
-            void openRunsReplaced.val;
+          { class: "app-agent-rest" },
+          span(
+            { class: "app-agent-msg" },
+            // Reading both counters re-evaluates the line on every replacement
+            // of the open-run slice and of the agents, so a key the records did
+            // not hold when the line last ran is still read once it arrives.
+            // A line whose text is unchanged keeps its node, so its hover title
+            // and a selection in it survive the frame.
+            (dom) => {
+              void openRunsReplaced.val;
+              void agentsReplaced.val;
+              const line = agentLiveLine(agent) ?? agent.idleLine ?? (agent.message || "—");
+              return keepSameLine(dom, line);
+            },
+          ),
+          // CR-CRU-011 §S2 — server-computed runtime: live rows tick with each
+          // refetched runtime_ms; tombstoned rows render the sealed value.
+          // An absent runtime or last seen binds an empty text node, never null:
+          // a binding that returns null drops its node for good. The figure is
+          // its own box, so it is drawn whole or not at all.
+          () => {
             void agentsReplaced.val;
-            const line = agentLiveLine(agent) ?? agent.idleLine ?? (agent.message || "—");
-            return keepSameLine(dom, line);
+            return typeof agent.runtime_ms === "number"
+              ? span(
+                  { "data-testid": "agent-runtime", class: "app-card-meta" },
+                  span({ class: "app-figure" }, fmtDuration(agent.runtime_ms)),
+                )
+              : "";
           },
         ),
-        // CR-CRU-011 §S2 — server-computed runtime: live rows tick with each
-        // refetched runtime_ms; tombstoned rows render the sealed value.
-        // An absent runtime or last seen binds an empty text node, never null:
-        // a binding that returns null drops its node for good.
-        () => {
-          void agentsReplaced.val;
-          return typeof agent.runtime_ms === "number"
-            ? span(
-                { "data-testid": "agent-runtime", class: "app-card-meta" },
-                fmtDuration(agent.runtime_ms),
-              )
-            : "";
-        },
         // Small last-seen / died-ago line (card-meta family).
         () => {
           void agentsReplaced.val;
@@ -1291,6 +1485,228 @@
               ? span({ class: "app-card-meta" }, `seen ${rel(agent.lastSeen)}`)
               : "";
         },
+        // The agent's newest session, once a read has served one; a session
+        // read again unchanged keeps its node, so the focus on its toggle
+        // survives the read. A changed session is drawn anew, and its toggle
+        // takes back the keyboard's focus the old one held, once the new block
+        // is in place and only if nothing else has taken it meanwhile.
+        (dom) => {
+          const session = shownSession(agent.agentId);
+          if (session === null) return "";
+          const key = JSON.stringify(session);
+          if (dom?.nodeType === 1 && sessionBlockKeys.get(dom) === key) return dom;
+          const focused = document.activeElement;
+          const toggleHadFocus =
+            dom?.nodeType === 1 &&
+            focused !== null &&
+            dom.contains(focused) &&
+            focused.matches('[data-testid="session-toggle"]');
+          const block = SessionBlock(session);
+          sessionBlockKeys.set(block, key);
+          if (toggleHadFocus) {
+            // The old block leaves the page once this binding returns.
+            queueMicrotask(() => {
+              const now = document.activeElement;
+              if (now !== null && now !== document.body && now !== focused) return;
+              block.querySelector('[data-testid="session-toggle"]')?.focus({ preventScroll: true });
+            });
+          }
+          return block;
+        },
+      );
+    };
+
+    // ── An agent's session on its card ─────────────────────────────────────
+    // Compact: its state, role, cycle, model and time so far; then its tokens
+    // and cost against its cap. ▾ expands it in place to the whole session.
+    // What nobody reported reads unknown. Reported text is drawn as text.
+    const sessionBlockKeys = new WeakMap();
+    const UNKNOWN = "unknown";
+    const fmtUsd = (usd) => `$${usd.toFixed(2)}`;
+
+    function fmtTokens(n) {
+      if (n < 1000) return String(Math.round(n));
+      if (n < 10_000) return `${(n / 1000).toFixed(1)}k`;
+      if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
+      return `${(n / 1_000_000).toFixed(1)}M`;
+    }
+
+    function sessionStateText(s) {
+      if (s.status === "abandoned") return "abandoned";
+      if (s.status === "ended") return s.endState ?? "ended";
+      return s.latestState?.state ?? UNKNOWN;
+    }
+
+    function sessionCycleText(s) {
+      const at = s.attribution;
+      if (at?.scope === "cycle") return String(at.cycleId);
+      if (at?.scope === "cr") return String(at.cr);
+      return "project";
+    }
+
+    // Time so far: to now while open, to its end once ended, and to its last
+    // sign of life once abandoned.
+    function sessionElapsed(s) {
+      if (s.status === "open") {
+        return span({ "data-testid": "session-elapsed" }, () => {
+          void runTickNow.val;
+          return fmtDuration(Date.now() - s.startedAt);
+        });
+      }
+      const end = s.status === "ended" ? (s.endedAt ?? s.lastSeen) : s.lastSeen;
+      return span({ "data-testid": "session-elapsed" }, fmtDuration(end - s.startedAt));
+    }
+
+    // The cost, whose figure it is, and whether it is notional. Each figure on
+    // the compact card is its own box, so a part that gives way loses its
+    // words first and its figure only whole.
+    function sessionSpend(cost) {
+      if (cost === null) return span({ "data-testid": "session-spend" }, UNKNOWN);
+      return span(
+        {
+          "data-testid": "session-spend",
+          class: "app-session-cost",
+          "data-cost-source": cost.source,
+          title: cost.source === "board" ? "the board's cost" : "the cost the harness reported",
+        },
+        span({ class: "app-figure" }, fmtUsd(cost.usd)),
+        cost.notional ? span({ class: "app-session-faint" }, " notional") : "",
+        cost.source === "harness" ? span({ class: "app-session-faint" }, " harness's") : "",
+      );
+    }
+
+    const SessionBlock = (s) => {
+      const cost = L.sessionCost(s);
+      const tokens = L.sessionTokens(s);
+      const capUsd = s.cap?.costUsd;
+      const sep = () => span({ class: "app-session-sep" }, "·");
+      const time = van.tags.time;
+      return div(
+        { "data-testid": "agent-session", "data-session-id": s.id, class: "app-session" },
+        div(
+          { class: "app-session-line" },
+          span({ "data-testid": "session-state", class: "app-session-state app-session-yield" }, sessionStateText(s)),
+          sep(),
+          span({ "data-testid": "session-role", class: "app-session-yield" }, s.role ?? UNKNOWN),
+          sep(),
+          span({ "data-testid": "session-cycle", class: "app-session-yield" }, sessionCycleText(s)),
+          sep(),
+          span({ "data-testid": "session-model", class: "app-session-model", title: s.model ?? UNKNOWN }, s.model ?? UNKNOWN),
+          sep(),
+          sessionElapsed(s),
+        ),
+        div(
+          { class: "app-session-line app-session-spend-line" },
+          tokens !== null
+            ? span({ class: "app-session-tokens" }, span({ class: "app-figure" }, fmtTokens(tokens.total)), " tok")
+            : "",
+          tokens !== null ? sep() : "",
+          sessionSpend(cost),
+          Number.isFinite(capUsd)
+            ? span(span({ class: "app-session-faint" }, " / "), span({ "data-testid": "session-cap" }, fmtUsd(capUsd)))
+            : "",
+          cost?.over === true
+            ? span({ "data-testid": "session-over-cap", class: "app-session-over" }, "over cap")
+            : "",
+          s.status === "abandoned"
+            ? time(
+                {
+                  "data-testid": "session-last-report",
+                  class: "app-session-faint",
+                  datetime: new Date(s.lastSeen).toISOString(),
+                },
+                "last report ",
+                span({ class: "app-figure" }, () => {
+                  void tickNow.val;
+                  return rel(s.lastSeen);
+                }),
+              )
+            : "",
+          button(
+            {
+              type: "button",
+              "data-testid": "session-toggle",
+              class: "app-session-toggle",
+              "aria-label": "the whole session",
+              "aria-expanded": () => (expandedSessions.val.has(s.id) ? "true" : "false"),
+              onclick: (e) => {
+                // ▾ opens the session, never selects the agent.
+                e.stopPropagation();
+                toggleSession(s);
+              },
+            },
+            () => (expandedSessions.val.has(s.id) ? "▴" : "▾"),
+          ),
+        ),
+        () => (expandedSessions.val.has(s.id) ? SessionDetail(s, cost, tokens) : ""),
+      );
+    };
+
+    // A recent reported event: start, a state change, a run, a spend report, or end.
+    function sessionActionText(entry) {
+      if (entry.kind === "start") return "started";
+      if (entry.kind === "end") return `ended ${entry.endState ?? ""}`.trim();
+      if (entry.kind === "state") return `state: ${entry.state ?? UNKNOWN}${entry.message ? ` — ${entry.message}` : ""}`;
+      // A spend report is the running total so far, shown once in the spend
+      // row, so the action says only that one arrived.
+      if (entry.kind === "spend") return "spend reported";
+      return String(entry.kind);
+    }
+
+    const SessionDetail = (s, cost, tokens) => {
+      const field = (name, value) =>
+        span({ "data-testid": `session-${name}`, class: "app-session-value" }, value ?? UNKNOWN);
+      const row = (label, ...parts) =>
+        div({ class: "app-session-row" }, span({ class: "app-session-label" }, label), span(...parts));
+      // Spaced, so a line of the expanded session wraps between its parts.
+      const sep = () => [" ", span({ class: "app-session-sep" }, "·"), " "];
+      const capUsd = s.cap?.costUsd;
+      return div(
+        { "data-testid": "session-detail", class: "app-session-detail" },
+        row("session", field("harness", s.harness), sep(), field("provider", s.provider), sep(), field("model", s.model), sep(), field("effort", s.effort)),
+        row("plan", field("plan", s.plan)),
+        row("recent", () => {
+          const reported = sessionTelemetry.val.get(s.id) ?? [];
+          const actions = [
+            ...reported.filter((e) => e !== null && typeof e === "object" && Number.isFinite(e.at)),
+            { kind: "start", at: s.startedAt },
+            ...(Number.isFinite(s.endedAt) ? [{ kind: "end", at: s.endedAt, endState: s.endState }] : []),
+          ].sort((x, y) => y.at - x.at);
+          return div(
+            { class: "app-session-actions" },
+            actions.map((e) =>
+              div(
+                { "data-testid": "session-action", "data-kind": String(e.kind), class: "app-session-action" },
+                sessionActionText(e),
+                span({ class: "app-session-faint" }, ` · ${rel(e.at)}`),
+              ),
+            ),
+          );
+        }),
+        row(
+          "spend",
+          tokens !== null ? `${fmtTokens(tokens.total)} tok` : `${UNKNOWN} tok`,
+          sep(),
+          cost !== null ? fmtUsd(cost.usd) : UNKNOWN,
+          cost?.notional === true ? span({ class: "app-session-faint" }, " notional") : "",
+          Number.isFinite(capUsd) ? ` of ${fmtUsd(capUsd)}` : "",
+          cost?.over === true ? span({ class: "app-session-over" }, " over cap") : "",
+          cost?.source === "board" && Number.isFinite(s.spend?.costUsd)
+            ? span(
+                { "data-testid": "session-harness-cost", class: "app-session-faint" },
+                ` · harness's own ${fmtUsd(s.spend.costUsd)}`,
+              )
+            : "",
+        ),
+        tokens !== null
+          ? row(
+              "context",
+              span(
+                { "data-testid": "session-context" },
+                `start ${fmtTokens(tokens.context)} · work ${fmtTokens(tokens.work)}`,
+              ),
+            )
+          : "",
       );
     };
 
@@ -4676,6 +5092,7 @@
       const crKey = lensKey("cr", entry.cr);
       lensOpenOn(crKey);
       selectWorkspaceTab("Workflow");
+      void readHistoryCrSessions(entry.cr);
       revealDrillTarget(entry.cr);
     };
     // §S2 — `← roadmap`: the target is consumed and the roadmap is re-entered
@@ -7299,7 +7716,13 @@
     // per jump (`unfolded`), so a frame that has not yet repainted never folds
     // it back.
     const unfoldHistoryTo = (cr, unfolded) => {
-      lensOpenOn(lensKey("cr", cr));
+      const crKey = lensKey("cr", cr);
+      lensOpenOn(crKey);
+      // The CR's sessions are read once per jump, as its own toggle reads them.
+      if (!unfolded.has(crKey)) {
+        unfolded.add(crKey);
+        void readHistoryCrSessions(cr);
+      }
       const held = historyReleases.val;
       if (held === null || held.projectKey !== state.route.projectKey) return;
       const release = held.releases.find((r) => (r.waves ?? []).some((w) => (w.crs ?? []).includes(cr)));
@@ -7447,6 +7870,110 @@
       ];
     };
 
+    // F30 — how a listed session ended: running while it is open, abandoned
+    // once its agent went silent, else its reported end (unknown when none).
+    function sessionEndText(s) {
+      if (s.status === "open") return "running";
+      if (s.status === "abandoned") return "abandoned";
+      return s.endState === "done" || s.endState === "abandoned" ? s.endState : UNKNOWN;
+    }
+
+    // F30 — one session's line, under its cycle or its CR: role · model · how
+    // it ended · its verdict, when it has one · its time (to its end, to its
+    // last sign of life once abandoned, so far while it runs).
+    const SessionLine = (s) => {
+      const sep = () => span({ class: "app-session-sep" }, "·");
+      const end = s.status === "ended" ? (s.endedAt ?? s.lastSeen) : s.lastSeen;
+      const verdict = typeof s.verdict === "string" && s.verdict !== "" ? s.verdict : null;
+      return div(
+        { "data-testid": "session-line", "data-session-id": s.id, class: "app-session-entry" },
+        span({ "data-testid": "session-line-role" }, s.role ?? UNKNOWN),
+        sep(),
+        span({ "data-testid": "session-line-model" }, s.model ?? UNKNOWN),
+        sep(),
+        span({ "data-testid": "session-line-end" }, sessionEndText(s)),
+        ...(verdict !== null ? [sep(), span({ "data-testid": "session-line-verdict" }, verdict)] : []),
+        sep(),
+        s.status === "open"
+          ? span({ "data-testid": "session-line-time" }, () => {
+              void runTickNow.val;
+              return fmtDuration(Date.now() - s.startedAt);
+            })
+          : span({ "data-testid": "session-line-time" }, fmtDuration(end - s.startedAt)),
+      );
+    };
+
+    const byStart = (a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0);
+
+    // F30 — a cycle's sessions summed: their tokens, each kind of cost apart
+    // (a plan's notional cost marked), how many had no price, and which spend
+    // it is by the cycle's kind.
+    const CycleSpend = (sessions, cycleKind) => {
+      const kind = L.cycleSpendKind(cycleKind);
+      const sum = L.sumSessionSpend(sessions);
+      const parts = [];
+      if (sum.tokens !== null) {
+        parts.push(span({ "data-testid": "cycle-spend-tokens" }, `${fmtTokens(sum.tokens)} tok`));
+      }
+      for (const cost of sum.costs) {
+        parts.push(
+          span(
+            {
+              "data-testid": "cycle-spend-cost",
+              "data-cost-source": cost.source,
+              "data-notional": String(cost.notional),
+              title: cost.source === "board" ? "the board's cost" : "the cost the harness reported",
+            },
+            fmtUsd(cost.usd),
+            cost.notional ? span({ class: "app-session-faint" }, " notional") : "",
+            cost.source === "harness" ? span({ class: "app-session-faint" }, " harness's") : "",
+          ),
+        );
+      }
+      if (sum.unpriced > 0) {
+        parts.push(span({ "data-testid": "cycle-spend-unpriced" }, `${sum.unpriced} unpriced`));
+      }
+      if (kind !== null) parts.push(span({ class: "app-cycle-spend-kind" }, kind));
+      return div(
+        {
+          "data-testid": "cycle-spend",
+          ...(kind !== null ? { "data-spend-kind": kind } : {}),
+          class: "app-cycle-spend app-card-meta",
+        },
+        parts.flatMap((p, i) => (i === 0 ? [p] : [" · ", p])),
+      );
+    };
+
+    // A cycle's kind, from the plan that holds it (History's rows carry none).
+    const cycleKindOf = (cycleId) =>
+      scopedPlans()
+        .flatMap((p) => p.cycles ?? [])
+        .find((c) => c.id === cycleId)?.kind;
+
+    // F30 — beneath a cycle's line: its sessions' sum, then a line for each.
+    // A cycle with no session draws nothing at all.
+    const CycleSessions = (cycleId, cycleKind) => () => {
+      const sessions = heldSessions("cycle", cycleId);
+      if (sessions.length === 0) return "";
+      return div(
+        { class: "app-cycle-sessions" },
+        CycleSpend(sessions, cycleKind),
+        [...sessions].sort(byStart).map(SessionLine),
+      );
+    };
+
+    // F30 — a CR's work that names no cycle (a gap analysis, say), apart
+    // from its cycles and above them.
+    const CrSessions = (cr) => () => {
+      const sessions = heldSessions("cr", cr);
+      if (sessions.length === 0) return "";
+      return div(
+        { "data-testid": "cr-sessions", "data-cr": cr, class: "app-cr-sessions" },
+        div({ class: "app-card-meta" }, "outside its cycles"),
+        [...sessions].sort(byStart).map(SessionLine),
+      );
+    };
+
     // One todo row per cycle: `<glyph> cycle <n> · "<label>" · <status>`
     // (§S6 #2, label QUOTED, ACTIVE row bold, inline `[<kind>]` badge for
     // non-default kinds, §S6 #4). RULED (a) — the ACTIVE cycle's open span
@@ -7499,6 +8026,7 @@
           ...(cycleHasRunsBoundary(cycle) ? [" ", CycleToRunsBadge(cycle.id)] : []),
         ),
         cycleChangeRecord(cycle),
+        CycleSessions(cycle.id, cycle.kind),
         cycle.status === "active" ? OpenSpan(cycle.id) : null,
       );
     };
@@ -7560,6 +8088,7 @@
                 : null,
               ...planChangeSummary(plan),
             ),
+            CrSessions(plan.cr),
             div(
               { class: "app-cr-root-cycles" },
               (plan.cycles ?? []).map((cycle, i) => CycleRow(cycle, i + 1)),
@@ -7907,6 +8436,7 @@
             : null,
         ),
         cycleChangeRecord(cycle),
+        cycle.id !== undefined ? CycleSessions(cycle.id, cycleKindOf(cycle.id)) : null,
         // A done cycle is a CLOSED span wrapping its linked runs; the active
         // cycle keeps collecting its runs live (open span, §S3). Both sit
         // behind the row's own toggle (§S2.1/§S2.2 drill-down).
@@ -7963,7 +8493,10 @@
           {
             "data-testid": "cr-group-toggle",
             class: "app-cr-line app-lens-toggle app-card-meta",
-            onclick: () => lensToggle(key),
+            onclick: () => {
+              lensToggle(key);
+              if (lensOpenKeys.has(key)) void readHistoryCrSessions(node.cr);
+            },
           },
           ToggleGlyph(key),
           " ",
@@ -8003,6 +8536,8 @@
           lensOpen(key)
             ? div(
                 { class: "app-cr-cycles" },
+                // The CR's own work shows on one of its groups only.
+                node.ownsCrWork === true ? CrSessions(node.cr) : null,
                 node.cycles.map((c) => LensCycleRow(c, node.cr)),
               )
             : "",
@@ -8092,6 +8627,21 @@
     // latest first, each opening to its release workflow (on top: it came
     // last) and then to the waves that led up to it, each wave holding only
     // that release's CRs and opening to their cycles as the lens draws them.
+    // A CR's own work shows once on the page: in Now while it has an open
+    // plan, else on one of its History groups, the first not aborted (an
+    // aborted plan and the one filed again share one fold).
+    const markCrWorkOwners = (lens, plans) => {
+      const nodes = lens.waves.flatMap((w) => [...(w.tracks ?? []).flatMap((t) => t.crs), ...w.crs]);
+      const seen = new Set(plans.filter((p) => p.status === "open").map((p) => p.cr));
+      const pick = (node) => {
+        if (seen.has(node.cr)) return;
+        seen.add(node.cr);
+        node.ownsCrWork = true;
+      };
+      for (const node of nodes) if (node.status !== "aborted") pick(node);
+      for (const node of nodes) pick(node);
+    };
+
     const WorkflowHistory = () => {
       const events = state.events.filter((e) => e.projectKey === state.route.projectKey);
       const plans = scopedPlans();
@@ -8099,6 +8649,7 @@
         plans, // CR-CRU-026 §S2 — same guard as Active
         events,
       });
+      markCrWorkOwners(lens, plans);
       const held = historyReleases.val;
       const releases = held !== null && held.projectKey === state.route.projectKey ? held.releases : null;
       return div(
@@ -8415,7 +8966,7 @@
       const shown = new Set([...crs, ...tracks.flatMap((t) => t.crs)].map((node) => node.cr));
       const untracked = wire.crs
         .filter((cr) => !shown.has(cr) && !plans.some((plan) => plan.cr === cr))
-        .map((cr) => ({ cr, source: "unplanned", cycles: [], rollup: { done: 0, total: 0 } }));
+        .map((cr) => ({ cr, source: "unplanned", ownsCrWork: true, cycles: [], rollup: { done: 0, total: 0 } }));
       return {
         wave: wire.wave,
         source: drawn?.source ?? "declared",

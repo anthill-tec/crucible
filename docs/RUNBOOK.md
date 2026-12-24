@@ -982,6 +982,33 @@ skipped. Those reports are telemetry: past the project's
 `telemetry_retention` the oldest go, while the session keeps its latest
 state and spend totals.
 
+**Reading only the sessions a page shows.** The sessions read takes three
+selections, each repeatable, and answers their union alone, newest start
+first, each session once, in the same shape:
+
+- `newestOf=<agentId>`: the agent's newest session, by its start; an agent
+  with none adds nothing.
+- `ofCycle=<cycleId>`: every session of that cycle. A value that is no
+  integer is refused 400.
+- `ofCr=<cr>`: every session that names that CR and no cycle.
+
+```bash
+curl -s "http://<host>:<port>/api/v2/projects/<key>/sessions?newestOf=green-1&ofCycle=1&ofCr=CR-A"
+# → {"ok":true,"sessions":[
+#     {"id":"ses-8bcf…","agentId":"green-1","role":"GREEN","attribution":{"scope":"cycle","cycleId":1,"cr":"CR-A"},…},
+#     {"id":"ses-a3c4…","agentId":"red-1","role":"RED","attribution":{"scope":"cycle","cycleId":1,"cr":"CR-A"},…},
+#     {"id":"ses-f90a…","agentId":"gap-1","role":"VERIFY","attribution":{"scope":"cr","cr":"CR-A"},…}],
+#   "totalCount":3}
+curl -s "http://<host>:<port>/api/v2/projects/<key>/sessions?ofCycle=abc"
+# → {"ok":false,"error":"ofCycle must be an integer cycle id (got \"abc\")"}
+```
+
+Each selection is a seek on its own index, so a read costs what it answers,
+not what the project holds. A session's start, state, spend and end are each
+announced on the live feed once, after they are stored, as
+`{"type":"sessions","projectKey":…}`, never as `events`; a report on a live
+agent's session is announced on `agents` too, since the agent was seen.
+
 ## What work costs: prices, budgets and plan quota
 
 The board shows what work costs, in US dollars, and how much of a provider
