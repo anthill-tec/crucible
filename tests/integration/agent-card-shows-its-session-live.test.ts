@@ -24,7 +24,13 @@
 //   session-cycle       the cycle it is attributed to
 //   session-model       its model, or unknown
 //   session-elapsed     time so far
-//   session-spend       its cost ($), notional on a plan, or unknown
+//   session-spend       its cost ($), notional on a plan, or unknown; the
+//                       board's own derived cost (`derivedCost`) when there is
+//                       one, else the harness's reported one (`spend.costUsd`);
+//                       `data-cost-source` "board" or "harness" says whose,
+//                       absent when unknown. Over its cap is judged by the
+//                       board's cost when there is one, as a CR's spend is
+//                       (src/wave-budgets.ts)
 //   session-cap         the cap's cost ($)
 //   session-over-cap    present only while the spend is over the cap
 //   session-last-report a <time> whose `datetime` is when the last spend was
@@ -37,7 +43,9 @@
 //                       session-plan, session-action (one per recent reported
 //                       event, newest first, `data-kind` start | state | run |
 //                       spend | end) and session-context (the start-of-session
-//                       context apart from the work's tokens)
+//                       context apart from the work's tokens), and
+//                       session-harness-cost, the harness's own reported
+//                       cost ($) beside the board's one
 //
 // Drives the REAL public/app.js under happy-dom through the shared mount
 // (tests/helpers/ui-mount.ts), a fixture fetch that reads the board at call
@@ -472,6 +480,92 @@ describe("an agent's card shows its newest session, compact by default", () => {
     expect(detailPart(detail!, "plan")).toBe(plan);
     expect(card.querySelectorAll("img, b, script")).toHaveLength(0);
     expect((window as unknown as { __sessionInjected?: number }).__sessionInjected).toBeUndefined();
+  });
+});
+
+describe("the card's cost is the board's own, the harness's beside it", () => {
+  test("a derived cost over the cap beside a reported one under it shows the derived one, over its cap, and the reported one in the detail as the harness's", async () => {
+    setSystemTime(T0);
+    const session = liveGreen("derived-over", {
+      spend: { tokens: { input: 300_000, output: 60_000 }, costUsd: 1.84 },
+      derivedCost: { usd: 5.2, notional: false },
+    });
+    await mount(boardOf([agent("derived-over")], [session]));
+
+    const card = cardOf("derived-over");
+    const spend = compact(card, "spend");
+    expect(spend).toContain("$5.20");
+    expect(spend, "the compact line shows the board's cost, not the harness's").not.toContain("$1.84");
+    expect(spend).not.toContain("notional");
+    expect(card.querySelector('[data-testid="session-spend"]')!.getAttribute("data-cost-source")).toBe("board");
+    expect(compact(card, "cap")).toContain("$4.00");
+    expect(compactCount(card, "over-cap"), "$5.20 derived of $4.00 is over, whatever the harness says").toBe(1);
+
+    await expand(card);
+    const detail = detailOf(cardOf("derived-over"));
+    expect(detail, "▾ expands the card").not.toBeNull();
+    const harnessCost = detailPart(detail!, "harness-cost");
+    expect(harnessCost).toContain("$1.84");
+    expect(harnessCost).not.toContain("$5.20");
+  });
+
+  test("a derived cost under the cap beside a reported one over it shows the derived one, not over its cap, and the reported one in the detail as the harness's", async () => {
+    setSystemTime(T0);
+    const session = liveGreen("derived-under", {
+      spend: { tokens: { input: 150_000, output: 29_000 }, costUsd: 5.2 },
+      derivedCost: { usd: 2, notional: false },
+    });
+    await mount(boardOf([agent("derived-under")], [session]));
+
+    const card = cardOf("derived-under");
+    const spend = compact(card, "spend");
+    expect(spend).toContain("$2.00");
+    expect(spend, "the compact line shows the board's cost, not the harness's").not.toContain("$5.20");
+    expect(card.querySelector('[data-testid="session-spend"]')!.getAttribute("data-cost-source")).toBe("board");
+    expect(compact(card, "cap")).toContain("$4.00");
+    expect(compactCount(card, "over-cap"), "$2.00 derived of $4.00 is not over, whatever the harness says").toBe(0);
+
+    await expand(card);
+    const detail = detailOf(cardOf("derived-under"));
+    expect(detail, "▾ expands the card").not.toBeNull();
+    const harnessCost = detailPart(detail!, "harness-cost");
+    expect(harnessCost).toContain("$5.20");
+    expect(harnessCost).not.toContain("$2.00");
+  });
+
+  test("only the harness's reported cost shows it as the harness's own, never notional and never the board's, even on a plan", async () => {
+    setSystemTime(T0);
+    const session = liveGreen("harness-only", {
+      billing: "plan",
+      spend: { tokens: { input: 150_000, output: 29_000 }, costUsd: 1.84 },
+    });
+    await mount(boardOf([agent("harness-only")], [session]));
+
+    const card = cardOf("harness-only");
+    const spend = compact(card, "spend");
+    expect(spend).toContain("$1.84");
+    expect(spend, "the harness's figure is never notional").not.toContain("notional");
+    expect(card.querySelector('[data-testid="session-spend"]')!.getAttribute("data-cost-source")).toBe("harness");
+  });
+
+  test("neither cost reads unknown, says no one's, and is never over its cap", async () => {
+    setSystemTime(T0);
+    const session = liveGreen("no-cost", {
+      spend: { tokens: { input: 300_000, output: 60_000 } },
+    });
+    await mount(boardOf([agent("no-cost")], [session]));
+
+    const card = cardOf("no-cost");
+    expect(sessionOf(card).getAttribute("data-session-id")).toBe("ses-no-cost-1");
+    expect(compact(card, "spend")).toBe("unknown");
+    expect(card.querySelector('[data-testid="session-spend"]')!.hasAttribute("data-cost-source")).toBe(false);
+    expect(compact(card, "cap")).toContain("$4.00");
+    expect(compactCount(card, "over-cap")).toBe(0);
+
+    await expand(card);
+    const detail = detailOf(cardOf("no-cost"));
+    expect(detail, "▾ expands the card").not.toBeNull();
+    expect(detail!.querySelectorAll('[data-testid="session-harness-cost"]')).toHaveLength(0);
   });
 });
 
