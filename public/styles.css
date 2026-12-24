@@ -2890,6 +2890,29 @@ button.app-run-coverage:hover { color: var(--ink); }
   margin-left: calc(13px + 8px + 13px * 1.2 + 8px);
 }
 
+/* F30: a cycle's sessions beneath its line, indented to its label as the
+   change record is, and a CR's own work above its cycles. Dim text that
+   wraps, so a long model or verdict never widens the pane. */
+.app-cycle-sessions,
+.app-cr-sessions {
+  display: block;
+  margin: 0 0 4px calc(13px * 1.2 + 8px);
+  line-height: 1.55;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.app-cr-sessions { margin-left: 0; }
+.app-session-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  min-width: 0;
+  color: var(--ink-dim);
+}
+.app-session-row > span { min-width: 0; overflow-wrap: anywhere; }
+.app-cycle-spend-kind { font-weight: 600; }
+
 /* History told by release (F22): a release row is one line until opened;
    opened, its release workflow sits on top, indented one step, and its
    waves beneath it, indented the same step. */

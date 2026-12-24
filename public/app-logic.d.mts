@@ -226,6 +226,21 @@ export interface SessionTokens {
 /** A session's tokens, the work's and the start-of-session context apart; `null` when none was reported. */
 export declare function sessionTokens(session: SessionSpendLike | null | undefined): SessionTokens | null;
 
+/** Which spend a cycle's sessions are, by its kind: red-green is build, verify check, fix rework; `null` for any other kind. */
+export declare function cycleSpendKind(kind: string | undefined): "build" | "check" | "rework" | null;
+
+export interface SessionSpendSum {
+  /** Every session's tokens, work and context, summed; `null` when none reported any. */
+  tokens: number | null;
+  /** One sum per kind of cost: whose figure, and whether it is notional. */
+  costs: { source: "board" | "harness"; notional: boolean; usd: number }[];
+  /** How many sessions had no cost at all. */
+  unpriced: number;
+}
+
+/** Sessions' spend summed, costs of different kinds kept apart. */
+export declare function sumSessionSpend(sessions: SessionSpendLike[] | null | undefined): SessionSpendSum;
+
 /** CR-CRU-078 §S3 — the kind of gate the strip is resolving a date for. The
  *  caller declares it from the slice it iterated; it is never sniffed. */
 export type ReleaseGateKind = "shipped" | "proposed";
