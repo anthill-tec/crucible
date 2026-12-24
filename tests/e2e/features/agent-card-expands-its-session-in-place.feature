@@ -48,3 +48,50 @@ Feature: An agent's card expands its session in place in the Project pane
       | Session Card Narrowest Harness  | CR-ACME-412-2207-VERIFY-reviewer | opus      | harness's |
       | Session Card Narrowest Notional | CR-ACME-412-2208-GREEN-builder   | gpt-6-sol | notional  |
       | Session Card Narrowest Over Cap | CR-ACME-412-2209-FIX-reworker    | opus      | over cap  |
+
+  # A long agent id is cut at its start, so its cycle and role still show:
+  # two agents of one change, whose ids differ only in their cycle and role,
+  # read apart. What a card draws of an id is measured character by
+  # character as the page draws it, never read off the text, and it reads in
+  # the id's own order: an id that starts or ends with a bracket or a dash
+  # draws that punctuation where it stands in the id.
+  Scenario Outline: at the desktop band's narrowest a long agent id <shape> is cut at its start, so two agents of one change read apart
+    Given a project named "<project>" is registered
+    And an online agent "<first>" with message "writing the failing tests" is registered on that project
+    And agent "<first>" has started a live session on model "opus" whose spend reads "harness's"
+    And an online agent "<second>" with message "reviewing the change against its spec" is registered on that project
+    And agent "<second>" has started a live session on model "opus" whose spend reads "harness's"
+    And the viewport is 1025x800
+    When I open the workspace for that project
+    Then the card of agent "<first>" shows a session
+    And the card of agent "<second>" shows a session
+    And the agent id "<first>" is too wide for the room its card gives it
+    And the agent id "<second>" is too wide for the room its card gives it
+    And the card of agent "<first>" draws the end of its id from "<first tail>", in its own order, on one line inside the card
+    And the card of agent "<second>" draws the end of its id from "<second tail>", in its own order, on one line inside the card
+    And the cards of agents "<first>" and "<second>" draw different parts of their ids
+    And the card of agent "<first>" still holds its whole id
+    And the card of agent "<second>" still holds its whole id
+
+    Examples:
+      | shape                 | project                    | first                                           | first tail | second                                             | second tail  |
+      | as the board names it | Session Card Id Cut Plain  | CR-ACMEROCKETPOWEREDROLLERSKATES-412-2207-RED   | 2207-RED   | CR-ACMEROCKETPOWEREDROLLERSKATES-412-2208-VERIFY   | 2208-VERIFY  |
+      | ending in a dash      | Session Card Id Cut Dash   | -CR-ACMEROCKETPOWEREDROLLERSKATES-412-2207-RED- | 2207-RED-  | -CR-ACMEROCKETPOWEREDROLLERSKATES-412-2208-VERIFY- | 2208-VERIFY- |
+      | in brackets           | Session Card Id Cut Braced | [CR-ACMEROCKETPOWEREDROLLERSKATES-412-2207-RED] | 2207-RED]  | [CR-ACMEROCKETPOWEREDROLLERSKATES-412-2208-VERIFY] | 2208-VERIFY] |
+
+  # A short agent id is drawn whole, in its own order, where it starts on the
+  # card today: right after the liveness dot.
+  Scenario Outline: at the desktop band's narrowest a short agent id <shape> is drawn whole, right after its liveness dot
+    Given a project named "<project>" is registered
+    And an online agent "<agent>" with message "writing the failing tests" is registered on that project
+    And agent "<agent>" has started a live session on model "opus" whose spend reads "harness's"
+    And the viewport is 1025x800
+    When I open the workspace for that project
+    Then the card of agent "<agent>" shows a session
+    And the card of agent "<agent>" draws its whole id in its own order on one line, right after its liveness dot
+
+    Examples:
+      | shape                 | project                      | agent   |
+      | as the board names it | Session Card Short Id Plain  | 2-RED   |
+      | ending in a dash      | Session Card Short Id Dash   | -2-RED- |
+      | in brackets           | Session Card Short Id Braced | [2-RED] |

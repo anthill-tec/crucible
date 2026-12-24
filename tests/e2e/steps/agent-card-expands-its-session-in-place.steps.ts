@@ -436,3 +436,221 @@ Step("that card's spend line reads {string}, inside the card", async ({ page, wo
   expect.soft(part.shown, `"${label}" is drawn`).toBeGreaterThan(0);
   expect.soft(part.inside, `"${label}" is drawn inside the card`).toBe(true);
 });
+
+// ── the agent id as drawn ──────────────────────────────────────────────────────────
+//
+// Each character of the card's agent id part is measured where the page draws
+// it, by a Range over that one character, and counted drawn only when its box
+// lies wholly inside the card, the viewport and every box that clips it. What
+// the card shows of the id is the characters drawn, read left to right; it is
+// never read off the document's text. Nothing here names how the id is cut.
+
+/** One character of the card's agent id part, as drawn. */
+interface IdChar {
+  ch: string;
+  left: number;
+  right: number;
+  top: number;
+  width: number;
+  /** The horizontal window it can be drawn in: the card ∩ the viewport ∩ every clipping box. */
+  visLeft: number;
+  visRight: number;
+}
+
+interface IdReading {
+  /** The id part's characters in document order, zero-width spaces left out. */
+  chars: IdChar[];
+  /** The parts drawn in the id part that carry no text (the liveness dot): their right edges. */
+  textlessRights: number[];
+  /** The whole id's width in the id part's own font. */
+  wholeWidth: number;
+  text: string;
+  title: string;
+  label: string;
+}
+
+const TOL = 0.5;
+
+async function idReadingOf(page: Page, agentId: string): Promise<IdReading> {
+  const id = cardOf(page, agentId).locator(".app-agent-id");
+  await expect(id).toHaveCount(1);
+  return id.evaluate((el, whole) => {
+    const card = el.closest('[data-testid="agent-row"]')!.getBoundingClientRect();
+    const clipOf = (node: Node): { left: number; right: number } => {
+      let left = Math.max(0, card.left);
+      let right = Math.min(document.documentElement.clientWidth, card.right);
+      for (let a = node.parentElement; a !== null; a = a.parentElement) {
+        const cs = getComputedStyle(a);
+        if (cs.display === "inline" || cs.display === "contents" || cs.overflowX === "visible") continue;
+        const r = a.getBoundingClientRect();
+        const l = r.left + a.clientLeft;
+        left = Math.max(left, l);
+        right = Math.min(right, l + a.clientWidth);
+      }
+      return { left, right };
+    };
+    const chars: { ch: string; left: number; right: number; top: number; width: number; visLeft: number; visRight: number }[] = [];
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      const data = (node as Text).data;
+      const clip = clipOf(node);
+      for (let i = 0; i < data.length; i += 1) {
+        if (data[i] === "\u200B") continue;
+        const range = document.createRange();
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        const r = range.getBoundingClientRect();
+        chars.push({ ch: data[i] ?? "", left: r.left, right: r.right, top: r.top, width: r.width, visLeft: clip.left, visRight: clip.right });
+      }
+    }
+    const textlessRights = Array.from(el.querySelectorAll("*"))
+      .filter((k) => (k.textContent ?? "").trim() === "" && k.getBoundingClientRect().width > 0)
+      .map((k) => k.getBoundingClientRect().right);
+    const style = getComputedStyle(el);
+    const probe = document.createElement("span");
+    probe.textContent = whole;
+    probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;left:0;top:0";
+    for (const prop of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "letterSpacing"] as const) {
+      probe.style[prop] = style[prop];
+    }
+    document.body.append(probe);
+    const wholeWidth = probe.getBoundingClientRect().width;
+    probe.remove();
+    return {
+      chars,
+      textlessRights,
+      wholeWidth,
+      text: el.textContent ?? "",
+      title: el.getAttribute("title") ?? "",
+      label: el.getAttribute("aria-label") ?? "",
+    };
+  }, agentId);
+}
+
+/** Wholly drawn: a real box inside its window. */
+const idCharDrawn = (c: IdChar): boolean => c.width > 0 && c.left >= c.visLeft - TOL && c.right <= c.visRight + TOL;
+
+/** What the card draws before an id: its glyph, a tombstone, a space or an ellipsis. */
+const CHROME = /^[\s⌁⚰…]*$/;
+
+interface ShownId {
+  /** Every character drawn, in document order. */
+  drawn: IdChar[];
+  /** The drawn characters read left to right. */
+  read: string;
+  /** What is drawn before the id. */
+  before: string;
+  /** The part of the id drawn: the longest end of the id the drawn characters end with. */
+  shown: string;
+  /** The drawn characters of `shown`, in document order. */
+  shownChars: IdChar[];
+}
+
+function shownIdOf(reading: IdReading, agentId: string): ShownId {
+  const drawn = reading.chars.filter(idCharDrawn);
+  const read = [...drawn].sort((a, b) => a.left - b.left).map((c) => c.ch).join("");
+  let k = Math.min(agentId.length, read.length);
+  while (k > 0 && !read.endsWith(agentId.slice(agentId.length - k))) k -= 1;
+  return {
+    drawn,
+    read,
+    before: read.slice(0, read.length - k),
+    shown: agentId.slice(agentId.length - k),
+    shownChars: drawn.slice(drawn.length - k),
+  };
+}
+
+/** The distinct lines the characters are drawn on. */
+function idLineTops(chars: readonly IdChar[]): number[] {
+  const tops: number[] = [];
+  for (const c of chars) if (!tops.some((t) => Math.abs(t - c.top) <= 2)) tops.push(c.top);
+  return tops;
+}
+
+/** Each drawn character lies right of the one before it in the document: the id reads in its own order. */
+function expectOwnOrder(drawn: readonly IdChar[], agentId: string): void {
+  const docOrder = drawn.map((c) => c.ch).join("");
+  for (let i = 0; i + 1 < drawn.length; i += 1) {
+    expect
+      .soft(
+        drawn[i + 1]!.left,
+        `${agentId}: "${drawn[i + 1]!.ch}" is drawn right of "${drawn[i]!.ch}", which comes before it (drawn characters in document order "${docOrder}")`,
+      )
+      .toBeGreaterThan(drawn[i]!.left + TOL);
+  }
+}
+
+Step("the card of agent {string} shows a session", async ({ page }, agentId: string) => {
+  const card = cardOf(page, agentId);
+  await expect(card).toHaveCount(1);
+  await expect(card.locator('[data-testid="agent-session"]')).toHaveCount(1);
+});
+
+Step("the agent id {string} is too wide for the room its card gives it", async ({ page }, agentId: string) => {
+  const r = await idReadingOf(page, agentId);
+  const windows = r.chars.filter((c) => c.width > 0);
+  expect(windows.length, `the card draws characters of ${agentId}`).toBeGreaterThan(0);
+  const room = Math.min(...windows.map((c) => c.visRight)) - Math.max(...windows.map((c) => c.visLeft));
+  expect(r.wholeWidth, `${agentId} measures ${String(r.wholeWidth)}px whole; its card's room is ${String(room)}px`).toBeGreaterThan(
+    room + 20,
+  );
+});
+
+Step(
+  "the card of agent {string} draws the end of its id from {string}, in its own order, on one line inside the card",
+  async ({ page, world }, agentId: string, tail: string) => {
+    const r = await idReadingOf(page, agentId);
+    const s = shownIdOf(r, agentId);
+    const end = agentId.slice(agentId.lastIndexOf(tail));
+    expect.soft(agentId.endsWith(end) && end.startsWith(tail), `the scenario's tail ${tail} is in ${agentId}`).toBe(true);
+    // What is drawn is the id's end, its cycle and role included, with only
+    // the card's own glyphs or an ellipsis before it.
+    expect.soft(s.read.endsWith(end), `${agentId}'s card draws "${s.read}", which must end with "${end}"`).toBe(true);
+    expect.soft(s.before, `${agentId}'s card draws "${s.read}": before the id's end "${s.shown}" it draws only its glyphs`).toMatch(
+      CHROME,
+    );
+    expect.soft(s.shown.length, `${agentId}'s card draws "${s.read}": the part of the id drawn`).toBeGreaterThanOrEqual(end.length);
+    expect.soft(s.shown.length, `${agentId}'s card draws "${s.read}": the id is cut`).toBeLessThan(agentId.length);
+    // In its own order: left to right is the id's own order.
+    expectOwnOrder(s.drawn, agentId);
+    // On one line, inside the card (every window above is inside the card).
+    expect.soft(idLineTops(s.shownChars), `the lines ${agentId}'s drawn part is on`).toHaveLength(1);
+    world[`shownId:${agentId}`] = s.shown;
+  },
+);
+
+Step(
+  "the cards of agents {string} and {string} draw different parts of their ids",
+  async ({ world }, first: string, second: string) => {
+    const a = world[`shownId:${first}`];
+    const b = world[`shownId:${second}`];
+    expect(typeof a, `what ${first}'s card draws was measured`).toBe("string");
+    expect(typeof b, `what ${second}'s card draws was measured`).toBe("string");
+    expect(a, `${first}'s card draws "${String(a)}", ${second}'s draws "${String(b)}"`).not.toBe(b);
+  },
+);
+
+Step("the card of agent {string} still holds its whole id", async ({ page }, agentId: string) => {
+  const r = await idReadingOf(page, agentId);
+  expect([r.text, r.title, r.label].some((s) => s.includes(agentId)), `the whole id ${agentId} is still to be had`).toBe(true);
+});
+
+Step(
+  "the card of agent {string} draws its whole id in its own order on one line, right after its liveness dot",
+  async ({ page }, agentId: string) => {
+    const r = await idReadingOf(page, agentId);
+    const s = shownIdOf(r, agentId);
+    expect.soft(s.shown, `${agentId}'s card draws "${s.read}": the whole id`).toBe(agentId);
+    expect.soft(s.before, `${agentId}'s card draws "${s.read}": before the id it draws only its glyphs`).toMatch(CHROME);
+    expectOwnOrder(s.drawn, agentId);
+    expect.soft(idLineTops(s.shownChars), `the lines ${agentId} is drawn on`).toHaveLength(1);
+    // It starts where it starts today: right after the liveness dot.
+    expect(r.textlessRights.length, `${agentId}'s card draws its liveness dot`).toBeGreaterThan(0);
+    const dotRight = Math.max(...r.textlessRights);
+    const first = s.shownChars[0];
+    expect(first, `${agentId}'s first character is drawn`).toBeDefined();
+    const gap = first!.left - dotRight;
+    expect.soft(gap, `${agentId} starts ${String(gap)}px after the liveness dot`).toBeGreaterThanOrEqual(-TOL);
+    expect.soft(gap, `${agentId} starts ${String(gap)}px after the liveness dot`).toBeLessThanOrEqual(8);
+  },
+);
