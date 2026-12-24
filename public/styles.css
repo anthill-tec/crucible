@@ -3095,8 +3095,7 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-session-sep, .app-session-faint { color: var(--ink-faint); }
 .app-session-spend-line > .app-session-faint,
 .app-session-spend-line > .app-session-tokens,
-.app-session-spend-line > .app-session-cost,
-.app-session-spend-line > .app-session-over { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.app-session-spend-line > .app-session-cost { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .app-session-over { color: var(--ink); font-weight: 600; }
 .app-session-toggle {
   margin-left: auto;
