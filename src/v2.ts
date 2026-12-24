@@ -3672,7 +3672,7 @@ async function handlePlanFile(store: Store, key: string, req: Request): Promise<
       ...(registration !== undefined
         ? {
             converged: !registration.changed,
-            entry: store.listQueue(pk.key).find((row) => row.cr === plan.cr),
+            entry: queueRead(store, pk.key).entries.find((row) => row.cr === plan.cr),
           }
         : {}),
     },
@@ -4897,17 +4897,23 @@ function handleQueueGet(store: Store, key: string, req: Request, url: URL): Resp
   if (store.getProject(key) === null) {
     return fail(404, `unknown project: ${key}`, { help: hints.unknownProject });
   }
-  const listed = store.listQueue(key);
-  // Each CR's spend and each wave's budget and spend: every session and every
-  // budget row read once, and the price table resolved once, whatever the
-  // number of crs, waves and sessions.
-  const { entries, waves } = queueSpend(
-    listed,
+  const { entries, waves } = queueRead(store, key);
+  return reply(req, url, { ok: true, entries, tracks: declaredTracks(entries), waves });
+}
+
+/**
+ * The queue as its read gives it: each entry with its CR's spend, and each
+ * wave with its budget and spend. Every answer that gives a queue row takes it
+ * from here. Every session and every budget row is read once, and the price
+ * table resolved once, whatever the number of crs, waves and sessions.
+ */
+function queueRead(store: Store, key: string): ReturnType<typeof queueSpend<QueueEntry>> {
+  return queueSpend(
+    store.listQueue(key),
     store.listSessionCostFacts(key),
     store.listWaveBudgetRows(key),
     resolvePrices(),
   );
-  return reply(req, url, { ok: true, entries, tracks: declaredTracks(listed), waves });
 }
 
 /**
@@ -5225,7 +5231,7 @@ async function handleQueuePost(store: Store, key: string, req: Request): Promise
   ];
   return json({
     ok: true,
-    entries: store.listQueue(key),
+    entries: queueRead(store, key).entries,
     unknownDependencies,
     // CR-CRU-091 §S2/AC23 — warn-and-write: the post landed, and the crs whose
     // position this write invented are named rather than left to read as
@@ -6061,7 +6067,7 @@ async function handleCrPlan(store: Store, key: string, req: Request): Promise<Re
     throw error;
   }
   const { changed } = report;
-  const entries = store.listQueue(pk.key);
+  const { entries } = queueRead(store, pk.key);
   const touched = new Set([body.cr]);
   return json({
     ok: true,
@@ -6272,7 +6278,7 @@ async function handleWaveSequence(store: Store, key: string, req: Request): Prom
     }),
     budgetChanged: declareBudget(),
   }));
-  const sequenced = store.listQueue(pk.key);
+  const sequenced = queueRead(store, pk.key).entries;
   const touched = new Set([...crs, ...omitted]);
   const warnings = changed ? dependencyWarnings(sequenced, touched) : [];
   if (changed && omitted.length > 0) {
@@ -6366,7 +6372,7 @@ async function handleCrDepends(store: Store, key: string, req: Request): Promise
       help: roadmapHints.unregisteredCr(body.cr),
     });
   }
-  const declared = store.listQueue(pk.key);
+  const declared = queueRead(store, pk.key).entries;
   // AC9 — the same reporting envelope `cr-plan` answers with, scoped to the
   // ONE cr this call touched: `dependencyWarnings` names a pair only when it
   // involves a touched cr, so a verb that forgot to name its subject here
@@ -6446,7 +6452,7 @@ async function handleCrLifecycle(
   return json({
     ok: true,
     converged: !result.changed,
-    entry: store.listQueue(pk.key).find((entry) => entry.cr === cr),
+    entry: queueRead(store, pk.key).entries.find((entry) => entry.cr === cr),
     ...(verb === "supersede"
       ? { resolvedDependants: dependants }
       : { brokenDependants: dependants }),
