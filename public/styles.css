@@ -3065,17 +3065,64 @@ button.app-run-coverage:hover { color: var(--ink); }
    red: over its cap reads in the card's own ink. */
 .app-agent-row.app-agent-has-session {
   display: grid;
-  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto auto;
-  column-gap: 6px;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto;
+  column-gap: 0;
   align-items: baseline;
 }
+/* The first line is the name, then the message and the runtime in one box,
+   then when the agent was last seen. The name's track fills first, so when
+   the line runs out of room the message gives way to it, down to nothing,
+   then the runtime; last seen stays. The 6px between the parts is held
+   inside that box, so a box given way to nothing leaves its room to the
+   name. Without a session the box draws nothing of its own. */
+.app-agent-rest { display: contents; }
+.app-agent-row.app-agent-has-session > .app-agent-rest {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
+}
+/* The message takes only the room the runtime leaves; the runtime shrinks
+   only once the message has none. */
+.app-agent-row.app-agent-has-session > .app-agent-rest > .app-agent-msg {
+  flex: 1 1 0;
+  min-width: 0;
+  box-sizing: border-box;
+  padding-left: 6px;
+}
+.app-agent-row.app-agent-has-session > .app-agent-rest > .app-card-meta {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-agent-row.app-agent-has-session > .app-card-meta { margin-left: 6px; }
 .app-agent-row.app-agent-has-session > .app-agent-id,
-.app-agent-row.app-agent-has-session > .app-agent-msg {
+.app-agent-row.app-agent-has-session > .app-agent-rest > .app-agent-msg {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   overflow-wrap: normal;
 }
+/* Its name, too long for the line, is cut at its start behind a `…`, so the
+   end of the id (its cycle and role) still shows: the name's box runs right
+   to left, while the name inside is isolated left to right so its characters
+   keep their order. The glyph and the liveness dot never shrink. */
+.app-agent-row.app-agent-has-session > .app-agent-id { display: flex; align-items: baseline; }
+.app-agent-row.app-agent-has-session > .app-agent-id > * { flex: 0 0 auto; white-space: pre; }
+.app-agent-row.app-agent-has-session > .app-agent-id > .app-dot { align-self: center; }
+.app-agent-row.app-agent-has-session > .app-agent-id > .app-agent-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+.app-agent-row.app-agent-has-session .app-agent-name-text { direction: ltr; unicode-bidi: isolate; }
 .app-session {
   grid-column: 1 / -1;
   min-width: 0;

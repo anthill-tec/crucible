@@ -1427,43 +1427,54 @@
           // The name, the runtime and the last-seen line each re-read on every
           // replacement of the agents, so a key the agent's record did not
           // hold when the card was built is shown once a read serves it.
-          () => {
-            void agentsReplaced.val;
-            return agent.identity?.displayName ?? agent.agentId;
-          },
+          // The name sits in its own box so a card with a session can cut it
+          // at its start; its characters stay in their own order.
+          span(
+            { class: "app-agent-name" },
+            span({ class: "app-agent-name-text" }, () => {
+              void agentsReplaced.val;
+              return agent.identity?.displayName ?? agent.agentId;
+            }),
+          ),
         ),
         // Between runs the server serves the agent's composed idle line (role,
         // binding, last run and its age); while a run is open it serves none,
         // and the row reads the agent's own message. CR-CRU-200 §S4 — while
         // the agent's newest live-carrying open run streams, the row reads its
         // `running …` line instead, re-read as `events` frames move the slice.
+        // The message and the runtime share one box, so on a card with a
+        // session the message gives way first, then the runtime, and the name
+        // last; on a card without one the box draws nothing of its own.
         span(
-          { class: "app-agent-msg" },
-          // Reading both counters re-evaluates the line on every replacement
-          // of the open-run slice and of the agents, so a key the records did
-          // not hold when the line last ran is still read once it arrives.
-          // A line whose text is unchanged keeps its node, so its hover title
-          // and a selection in it survive the frame.
-          (dom) => {
-            void openRunsReplaced.val;
+          { class: "app-agent-rest" },
+          span(
+            { class: "app-agent-msg" },
+            // Reading both counters re-evaluates the line on every replacement
+            // of the open-run slice and of the agents, so a key the records did
+            // not hold when the line last ran is still read once it arrives.
+            // A line whose text is unchanged keeps its node, so its hover title
+            // and a selection in it survive the frame.
+            (dom) => {
+              void openRunsReplaced.val;
+              void agentsReplaced.val;
+              const line = agentLiveLine(agent) ?? agent.idleLine ?? (agent.message || "—");
+              return keepSameLine(dom, line);
+            },
+          ),
+          // CR-CRU-011 §S2 — server-computed runtime: live rows tick with each
+          // refetched runtime_ms; tombstoned rows render the sealed value.
+          // An absent runtime or last seen binds an empty text node, never null:
+          // a binding that returns null drops its node for good.
+          () => {
             void agentsReplaced.val;
-            const line = agentLiveLine(agent) ?? agent.idleLine ?? (agent.message || "—");
-            return keepSameLine(dom, line);
+            return typeof agent.runtime_ms === "number"
+              ? span(
+                  { "data-testid": "agent-runtime", class: "app-card-meta" },
+                  fmtDuration(agent.runtime_ms),
+                )
+              : "";
           },
         ),
-        // CR-CRU-011 §S2 — server-computed runtime: live rows tick with each
-        // refetched runtime_ms; tombstoned rows render the sealed value.
-        // An absent runtime or last seen binds an empty text node, never null:
-        // a binding that returns null drops its node for good.
-        () => {
-          void agentsReplaced.val;
-          return typeof agent.runtime_ms === "number"
-            ? span(
-                { "data-testid": "agent-runtime", class: "app-card-meta" },
-                fmtDuration(agent.runtime_ms),
-              )
-            : "";
-        },
         // Small last-seen / died-ago line (card-meta family).
         () => {
           void agentsReplaced.val;
