@@ -161,7 +161,7 @@ describe("a wave's budget is declared through wave-sequence", () => {
     await sequenced(b, { release: "1.1.0", wave: "15", budget: 30 });
     const wave = waveOf(await readQueue(b), "1.1.0", "15");
     expect(wave.budget?.usd).toBe(30);
-    expect(wave.spend?.usd).toBeUndefined();
+    expect(wave.spend?.costs).toEqual([]);
   });
 });
 

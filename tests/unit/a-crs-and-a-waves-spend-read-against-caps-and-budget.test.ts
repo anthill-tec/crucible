@@ -4,16 +4,20 @@
 // says how many sessions it could not price and how many it found without a
 // dollar cap.
 //
-//   - A sum with an unpriced session in it is never shown as the whole: `usd`
-//     is the priced part, and `unpriced` says how many are missing from it.
-//   - No session at all, or none priced, is unknown (no `usd`), never 0; no
-//     dollar cap at all is no `capUsd`, never 0.
+//   - A sum with an unpriced session in it is never shown as the whole:
+//     `costs` is the priced part, and `unpriced` says how many are missing
+//     from it.
+//   - No session at all, or none priced, is unknown (no cost in `costs`),
+//     never 0; no dollar cap at all is no `capUsd`, never 0.
 //   - Over a cap or a budget reads `over: true`; at it, not. Nothing is ever
 //     refused, stopped or hidden because it is over.
 //   - A CR is over when the sessions that have a dollar cap cost more than
-//     their caps. A session without one counts in the CR's spend (`usd`),
+//     their caps. A session without one counts in the CR's spend (`costs`),
 //     never in whether it is over; the read gives the capped sessions' cost
-//     (`cappedUsd`) beside the whole.
+//     (`capped`) beside the whole.
+//
+// Every session here is acme/flat with no billing said, so each sum holds the
+// board's billed cost alone (`boardUsd`, `cappedBoardUsd`).
 //   - A CR moved to another wave takes its spend with it; a wave's spend
 //     belongs to that wave of that release.
 //
@@ -26,7 +30,9 @@ import { activeCycle, endSession, listSessions, reportSpend, startedSession } fr
 import { postJson } from "../helpers/run-stream-harness.ts";
 import { restoreServerLimitsFixture } from "../helpers/server-limits-fixture.ts";
 import {
+  boardUsd,
   budgetBoard,
+  cappedBoardUsd,
   entryOf,
   plan,
   pricedSession,
@@ -38,7 +44,7 @@ import {
   unpricedSession,
   waveOf,
 } from "../helpers/wave-budgets.ts";
-import type { Board, SpendWire } from "../helpers/wave-budgets.ts";
+import type { Board } from "../helpers/wave-budgets.ts";
 
 afterEach(() => {
   restoreServerLimitsFixture();
@@ -60,7 +66,7 @@ describe("a CR's spend reads against the sum of its sessions' caps", () => {
     await pricedSession(b, "S-A", 0.5, { cr: undefined, cycleId, role: "RED", cap: { costUsd: 3 } });
 
     const spend = spendOf(await readEntries(b), "S-A");
-    expect(spend.usd).toBeCloseTo(2.0, 9);
+    expect(boardUsd(spend)).toBeCloseTo(2.0, 9);
     expect(spend.capUsd).toBeCloseTo(5.0, 9);
     expect(spend.sessions).toBe(2);
     expect(spend.unpriced).toBe(0);
@@ -75,10 +81,10 @@ describe("a CR's spend reads against the sum of its sessions' caps", () => {
     await pricedSession(b, "S-ELSEWHERE", 11, { cap: { costUsd: 20 } });
 
     const q = await readEntries(b);
-    expect(spendOf(q, "S-A").usd).toBeCloseTo(1, 9);
+    expect(boardUsd(spendOf(q, "S-A"))).toBeCloseTo(1, 9);
     expect(spendOf(q, "S-A").capUsd).toBeCloseTo(4, 9);
     expect(spendOf(q, "S-A").sessions).toBe(1);
-    expect(spendOf(q, "S-B").usd).toBeCloseTo(7, 9);
+    expect(boardUsd(spendOf(q, "S-B"))).toBeCloseTo(7, 9);
     expect(spendOf(q, "S-B").sessions).toBe(1);
   });
 
@@ -89,7 +95,7 @@ describe("a CR's spend reads against the sum of its sessions' caps", () => {
     await startedSession(b.h, { projectKey: b.key, agentId: "no-tokens", role: "VERIFY", cr: "S-A", cap: { costUsd: 2 } });
 
     const spend = spendOf(await readEntries(b), "S-A");
-    expect(spend.usd).toBeCloseTo(1, 9);
+    expect(boardUsd(spend)).toBeCloseTo(1, 9);
     expect(spend.sessions).toBe(3);
     expect(spend.unpriced).toBe(2);
     expect(spend.capUsd).toBeCloseTo(6, 9);
@@ -103,14 +109,14 @@ describe("a CR's spend reads against the sum of its sessions' caps", () => {
 
     const q = await readEntries(b);
     // The read carries spend on its entries: the priced CR proves it.
-    expect(spendOf(q, "S-PRICED").usd).toBeCloseTo(1, 9);
+    expect(boardUsd(spendOf(q, "S-PRICED"))).toBeCloseTo(1, 9);
 
     const none = entryOf(q, "S-NONE").spend;
-    expect(none?.usd).toBeUndefined();
+    expect(none?.costs).toEqual([]);
     expect(none?.over).not.toBe(true);
 
     const unpriced = spendOf(q, "S-UNPRICED");
-    expect(unpriced).not.toHaveProperty("usd");
+    expect(unpriced.costs).toEqual([]);
     expect(unpriced.sessions).toBe(1);
     expect(unpriced.unpriced).toBe(1);
     expect(unpriced.over).not.toBe(true);
@@ -122,7 +128,7 @@ describe("a CR's spend reads against the sum of its sessions' caps", () => {
     await pricedSession(b, "S-A", 1);
 
     const spend = spendOf(await readEntries(b), "S-A");
-    expect(spend.usd).toBeCloseTo(2, 9);
+    expect(boardUsd(spend)).toBeCloseTo(2, 9);
     expect(spend.sessions).toBe(2);
     expect(spend.uncapped).toBe(2);
     expect(spend).not.toHaveProperty("capUsd");
@@ -145,18 +151,12 @@ describe("a CR's spend reads against the sum of its sessions' caps", () => {
     await unpricedSession(b, "S-A", { cap: { costUsd: 0.5 } });
 
     const spend = spendOf(await readEntries(b), "S-A");
-    expect(spend.usd).toBeCloseTo(3, 9);
+    expect(boardUsd(spend)).toBeCloseTo(3, 9);
     expect(spend.capUsd).toBeCloseTo(2.5, 9);
     expect(spend.unpriced).toBe(1);
     expect(spend.over).toBe(true);
   });
 });
-
-/** A CR's capped sessions' cost, which its spend must carry beside the whole. */
-function cappedOf(spend: SpendWire): number {
-  expect(typeof spend.cappedUsd, `the spend carries cappedUsd beside usd: ${JSON.stringify(spend)}`).toBe("number");
-  return spend.cappedUsd as number;
-}
 
 describe("a CR is over only when its capped sessions cost more than their caps", () => {
   test("$0.50 of a $1.00 cap beside an uncapped $5.00 session reads $5.50 spent and $0.50 of it capped, not over", async () => {
@@ -165,8 +165,8 @@ describe("a CR is over only when its capped sessions cost more than their caps",
     await pricedSession(b, "S-A", 5);
 
     const spend = spendOf(await readEntries(b), "S-A");
-    expect(spend.usd).toBeCloseTo(5.5, 9);
-    expect(cappedOf(spend)).toBeCloseTo(0.5, 9);
+    expect(boardUsd(spend)).toBeCloseTo(5.5, 9);
+    expect(cappedBoardUsd(spend)).toBeCloseTo(0.5, 9);
     expect(spend.capUsd).toBeCloseTo(1, 9);
     expect(spend.sessions).toBe(2);
     expect(spend.unpriced).toBe(0);
@@ -180,8 +180,8 @@ describe("a CR is over only when its capped sessions cost more than their caps",
     await pricedSession(b, "S-A", 0.2);
 
     const spend = spendOf(await readEntries(b), "S-A");
-    expect(spend.usd).toBeCloseTo(1.7, 9);
-    expect(cappedOf(spend)).toBeCloseTo(1.5, 9);
+    expect(boardUsd(spend)).toBeCloseTo(1.7, 9);
+    expect(cappedBoardUsd(spend)).toBeCloseTo(1.5, 9);
     expect(spend.capUsd).toBeCloseTo(1, 9);
     expect(spend.uncapped).toBe(1);
     expect(spend.over).toBe(true);
@@ -193,8 +193,8 @@ describe("a CR is over only when its capped sessions cost more than their caps",
     await pricedSession(b, "S-A", 0.01, { cap: { tokens: 500_000 } });
 
     const spend = spendOf(await readEntries(b), "S-A");
-    expect(spend.usd).toBeCloseTo(1.01, 9);
-    expect(cappedOf(spend)).toBeCloseTo(1, 9);
+    expect(boardUsd(spend)).toBeCloseTo(1.01, 9);
+    expect(cappedBoardUsd(spend)).toBeCloseTo(1, 9);
     expect(spend.capUsd).toBeCloseTo(1, 9);
     expect(spend.uncapped).toBe(1);
     expect(spend.over).toBe(false);
@@ -207,8 +207,8 @@ describe("a CR is over only when its capped sessions cost more than their caps",
     await pricedSession(b, "S-A", 3);
 
     const spend = spendOf(await readEntries(b), "S-A");
-    expect(spend.usd).toBeCloseTo(3.5, 9);
-    expect(cappedOf(spend)).toBeCloseTo(0.5, 9);
+    expect(boardUsd(spend)).toBeCloseTo(3.5, 9);
+    expect(cappedBoardUsd(spend)).toBeCloseTo(0.5, 9);
     expect(spend.capUsd).toBeCloseTo(2, 9);
     expect(spend.sessions).toBe(3);
     expect(spend.unpriced).toBe(1);
@@ -222,9 +222,9 @@ describe("a CR is over only when its capped sessions cost more than their caps",
     await pricedSession(b, "S-A", 5);
 
     const spend = spendOf(await readEntries(b), "S-A");
-    expect(spend.usd).toBeCloseTo(5, 9);
+    expect(boardUsd(spend)).toBeCloseTo(5, 9);
     expect(spend.capUsd).toBeCloseTo(1, 9);
-    expect(spend).not.toHaveProperty("cappedUsd");
+    expect(spend.capped).toEqual([]);
     expect(spend.unpriced).toBe(1);
     expect(spend.uncapped).toBe(1);
     expect(spend.over).toBe(false);
@@ -236,8 +236,8 @@ describe("a CR is over only when its capped sessions cost more than their caps",
     await pricedSession(b, "S-A", 0.5, { cap: { costUsd: 3 } });
 
     const spend = spendOf(await readEntries(b), "S-A");
-    expect(spend.usd).toBeCloseTo(2, 9);
-    expect(cappedOf(spend)).toBeCloseTo(2, 9);
+    expect(boardUsd(spend)).toBeCloseTo(2, 9);
+    expect(cappedBoardUsd(spend)).toBeCloseTo(2, 9);
     expect(spend.capUsd).toBeCloseTo(5, 9);
     expect(spend.over).toBe(false);
   });
@@ -258,12 +258,12 @@ describe("a wave's spend is its CRs', against its budget", () => {
     const q = await readQueue(b);
     const spend = waveOf(q, "1.1.0", "13").spend;
     expect(spend, JSON.stringify(waveOf(q, "1.1.0", "13"))).toBeDefined();
-    expect(spend!.usd).toBeCloseTo(2, 9);
+    expect(boardUsd(spend)).toBeCloseTo(2, 9);
     expect(spend!.sessions).toBe(3);
     expect(spend!.unpriced).toBe(1);
     expect(spend!.uncapped).toBe(1);
     expect(spend!.over).toBe(false);
-    expect(waveOf(q, "1.1.0", "14").spend?.usd).toBeCloseTo(9, 9);
+    expect(boardUsd(waveOf(q, "1.1.0", "14").spend)).toBeCloseTo(9, 9);
   });
 
   test("a wave spent past its budget reads over, and changing the budget above the spend reads it back under", async () => {
@@ -274,7 +274,7 @@ describe("a wave's spend is its CRs', against its budget", () => {
 
     await sequenced(b, { release: "1.1.0", wave: "13", budget: 5 });
     const wave = waveOf(await readQueue(b), "1.1.0", "13");
-    expect(wave.spend?.usd).toBeCloseTo(2, 9);
+    expect(boardUsd(wave.spend)).toBeCloseTo(2, 9);
     expect(wave.spend?.over).toBe(false);
   });
 
@@ -282,7 +282,7 @@ describe("a wave's spend is its CRs', against its budget", () => {
     const b = await board(["S-A"]);
     await pricedSession(b, "S-A", 2, { cap: { costUsd: 1 } });
     const wave = waveOf(await readQueue(b), "1.1.0", "13");
-    expect(wave.spend?.usd).toBeCloseTo(2, 9);
+    expect(boardUsd(wave.spend)).toBeCloseTo(2, 9);
     expect(wave.spend?.over).not.toBe(true);
   });
 
@@ -290,14 +290,14 @@ describe("a wave's spend is its CRs', against its budget", () => {
     const b = await board(["S-MOVER", "S-STAYER"]);
     await pricedSession(b, "S-MOVER", 2, { cap: { costUsd: 3 } });
     await pricedSession(b, "S-STAYER", 1, { cap: { costUsd: 3 } });
-    expect(waveOf(await readQueue(b), "1.1.0", "13").spend?.usd).toBeCloseTo(3, 9);
+    expect(boardUsd(waveOf(await readQueue(b), "1.1.0", "13").spend)).toBeCloseTo(3, 9);
 
     await plan(b, "S-MOVER", "1.1.0", "14");
     const q = await readQueue(b);
-    expect(waveOf(q, "1.1.0", "13").spend?.usd).toBeCloseTo(1, 9);
+    expect(boardUsd(waveOf(q, "1.1.0", "13").spend)).toBeCloseTo(1, 9);
     expect(waveOf(q, "1.1.0", "13").spend?.sessions).toBe(1);
-    expect(waveOf(q, "1.1.0", "14").spend?.usd).toBeCloseTo(2, 9);
-    expect(spendOf(q, "S-MOVER").usd).toBeCloseTo(2, 9);
+    expect(boardUsd(waveOf(q, "1.1.0", "14").spend)).toBeCloseTo(2, 9);
+    expect(boardUsd(spendOf(q, "S-MOVER"))).toBeCloseTo(2, 9);
   });
 
   test("a wave's spend belongs to its release: wave 13 of 1.1.0 and wave 13 of 1.2.0 are summed apart", async () => {
@@ -308,8 +308,8 @@ describe("a wave's spend is its CRs', against its budget", () => {
     await pricedSession(b, "S-LATER", 5, { cap: { costUsd: 5 } });
 
     const q = await readQueue(b);
-    expect(waveOf(q, "1.1.0", "13").spend?.usd).toBeCloseTo(2, 9);
-    expect(waveOf(q, "1.2.0", "13").spend?.usd).toBeCloseTo(5, 9);
+    expect(boardUsd(waveOf(q, "1.1.0", "13").spend)).toBeCloseTo(2, 9);
+    expect(boardUsd(waveOf(q, "1.2.0", "13").spend)).toBeCloseTo(5, 9);
   });
 });
 
@@ -344,12 +344,12 @@ describe("nothing is refused, stopped or hidden because it is over", () => {
     const q = await readQueue(b);
     expect(q.entries.map((e) => e.cr).sort()).toEqual(["S-A", "S-LATE"]);
     const spend = spendOf(q, "S-A");
-    expect(spend.usd).toBeCloseTo(6, 9);
+    expect(boardUsd(spend)).toBeCloseTo(6, 9);
     expect(spend.capUsd).toBeCloseTo(2, 9);
     expect(spend.over).toBe(true);
     const wave = waveOf(q, "1.1.0", "13");
     expect(wave.budget?.usd).toBe(0.5);
-    expect(wave.spend?.usd).toBeCloseTo(6, 9);
+    expect(boardUsd(wave.spend)).toBeCloseTo(6, 9);
     expect(wave.spend?.over).toBe(true);
   });
 });
