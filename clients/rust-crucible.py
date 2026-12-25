@@ -2815,6 +2815,12 @@ def cmd_release_notes(args):
     return _axi().cmd_release_notes(args, _resolve_project_dir(args.project_dir), _ops())
 
 
+def cmd_activity(args):
+    """The indices of one scope and its spend (read-only, no --agent).
+    Delegates to the shared implementation."""
+    return _axi().cmd_activity(args, _resolve_project_dir(args.project_dir), _ops())
+
+
 def cmd_runs(args):
     """List a cycle's or a release's stored test and compile runs
     (read-only, no --agent). Delegates to the shared implementation."""
@@ -3829,6 +3835,8 @@ def main():
     # client's project-dir argument is its own. No --agent: both are read-only.
     _axi().add_run_read_verbs(sub, {"runs": cmd_runs, "run": cmd_run},
                               add_args=(_add_project_dir_arg,))
+    # The indices READ verb, built by its module's shared registrar.
+    _axi().add_activity_verb(sub, cmd_activity, add_args=(_add_project_dir_arg,))
     # The release-notes READ verb, built by its module's shared registrar.
     _axi().add_release_notes_verb(sub, {"release-notes": cmd_release_notes},
                                   add_args=(_add_project_dir_arg,))
