@@ -218,22 +218,22 @@ function f30Sessions(): SessionRecord[] {
       endedAt: T0 - 5 * 60 * MIN + 6 * MIN,
       lastSeen: T0 - 5 * 60 * MIN + 6 * MIN,
       spend: { tokens: { input: 30_000, output: 8_000 } },
-      derivedCost: { usd: 0.4 },
+      derivedCost: { usd: 0.4, notional: false },
     }),
     // 175k + 20k + 12k context = 207k; 165k + 30k + 10k context = 205k: 412k.
     endedSession("ses-red", "alpha-red", "RED", onCycle(1309, CR), 9, {
       spend: { tokens: { input: 175_000, output: 20_000 }, contextTokens: 12_000 },
-      derivedCost: { usd: 2.1 },
+      derivedCost: { usd: 2.1, notional: false },
     }),
     endedSession("ses-green", "alpha-green", "GREEN", onCycle(1309, CR), 14, {
       spend: { tokens: { input: 165_000, output: 30_000 }, contextTokens: 10_000 },
-      derivedCost: { usd: 3.4 },
+      derivedCost: { usd: 3.4, notional: false },
     }),
     endedSession("ses-verify", "alpha-verify", "VERIFY", onCycle(1311, CR), 12, {
       model: "gpt-5",
       verdict: "CHANGES-NEEDED",
       spend: { tokens: { input: 100_000, output: 20_000 } },
-      derivedCost: { usd: 1.2 },
+      derivedCost: { usd: 1.2, notional: false },
     }),
     // The same agent id twice on the fix cycle: a crash, then a new session.
     {
@@ -243,7 +243,7 @@ function f30Sessions(): SessionRecord[] {
       model: "sonnet",
       startedAt: T0 - 40 * MIN,
       spend: { tokens: { input: 60_000, output: 10_000 } },
-      derivedCost: { usd: 0.7 },
+      derivedCost: { usd: 0.7, notional: false },
       attribution: onCycle(1312, CR),
       status: "abandoned",
       lastSeen: T0 - 31 * MIN,
@@ -255,7 +255,7 @@ function f30Sessions(): SessionRecord[] {
       model: "sonnet",
       startedAt: T0 - 20 * MIN,
       spend: { tokens: { input: 70_000, output: 10_000 } },
-      derivedCost: { usd: 0.8 },
+      derivedCost: { usd: 0.8, notional: false },
       attribution: onCycle(1312, CR),
       latestState: { state: "working", at: T0 - 19 * MIN },
       status: "open",
@@ -680,8 +680,8 @@ describe("a cycle's spend reads as build, check or rework by its kind, and says 
   test("a sum says how many of its sessions had no price, and adds up only the ones that had", async () => {
     setSystemTime(T0);
     const sessions = [
-      endedSession("ses-a", "alpha-red", "RED", onCycle(1309, CR), 4, { spend: { tokens: { input: 10_000 } }, derivedCost: { usd: 1 } }),
-      endedSession("ses-b", "alpha-green", "GREEN", onCycle(1309, CR), 4, { spend: { tokens: { input: 10_000 } }, derivedCost: { usd: 2 } }),
+      endedSession("ses-a", "alpha-red", "RED", onCycle(1309, CR), 4, { spend: { tokens: { input: 10_000 } }, derivedCost: { usd: 1, notional: false } }),
+      endedSession("ses-b", "alpha-green", "GREEN", onCycle(1309, CR), 4, { spend: { tokens: { input: 10_000 } }, derivedCost: { usd: 2, notional: false } }),
       endedSession("ses-c", "alpha-green", "GREEN", onCycle(1309, CR), 4, { spend: { tokens: { input: 10_000 } } }),
     ];
     await mountWorkflow(boardOf({ plans: [f30Plan()], sessions }));
@@ -717,7 +717,7 @@ describe("a cycle's spend reads as build, check or rework by its kind, and says 
       endedSession("ses-billed", "alpha-green", "GREEN", onCycle(1309, CR), 4, {
         billing: "pay-per-token",
         spend: { tokens: { input: 10_000 } },
-        derivedCost: { usd: 1.5 },
+        derivedCost: { usd: 1.5, notional: false },
       }),
     ];
     await mountWorkflow(boardOf({ plans: [f30Plan()], sessions }));
@@ -738,7 +738,7 @@ describe("a cycle's spend reads as build, check or rework by its kind, and says 
     const sessions = [
       endedSession("ses-derived", "alpha-red", "RED", onCycle(1309, CR), 4, {
         spend: { tokens: { input: 10_000 }, costUsd: 1.9 },
-        derivedCost: { usd: 2 },
+        derivedCost: { usd: 2, notional: false },
       }),
       endedSession("ses-reported", "alpha-green", "GREEN", onCycle(1309, CR), 4, {
         spend: { tokens: { input: 10_000 }, costUsd: 0.75 },
