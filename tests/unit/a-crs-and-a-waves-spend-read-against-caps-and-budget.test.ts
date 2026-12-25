@@ -17,7 +17,8 @@
 //     (`capped`) beside the whole.
 //
 // Every session here is acme/flat with no billing said, so each sum holds the
-// board's billed cost alone (`boardUsd`, `cappedBoardUsd`).
+// board's price alone, neither billed nor notional: no `notional` key
+// (`boardUsd`, `cappedBoardUsd`).
 //   - A CR moved to another wave takes its spend with it; a wave's spend
 //     belongs to that wave of that release.
 //

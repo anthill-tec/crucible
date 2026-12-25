@@ -14,6 +14,9 @@
 //     plan's fix cycles count as its re-filed plan's do, a skipped one doesn't.
 //   - A repair counts both ways: a CR of the scope corrected by a CR outside it
 //     is repaired.
+//   - Spend per accepted AC splits into build, check, rework and work outside
+//     any cycle. With no AC accepted (0 met) every figure per accepted AC is
+//     unknown: absent, never infinite, never 0.
 //   - Points-based velocity, burndown and forecast read as they did.
 //
 // The wire is described in tests/helpers/activity-board.ts. Every board runs
@@ -169,6 +172,76 @@ describe("a release's indices, from its records", () => {
     expect(parts.check?.tokensPerAc).toBeCloseTo((2 * M) / 6, 6);
     expect(parts.rework?.costsPerAc).toEqual([billed(1 / 6)]);
     expect(parts.rework?.tokensPerAc).toBeCloseTo(M / 6, 6);
+  });
+});
+
+describe("spend per accepted AC, outside any cycle and over no accepted AC", () => {
+  /**
+   * CR-X, 2 points and 4 ACs, merged with 4 met: build $2 (2M), check $1
+   * (1M), and $1 (1M) on the CR outside any cycle.
+   */
+  async function outsideBoard(): Promise<Board> {
+    const b = await activityBoard("activity-outside", ["9.1.0"]);
+    await planned(b, "CR-X", { release: "9.1.0", wave: "1", points: 2, acs: 4 });
+    const plan = await workedPlan(b, "CR-X", [
+      { kind: "red-green", sessions: [flat("GREEN", 2)] },
+      { kind: "verify", sessions: [flat("VERIFY", 1, { acsMet: 4 })] },
+    ]);
+    await spentSession(b, { cr: "CR-X" }, flat("GREEN", 1));
+    await mergedPlan(b, plan.planId, "c0c0c01", 0);
+    return b;
+  }
+
+  test("work outside any cycle has its part per accepted AC beside build and check: $1 and 1M over 4 ACs", async () => {
+    const read = await activity(await outsideBoard(), "cr=CR-X");
+    expect(read.spend.parts.outside).toMatchObject({ sessions: 1, tokens: M, costs: [billed(1)], unpriced: 0 });
+    const index = indexOf(read, "spendPerAcceptedAc");
+    expect(index).toMatchObject({ acceptedAcs: 4, costsPerAc: [billed(1)], costsPerPoint: [billed(2)], restsOn: 1, of: 1 });
+    expect(index.tokensPerAc).toBeCloseTo(M, 6);
+    const parts = index.parts as Record<string, { tokensPerAc?: number; costsPerAc: unknown }>;
+    expect(parts.outside?.costsPerAc).toEqual([billed(0.25)]);
+    expect(parts.outside?.tokensPerAc).toBeCloseTo(M / 4, 6);
+    expect(parts.build?.costsPerAc).toEqual([billed(0.5)]);
+    expect(parts.check?.costsPerAc).toEqual([billed(0.25)]);
+  });
+
+  /** CR-Z, 3 points and 2 ACs, merged with 0 met: build $2 (2M), check $1 (1M). */
+  async function noneAcceptedBoard(): Promise<Board> {
+    const b = await activityBoard("activity-none-accepted", ["9.1.0"]);
+    await planned(b, "CR-Z", { release: "9.1.0", wave: "1", points: 3, acs: 2 });
+    const plan = await workedPlan(b, "CR-Z", [
+      { kind: "red-green", sessions: [flat("GREEN", 2)] },
+      { kind: "verify", sessions: [flat("VERIFY", 1, { acsMet: 0 })] },
+    ]);
+    await mergedPlan(b, plan.planId, "d0d0d01", 0);
+    return b;
+  }
+
+  test("no AC accepted: 0 met leaves every figure per accepted AC unknown, never infinite or 0, while cost per point still reads", async () => {
+    const read = await activity(await noneAcceptedBoard(), "cr=CR-Z");
+    expect(indexOf(read, "acsDelivered")).toMatchObject({ met: 0, approved: 2 });
+    const index = indexOf(read, "spendPerAcceptedAc");
+    expect(index.acceptedAcs).toBe(0);
+    expect(index.costsPerAc).toEqual([]);
+    expect(index).not.toHaveProperty("tokensPerAc");
+    expect(index.costsPerPoint).toEqual([billed(1)]);
+    const parts = index.parts as Record<string, Record<string, unknown>>;
+    for (const part of ["build", "check", "rework", "outside"]) {
+      expect({ part, costsPerAc: parts[part]?.costsPerAc }).toEqual({ part, costsPerAc: [] });
+      expect(parts[part], part).not.toHaveProperty("tokensPerAc");
+    }
+    expect(read.spend).toMatchObject({ sessions: 2, tokens: 3 * M, costs: [billed(3)], unpriced: 0 });
+  });
+
+  test("no AC accepted: each group's figures per accepted AC are unknown too", async () => {
+    const read = await activity(await noneAcceptedBoard(), "cr=CR-Z&by=role");
+    const groups = new Map((read.groups ?? []).map((group) => [group.key, group]));
+    expect([...groups.keys()].sort()).toEqual(["GREEN", "VERIFY"]);
+    for (const [key, group] of groups) {
+      expect({ key, costsPerAc: group.costsPerAc }).toEqual({ key, costsPerAc: [] });
+      expect(group, String(key)).not.toHaveProperty("tokensPerAc");
+    }
+    expect(groups.get("GREEN")).toMatchObject({ sessions: 1, tokens: 2 * M, costs: [billed(2)] });
   });
 });
 

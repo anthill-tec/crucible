@@ -21,19 +21,24 @@
 // What work costs is one rule on every read, the page's (`sumSessionSpend`,
 // public/app-logic.mjs): a session's cost is the board's own price when it has
 // one, else the figure its harness reported, said to be the harness's; a cost
-// on a plan is notional, and notional and billed are never added together. So
-// a spend's `costs` is one sum per kind of cost, `{source: "board"|"harness",
-// notional, usd}`, board billed first, then board notional, then the
-// harness's; a session with neither is counted in `unpriced`, never priced at
-// 0. Unknown is absent, never 0: no session, or none priced, has no cost in
-// `costs` (`[]`); no session with a dollar cap carries no `capUsd`. A CR's
-// spend carries `capped` beside `costs`: the cost of its priced sessions that
-// have a dollar cap, by the same kinds (`[]` when none is). `over` is true
-// when a wave's spend exceeds its budget, or when a CR's capped sessions cost
-// more than their caps: a session without a cap counts in `costs`, never in
-// whether the CR is over. Caps and budgets stay in dollars, and these suites
-// pin `over` only where a sum holds one kind of cost. `over` never refuses,
-// stops or hides anything.
+// on a plan is notional, one billed pay-per-token is not, and a session that
+// never said how it is billed is neither: its board price carries no
+// `notional` key (unknown) and is summed apart from both. Kinds are never
+// added together. So a spend's `costs` is one sum per kind of cost,
+// `{source: "board"|"harness", notional?, usd}`, board billed first, then
+// board notional, then board unsaid, then the harness's (`notional: false`);
+// a session with neither a board's price nor a harness's figure is counted in
+// `unpriced`, never priced at 0. Unknown is absent, never 0: no session, or
+// none priced, has no cost in `costs` (`[]`); no session with a dollar cap
+// carries no `capUsd`. A CR's spend carries `capped` beside `costs`: the cost
+// of its priced sessions that have a dollar cap, by the same kinds (`[]` when
+// none is). `over` is true when a wave's spend exceeds its budget, or when a
+// CR's capped sessions cost more than their caps: a session without a cap
+// counts in `costs`, never in whether the CR is over. Caps and budgets stay in
+// dollars, and over is judged on every dollar, of whatever kind: a CR's every
+// capped session's dollars against the sum of their caps, a wave's every
+// dollar against its budget. Only that judgement adds the kinds up; no read
+// gives the total. `over` never refuses, stops or hides anything.
 import { expect } from "bun:test";
 import type { BoardHandle } from "../../src/server.ts";
 import { getJson, postJson } from "./run-stream-harness.ts";
@@ -57,7 +62,8 @@ note = "invented for the test"
 /** One kind of cost in a sum: whose figure it is, whether it is notional, and the dollars. */
 export interface CostWire {
   source: "board" | "harness";
-  notional: boolean;
+  /** Present only when the sessions said how they are billed; a harness's own figure is `false`. */
+  notional?: boolean;
   usd: number;
 }
 
@@ -205,28 +211,28 @@ export function spendOf(q: Pick<QueueRead, "entries">, cr: string): SpendWire {
 }
 
 /**
- * The dollars of a list of costs whose only kind is the board's own billed
- * price, as every acme/flat session with no billing said is; undefined when
- * the list holds no cost. Any other kind in it fails the test.
+ * The dollars of a list of costs whose only kind is the board's own price for
+ * sessions that never said how they are billed, as every acme/flat session
+ * here is: no `notional` key, neither billed nor notional. Undefined when the
+ * list holds no cost; any other kind in it fails the test.
  */
-function boardBilledOf(costs: unknown, what: string): number | undefined {
+function boardUnsaidOf(costs: unknown, what: string): number | undefined {
   expect(Array.isArray(costs), `${what} is a list of costs: ${JSON.stringify(costs)}`).toBe(true);
   const list = costs as CostWire[];
   if (list.length === 0) return undefined;
-  expect(list, `${what} holds the board's billed cost alone`).toEqual([
-    { source: "board", notional: false, usd: expect.any(Number) },
-  ]);
+  expect(list, `${what} holds the board's price, billing unsaid, alone`).toEqual([{ source: "board", usd: expect.any(Number) }]);
+  expect(list[0], `${what}: billing never said is neither billed nor notional`).not.toHaveProperty("notional");
   return list[0]!.usd;
 }
 
-/** A spend's whole cost, the board's billed price alone; undefined when no session is priced. */
+/** A spend's whole cost, the board's price with billing unsaid alone; undefined when no session is priced. */
 export function boardUsd(spend: SpendWire | undefined): number | undefined {
-  return boardBilledOf(spend?.costs, `spend.costs of ${JSON.stringify(spend)}`);
+  return boardUnsaidOf(spend?.costs, `spend.costs of ${JSON.stringify(spend)}`);
 }
 
-/** A CR's capped sessions' cost, the board's billed price alone; undefined when none is priced. */
+/** A CR's capped sessions' cost, the board's price with billing unsaid alone; undefined when none is priced. */
 export function cappedBoardUsd(spend: SpendWire | undefined): number | undefined {
-  return boardBilledOf(spend?.capped, `spend.capped of ${JSON.stringify(spend)}`);
+  return boardUnsaidOf(spend?.capped, `spend.capped of ${JSON.stringify(spend)}`);
 }
 
 let agentSeq = 0;

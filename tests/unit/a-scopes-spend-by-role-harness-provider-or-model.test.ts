@@ -10,6 +10,10 @@
 //   FIX     claude-code, zeta/z1 (no price), 1M, its harness reporting $0.50:
 //           the harness's own $0.50.
 //
+// A session that never reported the field a grouping asks for is in the group
+// whose key is `null`, unknown, apart from one that reported the word
+// "unknown".
+//
 // The wire is described in tests/helpers/activity-board.ts.
 import { afterEach, describe, expect, test } from "bun:test";
 import {
@@ -54,7 +58,7 @@ async function groupedBoard(): Promise<Board> {
 type Group = NonNullable<ActivityWire["groups"]>[number];
 
 /** The read's groups, which it must carry, by key. */
-function groupsOf(read: ActivityWire): Map<string, Group> {
+function groupsOf(read: ActivityWire): Map<string | null, Group> {
   expect(Array.isArray(read.groups), `the read carries groups: ${JSON.stringify(read)}`).toBe(true);
   return new Map(read.groups!.map((group) => [group.key, group]));
 }
@@ -118,5 +122,59 @@ describe("a scope's spend, grouped", () => {
       costsPerPoint: [billed(0.4), notional(0.2), harnessCost(0.1)],
     });
     expect(perAc.tokensPerAc).toBeCloseTo(2.25 * M, 6);
+  });
+});
+
+describe("a session that never reported the grouped field", () => {
+  /**
+   * CR-U, merged with 2 ACs met, five sessions:
+   *   GREEN   claude-code, acme/flat, $2;
+   *   VERIFY  harness "unknown", acme/flat, $1;
+   *   FIX     no harness, acme/flat, $1;
+   *   RED     claude-code, provider and model "unknown", 1M, no price: unpriced;
+   *   RED     claude-code, no provider, no model, nothing reported: unpriced.
+   */
+  async function unknownFieldBoard(): Promise<Board> {
+    const b = await activityBoard("activity-unknown-field", ["9.1.0"]);
+    await planned(b, "CR-U", { release: "9.1.0", wave: "1", points: 3, acs: 2 });
+    const plan = await workedPlan(b, "CR-U", [
+      {
+        kind: "red-green",
+        sessions: [
+          flat("GREEN", 2, { harness: "claude-code" }),
+          { role: "RED", harness: "claude-code", provider: "unknown", model: "unknown", input: M },
+          { role: "RED", harness: "claude-code" },
+        ],
+      },
+      { kind: "verify", sessions: [flat("VERIFY", 1, { harness: "unknown", acsMet: 2 })] },
+      { kind: "fix", sessions: [flat("FIX", 1)] },
+    ]);
+    await mergedPlan(b, plan.planId, "e0e0e01", 0);
+    return b;
+  }
+
+  test("by harness: the session with no harness is in the null group, apart from the one that reported \"unknown\"", async () => {
+    const groups = groupsOf(await activity(await unknownFieldBoard(), "cr=CR-U&by=harness"));
+    expect(groups.size).toBe(3);
+    expect(groups.get("claude-code")).toMatchObject({ sessions: 3, tokens: 3 * M, costs: [billed(2)], unpriced: 2 });
+    expect(groups.get("unknown")).toMatchObject({ sessions: 1, tokens: M, costs: [billed(1)], unpriced: 0, costsPerAc: [billed(0.5)] });
+    expect(groups.has(null), `a null-keyed group: ${JSON.stringify([...groups.keys()])}`).toBe(true);
+    expect(groups.get(null)).toMatchObject({ key: null, sessions: 1, tokens: M, costs: [billed(1)], unpriced: 0, costsPerAc: [billed(0.5)] });
+  });
+
+  test("by provider and by model: the session that reported neither is in the null group, apart from the one that reported \"unknown\"", async () => {
+    const b = await unknownFieldBoard();
+    for (const [by, priced] of [
+      ["provider", "acme"],
+      ["model", "flat"],
+    ] as const) {
+      const groups = groupsOf(await activity(b, `cr=CR-U&by=${by}`));
+      expect({ by, size: groups.size }).toEqual({ by, size: 3 });
+      expect(groups.get(priced), by).toMatchObject({ sessions: 3, tokens: 4 * M, costs: [billed(4)], unpriced: 0 });
+      expect(groups.get("unknown"), by).toMatchObject({ sessions: 1, tokens: M, costs: [], unpriced: 1 });
+      const missing = groups.get(null);
+      expect(missing, `${by}: a null-keyed group`).toMatchObject({ key: null, sessions: 1, costs: [], unpriced: 1 });
+      expect(missing, by).not.toHaveProperty("tokens");
+    }
   });
 });

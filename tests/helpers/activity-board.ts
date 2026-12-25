@@ -41,7 +41,11 @@
 //                          costsPerPoint, restsOn, of, leftOut}: over the
 //                          merged CRs that carry their `acsMet` and have a
 //                          session; `parts.build|check|rework|outside` each
-//                          `{tokensPerAc?, costsPerAc}`.
+//                          `{tokensPerAc?, costsPerAc}`, work outside any
+//                          cycle per accepted AC beside the other three. With
+//                          no AC accepted (0 met) every figure per accepted
+//                          AC is unknown: `tokensPerAc` absent and
+//                          `costsPerAc` `[]`, never infinite, never 0.
 //       eventsPerCr        {byType, perCr, restsOn, of}: the orchestrator's
 //                          events attributed to the scope's CRs, counted by the
 //                          type they were reported with, over every CR of it.
@@ -57,14 +61,22 @@
 //     by, groups — only with `by`: the scope's spend grouped by that field of
 //            each session, `[{key, sessions, tokens?, costs, unpriced,
 //            tokensPerAc?, costsPerAc}]`, each per accepted AC of the scope.
+//            A session that never reported the field is in the group whose
+//            `key` is `null` (unknown), apart from one that reported the
+//            word "unknown", whose key is that string.
 //
 //   A spend's figures follow the page's rule (`sumSessionSpend`, public/
 //   app-logic.mjs): `tokens` every token count reported, the start-of-session
 //   context included, absent when none was; `costs` one sum per kind of cost
-//   `{source: "board"|"harness", notional, usd}`, board billed first, then
-//   board notional, then the harness's, notional and billed never added; a
-//   session with neither a board's price nor a harness's figure counted in
-//   `unpriced`. A per-AC or per-point figure divides each kind on its own.
+//   `{source: "board"|"harness", notional?, usd}`, never added together. How
+//   a session is billed is what it said: `notional: true` on a plan,
+//   `notional: false` pay-per-token; a board's price for a session that never
+//   said carries no `notional` key — neither billed nor notional, unknown —
+//   and is summed apart from both. A harness's own figure is
+//   `notional: false`. The order is board billed, board notional, board
+//   unsaid, then the harness's. A session with neither a board's price nor a
+//   harness's figure is counted in `unpriced`. A per-AC or per-point figure
+//   divides each kind on its own. No read adds the kinds into one total.
 //
 // Every board runs in process on a scratch store under the OS temp dir; the
 // price file sits in a scratch config dir. Nothing live is touched.
@@ -107,7 +119,8 @@ export const M = 1_000_000;
 
 export interface CostWire {
   source: "board" | "harness";
-  notional: boolean;
+  /** Present only when the sessions said how they are billed; a harness's own figure is `false`. */
+  notional?: boolean;
   usd: number;
 }
 
@@ -127,7 +140,7 @@ export interface ActivityWire {
   indices: Record<string, Record<string, unknown>>;
   spend: SpendSumWire & { parts: Record<string, SpendSumWire> };
   by?: string;
-  groups?: Array<SpendSumWire & { key: string; tokensPerAc?: number; costsPerAc: CostWire[] }>;
+  groups?: Array<SpendSumWire & { key: string | null; tokensPerAc?: number; costsPerAc: CostWire[] }>;
   [key: string]: unknown;
 }
 
@@ -212,8 +225,13 @@ export async function spentSession(
   return id;
 }
 
-/** acme/flat, billing unsaid: the board's billed price, `millions` dollars. */
+/** acme/flat, said to be billed pay-per-token (unless `more` says otherwise): the board's billed price, `millions` dollars. */
 export function flat(role: string, millions: number, more: Partial<SessionSpec> = {}): SessionSpec {
+  return { role, provider: "acme", model: "flat", input: millions * M, billing: "pay-per-token", ...more };
+}
+
+/** acme/flat, its billing never said: the board's price, `millions` dollars, neither billed nor notional. */
+export function unsaidFlat(role: string, millions: number, more: Partial<SessionSpec> = {}): SessionSpec {
   return { role, provider: "acme", model: "flat", input: millions * M, ...more };
 }
 
@@ -306,8 +324,9 @@ export function indexOf(read: ActivityWire, name: string): Record<string, unknow
 }
 
 /** A cost of `usd` of one kind, its dollars compared to nine places (an asymmetric matcher, typed as the cost it matches). */
-function costMatching(source: CostWire["source"], isNotional: boolean, usd: number): CostWire {
-  return { source, notional: isNotional, usd: expect.closeTo(usd, 9) as unknown as number };
+function costMatching(source: CostWire["source"], isNotional: boolean | undefined, usd: number): CostWire {
+  const close = expect.closeTo(usd, 9) as unknown as number;
+  return isNotional === undefined ? { source, usd: close } : { source, notional: isNotional, usd: close };
 }
 
 /** A board-billed cost of `usd`. */
@@ -318,6 +337,15 @@ export function billed(usd: number): CostWire {
 /** A board-notional cost of `usd`. */
 export function notional(usd: number): CostWire {
   return costMatching("board", true, usd);
+}
+
+/**
+ * The board's price of `usd` for sessions that never said how they are
+ * billed: no `notional` key. Compare it with `toEqual`, never inside
+ * `toMatchObject`, whose subset match would let a `notional` key through.
+ */
+export function unsaid(usd: number): CostWire {
+  return costMatching("board", undefined, usd);
 }
 
 /** The harness's own cost of `usd`. */
