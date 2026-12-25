@@ -9,6 +9,13 @@
 // answer for a scope left behind never lands on the one shown, and a failed
 // read says so and leaves the rest of the page.
 //
+// The scope's spend table is grouped as the reader chooses: by role, harness,
+// provider or model, as the read takes one (`by`). It opens on role, and the
+// choice is kept while the page is open, across a change of scope and of tab,
+// never in the address. Each scope and grouping is one read, carrying the
+// indices and the groups together; a late answer for a grouping left behind
+// never lands; and which grouping is chosen is said to assistive technology.
+//
 // Design: storyboard F33 (`.lavish/crucible-v2-design.html`, `#f33`), less its
 // "since…" chip. The parts read here, and the read the page makes, are in
 // tests/helpers/indices-tab-board.ts's header.
@@ -29,7 +36,22 @@ import {
   activityReads,
   analyticsPane,
   answered,
+  askedOf,
+  byOf,
   choose,
+  chooseGrouping,
+  chooseGroupingNow,
+  chosenGrouping,
+  groupingChipOf,
+  groupingChips,
+  groupKeys,
+  groups,
+  keyOf,
+  rowKeyed,
+  rowsOf,
+  readsTokens,
+  GROUPINGS,
+  type Grouping,
   chooseNow,
   chipOf,
   chosenKind,
@@ -316,5 +338,180 @@ describe("the Indices tab reads when it is shown, and only then", () => {
     await choose("cr", "CR-B");
     expect(errorCount()).toBe(0);
     expect(figure(indexOf("acsDelivered"), "met")).toBe(String(crRead().indices.acsDelivered.met));
+  });
+});
+
+// The rows the spend table shows for each grouping, from the fake's reads.
+const RELEASE_KEYS: Record<Grouping, string[]> = {
+  role: ["FIX", "GREEN", "VERIFY", "unknown"],
+  harness: ["claude-code", "pi", "unknown"],
+  provider: ["anthropic", "openai", "unknown"],
+  model: ["claude-opus-4", "claude-sonnet-4", "gpt-5", "unknown"],
+};
+const CR_KEYS: Record<Grouping, string[]> = {
+  role: ["GREEN", "VERIFY"],
+  harness: ["pi"],
+  provider: ["openai"],
+  model: ["gpt-5"],
+};
+
+/** Every grouping chip's state: pressed on `by` alone, as assistive technology is told it. */
+function expectPressedOnly(by: Grouping): void {
+  for (const g of GROUPINGS) {
+    expect(groupingChipOf(g).getAttribute("aria-pressed"), `the ${g} chip says whether it is chosen`).toBe(
+      g === by ? "true" : "false",
+    );
+  }
+  expect(chosenGrouping()).toBe(by);
+}
+
+describe("the scope's spend is grouped as the reader chooses: by role, harness, provider or model", () => {
+  test("the Indices tab opens on role: one read by role carries the indices and the groups, and only the role chip is pressed", async () => {
+    await mountIndices(defaultBoard(), INDICES_PATH);
+
+    expect(activityReads().map(askedOf), "one read, of the release in focus, by role").toEqual([
+      { release: RELEASE, by: "role" },
+    ]);
+    expect(groupingChips().map((c) => c.getAttribute("data-grouping")).sort()).toEqual([...GROUPINGS].sort());
+    for (const g of GROUPINGS) {
+      const chip = groupingChipOf(g);
+      expect(chip.tagName === "BUTTON" || chip.getAttribute("role") === "button", `the ${g} chip is a button`).toBe(true);
+      expect(squash(chip).toLowerCase(), `the ${g} chip names its grouping`).toContain(g);
+    }
+    expectPressedOnly("role");
+    expect(groupKeys()).toEqual(RELEASE_KEYS.role);
+    expect(figure(indexOf("acsDelivered"), "met"), "the indices are the same read's").toBe("31");
+  });
+
+  test("choosing harness, provider, model and role again each reads the shown scope by it once, and the table shows its groups beside that read's indices", async () => {
+    await mountIndices(defaultBoard(), INDICES_PATH);
+
+    for (const by of ["harness", "provider", "model", "role"] as const) {
+      const before = activityReads().length;
+      await chooseGrouping(by);
+      expect(activityReads().slice(before).map(askedOf), `choosing ${by} reads the release by ${by}, once`).toEqual([
+        { release: RELEASE, by },
+      ]);
+      expectPressedOnly(by);
+      expect(groupKeys(), `the table is grouped by ${by}`).toEqual(RELEASE_KEYS[by]);
+      expect(figure(indexOf("acsDelivered"), "met"), "the indices stay the scope's").toBe("31");
+      expect(location.pathname).toBe(INDICES_PATH);
+      expect(location.search, "the grouping is never in the address").toBe("");
+    }
+  });
+
+  test("a group of the chosen grouping reads its sessions, tokens and tokens per AC, a group of no key unknown", async () => {
+    await mountIndices(defaultBoard(), INDICES_PATH);
+    await chooseGrouping("harness");
+
+    const pi = rowKeyed(groups(), "pi");
+    expect(figure(pi, "sessions")).toBe("6");
+    expect(readsTokens(figure(pi, "tokens"), 930_000), `pi's tokens read 930k: ${figure(pi, "tokens")}`).toBe(true);
+    expect(readsTokens(figure(pi, "tokensPerAc"), 30_000), `pi's tokens per AC read 30k: ${figure(pi, "tokensPerAc")}`).toBe(true);
+    const none = rowKeyed(groups(), "unknown");
+    expect(figure(none, "sessions")).toBe("1");
+    expect(figure(none, "tokens")).toBe("unknown");
+    expect(rowsOf(groups()).map(keyOf), "no role is left in a table grouped by harness").not.toContain("GREEN");
+  });
+
+  test("the grouping is kept across a change of scope: a CR, a wave and another release are each read by it, once", async () => {
+    await mountIndices(defaultBoard(), INDICES_PATH);
+    await chooseGrouping("harness");
+
+    let before = activityReads().length;
+    await choose("cr", "CR-B");
+    expect(activityReads().slice(before).map(askedOf)).toEqual([{ cr: "CR-B", by: "harness" }]);
+    expectPressedOnly("harness");
+    expect(groupKeys(), "the CR's spend, by harness").toEqual(CR_KEYS.harness);
+    expect(figure(indexOf("acsDelivered"), "met"), "the CR's indices, from the same read").toBe("4");
+
+    before = activityReads().length;
+    await choose("wave", "13", RELEASE);
+    expect(activityReads().slice(before).map(askedOf)).toEqual([{ release: RELEASE, wave: "13", by: "harness" }]);
+    expectPressedOnly("harness");
+    expect(groupKeys()).toEqual(RELEASE_KEYS.harness);
+    expect(figure(indexOf("acsDelivered"), "met")).toBe("12");
+
+    before = activityReads().length;
+    await choose("release", NEXT_RELEASE);
+    expect(activityReads().slice(before).map(askedOf)).toEqual([{ release: NEXT_RELEASE, by: "harness" }]);
+    expectPressedOnly("harness");
+    expect(location.search).toBe("");
+  });
+
+  test("the grouping is kept across a change of tab: Burndown and back keeps model, and every read after the choice is by model", async () => {
+    await mountIndices(defaultBoard(), INDICES_PATH);
+    await chooseGrouping("model");
+    const chosenAt = activityReads().length;
+    await showTab("burndown");
+    await showTab("indices");
+
+    expectPressedOnly("model");
+    expect(groupKeys()).toEqual(RELEASE_KEYS.model);
+    expect(activityReads().slice(chosenAt - 1).map(byOf).filter((b) => b !== "model"), "no read by another grouping").toEqual([]);
+    expect(location.pathname).toBe(INDICES_PATH);
+    expect(location.search).toBe("");
+  });
+
+  test("an events or a sessions frame reads the shown scope again by the chosen grouping, once each", async () => {
+    await mountIndices(defaultBoard(), INDICES_PATH);
+    await choose("cr", "CR-B");
+    await chooseGrouping("provider");
+
+    let before = activityReads().length;
+    await frame("events");
+    expect(activityReads().slice(before).map(askedOf)).toEqual([{ cr: "CR-B", by: "provider" }]);
+    before = activityReads().length;
+    await frame("sessions");
+    expect(activityReads().slice(before).map(askedOf)).toEqual([{ cr: "CR-B", by: "provider" }]);
+    expect(groupKeys()).toEqual(CR_KEYS.provider);
+  });
+
+  test("the grouping is kept only while the page is open: a fresh page at the Indices address opens on role again", async () => {
+    await mountIndices(defaultBoard(), INDICES_PATH);
+    await chooseGrouping("model");
+    expect(location.href, "the choice is not in the address").not.toContain("model");
+
+    await mountIndices(defaultBoard(), INDICES_PATH);
+    expect(activityReads().map(askedOf)).toEqual([{ release: RELEASE, by: "role" }]);
+    expectPressedOnly("role");
+    expect(groupKeys()).toEqual(RELEASE_KEYS.role);
+  });
+
+  test("a late answer for a grouping left behind never lands on the one chosen", async () => {
+    let harnessHeld: (() => void) | null = null;
+    const board: IndicesBoard = {
+      activity: (url) => {
+        if (byOf(url) === "harness") {
+          return new Promise<Response>((resolve) => {
+            harnessHeld = () => resolve(answered(readFor(url)));
+          });
+        }
+        return answered(readFor(url));
+      },
+    };
+    await mountIndices(board, INDICES_PATH);
+
+    chooseGroupingNow("harness");
+    await waitUntil(() => harnessHeld !== null, "the release is read by harness");
+    chooseGroupingNow("model");
+    await waitUntil(
+      () => activityReads().some((u) => byOf(u) === "model"),
+      "the release is read by model",
+    );
+    await waitUntil(
+      () => {
+        const table = document.querySelectorAll('[data-testid="indices-groups"]');
+        return table.length === 1 && Array.from(table[0]!.querySelectorAll('[data-testid="indices-row-key"]')).some(
+          (k) => squash(k) === "gpt-5",
+        );
+      },
+      "the table is grouped by model",
+    );
+
+    harnessHeld!();
+    await settleReads();
+    expectPressedOnly("model");
+    expect(groupKeys(), "the late harness groups never replace the model's").toEqual(RELEASE_KEYS.model);
   });
 });

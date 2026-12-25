@@ -4,9 +4,13 @@
 // answered here at call time, the activity read included.
 //
 // What the page reads (the board's side is the activity suites'):
-//   GET /api/v2/projects/<key>/analytics/activity?cr=<cr>
-//                                             | ?release=<r>&wave=<w>
-//                                             | ?release=<r>        [&by=…]
+//   GET /api/v2/projects/<key>/analytics/activity?cr=<cr>&by=<g>
+//                                             | ?release=<r>&wave=<w>&by=<g>
+//                                             | ?release=<r>&by=<g>
+//   one read per scope and grouping, `by` always the grouping chosen (role |
+//   harness | provider | model; role until the reader chooses another), the
+//   indices and the groups carried together. The fake answers groups only to
+//   a read that names `by`, grouped as it asked, as the board does.
 //   answers `{ok: true, ...ActivityRead}` (src/activity.ts), the shape the
 //   activity suites pin (tests/helpers/activity-board.ts's header). The fake
 //   answers in that shape, typed by it, so a field renamed on the board's side
@@ -64,6 +68,14 @@
 //   indices-groups        the scope's spend by grouping, one `indices-row` per
 //                         group (figures sessions, tokens, tokensPerAc), its
 //                         key `unknown` when the group's `key` is null
+//   indices-grouping-chip four, inside `indices-pane`, each a button:
+//                         `data-grouping` role | harness | provider | model;
+//                         `aria-pressed` "true" on the grouping chosen, "false"
+//                         on the other three; its text holds its grouping's
+//                         name. A tap on one chooses that grouping. The page
+//                         opens on role, and the choice is kept while the page
+//                         is open, across a change of scope and of tab, never
+//                         in the address.
 //
 // The release in focus is the strip's: the first live proposal (1.1.0 here).
 import { expect } from "bun:test";
@@ -306,15 +318,64 @@ export function unknownRead(): ActivityRead {
   };
 }
 
-/** The read for the scope a request names, from the reads above. */
+// ── the groups, by each grouping other than role ───────────────────────────
+
+export const GROUPINGS = ["role", "harness", "provider", "model"] as const;
+export type Grouping = (typeof GROUPINGS)[number];
+
+const group = (key: string | null, sessions: number, tokens?: number, tokensPerAc?: number, usd?: number) => ({
+  key,
+  sessions,
+  ...(tokens === undefined ? {} : { tokens }),
+  costs: usd === undefined ? [] : [billed(usd)],
+  unpriced: usd === undefined ? sessions : 0,
+  ...(tokensPerAc === undefined ? {} : { tokensPerAc }),
+  costsPerAc: [] as Cost[],
+});
+
+/** A release's (and its wave's) groups, by harness, provider and model, in name order. */
+export const RELEASE_GROUPS: Record<Exclude<Grouping, "role">, NonNullable<ActivityRead["groups"]>> = {
+  harness: [group("claude-code", 11, 1_860_000, 60_000, 12), group("pi", 6, 930_000, 30_000, 7.2), group(null, 1)],
+  provider: [group("anthropic", 12, 2_170_000, 70_000, 14), group("openai", 5, 620_000, 20_000, 5.2), group(null, 1)],
+  model: [
+    group("claude-opus-4", 9, 1_550_000, 50_000, 10),
+    group("claude-sonnet-4", 3, 620_000, 20_000, 4),
+    group("gpt-5", 5, 620_000, 20_000, 5.2),
+    group(null, 1),
+  ],
+};
+
+/** A CR's groups, by harness, provider and model. */
+export const CR_GROUPS: Record<Exclude<Grouping, "role">, NonNullable<ActivityRead["groups"]>> = {
+  harness: [group("pi", 2, 100_000, 25_000, 3)],
+  provider: [group("openai", 2, 100_000, 25_000, 3)],
+  model: [group("gpt-5", 2, 100_000, 25_000, 3)],
+};
+
+/** `read` grouped as a request's `by` asks: no groups at all when it names none, as the board answers. */
+export function groupedAs(read: ActivityRead, by: string | null): ActivityRead {
+  const ungrouped: ActivityRead = { ...read };
+  delete ungrouped.by;
+  delete ungrouped.groups;
+  if (by === null) return ungrouped;
+  if (!(GROUPINGS as readonly string[]).includes(by)) throw new Error(`indices-tab-board: no grouping ${by}`);
+  if (by === "role") return read;
+  const table = "cr" in read.scope ? CR_GROUPS : RELEASE_GROUPS;
+  // A scope with no session has no group, whatever it is grouped by.
+  const groups = read.spend.sessions === 0 ? [] : table[by as Exclude<Grouping, "role">];
+  return { ...ungrouped, by: by as Grouping, groups };
+}
+
+/** The read for the scope and grouping a request names, from the reads above. */
 export function readFor(url: URL): ActivityRead {
   const cr = url.searchParams.get("cr");
   const release = url.searchParams.get("release");
   const wave = url.searchParams.get("wave");
-  if (cr !== null) return crRead(cr);
-  if (release === RELEASE && wave === "13") return waveRead();
-  if (release === RELEASE && wave === null) return releaseRead();
-  if (release === NEXT_RELEASE && wave === null) return unknownRead();
+  const by = url.searchParams.get("by");
+  if (cr !== null) return groupedAs(crRead(cr), by);
+  if (release === RELEASE && wave === "13") return groupedAs(waveRead(), by);
+  if (release === RELEASE && wave === null) return groupedAs(releaseRead(), by);
+  if (release === NEXT_RELEASE && wave === null) return groupedAs(unknownRead(), by);
   throw new Error(`indices-tab-board: no scripted read for ${url.search}`);
 }
 
@@ -623,4 +684,48 @@ export function groups(): HTMLElement {
 
 export function errorCount(): number {
   return indicesPane().querySelectorAll('[data-testid="indices-error"]').length;
+}
+
+// ── the grouping of the spend table ─────────────────────────────────────────
+
+/** The grouping a read asked for (`by`), or null when it named none. */
+export function byOf(url: URL): string | null {
+  return url.searchParams.get("by");
+}
+
+/** A read's scope and grouping together, as `scopeOf` with `by`. */
+export function askedOf(url: URL): { cr?: string; release?: string; wave?: string; by: string | null } {
+  return { ...scopeOf(url), by: byOf(url) };
+}
+
+export function groupingChips(): HTMLElement[] {
+  return Array.from(indicesPane().querySelectorAll<HTMLElement>('[data-testid="indices-grouping-chip"]'));
+}
+
+export function groupingChipOf(by: Grouping): HTMLElement {
+  const found = groupingChips().filter((c) => c.getAttribute("data-grouping") === by);
+  expect(found, `the Indices tab shows exactly one ${by} grouping chip`).toHaveLength(1);
+  return found[0]!;
+}
+
+/** The grouping of the chip that is pressed, which must be exactly one. */
+export function chosenGrouping(): string {
+  const pressed = groupingChips().filter((c) => c.getAttribute("aria-pressed") === "true");
+  expect(pressed, "exactly one grouping chip is chosen").toHaveLength(1);
+  return pressed[0]!.getAttribute("data-grouping") ?? "";
+}
+
+/** Tap the chip of grouping `by`, and wait for the reads it causes. */
+export async function chooseGrouping(by: Grouping): Promise<void> {
+  await actThenSettle(() => groupingChipOf(by).click());
+}
+
+/** As `chooseGrouping`, without waiting for the reads it causes: for a test that holds one open. */
+export function chooseGroupingNow(by: Grouping): void {
+  groupingChipOf(by).click();
+}
+
+/** The keys of the spend table's rows, in the order drawn. */
+export function groupKeys(): string[] {
+  return rowsOf(groups()).map(keyOf);
 }
