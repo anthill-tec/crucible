@@ -1,6 +1,6 @@
 # Crucible `status` envelope contract
 
-**Version: 3.4.0**
+**Version: 3.5.0**
 
 This is the stable, versioned contract for the `status` (alias `plans`) read verb
 emitted by every `*-crucible.py` client in this directory. It is committed WITH the
@@ -360,6 +360,71 @@ axi:
 - An event the board refuses, or never answers, is `ok:false` with the board's
   `error` and `help[]`, exit 1.
 
+## The activity envelope
+
+`activity --cr <cr> | --release <r> [--wave <w>] [--by role|harness|provider|model]
+[--full] [--format toon|json]` reads the indices of one scope and its spend, as one
+`GET /api/v2/projects/<key>/analytics/activity` carrying the scope and the grouping
+as `cr`, `release`, `wave` and `by`. It is a read: it posts nothing, takes no
+`--agent`, and reads the same whether a cycle is active or not. Its envelope carries
+the board's read under the board's own names, every figure as the board gave it, as
+TOON or, with `--format json`, as one JSON object:
+
+```
+axi:
+  verb: activity
+  ok: <bool>
+  scope: { cr } | { release, wave? }
+  crs[]: <cr>
+  merged[]: <cr>
+  indices:
+    acsDelivered:       { met, approved, restsOn, of, leftOut[] }
+    firstPassYield:     { firstPass, restsOn, of, leftOut[] }
+    repairRate:         { repaired, restsOn, of }
+    spendPerAcceptedAc: { acceptedAcs, tokensPerAc, costsPerAc[],
+                          parts: { build, check, rework, outside: { tokensPerAc, costsPerAc[] } },
+                          costsPerPoint[], restsOn, of, leftOut[] }
+    eventsPerCr:        { byType: { <type>: <n> }, perCr: { <type>: <n> }, restsOn, of }
+    pointsAgainstAcs:   { rows[]{cr,points,acs}, restsOn, of }
+    workByGoal:         { byGoal: { <goal>: <n> }, noGoal, restsOn, of }
+  spend: { sessions, tokens, costs[], unpriced,
+           parts: { build, check, rework, outside: { sessions, tokens, costs[], unpriced } } }
+  by: role | harness | provider | model            # with --by
+  groups[]: { key, sessions, tokens, costs[], unpriced, tokensPerAc, costsPerAc[] }   # with --by
+  totalCount: <int>
+  help[]
+  context: { projectKey, agentId?, cycleId? }
+  warnings[]
+```
+
+| Field | Meaning |
+|-------|---------|
+| `scope` | The scope read, as the board names it. |
+| `crs`, `merged` | The scope's CRs, in the queue's order, a voided or superseded CR left out; and those of them that merged. |
+| `indices` | The seven indices. Each gives `restsOn`, how many of the scope's CRs it rests on, of `of`, how many it could; `leftOut` lists the CRs left out for want of an input. |
+| `spend` | The scope's sessions, tokens, costs and unpriced sessions, whole and by part: `build`, `check` (VERIFY), `rework` (fix) and `outside` any cycle. |
+| `groups` | The spend by the `--by` field, one row per value; `key: null` is a session that never reported it, apart from the word `unknown`. |
+| `totalCount` | How many CRs the scope holds, whatever the per-CR lists show. |
+
+- **A cost** is `{source, notional, usd}`: `source` is `board` (the board's own price)
+  or `harness` (the figure the harness reported, the board having none). `notional`
+  is `true` for a plan's list price, `false` for a billed cost and for every harness
+  figure, and `null` when nobody said how the session is billed: unknown, never
+  billed. A list of costs holds one per kind, never added together.
+- **An unknown figure is `null`, never 0:** `met`, `approved`, `firstPass`,
+  `acceptedAcs`, `tokensPerAc`, `tokens`, a row's `points` and `acs`, and a cost's
+  `notional`. A 0 the board gives reads 0. A cost per AC or per point that is
+  unknown is `[]`.
+- **The per-CR lists**, `crs`, `merged`, each `leftOut` and the rows of
+  `pointsAgainstAcs`, keep the board's first `roadmap_list_rows` entries unless
+  `--full`. The figures, `restsOn`, `of` and the spend are never cut.
+- No scope, `--wave` without `--release`, `--cr` beside `--release` or `--wave`, a
+  `--by` not one of the four, or an empty value sends nothing: `ok:false`, an `error`
+  naming the flag, exit 2.
+- A read the board refuses (a CR it does not hold, a release or wave no CR was
+  planned into), or never answers, is `ok:false` with the board's `error` and a
+  `help[]`, the board's own when it sent one, exit 1.
+
 ## Bounded fetch
 
 `status`'s one read, `GET …/plans?status=open`, is bounded by a short `timeout=` on
@@ -374,6 +439,7 @@ the VERSION above on any change to the envelope shape, the row schema, the termi
 states, or the tolerant-degrade shape. Additive `--fields` columns do not change the
 base contract and do not require a version bump.
 
+- **3.5.0** — additive: the `activity` envelope.
 - **3.4.0** — additive: `session-start --plan`, and the `quota` envelope.
 - **3.3.0** — additive: `session-start --dispatched-by`, and the `orchestrator-event`
   envelope.

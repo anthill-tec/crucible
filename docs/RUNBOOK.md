@@ -1069,11 +1069,26 @@ curl -s "http://<host>:<port>/api/v2/projects/<key>/sessions?cr=CR-A"
 #     "derivedCost":{"usd":0.01092,"notional":true}}],"totalCount":1}
 ```
 
+**What work costs is one rule, on every read.** The queue, its waves, the
+agent's card and the indices all read a session's cost the same way:
+
+- the board's own price (its derived cost) when it has one, `source: board`,
+  with `notional` as the session's billing says;
+- without one, the figure the session's harness reported (`--cost-usd`),
+  `source: harness` and `notional: false`: the board did not price it;
+- with neither, no cost: the session counts as `unpriced`, never as 0.
+
+Costs of different kinds are never added together. A sum is a list of costs,
+one per kind, in a fixed order: the board's billed, the board's notional, the
+board's of unsaid billing, then the harness's. Each reads `{source, notional,
+usd}`, and the board's of unsaid billing carries no `notional`. Only a
+judgement against dollars, a cap or a budget, adds the kinds up.
+
 **A role's cap.** The dispatcher reports the role's cap with each session
 (`session-start --cap-cost-usd`). A CR's spend is the sum of its sessions'
-derived costs. Its sessions that have a cap are read against the sum of those
-caps; a session without one counts in the spend, never in whether the CR is
-over.
+costs, one per kind. Its sessions that have a cap are read against the sum of
+those caps; a session without one counts in the spend, never in whether the
+CR is over.
 
 **A wave's budget.** The orchestrator declares a wave's budget, in US
 dollars, through `wave-sequence`, with or without `--crs`:
@@ -1105,24 +1120,28 @@ wave's budget, journal and `spend`:
 
 ```bash
 curl -s "http://<host>:<port>/api/v2/projects/<key>/queue"
-# entries[]: {…,"cr":"CR-A","spend":{"usd":0.01092,"capUsd":0.02,
-#             "cappedUsd":0.01092,"sessions":1,"unpriced":0,"uncapped":0,"over":false}}
+# entries[]: {…,"cr":"CR-A","spend":{
+#             "costs":[{"source":"harness","notional":false,"usd":0.42}],
+#             "capUsd":0.5,
+#             "capped":[{"source":"harness","notional":false,"usd":0.42}],
+#             "sessions":1,"unpriced":0,"uncapped":0,"over":false}}
 # waves[]:   {"release":"1.1.0","wave":"13",
 #             "budget":{"usd":0.05,"author":"mainline","at":…},
 #             "budgetJournal":[{"usd":12.5,…},{"usd":0.05,…}],
-#             "spend":{"usd":0.01092,"sessions":1,"unpriced":0,
-#                      "uncapped":0,"over":false}}
+#             "spend":{"costs":[{"source":"harness","notional":false,"usd":0.42}],
+#                      "sessions":1,"unpriced":0,"uncapped":0,"over":false}}
 ```
 
-A CR's `spend.usd` is the sum of its priced sessions' costs, `capUsd` the sum
-of their caps, and `cappedUsd` the sum of the costs of its priced sessions
-that have a cap; a wave's `spend.usd` is the sum over the CRs it holds now,
-against its `budget.usd`. Each is absent when nothing in it is priced or
-capped, never 0. `sessions` counts the sessions, `unpriced` those whose cost
-is unknown, and `uncapped` those reported without a cap. A CR's `over` is true
-when `cappedUsd` is above `capUsd`, so a session without a cap never decides
-it, and a capped session whose cost is unknown adds its cap and no cost. A
-wave's `over` is true when its `spend.usd` is above its `budget.usd`. A withdrawal is a journal row
+A CR's `spend.costs` is its priced sessions' costs, one per kind, and `[]`
+when none is priced, never 0. `capUsd` is the sum of its sessions' caps,
+absent when none has one, and `capped` the costs of its priced sessions that
+have a cap, one per kind. A wave's `spend.costs` is the sum over the CRs it
+holds now, against its `budget.usd`. `sessions` counts the sessions,
+`unpriced` those whose cost is unknown, and `uncapped` those reported without
+a cap. A CR's `over` is true when every capped dollar, of whatever kind, is
+above `capUsd`, so a session without a cap never decides it, and a capped
+session whose cost is unknown adds its cap and no cost. A wave's `over` is
+true when every dollar of its `spend.costs` is above its `budget.usd`. A withdrawal is a journal row
 `{"withdrawn":true,"author":…,"at":…}`, and the wave then reads no `budget`.
 
 **A plan's quota.** A provider plan's windows (each window's name, the share
@@ -1174,6 +1193,167 @@ curl -s "http://<host>:<port>/api/v2/quota"
 #     {"name":"week","usedPercent":37.5,"resetsAt":1798761600000,
 #      "shares":{"estimate":true,"projects":[{"projectKey":"<key>",
 #      "usedPercent":7.5}],"outside":30,"unpriced":0}}, …]}]}
+```
+
+## Reading the indices
+
+The indices are read at the SCRUM as a judgement's inputs. None carries a
+target, a threshold, a colour or a ranking, and none is a score. They are
+worked out from the records alone when they are read, and nothing is stored.
+`activity` reads them for one scope at a time, with no `--agent`, whether a
+cycle is active or not:
+
+```bash
+# A CR
+.venv/bin/python clients/python-crucible.py activity --cr CR-A
+# A wave of a release
+.venv/bin/python clients/python-crucible.py activity --release 1.1.0 --wave 13
+# A release
+.venv/bin/python clients/python-crucible.py activity --release 1.1.0
+# Any scope, its spend grouped by role, harness, provider or model
+.venv/bin/python clients/python-crucible.py activity --release 1.1.0 --by role
+.venv/bin/python clients/python-crucible.py activity --release 1.1.0 --wave 13 --by harness
+.venv/bin/python clients/python-crucible.py activity --cr CR-A --by provider --format json
+.venv/bin/python clients/python-crucible.py activity --release 1.1.0 --by model --full
+```
+
+Each call sends one `GET /api/v2/projects/<key>/analytics/activity` with the
+scope and the grouping as `cr`, `release`, `wave` and `by`. Some calls are
+refused before anything is sent, with exit 2 and an error naming the flag:
+
+- one with no scope;
+- `--wave` without `--release`;
+- `--cr` beside `--release` or `--wave`;
+- a `--by` that is not one of the four, written exactly;
+- an empty value.
+
+The board refuses a CR it does not hold, and a release or wave no CR was
+planned into. The client then exits 1 with the board's error. A board that
+does not answer also gives exit 1.
+
+**The scope.** A scope's CRs are the queue's, in its order. A voided or
+superseded CR is left out, because it delivered no work. `crs` lists the
+scope's CRs and `merged` those whose plan closed with a merge commit. What is
+said of merged CRs counts an unmerged CR towards nothing, but its spend is
+still the scope's.
+
+**What each index rests on.** Each index says how many of the scope's CRs it
+rests on (`restsOn`) out of how many it could (`of`). Where an input can be
+unknown, `leftOut` lists the CRs left out for want of it. A figure over no CR
+is unknown, and the client writes it as `null`, never 0. A 0 the board gives
+is a real 0.
+
+- **ACs delivered** (`acsDelivered`): `met` is the ACs met and `approved` the
+  ACs approved, summed over the merged CRs that carry both: the ACs declared
+  on `cr-plan --acs`, and the ACs met that its latest plan's VERIFY reported. A
+  merged CR missing either is left out.
+- **First-pass yield** (`firstPassYield`): `firstPass` counts the merged CRs
+  with no fix cycle worked and no late spec edit. A CR whose late spec edits
+  nobody reported (`cr-close --late-spec-edits`) is unknown and is left out.
+  A fix cycle counts as worked when it is active, done or failed, an aborted
+  plan's included; a skipped one does not count.
+- **Repair rate** (`repairRate`): `repaired` counts the scope's CRs that
+  another CR declares it corrects (`cr-plan --corrects`), a voided or
+  superseded corrector left out. It rests on every CR of the scope.
+- **Spend per accepted AC** (`spendPerAcceptedAc`): this rests on the merged
+  CRs that declare their ACs met and have at least one session. Their
+  `acceptedAcs` is the sum of their ACs met. `tokensPerAc` and `costsPerAc`
+  are their tokens and costs divided by it, each kind of cost on its own.
+  `parts` gives the same for build, check, rework and work outside any cycle.
+  Check is VERIFY's, and no record says what a gate cost. `costsPerPoint`
+  divides the costs by their points, and is `[]` when any of those CRs
+  declares no points. With no AC accepted, `tokensPerAc` is unknown and
+  `costsPerAc` is `[]`. Read cost per accepted AC beside first-pass yield,
+  and cost per point beside it.
+- **Events per CR** (`eventsPerCr`): `byType` counts the orchestrator's events
+  on the scope's CRs (`orchestrator-event`) by the type they were reported
+  with, and `perCr` divides each count by the scope's CRs. What a type means
+  is the reporter's.
+- **Points against ACs** (`pointsAgainstAcs`): one row per CR, its `points`
+  and its approved `acs`, each `null` when undeclared. It rests on the CRs
+  that declare both.
+- **Work by goal** (`workByGoal`): `byGoal` counts the scope's CRs under each
+  goal (`cr-plan --goal`), and `noGoal` counts those without one.
+
+**The scope's spend.** `spend` gives the scope's sessions, their tokens, their
+costs and how many are `unpriced`, by the one rule above. `parts` splits
+the same by the session's cycle: `build`, `check` (a VERIFY cycle), `rework`
+(a fix cycle), and `outside` (a session on the CR outside any cycle).
+`tokens` is every token count the sessions reported, the start-of-session
+context included, and `null` when none was. With `--by`, `groups` gives one
+row per value of the field: sessions, tokens, costs and `unpriced`, with
+`tokensPerAc` and `costsPerAc` beside them, divided by the scope's accepted
+ACs. A session that never reported the field is grouped under `key: null`,
+which is a different group from one that reported the word `unknown`.
+
+**How a cost says what it is.** Every cost reads `{source, notional, usd}`:
+
+- billed: `source: board`, `notional: false`;
+- notional, the list price of tokens a plan does not bill: `source: board`,
+  `notional: true`;
+- of unsaid billing: `source: board`, `notional: null`. Whether it is real is
+  unknown, and it is never read as billed;
+- the harness's figure: `source: harness`, `notional: false`.
+
+The kinds are never added together, so a sum is a list of up to four costs.
+
+**The size bound.** The per-CR lists are `crs`, `merged`, each `leftOut` and
+the rows of `pointsAgainstAcs`. Each keeps the board's first
+`roadmap_list_rows` entries unless `--full` is given. `totalCount` always
+gives the number of CRs in the scope. The figures, `restsOn`, `of` and the
+spend are never cut.
+
+A wave read, from a scratch board:
+
+```bash
+.venv/bin/python clients/python-crucible.py activity --release 1.1.0 --wave 13
+# axi:
+#   verb: activity
+#   ok: true
+#   scope:
+#     release: 1.1.0
+#     wave: "13"
+#   crs[2]: CR-A,CR-B
+#   merged: []
+#   indices:
+#     acsDelivered:
+#       restsOn: 0
+#       of: 0
+#       leftOut: []
+#       met: null
+#       approved: null
+#     …
+#     pointsAgainstAcs:
+#       rows[2]{cr,points,acs}:
+#         CR-A,3,4
+#         CR-B,5,null
+#       restsOn: 1
+#       of: 2
+#     workByGoal:
+#       byGoal:
+#         "faster scrums": 1
+#       noGoal: 1
+#       restsOn: 2
+#       of: 2
+#   spend:
+#     sessions: 1
+#     costs[1]{source,notional,usd}:
+#       harness,false,0.42
+#     unpriced: 0
+#     tokens: 1200
+#     parts:
+#       …
+#       outside:
+#         sessions: 1
+#         costs[1]{source,notional,usd}:
+#           harness,false,0.42
+#         unpriced: 0
+#         tokens: 1200
+#   totalCount: 2
+.venv/bin/python clients/python-crucible.py activity --wave 13
+# → exit 2, error: "--wave needs --release: …"
+.venv/bin/python clients/python-crucible.py activity --cr CR-Z
+# → exit 1, error: "could not read the indices of CR CR-Z: HTTP 404: …the queue holds no CR CR-Z…"
 ```
 
 ## Recording an orchestrator's events
