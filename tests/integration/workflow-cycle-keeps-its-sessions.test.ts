@@ -733,6 +733,48 @@ describe("a cycle's spend reads as build, check or rework by its kind, and says 
     expect(squash(row), "the two are never added into one figure").not.toContain("$3.50");
   });
 
+  // A board's price for work whose billing nobody said is neither billed nor
+  // notional: `data-notional` "unknown", and unknown beside its dollars, as the
+  // agent's card and the indices say it.
+  test("a sum with costs whose billing nobody said keeps them apart from billed and notional, and says their billing is unknown", async () => {
+    setSystemTime(T0);
+    const sessions = [
+      endedSession("ses-unsaid-1", "alpha-red", "RED", onCycle(1309, CR), 4, {
+        spend: { tokens: { input: 10_000 } },
+        derivedCost: { usd: 1 },
+      }),
+      endedSession("ses-unsaid-2", "alpha-red", "RED", onCycle(1309, CR), 5, {
+        spend: { tokens: { input: 10_000 } },
+        derivedCost: { usd: 0.5 },
+      }),
+      endedSession("ses-billed", "alpha-green", "GREEN", onCycle(1309, CR), 4, {
+        billing: "pay-per-token",
+        spend: { tokens: { input: 10_000 } },
+        derivedCost: { usd: 2, notional: false },
+      }),
+      endedSession("ses-plan", "alpha-green", "GREEN", onCycle(1309, CR), 6, {
+        billing: "plan",
+        spend: { tokens: { input: 10_000 } },
+        derivedCost: { usd: 3, notional: true },
+      }),
+    ];
+    await mountWorkflow(boardOf({ plans: [f30Plan()], sessions }));
+
+    const row = rowOf(1309);
+    const costs = costsOf(spendOf(row));
+    expect(costs).toEqual([
+      { source: "board", notional: "false", text: expect.stringContaining("$2.00") },
+      { source: "board", notional: "true", text: expect.stringContaining("$3.00") },
+      { source: "board", notional: "unknown", text: expect.stringContaining("$1.50") },
+    ]);
+    expect(costs[2]!.text, "a billing nobody said reads unknown").toContain("unknown");
+    expect(costs[2]!.text).not.toContain("notional");
+    expect(costs[0]!.text, "the billed one never reads unknown").not.toContain("unknown");
+    for (const sum of ["$3.50", "$4.50", "$6.50"]) {
+      expect(squash(row), `the unsaid cost is never added to another (${sum})`).not.toContain(sum);
+    }
+  });
+
   test("a cost the board couldn't work out is never added to one it did: the harness's figure stands apart", async () => {
     setSystemTime(T0);
     const sessions = [
