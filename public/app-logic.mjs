@@ -2219,8 +2219,9 @@ export function roundSharesTo(total, values) {
 
 /**
  * What a session cost and whose figure it is: the board's own derived cost when
- * there is one (notional when the board marks it so, as a cost on a plan is),
- * else the cost its harness reported, never notional; `null` when neither was
+ * there is one (notional on a plan, not notional pay-per-token, and with no
+ * `notional` key when the session never said how it is billed: unknown), else
+ * the cost its harness reported, never notional; `null` when neither was
  * reported. `over` is true when that cost exceeds the session's cap in dollars,
  * so the board's figure decides it whenever the board has one.
  */
@@ -2229,7 +2230,10 @@ export function sessionCost(session) {
   const reported = session?.spend?.costUsd;
   let cost = null;
   if (derived !== null && typeof derived === "object" && Number.isFinite(derived.usd)) {
-    cost = { usd: derived.usd, source: "board", notional: derived.notional === true };
+    cost =
+      typeof derived.notional === "boolean"
+        ? { usd: derived.usd, source: "board", notional: derived.notional }
+        : { usd: derived.usd, source: "board" };
   } else if (Number.isFinite(reported)) {
     cost = { usd: reported, source: "harness", notional: false };
   }
@@ -2269,8 +2273,10 @@ export function cycleSpendKind(kind) {
 /**
  * Sessions' spend summed: their tokens (work and context, `null` when none
  * reported any), one sum per kind of cost (whose figure, and whether it is
- * notional; costs of two kinds are never added together), and how many
- * sessions had no cost at all.
+ * notional, a cost whose billing was never said summed apart from both; costs
+ * of two kinds are never added together), board billed first, then board
+ * notional, board unsaid and the harness's, and how many sessions had no cost
+ * at all.
  */
 export function sumSessionSpend(sessions) {
   let tokens = null;
@@ -2286,9 +2292,10 @@ export function sumSessionSpend(sessions) {
     }
     const held = costs.find((c) => c.source === cost.source && c.notional === cost.notional);
     if (held !== undefined) held.usd += cost.usd;
+    else if (cost.notional === undefined) costs.push({ source: cost.source, usd: cost.usd });
     else costs.push({ source: cost.source, notional: cost.notional, usd: cost.usd });
   }
-  const rank = (c) => (c.source === "board" ? 0 : 2) + (c.notional ? 1 : 0);
+  const rank = (c) => (c.source === "harness" ? 3 : c.notional === undefined ? 2 : c.notional ? 1 : 0);
   costs.sort((a, b) => rank(a) - rank(b));
   return { tokens, costs, unpriced };
 }
