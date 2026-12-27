@@ -12,6 +12,7 @@
 // in docs/RUNBOOK.md. The parts read here, and the read the page makes, are
 // in tests/helpers/indices-tab-board.ts's header.
 import { describe, test, expect, afterEach } from "bun:test";
+import type { ActivityRead } from "../../src/activity.ts";
 import { unmountUi } from "../helpers/ui-mount";
 import { restoreEventSource } from "../helpers/stream-workspace-harness";
 import {
@@ -249,5 +250,139 @@ describe("the same work costs the same on the indices as on the card and the cyc
     ]);
     expect(costs[2]!.text).toContain("unknown");
     expect(costs[0]!.text).not.toContain("unknown");
+  });
+});
+
+// ── unpriced sessions, a part with no work, and a count over no CR ────────
+
+/**
+ * CR-B's read with 2 of the sessions under its cost per AC unpriced: one in
+ * build, one outside any cycle, whose session reported nothing; no rework at
+ * all; by role, GREEN priced and RED unpriced.
+ */
+function unpricedRead(): ActivityRead {
+  const read = crRead("CR-B");
+  read.indices.spendPerAcceptedAc = {
+    ...read.indices.spendPerAcceptedAc,
+    unpriced: 2,
+    parts: {
+      build: { tokensPerAc: 20_000, costsPerAc: [billed(0.5)], unpriced: 1 },
+      check: { tokensPerAc: 5_000, costsPerAc: [billed(0.25)], unpriced: 0 },
+      rework: { tokensPerAc: 0, costsPerAc: [], unpriced: 0 },
+      outside: { costsPerAc: [], unpriced: 1 },
+    },
+  };
+  read.groups = [
+    { key: "GREEN", sessions: 1, tokens: 80_000, costs: [billed(2)], unpriced: 0, tokensPerAc: 20_000, costsPerAc: [billed(0.5)], perAcUnpriced: 0 },
+    { key: "RED", sessions: 1, costs: [], unpriced: 1, costsPerAc: [], perAcUnpriced: 1 },
+  ];
+  return read;
+}
+
+/** The board answering `read` for CR-B, and the shared reads for every other scope. */
+function crBoard(read: ActivityRead): IndicesBoard {
+  return { activity: (url) => (url.searchParams.get("cr") === "CR-B" ? answered(read) : answered(readFor(url))) };
+}
+
+/** The numbers each `indices-unpriced` of `root` holds, those of a part or row inside it left out unless `root` is one. */
+function unpricedOf(root: HTMLElement): number[][] {
+  return Array.from(root.querySelectorAll<HTMLElement>('[data-testid="indices-unpriced"]'))
+    .filter((el) => {
+      const holder = el.closest('[data-testid="indices-part"], [data-testid="indices-row"]');
+      return holder === null || holder === root || !root.contains(holder);
+    })
+    .map((el) => numbersIn(squash(el)));
+}
+
+describe("a cost per AC says how many of its sessions are unpriced", () => {
+  test("spend per accepted AC says its 2 unpriced sessions beside its cost, build and outside 1 each, check and rework nothing", async () => {
+    await mountIndices(crBoard(unpricedRead()), INDICES_PATH);
+    await choose("cr", "CR-B");
+    const spend = indexOf("spendPerAcceptedAc");
+
+    expect(unpricedOf(spend), "the headline's own count, once").toEqual([[2]]);
+    expect(unpricedOf(partOf(spend, "build"))).toEqual([[1]]);
+    expect(unpricedOf(partOf(spend, "outside"))).toEqual([[1]]);
+    expect(unpricedOf(partOf(spend, "check")), "nothing unpriced, nothing said").toEqual([]);
+    expect(unpricedOf(partOf(spend, "rework"))).toEqual([]);
+  });
+
+  test("each group's cost per AC says its unpriced sessions: RED 1, GREEN nothing", async () => {
+    await mountIndices(crBoard(unpricedRead()), INDICES_PATH);
+    await choose("cr", "CR-B");
+
+    expect(unpricedOf(rowKeyed(groups(), "RED"))).toEqual([[1]]);
+    expect(unpricedOf(rowKeyed(groups(), "GREEN"))).toEqual([]);
+  });
+});
+
+describe("a part with no work reads none, never unknown", () => {
+  test("rework, with no session, reads none; outside, whose one session reported nothing, still reads unknown", async () => {
+    await mountIndices(crBoard(unpricedRead()), INDICES_PATH);
+    await choose("cr", "CR-B");
+    const spend = indexOf("spendPerAcceptedAc");
+
+    const rework = partOf(spend, "rework");
+    expect(rework.getAttribute("data-part-state")).toBe("none");
+    expect(squash(rework), "no rework at all is not rework of unknown cost").not.toContain("unknown");
+
+    const outside = partOf(spend, "outside");
+    expect(outside.getAttribute("data-part-state")).not.toBe("none");
+    expect(figure(outside, "tokensPerAc")).toBe("unknown");
+    expect(figure(outside, "costsPerAc")).toBe("unknown");
+
+    expect(partOf(spend, "build").getAttribute("data-part-state")).not.toBe("none");
+  });
+});
+
+describe("a count over no CR reads unknown", () => {
+  /** A scope of no CR at all: a voided CR's, or a wave whose CRs were all voided. */
+  function noCrRead(url: URL): ActivityRead {
+    const read = releaseRead();
+    return {
+      ...read,
+      scope: url.searchParams.get("cr") !== null ? { cr: url.searchParams.get("cr")! } : { release: url.searchParams.get("release") ?? "" },
+      crs: [],
+      merged: [],
+      indices: {
+        acsDelivered: { restsOn: 0, of: 0, leftOut: [] },
+        firstPassYield: { restsOn: 0, of: 0, leftOut: [] },
+        repairRate: { restsOn: 0, of: 0 },
+        spendPerAcceptedAc: {
+          costsPerAc: [],
+          unpriced: 0,
+          parts: {
+            build: { costsPerAc: [], unpriced: 0 },
+            check: { costsPerAc: [], unpriced: 0 },
+            rework: { costsPerAc: [], unpriced: 0 },
+            outside: { costsPerAc: [], unpriced: 0 },
+          },
+          costsPerPoint: [],
+          pointsLeftOut: [],
+          restsOn: 0,
+          of: 0,
+          leftOut: [],
+        },
+        eventsPerCr: { perCr: {}, restsOn: 0, of: 0 },
+        pointsAgainstAcs: { rows: [], restsOn: 0, of: 0 },
+        workByGoal: { byGoal: {}, restsOn: 0, of: 0 },
+      },
+      spend: { sessions: 0, costs: [], unpriced: 0, parts: releaseRead().spend.parts },
+      by: "role",
+      groups: [],
+    };
+  }
+
+  test("repairs, events and the CRs with no goal each read unknown, and no event count reads 0", async () => {
+    await mountIndices({ activity: (url) => answered(noCrRead(url)) }, INDICES_PATH);
+
+    expect(figure(indexOf("repairRate"), "repaired")).toBe("unknown");
+    const events = indexOf("eventsPerCr");
+    const counts = Array.from(events.querySelectorAll<HTMLElement>('[data-testid="indices-figure"][data-figure="count"]'));
+    expect(counts.map(squash), "the events over no CR: one count, unknown").toEqual(["unknown"]);
+    expect(rowsOf(events), "no type of event is drawn").toEqual([]);
+    const noGoal = rowsOf(indexOf("workByGoal")).filter((r) => r.getAttribute("data-no-goal") === "true");
+    expect(noGoal).toHaveLength(1);
+    expect(figure(noGoal[0]!, "count")).toBe("unknown");
   });
 });

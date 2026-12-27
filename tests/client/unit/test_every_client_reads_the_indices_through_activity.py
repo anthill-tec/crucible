@@ -283,6 +283,33 @@ class EveryClientReadsTheIndicesThroughActivityTest(unittest.TestCase):
                                      f"{where}: no AC accepted is no cost per AC; {axi!r}")
                     self.assertEqual(axi["spend"]["unpriced"], 2, where)
 
+    def test_a_cost_per_ac_carries_how_many_of_its_sessions_are_unpriced(self):
+        """The count of unpriced sessions under spend per accepted AC, under
+        each of its parts and under each group's cost per AC is carried as the
+        board gave it, a 0 as 0, in both formats."""
+        answer = copy.deepcopy(WAVE_READ)
+        per_ac = answer["indices"]["spendPerAcceptedAc"]
+        per_ac["unpriced"] = 1
+        for part, count in (("build", 0), ("check", 0), ("rework", 0), ("outside", 1)):
+            per_ac["parts"][part]["unpriced"] = count
+        answer["by"] = "role"
+        answer["groups"] = [{**group, "perAcUnpriced": count}
+                            for group, count in zip(copy.deepcopy(GROUPS), (0, 1, 0), strict=True)]
+        for client in CLIENT_SCRIPTS:
+            for fmt in ("toon", "json"):
+                with self.subTest(client=client, format=fmt):
+                    axi, _board = self.read_activity(
+                        client, "--release", "4.2.0", "--wave", "7", "--by", "role",
+                        "--format", fmt, board=ScriptedActivityBoard(answer=answer))
+                    carried = axi["indices"]["spendPerAcceptedAc"]
+                    where = f"{client} {fmt}"
+                    self.assertEqual(carried.get("unpriced"), 1, f"{where}: {carried!r}")
+                    self.assertEqual({part: (carried["parts"][part] or {}).get("unpriced")
+                                      for part in ("build", "check", "rework", "outside")},
+                                     {"build": 0, "check": 0, "rework": 0, "outside": 1}, where)
+                    self.assertEqual([group.get("perAcUnpriced") for group in axi["groups"]],
+                                     [0, 1, 0], where)
+
     def test_each_index_says_how_many_crs_it_rests_on(self):
         for client in CLIENT_SCRIPTS:
             with self.subTest(client=client):

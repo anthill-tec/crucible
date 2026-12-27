@@ -32,8 +32,8 @@
 //                          Only `met` ever reads a met count, so none of the
 //                          other three reads 0.
 //   [data-column="goal"]   `data-goal-state` "declared" (its text is the goal,
-//                          exactly, drawn as text) | "none" (it says so, in
-//                          words that are no declared goal).
+//                          exactly, drawn as text) | "none" (a quiet dash,
+//                          "—", and nothing else).
 //   [data-column="repairs"] one `roadmap-repair` per CR the row corrects and
 //                          per CR that corrects it, corrections first, each in
 //                          its declared order: `data-repair` "corrects" |
@@ -469,6 +469,13 @@ describe("the Roadmap's CR table shows each CR's ACs, goal and repairs", () => {
     const said = squash(none);
     expect(said).not.toBe("");
     for (const goal of ["honest board", "release foresight", LONG_GOAL, ODD_GOAL]) expect(said).not.toContain(goal);
+  });
+
+  test("a CR without a goal reads a quiet dash, never words that take the goal's room", async () => {
+    await mountRoadmap();
+    const none = cellOf("CR-RF-055", "goal");
+    expect({ state: none.getAttribute("data-goal-state"), text: squash(none) }).toEqual({ state: "none", text: "—" });
+    expect(none.hasAttribute("title"), "a dash has nothing more to say").toBe(false);
   });
 
   test("a goal is drawn as text however odd: its markup is shown, never made, and nothing in it runs", async () => {

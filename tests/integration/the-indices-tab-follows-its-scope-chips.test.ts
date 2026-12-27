@@ -75,6 +75,7 @@ import {
   tabOf,
   tabs,
   type IndicesBoard,
+  type QueueRow,
 } from "../helpers/indices-tab-board";
 
 afterEach(async () => {
@@ -513,5 +514,193 @@ describe("the scope's spend is grouped as the reader chooses: by role, harness, 
     await settleReads();
     expectPressedOnly("model");
     expect(groupKeys(), "the late harness groups never replace the model's").toEqual(RELEASE_KEYS.model);
+  });
+});
+
+// ── the CR chip: the live CRs, filtered as the reader types ────────────────
+
+/**
+ * 1.1.0 holds four live CRs and two dead ones; 1.2.0 one more.
+ *   CR-RD-101  the burndown reads its points      wave 12
+ *   CR-RD-102  a goal wraps in its cell           wave 12
+ *   CR-RD-113  the scope chip filters as one types wave 13
+ *   CR-RD-120  voided: a dead idea                wave 13
+ *   CR-RD-121  superseded by CR-RD-113: an older scope chip, wave 13
+ *   CR-RD-140  the next release's work            1.2.0, wave 14
+ */
+const LIVE_AND_DEAD: QueueRow[] = [
+  { cr: "CR-RD-101", title: "the burndown reads its points", wave: "12", dependsOn: [], status: "COMPLETED", seq: 10, release: RELEASE, points: 3 },
+  { cr: "CR-RD-102", title: "a goal wraps in its cell", wave: "12", dependsOn: [], status: "COMPLETED", seq: 20, release: RELEASE, points: 2 },
+  { cr: "CR-RD-113", title: "the scope chip filters as one types", wave: "13", dependsOn: [], status: "IN_PROGRESS", seq: 30, release: RELEASE, points: 5 },
+  {
+    cr: "CR-RD-120",
+    title: "a dead idea",
+    wave: "13",
+    dependsOn: [],
+    status: "PENDING",
+    seq: 40,
+    release: RELEASE,
+    lifecycle: { state: "VOID", reason: "nobody wants it", at: Date.UTC(2026, 11, 20) },
+  },
+  {
+    cr: "CR-RD-121",
+    title: "an older scope chip",
+    wave: "13",
+    dependsOn: [],
+    status: "PENDING",
+    seq: 50,
+    release: RELEASE,
+    lifecycle: { state: "SUPERSEDED", by: "CR-RD-113", at: Date.UTC(2026, 11, 21) },
+  },
+  { cr: "CR-RD-140", title: "the next release's work", wave: "14", dependsOn: [], status: "PENDING", seq: 60, release: NEXT_RELEASE, points: 1 },
+];
+
+const liveBoard = (): IndicesBoard => ({ ...defaultBoard(), queue: LIVE_AND_DEAD });
+
+/** The CRs the open CR chip offers now, by id, sorted. */
+function crOffered(): string[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('[data-testid="indices-scope-option"]'))
+    .filter((o) => o.getAttribute("data-scope-kind") === "cr")
+    .map((o) => o.getAttribute("data-value") ?? "")
+    .sort();
+}
+
+/** Types `text` into the open CR chip's filter, which must be there once. */
+async function typeFilter(text: string): Promise<void> {
+  const filters = Array.from(document.querySelectorAll<HTMLInputElement>('[data-testid="indices-scope-filter"]'));
+  expect(filters, "the open CR chip shows one filter").toHaveLength(1);
+  await actThenSettle(() => {
+    filters[0]!.value = text;
+    filters[0]!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+const noneSaid = (): number => document.querySelectorAll('[data-testid="indices-scope-none"]').length;
+
+describe("the CR chip offers the live CRs, filtered by number or title as the reader types", () => {
+  test("the CR chip offers the CRs neither voided nor superseded, and no other", async () => {
+    await mountIndices(liveBoard(), INDICES_PATH);
+    expect((await optionsOf("cr")).map((o) => o.getAttribute("data-value")).sort()).toEqual([
+      "CR-RD-101",
+      "CR-RD-102",
+      "CR-RD-113",
+      "CR-RD-140",
+    ]);
+  });
+
+  test("typing part of a number narrows the CRs to those it names, and reads nothing", async () => {
+    await mountIndices(liveBoard(), INDICES_PATH);
+    await optionsOf("cr");
+    const before = activityReads().length;
+
+    await typeFilter("11");
+    expect(crOffered(), "121, superseded, is never offered").toEqual(["CR-RD-113"]);
+    await typeFilter("rd-10");
+    expect(crOffered()).toEqual(["CR-RD-101", "CR-RD-102"]);
+    expect(activityReads().length, "typing reads nothing").toBe(before);
+    expect(noneSaid()).toBe(0);
+  });
+
+  test("typing words of a title, in either case, narrows the CRs to that one", async () => {
+    await mountIndices(liveBoard(), INDICES_PATH);
+    await optionsOf("cr");
+
+    await typeFilter("WRAPS");
+    expect(crOffered()).toEqual(["CR-RD-102"]);
+    await typeFilter("scope chip");
+    expect(crOffered(), "the superseded CR's title is no match: it is not offered").toEqual(["CR-RD-113"]);
+  });
+
+  test("a filter that matches no CR offers none and says so, a dead CR's title included", async () => {
+    await mountIndices(liveBoard(), INDICES_PATH);
+    await optionsOf("cr");
+
+    await typeFilter("zzz");
+    expect(crOffered()).toEqual([]);
+    expect(noneSaid()).toBe(1);
+    await typeFilter("dead idea");
+    expect(crOffered()).toEqual([]);
+    expect(noneSaid()).toBe(1);
+    await typeFilter("");
+    expect(crOffered()).toHaveLength(4);
+    expect(noneSaid()).toBe(0);
+  });
+
+  test("the CR chosen from the narrowed choices is read once, and the chip says it", async () => {
+    await mountIndices(liveBoard(), INDICES_PATH);
+    await optionsOf("cr");
+    await typeFilter("wraps");
+    const option = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="indices-scope-option"]')).filter(
+      (o) => o.getAttribute("data-value") === "CR-RD-102",
+    );
+    expect(option).toHaveLength(1);
+    await actThenSettle(() => option[0]!.click());
+
+    expect(activityReads().filter((u) => scopeOf(u).cr !== undefined).map(scopeOf)).toEqual([{ cr: "CR-RD-102" }]);
+    expect(chosenKind()).toBe("cr");
+    expect(squash(chipOf("cr"))).toContain("CR-RD-102");
+  });
+});
+
+// ── the analytics pane's tabs, as the ARIA tabs pattern has it ─────────────
+
+/** Presses `key` on the element that has the focus. */
+async function press(key: string): Promise<void> {
+  const focused = document.activeElement;
+  expect(focused, "something has the focus").not.toBeNull();
+  await actThenSettle(() => {
+    focused!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
+}
+
+const focusedTab = (): string | null =>
+  document.activeElement?.getAttribute("data-testid") === "analytics-tab"
+    ? document.activeElement.getAttribute("data-tab")
+    : null;
+
+describe("the analytics pane's two tabs follow the ARIA tabs pattern", () => {
+  for (const [path, shown, inside] of [
+    [ANALYTICS_PATH, "burndown", "burndown-chart"],
+    [INDICES_PATH, "indices", "indices-pane"],
+  ] as const) {
+    test(`each tab names its own panel, and the ${shown} tab's panel is labelled by it and holds what it shows`, async () => {
+      await mountIndices(defaultBoard(), path);
+      const list = analyticsPane().querySelectorAll('[data-testid="analytics-tabs"]');
+      expect(list[0]!.getAttribute("role")).toBe("tablist");
+
+      const named = tabs().map((t) => ({ tab: t.getAttribute("data-tab"), role: t.getAttribute("role"), id: t.id, controls: t.getAttribute("aria-controls") ?? "" }));
+      for (const t of named) {
+        expect({ tab: t.tab, role: t.role, hasId: t.id !== "", controlsOne: t.controls !== "" && !t.controls.includes(" ") }).toEqual({
+          tab: t.tab,
+          role: "tab",
+          hasId: true,
+          controlsOne: true,
+        });
+      }
+      expect(new Set(named.map((t) => t.id)).size, "two tabs, two ids").toBe(2);
+      expect(new Set(named.map((t) => t.controls)).size, "two tabs, two panels").toBe(2);
+
+      const tab = tabOf(shown);
+      const panel = document.getElementById(tab.getAttribute("aria-controls") ?? "");
+      expect(panel, "the shown tab's panel is on the page").not.toBeNull();
+      expect(panel!.getAttribute("role")).toBe("tabpanel");
+      expect(panel!.getAttribute("aria-labelledby")).toBe(tab.id);
+      expect(panel!.querySelectorAll(`[data-testid="${inside}"]`)).toHaveLength(1);
+    });
+  }
+
+  test("ArrowRight and ArrowLeft move the focus between the two tabs, wrapping around", async () => {
+    await mountIndices(defaultBoard(), ANALYTICS_PATH);
+    tabOf("burndown").focus();
+    expect(focusedTab()).toBe("burndown");
+
+    await press("ArrowRight");
+    expect(focusedTab(), "ArrowRight from Burndown").toBe("indices");
+    await press("ArrowRight");
+    expect(focusedTab(), "ArrowRight from the last tab wraps to the first").toBe("burndown");
+    await press("ArrowLeft");
+    expect(focusedTab(), "ArrowLeft from the first tab wraps to the last").toBe("indices");
+    await press("ArrowLeft");
+    expect(focusedTab(), "ArrowLeft from Indices").toBe("burndown");
   });
 });

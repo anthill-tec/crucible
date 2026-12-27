@@ -34,25 +34,38 @@
 //                          reported; a first pass is no late edit and no fix
 //                          cycle worked, an aborted plan's counting as its
 //                          re-filed plan's do, a skipped one not counting.
-//       repairRate         {repaired, restsOn, of}: over every CR of the scope;
-//                          repaired is one a CR declares it corrects, the
-//                          corrector inside the scope or out of it.
-//       spendPerAcceptedAc {acceptedAcs?, tokensPerAc?, costsPerAc, parts,
-//                          costsPerPoint, restsOn, of, leftOut}: over the
-//                          merged CRs that carry their `acsMet` and have a
-//                          session; `parts.build|check|rework|outside` each
-//                          `{tokensPerAc?, costsPerAc}`, work outside any
-//                          cycle per accepted AC beside the other three. With
-//                          no AC accepted (0 met) every figure per accepted
-//                          AC is unknown: `tokensPerAc` absent and
-//                          `costsPerAc` `[]`, never infinite, never 0.
-//       eventsPerCr        {byType, perCr, restsOn, of}: the orchestrator's
+//       repairRate         {repaired?, restsOn, of}: over every CR of the
+//                          scope; repaired is one a CR declares it corrects,
+//                          the corrector inside the scope or out of it. Over
+//                          no CR (`of` 0) `repaired` is absent: unknown.
+//       spendPerAcceptedAc {acceptedAcs?, tokensPerAc?, costsPerAc, unpriced,
+//                          parts, costsPerPoint, pointsLeftOut, restsOn, of,
+//                          leftOut}: over the merged CRs that carry their
+//                          `acsMet` and have a session; `unpriced` counts the
+//                          sessions among theirs with no price, the sessions
+//                          the cost beside it is summed over;
+//                          `parts.build|check|rework|outside` each
+//                          `{tokensPerAc?, costsPerAc, unpriced}`, work
+//                          outside any cycle per accepted AC beside the other
+//                          three. A part with no session among those CRs, ACs
+//                          accepted, is none, not unknown: `tokensPerAc` 0,
+//                          `costsPerAc` `[]`, `unpriced` 0; one whose sessions
+//                          reported no tokens still has `tokensPerAc` absent.
+//                          `pointsLeftOut` names the CRs it rests on that
+//                          declare no points, cost per point being left out
+//                          for want of them. With no AC accepted (0 met) every
+//                          figure per accepted AC is unknown: `tokensPerAc`
+//                          absent and `costsPerAc` `[]`, never infinite, never
+//                          0.
+//       eventsPerCr        {byType?, perCr, restsOn, of}: the orchestrator's
 //                          events attributed to the scope's CRs, counted by the
 //                          type they were reported with, over every CR of it.
+//                          Over no CR `byType` is absent: unknown.
 //       pointsAgainstAcs   {rows: [{cr, points?, acs?}], restsOn, of}: every
 //                          CR of the scope; it rests on those with both.
-//       workByGoal         {byGoal: {goal: count}, noGoal, restsOn, of}: every
-//                          CR of the scope.
+//       workByGoal         {byGoal: {goal: count}, noGoal?, restsOn, of}:
+//                          every CR of the scope. Over no CR `noGoal` is
+//                          absent: unknown.
 //     spend  {sessions, tokens?, costs, unpriced, parts}: every session of
 //            every CR of the scope, an unmerged one's included; `parts` splits
 //            it into build (red-green cycles), check (verify), rework (fix)
@@ -60,7 +73,13 @@
 //            `{sessions, tokens?, costs, unpriced}`.
 //     by, groups — only with `by`: the scope's spend grouped by that field of
 //            each session, `[{key, sessions, tokens?, costs, unpriced,
-//            tokensPerAc?, costsPerAc}]`, each per accepted AC of the scope.
+//            tokensPerAc?, costsPerAc, perAcUnpriced}]`. `sessions`,
+//            `tokens`, `costs` and `unpriced` are all the scope's work; the
+//            figures per accepted AC count, as spend per accepted AC does,
+//            only the work of the merged CRs it rests on, so the groups'
+//            figures per AC add up to its own. `perAcUnpriced` counts the
+//            sessions with no price among those the group's cost per AC is
+//            summed over.
 //            A session that never reported the field is in the group whose
 //            `key` is `null` (unknown), apart from one that reported the
 //            word "unknown", whose key is that string.
@@ -140,7 +159,9 @@ export interface ActivityWire {
   indices: Record<string, Record<string, unknown>>;
   spend: SpendSumWire & { parts: Record<string, SpendSumWire> };
   by?: string;
-  groups?: Array<SpendSumWire & { key: string | null; tokensPerAc?: number; costsPerAc: CostWire[] }>;
+  groups?: Array<
+    SpendSumWire & { key: string | null; tokensPerAc?: number; costsPerAc: CostWire[]; perAcUnpriced?: number }
+  >;
   [key: string]: unknown;
 }
 

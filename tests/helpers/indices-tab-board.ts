@@ -20,7 +20,13 @@
 // GREEN builds to; figures and states are pinned, never whole sentences or
 // colours):
 //   analytics-tabs        the row of the analytics pane's tabs, inside
-//                         `analytics-pane`
+//                         `analytics-pane`, as the ARIA tabs pattern has
+//                         it: `role` tablist; each tab `role` tab, an `id`,
+//                         and `aria-controls` naming its panel, the shown
+//                         tab's an element of `role` tabpanel labelled
+//                         (`aria-labelledby`) by that tab. ArrowRight and
+//                         ArrowLeft on a tab move the focus to the next and
+//                         the previous tab, wrapping around.
 //     analytics-tab       one per tab, exactly two: `data-tab` "burndown" |
 //                         "indices", its label "Burndown" | "Indices";
 //                         `aria-selected` "true" on the tab shown, "false" on
@@ -38,6 +44,13 @@
 //                         as its chip's, `data-value` the CR, the wave or the
 //                         release; a wave's also `data-release`, the release
 //                         the wave is of. A tap on one chooses that scope.
+//                         The CR chip offers only the CRs neither voided nor
+//                         superseded.
+//     indices-scope-filter  while the CR chip is open, a text field: as the
+//                         reader types (an `input` event), the CR options
+//                         narrow to the CRs whose id or title holds the text,
+//                         either case; nothing is read until one is chosen.
+//     indices-scope-none  only while the filter matches no CR the chip offers
 //     indices-error       only while the last read failed
 //     indices-index       one per index: `data-index` acsDelivered |
 //                         firstPassYield | repairRate | spendPerAcceptedAc |
@@ -59,7 +72,14 @@
 //                         with no cost reads unknown.
 //       indices-part      spend per accepted AC split: `data-part` build |
 //                         check | rework | outside, each with its own
-//                         tokensPerAc and costsPerAc figures
+//                         tokensPerAc and costsPerAc figures. A part with no
+//                         session (`tokensPerAc` 0, no cost, none unpriced)
+//                         has `data-part-state` "none" and reads no
+//                         `unknown`; any other part has no "none" state.
+//       indices-unpriced  beside a cost per AC whose sessions include
+//                         unpriced ones (spend per accepted AC's own, each
+//                         part's, and each group row's): its text holds how
+//                         many. Absent where none is unpriced.
 //       indices-row       one per entry of an index that has entries: a type
 //                         of event (figures count, perCr), a CR's points
 //                         against its ACs (points, acs), a goal (count), and
@@ -67,7 +87,8 @@
 //         indices-row-key the entry's name, drawn as text
 //   indices-groups        the scope's spend by grouping, one `indices-row` per
 //                         group (figures sessions, tokens, tokensPerAc), its
-//                         key `unknown` when the group's `key` is null
+//                         key `unknown` when the group's `key` is null; the
+//                         row's `indices-unpriced` counts its `perAcUnpriced`
 //   indices-grouping-chip four, inside `indices-pane`, each a button:
 //                         `data-grouping` role | harness | provider | model;
 //                         `aria-pressed` "true" on the grouping chosen, "false"
@@ -99,6 +120,8 @@ export interface QueueRow {
   seq: number;
   release: string;
   points?: number;
+  /** A voided or superseded CR's second axis, as the queue read carries it. */
+  lifecycle?: { state: "VOID" | "SUPERSEDED"; by?: string; reason?: string; at: number };
 }
 
 const row = (cr: string, wave: string, seq: number, release = RELEASE): QueueRow => ({
@@ -384,6 +407,8 @@ export function readFor(url: URL): ActivityRead {
 export interface IndicesBoard {
   /** How the activity read is answered; the reads above by default. */
   activity: (url: URL) => Response | Promise<Response>;
+  /** The queue the board holds; `QUEUE` when not given. */
+  queue?: QueueRow[];
 }
 
 export function json(status: number, body: unknown): Response {
@@ -429,7 +454,7 @@ function answerFrom(board: IndicesBoard) {
       return json(200, { ok: true, proposals: PROPOSALS, totalCount: PROPOSALS.length });
     }
     if (/^\/api\/v2\/projects\/[^/]+\/releases/.test(p)) return json(200, { ok: true, releases: [] });
-    if (/^\/api\/v2\/projects\/[^/]+\/queue/.test(p)) return json(200, { ok: true, entries: QUEUE });
+    if (/^\/api\/v2\/projects\/[^/]+\/queue/.test(p)) return json(200, { ok: true, entries: board.queue ?? QUEUE });
     if (p === "/api/v2/projects") {
       return json(200, {
         ok: true,

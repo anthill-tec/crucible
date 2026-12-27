@@ -407,6 +407,141 @@ describe("an unknown input leaves its index unknown, and says which CR is left o
   });
 });
 
+describe("spend per accepted AC says its unpriced sessions, and a part with no work reads none", () => {
+  /**
+   * CR-K, 3 points and 2 ACs, merged with 2 met:
+   *   build    GREEN $2 (2M), and a RED that reported nothing: unpriced;
+   *   check    VERIFY $1 (1M);
+   *   rework   none: no fix cycle;
+   *   outside  a session on the CR that reported nothing: unpriced, no tokens.
+   */
+  async function unpricedBoard(): Promise<Board> {
+    const b = await activityBoard("activity-unpriced", ["9.7.0"]);
+    await planned(b, "CR-K", { release: "9.7.0", wave: "1", points: 3, acs: 2 });
+    const plan = await workedPlan(b, "CR-K", [
+      { kind: "red-green", sessions: [flat("GREEN", 2), { role: "RED", provider: "acme", model: "flat" }] },
+      { kind: "verify", sessions: [flat("VERIFY", 1, { acsMet: 2 })] },
+    ]);
+    await spentSession(b, { cr: "CR-K" }, { role: "GREEN" });
+    await mergedPlan(b, plan.planId, "a1a1a01", 0);
+    return b;
+  }
+
+  type Part = { tokensPerAc?: number; costsPerAc: unknown; unpriced?: number };
+
+  test("the cost per accepted AC says 2 of its sessions are unpriced, and each part says its own: build 1, check 0, outside 1", async () => {
+    const read = await activity(await unpricedBoard(), "cr=CR-K");
+    expect(read.spend).toMatchObject({ sessions: 4, tokens: 3 * M, costs: [billed(3)], unpriced: 2 });
+    const index = indexOf(read, "spendPerAcceptedAc");
+    expect(index).toMatchObject({ acceptedAcs: 2, costsPerAc: [billed(1.5)], restsOn: 1, of: 1 });
+    expect(index.unpriced, "the cost per accepted AC rests on 2 unpriced sessions").toBe(2);
+    const parts = index.parts as Record<string, Part>;
+    expect({ build: parts.build?.unpriced, check: parts.check?.unpriced, rework: parts.rework?.unpriced, outside: parts.outside?.unpriced }).toEqual({
+      build: 1,
+      check: 0,
+      rework: 0,
+      outside: 1,
+    });
+    expect(parts.build?.costsPerAc).toEqual([billed(1)]);
+    expect(parts.check?.costsPerAc).toEqual([billed(0.5)]);
+  });
+
+  test("a part with no session is none: rework reads 0 tokens and no cost per AC, not unknown", async () => {
+    const read = await activity(await unpricedBoard(), "cr=CR-K");
+    const parts = indexOf(read, "spendPerAcceptedAc").parts as Record<string, Part>;
+    expect(read.spend.parts.rework).toMatchObject({ sessions: 0 });
+    expect(parts.rework).toEqual({ tokensPerAc: 0, costsPerAc: [], unpriced: 0 });
+  });
+
+  test("a part whose only session reported neither tokens nor a cost still reads unknown: outside has no tokens per AC", async () => {
+    const read = await activity(await unpricedBoard(), "cr=CR-K");
+    const parts = indexOf(read, "spendPerAcceptedAc").parts as Record<string, Part>;
+    expect(read.spend.parts.outside).toMatchObject({ sessions: 1, costs: [], unpriced: 1 });
+    expect(parts.outside).toMatchObject({ costsPerAc: [], unpriced: 1 });
+    expect(parts.outside).not.toHaveProperty("tokensPerAc");
+  });
+
+  test("release 9.1.0: nothing unpriced under the merged CRs' rate, and CR-C's work outside a cycle, unmerged, leaves their outside part none", async () => {
+    const read = await activity(await scrumBoard(), "release=9.1.0");
+    expect(read.spend.parts.outside).toMatchObject({ sessions: 1, tokens: 3 * M, costs: [billed(3)] });
+    const index = indexOf(read, "spendPerAcceptedAc");
+    expect(index.unpriced).toBe(0);
+    const parts = index.parts as Record<string, Part>;
+    expect(parts.outside).toEqual({ tokensPerAc: 0, costsPerAc: [], unpriced: 0 });
+    expect({ build: parts.build?.unpriced, check: parts.check?.unpriced, rework: parts.rework?.unpriced }).toEqual({
+      build: 0,
+      check: 0,
+      rework: 0,
+    });
+  });
+});
+
+describe("a count over no CR is left out: unknown, never 0", () => {
+  test("a voided CR's scope holds no CR: its repairs, events and goals are left out, each resting on 0 of 0", async () => {
+    const read = await activity(await scrumBoard(), "cr=CR-V");
+    expect(read.crs).toEqual([]);
+    const repair = indexOf(read, "repairRate");
+    expect(repair).toMatchObject({ restsOn: 0, of: 0 });
+    expect(repair).not.toHaveProperty("repaired");
+    const events = indexOf(read, "eventsPerCr");
+    expect(events).toMatchObject({ restsOn: 0, of: 0 });
+    expect(events).not.toHaveProperty("byType");
+    const goals = indexOf(read, "workByGoal");
+    expect(goals).toMatchObject({ restsOn: 0, of: 0 });
+    expect(goals).not.toHaveProperty("noGoal");
+  });
+
+  test("a wave whose every CR is voided holds no CR: its events, though reported on them, and its goals are left out", async () => {
+    const b = await activityBoard("activity-dead-wave", ["9.8.0"]);
+    await planned(b, "CR-D1", { release: "9.8.0", wave: "3", points: 2, goal: "G-gone" });
+    await planned(b, "CR-D2", { release: "9.8.0", wave: "3", points: 1 });
+    await event(b, "ruling", "CR-D1");
+    await voided(b, "CR-D1");
+    await voided(b, "CR-D2");
+
+    const read = await activity(b, "release=9.8.0&wave=3");
+    expect(read.crs).toEqual([]);
+    for (const name of ["repairRate", "eventsPerCr", "workByGoal"]) {
+      expect({ name, ...indexOf(read, name) }).toMatchObject({ name, restsOn: 0, of: 0 });
+    }
+    expect(indexOf(read, "repairRate")).not.toHaveProperty("repaired");
+    expect(indexOf(read, "eventsPerCr")).not.toHaveProperty("byType");
+    expect(indexOf(read, "workByGoal")).not.toHaveProperty("noGoal");
+  });
+});
+
+describe("cost per point names the CRs it leaves out for want of points", () => {
+  /** CR-P1, 5 points, and CR-P2, no points, both merged with 2 of 2 ACs met: $3 and $2. */
+  async function pointlessBoard(): Promise<Board> {
+    const b = await activityBoard("activity-points-left-out", ["9.9.0"]);
+    await planned(b, "CR-P1", { release: "9.9.0", wave: "1", points: 5, acs: 2 });
+    await planned(b, "CR-P2", { release: "9.9.0", wave: "1", acs: 2 });
+    for (const [cr, green, commit] of [
+      ["CR-P1", 2, "b1b1b01"],
+      ["CR-P2", 1, "b1b1b02"],
+    ] as const) {
+      const plan = await workedPlan(b, cr, [
+        { kind: "red-green", sessions: [flat("GREEN", green)] },
+        { kind: "verify", sessions: [flat("VERIFY", 1, { acsMet: 2 })] },
+      ]);
+      await mergedPlan(b, plan.planId, commit, 0);
+    }
+    return b;
+  }
+
+  test("CR-P2, merged with no points, is named as left out of cost per point, while cost per AC rests on both", async () => {
+    const index = indexOf(await activity(await pointlessBoard(), "release=9.9.0"), "spendPerAcceptedAc");
+    expect(index).toMatchObject({ acceptedAcs: 4, costsPerAc: [billed(1.25)], restsOn: 2, of: 2, leftOut: [] });
+    expect(index.pointsLeftOut, "the CRs cost per point leaves out for want of points").toEqual(["CR-P2"]);
+  });
+
+  test("with every CR it rests on pointed, cost per point leaves none out", async () => {
+    const index = indexOf(await activity(await scrumBoard(), "release=9.1.0"), "spendPerAcceptedAc");
+    expect(index.costsPerPoint).toEqual([billed(6 / 5)]);
+    expect(index.pointsLeftOut).toEqual([]);
+  });
+});
+
 describe("one scope at a time, named in full", () => {
   test("a wave without its release is refused 400: a wave's name says no release's", async () => {
     const answer = await activityRaw(await scrumBoard(), "wave=1");

@@ -1,6 +1,9 @@
 // A scope's spend grouped by the role, harness, provider or model of each
-// session: sessions, tokens and cost, each per accepted AC of the scope. The
-// grouping is of spend alone; the indices belong to CRs, never to a model.
+// session: sessions, tokens and cost of all the scope's work, and each per
+// accepted AC, counting, as spend per accepted AC does, only the work of the
+// merged CRs whose accepted ACs it divides by, with the unpriced sessions
+// under it counted. The grouping is of spend alone; the indices belong to CRs,
+// never to a model.
 //
 // One CR of 5 points merged in release 9.1.0 with 2 ACs met, its four sessions:
 //   GREEN   claude-code, acme/flat, 2M tokens and 0.5M of context: the board's
@@ -175,6 +178,128 @@ describe("a session that never reported the grouped field", () => {
       const missing = groups.get(null);
       expect(missing, `${by}: a null-keyed group`).toMatchObject({ key: null, sessions: 1, costs: [], unpriced: 1 });
       expect(missing, by).not.toHaveProperty("tokens");
+    }
+  });
+});
+
+describe("a group's figures per accepted AC count only the merged CRs' work, as the headline's do", () => {
+  /**
+   * Release 9.1.0, a release still in progress:
+   *   CR-M  5 points, 4 ACs, merged with 4 met:
+   *           GREEN   claude-code, acme/flat, 2M: the board's billed $2;
+   *           RED     claude-code, nothing reported: unpriced;
+   *           VERIFY  codex, acme/flat, 0.5M: the board's billed $0.50.
+   *   CR-W  3 points, 2 ACs, worked and never merged:
+   *           GREEN   claude-code, acme/flat, 3M: the board's billed $3;
+   *           RED     claude-code, nothing reported: unpriced;
+   *           FIX     pi, zeta/z1, 1M, its harness reporting $0.40.
+   *
+   * Spend per accepted AC rests on CR-M alone: $2.50 and 2.5M over its 4 ACs,
+   * one of its sessions unpriced. The groups' sessions, tokens and costs are
+   * the whole scope's, CR-W's included.
+   */
+  async function inProgressBoard(): Promise<Board> {
+    const b = await activityBoard("activity-in-progress", ["9.1.0"]);
+    await planned(b, "CR-M", { release: "9.1.0", wave: "1", points: 5, acs: 4 });
+    await planned(b, "CR-W", { release: "9.1.0", wave: "1", points: 3, acs: 2 });
+    const m = await workedPlan(b, "CR-M", [
+      {
+        kind: "red-green",
+        sessions: [flat("GREEN", 2, { harness: "claude-code" }), { role: "RED", harness: "claude-code" }],
+      },
+      { kind: "verify", sessions: [flat("VERIFY", 0.5, { harness: "codex", acsMet: 4 })] },
+    ]);
+    await mergedPlan(b, m.planId, "f0f0f01", 0);
+    await workedPlan(b, "CR-W", [
+      {
+        kind: "red-green",
+        sessions: [flat("GREEN", 3, { harness: "claude-code" }), { role: "RED", harness: "claude-code" }],
+      },
+      { kind: "fix", sessions: [{ role: "FIX", harness: "pi", provider: "zeta", model: "z1", input: M, costUsd: 0.4 }] },
+    ]);
+    return b;
+  }
+
+  /** Every kind of cost the groups' costs per AC hold, summed across the groups, keyed by its kind. */
+  function summedCostsPerAc(groups: Group[]): Record<string, number> {
+    const sums: Record<string, number> = {};
+    for (const group of groups) {
+      for (const cost of group.costsPerAc) {
+        const kind = `${cost.source}/${String(cost.notional)}`;
+        sums[kind] = (sums[kind] ?? 0) + cost.usd;
+      }
+    }
+    return sums;
+  }
+
+  test("spend per accepted AC rests on the merged CR alone: $0.625 and 625k tokens per AC, and says its 1 unpriced session", async () => {
+    const read = await activity(await inProgressBoard(), "release=9.1.0");
+    expect([...read.merged]).toEqual(["CR-M"]);
+    expect(read.spend).toMatchObject({
+      sessions: 6,
+      tokens: 6.5 * M,
+      costs: [billed(5.5), harnessCost(0.4)],
+      unpriced: 2,
+    });
+    const perAc = indexOf(read, "spendPerAcceptedAc");
+    expect(perAc).toMatchObject({ acceptedAcs: 4, costsPerAc: [billed(0.625)], restsOn: 1, of: 1, leftOut: [] });
+    expect(perAc.tokensPerAc).toBeCloseTo(0.625 * M, 6);
+    expect(perAc.unpriced, "the unpriced sessions among the merged CR's, CR-W's RED not among them").toBe(1);
+  });
+
+  test("by role: each group's sessions, tokens and costs are the scope's, its figures per AC the merged CR's alone", async () => {
+    const groups = groupsOf(await activity(await inProgressBoard(), "release=9.1.0&by=role"));
+    expect([...groups.keys()].sort()).toEqual(["FIX", "GREEN", "RED", "VERIFY"]);
+
+    const green = groups.get("GREEN");
+    expect(green).toMatchObject({ sessions: 2, tokens: 5 * M, costs: [billed(5)], unpriced: 0 });
+    expect(green?.costsPerAc, "CR-M's $2 over its 4 ACs, never CR-W's $3 beside it").toEqual([billed(0.5)]);
+    expect(green?.tokensPerAc).toBeCloseTo(0.5 * M, 6);
+    expect(green?.perAcUnpriced).toBe(0);
+
+    const verify = groups.get("VERIFY");
+    expect(verify).toMatchObject({ sessions: 1, tokens: 0.5 * M, costs: [billed(0.5)], unpriced: 0, costsPerAc: [billed(0.125)] });
+    expect(verify?.tokensPerAc).toBeCloseTo(0.125 * M, 6);
+    expect(verify?.perAcUnpriced).toBe(0);
+
+    const red = groups.get("RED");
+    expect(red).toMatchObject({ sessions: 2, costs: [], unpriced: 2, costsPerAc: [] });
+    expect(red?.perAcUnpriced, "CR-M's RED alone is under the figure per AC").toBe(1);
+    expect(red).not.toHaveProperty("tokens");
+    expect(red).not.toHaveProperty("tokensPerAc");
+
+    const fix = groups.get("FIX");
+    expect(fix).toMatchObject({ sessions: 1, tokens: M, costs: [harnessCost(0.4)], unpriced: 0 });
+    expect(fix?.costsPerAc, "the unmerged CR's fix costs nothing per accepted AC").toEqual([]);
+    expect(fix?.perAcUnpriced).toBe(0);
+  });
+
+  test("by harness: claude-code's per-AC cost is CR-M's $2 over 4 ACs; pi, only the unmerged CR's work, has none per AC", async () => {
+    const groups = groupsOf(await activity(await inProgressBoard(), "release=9.1.0&by=harness"));
+    expect([...groups.keys()].sort()).toEqual(["claude-code", "codex", "pi"]);
+    const claude = groups.get("claude-code");
+    expect(claude).toMatchObject({ sessions: 4, tokens: 5 * M, costs: [billed(5)], unpriced: 2, costsPerAc: [billed(0.5)] });
+    expect(claude?.tokensPerAc).toBeCloseTo(0.5 * M, 6);
+    expect(claude?.perAcUnpriced).toBe(1);
+    expect(groups.get("codex")).toMatchObject({ sessions: 1, costs: [billed(0.5)], costsPerAc: [billed(0.125)], perAcUnpriced: 0 });
+    expect(groups.get("pi")).toMatchObject({ sessions: 1, costs: [harnessCost(0.4)], costsPerAc: [], perAcUnpriced: 0 });
+  });
+
+  test("by every grouping, the groups' costs and tokens per AC, and their unpriced sessions, add up to spend per accepted AC's", async () => {
+    const b = await inProgressBoard();
+    for (const by of ["role", "harness", "provider", "model"]) {
+      const read = await activity(b, `release=9.1.0&by=${by}`);
+      const perAc = indexOf(read, "spendPerAcceptedAc");
+      const groups = read.groups ?? [];
+      expect({ by, costsPerAc: summedCostsPerAc(groups) }).toEqual({
+        by,
+        costsPerAc: { "board/false": expect.closeTo(0.625, 9) },
+      });
+      const tokens = groups.reduce((sum, group) => sum + (group.tokensPerAc ?? 0), 0);
+      expect({ by, tokensPerAc: tokens }).toEqual({ by, tokensPerAc: expect.closeTo(0.625 * M, 6) });
+      const unpriced = groups.reduce((sum, group) => sum + (group.perAcUnpriced ?? 0), 0);
+      expect({ by, perAcUnpriced: unpriced }).toEqual({ by, perAcUnpriced: 1 });
+      expect({ by, headline: perAc.unpriced }).toEqual({ by, headline: 1 });
     }
   });
 });
