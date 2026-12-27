@@ -1780,7 +1780,7 @@
           tokens !== null ? `${fmtTokens(tokens.total)} tok` : `${UNKNOWN} tok`,
           sep(),
           cost !== null ? fmtUsd(cost.usd) : UNKNOWN,
-          cost !== null ? costBillingWords(cost) : "",
+          cost !== null ? costWords(cost) : "",
           Number.isFinite(capUsd) ? ` of ${fmtUsd(capUsd)}` : "",
           cost?.over === true ? span({ class: "app-session-over" }, " over cap") : "",
           cost?.source === "board" && Number.isFinite(s.spend?.costUsd)
@@ -7306,16 +7306,35 @@
     const isFigure = (n) => typeof n === "number" && Number.isFinite(n);
     const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
+    // A count agrees with its noun: 1 CR, 2 CRs.
+    const noun = (n, word) => (n === 1 ? word : `${word}s`);
+
     const IndexFigure = (name, value, fmt = fmtCount) =>
       span(
-        { "data-testid": "indices-figure", "data-figure": name, class: "app-figure" },
+        {
+          "data-testid": "indices-figure",
+          "data-figure": name,
+          class: isFigure(value) ? "app-figure" : "app-figure app-indices-unknown",
+        },
         isFigure(value) ? fmt(value) : UNKNOWN,
       );
+
+    // The figure an index leads with, large, its words beneath it.
+    const headline = (...parts) => div({ class: "app-indices-headline" }, ...parts);
+    // A known figure with its unit; an unknown one alone, and quiet.
+    const unitOf = (value, unit) => (isFigure(value) ? ` ${unit}` : "");
+    // What a figure reads against: the CRs it rests on.
+    const against = (figure, base, word) =>
+      isFigure(base) ? [figure, " / ", span({ class: "app-figure" }, fmtCount(base)), ` ${word}`] : [figure, ` ${word}`];
 
     const IndexCosts = (name, costs) => {
       const known = (Array.isArray(costs) ? costs : []).filter((c) => c !== null && typeof c === "object" && isFigure(c.usd));
       return span(
-        { "data-testid": "indices-figure", "data-figure": name, class: "app-indices-costs" },
+        {
+          "data-testid": "indices-figure",
+          "data-figure": name,
+          class: known.length === 0 ? "app-indices-costs app-indices-unknown" : "app-indices-costs",
+        },
         known.length === 0
           ? UNKNOWN
           : known.flatMap((c, i) => [
@@ -7337,7 +7356,9 @@
     const IndexRestsOn = (idx) =>
       div(
         { "data-testid": "indices-rests-on", class: "app-card-meta" },
-        isFigure(idx?.restsOn) && isFigure(idx?.of) ? `rests on ${idx.restsOn} of ${idx.of} CRs` : `rests on ${UNKNOWN} CRs`,
+        isFigure(idx?.restsOn) && isFigure(idx?.of)
+          ? `rests on ${idx.restsOn} of ${idx.of} ${noun(idx.of, "CR")}`
+          : `rests on ${UNKNOWN} CRs`,
       );
 
     const IndexRow = (key, attrs, ...figures) =>
@@ -7381,31 +7402,43 @@
           "acsDelivered",
           "ACs delivered",
           acs,
-          meta(IndexFigure("met", acs.met), " ACs met, of ", IndexFigure("approved", acs.approved), " approved, by the merged CRs"),
+          headline(IndexFigure("met", acs.met), unitOf(acs.met, noun(acs.met, "AC"))),
+          meta("met by the merged CRs, of ", IndexFigure("approved", acs.approved), " approved"),
         ),
         IndexCard(
           "firstPassYield",
           "First-pass yield",
           fpy,
-          meta(IndexFigure("firstPass", fpy.firstPass), " merged CRs needed no fix cycle and no late spec edit"),
+          headline(
+            isFigure(fpy.firstPass)
+              ? against(IndexFigure("firstPass", fpy.firstPass), fpy.restsOn, "first pass")
+              : IndexFigure("firstPass", fpy.firstPass),
+          ),
+          meta("merged CRs that needed no fix cycle and no late spec edit"),
         ),
         IndexCard(
           "repairRate",
           "Repair rate",
           repair,
-          meta(IndexFigure("repaired", repair.repaired), " CRs that a later CR says it corrects"),
+          headline(
+            isFigure(repair.repaired) && isFigure(repair.restsOn)
+              ? [IndexFigure("repaired", repair.repaired), " of ", span({ class: "app-figure" }, fmtCount(repair.restsOn))]
+              : IndexFigure("repaired", repair.repaired),
+          ),
+          meta(
+            isFigure(repair.restsOn) ? `${noun(repair.restsOn, "CR")} that a later CR says it corrects` : "CRs that a later CR says it corrects",
+          ),
         ),
         IndexCard(
           "spendPerAcceptedAc",
           "Spend per accepted AC",
           spend,
+          headline(IndexFigure("tokensPerAc", spend.tokensPerAc, fmtTokens), unitOf(spend.tokensPerAc, "tok / AC")),
           meta(
-            IndexFigure("tokensPerAc", spend.tokensPerAc, fmtTokens),
-            " tokens and ",
             IndexCosts("costsPerAc", spend.costsPerAc),
-            " per AC, over ",
+            " per accepted AC, over ",
             IndexFigure("acceptedAcs", spend.acceptedAcs),
-            " accepted ACs",
+            ` accepted ${noun(spend.acceptedAcs, "AC")}`,
           ),
           meta(IndexCosts("costsPerPoint", spend.costsPerPoint), " per point"),
           SPEND_PARTS.map(({ part, label }) => {
@@ -7433,7 +7466,7 @@
                   t,
                   {},
                   IndexFigure("count", events.byType[t]),
-                  " events · ",
+                  ` ${noun(events.byType[t], "event")} · `,
                   IndexFigure("perCr", events.perCr?.[t]),
                   " per CR",
                 ),
@@ -7444,15 +7477,27 @@
           "Points against ACs",
           sizing,
           (Array.isArray(sizing.rows) ? sizing.rows : []).map((r) =>
-            IndexRow(r.cr, {}, IndexFigure("points", r.points), " points · ", IndexFigure("acs", r.acs), " ACs"),
+            IndexRow(
+              r.cr,
+              {},
+              IndexFigure("points", r.points),
+              ` ${noun(r.points, "point")} · `,
+              IndexFigure("acs", r.acs),
+              ` ${noun(r.acs, "AC")}`,
+            ),
           ),
         ),
         IndexCard(
           "workByGoal",
           "Work by goal",
           goals,
-          goalNames.map((g) => IndexRow(g, {}, IndexFigure("count", goals.byGoal[g]), " CRs")),
-          IndexRow("no goal declared", { "data-no-goal": "true" }, IndexFigure("count", goals.noGoal), " CRs"),
+          goalNames.map((g) => IndexRow(g, {}, IndexFigure("count", goals.byGoal[g]), ` ${noun(goals.byGoal[g], "CR")}`)),
+          IndexRow(
+            "no goal declared",
+            { "data-no-goal": "true" },
+            IndexFigure("count", goals.noGoal),
+            ` ${noun(goals.noGoal, "CR")}`,
+          ),
         ),
       );
     };

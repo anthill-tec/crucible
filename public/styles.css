@@ -2812,6 +2812,7 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-indices-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  align-items: start;
   gap: 8px;
 }
 .app-indices-card {
@@ -2820,6 +2821,22 @@ button.app-run-coverage:hover { color: var(--ink); }
   min-width: 0;
 }
 .app-indices-card .app-card-meta { overflow-wrap: anywhere; }
+/* Each index leads with its figure, large and bold, its words small beneath;
+   a figure is in the page's own ink, and only its explanation is faint. An
+   unknown is quiet: neither bold nor in full ink. */
+.app-indices-headline {
+  font: 600 15px var(--mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.app-indices-card .app-figure { color: var(--ink); }
+.app-indices-card .app-indices-unknown,
+.app-indices-groups .app-indices-unknown {
+  font-weight: 400;
+  color: var(--ink-dim);
+}
+.app-indices-headline .app-indices-unknown { font-size: 12px; }
+.app-indices-groups .app-figure { color: var(--ink); }
 .app-indices-row {
   display: flex;
   flex-wrap: wrap;
