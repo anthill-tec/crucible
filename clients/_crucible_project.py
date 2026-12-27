@@ -699,7 +699,10 @@ def add_activity_verb(sub, func, *, parents=(), add_args=()):
     av.add_argument("--wave", help="The scope is this wave of --release (needs --release).")
     av.add_argument("--by", choices=ACTIVITY_GROUPINGS,
                     help="Group the scope's spend by role, harness, provider or model: "
-                         "sessions, tokens and costs, each per accepted AC beside it.")
+                         "the sessions, tokens, costs and unpriced sessions of all the "
+                         "scope's work, and beside them the tokens and costs per accepted "
+                         "AC of the merged CRs' work alone, with its unpriced sessions "
+                         "(perAcUnpriced).")
     av.add_argument("--full", action="store_true",
                     help="Keep every CR of the per-CR lists; by default each is cut at the "
                          "project's roadmap_list_rows limit (totalCount always states the "
@@ -768,12 +771,16 @@ def _null_unknown_per_ac(per_ac):
 def null_unknown_figures(read):
     """Write every figure the board's `read` leaves out as unknown as null,
     under its own name, in place: the ACs met and approved, the first-pass
-    count, the accepted ACs and the tokens per AC, a row's points and ACs, a
-    spend's tokens, and each cost's `notional`. A figure the board gave,
-    0 included, is kept as it is. Returns `read`."""
+    count, the repaired CRs, the events by type and the CRs with no goal (each
+    left out over no CR), the accepted ACs and the tokens per AC, a row's
+    points and ACs, a spend's tokens, and each cost's `notional`. A figure the
+    board gave, 0 included, is kept as it is. Returns `read`."""
     indices = read.get("indices") if isinstance(read.get("indices"), dict) else {}
     _null_where_absent(indices.get("acsDelivered"), ("met", "approved"))
     _null_where_absent(indices.get("firstPassYield"), ("firstPass",))
+    _null_where_absent(indices.get("repairRate"), ("repaired",))
+    _null_where_absent(indices.get("eventsPerCr"), ("byType",))
+    _null_where_absent(indices.get("workByGoal"), ("noGoal",))
     per_ac = indices.get("spendPerAcceptedAc")
     if isinstance(per_ac, dict):
         _null_where_absent(per_ac, ("acceptedAcs",))
@@ -795,7 +802,7 @@ def null_unknown_figures(read):
 
 def cut_per_cr_lists(read, full=False):
     """Cut the per-CR lists of `read` in place — `crs`, `merged`, each index's
-    `leftOut` and the rows of `pointsAgainstAcs` — to their first
+    `leftOut`, `pointsLeftOut` and the rows of `pointsAgainstAcs` — to their first
     `roadmap_list_rows` entries, unless `full`. The scalars, `restsOn`, `of`
     and the spend are never cut. Returns `read`."""
     for key in ("crs", "merged"):
@@ -804,8 +811,9 @@ def cut_per_cr_lists(read, full=False):
     for index in (read.get("indices") or {}).values():
         if not isinstance(index, dict):
             continue
-        if isinstance(index.get("leftOut"), list):
-            index["leftOut"] = _core.truncate_rows(index["leftOut"], full=full)
+        for key in ("leftOut", "pointsLeftOut"):
+            if isinstance(index.get(key), list):
+                index[key] = _core.truncate_rows(index[key], full=full)
         if isinstance(index.get("rows"), list):
             index["rows"] = _core.truncate_rows(index["rows"], full=full)
     return read
