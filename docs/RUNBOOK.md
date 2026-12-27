@@ -1240,8 +1240,10 @@ still the scope's.
 **What each index rests on.** Each index says how many of the scope's CRs it
 rests on (`restsOn`) out of how many it could (`of`). Where an input can be
 unknown, `leftOut` lists the CRs left out for want of it. A figure over no CR
-is unknown, and the client writes it as `null`, never 0. A 0 the board gives
-is a real 0.
+is unknown, and the client writes it as `null`, never 0: over a scope that
+holds no CR (a voided CR's, or a wave whose every CR is voided) `repaired`,
+`byType` and `noGoal` are each `null`, every index resting on 0 of 0. A 0 the
+board gives is a real 0.
 
 - **ACs delivered** (`acsDelivered`): `met` is the ACs met and `approved` the
   ACs approved, summed over the merged CRs that carry both: the ACs declared
@@ -1259,12 +1261,18 @@ is a real 0.
   CRs that declare their ACs met and have at least one session. Their
   `acceptedAcs` is the sum of their ACs met. `tokensPerAc` and `costsPerAc`
   are their tokens and costs divided by it, each kind of cost on its own.
-  `parts` gives the same for build, check, rework and work outside any cycle.
-  Check is VERIFY's, and no record says what a gate cost. `costsPerPoint`
-  divides the costs by their points, and is `[]` when any of those CRs
-  declares no points. With no AC accepted, `tokensPerAc` is unknown and
-  `costsPerAc` is `[]`. Read cost per accepted AC beside first-pass yield,
-  and cost per point beside it.
+  `unpriced` counts the sessions among theirs that have no price, the
+  sessions the cost beside it is summed over, so a cost with any unpriced
+  session under it is known to be part of the whole. `parts` gives the same
+  three for build, check, rework and work outside any cycle. A part with no
+  session among those CRs is none, not unknown: `tokensPerAc` 0, `costsPerAc`
+  `[]` and `unpriced` 0. A part whose sessions reported no tokens still has
+  `tokensPerAc` `null`. Check is VERIFY's, and no record says what a gate
+  cost. `costsPerPoint` divides the costs by their points, and is `[]` when
+  any of those CRs declares no points; `pointsLeftOut` names those CRs. With
+  no AC accepted, `tokensPerAc` is unknown and `costsPerAc` is `[]`, in every
+  part too. Read cost per accepted AC beside first-pass yield, and cost per
+  point beside it.
 - **Events per CR** (`eventsPerCr`): `byType` counts the orchestrator's events
   on the scope's CRs (`orchestrator-event`) by the type they were reported
   with, and `perCr` divides each count by the scope's CRs. What a type means
@@ -1281,10 +1289,15 @@ the same by the session's cycle: `build`, `check` (a VERIFY cycle), `rework`
 (a fix cycle), and `outside` (a session on the CR outside any cycle).
 `tokens` is every token count the sessions reported, the start-of-session
 context included, and `null` when none was. With `--by`, `groups` gives one
-row per value of the field: sessions, tokens, costs and `unpriced`, with
-`tokensPerAc` and `costsPerAc` beside them, divided by the scope's accepted
-ACs. A session that never reported the field is grouped under `key: null`,
-which is a different group from one that reported the word `unknown`.
+row per value of the field. Its sessions, tokens, costs and `unpriced` are
+those of all the scope's work, an unmerged CR's included. Its `tokensPerAc`
+and `costsPerAc` count, as spend per accepted AC does, only the sessions of
+the merged CRs that index rests on, divided by its accepted ACs, and
+`perAcUnpriced` counts the unpriced sessions among them. So the groups'
+figures per AC, and their `perAcUnpriced`, add up to spend per accepted AC's
+own; a group made only of unmerged work reads none per AC. A session that
+never reported the field is grouped under `key: null`, which is a different
+group from one that reported the word `unknown`.
 
 **How a cost says what it is.** Every cost reads `{source, notional, usd}`:
 
@@ -1297,8 +1310,8 @@ which is a different group from one that reported the word `unknown`.
 
 The kinds are never added together, so a sum is a list of up to four costs.
 
-**The size bound.** The per-CR lists are `crs`, `merged`, each `leftOut` and
-the rows of `pointsAgainstAcs`. Each keeps the board's first
+**The size bound.** The per-CR lists are `crs`, `merged`, each `leftOut`,
+`pointsLeftOut` and the rows of `pointsAgainstAcs`. Each keeps the board's first
 `roadmap_list_rows` entries unless `--full` is given. `totalCount` always
 gives the number of CRs in the scope. The figures, `restsOn`, `of` and the
 spend are never cut.

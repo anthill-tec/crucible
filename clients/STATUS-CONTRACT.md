@@ -381,16 +381,16 @@ axi:
     acsDelivered:       { met, approved, restsOn, of, leftOut[] }
     firstPassYield:     { firstPass, restsOn, of, leftOut[] }
     repairRate:         { repaired, restsOn, of }
-    spendPerAcceptedAc: { acceptedAcs, tokensPerAc, costsPerAc[],
-                          parts: { build, check, rework, outside: { tokensPerAc, costsPerAc[] } },
-                          costsPerPoint[], restsOn, of, leftOut[] }
+    spendPerAcceptedAc: { acceptedAcs, tokensPerAc, costsPerAc[], unpriced,
+                          parts: { build, check, rework, outside: { tokensPerAc, costsPerAc[], unpriced } },
+                          costsPerPoint[], pointsLeftOut[], restsOn, of, leftOut[] }
     eventsPerCr:        { byType: { <type>: <n> }, perCr: { <type>: <n> }, restsOn, of }
     pointsAgainstAcs:   { rows[]{cr,points,acs}, restsOn, of }
     workByGoal:         { byGoal: { <goal>: <n> }, noGoal, restsOn, of }
   spend: { sessions, tokens, costs[], unpriced,
            parts: { build, check, rework, outside: { sessions, tokens, costs[], unpriced } } }
   by: role | harness | provider | model            # with --by
-  groups[]: { key, sessions, tokens, costs[], unpriced, tokensPerAc, costsPerAc[] }   # with --by
+  groups[]: { key, sessions, tokens, costs[], unpriced, tokensPerAc, costsPerAc[], perAcUnpriced }   # with --by
   totalCount: <int>
   help[]
   context: { projectKey, agentId?, cycleId? }
@@ -403,7 +403,7 @@ axi:
 | `crs`, `merged` | The scope's CRs, in the queue's order, a voided or superseded CR left out; and those of them that merged. |
 | `indices` | The seven indices. Each gives `restsOn`, how many of the scope's CRs it rests on, of `of`, how many it could; `leftOut` lists the CRs left out for want of an input. |
 | `spend` | The scope's sessions, tokens, costs and unpriced sessions, whole and by part: `build`, `check` (VERIFY), `rework` (fix) and `outside` any cycle. |
-| `groups` | The spend by the `--by` field, one row per value; `key: null` is a session that never reported it, apart from the word `unknown`. |
+| `groups` | The spend by the `--by` field, one row per value; `key: null` is a session that never reported it, apart from the word `unknown`. Its `sessions`, `tokens`, `costs` and `unpriced` are all the scope's work; its `tokensPerAc`, `costsPerAc` and `perAcUnpriced` count only the sessions of the merged CRs `spendPerAcceptedAc` rests on, so across the groups they add up to that index's own. |
 | `totalCount` | How many CRs the scope holds, whatever the per-CR lists show. |
 
 - **A cost** is `{source, notional, usd}`: `source` is `board` (the board's own price)
@@ -413,10 +413,18 @@ axi:
   billed. A list of costs holds one per kind, never added together.
 - **An unknown figure is `null`, never 0:** `met`, `approved`, `firstPass`,
   `acceptedAcs`, `tokensPerAc`, `tokens`, a row's `points` and `acs`, and a cost's
-  `notional`. A 0 the board gives reads 0. A cost per AC or per point that is
+  `notional`. Over a scope that holds no CR, `repaired`, `byType` and `noGoal` are
+  `null` too. A 0 the board gives reads 0. A cost per AC or per point that is
   unknown is `[]`.
-- **The per-CR lists**, `crs`, `merged`, each `leftOut` and the rows of
-  `pointsAgainstAcs`, keep the board's first `roadmap_list_rows` entries unless
+- **Unpriced sessions under a cost per AC:** `unpriced` on `spendPerAcceptedAc` and
+  on each of its parts, and `perAcUnpriced` on each group, count the sessions with
+  no price among those the cost beside it is summed over.
+- **A part with no session** under `spendPerAcceptedAc`, ACs having been accepted,
+  is none, not unknown: `tokensPerAc` 0, `costsPerAc` `[]`, `unpriced` 0.
+- **`pointsLeftOut`** names the CRs `spendPerAcceptedAc` rests on that declare no
+  points; `costsPerPoint` is `[]` while it names any.
+- **The per-CR lists**, `crs`, `merged`, each `leftOut`, `pointsLeftOut` and the
+  rows of `pointsAgainstAcs`, keep the board's first `roadmap_list_rows` entries unless
   `--full`. The figures, `restsOn`, `of` and the spend are never cut.
 - No scope, `--wave` without `--release`, `--cr` beside `--release` or `--wave`, a
   `--by` not one of the four, or an empty value sends nothing: `ok:false`, an `error`
