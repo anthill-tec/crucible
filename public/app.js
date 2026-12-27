@@ -151,6 +151,15 @@
     // the history read answered it, or null while unread. Replaced only when
     // its JSON changed, so a frame changing nothing redraws nothing.
     const historyReleases = van.state(null);
+    // The analytics pane's Indices tab: the scope chosen (null: the release in
+    // focus), the grouping of its spend table, the chip whose choices are
+    // open, and the last activity read as `{key, read}` or `{key, error}`,
+    // keyed by the project, scope and grouping it was asked for. Kept while
+    // the page is open, never in the address.
+    const indicesScope = van.state(null);
+    const indicesBy = van.state("role");
+    const indicesPicker = van.state(null);
+    const indicesHeld = van.state(null);
     const setIfChanged = (holder, value) => {
       if (JSON.stringify(holder.val) !== JSON.stringify(value)) holder.val = value;
     };
@@ -216,6 +225,8 @@
       roadmapTabFollows(next);
       runsTabFollows(next);
       if (sameSurface) followReleaseRuns();
+      // The Indices tab reads when it is shown; a scope change reads it anyway.
+      if (sameSurface && next.indices === true) void refetchIndices();
     }
 
     // CR-CRU-079 §S1 — the route is the source of truth for the Roadmap tab
@@ -331,6 +342,10 @@
       releaseAnalytics.val = null;
       releaseRuns.val = null;
       historyReleases.val = null;
+      // The Indices tab's scope and read are the project's; its grouping is the page's.
+      indicesScope.val = null;
+      indicesPicker.val = null;
+      indicesHeld.val = null;
       // CR-CRU-028 §S2 — bucket keys (YYYY-MM-DD / week-N / month-YYYY-MM) are
       // deterministic and collide across projects, so a leftover open drill
       // path would render a row pre-unfolded on the newly-navigated project.
@@ -362,7 +377,7 @@
       openDetailKey = undefined;
       openDetailBody = null;
       const base =
-        location.pathname.replace(/\/run\/[^/]+\/?$/, "").replace(/\/analytics\/?$/, "") || "/";
+        location.pathname.replace(/\/run\/[^/]+\/?$/, "").replace(/\/analytics(\/indices)?\/?$/, "") || "/";
       // A run opened from the release-filtered Runs list returns to it.
       history.pushState(null, "", base + location.search);
       state.route = L.routeParse(base);
@@ -389,6 +404,7 @@
       roadmapTabFollows(next);
       runsTabFollows(next);
       if (sameSurface) followReleaseRuns();
+      if (sameSurface && next.indices === true && prev.indices !== true) void refetchIndices();
     });
 
     // CR-CRU-012 §S2 — close the Projects manager slide-over back to home
@@ -486,6 +502,8 @@
         }
         // The agents read again may show other agents: their sessions follow.
         if ((slices.has("sessions") || slices.has("agents")) && !scopeMoved()) await refetchSessions();
+        // A run, a merge or a session's report may change what the Indices tab shows.
+        if ((slices.has("events") || slices.has("sessions")) && !scopeMoved()) await refetchIndices();
       } finally {
         refreshInFlight = false;
       }
@@ -1109,6 +1127,62 @@
       setIfChanged(releaseAnalytics, { projectKey, release, burndown, forecast, verifiedRuns, gate });
     }
 
+    // The Indices tab's scope: the one chosen, else the release in focus;
+    // null when there is neither.
+    function indicesScopeShown() {
+      const chosen = indicesScope.val;
+      if (chosen !== null) return chosen;
+      const release = focusedReleaseLabel();
+      return release === undefined ? null : { kind: "release", release };
+    }
+
+    // The activity read's query for a scope and a grouping (`by` is always
+    // sent: without it the board answers no groups).
+    function indicesQuery(scope, by) {
+      const q = new URLSearchParams();
+      if (scope.kind === "cr") q.set("cr", scope.cr);
+      else {
+        q.set("release", scope.release);
+        if (scope.kind === "wave") q.set("wave", scope.wave);
+      }
+      q.set("by", by);
+      return q.toString();
+    }
+
+    // What the Indices tab shows now, as the key its read is held under; null
+    // while the tab is not shown or has no scope.
+    function indicesKey() {
+      if (state.route.page !== "workspace" || state.route.indices !== true) return null;
+      const scope = indicesScopeShown();
+      return scope === null ? null : `${state.route.projectKey}?${indicesQuery(scope, indicesBy.val)}`;
+    }
+
+    const isActivityBody = (body) =>
+      body !== null && typeof body === "object" &&
+      body.indices !== null && typeof body.indices === "object" &&
+      body.spend !== null && typeof body.spend === "object";
+
+    // The Indices tab's one read: its scope's indices and its spend by the
+    // chosen grouping. Only while the tab is shown; an answer that lands after
+    // the scope or grouping moved on is dropped, and a failed read says so.
+    let indicesAsked = null;
+    async function refetchIndices() {
+      const key = indicesKey();
+      if (key === null) return;
+      const projectKey = state.route.projectKey;
+      const query = indicesQuery(indicesScopeShown(), indicesBy.val);
+      indicesAsked = key;
+      let next;
+      try {
+        const body = await getJson(`/api/v2/projects/${encodeURIComponent(projectKey)}/analytics/activity?${query}`);
+        next = isActivityBody(body) ? { key, read: body } : { key, error: "the board's answer held no indices" };
+      } catch (err) {
+        next = { key, error: err instanceof Error ? err.message : String(err) };
+      }
+      if (indicesAsked !== key || indicesKey() !== key) return;
+      setIfChanged(indicesHeld, next);
+    }
+
     // SSE client with watchdog (§S5): data frames (hello/changes) prove
     // liveness via onopen/onmessage; the server's comment keep-alives never
     // reach EventSource handlers, so during quiet periods liveness rests on
@@ -1524,6 +1598,24 @@
     const UNKNOWN = "unknown";
     const fmtUsd = (usd) => `$${usd.toFixed(2)}`;
 
+    // How a cost is billed, by one rule on the agent's card, its cycle and the
+    // indices: "true" for a plan's notional cost, "false" for billed work (and
+    // every figure a harness reported), and "unknown" when nobody said how the
+    // work is billed. The words a cost's dollars carry follow the same rule.
+    const costBilling = (cost) =>
+      cost.source === "harness" || cost.notional === false ? "false" : cost.notional === true ? "true" : "unknown";
+    const costBillingWords = (cost) => {
+      const billing = costBilling(cost);
+      if (billing === "true") return span({ class: "app-session-faint" }, " notional");
+      if (billing === "unknown") return span({ class: "app-session-faint" }, " billing unknown");
+      return "";
+    };
+    const costWords = (cost) => [
+      costBillingWords(cost),
+      cost.source === "harness" ? span({ class: "app-session-faint" }, " harness's") : "",
+    ];
+    const costTitle = (cost) => (cost.source === "board" ? "the board's cost" : "the cost the harness reported");
+
     function fmtTokens(n) {
       if (n < 1000) return String(Math.round(n));
       if (n < 10_000) return `${(n / 1000).toFixed(1)}k`;
@@ -1567,11 +1659,11 @@
           "data-testid": "session-spend",
           class: "app-session-cost",
           "data-cost-source": cost.source,
-          title: cost.source === "board" ? "the board's cost" : "the cost the harness reported",
+          "data-notional": costBilling(cost),
+          title: costTitle(cost),
         },
         span({ class: "app-figure" }, fmtUsd(cost.usd)),
-        cost.notional ? span({ class: "app-session-faint" }, " notional") : "",
-        cost.source === "harness" ? span({ class: "app-session-faint" }, " harness's") : "",
+        costWords(cost),
       );
     }
 
@@ -1688,7 +1780,7 @@
           tokens !== null ? `${fmtTokens(tokens.total)} tok` : `${UNKNOWN} tok`,
           sep(),
           cost !== null ? fmtUsd(cost.usd) : UNKNOWN,
-          cost?.notional === true ? span({ class: "app-session-faint" }, " notional") : "",
+          cost !== null ? costBillingWords(cost) : "",
           Number.isFinite(capUsd) ? ` of ${fmtUsd(capUsd)}` : "",
           cost?.over === true ? span({ class: "app-session-over" }, " over cap") : "",
           cost?.source === "board" && Number.isFinite(s.spend?.costUsd)
@@ -7160,6 +7252,7 @@
           { class: "app-drillin-head app-top" },
           button({ class: "app-chip", onclick: () => closeDetail() }, "← roadmap"),
           span({ class: "app-rail-title" }, () => {
+            if (state.route.indices === true) return "indices · counted from the records";
             const held = releaseAnalytics.val;
             return held === null
               ? "burndown · story points remaining"
@@ -7167,10 +7260,377 @@
           }),
           () => (isPhoneBand() ? VerifiedRunsChip() : null) ?? span({ "aria-hidden": "true" }),
         ),
+        () => AnalyticsTabs(),
         div(
           { class: greyed("app-center") },
-          div({ "data-testid": "pane-scroll", class: "app-pane-content" }, () => AnalyticsBody()),
+          div({ "data-testid": "pane-scroll", class: "app-pane-content" }, () =>
+            state.route.indices === true ? IndicesTab() : AnalyticsBody(),
+          ),
         ),
+      );
+
+    // F33 — the pane's two tabs: Burndown at /p/<key>/roadmap/analytics, and
+    // Indices at …/analytics/indices, so either can be reloaded or shared.
+    const ANALYTICS_TABS = [
+      { name: "burndown", label: "Burndown", suffix: "/roadmap/analytics" },
+      { name: "indices", label: "Indices", suffix: "/roadmap/analytics/indices" },
+    ];
+    const AnalyticsTabs = () =>
+      div(
+        { "data-testid": "analytics-tabs", role: "tablist", class: "app-analytics-tabs" },
+        ANALYTICS_TABS.map((tab) => {
+          const on = (tab.name === "indices") === (state.route.indices === true);
+          return button(
+            {
+              "data-testid": "analytics-tab",
+              "data-tab": tab.name,
+              role: "tab",
+              "aria-selected": String(on),
+              class: on ? "app-chip on" : "app-chip",
+              onclick: () => {
+                if (!on) navigate(workspacePath(tab.suffix));
+              },
+            },
+            tab.label,
+          );
+        }),
+      );
+
+    // ── F33 — the Indices tab: plain figures from the records, no targets ──
+    // Each index says how many of the scope's CRs it rests on; a figure the
+    // read left out reads unknown, never 0; the kinds of cost stay apart, said
+    // by the same rule as the agent's card and its cycle; entries are in the
+    // board's order or by name, never best first; reported names are text.
+
+    const fmtCount = (n) => String(Math.round(n * 100) / 100);
+    const isFigure = (n) => typeof n === "number" && Number.isFinite(n);
+    const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+    const IndexFigure = (name, value, fmt = fmtCount) =>
+      span(
+        { "data-testid": "indices-figure", "data-figure": name, class: "app-figure" },
+        isFigure(value) ? fmt(value) : UNKNOWN,
+      );
+
+    const IndexCosts = (name, costs) => {
+      const known = (Array.isArray(costs) ? costs : []).filter((c) => c !== null && typeof c === "object" && isFigure(c.usd));
+      return span(
+        { "data-testid": "indices-figure", "data-figure": name, class: "app-indices-costs" },
+        known.length === 0
+          ? UNKNOWN
+          : known.flatMap((c, i) => [
+              i > 0 ? " · " : "",
+              span(
+                {
+                  "data-testid": "indices-cost",
+                  "data-cost-source": c.source,
+                  "data-notional": costBilling(c),
+                  title: costTitle(c),
+                },
+                span({ class: "app-figure" }, fmtUsd(c.usd)),
+                costWords(c),
+              ),
+            ]),
+      );
+    };
+
+    const IndexRestsOn = (idx) =>
+      div(
+        { "data-testid": "indices-rests-on", class: "app-card-meta" },
+        isFigure(idx?.restsOn) && isFigure(idx?.of) ? `rests on ${idx.restsOn} of ${idx.of} CRs` : `rests on ${UNKNOWN} CRs`,
+      );
+
+    const IndexRow = (key, attrs, ...figures) =>
+      div(
+        { "data-testid": "indices-row", class: "app-indices-row", ...attrs },
+        span({ "data-testid": "indices-row-key", class: "app-indices-key" }, key),
+        span({ class: "app-indices-row-figures" }, ...figures),
+      );
+
+    const IndexCard = (name, title, idx, ...body) =>
+      div(
+        { "data-testid": "indices-index", "data-index": name, class: "app-card app-indices-card" },
+        div({ class: "app-card-name" }, title),
+        ...body,
+        IndexRestsOn(idx),
+      );
+
+    const meta = (...parts) => div({ class: "app-card-meta" }, ...parts);
+
+    const SPEND_PARTS = [
+      { part: "build", label: "build" },
+      { part: "check", label: "check (VERIFY)" },
+      { part: "rework", label: "rework (FIX)" },
+      { part: "outside", label: "outside any cycle" },
+    ];
+
+    const IndicesCards = (read) => {
+      const ix = read.indices;
+      const acs = ix.acsDelivered ?? {};
+      const fpy = ix.firstPassYield ?? {};
+      const repair = ix.repairRate ?? {};
+      const spend = ix.spendPerAcceptedAc ?? {};
+      const events = ix.eventsPerCr ?? {};
+      const sizing = ix.pointsAgainstAcs ?? {};
+      const goals = ix.workByGoal ?? {};
+      const types = Object.keys(events.byType ?? {}).sort(byName);
+      const goalNames = Object.keys(goals.byGoal ?? {}).sort(byName);
+      return div(
+        { class: "app-indices-cards" },
+        IndexCard(
+          "acsDelivered",
+          "ACs delivered",
+          acs,
+          meta(IndexFigure("met", acs.met), " ACs met, of ", IndexFigure("approved", acs.approved), " approved, by the merged CRs"),
+        ),
+        IndexCard(
+          "firstPassYield",
+          "First-pass yield",
+          fpy,
+          meta(IndexFigure("firstPass", fpy.firstPass), " merged CRs needed no fix cycle and no late spec edit"),
+        ),
+        IndexCard(
+          "repairRate",
+          "Repair rate",
+          repair,
+          meta(IndexFigure("repaired", repair.repaired), " CRs that a later CR says it corrects"),
+        ),
+        IndexCard(
+          "spendPerAcceptedAc",
+          "Spend per accepted AC",
+          spend,
+          meta(
+            IndexFigure("tokensPerAc", spend.tokensPerAc, fmtTokens),
+            " tokens and ",
+            IndexCosts("costsPerAc", spend.costsPerAc),
+            " per AC, over ",
+            IndexFigure("acceptedAcs", spend.acceptedAcs),
+            " accepted ACs",
+          ),
+          meta(IndexCosts("costsPerPoint", spend.costsPerPoint), " per point"),
+          SPEND_PARTS.map(({ part, label }) => {
+            const p = spend.parts?.[part] ?? {};
+            return div(
+              { "data-testid": "indices-part", "data-part": part, class: "app-card-meta app-indices-part" },
+              span({ class: "app-indices-key" }, label),
+              " ",
+              IndexFigure("tokensPerAc", p.tokensPerAc, fmtTokens),
+              " tokens and ",
+              IndexCosts("costsPerAc", p.costsPerAc),
+              " per AC",
+            );
+          }),
+        ),
+        IndexCard(
+          "eventsPerCr",
+          "Events per CR",
+          events,
+          meta("The orchestrator's events, by the type they were reported with"),
+          types.length === 0
+            ? meta("no event reported")
+            : types.map((t) =>
+                IndexRow(
+                  t,
+                  {},
+                  IndexFigure("count", events.byType[t]),
+                  " events · ",
+                  IndexFigure("perCr", events.perCr?.[t]),
+                  " per CR",
+                ),
+              ),
+        ),
+        IndexCard(
+          "pointsAgainstAcs",
+          "Points against ACs",
+          sizing,
+          (Array.isArray(sizing.rows) ? sizing.rows : []).map((r) =>
+            IndexRow(r.cr, {}, IndexFigure("points", r.points), " points · ", IndexFigure("acs", r.acs), " ACs"),
+          ),
+        ),
+        IndexCard(
+          "workByGoal",
+          "Work by goal",
+          goals,
+          goalNames.map((g) => IndexRow(g, {}, IndexFigure("count", goals.byGoal[g]), " CRs")),
+          IndexRow("no goal declared", { "data-no-goal": "true" }, IndexFigure("count", goals.noGoal), " CRs"),
+        ),
+      );
+    };
+
+    const GROUPINGS = ["role", "harness", "provider", "model"];
+
+    const chooseIndicesGrouping = (by) => {
+      if (indicesBy.val === by) return;
+      indicesBy.val = by;
+      void refetchIndices();
+    };
+
+    const IndicesGroups = (read) => {
+      const rows = Array.isArray(read.groups) ? read.groups : [];
+      const head = (text) => span({ class: "app-indices-head" }, text);
+      return div(
+        { "data-testid": "indices-groups", class: "app-indices-groups" },
+        div(
+          { class: "app-indices-group app-indices-group-head" },
+          head(indicesBy.val),
+          head("sessions"),
+          head("tokens"),
+          head("tokens per AC"),
+          head("cost per AC"),
+        ),
+        rows.length === 0
+          ? meta("no session in this scope")
+          : rows.map((g) =>
+              div(
+                { "data-testid": "indices-row", class: "app-indices-group" },
+                span({ "data-testid": "indices-row-key", class: "app-indices-key" }, g.key ?? UNKNOWN),
+                IndexFigure("sessions", g.sessions),
+                IndexFigure("tokens", g.tokens, fmtTokens),
+                IndexFigure("tokensPerAc", g.tokensPerAc, fmtTokens),
+                IndexCosts("costsPerAc", g.costsPerAc),
+              ),
+            ),
+      );
+    };
+
+    const IndicesSpend = (held) =>
+      div(
+        { class: "app-indices-spend" },
+        div(
+          { class: "app-indices-chips" },
+          span({ class: "app-card-meta" }, "spend by"),
+          GROUPINGS.map((g) =>
+            button(
+              {
+                "data-testid": "indices-grouping-chip",
+                "data-grouping": g,
+                "aria-pressed": String(indicesBy.val === g),
+                class: indicesBy.val === g ? "app-chip on" : "app-chip",
+                onclick: () => chooseIndicesGrouping(g),
+              },
+              g,
+            ),
+          ),
+        ),
+        held !== null && held.read !== undefined ? IndicesGroups(held.read) : "",
+      );
+
+    // The release a scope sits in: its own, its CR's, else the release in focus.
+    const indicesScopeRelease = (scope) => {
+      if (scope === null) return focusedReleaseLabel();
+      if (scope.kind !== "cr") return scope.release;
+      return Array.from(state.queue).find((r) => r.cr === scope.cr)?.release ?? focusedReleaseLabel();
+    };
+
+    // What each chip can choose: what the board holds.
+    const indicesChoices = (kind, scope) => {
+      const queue = Array.from(state.queue);
+      if (kind === "cr") {
+        return [...new Set(queue.map((r) => r.cr))].map((cr) => ({ kind, cr, value: cr, label: cr }));
+      }
+      if (kind === "release") {
+        const gates = L.releaseStripGates(Array.from(state.releases), Array.from(state.releaseProposals));
+        const held = [...gates.map((g) => g.version), ...queue.map((r) => r.release)];
+        return [...new Set(held.filter((v) => typeof v === "string" && v !== ""))].map((release) => ({
+          kind,
+          release,
+          value: release,
+          label: release,
+        }));
+      }
+      const release = indicesScopeRelease(scope);
+      const waves = queue.filter((r) => r.release === release && typeof r.wave === "string" && r.wave !== "");
+      return [...new Set(waves.map((r) => r.wave))].map((wave) => ({ kind, release, wave, value: wave, label: `wave ${wave}` }));
+    };
+
+    const chooseIndicesScope = (choice) => {
+      indicesPicker.val = null;
+      const scope =
+        choice.kind === "cr"
+          ? { kind: "cr", cr: choice.cr }
+          : choice.kind === "wave"
+            ? { kind: "wave", release: choice.release, wave: choice.wave }
+            : { kind: "release", release: choice.release };
+      const shown = indicesScopeShown();
+      if (shown !== null && indicesQuery(shown, "") === indicesQuery(scope, "")) return;
+      indicesScope.val = scope;
+      void refetchIndices();
+    };
+
+    const SCOPE_KINDS = [
+      { kind: "cr", label: "CR", value: (s) => s.cr },
+      { kind: "wave", label: "wave", value: (s) => s.wave },
+      { kind: "release", label: "release", value: (s) => s.release },
+    ];
+
+    const IndicesScopeChips = () => {
+      const scope = indicesScopeShown();
+      const open = indicesPicker.val;
+      return div(
+        { class: "app-indices-scope" },
+        div(
+          { class: "app-indices-chips" },
+          span({ class: "app-card-meta" }, "scope"),
+          SCOPE_KINDS.map(({ kind, label, value }) => {
+            const on = scope !== null && scope.kind === kind;
+            return button(
+              {
+                "data-testid": "indices-scope-chip",
+                "data-scope-kind": kind,
+                "aria-pressed": String(on),
+                "aria-expanded": String(open === kind),
+                class: on ? "app-chip on" : "app-chip",
+                onclick: () => {
+                  indicesPicker.val = indicesPicker.val === kind ? null : kind;
+                },
+              },
+              on ? `${label} ${value(scope)}` : label,
+            );
+          }),
+        ),
+        open === null
+          ? ""
+          : div(
+              { class: "app-indices-chips app-indices-options" },
+              indicesChoices(open, scope).map((choice) =>
+                button(
+                  {
+                    "data-testid": "indices-scope-option",
+                    "data-scope-kind": choice.kind,
+                    "data-value": choice.value,
+                    ...(choice.kind === "wave" ? { "data-release": choice.release } : {}),
+                    class: "app-chip",
+                    onclick: () => chooseIndicesScope(choice),
+                  },
+                  choice.label,
+                ),
+              ),
+            ),
+      );
+    };
+
+    const IndicesBody = () => {
+      const key = indicesKey();
+      const held = indicesHeld.val;
+      const shown = held !== null && held.key === key ? held : null;
+      let status = null;
+      if (key === null) status = div({ class: "app-empty" }, "No release in focus: choose a CR, a wave or a release.");
+      else if (shown === null) status = div({ class: "app-empty" }, "reading the indices…");
+      else if (shown.error !== undefined) {
+        status = div({ "data-testid": "indices-error", class: "app-empty" }, `The indices couldn't be read: ${shown.error}`);
+      }
+      return div(
+        { class: "app-indices-body" },
+        status ?? IndicesCards(shown.read),
+        IndicesSpend(shown),
+      );
+    };
+
+    const IndicesTab = () =>
+      div(
+        { "data-testid": "indices-pane", class: "app-indices" },
+        () => IndicesScopeChips(),
+        () => IndicesBody(),
       );
 
 
@@ -7921,12 +8381,11 @@
             {
               "data-testid": "cycle-spend-cost",
               "data-cost-source": cost.source,
-              "data-notional": String(cost.notional),
-              title: cost.source === "board" ? "the board's cost" : "the cost the harness reported",
+              "data-notional": costBilling(cost),
+              title: costTitle(cost),
             },
             fmtUsd(cost.usd),
-            cost.notional ? span({ class: "app-session-faint" }, " notional") : "",
-            cost.source === "harness" ? span({ class: "app-session-faint" }, " harness's") : "",
+            costWords(cost),
           ),
         );
       }

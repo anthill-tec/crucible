@@ -2767,6 +2767,89 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-analytics-health.at-risk { color: var(--heat); }
 .app-analytics-health.behind { color: var(--fail); }
 
+/* F33 — the analytics pane's two tabs, and the Indices tab. Plain figures in
+   the theme's own ink, no colour by value; every reported name wraps inside
+   its box, so a narrow page never scrolls sideways. */
+.app-analytics-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.app-indices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.app-indices-body,
+.app-indices-spend,
+.app-indices-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.app-indices-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.app-indices-chips .app-chip {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  text-align: left;
+}
+.app-indices-options {
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+.app-indices-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 8px;
+}
+.app-indices-card {
+  cursor: default;
+  margin-bottom: 0;
+  min-width: 0;
+}
+.app-indices-card .app-card-meta { overflow-wrap: anywhere; }
+.app-indices-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 8px;
+  font: 10.5px var(--mono);
+  color: var(--ink-dim);
+}
+.app-indices-key {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.app-indices-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font: 10.5px var(--mono);
+  color: var(--ink-dim);
+}
+.app-indices-group {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(4, minmax(0, 1fr));
+  gap: 0 8px;
+}
+.app-indices-group > * { min-width: 0; overflow-wrap: anywhere; }
+.app-indices-head { color: var(--ink-faint); }
+
 /* DN decision 4 — the band is a touch target: ≥44px on touch media. */
 @media (pointer: coarse) {
   .app-roadmap-progress { min-height: 44px; }
