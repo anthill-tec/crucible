@@ -70,13 +70,17 @@ export interface ScopeSpend extends SpendSum {
 
 /**
  * A spend per accepted AC: its tokens (absent when unknown), its costs (`[]`
- * when unknown), and how many of the sessions it is summed over are unpriced.
+ * when unknown), and how many of the sessions it is summed over are unpriced
+ * (`activityRead` always writes it; a fixture of the read may leave it out).
  */
 interface PerAc {
   tokensPerAc?: number;
   costsPerAc: Cost[];
-  unpriced: number;
+  unpriced?: number;
 }
+
+/** A spend per accepted AC as `activityRead` writes it: its unpriced sessions counted. */
+type PerAcFigures = PerAc & { unpriced: number };
 
 /**
  * One group of a scope's spend: its sessions, tokens, costs and unpriced
@@ -88,7 +92,8 @@ export interface SpendGroup extends SpendSum {
   key: string | null;
   tokensPerAc?: number;
   costsPerAc: Cost[];
-  perAcUnpriced: number;
+  /** `activityRead` always writes it; a fixture of the read may leave it out. */
+  perAcUnpriced?: number;
 }
 
 /** The read the activity route answers, `ok` aside. */
@@ -104,7 +109,8 @@ export interface ActivityRead {
       acceptedAcs?: number;
       parts: Record<SpendPart, PerAc>;
       costsPerPoint: Cost[];
-      pointsLeftOut: string[];
+      /** The CRs it rests on that declare no points; `activityRead` always writes it, a fixture may leave it out. */
+      pointsLeftOut?: string[];
       restsOn: number;
       of: number;
       leftOut: string[];
@@ -177,7 +183,7 @@ function addSum(into: SpendSum, from: SpendSum): void {
  * A spend per accepted AC: unknown (`tokensPerAc` absent, `costsPerAc` `[]`)
  * with no AC accepted; none (`tokensPerAc` 0, no cost) over no session.
  */
-function perAcOf(sum: SpendSum, acceptedAcs: number | undefined): PerAc {
+function perAcOf(sum: SpendSum, acceptedAcs: number | undefined): PerAcFigures {
   const known = acceptedAcs !== undefined && acceptedAcs > 0;
   if (known && sum.sessions === 0) return { tokensPerAc: 0, costsPerAc: [], unpriced: 0 };
   return {
