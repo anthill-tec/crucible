@@ -954,6 +954,9 @@ describe("CR-CRU-108 §S3/AC6 — the published rule and the browser predicate c
       "title",
       "deps",
       "status",
+      "acs",
+      "goal",
+      "repairs",
     ]);
   });
 
@@ -1023,7 +1026,7 @@ describe("CR-CRU-108 §S3/AC6 — the published rule and the browser predicate c
 });
 
 describe("roadmapTableColumns — the project's tracks decide the `track` column with the rows, in one call", () => {
-  const BASE = ["cr", "title", "deps", "status"];
+  const BASE = ["cr", "title", "deps", "status", "acs", "goal", "repairs"];
   const row = (cr: string, wave: string, track?: string): Record<string, unknown> => ({
     cr,
     title: cr,

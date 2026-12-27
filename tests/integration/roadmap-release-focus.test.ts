@@ -803,7 +803,7 @@ describe("CR-CRU-078 §S5/AC11 — a row carries the CR id AND its brief title",
 describe("CR-CRU-078 §S5/AC12 — `wave` appears only across waves, `track` only across tracks", () => {
   test("a release spanning two waves and two tracks shows both columns", async () => {
     await mountApp();
-    expect(headColumns()).toEqual(["cr", "title", "deps", "status", "wave", "track"]);
+    expect(headColumns()).toEqual(["cr", "title", "deps", "status", "acs", "goal", "repairs", "wave", "track"]);
     expect(cellText("CR-E", "wave")).toBe("5");
     expect(cellText("CR-F", "track")).toBe("track-2");
   });
@@ -832,19 +832,34 @@ describe("CR-CRU-078 §S5/AC12 — `wave` appears only across waves, `track` onl
       "title",
       "deps",
       "status",
+      "acs",
+      "goal",
+      "repairs",
     ]);
     const twoWaves = QUEUE.filter((e) => e.release === "0.1.0");
-    expect(Logic.roadmapTableColumns(twoWaves)).toEqual(["cr", "title", "deps", "status", "wave"]);
+    expect(Logic.roadmapTableColumns(twoWaves)).toEqual([
+      "cr",
+      "title",
+      "deps",
+      "status",
+      "acs",
+      "goal",
+      "repairs",
+      "wave",
+    ]);
     const twoOfBoth = QUEUE.filter((e) => e.release === "0.2.0");
     expect(Logic.roadmapTableColumns(twoOfBoth)).toEqual([
       "cr",
       "title",
       "deps",
       "status",
+      "acs",
+      "goal",
+      "repairs",
       "wave",
       "track",
     ]);
-    expect(Logic.roadmapTableColumns([])).toEqual(["cr", "title", "deps", "status"]);
+    expect(Logic.roadmapTableColumns([])).toEqual(["cr", "title", "deps", "status", "acs", "goal", "repairs"]);
   });
 });
 
