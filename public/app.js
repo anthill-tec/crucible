@@ -7483,9 +7483,11 @@
         ? span({ "data-testid": "indices-unpriced", class: "app-indices-unpriced" }, ` · ${fmtCount(n)} ${noun(n, "session")} unpriced`)
         : "";
 
-    // A part with no session under the cost per AC: none, not unknown.
-    const isNonePart = (p) =>
-      p.tokensPerAc === 0 && Array.isArray(p.costsPerAc) && p.costsPerAc.length === 0 && p.unpriced === 0;
+    // No session under the cost per AC, a part's or a group's: none, not unknown.
+    // `unpriced` counts the unpriced sessions under the cost per AC.
+    const isNonePerAc = (tokensPerAc, costsPerAc, unpriced) =>
+      tokensPerAc === 0 && Array.isArray(costsPerAc) && costsPerAc.length === 0 && unpriced === 0;
+    const NonePerAc = () => span({ class: "app-indices-none" }, "none");
 
     const SPEND_PARTS = [
       { part: "build", label: "build" },
@@ -7553,7 +7555,7 @@
           meta(IndexCosts("costsPerPoint", spend.costsPerPoint), " per point"),
           SPEND_PARTS.map(({ part, label }) => {
             const p = spend.parts?.[part] ?? {};
-            const none = isNonePart(p);
+            const none = isNonePerAc(p.tokensPerAc, p.costsPerAc, p.unpriced);
             return div(
               {
                 "data-testid": "indices-part",
@@ -7564,7 +7566,7 @@
               span({ class: "app-indices-key" }, label),
               " ",
               none
-                ? span({ class: "app-indices-none" }, "none")
+                ? NonePerAc()
                 : [
                     IndexFigure("tokensPerAc", p.tokensPerAc, fmtTokens),
                     " tokens and ",
@@ -7648,16 +7650,21 @@
         ),
         rows.length === 0
           ? meta("no session in this scope")
-          : rows.map((g) =>
-              div(
-                { "data-testid": "indices-row", class: "app-indices-group" },
+          : rows.map((g) => {
+              const none = isNonePerAc(g.tokensPerAc, g.costsPerAc, g.perAcUnpriced);
+              return div(
+                {
+                  "data-testid": "indices-row",
+                  ...(none ? { "data-group-state": "none" } : {}),
+                  class: "app-indices-group",
+                },
                 span({ "data-testid": "indices-row-key", class: "app-indices-key" }, g.key ?? UNKNOWN),
                 IndexFigure("sessions", g.sessions),
                 IndexFigure("tokens", g.tokens, fmtTokens),
-                IndexFigure("tokensPerAc", g.tokensPerAc, fmtTokens),
-                span({}, IndexCosts("costsPerAc", g.costsPerAc), IndexUnpriced(g.perAcUnpriced)),
-              ),
-            ),
+                none ? NonePerAc() : IndexFigure("tokensPerAc", g.tokensPerAc, fmtTokens),
+                none ? NonePerAc() : span({}, IndexCosts("costsPerAc", g.costsPerAc), IndexUnpriced(g.perAcUnpriced)),
+              );
+            }),
       );
     };
 
