@@ -5053,7 +5053,7 @@
           goal === null
             ? { "data-goal-state": "none" }
             : { "data-goal-state": "declared", title: goal },
-          goal ?? "no goal declared",
+          goal ?? "—",
         ),
         cell("repairs", repairs),
         cell("wave", entry.wave),

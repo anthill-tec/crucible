@@ -2154,8 +2154,8 @@ button.app-run-coverage:hover { color: var(--ink); }
 /* CR-CRU-078 §S5 — ZONE 3: the scoped table. The head and the rows share one
    row box so the declared columns line up; which columns exist is AC12's
    decision and is made in `roadmapTableColumns`, never here. The brief title
-   is the one cell allowed to grow, and it CLAMPS rather than wrapping — §S5's
-   whole complaint was the identifier competing with a sentence. */
+   and the goal are the cells allowed to grow, and both wrap inside their
+   tracks; the identifier keeps to one line beside them. */
 .app-roadmap-table {
   /* One grid for the head and every row: each row is a subgrid of the
      table's tracks, so a column starts at one place whatever a row carries.
@@ -2169,7 +2169,7 @@ button.app-run-coverage:hover { color: var(--ink); }
      both keep to one line. */
   grid-template-columns:
     [cr] max-content [title] minmax(150px, 1fr) [points] auto [deps] auto [status] auto
-    [acs] auto [goal] 96px [repairs] min-content [wave] auto [track] auto [warn] auto
+    [acs] auto [goal] minmax(160px, 0.6fr) [repairs] min-content [wave] auto [track] auto [warn] auto
     [lane] min-content [drill] auto [end];
   align-content: start;
   column-gap: 0;
@@ -2185,7 +2185,7 @@ button.app-run-coverage:hover { color: var(--ink); }
   .app-roadmap-table {
     grid-template-columns:
       [cr] max-content [title] minmax(150px, 1fr) [points] auto [deps] auto [status] auto
-      [acs] auto [goal] 160px [repairs] auto [wave] auto [track] auto [warn] auto
+      [acs] auto [goal] minmax(160px, 0.6fr) [repairs] auto [wave] auto [track] auto [warn] auto
       [lane] auto [drill] auto [end];
   }
 }
@@ -2209,6 +2209,16 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-roadmap-table > .app-roadmap-row > :last-child { padding-right: 0; }
 /* A head's words break where its column has no room for them on one line. */
 .app-roadmap-table > .app-roadmap-head > * { white-space: normal; }
+/* A title and a goal wrap inside their tracks, a word with no place to break
+   broken, so each is read whole and its row is as tall as its lines. */
+.app-roadmap-table > .app-roadmap-row > .app-roadmap-title,
+.app-roadmap-table > .app-roadmap-row > .app-roadmap-goal {
+  min-width: 0;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .app-roadmap-row > .app-roadmap-cr { grid-column: cr; }
 .app-roadmap-row > .app-roadmap-title { grid-column: title; }
 .app-roadmap-row > .app-roadmap-points { grid-column: points; }
@@ -2260,8 +2270,8 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-roadmap-wave,
 .app-roadmap-track { font: 400 11.5px/1.4 var(--mono); color: var(--ink-dim); }
 /* A CR's own facts read quietly beside its status: ACs met of approved, the
-   goal it serves (one line in a set width, clamped, the whole of it on
-   hover) and its repairs both ways. A long goal never widens its column, so
+   goal it serves (wrapped in the table's goal track, a quiet dash when there
+   is none) and its repairs both ways. A long goal never widens its column, so
    it never pushes the status out of the row. */
 .app-roadmap-acs {
   font: 400 11.5px/1.4 var(--mono);
