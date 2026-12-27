@@ -88,7 +88,12 @@
 //   indices-groups        the scope's spend by grouping, one `indices-row` per
 //                         group (figures sessions, tokens, tokensPerAc), its
 //                         key `unknown` when the group's `key` is null; the
-//                         row's `indices-unpriced` counts its `perAcUnpriced`
+//                         row's `indices-unpriced` counts its `perAcUnpriced`.
+//                         A group made only of unmerged work (`tokensPerAc`
+//                         0, no cost per AC, `perAcUnpriced` 0) has
+//                         `data-group-state` "none" and reads none per AC,
+//                         no `unknown` and no $0.00, its sessions and tokens
+//                         still drawn; any other group has no "none" state.
 //   indices-grouping-chip four, inside `indices-pane`, each a button:
 //                         `data-grouping` role | harness | provider | model;
 //                         `aria-pressed` "true" on the grouping chosen, "false"

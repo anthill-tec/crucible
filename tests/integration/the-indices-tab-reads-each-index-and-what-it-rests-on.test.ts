@@ -18,6 +18,7 @@ import { restoreEventSource } from "../helpers/stream-workspace-harness";
 import {
   INDICES_PATH,
   NEXT_RELEASE,
+  RELEASE,
   answered,
   billed,
   choose,
@@ -332,6 +333,78 @@ describe("a part with no work reads none, never unknown", () => {
     expect(figure(outside, "costsPerAc")).toBe("unknown");
 
     expect(partOf(spend, "build").getAttribute("data-part-state")).not.toBe("none");
+  });
+});
+
+/**
+ * 1.1.0's read, by role, with a group made only of unmerged work (FIX: its
+ * sessions and tokens, and none per AC), one whose merged sessions reported
+ * no price (VERIFY) and one whose merged session reported nothing (RED).
+ */
+function unmergedGroupRead(): ActivityRead {
+  const read = releaseRead();
+  read.groups = [
+    { key: "FIX", sessions: 2, tokens: 40_000, costs: [billed(1.2)], unpriced: 0, tokensPerAc: 0, costsPerAc: [], perAcUnpriced: 0 },
+    { key: "GREEN", sessions: 7, tokens: 1_891_000, costs: [billed(11.8)], unpriced: 0, tokensPerAc: 61_000, costsPerAc: [billed(0.38)], perAcUnpriced: 0 },
+    { key: "RED", sessions: 1, costs: [], unpriced: 1, costsPerAc: [], perAcUnpriced: 1 },
+    { key: "VERIFY", sessions: 2, tokens: 31_000, costs: [], unpriced: 2, tokensPerAc: 1_000, costsPerAc: [], perAcUnpriced: 2 },
+  ];
+  return read;
+}
+
+/** The board answering `read` for 1.1.0 whole, and the shared reads for every other scope. */
+function releaseBoard(read: ActivityRead): IndicesBoard {
+  return {
+    activity: (url) =>
+      url.searchParams.get("cr") === null && url.searchParams.get("release") === RELEASE && url.searchParams.get("wave") === null
+        ? answered(read)
+        : answered(readFor(url)),
+  };
+}
+
+/** The texts of `row`'s figures per AC, tokens and cost. */
+function perAcTexts(row: HTMLElement): string[] {
+  return Array.from(row.querySelectorAll<HTMLElement>('[data-testid="indices-figure"]'))
+    .filter((f) => f.getAttribute("data-figure") === "tokensPerAc" || f.getAttribute("data-figure") === "costsPerAc")
+    .map(squash);
+}
+
+describe("a group made only of unmerged work reads none per AC, never unknown", () => {
+  test("the group's row reads none per AC, no unknown and no $0.00, its sessions and tokens still drawn", async () => {
+    await mountIndices(releaseBoard(unmergedGroupRead()), INDICES_PATH);
+    const fix = rowKeyed(groups(), "FIX");
+
+    expect(fix.getAttribute("data-group-state"), "the state the parts use for no work").toBe("none");
+    expect(numbersIn(figure(fix, "sessions"))).toEqual([2]);
+    expect(readsTokens(figure(fix, "tokens"), 40_000), figure(fix, "tokens")).toBe(true);
+    expect(squash(fix), "none per AC is said").toContain("none");
+    expect(squash(fix), "no work per AC is not work of unknown cost").not.toContain("unknown");
+    expect(squash(fix), "no cost per AC is not a cost of $0.00").not.toContain("$0.00");
+    expect(
+      perAcTexts(fix).filter((t) => t !== "none"),
+      "a figure per AC on the row, if drawn, reads none: never 0 tokens, never unknown",
+    ).toEqual([]);
+    expect(unpricedOf(fix), "none unpriced, nothing said").toEqual([]);
+  });
+
+  test("a group whose merged sessions reported no price or no tokens still reads unknown per AC, with its unpriced count", async () => {
+    await mountIndices(releaseBoard(unmergedGroupRead()), INDICES_PATH);
+
+    const verify = rowKeyed(groups(), "VERIFY");
+    expect(verify.getAttribute("data-group-state")).not.toBe("none");
+    expect(readsTokens(figure(verify, "tokensPerAc"), 1_000), figure(verify, "tokensPerAc")).toBe(true);
+    expect(figure(verify, "costsPerAc"), "merged sessions with no price: unknown").toBe("unknown");
+    expect(unpricedOf(verify)).toEqual([[2]]);
+
+    const red = rowKeyed(groups(), "RED");
+    expect(red.getAttribute("data-group-state")).not.toBe("none");
+    expect(figure(red, "tokensPerAc"), "a merged session that reported no tokens: unknown").toBe("unknown");
+    expect(figure(red, "costsPerAc")).toBe("unknown");
+    expect(unpricedOf(red)).toEqual([[1]]);
+
+    const green = rowKeyed(groups(), "GREEN");
+    expect(green.getAttribute("data-group-state")).not.toBe("none");
+    expect(squash(green)).not.toContain("none");
   });
 });
 
