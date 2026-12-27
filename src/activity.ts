@@ -68,15 +68,27 @@ export interface ScopeSpend extends SpendSum {
   parts: Record<SpendPart, SpendSum>;
 }
 
-/** A spend per accepted AC: its tokens (absent when unknown) and its costs (`[]` when unknown). */
+/**
+ * A spend per accepted AC: its tokens (absent when unknown), its costs (`[]`
+ * when unknown), and how many of the sessions it is summed over are unpriced.
+ */
 interface PerAc {
   tokensPerAc?: number;
   costsPerAc: Cost[];
+  unpriced: number;
 }
 
-/** One group of a scope's spend, each figure per accepted AC of the scope beside it. */
-export interface SpendGroup extends SpendSum, PerAc {
+/**
+ * One group of a scope's spend: its sessions, tokens, costs and unpriced
+ * sessions are all the scope's; its figures per accepted AC count only the
+ * sessions spend per accepted AC rests on, `perAcUnpriced` those of them
+ * unpriced.
+ */
+export interface SpendGroup extends SpendSum {
   key: string | null;
+  tokensPerAc?: number;
+  costsPerAc: Cost[];
+  perAcUnpriced: number;
 }
 
 /** The read the activity route answers, `ok` aside. */
@@ -87,18 +99,19 @@ export interface ActivityRead {
   indices: {
     acsDelivered: { met?: number; approved?: number; restsOn: number; of: number; leftOut: string[] };
     firstPassYield: { firstPass?: number; restsOn: number; of: number; leftOut: string[] };
-    repairRate: { repaired: number; restsOn: number; of: number };
+    repairRate: { repaired?: number; restsOn: number; of: number };
     spendPerAcceptedAc: PerAc & {
       acceptedAcs?: number;
       parts: Record<SpendPart, PerAc>;
       costsPerPoint: Cost[];
+      pointsLeftOut: string[];
       restsOn: number;
       of: number;
       leftOut: string[];
     };
-    eventsPerCr: { byType: Record<string, number>; perCr: Record<string, number>; restsOn: number; of: number };
+    eventsPerCr: { byType?: Record<string, number>; perCr: Record<string, number>; restsOn: number; of: number };
     pointsAgainstAcs: { rows: Array<{ cr: string; points?: number; acs?: number }>; restsOn: number; of: number };
-    workByGoal: { byGoal: Record<string, number>; noGoal: number; restsOn: number; of: number };
+    workByGoal: { byGoal: Record<string, number>; noGoal?: number; restsOn: number; of: number };
   };
   spend: ScopeSpend;
   by?: ActivityGrouping;
@@ -160,12 +173,17 @@ function addSum(into: SpendSum, from: SpendSum): void {
   into.unpriced += from.unpriced;
 }
 
-/** A spend per accepted AC: unknown (`tokensPerAc` absent, `costsPerAc` `[]`) with no AC accepted. */
+/**
+ * A spend per accepted AC: unknown (`tokensPerAc` absent, `costsPerAc` `[]`)
+ * with no AC accepted; none (`tokensPerAc` 0, no cost) over no session.
+ */
 function perAcOf(sum: SpendSum, acceptedAcs: number | undefined): PerAc {
   const known = acceptedAcs !== undefined && acceptedAcs > 0;
+  if (known && sum.sessions === 0) return { tokensPerAc: 0, costsPerAc: [], unpriced: 0 };
   return {
     ...(known && sum.tokens !== undefined ? { tokensPerAc: sum.tokens / acceptedAcs } : {}),
     costsPerAc: divideCosts(sum.costs, known ? acceptedAcs : undefined),
+    unpriced: sum.unpriced,
   };
 }
 
@@ -259,6 +277,7 @@ export function activityRead(input: {
       outside: perAcOf(restSpend.parts.outside, acceptedAcs),
     },
     costsPerPoint: divideCosts(restSpend.costs, spendRest.length > 0 ? points : undefined),
+    pointsLeftOut: spendRest.filter((entry) => entry.points === undefined).map((entry) => entry.cr),
     restsOn: spendRest.length,
     of: merged.length,
     leftOut: merged.filter((entry) => !spendRest.includes(entry)).map((entry) => entry.cr),
@@ -271,6 +290,8 @@ export function activityRead(input: {
   }
   const perCr: Record<string, number> = {};
   if (crs.length > 0) for (const [type, count] of Object.entries(byType)) perCr[type] = count / crs.length;
+  // A count over no CR is left out: unknown, never 0.
+  const overAny = crs.length > 0;
 
   const byGoal: Record<string, number> = {};
   for (const entry of crs) if (entry.goal !== undefined) byGoal[entry.goal] = (byGoal[entry.goal] ?? 0) + 1;
@@ -283,12 +304,12 @@ export function activityRead(input: {
       acsDelivered,
       firstPassYield,
       repairRate: {
-        repaired: crs.filter((entry) => (entry.correctedBy ?? []).length > 0).length,
+        ...(overAny ? { repaired: crs.filter((entry) => (entry.correctedBy ?? []).length > 0).length } : {}),
         restsOn: crs.length,
         of: crs.length,
       },
       spendPerAcceptedAc,
-      eventsPerCr: { byType, perCr, restsOn: crs.length, of: crs.length },
+      eventsPerCr: { ...(overAny ? { byType } : {}), perCr, restsOn: crs.length, of: crs.length },
       pointsAgainstAcs: {
         rows: crs.map((entry) => ({
           cr: entry.cr,
@@ -300,7 +321,7 @@ export function activityRead(input: {
       },
       workByGoal: {
         byGoal,
-        noGoal: crs.filter((entry) => entry.goal === undefined).length,
+        ...(overAny ? { noGoal: crs.filter((entry) => entry.goal === undefined).length } : {}),
         restsOn: crs.length,
         of: crs.length,
       },
@@ -309,17 +330,24 @@ export function activityRead(input: {
   };
   if (input.by === undefined) return read;
 
+  // Each group holds the scope's sessions; its figures per accepted AC, the
+  // sessions of the CRs spend per accepted AC rests on, so they add up to it.
   const grouping = input.by;
-  const groups = new Map<string | null, SpendSum>();
+  const restCrs = new Set(spendRest.map((entry) => entry.cr));
+  const groups = new Map<string | null, { sum: SpendSum; rest: SpendSum }>();
   for (const session of sessions) {
     const key = session[grouping] ?? null;
-    const sum = groups.get(key) ?? emptySum();
-    addSession(sum, session, prices);
-    groups.set(key, sum);
+    const held = groups.get(key) ?? { sum: emptySum(), rest: emptySum() };
+    addSession(held.sum, session, prices);
+    if (restCrs.has(session.cr)) addSession(held.rest, session, prices);
+    groups.set(key, held);
   }
   return {
     ...read,
     by: grouping,
-    groups: [...groups].map(([key, sum]) => ({ key, ...sum, ...perAcOf(sum, acceptedAcs) })),
+    groups: [...groups].map(([key, { sum, rest }]) => {
+      const { unpriced: perAcUnpriced, ...perAc } = perAcOf(rest, acceptedAcs);
+      return { key, ...sum, ...perAc, perAcUnpriced };
+    }),
   };
 }
