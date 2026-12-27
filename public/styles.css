@@ -1629,6 +1629,8 @@ button.app-run-coverage:hover { color: var(--ink); }
   display: flex;
   flex-direction: column;
   gap: 10px;
+  /* Zone 3's columns are laid out by the width the zones are given. */
+  container: app-roadmap-zones / inline-size;
 }
 /* AC25 — the three zones are three CARDS, so each is identifiable as one
    thing at a glance and their vertical order reads as an order. */
@@ -2155,20 +2157,78 @@ button.app-run-coverage:hover { color: var(--ink); }
    is the one cell allowed to grow, and it CLAMPS rather than wrapping — §S5's
    whole complaint was the identifier competing with a sentence. */
 .app-roadmap-table {
-  display: flex;
-  flex-direction: column;
+  /* One grid for the head and every row: each row is a subgrid of the
+     table's tracks, so a column starts at one place whatever a row carries.
+     Every place a row can fill has a named track of its own; a track no row
+     fills is empty and takes no width, because the spacing is each cell's
+     own right padding rather than a gap. */
+  display: grid;
+  /* The title takes the room the other columns leave it. Where the zones
+     are narrow, a row's repairs and its track's cycle break onto a second
+     line before the title gives up its room; where they are wide (below),
+     both keep to one line. */
+  grid-template-columns:
+    [cr] max-content [title] minmax(150px, 1fr) [points] auto [deps] auto [status] auto
+    [acs] auto [goal] 96px [repairs] min-content [wave] auto [track] auto [warn] auto
+    [lane] min-content [drill] auto [end];
+  align-content: start;
+  column-gap: 0;
   padding: 10px;
+  /* Below the width its columns need, the table scrolls sideways in its own
+     box, never the pane's or the page's. */
+  overflow-x: auto;
 }
 /* Row rhythm and typography are the design artifact's table: 12.5px rows on
    the app sans, a rule under each, and the IDENTIFIER-bearing cells on the
    mono face at 11.5px, so an id never sits at body size beside a badge. */
+@container app-roadmap-zones (min-width: 1180px) {
+  .app-roadmap-table {
+    grid-template-columns:
+      [cr] max-content [title] minmax(150px, 1fr) [points] auto [deps] auto [status] auto
+      [acs] auto [goal] 160px [repairs] auto [wave] auto [track] auto [warn] auto
+      [lane] auto [drill] auto [end];
+  }
+}
 .app-roadmap-row {
-  display: flex;
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: baseline;
-  gap: 10px;
   padding: 5px 2px;
   font: 400 12.5px/1.55 var(--sans);
   border-bottom: 1px solid var(--line);
+}
+.app-roadmap-table > .app-roadmap-row > * {
+  grid-row: 1;
+  /* A cell is never narrower than its words: its track takes their width.
+     The title and the goal clamp inside a track of their own instead. */
+  min-width: auto;
+  padding-right: 8px;
+  white-space: nowrap;
+}
+.app-roadmap-table > .app-roadmap-row > :last-child { padding-right: 0; }
+/* A head's words break where its column has no room for them on one line. */
+.app-roadmap-table > .app-roadmap-head > * { white-space: normal; }
+.app-roadmap-row > .app-roadmap-cr { grid-column: cr; }
+.app-roadmap-row > .app-roadmap-title { grid-column: title; }
+.app-roadmap-row > .app-roadmap-points { grid-column: points; }
+.app-roadmap-row > .app-roadmap-deps { grid-column: deps; }
+.app-roadmap-row > .app-roadmap-status { grid-column: status; }
+.app-roadmap-row > .app-roadmap-acs { grid-column: acs; }
+.app-roadmap-row > .app-roadmap-goal { grid-column: goal; }
+.app-roadmap-row > .app-roadmap-repairs { grid-column: repairs; }
+.app-roadmap-row > .app-roadmap-wave { grid-column: wave; }
+.app-roadmap-row > .app-roadmap-track { grid-column: track; }
+.app-roadmap-row > .app-roadmap-order-warning { grid-column: warn; }
+.app-roadmap-row > .app-roadmap-lane { grid-column: lane; }
+.app-roadmap-row > .app-roadmap-drill { grid-column: drill; }
+/* A track's cycle reads as quietly as the cycles link beside it. It and a
+   row's repairs keep to one line where there is room, and break between
+   their words only where there is not. */
+.app-roadmap-lane { font: 400 10.5px/1.4 var(--mono); color: var(--ink-dim); }
+.app-roadmap-table > .app-roadmap-row > .app-roadmap-lane {
+  min-width: 13ch;
+  white-space: normal;
 }
 .app-roadmap-row:last-of-type { border-bottom: 0; }
 .app-roadmap-head {
@@ -2180,6 +2240,7 @@ button.app-run-coverage:hover { color: var(--ink); }
 /* The wave GROUP header C3 draws between row runs. Same face as the
    flowchart's own wave label, because it names the same container. */
 .app-roadmap-divider {
+  grid-column: 1 / -1;
   font: 600 10px/1.4 var(--mono);
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -2194,13 +2255,41 @@ button.app-run-coverage:hover { color: var(--ink); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.app-roadmap-deps { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 4px; }
+.app-roadmap-deps { display: flex; gap: 4px; }
 .app-roadmap-deps,
 .app-roadmap-wave,
 .app-roadmap-track { font: 400 11.5px/1.4 var(--mono); color: var(--ink-dim); }
-.app-roadmap-status,
-.app-roadmap-wave,
-.app-roadmap-track { flex: 0 0 auto; }
+/* A CR's own facts read quietly beside its status: ACs met of approved, the
+   goal it serves (one line in a set width, clamped, the whole of it on
+   hover) and its repairs both ways. A long goal never widens its column, so
+   it never pushes the status out of the row. */
+.app-roadmap-acs {
+  font: 400 11.5px/1.4 var(--mono);
+  color: var(--ink-dim);
+}
+.app-roadmap-goal {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 400 11.5px/1.4 var(--sans);
+  color: var(--ink-dim);
+}
+.app-roadmap-repairs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+.app-roadmap-repair {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 400 11.5px/1.4 var(--mono);
+  color: var(--ink-dim);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.app-roadmap-repair:hover,
+.app-roadmap-repair:focus-visible { color: var(--ink); text-decoration: underline; }
 /* AC22/AC23 — the row's status badge wears the SAME palette as its flowchart
    node, because node and row are one entry drawn twice and must not disagree
    about where it stands. Scoped to `.app-badge` so the column CELL, which
@@ -2302,7 +2391,6 @@ button.app-run-coverage:hover { color: var(--ink); }
 }
 .app-roadmap-row[data-drill-source="true"] { cursor: pointer; }
 .app-roadmap-drill {
-  flex: 0 0 auto;
   font: 400 10px/1.4 var(--mono);
   color: var(--ink-dim);
 }

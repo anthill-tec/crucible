@@ -4742,8 +4742,29 @@
       title: "title",
       deps: "depends on",
       status: "status",
+      acs: "ACs",
+      goal: "goal",
+      repairs: "repairs",
       wave: "wave",
       track: "track",
+    };
+
+    // A CR's ACs as the row reads them: met of approved once VERIFY reported a
+    // count; the approved count alone while the CR is still to merge; an
+    // unknown met of the approved count once it merged with no count; and a
+    // dash before any spec is approved. Only `met` ever states a met count.
+    const roadmapAcsReading = (entry) => {
+      const approved = entry.acs;
+      if (typeof approved !== "number" || !Number.isFinite(approved)) {
+        return { state: "unapproved", text: "—" };
+      }
+      if (typeof entry.acsMet === "number" && Number.isFinite(entry.acsMet)) {
+        return { state: "met", text: `${entry.acsMet}/${approved}` };
+      }
+      if (entry.status === "COMPLETED") {
+        return { state: "unknown", text: `unknown of ${approved}` };
+      }
+      return { state: "awaiting", text: `${approved} approved` };
     };
 
     // CR-CRU-018 phone AC8: each re-flowed field's own testid on a roadmap
@@ -4923,8 +4944,11 @@
       // struck through (and its points, below), and its depends-on chips fade.
       const deadMark =
         lifecycle !== null ? (column) => (column === "cr" || column === "title" ? " dead" : "") : () => "";
-      const cell = (column, ...children) => {
+      const cellWith = (column, attrs, ...children) => {
         if (card) {
+          // The phone's cards keep the fields they had: a CR's ACs, goal and
+          // repairs are the table's.
+          if (column === "acs" || column === "goal" || column === "repairs") return null;
           // A card states EVERY column the table has, wave included whatever
           // AC12 decides for the table's head: a card has no head to carry it,
           // so nothing is dropped to fit. Each field names its column, because
@@ -4945,6 +4969,7 @@
         return columns.includes(column)
           ? span(
               {
+                ...attrs,
                 "data-column": column,
                 class: `app-roadmap-cell app-roadmap-${column}${deadMark(column)}`,
               },
@@ -4952,6 +4977,33 @@
             )
           : null;
       };
+      const cell = (column, ...children) => cellWith(column, {}, ...children);
+      const acs = roadmapAcsReading(entry);
+      const goal = typeof entry.goal === "string" && entry.goal.trim() !== "" ? entry.goal : null;
+      // A repair reaches its CR as a click on that CR's own row does, wherever
+      // the CR is in the queue, and is never also a click on this row.
+      const repairLink = (direction, target) =>
+        button(
+          {
+            type: "button",
+            "data-testid": "roadmap-repair",
+            "data-repair": direction,
+            "data-cr": target,
+            class: "app-roadmap-repair",
+            title: target,
+            onclick: (ev) => {
+              ev.stopPropagation();
+              roadmapSelectOn(target);
+              const reached = (opts.queue ?? []).find((other) => other.cr === target);
+              if (reached !== undefined) roadmapDrillIn(reached);
+            },
+          },
+          `${direction === "corrects" ? "corrects" : "repaired by"} ${L.bareDependencyId(entry.cr, target)}`,
+        );
+      const repairs = [
+        ...(entry.corrects ?? []).map((target) => repairLink("corrects", target)),
+        ...(entry.correctedBy ?? []).map((target) => repairLink("corrected-by", target)),
+      ];
       const row = div(
         props,
         cell("cr", entry.cr),
@@ -4995,6 +5047,15 @@
             lifecycle === null ? roadmapStatusLabel(entry.status) : lifecycle.label,
           ),
         ),
+        cellWith("acs", { "data-acs-state": acs.state }, acs.text),
+        cellWith(
+          "goal",
+          goal === null
+            ? { "data-goal-state": "none" }
+            : { "data-goal-state": "declared", title: goal },
+          goal ?? "no goal declared",
+        ),
+        cell("repairs", repairs),
         cell("wave", entry.wave),
         cell("track", entry.track ?? ""),
         orderWarning,
@@ -5100,6 +5161,7 @@
             card: cards,
             multiTrack,
             plan: planFor(entry),
+            queue: entries,
             lateDeps: roadmapLateDeps(entry, positionOf, at),
           }),
         );
@@ -5112,7 +5174,14 @@
       return div(
         cards
           ? { "data-testid": "roadmap-cards", "data-zone": "3", class: "app-roadmap-cards" }
-          : { "data-testid": "roadmap-table", "data-zone": "3", class: "app-roadmap-table" },
+          : {
+              "data-testid": "roadmap-table",
+              "data-zone": "3",
+              class: "app-roadmap-table",
+              // The table scrolls sideways in its own box on a narrow page,
+              // and the keyboard reaches that box.
+              tabindex: "0",
+            },
         children,
       );
     };

@@ -1572,8 +1572,10 @@ const distinctLabels = (rows, field) => {
 };
 
 /** §S5 — the row grammar every table carries: id, brief title, bare
- *  depends-on, derived status. `wave` and `track` are the two AC12 extras. */
-const ROADMAP_BASE_COLUMNS = ["cr", "title", "deps", "status"];
+ *  depends-on, derived status, then the CR's own facts: its ACs (met of
+ *  approved), the goal it serves and its repairs both ways. `wave` and
+ *  `track` are the two AC12 extras. */
+const ROADMAP_BASE_COLUMNS = ["cr", "title", "deps", "status", "acs", "goal", "repairs"];
 
 /**
  * CR-CRU-078 §S5/AC12 — which columns zone 3 shows for the rows it was given.
