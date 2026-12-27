@@ -2333,6 +2333,7 @@ if (typeof window !== "undefined") {
     workspaceTabs,
     bddIndexRows,
     focusedReleaseView,
+    isDeadCr,
     compressWaveRuns,
     roadmapTableColumns,
     dealWaveRows,

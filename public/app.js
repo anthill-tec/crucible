@@ -7690,11 +7690,23 @@
       return Array.from(state.queue).find((r) => r.cr === scope.cr)?.release ?? focusedReleaseLabel();
     };
 
-    // What each chip can choose: what the board holds.
-    const indicesChoices = (kind, scope) => {
+    // What each chip can choose: what the board holds. The CR chip offers the
+    // CRs neither voided nor superseded, those whose number or title holds
+    // `filter`, in either case.
+    const indicesChoices = (kind, scope, filter = "") => {
       const queue = Array.from(state.queue);
       if (kind === "cr") {
-        return [...new Set(queue.map((r) => r.cr))].map((cr) => ({ kind, cr, value: cr, label: cr }));
+        const wanted = filter.trim().toLowerCase();
+        const seen = new Set();
+        const choices = [];
+        for (const r of queue) {
+          if (seen.has(r.cr) || L.isDeadCr(r)) continue;
+          seen.add(r.cr);
+          const title = typeof r.title === "string" ? r.title : "";
+          if (wanted !== "" && !`${r.cr}\n${title}`.toLowerCase().includes(wanted)) continue;
+          choices.push({ kind, cr: r.cr, value: r.cr, label: r.cr, title });
+        }
+        return choices;
       }
       if (kind === "release") {
         const gates = L.releaseStripGates(Array.from(state.releases), Array.from(state.releaseProposals));
@@ -7712,6 +7724,10 @@
     };
 
     const chooseIndicesScope = (choice) => {
+      // A choice made by keyboard leaves the focus on its chip, which stays.
+      if (document.activeElement?.closest?.(".app-indices-options")) {
+        document.querySelector(`[data-testid="indices-scope-chip"][data-scope-kind="${choice.kind}"]`)?.focus();
+      }
       indicesPicker.val = null;
       const scope =
         choice.kind === "cr"
@@ -7731,51 +7747,99 @@
       { kind: "release", label: "release", value: (s) => s.release },
     ];
 
-    const IndicesScopeChips = () => {
-      const scope = indicesScopeShown();
-      const open = indicesPicker.val;
+    // Up and down the open chip's choices by keyboard: ArrowDown from the
+    // filter reaches the first, ArrowUp from the first returns to the filter.
+    const moveIndicesOptionFocus = (event) => {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      const region = event.currentTarget.closest(".app-indices-options");
+      if (region === null) return;
+      const stops = Array.from(region.querySelectorAll('[data-testid="indices-scope-filter"], [data-testid="indices-scope-option"]'));
+      const at = stops.indexOf(event.currentTarget);
+      const next = stops[at + (event.key === "ArrowDown" ? 1 : -1)];
+      if (next === undefined) return;
+      event.preventDefault();
+      next.focus();
+    };
+
+    const IndicesScopeOption = (choice) =>
+      button(
+        {
+          "data-testid": "indices-scope-option",
+          "data-scope-kind": choice.kind,
+          "data-value": choice.value,
+          ...(choice.kind === "wave" ? { "data-release": choice.release } : {}),
+          class: "app-chip",
+          onclick: () => chooseIndicesScope(choice),
+          onkeydown: moveIndicesOptionFocus,
+        },
+        choice.label,
+        choice.title ? span({ class: "app-indices-option-title" }, ` ${choice.title}`) : "",
+      );
+
+    // The open CR chip: its filter, drawn once while the chip is open so the
+    // typing keeps its focus, and the CRs it matches beneath it. Typing reads
+    // nothing; only a choice does.
+    const IndicesCrOptions = () => {
+      const filter = van.state("");
       return div(
+        { class: "app-indices-chips app-indices-options" },
+        input({
+          "data-testid": "indices-scope-filter",
+          type: "search",
+          class: "app-indices-filter",
+          placeholder: "CR number or title",
+          "aria-label": "Filter the CRs by number or title",
+          autocomplete: "off",
+          oninput: (e) => (filter.val = e.target.value),
+          onkeydown: moveIndicesOptionFocus,
+        }),
+        () => {
+          const choices = indicesChoices("cr", indicesScopeShown(), filter.val);
+          return choices.length === 0
+            ? span({ "data-testid": "indices-scope-none", class: "app-card-meta" }, "no live CR matches")
+            : span({ class: "app-indices-chips" }, choices.map(IndicesScopeOption));
+        },
+      );
+    };
+
+    // The chips are drawn once, their state bound, so a chip keeps the focus
+    // as it opens and closes.
+    const IndicesScopeChips = () =>
+      div(
         { class: "app-indices-scope" },
         div(
           { class: "app-indices-chips" },
           span({ class: "app-card-meta" }, "scope"),
           SCOPE_KINDS.map(({ kind, label, value }) => {
-            const on = scope !== null && scope.kind === kind;
+            const on = () => {
+              const scope = indicesScopeShown();
+              return scope !== null && scope.kind === kind;
+            };
             return button(
               {
                 "data-testid": "indices-scope-chip",
                 "data-scope-kind": kind,
-                "aria-pressed": String(on),
-                "aria-expanded": String(open === kind),
-                class: on ? "app-chip on" : "app-chip",
+                "aria-pressed": () => String(on()),
+                "aria-expanded": () => String(indicesPicker.val === kind),
+                class: () => (on() ? "app-chip on" : "app-chip"),
                 onclick: () => {
                   indicesPicker.val = indicesPicker.val === kind ? null : kind;
                 },
               },
-              on ? `${label} ${value(scope)}` : label,
+              () => (on() ? `${label} ${value(indicesScopeShown())}` : label),
             );
           }),
         ),
-        open === null
-          ? ""
-          : div(
-              { class: "app-indices-chips app-indices-options" },
-              indicesChoices(open, scope).map((choice) =>
-                button(
-                  {
-                    "data-testid": "indices-scope-option",
-                    "data-scope-kind": choice.kind,
-                    "data-value": choice.value,
-                    ...(choice.kind === "wave" ? { "data-release": choice.release } : {}),
-                    class: "app-chip",
-                    onclick: () => chooseIndicesScope(choice),
-                  },
-                  choice.label,
-                ),
-              ),
-            ),
+        () => {
+          const open = indicesPicker.val;
+          if (open === null) return span();
+          if (open === "cr") return IndicesCrOptions();
+          return div(
+            { class: "app-indices-chips app-indices-options" },
+            indicesChoices(open, indicesScopeShown()).map(IndicesScopeOption),
+          );
+        },
       );
-    };
 
     const IndicesBody = () => {
       const key = indicesKey();
@@ -7797,7 +7861,7 @@
     const IndicesTab = () =>
       div(
         { "data-testid": "indices-pane", class: "app-indices" },
-        () => IndicesScopeChips(),
+        IndicesScopeChips(),
         () => IndicesBody(),
       );
 
