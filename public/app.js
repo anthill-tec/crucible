@@ -7329,11 +7329,19 @@
           }),
           () => (isPhoneBand() ? VerifiedRunsChip() : null) ?? span({ "aria-hidden": "true" }),
         ),
-        () => AnalyticsTabs(),
+        AnalyticsTabs(),
         div(
           { class: greyed("app-center") },
-          div({ "data-testid": "pane-scroll", class: "app-pane-content" }, () =>
-            state.route.indices === true ? IndicesTab() : AnalyticsBody(),
+          // The shown tab's panel is the pane's own scroller.
+          div(
+            {
+              "data-testid": "pane-scroll",
+              class: "app-pane-content",
+              role: "tabpanel",
+              id: () => analyticsPanelId(analyticsTabShown()),
+              "aria-labelledby": () => analyticsTabId(analyticsTabShown()),
+            },
+            () => (state.route.indices === true ? IndicesTab() : AnalyticsBody()),
           ),
         ),
       );
@@ -7344,21 +7352,42 @@
       { name: "burndown", label: "Burndown", suffix: "/roadmap/analytics" },
       { name: "indices", label: "Indices", suffix: "/roadmap/analytics/indices" },
     ];
+    const analyticsTabShown = () => ANALYTICS_TABS[state.route.indices === true ? 1 : 0];
+    const analyticsTabId = (tab) => `analytics-tab-${tab.name}`;
+    const analyticsPanelId = (tab) => `analytics-panel-${tab.name}`;
+
+    // As the ARIA tabs pattern has it: the shown tab is the one in the tab
+    // order; ArrowRight and ArrowLeft move the focus to the next and the
+    // previous tab, wrapping, Home and End to the first and the last, and
+    // Enter or Space shows the focused tab. The tabs are drawn once, their
+    // state bound, so a tab keeps the focus while its panel is shown.
+    const moveAnalyticsTabFocus = (event, index) => {
+      const steps = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: ANALYTICS_TABS.length - 1 };
+      if (!(event.key in steps)) return;
+      event.preventDefault();
+      const next = ANALYTICS_TABS[(steps[event.key] + ANALYTICS_TABS.length) % ANALYTICS_TABS.length];
+      document.getElementById(analyticsTabId(next))?.focus();
+    };
+
     const AnalyticsTabs = () =>
       div(
         { "data-testid": "analytics-tabs", role: "tablist", class: "app-analytics-tabs" },
-        ANALYTICS_TABS.map((tab) => {
-          const on = (tab.name === "indices") === (state.route.indices === true);
+        ANALYTICS_TABS.map((tab, index) => {
+          const on = () => analyticsTabShown() === tab;
           return button(
             {
               "data-testid": "analytics-tab",
               "data-tab": tab.name,
+              id: analyticsTabId(tab),
               role: "tab",
-              "aria-selected": String(on),
-              class: on ? "app-chip on" : "app-chip",
+              "aria-selected": () => String(on()),
+              "aria-controls": analyticsPanelId(tab),
+              tabindex: () => (on() ? "0" : "-1"),
+              class: () => (on() ? "app-chip on" : "app-chip"),
               onclick: () => {
-                if (!on) navigate(workspacePath(tab.suffix));
+                if (!on()) navigate(workspacePath(tab.suffix));
               },
+              onkeydown: (event) => moveAnalyticsTabFocus(event, index),
             },
             tab.label,
           );
