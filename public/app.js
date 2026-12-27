@@ -7506,7 +7506,7 @@
               : IndexFigure("repaired", repair.repaired),
           ),
           meta(
-            isFigure(repair.restsOn) ? `${noun(repair.restsOn, "CR")} that a later CR says it corrects` : "CRs that a later CR says it corrects",
+            isFigure(repair.restsOn) ? `${noun(repair.restsOn, "CR")} that another CR says it corrects` : "CRs that another CR says it corrects",
           ),
         ),
         IndexCard(
