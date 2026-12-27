@@ -339,6 +339,9 @@ describe("CR-CRU-147 §S2 AC1/AC4 (cycle 526, C4) — the dead row's grid, and t
       "title",
       "deps",
       "status",
+      "acs",
+      "goal",
+      "repairs",
     ]);
     expect(columnsOf(void_), "the VOID row must carry the same columns as the live row").toEqual(
       liveColumns,

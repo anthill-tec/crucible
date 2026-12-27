@@ -609,7 +609,13 @@ describe("a change to a CR's facts shows in the Roadmap's CR table without a rel
     ]);
 
     // The same reads as a frame that changed nothing, and none of them per CR.
+    // The sessions read the page already made for the open plans' CRs
+    // (`/sessions?…ofCr=…`) predates these facts and is let be; any other read
+    // naming a CR would be one added per CR for its goal, ACs or repairs.
     expect(changed).toEqual(unchanged);
-    expect(uiFetchLog.filter((u) => u.includes("CR-RF-"))).toEqual([]);
+    const perCrReads = uiFetchLog.filter(
+      (u) => u.includes("CR-RF-") && !new URL(u, "http://localhost").pathname.endsWith("/sessions"),
+    );
+    expect(perCrReads).toEqual([]);
   });
 });

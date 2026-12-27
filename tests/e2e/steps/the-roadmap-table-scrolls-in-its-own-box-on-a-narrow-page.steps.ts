@@ -16,7 +16,19 @@ import { Step } from "./world.ts";
 
 /** A goal far wider than any page, with no place to break. */
 const LONG_GOAL = `goal-${"thegoalthatneverbreaks".repeat(8)}`;
-const CRS = ["CR-RTN-1", "CR-RTN-2", "CR-RTN-3", "CR-RTN-4"];
+const CRS = ["CR-RTN-1", "CR-RTN-2", "CR-RTN-3", "CR-RTN-4", "CR-RTN-5"];
+/** The two tracks the CRs are sequenced on, so the table carries a track column. */
+const TRACKS: { track: string; crs: string[] }[] = [
+  { track: "track-1", crs: [CRS[0]!, CRS[1]!, CRS[2]!] },
+  { track: "track-2", crs: [CRS[3]!, CRS[4]!] },
+];
+/** The CRs with an open plan: each row carries its cycles link and its lane. */
+const OPEN = [
+  { cr: CRS[1]!, track: "track-1" },
+  { cr: CRS[3]!, track: "track-2" },
+];
+const VOIDED = CRS[4]!;
+const DEPENDENT = CRS[2]!;
 
 Step(
   "its release holds CRs declaring long goals, approved ACs and repairs",
@@ -43,7 +55,8 @@ Step(
         acs: 4,
         corrects: [CRS[0], CRS[1]],
       },
-      { cr: CRS[3], title: "a seed not yet specced" },
+      { cr: CRS[3], title: "a seed not yet specced", points: 3 },
+      { cr: CRS[4], title: "a change nobody wants any more", goal: "dropped", acs: 2 },
     ];
     for (const filing of filings) {
       const res = await request.post(`/api/v2/projects/${projectKey}/queue/plan`, {
@@ -51,6 +64,32 @@ Step(
       });
       expect(res.ok(), `${filing.cr} is filed: ${await res.text()}`).toBe(true);
     }
+    const post = async (route: string, data: Record<string, unknown>): Promise<void> => {
+      const res = await request.post(`/api/v2/projects/${projectKey}/${route}`, { data: { agentId, ...data } });
+      expect(res.ok(), `POST ${route} ${JSON.stringify(data)}: ${await res.text()}`).toBe(true);
+    };
+    // A dependency, two tracks (sequenced last track first, so the queue keeps
+    // the CRs' own order), two open plans and a voided CR.
+    await post("queue/depends", { cr: DEPENDENT, dependsOn: [CRS[0]] });
+    for (const lane of [...TRACKS].reverse()) {
+      await post("queue/sequence", { release, wave: "1", crs: lane.crs, track: lane.track });
+    }
+    for (const open of OPEN) {
+      await post("plans", { cr: open.cr, wave: "1", track: open.track, cycles: [{ label: "C1", kind: "red-green" }] });
+    }
+    await post(`queue/${VOIDED}/void`, { reason: "the work is no longer wanted" });
+
+    // The board holds what was filed, so the scenario never rests on a seeding it did not check.
+    const res = await request.get(`/api/v2/projects/${projectKey}/queue`);
+    expect(res.ok()).toBe(true);
+    const body = (await res.json()) as {
+      entries: { cr: string; track?: string; status?: string; dependsOn?: string[]; lifecycle?: { state?: string } }[];
+    };
+    expect(body.entries.map((e) => e.cr)).toEqual(CRS);
+    expect(body.entries.map((e) => e.track)).toEqual(TRACKS.flatMap((lane) => lane.crs.map(() => lane.track)));
+    expect(body.entries.filter((e) => e.status === "IN_PROGRESS").map((e) => e.cr)).toEqual(OPEN.map((o) => o.cr));
+    expect(body.entries.find((e) => e.cr === DEPENDENT)!.dependsOn).toEqual([CRS[0]]);
+    expect(body.entries.find((e) => e.cr === VOIDED)!.lifecycle?.state).toBe("VOID");
   },
 );
 
@@ -192,6 +231,68 @@ Step("nothing in the roadmap table needs scrolling", async ({ page }) => {
   const overflowing = boxes.filter((b) => b.scrollWidth > b.clientWidth + 1);
   expect(overflowing, `boxes of the table that overflow: ${JSON.stringify(overflowing)}`).toEqual([]);
 });
+
+/** The columns that start at one place in the head and in every row. */
+const ALIGNED = ["cr", "title", "status", "acs", "goal", "repairs"];
+
+Step(
+  "each of the columns cr, title, status, acs, goal and repairs starts at the same place in the head and in every row",
+  async ({ page }) => {
+    await expect(table(page)).toBeVisible();
+    await expect(page.getByTestId("roadmap-row")).toHaveCount(CRS.length);
+    const drawn = await table(page).evaluate((tableEl, columns) => {
+      const origin = tableEl.getBoundingClientRect().left;
+      const startsOf = (line: Element) =>
+        Object.fromEntries(
+          columns.map((column) => {
+            const cell = line.querySelector(`[data-column="${column}"]`);
+            return [column, cell === null ? null : cell.getBoundingClientRect().left - origin];
+          }),
+        ) as Record<string, number | null>;
+      const head = tableEl.querySelector('[data-testid="roadmap-table-head"]');
+      return {
+        head: head === null ? null : startsOf(head),
+        rows: Array.from(tableEl.querySelectorAll('[data-testid="roadmap-row"]')).map((row) => ({
+          cr: row.getAttribute("data-cr") ?? "",
+          starts: startsOf(row),
+          deps: row.querySelectorAll('[data-testid="roadmap-depends-chip"]').length,
+          track: (row.querySelector('[data-column="track"]')?.textContent ?? "").trim(),
+          cycles: row.querySelector('[data-testid="roadmap-drill-source"]') !== null,
+          goal: (row.querySelector('[data-column="goal"]')?.textContent ?? "").trim().length,
+          repairs: row.querySelectorAll('[data-testid="roadmap-repair"]').length,
+          lifecycle: row.getAttribute("data-lifecycle"),
+        })),
+      };
+    }, ALIGNED);
+
+    // The rows carry their variety: a dependency, a track, a cycles link, a
+    // long goal, two repairs and a voided CR.
+    const row = (cr: string) => drawn.rows.find((r) => r.cr === cr)!;
+    expect(drawn.rows.map((r) => r.cr)).toEqual(CRS);
+    expect(row(DEPENDENT).deps).toBe(1);
+    expect(drawn.rows.map((r) => r.track)).toEqual(TRACKS.flatMap((lane) => lane.crs.map(() => lane.track)));
+    expect(drawn.rows.filter((r) => r.cycles).map((r) => r.cr)).toEqual(OPEN.map((o) => o.cr));
+    expect(row(CRS[0]!).goal).toBe(LONG_GOAL.length);
+    expect(row(CRS[2]!).repairs).toBe(2);
+    expect(row(VOIDED).lifecycle).toBe("VOID");
+
+    expect(drawn.head, "the table draws its head").not.toBeNull();
+    const misplaced: string[] = [];
+    for (const column of ALIGNED) {
+      const at = drawn.head![column];
+      expect(at, `the head draws its ${column} column`).not.toBeNull();
+      for (const r of drawn.rows) {
+        const start = r.starts[column];
+        if (start === null || start === undefined) {
+          misplaced.push(`${r.cr} draws no ${column} cell`);
+        } else if (Math.abs(start - at!) > 2) {
+          misplaced.push(`${r.cr}'s ${column} starts at ${start.toFixed(1)}, the head's at ${at!.toFixed(1)}`);
+        }
+      }
+    }
+    expect(misplaced, "every row's columns start where the head's do").toEqual([]);
+  },
+);
 
 Step("each roadmap row's status stays in sight beside its long goal", async ({ page }) => {
   const seen = await table(page).evaluate((tableEl) => {
