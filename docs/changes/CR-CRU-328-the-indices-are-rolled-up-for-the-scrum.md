@@ -1,6 +1,6 @@
 # CR-CRU-328 — the indices are rolled up for the SCRUM
 
-**Status:** FILED 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19)
+**Status:** COMPLETED 2026-12-28 · filed 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19)
 **Type:** feature
 **Depends on:** CR-CRU-323, CR-CRU-325, CR-CRU-327
 **Release:** 1.1.0, wave 13
