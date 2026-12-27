@@ -7447,6 +7447,17 @@
 
     const meta = (...parts) => div({ class: "app-card-meta" }, ...parts);
 
+    // How many of the sessions a cost per AC is summed over are unpriced;
+    // nothing where none is.
+    const IndexUnpriced = (n) =>
+      isFigure(n) && n > 0
+        ? span({ "data-testid": "indices-unpriced", class: "app-indices-unpriced" }, ` · ${fmtCount(n)} ${noun(n, "session")} unpriced`)
+        : "";
+
+    // A part with no session under the cost per AC: none, not unknown.
+    const isNonePart = (p) =>
+      p.tokensPerAc === 0 && Array.isArray(p.costsPerAc) && p.costsPerAc.length === 0 && p.unpriced === 0;
+
     const SPEND_PARTS = [
       { part: "build", label: "build" },
       { part: "check", label: "check (VERIFY)" },
@@ -7508,18 +7519,30 @@
             " per accepted AC, over ",
             IndexFigure("acceptedAcs", spend.acceptedAcs),
             ` accepted ${noun(spend.acceptedAcs, "AC")}`,
+            IndexUnpriced(spend.unpriced),
           ),
           meta(IndexCosts("costsPerPoint", spend.costsPerPoint), " per point"),
           SPEND_PARTS.map(({ part, label }) => {
             const p = spend.parts?.[part] ?? {};
+            const none = isNonePart(p);
             return div(
-              { "data-testid": "indices-part", "data-part": part, class: "app-card-meta app-indices-part" },
+              {
+                "data-testid": "indices-part",
+                "data-part": part,
+                ...(none ? { "data-part-state": "none" } : {}),
+                class: "app-card-meta app-indices-part",
+              },
               span({ class: "app-indices-key" }, label),
               " ",
-              IndexFigure("tokensPerAc", p.tokensPerAc, fmtTokens),
-              " tokens and ",
-              IndexCosts("costsPerAc", p.costsPerAc),
-              " per AC",
+              none
+                ? span({ class: "app-indices-none" }, "none")
+                : [
+                    IndexFigure("tokensPerAc", p.tokensPerAc, fmtTokens),
+                    " tokens and ",
+                    IndexCosts("costsPerAc", p.costsPerAc),
+                    " per AC",
+                    IndexUnpriced(p.unpriced),
+                  ],
             );
           }),
         ),
@@ -7528,7 +7551,9 @@
           "Events per CR",
           events,
           meta("The orchestrator's events, by the type they were reported with"),
-          types.length === 0
+          events.byType === null || typeof events.byType !== "object"
+            ? meta(IndexFigure("count", events.byType), " events: there is no CR to count them over")
+            : types.length === 0
             ? meta("no event reported")
             : types.map((t) =>
                 IndexRow(
@@ -7601,7 +7626,7 @@
                 IndexFigure("sessions", g.sessions),
                 IndexFigure("tokens", g.tokens, fmtTokens),
                 IndexFigure("tokensPerAc", g.tokensPerAc, fmtTokens),
-                IndexCosts("costsPerAc", g.costsPerAc),
+                span({}, IndexCosts("costsPerAc", g.costsPerAc), IndexUnpriced(g.perAcUnpriced)),
               ),
             ),
       );
