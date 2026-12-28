@@ -2,7 +2,7 @@
 
 **Status:** FILED 2026-12-28 · a deviation from the agreed contract, found by the user, 2026-12-28
 **Type:** fix
-**Depends on:** CR-CRU-323, CR-CRU-324, CR-CRU-327, CR-CRU-328
+**Depends on:** CR-CRU-323, CR-CRU-324, CR-CRU-327, CR-CRU-328, CR-CRU-341
 **Release:** 1.1.0, wave 13
 **Points:** 5
 **Design reference:** `docs/research/PRD-crucible-v2.md` §2 (the clients speak AXI: each answer's `help[]` says what to do next); `clients/STATUS-CONTRACT.md`
