@@ -96,7 +96,7 @@ permissions:
 # CR-CRU-087's gap analysis (D2) separated from the build version -- a floor
 # doubling as the pin is how CI came to track the newest release.
 env:
-  BUN_VERSION: "1.4.2"
+  BUN_VERSION: "1.4.4"
   # CR-CRU-274 §S4 -- THE uv version, the same way: written down HERE, once,
   # and consumed by every setup-uv step via `version: "${{ env.UV_VERSION }}"`.
   #
