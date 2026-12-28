@@ -42,7 +42,8 @@ CR-CRU-339.
   releases before and after it, and the widest view is then theirs.
   - Far out, where sessions can't be told apart, each role's work on a CR is one rising shape with its cost, its runs and how many failed in words beneath
     it, the CRs named above. A CR's name opens it. Of names that would overlap, the later stands a line lower. A very
-    short CR keeps a least width of a few pixels, its start true.
+    short CR keeps a least width of a few pixels, its start true. Otherwise a shape is as wide as the time from the role's first session on the CR to its last, and filled only while one of them was
+    at work: a pause between them is empty and level.
   - Where one CR fills the view, it is drawn agent by agent, as above.
   - Close in, a run is a bar as long as it took, with its result in words, and each spend report a point with its amount.
 - **Endless scroll,** past any CR's edges, loading what it comes to: by pulling the chart, by trackpad, by wheel (down goes later), and by a strip under it that runs from the
