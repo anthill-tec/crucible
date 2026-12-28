@@ -24,7 +24,8 @@ the messages with other projects to be what is most worth looking at.
 - **The time indicator,** the orange line, stands at every level: a CR, a wave, a release, five minutes. It follows the pointer over the chart, and stays where its handle is dragged. Its
   label says the time and the spend in all by then, and what fits the level: for a CR, who was working and on what, what they had spent, what the others were doing; for a wave or a
   release, how many CRs were at work, and which roles, or which tracks, on which.
-- **A row under the chart says where the line stands, and moves it.** Day, hour and minute each have a back and an on arrow, which move the line at once by one of their own. The day is
+- **A row under the chart says where the line stands, and moves it.** The two always agree: while the line is dragged the row's day, hour and minute change with it, not only when it is let go.
+  Day, hour and minute each have a back and an on arrow, which move the line at once by one of their own. The day is
   a pop-up calendar, the browser's own: a day picked moves the line at once, at the same hour and minute, and no day before the first record or after today can be picked. A
   number typed takes effect on Enter or on leaving its box. A moment off the screen brings the view to it, at the same zoom. Days and hours are the project's time zone's.
 - **A tick of a drag, and of the left and right keys,** is the smallest round step the screen can show at that zoom: 1 second at five minutes, 10 seconds at a CR of 40 minutes, 1 minute
@@ -40,7 +41,7 @@ the messages with other projects to be what is most worth looking at.
 
 - **AC1:** each start, report and message of the stretch is one arrow of its kind, between the right lanes, at the right times and in the right direction;
 - **AC2:** messages with other projects show from the start, on lanes of their own, and the release's level shows no link of any kind;
-- **AC3:** at every level the time indicator's label agrees with the records at that moment; by its handle, by the keys and by its row it lands on the moment asked for;
+- **AC3:** at every level the time indicator's label agrees with the records at that moment; by its handle, by the keys and by its row it lands on the moment asked for, and the row and the line never disagree, during a drag included;
 - **AC4:** each mark and link gives its card, and a run and a cycle open and return to the very spot left;
 - **AC5:** CR-CRU-329's bar for a busy release still holds.
 
