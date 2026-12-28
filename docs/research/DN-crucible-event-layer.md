@@ -166,5 +166,7 @@ Each is scored again at its gap analysis. With what 1.2.0 holds now, 24 points, 
   writes one line on what a person asked, answered or commented, kept with that touch point. Whether such a line may be stored is open: until now no word of what is said is kept.
 - **For later, the core on Nai** (the user, 2026-12-28): Nai, a queue-based event processor with connectors, a network layer and a framework for language-model providers, carries the dispatcher's core. It needs a Crucible connector, which runs the client's own
   commands, and a harness connector, whose near end is the Pi extension or the plugin. The scribe is a step in it that enriches an event and drops the text. To be looked into: how small Nai runs beside one project, and who builds what between Model B, Nai and Crucible.
+- **For later, how the router decides** (the user, 2026-12-28): it gives an agent its provider and model when it starts, through the harness connector. Its decisions become rules in Nai's DSL that weigh cost against quality, written by a dedicated agent from Crucible's
+  indices. A harness of our own, a provider inside Nai's component stack, runs the dispatcher's own agents first. A person approves the rules; caps, the allowed list and the checker's other model stand above them; Crucible gives the figures and judges no model.
 
 - building the dispatcher; choosing a tool or a model; stopping an agent; reading a message's text; another database.
