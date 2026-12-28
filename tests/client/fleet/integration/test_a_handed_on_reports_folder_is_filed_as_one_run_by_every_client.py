@@ -13,7 +13,15 @@ non-zero with a reason when it is not (the folder empty, the folder missing,
 the board refusing), never running a compile in its place. The reports it
 was handed are left as they were. Without `--reports` each client does what
 it did before; go, which never had the verb, refuses and asks for the
-folder. Each client's `auto-ingest --help` says so.
+folder, with the exit of a call that is itself wrong. Each client's
+`auto-ingest --help` says so.
+
+A folder is taken whole or not at all (§5): one report among good ones that
+isn't XML, is cut short, or is XML but no report has the verb file nothing
+and send no run, exit 1, and name that file; once the folder is mended the
+same call files one run with the full totals. A report of no tests is filed,
+as a run of 0. A full path to the folder is read from anywhere, a relative
+one from `--project-dir`, never from where the dispatcher runs.
 
 No fake can prove the totals and the cycle: the board's own JUnit decoding
 and storage of the run are what a dispatcher relies on, so they are read back
@@ -129,6 +137,28 @@ FOLDERS = {
         "totals": {"total": 5, "passed": 3, "failed": 1, "pending": 1},
     },
 }
+
+#: The reports a folder taken whole or not at all is tried with: two good
+#: ones, and a third that can't be read, in each way it can fail. Mended, the
+#: third is `MENDED`, and the folder's run has `MENDED_TOTALS`.
+_GAMMA = (("starts", "pass"), ("halts", "pass"))
+GOOD_BESIDE = {"TEST-alpha.xml": _surefire(_suite("alpha", _ALPHA)),
+               "TEST-beta.xml": _surefire(_suite("beta", _BETA))}
+UNREADABLE_NAME = "TEST-gamma.xml"
+_GAMMA_DOCUMENT = _surefire(_suite("gamma", _GAMMA))
+UNREADABLE = {
+    "one that isn't XML": "the runner crashed before it wrote its report\n",
+    "one cut short": _GAMMA_DOCUMENT[:len(_GAMMA_DOCUMENT) // 2],
+    "one that is XML but no report": (_XML_HEAD + "<project><name>widget</name>"
+                                      "<version>1.0</version></project>\n"),
+}
+MENDED = _GAMMA_DOCUMENT
+MENDED_TOTALS = {"total": 7, "passed": 5, "failed": 1, "pending": 1}
+
+#: A report of no tests: filed, as a run of 0.
+NO_TESTS = _testsuites('  <testsuite name="widget" tests="0" failures="0" errors="0" '
+                       'skipped="0" time="0.000">\n  </testsuite>\n')
+NO_TESTS_TOTALS = {"total": 0, "passed": 0, "failed": 0, "pending": 0}
 
 #: An all-green report, for the drives without `--reports`.
 _GREEN = (("turns", "pass"), ("stops", "pass"))
@@ -339,15 +369,16 @@ class _HandedOnReportsCase(unittest.TestCase):
                                f"{why(result, axi)}")
 
     @classmethod
-    def ingest(cls, client, root, *argv, verb=VERB):
+    def ingest(cls, client, root, *argv, verb=VERB, cwd=None):
         """One `<verb> --project-dir <root> <argv>` of `client` on the
-        tripwire PATH, with what the board received and the tools run."""
+        tripwire PATH, run from `cwd` (the root's parent when not given),
+        with what the board received and the tools run."""
         env = {k: v for k, v in os.environ.items() if k not in STRIPPED_ENV}
         env["PATH"] = cls.path
         mark = cls.board.proxy.count()
         if cls.tool_log.exists():
             cls.tool_log.unlink()
-        result, axi = drive(cls.fleet.script(client), verb, root, *argv, env=env)
+        result, axi = drive(cls.fleet.script(client), verb, root, *argv, env=env, cwd=cwd)
         tools_run = (cls.tool_log.read_text(encoding="utf-8").splitlines()
                      if cls.tool_log.exists() else [])
         return _Drive(result, axi, cls.board.proxy.since(mark), tools_run)
@@ -508,6 +539,153 @@ class AFolderThatCannotBeFiledIsRefusedWithAReasonTest(_HandedOnReportsCase):
                 self.assertEqual(self.after[client], self.before[client], run.diag())
 
 
+class AFolderIsTakenWholeOrNotAtAllTest(_HandedOnReportsCase):
+    """Each client is handed a folder of two good reports and a third that
+    can't be read, in each of the three ways; then the same call again once
+    the third is mended. And a folder whose one report holds no test."""
+
+    @classmethod
+    def drive_all(cls):
+        cls.agents = {}
+        cls.mended = {}
+        for client in CLIENTS:
+            for case, document in UNREADABLE.items():
+                agent = f"whole-{client}-{_slug(case)}"
+                root = cls.project()
+                reports = cls.scratch / f"{client}-{_slug(case)}"
+                _write_files(reports, {**GOOD_BESIDE, UNREADABLE_NAME: document})
+                cls.start_session(client, root, agent)
+                cls.agents[(client, case)] = agent
+                argv = ("--agent", agent, "--reports", str(reports),
+                        "--cycle", str(cls.cycle_id))
+                cls.drives[(client, case)] = cls.ingest(client, root, *argv)
+                (reports / UNREADABLE_NAME).write_text(MENDED, encoding="utf-8")
+                cls.mended[(client, case)] = cls.ingest(client, root, *argv)
+            agent = f"no-tests-{client}"
+            root = cls.project()
+            reports = cls.scratch / f"{client}-no-tests"
+            _write_files(reports, {"junit.xml": NO_TESTS})
+            cls.start_session(client, root, agent)
+            cls.agents[(client, "no tests")] = agent
+            cls.drives[(client, "no tests")] = cls.ingest(
+                client, root, "--agent", agent, "--reports", str(reports),
+                "--cycle", str(cls.cycle_id))
+
+    def each(self):
+        """`(client, case, drive)` for every client and unreadable report."""
+        return [(client, case, self.drives[(client, case)])
+                for client in CLIENTS for case in UNREADABLE]
+
+    def test_a_folder_with_a_report_that_cannot_be_read_is_refused_with_exit_one(self):
+        for client, case, run in self.each():
+            with self.subTest(client=client, case=case):
+                self.assertEqual(run.result.returncode, 1, run.diag())
+                self.assertEqual(run.axi.get("verb"), VERB, run.diag())
+                self.assertIs(run.axi.get("ok"), False, run.diag())
+
+    def test_the_refusal_names_the_report_that_cannot_be_read(self):
+        for client, case, run in self.each():
+            with self.subTest(client=client, case=case):
+                error = str(run.axi.get("error") or "")
+                self.assertIn(UNREADABLE_NAME, error, run.diag())
+                for good in GOOD_BESIDE:
+                    self.assertNotIn(good, error, f"only the bad report is named: {run.diag()}")
+
+    def test_nothing_of_the_folder_is_filed_or_sent(self):
+        for client, case, run in self.each():
+            with self.subTest(client=client, case=case):
+                self.assertEqual(run.run_posts(), [], run.diag())
+                self.assertEqual(run.tools_run, [], run.diag())
+                stored = self.stored_runs(self.agents[(client, case)])
+                self.assertEqual(len(stored), 1,
+                                 f"the mended call's run alone: {stored!r} {run.diag()}")
+
+    def test_the_same_call_once_the_folder_is_mended_files_one_run_with_the_full_totals(self):
+        for client, case, run in self.each():
+            mended = self.mended[(client, case)]
+            with self.subTest(client=client, case=case):
+                self.assertEqual(mended.result.returncode, 0, mended.diag())
+                self.assertIs(mended.axi.get("ok"), True, mended.diag())
+                self.assertEqual(len(mended.run_posts()), 1, mended.diag())
+                stored = self.stored_runs(self.agents[(client, case)])
+                self.assertEqual(len(stored), 1, f"{stored!r} {mended.diag()}")
+                summary = stored[0].get("summary") or {}
+                self.assertEqual({k: summary.get(k) for k in MENDED_TOTALS}, MENDED_TOTALS,
+                                 f"{run.diag()} then {mended.diag()}")
+                self.assertEqual(stored[0].get("cycleId"), self.cycle_id, mended.diag())
+
+    def test_a_report_of_no_tests_is_filed_as_a_run_of_none(self):
+        for client in CLIENTS:
+            run = self.drives[(client, "no tests")]
+            with self.subTest(client=client):
+                self.assertEqual(run.result.returncode, 0, run.diag())
+                self.assertIs(run.axi.get("ok"), True, run.diag())
+                stored = self.stored_runs(self.agents[(client, "no tests")])
+                self.assertEqual(len(stored), 1, run.diag())
+                summary = stored[0].get("summary") or {}
+                self.assertEqual({k: summary.get(k) for k in NO_TESTS_TOTALS},
+                                 NO_TESTS_TOTALS, run.diag())
+
+
+class TheFoldersPathIsReadAsTheContractSaysTest(_HandedOnReportsCase):
+    """Each client, run from a folder that is not the project's, is handed
+    its folder by a full path outside the project, by a path relative to
+    `--project-dir`, and by a path that is there only relative to where it
+    runs."""
+
+    CASES = ("a full path", "a path relative to the project",
+             "a path there only from where the dispatcher runs")
+
+    @classmethod
+    def drive_all(cls):
+        cls.agents = {}
+        files = FOLDERS["several TEST-*.xml"]["files"]
+        for client in CLIENTS:
+            for case in cls.CASES:
+                agent = f"path-{client}-{_slug(case)}"
+                root = cls.project()
+                here = cls.scratch / f"{client}-{_slug(case)}-runs-here"
+                here.mkdir()
+                if case == "a full path":
+                    folder = cls.scratch / f"{client}-full-path" / "reports"
+                    given = str(folder)
+                elif case == "a path relative to the project":
+                    folder = Path(root) / "handed" / "reports"
+                    given = os.path.join("handed", "reports")
+                else:
+                    folder = here / "handed" / "reports"
+                    given = os.path.join("handed", "reports")
+                _write_files(folder, files)
+                cls.start_session(client, root, agent)
+                cls.agents[(client, case)] = agent
+                cls.drives[(client, case)] = cls.ingest(
+                    client, root, "--agent", agent, "--reports", given,
+                    "--cycle", str(cls.cycle_id), cwd=here)
+
+    def test_a_full_path_or_one_relative_to_the_project_is_filed_from_anywhere(self):
+        totals = FOLDERS["several TEST-*.xml"]["totals"]
+        for client in CLIENTS:
+            for case in self.CASES[:2]:
+                run = self.drives[(client, case)]
+                with self.subTest(client=client, case=case):
+                    self.assertEqual(run.result.returncode, 0, run.diag())
+                    self.assertIs(run.axi.get("ok"), True, run.diag())
+                    stored = self.stored_runs(self.agents[(client, case)])
+                    self.assertEqual(len(stored), 1, run.diag())
+                    summary = stored[0].get("summary") or {}
+                    self.assertEqual({k: summary.get(k) for k in totals}, totals, run.diag())
+
+    def test_a_relative_path_is_never_read_from_where_the_dispatcher_runs(self):
+        case = self.CASES[2]
+        for client in CLIENTS:
+            run = self.drives[(client, case)]
+            with self.subTest(client=client):
+                self.assertEqual(run.result.returncode, 1, run.diag())
+                self.assertIs(run.axi.get("ok"), False, run.diag())
+                self.assertEqual(run.run_posts(), [], run.diag())
+                self.assertEqual(self.stored_runs(self.agents[(client, case)]), [], run.diag())
+
+
 def _refuse_runs(method, path, _body):
     route = path.split("?", 1)[0]
     if method == "POST" and (route == RUN_ROUTE or route.startswith(RUN_ROUTE + "/")):
@@ -572,14 +750,50 @@ class WithoutReportsEachClientDoesWhatItDidTest(_HandedOnReportsCase):
 
     def test_go_without_a_folder_refuses_and_asks_for_it(self):
         run = self.drives["go"]
-        # A usage refusal that names `--reports` asks for it too, so any
-        # non-zero exit will do here.
-        self.assertNotEqual(run.result.returncode, 0, run.diag())
+        # A field missing: the call itself is wrong, which §5 says exits 2.
+        self.assertEqual(run.result.returncode, USAGE_EXIT, run.diag())
         self.assertEqual(run.axi.get("verb"), VERB, run.diag())
         self.assertIs(run.axi.get("ok"), False, run.diag())
-        self.assertIn("--reports", json.dumps(run.axi), run.diag())
+        self.assertIn("--reports", str(run.axi.get("error") or ""), run.diag())
         self.assertEqual(run.run_posts(), [], run.diag())
         self.assertEqual(run.tools_run, [], run.diag())
+
+
+class WithoutReportsAReportThatCannotBeReadIsTakenAsBeforeTest(_HandedOnReportsCase):
+    """Without `--reports`, a report that can't be read beside a good one in a
+    client's own place is taken as it was before: only a folder handed on is
+    taken whole or not at all. The clients whose own place holds several
+    `TEST-*.xml`."""
+
+    CLIENTS = tuple(client for client, (_, name) in DEFAULT_REPORTS.items()
+                    if name.startswith("TEST-"))
+
+    @classmethod
+    def drive_all(cls):
+        cls.agents = {}
+        for client in cls.CLIENTS:
+            where, name = DEFAULT_REPORTS[client]
+            agent = f"default-unreadable-{client}"
+            root = cls.project()
+            _write_files(root / where, {name: _surefire(_suite("widget", _GREEN)),
+                                        UNREADABLE_NAME: UNREADABLE["one cut short"]})
+            cls.start_session(client, root, agent)
+            cls.agents[client] = agent
+            cls.drives[client] = cls.ingest(
+                client, root, "--agent", agent, "--cycle", str(cls.cycle_id),
+                *DEFAULT_ARGV.get(client, ()))
+
+    def test_the_good_report_of_the_clients_own_place_is_filed_as_before(self):
+        for client in self.CLIENTS:
+            with self.subTest(client=client):
+                run = self.drives[client]
+                self.assertEqual(run.result.returncode, 0, run.diag())
+                self.assertIs(run.axi.get("ok"), True, run.diag())
+                stored = self.stored_runs(self.agents[client])
+                self.assertEqual(len(stored), 1, run.diag())
+                summary = stored[0].get("summary") or {}
+                self.assertEqual({k: summary.get(k) for k in GREEN_TOTALS},
+                                 GREEN_TOTALS, run.diag())
 
 
 class EachClientsHelpSaysWhatTheVerbTakesTest(_HandedOnReportsCase):

@@ -42,10 +42,13 @@ from pathlib import Path
 
 from tests.client.dispatcher_contract import (
     CONTRACT_NAME,
+    PHRASES,
+    REPORT_VERBS,
     clock_skew_minutes,
     commands,
     common_flags,
     roles,
+    row,
     rule,
 )
 from tests.client.orchestrator_event_harness import EVENT_FLAGS
@@ -77,22 +80,6 @@ from tests.client.stand_in_dispatcher import (
 
 CLIENTS = tuple(CLIENT_SCRIPTS)
 
-#: The session commands and `quota`, which §5 says also take their report
-#: whole as JSON.
-REPORT_VERBS = ("session-start", "session-state", "session-spend", "session-end", "quota")
-
-#: The token flags: "tokens by kind".
-TOKEN_FLAGS = tuple(flag for flag, path in SPEND_FLAGS if path[:2] == ("spend", "tokens"))
-
-#: What each phrase in words of the table stands for, as flags.
-PHRASES = {
-    "first spend": tuple(flag for flag, _ in SPEND_FLAGS),
-    "last spend": tuple(flag for flag, _ in SPEND_FLAGS),
-    "at least one figure": tuple(flag for flag, _ in SPEND_FLAGS),
-    "tokens by kind": TOKEN_FLAGS,
-    "several windows as JSON": ("--report",),
-}
-
 #: Each command's flags and the report field each sets, from the suites that
 #: pin what the verbs send, by the first key of its path.
 FIELDS_OF = {
@@ -110,8 +97,9 @@ RUN_NEEDS_ITS_CYCLE_WORDS = (
 REFUSAL_EXIT = "A refusal's exit:"
 REFUSAL_EXIT_WORDS = (
     "2 when the call itself is wrong, a field missing or not allowed, so that sending the "
-    "same again never helps; 1 for every other refusal: a folder with no report in it, a run "
-    "that needs its cycle, a board that refuses, can't be reached or is busy.")
+    "same again never helps; 1 for every other refusal: a folder with no report in it, or with "
+    "one that can't be read, a run that needs its cycle, a board that refuses, can't be "
+    "reached or is busy.")
 CLIENT_REFUSAL_EXIT = 2
 BOARD_REFUSAL_EXIT = 1
 
@@ -260,7 +248,7 @@ class EveryCommandAndFieldOfTheContractTest(unittest.TestCase):
         return argv
 
     def full_argv(self, verb, agent, **kwargs):
-        command = self.table[verb]
+        command = row(self.table, verb)
         return self.argv_of(verb, command.must + command.may, agent, **kwargs)
 
     def run_ok(self, client, verb, *argv, stdin=None):
@@ -328,7 +316,7 @@ class EveryCommandAndFieldOfTheContractTest(unittest.TestCase):
                          f"the roles of today, as {CONTRACT_NAME} §5 lists them")
         for verb, flag, field in (("session-state", "--state", "state"),
                                   ("session-end", "--end-state", "endState")):
-            listed = [item.values for item in self.table[verb].must if flag in item.flags]
+            listed = [item.values for item in row(self.table, verb).must if flag in item.flags]
             self.assertEqual(len(listed), 1, f"{CONTRACT_NAME} §5's `{verb}` row: {flag}")
             self.assertEqual(tuple(fields[verb]["fields"][field]["values"]), listed[0],
                              f"{CONTRACT_NAME} §5 lists {flag} {listed[0]}")
@@ -382,7 +370,7 @@ class EveryCommandAndFieldOfTheContractTest(unittest.TestCase):
 
     def hand_on_alone(self, dispatcher, client, agent):
         """`auto-ingest` for `agent` with its must-haves alone."""
-        command = self.table["auto-ingest"]
+        command = row(self.table, "auto-ingest")
         return dispatcher.run(client, "auto-ingest",
                               *self.argv_of("auto-ingest", command.must, agent))
 
@@ -574,7 +562,8 @@ class EveryCommandAndFieldOfTheContractTest(unittest.TestCase):
                 self.assertEqual(session(self.board, call.axi["session"]).get("role"), role)
         for verb, flag, outside in (("session-state", "--state", "paused"),
                                     ("session-end", "--end-state", "finished")):
-            values = [item.values for item in self.table[verb].must if flag in item.flags][0]
+            values = [item.values for item in row(self.table, verb).must
+                      if flag in item.flags][0]
             for value in values:
                 with self.subTest(command=verb, value=value):
                     agent = f"value-{verb}-{value}"

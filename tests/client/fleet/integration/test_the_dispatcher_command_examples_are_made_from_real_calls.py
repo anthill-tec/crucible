@@ -15,6 +15,13 @@ A test fails when the committed file differs from what the calls make, and
 says how to write it anew: run this module with `DISPATCHER_EXAMPLES_WRITE=1`
 in its environment, and commit the file it writes.
 
+The examples are held to the contract too: every flag an example gives is in
+its command's row of §5 (or is the flag a refusal names as not taken), so a
+flag dropped from a row fails a test that names the contract; the file's
+header says a refusal's exit in §5's own words; and the answers a dispatcher
+acts on say what is true of `auto-ingest`, which runs no runner, and give the
+whole call to send again.
+
 Invocation:
     .venv/bin/python clients/python-crucible.py test --agent <id> --tests \
         tests.client.fleet.integration.test_the_dispatcher_command_examples_are_made_from_real_calls
@@ -30,7 +37,7 @@ import time
 import unittest
 from pathlib import Path
 
-from tests.client.dispatcher_contract import CONTRACT_NAME, commands
+from tests.client.dispatcher_contract import CONTRACT_NAME, commands, row, row_flags, rule
 from tests.client.project_create_harness import ScratchFleet, closed_port_url
 from tests.client.real_board import REPO_ROOT, RecordingProxy
 from tests.client.stand_in_dispatcher import (
@@ -38,6 +45,8 @@ from tests.client.stand_in_dispatcher import (
     active_cycle,
     answer_busy,
     boot_board,
+    junit_document,
+    runs,
     write_junit,
 )
 
@@ -54,6 +63,12 @@ WRITE_ANEW = (f"write it anew with `{WRITE_VARIABLE}=1 .venv/bin/python clients/
 #: The client every example is made with; the file names it `<client>`.
 CLIENT = "python"
 
+#: §5's rule on a refusal's exit, by its bold lead: the file's header gives it.
+REFUSAL_EXIT = "A refusal's exit:"
+
+#: The report of the unreadable folder that is cut short, beside a good one.
+CUT_SHORT = "TEST-cut.xml"
+
 PLACEHOLDERS = (
     ("<client>", "the project's installed client"),
     ("<project-dir>", "the project's root, where its `.env` and `crucible.toml` are"),
@@ -67,6 +82,7 @@ PLACEHOLDERS = (
     ("<reports-folder>", "a folder of JUnit reports"),
     ("<empty-folder>", "a folder holding no report"),
     ("<missing-folder>", "a folder that is not there"),
+    ("<unreadable-folder>", "a folder holding a report that can't be read"),
 )
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
@@ -133,6 +149,9 @@ class TheDispatcherCommandExamplesTest(unittest.TestCase):
             cls.empty = cls.scratch / "empty"
             cls.empty.mkdir()
             cls.missing = cls.scratch / "missing"
+            cls.unreadable = write_junit(cls.scratch / "unreadable", [("turns", "pass")])
+            whole = junit_document([("stops", "pass"), ("waits", "skip")])
+            (cls.unreadable / CUT_SHORT).write_text(whole[:len(whole) // 2], encoding="utf-8")
             cls.examples = cls.make_examples()
             cls.text = cls.render()
         except BaseException:
@@ -205,6 +224,8 @@ class TheDispatcherCommandExamplesTest(unittest.TestCase):
              "--reports", str(cls.empty), "--cycle", cycle)
         call("Refused: a folder that is not there", "auto-ingest", "--agent", "red-1",
              "--reports", str(cls.missing), "--cycle", cycle)
+        call("Refused: a folder with a report that can't be read", "auto-ingest",
+             "--agent", "red-1", "--reports", str(cls.unreadable), "--cycle", cycle)
         call("Taken: an agent started for no cycle", "session-start", "--agent", "report-1",
              "--role", "report")
         call("Refused: a run that would carry no cycle while one is active", "auto-ingest",
@@ -246,6 +267,7 @@ class TheDispatcherCommandExamplesTest(unittest.TestCase):
             str(cls.busy.root): "<project-dir>",
             str(cls.empty): "<empty-folder>",
             str(cls.missing): "<missing-folder>",
+            str(cls.unreadable): "<unreadable-folder>",
             cls.busy_proxy.url: "<board>",
             cls.board.url: "<board>",
             cls.board.base: "<board>",
@@ -269,10 +291,8 @@ class TheDispatcherCommandExamplesTest(unittest.TestCase):
             f"written anew with `{WRITE_VARIABLE}=1` set for that test.",
             "",
             "Every answer is an envelope that says `ok`; a command exits non-zero when it is "
-            "refused. Exit 2 is a refusal by the client, before anything is sent: sending the "
-            "same again never helps. Exit 1 is the board's refusal, or a board that could not "
-            "be reached or was busy: send it again only when its error says *connection "
-            "failed*, or that the board is busy.",
+            f"refused. **{REFUSAL_EXIT}** {rule(REFUSAL_EXIT)} Send a refusal again only when "
+            "its error says *connection failed*, or that the board is busy.",
             "",
             "**Placeholders:**",
             "",
@@ -339,6 +359,61 @@ class TheDispatcherCommandExamplesTest(unittest.TestCase):
                     self.assertTrue(_reason(c.axi), f"a refusal says why: {c.why()}")
                     self.assertEqual(c.not_taken, example.title.startswith("Not taken"), c.why())
         self.assertIn(f"## `{verbs[0]}`", self.text)
+
+    def test_every_flag_an_example_gives_is_in_its_commands_row_of_the_contract(self):
+        table = commands()
+        for example in self.examples:
+            c = example.call
+            with self.subTest(example=example.title, command=c.verb):
+                listed = row_flags(row(table, c.verb))
+                given = [a.split("=", 1)[0] for a in c.argv if a.startswith("--")]
+                outside = [flag for flag in given if flag not in listed]
+                # A flag outside the row is given only to show it refused,
+                # and the refusal names it.
+                named = [flag for flag in outside
+                         if example.title.startswith("Refused") and flag in c.error]
+                self.assertEqual(
+                    outside, named,
+                    f"{CONTRACT_NAME} §5's row for `{c.verb}` lists {listed}, and the example "
+                    f"'{example.title}' gives {outside}: the contract and the examples differ")
+
+    def example(self, title):
+        found = [e for e in self.examples if e.title == title]
+        self.assertEqual(len(found), 1, f"one example titled {title!r}")
+        return found[0].call
+
+    def test_the_examples_header_says_a_refusals_exit_in_the_contracts_words(self):
+        header = self.text.split("**Placeholders:**", 1)[0]
+        self.assertIn(f"**{REFUSAL_EXIT}** {rule(REFUSAL_EXIT)}", " ".join(header.split()))
+        self.assertNotIn("Exit 2 is a refusal by the client, before anything is sent", header)
+
+    def test_a_run_refused_for_want_of_a_cycle_speaks_of_no_runner(self):
+        c = self.example("Refused: a run that would carry no cycle while one is active")
+        self.assertEqual(c.result.returncode, 1, c.why())
+        self.assertIn("nothing was filed", c.error, c.why())
+        said = " ".join([c.error, *[str(h) for h in c.axi.get("help") or []]]).lower()
+        self.assertNotIn("runner", said, f"auto-ingest runs no runner: {c.why()}")
+        self.assertNotIn("nothing ran", said, f"auto-ingest runs nothing: {c.why()}")
+
+    def test_the_help_after_a_folder_with_no_report_gives_the_whole_call_again(self):
+        for title in ("Refused: a folder that holds no report",
+                      "Refused: a folder that is not there"):
+            c = self.example(title)
+            with self.subTest(example=title):
+                self.assertEqual(c.result.returncode, 1, c.why())
+                again = [str(h) for h in c.axi.get("help") or []
+                         if "auto-ingest" in str(h)]
+                self.assertEqual(len(again), 1, f"one help gives the call again: {c.why()}")
+                for flag in ("--agent", "--reports"):
+                    self.assertIn(flag, again[0], f"the call again is whole: {c.why()}")
+
+    def test_a_folder_with_a_report_that_cannot_be_read_is_refused_naming_it(self):
+        c = self.example("Refused: a folder with a report that can't be read")
+        self.assertEqual((c.result.returncode, c.axi.get("ok")), (1, False), c.why())
+        self.assertIn(CUT_SHORT, c.error, c.why())
+        # red-1's two runs taken are all it filed: the folder was not half filed.
+        filed = [run.get("summary", {}).get("total") for run in runs(self.board, "red-1")]
+        self.assertEqual(filed, [3, 3], c.why())
 
 
 def _quote(arg):

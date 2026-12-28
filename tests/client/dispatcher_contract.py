@@ -24,17 +24,40 @@ What is read:
   `lead` (`**A refusal's exit:**`), its wrapped lines joined.
 - `warning(if_text)`: the row of §6 whose first cell is `if_text`.
 - `case(number)`: the row of §9's table numbered `number`.
+- `row(table, verb)`: the row of `verb` in `commands()`, failing in words that
+  name the contract when the table has none.
+- `row_flags(command)`: every flag a row stands for, its phrases in words
+  read as flags (`PHRASES`), with the flags §5's prose says it takes too
+  (`--project-dir`, and `--report` for `REPORT_VERBS`).
 """
 
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from tests.client.session_verbs_harness import SPEND_FLAGS
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 #: The contract's file, and how the suites name it in a failure.
 CONTRACT = REPO_ROOT / "docs" / "CONTRACT-dispatcher-and-crucible.md"
 CONTRACT_NAME = "docs/CONTRACT-dispatcher-and-crucible.md"
+
+#: The session commands and `quota`, which §5's prose says also take their
+#: report whole as JSON with `--report -`.
+REPORT_VERBS = ("session-start", "session-state", "session-spend", "session-end", "quota")
+
+#: The token flags: "tokens by kind".
+TOKEN_FLAGS = tuple(flag for flag, path in SPEND_FLAGS if path[:2] == ("spend", "tokens"))
+
+#: What each phrase in words of §5's table stands for, as flags.
+PHRASES = {
+    "first spend": tuple(flag for flag, _ in SPEND_FLAGS),
+    "last spend": tuple(flag for flag, _ in SPEND_FLAGS),
+    "at least one figure": tuple(flag for flag, _ in SPEND_FLAGS),
+    "tokens by kind": TOKEN_FLAGS,
+    "several windows as JSON": ("--report",),
+}
 
 _NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
                  "seven": 7, "eight": 8, "nine": 9, "ten": 10}
@@ -143,6 +166,35 @@ def commands():
     return found
 
 
+def row(table, verb):
+    """The row of `verb` in `table` (`commands()`); a command the table no
+    longer has fails in words that name the contract, never a bare
+    `KeyError`."""
+    if verb not in table:
+        raise ContractUnreadable(
+            f"{CONTRACT_NAME} §5 has no row for `<client> {verb}`: its commands are "
+            f"{', '.join(table) or 'none'}; the test that holds it changes with the contract")
+    return table[verb]
+
+
+def row_flags(command):
+    """Every flag `command`'s row stands for, in its order: the flags it
+    names, the flags its phrases stand for, `--project-dir`, which §5's prose
+    says every command takes, and `--report` for `REPORT_VERBS`. A phrase
+    `PHRASES` does not know fails, naming the contract."""
+    flags = list(command.flags())
+    for phrase in command.phrases():
+        if phrase not in PHRASES:
+            raise ContractUnreadable(
+                f"{CONTRACT_NAME} §5's row for `{command.verb}` names {phrase!r}, which the "
+                "suites cannot read as flags: change them with the contract")
+        flags += [f for f in PHRASES[phrase] if f not in flags]
+    flags += [f for f in ("--project-dir",) if f not in flags]
+    if command.verb in REPORT_VERBS and "--report" not in flags:
+        flags.append("--report")
+    return flags
+
+
 def roles():
     """The roles of today, as §5 lists them."""
     match = re.search(r"\*\*Roles today:\*\*\s*(.+?)\.\s*$", section(5), re.M)
@@ -205,6 +257,6 @@ def case(number):
     raise ContractUnreadable(f"{CONTRACT_NAME} §9 has no case {number}")
 
 
-__all__ = ["CONTRACT", "CONTRACT_NAME", "Command", "ContractUnreadable", "Item", "case",
-           "clock_skew_minutes", "commands", "common_flags", "roles", "rule", "section",
-           "text", "warning"]
+__all__ = ["CONTRACT", "CONTRACT_NAME", "Command", "ContractUnreadable", "Item", "PHRASES",
+           "REPORT_VERBS", "TOKEN_FLAGS", "case", "clock_skew_minutes", "commands",
+           "common_flags", "roles", "row", "row_flags", "rule", "section", "text", "warning"]

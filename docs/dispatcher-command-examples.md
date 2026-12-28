@@ -4,7 +4,7 @@ Each command of [the contract between the dispatcher and Crucible](CONTRACT-disp
 
 Made from real calls against a scratch board by `tests/client/fleet/integration/test_the_dispatcher_command_examples_are_made_from_real_calls.py`. Never edit it by hand: when the commands change, the test fails, and the file is written anew with `DISPATCHER_EXAMPLES_WRITE=1` set for that test.
 
-Every answer is an envelope that says `ok`; a command exits non-zero when it is refused. Exit 2 is a refusal by the client, before anything is sent: sending the same again never helps. Exit 1 is the board's refusal, or a board that could not be reached or was busy: send it again only when its error says *connection failed*, or that the board is busy.
+Every answer is an envelope that says `ok`; a command exits non-zero when it is refused. **A refusal's exit:** 2 when the call itself is wrong, a field missing or not allowed, so that sending the same again never helps; 1 for every other refusal: a folder with no report in it, or with one that can't be read, a run that needs its cycle, a board that refuses, can't be reached or is busy. Send a refusal again only when its error says *connection failed*, or that the board is busy.
 
 **Placeholders:**
 
@@ -20,6 +20,7 @@ Every answer is an envelope that says `ok`; a command exits non-zero when it is 
 - `<reports-folder>`: a folder of JUnit reports
 - `<empty-folder>`: a folder holding no report
 - `<missing-folder>`: a folder that is not there
+- `<unreadable-folder>`: a folder holding a report that can't be read
 
 ## `session-start`: an agent starts
 
@@ -503,7 +504,7 @@ axi:
   tier: none
   events: []
   error: no junit.xml or TEST-*.xml in <empty-folder>; nothing was filed
-  help[2]: re-run auto-ingest --agent <agentId>,status
+  help[2]: re-run auto-ingest --agent <agentId> --reports <folder>,status
   context:
     projectKey: <project-key>
     agentId: red-1
@@ -526,12 +527,34 @@ axi:
   tier: none
   events: []
   error: the reports folder <missing-folder> does not exist; nothing was filed
-  help[2]: re-run auto-ingest --agent <agentId>,status
+  help[2]: re-run auto-ingest --agent <agentId> --reports <folder>,status
   context:
     projectKey: <project-key>
     agentId: red-1
   warnings[1]{code,detail}:
     no-test-reports,the reports folder <missing-folder> does not exist; nothing was filed
+```
+
+### Refused: a folder with a report that can't be read
+
+```
+$ <client> auto-ingest --project-dir <project-dir> --agent red-1 --reports <unreadable-folder> --cycle <cycle-id>
+```
+
+Answer, exit 1:
+
+```
+axi:
+  verb: auto-ingest
+  ok: false
+  tier: none
+  events: []
+  error: "<unreadable-folder>/TEST-cut.xml can't be read: malformed XML: unterminated opening tag; nothing was filed"
+  help[2]: re-run auto-ingest --agent <agentId> --reports <folder>,status
+  context:
+    projectKey: <project-key>
+    agentId: red-1
+  warnings: []
 ```
 
 ### Refused: a run that would carry no cycle while one is active
@@ -548,7 +571,7 @@ axi:
   ok: false
   tier: none
   events: []
-  error: "the project has an active cycle (<cycle-id>) and this run would carry none: agent report-1 is bound to no cycle and neither --cycle nor --release was given; refused before the runner started, so nothing ran and nothing was filed"
+  error: "the project has an active cycle (<cycle-id>) and this run would carry none: agent report-1 is bound to no cycle and neither --cycle nor --release was given; nothing was filed"
   help[2]: re-run with --cycle <cycle-id> — the project's active cycle,"or register the agent bound to that cycle first (register --agent <agentId> --cycle <id>), then re-run"
   context:
     projectKey: <project-key>
