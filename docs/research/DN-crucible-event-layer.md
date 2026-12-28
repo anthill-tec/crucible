@@ -168,5 +168,7 @@ Each is scored again at its gap analysis. With what 1.2.0 holds now, 24 points, 
   commands, and a harness connector, whose near end is the Pi extension or the plugin. The scribe is a step in it that enriches an event and drops the text. To be looked into: how small Nai runs beside one project, and who builds what between Model B, Nai and Crucible.
 - **For later, how the router decides** (the user, 2026-12-28): it gives an agent its provider and model when it starts, through the harness connector. Its decisions become rules in Nai's DSL that weigh cost against quality, written by a dedicated agent from Crucible's
   indices. A harness of our own, a provider inside Nai's component stack, runs the dispatcher's own agents first. A person approves the rules; caps, the allowed list and the checker's other model stand above them; Crucible gives the figures and judges no model.
+  It carries on the earlier Roundhouse idea and is modelled on NVIDIA NeMo Switchyard (Apache 2.0, a Rust core, beta), which chooses a model for each request: by judging the task, or by watching how the run goes. To be weighed: a model changed half-way loses its prompt
+  cache, from which our agents mostly live. Nai's queue is partitioned, so that each agent's events stay in order while many are taken side by side.
 
 - building the dispatcher; choosing a tool or a model; stopping an agent; reading a message's text; another database.
