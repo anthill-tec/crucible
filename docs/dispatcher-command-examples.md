@@ -549,7 +549,7 @@ axi:
   ok: false
   tier: none
   events: []
-  error: "<unreadable-folder>/TEST-cut.xml can't be read: it is cut short (unclosed token: line 2, column 92); nothing was filed"
+  error: "<unreadable-folder>/TEST-cut.xml can't be read: it is cut short (unterminated opening tag); nothing was filed"
   help[2]: re-run auto-ingest --agent <agentId> --reports <folder>,status
   context:
     projectKey: <project-key>

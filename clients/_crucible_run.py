@@ -34,7 +34,6 @@ import threading
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
-import xml.parsers.expat
 from collections.abc import Callable
 from typing import Any
 
@@ -2363,59 +2362,112 @@ def handed_on_report_paths(reports_dir, names=HANDED_ON_REPORT_NAMES):
 #: and the surefire form's one `<testsuite>`.
 JUNIT_REPORT_ROOTS = ("testsuites", "testsuite")
 
-#: How much of a report is read at a time while it is checked, so a large
-#: report is never held whole by the check.
-_REPORT_CHECK_CHUNK = 1 << 16
+# The check below follows the board's own JUnit reader, `parseXml` and
+# `parseJunit` in src/codecs/junit.ts, step for step: who changes one changes
+# the other. It refuses exactly what that reader throws on, and lets pass all
+# it lets pass (any character, an entity it does not know, a DTD, a default
+# namespace). It expands no entity and fetches nothing.
+
+#: The whitespace of JavaScript's `\s` and `trim()`, as the board reads it.
+_JS_SPACE = ("\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
+             "\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
+_S = re.escape(_JS_SPACE)
+_TAG_NAME = re.compile(f"[^{_S}/>]+")
+_ATTRIBUTE = re.compile(f"([^{_S}=/>]+)[{_S}]*=[{_S}]*(\"([^\"]*)\"|'([^']*)')")
+_ENTITY = re.compile(r"&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);")
+#: The markup the board's reader steps over: its opening, its end, its name.
+_SKIPPED_MARKUP = (("<!--", "-->", "comment"),
+                   ("<![CDATA[", "]]>", "CDATA section"),
+                   ("<?", "?>", "processing instruction"),
+                   ("<!", ">", "declaration"))
 
 
-class _ReportEntityDeclared(Exception):
-    """A report declares an entity, which the check never expands."""
+def _no_character(text, start=0, end=None):
+    """The first character reference of `text[start:end]` past U+10FFFF,
+    which the board's `decodeEntities` throws on, or `None`."""
+    for match in _ENTITY.finditer(text, start, len(text) if end is None else end):
+        body = match.group(1)
+        if body.startswith("#"):
+            code = int(body[2:], 16) if body.startswith("#x") else int(body[1:])
+            if code > 0x10FFFF:
+                return match.group(0)
+    return None
 
 
-def _refuse_entity_declaration(*_declaration):
-    raise _ReportEntityDeclared()
+def _board_reading_fault(text):
+    """Why the board's JUnit reader would skip the report `text`, as
+    `("cut" | "malformed" | "no-element" | "root", detail)`, or `None`."""
+    stack, root, i = [], None, 0
+    while i < len(text):
+        if text[i] != "<":
+            end = text.find("<", i)
+            end = len(text) if end == -1 else end
+            if (ref := _no_character(text, i, end)) is not None:
+                return "malformed", f"{ref} names no character"
+            i = end
+            continue
+        skipped = next((m for m in _SKIPPED_MARKUP if text.startswith(m[0], i)), None)
+        if skipped is not None:
+            opener, closer, what = skipped
+            end = text.find(closer, i + len(opener))
+            if end == -1:
+                return "cut", f"unterminated {what}"
+            i = end + len(closer)
+        elif text.startswith("</", i):
+            end = text.find(">", i + 2)
+            if end == -1:
+                return "cut", "unterminated closing tag"
+            name = text[i + 2:end].strip(_JS_SPACE)
+            if not stack or stack.pop() != name:
+                return "malformed", f"unexpected closing tag </{name}>"
+            i = end + 1
+        else:
+            end = text.find(">", i + 1)
+            if end == -1:
+                return "cut", "unterminated opening tag"
+            inner = text[i + 1:end]
+            self_closing = inner.endswith("/")
+            if self_closing:
+                inner = inner[:-1]
+            name = _TAG_NAME.match(inner.strip(_JS_SPACE))
+            if name is None:
+                return "malformed", "empty tag name"
+            for attribute in _ATTRIBUTE.finditer(inner[len(name.group(0)):]):
+                value = attribute.group(3) if attribute.group(3) is not None else attribute.group(4)
+                if (ref := _no_character(value)) is not None:
+                    return "malformed", f"{ref} names no character"
+            if not stack and root is None:
+                root = name.group(0)
+            if not self_closing:
+                stack.append(name.group(0))
+            i = end + 1
+    if stack:
+        return "cut", f"unclosed tag <{stack[-1]}>"
+    if root is None:
+        return "no-element", "no root element"
+    if root not in JUNIT_REPORT_ROOTS:
+        return "root", root
+    return None
 
 
 def unreadable_report_reason(path):
-    """What is wrong with the report at `path`, or `None` when it is a whole
-    JUnit report: well-formed XML rooted at `<testsuites>` or `<testsuite>`.
-
-    The file is read a chunk at a time and parsed as it goes, so the check
-    never holds it whole. A report that declares an entity is refused, so no
-    entity is expanded, and no outside reference (a DTD, an external entity)
-    is ever fetched."""
-    parser = xml.parsers.expat.ParserCreate()
-    parser.SetParamEntityParsing(xml.parsers.expat.XML_PARAM_ENTITY_PARSING_NEVER)
-    parser.EntityDeclHandler = _refuse_entity_declaration
-    parser.UnparsedEntityDeclHandler = _refuse_entity_declaration
-    roots = []
-
-    def start(name, _attributes):
-        if not roots:
-            roots.append(name.rpartition(":")[2])
-
-    parser.StartElementHandler = start
-    at_end = False
+    """What is wrong with the report at `path`, or `None` when the board's
+    JUnit reader takes it: read as it is sent, UTF-8 text with a byte that
+    is no UTF-8 replaced, and judged as `_board_reading_fault` judges it."""
     try:
-        with open(path, "rb") as handle:
-            while chunk := handle.read(_REPORT_CHECK_CHUNK):
-                parser.Parse(chunk, False)
-            at_end = True
-            parser.Parse(b"", True)
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            fault = _board_reading_fault(handle.read())
     except OSError as exc:
         return f"it could not be opened ({exc.strerror or type(exc).__name__})"
-    except _ReportEntityDeclared:
-        return "it declares an entity, which is never expanded"
-    except xml.parsers.expat.ExpatError as exc:
-        if not roots:
-            return f"it is not XML ({exc})"
-        if at_end:
-            return f"it is cut short ({exc})"
-        return f"it is not well-formed XML ({exc})"
-    if roots[0] not in JUNIT_REPORT_ROOTS:
-        return (f"it is XML but no JUnit report: its root is <{roots[0]}>, "
+    if fault is None:
+        return None
+    kind, detail = fault
+    if kind == "root":
+        return (f"it is XML but no JUnit report: its root is <{detail}>, "
                 f"not <testsuites> or <testsuite>")
-    return None
+    return {"cut": f"it is cut short ({detail})",
+            "no-element": "it is not XML: it holds no element",
+            "malformed": f"it is not well-formed XML ({detail})"}[kind]
 
 
 def unreadable_reports_refusal(paths):
