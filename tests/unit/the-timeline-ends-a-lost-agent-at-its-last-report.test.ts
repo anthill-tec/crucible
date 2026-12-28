@@ -8,6 +8,11 @@
 // session in, however many of them the board holds, and a CR's extent ends at
 // its last report too, where an open session's still reaches now.
 //
+// A page that holds the read must tell for itself when a session it holds is
+// lost, as time passes: so the read gives the project's own time for lost, and
+// when each session never ended was last heard from. Those facts are pinned by
+// their values, not by their names.
+//
 // The wire is described in tests/helpers/timeline-board.ts. Every board runs
 // in process on a scratch store; the clock is set for every record, and the
 // project's sessions are taken for lost after six hours of silence.
@@ -26,7 +31,7 @@ import {
   timeline,
   timelineBoard,
 } from "../helpers/timeline-board.ts";
-import type { Board } from "../helpers/timeline-board.ts";
+import type { Board, TimelineWire } from "../helpers/timeline-board.ts";
 
 afterEach(stopTimelineBoards);
 
@@ -57,6 +62,28 @@ async function reportAt(b: Board, session: string, ms: number, costUsd: number):
   clock(ms);
   const res = await reportSpend(b.h, { projectKey: b.key, session, spend: { costUsd } });
   expect(res.status, `spend: ${JSON.stringify(res.body)}`).toBe(200);
+}
+
+/** The read's own figures, outside its lists of records: where the project's settings ride. */
+const RECORD_LISTS = new Set(["lanes", "sessions", "runs", "states", "cycles", "merges", "events", "gates", "messages"]);
+
+function figuresOf(value: unknown, out: number[] = []): number[] {
+  if (typeof value === "number") out.push(value);
+  else if (Array.isArray(value)) for (const v of value) figuresOf(v, out);
+  else if (value !== null && typeof value === "object") for (const v of Object.values(value)) figuresOf(v, out);
+  return out;
+}
+
+function readFigures(read: TimelineWire): number[] {
+  const own = Object.entries(read).filter(([key]) => !RECORD_LISTS.has(key));
+  return figuresOf(own.map(([, v]) => v));
+}
+
+/** The fields of a session, other than its start, whose value is `at`. */
+function fieldsAt(session: Record<string, unknown>, at: number): string[] {
+  return Object.entries(session)
+    .filter(([key, v]) => key !== "startedAt" && v === at)
+    .map(([key]) => key);
 }
 
 async function extentOf(b: Board, query: string): Promise<Record<string, unknown>> {
@@ -165,6 +192,40 @@ describe("the timeline ends a lost agent at its last report", () => {
     expect((await extentOf(b, "cr=CR-A")).extent).toEqual({ first: m(10), last: m(30) });
     expect((await extentOf(b, "cr=CR-B")).extent).toEqual({ first: m(40), last: now });
     expect((await extentOf(b, "release=9.1.0")).extent).toEqual({ first: m(10), last: now });
+  });
+
+  test("the read gives the project's own time for lost, so a page holding it can tell when a session it holds is lost", async () => {
+    const b = await lostBoard("timeline-lost-time");
+    const other = await timelineBoard("timeline-lost-time-other", ["9.1.0"]);
+    await setLiveness(other.h, other.key, { t1_ms: 30 * MINUTE, t2_ms: 90 * MINUTE, t3_ms: 12 * HOUR });
+    clock(m(30));
+
+    const mine = readFigures(await timeline(b, m(0), m(30)));
+    expect(mine, "this project takes a session for lost after six hours").toContain(LOST_AFTER);
+    const theirs = readFigures(await timeline(other, m(0), m(30)));
+    expect(theirs, "the other project, after ninety minutes").toContain(90 * MINUTE);
+    expect(theirs, "each read gives its own project's time, not another's").not.toContain(LOST_AFTER);
+  });
+
+  test("the read gives when each session never ended was last heard from, an orchestrator's too, and it moves on with its next report", async () => {
+    const b = await lostBoard("timeline-last-heard");
+    const orch = await startAt(b, m(0), { agentId: ORCH, role: "ORCHESTRATOR", actor: "orchestrator" });
+    await reportAt(b, orch, m(7), 0.1);
+    const open = await startAt(b, m(10), { agentId: "heard-green", role: "GREEN", cr: "CR-A" });
+    await reportAt(b, open, m(20), 0.2);
+    await reportAt(b, open, m(30), 0.3);
+    clock(m(40));
+    const read = await timeline(b, m(0), m(40));
+
+    expect(sessionOf(read, open).status).toBe("running");
+    expect(fieldsAt(sessionOf(read, open), m(30)), "the open session's last report, m30, is given").not.toEqual([]);
+    expect(fieldsAt(sessionOf(read, orch), m(7)), "the orchestrator's last report, m7, is given").not.toEqual([]);
+
+    await reportAt(b, open, m(45), 0.4);
+    clock(m(50));
+    const later = await timeline(b, m(0), m(50));
+    expect(fieldsAt(sessionOf(later, open), m(45)), "its next report, m45, is given in its place").not.toEqual([]);
+    expect(fieldsAt(sessionOf(later, open), m(30)), "and m30 no longer is").toEqual([]);
   });
 
   test("a CR whose one session is lost has its extent end there, the release's too", async () => {

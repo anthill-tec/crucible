@@ -308,6 +308,8 @@ export interface TimelineBoard {
   otherProjects?: string[];
   /** How a stretch read is answered; the records' stretch by default. */
   stretch?: (url: URL, answer: () => Response) => Response | Promise<Response>;
+  /** How an extent read is answered; the extents' by default. */
+  extent?: (url: URL, answer: () => Response) => Response | Promise<Response>;
 }
 
 export function defaultBoard(): TimelineBoard {
@@ -338,8 +340,11 @@ function answerFrom(board: TimelineBoard) {
     const p = url.pathname;
     const release = url.searchParams.get("release") ?? "";
     if (/^\/api\/v2\/projects\/[^/]+\/timeline\/extent$/.test(p)) {
-      const { status, body } = extentAnswerOf(board.extents, url);
-      return json(status, body);
+      const answer = () => {
+        const { status, body } = extentAnswerOf(board.extents, url);
+        return json(status, body);
+      };
+      return board.extent !== undefined ? board.extent(url, answer) : answer();
     }
     if (/^\/api\/v2\/projects\/[^/]+\/timeline$/.test(p)) {
       const answer = () => stretchAnswer(board, url);
@@ -404,15 +409,23 @@ let stream: FakeEventSource | null = null;
 
 /**
  * Mount the workspace at `pathname` on `board`, and open its stream. `storage`
- * is what this browser kept before the page loads (as `keptStorage` read it).
+ * is what this browser kept before the page loads (as `keptStorage` read it);
+ * `beforeBoot` runs once the window is up, before the page's script (a timer
+ * spy, say).
  */
-export async function mountTimeline(board: TimelineBoard, pathname: string, storage: Record<string, string> = {}): Promise<void> {
+export async function mountTimeline(
+  board: TimelineBoard,
+  pathname: string,
+  storage: Record<string, string> = {},
+  beforeBoot: () => void = () => {},
+): Promise<void> {
   stream = null;
   await mountUi({
     pathname,
     fetch: answerFrom(board),
     beforeBoot: () => {
       for (const [k, v] of Object.entries(storage)) window.localStorage.setItem(k, v);
+      beforeBoot();
       installChartLibraryFake();
       installEventSource(
         class extends FakeEventSource {
