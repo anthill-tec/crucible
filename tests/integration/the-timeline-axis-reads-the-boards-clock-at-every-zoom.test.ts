@@ -1,4 +1,5 @@
-// The Timeline zooms from some minutes to 31 days, and no further either way.
+// The Timeline zooms from some minutes to the whole release, and no further
+// either way.
 // Its time axis reads in the project's time zone (the board's), in units that
 // suit the zoom: the clock across a CR, the day across a month, and the day
 // wherever the clock alone is ambiguous. While one CR is fitted, every tick
@@ -88,20 +89,22 @@ async function zoomToBound(which: "in" | "out", most = 60): Promise<number[]> {
   return spans;
 }
 
-describe("the zoom is bounded: from some minutes to 31 days", () => {
-  test("zooming out widens the view to 31 days exactly, and no further; zoom-out is then disabled", async () => {
+describe("the zoom is bounded: from some minutes to the whole release", () => {
+  test("zooming out widens the view to the whole release the CR is in, and no further; zoom-out is then disabled", async () => {
     await mountTimeline(defaultBoard(), TIMELINE_PATH);
     const fitted = span();
+    const release = defaultExtents()["release:1.1.0"]!;
 
     const spans = await zoomToBound("out");
     expect(spans[1]!, "one zoom out widens the view").toBeGreaterThan(fitted);
-    for (const s of spans) expect(s, "the view never shows more than 31 days").toBeLessThanOrEqual(MOST);
-    expect(spans.at(-1), "the widest zoom shows 31 days").toBe(MOST);
-    expect(isDisabled(zoomButton("out")), "zoom-out stops at 31 days").toBe(true);
+    expect(isDisabled(zoomButton("out")), "zoom-out stops at the whole release").toBe(true);
     expect(isDisabled(zoomButton("in"))).toBe(false);
     const shown = view();
+    expect(shown.since, "the widest view begins at or before the release's first record").toBeLessThanOrEqual(release.first);
+    expect(shown.until, "and ends at or after its last").toBeGreaterThanOrEqual(release.last);
+    expect(shown.until - shown.since, "the release, some two days, not 31 days").toBeLessThanOrEqual(2 * (release.last - release.first));
+    for (const s of spans) expect(s, "the view never shows more than the release").toBeLessThanOrEqual(shown.until - shown.since);
     for (const s of stretchReads()) expect(s.until - s.since, "no read asks for more than 31 days").toBeLessThanOrEqual(MOST);
-    expect(shown.until - shown.since).toBe(MOST);
   });
 
   test("zooming in narrows the view to some minutes, and no further; zoom-in is then disabled", async () => {
@@ -140,10 +143,12 @@ describe("the time axis reads the board's clock in units that suit the zoom", ()
 
   test("across a month the ticks read days in the board's zone, at least half a day apart", async () => {
     await mountTimeline(defaultBoard(), TIMELINE_PATH);
-    await zoomToBound("out");
+    // Release 0.9.0 is 40 days long: fitted to it, the view shows more than a month.
+    await choose("release", "0.9.0");
+    expect(span(), "a month and more on show").toBeGreaterThan(30 * 24 * HOUR);
 
     const read = ticks();
-    expect(read.length, "the axis has ticks across 31 days").toBeGreaterThan(1);
+    expect(read.length, "the axis has ticks across the month").toBeGreaterThan(1);
     for (const [at, text] of read) expect(text, `the tick at ${new Date(at).toISOString()} reads its day`).toContain(dayIn(at));
     for (let i = 1; i < read.length; i++) {
       expect(read[i]![0] - read[i - 1]![0], "days, not hours").toBeGreaterThanOrEqual(12 * HOUR);

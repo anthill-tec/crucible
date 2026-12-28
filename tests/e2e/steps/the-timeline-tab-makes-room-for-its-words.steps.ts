@@ -215,3 +215,97 @@ Step("the chips and the zoom buttons stand where they stood in the Timeline, −
   expect(out!.right, "− stands before +").toBeLessThanOrEqual(into!.left + 1);
   expect(Math.abs(out!.top - into!.top) <= 2 && Math.abs(into!.top - fit!.top) <= 2, "−, + and fit stand on one row").toBe(true);
 });
+
+// ── the release's summary: only it wraps ─────────────────────────────────────────────────
+
+/** The chips, now →, −, + and fit, each with its box, and the summary's box. Self-contained: it runs in the page. */
+function readTopRow(): { controls: Array<{ what: string; box: Box }>; summary: Box | null } {
+  const boxOf = (el: Element): Box => {
+    const b = el.getBoundingClientRect();
+    return { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
+  };
+  const controls: Array<{ what: string; box: Box }> = [];
+  document.querySelectorAll('[data-testid="timeline-scope-chip"]').forEach((c) => controls.push({ what: `chip ${c.getAttribute("data-scope-kind") ?? ""}`, box: boxOf(c) }));
+  for (const t of ["timeline-now", "timeline-zoom-out", "timeline-zoom-in", "timeline-fit"]) {
+    const el = document.querySelector(`[data-testid="${t}"]`);
+    if (el !== null) controls.push({ what: t, box: boxOf(el) });
+  }
+  const s = document.querySelector('[data-testid="timeline-summary"]');
+  return { controls, summary: s === null ? null : boxOf(s) };
+}
+
+Step("the chips, now →, −, + and fit stand on the first row together, and the summary, wrapped or not, lies over none of them", async ({ page }) => {
+  await expect(page.getByTestId("timeline-fit")).toBeVisible();
+  await expect(page.getByTestId("timeline-now"), "the release ends before now: now → is offered").toHaveCount(1);
+  const { controls, summary } = await page.evaluate(readTopRow);
+  expect(controls.map((c) => c.what).filter((w) => !w.startsWith("chip"))).toEqual(["timeline-now", "timeline-zoom-out", "timeline-zoom-in", "timeline-fit"]);
+  expect(controls.filter((c) => c.what.startsWith("chip")).length, "the chips are drawn").toBe(3);
+  const mid = (b: Box): number => (b.top + b.bottom) / 2;
+  const row = mid(controls[0]!.box);
+  for (const c of controls) expect(Math.abs(mid(c.box) - row), `${c.what} stands on the chips' row`).toBeLessThanOrEqual(4);
+  expect(summary, "the summary is drawn").not.toBeNull();
+  for (const c of controls) expect(overlap(summary!, c.box), `the summary lies over ${c.what}`).toBe(false);
+});
+
+// ── no line through words ────────────────────────────────────────────────────────────
+
+/**
+ * The painted parts of each cycle's and merge's line: the element itself and
+ * any part inside it that draws no text, wherever its box is a line (at most
+ * 4 px wide and taller than that). Its tag, the words naming it, is not its
+ * line. Self-contained: it runs in the page.
+ */
+function readLines(): Array<{ what: string; box: Box }> {
+  const out: Array<{ what: string; box: Box }> = [];
+  for (const testid of ["timeline-cycle", "timeline-merge"]) {
+    document.querySelectorAll(`[data-testid="${testid}"]`).forEach((el, i) => {
+      for (const part of [el, ...Array.from(el.querySelectorAll("*"))]) {
+        if (part !== el && (part.textContent ?? "").trim() !== "") continue;
+        const b = part.getBoundingClientRect();
+        if (b.width <= 4 && b.height > 4) out.push({ what: `${testid} #${String(i)}`, box: { left: b.left - 0.5, right: b.right + 0.5, top: b.top, bottom: b.bottom } });
+      }
+    });
+  }
+  return out;
+}
+
+Step("no cycle's line nor merge's line runs through the words of a shape, a CR's name or a flag", async ({ page }) => {
+  await expect(page.getByTestId("timeline-view")).toBeVisible();
+  const lines = await page.evaluate(readLines);
+  const drawn = await page.locator('[data-testid="timeline-cycle"], [data-testid="timeline-merge"]').count();
+  expect(drawn, "cycles or merges are drawn").toBeGreaterThan(0);
+  expect(new Set(lines.map((l) => l.what)).size, "each cycle and merge draws its line as a box of its own").toBe(drawn);
+  const words: Array<{ what: string; box: Box }> = [];
+  for (const testid of ["timeline-cr-work", "timeline-cr-name", "timeline-event", "timeline-gate"]) {
+    const found = await page.evaluate(textBoxes, { testid, attr: "data-testid" });
+    found.forEach((w, i) => {
+      if (w.box !== null) words.push({ what: `${testid} #${String(i)}`, box: w.box });
+    });
+  }
+  expect(words.length, "words are drawn").toBeGreaterThan(0);
+  for (const l of lines) for (const w of words) expect(overlap(l.box, w.box), `${l.what}'s line runs through ${w.what}'s words`).toBe(false);
+});
+
+// ── flags stand above the orchestrator's spend ───────────────────────────────────────
+
+Step("I turn the Timeline's events on", async ({ page }) => {
+  const events = page.locator('[data-testid="timeline-switch"][data-switch="events"]');
+  await expect(events).toHaveCount(1);
+  if ((await events.getAttribute("aria-pressed")) !== "true") await events.click();
+  await expect(events).toHaveAttribute("aria-pressed", "true");
+});
+
+Step("each flag's words stand above the orchestrator's spend, never over it", async ({ page }) => {
+  await expect(page.getByTestId("timeline-gate").first()).toBeVisible();
+  const spend = page.locator('[data-testid="timeline-lane"][data-lane^="orchestrator:"] [data-testid="timeline-spend"]');
+  await expect(spend, "the orchestrator's spend is drawn once").toHaveCount(1);
+  const s = (await spend.boundingBox())!;
+  const top = s.y;
+  const flags: Array<{ what: string; box: Box }> = [];
+  for (const testid of ["timeline-event", "timeline-gate"]) {
+    const found = await page.evaluate(textBoxes, { testid, attr: testid === "timeline-event" ? "data-event-id" : "data-gate-id" });
+    for (const f of found) if (f.box !== null) flags.push({ what: `${testid} ${f.id}`, box: f.box });
+  }
+  expect(flags.length, "the flags say their words").toBeGreaterThan(0);
+  for (const f of flags) expect(f.box.bottom, `${f.what}'s words stand above the orchestrator's spend`).toBeLessThanOrEqual(top + 1);
+});

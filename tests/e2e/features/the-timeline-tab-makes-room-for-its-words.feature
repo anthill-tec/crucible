@@ -4,7 +4,11 @@ Feature: the Timeline tab makes room for its words
   whole in its box is left out, never cut and never run over its neighbour,
   and the cursor on the box still says it. Where two cycles begin close
   together, the later one's name stands a line lower. A summary too long for
-  its row wraps by itself: the chips and the zoom buttons keep their places.
+  its row wraps by itself: the chips and the zoom buttons keep their places;
+  fitted to a release, only the summary wraps, the chips and now →, −, + and
+  fit keeping the first row. No line is drawn through words: a merge's line and
+  a cycle's cross no shape's words, no CR's name and no flag's. A flag stands
+  above its orchestrator's spend, never over it.
 
   The project, its release, its CRs, the page and the board are the real ones.
   The timeline's two reads are answered in the board's own shape from fixed
@@ -33,3 +37,37 @@ Feature: the Timeline tab makes room for its words
     And the viewport is 1100x900
     Then the summary wraps onto more than one line, whole, over neither the chips nor the zoom buttons
     And the chips and the zoom buttons stand where they stood in the Timeline, −, + and fit on one row
+
+  Scenario: fitted to a release, only the summary wraps, and the chips, now, −, + and fit keep the first row
+    Given a project named "Timeline Release Summary Project" is registered
+    And its release holds four CRs weeks apart
+    And the viewport is 1100x900
+    When I open the Timeline's address for that project
+    And I fit the timeline to the release
+    Then the chips, now →, −, + and fit stand on the first row together, and the summary, wrapped or not, lies over none of them
+
+  Scenario: far out, no merge's line runs through a shape's words or a CR's name
+    Given a project named "Timeline Far Lines Project" is registered
+    And its release holds four CRs weeks apart
+    And the viewport is 1440x900
+    When I open the Timeline's address for that project
+    And I fit the timeline to the release
+    Then no cycle's line nor merge's line runs through the words of a shape, a CR's name or a flag
+
+  Scenario: with events on, no cycle's line runs through a flag's words
+    Given a project named "Timeline Flag Lines Project" is registered
+    And its release holds the CRs whose work the timeline draws
+    And the viewport is 1440x900
+    When I open the Timeline's address for that project
+    And I fit the timeline to the CR in progress
+    And I turn the Timeline's events on
+    Then no cycle's line nor merge's line runs through the words of a shape, a CR's name or a flag
+
+  Scenario: with events on, the flags stand above the orchestrator's spend, never over it
+    Given a project named "Timeline Flag Spend Project" is registered
+    And its release holds the CRs whose work the timeline draws
+    And the viewport is 1440x900
+    When I open the Timeline's address for that project
+    And I fit the timeline to the CR in progress
+    And I turn the Timeline's events on
+    Then each flag's words stand above the orchestrator's spend, never over it

@@ -11,7 +11,15 @@
 //
 // One zoom runs through it all: zooming in from the release brings fewer CRs,
 // until one fills the view and parts into its sessions and runs; zooming out
-// goes back the same way, to 31 days.
+// goes back the same way, as far as the whole release.
+//
+// A role's shape on a CR stays one shape, with one cost, one count of runs and
+// one of failed, but it is filled only while a session of that role on that CR
+// was at work: a pause between its sessions (`timeline-cr-work-pause`, from
+// one session's end to the next one's start) is empty and level. Sessions
+// that overlap or touch leave no pause; a pause too short to be seen at that
+// zoom may be left out. The pauses' starts and ends are pinned, not their
+// looks. The summary above the lanes says the release's days and its CRs.
 //
 // The release is tests/helpers/timeline-far-release.ts: four CRs over 24
 // days, worked by a planner, a coder and a reviewer, so no role's name is
@@ -43,8 +51,8 @@ import {
   type QueueRow,
   type TimelineBoard,
 } from "../helpers/timeline-tab-board";
-import { MOST, laneSpend, type CostWire } from "../helpers/timeline-tab-records";
-import { FAR_CRS, FAR_QUEUE, farExtents, farRecords } from "../helpers/timeline-far-release";
+import { DAY, HOUR, MINUTE, MOST, ORCH, T, billed, laneSpend, type CostWire, type SessionRec } from "../helpers/timeline-tab-records";
+import { FAR_CRS, FAR_QUEUE, P0, R0, farExtents, farRecords } from "../helpers/timeline-far-release";
 
 beforeEach(() => {
   setSystemTime(new Date(NOW));
@@ -265,7 +273,7 @@ describe("one zoom, from 31 days to the one CR and back", () => {
     expect(all("timeline-cr-work", timelinePane()).filter((w) => (laneHolding(w) ?? "").startsWith("role:")), "no shape stands for them").toHaveLength(0);
   });
 
-  test("zooming out goes back the same way, to 31 days, where every CR's work is one shape again", async () => {
+  test("zooming out goes back the same way, as far as the whole release, where every CR's work is one shape again", async () => {
     await openTheRelease();
     const q = farExtents()["cr:CR-Q"]!;
     for (let i = 0; i < 40 && view().until - view().since > (q.last - q.first) * 1.2; i++) await actThenSettle(() => zoomButton("in").click());
@@ -276,9 +284,172 @@ describe("one zoom, from 31 days to the one CR and back", () => {
       named.push(new Set(crNames()).size);
     }
     for (let i = 1; i < named.length; i++) expect(named[i]!, `zoom out ${i} loses no CR`).toBeGreaterThanOrEqual(named[i - 1]!);
-    expect(view().until - view().since).toBe(MOST);
+    expect(isDisabled(zoomButton("out")), "− is off at the whole release").toBe(true);
+    const release = farExtents()["release:1.1.0"]!;
+    expectFitted(release.first, release.last, "zoomed all the way out: the whole release");
+    expect(view().until - view().since, "the release, not 31 days").toBeLessThan(MOST);
     expect(crNames().sort()).toEqual([...FAR_CRS]);
     expect(shapesDrawn()).toEqual(groups().map((g) => `${g.lane}|${g.cr}`).sort());
     expect(roleSessionsDrawn()).toEqual([]);
+  });
+});
+
+describe("the summary says what is on show far out", () => {
+  test("fitted to the release, the line above the lanes says its days and its CRs: 25 days, 4 CRs", async () => {
+    // The planner begins CR-P at 12-02 00:30 and the reviewer ends CR-S at
+    // 12-26 23:30, in the board's zone: 25 days less an hour, over 25 of its
+    // days, so the release reads 25 days by its days and by its length.
+    const board = farBoard();
+    const first = T - 26 * DAY - 11 * HOUR;
+    const last = T - 12 * HOUR;
+    const at = (id: string, role: string, cr: string, startedAt: number, endedAt: number): SessionRec => ({
+      id,
+      agentId: id.slice(2),
+      role,
+      lane: `role:${role}`,
+      startedAt,
+      endedAt,
+      status: "done",
+      cr,
+      dispatchedBy: ORCH,
+      cap: { costUsd: 2 },
+      cost: billed(0.1),
+      spend: [],
+    });
+    board.records.sessions.push(at("s-p-plan-0", "PLANNER", "CR-P", first, first + 10 * MINUTE), at("s-s-rev-9", "REVIEWER", "CR-S", last - 10 * MINUTE, last));
+    board.records.merges.find((m) => m.cr === "CR-S")!.at = last;
+    board.extents["cr:CR-P"] = { first, last: board.extents["cr:CR-P"]!.last };
+    board.extents["cr:CR-S"] = { first: board.extents["cr:CR-S"]!.first, last };
+    board.extents["release:1.1.0/wave:12"] = { first, last: board.extents["release:1.1.0/wave:12"]!.last };
+    board.extents["release:1.1.0/wave:13"] = { first: board.extents["release:1.1.0/wave:13"]!.first, last };
+    board.extents["release:1.1.0"] = { first, last };
+    await mountTimeline(board, TIMELINE_PATH);
+    await choose("release", RELEASE);
+
+    const lines = all("timeline-summary", timelinePane());
+    expect(lines, "one summary line").toHaveLength(1);
+    const said = squash(lines[0]!);
+    expect(said).toMatch(/(^|\D)25 days\b/);
+    expect(said).toMatch(/(^|\D)4 CRs\b/);
+  });
+});
+
+/**
+ * The far release with pauses and their opposites: the planner sits again on
+ * CR-P three days after its first sitting (P0 + 20 min to P0 + 3 days, a pause
+ * far wider than a pixel at the release's zoom), with 2 runs of which 1
+ * failed; on CR-S the coder's second session overlaps its first, and the
+ * reviewer's second begins the instant its first ends. CR-P and CR-S merge
+ * after their last work.
+ */
+const PLAN2_START = P0 + 3 * DAY;
+const PLAN2_END = PLAN2_START + 20 * MINUTE;
+function pausedBoard(): TimelineBoard {
+  const board = farBoard();
+  const r = board.records;
+  const base = (id: string, role: string, cr: string, startedAt: number, endedAt: number, usd: number, cycleId: number): SessionRec => ({
+    id,
+    agentId: id.slice(2),
+    role,
+    lane: `role:${role}`,
+    startedAt,
+    endedAt,
+    status: "done",
+    cr,
+    cycleId,
+    dispatchedBy: ORCH,
+    cap: { costUsd: 2 },
+    cost: billed(usd),
+    spend: [{ at: endedAt - MINUTE, cost: billed(usd) }],
+  });
+  r.sessions.push(
+    base("s-p-plan-2", "PLANNER", "CR-P", PLAN2_START, PLAN2_END, 0.3, 2101),
+    base("s-s-code-2", "CODER", "CR-S", R0 + 3 * HOUR, R0 + 5 * HOUR, 0.4, 2401),
+    base("s-s-rev-2", "REVIEWER", "CR-S", R0 + 4 * HOUR + 40 * MINUTE, R0 + 5 * HOUR, 0.1, 2402),
+  );
+  r.runs.push(
+    { id: "r-p-plan-2-1", agentId: "p-plan-2", kind: "test", at: PLAN2_START + 5 * MINUTE, outcome: "failed", lane: "role:PLANNER", session: "s-p-plan-2", cr: "CR-P", cycleId: 2101 },
+    { id: "r-p-plan-2-2", agentId: "p-plan-2", kind: "test", at: PLAN2_START + 10 * MINUTE, outcome: "passed", lane: "role:PLANNER", session: "s-p-plan-2", cr: "CR-P", cycleId: 2101 },
+  );
+  r.runs.sort((a, b) => a.at - b.at);
+  const pMerge = r.merges.find((m) => m.cr === "CR-P")!;
+  pMerge.at = PLAN2_END + 10 * MINUTE;
+  const sMerge = r.merges.find((m) => m.cr === "CR-S")!;
+  sMerge.at = R0 + 5 * HOUR + 5 * MINUTE;
+  const ext = board.extents;
+  ext["cr:CR-P"] = { first: P0, last: pMerge.at };
+  ext["cr:CR-S"] = { first: R0 + HOUR, last: sMerge.at };
+  ext["release:1.1.0/wave:13"] = { first: R0 - 30 * MINUTE, last: sMerge.at };
+  ext["release:1.1.0"] = { first: P0, last: sMerge.at };
+  return board;
+}
+
+/** A shape's pauses, as drawn: [start, end], in time order. */
+function pausesOf(shape: HTMLElement): Array<[number | null, number | null]> {
+  return all("timeline-cr-work-pause", shape)
+    .map((p) => [numberAttr(p, "data-start"), numberAttr(p, "data-end")] as [number | null, number | null])
+    .sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0));
+}
+
+/** The true pauses of sessions: each stretch from the end of what overlaps or touches to the next start. */
+function truePauses(sessions: ReadonlyArray<{ startedAt: number; endedAt?: number }>): Array<[number, number]> {
+  const sorted = [...sessions].sort((a, b) => a.startedAt - b.startedAt);
+  const out: Array<[number, number]> = [];
+  let reached = sorted[0]!.endedAt!;
+  for (const s of sorted.slice(1)) {
+    if (s.startedAt > reached) out.push([reached, s.startedAt]);
+    reached = Math.max(reached, s.endedAt!);
+  }
+  return out;
+}
+
+async function openThePausedRelease(): Promise<void> {
+  await mountTimeline(pausedBoard(), TIMELINE_PATH);
+  await choose("release", RELEASE);
+  expect(chosenKind()).toBe("release");
+}
+
+describe("far out, a role's shape is filled only while it was at work: a pause between its sessions is left empty", () => {
+  test("the planner's two sittings on CR-P, three days apart, stay one shape with one cost, one count of runs and of failed, and a pause from the first's end to the second's start", async () => {
+    await openThePausedRelease();
+
+    const shape = shapeOf("role:PLANNER", "CR-P");
+    expect([numberAttr(shape, "data-start"), numberAttr(shape, "data-end")], "one shape, from the first sitting's start to the last one's end").toEqual([P0, PLAN2_END]);
+    expect(costsSaid(shape), "one cost: $0.40 and $0.30 billed").toEqual(["board/false/$0.70"]);
+    expect(countOf(shape, "timeline-cr-work-runs"), "one count of runs").toBe(2);
+    expect(countOf(shape, "timeline-cr-work-failed"), "one count of failed").toBe(1);
+    expect(pausesOf(shape), "the role was not at work from P0 + 20 min to P0 + 3 days").toEqual([[P0 + 20 * MINUTE, PLAN2_START]]);
+    expect(roleSessionsDrawn(), "still far out: no session drawn one by one").toEqual([]);
+  });
+
+  test("sessions that overlap, or that touch, leave no pause in their shape", async () => {
+    await openThePausedRelease();
+
+    const coder = shapeOf("role:CODER", "CR-S");
+    expect([numberAttr(coder, "data-start"), numberAttr(coder, "data-end")]).toEqual([R0 + HOUR, R0 + 5 * HOUR]);
+    expect(pausesOf(coder), "the coder's two sessions on CR-S overlap").toEqual([]);
+    const reviewer = shapeOf("role:REVIEWER", "CR-S");
+    expect([numberAttr(reviewer, "data-start"), numberAttr(reviewer, "data-end")]).toEqual([R0 + 4 * HOUR + 5 * MINUTE, R0 + 5 * HOUR]);
+    expect(pausesOf(reviewer), "the reviewer's second session begins as its first ends").toEqual([]);
+  });
+
+  test("every pause drawn is a true one, from a session's end to the next one's start, inside its shape; one too short to be seen may be left out, a role of one session has none", async () => {
+    await openThePausedRelease();
+
+    const r = pausedBoard().records;
+    let drawn = 0;
+    for (const s of new Set(r.sessions.filter((x) => x.lane.startsWith("role:")).map((x) => `${x.lane}|${x.cr}`))) {
+      const [lane, cr] = s.split("|") as [string, string];
+      const sessions = r.sessions.filter((x) => x.lane === lane && x.cr === cr);
+      const truth = truePauses(sessions).map(([a, b]) => `${a}-${b}`);
+      const shape = shapeOf(lane, cr);
+      for (const [a, b] of pausesOf(shape)) {
+        expect(truth, `${lane} on ${cr}: a pause drawn ${a}–${b} is one the sessions leave`).toContain(`${a}-${b}`);
+        drawn += 1;
+      }
+      if (sessions.length === 1) expect(pausesOf(shape), `${lane} on ${cr} has one session`).toEqual([]);
+    }
+    expect(drawn, "the planner's pause on CR-P at least").toBeGreaterThanOrEqual(1);
+    expect(drawn, "no more pauses than the sessions leave: CR-P's planner, coder and reviewer, CR-R's coder").toBeLessThanOrEqual(4);
   });
 });

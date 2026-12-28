@@ -19,7 +19,11 @@
 //                           exactly that stretch, the pinned labels outside it.
 //   timeline-zoom-in        buttons; each disabled (`disabled`, or
 //   timeline-zoom-out       `aria-disabled` "true") at its bound: the view
-//                           shows from some minutes to 31 days.
+//                           shows from five minutes to the whole release
+//                           it is in, however long (a release over 31 days
+//                           too, read in stretches of 31 days at most);
+//                           scrolled into a neighbouring release, to that
+//                           release whole; for a CR of no release, 31 days.
 //   timeline-scope-chip     three, inside the pane, the Indices tab's chips
 //                           shared: `data-scope-kind` cr | wave | release,
 //                           `aria-pressed` "true" on the kind the view was
@@ -176,9 +180,32 @@
 //       timeline-cr-work-runs     `data-count`: its runs; says <n> runs
 //       timeline-cr-work-failed   `data-count`, only when some failed; says
 //                                 <n> failed
+//       timeline-cr-work-pause    one per pause between the role's sessions
+//                                 on the CR, where none of them was at work:
+//                                 `data-start` (where what overlaps or touches
+//                                 ended) and `data-end` (the next start); the
+//                                 shape is empty and level there. Sessions
+//                                 that overlap or touch leave none; a pause
+//                                 too short to be seen may be left out.
+//                           A very short CR's shape keeps a least width of
+//                           a few pixels from its true start, and a click at
+//                           its middle reaches it.
 //     timeline-cr-name      across the lanes, one per CR whose work is in
 //                           view: `data-cr`; says the CR; a click fits the
-//                           view to that CR, as its chip does
+//                           view to that CR, as its chip does. Of names that
+//                           would overlap, the later stands a line lower, a
+//                           third lower still; none is left out.
+//   The summary says what is on show: for a release its days and its CRs
+//   (25 days, 4 CRs); close in, how much of the CR's length, the runs in view
+//   and the agents at work (5 minutes of 37, 2 runs, 2 agents at work). A
+//   lane's label gives its models and its spend on the scope fitted, whether
+//   or not a session of it is in view.
+//   A cycle's or a merge's line is drawn as a box of its own (the element, or
+//   a part of it with no text, at most 4 px wide), and runs through no words
+//   of a shape, a CR's name or a flag. A flag's words stand above its
+//   orchestrator's spend, and say its kind, then its text (ruling: fix all).
+//   Close in, a lane's spend uses the lane's height, scaled from nothing to
+//   the highest spend in view on that lane.
 //   Close in (down to five minutes):
 //     timeline-run          a run whose length was reported is a bar:
 //                           `data-start` its start (its finish less its
@@ -237,7 +264,8 @@ export interface QueueRow {
   dependsOn: string[];
   status: string;
   seq: number;
-  release: string;
+  /** The release the CR is filed in; null for a CR of no release, as the board's queue gives it. */
+  release: string | null;
   points?: number;
 }
 

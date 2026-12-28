@@ -38,10 +38,10 @@ export interface BusyRelease {
   extent: { first: number; last: number };
 }
 
-/** The busy release whose last record is five minutes before `now`. */
-export function busyRelease(now: number): BusyRelease {
+/** The busy release whose last record is five minutes before `now`, `days` long (ten by default; two months for the longest release). */
+export function busyRelease(now: number, days = 10): BusyRelease {
   const last = now - 5 * MINUTE;
-  const first = last - 10 * DAY;
+  const first = last - days * DAY;
   const span = last - first;
 
   const perLane = BUSY_SESSIONS / ROLES.length;

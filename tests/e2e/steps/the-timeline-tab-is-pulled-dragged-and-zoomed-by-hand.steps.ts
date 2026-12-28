@@ -114,19 +114,23 @@ Step("the view is still on the release, and no CR was opened", async ({ page, wo
 
 // ── the wheel ───────────────────────────────────────────────────────────────
 
-Step("I turn the wheel over the chart", async ({ page, world }) => {
+// A plain turn of the wheel (no Ctrl): down (deltaY > 0) goes later, up goes back.
+Step("I turn the wheel {word} over the chart", async ({ page, world }, way: string) => {
+  expect(["down", "up"], "the wheel turns down or up").toContain(way);
   const before = await viewOf(page);
   world.before = before;
   const at = await holdPoint(page);
   await page.mouse.move(at.x, at.y);
-  await page.mouse.wheel(0, 300);
-  world.after = await untilMoved(page, before, "the wheel over the chart moves the view");
+  await page.mouse.wheel(0, way === "down" ? 300 : -300);
+  world.after = await untilMoved(page, before, `the wheel turned ${way} over the chart moves the view`);
 });
 
-Step("the view shows other time, at the zoom it had", async ({ world }) => {
+Step("the wheel has moved the view to {word} time, at the zoom it had", async ({ world }, which: string) => {
   const before = world.before as Shown;
   const after = world.after as Shown;
-  expect(after.since, "the view moved").not.toBe(before.since);
+  expect(["later", "earlier"]).toContain(which);
+  if (which === "later") expect(after.since, "the wheel turned down shows later time").toBeGreaterThan(before.since);
+  else expect(after.since, "the wheel turned up shows earlier time").toBeLessThan(before.since);
   expect(span(after), "the zoom is kept").toBe(span(before));
 });
 

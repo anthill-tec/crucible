@@ -16,8 +16,8 @@
 import { expect, type Page } from "@playwright/test";
 import { Step } from "./world.ts";
 import { answerTimeline, fileQueue, overlap, textBoxes, viewOf, xOf, type Box } from "./timeline-tab-page.ts";
-import { MINUTE, T, defaultExtents } from "../../helpers/timeline-tab-records.ts";
-import { FAR_CRS, farExtents, farRecords } from "../../helpers/timeline-far-release.ts";
+import { DAY, MINUTE, ORCH, T, billed, defaultExtents, type Records, type SessionRec } from "../../helpers/timeline-tab-records.ts";
+import { FAR_CRS, MIDDLE, farExtents, farRecords } from "../../helpers/timeline-far-release.ts";
 import { BAR_RUN, TICK_RUN, closeRecords } from "../../helpers/timeline-close-records.ts";
 
 /** The release, wave and CRs the reused fit steps name. */
@@ -186,5 +186,125 @@ Step("each of GREEN's spend reports in view is a point on its session's spend, a
     expect(Math.abs(cx - xOf(v, at)), "the point stands at its report's time").toBeLessThanOrEqual(SLACK);
     expect(cy, "the point stands on the spend").toBeGreaterThanOrEqual(spend.top - 1);
     expect(cy, "the point stands on the spend").toBeLessThanOrEqual(spend.bottom + 1);
+  }
+});
+
+// Close in, the spend uses the height of its lane, scaled to the highest spend
+// in view on that lane, from nothing spent: in view GREEN's second session
+// rises to $0.90 (its report at T+86:30, its last), past $0.30 at T+84:30. The
+// $0.90 point stands at the spend's top, and the $0.30 one a third of the way
+// up from its base, so the rise in view can be seen; the spend never stands
+// lower than a point's words say.
+Step("GREEN's spend close in uses the height of its lane, scaled to its highest spend in view", async ({ page }) => {
+  const lane = await boxOf(page, '[data-testid="timeline-lane"][data-lane="role:GREEN"]', "GREEN's lane");
+  const spend = await boxOf(page, '[data-testid="timeline-spend"][data-session-id="s-green-2"]', "GREEN's second session's spend");
+  const centre = async (at: number): Promise<number> => {
+    const p = await boxOf(page, `[data-testid="timeline-spend-point"][data-session-id="s-green-2"][data-at="${String(at)}"]`, `the spend report at ${String(at)}`);
+    return (p.top + p.bottom) / 2;
+  };
+  const low = await centre(T + 84.5 * MINUTE);
+  const high = await centre(T + 86.5 * MINUTE);
+  expect(Math.abs(high - spend.top), "the highest spend in view stands at the spend's top").toBeLessThanOrEqual(SLACK);
+  const base = spend.bottom;
+  const ratio = (base - low) / (base - high);
+  expect(ratio, "$0.30 stands a third as high as $0.90, both from nothing spent").toBeGreaterThanOrEqual(0.2);
+  expect(ratio, "$0.30 stands a third as high as $0.90, both from nothing spent").toBeLessThanOrEqual(0.47);
+  expect(low - high, "the rise in view takes a fair part of GREEN's lane").toBeGreaterThanOrEqual(0.2 * (lane.bottom - lane.top));
+});
+
+// ── far out, crowded: three short CRs begun close together ────────────────
+
+/** Three CRs of ten minutes each, on the coder's lane three days after the release's middle, half an hour apart. */
+const CROWD = ["CR-T", "CR-U", "CR-V"] as const;
+const CROWD0 = MIDDLE + 3 * DAY;
+const crowdStart = (i: number): number => CROWD0 + i * 30 * MINUTE;
+const CROWD_LENGTH = 10 * MINUTE;
+
+function crowdRecords(): Records {
+  const r = farRecords();
+  CROWD.forEach((cr, i) => {
+    const s: SessionRec = {
+      id: `s-${cr.toLowerCase()}-code`,
+      agentId: `${cr.toLowerCase()}-code`,
+      role: "CODER",
+      lane: "role:CODER",
+      startedAt: crowdStart(i),
+      endedAt: crowdStart(i) + CROWD_LENGTH,
+      status: "done",
+      cr,
+      dispatchedBy: ORCH,
+      cap: { costUsd: 2 },
+      cost: billed(0.1),
+      spend: [],
+    };
+    r.sessions.push(s);
+    r.runs.push({ id: `r-${cr.toLowerCase()}-1`, agentId: s.agentId, kind: "test", at: s.startedAt + 5 * MINUTE, outcome: "passed", lane: s.lane, session: s.id, cr });
+    r.merges.push({ cr, planId: 300 + i, commit: `${cr}merged`, at: s.endedAt! + MINUTE });
+  });
+  r.runs.sort((a, b) => a.at - b.at);
+  return r;
+}
+
+Step("its release holds four CRs weeks apart, and three very short CRs begun close together", async ({ page, request, world }) => {
+  const far = farExtents();
+  world.timeline = await answerTimeline(page, crowdRecords(), {
+    ...Object.fromEntries(FAR_CRS.map((cr) => [`cr:${cr}`, far[`cr:${cr}`]!])),
+    ...Object.fromEntries(CROWD.map((cr, i) => [`cr:${cr}`, { first: crowdStart(i), last: crowdStart(i) + CROWD_LENGTH + MINUTE }])),
+    [`release:${RELEASE}/wave:${WAVE}`]: far["release:1.1.0"]!,
+    [`release:${RELEASE}`]: far["release:1.1.0"]!,
+  });
+  await fileQueue(
+    request,
+    world.projectKey as string,
+    RELEASE,
+    WAVE,
+    [...FAR_CRS, ...CROWD].map((cr) => [cr, `the ${cr} work`] as const),
+  );
+});
+
+Step("the three close CRs are each named whole, a line lower than the one begun before it, none over another", async ({ page }) => {
+  await expect(page.getByTestId("timeline-cr-name"), "no CR's name is left out").toHaveCount(FAR_CRS.length + CROWD.length);
+  const names = await page.evaluate(textBoxes, { testid: "timeline-cr-name", attr: "data-cr" });
+  for (const cr of [...FAR_CRS, ...CROWD]) {
+    const n = names.filter((x) => x.id === cr);
+    expect(n, `${cr} is named once`).toHaveLength(1);
+    expect(n[0]!.box, `${cr}'s name is drawn, not left out`).not.toBeNull();
+  }
+  const words = await page.locator('[data-testid="timeline-cr-name"]').evaluateAll((els) => els.map((el) => [el.getAttribute("data-cr") ?? "", (el.textContent ?? "").trim()] as const));
+  for (const [cr, text] of words) expect(text, `${cr}'s name is whole`).toContain(cr);
+  const box = (cr: string): Box => names.find((x) => x.id === cr)!.box!;
+  for (let i = 1; i < CROWD.length; i++) {
+    const earlier = box(CROWD[i - 1]!);
+    const later = box(CROWD[i]!);
+    // A line lower: its top at or below the earlier name's foot, within the pixel `overlap` allows.
+    expect(later.top, `${CROWD[i]!}'s name stands a line lower than ${CROWD[i - 1]!}'s`).toBeGreaterThanOrEqual(earlier.bottom - 1);
+  }
+  // A name's text box is its line box, a pixel taller than the line pitch may be: two names
+  // stacked a line apart share that pixel and no glyph, so each is read a pixel shorter at top and foot.
+  const glyphs = (b: Box): Box => ({ ...b, top: b.top + 1, bottom: b.bottom - 1 });
+  const crowd = names.filter((n): n is { id: string; box: Box } => n.box !== null && (CROWD as readonly string[]).includes(n.id));
+  for (let i = 0; i < crowd.length; i++)
+    for (let j = i + 1; j < crowd.length; j++)
+      expect(overlap(glyphs(crowd[i]!.box), glyphs(crowd[j]!.box)), `${crowd[i]!.id}'s name lies over ${crowd[j]!.id}'s: ${JSON.stringify([crowd[i]!.box, crowd[j]!.box])}`).toBe(false);
+});
+
+Step("each very short CR's shape is a few pixels wide from its true start, and a click at its middle reaches it", async ({ page }) => {
+  const v = await viewOf(page);
+  for (const [i, cr] of CROWD.entries()) {
+    const true10 = xOf(v, crowdStart(i) + CROWD_LENGTH) - xOf(v, crowdStart(i));
+    expect(true10, `${cr}'s ten minutes are under a pixel at the release's zoom`).toBeLessThan(1);
+    const shape = await boxOf(page, shapeSelector("role:CODER", cr), `the coder's work on ${cr}`);
+    expect(shape.right - shape.left, `${cr}'s shape keeps a least width of a few pixels`).toBeGreaterThanOrEqual(3);
+    expect(shape.right - shape.left, `a few pixels, not more`).toBeLessThanOrEqual(16);
+    expect(Math.abs(shape.left - xOf(v, crowdStart(i))), `${cr}'s shape begins where its work began`).toBeLessThanOrEqual(SLACK);
+    const reached = await page.evaluate(
+      ({ x, y, sel }) => {
+        const hit = document.elementFromPoint(x, y);
+        const target = document.querySelector(sel);
+        return hit !== null && target !== null && (hit === target || target.contains(hit));
+      },
+      { x: (shape.left + shape.right) / 2, y: (shape.top + shape.bottom) / 2, sel: shapeSelector("role:CODER", cr) },
+    );
+    expect(reached, `a click at the middle of ${cr}'s shape reaches it`).toBe(true);
   }
 });

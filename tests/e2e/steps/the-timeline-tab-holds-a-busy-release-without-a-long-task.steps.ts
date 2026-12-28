@@ -65,16 +65,28 @@ async function untilTheViewMoves(page: Page, from: ViewReading, what: string): P
   expect(moved, what).toBe(true);
 }
 
-Step("its release holds the busiest release's records", async ({ page, request, world, $testInfo }) => {
-  // Opening, scrolling and zooming ten busy days, each step bounded by WAIT_MS.
-  $testInfo.setTimeout(240_000);
-  const busy = busyRelease(NOW);
+async function holdBusyRelease(page: Page, request: Parameters<typeof fileQueue>[0], world: Record<string, unknown>, days: number): Promise<void> {
+  const busy = busyRelease(NOW, days);
+  world.busyExtent = busy.extent;
   world.timeline = await answerTimeline(page, busy.records, {
     [`cr:${CR}`]: busy.extent,
     [`release:${RELEASE}/wave:${WAVE}`]: busy.extent,
     [`release:${RELEASE}`]: busy.extent,
   });
   await fileQueue(request, world.projectKey as string, RELEASE, WAVE, [[CR, "the busy work"]]);
+}
+
+Step("its release holds the busiest release's records", async ({ page, request, world, $testInfo }) => {
+  // Opening, scrolling and zooming ten busy days, each step bounded by WAIT_MS.
+  $testInfo.setTimeout(240_000);
+  await holdBusyRelease(page, request, world, 10);
+});
+
+// The longest release: the busiest release's records spread over two months,
+// some 68 CRs, so its widest view is longer than any one read.
+Step("its release holds a busy release of two months with many CRs", async ({ page, request, world, $testInfo }) => {
+  $testInfo.setTimeout(300_000);
+  await holdBusyRelease(page, request, world, 60);
 });
 
 Step("I open the workspace with the page's clock at the busy release's day", async ({ page, world }) => {
@@ -172,7 +184,7 @@ Step(
 
 // ── every zoom, a pull and a switch (storyboard F45, points 10, 12, 16, 20) ──
 
-Step("I fit the busy timeline to its release through the page's own protocol", async ({ page }) => {
+Step("I fit the busy timeline to its release through the page's own protocol", async ({ page, world }) => {
   const opened = await inThePage(page, () => {
     const chip = document.querySelector<HTMLElement>('[data-testid="timeline-scope-chip"][data-scope-kind="release"]');
     chip?.click();
@@ -200,6 +212,52 @@ Step("I fit the busy timeline to its release through the page's own protocol", a
     WAIT_MS,
   );
   expect(fitted, "the view is fitted to the busy release").toBe(true);
+  world.releaseFit = await viewNow(page);
+});
+
+// Times the release's opening, from the choice to the whole release drawn: its
+// view over the release and its lanes on show. The time is reported as the
+// scenario's annotation; only the long-task bound is pinned.
+Step("I open the busy timeline on its whole release through the page's own protocol, timing how long it takes", async ({ page, world, $testInfo }) => {
+  const extent = world.busyExtent as { first: number; last: number };
+  await inThePage(page, () => {
+    document.querySelector<HTMLElement>('[data-testid="timeline-scope-chip"][data-scope-kind="release"]')?.click();
+  });
+  const offered = await untilInThePage(
+    page,
+    (release: string) => document.querySelector(`[data-testid="timeline-scope-option"][data-scope-kind="release"][data-value="${release}"]`) !== null,
+    RELEASE,
+    WAIT_MS,
+  );
+  expect(offered, `the release chip offers ${RELEASE}`).toBe(true);
+  const started = Date.now();
+  await inThePage(
+    page,
+    ((release: string) => {
+      document.querySelector<HTMLElement>(`[data-testid="timeline-scope-option"][data-scope-kind="release"][data-value="${release}"]`)?.click();
+    }) as never,
+    RELEASE,
+  );
+  const whole = await untilInThePage(
+    page,
+    (e: { first: number; last: number }) => {
+      const v = document.querySelector('[data-testid="timeline-view"]');
+      return (
+        v !== null &&
+        Number(v.getAttribute("data-since")) <= e.first &&
+        Number(v.getAttribute("data-until")) >= e.last &&
+        document.querySelectorAll('[data-testid="timeline-lane"]').length >= 5
+      );
+    },
+    extent,
+    WAIT_MS,
+  );
+  const tookMs = Date.now() - started;
+  $testInfo.annotations.push({ type: "time to open the busy release of two months, whole", description: `${String(tookMs)} ms` });
+  expect(whole, "the view shows the whole two months, its lanes drawn").toBe(true);
+  world.releaseFit = await viewNow(page);
+  const answers = world.timeline as TimelineAnswers;
+  for (const s of answers.reads) expect(s.until - s.since, "no read asks for more than 31 days").toBeLessThanOrEqual(31 * 24 * 60 * MINUTE);
 });
 
 /** Press the zoom button `which` until it is off; answers the narrowest or widest stretch shown. */
@@ -222,11 +280,15 @@ async function zoomToTheEnd(page: Page, which: "in" | "out"): Promise<ViewReadin
   throw new Error(`zoom-${which} was never off after 60 presses`);
 }
 
-Step("I zoom the busy timeline in to five minutes and back out to 31 days through the page's own protocol", async ({ page }) => {
+Step("I zoom the busy timeline in to five minutes and back out to the whole release through the page's own protocol", async ({ page, world }) => {
   const closest = await zoomToTheEnd(page, "in");
   expect(closest.until - closest.since, "zoomed in as far as it goes: five minutes").toBe(5 * MINUTE);
   const widest = await zoomToTheEnd(page, "out");
-  expect(widest.until - widest.since, "zoomed out as far as it goes: 31 days").toBe(31 * 24 * 60 * MINUTE);
+  const extent = world.busyExtent as { first: number; last: number };
+  const fit = world.releaseFit as ViewReading;
+  expect(widest.since, "zoomed out as far as it goes: the whole release").toBeLessThanOrEqual(extent.first);
+  expect(widest.until, "zoomed out as far as it goes: the whole release").toBeGreaterThanOrEqual(extent.last);
+  expect(widest.until - widest.since, "no wider than the release fitted").toBeLessThanOrEqual(fit.until - fit.since);
 });
 
 Step("I pull the busy timeline back and on with the mouse held through the page's own protocol", async ({ page }) => {

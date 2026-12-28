@@ -3,7 +3,7 @@ Feature: the Timeline tab is pulled, dragged and zoomed by hand
   Storyboard F45, points 10 and 12. The mouse held on the chart and moved
   pulls it left or right, by as much time as the pull's length stands for,
   and a pull is no click; the wheel turned over the chart moves it sideways
-  too. − and + zoom about the middle of the view, and Ctrl with the wheel about
+  too, down going later and up going back. − and + zoom about the middle of the view, and Ctrl with the wheel about
   the cursor, the wheel turned away zooming in as a pinch outward does. fit is lit only while the view is fitted. Under the chart a
   strip runs from the first day on record to now; its handle is the part on
   show, dragging it moves the view, and it is never too small to take hold of.
@@ -38,14 +38,16 @@ Feature: the Timeline tab is pulled, dragged and zoomed by hand
     Then the view shows later time, by as much as 200 pixels of it stand for, at the zoom it had
     And the view is still on the release, and no CR was opened
 
-  Scenario: the wheel turned over the chart moves it sideways, at the zoom it has
+  Scenario: the wheel turned down over the chart moves it later, and turned up moves it back, at the zoom it has
     Given a project named "Timeline Wheel Project" is registered
     And its release holds the CRs whose work the timeline draws
     And the viewport is 1440x900
     When I open the Timeline's address for that project
     And I fit the timeline to the CR in progress
-    And I turn the wheel over the chart
-    Then the view shows other time, at the zoom it had
+    And I turn the wheel down over the chart
+    Then the wheel has moved the view to later time, at the zoom it had
+    When I turn the wheel up over the chart
+    Then the wheel has moved the view to earlier time, at the zoom it had
 
   Scenario: − and + zoom about the middle of the view, and Ctrl with the wheel about the cursor
     Given a project named "Timeline Cursor Zoom Project" is registered

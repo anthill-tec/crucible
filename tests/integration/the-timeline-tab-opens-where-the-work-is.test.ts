@@ -4,8 +4,8 @@
 // with none, on the latest wave; with neither on record, it says there is
 // nothing yet. Its scope chips,
 // the Indices tab's own, are shortcuts that fit the view to a CR, a wave or a
-// release. A scope with no record says so, and a scope longer than the widest
-// zoom shows its latest stretch.
+// release. A scope with no record says so, and a release longer than 31 days
+// is shown whole, read in stretches of 31 days at most.
 //
 // Design: storyboard F45 (`.lavish/crucible-v2-design.html`, `#f45`). The
 // parts read here are in tests/helpers/timeline-tab-board.ts's header.
@@ -239,17 +239,13 @@ describe("the scope chips are shortcuts that fit the view to a CR, a wave or a r
     expectFitted(b.first, b.last, "CR-B after a scope with none");
   });
 
-  test("a scope longer than the widest zoom shows its latest stretch, 31 days at most", async () => {
+  test("a release longer than 31 days is shown whole, and read in stretches of 31 days at most", async () => {
     await mountTimeline(defaultBoard(), TIMELINE_PATH);
     await choose("release", OLD_RELEASE);
 
     const old = defaultExtents()["release:0.9.0"]!;
-    expect(old.last - old.first, "the fixture's scope is longer than the widest zoom").toBeGreaterThan(MOST);
-    const shown = view();
-    expect(shown.until, "the view reaches the scope's last record").toBeGreaterThanOrEqual(old.last);
-    expect(shown.until - shown.since, "the view is no wider than the widest zoom").toBeLessThanOrEqual(MOST);
-    expect(shown.since, "the view shows the scope's latest stretch, not its first").toBeGreaterThan(old.first);
-    expect(shown.since, "the view begins inside the scope").toBeLessThan(old.last);
+    expect(old.last - old.first, "the fixture's release is longer than 31 days").toBeGreaterThan(MOST);
+    expectFitted(old.first, old.last, "release 0.9.0, 40 days");
     for (const s of stretchReads()) {
       expect(s.until - s.since, "no read asks for more than 31 days").toBeLessThanOrEqual(MOST);
     }

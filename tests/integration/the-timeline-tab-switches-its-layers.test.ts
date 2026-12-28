@@ -34,7 +34,7 @@ import {
   view,
   type SwitchName,
 } from "../helpers/timeline-tab-board";
-import { ODD_EVENT_TEXT, ORCH_LANE, defaultRecords } from "../helpers/timeline-tab-records";
+import { MINUTE, ODD_EVENT_TEXT, ORCH, ORCH_LANE, T, defaultRecords } from "../helpers/timeline-tab-records";
 
 beforeEach(() => {
   setSystemTime(new Date(NOW));
@@ -189,6 +189,20 @@ describe("events are off at first, and on they are flags with their words", () =
     expect(says(mark("timeline-event", "data-event-id", "42"))).toContain(ODD_EVENT_TEXT);
     expect(timelinePane().querySelectorAll("img, script, b, i")).toHaveLength(0);
     expect((globalThis as Record<string, unknown>).__timelinePwned).toBeUndefined();
+  });
+
+  test("an event's flag says its kind, then its text, as the drawing's ruling: fix all", async () => {
+    const board = defaultBoard();
+    board.records.events.push({ id: 43, type: "ruling", reporter: ORCH, lane: ORCH_LANE, at: T + 60 * MINUTE, cr: "CR-C", text: "fix all" });
+    await mountTimeline(board, TIMELINE_PATH);
+    await setSwitch("events", true);
+
+    const flag = mark("timeline-event", "data-event-id", "43");
+    expect(laneHolding(flag)).toBe(ORCH_LANE);
+    const words = squash(flag);
+    expect(words, "the flag's words say its kind").toContain("ruling");
+    expect(words, "and its text").toContain("fix all");
+    expect(words.indexOf("ruling"), "the kind before the text").toBeLessThan(words.indexOf("fix all"));
   });
 
   test("each gate is drawn only once events are on, a flag on its orchestrator's lane at its time, saying gate failed or gate passed", async () => {
