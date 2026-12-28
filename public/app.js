@@ -8059,7 +8059,10 @@
     // The widest view where the view stands: the whole release its middle is
     // in, fitted, however long; null where it is in no release read, whose
     // widest is 31 days.
-    const tlWidestView = () => {
+    const tlWidestView = () => tlWidestRelease()?.fitted ?? null;
+    // The release the view's middle is in, with its extent and its fit; null
+    // where it is in no release read.
+    const tlWidestRelease = () => {
       const view = tlView.val;
       if (view === null) return null;
       const middle = (view.since + view.until) / 2;
@@ -8067,7 +8070,7 @@
         const extent = tlReleaseExtent(release);
         if (extent === null) continue;
         const fitted = L.timelineFitView(extent);
-        if (fitted.since <= middle && middle <= fitted.until) return fitted;
+        if (fitted.since <= middle && middle <= fitted.until) return { release, extent, fitted };
       }
       return null;
     };
@@ -9459,8 +9462,19 @@
       const { sessions, runs } = tlOnShow(view, now);
       const spend = L.timelineLaneSpend(sessions);
       const actors = new Set(sessions.map((s) => s.agentId)).size;
-      const done = tlScopeDone(scope);
-      const lengthMs = extent.last - extent.first;
+      // What is on show: the scope fitted; the whole release, zoomed out to
+      // it; else the part of the scope in view, or the view where none is.
+      const widest = tlWidestRelease();
+      const asRelease =
+        !tlIsFitted(view, extent) && widest !== null && widest.fitted.since === view.since && widest.fitted.until === view.until;
+      const shownScope = asRelease ? { kind: "release", release: widest.release } : scope;
+      const fitted = asRelease || tlIsFitted(view, extent);
+      const reach = asRelease ? widest.extent : extent;
+      const inView = { first: Math.max(view.since, reach.first), last: Math.min(view.until, reach.last) };
+      const shown = fitted ? reach : inView.last > inView.first ? inView : { first: view.since, last: view.until };
+      const done = tlScopeDone(shownScope);
+      const lengthMs = shown.last - shown.first;
+      const scopeMs = reach.last - reach.first;
       const stretchMs = view.until - view.since;
       const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
       const parts = [span({ "data-testid": "timeline-summary-state" }, done ? "done" : "running"), " · "];
@@ -9471,16 +9485,16 @@
         parts.push(
           span(
             { "data-testid": "timeline-summary-length", "data-ms": lengthMs },
-            `${plural(Math.round(stretchMs / 60_000), "minute", "minutes")} of ${Math.round(lengthMs / 60_000)}`,
+            `${plural(Math.round(stretchMs / 60_000), "minute", "minutes")} of ${Math.round(scopeMs / 60_000)}`,
           ),
           " · ",
           span({ "data-testid": "timeline-summary-runs", "data-count": runs.length }, plural(runs.length, "run", "runs")),
           " · ",
           span({ "data-testid": "timeline-summary-actors", "data-count": atWork }, `${plural(atWork, "agent", "agents")} at work`),
         );
-      } else if (scope.kind !== "cr" || lengthMs >= TL_DAYS_SUMMARY_MS) {
-        // A wave, a release or a long CR: its days, by the board's own, and the CRs on show.
-        const days = L.timelineDays(extent.first, extent.last, boardZone()).length;
+      } else if (shownScope.kind !== "cr" || scopeMs >= TL_DAYS_SUMMARY_MS) {
+        // A wave, a release or a long CR: its days on show, by the board's own, and the CRs on show.
+        const days = L.timelineDays(shown.first, shown.last, boardZone()).length;
         const crs = new Set([...sessions, ...runs].map((r) => r.cr).filter((cr) => typeof cr === "string")).size;
         parts.push(
           span({ "data-testid": "timeline-summary-length", "data-ms": lengthMs }, plural(days, "day", "days")),
