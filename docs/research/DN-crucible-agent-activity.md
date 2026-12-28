@@ -188,6 +188,16 @@ finished per period against past releases, before anything changes (§8).
 
 **Live updates** come through the existing SSE change feed, as a new change kind.
 
+**Rulings of 2026-12-28** (the user), which revise F32:
+
+- **The timeline has no end.** It scrolls past any CR's, wave's or release's edges; the scope chips are shortcuts that fit the view to one. Its zoom
+  is bounded, at about a release's length.
+- **A lane per role** at every scope, and one per orchestrator, since an agent's id is new in each cycle.
+- **It draws every event of an agent's work that the board holds,** not only test runs: sessions, state changes, every kind of run, cycles, merges,
+  orchestrator events and messages. A message names no CR, so those of the stretch on show are drawn.
+- **Replay** is a CR of its own, after 1.1.0.
+- **The store stays SQLite.** A release's roll-up reads in some 10 ms; what binds a timeline is drawing it.
+
 ## 8 Open with Model B
 
 - **#1880 → #1893 (answered):** pricing, plan cost, currency, quota and budgets, as §3 describes. Crucible's side,
@@ -242,9 +252,10 @@ needed (the user).
 4. CR-CRU-327, spend, budgets and quota (8);
 5. CR-CRU-326, the live card and session history (5);
 6. CR-CRU-328, the indices (8);
-7. CR-CRU-329, the Timeline tab (13).
+7. CR-CRU-329, the Timeline tab (8);
+8. CR-CRU-338, the curves between its lanes and each moment's detail (5).
 
-CR-CRU-329, the wave's last CR, gates in full. The DN's first CR is split in two, so the Sandesh endpoint lands
+The user split CR-CRU-329 on 2026-12-28. Its replay is CR-CRU-339 (3), in 1.2.0. CR-CRU-338, the wave's last CR, gates in full. The DN's first CR is split in two, so the Sandesh endpoint lands
 early.
 
 ## 10 Not in scope
