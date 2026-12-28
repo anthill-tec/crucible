@@ -34,6 +34,8 @@ CR-CRU-339.
   within the CR, wave or release picked. Past its edges and before the records begin nothing is claimed.
   An orchestrator is *idle* while agents it started are at work and its own spend, as reported, stands still; its spend is drawn on beneath the word, and where
   no spend was reported along the way nothing is said.
+  An agent the board takes for lost is drawn to its last report and no further, then *abandoned*; it is counted at work at no later moment.
+  Close in, a spend that doesn't rise in view is a line at the lane's foot, never a block.
 - **Under the line,** each run is a tick where it finished, green, red, or grey when it was cancelled, and each reported state change a diamond. A key names the marks on show.
 - **Across the lanes:** each cycle's start, named by its number and kind, and each CR's merge.
 - **Switches** for spend, runs, cycles and events, the first three on at first; the choice is kept on this browser. An event is a flag with its words: what an
