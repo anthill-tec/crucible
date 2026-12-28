@@ -1,6 +1,6 @@
 # CR-CRU-329 — the Timeline tab draws every agent's work along one timeline
 
-**Status:** FILED 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19) · split and approved 2026-12-28 · Pre-review: none
+**Status:** COMPLETED 2026-12-28 · filed 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19) · split and approved 2026-12-28 · Pre-review: none
 **Type:** feature
 **Depends on:** CR-CRU-323, CR-CRU-324, CR-CRU-328
 **Release:** 1.1.0, wave 13
