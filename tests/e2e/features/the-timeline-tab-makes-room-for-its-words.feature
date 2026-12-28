@@ -42,7 +42,7 @@ Feature: the Timeline tab makes room for its words
     Given a project named "Timeline Release Summary Project" is registered
     And its release holds four CRs weeks apart
     And the viewport is 1100x900
-    When I open the Timeline's address for that project
+    When I open the Timeline's address for that project two days after its records' day
     And I fit the timeline to the release
     Then the chips, now →, −, + and fit stand on the first row together, and the summary, wrapped or not, lies over none of them
 

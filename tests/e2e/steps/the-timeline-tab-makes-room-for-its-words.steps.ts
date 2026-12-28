@@ -14,7 +14,7 @@
 import { expect, type Page } from "@playwright/test";
 import { Step } from "./world.ts";
 import { overlap, textBoxes, viewOf, xOf, type Box } from "./timeline-tab-page.ts";
-import { defaultRecords } from "../../helpers/timeline-tab-records.ts";
+import { DAY, NOW, defaultRecords } from "../../helpers/timeline-tab-records.ts";
 
 /** The boxes on a lane, and the word each says. */
 const LANE_BOXES: Record<string, string> = {
@@ -217,6 +217,14 @@ Step("the chips and the zoom buttons stand where they stood in the Timeline, −
 });
 
 // ── the release's summary: only it wraps ─────────────────────────────────────────────────
+
+// The page's clock two days after the records' day, past the fitted release's
+// end, so that the release really ends before now and now → is offered.
+Step("I open the Timeline's address for that project two days after its records' day", async ({ page, world }) => {
+  await page.clock.setFixedTime(new Date(NOW + 2 * DAY));
+  await page.goto(`/p/${world.projectKey as string}/timeline`);
+  world.activeTab = "Timeline";
+});
 
 /** The chips, now →, −, + and fit, each with its box, and the summary's box. Self-contained: it runs in the page. */
 function readTopRow(): { controls: Array<{ what: string; box: Box }>; summary: Box | null } {
