@@ -5,7 +5,7 @@
 **Depends on:** CR-CRU-323, CR-CRU-324, CR-CRU-328
 **Release:** 1.1.0, wave 13
 **Points:** 13
-**Design reference:** storyboard F45 (APPROVED 2026-12-28), points 1 to 4, 6 to 12, 16, 17, 20 and 22 to 25; F44, option A (APPROVED 2026-12-28); Model B #1876
+**Design reference:** storyboard F45 (APPROVED 2026-12-28), points 1 to 4, 6 to 12, 16, 17, 20 and 22 to 26; F44, option A (APPROVED 2026-12-28); Model B #1876
 
 ## Context
 
@@ -45,6 +45,8 @@ CR-CRU-339.
   - Close in, a run is a bar as long as it took, with its result in words, and each spend report a point with its amount.
 - **Endless scroll,** past any CR's edges, loading what it comes to: by pulling the chart, by trackpad, by wheel, and by a strip under it that runs from the
   first day on record to now, its handle the part on show. It says where the records begin, and where a kind of record no longer reaches.
+- **Words that don't fit:** a word too long for its box is left out, and the cursor on the box says it. Where two cycles begin close together, the later one's name stands a line
+  lower. A summary too long for its row wraps, and the chips and the zoom buttons keep their places.
 - **The axis** gives the minutes since the CR began with the clock under them, all the way across while one CR is fitted, and otherwise the clock and the dates, in the
   project's time zone.
 - **It opens fitted** to the CR in progress, or to the current wave when several are, or to the latest wave when none is. The chips the Indices tab has pick a
