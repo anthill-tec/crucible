@@ -16,14 +16,8 @@ import { actThenSettle, settleReads } from "./ui-mount";
 import { all, defaultQueue, laneHolding, timelinePane, type TimelineBoard } from "./timeline-tab-board";
 import { HOUR, MINUTE, NOW, billed, defaultExtents, defaultRecords, type SessionRec } from "./timeline-tab-records";
 
-/** The marks a keyboard walks and a screen reader reads, inside a lane. */
-export const LANE_MARKS = [
-  "timeline-session",
-  "timeline-run",
-  "timeline-state",
-  "timeline-event",
-  "timeline-message",
-] as const;
+/** The marks a keyboard walks and a screen reader reads, inside a lane. A message has no mark (storyboard F45). */
+export const LANE_MARKS = ["timeline-session", "timeline-run", "timeline-state", "timeline-event"] as const;
 
 const MARK_SELECTOR = LANE_MARKS.map((t) => `[data-testid="${t}"]`).join(",");
 
@@ -40,7 +34,6 @@ export function keyOf(el: Element | null): string {
     el.getAttribute("data-session-id") ??
     el.getAttribute("data-run-id") ??
     el.getAttribute("data-event-id") ??
-    el.getAttribute("data-message-id") ??
     "";
   const extra = testid === "timeline-state" ? `@${el.getAttribute("data-at")}:${el.getAttribute("data-state") ?? ""}` : "";
   return `${testid}:${id}${extra}@${laneHolding(el) ?? "across"}`;

@@ -33,7 +33,21 @@
 //                           `data-since`/`data-until` that stretch's; holds
 //     timeline-retry        a button that asks for that stretch again
 //   timeline-axis-tick      `data-at` its instant; its text reads the clock in
-//                           the board's zone (`HH:MM`) or the day (`MM-DD`)
+//                           the board's zone (`HH:MM`) or the day (`MM-DD`).
+//                           Beneath the lanes. Inside it, only for a CR picked
+//                           and only at an instant within that CR's extent:
+//     timeline-axis-elapsed the time since the CR began, `H:MM` (0:10, 2:40);
+//                           past the CR's edges, and for a wave or a
+//                           release, the tick reads the clock and the day
+//   timeline-fit            a button, `aria-pressed` "true" while the view is
+//                           fitted to the scope picked, "false" once zoomed or
+//                           scrolled from it; a click fits the view again.
+//                           Beside timeline-zoom-out and timeline-zoom-in.
+//   timeline-key            one, above the lanes, holding
+//     timeline-key-item     one per kind of mark on show, `data-mark`
+//                           run-passed | run-failed | state, each present only
+//                           while such a mark is drawn; says its words (run
+//                           passed, run failed, blocked, or working again)
 //   timeline-records-begin  `data-at`: where the board's records begin
 //   timeline-reach          `data-kind` runs | telemetry, `data-at`: where
 //                           that kind of record is no longer whole
@@ -49,18 +63,33 @@
 //                           its outcome in words
 //     timeline-state        `data-session-id`, `data-at`, `data-state`
 //     timeline-event        `data-event-id`, `data-at`; says its type
-//     timeline-message      `data-message-id`, `data-at`; says its subject
+//     (a message has no mark on this tab; the read keeps them)
 //     timeline-spend        a priced session's rising area:
 //                           `data-session-id`, `data-start`, `data-end`,
 //                           `data-over` "true" once over its cap, `data-rise`
 //                           "reported" (drawn from its kept reports) |
 //                           "straight" (one straight rise, its reports no
 //                           longer kept)
+//                           Says over in words once over its cap.
 //     timeline-spend-unknown a session of unknown cost, in place of an area:
-//                           `data-session-id`
+//                           `data-session-id`; a flat dashed box that says
+//                           cost unknown
+//     timeline-not-started  `data-start`/`data-end`: the scope's start to the
+//                           role's first session, or the whole scope for a
+//                           role with no session in it; says not started
+//     timeline-done         `data-start`/`data-end`: the role's last session's
+//                           end to the scope's end, that session done; says
+//                           done
+//     timeline-abandoned    as timeline-done, that session abandoned; says
+//                           abandoned
 //   timeline-lane-label     one per lane, pinned: `data-lane`; its text holds
 //                           the lane's role (the orchestrator's id, or
-//                           `unknown`). Inside it:
+//                           `unknown agent` and `runs only`), then its model
+//                           (two are named, three or more counted), then its
+//                           spend against its caps with a slash ($2.00 /
+//                           $4.00; no cap reads —; no priced session reads
+//                           cost unknown). The unknown lane is the last, and
+//                           drawn only when runs stand on it. Inside it:
 //     timeline-lane-cost    one per kind of cost, in the board's order,
 //                           `data-cost-source`, `data-notional` as the
 //                           agent's card and the indices say it ("true" |
@@ -73,7 +102,20 @@
 //                           unknown for its cost.
 //   timeline-cycle          across the lanes (inside no `timeline-lane`):
 //                           `data-cycle-id`, `data-start`, `data-end`
-//   timeline-merge          across the lanes: `data-cr`, `data-at`
+//                           Says its number and its kind (1309 red-green).
+//   timeline-merge          across the lanes: `data-cr`, `data-at`; says
+//                           ✓ <cr> merged
+//   timeline-summary        one line above the lanes (inside no lane), holding
+//     timeline-summary-state   the state of the scope picked (done when merged)
+//     timeline-summary-length  how long: `data-ms`, the scope's last instant
+//                              less its first
+//     timeline-summary-actors  `data-count`: the agents of the sessions on show;
+//                              says <n> actors
+//     timeline-summary-cost    one per kind of cost of the sessions on show,
+//                              `data-cost-source`, `data-notional`
+//     timeline-summary-cap     the sum of their caps ($0.00), after "of"
+//     timeline-summary-unpriced `data-count`, only when some session on show
+//                              is of unknown cost; says cost(s) unknown
 //   timeline-not-offered    on the phone and tablet bands, at the address
 import { expect } from "bun:test";
 import { FakeEventSource, installEventSource } from "./stream-workspace-harness";

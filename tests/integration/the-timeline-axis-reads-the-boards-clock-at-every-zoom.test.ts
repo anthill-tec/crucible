@@ -1,7 +1,9 @@
 // The Timeline zooms from some minutes to 31 days, and no further either way.
 // Its time axis reads in the project's time zone (the board's), in units that
 // suit the zoom: the clock across a CR, the day across a month, and the day
-// wherever the clock alone is ambiguous.
+// wherever the clock alone is ambiguous. Within the CR picked a tick reads the
+// time since the CR began over the clock (0:10 over 14:21, storyboard F45);
+// past the CR's edges, and for a wave or a release, the clock and the day.
 //
 // The parts read here are in tests/helpers/timeline-tab-board.ts's header.
 // Drives the REAL public/app.js under happy-dom through the shared mount and a
@@ -26,7 +28,7 @@ import {
   view,
   zoomButton,
 } from "../helpers/timeline-tab-board";
-import { HOUR, MINUTE, MOST, clockIn, dayIn } from "../helpers/timeline-tab-records";
+import { HOUR, MINUTE, MOST, clockIn, dayIn, defaultExtents } from "../helpers/timeline-tab-records";
 
 beforeEach(() => {
   setSystemTime(new Date(NOW));
@@ -48,6 +50,23 @@ function ticks(): Array<[number, string]> {
   return all("timeline-axis-tick", timelinePane())
     .map((t) => [numberAttr(t, "data-at")!, squash(t)] as [number, string])
     .sort((a, b) => a[0] - b[0]);
+}
+
+/** The axis's ticks, in time order: [instant, the time since the CR began it says (or null), its whole text]. */
+function elapsedTicks(): Array<[number, string | null, string]> {
+  return all("timeline-axis-tick", timelinePane())
+    .map((t) => {
+      const elapsed = all("timeline-axis-elapsed", t);
+      expect(elapsed.length, "a tick says the time since the CR began at most once").toBeLessThanOrEqual(1);
+      return [numberAttr(t, "data-at")!, elapsed.length === 1 ? squash(elapsed[0]!) : null, squash(t)] as [number, string | null, string];
+    })
+    .sort((a, b) => a[0] - b[0]);
+}
+
+/** `ms` as F45's axis says the time since a CR began: H:MM. */
+function hMm(ms: number): string {
+  const minutes = Math.floor(ms / MINUTE);
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
 /** Press a zoom button until it is disabled, at most `most` times; answers every span the view showed. */
@@ -120,6 +139,36 @@ describe("the time axis reads the board's clock in units that suit the zoom", ()
     for (let i = 1; i < read.length; i++) {
       expect(read[i]![0] - read[i - 1]![0], "days, not hours").toBeGreaterThanOrEqual(12 * HOUR);
     }
+  });
+
+  test("within the CR picked, a tick says the time since the CR began over its clock; past the CR's edges it says the clock and the day", async () => {
+    await mountTimeline(defaultBoard(), TIMELINE_PATH);
+    await actThenSettle(() => zoomButton("out").click());
+    const cr = defaultExtents()["cr:CR-C"]!;
+
+    const read = elapsedTicks();
+    const inside = read.filter(([at]) => at >= cr.first && at <= cr.last);
+    const outside = read.filter(([at]) => at < cr.first || at > cr.last);
+    expect(inside.length, "ticks within the CR").toBeGreaterThan(1);
+    expect(outside.length, "ticks past its edges, the view zoomed out from it").toBeGreaterThan(0);
+    for (const [at, elapsed, text] of inside) {
+      expect(elapsed, `the tick at ${new Date(at).toISOString()} says the time since the CR began`).toBe(hMm(at - cr.first));
+      expect(text, "over the board's clock").toContain(clockIn(at));
+    }
+    for (const [at, elapsed, text] of outside) {
+      expect(elapsed, `the tick at ${new Date(at).toISOString()}, past the CR's edges, claims no time since it began`).toBeNull();
+      expect(text).toContain(clockIn(at));
+      expect(text, "and its day").toContain(dayIn(at));
+    }
+  });
+
+  test("for a wave, no tick says a time since a CR began", async () => {
+    await mountTimeline(defaultBoard(), TIMELINE_PATH);
+    await choose("wave", "12");
+
+    const read = elapsedTicks();
+    expect(read.length).toBeGreaterThan(1);
+    expect(read.filter(([, elapsed]) => elapsed !== null)).toEqual([]);
   });
 
   test("across more than a day, each of the board's days shown is named on a tick of that day", async () => {

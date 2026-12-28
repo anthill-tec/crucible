@@ -1,14 +1,14 @@
 // The workspace gains a Timeline tab beside Roadmap, Workflow and Runs, at an
 // address of its own (/p/<key>/timeline) so it can be reloaded, shared and
-// left with Back. It opens on the CR in progress; with none, on the latest
-// wave; with neither on record, it says there is nothing yet. Its scope chips,
+// left with Back. It opens on the CR in progress; with several, on their wave;
+// with none, on the latest wave; with neither on record, it says there is
+// nothing yet. Its scope chips,
 // the Indices tab's own, are shortcuts that fit the view to a CR, a wave or a
 // release. A scope with no record says so, and a scope longer than the widest
 // zoom shows its latest stretch.
 //
-// Design: storyboard F32 (`.lavish/crucible-v2-design.html`, `#f32`), as the
-// design note's "Rulings of 2026-12-28" revise it. The parts read here are in
-// tests/helpers/timeline-tab-board.ts's header.
+// Design: storyboard F45 (`.lavish/crucible-v2-design.html`, `#f45`). The
+// parts read here are in tests/helpers/timeline-tab-board.ts's header.
 //
 // Drives the REAL public/app.js under happy-dom through the shared mount, a
 // fixture fetch answering the timeline's reads as the board does, and the
@@ -131,6 +131,23 @@ describe("the Timeline opens where the work is", () => {
     expect(squash(chipOf("cr"))).toContain("CR-C");
     const c = defaultExtents()["cr:CR-C"]!;
     expectFitted(c.first, c.last, "the CR in progress");
+  });
+
+  test("with several CRs in progress it opens on their wave, the current one, not the latest", async () => {
+    const queue = defaultBoard().queue.map((r) =>
+      r.cr === "CR-A" || r.cr === "CR-B" ? { ...r, status: "IN_PROGRESS" } : r.status === "IN_PROGRESS" ? { ...r, status: "PENDING" } : r,
+    );
+    expect(queue.filter((r) => r.status === "IN_PROGRESS").map((r) => [r.cr, r.wave])).toEqual([
+      ["CR-A", "12"],
+      ["CR-B", "12"],
+    ]);
+    await mountTimeline({ ...defaultBoard(), queue }, TIMELINE_PATH);
+
+    expect(extentReads()).toEqual([{ release: RELEASE, wave: "12" }]);
+    expect(chosenKind()).toBe("wave");
+    expect(squash(chipOf("wave"))).toContain("12");
+    const wave = defaultExtents()["release:1.1.0/wave:12"]!;
+    expectFitted(wave.first, wave.last, "the current wave");
   });
 
   test("with no CR in progress it opens on the latest wave, its chip naming it", async () => {

@@ -1,19 +1,20 @@
 // The Timeline draws, for the stretch it shows, every session, run, state
-// change, cycle, merge, orchestrator event and message the board holds of it,
-// at its own time and on its own lane, matching the records:
+// change, cycle, merge and orchestrator event the board holds of it, at its
+// own time and on its own lane, matching the records. The read carries the
+// messages too, and the tab draws no mark of them (storyboard F45):
 //
 // - one lane per role and one per orchestrator; a run whose agent reported no
 //   session stands on its role's lane, else on the lane for the unknown;
 // - each session from start to end, saying whether it is running, done,
 //   abandoned or of unknown end, and the idle spells between a lane's sessions;
-// - every kind of run by its outcome, reported state changes, orchestrator
-//   events and messages on their lanes; across the lanes, where each cycle
+// - every kind of run by its outcome, reported state changes and orchestrator
+//   events on their lanes; across the lanes, where each cycle
 //   starts and ends and where each CR merged;
 // - where the records begin, and where a kind of record no longer reaches; a
 //   stretch before the records begin doesn't read as idleness.
 //
 // Colour is never the only sign of an outcome or a state, an unknown end reads
-// unknown, and titles, subjects, types and ids are drawn as text.
+// unknown, and titles, types and ids are drawn as text.
 //
 // The parts read here are in tests/helpers/timeline-tab-board.ts's header; the
 // records in tests/helpers/timeline-tab-records.ts. Drives the REAL
@@ -119,7 +120,7 @@ describe("every record of the stretch shown, at its own time and on its own lane
     expect(laneHolding(mark("timeline-run", "data-run-id", "r-unknown")), "an agent id that looks like a role is no role").toBe("unknown");
   });
 
-  test("reported state changes, orchestrator events and messages are drawn once each on their lane at their time", async () => {
+  test("reported state changes and orchestrator events are drawn once each on their lane at their time, and the message the read carries is drawn nowhere", async () => {
     await mountTimeline(defaultBoard(), TIMELINE_PATH);
     const { states, events, messages } = recordsShown();
     expect(states).toHaveLength(2);
@@ -137,10 +138,10 @@ describe("every record of the stretch shown, at its own time and on its own lane
       expect(laneHolding(drawn)).toBe(ORCH_LANE);
       expect(numberAttr(drawn, "data-at")).toBe(e.at);
     }
-    expect(all("timeline-message")).toHaveLength(1);
-    const message = mark("timeline-message", "data-message-id", "7001");
-    expect(laneHolding(message)).toBe(ORCH_LANE);
-    expect(numberAttr(message, "data-at")).toBe(T + 45 * MINUTE);
+    expect(messages[0]!.at, "the read carries a message inside the view").toBe(T + 45 * MINUTE);
+    expect(all("timeline-message"), "a message has no mark on the tab").toHaveLength(0);
+    expect(messages[0]!.subject).toBe(ODD_SUBJECT);
+    expect(squash(timelinePane()), "nor any word of its subject").not.toContain("quoted");
   });
 
   test("each cycle's start and end are drawn across the lanes, on none of them", async () => {
@@ -232,13 +233,12 @@ describe("where the records begin, and where a kind of record no longer reaches"
 });
 
 describe("titles, subjects, types and ids are drawn as text", () => {
-  test("a message's subject and an event's type that are markup are said as written, and make no element", async () => {
+  test("an event's type that is markup is said as written, and neither it nor a message's subject makes an element", async () => {
     await mountTimeline(defaultBoard(), TIMELINE_PATH);
 
     const pane = timelinePane();
     expect(pane.querySelectorAll("img, script, b, i"), "no markup from the records becomes an element").toHaveLength(0);
     expect((globalThis as Record<string, unknown>).__timelinePwned).toBeUndefined();
-    expect(says(mark("timeline-message", "data-message-id", "7001"))).toContain(ODD_SUBJECT);
     expect(says(mark("timeline-event", "data-event-id", "42"))).toContain(ODD_EVENT_TYPE);
   });
 

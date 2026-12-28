@@ -10,7 +10,8 @@ import { Step } from "./world.ts";
 import { viewOf } from "./timeline-tab-page.ts";
 
 const LANE = "role:RED";
-const MARKS = ["timeline-session", "timeline-run", "timeline-state", "timeline-event", "timeline-message"];
+/** The marks a keyboard walks; a message has no mark (storyboard F45). */
+const MARKS = ["timeline-session", "timeline-run", "timeline-state", "timeline-event"];
 
 interface Focused {
   key: string;
@@ -31,7 +32,7 @@ function readFocused(marks: string[]): Focused | null {
   const b = el.getBoundingClientRect();
   const v = view.getBoundingClientRect();
   const testid = el.getAttribute("data-testid") ?? "";
-  const id = ["data-session-id", "data-run-id", "data-event-id", "data-message-id"].map((a) => el.getAttribute(a)).find((x) => x !== null) ?? "";
+  const id = ["data-session-id", "data-run-id", "data-event-id"].map((a) => el.getAttribute(a)).find((x) => x !== null) ?? "";
   return {
     key: `${testid}:${id}@${el.getAttribute("data-at") ?? el.getAttribute("data-start") ?? ""}`,
     lane: el.closest('[data-testid="timeline-lane"]')?.getAttribute("data-lane") ?? null,

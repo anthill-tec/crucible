@@ -1,7 +1,7 @@
 Feature: the Timeline tab scrolls past any CR's edges, zooms and fits, its lane labels pinned
 
   The workspace's Timeline tab draws every agent's work along one timeline
-  (storyboard F32, as the design note's rulings of 2026-12-28 revise it). The
+  (storyboard F45). The
   view scrolls sideways to any time, past a CR's edges in both directions,
   reading what it comes to; it zooms, and its scope chips fit it to a CR, a
   wave or a release. Each lane's label stays pinned while the view moves. A
