@@ -182,6 +182,8 @@ stay as they are, and gain:
 - an id the dispatcher gives each report, so that **sending anything twice is harmless**, and an answer that says plainly whether to send again;
 - an id the dispatcher gives each session, so that nothing waits for the board's answer;
 - the time it happened, on every report;
+- the predefined agent a start runs, such as *bun-red-agent*, beside its role;
+- what an agent waits for, when it is blocked: a person, by name, another agent, a gate, or a provider's limit;
 - one command more, which sends the topology (§3), and any role name;
 - one command more, which reports what passes between two agents;
 - a run that names its session;
