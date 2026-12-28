@@ -545,15 +545,17 @@ def cmd_auto_ingest(args):
     """File a folder of JUnit reports another tool wrote (`--reports`): its
     `junit.xml` and every `TEST-*.xml`, as one run, through the shared verb.
     No go and no module is used. Without `--reports` the verb refuses and
-    asks for the folder: this client has no place of its own to read."""
+    asks for the folder, exit 2 (the call itself is incomplete): this client
+    has no place of its own to read."""
     verb = _axi().AUTO_INGEST_VERB
     project_dir = _resolve_project_dir(args.project_dir)
     if not args.reports:
-        return _refuse(verb, project_dir, args.agent,
-                       "auto-ingest needs --reports <folder>: the folder of "
-                       "junit.xml or TEST-*.xml reports to file; nothing was "
-                       "filed",
-                       ["re-run auto-ingest --agent <agentId> --reports <folder>"])
+        _refuse(verb, project_dir, args.agent,
+                "auto-ingest needs --reports <folder>: the folder of "
+                "junit.xml or TEST-*.xml reports to file; nothing was "
+                "filed",
+                ["re-run auto-ingest --agent <agentId> --reports <folder>"])
+        return _axi().EXIT_USAGE
     reports_dir = args.reports
     if not os.path.isabs(reports_dir):
         reports_dir = os.path.join(project_dir, reports_dir)
