@@ -3602,8 +3602,9 @@ button.app-run-coverage:hover { color: var(--ink); }
   border-left: 1px dotted var(--ink-faint);
 }
 .app-tl-merge { border-left: 1px dotted var(--pass); }
-/* A line cut where words stand across it: drawn by its parts alone. */
-.app-tl-line-cut { bottom: auto; height: 0; border-left: 0; }
+/* A line cut where words stand across it: drawn by its parts alone, the
+   line itself kept as a point at its top, unseen, where its name hangs. */
+.app-tl-line-cut { bottom: auto; width: 1px; height: 1px; border-left: 0; }
 .app-tl-line-part { position: absolute; left: 0; width: 0; border-left: 1px dotted var(--ink-faint); }
 .app-tl-merge .app-tl-line-part { border-left-color: var(--pass); }
 .app-tl-cycle-tag,

@@ -8927,8 +8927,11 @@
     let tlViewPx = 1100;
     const TL_CHAR_PX = 7.2;
     // No line is drawn through words: each cycle's and merge's line, where
-    // words stand across it, is drawn in parts that leave them clear.
-    const TL_WORDS = ".app-tl-cr-work-words, .app-tl-cr-name, .app-tl-flag-words";
+    // words stand across it, is drawn in parts that leave them clear: a
+    // shape's words, a CR's name, a flag's, a lane's own word, a run's words
+    // and a spend point's.
+    const TL_WORDS =
+      ".app-tl-cr-work-words, .app-tl-cr-name, .app-tl-flag-words, .app-tl-word-text, .app-tl-run-bar-words, .app-tl-spend-point-words";
     const TL_LINE_CLEAR_PX = 2;
     const tlCutLines = (viewEl) => {
       const lines = Array.from(viewEl.querySelectorAll(".app-tl-cycle, .app-tl-merge"));
