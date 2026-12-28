@@ -110,6 +110,7 @@
     // when it has work running, Roadmap when it is idle; see
     // `landingTab`).
     if (state.route.roadmap === true) state.workspaceTab = "Roadmap";
+    timelineTabFollows(state.route);
     runsTabFollows(state.route);
 
     // Bumped on every wholesale replacement of `state.openRuns` and of
@@ -160,6 +161,10 @@
     const indicesBy = van.state("role");
     const indicesPicker = van.state(null);
     const indicesHeld = van.state(null);
+    // The project whose queue, releases and proposals have been read since
+    // its scope was entered (null: none yet), so the Timeline opens on the
+    // work they hold only once they are known.
+    const roadmapLanded = van.state(null);
     const setIfChanged = (holder, value) => {
       if (JSON.stringify(holder.val) !== JSON.stringify(value)) holder.val = value;
     };
@@ -223,6 +228,7 @@
         scopeChanged();
       }
       roadmapTabFollows(next);
+      timelineTabFollows(next);
       runsTabFollows(next);
       if (sameSurface) followReleaseRuns();
       // The Indices tab reads when it is shown; a scope change reads it anyway.
@@ -243,6 +249,17 @@
         // Decided now from the data on screen when this scope's reads have
         // landed; otherwise (a Back across projects) left for
         // `settleLanding`, like any other entry.
+        state.workspaceTab = landedProject === route.projectKey ? landingTab() : null;
+      }
+    }
+
+    // The Timeline tab has an address of its own (/p/<key>/timeline) and
+    // follows it as the Roadmap does: on it, the Timeline is shown; leaving
+    // it lands on the project's landing tab, which a tab-strip exit then sets.
+    function timelineTabFollows(route) {
+      if (route.page !== "workspace") return;
+      if (route.timeline === true) state.workspaceTab = "Timeline";
+      else if (state.workspaceTab === "Timeline") {
         state.workspaceTab = landedProject === route.projectKey ? landingTab() : null;
       }
     }
@@ -277,7 +294,7 @@
       return release === null || release === "" ? null : release;
     }
     function runsTabFollows(route) {
-      if (route.page !== "workspace" || route.roadmap === true || state.runsRelease === null) return;
+      if (route.page !== "workspace" || route.roadmap === true || route.timeline === true || state.runsRelease === null) return;
       state.workspaceTab = "Runs";
     }
     // Reads the filtered feed when the held one is not the URL's release.
@@ -316,7 +333,14 @@
         if (!onRoadmap || state.route.analytics === true) navigate(workspacePath("/roadmap"));
         return;
       }
-      if (onRoadmap) navigate(workspacePath(""));
+      if (name === "Timeline") {
+        if (state.route.timeline !== true) {
+          clearRunsRelease(false);
+          navigate(workspacePath("/timeline"));
+        }
+        return;
+      }
+      if (onRoadmap || state.route.timeline === true) navigate(workspacePath(""));
       if (name !== "Runs") clearRunsRelease(false);
       state.workspaceTab = name;
     }
@@ -346,6 +370,7 @@
       indicesScope.val = null;
       indicesPicker.val = null;
       indicesHeld.val = null;
+      roadmapLanded.val = null;
       // CR-CRU-028 §S2 — bucket keys (YYYY-MM-DD / week-N / month-YYYY-MM) are
       // deterministic and collide across projects, so a leftover open drill
       // path would render a row pre-unfolded on the newly-navigated project.
@@ -402,6 +427,7 @@
       // CR-CRU-079 §S1 — Back/Forward across /p/<key>/roadmap re-lands the
       // pane, not just the URL.
       roadmapTabFollows(next);
+      timelineTabFollows(next);
       runsTabFollows(next);
       if (sameSurface) followReleaseRuns();
       if (sameSurface && next.indices === true && prev.indices !== true) void refetchIndices();
@@ -995,6 +1021,9 @@
         // state.releases entirely alone. No sentinel, no error state — this
         // cycle renders nothing, and a banner over working data is precisely
         // what §S9 forbids.
+      }
+      if (state.route.page === "workspace" && encodeURIComponent(state.route.projectKey) === key) {
+        roadmapLanded.val = state.route.projectKey;
       }
       await refetchAnalytics();
     }
@@ -3513,10 +3542,11 @@
         const project = currentProject();
         // §S1 addendum — pass the coverage field through so the Coverage tab
         // gates until the project has green-regression coverage.
+        // The Timeline is offered on the desktop band only.
         const tabs = L.workspaceTabs({
           type: project?.type ?? "backend",
           latestCoverageEventId: project?.latestCoverageEventId,
-        });
+        }).filter((t) => t.name !== "Timeline" || isDesktopBand());
         return div(
           tabs.map((t) =>
             button(
@@ -3957,6 +3987,20 @@
       });
     }
     const isPhoneBand = () => phoneBand.val;
+    // The desktop band, read from the same `--band` token: the Timeline is
+    // offered only there. No token at all (no sheet) reads as desktop.
+    const readDesktopBand = () => {
+      const band = rootTokens().getPropertyValue("--band").trim();
+      return band !== "phone" && band !== "tablet";
+    };
+    const desktopBand = van.state(readDesktopBand());
+    const tabletMax = rootTokens().getPropertyValue("--bp-tablet-max").trim();
+    if (tabletMax !== "" && typeof window.matchMedia === "function") {
+      window.matchMedia(`(width <= ${tabletMax})`).addEventListener("change", () => {
+        desktopBand.val = readDesktopBand();
+      });
+    }
+    const isDesktopBand = () => desktopBand.val;
     const isRailCollapsed = () => {
       railCollapsedRev.val; // subscribe the enclosing binding to toggle flips
       return isPhoneBand() ? !bandSheetOpen : railCollapsed;
@@ -7731,22 +7775,21 @@
     };
 
     const chooseIndicesScope = (choice) => {
-      // A choice made by keyboard leaves the focus on its chip, which stays.
-      if (document.activeElement?.closest?.(".app-indices-options")) {
-        document.querySelector(`[data-testid="indices-scope-chip"][data-scope-kind="${choice.kind}"]`)?.focus();
-      }
       indicesPicker.val = null;
-      const scope =
-        choice.kind === "cr"
-          ? { kind: "cr", cr: choice.cr }
-          : choice.kind === "wave"
-            ? { kind: "wave", release: choice.release, wave: choice.wave }
-            : { kind: "release", release: choice.release };
+      const scope = scopeOfChoice(choice);
       const shown = indicesScopeShown();
       if (shown !== null && indicesQuery(shown, "") === indicesQuery(scope, "")) return;
       indicesScope.val = scope;
       void refetchIndices();
     };
+
+    // The scope a chip's choice names.
+    const scopeOfChoice = (choice) =>
+      choice.kind === "cr"
+        ? { kind: "cr", cr: choice.cr }
+        : choice.kind === "wave"
+          ? { kind: "wave", release: choice.release, wave: choice.wave }
+          : { kind: "release", release: choice.release };
 
     const SCOPE_KINDS = [
       { kind: "cr", label: "CR", value: (s) => s.cr },
@@ -7754,99 +7797,107 @@
       { kind: "release", label: "release", value: (s) => s.release },
     ];
 
-    // Up and down the open chip's choices by keyboard: ArrowDown from the
-    // filter reaches the first, ArrowUp from the first returns to the filter.
-    const moveIndicesOptionFocus = (event) => {
-      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-      const region = event.currentTarget.closest(".app-indices-options");
-      if (region === null) return;
-      const stops = Array.from(region.querySelectorAll('[data-testid="indices-scope-filter"], [data-testid="indices-scope-option"]'));
-      const at = stops.indexOf(event.currentTarget);
-      const next = stops[at + (event.key === "ArrowDown" ? 1 : -1)];
-      if (next === undefined) return;
-      event.preventDefault();
-      next.focus();
-    };
-
-    const IndicesScopeOption = (choice) =>
-      button(
-        {
-          "data-testid": "indices-scope-option",
-          "data-scope-kind": choice.kind,
-          "data-value": choice.value,
-          ...(choice.kind === "wave" ? { "data-release": choice.release } : {}),
-          class: "app-chip",
-          onclick: () => chooseIndicesScope(choice),
-          onkeydown: moveIndicesOptionFocus,
-        },
-        choice.label,
-        choice.title ? span({ class: "app-indices-option-title" }, ` ${choice.title}`) : "",
-      );
-
-    // The open CR chip: its filter, drawn once while the chip is open so the
-    // typing keeps its focus, and the CRs it matches beneath it. Typing reads
-    // nothing; only a choice does.
-    const IndicesCrOptions = () => {
-      const filter = van.state("");
+    // The scope chips, shared by the Indices tab and the Timeline: `prefix`
+    // names their test ids, `picker` holds the chip whose choices are open,
+    // `shown` the scope on show, and `choose` takes a choice. The chips are
+    // drawn once, their state bound, so a chip keeps the focus as it opens and
+    // closes.
+    const ScopeChips = ({ prefix, picker, shown, choose }) => {
+      const id = (part) => `${prefix}-scope-${part}`;
+      // Up and down the open chip's choices by keyboard: ArrowDown from the
+      // filter reaches the first, ArrowUp from the first returns to the filter.
+      const moveOptionFocus = (event) => {
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        const region = event.currentTarget.closest(".app-indices-options");
+        if (region === null) return;
+        const stops = Array.from(region.querySelectorAll(`[data-testid="${id("filter")}"], [data-testid="${id("option")}"]`));
+        const at = stops.indexOf(event.currentTarget);
+        const next = stops[at + (event.key === "ArrowDown" ? 1 : -1)];
+        if (next === undefined) return;
+        event.preventDefault();
+        next.focus();
+      };
+      const Option = (choice) =>
+        button(
+          {
+            "data-testid": id("option"),
+            "data-scope-kind": choice.kind,
+            "data-value": choice.value,
+            ...(choice.kind === "wave" ? { "data-release": choice.release } : {}),
+            class: "app-chip",
+            onclick: () => {
+              // A choice made by keyboard leaves the focus on its chip, which stays.
+              if (document.activeElement?.closest?.(".app-indices-options")) {
+                document.querySelector(`[data-testid="${id("chip")}"][data-scope-kind="${choice.kind}"]`)?.focus();
+              }
+              choose(choice);
+            },
+            onkeydown: moveOptionFocus,
+          },
+          choice.label,
+          choice.title ? span({ class: "app-indices-option-title" }, ` ${choice.title}`) : "",
+        );
+      // The open CR chip: its filter, drawn once while the chip is open so the
+      // typing keeps its focus, and the CRs it matches beneath it. Typing reads
+      // nothing; only a choice does.
+      const CrOptions = () => {
+        const filter = van.state("");
+        return div(
+          { class: "app-indices-chips app-indices-options" },
+          input({
+            "data-testid": id("filter"),
+            type: "search",
+            class: "app-indices-filter",
+            placeholder: "CR number or title",
+            "aria-label": "Filter the CRs by number or title",
+            autocomplete: "off",
+            oninput: (e) => (filter.val = e.target.value),
+            onkeydown: moveOptionFocus,
+          }),
+          () => {
+            const choices = indicesChoices("cr", shown(), filter.val);
+            return choices.length === 0
+              ? span({ "data-testid": id("none"), class: "app-card-meta" }, "no live CR matches")
+              : span({ class: "app-indices-chips" }, choices.map(Option));
+          },
+        );
+      };
       return div(
-        { class: "app-indices-chips app-indices-options" },
-        input({
-          "data-testid": "indices-scope-filter",
-          type: "search",
-          class: "app-indices-filter",
-          placeholder: "CR number or title",
-          "aria-label": "Filter the CRs by number or title",
-          autocomplete: "off",
-          oninput: (e) => (filter.val = e.target.value),
-          onkeydown: moveIndicesOptionFocus,
-        }),
-        () => {
-          const choices = indicesChoices("cr", indicesScopeShown(), filter.val);
-          return choices.length === 0
-            ? span({ "data-testid": "indices-scope-none", class: "app-card-meta" }, "no live CR matches")
-            : span({ class: "app-indices-chips" }, choices.map(IndicesScopeOption));
-        },
-      );
-    };
-
-    // The chips are drawn once, their state bound, so a chip keeps the focus
-    // as it opens and closes.
-    const IndicesScopeChips = () =>
-      div(
         { class: "app-indices-scope" },
         div(
           { class: "app-indices-chips" },
           span({ class: "app-card-meta" }, "scope"),
           SCOPE_KINDS.map(({ kind, label, value }) => {
             const on = () => {
-              const scope = indicesScopeShown();
+              const scope = shown();
               return scope !== null && scope.kind === kind;
             };
             return button(
               {
-                "data-testid": "indices-scope-chip",
+                "data-testid": id("chip"),
                 "data-scope-kind": kind,
                 "aria-pressed": () => String(on()),
-                "aria-expanded": () => String(indicesPicker.val === kind),
+                "aria-expanded": () => String(picker.val === kind),
                 class: () => (on() ? "app-chip on" : "app-chip"),
                 onclick: () => {
-                  indicesPicker.val = indicesPicker.val === kind ? null : kind;
+                  picker.val = picker.val === kind ? null : kind;
                 },
               },
-              () => (on() ? `${label} ${value(indicesScopeShown())}` : label),
+              () => (on() ? `${label} ${value(shown())}` : label),
             );
           }),
         ),
         () => {
-          const open = indicesPicker.val;
+          const open = picker.val;
           if (open === null) return span();
-          if (open === "cr") return IndicesCrOptions();
-          return div(
-            { class: "app-indices-chips app-indices-options" },
-            indicesChoices(open, indicesScopeShown()).map(IndicesScopeOption),
-          );
+          if (open === "cr") return CrOptions();
+          return div({ class: "app-indices-chips app-indices-options" }, indicesChoices(open, shown()).map(Option));
         },
       );
+    };
+
+    const IndicesScopeChips = () =>
+      ScopeChips({ prefix: "indices", picker: indicesPicker, shown: indicesScopeShown, choose: chooseIndicesScope });
 
     const IndicesBody = () => {
       const key = indicesKey();
@@ -7871,6 +7922,602 @@
         IndicesScopeChips(),
         () => IndicesBody(),
       );
+
+    // ── The Timeline tab (storyboard F32) ─────────────────────────────────────
+    // Every agent's work along one timeline: a lane per role and per
+    // orchestrator, each with its sessions, idle spells, runs, state changes,
+    // events and messages, its spend rising against its caps, and its label
+    // pinned at the left; across the lanes, the cycles and the merges. The view
+    // is a stretch of time: it scrolls sideways without end, zooms from minutes
+    // to 31 days, and the scope chips (the Indices tab's) fit it to a CR, a
+    // wave or a release. It reads only while shown, each stretch once, and
+    // draws only what the view shows.
+    const TL_AXIS_PX = 40;
+    const TL_ROW_PX = 26;
+    const TL_POINTS_PX = 22;
+    const TL_LANE_PAD_PX = 6;
+    const TL_LANE_MIN_PX = 64;
+
+    // What the Timeline holds of the project it was opened on: each scope's
+    // extent by its query (null: no record; "reading"; {error}), every stretch
+    // asked for with its status, and the records read, each once by its key.
+    const freshTimeline = (projectKey) => ({
+      projectKey,
+      extents: new Map(),
+      asked: [],
+      sessions: new Map(),
+      runs: new Map(),
+      states: new Map(),
+      cycles: new Map(),
+      merges: new Map(),
+      events: new Map(),
+      messages: new Map(),
+      lanes: new Map(),
+      reach: null,
+    });
+    let tl = freshTimeline(null);
+    const tlView = van.state(null);
+    const tlScope = van.state(null);
+    const tlPicker = van.state(null);
+    const tlNothing = van.state(false);
+    const tlRev = van.state(0);
+
+    const timelineShown = () =>
+      state.route.page === "workspace" &&
+      state.route.timeline === true &&
+      state.route.overlay === undefined &&
+      isDesktopBand();
+
+    const tlScopeQuery = (scope) => {
+      const q = new URLSearchParams();
+      if (scope.kind === "cr") q.set("cr", scope.cr);
+      else {
+        q.set("release", scope.release);
+        if (scope.kind === "wave") q.set("wave", scope.wave);
+      }
+      return q.toString();
+    };
+    const tlScopeWords = (scope) =>
+      scope.kind === "cr" ? scope.cr : scope.kind === "wave" ? `wave ${scope.wave} of ${scope.release}` : `release ${scope.release}`;
+
+    // Where the Timeline opens: the CR in progress; with none, the latest
+    // wave of the release in focus; null when the board holds neither.
+    function timelineOpeningScope() {
+      const queue = Array.from(state.queue);
+      const running = queue.find((r) => r.status === "IN_PROGRESS" && !L.isDeadCr(r));
+      if (running !== undefined) return { kind: "cr", cr: running.cr };
+      const release = focusedReleaseLabel() ?? queue.at(-1)?.release;
+      const waves = queue
+        .filter((r) => r.release === release && typeof r.wave === "string" && r.wave !== "")
+        .map((r) => r.wave);
+      if (waves.length === 0) return null;
+      const latest = waves.reduce((a, b) => (b.localeCompare(a, undefined, { numeric: true }) > 0 ? b : a));
+      return { kind: "wave", release, wave: latest };
+    }
+
+    // Called whenever the Timeline may have come on show: a project of its
+    // own is held afresh, the view opens where the work is once the queue is
+    // known, and what the view shows and has not been read is read.
+    function timelineEnsure() {
+      if (!timelineShown()) return;
+      const key = state.route.projectKey;
+      if (tl.projectKey !== key) {
+        tl = freshTimeline(key);
+        tlView.val = null;
+        tlScope.val = null;
+        tlPicker.val = null;
+        tlNothing.val = false;
+        tlRev.val += 1;
+      }
+      if (tlScope.val !== null || tlNothing.val) {
+        timelineReadView();
+        return;
+      }
+      if (roadmapLanded.val !== key) return;
+      const scope = timelineOpeningScope();
+      if (scope === null) tlNothing.val = true;
+      else void timelineFit(scope);
+    }
+
+    async function timelineReadExtent(store, query) {
+      try {
+        const res = await fetch(`/api/v2/projects/${encodeURIComponent(store.projectKey)}/timeline/extent?${query}`);
+        if (res.status === 404) return null;
+        if (!res.ok) return { error: `the board answered ${res.status}` };
+        const body = await res.json();
+        const extent = body?.extent;
+        return extent !== null && typeof extent === "object" && Number.isFinite(extent.first) && Number.isFinite(extent.last)
+          ? { first: extent.first, last: extent.last }
+          : null;
+      } catch (err) {
+        return { error: err instanceof Error ? err.message : String(err) };
+      }
+    }
+
+    // A chip's shortcut: the view fitted to the scope's records, its extent
+    // read once and kept.
+    async function timelineFit(scope) {
+      tlScope.val = scope;
+      tlNothing.val = false;
+      tlPicker.val = null;
+      const store = tl;
+      const query = tlScopeQuery(scope);
+      let extent = store.extents.get(query);
+      if (extent === "reading") return;
+      if (extent === undefined) {
+        store.extents.set(query, "reading");
+        tlRev.val += 1;
+        extent = await timelineReadExtent(store, query);
+        if (tl !== store) return;
+        store.extents.set(query, extent);
+        tlRev.val += 1;
+      }
+      if (tlScope.val === null || tlScopeQuery(tlScope.val) !== query) return;
+      if (extent === null || extent.error !== undefined) return;
+      tlView.val = L.timelineFitView(extent);
+      timelineReadView();
+    }
+
+    // Read what the view shows, and half its width either side, that has not
+    // been asked for yet.
+    function timelineReadView() {
+      const view = tlView.val;
+      if (!timelineShown() || view === null) return;
+      for (const s of L.timelineReadsToMake(tl.asked, view)) {
+        const stretch = { since: s.since, until: s.until, status: "reading" };
+        tl.asked.push(stretch);
+        void timelineReadStretch(tl, stretch);
+      }
+    }
+
+    async function timelineReadStretch(store, stretch) {
+      const url = `/api/v2/projects/${encodeURIComponent(store.projectKey)}/timeline?since=${stretch.since}&until=${stretch.until}`;
+      let body = null;
+      let error = null;
+      try {
+        const res = await fetch(url);
+        body = res.ok ? await res.json() : null;
+        if (body === null || body.ok !== true) error = `the board answered ${res.status}`;
+      } catch (err) {
+        error = err instanceof Error ? err.message : String(err);
+      }
+      if (tl !== store) return;
+      if (error === null) timelineHold(store, body);
+      stretch.status = error === null ? "read" : "failed";
+      stretch.error = error;
+      tlRev.val += 1;
+    }
+
+    function timelineRetry(stretch) {
+      stretch.status = "reading";
+      stretch.error = null;
+      tlRev.val += 1;
+      void timelineReadStretch(tl, stretch);
+    }
+
+    // A stretch's records, each held once by its own key: a session read in
+    // more than one stretch is one session, its spend reports joined.
+    function timelineHold(store, body) {
+      for (const s of body.sessions ?? []) {
+        const held = store.sessions.get(s.id);
+        const spend = held === undefined ? [] : [...held.spend];
+        for (const p of s.spend ?? []) if (!spend.some((q) => q.at === p.at)) spend.push(p);
+        store.sessions.set(s.id, { ...held, ...s, spend });
+      }
+      for (const r of body.runs ?? []) store.runs.set(r.id, r);
+      for (const x of body.states ?? []) store.states.set(`${x.session}@${x.at}@${x.state}`, x);
+      for (const c of body.cycles ?? []) store.cycles.set(c.cycleId, c);
+      for (const m of body.merges ?? []) store.merges.set(`${m.cr}@${m.at}`, m);
+      for (const e of body.events ?? []) store.events.set(e.id, e);
+      for (const m of body.messages ?? []) store.messages.set(`${m.store}:${m.id}`, m);
+      for (const lane of body.lanes ?? []) store.lanes.set(lane.id, lane);
+      if (body.reach !== null && typeof body.reach === "object") store.reach = body.reach;
+    }
+
+    const tlLaneOf = (id) =>
+      id === "unknown"
+        ? { id, kind: "unknown" }
+        : id.startsWith("orchestrator:")
+          ? { id, kind: "orchestrator", orchestrator: id.slice("orchestrator:".length) }
+          : { id, kind: "role", role: id.replace(/^role:/, "") };
+    const tlLaneName = (lane) =>
+      lane.kind === "unknown" ? "unknown agent" : lane.kind === "orchestrator" ? `orchestrator ${lane.orchestrator}` : lane.role;
+
+    const TL_OUTCOME_GLYPH = { passed: "✓", failed: "✗", aborted: "⊘" };
+    const TL_STATE_WORDS = { running: "running", done: "done", abandoned: "abandoned", unknown: "end unknown" };
+
+    const TimelineLegend = () =>
+      div(
+        { class: "app-tl-legend", "aria-label": "What the marks are" },
+        [
+          ["app-tl-key-session", " ", "session"],
+          ["app-tl-key-idle", " ", "idle"],
+          ["app-tl-key-spend", " ", "spend, against its cap"],
+          ["app-tl-passed", "✓", "passed"],
+          ["app-tl-failed", "✗", "failed"],
+          ["app-tl-aborted", "⊘", "aborted"],
+          ["", "◆", "state"],
+          ["", "⚑", "event"],
+          ["", "✉", "message"],
+          ["app-tl-key-cycle", "┃", "cycle"],
+          ["app-tl-key-merge", "⇥", "merged"],
+        ].map(([cls, glyph, words]) => span({ class: "app-tl-key" }, span({ class: `app-tl-key-glyph ${cls}` }, glyph), ` ${words}`)),
+      );
+
+    const TimelineLaneLabel = (lane, spend, height) => {
+      const parts = [];
+      if (spend.sessions === 0) parts.push(span({ class: "app-session-faint" }, "no session shown"));
+      else if (spend.costs.length === 0) parts.push(span({}, "cost unknown"));
+      else {
+        spend.costs.forEach((c, i) =>
+          parts.push(
+            i > 0 ? " + " : "",
+            span(
+              {
+                "data-testid": "timeline-lane-cost",
+                "data-cost-source": c.source,
+                "data-notional": costBilling(c),
+                title: costTitle(c),
+              },
+              span({ class: "app-figure" }, fmtUsd(c.usd)),
+              costWords(c),
+            ),
+          ),
+        );
+      }
+      if (spend.capUsd !== undefined) {
+        parts.push(span({ "data-testid": "timeline-lane-cap", class: "app-session-faint" }, ` of ${fmtUsd(spend.capUsd)} cap`));
+      }
+      if (spend.over) parts.push(span({ "data-testid": "timeline-lane-over", class: "app-tl-over" }, " over"));
+      if (spend.unpriced > 0) {
+        parts.push(span({ "data-testid": "timeline-lane-unpriced", class: "app-session-faint" }, ` · ${spend.unpriced} unpriced`));
+      }
+      return div(
+        { "data-testid": "timeline-lane-label", "data-lane": lane.id, class: "app-tl-label", style: `height:${height}px` },
+        div({ class: "app-tl-label-name" }, tlLaneName(lane)),
+        div({ class: "app-tl-label-spend" }, parts),
+      );
+    };
+
+    // A priced session's spend as a rising area over its span, its cap a
+    // dashed line, red above it once over.
+    let tlGradientSeq = 0;
+    const TimelineSpend = (s, now, x, clip) => {
+      const rise = L.timelineSpendRise(s, now, tl.reach?.wholeSince?.telemetry);
+      const end = s.endedAt ?? now;
+      const c0 = clip(s.startedAt);
+      const c1 = Math.max(clip(end), c0 + 1);
+      const scale = Math.max(rise.capUsd ?? 0, s.cost.usd, 0.01);
+      const px = (t) => (((t - c0) / (c1 - c0)) * 1000).toFixed(1);
+      const py = (usd) => (100 - (usd / scale) * 90).toFixed(1);
+      const line = rise.points.map((p) => `L${px(p.at)} ${py(p.usd)}`).join(" ");
+      const d = `M${px(rise.points[0].at)} 100 ${line} L${px(rise.points.at(-1).at)} 100 Z`;
+      const capY = rise.capUsd === undefined ? null : py(rise.capUsd);
+      const gradient = `tl-spend-${(tlGradientSeq += 1)}`;
+      const words = `spend ${fmtUsd(s.cost.usd)}${rise.capUsd === undefined ? "" : ` of ${fmtUsd(rise.capUsd)} cap`}${rise.over ? ", over" : ""}`;
+      return div(
+        {
+          "data-testid": "timeline-spend",
+          "data-session-id": s.id,
+          "data-start": s.startedAt,
+          ...(s.endedAt !== undefined ? { "data-end": s.endedAt } : {}),
+          "data-over": String(rise.over),
+          "data-rise": rise.rise,
+          class: "app-tl-spend",
+          title: words,
+          style: `left:${x(c0)}%;width:${x(c1) - x(c0)}%`,
+        },
+        svg.svg(
+          { viewBox: "0 0 1000 100", preserveAspectRatio: "none", "aria-hidden": "true" },
+          capY === null
+            ? ""
+            : svg.defs(
+                svg.linearGradient(
+                  { id: gradient, gradientUnits: "userSpaceOnUse", x1: "0", y1: "0", x2: "0", y2: "100" },
+                  svg.stop({ offset: `${capY}%`, class: "app-tl-spend-over-stop" }),
+                  svg.stop({ offset: `${capY}%`, class: "app-tl-spend-stop" }),
+                ),
+              ),
+          svg.path({ d, class: "app-tl-spend-area", ...(capY === null ? {} : { fill: `url(#${gradient})` }) }),
+          capY === null ? "" : svg.line({ x1: "0", x2: "1000", y1: capY, y2: capY, class: "app-tl-spend-cap" }),
+        ),
+      );
+    };
+
+    const tlAt = (ms, now) => L.clockTime(ms, now, boardZone());
+
+    // A point on a lane's strip of marks, centred on its time.
+    const TimelinePoint = (attrs, cls, glyph, words, left) =>
+      span({ ...attrs, class: `app-tl-point ${cls}`, style: `left:${left}%`, title: words, "aria-label": words, role: "img" }, glyph);
+
+    const TimelineChart = (view) => {
+      const now = Date.now();
+      const { since, until } = view;
+      const stretchMs = until - since;
+      const x = (t) => ((t - since) / stretchMs) * 100;
+      // Long spans are drawn to a view's width beyond either edge, no further.
+      const clip = (t) => Math.min(Math.max(t, since - stretchMs), until + stretchMs);
+      const spanIn = (start, end) => start < until && (end ?? now) > since;
+      const pointIn = (at) => at >= since && at < until;
+      const sessions = [...tl.sessions.values()].filter((s) => spanIn(s.startedAt, s.endedAt));
+      const runs = [...tl.runs.values()].filter((r) => pointIn(r.at));
+      const states = [...tl.states.values()].filter((r) => pointIn(r.at)).sort((a, b) => a.at - b.at);
+      const events = [...tl.events.values()].filter((r) => pointIn(r.at));
+      const messages = [...tl.messages.values()].filter((r) => pointIn(r.at));
+      const cycles = [...tl.cycles.values()].filter((c) => spanIn(c.startedAt, c.endedAt));
+      const merges = [...tl.merges.values()].filter((m) => pointIn(m.at));
+      const lanes = new Map(tl.lanes);
+      for (const r of [...sessions, ...runs, ...states, ...events, ...messages]) {
+        if (typeof r.lane === "string" && !lanes.has(r.lane)) lanes.set(r.lane, tlLaneOf(r.lane));
+      }
+      const onLane = (list, id) => list.filter((r) => r.lane === id);
+
+      const labels = [];
+      const rows = [];
+      for (const lane of L.timelineLaneOrder([...lanes.values()])) {
+        const laneSessions = onLane(sessions, lane.id);
+        const laid = L.timelineSessionRows(laneSessions, now);
+        const pointsTop = TL_LANE_PAD_PX + laid.count * TL_ROW_PX;
+        const height = Math.max(TL_LANE_MIN_PX, pointsTop + TL_POINTS_PX + TL_LANE_PAD_PX);
+        labels.push(TimelineLaneLabel(lane, L.timelineLaneSpend(laneSessions), height));
+        const idle = L.timelineIdleSpells(laneSessions, now).filter((i) => spanIn(i.start, i.end));
+        rows.push(
+          div(
+            { "data-testid": "timeline-lane", "data-lane": lane.id, class: "app-tl-lane", style: `height:${height}px` },
+            idle.map((i) =>
+              div({
+                "data-testid": "timeline-idle",
+                "data-start": i.start,
+                "data-end": i.end,
+                class: "app-tl-idle",
+                title: `idle ${tlAt(i.start, now)} – ${tlAt(i.end, now)}`,
+                style: `left:${x(clip(i.start))}%;width:${x(clip(i.end)) - x(clip(i.start))}%;top:${TL_LANE_PAD_PX}px;height:${laid.count * TL_ROW_PX - 4}px`,
+              }),
+            ),
+            laneSessions.filter((s) => s.cost !== undefined && s.cost !== null).map((s) => TimelineSpend(s, now, x, clip)),
+            laneSessions.map((s) => {
+              const end = s.endedAt ?? now;
+              const stateWords = TL_STATE_WORDS[s.status] ?? s.status;
+              const priced = s.cost !== undefined && s.cost !== null;
+              const words = `${s.role} session ${s.agentId}: ${stateWords}, ${tlAt(s.startedAt, now)} – ${
+                s.endedAt === undefined ? "now" : tlAt(s.endedAt, now)
+              }${s.cr === undefined ? "" : `, ${s.cr}`}`;
+              return div(
+                {
+                  "data-testid": "timeline-session",
+                  "data-session-id": s.id,
+                  "data-start": s.startedAt,
+                  ...(s.endedAt !== undefined ? { "data-end": s.endedAt } : {}),
+                  "data-state": s.status,
+                  class: `app-tl-session app-tl-session-${s.status}`,
+                  title: words,
+                  "aria-label": words,
+                  style: `left:${x(clip(s.startedAt))}%;width:${x(clip(end)) - x(clip(s.startedAt))}%;top:${
+                    TL_LANE_PAD_PX + (laid.rows.get(s.id) ?? 0) * TL_ROW_PX
+                  }px`,
+                },
+                span({ class: "app-tl-session-text" }, `${s.agentId} · ${stateWords}`),
+                priced
+                  ? ""
+                  : span({ "data-testid": "timeline-spend-unknown", "data-session-id": s.id, class: "app-tl-spend-unknown" }, " · cost unknown"),
+              );
+            }),
+            div(
+              { class: "app-tl-points", style: `top:${pointsTop}px;height:${TL_POINTS_PX}px` },
+              onLane(runs, lane.id).map((r) =>
+                TimelinePoint(
+                  { "data-testid": "timeline-run", "data-run-id": r.id, "data-at": r.at, "data-kind": r.kind, "data-outcome": r.outcome },
+                  `app-tl-run app-tl-${r.outcome} app-tl-run-${r.kind === "compile" ? "compile" : "test"}`,
+                  TL_OUTCOME_GLYPH[r.outcome] ?? "?",
+                  `${r.kind} run ${r.outcome} at ${tlAt(r.at, now)}, ${r.agentId}`,
+                  x(r.at),
+                ),
+              ),
+              onLane(states, lane.id).map((st) =>
+                TimelinePoint(
+                  { "data-testid": "timeline-state", "data-session-id": st.session, "data-at": st.at, "data-state": st.state },
+                  "app-tl-state",
+                  "◆",
+                  `state ${st.state} at ${tlAt(st.at, now)}`,
+                  x(st.at),
+                ),
+              ),
+              onLane(events, lane.id).map((e) =>
+                TimelinePoint(
+                  { "data-testid": "timeline-event", "data-event-id": e.id, "data-at": e.at },
+                  "app-tl-event",
+                  "⚑",
+                  `event ${e.type} at ${tlAt(e.at, now)}${e.cr === undefined ? "" : `, ${e.cr}`}`,
+                  x(e.at),
+                ),
+              ),
+              onLane(messages, lane.id).map((m) =>
+                TimelinePoint(
+                  { "data-testid": "timeline-message", "data-message-id": m.id, "data-at": m.at },
+                  "app-tl-message",
+                  "✉",
+                  `message “${m.subject}” at ${tlAt(m.at, now)}, from ${m.from?.address ?? UNKNOWN}`,
+                  x(m.at),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      const reach = tl.reach;
+      const overlays = [];
+      for (const c of cycles) {
+        const end = c.endedAt ?? now;
+        overlays.push(
+          div(
+            {
+              "data-testid": "timeline-cycle",
+              "data-cycle-id": c.cycleId,
+              "data-start": c.startedAt,
+              ...(c.endedAt !== undefined ? { "data-end": c.endedAt } : {}),
+              class: `app-tl-cycle${c.endedAt === undefined ? " app-tl-cycle-open" : ""}`,
+              title: `cycle ${c.cycleId} (${c.kind}) of ${c.cr}: ${tlAt(c.startedAt, now)} – ${c.endedAt === undefined ? "now" : tlAt(c.endedAt, now)}`,
+              style: `left:${x(clip(c.startedAt))}%;width:${x(clip(end)) - x(clip(c.startedAt))}%`,
+            },
+            // A cycle too narrow to hold its tag says itself by its title alone.
+            x(clip(end)) - x(clip(c.startedAt)) >= 8 ? span({ class: "app-tl-cycle-tag" }, `${c.kind} ${c.cycleId} · ${c.cr}`) : "",
+          ),
+        );
+      }
+      for (const m of merges) {
+        overlays.push(
+          div(
+            { "data-testid": "timeline-merge", "data-cr": m.cr, "data-at": m.at, class: "app-tl-merge", style: `left:${x(m.at)}%` },
+            span({ class: "app-tl-edge-tag" }, `⇥ ${m.cr} merged ${tlAt(m.at, now)}`),
+          ),
+        );
+      }
+      if (reach !== null && Number.isFinite(reach.first) && pointIn(reach.first)) {
+        overlays.push(
+          div({ class: "app-tl-before", style: `left:0;width:${x(reach.first)}%` }),
+          div(
+            { "data-testid": "timeline-records-begin", "data-at": reach.first, class: "app-tl-edge", style: `left:${x(reach.first)}%` },
+            span({ class: "app-tl-edge-tag" }, `the board's records begin ${tlAt(reach.first, now)}`),
+          ),
+        );
+      }
+      const REACH_WORDS = { runs: "runs are whole from here", telemetry: "state and spend reports are whole from here" };
+      for (const kind of ["runs", "telemetry"]) {
+        const at = reach?.wholeSince?.[kind];
+        if (!Number.isFinite(at) || !pointIn(at)) continue;
+        overlays.push(
+          div(
+            { "data-testid": "timeline-reach", "data-kind": kind, "data-at": at, class: "app-tl-edge app-tl-reach", style: `left:${x(at)}%` },
+            span({ class: "app-tl-edge-tag" }, REACH_WORDS[kind]),
+          ),
+        );
+      }
+      for (const st of tl.asked.filter((s) => s.status === "failed" && s.since < until && s.until > since)) {
+        const from = Math.max(st.since, since);
+        const to = Math.min(st.until, until);
+        overlays.push(
+          div(
+            {
+              "data-testid": "timeline-stretch-error",
+              "data-since": st.since,
+              "data-until": st.until,
+              class: "app-tl-stretch-error",
+              style: `left:${x(from)}%;width:${x(to) - x(from)}%`,
+            },
+            span({}, `${tlAt(st.since, now)} – ${tlAt(st.until, now)} couldn't be read${st.error ? `: ${st.error}` : ""}`),
+            button({ "data-testid": "timeline-retry", class: "app-chip", onclick: () => timelineRetry(st) }, "read it again"),
+          ),
+        );
+      }
+
+      const ticks = L.timelineAxisTicks(since, until, boardZone());
+      const onWheel = (e) => {
+        const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+        if (!sideways && !e.shiftKey) return;
+        const width = e.currentTarget.getBoundingClientRect().width;
+        const v = tlView.val;
+        if (!(width > 0) || v === null) return;
+        e.preventDefault();
+        const shift = Math.round(((sideways ? e.deltaX : e.deltaY) / width) * (v.until - v.since));
+        if (shift === 0) return;
+        tlView.val = { since: v.since + shift, until: v.until + shift };
+        timelineReadView();
+      };
+      return div(
+        { class: "app-tl-chart" },
+        div({ class: "app-tl-labels" }, div({ class: "app-tl-axis-gap", style: `height:${TL_AXIS_PX}px` }), labels),
+        div(
+          { "data-testid": "timeline-view", "data-since": since, "data-until": until, class: "app-tl-view", onwheel: onWheel },
+          div(
+            { class: "app-tl-axis", style: `height:${TL_AXIS_PX}px` },
+            ticks.map((t) =>
+              span(
+                { "data-testid": "timeline-axis-tick", "data-at": t.at, class: `app-tl-tick${t.dayNamed ? " app-tl-tick-day" : ""}`, style: `left:${x(t.at)}%` },
+                t.label,
+              ),
+            ),
+          ),
+          div({ class: "app-tl-lanes" }, rows),
+          div({ class: "app-tl-overlays" }, overlays),
+        ),
+      );
+    };
+
+    const TimelineBody = () => {
+      void tlRev.val;
+      if (tlNothing.val) {
+        return div({ "data-testid": "timeline-nothing", class: "app-empty" }, "Nothing on record yet: no CR is in progress and no wave is planned.");
+      }
+      const scope = tlScope.val;
+      if (scope === null) return div({ class: "app-empty" }, "reading where the work is…");
+      const extent = tl.extents.get(tlScopeQuery(scope));
+      if (extent === null) {
+        return div({ "data-testid": "timeline-empty", class: "app-empty" }, `Nothing on record for ${tlScopeWords(scope)} yet.`);
+      }
+      if (extent !== undefined && extent !== "reading" && extent.error !== undefined) {
+        return div({ class: "app-empty" }, `Where ${tlScopeWords(scope)} lies couldn't be read: ${extent.error}`);
+      }
+      const view = tlView.val;
+      if (view === null) return div({ class: "app-empty" }, "reading the timeline…");
+      return TimelineChart(view);
+    };
+
+    const timelineZoom = (which) => {
+      const view = tlView.val;
+      if (view === null || !L.timelineCanZoom(view, which)) return;
+      tlView.val = L.timelineZoomView(view, which);
+      timelineReadView();
+    };
+    const TimelineZoomButton = (which, glyph, words) => {
+      const off = () => tlView.val === null || !L.timelineCanZoom(tlView.val, which);
+      return button(
+        {
+          "data-testid": `timeline-zoom-${which}`,
+          class: "app-chip",
+          disabled: off,
+          "aria-disabled": () => String(off()),
+          "aria-label": words,
+          title: words,
+          onclick: () => timelineZoom(which),
+        },
+        glyph,
+      );
+    };
+
+    const TimelinePane = () =>
+      div(
+        { "data-testid": "timeline-pane", class: "app-tl" },
+        div(
+          { class: "app-tl-head" },
+          ScopeChips({ prefix: "timeline", picker: tlPicker, shown: () => tlScope.val, choose: (c) => void timelineFit(scopeOfChoice(c)) }),
+          div(
+            { class: "app-tl-zoom" },
+            TimelineZoomButton("out", "−", "Zoom out: show more time"),
+            TimelineZoomButton("in", "+", "Zoom in: show less time"),
+          ),
+          TimelineLegend(),
+        ),
+        () => TimelineBody(),
+      );
+
+    const TimelinePanel = () =>
+      div(
+        { "data-testid": "workspace-timeline", class: greyed("app-center") },
+        div(
+          { "data-testid": "pane-scroll", class: "app-pane-content" },
+          () =>
+            isDesktopBand()
+              ? TimelinePane()
+              : div({ "data-testid": "timeline-not-offered", class: "app-empty" }, "The Timeline is drawn on a wide screen; it isn't offered on this one."),
+        ),
+      );
+
+    // The Timeline reads only while on show: coming on show (by its address,
+    // a tab, Back, or the queue landing) is the one way in.
+    van.derive(() => {
+      if (timelineShown() && roadmapLanded.val !== undefined) queueMicrotask(timelineEnsure);
+    });
 
 
     const RoadmapBoardEmpty = () =>
@@ -9876,7 +10523,9 @@
                 ? RoadmapPanel()
                 : state.workspaceTab === "BDD"
                   ? BddPanel()
-                  : WorkspaceRuns();
+                  : state.workspaceTab === "Timeline"
+                    ? TimelinePanel()
+                    : WorkspaceRuns();
       if (wsShowingDetail) {
         wsShowingDetail = false;
         queueMicrotask(() => {

@@ -399,10 +399,13 @@ export function routeParse(pathname) {
   const analytics = roadmap && parts.length >= 4 && parts[3] === "analytics";
   // /p/<key>/roadmap/analytics/indices: the same pane on its Indices tab.
   const indices = analytics && parts.length >= 5 && parts[4] === "indices";
+  // /p/<key>/timeline: the Timeline tab, at an address of its own.
+  const timeline = parts[0] === "p" && parts.length >= 3 && parts[2] === "timeline";
   if (parts[0] === "p" && parts.length >= 2) {
     const route = { page: "workspace", projectKey: decodeURIComponent(parts[1]) };
     if (overlay !== undefined) route.overlay = overlay;
     if (roadmap) route.roadmap = true;
+    if (timeline) route.timeline = true;
     if (analytics) route.analytics = true;
     if (indices) route.indices = true;
     return route;
@@ -426,7 +429,8 @@ export function routeParse(pathname) {
 // CR-CRU-021 §S1 AC2 (the workspace LANDS on the Workflow pane) is
 // untouched — the landing is hard-coded, never TAB_NAMES[0]. Workflow is
 // still NEVER gated — enabled for both project types, same as Runs/Compile.
-const TAB_NAMES = ["Roadmap", "Workflow", "Runs", "Coverage", "Compile", "BDD"];
+// The Timeline tab stands beside Runs; it is never gated.
+const TAB_NAMES = ["Roadmap", "Workflow", "Runs", "Timeline", "Coverage", "Compile", "BDD"];
 
 /**
  * §S4 workspace tabs — fixed order; BDD disabled unless frontend project.
@@ -2305,6 +2309,239 @@ export function sumSessionSpend(sessions) {
   return { tokens, costs, unpriced };
 }
 
+// ── The Timeline tab ────────────────────────────────────────────────────────
+// What the Timeline works out without the page: the stretch a view shows, how
+// it zooms and fits, what is still to be read, the axis's ticks in the board's
+// zone, and how a lane's sessions, idle spells and spend are laid out.
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+/** The widest view, and the longest stretch one read asks for: 31 days. */
+export const TIMELINE_MOST_MS = 31 * DAY_MS;
+/** The narrowest view: five minutes. */
+export const TIMELINE_LEAST_MS = 5 * MINUTE_MS;
+const TIMELINE_ZOOM_STEP = 1.5;
+
+/**
+ * The view fitted to a scope's records `[first, last]`: the whole of it with a
+ * tenth either side, at least the narrowest view; a scope longer than the
+ * widest view shows its latest 31 days.
+ */
+export function timelineFitView(extent) {
+  const len = Math.max(0, extent.last - extent.first);
+  if (len >= TIMELINE_MOST_MS) {
+    const until = extent.last + Math.round(TIMELINE_MOST_MS / 50);
+    return { since: until - TIMELINE_MOST_MS, until };
+  }
+  const pad = Math.min(Math.round(len / 10), Math.floor((TIMELINE_MOST_MS - len) / 2));
+  if (len + 2 * pad < TIMELINE_LEAST_MS) {
+    const since = Math.round((extent.first + extent.last - TIMELINE_LEAST_MS) / 2);
+    return { since, until: since + TIMELINE_LEAST_MS };
+  }
+  return { since: extent.first - pad, until: extent.last + pad };
+}
+
+/** The view zoomed one step `in` or `out` about its middle, within its bounds. */
+export function timelineZoomView(view, which) {
+  const span = view.until - view.since;
+  const next =
+    which === "in"
+      ? Math.max(TIMELINE_LEAST_MS, Math.round(span / TIMELINE_ZOOM_STEP))
+      : Math.min(TIMELINE_MOST_MS, Math.round(span * TIMELINE_ZOOM_STEP));
+  const since = Math.round((view.since + view.until - next) / 2);
+  return { since, until: since + next };
+}
+
+/** Whether the view can zoom one step further `in` or `out`. */
+export function timelineCanZoom(view, which) {
+  const span = view.until - view.since;
+  return which === "in" ? span > TIMELINE_LEAST_MS : span < TIMELINE_MOST_MS;
+}
+
+/**
+ * The stretches still to read for a view: the time it shows and half its
+ * width either side, less every stretch already asked for (read, in flight or
+ * failed), each piece 31 days at most.
+ */
+export function timelineReadsToMake(asked, view) {
+  const margin = Math.floor((view.until - view.since) / 2);
+  const from = view.since - margin;
+  const to = view.until + margin;
+  const held = [...asked].filter((s) => s.since < to && s.until > from).sort((a, b) => a.since - b.since);
+  const gaps = [];
+  let at = from;
+  for (const s of held) {
+    if (s.since > at) gaps.push({ since: at, until: Math.min(s.since, to) });
+    at = Math.max(at, s.until);
+    if (at >= to) break;
+  }
+  if (at < to) gaps.push({ since: at, until: to });
+  const out = [];
+  for (const gap of gaps) {
+    for (let since = gap.since; since < gap.until; since += TIMELINE_MOST_MS) {
+      out.push({ since, until: Math.min(gap.until, since + TIMELINE_MOST_MS) });
+    }
+  }
+  return out;
+}
+
+const TICK_STEPS = [
+  MINUTE_MS,
+  2 * MINUTE_MS,
+  5 * MINUTE_MS,
+  10 * MINUTE_MS,
+  15 * MINUTE_MS,
+  30 * MINUTE_MS,
+  HOUR_MS,
+  2 * HOUR_MS,
+  3 * HOUR_MS,
+  6 * HOUR_MS,
+  12 * HOUR_MS,
+  DAY_MS,
+  2 * DAY_MS,
+  7 * DAY_MS,
+];
+
+/** How far the board's zone is ahead of UTC at `ms`. */
+function zoneOffset(ms, timeZone) {
+  const { day, clock } = zonedReading(ms, timeZone);
+  return Date.parse(`${day}T${clock}:00Z`) - (ms - (((ms % MINUTE_MS) + MINUTE_MS) % MINUTE_MS));
+}
+
+/**
+ * The axis's ticks across `[since, until]`, on round times of the board's
+ * zone: `HH:MM` within a day, the day (`MM-DD`) named on the first tick and
+ * wherever it changes; `MM-DD` alone once the ticks are a day or more apart.
+ */
+export function timelineAxisTicks(since, until, timeZone) {
+  const span = until - since;
+  const step = TICK_STEPS.find((s) => span / s <= 8) ?? TICK_STEPS[TICK_STEPS.length - 1];
+  const offset = zoneOffset(since, timeZone);
+  const unit = step >= DAY_MS ? DAY_MS : step;
+  let at = Math.ceil((since + offset) / unit) * unit - offset;
+  const ticks = [];
+  let lastDay = null;
+  for (; at <= until; at += step) {
+    const { day, clock } = zonedReading(at, timeZone);
+    const md = day.slice(5);
+    const dayNamed = step >= DAY_MS || day !== lastDay;
+    ticks.push({ at, label: step >= DAY_MS ? md : dayNamed ? `${md} ${clock}` : clock, dayNamed });
+    lastDay = day;
+  }
+  return ticks;
+}
+
+/**
+ * A lane's sessions on rows: each on the first row free at its start, so
+ * sessions end to end share a row and those that overlap stand apart. A
+ * session still open reaches `now`.
+ */
+export function timelineSessionRows(sessions, now) {
+  const sorted = [...sessions].sort((a, b) => a.startedAt - b.startedAt);
+  const ends = [];
+  const rows = new Map();
+  for (const s of sorted) {
+    let row = ends.findIndex((end) => end <= s.startedAt);
+    if (row < 0) row = ends.length;
+    ends[row] = s.endedAt ?? now;
+    rows.set(s.id, row);
+  }
+  return { rows, count: Math.max(1, ends.length) };
+}
+
+/** The idle spells between a lane's sessions: wherever none of them is open. */
+export function timelineIdleSpells(sessions, now) {
+  const sorted = [...sessions].sort((a, b) => a.startedAt - b.startedAt);
+  const spells = [];
+  let reached = null;
+  for (const s of sorted) {
+    if (reached !== null && s.startedAt > reached) spells.push({ start: reached, end: s.startedAt });
+    reached = Math.max(reached ?? s.startedAt, s.endedAt ?? now);
+  }
+  return spells;
+}
+
+const costRank = (c) => (c.source === "harness" ? 3 : c.notional === undefined ? 2 : c.notional ? 1 : 0);
+
+function addCostTo(into, cost) {
+  const held = into.find((c) => c.source === cost.source && c.notional === cost.notional);
+  if (held !== undefined) held.usd = Math.round((held.usd + cost.usd) * 100) / 100;
+  else into.push({ ...cost });
+  into.sort((a, b) => costRank(a) - costRank(b));
+}
+
+/**
+ * A lane's sessions' spend, by the one cost rule the card and the indices
+ * read: one sum per kind of cost, in the board's order; the sum of their caps
+ * in dollars when any has one, and over once the capped sessions' costs pass
+ * it; how many sessions are unpriced.
+ */
+export function timelineLaneSpend(sessions) {
+  const costs = [];
+  const capped = [];
+  let unpriced = 0;
+  let capUsd;
+  for (const s of sessions) {
+    const cap = s.cap?.costUsd;
+    const hasCap = typeof cap === "number" && Number.isFinite(cap);
+    if (hasCap) capUsd = (capUsd ?? 0) + cap;
+    if (s.cost === undefined || s.cost === null) {
+      unpriced += 1;
+      continue;
+    }
+    addCostTo(costs, s.cost);
+    if (hasCap) addCostTo(capped, s.cost);
+  }
+  const cappedUsd = capped.reduce((sum, c) => sum + c.usd, 0);
+  const out = { sessions: sessions.length, costs, unpriced, over: false };
+  if (capUsd !== undefined) {
+    out.capUsd = Math.round(capUsd * 100) / 100;
+    out.over = cappedUsd > capUsd;
+  }
+  return out;
+}
+
+const ROLE_ORDER = ["RED", "GREEN", "VERIFY", "FIX", "DOCS"];
+
+/** The lanes top to bottom: the orchestrators, the roles in the order work flows, then the unknown. */
+export function timelineLaneOrder(lanes) {
+  const weight = (lane) => {
+    if (lane.kind === "orchestrator") return [0, 0];
+    if (lane.kind === "unknown") return [3, 0];
+    const at = ROLE_ORDER.indexOf(lane.role ?? "");
+    return at >= 0 ? [1, at] : [2, 0];
+  };
+  return [...lanes].sort((a, b) => {
+    const [ka, ia] = weight(a);
+    const [kb, ib] = weight(b);
+    return ka - kb || ia - ib || String(a.id).localeCompare(String(b.id));
+  });
+}
+
+/**
+ * A priced session's spend as it rose: from nothing at its start through each
+ * report kept, on to its end (now while open) at its cost, `reported`; where
+ * its reports are no longer kept (none, or it began before telemetry is whole
+ * since), one `straight` rise. Over once its cost passes its cap.
+ */
+export function timelineSpendRise(session, now, telemetryWholeSince) {
+  const end = session.endedAt ?? now;
+  const usd = session.cost.usd;
+  const kept =
+    Array.isArray(session.spend) &&
+    session.spend.length > 0 &&
+    (telemetryWholeSince === undefined || session.startedAt >= telemetryWholeSince);
+  const points = [{ at: session.startedAt, usd: 0 }];
+  if (kept) {
+    for (const p of [...session.spend].sort((a, b) => a.at - b.at)) points.push({ at: p.at, usd: p.cost.usd });
+  }
+  points.push({ at: Math.max(end, session.startedAt), usd });
+  const cap = session.cap?.costUsd;
+  const capUsd = typeof cap === "number" && Number.isFinite(cap) ? cap : undefined;
+  return { rise: kept ? "reported" : "straight", points, capUsd, over: capUsd !== undefined && usd > capUsd };
+}
+
 // Bridge for the nomodule app shell (app.js consumes window.CrucibleLogic).
 if (typeof window !== "undefined") {
   window.CrucibleLogic = {
@@ -2368,6 +2605,18 @@ if (typeof window !== "undefined") {
     unfoldCoverageBucket,
     unfoldCoverageSubset,
     coverageHeatSlices,
+    TIMELINE_MOST_MS,
+    TIMELINE_LEAST_MS,
+    timelineFitView,
+    timelineZoomView,
+    timelineCanZoom,
+    timelineReadsToMake,
+    timelineAxisTicks,
+    timelineSessionRows,
+    timelineIdleSpells,
+    timelineLaneSpend,
+    timelineLaneOrder,
+    timelineSpendRise,
     // The shell's timer intervals (ms), built fresh on every evaluation so a
     // mount can replace them without touching any exported constant.
     intervals: {
