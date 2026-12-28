@@ -1,0 +1,188 @@
+"""The contract between a dispatcher and Crucible, read from its own file.
+
+`docs/CONTRACT-dispatcher-and-crucible.md` is the one statement of the
+commands a dispatcher runs (§5), what to be careful of until 1.2.0 (§6) and
+the cases each side tests (§9). The suites that hold Crucible to it read it
+from there, so that a command, a field or a row changed in the contract fails
+the test that holds it, and that test names the contract.
+
+Not a test module: it holds no `TestCase`.
+
+What is read:
+
+- `commands()`: §5's table, one `Command` per row: its verb, and the flags it
+  must have and may have, as `Item`s. An item is one flag, or several that
+  stand for one another (`` `--agent` or `--session` ``), with the values a
+  flag takes when the row lists them (`` `--state working`, `blocked` or
+  `done` ``), or a phrase in words (`first spend`), which the suite maps to
+  flags itself and fails on when it does not know it.
+- `roles()`: the roles §5 lists as those of today.
+- `clock_skew_minutes()`: how far ahead of the board's clock a time may be.
+- `common_flags()`: the flags §5's prose says every command, or the session
+  commands and `quota`, take (`--project-dir`, `--report`).
+- `warning(if_text)`: the row of §6 whose first cell is `if_text`.
+- `case(number)`: the row of §9's table numbered `number`.
+"""
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+#: The contract's file, and how the suites name it in a failure.
+CONTRACT = REPO_ROOT / "docs" / "CONTRACT-dispatcher-and-crucible.md"
+CONTRACT_NAME = "docs/CONTRACT-dispatcher-and-crucible.md"
+
+_NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+                 "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+
+
+class ContractUnreadable(AssertionError):
+    """The contract's file does not hold what a suite reads from it."""
+
+
+@dataclass(frozen=True)
+class Item:
+    """One entry of a §5 cell: flags that stand for one another, the values
+    the flag takes when listed, or a phrase in words."""
+
+    flags: tuple = ()
+    values: tuple = ()
+    phrase: str = ""
+
+
+@dataclass
+class Command:
+    verb: str
+    must: list = field(default_factory=list)
+    may: list = field(default_factory=list)
+    when: str = ""
+
+    def flags(self):
+        """Every flag the row names, must and may, in its order."""
+        named = []
+        for item in self.must + self.may:
+            for flag in item.flags:
+                if flag not in named:
+                    named.append(flag)
+        return named
+
+    def phrases(self):
+        return [item.phrase for item in self.must + self.may if item.phrase]
+
+
+def text():
+    try:
+        return CONTRACT.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ContractUnreadable(f"the contract {CONTRACT_NAME} cannot be read: {exc}") from exc
+
+
+def section(number):
+    """The text of section `number`, from its heading to the next one."""
+    match = re.search(rf"^## {number} .*?$(.*?)(?=^## |\Z)", text(), re.M | re.S)
+    if match is None:
+        raise ContractUnreadable(f"{CONTRACT_NAME} has no section {number}")
+    return match.group(1)
+
+
+def _table(section_text):
+    """The rows of the first table of `section_text`, each a list of cells,
+    the header and its rule left out."""
+    rows = []
+    for line in section_text.splitlines():
+        line = line.strip()
+        if not line.startswith("|"):
+            if rows:
+                break
+            continue
+        rows.append([cell.strip() for cell in line.strip("|").split("|")])
+    if len(rows) < 3:
+        raise ContractUnreadable(f"{CONTRACT_NAME}: a section holds no table")
+    return rows[2:]
+
+
+def _items(cell):
+    """The `Item`s of one §5 cell."""
+    items = []
+    for part in [p.strip() for p in cell.split(", ") if p.strip()]:
+        part = re.sub(r"\s*\([^)]*\)", "", part).strip()
+        quoted = re.findall(r"`([^`]*)`", part)
+        if not quoted:
+            items.append(Item(phrase=part))
+            continue
+        flags = tuple(q.split()[0] for q in quoted if q.startswith("--"))
+        values = tuple(q.split(None, 1)[1] for q in quoted
+                       if q.startswith("--") and len(q.split()) > 1
+                       and not q.split(None, 1)[1].startswith("<"))
+        bare = tuple(q for q in quoted if not q.startswith("--"))
+        if not flags and bare and items and items[-1].values:
+            last = items.pop()
+            items.append(Item(flags=last.flags, values=last.values + bare))
+            continue
+        if not flags:
+            raise ContractUnreadable(f"{CONTRACT_NAME} §5: cannot read {part!r}")
+        items.append(Item(flags=flags, values=values + bare))
+    return items
+
+
+def commands():
+    """§5's table: `{verb: Command}`, in the table's order."""
+    found = {}
+    for row in _table(section(5)):
+        if len(row) != 4:
+            raise ContractUnreadable(f"{CONTRACT_NAME} §5: a row of {len(row)} cells: {row!r}")
+        when, command, must, may = row
+        verb = re.fullmatch(r"`<client> ([a-z-]+)`", command)
+        if verb is None:
+            raise ContractUnreadable(f"{CONTRACT_NAME} §5: cannot read the command {command!r}")
+        found[verb.group(1)] = Command(verb.group(1), _items(must), _items(may), when)
+    return found
+
+
+def roles():
+    """The roles of today, as §5 lists them."""
+    match = re.search(r"\*\*Roles today:\*\*\s*(.+?)\.\s*$", section(5), re.M)
+    if match is None:
+        raise ContractUnreadable(f"{CONTRACT_NAME} §5 lists no roles of today")
+    return tuple(role.strip() for role in match.group(1).split(","))
+
+
+def clock_skew_minutes():
+    """How many minutes ahead of the board's clock §5 lets a time be."""
+    match = re.search(r"no more than (\w+) minutes ahead of the board's clock", section(5))
+    if match is None:
+        raise ContractUnreadable(f"{CONTRACT_NAME} §5 states no bound on a time ahead")
+    word = match.group(1)
+    return int(word) if word.isdigit() else _NUMBER_WORDS[word]
+
+
+def common_flags():
+    """The flags §5's prose, outside its table, says the commands take."""
+    prose = "\n".join(line for line in section(5).splitlines()
+                      if not line.strip().startswith("|"))
+    return tuple(dict.fromkeys(re.findall(r"`(--[a-z-]+)", prose)))
+
+
+def warning(if_text):
+    """§6's row for `if_text`: `{"if", "today", "so"}`."""
+    for row in _table(section(6)):
+        if row[0] == if_text:
+            return {"if": row[0], "today": row[1], "so": row[2]}
+    raise ContractUnreadable(
+        f"{CONTRACT_NAME} §6 has no row 'If the dispatcher {if_text}': the test that "
+        "holds it changes with the contract")
+
+
+def case(number):
+    """§9's case `number`: `{"case", "shows"}`."""
+    for row in _table(section(9)):
+        if row[0] == str(number):
+            return {"case": row[1], "shows": row[2]}
+    raise ContractUnreadable(f"{CONTRACT_NAME} §9 has no case {number}")
+
+
+__all__ = ["CONTRACT", "CONTRACT_NAME", "Command", "ContractUnreadable", "Item", "case",
+           "clock_skew_minutes", "commands", "common_flags", "roles", "section", "text",
+           "warning"]
