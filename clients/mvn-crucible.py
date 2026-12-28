@@ -1990,6 +1990,8 @@ def cmd_auto_ingest(args):
     server-stamped with its registered cycle. Compile fallback if no reports
     exist."""
     project_dir = _resolve_project_dir(args.project_dir)
+    if args.reports:
+        return _auto_ingest_folder(args, project_dir)
     maven_dir = _resolve_maven_dir(args.maven_dir, project_dir)
     ctx = _axi().cycle_context(_run_context(), getattr(args, "cycle", None))
     # CR-CRU-094 §S3 — this verb's ingest is the furthest from the run that
@@ -2023,6 +2025,27 @@ def cmd_auto_ingest(args):
     _emit_run_axi("auto-ingest", resp, project_dir, args.agent,
                   warnings=warnings)
     return 0 if resp.get("ok") else 1
+
+
+def _auto_ingest_folder(args, project_dir):
+    """`auto-ingest --reports <folder>`: the shared verb files the folder's
+    `junit.xml` and every `TEST-*.xml` as one run, with no maven, no module
+    and no compile fallback."""
+    reports_dir = args.reports
+    if not os.path.isabs(reports_dir):
+        reports_dir = os.path.join(project_dir, reports_dir)
+    verb = _axi().AUTO_INGEST_VERB
+    return _axi().auto_ingest(
+        reports_dir, get_fn=_get, project_key=_project_key(project_dir),
+        agent_id=args.agent, cycle_id=getattr(args, "cycle", None),
+        run_context=_run_context(),
+        file_reports=lambda paths, context: _file_reports(
+            project_dir, args.agent, paths, context=context),
+        emit=lambda ok, fields, warnings, line: _emit_axi(
+            verb, ok, fields, _axi_context(project_dir, agent_id=args.agent),
+            warnings, line),
+        emit_run=lambda resp, warnings: _emit_run_axi(
+            verb, resp, project_dir, args.agent, warnings=warnings))
 
 
 # --------------------------------------------------------------------------- #
@@ -3162,11 +3185,10 @@ def main():
     co.set_defaults(func=cmd_compile)
 
     ai = sub.add_parser("auto-ingest", help="Ingest EXISTING surefire/failsafe reports (no mvn run).")
-    ai.add_argument("--agent", required=True,
-                    help="Agent id to ingest under — REQUIRED. A free-form identifier that "
-                         "must already be registered (`register --agent <id> --role <role>`); "
-                         "a cycle-bound agent's ingests are server-stamped with its registered "
-                         "cycle.")
+    ai.add_argument("--agent", required=True, help=_axi().AUTO_INGEST_AGENT_HELP)
+    _axi().add_auto_ingest_reports_arg(
+        ai, "every module's surefire, then failsafe, reports; with none, "
+            "the compile result is filed.")
     ai.add_argument("--coverage", action="store_true",
                     help="Also send the build's JaCoCo CSVs (sent on a red run as on a "
                          "green one; the board discards a red run's coverage)")

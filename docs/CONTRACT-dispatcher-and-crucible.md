@@ -127,7 +127,7 @@ Each is needed for the board to be true. How it is done is Model B's.
 6. **Report as it happens,** not at the end: when the agent is blocked and when it works again, and its spend as it grows. A report about once a minute is enough.
 7. **Give spend as running totals,** never as differences.
 8. **Report every end,** a crash or a kill included: *done* or *abandoned*. Say *unknown* only when it can't tell.
-9. **Hand on each test run's report file,** untouched, under that agent's id.
+9. **Hand on each test run's reports,** the folder they were written to, untouched, under that agent's id.
 10. **Leave out what it doesn't know.** Never send 0 or a guess: a missing figure reads *unknown*.
 11. **Never wait for Crucible.** If the board is down or answers 503, the agent's work goes on, and the report is sent again later (see §6 on sending twice).
 12. **Report plan quota** when the provider tells it: the plan's windows and the share used.
@@ -152,15 +152,26 @@ refused. The session commands and `quota` also take their report whole as JSON w
 - **Roles today:** RED, GREEN, FIX, VERIFY, ORCHESTRATOR, report.
 - `session-start` answers the session's id. It is enough to make the agent known: **`register` isn't needed** for an agent the dispatcher reports.
 - Times are epoch milliseconds, no more than five minutes ahead of the board's clock.
+- **A run needs its cycle while the project has an active one:** named at its agent's start, or with `--cycle` on `auto-ingest`. Without either the run is refused, so that no run is missing from its
+  cycle's counts.
+- **A refusal's exit:** 2 when the call itself is wrong, a field missing or not allowed, so that sending the same again never helps; 1 for every other refusal: a folder with no report in it, or with one
+  that can't be read, a run that needs its cycle, a board that refuses, can't be reached or is busy.
+- **`auto-ingest` takes a folder whole or not at all.** Every `junit.xml` and `TEST-*.xml` in it is read first. If one can't be, because it is cut short or isn't a report, nothing is filed, and the answer names it.
+  Mend the folder and send it again: nothing is counted twice. A report of no tests is filed, as a run of 0.
+- **Give the folder's full path.** A relative one is read from `--project-dir`, not from where the dispatcher runs.
+- **Always give the folder.** Left out, a client does what its own stack does without one. Go's refuses. Maven's runs `mvn clean test-compile` when it finds no report, which empties `target/`. Rust's runs `cargo check`,
+  and files a failed compile under the agent if that fails.
 
 ## 6 What to be careful of until 1.2.0
 
 | If the dispatcher | Today the server | So, until 1.2.0 |
 | --- | --- | --- |
-| sends a start twice | opens a second session, and the first ends *unknown* | send it again only when no answer came, and first ask whether the agent has an open session |
+| sends a start twice | opens a second session, and the first ends *unknown* | send it again only when no answer came. If the first had arrived after all, the second takes its place |
 | sends a run twice | counts it twice | send a run once, and don't repeat it when unsure |
 | reports a state or a spend late | places it when it arrives | report states and spend as they happen |
 | starts a role not in the list | refuses it | use *report* for any other role |
+| gets exit 1 and must know whether to send again | says so only in the words of `error`: *connection failed*, or that it is busy | send again on those two, and on nothing else |
+| wants to know whether an agent has an open session | has no command for it | keep its own record of what it started and ended |
 | says which session a run belongs to | can't take it | rely on `--agent`: the run joins that agent's open session |
 
 ## 7 What changes in 1.2.0
@@ -168,7 +179,7 @@ refused. The session commands and `quota` also take their report whole as JSON w
 **PROPOSED, not built. Nothing here should be built against yet.** The server gets one entry and one record for all events. Seen from the dispatcher, the commands of §5
 stay as they are, and gain:
 
-- an id the dispatcher gives each report, so that **sending anything twice is harmless**;
+- an id the dispatcher gives each report, so that **sending anything twice is harmless**, and an answer that says plainly whether to send again;
 - an id the dispatcher gives each session, so that nothing waits for the board's answer;
 - the time it happened, on every report;
 - one command more, which sends the topology (§3), and any role name;

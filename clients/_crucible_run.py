@@ -2310,6 +2310,227 @@ def produced_junit(reports_dir):
         _is_junit_report(e) for e in os.listdir(reports_dir))
 
 
+# ── a handed-on folder of reports: `auto-ingest` ────────────────────────────
+
+#: The verb that files a folder of JUnit reports another tool wrote.
+AUTO_INGEST_VERB = "auto-ingest"
+
+#: The names of the JUnit reports a folder handed on to `auto-ingest` is
+#: filed from: bun's one report and the surefire form, alike.
+HANDED_ON_REPORT_NAMES = ("junit.xml", JUNIT_REPORT_GLOB)
+
+#: `auto-ingest --agent`'s help, the same on every client.
+AUTO_INGEST_AGENT_HELP = (
+    "Agent id the run is filed under \u2014 REQUIRED. No registration is "
+    "needed: an agent whose session was started is enough.")
+
+
+def auto_ingest_reports_help(default):
+    """`auto-ingest --reports`'s help: the folder is filed as one run from
+    its `junit.xml` and every `TEST-*.xml`, with no tool of the stack, and is
+    left as it was; `default` says what the client does without it."""
+    return ("The folder of JUnit reports to file as ONE run of the agent: its "
+            "junit.xml and every TEST-*.xml. No tool of the stack is run, no "
+            "registration is needed, and the reports are left as they are. "
+            "Exits 0 once the run is filed, whatever its tests' results. "
+            f"Without --reports: {default}")
+
+
+def add_auto_ingest_reports_arg(p, default):
+    """Declare `auto-ingest --reports` on `p`, its help naming `default`."""
+    p.add_argument("--reports", help=auto_ingest_reports_help(default))
+
+
+def _handed_on_help():
+    """The help of a refused folder handed on: the call again, whole."""
+    return [f"re-run {AUTO_INGEST_VERB} --agent <agentId> --reports <folder>",
+            "status"]
+
+
+def handed_on_report_paths(reports_dir, names=HANDED_ON_REPORT_NAMES):
+    """Every file of `reports_dir` whose name matches one of `names`, in
+    sorted path order; none for a missing folder."""
+    if not os.path.isdir(reports_dir):
+        return []
+    return sorted(
+        os.path.join(reports_dir, entry) for entry in os.listdir(reports_dir)
+        if any(fnmatch.fnmatchcase(entry, name) for name in names)
+        and os.path.isfile(os.path.join(reports_dir, entry)))
+
+
+#: The root elements a JUnit report is written under: bun's `<testsuites>`
+#: and the surefire form's one `<testsuite>`.
+JUNIT_REPORT_ROOTS = ("testsuites", "testsuite")
+
+# The check below follows the board's own JUnit reader, `parseXml` and
+# `parseJunit` in src/codecs/junit.ts, step for step: who changes one changes
+# the other. It refuses exactly what that reader throws on, and lets pass all
+# it lets pass (any character, an entity it does not know, a DTD, a default
+# namespace). It expands no entity and fetches nothing.
+
+#: The whitespace of JavaScript's `\s` and `trim()`, as the board reads it.
+_JS_SPACE = ("\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
+             "\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
+_S = re.escape(_JS_SPACE)
+_TAG_NAME = re.compile(f"[^{_S}/>]+")
+_ATTRIBUTE = re.compile(f"([^{_S}=/>]+)[{_S}]*=[{_S}]*(\"([^\"]*)\"|'([^']*)')")
+_ENTITY = re.compile(r"&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);")
+#: The markup the board's reader steps over: its opening, its end, its name.
+_SKIPPED_MARKUP = (("<!--", "-->", "comment"),
+                   ("<![CDATA[", "]]>", "CDATA section"),
+                   ("<?", "?>", "processing instruction"),
+                   ("<!", ">", "declaration"))
+
+
+def _no_character(text, start=0, end=None):
+    """The first character reference of `text[start:end]` past U+10FFFF,
+    which the board's `decodeEntities` throws on, or `None`."""
+    for match in _ENTITY.finditer(text, start, len(text) if end is None else end):
+        body = match.group(1)
+        if body.startswith("#"):
+            code = int(body[2:], 16) if body.startswith("#x") else int(body[1:])
+            if code > 0x10FFFF:
+                return match.group(0)
+    return None
+
+
+def _board_reading_fault(text):
+    """Why the board's JUnit reader would skip the report `text`, as
+    `("cut" | "malformed" | "no-element" | "root", detail)`, or `None`."""
+    stack, root, i = [], None, 0
+    while i < len(text):
+        if text[i] != "<":
+            end = text.find("<", i)
+            end = len(text) if end == -1 else end
+            if (ref := _no_character(text, i, end)) is not None:
+                return "malformed", f"{ref} names no character"
+            i = end
+            continue
+        skipped = next((m for m in _SKIPPED_MARKUP if text.startswith(m[0], i)), None)
+        if skipped is not None:
+            opener, closer, what = skipped
+            end = text.find(closer, i + len(opener))
+            if end == -1:
+                return "cut", f"unterminated {what}"
+            i = end + len(closer)
+        elif text.startswith("</", i):
+            end = text.find(">", i + 2)
+            if end == -1:
+                return "cut", "unterminated closing tag"
+            name = text[i + 2:end].strip(_JS_SPACE)
+            if not stack or stack.pop() != name:
+                return "malformed", f"unexpected closing tag </{name}>"
+            i = end + 1
+        else:
+            end = text.find(">", i + 1)
+            if end == -1:
+                return "cut", "unterminated opening tag"
+            inner = text[i + 1:end]
+            self_closing = inner.endswith("/")
+            if self_closing:
+                inner = inner[:-1]
+            name = _TAG_NAME.match(inner.strip(_JS_SPACE))
+            if name is None:
+                return "malformed", "empty tag name"
+            for attribute in _ATTRIBUTE.finditer(inner[len(name.group(0)):]):
+                value = attribute.group(3) if attribute.group(3) is not None else attribute.group(4)
+                if (ref := _no_character(value)) is not None:
+                    return "malformed", f"{ref} names no character"
+            if not stack and root is None:
+                root = name.group(0)
+            if not self_closing:
+                stack.append(name.group(0))
+            i = end + 1
+    if stack:
+        return "cut", f"unclosed tag <{stack[-1]}>"
+    if root is None:
+        return "no-element", "no root element"
+    if root not in JUNIT_REPORT_ROOTS:
+        return "root", root
+    return None
+
+
+def unreadable_report_reason(path):
+    """What is wrong with the report at `path`, or `None` when the board's
+    JUnit reader takes it: read as it is sent, UTF-8 text with a byte that
+    is no UTF-8 replaced, and judged as `_board_reading_fault` judges it."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            fault = _board_reading_fault(handle.read())
+    except OSError as exc:
+        return f"it could not be opened ({exc.strerror or type(exc).__name__})"
+    if fault is None:
+        return None
+    kind, detail = fault
+    if kind == "root":
+        return (f"it is XML but no JUnit report: its root is <{detail}>, "
+                f"not <testsuites> or <testsuite>")
+    return {"cut": f"it is cut short ({detail})",
+            "no-element": "it is not XML: it holds no element",
+            "malformed": f"it is not well-formed XML ({detail})"}[kind]
+
+
+def unreadable_reports_refusal(paths):
+    """The refusal naming each report of `paths` that is no whole JUnit
+    report and what is wrong with it, or `None` when every one is whole."""
+    faults = [(path, unreadable_report_reason(path)) for path in paths]
+    named = [f"{path} can't be read: {reason}" for path, reason in faults if reason]
+    return f"{'; '.join(named)}; nothing was filed" if named else None
+
+
+def auto_ingest(reports_dir, *, get_fn, project_key, agent_id, cycle_id,
+                run_context, file_reports, emit, emit_run,
+                names=HANDED_ON_REPORT_NAMES, failed_exits=False,
+                handed_on=True):
+    """File the JUnit reports of `reports_dir` (each file `names` matches)
+    as ONE run of `agent_id`, under `cycle_id` when given. Nothing is run and
+    nothing in the folder is moved or written to.
+
+    A folder that is missing or holds no report is refused before the board
+    is asked anything: `emit(ok, fields, warnings, line)` gives the refusal's
+    envelope, its `error` the reason, and the verb exits 1. A folder
+    `handed_on` (`--reports`) is refused in words of the folder alone, since
+    no runner ran; a client's usual folder keeps its runner's words. A folder
+    handed on is taken whole or not at all: every report is read first, and
+    when one is no whole JUnit report nothing is sent, the verb exits 1 and
+    its `error` names that report and what is wrong with it. Otherwise the
+    attribution pre-flight is read, `file_reports(paths, context)` makes the
+    one ingest and `emit_run(resp, warnings)` gives its envelope. The exit is
+    0 when the board filed the run, 1 when it did not; `failed_exits` makes
+    a filed run that holds a failed test exit 1 too."""
+    artifact = " or ".join(names)
+    paths = handed_on_report_paths(reports_dir, names)
+    if not paths:
+        reason = (f"no {artifact} in {reports_dir}" if os.path.isdir(reports_dir)
+                  else f"the reports folder {reports_dir} does not exist")
+        print(f"[crucible] {reason} \u2014 nothing to ingest", file=sys.stderr)
+        error = f"{reason}; nothing was filed"
+        if handed_on:
+            fields = {"error": error, "help": _handed_on_help()}
+            warning = {"code": "no-test-reports", "detail": error}
+        else:
+            fields = {"error": error,
+                      "help": _core.no_report_help(AUTO_INGEST_VERB, artifact)}
+            warning = _core.no_report_warning(AUTO_INGEST_VERB, artifact, 1, "")
+        emit(False, fields, [warning],
+             f"{AUTO_INGEST_VERB}: ok=False \u2014 {reason}")
+        return 1
+    refusal = unreadable_reports_refusal(paths) if handed_on else None
+    if refusal is not None:
+        print(f"[crucible] {refusal}", file=sys.stderr)
+        emit(False, {"error": refusal, "help": _handed_on_help()}, [],
+             f"{AUTO_INGEST_VERB}: ok=False \u2014 {refusal}")
+        return 1
+    context = _core.cycle_context(run_context, cycle_id)
+    warnings = _core.preflight_cycle_warnings(
+        get_fn, project_key, agent_id, cycle_id=cycle_id, context=context,
+        runs_runner=False)
+    resp = file_reports(paths, context or None)
+    emit_run(resp, warnings)
+    failed = failed_exits and _core.filed_run(resp).get("failed")
+    return 0 if resp.get("ok") and not failed else 1
+
+
 #: The outcomes of a finished pytest run (`pytest_run_outcome`): its JUnit is
 #: filed, it ran nothing, or it left no result to file.
 PYTEST_OUTCOME_FILE = "file"
