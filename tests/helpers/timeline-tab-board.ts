@@ -45,9 +45,10 @@
 //                           Beside timeline-zoom-out and timeline-zoom-in.
 //   timeline-key            one, above the lanes, holding
 //     timeline-key-item     one per kind of mark on show, `data-mark`
-//                           run-passed | run-failed | state, each present only
-//                           while such a mark is drawn; says its words (run
-//                           passed, run failed, blocked, or working again)
+//                           run-passed | run-failed | run-cancelled | state,
+//                           each present only while such a mark is drawn;
+//                           says its words (run passed, run failed, run
+//                           cancelled, blocked, or working again)
 //   timeline-records-begin  `data-at`: where the board's records begin
 //   timeline-reach          `data-kind` runs | telemetry, `data-at`: where
 //                           that kind of record is no longer whole
@@ -60,7 +61,8 @@
 //                           two of the lane's sessions
 //     timeline-run          `data-run-id`, `data-at`, `data-kind`,
 //                           `data-outcome` passed | failed | aborted, and says
-//                           its outcome in words
+//                           its outcome in words: passed, failed, or, for an
+//                           aborted run, cancelled
 //     timeline-state        `data-session-id`, `data-at`, `data-state`
 //     timeline-event        `data-event-id`, `data-at`; says its type
 //     (a message has no mark on this tab; the read keeps them)
@@ -82,14 +84,27 @@
 //                           done
 //     timeline-abandoned    as timeline-done, that session abandoned; says
 //                           abandoned
+//     timeline-end-unknown  as timeline-done, that session of unknown end;
+//                           says end unknown
 //   timeline-lane-label     one per lane, pinned: `data-lane`; its text holds
-//                           the lane's role (the orchestrator's id, or
-//                           `unknown agent` and `runs only`), then its model
-//                           (two are named, three or more counted), then its
+//                           the lane's role, by whatever word it has (the
+//                           orchestrator's id, then · and its place when the
+//                           project's metadata gives it an address: the
+//                           address SANDESH_ADDRESS holds, less its " - 
+//                           <SANDESH_PROJECT>", for the orchestrator
+//                           WORKFLOW_ORCHESTRATOR names, so vidushi-CRU ·
+//                           Mainline; or `unknown agent` and `runs only`),
+//                           then its model (two are named, three or more
+//                           counted, model unknown when none of its sessions
+//                           gave one), then its
 //                           spend against its caps with a slash ($2.00 /
 //                           $4.00; no cap reads —; no priced session reads
-//                           cost unknown). The unknown lane is the last, and
-//                           drawn only when runs stand on it. Inside it:
+//                           cost unknown). The lanes stand top to bottom:
+//                           the orchestrators, then the roles in the order
+//                           each began work in the scope picked, then the
+//                           unknown lane, the last, drawn only when runs
+//                           stand on it; no lane changes place as the view
+//                           moves over what was read. Inside it:
 //     timeline-lane-cost    one per kind of cost, in the board's order,
 //                           `data-cost-source`, `data-notional` as the
 //                           agent's card and the indices say it ("true" |
@@ -106,7 +121,8 @@
 //   timeline-merge          across the lanes: `data-cr`, `data-at`; says
 //                           ✓ <cr> merged
 //   timeline-summary        one line above the lanes (inside no lane), holding
-//     timeline-summary-state   the state of the scope picked (done when merged)
+//     timeline-summary-state   the state of the scope picked: running while
+//                              the CR is under way, done once it has merged
 //     timeline-summary-length  how long: `data-ms`, the scope's last instant
 //                              less its first
 //     timeline-summary-actors  `data-count`: the agents of the sessions on show;
@@ -186,6 +202,8 @@ export interface TimelineBoard {
   records: Records;
   extents: Extents;
   queue: QueueRow[];
+  /** The project's metadata map, as the projects list carries it; none by default. */
+  metadata?: Record<string, string>;
   /** How a stretch read is answered; the records' stretch by default. */
   stretch?: (url: URL, answer: () => Response) => Response | Promise<Response>;
 }
@@ -245,7 +263,18 @@ function answerFrom(board: TimelineBoard) {
     if (p === "/api/v2/projects") {
       return json(200, {
         ok: true,
-        projects: [{ key: KEY, name: KEY, type: "backend", agentsOnline: 0, agentsTotal: 0, active: true, lastActivity: Date.now() }],
+        projects: [
+          {
+            key: KEY,
+            name: KEY,
+            type: "backend",
+            agentsOnline: 0,
+            agentsTotal: 0,
+            active: true,
+            lastActivity: Date.now(),
+            ...(board.metadata !== undefined ? { metadata: board.metadata } : {}),
+          },
+        ],
       });
     }
     if (p.startsWith("/api/v2/agents")) return json(200, { ok: true, agents: [] });

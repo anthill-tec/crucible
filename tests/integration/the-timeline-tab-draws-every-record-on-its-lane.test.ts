@@ -103,7 +103,7 @@ describe("every record of the stretch shown, at its own time and on its own lane
     }
   });
 
-  test("every kind of run is drawn once on its lane, at its time, by its outcome in words; a run with no session and no role on the unknown lane", async () => {
+  test("every kind of run is drawn once on its lane, at its time, by its outcome in words, an aborted one cancelled; a run with no session and no role on the unknown lane", async () => {
     await mountTimeline(defaultBoard(), TIMELINE_PATH);
     const { runs } = recordsShown();
     expect(runs.map((r) => r.id).sort()).toEqual(["r-green-1", "r-green-2", "r-red-1", "r-red-2", "r-unknown"]);
@@ -115,7 +115,8 @@ describe("every record of the stretch shown, at its own time and on its own lane
       expect(numberAttr(drawn, "data-at")).toBe(r.at);
       expect(drawn.getAttribute("data-kind")).toBe(r.kind);
       expect(drawn.getAttribute("data-outcome")).toBe(r.outcome);
-      expect(says(drawn), `${r.id} says ${r.outcome} in words, not by colour alone`).toContain(r.outcome);
+      const word = r.outcome === "aborted" ? "cancelled" : r.outcome;
+      expect(says(drawn), `${r.id} says ${word} in words, not by colour alone`).toContain(word);
     }
     expect(laneHolding(mark("timeline-run", "data-run-id", "r-unknown")), "an agent id that looks like a role is no role").toBe("unknown");
   });

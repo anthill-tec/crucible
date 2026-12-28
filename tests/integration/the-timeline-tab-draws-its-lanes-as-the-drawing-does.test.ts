@@ -5,17 +5,24 @@
 //   says cost unknown;
 // - a lane says in words what it did within the scope picked: idle between
 //   its sessions, not started before the role's first (and across the whole
-//   scope for a role with no session in it), done or abandoned after its last
-//   as that session ended, and nothing past the scope's edges;
+//   scope for a role with no session in it), done, abandoned or end unknown
+//   after its last as that session ended, and nothing past the scope's edges;
 // - its pinned label gives the role, then the model (two named, three or more
-//   counted), then the spend against the caps with a slash (opus, sonnet ·
-//   $1.40 / $2.00; $1.10 / — with no cap; cost unknown with no price), the
-//   kinds of cost set apart as the agent's card sets them apart;
+//   counted, model unknown when none was given), then the spend against the
+//   caps with a slash (opus, sonnet · $1.40 / $2.00; $1.10 / — with no cap;
+//   cost unknown with no price), the kinds of cost set apart as the agent's
+//   card sets them apart; an orchestrator's gives its id and, when the
+//   project's metadata gives it an address, its place (vidushi-CRU · Mainline);
+// - the lanes stand orchestrators first, then the roles in the order each
+//   began work in the scope picked, whatever their words, then the unknown
+//   agent's, and keep their places as the view moves over what was read;
 // - the unknown agent's lane is the last, and drawn only when runs stand on it;
+// - a cancelled run is a tick that says so;
 // - a key names the marks on show, each only while one is drawn;
 // - across the lanes each cycle is named by its number and kind (1309
 //   red-green) and each merge says ✓ <cr> merged;
-// - one line above the lanes sums up what is on show: the state, how long, how
+// - one line above the lanes sums up what is on show: the state (running, or
+//   done once merged), how long, how
 //   many actors, the spend against the caps with each kind apart, and how many
 //   costs are unknown;
 // - fit is lit while the view is fitted, and a click fits it again.
@@ -48,7 +55,18 @@ import {
   zoomButton,
   type TimelineBoard,
 } from "../helpers/timeline-tab-board";
-import { MINUTE, ORCH_LANE, T, billed, defaultExtents, laneSpend, notional } from "../helpers/timeline-tab-records";
+import {
+  DAY,
+  MINUTE,
+  ORCH,
+  ORCH_LANE,
+  T,
+  billed,
+  defaultExtents,
+  laneSpend,
+  notional,
+  type SessionRec,
+} from "../helpers/timeline-tab-records";
 
 beforeEach(() => {
   setSystemTime(new Date(NOW));
@@ -402,14 +420,30 @@ describe("one line above the lanes sums up what is on show", () => {
     expect(numberAttr(length, "data-ms")).toBe(SCOPE.last - SCOPE.first);
   });
 
-  test("the state of the CR picked: a merged CR is done, and the CR in progress is not", async () => {
+  test("the state of the CR picked: the CR in progress says running, never done; a merged CR says done, never running", async () => {
     await mountTimeline(defaultBoard(), TIMELINE_PATH);
-    expect(says(onePart("timeline-summary-state", summaryLine())), "CR-C is in progress").not.toContain("done");
+    const c = says(onePart("timeline-summary-state", summaryLine()));
+    expect(c, "CR-C is under way").toMatch(/\brunning\b/);
+    expect(c, "CR-C is in progress").not.toContain("done");
 
     await choose("cr", "CR-B");
     const b = defaultExtents()["cr:CR-B"]!;
-    expect(says(onePart("timeline-summary-state", summaryLine()))).toContain("done");
+    const state = says(onePart("timeline-summary-state", summaryLine()));
+    expect(state).toMatch(/\bdone\b/);
+    expect(state, "CR-B has merged").not.toMatch(/\brunning\b/);
     expect(numberAttr(onePart("timeline-summary-length", summaryLine()), "data-ms")).toBe(b.last - b.first);
+  });
+
+  test("once the CR that was under way has merged, its line says done, no longer running", async () => {
+    const board = defaultBoard();
+    board.records.merges.push({ cr: "CR-C", planId: 130, commit: "c3c3c3c", at: T + 165 * MINUTE });
+    board.queue = board.queue.map((r) => (r.cr === "CR-C" ? { ...r, status: "COMPLETED" } : r));
+    await mountTimeline(board, TIMELINE_PATH);
+    await choose("cr", "CR-C");
+
+    const state = says(onePart("timeline-summary-state", summaryLine()));
+    expect(state).toMatch(/\bdone\b/);
+    expect(state).not.toMatch(/\brunning\b/);
   });
 });
 
@@ -426,5 +460,168 @@ describe("fit is lit while the view is fitted", () => {
     await actThenSettle(() => fitButton().click());
     expect(view()).toEqual(fitted);
     expect(fitButton().getAttribute("aria-pressed")).toBe("true");
+  });
+});
+
+describe("after a role's last session of unknown end, the lane says end unknown", () => {
+  test("VERIFY, whose last session ended with no one saying how, says end unknown from that session's end to the scope's end, and never done", async () => {
+    await mountTimeline(defaultBoard(), TIMELINE_PATH);
+
+    const unknown = inLane("timeline-end-unknown", "role:VERIFY");
+    expect(unknown.map(span)).toEqual([[T + 105 * MINUTE, SCOPE.last]]);
+    expect(says(unknown[0]!)).toContain("end unknown");
+    expect(inLane("timeline-done", "role:VERIFY"), "its last session was not said done").toHaveLength(0);
+    expect(inLane("timeline-abandoned", "role:VERIFY"), "nor abandoned").toHaveLength(0);
+    expect(
+      all("timeline-end-unknown").filter((el) => laneHolding(el) !== "role:VERIFY"),
+      "no other lane's last session is of unknown end",
+    ).toHaveLength(0);
+  });
+});
+
+describe("a cancelled run is a tick that says so", () => {
+  test("GREEN's aborted run is a tick at its finish on GREEN's lane that says cancelled, never passed or failed, and the key says run cancelled", async () => {
+    await mountTimeline(defaultBoard(), TIMELINE_PATH);
+
+    const tick = mark("timeline-run", "data-run-id", "r-green-2");
+    expect(laneHolding(tick)).toBe("role:GREEN");
+    expect(numberAttr(tick, "data-at")).toBe(T + 90 * MINUTE);
+    expect(tick.getAttribute("data-outcome")).toBe("aborted");
+    expect(says(tick)).toMatch(/\bcancelled\b/);
+    expect(says(tick)).not.toMatch(/\b(passed|failed)\b/);
+
+    expect(keyItems().filter((i) => i === "run-cancelled"), "run cancelled is named once").toHaveLength(1);
+    expect(says(mark("timeline-key-item", "data-mark", "run-cancelled"))).toContain("run cancelled");
+  });
+
+  test("the key names run cancelled only while a cancelled run is on show: not for CR-B, whose view has none, though the page holds CR-C's", async () => {
+    await mountTimeline(defaultBoard(), TIMELINE_PATH);
+    expect(keyItems()).toContain("run-cancelled");
+
+    await choose("cr", "CR-B");
+    expect(marks("timeline-run", "data-run-id", "r-green-2"), "CR-B's view draws no cancelled run").toHaveLength(0);
+    expect(keyItems()).not.toContain("run-cancelled");
+  });
+});
+
+describe("a lane whose sessions gave no model says model unknown", () => {
+  test("GREEN and DOCS, none of whose sessions gave a model, read model unknown between the role and the spend; RED and FIX, whose did, never do", async () => {
+    await mountTimeline(modelBoard(), TIMELINE_PATH);
+
+    expect(squash(laneLabel("role:GREEN"))).toMatch(/^GREEN.*model unknown.*\$2\.72/);
+    expect(squash(laneLabel("role:DOCS"))).toMatch(/^DOCS.*model unknown.*cost unknown/);
+    expect(squash(laneLabel("role:RED"))).not.toContain("model unknown");
+    expect(squash(laneLabel("role:FIX"))).not.toContain("model unknown");
+  });
+});
+
+/** The project's metadata as the board holds it for Mainline's orchestrator, vidushi-CRU. */
+const MAINLINE_METADATA = { SANDESH_PROJECT: "Crucible", SANDESH_ADDRESS: "Mainline - Crucible", WORKFLOW_ORCHESTRATOR: "vidushi-CRU" };
+const MAIN_LANE = "orchestrator:vidushi-CRU";
+const TRACK_LANE = "orchestrator:track-1";
+
+/** A session of `role` on its own lane within CR-C, done and priced. */
+function sessionOf(lane: string, role: string, id: string, startedAt: number, endedAt: number): SessionRec {
+  return { id, agentId: id.replace(/^s-/, ""), role, lane, startedAt, endedAt, status: "done", cr: "CR-C", cap: { costUsd: 1 }, cost: billed(0.2), spend: [] };
+}
+
+/** The default board, its orchestrator vidushi-CRU in place of orch-1, and a track's orchestrator, track-1, at work late in CR-C. */
+function orchestratorsBoard(): TimelineBoard {
+  const board = defaultBoard();
+  const r = board.records;
+  for (const s of r.sessions) if (s.agentId === ORCH) Object.assign(s, { agentId: "vidushi-CRU", lane: MAIN_LANE });
+  for (const e of r.events) if (e.reporter === ORCH) Object.assign(e, { reporter: "vidushi-CRU", lane: MAIN_LANE });
+  for (const m of r.messages) if (m.lane === ORCH_LANE) m.lane = MAIN_LANE;
+  r.sessions.push({ ...sessionOf(TRACK_LANE, "ORCHESTRATOR", "s-track-1", T + 130 * MINUTE, T + 160 * MINUTE), agentId: "track-1", cap: undefined });
+  return board;
+}
+
+describe("an orchestrator's label gives its id, and its place when the project's metadata gives it an address", () => {
+  test("Mainline's reads vidushi-CRU · Mainline; a track's, which the metadata gives no address, reads track-1 and no place", async () => {
+    const board = orchestratorsBoard();
+    board.metadata = { ...MAINLINE_METADATA };
+    await mountTimeline(board, TIMELINE_PATH);
+
+    const main = squash(laneLabel(MAIN_LANE));
+    expect(main).toMatch(/^vidushi-CRU\s*·\s*Mainline\b/);
+    expect(main, "the place, not the whole address").not.toContain("Mainline - Crucible");
+    const track = squash(laneLabel(TRACK_LANE));
+    expect(track).toMatch(/^track-1\b/);
+    expect(track, "the address is Mainline's, not the track's").not.toContain("Mainline");
+  });
+
+  test("with no address in the project's metadata, Mainline's orchestrator reads its id and no place", async () => {
+    await mountTimeline(orchestratorsBoard(), TIMELINE_PATH);
+
+    const main = squash(laneLabel(MAIN_LANE));
+    expect(main).toMatch(/^vidushi-CRU\b/);
+    expect(main).not.toContain("Mainline");
+  });
+});
+
+/** The lanes top to bottom. */
+function laneOrder(): string[] {
+  return all("timeline-lane", timelinePane()).map((l) => l.getAttribute("data-lane") ?? "");
+}
+
+/** Orchestrators first, in either order, then `rest` exactly. */
+function expectOrder(orchestrators: string[], rest: string[], when: string): void {
+  const lanes = laneOrder();
+  expect(lanes.slice(0, orchestrators.length).sort(), `${when}: the orchestrators first`).toEqual([...orchestrators].sort());
+  expect(lanes.slice(orchestrators.length), `${when}: then the roles as each began work, then the unknown agent`).toEqual(rest);
+}
+
+/** The default board, DOCS at work first after RED and FIX before GREEN: the roles begin out of the order work flows. */
+function rolesOutOfOrderBoard(): TimelineBoard {
+  const board = defaultBoard();
+  for (const s of board.records.sessions) {
+    if (s.id === "s-docs-1") Object.assign(s, { startedAt: T + 6 * MINUTE, endedAt: T + 12 * MINUTE });
+    if (s.id === "s-fix-1") Object.assign(s, { startedAt: T + 20 * MINUTE, endedAt: T + 60 * MINUTE, spend: [] });
+  }
+  return board;
+}
+
+/** The orchestrators' board, with three roles the page has never heard of: PLANNER, CODER and REVIEWER. */
+function newRolesBoard(): TimelineBoard {
+  const board = orchestratorsBoard();
+  board.records.sessions.push(
+    sessionOf("role:PLANNER", "PLANNER", "s-planner-1", T + 7 * MINUTE, T + 30 * MINUTE),
+    sessionOf("role:CODER", "CODER", "s-coder-1", T + 45 * MINUTE, T + 70 * MINUTE),
+    sessionOf("role:REVIEWER", "REVIEWER", "s-reviewer-1", T + 102 * MINUTE, T + 108 * MINUTE),
+  );
+  return board;
+}
+
+const NEW_ROLES_ORDER = ["role:RED", "role:PLANNER", "role:GREEN", "role:CODER", "role:VERIFY", "role:REVIEWER", "role:FIX", "role:DOCS", "unknown"];
+
+describe("the order of the lanes: orchestrators, then the roles as each began work, then the unknown agent", () => {
+  test("today's roles stand in the order they began work in CR-C: RED, DOCS, FIX, GREEN, VERIFY", async () => {
+    await mountTimeline(rolesOutOfOrderBoard(), TIMELINE_PATH);
+
+    expectOrder([ORCH_LANE], ["role:RED", "role:DOCS", "role:FIX", "role:GREEN", "role:VERIFY", "unknown"], "opened on CR-C");
+  });
+
+  test("roles the page has never heard of take their places among today's by when each began, each under its own word", async () => {
+    await mountTimeline(newRolesBoard(), TIMELINE_PATH);
+
+    expectOrder([MAIN_LANE, TRACK_LANE], NEW_ROLES_ORDER, "opened on CR-C");
+    for (const role of ["PLANNER", "CODER", "REVIEWER"]) {
+      expect(squash(laneLabel(`role:${role}`)).startsWith(role), `${role}'s lane reads its own word`).toBe(true);
+    }
+  });
+
+  test("no lane changes place as the view moves out over what was read, back past CR-B's GREEN session, and fits CR-C again", async () => {
+    await mountTimeline(newRolesBoard(), TIMELINE_PATH);
+    expectOrder([MAIN_LANE, TRACK_LANE], NEW_ROLES_ORDER, "opened on CR-C");
+
+    for (let i = 0; i < 12 && view().since > T - DAY + 5 * MINUTE; i++) {
+      await actThenSettle(() => zoomButton("out").click());
+      expectOrder([MAIN_LANE, TRACK_LANE], NEW_ROLES_ORDER, `zoomed out ${i + 1} times`);
+    }
+    expect(view().since, "the view reaches back past CR-B's GREEN session's start").toBeLessThanOrEqual(T - DAY + 5 * MINUTE);
+    expect(marks("timeline-session", "data-session-id", "s-b-green"), "GREEN's session a day back is on show").toHaveLength(1);
+
+    await actThenSettle(() => fitButton().click());
+    expectOrder([MAIN_LANE, TRACK_LANE], NEW_ROLES_ORDER, "fitted to CR-C again");
   });
 });
