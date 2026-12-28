@@ -180,21 +180,26 @@ finished per period against past releases, before anything changes (§8).
 | F29 | A crashed agent leaves an abandoned session |
 | F30 | A cycle in Workflow lists its sessions, with build, check or rework spend. A CR shows its pre-plan work |
 | F31 | A CR's row carries ACs met, goal and repairs in Workflow. **The Roadmap's CR table gains three columns:** ACs (met of approved; — until the spec is approved), goal, and repairs both ways |
-| F32 | **The timeline is its own workspace tab, Timeline**, at the level of Workflow, Runs and Roadmap (the user's review, 2026-12-19, revising ruling 7a). It is scoped to a CR, a wave or a release, and **modelled on neural-swarms**: a lane per actor with its spend against budget, as a label and as a rising area (red over the cap, never stopped); idle spells as boxes; reported runs and state changes as ticks; curved edges for dispatch (solid), report (dashed) and message (dotted), coloured by the sender; cycle boundaries; hover to scrub, click to open the moment, replay at 1×, 4× or 16×. Records replay in full; deleted ticks are drawn as one straight rise. A wave or release scope groups lanes by role. **The time axis scales to the scope** (minutes for a CR, hours for a wave, days for a release), and the view **scrolls horizontally**, with lane labels pinned, zoom, and fit-to-scope (the user's review) |
-| F32 | **A message that crosses projects** (the user, 2026-12-19): each project's timeline draws its own orchestrator's lane, with the other project's orchestrator as a thin *external* lane named by its address and project. The edge carries the message id. When both projects are on the same board, clicking the edge opens the other project's view at that message. Nothing is copied between projects; each project's own report records its own end |
+| F32 | **Superseded by F45** (the user, 2026-12-28). Kept as history; nothing is built from it |
 | F33 | An Indices tab beside Velocity and Burndown, with **scope chips for a CR, a wave or a release**, opening on the release in focus. Cost per accepted AC beside first-pass yield, points against ACs, and the roll-up by role and model |
 | F34 | A thin **Plans strip under the title bar**, above the projects row, on every page: one chip per provider plan with its windows and the time last reported. A click opens its shares by project, plus *outside tracked projects*. On the phone it folds into one chip |
 | F35 | Every new surface in the phone and tablet bands. **Deferred to the release after 1.1.0** (the user's review, 2026-12-19) |
+| F44 | The project's tabs in two labelled groups: *work* (Roadmap, Workflow, Timeline) and *tests* (Runs, Coverage, Compile, BDD). Option A, approved 2026-12-28 |
+| F45 | **The Timeline** (approved 2026-12-28), a tab of its own. A lane per role: its work as its rising spend, red over its cap, with its runs beneath and the words *idle*, *not started*, *done* or *abandoned* between. One zoom from 31 days to five minutes: a release CR by CR, a CR agent by agent, five minutes run by run. Six switches: spend, runs, cycles, events, agent links, other projects. Links are arrows that point at who received them, and none is drawn at the release's level. A group of lanes for each track |
 
 **Live updates** come through the existing SSE change feed, as a new change kind.
 
-**Rulings of 2026-12-28** (the user), which revise F32:
+**Rulings of 2026-12-28** (the user), which F45 draws:
 
 - **The timeline has no end.** It scrolls past any CR's, wave's or release's edges; the scope chips are shortcuts that fit the view to one. Its zoom
   is bounded, at about a release's length.
 - **A lane per role** at every scope, and one per orchestrator, since an agent's id is new in each cycle.
 - **It draws every event of an agent's work that the board holds,** not only test runs: sessions, state changes, every kind of run, cycles, merges,
   orchestrator events and messages. A message names no CR, so those of the stretch on show are drawn.
+- **Messages with other projects** have a switch of their own, on from the start: they are what is most worth looking at.
+- **Tracks:** in a project with several, a wave or a release groups its lanes by track; the first stands open, the rest are summed up, and the reader opens
+  or closes each. With several CRs in progress the timeline opens on the current wave.
+- **A view across projects** is wanted, one lane for each project with the messages between them. It has its own drawing and CR to come, in 1.2.0.
 - **Replay** is a CR of its own, after 1.1.0.
 - **The store stays SQLite for now, and may move.** A board of many projects and agent swarms may need another database. New reads go through a small
   data layer, awaited and in standard SQL, from CR-CRU-329 on; the storage written before it moves behind the layer in a CR of its own.
@@ -241,7 +246,7 @@ answered §8. The split, in order:
 4. **Spend, budgets and quota:** the price table and cost, quota share, role caps and wave budgets, and the
    board-wide quota view (F34).
 5. **The roll-up and the indices:** the `activity` verb, the Indices tab and the CR facts (F31, F33).
-6. **The Timeline tab** (F32), with its density playbook.
+6. **The Timeline tab** (F45).
 7. ~~The bands (F35)~~: **deferred to the release after 1.1.0** (the user's review).
 
 **Filed 2026-12-19** into 1.1.0 (target 2027-01-02) as **one wave, 13**, in dependency order. Three waves were not
@@ -254,9 +259,10 @@ needed (the user).
 5. CR-CRU-326, the live card and session history (5);
 6. CR-CRU-328, the indices (8);
 7. CR-CRU-329, the Timeline tab (8);
-8. CR-CRU-338, the curves between its lanes and each moment's detail (5).
+8. CR-CRU-338, the links between its lanes and each moment's detail (5);
+9. CR-CRU-340, a group of lanes for each track (5).
 
-The user split CR-CRU-329 on 2026-12-28. Its replay is CR-CRU-339 (3), in 1.2.0. CR-CRU-338, the wave's last CR, gates in full. The DN's first CR is split in two, so the Sandesh endpoint lands
+The user split CR-CRU-329 on 2026-12-28. Its replay is CR-CRU-339 (3), in 1.2.0. CR-CRU-340, the wave's last CR, gates in full. The DN's first CR is split in two, so the Sandesh endpoint lands
 early.
 
 ## 10 Not in scope
