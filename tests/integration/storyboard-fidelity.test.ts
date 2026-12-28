@@ -299,7 +299,7 @@ describe("§S5 fidelity #1 — workspace tabs row is full-width, NOT inside a ra
   // SANCTIONED RE-TARGET (CR-CRU-011 §S3, dispatch-approved): the tab count
   // grows from 4 to 5 with the new Workflow tab inserted after Runs. Inner
   // fidelity assertions (no-rail, 2-column body) are unchanged per tab.
-  test("every workspace tab (Roadmap/Workflow/Runs/Coverage/Compile/BDD) keeps the same full-width, no-rail treatment", async () => {
+  test("every workspace tab (Roadmap/Workflow/Runs/Timeline/Coverage/Compile/BDD) keeps the same full-width, no-rail treatment", async () => {
     const key = "fid1-p3";
     await mountApp({
       pathname: `/p/${key}`,
@@ -310,7 +310,8 @@ describe("§S5 fidelity #1 — workspace tabs row is full-width, NOT inside a ra
       document.querySelectorAll<HTMLElement>('[data-testid="workspace-tab"]'),
     );
     // SANCTIONED RE-TARGET (CR-CRU-014 §S3): the Roadmap tab lifts the count 5→6.
-    expect(tabButtons.length).toBe(6);
+    // The Timeline tab lifts it 6→7.
+    expect(tabButtons.length).toBe(7);
 
     for (const button of tabButtons) {
       button.click();
@@ -944,7 +945,8 @@ describe("§S5 Coverage tab (user defect 2026-07-15)", () => {
 
     const tabs = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="workspace-tab"]'));
     // SANCTIONED RE-TARGET (CR-CRU-014 §S3): the Roadmap tab lifts the count 5→6.
-    expect(tabs.length).toBe(6);
+    // The Timeline tab lifts it 6→7.
+    expect(tabs.length).toBe(7);
     for (const tab of tabs) {
       if (tab.hasAttribute("disabled")) continue;
       tab.click();

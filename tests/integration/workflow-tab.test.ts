@@ -267,6 +267,7 @@ describe("Workflow tab — DOM wiring", () => {
       "Roadmap",
       "Workflow",
       "Runs",
+      "Timeline",
       "Coverage",
       "Compile",
       "BDD",

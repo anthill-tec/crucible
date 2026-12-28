@@ -1,0 +1,139 @@
+// The Timeline zooms from some minutes to 31 days, and no further either way.
+// Its time axis reads in the project's time zone (the board's), in units that
+// suit the zoom: the clock across a CR, the day across a month, and the day
+// wherever the clock alone is ambiguous.
+//
+// The parts read here are in tests/helpers/timeline-tab-board.ts's header.
+// Drives the REAL public/app.js under happy-dom through the shared mount and a
+// fixture fetch answering the timeline's reads as the board does; the board's
+// health read names its zone, Asia/Kolkata (+05:30), so a reading in UTC or in
+// the test host's zone is caught. The clock is set.
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { actThenSettle, unmountUi } from "../helpers/ui-mount";
+import { restoreEventSource } from "../helpers/stream-workspace-harness";
+import {
+  NOW,
+  TIMELINE_PATH,
+  all,
+  choose,
+  defaultBoard,
+  isDisabled,
+  mountTimeline,
+  numberAttr,
+  squash,
+  stretchReads,
+  timelinePane,
+  view,
+  zoomButton,
+} from "../helpers/timeline-tab-board";
+import { HOUR, MINUTE, MOST, clockIn, dayIn } from "../helpers/timeline-tab-records";
+
+beforeEach(() => {
+  setSystemTime(new Date(NOW));
+});
+
+afterEach(async () => {
+  await unmountUi();
+  restoreEventSource();
+  setSystemTime();
+});
+
+const span = (): number => {
+  const v = view();
+  return v.until - v.since;
+};
+
+/** The axis's ticks, in time order: [instant, text]. */
+function ticks(): Array<[number, string]> {
+  return all("timeline-axis-tick", timelinePane())
+    .map((t) => [numberAttr(t, "data-at")!, squash(t)] as [number, string])
+    .sort((a, b) => a[0] - b[0]);
+}
+
+/** Press a zoom button until it is disabled, at most `most` times; answers every span the view showed. */
+async function zoomToBound(which: "in" | "out", most = 60): Promise<number[]> {
+  const spans: number[] = [span()];
+  for (let i = 0; i < most && !isDisabled(zoomButton(which)); i++) {
+    await actThenSettle(() => zoomButton(which).click());
+    spans.push(span());
+  }
+  return spans;
+}
+
+describe("the zoom is bounded: from some minutes to 31 days", () => {
+  test("zooming out widens the view to 31 days exactly, and no further; zoom-out is then disabled", async () => {
+    await mountTimeline(defaultBoard(), TIMELINE_PATH);
+    const fitted = span();
+
+    const spans = await zoomToBound("out");
+    expect(spans[1]!, "one zoom out widens the view").toBeGreaterThan(fitted);
+    for (const s of spans) expect(s, "the view never shows more than 31 days").toBeLessThanOrEqual(MOST);
+    expect(spans.at(-1), "the widest zoom shows 31 days").toBe(MOST);
+    expect(isDisabled(zoomButton("out")), "zoom-out stops at 31 days").toBe(true);
+    expect(isDisabled(zoomButton("in"))).toBe(false);
+    const shown = view();
+    for (const s of stretchReads()) expect(s.until - s.since, "no read asks for more than 31 days").toBeLessThanOrEqual(MOST);
+    expect(shown.until - shown.since).toBe(MOST);
+  });
+
+  test("zooming in narrows the view to some minutes, and no further; zoom-in is then disabled", async () => {
+    await mountTimeline(defaultBoard(), TIMELINE_PATH);
+    const fitted = span();
+
+    const spans = await zoomToBound("in");
+    expect(spans[1]!, "one zoom in narrows the view").toBeLessThan(fitted);
+    const narrowest = spans.at(-1)!;
+    expect(isDisabled(zoomButton("in")), "zoom-in stops at its bound").toBe(true);
+    expect(narrowest, "the narrowest zoom is at least a minute").toBeGreaterThanOrEqual(MINUTE);
+    expect(narrowest, "the narrowest zoom is some minutes, under an hour").toBeLessThan(HOUR);
+    for (const s of spans) expect(s).toBeGreaterThanOrEqual(narrowest);
+    expect(isDisabled(zoomButton("out"))).toBe(false);
+  });
+});
+
+describe("the time axis reads the board's clock in units that suit the zoom", () => {
+  test("across a CR the ticks read the clock in the board's zone, at most an hour apart", async () => {
+    await mountTimeline(defaultBoard(), TIMELINE_PATH);
+    const shown = view();
+
+    const read = ticks();
+    expect(read.length, "the axis has ticks across the CR").toBeGreaterThan(1);
+    for (const [at, text] of read) {
+      expect(at).toBeGreaterThanOrEqual(shown.since);
+      expect(at).toBeLessThanOrEqual(shown.until);
+      expect(text, `the tick at ${new Date(at).toISOString()} reads the board's clock`).toContain(clockIn(at));
+    }
+    for (let i = 1; i < read.length; i++) {
+      const gap = read[i]![0] - read[i - 1]![0];
+      expect(gap, "the ticks across a CR are at most an hour apart").toBeLessThanOrEqual(HOUR);
+      expect(gap, "and at least a minute apart").toBeGreaterThanOrEqual(MINUTE);
+    }
+  });
+
+  test("across a month the ticks read days in the board's zone, at least half a day apart", async () => {
+    await mountTimeline(defaultBoard(), TIMELINE_PATH);
+    await zoomToBound("out");
+
+    const read = ticks();
+    expect(read.length, "the axis has ticks across 31 days").toBeGreaterThan(1);
+    for (const [at, text] of read) expect(text, `the tick at ${new Date(at).toISOString()} reads its day`).toContain(dayIn(at));
+    for (let i = 1; i < read.length; i++) {
+      expect(read[i]![0] - read[i - 1]![0], "days, not hours").toBeGreaterThanOrEqual(12 * HOUR);
+    }
+  });
+
+  test("across more than a day, each of the board's days shown is named on a tick of that day", async () => {
+    await mountTimeline(defaultBoard(), TIMELINE_PATH);
+    await choose("wave", "12");
+    const shown = view();
+
+    const read = ticks();
+    const days = new Set(read.map(([at]) => dayIn(at)));
+    expect(days.size, "the wave runs across more than one of the board's days").toBeGreaterThan(1);
+    for (const day of days) {
+      const named = read.filter(([at, text]) => dayIn(at) === day && text.includes(day));
+      expect(named.length, `the board's day ${day} is named where the clock alone is ambiguous`).toBeGreaterThan(0);
+    }
+    expect(shown.until - shown.since).toBeLessThanOrEqual(MOST);
+  });
+});

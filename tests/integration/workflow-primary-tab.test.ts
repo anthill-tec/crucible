@@ -59,12 +59,13 @@ interface TabShape {
 // No assertion is weakened — still an exact-array match, both project types.
 // Was: ["Workflow","Runs","Coverage","Compile","Roadmap","BDD"].
 describe("§S1 AC1 — L.workspaceTabs order flips to Roadmap-first (both project types; supersedes CR-CRU-021 §S1 AC1)", () => {
-  test("backend project: exact order [Roadmap, Workflow, Runs, Coverage, Compile, BDD]", () => {
+  test("backend project: exact order [Roadmap, Workflow, Runs, Timeline, Coverage, Compile, BDD]", () => {
     const tabs = workspaceTabs({ type: "backend" });
     expect(tabs.map((t: TabShape) => t.name)).toEqual([
       "Roadmap",
       "Workflow",
       "Runs",
+      "Timeline",
       "Coverage",
       "Compile",
       "BDD",
@@ -77,6 +78,7 @@ describe("§S1 AC1 — L.workspaceTabs order flips to Roadmap-first (both projec
       "Roadmap",
       "Workflow",
       "Runs",
+      "Timeline",
       "Coverage",
       "Compile",
       "BDD",
