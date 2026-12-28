@@ -29,6 +29,9 @@ So agents that work for an hour report nothing, and the board shows them as lost
 - **An answer to a client names commands, not the server's addresses.** The server's own answers keep theirs for those who call it.
 - **Help stays short:** no answer grows by more than two lines, and none repeats what the caller has just done.
 
+- **Two hints that mislead,** found in CR-CRU-341: when the board is busy the client says to check that it is running, though it was reached; and a run refused for want of its cycle is told to `register`,
+  which an agent reported by a dispatcher doesn't need. Each says what helps.
+
 ## Acceptance criteria
 
 - **AC1:** a test walks the answers from the home view, on all seven clients, and reaches every command; a command added later that nothing names fails it;
