@@ -8339,7 +8339,11 @@
         const held = store.sessions.get(s.id);
         const spend = held === undefined ? [] : [...held.spend];
         for (const p of s.spend ?? []) if (!spend.some((q) => q.at === p.at)) spend.push(p);
-        store.sessions.set(s.id, { ...held, ...s, spend });
+        const next = { ...held, ...s, spend };
+        // An end, or a last sign of life, the newest read no longer gives is gone.
+        if (s.endedAt === undefined) delete next.endedAt;
+        if (s.lastSeen === undefined) delete next.lastSeen;
+        store.sessions.set(s.id, next);
       }
       if (Number.isFinite(body.lostAfterMs)) store.lostAfterMs = body.lostAfterMs;
       for (const r of body.runs ?? []) store.runs.set(r.id, r);
