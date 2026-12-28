@@ -5,7 +5,7 @@
 **Depends on:** CR-CRU-338
 **Release:** 1.2.0, wave 14
 **Points:** 3
-**Design reference:** storyboard F32 c (APPROVED 2026-12-19); `docs/research/DN-crucible-agent-activity.md` §7
+**Design reference:** storyboard F45, point 21 (APPROVED 2026-12-28); `docs/research/DN-crucible-agent-activity.md` §7
 
 ## Context
 
@@ -14,8 +14,8 @@ waited, bounced back or overlapped.
 
 ## Scope
 
-- **Replay plays the CR, wave or release picked,** from its first record to its last: the lanes, their spend, the marks and the curves appear as the
-  scrub line passes their time. It redraws records and runs nothing.
+- **Replay plays the CR, wave or release picked,** from its first record to its last: the lanes, their spend, the marks and the links appear as the
+  time indicator passes their time. It redraws records and runs nothing.
 - **Speeds** 1×, 4× and 16×. How long 1× takes is settled at this CR's gap analysis (proposed: any scope in a minute).
 - **Pause, resume, and move to any moment,** by pointer and by keyboard. Leaving the scope or the tab stops it.
 - **A reader who asked their system for reduced motion** gets it only by asking.
