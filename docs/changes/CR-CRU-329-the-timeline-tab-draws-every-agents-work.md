@@ -4,7 +4,7 @@
 **Type:** feature
 **Depends on:** CR-CRU-323, CR-CRU-324, CR-CRU-328
 **Release:** 1.1.0, wave 13
-**Points:** 8
+**Points:** 13
 **Design reference:** storyboard F45 (APPROVED 2026-12-28), points 1 to 4, 6 to 12, 16, 17, 20, 22 and 23; F44, option A (APPROVED 2026-12-28); Model B #1876
 
 ## Context
