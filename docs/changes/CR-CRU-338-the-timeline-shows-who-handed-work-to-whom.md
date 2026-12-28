@@ -19,7 +19,10 @@ the messages with other projects to be what is most worth looking at.
 - **Every link is an arrow that points at who received it.** Its colour and line say its kind: an agent started, solid; its report back to whoever
   started it, dashed; a message, dotted. A key names the kinds on show.
 - **Other projects.** Each orchestrator of another project that wrote or was written to has a lane, named by its address. A message is an arrow to it, and
-  its answer an arrow back.
+  its answer an arrow back. There may be several, each on its own lane.
+  - **On this board:** the lane's name is a link, marked as one, to that project's Timeline at the same time. A project is known by the Sandesh project and address it has registered here.
+  - **Only in Sandesh:** no project here has that address. The name is no link and carries another icon.
+  - The mouse on the name, and the keyboard's focus, says which project it is, whether it can be opened, and if not why.
 - **Agent links** are the starts and the reports of sessions that name their dispatcher, and the messages between this project's own orchestrators.
 - **The time indicator,** the orange line, stands at every level: a CR, a wave, a release, five minutes. It follows the pointer over the chart, and stays where its handle is dragged. Its
   label says the time and the spend in all by then, and what fits the level: for a CR, who was working and on what, what they had spent, what the others were doing; for a wave or a
@@ -43,7 +46,8 @@ the messages with other projects to be what is most worth looking at.
 - **AC2:** messages with other projects show from the start, on lanes of their own, and the release's level shows no link of any kind;
 - **AC3:** at every level the time indicator's label agrees with the records at that moment; by its handle, by the keys and by its row it lands on the moment asked for, and the row and the line never disagree, during a drag included;
 - **AC4:** each mark and link gives its card, and a run and a cycle open and return to the very spot left;
-- **AC5:** CR-CRU-329's bar for a busy release still holds.
+- **AC5:** CR-CRU-329's bar for a busy release still holds;
+- **AC6:** with several other projects, each has its lane; the name of one on this board opens its Timeline at the same time, and one known only through Sandesh is no link and says why.
 
 ## Non-goals
 
