@@ -8913,12 +8913,13 @@
       );
     };
 
-    // An event, or a gate's outcome, as a small flag with its words.
+    // An event, or a gate's outcome, as a small flag with its words; the
+    // glyph is drawn by the style sheet, so a flag that says none draws no text.
     const TimelineFlag = (attrs, cls, said, words, left, top) =>
       div(
         { ...attrs, class: `app-tl-flag ${cls}`, style: `left:${left}%;top:${top}px`, title: words, "aria-label": words, role: "img" },
-        span({ class: "app-tl-flag-glyph", "aria-hidden": "true" }, "⚑"),
-        span({ class: "app-tl-flag-words" }, said),
+        span({ class: "app-tl-flag-glyph", "aria-hidden": "true" }),
+        said === "" ? "" : span({ class: "app-tl-flag-words" }, said),
       );
 
     // The width the view was last drawn at, so the names above the lanes can
@@ -9064,6 +9065,8 @@
     const TL_CLOSE_SPEND_PX = 40;
     const TL_FAR_GAP_PX = 92;
     const TL_NAME_LINE_PX = 18;
+    // A flag that says no words: its glyph alone.
+    const TL_FLAG_GLYPH_PX = 14;
 
     const TimelineChart = (view) => {
       const now = Date.now();
@@ -9127,8 +9130,12 @@
           names.push({ kind: "merge", m, at: m.at, left: pxOf(m.at), right: pxOf(m.at), quiet: true });
           continue;
         }
+        // A merge is named left of its line, or right of it where the name
+        // would leave the view at its left.
         const tag = `✓ ${m.cr} merged`;
-        names.push({ kind: "merge", m, at: m.at, left: pxOf(m.at) - tag.length * TL_CHAR_PX - 4, right: pxOf(m.at) + 4 });
+        const wide = tag.length * TL_CHAR_PX + 4;
+        const flip = pxOf(m.at) - wide < 0;
+        names.push({ kind: "merge", m, at: m.at, flip, left: flip ? pxOf(m.at) - 4 : pxOf(m.at) - wide, right: flip ? pxOf(m.at) + wide : pxOf(m.at) + 4 });
       }
       names.sort((a, b) => a.left - b.left);
       const worded = names.filter((n) => n.quiet !== true);
@@ -9153,13 +9160,20 @@
         // other, the lines stacked above the spend, never over it.
         const flags = (layers.events ? [...onLane(events, lane.id).map((e) => ({ ...e, kind: "event" })), ...onLane(gates, lane.id).map((g) => ({ ...g, kind: "gate" }))] : [])
           .map((f) => {
+            // A flag's words stand right of its line, else left of it where
+            // they would leave the view at its right; too long for either
+            // side, it draws none and the cursor on it says them.
             const left = pxOf(f.at);
             const wide = (tlFlagWords(f).length + 2) * TL_CHAR_PX;
-            const flip = left + wide > tlViewPx;
-            return { f, flip, left: flip ? left - wide : left, right: flip ? left : left + wide };
+            const fitsRight = left + wide <= tlViewPx;
+            const flip = !fitsRight && left - wide >= 0;
+            const quiet = !fitsRight && !flip;
+            if (quiet) return { f, flip, quiet, left, right: left + TL_FLAG_GLYPH_PX };
+            return { f, flip, quiet, left: flip ? left - wide : left, right: flip ? left : left + wide };
           })
           .sort((a, b) => a.left - b.left);
-        const flagLines = new Map(L.timelineNameLines(flags).map((line, i) => [flags[i].f, { line, flip: flags[i].flip }]));
+        const flagLines = new Map(L.timelineNameLines(flags).map((line, i) => [flags[i].f, { line, flip: flags[i].flip, quiet: flags[i].quiet }]));
+        const flagSaid = (f) => (flagLines.get(f)?.quiet ? "" : tlFlagWords(f));
         const flagRows = Math.max(0, ...[...flagLines.values()].map((l) => l.line + 1));
         const spendAbove = (closeIn ? TL_CLOSE_SPEND_PX : TL_SPEND_PX) - 6;
         const lineTop = flagRows > 0 ? Math.max(TL_LINE_TOP_PX, spendAbove + 2 + flagRows * TL_FLAG_LINE_PX) : TL_LINE_TOP_PX;
@@ -9273,7 +9287,7 @@
               TimelineFlag(
                 { "data-testid": "timeline-event", "data-event-id": e.id, "data-at": e.at },
                 `app-tl-event${flagClass(e)}`,
-                said,
+                flagSaid(e),
                 `${said}, at ${tlAt(e.at, now)}${e.cr === undefined ? "" : `, ${e.cr}`}`,
                 x(e.at),
                 flagTop(e),
@@ -9286,7 +9300,7 @@
               TimelineFlag(
                 { "data-testid": "timeline-gate", "data-gate-id": g.id, "data-at": g.at, "data-outcome": g.outcome },
                 `app-tl-gate app-tl-${g.outcome}${flagClass(g)}`,
-                said,
+                flagSaid(g),
                 `${said} at ${tlAt(g.at, now)}${g.cr === undefined ? "" : `, ${g.cr}`}`,
                 x(g.at),
                 flagTop(g),
@@ -9341,7 +9355,7 @@
                 "data-testid": "timeline-merge",
                 "data-cr": m.cr,
                 "data-at": m.at,
-                class: "app-tl-merge",
+                class: `app-tl-merge${n.flip === true ? " app-tl-merge-flip" : ""}`,
                 title: `${m.cr} merged ${tlAt(m.at, now)}`,
                 style: `left:${x(m.at)}%;top:${n.quiet === true ? 22 : lineTop}px`,
               },

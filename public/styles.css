@@ -3616,6 +3616,10 @@ button.app-run-coverage:hover { color: var(--ink); }
 }
 .app-tl-cycle-tag { left: 4px; color: var(--ink-faint); }
 .app-tl-merge-tag { right: -4px; color: var(--pass); }
+/* A merge near the view's left edge is named right of its line. */
+.app-tl-merge-flip .app-tl-merge-tag { right: auto; left: 4px; }
+/* A flag's glyph, drawn here so that a flag with no words draws no text. */
+.app-tl-flag-glyph::before { content: "\2691"; }
 .app-tl-edge-tag {
   position: absolute;
   left: 3px;
