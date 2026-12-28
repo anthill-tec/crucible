@@ -38,15 +38,19 @@ CR-CRU-339.
 - **Across the lanes:** each cycle's start, named by its number and kind, and each CR's merge.
 - **Switches** for spend, runs, cycles and events, the first three on at first; the choice is kept on this browser. An event is a flag with its words: what an
   orchestrator reported, or a gate that passed or failed. With spend off a session is a flat bar.
-- **One zoom, from 31 days to five minutes.**
+- **One zoom, from a whole release to five minutes.** The release is the widest view, however long it is, and is read in stretches of at most 31 days. Scrolling goes on into the
+  releases before and after it, and the widest view is then theirs.
   - Far out, where sessions can't be told apart, each role's work on a CR is one rising shape with its cost, its runs and how many failed in words beneath
-    it, the CRs named above. A CR's name opens it.
+    it, the CRs named above. A CR's name opens it. Of names that would overlap, the later stands a line lower. A very
+    short CR keeps a least width of a few pixels, its start true.
   - Where one CR fills the view, it is drawn agent by agent, as above.
   - Close in, a run is a bar as long as it took, with its result in words, and each spend report a point with its amount.
-- **Endless scroll,** past any CR's edges, loading what it comes to: by pulling the chart, by trackpad, by wheel, and by a strip under it that runs from the
+- **Endless scroll,** past any CR's edges, loading what it comes to: by pulling the chart, by trackpad, by wheel (down goes later), and by a strip under it that runs from the
   first day on record to now, its handle the part on show. It says where the records begin, and where a kind of record no longer reaches.
 - **Words that don't fit:** a word too long for its box is left out, and the cursor on the box says it. Where two cycles begin close together, the later one's name stands a line
-  lower. A summary too long for its row wraps, and the chips and the zoom buttons keep their places.
+  lower. A summary too long for its row wraps, and the chips and the zoom buttons keep their places. No line is drawn through words.
+- **The summary** at the top says what is on show: *9 days, 6 CRs* for a release, *5 minutes of 37, 3 runs, 2 agents at work* close in. A lane names its models and its spend on the CR, the
+  wave or the release, whether or not any of it is in view.
 - **The axis** gives the minutes since the CR began with the clock under them, all the way across while one CR is fitted, and otherwise the clock and the dates, in the
   project's time zone.
 - **It opens fitted** to the CR in progress, or to the current wave when several are, or to the latest wave when none is. The chips the Indices tab has pick a
