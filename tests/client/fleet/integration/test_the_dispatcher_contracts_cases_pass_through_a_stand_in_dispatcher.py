@@ -26,7 +26,6 @@ Invocation:
         tests.client.fleet.integration.test_the_dispatcher_contracts_cases_pass_through_a_stand_in_dispatcher
 """
 
-import json
 import shutil
 import tempfile
 import time
@@ -40,6 +39,7 @@ from tests.client.stand_in_dispatcher import (
     RestartableBoard,
     StandInDispatcher,
     active_cycle,
+    answer_busy,
     boot_board,
     rail,
     runs,
@@ -53,11 +53,6 @@ from tests.client.stand_in_dispatcher import (
 #: dispatcher that never waits for the board needs the command to answer at
 #: once, never to wait the minute out.
 NOT_HELD_UP_S = 10
-
-#: The board's own answer when it was too busy to take a report
-#: (`busyAnswer`, src/server.ts).
-BUSY_ANSWER = {"ok": False, "error": "the board was busy: another process held its store; "
-                                     "nothing was stored, send it again"}
 
 
 def _totals(outcomes):
@@ -379,7 +374,7 @@ class TheBoardStoppedForAMinuteTest(_CaseTest):
         self.addCleanup(busy.close)
         agent = "verify-while-busy"
         self.accepted([busy.start(agent, "VERIFY", client="eda", cycle=self.cycle_id)])
-        proxy.intercept = lambda method, path, body: (503, json.dumps(BUSY_ANSWER).encode())
+        proxy.intercept = answer_busy
         try:
             refused = busy.state(agent, "blocked", "the board is busy", client="eda")
         finally:

@@ -20,6 +20,8 @@ What is read:
 - `clock_skew_minutes()`: how far ahead of the board's clock a time may be.
 - `common_flags()`: the flags §5's prose says every command, or the session
   commands and `quota`, take (`--project-dir`, `--report`).
+- `rule(lead)`: the words of the bullet of §5's prose whose bold lead is
+  `lead` (`**A refusal's exit:**`), its wrapped lines joined.
 - `warning(if_text)`: the row of §6 whose first cell is `if_text`.
 - `case(number)`: the row of §9's table numbered `number`.
 """
@@ -165,6 +167,26 @@ def common_flags():
     return tuple(dict.fromkeys(re.findall(r"`(--[a-z-]+)", prose)))
 
 
+def rule(lead):
+    """The words after the bold lead `lead` of a bullet of §5's prose, its
+    wrapped lines joined by one space."""
+    bullets = []
+    for line in section(5).splitlines():
+        if line.startswith("- "):
+            bullets.append(line[2:].strip())
+        elif line.startswith("  ") and bullets and line.strip():
+            bullets[-1] += " " + line.strip()
+        elif not line.strip() and bullets:
+            bullets.append("")
+    for bullet in bullets:
+        match = re.fullmatch(r"\*\*(.+?)\*\*\s*(.*)", bullet)
+        if match and match.group(1).rstrip(":") == lead.rstrip(":"):
+            return match.group(2).strip()
+    raise ContractUnreadable(
+        f"{CONTRACT_NAME} §5 has no rule '{lead}': the test that holds it changes with the "
+        "contract")
+
+
 def warning(if_text):
     """§6's row for `if_text`: `{"if", "today", "so"}`."""
     for row in _table(section(6)):
@@ -184,5 +206,5 @@ def case(number):
 
 
 __all__ = ["CONTRACT", "CONTRACT_NAME", "Command", "ContractUnreadable", "Item", "case",
-           "clock_skew_minutes", "commands", "common_flags", "roles", "section", "text",
-           "warning"]
+           "clock_skew_minutes", "commands", "common_flags", "roles", "rule", "section",
+           "text", "warning"]

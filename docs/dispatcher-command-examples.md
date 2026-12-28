@@ -4,7 +4,7 @@ Each command of [the contract between the dispatcher and Crucible](CONTRACT-disp
 
 Made from real calls against a scratch board by `tests/client/fleet/integration/test_the_dispatcher_command_examples_are_made_from_real_calls.py`. Never edit it by hand: when the commands change, the test fails, and the file is written anew with `DISPATCHER_EXAMPLES_WRITE=1` set for that test.
 
-Every answer is an envelope that says `ok`; a command exits non-zero when it is refused. Exit 2 is a refusal by the client, before anything is sent; exit 1 is the board's refusal, or a board that could not be reached.
+Every answer is an envelope that says `ok`; a command exits non-zero when it is refused. Exit 2 is a refusal by the client, before anything is sent: sending the same again never helps. Exit 1 is the board's refusal, or a board that could not be reached or was busy: send it again only when its error says *connection failed*, or that the board is busy.
 
 **Placeholders:**
 
@@ -19,6 +19,7 @@ Every answer is an envelope that says `ok`; a command exits non-zero when it is 
 - `<time-ms>`: a time, in epoch milliseconds
 - `<reports-folder>`: a folder of JUnit reports
 - `<empty-folder>`: a folder holding no report
+- `<missing-folder>`: a folder that is not there
 
 ## `session-start`: an agent starts
 
@@ -295,6 +296,29 @@ axi:
   warnings: []
 ```
 
+### Not taken: the board is busy; send it again later
+
+```
+$ <client> session-state --project-dir <project-dir> --agent red-1 --state working
+```
+
+Answer, exit 1:
+
+```
+axi:
+  verb: session-state
+  ok: false
+  tier: none
+  events: []
+  error: "the board was busy: another process held its store; nothing was stored, send it again"
+  help[2]: "check the Crucible server is running / reachable at <board>",session-state --help
+  context:
+    projectKey: <project-key>
+    board: "<board>"
+    agentId: red-1
+  warnings: []
+```
+
 ## `session-spend`: its spend grows
 
 ### Taken: the spend, as running totals
@@ -436,13 +460,41 @@ axi:
   warnings: []
 ```
 
+### Taken: a run of an agent whose start named the cycle, with what it must have alone
+
+```
+$ <client> auto-ingest --project-dir <project-dir> --agent red-1 --reports <reports-folder>
+```
+
+Answer, exit 0:
+
+```
+axi:
+  verb: auto-ingest
+  ok: true
+  tier: unstated
+  events[1]: <run-id-2>
+  run:
+    passed: 1
+    failed: 1
+    pending: 1
+    total: 3
+    files: 1
+  help[2]: cycle-done <id>,status
+  context:
+    projectKey: <project-key>
+    agentId: red-1
+    cycleId: <cycle-id>
+  warnings: []
+```
+
 ### Refused: a folder that holds no report
 
 ```
 $ <client> auto-ingest --project-dir <project-dir> --agent red-1 --reports <empty-folder> --cycle <cycle-id>
 ```
 
-Answer, exit 1:
+Answer, exit 2:
 
 ```
 axi:
@@ -451,12 +503,35 @@ axi:
   tier: none
   events: []
   error: no junit.xml or TEST-*.xml in <empty-folder>; nothing was filed
-  help[3]: the auto-ingest run produced no junit.xml or TEST-*.xml — read the auto-ingest runner output on stderr (it died before writing a report),re-run auto-ingest --agent <agentId>,status
+  help[2]: re-run auto-ingest --agent <agentId>,status
   context:
     projectKey: <project-key>
     agentId: red-1
   warnings[1]{code,detail}:
-    no-test-reports,"auto-ingest produced no junit.xml or TEST-*.xml — the runner exited 1 before writing a report; no runner output reached this envelope, so the runner's own stream is the only evidence left"
+    no-test-reports,no junit.xml or TEST-*.xml in <empty-folder>; nothing was filed
+```
+
+### Refused: a folder that is not there
+
+```
+$ <client> auto-ingest --project-dir <project-dir> --agent red-1 --reports <missing-folder> --cycle <cycle-id>
+```
+
+Answer, exit 2:
+
+```
+axi:
+  verb: auto-ingest
+  ok: false
+  tier: none
+  events: []
+  error: the reports folder <missing-folder> does not exist; nothing was filed
+  help[2]: re-run auto-ingest --agent <agentId>,status
+  context:
+    projectKey: <project-key>
+    agentId: red-1
+  warnings[1]{code,detail}:
+    no-test-reports,the reports folder <missing-folder> does not exist; nothing was filed
 ```
 
 ### Refused: a run that would carry no cycle while one is active

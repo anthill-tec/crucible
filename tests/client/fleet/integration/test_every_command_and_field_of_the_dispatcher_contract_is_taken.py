@@ -46,10 +46,16 @@ from tests.client.dispatcher_contract import (
     commands,
     common_flags,
     roles,
+    rule,
 )
 from tests.client.orchestrator_event_harness import EVENT_FLAGS
 from tests.client.plan_quota_harness import QUOTA_FLAGS
-from tests.client.project_create_harness import CLIENT_SCRIPTS, ScratchFleet
+from tests.client.project_create_harness import (
+    CLIENT_SCRIPTS,
+    ScratchFleet,
+    closed_port_url,
+)
+from tests.client.real_board import RecordingProxy
 from tests.client.session_verbs_harness import (
     FIELD_FLAGS,
     SPEND_FLAGS,
@@ -59,6 +65,7 @@ from tests.client.session_verbs_harness import (
 from tests.client.stand_in_dispatcher import (
     StandInDispatcher,
     active_cycle,
+    answer_busy,
     boot_board,
     now_ms,
     read,
@@ -93,6 +100,19 @@ FIELDS_OF = {
     "quota": {flag: path[0] for flag, path in QUOTA_FLAGS},
     "orchestrator-event": dict(EVENT_FLAGS),
 }
+
+#: §5's rules this suite holds, by their bold lead, and the words it holds
+#: them to: when the contract changes one, the test that holds it changes too.
+RUN_NEEDS_ITS_CYCLE = "A run needs its cycle while the project has an active one:"
+RUN_NEEDS_ITS_CYCLE_WORDS = (
+    "named at its agent's start, or with `--cycle` on `auto-ingest`. Without either the run "
+    "is refused, so that no run is missing from its cycle's counts.")
+REFUSAL_EXIT = "A refusal's exit:"
+REFUSAL_EXIT_WORDS = (
+    "2 when the client refuses before sending, so sending the same again never helps; "
+    "1 when the board refuses, or can't be reached or is busy.")
+CLIENT_REFUSAL_EXIT = 2
+BOARD_REFUSAL_EXIT = 1
 
 OUTCOMES = [("turns", "pass"), ("stops", "fail"), ("waits", "skip")]
 TOTALS = {"total": 3, "passed": 1, "failed": 1, "pending": 1}
@@ -314,38 +334,66 @@ class EveryCommandAndFieldOfTheContractTest(unittest.TestCase):
 
     # ── what a row must have ──
 
+    def holds_rule(self, lead, words):
+        self.assertEqual(
+            rule(lead), words,
+            f"{CONTRACT_NAME} §5 now says '{lead} {rule(lead)}'; this test holds {words!r} "
+            "and changes with the contract")
+
     def test_a_command_given_less_than_it_must_have_is_refused_with_a_reason_and_sends_nothing(self):
-        for index, (verb, command) in enumerate(self.table.items()):
-            client = CLIENTS[index % len(CLIENTS)]
-            agent = f"must-{verb}"
-            if verb in ("session-state", "session-spend", "session-end", "auto-ingest"):
-                self.start_plain(agent)
-            for dropped in command.must:
-                named = dropped.flags or self.phrase_flags(verb, dropped.phrase)
-                with self.subTest(command=verb, client=client, left_out=named):
-                    argv = self.argv_of(verb, command.must, agent, spend={"input": 5},
-                                        skip=(dropped,))
-                    call = self.dispatcher.run(client, verb, *argv)
-                    self.assertNotEqual(call.result.returncode, 0, call.why())
-                    self.assertIs(call.axi.get("ok"), False, call.why())
-                    self.assertEqual(call.axi.get("verb"), verb, call.why())
-                    words = [w for f in named for w in (f, _bare(f), _camel(f))]
-                    if dropped.phrase:
-                        words.append("spend")
-                    reason = _reason(call.axi)
-                    self.assertTrue(any(w in reason for w in words),
-                                    f"the refusal names what is missing ({named}): {call.why()}")
-                    self.assertTrue(call.axi.get("help") or any(f in reason for f in named),
-                                    f"and what to send instead: {call.why()}")
-                    self.assertEqual([r for r in call.records if r["method"] == "POST"], [],
-                                     f"nothing was sent: {call.why()}")
+        """Every client, every command, every must-have: refused before
+        sending (exit 2), with an `error` that names what is missing and a
+        `help` — `auto-ingest` as its sister commands are.
+
+        But `auto-ingest` without `--reports` is not tried: the CR's scope
+        has each client do then what it does today (its usual report folder,
+        or a compile check on Rust and Maven), which is no refusal of a
+        must-have left out."""
+        for verb, command in self.table.items():
+            for client in CLIENTS:
+                agent = f"must-{verb}-{client}"
+                if verb in ("session-state", "session-spend", "session-end", "auto-ingest"):
+                    self.start_plain(agent)
+                for dropped in command.must:
+                    named = dropped.flags or self.phrase_flags(verb, dropped.phrase)
+                    with self.subTest(command=verb, client=client, left_out=named):
+                        argv = self.argv_of(verb, command.must, agent, spend={"input": 5},
+                                            skip=(dropped,))
+                        if (verb, named) == ("auto-ingest", ("--reports",)):
+                            continue
+                        call = self.dispatcher.run(client, verb, *argv)
+                        self.assertEqual(call.result.returncode, CLIENT_REFUSAL_EXIT,
+                                         f"{CONTRACT_NAME} §5: the client refuses before "
+                                         f"sending; {call.why()}")
+                        self.assertIs(call.axi.get("ok"), False, call.why())
+                        self.assertEqual(call.axi.get("verb"), verb, call.why())
+                        words = [w for f in named for w in (f, _bare(f), _camel(f))]
+                        if dropped.phrase:
+                            words.append("spend")
+                        self.assertTrue(any(w in call.error for w in words),
+                                        f"the refusal's error names what is missing "
+                                        f"({named}): {call.why()}")
+                        help_ = call.axi.get("help")
+                        self.assertTrue(isinstance(help_, list) and help_ and all(help_),
+                                        f"and its help says what to do: {call.why()}")
+                        self.assertEqual([r for r in call.records if r["method"] == "POST"], [],
+                                         f"nothing was sent: {call.why()}")
+
+    def hand_on_alone(self, dispatcher, client, agent):
+        """`auto-ingest` for `agent` with its must-haves alone."""
+        command = self.table["auto-ingest"]
+        return dispatcher.run(client, "auto-ingest",
+                              *self.argv_of("auto-ingest", command.must, agent))
 
     def test_every_command_is_taken_with_its_must_haves_alone(self):
+        self.holds_rule(RUN_NEEDS_ITS_CYCLE, RUN_NEEDS_ITS_CYCLE_WORDS)
         for index, (verb, command) in enumerate(self.table.items()):
+            if verb == "auto-ingest":
+                continue  # below, as §5's rule on a run and its cycle says
             client = CLIENTS[(index + 3) % len(CLIENTS)]
             agent = f"alone-{verb}"
             with self.subTest(command=verb, client=client):
-                if verb in ("session-state", "session-spend", "session-end", "auto-ingest"):
+                if verb in ("session-state", "session-spend", "session-end"):
                     # The agent is started with what a start must have, alone.
                     self.run_ok("python", "session-start", "--agent", agent, "--role", "FIX")
                 argv = self.argv_of(verb, command.must, agent, spend={"input": 5})
@@ -354,6 +402,155 @@ class EveryCommandAndFieldOfTheContractTest(unittest.TestCase):
                                  f"{CONTRACT_NAME} §5: `{verb}` must have {argv}, and no more; "
                                  f"{call.why()}")
                 self.assertIs(call.axi.get("ok"), True, call.why())
+
+        # A project with no active cycle: a board of its own.
+        idle = boot_board("dispatcher-table-idle", proxy=False)
+        self.addCleanup(idle.close)
+        idle_dispatcher = StandInDispatcher(idle, self.fleet, self.scratch,
+                                            name="dispatcher-idle", url=idle.url)
+        self.addCleanup(idle_dispatcher.close)
+
+        for client in CLIENTS:
+            with self.subTest(command="auto-ingest", client=client,
+                              when="the agent's start named the cycle"):
+                agent = f"alone-ingest-named-{client}"
+                self.run_ok(client, "session-start", "--agent", agent, "--role", "FIX",
+                            "--cycle", str(self.cycle_id))
+                call = self.hand_on_alone(self.dispatcher, client, agent)
+                self.assertEqual(call.result.returncode, 0,
+                                 f"{CONTRACT_NAME} §5: a run whose agent's start named the "
+                                 f"cycle is taken with its must-haves alone; {call.why()}")
+                self.assertIs(call.axi.get("ok"), True, call.why())
+                self.assertEqual([(r.get("agentId"), r.get("cycleId"),
+                                   {k: (r.get("summary") or {}).get(k) for k in TOTALS})
+                                  for r in runs(self.board, agent)],
+                                 [(agent, self.cycle_id, TOTALS)])
+
+            with self.subTest(command="auto-ingest", client=client, when="no cycle is active"):
+                agent = f"alone-ingest-idle-{client}"
+                started = idle_dispatcher.run(client, "session-start", "--agent", agent,
+                                              "--role", "FIX")
+                self.assertTrue(started.ok, started.why())
+                call = self.hand_on_alone(idle_dispatcher, client, agent)
+                self.assertEqual(call.result.returncode, 0,
+                                 f"{CONTRACT_NAME} §5: with no active cycle a run is taken "
+                                 f"with its must-haves alone; {call.why()}")
+                self.assertIs(call.axi.get("ok"), True, call.why())
+                self.assertEqual([(r.get("agentId"), r.get("cycleId"),
+                                   {k: (r.get("summary") or {}).get(k) for k in TOTALS})
+                                  for r in runs(idle, agent)],
+                                 [(agent, None, TOTALS)])
+
+            with self.subTest(command="auto-ingest", client=client,
+                              when="a cycle is active and neither the start nor the run names it"):
+                agent = f"alone-ingest-unnamed-{client}"
+                self.run_ok(client, "session-start", "--agent", agent, "--role", "FIX")
+                call = self.hand_on_alone(self.dispatcher, client, agent)
+                self.assertNotEqual(call.result.returncode, 0,
+                                    f"{CONTRACT_NAME} §5: without its cycle the run is "
+                                    f"refused; {call.why()}")
+                self.assertIs(call.axi.get("ok"), False, call.why())
+                self.assertIn("active cycle", call.error, f"the reason: {call.why()}")
+                said = "\n".join([call.error, *[str(h) for h in call.axi.get("help") or []]])
+                self.assertIn(f"--cycle {self.cycle_id}", said,
+                              f"and what to send instead: {call.why()}")
+                self.assertEqual([r for r in call.records if r["method"] == "POST"], [],
+                                 f"nothing was sent: {call.why()}")
+                self.assertEqual(runs(self.board, agent), [], "nothing was filed")
+
+    # —— what a refusal exits ——
+
+    def test_a_refusal_exits_2_when_the_client_refuses_before_sending_and_1_when_the_board_refuses_or_cannot_be_reached_or_is_busy(self):
+        self.holds_rule(REFUSAL_EXIT, REFUSAL_EXIT_WORDS)
+        proxy = RecordingProxy(self.board.base)
+        self.addCleanup(proxy.close)
+        busy = StandInDispatcher(self.board, self.fleet, self.scratch,
+                                 name="dispatcher-busy", url=proxy.url)
+        self.addCleanup(busy.close)
+        down = StandInDispatcher(self.board, self.fleet, self.scratch,
+                                 name="dispatcher-down", url=closed_port_url())
+        self.addCleanup(down.close)
+        empty = self.scratch / "exit-no-report"
+        empty.mkdir(exist_ok=True)
+        for client in CLIENTS:
+            agent = f"exit-{client}"
+            self.start_plain(agent, client=client)
+            refused_by_the_client = {
+                "a must-have left out": ("session-start", "--agent", f"{agent}-unstarted"),
+                "a value outside the list": ("session-state", "--agent", agent,
+                                             "--state", "paused"),
+                "a folder that holds no report": ("auto-ingest", "--agent", agent,
+                                                  "--reports", str(empty)),
+                "a folder that is not there": ("auto-ingest", "--agent", agent, "--reports",
+                                               str(self.scratch / "exit-not-there")),
+            }
+            for what, (verb, *argv) in refused_by_the_client.items():
+                with self.subTest(client=client, refused=what):
+                    call = self.dispatcher.run(client, verb, *argv)
+                    self.assertIs(call.axi.get("ok"), False, call.why())
+                    self.assertEqual(call.records, [], f"nothing was sent: {call.why()}")
+                    self.assertEqual(call.result.returncode, CLIENT_REFUSAL_EXIT,
+                                     f"{CONTRACT_NAME} §5: the client refuses {what} before "
+                                     f"sending, exit {CLIENT_REFUSAL_EXIT}; {call.why()}")
+
+            with self.subTest(client=client, refused="by the board"):
+                call = self.dispatcher.run(client, "session-state", "--agent",
+                                           f"{agent}-never-started", "--state", "working")
+                self.assertIs(call.axi.get("ok"), False, call.why())
+                self.assertEqual([r.get("status") for r in call.posted("/api/v2/sessions/state")],
+                                 [409], f"the board refused it: {call.why()}")
+                self.assertEqual(call.result.returncode, BOARD_REFUSAL_EXIT,
+                                 f"{CONTRACT_NAME} §5: the board refuses, exit "
+                                 f"{BOARD_REFUSAL_EXIT}; {call.why()}")
+
+            with self.subTest(client=client, refused="the board can't be reached"):
+                call = down.run(client, "session-state", "--agent", agent, "--state", "working")
+                self.assertIs(call.axi.get("ok"), False, call.why())
+                self.assertEqual(call.result.returncode, BOARD_REFUSAL_EXIT,
+                                 f"{CONTRACT_NAME} §5: a board that can't be reached, exit "
+                                 f"{BOARD_REFUSAL_EXIT}; {call.why()}")
+
+            with self.subTest(client=client, refused="the board is busy"):
+                mark = proxy.count()
+                proxy.intercept = answer_busy
+                try:
+                    call = busy.run(client, "session-state", "--agent", agent,
+                                    "--state", "working")
+                finally:
+                    proxy.intercept = None
+                self.assertIs(call.axi.get("ok"), False, call.why())
+                self.assertEqual([(r["path"], r.get("status")) for r in proxy.since(mark)],
+                                 [("/api/v2/sessions/state", 503)], call.why())
+                self.assertEqual(call.result.returncode, BOARD_REFUSAL_EXIT,
+                                 f"{CONTRACT_NAME} §5: a busy board, exit "
+                                 f"{BOARD_REFUSAL_EXIT}; {call.why()}")
+
+    def test_a_run_handed_on_in_a_folder_that_holds_no_report_or_is_not_there_is_refused_without_a_word_of_a_runner(self):
+        """`auto-ingest` of a handed-on folder runs no runner: a refusal of
+        an empty or missing folder says so of the folder, never of a runner,
+        in its error, its help or its warnings."""
+        empty = self.scratch / "handed-on-empty"
+        empty.mkdir(exist_ok=True)
+        missing = self.scratch / "handed-on-not-there"
+        for client in CLIENTS:
+            agent = f"no-report-{client}"
+            self.start_plain(agent, client=client)
+            for what, folder in (("holds no report", empty), ("is not there", missing)):
+                with self.subTest(client=client, folder=what):
+                    call = self.dispatcher.run(client, "auto-ingest", "--agent", agent,
+                                               "--reports", str(folder))
+                    self.assertNotEqual(call.result.returncode, 0, call.why())
+                    self.assertIs(call.axi.get("ok"), False, call.why())
+                    self.assertIn(str(folder), call.error, f"the reason names it: {call.why()}")
+                    said = [("error", call.error),
+                            *[("help", str(h)) for h in call.axi.get("help") or []],
+                            *[(f"warning {w.get('code')}", str(w.get("detail") or ""))
+                              for w in call.axi.get("warnings") or [] if isinstance(w, dict)]]
+                    self.assertEqual([(where, words) for where, words in said
+                                      if "runner" in words.lower()], [],
+                                     f"no runner ran: nothing may speak of one; {call.why()}")
+                    self.assertEqual(call.records, [], f"nothing was sent: {call.why()}")
+            self.assertEqual(runs(self.board, agent), [], "nothing was filed")
 
     # ── the values ──
 

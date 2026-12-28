@@ -12,11 +12,16 @@ reports through several clients. Every call is kept, with its answer, its
 times and the requests the board received during it (when the board stands
 behind a `RecordingProxy`), for the suites to read.
 
-- `report(...)` runs one command. A report the board did not take because it
-  could not be reached (the client's error says the connection failed, was
-  lost or timed out, or that the board asks for it again) is kept in the
-  outbox and sent again by `flush()`, in order; the dispatcher never waits
-  for the board (§4, point 11).
+- `report(...)` runs one command. It is sent again only as the contract's §6
+  says: a command that exits 1 with an error that says *connection failed*,
+  or that the board is busy, is kept in the outbox and sent again by
+  `flush()`, in order; nothing else is ever sent again, a lost connection or
+  a timeout included, since the report may have arrived. The dispatcher
+  never waits for the board (§4, point 11).
+- `open_sessions()` is the dispatcher's own record of what it started and
+  ended (§6: no command asks the board whether an agent has an open
+  session): each start the board took opens the agent's session, a second
+  taking the first's place, and each end it took closes it.
 - `launch(...)` starts a stand-in agent, a subprocess told nothing of
   Crucible: its environment holds no Crucible or workflow variable, and its
   instructions are its work alone. The start is reported as it starts,
@@ -63,13 +68,24 @@ SPEND_FLAG_OF = {
     "costUsd": "--cost-usd",
 }
 
-#: The words of a client's error that say the board was not reached (the
-#: error begins with them, or, for a verb that reads the board first, names
-#: them as its cause), and the words of the board's own answer when it was
-#: too busy to take a report. The envelope carries no code for either: a
-#: dispatcher reads its words.
-_NOT_REACHED = ("connection failed:", "connection lost:", "request timed out")
-_SEND_AGAIN = "send it again"
+#: The words of an exit-1 error that §6 says to send again on: the board was
+#: not reached (the error begins with them, or, for a verb that reads the
+#: board first, names them as its cause), or it was busy. The envelope
+#: carries no code for either: a dispatcher reads its words.
+SEND_AGAIN_EXIT = 1
+SEND_AGAIN_WORDS = ("connection failed", "busy")
+
+#: The board's own answer when it was too busy to take a report
+#: (`busyAnswer`, src/server.ts), for a proxy to answer in its place.
+BUSY_STATUS = 503
+BUSY_ANSWER = {"ok": False, "error": "the board was busy: another process held its store; "
+                                     "nothing was stored, send it again"}
+
+
+def answer_busy(method, path, body):  # noqa: ARG001 -- a RecordingProxy intercept
+    """A `RecordingProxy` intercept that answers every request as the busy
+    board does."""
+    return BUSY_STATUS, json.dumps(BUSY_ANSWER).encode()
 
 #: The variable names an agent told nothing of Crucible never holds: any that
 #: names Crucible or the workflow, or a client's project-dir steering.
@@ -153,11 +169,11 @@ class Call:
 
     @property
     def not_taken(self):
-        """Whether the board was not reached, or asked for the report again:
-        a report the dispatcher sends again later."""
-        if self.ok:
+        """Whether §6 says to send it again: exit 1, and an error that says
+        the connection failed or the board is busy."""
+        if self.ok or self.result.returncode != SEND_AGAIN_EXIT:
             return False
-        return any(words in self.error for words in _NOT_REACHED) or _SEND_AGAIN in self.error
+        return any(words in self.error for words in SEND_AGAIN_WORDS)
 
     def posted(self, route):
         return [r for r in self.records
@@ -262,6 +278,20 @@ class StandInDispatcher:
         for client, verb, argv, stdin in waiting:
             calls.append(self.report(client, verb, *argv, stdin=stdin))
         return calls
+
+    def open_sessions(self):
+        """`{agent: session id}`: the dispatcher's own record, from the calls
+        it made, of each agent it started and has not ended."""
+        record = {}
+        for call in self.calls:
+            if not call.ok or "--agent" not in call.argv:
+                continue
+            agent = call.argv[call.argv.index("--agent") + 1]
+            if call.verb == "session-start":
+                record[agent] = call.axi.get("session")
+            elif call.verb == "session-end":
+                record.pop(agent, None)
+        return record
 
     # ── the session commands, for an agent ──
 
@@ -467,7 +497,9 @@ def write_junit(folder, outcomes):
     return Path(folder)
 
 
-__all__ = ["AGENT_SCRIPT", "Agent", "Call", "RestartableBoard", "SPEND_FLAG_OF",
+__all__ = ["AGENT_SCRIPT", "Agent", "BUSY_ANSWER", "BUSY_STATUS", "Call",
+           "RestartableBoard", "SEND_AGAIN_EXIT", "answer_busy",
+           "SEND_AGAIN_WORDS", "SPEND_FLAG_OF",
            "StandInDispatcher", "active_cycle", "boot_board", "junit_document", "now_ms", "rail", "read",
            "runs", "session", "sessions", "spend_argv", "telemetry", "tests_step",
            "told_of_crucible", "write_junit"]

@@ -32,10 +32,11 @@ from pathlib import Path
 
 from tests.client.dispatcher_contract import CONTRACT_NAME, commands
 from tests.client.project_create_harness import ScratchFleet, closed_port_url
-from tests.client.real_board import REPO_ROOT
+from tests.client.real_board import REPO_ROOT, RecordingProxy
 from tests.client.stand_in_dispatcher import (
     StandInDispatcher,
     active_cycle,
+    answer_busy,
     boot_board,
     write_junit,
 )
@@ -65,6 +66,7 @@ PLACEHOLDERS = (
     ("<time-ms>", "a time, in epoch milliseconds"),
     ("<reports-folder>", "a folder of JUnit reports"),
     ("<empty-folder>", "a folder holding no report"),
+    ("<missing-folder>", "a folder that is not there"),
 )
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
@@ -123,10 +125,14 @@ class TheDispatcherCommandExamplesTest(unittest.TestCase):
             cls.dispatcher = StandInDispatcher(cls.board, cls.fleet, cls.scratch)
             cls.down_url = closed_port_url()
             cls.down = StandInDispatcher(cls.board, cls.fleet, cls.scratch, url=cls.down_url)
+            cls.busy_proxy = RecordingProxy(cls.board.base, intercept=answer_busy)
+            cls.busy = StandInDispatcher(cls.board, cls.fleet, cls.scratch,
+                                         url=cls.busy_proxy.url)
             cls.reports = write_junit(cls.scratch / "reports",
                                       [("turns", "pass"), ("stops", "fail"), ("waits", "skip")])
             cls.empty = cls.scratch / "empty"
             cls.empty.mkdir()
+            cls.missing = cls.scratch / "missing"
             cls.examples = cls.make_examples()
             cls.text = cls.render()
         except BaseException:
@@ -135,7 +141,7 @@ class TheDispatcherCommandExamplesTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        for name in ("dispatcher", "down", "fleet"):
+        for name in ("dispatcher", "down", "busy", "busy_proxy", "fleet"):
             held = getattr(cls, name, None)
             if held is not None:
                 held.close()
@@ -182,6 +188,8 @@ class TheDispatcherCommandExamplesTest(unittest.TestCase):
              "--state", "working")
         call("Not taken: the board cannot be reached; send it again later", "session-state",
              "--agent", "red-1", "--state", "working", dispatcher=cls.down)
+        call("Not taken: the board is busy; send it again later", "session-state",
+             "--agent", "red-1", "--state", "working", dispatcher=cls.busy)
 
         call("Taken: the spend, as running totals", "session-spend", "--agent", "red-1",
              "--input-tokens", "1200", "--output-tokens", "340", "--cache-read-tokens", "56000",
@@ -191,8 +199,12 @@ class TheDispatcherCommandExamplesTest(unittest.TestCase):
 
         call("Taken: a test run handed on", "auto-ingest", "--agent", "red-1",
              "--reports", str(cls.reports), "--cycle", cycle)
+        call("Taken: a run of an agent whose start named the cycle, with what it must have "
+             "alone", "auto-ingest", "--agent", "red-1", "--reports", str(cls.reports))
         call("Refused: a folder that holds no report", "auto-ingest", "--agent", "red-1",
              "--reports", str(cls.empty), "--cycle", cycle)
+        call("Refused: a folder that is not there", "auto-ingest", "--agent", "red-1",
+             "--reports", str(cls.missing), "--cycle", cycle)
         call("Taken: an agent started for no cycle", "session-start", "--agent", "report-1",
              "--role", "report")
         call("Refused: a run that would carry no cycle while one is active", "auto-ingest",
@@ -231,7 +243,10 @@ class TheDispatcherCommandExamplesTest(unittest.TestCase):
             str(cls.dispatcher.root): "<project-dir>",
             str(cls.down.root): "<project-dir>",
             str(cls.reports): "<reports-folder>",
+            str(cls.busy.root): "<project-dir>",
             str(cls.empty): "<empty-folder>",
+            str(cls.missing): "<missing-folder>",
+            cls.busy_proxy.url: "<board>",
             cls.board.url: "<board>",
             cls.board.base: "<board>",
             cls.down_url: "<board>",
@@ -254,8 +269,10 @@ class TheDispatcherCommandExamplesTest(unittest.TestCase):
             f"written anew with `{WRITE_VARIABLE}=1` set for that test.",
             "",
             "Every answer is an envelope that says `ok`; a command exits non-zero when it is "
-            "refused. Exit 2 is a refusal by the client, before anything is sent; exit 1 is the "
-            "board's refusal, or a board that could not be reached.",
+            "refused. Exit 2 is a refusal by the client, before anything is sent: sending the "
+            "same again never helps. Exit 1 is the board's refusal, or a board that could not "
+            "be reached or was busy: send it again only when its error says *connection "
+            "failed*, or that the board is busy.",
             "",
             "**Placeholders:**",
             "",
