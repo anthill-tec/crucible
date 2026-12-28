@@ -7978,6 +7978,9 @@
     const freshTimeline = (projectKey) => ({
       projectKey,
       extents: new Map(),
+      // How many reads of each scope's extent were asked for, by its query:
+      // an answer that comes after a newer one was asked for is dropped.
+      extentAsks: new Map(),
       asked: [],
       sessions: new Map(),
       runs: new Map(),
@@ -8191,9 +8194,12 @@
       if (extent === undefined) {
         store.extents.set(query, "reading");
         tlRev.val += 1;
+        const asked = tlAskExtent(store, query);
         extent = await timelineReadExtent(store, query);
         if (tl !== store) return;
-        store.extents.set(query, extent);
+        // A newer read's answer, come first, stands.
+        if (store.extentAsks.get(query) === asked || store.extents.get(query) === "reading") store.extents.set(query, extent);
+        else extent = store.extents.get(query);
         tlRev.val += 1;
       }
       if (tlScope.val === null || tlScopeQuery(tlScope.val) !== query) return;
@@ -8255,7 +8261,29 @@
       });
     }
 
-    // The newest stretch alone: from a little before what is known to now.
+    // A read of a scope's extent asked for: its number among them.
+    const tlAskExtent = (store, query) => {
+      const asked = (store.extentAsks.get(query) ?? 0) + 1;
+      store.extentAsks.set(query, asked);
+      return asked;
+    };
+
+    // The extent of the scope on show read again, taken as a first read is.
+    // An answer that comes for a scope no longer on show, or after a newer
+    // one was asked for, is dropped; one that fails leaves what is held.
+    async function timelineRereadExtent(store, scope) {
+      const query = tlScopeQuery(scope);
+      const asked = tlAskExtent(store, query);
+      const extent = await timelineReadExtent(store, query);
+      if (tl !== store || store.extentAsks.get(query) !== asked) return;
+      if (tlScope.val === null || tlScopeQuery(tlScope.val) !== query) return;
+      if (extent !== null && extent.error !== undefined) return;
+      store.extents.set(query, extent);
+      tlRev.val += 1;
+    }
+
+    // The newest stretch alone, from a little before what is known to now,
+    // and the extent of the scope on show again.
     async function timelineLiveRead(store) {
       if (store.liveReading) {
         store.liveAgain = true;
@@ -8263,6 +8291,8 @@
       }
       store.liveReading = true;
       const now = Date.now();
+      const scope = tlScope.val;
+      const extentRead = scope === null ? null : timelineRereadExtent(store, scope);
       const from = (store.knownUntil ?? now) - TL_LIVE_SLACK_MS;
       const until = now + 60_000;
       for (let since = from; since < until; since += L.TIMELINE_MOST_MS) {
@@ -8276,6 +8306,8 @@
           tlRev.val += 1;
         }
       }
+      await extentRead;
+      if (tl !== store) return;
       if (!store.missed) store.knownUntil = now;
       store.liveReading = false;
       if (store.liveAgain) {
