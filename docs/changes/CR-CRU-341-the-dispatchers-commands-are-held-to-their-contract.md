@@ -1,6 +1,6 @@
 # CR-CRU-341 — the dispatcher's commands are held to their contract
 
-**Status:** APPROVED by the user, 2026-12-28 (gap analysis)
+**Status:** COMPLETED 2026-12-28 · filed 2026-12-28 · approved by the user, 2026-12-28 (gap analysis)
 **Type:** fix and test
 **Depends on:** CR-CRU-323, CR-CRU-324, CR-CRU-327
 **Release:** 1.1.0, wave 13
