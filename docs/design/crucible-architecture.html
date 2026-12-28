@@ -1,0 +1,573 @@
+<!doctype html>
+<!-- A copy of .lavish/crucible-architecture.html, saved 2026-12-28. The page is worked on there, in the Lavish editor; copy it here again when what it holds has been approved. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crucible v2 — Architecture and decisions</title>
+<style>
+  /* ── Crucible v2 forge tokens (ship as a custom DaisyUI theme) ── */
+  :root {
+    --bg: #0e1013; --bg-1: #15181d; --bg-2: #1c2027; --line: #2a2f38;
+    --ink: #e6e2da; --ink-dim: #9a958b; --ink-faint: #635f57;
+    --ember: #ff7a1a; --ember-dim: #b35415; --heat: #ffb347;
+    --pass: #4ade80; --fail: #f87171; --pend: #facc15;
+    --stale: #eab308; --offline: #6b7280; --info: #60a5fa;
+    --mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    color-scheme: dark;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  :where(.grid, .flex, .cols, .row, .frame, .evt, .m-top, .frame-head) > * { min-width: 0; }
+  :where([style*="display:flex"], [style*="display: flex"]) > * { min-width: 0; }
+  :where([style*="display:flex"], [style*="display: flex"]) { flex-wrap: wrap; }
+  :where(p, h1, h2, h3, h4, li, td, th, dd, figcaption, .badge) { overflow-wrap: anywhere; }
+  :where(img, svg, video, canvas) { max-width: 100%; height: auto; }
+
+  html { background: var(--bg); }
+  body {
+    margin: 0; color: var(--ink); font-family: var(--sans); font-size: 15px; line-height: 1.55;
+    background: radial-gradient(1200px 500px at 70% -10%, rgba(255,122,26,.07), transparent 60%), var(--bg);
+  }
+  main { max-width: 1080px; margin: 0 auto; padding: 40px 24px 120px; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 8px 0 4px; letter-spacing: -.02em; }
+  h2 { font-size: 21px; margin: 0 0 4px; letter-spacing: -.01em; }
+  h3 { font-size: 16px; margin: 0 0 6px; }
+  section { margin-top: 56px; }
+  p { margin: 8px 0; }
+  .dim { color: var(--ink-dim); }
+  .kicker {
+    font: 600 11px/1.3 var(--mono); letter-spacing: .18em; text-transform: uppercase;
+    color: var(--ember); margin-bottom: 10px; padding-right: .2em;
+  }
+  .lede { font-size: 16.5px; color: var(--ink-dim); max-width: 70ch; }
+  .panel { background: var(--bg-1); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+  .cols { display: grid; gap: 14px; }
+  .cols-2 { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .cols-3 { grid-template-columns: repeat(3, minmax(0,1fr)); }
+  @media (max-width: 860px) { .cols-2, .cols-3 { grid-template-columns: minmax(0,1fr); } }
+  .badge {
+    display: inline-block; font: 600 11px/1.8 var(--mono); padding: 2px 10px 2px 9px; border-radius: 999px;
+    border: 1px solid var(--line); color: var(--ink-dim); white-space: normal; overflow-wrap: anywhere;
+  }
+  .badge.ember { color: var(--ember); border-color: rgba(255,122,26,.45); background: rgba(255,122,26,.08); }
+  .badge.pass { color: var(--pass); border-color: rgba(74,222,128,.4); background: rgba(74,222,128,.08); }
+  .badge.fail { color: var(--fail); border-color: rgba(248,113,113,.4); background: rgba(248,113,113,.08); }
+  .badge.info { color: var(--info); border-color: rgba(96,165,250,.4); background: rgba(96,165,250,.08); }
+  code, pre { font-family: var(--mono); }
+  code { font-size: .88em; background: var(--bg-2); border: 1px solid var(--line); padding: 1px 5px; border-radius: 5px; }
+  pre { background: #101318; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; font-size: 12.5px; line-height: 1.6; overflow-x: auto; margin: 10px 0; }
+  pre code { background: none; border: 0; padding: 0; }
+  pre .c { color: var(--ink-faint); } pre .k { color: var(--heat); } pre .hl { color: var(--ember); font-weight: 600; }
+  table.data { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  table.data th { text-align: left; font: 600 11px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--ink-faint); padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(42,47,56,.6); vertical-align: top; }
+  table.data td.dep { font: 10.5px var(--mono); color: var(--ink-dim); white-space: nowrap; }
+  .mermaid { background: var(--bg-1); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 12px 0; }
+  .mermaid:not([data-processed]) { color: var(--ink-faint); font: 12px var(--mono); white-space: pre; overflow-x: auto; }
+  a { color: var(--heat); }
+
+  /* ── mock components (the decided design system, in miniature) ── */
+  .mock { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); overflow: hidden; font-size: 12px; }
+  .m-top { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--bg-1); flex-wrap: wrap; }
+  .m-top .chip, .evt .ico, .evt .ratio { flex-shrink: 0; }
+  .m-logo { font: 700 12.5px var(--sans); color: var(--ember); }
+  .m-logo span { color: var(--ink-dim); font-weight: 500; }
+  .chip { font: 600 10.5px/1.7 var(--mono); border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; color: var(--ink-dim); white-space: nowrap; }
+  .chip.on { color: var(--ember); border-color: rgba(255,122,26,.5); background: rgba(255,122,26,.09); }
+  .dot-live { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+  .dot-live.g { background: var(--pass); box-shadow: 0 0 6px rgba(74,222,128,.7); }
+  .dot-live.y { background: var(--stale); }
+  .dot-live.o { background: var(--offline); }
+  .dot-live.r { background: var(--fail); box-shadow: 0 0 6px rgba(248,113,113,.7); }
+  .m-body { display: grid; }
+  .m-rail { border-right: 1px solid var(--line); background: var(--bg-1); padding: 10px; }
+  .m-rail-r { border-left: 1px solid var(--line); border-right: 0; }
+  .m-main { padding: 10px 12px; }
+  .m-h { font: 600 10px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .14em; color: var(--ink-faint); margin: 4px 0 8px; padding-right: .2em; }
+  .agent-row { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border-radius: 8px; }
+  .agent-id { font: 600 11px var(--mono); color: var(--ink); }
+  .agent-msg { color: var(--ink-dim); font-size: 10.5px; }
+  .agent-ts { color: var(--ink-faint); font: 9.5px var(--mono); }
+  .evt { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-1); margin-bottom: 7px; }
+  .evt .ico { font-size: 14px; line-height: 1.2; padding-right: 2px; }
+  .evt .who { font: 600 11px var(--mono); }
+  .evt .meta { color: var(--ink-faint); font: 9.5px var(--mono); }
+  .ratio { font: 700 11px var(--mono); padding: 1px 8px; border-radius: 6px; margin-left: auto; white-space: nowrap; }
+  .ratio.p { color: var(--pass); background: rgba(74,222,128,.1); }
+  .ratio.f { color: var(--fail); background: rgba(248,113,113,.1); }
+  .ratio.c { color: var(--pend); background: rgba(250,204,21,.1); }
+  .redgreen { display: flex; align-items: center; gap: 8px; font: 600 10px var(--mono); color: var(--pass); padding: 4px 10px; margin: 2px 0 9px; border-left: 3px solid var(--pass); background: rgba(74,222,128,.05); border-radius: 0 8px 8px 0; }
+  .redgreen b.r { color: var(--fail); }
+  .cycmark { font: 600 10.5px var(--mono); color: var(--heat); border: 1px dashed var(--line); border-radius: 10px; padding: 4px 10px; margin: 2px 0 9px; background: var(--bg); cursor: pointer; display: flex; align-items: center; gap: 8px; }
+  .cycmark .aff { margin-left: auto; color: var(--ink-faint); font-size: 9px; white-space: nowrap; flex-shrink: 0; }
+  .cycmark .badge { white-space: nowrap; flex-shrink: 0; }
+  .cycmark b, .cycmark { min-width: 0; } .cycmark { overflow: hidden; text-overflow: ellipsis; }
+  .meter { height: 6px; border-radius: 999px; background: var(--bg-2); overflow: hidden; margin-top: 4px; }
+  .meter > i { display: block; height: 100%; background: linear-gradient(90deg, var(--ember), var(--pass)); }
+  .pcard { border: 1px solid var(--line); border-radius: 10px; background: var(--bg-1); padding: 10px 12px; }
+  .pcard .nm { font-weight: 600; font-size: 12.5px; }
+  .m-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); padding: 0 12px; background: var(--bg-1); }
+  .m-tab { font: 600 10.5px var(--mono); padding: 7px 10px; color: var(--ink-faint); border-bottom: 2px solid transparent; }
+  .m-tab.on { color: var(--ember); border-bottom-color: var(--ember); }
+  .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 30px 20px; color: var(--ink-faint); gap: 8px; text-align: center; }
+  .btn-mock { font: 600 11px var(--mono); padding: 6px 14px; border-radius: 8px; border: 1px solid rgba(255,122,26,.5); background: rgba(255,122,26,.1); color: var(--ember); display: inline-block; }
+  .slideover { border-left: 2px solid var(--ember); background: var(--bg-1); padding: 10px 12px; }
+  .failbox { border: 1px solid rgba(248,113,113,.4); border-radius: 8px; background: rgba(248,113,113,.05); padding: 8px 10px; margin-top: 6px; font: 10.5px var(--mono); color: var(--fail); white-space: pre-wrap; }
+  .greyed { filter: grayscale(.9) brightness(.75); }
+
+  /* ── storyboard frames ── */
+  .frame { border: 1px solid var(--line); border-radius: 14px; background: var(--bg-1); margin-top: 22px; overflow: hidden; }
+  .frame-head { display: flex; gap: 12px; align-items: baseline; padding: 12px 18px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .fnum { font: 700 12px var(--mono); color: var(--ember); background: rgba(255,122,26,.1); border: 1px solid rgba(255,122,26,.4); border-radius: 8px; padding: 2px 10px; }
+  .frame-head h3 { margin: 0; font-size: 15px; }
+  .frame-head .who { margin-left: auto; font: 600 10px var(--mono); color: var(--ink-faint); text-transform: uppercase; letter-spacing: .1em; padding-right: .2em; }
+  .frame-body { padding: 14px 18px 18px; }
+  .frame .cap { font-size: 13px; color: var(--ink-dim); margin-top: 10px; }
+  .frame .cap b { color: var(--heat); }
+  @media (max-width: 720px) {
+    .m-body:not(.keep-cols) { grid-template-columns: minmax(0,1fr) !important; }
+    .m-body:not(.keep-cols) > .m-rail, .m-body:not(.keep-cols) > .m-rail-r { border-left: 0; border-right: 0; border-top: 1px solid var(--line); }
+  }
+  /* board mirrors the product's CR-023 policy: below the 1024×640 floor,
+     mocks SCROLL inside their frames (mono-art is never reflowed for phones —
+     responsive guidelines land with CR-018 in 0.2.0) */
+  .mock { overflow-x: auto; }
+  .mock > * { min-width: fit-content; }
+  /* below ~620px even keep-cols mocks collapse — fixed rails starve the main column */
+  @media (max-width: 620px) {
+    .m-body { grid-template-columns: minmax(0,1fr) !important; }
+    .m-body > .m-rail, .m-body > .m-rail-r { border-left: 0; border-right: 0; border-top: 1px solid var(--line); }
+    .ratio { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<main>
+
+  <div class="kicker">Crucible v2 &middot; Architecture and decisions</div>
+  <h1>How Crucible is built, and what was decided</h1>
+  <p class="lede">The decision ledger, the navigation overview, <b>the event layer (new, for your approval)</b>, the decided architecture, what an agent sees, and the items resolved and still open.
+  The drawings, F1 onward, are in the storyboard: <code>.lavish/crucible-v2-design.html</code>. The decisions are locked in
+  <code>docs/research/PRD-crucible-v2.md</code>.</p>
+
+  <!-- ══ DECISION LEDGER ══ -->
+  <section style="margin-top:32px">
+    <div class="kicker">Decision ledger — locked ✅</div>
+    <div class="panel" style="padding:0">
+      <table class="data">
+        <tbody>
+          <tr><td style="width:170px"><b>Dashboard</b></td><td>A+B hybrid — Mission Control home, per-project workspace drill-in, run drill-in with failure detail</td></tr>
+          <tr><td><b>UI stack</b></td><td>VanJS + VanX reactivity · Tailwind 4 browser runtime + DaisyUI 5 skin · forge palette as custom DaisyUI theme (color scheme approved; same environment lavish-axi itself uses — verified from source)</td></tr>
+          <tr><td><b>API</b></td><td>Clean v2 at <code>/api/v2/*</code> (old API as reference) · thin v1 shim on legacy <code>/api/*</code> during fleet migration · AXI idioms (help hints, orientation, <code>changed:</code>) · explicit register/unregister</td></tr>
+          <tr><td><b>TOON</b></td><td>Agent-facing reads first (<code>?fmt=toon</code> / <code>Accept</code>); JSON default</td></tr>
+          <tr><td><b>Clients</b></td><td><code>*-crucible.py</code> fleet (Python, toolchain variants); primary CLI <code>crucible-axi</code> via <b>uv/PyPI</b> (npx is for the bun server, <code>@anthill-tec/crucible-server</code>) — CR-CRU-009. <b>No skills package</b> — skills are Model B's in full (CR-CRU-042)</td></tr>
+          <tr><td><b>Ingest</b></td><td>Codec registry → canonical RunSchema (junit, rustc, javac, python, tsc + playwright, vitest, TAP) · failure {message, type, trace} preserved · tier sent by clients (unit/module/integration share tools; e2e distinct; BDD frontend-only)</td></tr>
+          <tr><td><b>Liveness</b></td><td>Every agent API call = implicit heartbeat (no dedicated pings) · thresholds T1/T2/T3 configurable (60s/300s/1h defaults, per-project override) · tombstoned agents stay visible, then pruned</td></tr>
+          <tr><td><b>Health</b></td><td><code>GET /api/health</code> + SSE keep-alives · UI health pill + grey-out on backend loss</td></tr>
+          <tr><td><b>Agents nesting</b></td><td><b>User-locked 2026-07-15:</b> live agents render as <b>sub-nodes of their project — everywhere</b>. No flat Agents section in the rail, no separate Agents surface; tombstones sit under their project too. Consequence: the workspace <b>Agents tab is dropped</b> (a flat agents view no longer exists anywhere). Implementation folds into CR-CRU-007 (Mission-Control rail + workspace). F2/F9 mocks updated to the nested form. <b>Refinement (user note, same day):</b> nested agent rows carry a <b style="color:var(--heat)">⌁</b> glyph + heat tint so they read as agents, not sub-projects.</td></tr>
+          <tr><td><b>Header simplification</b></td><td><b>User-locked 2026-07-15:</b> the home top bar <b>drops the project chips/breadcrumbs</b> — they don't scale as projects grow, and the left Projects pane now owns project selection. The freed header space hosts a one-liner slogan ("where agentic TDD forges green" — placeholder, wordsmith at will). <b>Refinement (3rd round):</b> home-timeline filtering lives in a <b>"filter by" pulldown in the top title bar</b> (default "All projects"), and <b>Projects-pane rows drill down</b> into the workspace instead of filtering — the pulldown supersedes the earlier pane-title "All projects" badge. Workspace header keeps only <code>← projects</code> + current project chip — <b>the breadcrumb exists on the workspace view alone</b> (user note, 2nd round). Folds into CR-CRU-007. <b>Design iteration CLOSED — APPROVED ✅ (final round, 2026-07-15):</b> the whole set (nested ⌁ agents, Agents tab dropped, header slogan, filter-by pulldown, pane-row drill-down, workspace-only breadcrumb) is locked; PRD synced; folds into CR-CRU-007.</td></tr>
+          <tr><td><b>Mission Control layout — final form</b></td><td><b>User-revised 2026-07-15 (round 6):</b> HOME (level 1) = top bar with <b>project chips back</b> (canonical format <b>name + type badge</b>, liveness dot; <b>click = drill down</b> to workspace, never filter) + filter-by pulldown + slogan + Health Pill, over a <b>collective all-projects timeline</b> (each project up to its retention limit) — <b>no Projects pane on home</b>. WORKSPACE (level 2, ← projects) = tabs + main content + right-side <b>Project pane</b> (project card with meters + nested ⌁ agents, Vitals beneath — the F7 look); the pane exists ONLY inside the workspace. DRILL-IN (level 3, ← timeline) = the run slide-over. The <b>← back chip is consistent at every level</b>; the navigation FLOW diagram is user-approved (layout annotations inside nodes updated, flow unchanged). Supersedes the round-3 pane-navigation row above. <b>Round-7 refinement (user-noted):</b> project badges move OFF the title bar into a <b>second-row projects pane</b> — flow (wrapping) layout that scales with project count, ordered <b>most-recently-active first, inactive last</b>, badge state binary <b>active/inactive</b>; the <b>filter pulldown moves into the Run-timeline pane header</b> (scope: timeline only). Title bar = logo + slogan + Health Pill.</td></tr>
+          <tr><td><b>Drill-in mode — tier default + manual override</b></td><td><b>User-revised 2026-07-15 (round 10, supersedes round 8's global default):</b> the DEFAULT mode is <b>contextual by tier</b> — focused phase runs (RED/GREEN/VERIFY/FIX: unit/module/integration) open in <b>Detail</b>; broad sweeps (<b>regression, e2e</b> — typically orchestrator-fired) open in <b>Density</b>. The header <b>Detail ↔ Density switch remains the manual override</b> (round-8 ask), remembered per tier group; <b>never decided by test count</b>. Density = failures-float + heat-strip + failure digest (ideas 1–3); virtualization + progressive payload (ideas 4–5) always-on; density toggle (idea 7) independent. <b>Compile drill-ins carry no mode switch</b> — diagnostics-by-file is their single form. From round 8: <b>compile reporting is agent-agnostic</b> (RED default via TDD); <b>F8 confirmed as the APPROVED workspace view</b>.</td></tr>
+          <tr><td><b>Terminology — Cycle / CR / Wave</b></td><td><b>User-locked 2026-07-15 (round 10):</b> a RED→GREEN pair is a <b>Cycle</b> — one step in a CR's execution; <b>CR groups cycles; Wave groups CRs</b>. The transition marker labels the Cycle with the orchestrator's <b>todo description</b> when sent (additive <code>context.cycle</code> string), else the agent stem. Crucible shows the <b>implementation workflow</b>, not just test runs. Phasing CONFIRMED and upgraded (rounds 11–15): CR-CRU-007 renders labeled markers + context badges; <b>CR-CRU-011 adds the cycle-plan API + workflow lens</b> (declared plan first — cycle span closes on the orchestrator's GREEN confirm, CR closes on merge); CR-CRU-008 encodes the plan verbs in the fleet clients.</td></tr>
+          <tr><td><b>Project activity + manager</b></td><td><b>User-noted 2026-07-15 (round 13):</b> a project is <b>active while it has registered, live agents</b> (agent inactive rules apply); with none left it turns <b>inactive after a system-wide configurable timeout</b> (<code>CRUCIBLE_PROJECT_INACTIVE_MS</code>, default 1 h) from its last activity — no flapping the instant agents tombstone. v2 projects listing gains additive <code>active</code> + <code>lastActivity</code> (server-computed; rule lands in CR-007 §S5). And the missing surface: a <b>Projects manager</b> (F12) — ⚙ manage chip on the home projects row → slide-over <code>/manage</code>: add project + edit name/type/sutRoot/liveness overrides/retention (key immutable), backed by additive <code>PATCH /api/v2/projects/&lt;key&gt;</code> → <b>CR-CRU-012 filed</b> (Wave 4, before 009; 009 depends on it). <b>Round-14 addition (in 0.1.0):</b> projects are <b>archivable</b> — hidden from the projects list, records marked archived and excluded from EVERY internal query (events/agents/rollups/SSE) while retained; agent calls → 404 with archived hint (no auto-resurrect); explicit unarchive restores intact (CR-012 §S1b).</td></tr>
+          <tr><td><b>Roles vs the tool</b></td><td><b>User-corrected 2026-07-15 (round 25):</b> <b>MAINLINE ORCHESTRATOR</b> and <b>ORCHESTRATOR</b> are WORKFLOW ROLES — <b>Crucible is a front-end tool and tracking system</b>, never a workflow actor, and never lends its name to workflow concepts. Consequence: workflow-state env vars renamed — <code>WORKFLOW_ROLE</code> (mainline | track-n), <code>WORKFLOW_WAVE</code>, <code>WORKFLOW_CYCLE</code>, <s><code>WORKFLOW_CYCLE_ID</code></s> <b style="color:var(--ember)">(⚠ deleted by CR-036; the cycle now comes from the agent's registration binding — CR-056)</b>; <b style="color:var(--ember)">✅ TERMINOLOGY RESOLVED (user-raised 2026-08-02, shipped by CR-059 on 2026-08-03): this row's own word is <b>ROLE</b> — RED/GREEN/VERIFY/FIX are ROLES, "phase" is only the DN's word for their SCOPE ("one phase of one cycle"). CR-044 wrongly named the API field <code>--phase</code>/<code>AGENT_PHASES</code>; <b>CR-059 RENAMED it to <code>role</code></b> across all SIX register surfaces (5 Python clients + <code>cli/crucible-axi.ts</code>), the wire field, the DB columns, and the UI — a <b>CLEAN BREAK, no alias</b>: a legacy <code>{phase}</code> body is now refused identically to a missing role. The DB rename used <code>ALTER TABLE … RENAME COLUMN</code> so CR-057's backfilled classifications survived intact. Nine surviving uses of the word "phase" were audited and are all genuine cycle-SCOPE prose. <code>wave</code> is unrelated — it groups CRs.</b>; the <code>CRUCIBLE_*</code> prefix stays reserved for Crucible's OWN config (<code>CRUCIBLE_PROJECT_KEY</code>, <code>CRUCIBLE_HOST</code>, <code>CRUCIBLE_PROJECT_INACTIVE_MS</code>). Swept across CR-008/011/013 specs, PRD, and this board. <b>Round 27 — the full role HIERARCHY:</b> roles nest by scope: MAINLINE ORCHESTRATOR (project workflow) → ORCHESTRATOR (track/lane) → <b>RED / GREEN / VERIFY / FIX (agentic roles, cycle-phase scope)</b>. Authority follows scope: plans/waves/gates are mainline's; cycle confirms are the track orchestrator's; phase agents deliver and report. <b>Roadmap navigation (same round):</b> the F14 roadmap ties into the nav as a workspace slide-over — the Project pane gains a <code>roadmap</code> chip (0.2.0) → <code>/p/&lt;key&gt;/roadmap</code>, ← workspace back chip, Esc/scrim, deep-linkable; roadmap rows link into the Workflow tab (consistent with the level model). <b>SUPERSEDED 2026-07-16 (user-locked, F14 design round):</b> the roadmap is ELEVATED to a <b>first-class workspace TAB</b> — order Roadmap · Workflow · Runs · Coverage · Compile · BDD; <code>/p/&lt;key&gt;/roadmap</code> deep-links to the tab; the pane 🗺 chip is RETAINED as a shortcut; the tab's empty state carries the queue-registration imperative (the roadmap is REQUIRED by Model-B tracking). CR-CRU-014 spec re-baselined; no slide-over, no scrim. <b>Round 29 — Model B in one sentence:</b> a flow of ACTIONS triggered by ACTORS with specific ROLES; multi-track (parallel) vs single-track (sequential) differ only in which roles are present and how actions are scheduled — one uniform model, hence Crucible's single data model for both shapes (actors = agents with roles; actions = registrations, runs, plan verbs, confirms, closes, milestones, gates). <b>Round 30 — the definition:</b> <b>Crucible is a tracking system that works with this Model-B code-development workflow</b> — now the PRD §1 opening line. <b>Round 31 — the language documented:</b> the whole ontology (actors, role hierarchy, Cycle/CR/Track/Wave, plans, gates, milestones, authority table, surface mapping, CR mapping) is consolidated in <code>docs/research/DN-model-b-language.md</code> — LOCKED, linked from the PRD's design inputs, so the context survives any session.</td></tr>
+          <tr><td><b>Health Pill fidelity</b></td><td><b>User-noted 2026-07-15 (post-approval addendum):</b> <b>"Health Pill" is the canonical term</b> (user-agreed — used everywhere in docs/specs/code); it is the SAME server-liveness badge on every surface — home AND workspace top bars: green dot + <code>server healthy · live / up Xm</code>, red dot + <code>server unreachable · retrying…</code> (wording fixed from "backend"). The current implementation deviated (pill shows version + event count; workspace showed an agent-count chip instead) — realignment <b>folds into CR-CRU-007 §S5</b> (scheduling delegated to me: no new CR, these are shell-scoped badge fixes and C1 is the shell-revision cycle). F8/F10/F11 mocks corrected.</td></tr>
+          <tr><td><b>Storage</b></td><td>Embedded SQLite (<code>bun:sqlite</code>, WAL) — ships inside Bun, right for the skill-bundle target; retention: last 100 runs full-fidelity, wave-aware rollups beyond; existing MongoDB not a dependency</td></tr>
+          <tr><td><b>Run context</b></td><td>Optional <code>context {git {branch, commit}, wave, orchestrator: mainline|track-N}</code> on every ingest — Model-B regressions/check-runs traceable; ALL fields optional, lightweight projects degrade gracefully</td></tr>
+          <tr><td><b>Next</b></td><td><b>CR wave first</b> (re-decided): specs + queue → RED/GREEN/VERIFY dispatch per the orchestration flow — compat contract tests, codec layer, v2 API, UI. No pre-built skeleton; Crucible dog-foods itself as soon as ingest is green.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ══ NAVIGATION MAP ══ -->
+  <section id="nav">
+    <div class="kicker">Navigation overview</div>
+    <h2>Three surfaces, zero run-detail overlays <span class="badge ember" style="font-size:9px">CR-CRU-016</span></h2>
+    <p class="dim">The whole app is <b>two routed pages, an in-pane run detail, and one slide-over (/manage)</b> — the Roadmap (0.2.0) is a workspace <b>TAB</b>, deep-linked at <code>/p/&lt;key&gt;/roadmap</code> (user-elevated 2026-07-16). The run detail (CR-016) is never a page and never an overlay — it is a STATE of the central timeline pane, so the Project pane stays visible and live beside it. It is not a page — it slides over
+    whichever surface you're on, so context (scroll position, filters, selected project) survives closing it. Every state is
+    deep-linkable and browser back/forward just works. SSE keeps all surfaces live simultaneously.</p>
+
+    <div class="mermaid">
+flowchart LR
+  HOME["🏠 Mission Control home — level 1<br/>route: /<br/>title bar + projects row (active-first badges) · collective run timeline with its own filter"]
+  subgraph WS["📁 Project workspace — level 2 · route: /p/&lt;key&gt;"]
+    TWORK["Workflow — DEFAULT view (CR-021)<br/>active plan todo + history lens + gate pane"]
+    TRUNS["Runs — workspace timeline<br/>+ milestones + 🛡 gates<br/>⟲ Cycle-done markers = accordion handles — body click hides/shows that cycle's runs, default expanded (CR-025 · pending)"]
+    TCOV["Coverage — latest green panel<br/>lines · functions · view run"]
+    TCOMP["Compile — F5 compile panel<br/>(timeline filtered to 🛠)"]
+    TPANE["⌁ Project pane — right rail, always visible<br/>project card + agents + vitals<br/>+ 🗺 roadmap chip (0.2.0 · shortcut)"]
+    TROAD["🗺 Roadmap — same level as Workflow<br/>deep link /p/&lt;key&gt;/roadmap — Wave → CR table + graph<br/>CR-CRU-014 · ships 0.2.0 · NOT YET IMPLEMENTED"]
+    TBDD["BDD — placeholder<br/>(harness lands CR-015)"]
+  end
+  style TROAD stroke-dasharray:6 4,stroke:#b35415
+  style GATE stroke-dasharray:6 4,stroke:#4ade80
+  DRILL(["🔍 Run detail — IN-PANE state of the ACTIVE central pane (CR-016/020)<br/>…/run/&lt;eventId&gt; — tabs row hides, back chip names the origin tab<br/>Project pane stays visible · suite tree · compile diagnostics · Density = regression only"])
+  MANAGE(["🛠 Projects manager — slide-over<br/>/manage — add · edit · archive"])
+  GATE(["🛡 Gate detail — IN-PANE state (CR-013 §S3 · pending)<br/>no-mistakes output: outcome banner · 9-step ladder · findings/fixes · push<br/>SAME drill model as the run detail · single form · Project pane stays"])
+  HOME -- "click project badge — lands on Workflow (default tab · CR-021)" --> TWORK
+  WS -- "← projects" --> HOME
+  HOME -- "⚙ manage chip" --> MANAGE
+  MANAGE -- "← home · Esc · scrim" --> HOME
+  HOME -- "click event card — ← timeline returns" --> DRILL
+  TRUNS -- "run card / transition marker — ← runs" --> DRILL
+  TWORK -- "cycle's linked run — ← workflow" --> DRILL
+  TCOV -- "view run / meter — ← coverage" --> DRILL
+  TCOMP -- "compile card — ← compile" --> DRILL
+  TPANE -- "🗺 chip shortcut — refer F14" --> TROAD
+  TROAD -- "roadmap row / graph node — links into Workflow (F14½)" --> TWORK
+  TWORK -. "completed cycle row's cycle-to-runs affordance — boundary scroll + 10s blink; anchor-fetch if beyond-window, dim if pruned (CR-025 · CR-032 shipped)" .-> TRUNS
+  TRUNS -. "⚑ Cycle badge on ⟲ marker — Workflow cycle located, history auto-expands, 10s blink (CR-025 · pending)" .-> TWORK
+  TRUNS -. "🛡 gate card ⊙ Detail badge — ← runs (CR-013 · pending)" .-> GATE
+  TWORK -. "🛡 gate widget at the wave boundary — ← workflow (CR-013 · pending)" .-> GATE
+  GATE -. "back chip · Esc · browser back — pane restores feed + scroll (CR-013 · pending)" .-> WS
+  DRILL -- "back chip · Esc · browser back — pane restores feed + scroll + toggles" --> WS
+    </div>
+
+    <div class="panel" style="padding:0">
+      <table class="data">
+        <thead><tr><th style="width:30%">Interaction</th><th>Behavior</th></tr></thead>
+        <tbody>
+          <tr><td>Project badge (projects row, home)</td><td><b>Drills down</b> — navigates to that project's workspace <code>/p/&lt;key&gt;</code>, <b>landing on the Workflow tab (the default view — CR-CRU-021)</b>, per the approved nav flow. The projects row is a <b>second-row header pane</b>: flow (wrapping) layout that accommodates any project count, ordered <b>most-recently-active first, inactive last</b>. Badge display state is binary — <b>active / inactive</b>. Canonical badge format everywhere: <b>name + type badge</b>.</td></tr>
+          <tr><td>Filter pulldown (Run-timeline pane header, home)</td><td>Lives in the timeline pane's own header so its scope is unambiguous: filters ONLY the run timeline, <b>in place</b>; default <b>"All projects"</b> resets. The home timeline is the <b>collective feed of all registered projects</b>, each contributing up to its retention limit.</td></tr>
+          <tr><td>⚙ manage chip (projects row, home)</td><td>Opens the <b>Projects manager</b> slide-over at <code>/manage</code> (F12) — add project / edit parameters; <code>← home</code> + Esc/scrim close (CR-CRU-012).</td></tr>
+          <tr><td>← back chip (every level)</td><td>Consistent back mechanism at each level: workspace shows <code>← projects</code>, the run detail shows <code>← timeline</code>; same behavior as Esc / browser back (no scrim exists for run detail).</td></tr>
+          <tr><td>Project card / project name anywhere</td><td>Navigate to that project's workspace <code>/p/&lt;key&gt;</code> — lands on the <b>Workflow</b> tab (default — CR-CRU-021).</td></tr>
+          <tr><td>Run card (any surface)</td><td><b>Swaps the ACTIVE central pane to the run detail (pane state — CR-CRU-016, one rule approved 2026-07-16):</b> home timeline, workspace Runs, or the Compile/Coverage tab panes; the Project pane stays visible &amp; live; <b>the workspace TABS ROW hides while the detail is open</b> (user-corrected 2026-07-16: two same-level navigation contexts conflicted) and returns on close with the active tab preserved. URL gains <code>/run/&lt;eventId&gt;</code> so it's shareable. Body is codec-aware: suite tree for test runs, status line + per-file diagnostics for compile events.</td></tr>
+          <tr><td>Cycle row / linked run (Workflow tab)</td><td>HISTORY cycle rows toggle their <code>cycleId</code>-linked run entries (CR-020 §S2, narrowed by the CR-021 ruling 2026-07-16); the ACTIVE cycle's open span renders its runs ALWAYS inline (mock wins — CR-021 §S6a); any run entry opens that run's detail as a <b>Workflow pane state</b> (tabs hide, <code>← workflow</code> chip); close restores the lens with toggles + scroll intact. <b>CR-025 + CR-032 (shipped):</b> completed rows carry a DISTINCT trailing <code>cycle-to-runs</code> → Runs affordance — boundary scroll + 10s blink; the body click contract above is untouched (no hijack — user ruling 2026-07-17). <b>CR-032:</b> a boundary BEYOND the loaded window is anchor-fetched on click (still reachable — the pill stays LIVE); a GENUINELY pruned boundary shows explicit "pruned" feedback AND the pill DIMS on a persistent pruned verdict (no silent no-op).</td></tr>
+          <tr><td>Cycle marker (heuristic RED→GREEN + declared ⟲ Cycle done)</td><td>HEURISTIC marker: body click opens the drill-in on the GREEN run (paired RED one hop away) — unchanged. <b>DECLARED marker (CR-025, pending):</b> body click toggles that cycle's runs in the Run Timeline — accordion widget, default expanded, per-cycle independent, collapsed cue <code>▸ N runs</code> (user feature 2026-07-17); the single trailing <code>⚑ Cycle</code> badge → Workflow cycle scroll + 10s blink (no Detail badge — retired).</td></tr>
+          <tr><td>🛡 Gate card (Runs timeline · CR-013, pending)</td><td>The wave/release-boundary no-mistakes SEAL, rendered as a ⟲ Cycle-done-style marker (outcome-colored, never a 0/N ratio). Its trailing <code>⊙ Detail</code> badge opens the gate drill-in (outcome banner · step ladder · findings/fixes · push) as a pane state — <code>← runs</code> back. Workspace shows the full-width card; HOME shows a compact one-line entry (a wave seal is cross-project-worthy). A gate is a boundary MARKER, not a run.</td></tr>
+          <tr><td>🛡 Gate widget (Workflow tab · CR-013, pending)</td><td>CONTEXTUAL — appears ONLY at the wave/release boundary (no CR active), REUSING the active-workflow zone to stream the live no-mistakes ladder over SSE; clicking it opens the same gate drill-in — <code>← workflow</code> back. Absent during CR execution (no empty pane).</td></tr>
+          <tr><td>⚑ CR-merged marker (CR-013 §S4c, pending)</td><td>Full-width BREAK row sealing the end of a CR's implementation (same structural weight as the RED→GREEN transition marker) — <code>⚑ &lt;CR&gt; merged · &lt;n&gt; cycles · &lt;branch&gt;@&lt;sha&gt;</code>. Emitted by the close-out (cr-close verb). Workspace full-width; HOME compact one-liner.</td></tr>
+          <tr><td>◇ Milestone entry (CR-013 §S4b, pending)</td><td>Slim workflow-journal row (◇ glyph · type · label · CR badge · relative time) for gap-analysis / design-review / stage-flip / custom. WORKSPACE timeline ONLY — the home cross-project run feed omits milestones (the journal is project-scoped).</td></tr>
+          <tr><td>Agent sub-row (⌁, workspace Project pane)</td><td>Filters the visible timeline to that agent's runs (in place). Agents appear ONLY nested under their project in the workspace pane — the home shows no agents (project chips carry the liveness dot).</td></tr>
+          <tr><td>🗺 Roadmap — tab + pane chip (0.2.0 · CR-CRU-014)</td><td><b>First-class workspace tab (user-elevated 2026-07-16):</b> tab order <b>Roadmap · Workflow · Runs · Coverage · Compile · BDD</b>; <code>/p/&lt;key&gt;/roadmap</code> deep-links to the tab (mirrors <code>/run/&lt;id&gt;</code>); the Project pane's 🗺 chip is a retained shortcut to the same tab; drill-downs are pane states (<code>← roadmap</code>, one-rule). Empty state carries the Model-B imperative: "No roadmap registered — register your CR queue: <code>POST /projects/&lt;key&gt;/queue</code>".</td></tr>
+          <tr><td>Coverage meter / trend point</td><td>Opens the drill-in of the green regression run that produced that point.</td></tr>
+          <tr><td>Health pill</td><td>Status only — never navigates; backend loss greys surfaces in place (F10).</td></tr>
+          <tr><td>Esc / ← timeline / browser back</td><td>Restores the pane's feed at its exact prior scroll position (run detail); /manage keeps its slide-over + scrim model — the Roadmap is a TAB (0.2.0), normal tab behavior.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ══ THE EVENT LAYER ══ -->
+  <section id="event-layer">
+    <div class="kicker">Proposed 2026-12-28 &middot; for your approval &middot; to be built at the front of 1.2.0</div>
+    <h2>The event layer</h2>
+    <p class="dim">Two proxies carry everything that happens, and report what passes through them: the <b>dispatcher</b> for the work of agents, <b>Sandesh</b> for the messages
+    between orchestrators. The Crucible server has one entry for their events and one record of them, and every view is built from that record. Crucible only listens: it starts,
+    stops and delivers nothing. <b>Orange is Model B's to design, purple is Sandesh's, green is Crucible's, its client included.</b> The dispatcher meets Crucible only at the client's commands; it never calls the
+    server or reads its database. Which roles there are, and who controls whom, is in a config that Model B scaffolds from its set of topology templates and the dispatcher reads; the dispatcher sends it to
+    Crucible as a JSON tree when the project is set up.</p>
+    <div class="mock" style="padding:14px">
+      <svg viewBox="0 0 960 650" style="width:100%; display:block; color:var(--ink)" role="img" aria-labelledby="elt" font-family="var(--sans)">
+        <title id="elt">The event layer: orchestrators work through two proxies, the dispatcher for agents and Sandesh for messages. Both proxies report every event to one entry on the Crucible server, which keeps one ordered record; sessions, runs, cycles, rulings and messages are built from it, and every view reads those</title>
+        <defs><marker id="el-ff7a1a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#ff7a1a"/></marker><marker id="el-ff7a1as" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M8 0 L0 4 L8 8 Z" fill="#ff7a1a"/></marker><marker id="el-4ade80" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#4ade80"/></marker><marker id="el-4ade80s" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M8 0 L0 4 L8 8 Z" fill="#4ade80"/></marker><marker id="el-60a5fa" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#60a5fa"/></marker><marker id="el-60a5fas" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M8 0 L0 4 L8 8 Z" fill="#60a5fa"/></marker><marker id="el-c084fc" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#c084fc"/></marker><marker id="el-c084fcs" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M8 0 L0 4 L8 8 Z" fill="#c084fc"/></marker></defs>
+        <text x="24" y="22" font-size="10" fill="var(--ink-dim)">YOUR PROJECT</text><rect x="24" y="30" width="150" height="40" rx="8" fill="var(--bg-2)" stroke="var(--line)"/><text x="99.0" y="54.0" font-size="12" fill="var(--ink)" text-anchor="middle">Mainline</text><rect x="190" y="30" width="130" height="40" rx="8" fill="var(--bg-2)" stroke="var(--line)"/><text x="255.0" y="54.0" font-size="12" fill="var(--ink)" text-anchor="middle">Track 1</text><rect x="336" y="30" width="130" height="40" rx="8" fill="var(--bg-2)" stroke="var(--line)"/><text x="401.0" y="54.0" font-size="12" fill="var(--ink)" text-anchor="middle">Track 2</text>
+        <text x="700" y="22" font-size="10" fill="var(--ink-dim)">ANOTHER PROJECT</text><rect x="700" y="30" width="236" height="40" rx="8" fill="var(--bg-2)" stroke="var(--line)"/><text x="818.0" y="54.0" font-size="12" fill="var(--ink)" text-anchor="middle">its Mainline</text>
+        <rect x="14" y="128" width="84" height="52" rx="6" fill="var(--bg-1)" stroke="#ff7a1a" stroke-dasharray="3 3"/><text x="56" y="147" font-size="10.5" font-weight="600" fill="var(--ink)" text-anchor="middle">swarm config</text><text x="56" y="160" font-size="9" fill="var(--ink-dim)" text-anchor="middle">roles, who controls</text><text x="56" y="172" font-size="9" fill="var(--ink-dim)" text-anchor="middle">whom</text><text x="56" y="194" font-size="9" fill="var(--ink-dim)" text-anchor="middle">from Model B's</text><text x="56" y="205" font-size="9" fill="var(--ink-dim)" text-anchor="middle">template set</text><path d="M100 154 L117 154" fill="none" stroke="#ff7a1a" stroke-width="1.6" marker-end="url(#el-ff7a1a)"/><rect x="120" y="126" width="346" height="56" rx="8" fill="rgba(255,122,26,.08)" stroke="#ff7a1a"/><text x="293.0" y="151.0" font-size="12" font-weight="600" fill="var(--ink)" text-anchor="middle">Dispatcher</text><text x="293.0" y="166.0" font-size="10" fill="var(--ink-dim)" text-anchor="middle">the proxy for agents: starts them, hears them, reports them</text>
+        <rect x="560" y="126" width="376" height="56" rx="8" fill="rgba(192,132,252,.08)" stroke="#c084fc"/><text x="748.0" y="151.0" font-size="12" font-weight="600" fill="var(--ink)" text-anchor="middle">Sandesh</text><text x="748.0" y="166.0" font-size="10" fill="var(--ink-dim)" text-anchor="middle">the proxy for messages: delivers them, reports them</text>
+        <path d="M200 74 L240 122" fill="none" stroke="#ff7a1a" stroke-width="1.6" marker-end="url(#el-ff7a1a)" marker-start="url(#el-ff7a1as)"/><path d="M255 74 L280 122" fill="none" stroke="#ff7a1a" stroke-width="1.6" marker-end="url(#el-ff7a1a)" marker-start="url(#el-ff7a1as)"/><path d="M400 74 L360 122" fill="none" stroke="#ff7a1a" stroke-width="1.6" marker-end="url(#el-ff7a1a)" marker-start="url(#el-ff7a1as)"/>
+        <path d="M440 74 L620 122" fill="none" stroke="#c084fc" stroke-width="1.6" marker-end="url(#el-c084fc)" marker-start="url(#el-c084fcs)"/><path d="M818 74 L790 122" fill="none" stroke="#c084fc" stroke-width="1.6" marker-end="url(#el-c084fc)" marker-start="url(#el-c084fcs)"/>
+        <rect x="24" y="240" width="80" height="38" rx="8" fill="var(--bg-2)" stroke="var(--line)"/><text x="64" y="263" font-size="12" fill="var(--ink)" text-anchor="middle">RED</text><rect x="112" y="240" width="80" height="38" rx="8" fill="var(--bg-2)" stroke="var(--line)"/><text x="152" y="263" font-size="12" fill="var(--ink)" text-anchor="middle">GREEN</text><rect x="200" y="240" width="80" height="38" rx="8" fill="var(--bg-2)" stroke="var(--line)"/><text x="240" y="263" font-size="12" fill="var(--ink)" text-anchor="middle">VERIFY</text><rect x="288" y="240" width="80" height="38" rx="8" fill="var(--bg-2)" stroke="var(--line)"/><text x="328" y="263" font-size="12" fill="var(--ink)" text-anchor="middle">FIX</text>
+        <path d="M170 186 L66 236" fill="none" stroke="#ff7a1a" stroke-width="1.6" marker-end="url(#el-ff7a1a)" marker-start="url(#el-ff7a1as)"/><path d="M210 186 L154 236" fill="none" stroke="#ff7a1a" stroke-width="1.6" marker-end="url(#el-ff7a1a)" marker-start="url(#el-ff7a1as)"/><path d="M250 186 L240 236" fill="none" stroke="#ff7a1a" stroke-width="1.6" marker-end="url(#el-ff7a1a)" marker-start="url(#el-ff7a1as)"/><path d="M300 186 L326 236" fill="none" stroke="#ff7a1a" stroke-width="1.6" marker-end="url(#el-ff7a1a)" marker-start="url(#el-ff7a1as)"/>
+        <text x="24" y="296" font-size="10" fill="var(--ink-dim)">one topology of many: others have their own roles and groups, and agents</text><text x="24" y="308" font-size="10" fill="var(--ink-dim)">may work with each other; that passes through the dispatcher too</text>
+        <rect x="12" y="318" width="936" height="322" rx="12" fill="rgba(74,222,128,.03)" stroke="rgba(74,222,128,.4)"/><text x="28" y="338" font-size="11" font-weight="600" fill="#4ade80">CRUCIBLE SERVER</text>
+        <path d="M450 186 L450 255" fill="none" stroke="#ff7a1a" stroke-width="1.6" marker-end="url(#el-ff7a1a)"/><rect x="392" y="258" width="116" height="42" rx="8" fill="rgba(74,222,128,.08)" stroke="#4ade80"/><text x="450" y="275" font-size="11.5" font-weight="600" fill="var(--ink)" text-anchor="middle">Crucible client</text><text x="450" y="290" font-size="9.5" fill="var(--ink-dim)" text-anchor="middle">its commands</text><path d="M450 302 L450 350" fill="none" stroke="#4ade80" stroke-width="1.6" marker-end="url(#el-4ade80)"/><path d="M740 186 L740 350" fill="none" stroke="#c084fc" stroke-width="1.6" marker-end="url(#el-c084fc)"/>
+        <text x="458" y="206" font-size="10" fill="#ff7a1a">at setup: the topology, as a JSON tree</text><text x="458" y="220" font-size="10" fill="#ff7a1a">then: every event of every agent</text><text x="516" y="275" font-size="10.5" font-weight="600" fill="#4ade80">the contract</text><text x="516" y="289" font-size="10" fill="var(--ink-dim)">where the two sides meet</text><text x="748" y="222" font-size="10" fill="#c084fc">every message</text>
+        <rect x="200" y="354" width="700" height="44" rx="8" fill="var(--bg-2)" stroke="#4ade80"/><text x="550.0" y="373.0" font-size="12" font-weight="600" fill="var(--ink)" text-anchor="middle">1 &#183; One entry</text><text x="550.0" y="388.0" font-size="10" fill="var(--ink-dim)" text-anchor="middle">who sent it, its own id, when it happened, what kind, whose session &#183; sent twice, counted once</text>
+        <rect x="200" y="426" width="700" height="44" rx="8" fill="var(--bg-2)" stroke="#4ade80"/><text x="550.0" y="445.0" font-size="12" font-weight="600" fill="var(--ink)" text-anchor="middle">2 &#183; One ordered record</text><text x="550.0" y="460.0" font-size="10" fill="var(--ink-dim)" text-anchor="middle">every event, as it was reported, kept for good &#183; behind the data layer, so the database can change</text>
+        <path d="M550 400 L550 423" fill="none" stroke="#4ade80" stroke-width="1.6" marker-end="url(#el-4ade80)"/>
+        <rect x="28" y="426" width="140" height="44" rx="8" fill="var(--bg-1)" stroke="var(--ink-dim)"/><text x="98.0" y="445.0" font-size="12" font-weight="600" fill="var(--ink)" text-anchor="middle">the board itself</text><text x="98.0" y="460.0" font-size="10" fill="var(--ink-dim)" text-anchor="middle">cycle started, CR merged</text><path d="M170 448 L196 448" fill="none" stroke="#4ade80" stroke-width="1.6" marker-end="url(#el-4ade80)"/>
+        <text x="28" y="502" font-size="10" fill="var(--ink-dim)">3 &#183; built from the record</text>
+        <rect x="200" y="498" width="132" height="34" rx="8" fill="var(--bg-2)" stroke="var(--line)"/><text x="266.0" y="519.0" font-size="12" fill="var(--ink)" text-anchor="middle">sessions</text><rect x="342" y="498" width="132" height="34" rx="8" fill="var(--bg-2)" stroke="var(--line)"/><text x="408.0" y="519.0" font-size="12" fill="var(--ink)" text-anchor="middle">runs</text><rect x="484" y="498" width="132" height="34" rx="8" fill="var(--bg-2)" stroke="var(--line)"/><text x="550.0" y="519.0" font-size="12" fill="var(--ink)" text-anchor="middle">cycles, merges</text><rect x="626" y="498" width="132" height="34" rx="8" fill="var(--bg-2)" stroke="var(--line)"/><text x="692.0" y="519.0" font-size="12" fill="var(--ink)" text-anchor="middle">rulings</text><rect x="768" y="498" width="132" height="34" rx="8" fill="var(--bg-2)" stroke="var(--line)"/><text x="834.0" y="519.0" font-size="12" fill="var(--ink)" text-anchor="middle">messages</text>
+        <path d="M550 472 L550 495" fill="none" stroke="#4ade80" stroke-width="1.6" marker-end="url(#el-4ade80)"/>
+        <text x="28" y="574" font-size="10" fill="var(--ink-dim)">4 &#183; views, told of each event live</text>
+        <rect x="200" y="570" width="132" height="34" rx="8" fill="var(--bg-2)" stroke="rgba(96,165,250,.6)"/><text x="266.0" y="591.0" font-size="12" fill="var(--ink)" text-anchor="middle">Timeline</text><rect x="342" y="570" width="132" height="34" rx="8" fill="var(--bg-2)" stroke="rgba(96,165,250,.6)"/><text x="408.0" y="591.0" font-size="12" fill="var(--ink)" text-anchor="middle">agent card</text><rect x="484" y="570" width="132" height="34" rx="8" fill="var(--bg-2)" stroke="rgba(96,165,250,.6)"/><text x="550.0" y="591.0" font-size="12" fill="var(--ink)" text-anchor="middle">Workflow</text><rect x="626" y="570" width="132" height="34" rx="8" fill="var(--bg-2)" stroke="rgba(96,165,250,.6)"/><text x="692.0" y="591.0" font-size="12" fill="var(--ink)" text-anchor="middle">Indices</text><rect x="768" y="570" width="132" height="34" rx="8" fill="var(--bg-2)" stroke="rgba(96,165,250,.6)"/><text x="834.0" y="591.0" font-size="12" fill="var(--ink)" text-anchor="middle">global view</text>
+        <path d="M550 534 L550 567" fill="none" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#el-60a5fa)"/>
+        <text x="200" y="626" font-size="10" fill="var(--ink-dim)">Today's clients keep working: what they send is turned into the same events at the entry, until each project has its dispatcher.</text>
+      </svg>
+    </div>
+  </section>
+
+  <!-- ══ THE DISPATCHER ══ -->
+  <section id="dispatcher">
+    <style>.dispatch-mock{background:var(--bg-1);border:1px solid var(--line);border-radius:12px} #dispatcher .agent-ts{color:var(--ink-faint);font-family:var(--mono)}</style>
+    <div class="kicker">Approved 2026-12-28 &middot; Model B's to build &middot; moved here from storyboard F28</div>
+    <h2>The dispatcher</h2>
+    <p class="dim">It stands between an orchestrator and its agents: it starts them, hears them, and reports them. How the board shows what it reports is in the storyboards, F45.</p>
+    <h3 style="margin:22px 0 8px">Who starts whom <span style="font:10.5px var(--mono);color:var(--ink-faint)">F28, approved 2026-12-19</span></h3>
+    <svg viewBox="0 0 640 190" style="width:100%; color:var(--ink)" role="img" aria-labelledby="f28t">
+          <title id="f28t">The orchestrator asks the dispatcher to start an agent; the dispatcher starts it on a harness and reports for it</title>
+          <g id="f28-orch"><title>Orchestrator (reports its own events)</title><rect x="20" y="70" width="140" height="44" rx="8" fill="var(--bg-2)" stroke="var(--heat)"/><text x="90" y="88" text-anchor="middle" font-size="12" fill="currentColor">orchestrator</text><text x="90" y="104" text-anchor="middle" font-size="9.5" fill="var(--ink-dim)">reports its own events</text></g>
+          <g id="f28-disp"><title>Dispatcher (reports for its agents)</title><rect x="250" y="70" width="140" height="44" rx="8" fill="var(--bg-2)" stroke="var(--ember)"/><text x="320" y="88" text-anchor="middle" font-size="12" fill="currentColor">dispatcher</text><text x="320" y="104" text-anchor="middle" font-size="9.5" fill="var(--ink-dim)">reports for its agents</text></g>
+          <g id="f28-a1"><title>RED session on harness A</title><rect x="480" y="14" width="140" height="36" rx="8" fill="var(--bg-1)" stroke="var(--line)"/><text x="550" y="36" text-anchor="middle" font-size="11" fill="currentColor">RED &middot; harness A</text></g>
+          <g id="f28-a2"><title>GREEN session on harness A</title><rect x="480" y="74" width="140" height="36" rx="8" fill="var(--bg-1)" stroke="var(--line)"/><text x="550" y="96" text-anchor="middle" font-size="11" fill="currentColor">GREEN &middot; harness A</text></g>
+          <g id="f28-a3"><title>VERIFY session on a different LLM (harness B)</title><rect x="480" y="134" width="140" height="36" rx="8" fill="var(--bg-1)" stroke="var(--line)"/><text x="550" y="156" text-anchor="middle" font-size="11" fill="currentColor">VERIFY &middot; harness B</text></g>
+          <g id="f28-edges" stroke="currentColor" fill="none" stroke-width="1.2">
+            <path id="f28-e-dispatch" d="M160 86 H250"><title>dispatch: start this role for this cycle</title></path>
+            <path id="f28-e-report" d="M250 100 H160" stroke-dasharray="4 3"><title>report back: verdict</title></path>
+            <path d="M390 84 L480 32"/><path d="M390 92 H480"/><path d="M390 100 L480 152"/>
+          </g>
+          <text x="205" y="80" text-anchor="middle" font-size="9.5" fill="var(--ink-dim)">dispatch</text>
+          <text x="205" y="116" text-anchor="middle" font-size="9.5" fill="var(--ink-dim)">report</text>
+          <text x="320" y="140" text-anchor="middle" font-size="9.5" fill="var(--ink-dim)">&#x2192; Crucible client &#x2192; Crucible backend</text><text x="320" y="154" text-anchor="middle" font-size="9.5" fill="var(--ink-dim)">started &middot; state &middot; spend &middot; finished &middot; messages</text>
+        </svg>
+        <p class="cap"><b>What changes:</b> today each agent registers itself. Here the dispatcher, a <b>routing proxy</b> (your review),
+          routes each role to the harness, model and effort the project configures for it, starts the agent on the vendor&rsquo;s
+          own program, and relays its reports to Crucible. <b>Ruled 2026-12-19:</b> each tool reports what it does itself. <b>Model B&rsquo;s dispatcher &rarr; a Crucible
+          client &rarr; the Crucible backend</b> carries agent sessions and the orchestrators&rsquo; own events (rulings
+          asked, overrides, routing changes). <b>Sandesh</b> reports its own messages, best effort, to a small REST endpoint. The event types
+          are Model B&rsquo;s to name; Crucible stores and counts them, and attaches no meaning of its own. The dispatch and
+          the report become the interactions the timeline draws (F32). A checking role runs on a different LLM from the
+          work it checks. The board shows each session&rsquo;s model, and judges nothing.</p>
+      </div>
+    <div id="dispatcher-in-each-harness" style="margin:18px 0 6px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;scroll-margin-top:16px"><b style="font-size:14px">The dispatcher lives inside each harness: tools to use, ears to listen</b> <span style="font:10px var(--mono); color:#14161a; background:#4ade80; border-radius:999px; padding:2px 8px">APPROVED 2026-12-28 &middot; the event layer, 1.2.0</span><div style="font-size:11.5px;line-height:1.6;margin-top:6px"><b>Your ideas:</b> the dispatcher also hears what happens inside a harness; and in Pi it is an extension, not an outside script, so that agents use it as plain tools. <b>It has two sides.</b> <b>Its tools</b> are what an orchestrator says on purpose: start this role for this cycle, steer it, note a ruling. <b>Its ears</b> take the rest from the harness, and no agent spends a word on it.</div><div class="dispatch-mock" style="padding:8px 6px;margin-top:10px"><svg viewBox="0 0 788 336" style="width:100%;color:var(--ink);display:block" role="img" aria-label="Four harnesses; in each the dispatcher stands as an extension or a plugin with tools and with ears; one shared core reports through the Crucible client"><g font-family="var(--mono)"><rect x="6" y="8" width="184" height="212" rx="12" fill="rgba(165,180,203,.05)" stroke="#a5b4cb" stroke-opacity=".55"/><text x="18" y="26" font-size="11.5" fill="#a5b4cb" text-anchor="start">Pi</text><rect x="48" y="36" width="100" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="98.0" y="52.5" font-size="10" fill="var(--ink)" text-anchor="middle">orchestrator</text><path d="M98 62 V80" stroke="var(--ember)"/><path d="M94 80 L98 87 L102 80 Z" fill="var(--ember)"/><text x="104" y="76" font-size="8.5" fill="var(--ink-dim)" text-anchor="start">calls a tool</text><rect x="16" y="88" width="164" height="60" rx="8" fill="rgba(255,122,26,.07)" stroke="var(--ember)"/><text x="98" y="104" font-size="9.8" fill="var(--ember)" text-anchor="middle">dispatcher, as an extension</text><rect x="24" y="112" width="70" height="28" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="59.0" y="129.5" font-size="9.5" fill="var(--ink)" text-anchor="middle">its tools</text><rect x="102" y="112" width="70" height="28" rx="7" fill="var(--bg-2)" stroke="#4ade80"/><text x="137.0" y="129.5" font-size="9.5" fill="#4ade80" text-anchor="middle">it listens</text><rect x="20" y="182" width="48" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="44.0" y="198.5" font-size="9" fill="var(--ink)" text-anchor="middle">RED</text><path d="M59 140 L38 174" stroke="var(--ember)"/><path d="M34 174 L38 181 L42 174 Z" fill="var(--ember)"/><path d="M54 182 L137 142" stroke="#4ade80" stroke-dasharray="2 3"/><rect x="74" y="182" width="48" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="98.0" y="198.5" font-size="9" fill="var(--ink)" text-anchor="middle">GREEN</text><path d="M59 140 L92 174" stroke="var(--ember)"/><path d="M88 174 L92 181 L96 174 Z" fill="var(--ember)"/><path d="M108 182 L137 142" stroke="#4ade80" stroke-dasharray="2 3"/><rect x="128" y="182" width="48" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="152.0" y="198.5" font-size="9" fill="var(--ink)" text-anchor="middle">VERIFY</text><path d="M59 140 L146 174" stroke="var(--ember)"/><path d="M142 174 L146 181 L150 174 Z" fill="var(--ember)"/><path d="M162 182 L137 142" stroke="#4ade80" stroke-dasharray="2 3"/><path d="M98 148 V166 M98 208 V228" stroke="none"/><path d="M184 118 V232" stroke="#a5b4cb"/><path d="M180 118 H184" stroke="#a5b4cb"/><path d="M180 233 L184 240 L188 233 Z" fill="#a5b4cb"/><rect x="200" y="8" width="184" height="212" rx="12" fill="rgba(165,180,203,.05)" stroke="#a5b4cb" stroke-opacity=".55"/><text x="212" y="26" font-size="11.5" fill="#a5b4cb" text-anchor="start">Claude Code</text><rect x="242" y="36" width="100" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="292.0" y="52.5" font-size="10" fill="var(--ink)" text-anchor="middle">orchestrator</text><path d="M292 62 V80" stroke="var(--ember)"/><path d="M288 80 L292 87 L296 80 Z" fill="var(--ember)"/><text x="298" y="76" font-size="8.5" fill="var(--ink-dim)" text-anchor="start">calls a tool</text><rect x="210" y="88" width="164" height="60" rx="8" fill="rgba(255,122,26,.07)" stroke="var(--ember)"/><text x="292" y="104" font-size="9.8" fill="var(--ember)" text-anchor="middle">dispatcher, as a plugin</text><rect x="218" y="112" width="70" height="28" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="253.0" y="129.5" font-size="9.5" fill="var(--ink)" text-anchor="middle">its tools</text><rect x="296" y="112" width="70" height="28" rx="7" fill="var(--bg-2)" stroke="#4ade80"/><text x="331.0" y="129.5" font-size="9.5" fill="#4ade80" text-anchor="middle">it listens</text><rect x="214" y="182" width="48" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="238.0" y="198.5" font-size="9" fill="var(--ink)" text-anchor="middle">RED</text><path d="M253 140 L232 174" stroke="var(--ember)"/><path d="M228 174 L232 181 L236 174 Z" fill="var(--ember)"/><path d="M248 182 L331 142" stroke="#4ade80" stroke-dasharray="2 3"/><rect x="268" y="182" width="48" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="292.0" y="198.5" font-size="9" fill="var(--ink)" text-anchor="middle">GREEN</text><path d="M253 140 L286 174" stroke="var(--ember)"/><path d="M282 174 L286 181 L290 174 Z" fill="var(--ember)"/><path d="M302 182 L331 142" stroke="#4ade80" stroke-dasharray="2 3"/><rect x="322" y="182" width="48" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="346.0" y="198.5" font-size="9" fill="var(--ink)" text-anchor="middle">VERIFY</text><path d="M253 140 L340 174" stroke="var(--ember)"/><path d="M336 174 L340 181 L344 174 Z" fill="var(--ember)"/><path d="M356 182 L331 142" stroke="#4ade80" stroke-dasharray="2 3"/><path d="M292 148 V166 M292 208 V228" stroke="none"/><path d="M378 118 V232" stroke="#a5b4cb"/><path d="M374 118 H378" stroke="#a5b4cb"/><path d="M374 233 L378 240 L382 233 Z" fill="#a5b4cb"/><rect x="394" y="8" width="184" height="212" rx="12" fill="rgba(165,180,203,.05)" stroke="#a5b4cb" stroke-opacity=".55"/><text x="406" y="26" font-size="11.5" fill="#a5b4cb" text-anchor="start">Codex</text><rect x="436" y="36" width="100" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="486.0" y="52.5" font-size="10" fill="var(--ink)" text-anchor="middle">orchestrator</text><path d="M486 62 V80" stroke="var(--ember)"/><path d="M482 80 L486 87 L490 80 Z" fill="var(--ember)"/><text x="492" y="76" font-size="8.5" fill="var(--ink-dim)" text-anchor="start">calls a tool</text><rect x="404" y="88" width="164" height="60" rx="8" fill="rgba(255,122,26,.07)" stroke="var(--ember)"/><text x="486" y="104" font-size="9.8" fill="var(--ember)" text-anchor="middle">dispatcher, as a plugin</text><rect x="412" y="112" width="70" height="28" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="447.0" y="129.5" font-size="9.5" fill="var(--ink)" text-anchor="middle">its tools</text><rect x="490" y="112" width="70" height="28" rx="7" fill="var(--bg-2)" stroke="#4ade80"/><text x="525.0" y="129.5" font-size="9.5" fill="#4ade80" text-anchor="middle">it listens</text><rect x="408" y="182" width="48" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="432.0" y="198.5" font-size="9" fill="var(--ink)" text-anchor="middle">RED</text><path d="M447 140 L426 174" stroke="var(--ember)"/><path d="M422 174 L426 181 L430 174 Z" fill="var(--ember)"/><path d="M442 182 L525 142" stroke="#4ade80" stroke-dasharray="2 3"/><rect x="462" y="182" width="48" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="486.0" y="198.5" font-size="9" fill="var(--ink)" text-anchor="middle">GREEN</text><path d="M447 140 L480 174" stroke="var(--ember)"/><path d="M476 174 L480 181 L484 174 Z" fill="var(--ember)"/><path d="M496 182 L525 142" stroke="#4ade80" stroke-dasharray="2 3"/><rect x="516" y="182" width="48" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="540.0" y="198.5" font-size="9" fill="var(--ink)" text-anchor="middle">VERIFY</text><path d="M447 140 L534 174" stroke="var(--ember)"/><path d="M530 174 L534 181 L538 174 Z" fill="var(--ember)"/><path d="M550 182 L525 142" stroke="#4ade80" stroke-dasharray="2 3"/><path d="M486 148 V166 M486 208 V228" stroke="none"/><path d="M572 118 V232" stroke="#a5b4cb"/><path d="M568 118 H572" stroke="#a5b4cb"/><path d="M568 233 L572 240 L576 233 Z" fill="#a5b4cb"/><rect x="588" y="8" width="184" height="212" rx="12" fill="rgba(165,180,203,.05)" stroke="#a5b4cb" stroke-opacity=".55"/><text x="600" y="26" font-size="11.5" fill="#a5b4cb" text-anchor="start">Antigravity</text><rect x="630" y="36" width="100" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="680.0" y="52.5" font-size="10" fill="var(--ink)" text-anchor="middle">orchestrator</text><path d="M680 62 V80" stroke="var(--ember)"/><path d="M676 80 L680 87 L684 80 Z" fill="var(--ember)"/><text x="686" y="76" font-size="8.5" fill="var(--ink-dim)" text-anchor="start">calls a tool</text><rect x="598" y="88" width="164" height="60" rx="8" fill="rgba(255,122,26,.07)" stroke="var(--ember)"/><text x="680" y="104" font-size="9.8" fill="var(--ember)" text-anchor="middle">dispatcher, as a plugin</text><rect x="606" y="112" width="70" height="28" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="641.0" y="129.5" font-size="9.5" fill="var(--ink)" text-anchor="middle">its tools</text><rect x="684" y="112" width="70" height="28" rx="7" fill="var(--bg-2)" stroke="#4ade80"/><text x="719.0" y="129.5" font-size="9.5" fill="#4ade80" text-anchor="middle">it listens</text><rect x="602" y="182" width="48" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="626.0" y="198.5" font-size="9" fill="var(--ink)" text-anchor="middle">RED</text><path d="M641 140 L620 174" stroke="var(--ember)"/><path d="M616 174 L620 181 L624 174 Z" fill="var(--ember)"/><path d="M636 182 L719 142" stroke="#4ade80" stroke-dasharray="2 3"/><rect x="656" y="182" width="48" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="680.0" y="198.5" font-size="9" fill="var(--ink)" text-anchor="middle">GREEN</text><path d="M641 140 L674 174" stroke="var(--ember)"/><path d="M670 174 L674 181 L678 174 Z" fill="var(--ember)"/><path d="M690 182 L719 142" stroke="#4ade80" stroke-dasharray="2 3"/><rect x="710" y="182" width="48" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="734.0" y="198.5" font-size="9" fill="var(--ink)" text-anchor="middle">VERIFY</text><path d="M641 140 L728 174" stroke="var(--ember)"/><path d="M724 174 L728 181 L732 174 Z" fill="var(--ember)"/><path d="M744 182 L719 142" stroke="#4ade80" stroke-dasharray="2 3"/><path d="M680 148 V166 M680 208 V228" stroke="none"/><path d="M766 118 V232" stroke="#a5b4cb"/><path d="M762 118 H766" stroke="#a5b4cb"/><path d="M762 233 L766 240 L770 233 Z" fill="#a5b4cb"/><rect x="60" y="242" width="726" height="34" rx="9" fill="var(--bg-2)" stroke="#a5b4cb"/><text x="423" y="256" font-size="11" fill="#a5b4cb" text-anchor="middle">one shared core for the project</text><text x="423" y="269" font-size="9" fill="var(--ink-dim)" text-anchor="middle">the roles and who reports to whom, starts on another harness, a queue for when the board is down</text><path d="M423 276 V292" stroke="#4ade80"/><path d="M419 293 L423 300 L427 293 Z" fill="#4ade80"/><rect x="273" y="302" width="300" height="26" rx="7" fill="var(--bg-2)" stroke="var(--line)"/><text x="423.0" y="318.5" font-size="10.5" fill="var(--ink)" text-anchor="middle">the Crucible client &#x2192; the board</text></g></svg></div><div style="font-size:11.5px;line-height:1.6;margin-top:10px"><b>The same thing in Claude Code, Codex and Antigravity is a plugin.</b> All three take one, and it can hold both sides: an <b>MCP server</b>, whose tools the agents see beside their own, and <b>hooks</b>, which run at each event without the agent. Codex and Antigravity name the same portable plugin form. So the core is written once, and each harness gets a thin cover.</div><table style="border-collapse:collapse;width:100%;margin-top:12px"><tr><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font:10.5px var(--mono);color:var(--ink-dim)"></td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font:10.5px var(--mono);color:var(--ink-dim)">Pi</td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font:10.5px var(--mono);color:var(--ink-dim)">Claude Code</td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font:10.5px var(--mono);color:var(--ink-dim)">Codex</td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font:10.5px var(--mono);color:var(--ink-dim)">Antigravity</td></tr><tr><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><b>How it lives there</b></td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#4ade80">&#x25cf;</span> an <b>extension</b>: tools and listening in one, inside Pi's own process</td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#4ade80">&#x25cf;</span> a <b>plugin</b>: an MCP server for the tools, hooks to listen</td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#4ade80">&#x25cf;</span> a <b>plugin</b>: an MCP server and hooks; a person trusts each hook once</td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#4ade80">&#x25cf;</span> a <b>plugin</b>: an MCP server and hooks</td></tr><tr><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top">An agent starts, and which one</td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#4ade80">&#x25cf;</span> the subagent extension's own events</td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#4ade80">&#x25cf;</span> <code>SubagentStart</code></td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#4ade80">&#x25cf;</span> <code>SubagentStart</code></td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#fbbf24">&#x25cf;</span> no event of its own; seen by <code>PreToolUse</code> on <code>invoke_subagent</code>, which names its role</td></tr><tr><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top">It ends, fails or is stopped</td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#4ade80">&#x25cf;</span> completed, failed, stopped</td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#4ade80">&#x25cf;</span> <code>SubagentStop</code></td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#4ade80">&#x25cf;</span> <code>SubagentStop</code></td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#4ade80">&#x25cf;</span> <code>Stop</code>, with the reason, and which conversation it belongs to</td></tr><tr><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top">Spend as it grows</td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#4ade80">&#x25cf;</span> each message: tokens and cost</td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#4ade80">&#x25cf;</span> its usage feed (OpenTelemetry): tokens and an estimated cost</td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#fbbf24">&#x25cf;</span> <code>PostModelRequest</code>: tokens, no cost</td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#fbbf24">&#x25cf;</span> not in its hooks; its transcript is to be tried</td></tr><tr><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top">Waiting for a person</td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#4ade80">&#x25cf;</span> <code>ui_prompt_start</code></td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#4ade80">&#x25cf;</span> <code>PermissionRequest</code>, <code>Notification</code></td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#4ade80">&#x25cf;</span> <code>PermissionRequest</code></td><td style="padding:6px 10px 6px 0;border-bottom:1px solid var(--line);font-size:11.3px;line-height:1.45;vertical-align:top"><span style="color:#fbbf24">&#x25cf;</span> <code>PreToolUse</code> on <code>ask_question</code>; not a permission prompt</td></tr></table><div style="font-size:11px;margin-top:5px" class="agent-ts">Green: the harness gives it. Amber: only in part. Read on 2026-12-28 from the makers' own pages and Pi's documents; nothing is tried yet.</div><div style="font-size:11.5px;line-height:1.65;margin-top:10px"><b>What it saves,</b> measured on today's 29 agents: <b>$9.81 of $173, about 6%,</b> went on turns that did nothing but report to the board. It also ends the reports that were forgotten.<br><b>What no ear can hear:</b> a ruling and its words, the verdict of a review, the criteria it found met. The first is a tool call; an agent gives the others in the last lines of its answer, which it writes anyway.<br><b>What a tool costs:</b> each one is described to the model on every turn, so there are few: start, steer, stop, note a ruling. Only orchestrators get them.<br><b>What stays as agreed:</b> the dispatcher is Model B's. It reports through the Crucible client only. No prompt, answer or tool output is sent, only what happened and when.<br><b style="color:#fbbf24">For you to decide, a first step:</b> a small Pi extension in this project only, which listens to our own agents and reports them to the development board. It proves the way before Model B builds on it.</div>
+  </section>
+
+
+  <!-- ══ ARCHITECTURE (decided) ══ -->
+  <section id="arch">
+    <div class="kicker">Reference — decided architecture</div>
+    <h2>System &amp; lifecycle</h2>
+    <div class="mermaid">
+flowchart TB
+  subgraph clients["Agent fleet (upgraded to v2 + AXI)"]
+    RS["rust-crucible.py"]
+    MV["mvn-crucible.py"]
+    PY["python-crucible.py"]
+    BN["bun-crucible.py"]
+    AR["arduino-crucible.py"]
+    AXICLI["crucible-axi CLI"]
+  end
+  subgraph server["Crucible v2 — single Bun process :3849"]
+    V2["clean v2 API — /api/v2/*<br/>TOON on reads · help hints"]
+    SHIM["v1 shim — RETIRED (CR-008)<br/>legacy /api/* → 404 · health + stream stay"]
+    CORE["Domain core<br/>projects · agents · runs<br/>gates · milestones (CR-013)"]
+    CODEC["Codec registry → RunSchema<br/>junit · rustc · javac · py · tsc ·<br/>playwright · vitest · TAP"]
+    DB["bun:sqlite (WAL)<br/>retention + rollup"]
+    SSE["SSE /api/stream + keep-alive"]
+    HEALTH["GET /api/health"]
+  end
+  subgraph ui["Dashboard SPA"]
+    VAN["VanJS + VanX · DaisyUI forge theme"]
+  end
+  NM(["🛡 no-mistakes<br/>wave/release-boundary gate<br/>(external pipeline)"])
+  NM -. "axi run/status → TOON" .-> BN
+  BN -. "gate-run: axi PROXY + decode (toon.py)<br/>→ POST /api/v2/gates (CR-013)" .-> V2
+  clients --> V2
+  V2 --> CORE
+  CORE --> CODEC
+  CORE --> DB
+  CORE --> SSE
+  SSE --> VAN
+  HEALTH --> VAN
+  VAN -- "fetch /api/v2/*" --> V2
+  style SHIM stroke-dasharray:4 4,stroke:#635f57,color:#635f57
+  style NM stroke-dasharray:6 4,stroke:#4ade80
+    </div>
+    <h2 style="margin-top:26px">Containment hierarchy — who spawns whom (your round-18 tree)</h2>
+    <div class="mermaid">
+flowchart TB
+  P["📁 Project — the root container"]
+  M["🧭 Mainline orchestrator — a SPECIAL AGENT:<br/>coordinator + manager of the workflow<br/>(single-orchestrator alias: vidushi)"]
+  T1["🛤 Track-1 orchestrator<br/>(spawned by mainline)"]
+  TN["🛤 Track-N orchestrator<br/>(spawned by mainline)"]
+  CRS["CR — always executed WITHIN a track"]
+  CRT["CR — implicit solo track"]
+  CY["Cycle — red-green | verify | fix<br/>(orchestrator-confirmed close)"]
+  CYS["Cycle — same rules"]
+  RUNS["runs — test/compile events<br/>by ⌁ phase agents RED / GREEN / VERIFY / FIX"]
+  RUNS2["runs — same"]
+  P --> M
+  M -- "spawns · multi-orchestrator Model B" --> T1
+  M -- "spawns" --> TN
+  M -- "single-orchestrator: mainline is the only one" --> CRT
+  T1 --> CRS
+  CRS --> CY
+  CRT --> CYS
+  CY --> RUNS
+  CYS --> RUNS2
+    </div>
+    <p class="dim">Both shapes are first-class in the Model-B world: <b>single-orchestrator</b> (mainline/vidushi alone —
+    plans carry no <code>track</code>, the lens shows no Track level) and <b>multi-orchestrator</b> (mainline spawns track
+    orchestrators; each track operator registers its <code>track</code> with the CR). Orchestrators are AGENTS — they
+    register, heartbeat, carry runtimes, and tombstone like any other; their special role is filing and driving the plan.
+    <b>The highway model (your round-19 note):</b> tracks are <b>numbered lanes</b> — Track 1, 2, 3… (wire format
+    <code>track-&lt;n&gt;</code>) — on a highway where <b>CRs are the vehicles</b>. The <b>mainline allocates CRs to lanes from
+    their depends-on graph</b>: independent CRs ride parallel lanes; dependent CRs queue in sequence. Track orchestrators
+    have their own specific roles — <b>enforcing the workflow rules and verifying that agents deliver their work
+    accurately</b> — the lane marshals of the highway. <b>Wave boundary (round 20 — your semantics, my recommendation
+    applied):</b> the wave is where all lanes pause on completing their queues; the next wave launches after design
+    reviews. <b>No dedicated track surface</b> — tracks are transient lanes; instead the lens's wave group header shows
+    per-lane completion chips (<code>track-1 ✓ · track-2 1/2</code>) and an inferred state: <code>running</code> →
+    <code>lanes complete · awaiting review</code> (the boundary pause, visible) → superseded when the next wave opens.
+    Zero new API — wave state derives purely from plan states. <b>The role hierarchy (your round-27 note):</b> roles nest by
+    scope — <b>MAINLINE ORCHESTRATOR</b> (widest: the whole project workflow — allocates lanes, launches waves, gates
+    boundaries) → <b>ORCHESTRATOR</b> (track scope: one lane's CR queue — enforces workflow rules, verifies agent delivery)
+    → <b>RED / GREEN / VERIFY / FIX</b> (narrowest: agentic roles scoped to one phase of one cycle). Every level is an
+    AGENT to Crucible; the role determines scope and authority — who may file plans, confirm cycles, close CRs, and gate
+    waves — while the tool itself stays outside the hierarchy (round 25).</p>
+
+    <div class="mermaid">
+stateDiagram-v2
+  direction LR
+  state "online 🟢" as online
+  state "stale 🟡" as stale
+  state "tombstoned ⚰ (greyed in UI)" as tomb
+  [*] --> online : POST register (or first heartbeat)
+  online --> online : activity &lt; T1 (any API call = implicit heartbeat)
+  online --> stale : T1 silence
+  stale --> online : activity
+  stale --> tomb : T2 silence
+  tomb --> online : activity (resurrect)
+  tomb --> [*] : pruned after T3
+  online --> [*] : POST unregister (clean exit)
+  stale --> [*] : POST unregister
+  note right of tomb
+    T1/T2/T3 configurable —
+    defaults 60s / 300s / 1h,
+    per-project override
+  end note
+    </div>
+  </section>
+
+  <!-- ══ AXI/TOON (decided, reference) ══ -->
+  <section id="axi">
+    <div class="kicker">Reference — decided agent experience</div>
+    <h2>What an ingest feels like now</h2>
+    <div class="cols cols-2">
+      <div class="panel">
+        <div class="badge">v1 · legacy (shim keeps it alive)</div>
+<pre><code><span class="c"># POST /api/ingest</span>
+{<span class="k">"ok"</span>: true, <span class="k">"summary"</span>: {<span class="k">"total"</span>: 5,
+ <span class="k">"passed"</span>: 2, <span class="k">"failed"</span>: 3}}</code></pre>
+      </div>
+      <div class="panel" style="border-color:rgba(255,122,26,.4)">
+        <div class="badge ember">v2 · TOON on reads, hints everywhere</div>
+<pre><code><span class="c"># POST /api/v2/runs?fmt=toon</span>
+<span class="k">ok:</span> true
+<span class="k">changed:</span> true
+<span class="k">event:</span> evt-1783440723001-7
+<span class="k">verdict:</span> RED — 3 failing of 5
+<span class="k">help[3]:</span>
+  RED recorded. After GREEN, re-ingest — the dashboard shows the transition
+  detail: GET /api/v2/events/evt-1783440723001-7
+  timeline: GET /api/v2/events?project=…&amp;fmt=toon</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══ STILL OPEN ══ -->
+  <section id="open">
+    <div class="kicker">Resolved this round + still open</div>
+    <h2>Open items</h2>
+    <p class="cap" style="margin:0 0 10px">Kept alive as the running summary of decision resolutions (your note, 2026-09-24): each round's rulings are summarised here, newest first. The full reasoning stays in the CR, DN or PRD each entry names.</p>
+    <div class="panel" style="margin-bottom:12px">
+      <div class="m-h" style="margin:0 0 6px">Resolved 2026-09-24</div>
+      <ul style="margin:4px 0; padding-left:18px">
+        <li style="margin:6px 0"><b>Analytics are SCRUM (CR-CRU-022, SHIPPED <code>7f2a85c</code>).</b> CRs carry Fibonacci story points (<code>cr-plan --points</code>), and velocity is points merged per ISO week, averaged over the last 3 completed weeks. The burndown is story points against an ideal line, with labelled merge, scope and void steps. The forecast refuses rather than guessing when history is thin. Voiding a CR removes its points from the burndown; velocity counts delivery only, so a void never changes it. Storyboard: F16, F14&frac34;.</li>
+        <li style="margin:6px 0"><b>0.3.0 planning game.</b> Points confirmed per CR. CR-CRU-098 re-sized 5&rarr;13 at its gap analysis. On 2026-09-27 six corrections from your review were pointed and filed: CR-CRU-156 1, 159 3, 157 5, 158 8, 161 8, 160 5. The release now holds <b>142 points: 112 merged, 30 remaining</b> (read from the board). CR-CRU-141's 3 and CR-CRU-144's 5 (8) left the scope when they were voided.</li>
+        <li style="margin:6px 0"><b>The plan pointer has a publisher (CR-CRU-098, SHIPPED <code>42419fe</code>).</b> <code>next</code> is resolved on the server (<code>GET …/next</code>), which also authors its <code>help[]</code>. The client is a consumer, and its output is byte-identical.</li>
+        <li style="margin:6px 0"><b>CR-CRU-141 VOID.</b> The repo is public, so CI minutes cost nothing, and <code>develop</code> is pushed in batches now. Re-open only if the repo goes private.</li>
+        <li style="margin:6px 0"><b>CR-CRU-144 VOID.</b> Its premise was never measured: <code>bdd-section.test.ts</code> has always classified <code>integration</code>, and the classifier has seen real-time waits since 2026-09-08. A targeted run filing <code>tier: unstated</code> is the honest answer (CR-111).</li>
+        <li style="margin:6px 0"><b><code>status</code> shows the work in flight (CR-CRU-150, SHIPPED de7f5ef).</b> Rows become open plans only, and the contract goes to 3.0.0. Model B agreed (#1391) and asked that "never filed" and "none open" stay distinguishable. Rulings 2026-09-26: the filter runs on the server, a <code>filed</code> count tells the two apart, <code>status --format json</code> serves hook scripts, and a new <code>landings</code> verb feeds the release ceremony.</li>
+        <li style="margin:6px 0"><b>A last sweep before the release (CR-CRU-149, SHIPPED fc4a40c).</b> It removed the dead code the last CRs left behind and rewrote about 1,200 stale <code>path:line</code> citations to cite by symbol. A standing guard now refuses line-number citations.</li>
+        <li style="margin:6px 0"><b>A project carries its own metadata (CR-CRU-154, SHIPPED 8f7cae3).</b> Model B asked for it (#1399). A project stores non-secret key/value metadata on the board: anyone reads it, only the orchestrator writes it (<code>project-meta --set K=V --unset K</code>). An empty <code>CRUCIBLE_PROJECT_KEY</code> now fails like a missing one.</li>
+        <li style="margin:6px 0"><b>Each test run keeps its reports to itself (CR-CRU-155, SHIPPED 590a07a).</b> Filed into wave 7 after CR-CRU-149 (user ruling 2026-09-27). An agent&rsquo;s run writes its JUnit, raw report and coverage to <code>test-reports/&lt;agent&gt;/</code> in all five clients, so two agents running at once no longer overwrite each other. mvn and arduino move output that the build put elsewhere and warn; rust moves it after the run, which narrows the window without closing it.</li>
+        <li style="margin:6px 0"><b>A dead CR's row (F17, SHIPPED in CR-CRU-147, 82d4cf1).</b> The title is kept and struck through, the status cell reads VOID or SUPERSEDED &rarr; successor, and the reason is a tooltip. It folds into CR-CRU-147 &sect;S2.</li>
+        <li style="margin:6px 0"><b>BDD redesigned (F11 redrawn and approved, CR-CRU-145).</b> The BDD tab becomes an index of runs, each named by its cycle or as unbound, and the run detail is the one renderer, opening a playwright run as a specification. Steps expand progressively. Each browser gets its own verdict: the codec's cross-browser merge is fixed. <code>trace &#x2197;</code> is the stored stack only, and <code>trace.zip</code> is a named gap.</li>
+        <li style="margin:6px 0"><b>Model B hears about client changes at release-notes time only</b>, once per release, never per CR.</li>
+      </ul>
+    </div>
+    <div class="m-h" style="margin:0 0 6px">Earlier rounds</div>
+    <div class="panel">
+      <ul style="margin:4px 0; padding-left:18px">
+        <li style="margin:6px 0"><b>Run context — DECIDED ✅ with graceful degradation.</b> Ingest events accept an optional
+        <code>context</code> block: <code>git {branch, commit}</code>, <code>wave</code>, <code>orchestrator</code>
+        (<code>mainline | track-N</code>) — so in Model-B projects a track's check-run and Mainline's regression are
+        distinguishable on the same timeline and traceable to the exact commit. <b>Every field is optional</b>: lightweight
+        projects (no waves, no tracks) send nothing and the API and UI degrade gracefully — cards simply omit the badges.
+        The server never requires context it wasn't given.</li>
+        <li style="margin:6px 0"><b>Retention — DECIDED ✅.</b> Default: last <b>100 runs</b> full-fidelity per project; older
+        runs roll up into aggregates. Where <code>wave</code> context exists, rollups are <b>per wave</b> (a wave's cycle history
+        stays reconstructable); without it, daily buckets. Per-project override stays available.</li>
+        <li style="margin:6px 0"><b>TOON pinning — explained.</b> The choice: (a) <i>vendor the reference implementation</i> —
+        the official TypeScript serializer from toonformat.dev, copied into the repo like van.js. Pro: spec-exact as TOON evolves,
+        handles every edge (nested tables, quoting). Con: ~more code than we use, upstream churn to track. (b) <i>pin our subset</i> —
+        implement only what Crucible responses emit (scalars, key:value, uniform tables, help lists), document it as "Crucible TOON",
+        freeze it. Pro: ~150 lines we fully own, zero upstream risk. Con: if an agent-side TOON parser follows the full spec and we
+        drift, mismatch. <b>Recommendation: (b) pin the subset</b> — our consumers are our own upgraded scripts + CLI, so both ends
+        are ours; spec-tracking buys nothing today and the subset is documentable in ten lines. Revisit only if third-party TOON
+        tooling enters the picture. <b>SUPERSEDED 2026-08-01 (CR-CRU-046):</b> the trigger fired — the server adopted
+        <code>@toon-format/toon</code> and <code>toon.py</code> was rewritten as our spec-conformant port, validated against the
+        official library by the §S4 round-trip oracle (PyPI's python implementation is a stub; revisit pin recorded in the DN).</li>
+        <li style="margin:6px 0"><b>Density verdicts — DECIDED ✅ (2026-07-14):</b> ideas 1–5 + 7 ship in 0.1.0; the filter bar is post-0.1.0.</li>
+        <li style="margin:6px 0"><b>Design iteration — APPROVED ✅ (final round, 2026-07-15):</b> nested ⌁ agents everywhere,
+        Agents tab dropped, simplified header + slogan, filter-by pulldown, pane-row drill-down, workspace-only breadcrumb.
+        PRD synced; the set folds into CR-CRU-007 (gap-analysis next).</li>
+        <li style="margin:6px 0"><b>Installer — SHIPPED 2026-07-23 (CR-CRU-009 merged 9eb0bec).</b>
+        Crucible ships a <b>distro-agnostic, STAGED installer</b> — a Python (<b>PyPI</b>) primary orchestrator
+        (<code>crucible-axi</code>) installed via <b>uv</b> (<code>curl … | sh</code> → <code>uv tool install crucible-axi</code>;
+        uv is a single distro-agnostic static binary that brings its own Python). <code>crucible-axi install</code> DELEGATES to
+        stack-appropriate sub-installers, each emitting a TOON-AXI envelope: <b>[server]</b> <code>npx -y &lt;crucible-server&gt;</code>
+        (bun/node; Bun via its curl-installer if absent) · <b>[manifest]</b>
+        <code>crucible-clients.json</code> discovery manifest. <b>The <code>[skills]</code> stage is REMOVED (CR-CRU-042)</b> —
+        <code>STAGE_ORDER</code> is <code>server, manifest</code>. Modeled on the AXI tools' on-demand philosophy (gh-axi /
+        axi-sdk-js: npx, no OS packaging). Ownership: Crucible owns the client scripts (tested source
+        of truth in <code>clients/</code>) + server + this installer. <b>Model-B's installer is the OVERARCHING orchestrator</b>:
+        its installer/scaffold DEPENDS ON + INVOKES Crucible's installer when Crucible isn't in the ecosystem (detection via
+        <code>crucible-axi --version</code> / the manifest) — it does NOT re-implement the install. <b>Division WIDENED
+        2026-07-28 (Sandesh 1336/1337, user-ratified — supersedes msg 1334):</b> <b>Model B owns the skills component in FULL</b>
+        — content, bundling AND deploy. Crucible is <b>not tasked with skills at all</b> and provides no skills package; it keeps
+        only the versioned <code>status</code> read contract (CR-CRU-035, SHIPPED). Model B copies <code>clients/skills/</code>
+        into the model-b repo as the new canonical source and ships it from their own bundler (<code>modelb-axi</code>); they also
+        supersede the STALE deployed <code>~/.claude/skills/crucible</code> (12 refs to the <code>WORKFLOW_CYCLE_ID</code> that
+        CR-036 removed) and the stale <code>~/.claude/scripts</code> mirror. Whole client fleet is
+        <b>AXI-manifesto compliant</b> (<a href="https://axi.md">axi.md</a>, CR-CRU-030). <b>NO <code>~/.claude/scripts</code>
+        mirror-sync</b> — install is the installer's job. <b>Packaging RESOLVED</b> (was open): <b>two registries</b> —
+        <b>PyPI/uv</b> (Python client + primary CLI <code>crucible-axi</code>) + <b>npx/npm</b>
+        (<code>@anthill-tec/crucible-server</code>), unified by the uv outer layer.
+        <b style="color:var(--ember)">⚠ STRATEGY CHANGED 2026-08-02 (user decision) — the SERVER AND CLIENT PACKAGES
+        ARE INSTALLED TOGETHER.</b> <i>(Wording corrected by the user 2026-08-02: "bundled" does NOT mean one merged
+        artifact — the two packages stay in their own registries and keep their own natures.)</i> The <b>server remains a
+        bun/npm package</b> (<code>@anthill-tec/crucible-server</code>); the <b>client remains a Python/PyPI package</b>
+        (<code>crucible-axi</code>, carrying the <code>*-crucible.py</code> fleet). What changes is the INSTALL: both are
+        <b>uv-installed together as ONE operation</b>, version-locked. Rationale: the client↔server contract is <b>one</b>
+        contract — the two sides are "closely matched", so installing them separately is what invites version skew.
+        CR-CRU-041's composite-lockstep machinery — one <code>vX.Y.Z</code> tag, <code>crucible-axi</code> pinning
+        <code>@anthill-tec/crucible-server@&lt;version&gt;</code> — is therefore promoted from a packaging detail to the
+        <b>primary delivery model</b>: two registries, one install, one version. <b>Model-B no longer bundles our client scripts</b>; they own the
+        <b>SKILLS ONLY</b> (the skills that reference Crucible's capabilities). Consequence for coordination:
+        Crucible intimates Model-B <b>ONCE PER RELEASE</b>, after that release's CRs are complete, enumerating the
+        CAPABILITY changes their skills document (verbs, flags, envelope shape) — <b>never per client change, and no
+        CR merge is ever gated on Model-B reachability</b>. The Vercel-Skills arm is <b>dropped</b> (now
+        Model B's). Networked-by-design (fetches uv/npx/bun); the old fully-offline vendored bundle is superseded.</li>
+      <li><b>Release + composite versioning — LOCKED 2026-07-28 (Sandesh parity).</b> One repo, two artifacts, <b>one version</b>,
+        released in lockstep from a single <b>
+        <code>vX.Y.Z</code></b> tag (matching Sandesh: <code>gitflow.prefix.versiontag=v</code>, tags <code>v0.3.0…v0.3.5</code>);
+        hatch-vcs strips the <code>v</code> so PyPI publishes exactly <code>X.Y.Z</code>. Version authority differs per artifact:
+        the <b>Python</b> version is <b>DERIVED</b> (hatch-vcs from the tag — <code>pyproject.toml</code> declares
+        <code>dynamic=["version"]</code> and is <i>never</i> hand-edited, which overrides CR-009 §S6's "set pyproject version"
+        instruction); the <b>npm</b> version is a <b>MANUAL MANIFEST</b> (<code>package.json</code>), bumped by
+        <code>release.sh set-version</code>, guarded pre-tag by <code>finish</code>, and cross-checked again in CI. The manifest
+        guard sits <b>LEFT of the tag</b> — Sandesh's 0.3.1→0.3.2 version-sync hotfix exists to make that necessary lesson
+        unnecessary. Because Crucible's Python side <i>actively provisions</i> its server (unlike Sandesh's Pi extension, which
+        merely shells to a CLI on PATH), lockstep must also hold at <b>runtime</b>: the <code>[server]</code> stage fetches
+        <code><nobr>&lt;pkg&gt;@&lt;crucible_axi.__version__&gt;</nobr></code>, never bare and never <code>latest</code>, with
+        <code>CRUCIBLE_SERVER_VERSION</code> as the single documented escape hatch.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11.15.0/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: false, theme: "dark", securityLevel: "strict",
+    themeVariables: { primaryColor: "#1c2027", primaryBorderColor: "#2a2f38", primaryTextColor: "#e6e2da",
+      lineColor: "#635f57", clusterBkg: "#15181d", clusterBorder: "#2a2f38", fontFamily: "ui-monospace, monospace", fontSize: "13px" } });
+  mermaid.run({ nodes: [...document.querySelectorAll(".mermaid")] });
+</script>
+</body>
+</html>
