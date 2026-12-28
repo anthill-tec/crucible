@@ -196,7 +196,8 @@ finished per period against past releases, before anything changes (§8).
 - **It draws every event of an agent's work that the board holds,** not only test runs: sessions, state changes, every kind of run, cycles, merges,
   orchestrator events and messages. A message names no CR, so those of the stretch on show are drawn.
 - **Replay** is a CR of its own, after 1.1.0.
-- **The store stays SQLite.** A release's roll-up reads in some 10 ms; what binds a timeline is drawing it.
+- **The store stays SQLite for now, and may move.** A board of many projects and agent swarms may need another database. New reads go through a small
+  data layer, awaited and in standard SQL, from CR-CRU-329 on; the storage written before it moves behind the layer in a CR of its own.
 
 ## 8 Open with Model B
 

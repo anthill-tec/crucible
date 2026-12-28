@@ -17,6 +17,9 @@ through it without end. The curves between the lanes and a moment's detail are C
 - **One read answers a stretch of time** of the project, from what the board holds: its sessions, runs, cycles, merges, orchestrator events and
   messages, each with its time, its CR where it has one, and its lane. It looks them up by time, and answers no stretch longer than 31 days. No new
   table is added.
+- **The read sits behind a small data layer** (the user, 2026-12-28), so that another database can stand in for SQLite later without a change to the
+  route or the page. The layer is an interface whose answers are awaited; it takes and gives the board's own types, with no database handle, row or SQL
+  crossing it. SQLite is its one implementation. Its queries are standard SQL: nothing only SQLite has, and a test refuses what isn't.
 - **A workspace tab, Timeline,** beside Roadmap, Workflow and Runs.
 - **Lanes.** One lane per role, and one per orchestrator. Its sessions stand end to end, and those that overlap on rows of their own. A run whose
   agent reported no session stands on its role's lane when the board knows the role, and otherwise on one lane for the unknown.
@@ -42,9 +45,11 @@ through it without end. The curves between the lanes and a moment's detail are C
 - **AC2:** the view scrolls past a CR's edges in both directions, zooms, and fits a CR, a wave or a release, with the labels pinned;
 - **AC3:** a lane's spend reads as the card and the indices read it, against its caps, and what is unknown reads unknown;
 - **AC4:** while it reaches now the view follows it live; scrolled away, it stays where the reader left it;
-- **AC5:** with a busy release's records on show, opening, scrolling and zooming hold no main-thread task over 250 ms (CR-CRU-235's bar).
+- **AC5:** with a busy release's records on show, opening, scrolling and zooming hold no main-thread task over 250 ms (CR-CRU-235's bar);
+- **AC6:** the timeline's route reaches the records only through that layer, a stand-in for it serves the route unchanged, and its SQL is standard.
 
 ## Non-goals
 
 - the curves between lanes, the scrub, and what a click opens (CR-CRU-338); replay (CR-CRU-339);
+- moving the board's other storage behind the layer, or adding another database;
 - the phone and tablet bands, which don't offer the tab; work nobody reports, tool calls included; a summary by day or week.
