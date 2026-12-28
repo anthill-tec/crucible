@@ -20,7 +20,7 @@ run holds a failed test, where the others exit 0.
 
 - **`auto-ingest --agent <id> --reports <folder>` means the same on all seven clients.** It files the JUnit reports of the folder, named `junit.xml` or `TEST-*.xml`, as one run of that
   agent. It needs no tool of the stack, no `--crate` or module, and no registration. `--cycle` is taken as today. It exits 0 when the run is filed, whatever its tests' results, and
-  non-zero when it isn't, saying why. Without `--reports` each client does what it does today, with two differences: Go, which had no such
+  non-zero when it isn't, saying why. A folder is taken whole or not at all: when one of its reports can't be read, nothing is filed and the answer names it (the user, 2026-12-28). Without `--reports` each client does what it does today, with two differences: Go, which had no such
   verb, asks for it, and Rust no longer refuses a call without `--crate` (the user, 2026-12-28) but reads its usual report, or checks the workspace when there is none.
 - **A stand-in dispatcher** in the test suite runs the client's own commands, as the contract asks, against a scratch board. It never calls the server itself, and none of the
   agents it reports has registered.
@@ -33,8 +33,8 @@ run holds a failed test, where the others exit 0.
 
 ## Acceptance criteria
 
-- **AC1:** on all seven clients, a folder of either form of report is filed as one run with the same totals, under the agent and cycle named, and an empty folder is refused with a
-  reason;
+- **AC1:** on all seven clients, a folder of either form of report is filed as one run with the same totals, under the agent and cycle named, and an empty folder, or one
+  with a report that can't be read, is refused with a reason and files nothing;
 - **AC2:** the six cases pass through the commands alone, and the board shows what the contract says for each;
 - **AC3:** every command and field of the contract's table is tried, and a change to one fails a test that names the contract;
 - **AC4:** the file of examples is made from real calls, and holds no project's own data.
