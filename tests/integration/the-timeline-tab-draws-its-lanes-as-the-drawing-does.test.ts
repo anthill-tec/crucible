@@ -537,6 +537,7 @@ function orchestratorsBoard(): TimelineBoard {
   for (const s of r.sessions) if (s.agentId === ORCH) Object.assign(s, { agentId: "vidushi-CRU", lane: MAIN_LANE });
   for (const e of r.events) if (e.reporter === ORCH) Object.assign(e, { reporter: "vidushi-CRU", lane: MAIN_LANE });
   for (const m of r.messages) if (m.lane === ORCH_LANE) m.lane = MAIN_LANE;
+  for (const g of r.gates ?? []) if (g.lane === ORCH_LANE) g.lane = MAIN_LANE;
   r.sessions.push({ ...sessionOf(TRACK_LANE, "ORCHESTRATOR", "s-track-1", T + 130 * MINUTE, T + 160 * MINUTE), agentId: "track-1", cap: undefined });
   return board;
 }

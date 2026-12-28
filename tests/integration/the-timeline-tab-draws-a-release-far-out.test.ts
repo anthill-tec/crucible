@@ -301,7 +301,7 @@ describe("the summary says what is on show far out", () => {
     // days, so the release reads 25 days by its days and by its length.
     const board = farBoard();
     const first = T - 26 * DAY - 11 * HOUR;
-    const last = T - 12 * HOUR;
+    const last = T - 36 * HOUR;
     const at = (id: string, role: string, cr: string, startedAt: number, endedAt: number): SessionRec => ({
       id,
       agentId: id.slice(2),
