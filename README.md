@@ -578,7 +578,9 @@ bun suite and both client tiers in one run.
   later. Its `check` compiles the module (`go build ./...`), `check --tests`
   compiles test files too without running a test, and `--coverage` on `test`
   and `regression` sends each module's coverprofile as Go statement coverage
-  (`go-coverprofile`, on the `lines` axis). A Go project declares a tier by
+  (`go-coverprofile`, on the `lines` axis). Its `auto-ingest --reports
+  <folder>` files a folder of JUnit reports (`junit.xml`, `TEST-*.xml`) as
+  one run, as every client's does; without `--reports` it refuses. A Go project declares a tier by
   build tag: `//go:build <tier>` in a `_test.go` file that declares a test.
   The tier verbs `unit`, `module`, `integration`, `e2e` and `bdd` run only the
   tests the tier's tag adds, never an untagged test, into one run filed under

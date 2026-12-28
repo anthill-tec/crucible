@@ -68,6 +68,17 @@ loose commits.
     CRs.
 15. **Agent activity.** A chore's task is a valid work item for a session (#1909 e).
 
+### Rulings on SCRUM (the user, 2026-12-28; F45 *SCRUM, a swim lane for design and control*)
+
+16. **SCRUM work is a chore.** Review, gap analysis, design, storyboards, specs and planning use tokens and are accounted for. Each wave has one SCRUM chore, whose tasks they are.
+17. **It is counted once.** Design is SCRUM's cost and no CR's. A gap analysis names its CR, which can then show that cost beside its own. Running a CR's cycles is control, and is that CR's.
+18. **It costs, and has no velocity.** The release's cost takes it in; points and burndown don't.
+19. **It runs beside the CRs,** on Mainline's own lane, so ruling 8 stands. **A SCRUM task may be taken up again,** which ruling 1 doesn't allow other chores.
+20. **On the Timeline SCRUM is a swim lane,** not a view: it holds the orchestrators, in design and in control, with the person they answer to and the other projects they write to, above the tracks.
+21. **The orchestrators are the gate to the person.** An agent's question goes to its orchestrator, so every question to a person starts from one.
+22. **A chore, SCRUM included, works with every part of the Timeline** just as a CR does.
+23. **A chore names no goal.** Its reason says why. Documents are among its work.
+
 ## 4 The model
 
 | CR today | Chore |

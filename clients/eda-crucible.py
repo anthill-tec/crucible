@@ -3120,32 +3120,30 @@ def _stage_stop(verb, project_dir, agent, stage, fields, error, warnings, *,
 def cmd_auto_ingest(args):
     """Ingest an already-produced reports dir: its JUnit reports are sent to
     the board for it to decode, framework eda-pytest, under no tier."""
-    verb = "auto-ingest"
+    verb = _axi().AUTO_INGEST_VERB
     project_dir = _resolve_project_dir(args.project_dir)
-    reports_dir = _axi().run_reports_dir(project_dir, args.reports)
-    junit_glob = _axi().JUNIT_REPORT_GLOB
-    if not _axi().produced_junit(reports_dir):
-        _emit_axi(verb, False,
-                  {"help": _axi().no_report_help(verb, junit_glob)},
-                  _axi_context(project_dir, agent_id=args.agent),
-                  [_axi().no_report_warning(verb, junit_glob, 1, "")],
-                  f"{verb}: ok=False — no {junit_glob} in {reports_dir}")
-        return 1
-    cycle_id = getattr(args, "cycle", None)
-    preflight_warnings = _axi().preflight_cycle_warnings(
-        _get, _project_key(project_dir), args.agent, cycle_id=cycle_id)
-    resp = _axi().ingest_reports(
-        _post, _get, stack=_STACK, project_key=_project_key(project_dir),
-        agent_id=args.agent, codec=JUNIT_CODEC,
-        report_paths=_axi().junit_report_paths(reports_dir),
-        context=_axi().cycle_context(None, cycle_id), framework=EDA_FRAMEWORK)
-    _axi().emit_run_axi(
-        verb, resp,
-        _axi_context(project_dir, agent_id=args.agent,
-                     cycle_id=_axi().echoed_cycle_id(resp)),
-        _emit_axi, warnings=preflight_warnings,
-        fields={"verdict": _filed_verdict(resp)})
-    return 0 if resp.get("ok") else 1
+    # The shared verb: a folder handed on is filed from both forms of report;
+    # the default place keeps its `TEST-*.xml`.
+    return _axi().auto_ingest(
+        _axi().run_reports_dir(project_dir, args.reports), get_fn=_get,
+        project_key=_project_key(project_dir), agent_id=args.agent,
+        cycle_id=getattr(args, "cycle", None), run_context=None,
+        file_reports=lambda paths, context: _axi().ingest_reports(
+            _post, _get, stack=_STACK, project_key=_project_key(project_dir),
+            agent_id=args.agent, codec=JUNIT_CODEC, report_paths=paths,
+            context=context, framework=EDA_FRAMEWORK),
+        emit=lambda ok, fields, warnings, line: _emit_axi(
+            verb, ok, fields, _axi_context(project_dir, agent_id=args.agent),
+            warnings, line),
+        emit_run=lambda resp, warnings: _axi().emit_run_axi(
+            verb, resp,
+            _axi_context(project_dir, agent_id=args.agent,
+                         cycle_id=_axi().echoed_cycle_id(resp)),
+            _emit_axi, warnings=warnings,
+            fields={"verdict": _filed_verdict(resp)}),
+        names=(_axi().HANDED_ON_REPORT_NAMES if args.reports
+               else (_axi().JUNIT_REPORT_GLOB,)),
+        handed_on=bool(args.reports))
 
 
 #: The next steps after `check`: on a pass, and on a failure.
@@ -3995,10 +3993,9 @@ def _add_lifecycle_verbs(sub):
     a = sub.add_parser("auto-ingest",
                        help="Ingest an already-produced reports dir's JUnit, "
                             "framework eda-pytest.")
-    a.add_argument("--agent", required=True,
-                   help="Agent id to ingest under — REQUIRED; it must already be "
-                        "registered.")
-    a.add_argument("--reports", help=_axi().REPORTS_HELP)
+    a.add_argument("--agent", required=True, help=_axi().AUTO_INGEST_AGENT_HELP)
+    _axi().add_auto_ingest_reports_arg(
+        a, "the TEST-*.xml of the run's reports dir. " + _axi().REPORTS_HELP)
     _add_filing_cycle_arg(a)
     _add_project_dir_arg(a)
     a.set_defaults(func=cmd_auto_ingest)

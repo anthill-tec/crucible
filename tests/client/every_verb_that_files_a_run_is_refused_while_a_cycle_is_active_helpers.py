@@ -140,9 +140,11 @@ def _seed(client_key, verb, project_dir):
                 f'func Test_{verb}_tier_probe(t *testing.T) {{}}\n')
     if client_key == "eda":
         extra += seed_eda_run(d, verb)
-    if verb == "auto-ingest" and client_key in ("python", "bun", "arduino", "eda"):
+    if verb == "auto-ingest" and client_key in ("python", "bun", "arduino", "eda", "go"):
         reports = d / SEEDED_REPORTS
         reports.mkdir(exist_ok=True)
+        # go's `auto-ingest` reads only a handed-on folder: it has no place
+        # of its own to read.
         name = "junit.xml" if client_key == "bun" else "TEST-Probe.xml"
         (reports / name).write_text(_JUNIT_ONE_GREEN)
         extra += ["--reports", str(reports)]

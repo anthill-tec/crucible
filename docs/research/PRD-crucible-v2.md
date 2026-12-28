@@ -26,6 +26,20 @@ ordered tasks on develop, a release branch or a hotfix branch, that never change
 is never scored: it has no points and counts in no velocity, burndown or forecast. Where a chore touches a declared
 deliverable path, the board flags it and never refuses it.
 
+**Amendment (2026-12-23 and 2026-12-28, the user, DN-crucible-agent-activity, `docs/architecture.md`):** a CR says **why** it is
+done and **what it mends**. It names one of the project's goals, which the project registers with their meaning, and the earlier
+CRs it repairs. The indices give the work by goal and the repair rate. What nobody declared reads as not declared, never as none.
+
+**Amendment (2026-12-28, the user, DN-crucible-timeline):** the board draws **who did what, when, at what cost and for whom** along
+one timeline, from a whole release down to five minutes, on a desktop, an iPad and a phone.
+
+**Amendment (2026-12-28, the user, DN-crucible-chores):** design, gap analysis, planning and review are work too. They are recorded
+as each wave's **SCRUM chore**, and their cost is part of the release's cost and of no CR's.
+
+**Amendment (2026-12-28, the user, DN-crucible-event-layer; proposed for 1.2.0):** agents need not know Crucible. A **dispatcher**,
+which is Model B's, starts them, hears them inside each harness and reports for them through Crucible's client. A project tells
+Crucible its own roles and who answers to whom; none is built in.
+
 Every RED/GREEN/VERIFY/FIX agent across every stack (Rust, Java/
 Quarkus, Python, Bun/TS, VS Code ext, Arduino) registers with Crucible, heartbeats its
 progress, and ingests every test cycle it runs — including compile failures, because in

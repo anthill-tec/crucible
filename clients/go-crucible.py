@@ -17,6 +17,9 @@ Subcommands:
                         [--run REGEX] passes Go's own -run; a regex the
                         list finds no test for is refused before any run
                         opens.
+  auto-ingest           Files a folder of JUnit reports another tool wrote
+                        (--reports: its junit.xml and every TEST-*.xml) as
+                        one run; no go runs. Without --reports it refuses.
   check                 go build ./... in the same module ([--tests]: the
                         test compile, then the same compile under
                         -tags <tier> for each declared tier; no test and no
@@ -536,6 +539,45 @@ def cmd_test(args):
         return _refuse(verb, project_dir, agent, f"{why}; nothing was run",
                        [_MODULE_DECLARATION_HELP])
     return _gated_go_run(verb, args, project_dir, agent, [module])
+
+
+def cmd_auto_ingest(args):
+    """File a folder of JUnit reports another tool wrote (`--reports`): its
+    `junit.xml` and every `TEST-*.xml`, as one run, through the shared verb.
+    No go and no module is used. Without `--reports` the verb refuses and
+    asks for the folder, exit 2 (the call itself is incomplete): this client
+    has no place of its own to read."""
+    verb = _axi().AUTO_INGEST_VERB
+    project_dir = _resolve_project_dir(args.project_dir)
+    if not args.reports:
+        _refuse(verb, project_dir, args.agent,
+                "auto-ingest needs --reports <folder>: the folder of "
+                "junit.xml or TEST-*.xml reports to file; nothing was "
+                "filed",
+                ["re-run auto-ingest --agent <agentId> --reports <folder>"])
+        return _axi().EXIT_USAGE
+    reports_dir = args.reports
+    if not os.path.isabs(reports_dir):
+        reports_dir = os.path.join(project_dir, reports_dir)
+    key = _project_key(project_dir)
+    return _axi().auto_ingest(
+        reports_dir, get_fn=_get, project_key=key, agent_id=args.agent,
+        cycle_id=getattr(args, "cycle", None), run_context=_axi().run_context(),
+        file_reports=lambda paths, context: _axi().ingest_reports(
+            _post, _get, stack=_STACK, project_key=key, agent_id=args.agent,
+            codec=JUNIT_CODEC, report_paths=paths, context=context),
+        emit=lambda ok, fields, warnings, line: _emit_axi(
+            verb, ok, fields, _axi_context(project_dir, agent_id=args.agent),
+            warnings, line),
+        emit_run=lambda resp, warnings: _axi().emit_run_axi(
+            verb, resp,
+            _axi_context(project_dir, agent_id=args.agent,
+                         cycle_id=_axi().echoed_cycle_id(resp)),
+            _emit_axi, warnings=warnings, fields={}))
+
+
+#: The codec of a folder of JUnit reports `auto-ingest` files.
+JUNIT_CODEC = "junit"
 
 
 def cmd_check(args):
@@ -1820,7 +1862,7 @@ _CLI_DESCRIPTION = (
 
 
 def _add_lifecycle_verbs(sub):
-    """`register`, `unregister` and `test`."""
+    """`register`, `unregister`, `test`, `auto-ingest` and `check`."""
     r = sub.add_parser("register",
                        help="Register / heartbeat an agent. TDD roles must bind a "
                             "cycle with --cycle.")
@@ -1887,6 +1929,16 @@ def _add_lifecycle_verbs(sub):
     _add_project_dir_arg(t)
     _axi().add_hermetic_arg(t)
     t.set_defaults(func=cmd_test)
+
+    a = sub.add_parser(
+        "auto-ingest",
+        help="File a folder of JUnit reports (--reports) as one run; runs no go.")
+    a.add_argument("--agent", required=True, help=_axi().AUTO_INGEST_AGENT_HELP)
+    _axi().add_auto_ingest_reports_arg(
+        a, "the verb is refused and asks for the folder.")
+    _axi().add_filing_cycle_arg(a)
+    _add_project_dir_arg(a)
+    a.set_defaults(func=cmd_auto_ingest)
 
     c = sub.add_parser(
         "check",

@@ -2037,7 +2037,8 @@ def _active_cycle_ids(get, project_key):
 
 
 def preflight_cycle_warnings(get, project_key, agent_id, cycle_id=None,
-                             context=None, stream=None, release=None):
+                             context=None, stream=None, release=None,
+                             runs_runner=True):
     """§S3 — the pre-flight attribution check every ingesting run makes BEFORE
     it spawns its runner. Returns the envelope `warnings[]` fragment (`[]` or
     one `{code, detail}`) and prints the same warning's stderr line, so both
@@ -2061,6 +2062,9 @@ def preflight_cycle_warnings(get, project_key, agent_id, cycle_id=None,
     the binding is read as for any run, but the verdict is the `release-run`
     note (`release_run_note`), never `no-cycle`, on either channel, and it is
     never refused.
+
+    `runs_runner` is False for a verb that files reports and runs nothing,
+    whose refusal then speaks of no runner.
     """
     try:
         if not agent_id or not project_key:
@@ -2102,7 +2106,7 @@ def preflight_cycle_warnings(get, project_key, agent_id, cycle_id=None,
     # The board answered: an unbound agent, no `--cycle`/`--release`, and an
     # active cycle on the project. Raised OUTSIDE the courtesy catch above, so
     # this one verdict is never swallowed into "proceed".
-    raise UnattributedRunRefused(agent_id, active)
+    raise UnattributedRunRefused(agent_id, active, runs_runner=runs_runner)
 
 
 def refuse_unattributed_run(get, project_key, agent_id, cycle_id=None,
@@ -2641,17 +2645,20 @@ UNATTRIBUTED_RUN_REFUSED_CODE = "unattributed-run-refused"
 class UnattributedRunRefused(Exception):
     """§S2 — raised by `preflight_cycle_warnings` when an agent bound to no
     cycle starts a run with neither `--cycle` nor `--release` while the
-    project has an active cycle. `help[]` names the active cycle's id."""
+    project has an active cycle. `help[]` names the active cycle's id.
+    `runs_runner` is False for a verb that runs nothing, whose `detail` then
+    says only that nothing was filed."""
 
-    def __init__(self, agent_id, active_cycle_ids):
+    def __init__(self, agent_id, active_cycle_ids, runs_runner=True):
         self.agent_id = agent_id
         self.active_cycle_ids = tuple(active_cycle_ids)
         named = ", ".join(str(cid) for cid in self.active_cycle_ids)
+        outcome = ("refused before the runner started, so nothing ran and "
+                   "nothing was filed" if runs_runner else "nothing was filed")
         self.detail = (f"the project has an active cycle ({named}) and this run "
                        f"would carry none: agent {agent_id} is bound to no "
                        f"cycle and neither --cycle nor --release was given; "
-                       f"refused before the runner started, so nothing ran "
-                       f"and nothing was filed")
+                       f"{outcome}")
         if len(self.active_cycle_ids) == 1:
             lever = (f"re-run with --cycle {self.active_cycle_ids[0]} — the "
                      f"project's active cycle")
