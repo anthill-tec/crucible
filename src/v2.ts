@@ -46,6 +46,8 @@ import { got } from "./report-fields.ts";
 import { resolvePrices } from "./prices.ts";
 import { isBudget, queueSpend } from "./wave-budgets.ts";
 import { parseQuotaReport } from "./plan-quota.ts";
+import { TIMELINE_MOST_MS, scopedCrs, statusReadingOf, timelineRead } from "./timeline.ts";
+import type { TimelineData, TimelineScope } from "./timeline.ts";
 import {
   compareContainers,
   compareVersionLabels,
@@ -119,6 +121,8 @@ export interface V2Deps {
   version: string;
   /** Builds the exact same payload as GET /api/health (same store instance). */
   healthPayload: () => unknown;
+  /** The timeline's data layer; the store's own SQLite one when not given. */
+  timeline?: TimelineData;
 }
 
 interface V2Body {
@@ -7402,6 +7406,14 @@ export function handleV2(
     if (req.method === "DELETE" && segments.length === 1) {
       return handleProjectDelete(store, segments[0]!, req);
     }
+    // The timeline's read of a stretch, and the extent of a scope to fit it to.
+    if (req.method === "GET" && segments[1] === "timeline") {
+      const timeline = deps.timeline ?? store.timelineData();
+      if (segments.length === 2) return handleTimeline(timeline, segments[0]!, req, url);
+      if (segments.length === 3 && segments[2] === "extent") {
+        return handleTimelineExtent(timeline, segments[0]!, req, url);
+      }
+    }
     // CR-CRU-022 §S2–§S4 — the three analytics reads, GET-only.
     if (req.method === "GET" && segments.length === 3 && segments[1] === "analytics") {
       if (segments[2] === "velocity") return handleAnalyticsVelocity(store, segments[0]!, req, url);
@@ -7762,4 +7774,94 @@ function handleAnalyticsActivity(store: Store, key: string, req: Request, url: U
     ...(by !== undefined ? { by } : {}),
   });
   return reply(req, url, { ok: true, ...read });
+}
+
+// ── The timeline ─────────────────────────────────────────────────────────────
+
+/**
+ * The timeline's key check, through its data layer alone: UUID shape (400),
+ * then existence (404), as every other project read refuses.
+ */
+async function timelineProject(
+  timeline: TimelineData,
+  key: string,
+): Promise<{ project: Project } | { fail: Response }> {
+  if (!UUID_RE.test(key)) return { fail: fail(400, "projectKey must be a UUID", { help: hints.unknownProject }) };
+  const project = await timeline.project(key);
+  if (project === null) return { fail: fail(404, `unknown project: ${key}`, { help: hints.unknownProject }) };
+  return { project };
+}
+
+/** One end of a stretch: an instant in epoch milliseconds, or the refusal naming it. */
+function stretchEnd(url: URL, name: "since" | "until"): number | { fail: Response } {
+  const raw = url.searchParams.get(name);
+  if (raw === null || raw.length === 0) {
+    return { fail: fail(400, `\`${name}\` is required — an instant in epoch milliseconds`) };
+  }
+  const value = /^-?\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isSafeInteger(value)) {
+    return { fail: fail(400, `\`${name}\` must be an instant in epoch milliseconds (got ${JSON.stringify(raw)})`) };
+  }
+  return value;
+}
+
+/**
+ * GET …/projects/<key>/timeline?since=&until=: every session, run, state
+ * change, cycle, merge, orchestrator event and message of the stretch
+ * [since, until), at most 31 days, each on its lane (`timelineRead`,
+ * src/timeline.ts). The records are reached through the data layer alone.
+ */
+async function handleTimeline(timeline: TimelineData, key: string, req: Request, url: URL): Promise<Response> {
+  const held = await timelineProject(timeline, key);
+  if ("fail" in held) return held.fail;
+  const since = stretchEnd(url, "since");
+  if (typeof since !== "number") return since.fail;
+  const until = stretchEnd(url, "until");
+  if (typeof until !== "number") return until.fail;
+  if (until < since) return fail(400, "`until` is before `since` — a stretch runs from `since` to `until`");
+  if (until - since > TIMELINE_MOST_MS) return fail(400, "a stretch is at most 31 days");
+  const now = Date.now();
+  const window = { since, until };
+  const records = await timeline.records(key, window, statusReadingOf(held.project, now));
+  const reach = await timeline.reach(key);
+  const read = timelineRead({ project: held.project, window, records, reach, prices: resolvePrices() });
+  return reply(req, url, { ok: true, ...read });
+}
+
+/**
+ * GET …/projects/<key>/timeline/extent?cr= | ?release=&wave= | ?release=:
+ * the first and the last instant of the scope's CRs' records, an open span
+ * reaching now; `extent` null when they have none.
+ */
+async function handleTimelineExtent(timeline: TimelineData, key: string, req: Request, url: URL): Promise<Response> {
+  const held = await timelineProject(timeline, key);
+  if ("fail" in held) return held.fail;
+  const param = (name: string): string | undefined => {
+    const value = url.searchParams.get(name);
+    return value === null || value.length === 0 ? undefined : value;
+  };
+  const cr = param("cr");
+  const release = param("release");
+  const wave = param("wave");
+  if (wave !== undefined && release === undefined) {
+    return fail(400, "`wave` needs `release` — a wave's name says no release's, e.g. ?release=1.1.0&wave=13");
+  }
+  if (cr !== undefined && release !== undefined) {
+    return fail(400, "one scope at a time — `cr`, or `release` with or without `wave`, never both");
+  }
+  if (cr === undefined && release === undefined) {
+    return fail(400, "a scope is required — `cr`, or `release` with or without `wave`");
+  }
+  const scope: TimelineScope =
+    cr !== undefined ? { cr } : wave !== undefined ? { release: release!, wave } : { release: release! };
+  const crs = scopedCrs(await timeline.queue(key), scope);
+  if ("missing" in crs) return fail(404, crs.missing);
+  const now = Date.now();
+  const read = await timeline.extent(key, crs.crs, now);
+  if (read === null || read.atWork === undefined) return reply(req, url, { ok: true, scope, extent: read });
+  // Sessions the board may yet take for lost reach now: said apart, with the
+  // project's own time for lost, so a page holding the extent ends them in time.
+  const { atWork, ...extent } = read;
+  const lostAfterMs = statusReadingOf(held.project, now).tombstoneAfterMs;
+  return reply(req, url, { ok: true, scope, extent, atWork: { lostAfterMs, ...atWork } });
 }

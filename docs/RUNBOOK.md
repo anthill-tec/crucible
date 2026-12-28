@@ -1494,6 +1494,79 @@ by time alone: from `since` (included) to `until` (left out), both in epoch
 milliseconds. It pages as the events read does, with `limit`, `next` and
 `before`.
 
+## Reading the timeline
+
+The Timeline tab reads the project's work through two routes.
+
+**A stretch of time.**
+
+```bash
+curl -s "http://<host>:<port>/api/v2/projects/<key>/timeline?since=<ms>&until=<ms>"
+```
+
+This answers every session, run (test runs and compiles), state change,
+cycle, merge, orchestrator event and message the board holds of the stretch.
+The stretch runs from `since` (included) to `until` (left out), both in epoch
+milliseconds. A point record is in it when its time is. A session or a cycle is
+in it when any part of it is: it began before `until` and had not ended by
+`since`. One still open reaches now. Each list is oldest first, and each mark
+names its lane:
+
+- `role:<ROLE>` for a role's sessions and runs;
+- `orchestrator:<agentId>` for an orchestrator's sessions, its events, and the
+  messages of the project, which stand on the lane of its
+  `WORKFLOW_ORCHESTRATOR`;
+- `unknown` for a run whose agent had no session at the time and filed no role.
+
+A run stands on the lane of the session its agent had open at the time.
+Without one, it stands on the lane of the role it was filed with. Each lane
+gives the spend of its sessions shown, read as the queue reads a CR's: one sum
+per kind of cost, against the sum of their caps. A session of unknown cost is
+counted as unpriced, never priced at 0.
+
+Whose clock each kind reads:
+
+| Kind | Its time |
+|---|---|
+| session | its start and its end |
+| run | when it was filed; an aborted run, when it was aborted |
+| state change, spend report | when it was reported |
+| cycle | its activation and its end |
+| merge | its plan's close |
+| orchestrator event | its `at` |
+| message | its `sentAt` |
+
+A session's `spend` gives its spend reports in the stretch, led by its last
+report before the stretch, each costed by the one rule.
+
+A stretch longer than 31 days is refused 400; one of 31 days exactly is
+answered. An end that is missing, an end that is not a whole number of
+milliseconds, and `until` before `since` are each refused 400.
+
+**Where the records reach.** The answer's `reach` gives `first`, the time of
+the first record the board holds of the project. `first` is absent when the
+board holds none. Retention removes old runs (the project's `retention`) and
+old state and spend reports (`telemetry_retention`). Once it has removed any of
+a kind, `wholeSince` gives, for that kind (`runs`, `telemetry`), the time of the
+oldest one still held. A kind that never lost any has no `wholeSince`.
+
+**Fitting the view to a scope.**
+
+```bash
+curl -s "http://<host>:<port>/api/v2/projects/<key>/timeline/extent?cr=<CR>"
+curl -s "http://<host>:<port>/api/v2/projects/<key>/timeline/extent?release=<label>&wave=<wave>"
+curl -s "http://<host>:<port>/api/v2/projects/<key>/timeline/extent?release=<label>"
+```
+
+This answers `extent`, the first and the last instant of the scope's CRs'
+records: their cycles, sessions, runs, orchestrator events and merges. A span
+still open reaches now. `extent` is `null` when they have none. A voided or
+superseded CR counts too, because its work happened. A CR the queue does not
+hold, or a release or wave no CR was planned into, is answered 404. `wave`
+without `release` is refused 400.
+
+Both routes reach the records only through the timeline's data layer.
+
 ## What a CR declares, and what its close records
 
 Beside its release, wave, title and points, a CR declares three facts with

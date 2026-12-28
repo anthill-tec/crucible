@@ -266,6 +266,7 @@ describe("Workflow tab — DOM wiring", () => {
     expect(tabs.map((t) => t.textContent?.trim())).toEqual([
       "Roadmap",
       "Workflow",
+      "Timeline",
       "Runs",
       "Coverage",
       "Compile",

@@ -410,6 +410,9 @@ export function createBoard(opts: CreateBoardOpts): BoardHandle {
     };
   };
 
+  // The timeline reaches the records through its data layer alone.
+  const timeline = store.timelineData();
+
   const route = (req: Request, url: URL, signal: AbortSignal): Response | Promise<Response> => {
     // CR-CRU-008 §S4 — the v1 shim is RETIRED: no legacy /api/* routes
     // remain except /api/health and /api/stream below; everything else
@@ -424,7 +427,7 @@ export function createBoard(opts: CreateBoardOpts): BoardHandle {
     // CR-CRU-004 §S1 — clean v2 surface, same store instance the retired
     // shim used.
     if (url.pathname === "/api/v2" || url.pathname.startsWith("/api/v2/")) {
-      const v2 = handleV2(store, req, url, { version: pkg.version, healthPayload });
+      const v2 = handleV2(store, req, url, { version: pkg.version, healthPayload, timeline });
       if (v2 !== null) {
         return v2;
       }

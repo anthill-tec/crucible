@@ -87,6 +87,27 @@ body {
   background: var(--bg-1);
   flex-wrap: wrap;
 }
+/* The project's tabs in two labelled groups (storyboard F44, A). */
+.app-tab-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+}
+.app-tab-group {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 6px;
+}
+.app-tab-group-label {
+  align-self: center;
+  padding: 0 4px 0 2px;
+  color: var(--ink-faint);
+  font: 9.5px var(--mono);
+}
 .app-logo {
   font: 700 14px var(--mono);
   color: var(--ink);
@@ -3399,3 +3420,433 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-session-label { color: var(--ink-faint); }
 .app-session-value { color: var(--ink); }
 .app-session-actions { display: flex; flex-direction: column; gap: 1px; }
+
+/* The Timeline tab (storyboard F45): two bars above the chart (the scope's
+   chips, its summary and the zoom; then the key), the lane labels pinned in a
+   column of their own at the left, and the view beside them, whose box spans
+   exactly the stretch of time it shows. Marks are placed by percentage of
+   that box. Every state and outcome is said in words as well as colour. */
+.app-tl {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.app-tl-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font: 10.5px var(--mono);
+}
+.app-tl-bar-key { justify-content: flex-end; padding: 6px 12px; }
+.app-tl-bar > .app-indices-scope { flex: 0 1 auto; min-width: 0; }
+.app-tl-bar > .app-indices-scope > span:empty { display: none; }
+.app-tl-bar-end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.app-tl-bar-end .app-chip { min-width: 28px; justify-content: center; }
+.app-tl-bar-end .app-chip[disabled] { opacity: 0.4; cursor: default; }
+.app-tl-summary { color: var(--ink-faint); font: 11px var(--mono); }
+/* The top row never wraps: the chips, now →, −, + and fit keep it, and only
+   the summary, which takes the room between them, wraps onto more lines. */
+.app-tl-bar-top { flex-wrap: nowrap; align-items: flex-start; }
+.app-tl-bar-top > .app-indices-scope { flex: none; }
+.app-tl-bar-top > .app-tl-bar-end { flex: 1 1 0; min-width: 0; flex-wrap: nowrap; align-items: flex-start; justify-content: flex-end; }
+.app-tl-bar-top .app-tl-bar-end > * { flex: none; }
+.app-tl-bar-top .app-tl-bar-end > .app-tl-summary { flex: 0 1 auto; min-width: 0; padding-top: 3px; line-height: 15px; text-align: right; }
+.app-tl-summary .app-session-faint { color: inherit; }
+.app-tl-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--ink-faint); font: 11px var(--mono); }
+.app-tl-key-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.app-tl-key-glyph { display: inline-block; }
+.app-tl-key-run-passed,
+.app-tl-key-run-failed,
+.app-tl-key-run-cancelled { width: 3px; height: 12px; border-radius: 1px; }
+.app-tl-key-run-passed { background: var(--pass); }
+.app-tl-key-run-failed { background: var(--fail); }
+.app-tl-key-run-cancelled { background: var(--ink-dim); }
+.app-tl-key-state { width: 8px; height: 8px; background: var(--heat); transform: rotate(45deg); margin: 0 2px; }
+
+.app-tl-chart {
+  display: flex;
+  min-width: 0;
+  padding: 4px 0 6px;
+}
+.app-tl-labels {
+  flex: 0 0 216px;
+  width: 216px;
+  min-width: 0;
+}
+.app-tl-label {
+  box-sizing: border-box;
+  padding: 11px 8px 0 14px;
+  overflow: hidden;
+  font: 11.5px/15px var(--mono);
+  color: var(--ink-dim);
+  overflow-wrap: anywhere;
+}
+.app-tl-label-name { font: 13px/16px var(--mono); color: var(--ink); margin-bottom: 4px; }
+.app-tl-label-spend .app-session-faint { color: inherit; }
+.app-tl-label-over .app-tl-label-spend { color: var(--fail); }
+.app-tl-over { color: var(--fail); }
+
+.app-tl-view {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  overscroll-behavior-x: contain;
+}
+.app-tl-lane { position: relative; box-sizing: border-box; }
+/* A slice of a lane's marks, drawn in one task: no box of its own. */
+.app-tl-slice { display: contents; }
+.app-tl-line { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--line); }
+.app-tl-word {
+  position: absolute;
+  box-sizing: border-box;
+  height: 32px;
+  border: 1px solid rgba(150, 160, 230, 0.55);
+  border-radius: 6px;
+  background: rgba(120, 130, 200, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 12px var(--mono);
+  color: var(--ink-dim);
+  white-space: nowrap;
+  z-index: 1;
+}
+.app-tl-word-faint { opacity: 0.55; }
+/* After a lane's last session: a word wider than its stretch runs on past the
+   scope's end, never back over the session's spend. */
+.app-tl-word-after { justify-content: safe center; }
+.app-tl-spend { position: absolute; height: 30px; z-index: 0; pointer-events: none; }
+.app-tl-spend svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.app-tl-spend-area { stroke: var(--pass); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.app-tl-spend-stop-top { stop-color: rgba(74, 222, 128, 0.35); }
+.app-tl-spend-stop-foot { stop-color: rgba(74, 222, 128, 0.05); }
+.app-tl-spend-stop { stop-color: rgba(74, 222, 128, 0.22); }
+.app-tl-spend-over-stop { stop-color: rgba(248, 113, 113, 0.3); }
+.app-tl-spend-edge { stop-color: var(--pass); }
+.app-tl-spend-over-edge { stop-color: var(--fail); }
+.app-tl-spend-cap { stroke: var(--ink-dim); stroke-dasharray: 3 3; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.app-tl-session {
+  position: absolute;
+  box-sizing: border-box;
+  height: 30px;
+  min-width: 2px;
+  z-index: 2;
+}
+.app-tl-spend-unknown {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 6px;
+  height: 23px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px dashed var(--ink-faint);
+  border-radius: 4px;
+  background: rgba(154, 149, 139, 0.08);
+  font: 11.5px/21px var(--mono);
+  color: var(--ink-dim);
+  white-space: nowrap;
+}
+.app-tl-run {
+  position: absolute;
+  width: 3px;
+  height: 8px;
+  margin-left: -1.5px;
+  border-radius: 1px;
+  background: currentColor;
+  z-index: 3;
+}
+.app-tl-passed { color: var(--pass); }
+.app-tl-failed { color: var(--fail); }
+.app-tl-aborted { color: var(--ink-dim); }
+.app-tl-point {
+  position: absolute;
+  transform: translateX(-50%);
+  font: 11px/12px var(--mono);
+  color: var(--ink-dim);
+  z-index: 3;
+  cursor: default;
+}
+.app-tl-state { width: 9px; height: 9px; background: var(--heat); transform: translateX(-50%) rotate(45deg); }
+.app-tl-event { color: var(--ember); }
+
+.app-tl-axis { position: relative; font: 12px var(--mono); }
+.app-tl-tick {
+  position: absolute;
+  top: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  line-height: 16px;
+}
+.app-tl-tick-start { transform: none; align-items: flex-start; }
+.app-tl-tick-end { transform: translateX(-100%); align-items: flex-end; }
+.app-tl-tick-elapsed,
+.app-tl-tick-day { color: var(--ink-faint); }
+.app-tl-tick-clock { color: var(--ink-dim); }
+
+.app-tl-overlays { position: absolute; left: 0; right: 0; top: 0; pointer-events: none; z-index: 4; }
+.app-tl-cycle,
+.app-tl-merge {
+  position: absolute;
+  top: 22px;
+  bottom: 0;
+  width: 0;
+  border-left: 1px dotted var(--ink-faint);
+}
+.app-tl-merge { border-left: 1px dotted var(--pass); }
+/* A line cut where words stand across it: drawn by its parts alone, the
+   line itself kept as a point at its top, unseen, where its name hangs. */
+.app-tl-line-cut { bottom: auto; width: 1px; height: 1px; border-left: 0; }
+.app-tl-line-part { position: absolute; left: 0; width: 0; border-left: 1px dotted var(--ink-faint); }
+.app-tl-merge .app-tl-line-part { border-left-color: var(--pass); }
+.app-tl-cycle-tag,
+.app-tl-merge-tag {
+  position: absolute;
+  top: -20px;
+  font: 10.5px/16px var(--mono);
+  white-space: nowrap;
+}
+.app-tl-cycle-tag { left: 4px; color: var(--ink-faint); }
+.app-tl-merge-tag { right: -4px; color: var(--pass); }
+/* A merge near the view's left edge is named right of its line. */
+.app-tl-merge-flip .app-tl-merge-tag { right: auto; left: 4px; }
+/* A flag's glyph, drawn here so that a flag with no words draws no text. */
+.app-tl-flag-glyph::before { content: "\2691"; }
+.app-tl-edge-tag {
+  position: absolute;
+  left: 3px;
+  bottom: 2px;
+  padding: 0 3px;
+  font: 10px var(--mono);
+  color: var(--ink-faint);
+  white-space: nowrap;
+  background: var(--bg);
+}
+.app-tl-edge { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--ink-dim); }
+.app-tl-reach { border-left-style: dotted; }
+.app-tl-reach .app-tl-edge-tag { bottom: 30px; }
+.app-tl-before { position: absolute; top: 0; bottom: 0; background: rgba(14, 16, 19, 0.6); }
+.app-tl-stretch-error {
+  position: absolute;
+  top: 44px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  box-sizing: border-box;
+  border: 1px solid var(--fail);
+  border-radius: 4px;
+  background: rgba(14, 16, 19, 0.92);
+  font: 11px var(--mono);
+  color: var(--fail);
+  pointer-events: auto;
+}
+
+/* The layers' switches, at the left of the key's row. */
+.app-tl-bar-key { justify-content: space-between; }
+.app-tl-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.app-tl-switches-word { color: var(--ink-faint); font: 10.5px var(--mono); margin-right: 2px; }
+
+/* A word that doesn't fit whole in its box is left out; its title still says it. */
+.app-tl-fit { overflow: hidden; }
+.app-tl-unfit > .app-tl-word-text { visibility: hidden; }
+
+/* With spend off, a session is a flat bar. */
+.app-tl-session-flat {
+  top: auto;
+  height: 16px;
+  margin-top: 14px;
+  border: 1px solid var(--pass);
+  border-radius: 3px;
+  background: rgba(74, 222, 128, 0.18);
+}
+
+/* Far out: one role's work on one CR, its words beneath. */
+.app-tl-cr-work { position: absolute; height: 30px; z-index: 2; }
+.app-tl-cr-work-rise { position: absolute; left: 0; bottom: 0; width: 100%; display: block; overflow: visible; }
+.app-tl-cr-work-area { fill: rgba(74, 222, 128, 0.2); stroke: var(--pass); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.app-tl-cr-work-box {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 22px;
+  box-sizing: border-box;
+  border: 1px dashed var(--ink-faint);
+  border-radius: 3px;
+  background: rgba(154, 149, 139, 0.08);
+}
+/* A pause in a shape: empty, and level with the spend reached, its edge dotted. */
+.app-tl-cr-work-pause {
+  position: absolute;
+  bottom: 0;
+  box-sizing: border-box;
+  border-top: 1px dotted var(--pass);
+}
+.app-tl-cr-work-pause-unknown { border-bottom: 1px dotted var(--ink-faint); background: var(--bg); }
+.app-tl-cr-work-words {
+  position: absolute;
+  left: 0;
+  top: 34px;
+  font: 11px/14px var(--mono);
+  color: var(--ink-dim);
+  white-space: nowrap;
+}
+.app-tl-cr-work-cost { color: var(--ink); }
+.app-tl-cr-work-unpriced { color: var(--ink-dim); }
+
+/* The CRs' names above their work: a click fits the view to one. */
+.app-tl-cr-name {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 12px/16px var(--mono);
+  color: var(--ember);
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.app-tl-cr-name:hover { text-decoration: underline; }
+
+/* Close in: a run as a bar as long as it took, its result beneath. */
+.app-tl-run-bar {
+  position: absolute;
+  height: 10px;
+  min-width: 2px;
+  box-sizing: border-box;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  background: color-mix(in srgb, currentColor 28%, transparent);
+  z-index: 3;
+}
+.app-tl-run-bar-words { position: absolute; left: 0; top: 12px; font: 11px/14px var(--mono); white-space: nowrap; }
+.app-tl-run-bar-length { color: var(--ink-dim); }
+
+/* Close in: a spend report as a point with its amount. */
+.app-tl-spend-point {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: var(--pass);
+  pointer-events: auto;
+}
+.app-tl-spend-point-words {
+  position: absolute;
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  font: 11px var(--mono);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+/* An event, or a gate's outcome: a small flag with its words. */
+.app-tl-flag {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font: 11px/14px var(--mono);
+  white-space: nowrap;
+  z-index: 3;
+}
+.app-tl-flag.app-tl-event { color: var(--ember); }
+.app-tl-gate.app-tl-passed { color: var(--pass); }
+.app-tl-gate.app-tl-failed { color: var(--fail); }
+
+/* Before the board's records: shaded, and said so. */
+.app-tl-before {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font: 11px var(--mono);
+  color: var(--ink-faint);
+  background: rgba(40, 42, 46, 0.7);
+}
+.app-tl-before > .app-tl-word-text { white-space: nowrap; }
+.app-tl-view { cursor: grab; }
+
+/* The strip under the chart: the first day on record to now. */
+.app-tl-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 26px;
+  border-top: 1px solid var(--line);
+  font: 11px var(--mono);
+  color: var(--ink-dim);
+}
+.app-tl-strip-word { flex: 0 0 204px; color: var(--ink-dim); }
+.app-tl-strip-arrow { border: 0; background: none; color: var(--ink-dim); cursor: pointer; font: 11px var(--mono); }
+.app-tl-strip-track {
+  position: relative;
+  flex: 1 1 auto;
+  height: 20px;
+  border-radius: 10px;
+  background: rgba(154, 149, 139, 0.12);
+}
+.app-tl-strip-day {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: none;
+  cursor: pointer;
+}
+.app-tl-strip-day-word {
+  position: absolute;
+  top: 24px;
+  left: 0;
+  transform: translateX(-50%);
+  font: 11px var(--mono);
+  color: var(--ink-faint);
+  white-space: nowrap;
+}
+.app-tl-strip-day-quiet .app-tl-strip-day-word { visibility: hidden; }
+.app-tl-strip-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 24px;
+  box-sizing: border-box;
+  border: 1px solid var(--ink-dim);
+  border-radius: 10px;
+  background: rgba(154, 149, 139, 0.35);
+  cursor: grab;
+  touch-action: none;
+}
+.app-tl-strip-grip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  gap: 2px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.app-tl-strip-grip > span { width: 1px; height: 8px; background: var(--ink-dim); }
+.app-tl-strip-now {
+  position: absolute;
+  top: 24px;
+  transform: translateX(-100%);
+  font: 11px var(--mono);
+  color: var(--ink-faint);
+}
+.app-tl-flag-flip { flex-direction: row-reverse; transform: translateX(-100%); }
+.app-tl-before > .app-tl-word-text { white-space: normal; padding: 0 3px; }

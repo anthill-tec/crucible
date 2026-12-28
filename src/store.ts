@@ -4,6 +4,8 @@ import { Database } from "bun:sqlite";
 import { renameSync } from "node:fs";
 import { releaseMembers } from "./analytics.ts";
 import { configuredRetention, resolveLimit } from "./limits.ts";
+import { createSqliteTimeline } from "./timeline-sqlite.ts";
+import type { TimelineData } from "./timeline.ts";
 import { resolvePrices, withDerivedCost } from "./prices.ts";
 import type { CompileReport } from "./codecs/compile.ts";
 import { coveragePercent } from "./codecs/coverage.ts";
@@ -30,6 +32,7 @@ import {
   createAgentSessionsTable,
   createOpenSessionsIndex,
   createSessionCrIndex,
+  createSessionEndedIndex,
   createSessionSelectionIndexes,
   createSessionTelemetryTable,
   createSpendMovedIndex,
@@ -38,6 +41,7 @@ import {
   SESSION_PLAN_DDL,
   SESSION_QUOTA_COLUMNS,
   SESSION_CR_INDEX,
+  SESSION_ENDED_INDEX,
   SESSION_SELECTION_INDEXES,
   createTelemetryCountsTable,
   sessionActivityFacts,
@@ -3730,6 +3734,17 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
       );
     },
   },
+  {
+    description:
+      "idx_agent_sessions_project_ended: the timeline's read of a stretch of time seeks the sessions that reach into it from before it, those that ended after its start and those still open (a CREATE INDEX only, no row changes)",
+    apply(db) {
+      // A store with no session table gains it later, in its CURRENT shape.
+      if (tableExists(db, "agent_sessions")) createSessionEndedIndex(db);
+    },
+    satisfiedBy(db) {
+      return !tableExists(db, "agent_sessions") || indexExists(db, SESSION_ENDED_INDEX);
+    },
+  },
 ];
 
 /** A plan's cycles, found by the plan. */
@@ -4972,6 +4987,11 @@ export class Store {
   /** The id of the agent's open session in the project, or null. */
   openAgentSessionId(projectKey: string, agentId: string): string | null {
     return openSessionIdOf(this.db, projectKey, agentId);
+  }
+
+  /** The timeline's data layer over this store's connection (src/timeline-sqlite.ts). */
+  timelineData(): TimelineData {
+    return createSqliteTimeline(this.db, { telemetryCap: () => resolveLimit("telemetry_retention") });
   }
 
   /** Every session of the project that names a CR, as what its cost and cap are read from: one statement. */

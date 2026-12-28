@@ -5873,9 +5873,9 @@ describe("CR-CRU-093 §S5 — every view survives the width change", () => {
         })),
       ),
     );
-    // Non-vacuity, both halves: six today, and every one of them selectable —
+    // Non-vacuity, both halves: seven today, and every one of them selectable —
     // a gated tab would drop silently out of the matrix.
-    expect(tabs.length).toBe(6);
+    expect(tabs.length).toBe(7);
     expect(tabs.filter((tab) => tab.disabled).map((tab) => tab.name)).toEqual([]);
 
     const offenders: string[] = [];

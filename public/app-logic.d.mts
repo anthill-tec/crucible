@@ -52,6 +52,8 @@ export interface RouteState {
   manage?: boolean;
   /** CR-CRU-022 §S5 — /p/<key>/roadmap/analytics: the Roadmap pane's analytics state. */
   analytics?: boolean;
+  /** /p/<key>/timeline: the Timeline tab. */
+  timeline?: boolean;
 }
 
 export interface WorkspaceProjectLike {
@@ -68,7 +70,7 @@ export interface WorkspaceTab {
   // CR-CRU-076 §S1 — "Roadmap" leads the fixed order (the origin document);
   // supersedes CR-CRU-021 §S1 AC1 (Workflow-first). "Roadmap" was missing
   // from this union — inherited CR-CRU-014 drift, fixed here (CR-076 F3).
-  name: "Roadmap" | "Workflow" | "Runs" | "Coverage" | "Compile" | "BDD";
+  name: "Roadmap" | "Workflow" | "Runs" | "Timeline" | "Coverage" | "Compile" | "BDD";
   disabled: boolean;
   /** RED-phase declaration only — present when `disabled` explains why
    * (Coverage: "coverage lands with the first green regression"). */
@@ -568,6 +570,9 @@ export declare function routeParse(pathname: string): RouteState;
 
 export declare function workspaceTabs(project: WorkspaceProjectLike): WorkspaceTab[];
 
+/** The project's tabs in their two labelled groups, in band order. */
+export declare const TAB_GROUPS: ReadonlyArray<{ readonly name: string; readonly tabs: readonly string[] }>;
+
 export declare function projectStatus(project: ProjectRollupLike): ProjectStatus;
 
 export declare function projectRollupLabel(project: ProjectRollupLike): string;
@@ -841,3 +846,76 @@ export declare function coverageHeatSlices(
   projectKey: string,
   day: string,
 ): CoverageHeatSlice[];
+
+// ── The Timeline tab ──────────────────────────────────────────────────────
+
+export interface TimelineStretch {
+  since: number;
+  until: number;
+}
+
+export interface TimelineCostLike {
+  source: "board" | "harness";
+  notional?: boolean;
+  usd: number;
+}
+
+export interface TimelineSessionLike {
+  id: string;
+  startedAt: number;
+  endedAt?: number;
+  cap?: { costUsd?: number };
+  cost?: TimelineCostLike | null;
+  spend?: Array<{ at: number; cost: TimelineCostLike }>;
+}
+
+export declare const TIMELINE_MOST_MS: number;
+export declare const TIMELINE_LEAST_MS: number;
+export declare function timelineFitView(extent: { first: number; last: number }): TimelineStretch;
+export declare function timelineSessionLost(
+  session: { endedAt?: number; status?: string; lastSeen?: number },
+  orchestrators: boolean,
+  lostAfterMs: number | null,
+  now: number,
+): boolean;
+export declare function timelineExtentAt(
+  extent: { first: number; last: number; atWork?: { lastSeen: number; lostAfterMs: number; restLast?: number } },
+  now: number,
+): { first: number; last: number };
+export declare function timelineZoomView(view: TimelineStretch, which: "in" | "out"): TimelineStretch;
+export declare function timelineCanZoom(view: TimelineStretch, which: "in" | "out"): boolean;
+export declare function timelineReadsToMake(asked: readonly TimelineStretch[], view: TimelineStretch): TimelineStretch[];
+export declare function timelineAxisTicks(
+  since: number,
+  until: number,
+  timeZone?: string,
+): Array<{ at: number; label: string; dayNamed: boolean }>;
+export declare function timelineSessionRows(
+  sessions: readonly TimelineSessionLike[],
+  now: number,
+): { rows: Map<string, number>; count: number };
+export declare function timelineIdleSpells(
+  sessions: readonly TimelineSessionLike[],
+  now: number,
+): Array<{ start: number; end: number }>;
+export declare function timelineOrchestratorIdle(
+  sessions: readonly TimelineSessionLike[],
+  started: readonly TimelineSessionLike[],
+  now: number,
+  telemetryWholeSince?: number,
+): Array<{ start: number; end: number }>;
+export declare function timelineLaneSpend(sessions: readonly TimelineSessionLike[]): {
+  sessions: number;
+  costs: TimelineCostLike[];
+  unpriced: number;
+  capUsd?: number;
+  over: boolean;
+};
+export declare function timelineLaneOrder<T extends { id: string; kind: "role" | "orchestrator" | "unknown"; role?: string }>(
+  lanes: readonly T[],
+): T[];
+export declare function timelineSpendRise(
+  session: TimelineSessionLike & { cost: TimelineCostLike },
+  now: number,
+  telemetryWholeSince?: number,
+): { rise: "reported" | "straight"; points: Array<{ at: number; usd: number }>; capUsd?: number; over: boolean };
