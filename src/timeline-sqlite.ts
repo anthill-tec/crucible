@@ -21,6 +21,7 @@ import type {
   TimelineRecords,
   TimelineWindow,
 } from "./timeline.ts";
+import { statusReadingOf } from "./timeline.ts";
 import type { CycleKind, CycleStatus, LivenessConfig, Project, QueueLifecycle, RunEvent, Tier } from "./types.ts";
 
 /** What the layer reads beside the store: the telemetry cap it judges an eviction by. */
@@ -34,6 +35,21 @@ function marks(n: number): string {
 }
 
 const SESSION_SELECT = `SELECT ${SESSION_ROW_COLUMNS.join(", ")} FROM agent_sessions`;
+
+/** A never-ended session's last sign of life, as the board reads it (`sessionOf`, src/agent-sessions.ts). */
+const LAST_SEEN = `COALESCE(last_seen, started_at)`;
+
+/** An orchestrator's session, by its role or its actor kind: the board never takes one for lost. */
+const ORCHESTRATORS = `(role = 'ORCHESTRATOR' OR actor = 'orchestrator')`;
+
+/**
+ * The instant at or before which a never-ended session's last sign of life
+ * has it taken for lost: the board's own rule (`sessionOf`), silent for the
+ * project's tombstone time.
+ */
+function lostBy(reading: StatusReading): number {
+  return reading.now - reading.tombstoneAfterMs;
+}
 
 /** The kinds of event that are runs. */
 const RUN_KINDS = `kind IN ('test', 'compile')`;
@@ -160,16 +176,23 @@ export function createSqliteTimeline(db: Database, options: SqliteTimelineOption
 
   function records(projectKey: string, window: TimelineWindow, reading: StatusReading): TimelineRecords {
     const { since, until } = window;
-    // Begun in the stretch; begun before it and ended in or after it; begun before it and still open.
+    // Begun in the stretch; begun before it and ended in or after it; begun
+    // before it, never ended, and reaching into it. A never-ended session
+    // reaches in while the board does not take it for lost (an orchestrator's,
+    // or one heard from since `lostBy`), or when it was last heard from after
+    // the stretch's start: a lost one ends at its last report. The never-ended
+    // are sought by `idx_agent_sessions_project_ended`, and only those
+    // reaching in are given, however many lost ones the project holds.
     const sessionRows = db
-      .query<SessionRow, [string, number, number, string, number, number, string, number]>(
+      .query<SessionRow, [string, number, number, string, number, number, string, number, number]>(
         `${SESSION_SELECT} WHERE project_key = ? AND started_at >= ? AND started_at < ?
          UNION ALL
          ${SESSION_SELECT} WHERE project_key = ? AND ended_at > ? AND started_at < ?
          UNION ALL
-         ${SESSION_SELECT} WHERE project_key = ? AND ended_at IS NULL AND started_at < ?`,
+         ${SESSION_SELECT} WHERE project_key = ? AND ended_at IS NULL AND started_at < ?
+            AND (${LAST_SEEN} > ? OR ${ORCHESTRATORS})`,
       )
-      .all(projectKey, since, until, projectKey, since, since, projectKey, since);
+      .all(projectKey, since, until, projectKey, since, since, projectKey, since, Math.min(since, lostBy(reading)));
     const sessions = sessionRows.map((row) => sessionOf(row, reading));
 
     const ids = sessions.map((session) => session.id);
@@ -368,6 +391,11 @@ export function createSqliteTimeline(db: Database, options: SqliteTimelineOption
 
   function extent(projectKey: string, crs: readonly string[], now: number): TimelineExtent | null {
     if (crs.length === 0) return null;
+    const held = project(projectKey);
+    if (held === null) return null;
+    // A session ends at its end; never ended, it reaches now unless the board
+    // takes it for lost, when it ends at its last report.
+    const lost = lostBy(statusReadingOf(held, now));
     const list = marks(crs.length);
     const cyclesOfCrs = `SELECT c.cycle_id FROM plans p JOIN plan_cycles c ON c.plan_id = p.plan_id
                           WHERE p.project_key = ? AND p.cr IN (${list}) AND c.project_key = ?`;
@@ -378,7 +406,11 @@ export function createSqliteTimeline(db: Database, options: SqliteTimelineOption
              FROM plans p JOIN plan_cycles c ON c.plan_id = p.plan_id
             WHERE p.project_key = ? AND p.cr IN (${list}) AND c.project_key = ? AND c.activated_at IS NOT NULL
            UNION ALL
-           SELECT started_at AS lo, COALESCE(ended_at, ?) AS hi FROM agent_sessions
+           SELECT started_at AS lo,
+                  CASE WHEN ended_at IS NOT NULL THEN ended_at
+                       WHEN ${ORCHESTRATORS} OR ${LAST_SEEN} > ? THEN ?
+                       ELSE ${LAST_SEEN} END AS hi
+             FROM agent_sessions
             WHERE project_key = ? AND cr IN (${list})
            UNION ALL
            SELECT timestamp AS lo, timestamp AS hi FROM events
@@ -395,6 +427,7 @@ export function createSqliteTimeline(db: Database, options: SqliteTimelineOption
         projectKey,
         ...crs,
         projectKey,
+        lost,
         now,
         projectKey,
         ...crs,

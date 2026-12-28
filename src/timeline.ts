@@ -222,6 +222,15 @@ function statusOf(session: AgentSession): TimelineSessionMark["status"] {
   return session.status === "abandoned" ? "abandoned" : "running";
 }
 
+/**
+ * Where a session ends on the timeline: its end; or, never ended, its last
+ * report when the board takes it for lost; else nowhere yet, for it is at work.
+ */
+function endOf(session: AgentSession): number | undefined {
+  if (session.endedAt !== undefined) return session.endedAt;
+  return session.status === "abandoned" ? session.lastSeen : undefined;
+}
+
 function crOf(session: AgentSession): string | undefined {
   return session.attribution.scope === "project" ? undefined : session.attribution.cr;
 }
@@ -253,7 +262,8 @@ function standingSession(sessions: readonly AgentSession[], agentId: string, at:
   let found: AgentSession | undefined;
   for (const session of sessions) {
     if (session.agentId !== agentId || session.startedAt > at) continue;
-    if (session.endedAt !== undefined && session.endedAt < at) continue;
+    const end = endOf(session);
+    if (end !== undefined && end < at) continue;
     if (found === undefined || session.startedAt > found.startedAt) found = session;
   }
   return found;
@@ -323,13 +333,14 @@ export function timelineRead(input: {
       }
     }
     const cr = crOf(session);
+    const end = endOf(session);
     return {
       id: session.id,
       agentId: session.agentId,
       role: session.role,
       lane: sessionLane.get(session.id)!,
       startedAt: session.startedAt,
-      ...(session.endedAt !== undefined ? { endedAt: session.endedAt } : {}),
+      ...(end !== undefined ? { endedAt: end } : {}),
       status: statusOf(session),
       ...(cr !== undefined ? { cr } : {}),
       ...(session.attribution.scope === "cycle" ? { cycleId: session.attribution.cycleId } : {}),
