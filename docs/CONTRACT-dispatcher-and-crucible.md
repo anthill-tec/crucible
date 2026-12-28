@@ -152,15 +152,20 @@ refused. The session commands and `quota` also take their report whole as JSON w
 - **Roles today:** RED, GREEN, FIX, VERIFY, ORCHESTRATOR, report.
 - `session-start` answers the session's id. It is enough to make the agent known: **`register` isn't needed** for an agent the dispatcher reports.
 - Times are epoch milliseconds, no more than five minutes ahead of the board's clock.
+- **A run needs its cycle while the project has an active one:** named at its agent's start, or with `--cycle` on `auto-ingest`. Without either the run is refused, so that no run is missing from its
+  cycle's counts.
+- **A refusal's exit:** 2 when the client refuses before sending, so sending the same again never helps; 1 when the board refuses, or can't be reached or is busy.
 
 ## 6 What to be careful of until 1.2.0
 
 | If the dispatcher | Today the server | So, until 1.2.0 |
 | --- | --- | --- |
-| sends a start twice | opens a second session, and the first ends *unknown* | send it again only when no answer came, and first ask whether the agent has an open session |
+| sends a start twice | opens a second session, and the first ends *unknown* | send it again only when no answer came. If the first had arrived after all, the second takes its place |
 | sends a run twice | counts it twice | send a run once, and don't repeat it when unsure |
 | reports a state or a spend late | places it when it arrives | report states and spend as they happen |
 | starts a role not in the list | refuses it | use *report* for any other role |
+| gets exit 1 and must know whether to send again | says so only in the words of `error`: *connection failed*, or that it is busy | send again on those two, and on nothing else |
+| wants to know whether an agent has an open session | has no command for it | keep its own record of what it started and ended |
 | says which session a run belongs to | can't take it | rely on `--agent`: the run joins that agent's open session |
 
 ## 7 What changes in 1.2.0
@@ -168,7 +173,7 @@ refused. The session commands and `quota` also take their report whole as JSON w
 **PROPOSED, not built. Nothing here should be built against yet.** The server gets one entry and one record for all events. Seen from the dispatcher, the commands of §5
 stay as they are, and gain:
 
-- an id the dispatcher gives each report, so that **sending anything twice is harmless**;
+- an id the dispatcher gives each report, so that **sending anything twice is harmless**, and an answer that says plainly whether to send again;
 - an id the dispatcher gives each session, so that nothing waits for the board's answer;
 - the time it happened, on every report;
 - one command more, which sends the topology (§3), and any role name;
