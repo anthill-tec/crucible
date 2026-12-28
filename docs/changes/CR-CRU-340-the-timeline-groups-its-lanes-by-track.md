@@ -4,7 +4,7 @@
 **Type:** feature
 **Depends on:** CR-CRU-338
 **Release:** 1.1.0, wave 13
-**Points:** 5 (to be looked at again at its gap analysis: the user added many CRs at once, 2026-12-28)
+**Points:** 5 (to be looked at again at its gap analysis: the user added many CRs at once, and the SCRUM lane, 2026-12-28)
 **Design reference:** storyboard F45 (APPROVED 2026-12-28), point 15, its last picture, and its picture *When many CRs run at once*
 
 ## Context
@@ -18,7 +18,10 @@ one lane, and the reader can't tell the tracks apart. The board already holds ea
   CRs it worked named above them, and its spend against its caps in its label.
 - **The first group stands open; each other is summed up in one lane,** with one rising shape for each CR, its cost, its runs and how many failed. The arrow
   beside a track opens or closes it by itself, as many at once as the reader likes, and the choice is kept on this browser.
-- **Mainline** stands above the groups. Work on a CR of no track stands in a last group that says so.
+- **SCRUM, a swim lane at the top** (F45 *SCRUM, a swim lane for design and control*; approved by the user, 2026-12-28): it holds the orchestrators, Mainline first and then a track's own, with the lanes of the other projects they write to. Their
+  design and planning, sessions counted against no CR or against a CR before it has a plan, are drawn in slate; their control, sessions of a CR's cycle, in green. It opens and closes as a track does, and summed up it is one line with one shape for
+  each wave. The SCRUM chore, its tasks, the person's lane and the waits by kind come in 1.2.0.
+- **Mainline** stands in it, above the groups. Work on a CR of no track stands in a last group that says so.
 - **For one CR** there are no groups: its track's orchestrator stands beside Mainline.
 - **Links** end at the lane they name, or at the summed-up lane of a closed group.
 - **Many CRs at once in one lane, at a wave's or a release's level:** up to three each take a row of the lane and a line for their name. More than three at once, or CRs too close to tell
@@ -33,7 +36,8 @@ one lane, and the reader can't tell the tracks apart. The board already holds ea
 - **AC3:** a closed group's figures are the sums of the lanes it closes;
 - **AC4:** CR-CRU-329's bar holds for a busy release of several tracks;
 - **AC5:** a project of one orchestrator reads and looks as it did before this CR, but for CRs worked at once;
-- **AC6:** every CR is found by its own name or in a joined shape, whose figures are the sums of the CRs it joins, and which parts when clicked or zoomed into.
+- **AC6:** every CR is found by its own name or in a joined shape, whose figures are the sums of the CRs it joins, and which parts when clicked or zoomed into;
+- **AC7:** the SCRUM lane holds every orchestrator's work of the stretch once, design and control apart, and their sums agree with the indices.
 
 ## Non-goals
 
