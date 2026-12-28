@@ -12,7 +12,11 @@
 //   - they find the records by time and by index, never reading a record
 //     table whole, in a number of statements that does not grow with the
 //     records, and they read no stored output or text the timeline does not
-//     show.
+//     show. A pre-merge gate's outcome is held only in its own milestone's
+//     payload, so a statement may name `payload` when it reads `milestones`
+//     and nothing else, and only its pre-merge gates; no other table's
+//     payload is read, and a gate's payload reaches the answer no further
+//     than its outcome.
 //
 // The statements judged are the ones the SQLite layer runs on the board's
 // connection while the route answers, read as they run. Every board runs in
@@ -28,6 +32,7 @@ import { ACTIVITY_PRICES, M, billed, mergedPlan, planned } from "../helpers/acti
 import { endSession, reportSpend, reportState, startedSession } from "../helpers/agent-sessions.ts";
 import { filePlanOf, moveCycle } from "../helpers/cr-declaration-board.ts";
 import { recordedEvent } from "../helpers/orchestrator-events.ts";
+import { postJson } from "../helpers/run-stream-harness.ts";
 import { filedMessage, sandeshMetadata, sandeshRecord, sentAtOf } from "../helpers/sandesh-messages.ts";
 import { restoreServerLimitsFixture, serverConfigDir, writeRaw } from "../helpers/server-limits-fixture.ts";
 import {
@@ -36,6 +41,7 @@ import {
   T0,
   clock,
   compileAt,
+  connectionOf,
   extentRaw,
   planOf,
   runAt,
@@ -220,8 +226,9 @@ describe("a stand-in for the data layer serves the timeline's route unchanged", 
 /**
  * A board of one CR worked across the stretch [T0, T0+3h), `scale` times
  * over: `scale` sessions on its cycle, each with two spend reports, a state
- * and an end, `scale` runs and `scale` compiles, `scale` events and `scale`
- * messages; the CR merged.
+ * and an end, `scale` runs and `scale` compiles, `scale` events, `scale`
+ * messages and `scale` pre-merge gates, failed and passed in turn, each
+ * failed one naming a failing test the timeline never shows; the CR merged.
  */
 async function populated(scale: number, name: string): Promise<Board> {
   const b = await timelineBoard(name, ["9.1.0"]);
@@ -269,6 +276,19 @@ async function populated(scale: number, name: string): Promise<Board> {
     );
     clock(m(base + 8));
     await endSession(b.h, { projectKey: b.key, session, endState: "done", endedAt: m(base + 8) });
+    clock(m(base + 9));
+    const failed = i % 2 === 0;
+    const gate = await postJson(b.h, "/api/v2/milestones", {
+      projectKey: b.key,
+      agentId: ORCH,
+      type: "pre-merge-gate",
+      label: "CR-A",
+      outcome: failed ? "fail" : "pass",
+      passed: failed ? 119 : 120,
+      failed: failed ? 1 : 0,
+      ...(failed ? { failingTests: [GATE_WORDS] } : {}),
+    });
+    expect(gate.status, `gate: ${JSON.stringify(gate.body)}`).toBe(201);
   }
   clock(m(170));
   moveCycle(b.h, b.key, planId, cycleId, "done");
@@ -277,6 +297,9 @@ async function populated(scale: number, name: string): Promise<Board> {
   clock(m(200));
   return b;
 }
+
+/** Words a gate's record holds that the timeline has no use for. */
+const GATE_WORDS = "a gate's failing test the timeline never shows";
 
 /** The statements the SQLite layer runs while the stretch [T0, T0+3h) is read; the read must answer. */
 async function stretchStatements(b: Board): Promise<{ read: TimelineWire; ran: RanStatement[] }> {
@@ -298,6 +321,45 @@ async function extentStatements(b: Board): Promise<RanStatement[]> {
   });
   expect(ran.length, "the extent read ran its statements on the board's connection").toBeGreaterThan(0);
   return ran;
+}
+
+const OUTPUT_TABLES =
+  /\b(run_details|run_suites|run_cases|run_case_steps|run_diagnostics|run_coverage_files|run_stream_batches|run_live|run_live_failures|run_test_lists)\b/i;
+const OUTPUT_COLUMNS = /\b(tree|coverage|compile|raw|failure_message|failure_trace)\b/i;
+const EVERY_COLUMN = /\bselect\s+(distinct\s+)?\*|\w\.\*/i;
+
+/** The board's own tables, as its scratch store's schema names them. */
+function tablesOf(b: Board): string[] {
+  const rows = connectionOf(b.h.store).query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{
+    name: string;
+  }>;
+  return rows.map((row) => row.name);
+}
+
+/**
+ * Whether a statement reads only pre-merge gates' records: of the board's
+ * tables it names `milestones` alone, it holds no `OR`, and it keeps the
+ * rows whose `type` is `pre-merge-gate`, stated or bound.
+ */
+function readsOnlyGates(statement: RanStatement, tables: readonly string[]): boolean {
+  const sql = withoutLiterals(statement.sql);
+  const named = tables.filter((table) => new RegExp(`\\b${table}\\b`, "i").test(sql));
+  if (named.length !== 1 || named[0] !== "milestones" || /\bor\b/i.test(sql)) return false;
+  return (
+    /\btype\s*(=\s*|in\s*\(\s*)'pre-merge-gate'(\s*\))?/i.test(statement.sql) ||
+    (/\btype\s*=\s*\?/i.test(sql) && statement.args.includes("pre-merge-gate"))
+  );
+}
+
+/**
+ * Whether a statement reaches the stored output or the text the timeline does
+ * not show: an output table, an output column, every column, or a `payload`
+ * other than a pre-merge gate's own.
+ */
+function readsUnshown(statement: RanStatement, tables: readonly string[]): boolean {
+  const sql = withoutLiterals(statement.sql);
+  if (OUTPUT_TABLES.test(sql) || OUTPUT_COLUMNS.test(sql) || EVERY_COLUMN.test(sql)) return true;
+  return /\bpayload\b/i.test(sql) && !readsOnlyGates(statement, tables);
 }
 
 /** A statement's text with its string literals emptied, so a value is never judged as SQL. */
@@ -374,16 +436,15 @@ describe("the data layer reads by time and by index, in statements that do not g
     const { read, ran } = await stretchStatements(b);
     const extents = await extentStatements(b);
 
-    const OUTPUT_TABLES =
-      /\b(run_details|run_suites|run_cases|run_case_steps|run_diagnostics|run_coverage_files|run_stream_batches|run_live|run_live_failures|run_test_lists)\b/i;
-    const OUTPUT_COLUMNS = /\b(tree|payload|coverage|compile|raw|failure_message|failure_trace)\b/i;
-    const EVERY_COLUMN = /\bselect\s+(distinct\s+)?\*|\w\.\*/i;
-    const reaching = [...ran, ...extents]
-      .map(({ sql }) => withoutLiterals(sql))
-      .filter((sql) => OUTPUT_TABLES.test(sql) || OUTPUT_COLUMNS.test(sql) || EVERY_COLUMN.test(sql));
+    const tables = tablesOf(b);
+    const reaching = [...ran, ...extents].filter((statement) => readsUnshown(statement, tables)).map(({ sql }) => sql);
     expect(reaching).toEqual([]);
     // The compile's outcome is still read: its errors are counted, never its output.
     expect(read.runs.filter((run) => run.kind === "compile").map((run) => run.outcome)).toEqual(["failed", "failed"]);
     expect(JSON.stringify(read)).not.toContain("runner output the timeline never shows");
+    // A gate's outcome is read from its own record, and nothing else of it.
+    const gates = (read as unknown as { gates: Array<{ outcome: string }> }).gates;
+    expect(gates.map((gate) => gate.outcome)).toEqual(["failed", "passed"]);
+    expect(JSON.stringify(read)).not.toContain(GATE_WORDS);
   });
 });
