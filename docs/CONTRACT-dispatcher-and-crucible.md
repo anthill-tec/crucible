@@ -154,7 +154,9 @@ refused. The session commands and `quota` also take their report whole as JSON w
 - Times are epoch milliseconds, no more than five minutes ahead of the board's clock.
 - **A run needs its cycle while the project has an active one:** named at its agent's start, or with `--cycle` on `auto-ingest`. Without either the run is refused, so that no run is missing from its
   cycle's counts.
-- **A refusal's exit:** 2 when the client refuses before sending, so sending the same again never helps; 1 when the board refuses, or can't be reached or is busy.
+- **A refusal's exit:** 2 when the call itself is wrong, a field missing or not allowed, so that sending the same again never helps; 1 for every other refusal: a folder with no report in it, a run
+  that needs its cycle, a board that refuses, can't be reached or is busy.
+- **Always give `auto-ingest` its folder.** Left out, a client does what its own stack does without one: some look in their usual folder, and Rust's and Maven's may run a compile check.
 
 ## 6 What to be careful of until 1.2.0
 
