@@ -6,7 +6,8 @@ Feature: the Timeline tab draws a release far out, CR by CR, and a run close in 
   over the time it took, with the CRs named above their work. Close in, down
   to five minutes, a run is a bar as long as it took, under its lane, and each
   spend report is a point on the spend, the spend using the height of its
-  lane, scaled to the highest spend in view there. Of CR names that would
+  lane, scaled to the highest spend in view there; a spend that doesn't rise
+  in view is a line at its lane's foot, never a block. Of CR names that would
   overlap, the later stands a line lower, a third lower still, none left out;
   a very short CR keeps a least width of a few pixels, its start true, and
   can be clicked.
@@ -49,6 +50,18 @@ Feature: the Timeline tab draws a release far out, CR by CR, and a run close in 
     And I fit the timeline to the CR in progress
     And I zoom the timeline in as far as it goes
     Then the view shows five minutes
+    And GREEN's spend close in uses the height of its lane, scaled to its highest spend in view
+
+  Scenario: close in, a spend that doesn't rise in view is a line at its lane's foot, never a block, on an idle orchestrator and on a role's lane
+    Given a project named "Timeline Close Flat Project" is registered
+    And its release holds the CRs whose work the timeline draws, with a run of 90 seconds about the middle of the CR in progress, and spends that stand still there on the orchestrator's lane and on RED's
+    And the viewport is 1440x900
+    When I open the Timeline's address for that project
+    And I fit the timeline to the CR in progress
+    And I zoom the timeline in as far as it goes
+    Then the view shows five minutes
+    And the orchestrator is idle in view
+    And the orchestrator's spend and RED's, standing still in view, are each a line at the foot of its spend, with nothing filled above it
     And GREEN's spend close in uses the height of its lane, scaled to its highest spend in view
 
   Scenario: far out, the names of CRs begun close together stand a line lower each, and a very short CR keeps a width that can be seen and clicked

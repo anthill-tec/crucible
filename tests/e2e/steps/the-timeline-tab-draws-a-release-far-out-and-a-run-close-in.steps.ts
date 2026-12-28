@@ -13,10 +13,10 @@
 // exactly the stretch its `data-since`/`data-until` name, so an instant t
 // stands at box.x + (t − since) / (until − since) × box.width. A word's box is
 // the union of its text's boxes, read with a Range: a word left out has none.
-import { expect, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { Step } from "./world.ts";
 import { answerTimeline, fileQueue, overlap, textBoxes, viewOf, xOf, type Box } from "./timeline-tab-page.ts";
-import { DAY, MINUTE, ORCH, T, billed, defaultExtents, type Records, type SessionRec } from "../../helpers/timeline-tab-records.ts";
+import { DAY, MINUTE, ORCH, ORCH_LANE, T, billed, defaultExtents, harness, type Records, type SessionRec } from "../../helpers/timeline-tab-records.ts";
 import { FAR_CRS, MIDDLE, farExtents, farRecords } from "../../helpers/timeline-far-release.ts";
 import { BAR_RUN, TICK_RUN, closeRecords } from "../../helpers/timeline-close-records.ts";
 
@@ -55,20 +55,67 @@ Step("its release holds four CRs weeks apart", async ({ page, request, world }) 
   );
 });
 
+/** The close-in records answered as the board would, with CR-B and CR-C filed under the reused fit steps' names. */
+async function closeBoard(page: Page, request: APIRequestContext, world: Record<string, unknown>, records: Records): Promise<void> {
+  const extents = defaultExtents();
+  world.timeline = await answerTimeline(page, records, {
+    [`cr:${IN_PROGRESS}`]: extents["cr:CR-C"]!,
+    [`cr:${EARLIER}`]: extents["cr:CR-B"]!,
+    [`release:${RELEASE}/wave:${WAVE}`]: { first: extents["cr:CR-B"]!.first, last: extents["cr:CR-C"]!.last },
+    [`release:${RELEASE}`]: extents["release:1.1.0"]!,
+  });
+  await fileQueue(request, world.projectKey as string, RELEASE, WAVE, [
+    [EARLIER, "the earlier work"],
+    [IN_PROGRESS, "the work in progress"],
+  ]);
+}
+
 Step(
   "its release holds the CRs whose work the timeline draws, with a run of 90 seconds about the middle of the CR in progress",
   async ({ page, request, world }) => {
-    const extents = defaultExtents();
-    world.timeline = await answerTimeline(page, closeRecords(), {
-      [`cr:${IN_PROGRESS}`]: extents["cr:CR-C"]!,
-      [`cr:${EARLIER}`]: extents["cr:CR-B"]!,
-      [`release:${RELEASE}/wave:${WAVE}`]: { first: extents["cr:CR-B"]!.first, last: extents["cr:CR-C"]!.last },
-      [`release:${RELEASE}`]: extents["release:1.1.0"]!,
-    });
-    await fileQueue(request, world.projectKey as string, RELEASE, WAVE, [
-      [EARLIER, "the earlier work"],
-      [IN_PROGRESS, "the work in progress"],
-    ]);
+    await closeBoard(page, request, world, closeRecords());
+  },
+);
+
+/**
+ * The close-in records, with two spends that stand still through the five
+ * minutes about T + 85 min: the orchestrator's, its reports kept, $1.00 at
+ * T + 80 and again at T + 95 while GREEN, whom it started, is at work (so it
+ * is idle there); and a third RED session, T + 80 to T + 92, its $0.40
+ * reported at T + 81 and never more.
+ */
+function flatRecords(): Records {
+  const r = closeRecords();
+  r.reach.wholeSince.telemetry = T - 3 * DAY;
+  const orch = r.sessions.find((s) => s.id === "s-orch")!;
+  orch.cost = harness(1);
+  orch.spend = [
+    { at: T + 80 * MINUTE, cost: harness(1) },
+    { at: T + 95 * MINUTE, cost: harness(1) },
+  ];
+  r.sessions.push({
+    id: "s-red-3",
+    agentId: "red-3",
+    role: "RED",
+    lane: "role:RED",
+    startedAt: T + 80 * MINUTE,
+    endedAt: T + 92 * MINUTE,
+    status: "done",
+    cr: "CR-C",
+    cycleId: 1309,
+    dispatchedBy: ORCH,
+    cap: { costUsd: 2 },
+    cost: billed(0.4),
+    spend: [{ at: T + 81 * MINUTE, cost: billed(0.4) }],
+  });
+  r.sessions.sort((a, b) => a.startedAt - b.startedAt);
+  return r;
+}
+
+Step(
+  "its release holds the CRs whose work the timeline draws, with a run of 90 seconds about the middle of the CR in progress, and spends that stand still there on the orchestrator's lane and on RED's",
+  async ({ page, request, world }) => {
+    await closeBoard(page, request, world, flatRecords());
   },
 );
 
@@ -211,6 +258,53 @@ Step("GREEN's spend close in uses the height of its lane, scaled to its highest 
   expect(ratio, "$0.30 stands a third as high as $0.90, both from nothing spent").toBeLessThanOrEqual(0.47);
   expect(low - high, "the rise in view takes a fair part of GREEN's lane").toBeGreaterThanOrEqual(0.2 * (lane.bottom - lane.top));
 });
+
+// Close in, a spend that doesn't rise in view is a line at its lane's foot,
+// never a block: where the view's middle crosses the spend, nothing of its
+// area is filled above the foot of its box (the spend's own height, 0 at its
+// top and 100 at its foot, as the page's drawing measures it).
+
+Step("the orchestrator is idle in view", async ({ page }) => {
+  const idle = page.locator(`[data-testid="timeline-lane"][data-lane="${ORCH_LANE}"] [data-testid="timeline-idle"]`);
+  await expect(idle, "the orchestrator's lane says idle in view").toHaveCount(1);
+});
+
+/**
+ * Where the view's middle crosses the spend of `session`: the highest point
+ * of its area that is filled, as a share of its box's height from its top (0)
+ * to its foot (100); 100 when none is. Self-contained: it runs in the page.
+ */
+function filledTopAt(args: { session: string; x: number }): number | null {
+  const spend = document.querySelector(`[data-testid="timeline-spend"][data-session-id="${args.session}"]`);
+  const area = spend?.querySelector("path.app-tl-spend-area") as SVGPathElement | null | undefined;
+  const svg = area?.ownerSVGElement;
+  if (area === null || area === undefined || svg === null || svg === undefined) return null;
+  const box = svg.getBoundingClientRect();
+  const vb = svg.viewBox.baseVal;
+  const ux = vb.x + ((args.x - box.left) / box.width) * vb.width;
+  for (let step = 0; step <= 200; step++) {
+    const uy = vb.y + (step / 200) * vb.height;
+    if (area.isPointInFill(new DOMPoint(ux, uy))) return (step / 200) * 100;
+  }
+  return 100;
+}
+
+Step(
+  "the orchestrator's spend and RED's, standing still in view, are each a line at the foot of its spend, with nothing filled above it",
+  async ({ page }) => {
+    const v = await viewOf(page);
+    const middle = v.x + v.width / 2;
+    for (const [session, who] of [
+      ["s-orch", "the idle orchestrator's spend"],
+      ["s-red-3", "RED's spend"],
+    ] as const) {
+      await expect(page.locator(`[data-testid="timeline-spend"][data-session-id="${session}"]`), `${who} is drawn`).toHaveCount(1);
+      const top = await page.evaluate(filledTopAt, { session, x: middle });
+      expect(top, `${who} has its area drawn`).not.toBeNull();
+      expect(top!, `${who} stands still in view: a line at its foot, not a block (filled from ${String(top)}% of its height)`).toBeGreaterThanOrEqual(90);
+    }
+  },
+);
 
 // ── far out, crowded: three short CRs begun close together ────────────────
 
