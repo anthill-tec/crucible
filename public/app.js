@@ -8526,9 +8526,26 @@
       return points.at(-1).usd;
     };
     // Close in, a lane's spend is scaled to the highest of it in view, from
-    // nothing spent, so that the rise in view can be seen.
-    const tlCloseScale = (sessions, view, now) =>
-      Math.max(0.01, ...sessions.filter((s) => s.cost !== undefined && s.cost !== null).map((s) => tlSpendAt(s, Math.min(view.until, s.endedAt ?? now), now)));
+    // nothing spent, so that the rise in view can be seen. A spend that
+    // doesn't rise in view stands on its foot from what it had spent, so it
+    // is a line at the lane's foot, never a block, and sets no scale.
+    const tlCloseScale = (sessions, view, now) => {
+      const inView = (s) => {
+        const first = tlSpendAt(s, Math.max(view.since, s.startedAt), now);
+        const last = tlSpendAt(s, Math.min(view.until, s.endedAt ?? now), now);
+        return { first, last, rises: last - first > 1e-9 };
+      };
+      const highest = sessions
+        .filter((s) => s.cost !== undefined && s.cost !== null)
+        .map(inView)
+        .filter((v) => v.rises)
+        .map((v) => v.last);
+      const footOf = (s) => {
+        const v = inView(s);
+        return v.rises ? 0 : v.first;
+      };
+      return { range: Math.max(0.01, ...highest), footOf };
+    };
 
     const TimelineSpend = (s, now, x, clip, top, scaleFloor, pointsIn = null, closeScale = null) => {
       const rise = L.timelineSpendRise(s, now, tl.reach?.wholeSince?.telemetry);
@@ -8536,11 +8553,12 @@
       const c0 = clip(s.startedAt);
       const c1 = Math.max(clip(end), c0 + 1);
       const close = closeScale !== null;
-      const scale = close ? closeScale : Math.max(rise.capUsd ?? scaleFloor, s.cost.usd, 0.01);
+      const scale = close ? closeScale.range : Math.max(rise.capUsd ?? scaleFloor, s.cost.usd, 0.01);
+      const foot = close ? closeScale.footOf(s) : 0;
       const reach = close ? 100 : 90;
       const heightPx = close ? TL_CLOSE_SPEND_PX : TL_SPEND_PX;
       const px = (t) => (((t - c0) / (c1 - c0)) * 1000).toFixed(1);
-      const py = (usd) => (100 - (usd / scale) * reach).toFixed(1);
+      const py = (usd) => (100 - Math.min(1, Math.max(0, (usd - foot) / scale)) * reach).toFixed(1);
       const line = rise.points.map((p) => `L${px(p.at)} ${py(p.usd)}`).join(" ");
       const d = `M${px(rise.points[0].at)} 100 ${line} L${px(rise.points.at(-1).at)} 100 Z`;
       const capY = rise.over ? py(rise.capUsd) : null;
