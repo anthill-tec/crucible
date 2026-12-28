@@ -32,6 +32,8 @@ CR-CRU-339.
   kept; a flat dashed box that says *cost unknown* when it has none. Sessions of one role that overlap stand on lines of their own.
 - **Between sessions the lane says** *idle*, *not started* before the role's first or when it never worked, and *done*, *abandoned* or *end unknown* after its last,
   within the CR, wave or release picked. Past its edges and before the records begin nothing is claimed.
+  An orchestrator is *idle* while agents it started are at work and its own spend, as reported, stands still; its spend is drawn on beneath the word, and where
+  no spend was reported along the way nothing is said.
 - **Under the line,** each run is a tick where it finished, green, red, or grey when it was cancelled, and each reported state change a diamond. A key names the marks on show.
 - **Across the lanes:** each cycle's start, named by its number and kind, and each CR's merge.
 - **Switches** for spend, runs, cycles and events, the first three on at first; the choice is kept on this browser. An event is a flag with its words: what an
@@ -43,7 +45,8 @@ CR-CRU-339.
   - Close in, a run is a bar as long as it took, with its result in words, and each spend report a point with its amount.
 - **Endless scroll,** past any CR's edges, loading what it comes to: by pulling the chart, by trackpad, by wheel, and by a strip under it that runs from the
   first day on record to now, its handle the part on show. It says where the records begin, and where a kind of record no longer reaches.
-- **The axis** gives the minutes since the CR began with the clock under them, and otherwise the clock and the dates, in the project's time zone.
+- **The axis** gives the minutes since the CR began with the clock under them, all the way across while one CR is fitted, and otherwise the clock and the dates, in the
+  project's time zone.
 - **It opens fitted** to the CR in progress, or to the current wave when several are, or to the latest wave when none is. The chips the Indices tab has pick a
   CR, a wave or a release, and *fit*, lit while it holds, returns to it.
 - **Live.** While the view reaches now it follows now, and new records appear without a reload; scrolled away, it stays put and offers *now*.
