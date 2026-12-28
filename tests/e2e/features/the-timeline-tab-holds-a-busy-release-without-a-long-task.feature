@@ -1,0 +1,29 @@
+Feature: the Timeline tab holds the busiest release without a long main-thread task
+
+  With the records of the busiest release the board is likely to hold on show
+  (some 1,700 sessions, 2,600 runs and 8,000 state changes over ten days),
+  opening the Timeline, scrolling it, zooming it and a live report arriving
+  hold no main-thread task over 250 ms: the Runs tab's bar while a run streams.
+
+  The page's main thread is watched through the browser's own long-task
+  entries (a PerformanceObserver on `longtask`), as the Runs tab's
+  responsiveness feature watches it, and from the watch's start to its read
+  the steps reach the page only through the browser's own protocol, so the
+  checks cost the page nothing the watch would count. The project, its queue,
+  the page and the board's stream are the real ones; the timeline's two reads
+  are answered in the board's own shape from the busy release's records
+  (tests/helpers/timeline-busy-release.ts). Chromium only, as the long-task
+  entries are.
+
+  Scenario: opening, scrolling and zooming the busy release, and a report arriving, hold no task over 250 ms
+    Given a project named "Timeline Busy Project" is registered
+    And its release holds the busiest release's records
+    And the viewport is 1440x900
+    When I open the workspace with the page's clock at the busy release's day
+    Then the page's main thread has been quiet for 500 ms within 30 seconds
+    When I start watching the page's main-thread tasks
+    And I open the Timeline tab on the busy release through the page's own protocol
+    And I scroll the busy timeline back and on through the page's own protocol
+    And I zoom the busy timeline in and out through the page's own protocol
+    And a report arrives on the board and the busy timeline reads it
+    Then no main-thread task the page ran while the busy release was on show took longer than 250 ms

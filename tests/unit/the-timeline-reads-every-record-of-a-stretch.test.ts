@@ -278,6 +278,17 @@ describe("the timeline gives every record of a stretch, at its own time and on i
     expect(sessionOf(read, open)).toMatchObject({ status: "running", startedAt: m(20) });
   });
 
+  test("each session carries the model it was started on, and one started on none carries no model", async () => {
+    const b = await mappedBoard("timeline-models");
+    const named = await startAt(b, m(10), { agentId: "red-opus", role: "RED", provider: "acme", model: "opus" });
+    const unnamed = await startAt(b, m(20), { agentId: "red-none", role: "RED" });
+    clock(m(40));
+    const read = await timeline(b, m(0), m(60));
+
+    expect(sessionOf(read, named).model).toBe("opus");
+    expect("model" in sessionOf(read, unnamed), "a model nobody reported is not made up").toBe(false);
+  });
+
   test("each session carries its cost by the one rule, and its spend over time from its kept reports, led by the last one before the stretch", async () => {
     const { b, ids } = await busyStretch();
     const read = await timeline(b, m(60), m(180));

@@ -56,8 +56,8 @@ const VAN_X_SRC = readFileSync(
 const APP_JS_SRC = readFileSync(path.join(REPO_ROOT, "public/app.js"), "utf8");
 const APP_LOGIC_PATH = path.join(REPO_ROOT, "public/app-logic.mjs");
 
-/** AC1/AC2/AC6 — the one true band order this CR installs, with the Timeline tab beside Runs. */
-const BAND_ORDER = ["Roadmap", "Workflow", "Runs", "Timeline", "Coverage", "Compile", "BDD"];
+/** AC1/AC2/AC6 — the one true band order this CR installs, with the Timeline tab in the work group, before Runs (storyboard F44). */
+const BAND_ORDER = ["Roadmap", "Workflow", "Timeline", "Runs", "Coverage", "Compile", "BDD"];
 
 // ── Harness (same pattern as tests/integration/roadmap-pane.test.ts) ───────────────────
 
@@ -185,7 +185,7 @@ function tabIsOn(name: string): boolean {
 // ─────────────────────────────────────────────────────────────────────────
 
 describe("§S1 AC2 — the rendered workspace tab strip leads with Roadmap", () => {
-  test("backend project: the rendered band is exactly [Roadmap, Workflow, Runs, Timeline, Coverage, Compile, BDD] and its FIRST button is Roadmap", async () => {
+  test("backend project: the rendered band is exactly [Roadmap, Workflow, Timeline, Runs, Coverage, Compile, BDD] and its FIRST button is Roadmap", async () => {
     const key = "roadmap-first-backend-1";
     await mountApp({
       pathname: `/p/${key}`,

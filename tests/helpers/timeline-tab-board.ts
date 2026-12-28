@@ -5,8 +5,8 @@
 // as the board works them out.
 //
 // The address: /p/<key>/timeline, so the tab can be reloaded, shared and left
-// with Back. The tab sits in the workspace band right after Runs:
-//   Roadmap · Workflow · Runs · Timeline · Coverage · Compile · BDD
+// with Back. The tab sits in the workspace band's work group, after Workflow:
+//   work: Roadmap · Workflow · Timeline   tests: Runs · Coverage · Compile · BDD
 // and is offered only on the desktop band.
 //
 // The page's parts the Timeline suites read, by `data-testid` (the contract

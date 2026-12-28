@@ -56,6 +56,8 @@ export interface SessionRec {
   cr?: string;
   cycleId?: number;
   dispatchedBy?: string;
+  /** The model the session was started on, as the board holds it; none when nobody said. */
+  model?: string;
   cap?: { costUsd?: number };
   cost?: CostWire;
   spend: Array<{ at: number; cost: CostWire }>;

@@ -64,10 +64,10 @@ function expectFitted(first: number, last: number, what: string): void {
 }
 
 describe("the Timeline tab sits in the workspace band at an address of its own", () => {
-  test("the band offers Timeline right after Runs, and the other tabs as they were", async () => {
+  test("the band offers Timeline after Workflow, in the work group, and the other tabs as they were", async () => {
     await mountTimeline(defaultBoard(), WORKSPACE_PATH);
 
-    expect(bandNames()).toEqual(["Roadmap", "Workflow", "Runs", "Timeline", "Coverage", "Compile", "BDD"]);
+    expect(bandNames()).toEqual(["Roadmap", "Workflow", "Timeline", "Runs", "Coverage", "Compile", "BDD"]);
     expect(bandTab("Timeline").hasAttribute("disabled"), "the Timeline tab is never gated").toBe(false);
     expect(timelinePaneCount(), "the Timeline is not shown until it is chosen").toBe(0);
   });

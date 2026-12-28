@@ -241,14 +241,14 @@ describe("workspaceTabs — Roadmap/Workflow/Runs/Coverage/Compile/BDD, Agents d
   // hard-coded, never TAB_NAMES[0]. Gating semantics are unchanged: the
   // assertions below this array are deliberately byte-identical. Was:
   // ["Workflow","Runs","Coverage","Compile","Roadmap","BDD"].
-  test("backend project: exactly [Roadmap, Workflow, Runs, Timeline, Coverage, Compile, BDD(disabled)] — no Agents entry", () => {
+  test("backend project: exactly [Roadmap, Workflow, Timeline, Runs, Coverage, Compile, BDD(disabled)] — no Agents entry", () => {
     const tabs = workspaceTabs({ type: "backend" });
 
     expect(tabs.map((t: TabShape) => t.name)).toEqual([
       "Roadmap",
       "Workflow",
-      "Runs",
       "Timeline",
+      "Runs",
       "Coverage",
       "Compile",
       "BDD",
@@ -280,8 +280,8 @@ describe("workspaceTabs — Roadmap/Workflow/Runs/Coverage/Compile/BDD, Agents d
     expect(tabs.map((t: TabShape) => t.name)).toEqual([
       "Roadmap",
       "Workflow",
-      "Runs",
       "Timeline",
+      "Runs",
       "Coverage",
       "Compile",
       "BDD",
