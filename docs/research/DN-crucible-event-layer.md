@@ -162,4 +162,7 @@ Each is scored again at its gap analysis. With what 1.2.0 holds now, 24 points, 
 
 ## 13 Not in scope
 
+- **For later** (the user, 2026-12-28; the architecture page, *Note for later*): two helpers in the dispatcher. A **router** that chooses harness, model and effort for each start within the project's allowed list, and a **scribe** on a local model that
+  writes one line on what a person asked, answered or commented, kept with that touch point. Whether such a line may be stored is open: until now no word of what is said is kept.
+
 - building the dispatcher; choosing a tool or a model; stopping an agent; reading a message's text; another database.
