@@ -1,9 +1,11 @@
 // The Timeline zooms from some minutes to 31 days, and no further either way.
 // Its time axis reads in the project's time zone (the board's), in units that
 // suit the zoom: the clock across a CR, the day across a month, and the day
-// wherever the clock alone is ambiguous. Within the CR picked a tick reads the
-// time since the CR began over the clock (0:10 over 14:21, storyboard F45);
-// past the CR's edges, and for a wave or a release, the clock and the day.
+// wherever the clock alone is ambiguous. While one CR is fitted, every tick
+// reads the time since the CR began over the clock (0:10 over 14:21,
+// storyboard F45), those just past its end included: the minutes run all the
+// way across. Zoomed or scrolled off the fit past its edges, and for a wave or
+// a release, a tick outside the CR reads the clock and the day.
 //
 // The parts read here are in tests/helpers/timeline-tab-board.ts's header.
 // Drives the REAL public/app.js under happy-dom through the shared mount and a
@@ -61,6 +63,13 @@ function elapsedTicks(): Array<[number, string | null, string]> {
       return [numberAttr(t, "data-at")!, elapsed.length === 1 ? squash(elapsed[0]!) : null, squash(t)] as [number, string | null, string];
     })
     .sort((a, b) => a[0] - b[0]);
+}
+
+/** The one fit button: `aria-pressed` "true" while the view is fitted. */
+function fitButton(): HTMLElement {
+  const fit = all("timeline-fit", timelinePane());
+  expect(fit, "one fit button").toHaveLength(1);
+  return fit[0]!;
 }
 
 /** `ms` as F45's axis says the time since a CR began: H:MM. */
@@ -141,7 +150,7 @@ describe("the time axis reads the board's clock in units that suit the zoom", ()
     }
   });
 
-  test("within the CR picked, a tick says the time since the CR began over its clock; past the CR's edges it says the clock and the day", async () => {
+  test("zoomed off the fit, a tick within the CR says the time since it began over its clock; past the CR's edges it says the clock and the day", async () => {
     await mountTimeline(defaultBoard(), TIMELINE_PATH);
     await actThenSettle(() => zoomButton("out").click());
     const cr = defaultExtents()["cr:CR-C"]!;
@@ -160,6 +169,40 @@ describe("the time axis reads the board's clock in units that suit the zoom", ()
       expect(text).toContain(clockIn(at));
       expect(text, "and its day").toContain(dayIn(at));
     }
+  });
+
+  test("while one CR is fitted, every tick says the time since the CR began, those just past its end included; zoomed off the fit they say the clock and the day; fitted again, the minutes run across once more", async () => {
+    await mountTimeline(defaultBoard(), TIMELINE_PATH);
+    await choose("cr", "CR-A");
+    const cr = defaultExtents()["cr:CR-A"]!;
+    expect(fitButton().getAttribute("aria-pressed"), "the view is fitted to CR-A").toBe("true");
+
+    const fitted = elapsedTicks();
+    const pastEnd = fitted.filter(([at]) => at > cr.last);
+    expect(pastEnd.length, "the fitted view has a tick just past CR-A's end").toBeGreaterThan(0);
+    for (const [at] of pastEnd) expect(at, "just past it, within the fitted view").toBeLessThanOrEqual(view().until);
+    const fromStart = fitted.filter(([at]) => at >= cr.first);
+    expect(fromStart.length, "ticks across CR-A").toBeGreaterThan(2);
+    for (const [at, elapsed, text] of fromStart) {
+      expect(elapsed, `fitted, the tick at ${new Date(at).toISOString()} says the time since CR-A began`).toBe(hMm(at - cr.first));
+      expect(text, "over the board's clock").toContain(clockIn(at));
+    }
+
+    await actThenSettle(() => zoomButton("out").click());
+    expect(fitButton().getAttribute("aria-pressed"), "zoomed off the fit").toBe("false");
+    const outside = elapsedTicks().filter(([at]) => at < cr.first || at > cr.last);
+    expect(outside.filter(([at]) => at > cr.last).length, "zoomed off the fit, ticks past CR-A's end").toBeGreaterThan(0);
+    for (const [at, elapsed, text] of outside) {
+      expect(elapsed, `off the fit, the tick at ${new Date(at).toISOString()} past CR-A's edges claims no time since it began`).toBeNull();
+      expect(text).toContain(clockIn(at));
+      expect(text, "and its day").toContain(dayIn(at));
+    }
+
+    await actThenSettle(() => fitButton().click());
+    expect(
+      elapsedTicks().map(([at, elapsed]) => [at, elapsed]),
+      "fitted again, the minutes run across as before",
+    ).toEqual(fitted.map(([at, elapsed]) => [at, elapsed]));
   });
 
   test("for a wave, no tick says a time since a CR began", async () => {

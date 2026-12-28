@@ -7,6 +7,10 @@
 //   its sessions, not started before the role's first (and across the whole
 //   scope for a role with no session in it), done, abandoned or end unknown
 //   after its last as that session ended, and nothing past the scope's edges;
+// - an orchestrator says idle, within its own session, where agents it started
+//   are at work and its spend, as reported, stands still, its spend drawn on
+//   as one area beneath; not while its spend rises, nor where none of its
+//   agents works, nor where no spend was reported along the way;
 // - its pinned label gives the role, then the model (two named, three or more
 //   counted, model unknown when none was given), then the spend against the
 //   caps with a slash (opus, sonnet · $1.40 / $2.00; $1.10 / — with no cap;
@@ -63,6 +67,7 @@ import {
   T,
   billed,
   defaultExtents,
+  harness,
   laneSpend,
   notional,
   type SessionRec,
@@ -623,5 +628,120 @@ describe("the order of the lanes: orchestrators, then the roles as each began wo
 
     await actThenSettle(() => fitButton().click());
     expectOrder([MAIN_LANE, TRACK_LANE], NEW_ROLES_ORDER, "fitted to CR-C again");
+  });
+});
+
+/**
+ * The default board, its orchestrator's session (`s-orch`) started at T − 20
+ * min, after spend reports are whole since (T − 30 min), and running all
+ * through CR-C, carrying the spend reports given, priced by its harness.
+ */
+function orchestratorSpendBoard(reports: Array<[minutes: number, usd: number]>): TimelineBoard {
+  const board = defaultBoard();
+  const orch = board.records.sessions.find((s) => s.id === "s-orch")!;
+  orch.startedAt = T - 20 * MINUTE;
+  orch.spend = reports.map(([minutes, usd]) => ({ at: T + minutes * MINUTE, cost: harness(usd) }));
+  orch.cost = harness(reports.at(-1)![1]);
+  return board;
+}
+
+/** Its spend reported at T+10 ($0.50) and T+20 ($0.60), standing still to T+90 ($0.60), then rising to T+120 ($1.10), the last report. */
+const STILL_FROM_20_TO_90: Array<[number, number]> = [
+  [10, 0.5],
+  [20, 0.6],
+  [90, 0.6],
+  [120, 1.1],
+];
+
+/** The orchestrator's idle spells on its lane, each saying idle. */
+function orchestratorIdle(lane: string): Array<[number | null, number | null]> {
+  const idle = inLane("timeline-idle", lane);
+  for (const spell of idle) expect(says(spell), "the spell says idle").toContain("idle");
+  return idle.map(span);
+}
+
+describe("an orchestrator is idle while agents it started are at work and its own spend, as reported, stands still", () => {
+  // The agents orch-1 started at work in CR-C: RED T+5–35, GREEN T+40–100
+  // (two overlapping), RED T+50–70, VERIFY T+100–105, FIX T+110–160, DOCS
+  // T+120–130; none at work T+35–40 nor T+105–110.
+  test("it is idle where its spend stands still between two reports and agents it started are at work, never across T+35–40 when none of them works, nor where its spend rises, nor past its last report", async () => {
+    await mountTimeline(orchestratorSpendBoard(STILL_FROM_20_TO_90), TIMELINE_PATH);
+
+    expect(orchestratorIdle(ORCH_LANE)).toEqual([
+      [T + 20 * MINUTE, T + 35 * MINUTE],
+      [T + 40 * MINUTE, T + 90 * MINUTE],
+    ]);
+  });
+
+  test("its spend is drawn as one area through the spell, not broken off, from its reports", async () => {
+    await mountTimeline(orchestratorSpendBoard(STILL_FROM_20_TO_90), TIMELINE_PATH);
+
+    expect(orchestratorIdle(ORCH_LANE), "the spell is drawn").toEqual([
+      [T + 20 * MINUTE, T + 35 * MINUTE],
+      [T + 40 * MINUTE, T + 90 * MINUTE],
+    ]);
+    const areas = inLane("timeline-spend", ORCH_LANE);
+    expect(areas.map((a) => a.getAttribute("data-session-id")), "one area for its one session").toEqual(["s-orch"]);
+    expect(numberAttr(areas[0]!, "data-start")!, "from before the first spell").toBeLessThanOrEqual(T + 20 * MINUTE);
+    const end = numberAttr(areas[0]!, "data-end");
+    expect(end === null || end >= T + 90 * MINUTE, `to past the last spell, or on to now while its session runs (data-end ${end})`).toBe(true);
+    expect(areas[0]!.getAttribute("data-rise"), "drawn from its kept reports").toBe("reported");
+  });
+
+  test("while its reported spend rises it is not idle, though agents it started are at work", async () => {
+    await mountTimeline(
+      orchestratorSpendBoard([
+        [10, 0.5],
+        [20, 0.6],
+        [50, 0.6],
+        [90, 0.9],
+        [120, 1.1],
+      ]),
+      TIMELINE_PATH,
+    );
+
+    expect(orchestratorIdle(ORCH_LANE), "still T+20–50 only, GREEN and RED at work T+50–90 while it rose").toEqual([
+      [T + 20 * MINUTE, T + 35 * MINUTE],
+      [T + 40 * MINUTE, T + 50 * MINUTE],
+    ]);
+  });
+
+  test("an agent another orchestrator started doesn't make this one idle, and that orchestrator, with no spend reported along the way, has no idle spell and says nothing of it", async () => {
+    const board = orchestratorSpendBoard(STILL_FROM_20_TO_90);
+    board.records.sessions.push(
+      {
+        id: "s-track-1",
+        agentId: "track-1",
+        role: "ORCHESTRATOR",
+        lane: TRACK_LANE,
+        startedAt: T - 60 * MINUTE,
+        status: "running",
+        cost: harness(0.3),
+        spend: [],
+      },
+      { ...sessionOf("role:RED", "RED", "s-red-t", T + 35 * MINUTE, T + 40 * MINUTE), dispatchedBy: "track-1" },
+    );
+    await mountTimeline(board, TIMELINE_PATH);
+
+    expect(orchestratorIdle(ORCH_LANE), "orch-1 is not idle T+35–40, where only track-1's agent works").toEqual([
+      [T + 20 * MINUTE, T + 35 * MINUTE],
+      [T + 40 * MINUTE, T + 90 * MINUTE],
+    ]);
+    expect(laneLabel(TRACK_LANE), "track-1's lane is drawn").toBeDefined();
+    expect(inLane("timeline-idle", TRACK_LANE), "track-1 reported no spend along the way").toHaveLength(0);
+    const trackLane = all("timeline-lane").filter((l) => l.getAttribute("data-lane") === TRACK_LANE);
+    expect(trackLane, "one lane for track-1").toHaveLength(1);
+    expect(squash(trackLane[0]!), "nothing on track-1's lane says idle").not.toMatch(/\bidle\b/);
+  });
+
+  test("a role's idle spell between two of its sessions stays as it was beside the orchestrator's", async () => {
+    await mountTimeline(orchestratorSpendBoard(STILL_FROM_20_TO_90), TIMELINE_PATH);
+
+    expect(orchestratorIdle(ORCH_LANE), "the orchestrator's spells").toEqual([
+      [T + 20 * MINUTE, T + 35 * MINUTE],
+      [T + 40 * MINUTE, T + 90 * MINUTE],
+    ]);
+    expect(orchestratorIdle("role:RED"), "RED's spell between its sessions").toEqual([[T + 35 * MINUTE, T + 50 * MINUTE]]);
+    expect(inLane("timeline-idle", "role:GREEN"), "GREEN's sessions overlap").toHaveLength(0);
   });
 });

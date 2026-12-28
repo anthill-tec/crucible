@@ -34,11 +34,14 @@
 //     timeline-retry        a button that asks for that stretch again
 //   timeline-axis-tick      `data-at` its instant; its text reads the clock in
 //                           the board's zone (`HH:MM`) or the day (`MM-DD`).
-//                           Beneath the lanes. Inside it, only for a CR picked
-//                           and only at an instant within that CR's extent:
+//                           Beneath the lanes. Inside it, only for a CR picked:
+//                           on every tick while the view is fitted to that CR,
+//                           those past its end included, and otherwise only at
+//                           an instant within that CR's extent:
 //     timeline-axis-elapsed the time since the CR began, `H:MM` (0:10, 2:40);
-//                           past the CR's edges, and for a wave or a
-//                           release, the tick reads the clock and the day
+//                           zoomed or scrolled off the fit past the CR's
+//                           edges, and for a wave or a release, the tick
+//                           reads the clock and the day
 //   timeline-fit            a button, `aria-pressed` "true" while the view is
 //                           fitted to the scope picked, "false" once zoomed or
 //                           scrolled from it; a click fits the view again.
@@ -58,7 +61,12 @@
 //                           while running), `data-state` running | done |
 //                           abandoned | unknown, and says its state in words
 //     timeline-idle         `data-start`, `data-end`: an idle spell between
-//                           two of the lane's sessions
+//                           two of the lane's sessions; on an orchestrator's
+//                           lane, within its session, a stretch where agents
+//                           it started (`dispatchedBy`) are at work and its
+//                           reported spend stands still between two of its
+//                           reports; says idle. Its spend stays one area
+//                           through the spell.
 //     timeline-run          `data-run-id`, `data-at`, `data-kind`,
 //                           `data-outcome` passed | failed | aborted, and says
 //                           its outcome in words: passed, failed, or, for an
