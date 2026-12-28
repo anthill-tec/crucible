@@ -27,3 +27,17 @@ Feature: the Timeline tab holds the busiest release without a long main-thread t
     And I zoom the busy timeline in and out through the page's own protocol
     And a report arrives on the board and the busy timeline reads it
     Then no main-thread task the page ran while the busy release was on show took longer than 250 ms
+
+  Scenario: the busy release far out, zoomed to five minutes and back, pulled and switched, holds no task over 250 ms
+    Given a project named "Timeline Busy Zoom Project" is registered
+    And its release holds the busiest release's records
+    And the viewport is 1440x900
+    When I open the workspace with the page's clock at the busy release's day
+    Then the page's main thread has been quiet for 500 ms within 30 seconds
+    When I start watching the page's main-thread tasks
+    And I open the Timeline tab on the busy release through the page's own protocol
+    And I fit the busy timeline to its release through the page's own protocol
+    And I zoom the busy timeline in to five minutes and back out to 31 days through the page's own protocol
+    And I pull the busy timeline back and on with the mouse held through the page's own protocol
+    And I switch the busy timeline's events on, and its spend off and on again, through the page's own protocol
+    Then no main-thread task the page ran while the busy release was on show took longer than 250 ms

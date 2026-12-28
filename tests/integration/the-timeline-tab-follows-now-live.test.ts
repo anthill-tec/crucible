@@ -223,3 +223,35 @@ describe("scrolled away from now, the view stays where the reader left it", () =
     expect(reachesNow(view(), NOW + 2 * MINUTE), "and the view still reaches now").toBe(true);
   });
 });
+
+describe("close in, at five minutes, the view follows now as it does fitted", () => {
+  test("zoomed in as far as it goes and brought back to now, a run of 30 s that has just finished is read once and drawn as a bar in its place, the view still five minutes reaching now", async () => {
+    const board = liveBoard();
+    await mountTimeline(board, TIMELINE_PATH);
+    for (let i = 0; i < 40 && !isDisabled(zoomButton("in")); i++) await actThenSettle(() => zoomButton("in").click());
+    expect(view().until - view().since, "zoomed in as far as it goes: five minutes").toBe(5 * MINUTE);
+
+    const back = nowControls();
+    expect(back, "five minutes about the CR's middle don't reach now: the way back is offered").toHaveLength(1);
+    await actThenSettle(() => back[0]!.click());
+    expect(reachesNow(view(), NOW), "back at now").toBe(true);
+    expect(view().until - view().since, "the way back to now keeps the zoom").toBe(5 * MINUTE);
+    const before = stretchReads().length;
+
+    // Reported as the view shows now: it finished a minute ago, after 30 s.
+    const close: RunRec = { ...NEW_RUN, at: NOW - MINUTE, tier: "unit", total: 4, failed: 1, durationMs: 30_000 };
+    board.records.runs.push(close);
+    await frame("events");
+    await settleTwice();
+
+    expect(stretchReads().slice(before), "one report costs one read").toHaveLength(1);
+    const run = mark("timeline-run", "data-run-id", NEW_RUN.id);
+    expect(laneHolding(run)).toBe("role:RED");
+    expect(numberAttr(run, "data-at")).toBe(close.at);
+    expect(numberAttr(run, "data-duration-ms"), "close in, the run is a bar as long as it took").toBe(30_000);
+    expect(numberAttr(run, "data-start")).toBe(close.at - 30_000);
+    expect(reachesNow(view(), NOW), "the view still reaches now").toBe(true);
+    expect(view().until - view().since, "and still shows five minutes").toBe(5 * MINUTE);
+    expect(nowControls(), "no way back to now is offered while the view is there").toHaveLength(0);
+  });
+});

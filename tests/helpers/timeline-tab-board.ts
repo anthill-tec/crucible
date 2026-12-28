@@ -141,6 +141,70 @@
 //     timeline-summary-unpriced `data-count`, only when some session on show
 //                              is of unknown cost; says cost(s) unknown
 //   timeline-not-offered    on the phone and tablet bands, at the address
+//
+// One zoom, the switches, the strip and the way back to now (storyboard F45,
+// points 8, 9, 10, 12, 16, 20 and 26):
+//   timeline-switch         four buttons above the lanes, in this order:
+//                           `data-switch` spend | runs | cycles | events, each
+//                           saying its name; `aria-pressed` "true" while on.
+//                           spend, runs and cycles are on at first, events
+//                           off. Each turns only its own layer on or off; the
+//                           choice is kept on this browser, for every project.
+//                           With spend off no timeline-spend (nor its points)
+//                           is drawn and each session stays a flat bar; with
+//                           runs off no timeline-run, with cycles off no
+//                           timeline-cycle, and with events off no
+//                           timeline-event and no timeline-gate. Sessions, the
+//                           lanes' words and their labels always show. No
+//                           switch for a link of any kind is offered here.
+//     timeline-event        (events on) `data-event-id`, `data-at`; says what
+//                           the orchestrator reported (its text)
+//     timeline-gate         (events on) on its orchestrator's lane:
+//                           `data-gate-id`, `data-at`, `data-outcome` passed |
+//                           failed; says gate passed | gate failed
+//   Far out, where a role's sessions on a CR can't be told apart:
+//     timeline-cr-work      in its role's `timeline-lane`, one per role and
+//                           CR: `data-cr`, `data-start` (that role's first
+//                           session on the CR) and `data-end` (its last one's
+//                           end); in place of the sessions and runs, which
+//                           are not drawn. Inside it:
+//       timeline-cr-work-cost     one per kind of cost, `data-cost-source`,
+//                                 `data-notional`, its text the dollars: the
+//                                 sum of its sessions' costs of that kind
+//       timeline-cr-work-unpriced `data-count`, only when some of its sessions
+//                                 are of unknown cost; says cost unknown
+//       timeline-cr-work-runs     `data-count`: its runs; says <n> runs
+//       timeline-cr-work-failed   `data-count`, only when some failed; says
+//                                 <n> failed
+//     timeline-cr-name      across the lanes, one per CR whose work is in
+//                           view: `data-cr`; says the CR; a click fits the
+//                           view to that CR, as its chip does
+//   Close in (down to five minutes):
+//     timeline-run          a run whose length was reported is a bar:
+//                           `data-start` its start (its finish less its
+//                           length) and `data-duration-ms`; says its suite and
+//                           its result (unit: 2 of 37 failed). One whose
+//                           length nobody reported stays a tick, with neither.
+//     timeline-spend-point  on a priced session's spend, one per kept spend
+//                           report in view: `data-session-id`, `data-at`; says
+//                           its amount ($0.90). Drawn only close in.
+//   timeline-now            a button saying now →, before timeline-zoom-out
+//   timeline-strip          under the chart: `data-since` the start of the
+//                           first day on record, `data-until` now. Inside it:
+//     timeline-strip-day    one per day of the board's zone, oldest first,
+//                           `data-at` its first instant; says its day (MM-DD);
+//                           a click brings that day into the middle of the view
+//     timeline-strip-handle `data-since`/`data-until`: the view's; dragging it
+//                           moves the view
+//     timeline-strip-back   buttons: the view moved back, or on, at its zoom
+//     timeline-strip-on
+//   When there is no room (point 26): a word that doesn't fit whole in its box,
+//   or beside its mark, isn't drawn, never cut and never over its neighbour;
+//   the cursor on the box or mark still says it (its `title`, or the nearest
+//   one around it). Where two cycles begin close together, the later one's
+//   name stands a line lower. A summary too long for its row wraps by itself:
+//   the chips and the zoom buttons keep their places. (The e2e feature
+//   the-timeline-tab-makes-room-for-its-words pins these, as they are layout.)
 import { expect } from "bun:test";
 import { FakeEventSource, installEventSource } from "./stream-workspace-harness";
 import { installChartLibraryFake } from "./chart-library-fake";
@@ -212,6 +276,8 @@ export interface TimelineBoard {
   queue: QueueRow[];
   /** The project's metadata map, as the projects list carries it; none by default. */
   metadata?: Record<string, string>;
+  /** More projects the projects list holds beside this one, by key. */
+  otherProjects?: string[];
   /** How a stretch read is answered; the records' stretch by default. */
   stretch?: (url: URL, answer: () => Response) => Response | Promise<Response>;
 }
@@ -282,6 +348,15 @@ function answerFrom(board: TimelineBoard) {
             lastActivity: Date.now(),
             ...(board.metadata !== undefined ? { metadata: board.metadata } : {}),
           },
+          ...(board.otherProjects ?? []).map((key) => ({
+            key,
+            name: key,
+            type: "backend",
+            agentsOnline: 0,
+            agentsTotal: 0,
+            active: true,
+            lastActivity: Date.now(),
+          })),
         ],
       });
     }
@@ -299,13 +374,17 @@ function answerFrom(board: TimelineBoard) {
 
 let stream: FakeEventSource | null = null;
 
-/** Mount the workspace at `pathname` on `board`, and open its stream. */
-export async function mountTimeline(board: TimelineBoard, pathname: string): Promise<void> {
+/**
+ * Mount the workspace at `pathname` on `board`, and open its stream. `storage`
+ * is what this browser kept before the page loads (as `keptStorage` read it).
+ */
+export async function mountTimeline(board: TimelineBoard, pathname: string, storage: Record<string, string> = {}): Promise<void> {
   stream = null;
   await mountUi({
     pathname,
     fetch: answerFrom(board),
     beforeBoot: () => {
+      for (const [k, v] of Object.entries(storage)) window.localStorage.setItem(k, v);
       installChartLibraryFake();
       installEventSource(
         class extends FakeEventSource {
@@ -519,4 +598,61 @@ export function numberAttr(el: Element, name: string): number | null {
 
 export function laneLabel(lane: string): HTMLElement {
   return mark("timeline-lane-label", "data-lane", lane);
+}
+
+// ── the switches, the strip, far out ───────────────────────────────────────
+
+export type SwitchName = "spend" | "runs" | "cycles" | "events";
+
+export function switches(): HTMLElement[] {
+  return all("timeline-switch", timelinePane());
+}
+
+export function switchOf(name: SwitchName): HTMLElement {
+  const found = switches().filter((s) => s.getAttribute("data-switch") === name);
+  expect(found, `the Timeline offers one ${name} switch`).toHaveLength(1);
+  return found[0]!;
+}
+
+export function isOn(name: SwitchName): boolean {
+  return switchOf(name).getAttribute("aria-pressed") === "true";
+}
+
+/** Turn the `name` switch on or off, by a click when it isn't already so. */
+export async function setSwitch(name: SwitchName, on: boolean): Promise<void> {
+  if (isOn(name) !== on) await actThenSettle(() => switchOf(name).click());
+  expect(isOn(name), `the ${name} switch is ${on ? "on" : "off"}`).toBe(on);
+}
+
+/** Everything this browser keeps, as a page that loads next would find it. */
+export function keptStorage(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (let i = 0; i < window.localStorage.length; i++) {
+    const k = window.localStorage.key(i);
+    if (k !== null) out[k] = window.localStorage.getItem(k) ?? "";
+  }
+  return out;
+}
+
+export function strip(): HTMLElement {
+  const found = all("timeline-strip", timelinePane());
+  expect(found, "the Timeline shows one strip").toHaveLength(1);
+  return found[0]!;
+}
+
+export function stripPart(testid: string): HTMLElement {
+  const found = all(testid, strip());
+  expect(found, `the strip holds one ${testid}`).toHaveLength(1);
+  return found[0]!;
+}
+
+/** The stretch the strip's handle stands for. */
+export function handle(): Stretch {
+  const h = stripPart("timeline-strip-handle");
+  return { since: Number(h.getAttribute("data-since")), until: Number(h.getAttribute("data-until")) };
+}
+
+/** The CRs named above the work in view, as drawn. */
+export function crNames(): string[] {
+  return all("timeline-cr-name", timelinePane()).map((n) => n.getAttribute("data-cr") ?? "");
 }

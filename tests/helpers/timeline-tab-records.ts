@@ -73,6 +73,13 @@ export interface RunRec {
   session?: string;
   cr?: string;
   cycleId?: number;
+  /** A test run's tier (its suite: unit, integration, …), as the board filed it. */
+  tier?: string;
+  /** A test run's tests, and how many of them failed. */
+  total?: number;
+  failed?: number;
+  /** How long the run took, as its runner reported it; none when nobody did. */
+  durationMs?: number;
 }
 
 export interface StateRec {
@@ -106,6 +113,17 @@ export interface EventRec {
   lane: string;
   at: number;
   cr?: string;
+  /** What the orchestrator reported, in its own words. */
+  text?: string;
+}
+
+/** A gate's outcome, as the read gives it: on the lane of the orchestrator that posted it. */
+export interface GateRec {
+  id: string;
+  at: number;
+  outcome: "passed" | "failed";
+  cr?: string;
+  lane: string;
 }
 
 export interface MessageRec {
@@ -131,6 +149,8 @@ export interface Records {
   cycles: CycleRec[];
   merges: MergeRec[];
   events: EventRec[];
+  /** The gates' outcomes; none when the records hold none. */
+  gates?: GateRec[];
   messages: MessageRec[];
 }
 
@@ -163,6 +183,7 @@ export interface StretchBody extends Omit<Records, "reach"> {
 /** A message subject, an event type and a CR title that are markup and quotes, to be drawn as text. */
 export const ODD_SUBJECT = `<img src=x onerror="globalThis.__timelinePwned=1"> & "quoted" <b>bold</b>`;
 export const ODD_EVENT_TYPE = "routing <b>odd</b> & <i>more</i>";
+export const ODD_EVENT_TEXT = `asked <img src=x onerror="globalThis.__timelinePwned=1"> & "which" <b>way</b>`;
 export const ODD_TITLE = `a title <i>with</i> markup & ${"a long tail ".repeat(20).trim()}`;
 
 /**
@@ -182,8 +203,8 @@ export const ODD_TITLE = `a title <i>with</i> markup & ${"a long tail ".repeat(2
  *     FIX: one session over its cap, $3.38 notional against $2.50;
  *     DOCS: one session of unknown cost;
  *     a run of an agent with no session and no role, on the unknown lane;
- *     three cycles, two orchestrator events and one message on the
- *     orchestrator's lane.
+ *     three cycles, two orchestrator events (each with its words), a failed
+ *     then a passed gate, and one message on the orchestrator's lane.
  * - runs are whole since T − 1 day, state and spend reports since T − 30 min.
  */
 export function defaultRecords(): Records {
@@ -372,8 +393,12 @@ export function defaultRecords(): Records {
       { cr: "CR-B", planId: 125, commit: "b2b2b2b", at: T - DAY + 90 * MINUTE },
     ],
     events: [
-      { id: 41, type: "ruling-asked", reporter: ORCH, lane: ORCH_LANE, at: T + 20 * MINUTE, cr: "CR-C" },
-      { id: 42, type: ODD_EVENT_TYPE, reporter: ORCH, lane: ORCH_LANE, at: T + 150 * MINUTE, cr: "CR-C" },
+      { id: 41, type: "ruling-asked", reporter: ORCH, lane: ORCH_LANE, at: T + 20 * MINUTE, cr: "CR-C", text: "which cap holds for FIX" },
+      { id: 42, type: ODD_EVENT_TYPE, reporter: ORCH, lane: ORCH_LANE, at: T + 150 * MINUTE, cr: "CR-C", text: ODD_EVENT_TEXT },
+    ],
+    gates: [
+      { id: "g-c-1", at: T + 140 * MINUTE, outcome: "failed", cr: "CR-C", lane: ORCH_LANE },
+      { id: "g-c-2", at: T + 162 * MINUTE, outcome: "passed", cr: "CR-C", lane: ORCH_LANE },
     ],
     messages: [
       {
@@ -487,12 +512,14 @@ export function stretchOf(records: Records, since: number, until: number, now: n
   const cycles = records.cycles.filter((c) => spanIn(c.startedAt, c.endedAt, since, until, now));
   const merges = records.merges.filter((m) => pointIn(m.at, since, until));
   const events = records.events.filter((e) => pointIn(e.at, since, until));
+  const gates = (records.gates ?? []).filter((g) => pointIn(g.at, since, until));
   const messages = records.messages.filter((m) => pointIn(m.at, since, until));
   const laneIds = new Set<string>([
     ...sessions.map((s) => s.lane),
     ...runs.map((r) => r.lane),
     ...states.map((s) => s.lane),
     ...events.map((e) => e.lane),
+    ...gates.map((g) => g.lane),
     ...messages.map((m) => m.lane),
   ]);
   return {
@@ -507,6 +534,7 @@ export function stretchOf(records: Records, since: number, until: number, now: n
     cycles,
     merges,
     events,
+    gates,
     messages,
   };
 }

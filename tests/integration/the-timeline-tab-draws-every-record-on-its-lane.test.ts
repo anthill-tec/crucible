@@ -37,6 +37,7 @@ import {
   numberAttr,
   optionsOf,
   says,
+  setSwitch,
   squash,
   timelinePane,
   view,
@@ -123,6 +124,8 @@ describe("every record of the stretch shown, at its own time and on its own lane
 
   test("reported state changes and orchestrator events are drawn once each on their lane at their time, and the message the read carries is drawn nowhere", async () => {
     await mountTimeline(defaultBoard(), TIMELINE_PATH);
+    // Events are off at first (storyboard F45, point 16): switched on to be drawn.
+    await setSwitch("events", true);
     const { states, events, messages } = recordsShown();
     expect(states).toHaveLength(2);
     expect(events).toHaveLength(2);
@@ -236,6 +239,8 @@ describe("where the records begin, and where a kind of record no longer reaches"
 describe("titles, subjects, types and ids are drawn as text", () => {
   test("an event's type that is markup is said as written, and neither it nor a message's subject makes an element", async () => {
     await mountTimeline(defaultBoard(), TIMELINE_PATH);
+    // Events are off at first (storyboard F45, point 16): switched on to be drawn.
+    await setSwitch("events", true);
 
     const pane = timelinePane();
     expect(pane.querySelectorAll("img, script, b, i"), "no markup from the records becomes an element").toHaveLength(0);

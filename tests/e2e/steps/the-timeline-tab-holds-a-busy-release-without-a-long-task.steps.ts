@@ -169,3 +169,105 @@ Step(
     expect(over, `${summary}; tasks over ${String(boundMs)} ms (start ms after watching began, duration ms)`).toEqual([]);
   },
 );
+
+// ── every zoom, a pull and a switch (storyboard F45, points 10, 12, 16, 20) ──
+
+Step("I fit the busy timeline to its release through the page's own protocol", async ({ page }) => {
+  const opened = await inThePage(page, () => {
+    const chip = document.querySelector<HTMLElement>('[data-testid="timeline-scope-chip"][data-scope-kind="release"]');
+    chip?.click();
+    return chip !== null;
+  });
+  expect(opened, "the Timeline offers its release chip").toBe(true);
+  const offered = await untilInThePage(
+    page,
+    (release: string) => document.querySelector(`[data-testid="timeline-scope-option"][data-scope-kind="release"][data-value="${release}"]`) !== null,
+    RELEASE,
+    WAIT_MS,
+  );
+  expect(offered, `the release chip offers ${RELEASE}`).toBe(true);
+  await inThePage(
+    page,
+    ((release: string) => {
+      document.querySelector<HTMLElement>(`[data-testid="timeline-scope-option"][data-scope-kind="release"][data-value="${release}"]`)?.click();
+    }) as never,
+    RELEASE,
+  );
+  const fitted = await untilInThePage(
+    page,
+    () => document.querySelector('[data-testid="timeline-scope-chip"][data-scope-kind="release"]')?.getAttribute("aria-pressed") === "true",
+    null,
+    WAIT_MS,
+  );
+  expect(fitted, "the view is fitted to the busy release").toBe(true);
+});
+
+/** Press the zoom button `which` until it is off; answers the narrowest or widest stretch shown. */
+async function zoomToTheEnd(page: Page, which: "in" | "out"): Promise<ViewReading> {
+  for (let i = 0; i < 60; i++) {
+    const v = await viewNow(page);
+    const pressed = await inThePage(
+      page,
+      ((w: string) => {
+        const b = document.querySelector<HTMLButtonElement>(`[data-testid="timeline-zoom-${w}"]`);
+        if (b === null || b.disabled || b.getAttribute("aria-disabled") === "true") return false;
+        b.click();
+        return true;
+      }) as never,
+      which,
+    );
+    if (!pressed) return v;
+    await untilTheViewMoves(page, v, `zooming ${which} changes the stretch shown`);
+  }
+  throw new Error(`zoom-${which} was never off after 60 presses`);
+}
+
+Step("I zoom the busy timeline in to five minutes and back out to 31 days through the page's own protocol", async ({ page }) => {
+  const closest = await zoomToTheEnd(page, "in");
+  expect(closest.until - closest.since, "zoomed in as far as it goes: five minutes").toBe(5 * MINUTE);
+  const widest = await zoomToTheEnd(page, "out");
+  expect(widest.until - widest.since, "zoomed out as far as it goes: 31 days").toBe(31 * 24 * 60 * MINUTE);
+});
+
+Step("I pull the busy timeline back and on with the mouse held through the page's own protocol", async ({ page }) => {
+  const session = await protocolSession(page);
+  for (const dx of [300, -300]) {
+    const v = await viewNow(page);
+    const x = Math.round(v.x + v.width / 2);
+    const y = Math.round(v.y + Math.min(v.height / 2, 200));
+    await session.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+    for (let step = 1; step <= 10; step++) {
+      await session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x + Math.round((dx * step) / 10), y, button: "left", buttons: 1 });
+    }
+    await session.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: x + dx, y, button: "left", buttons: 0, clickCount: 1 });
+    await untilTheViewMoves(page, v, "pulling the busy timeline moves it");
+  }
+});
+
+Step("I switch the busy timeline's events on, and its spend off and on again, through the page's own protocol", async ({ page }) => {
+  for (const [name, on] of [
+    ["events", true],
+    ["spend", false],
+    ["spend", true],
+  ] as const) {
+    const clicked = await inThePage(
+      page,
+      ((n: string) => {
+        const s = document.querySelector<HTMLElement>(`[data-testid="timeline-switch"][data-switch="${n}"]`);
+        s?.click();
+        return s !== null;
+      }) as never,
+      name,
+    );
+    expect(clicked, `the Timeline offers its ${name} switch`).toBe(true);
+    const switched = await untilInThePage(
+      page,
+      (want: { n: string; on: boolean }) =>
+        document.querySelector(`[data-testid="timeline-switch"][data-switch="${want.n}"]`)?.getAttribute("aria-pressed") === String(want.on),
+      { n: name, on },
+      WAIT_MS,
+    );
+    expect(switched, `the ${name} switch is ${on ? "on" : "off"}`).toBe(true);
+    await inThePage(page, () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  }
+});

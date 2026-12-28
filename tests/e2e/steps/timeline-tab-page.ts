@@ -152,3 +152,47 @@ export async function untilInThePage<A>(page: Page, probe: (arg: A) => boolean, 
   if (exceptionDetails !== undefined) throw new Error(`the page threw: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`);
   return result.value === true;
 }
+
+// ── boxes on the page ──────────────────────────────────────────────────────
+
+/** A box on the page, in CSS pixels. */
+export interface Box {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/** Where instant `t` stands in a view `v` read by `viewOf`. */
+export function xOf(v: { since: number; until: number; x: number; width: number }, t: number): number {
+  return v.x + ((t - v.since) / (v.until - v.since)) * v.width;
+}
+
+/** Whether two boxes share more than half a pixel each way. */
+export function overlap(a: Box, b: Box): boolean {
+  return a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+}
+
+/** The box of the text of each element of `testid`, by `attr`: none for one that draws no text. Self-contained: it runs in the page. */
+export function textBoxes(args: { testid: string; attr: string }): Array<{ id: string; box: Box | null }> {
+  return Array.from(document.querySelectorAll(`[data-testid="${args.testid}"]`)).map((el) => {
+    let left = Infinity;
+    let right = -Infinity;
+    let top = Infinity;
+    let bottom = -Infinity;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      if ((node.textContent ?? "").trim() === "") continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      for (const r of Array.from(range.getClientRects())) {
+        if (r.width === 0 && r.height === 0) continue;
+        left = Math.min(left, r.left);
+        right = Math.max(right, r.right);
+        top = Math.min(top, r.top);
+        bottom = Math.max(bottom, r.bottom);
+      }
+    }
+    return { id: el.getAttribute(args.attr) ?? "", box: left === Infinity ? null : { left, right, top, bottom } };
+  });
+}
