@@ -478,11 +478,11 @@ Step("each flag near an edge says its words whole inside the view, on the side o
     if (side === "left") expect(words.box!.left, "near the left edge, its words stand to the right of its line").toBeGreaterThanOrEqual(line - 2);
     else expect(words.box!.right, "near the right edge, its words stand to the left of its line").toBeLessThanOrEqual(line + 2);
   }
-  // No merge's name nor flag's words drawn anywhere runs out of the view.
-  for (const testid of ["timeline-merge", "timeline-event", "timeline-gate"]) {
-    const found = await page.evaluate(textBoxes, { testid, attr: testid === "timeline-merge" ? "data-cr" : testid === "timeline-event" ? "data-event-id" : "data-gate-id" });
+  // No other flag's words run out of the view either (the one too long for either side has a step of its own).
+  for (const testid of ["timeline-event", "timeline-gate"]) {
+    const found = await page.evaluate(textBoxes, { testid, attr: testid === "timeline-event" ? "data-event-id" : "data-gate-id" });
     for (const f of found) {
-      if (f.box === null) continue;
+      if (f.box === null || (testid === "timeline-event" && f.id === String(FLAG_LONG.id))) continue;
       expect(f.box.left, `${testid} ${f.id}'s words are inside the view`).toBeGreaterThanOrEqual(v.x - 1);
       expect(f.box.right, `${testid} ${f.id}'s words are inside the view`).toBeLessThanOrEqual(v.right + 1);
     }

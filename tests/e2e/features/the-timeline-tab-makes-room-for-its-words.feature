@@ -101,16 +101,28 @@ Feature: the Timeline tab makes room for its words
     And I fit the timeline to the release
     Then no cycle's line nor merge's line runs through any word on a lane, a run's words or a spend point's
 
-  Scenario Outline: at <width> wide, a merge's name and a flag near the view's edges stay inside the view, or are left out and said under the cursor
-    Given a project named "Timeline Edge Names <width> Project" is registered
+  Scenario Outline: at <width> wide, a merge's name near the view's left edge stands to the right of its line, inside the view
+    Given a project named "Timeline Edge Merge <width> Project" is registered
+    And its release holds the CRs whose work the timeline draws, with a merge and flags near the edges of the CR in progress's fit and a flag too long for either side
+    And the viewport is <width>x900
+    When I open the Timeline's address for that project
+    And I fit the timeline to the CR in progress
+    Then the merge near the view's left edge is named to the right of its line, whole, inside the view
+
+    Examples:
+      | width |
+      | 1280  |
+      | 1440  |
+
+  Scenario Outline: at <width> wide, a flag near the view's edges stays inside the view, and one too long for either side is left out and said under the cursor
+    Given a project named "Timeline Edge Flags <width> Project" is registered
     And its release holds the CRs whose work the timeline draws, with a merge and flags near the edges of the CR in progress's fit and a flag too long for either side
     And the viewport is <width>x900
     When I open the Timeline's address for that project
     And I fit the timeline to the CR in progress
     And I turn the Timeline's events on
-    Then the merge near the view's left edge is named to the right of its line, whole, inside the view
+    Then the flag too long for either side draws no words, and the cursor on it says them
     And each flag near an edge says its words whole inside the view, on the side of its line away from that edge
-    And the flag too long for either side draws no words, and the cursor on it says them
 
     Examples:
       | width |
