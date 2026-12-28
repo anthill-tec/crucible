@@ -2471,7 +2471,8 @@ def auto_ingest(reports_dir, *, get_fn, project_key, agent_id, cycle_id,
         return 1
     context = _core.cycle_context(run_context, cycle_id)
     warnings = _core.preflight_cycle_warnings(
-        get_fn, project_key, agent_id, cycle_id=cycle_id, context=context)
+        get_fn, project_key, agent_id, cycle_id=cycle_id, context=context,
+        runs_runner=False)
     resp = file_reports(paths, context or None)
     emit_run(resp, warnings)
     failed = failed_exits and _core.filed_run(resp).get("failed")
