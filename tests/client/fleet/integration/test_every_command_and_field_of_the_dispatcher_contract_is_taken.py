@@ -109,8 +109,9 @@ RUN_NEEDS_ITS_CYCLE_WORDS = (
     "is refused, so that no run is missing from its cycle's counts.")
 REFUSAL_EXIT = "A refusal's exit:"
 REFUSAL_EXIT_WORDS = (
-    "2 when the client refuses before sending, so sending the same again never helps; "
-    "1 when the board refuses, or can't be reached or is busy.")
+    "2 when the call itself is wrong, a field missing or not allowed, so that sending the "
+    "same again never helps; 1 for every other refusal: a folder with no report in it, a run "
+    "that needs its cycle, a board that refuses, can't be reached or is busy.")
 CLIENT_REFUSAL_EXIT = 2
 BOARD_REFUSAL_EXIT = 1
 
@@ -460,7 +461,7 @@ class EveryCommandAndFieldOfTheContractTest(unittest.TestCase):
 
     # —— what a refusal exits ——
 
-    def test_a_refusal_exits_2_when_the_client_refuses_before_sending_and_1_when_the_board_refuses_or_cannot_be_reached_or_is_busy(self):
+    def test_a_refusal_exits_2_when_the_call_itself_is_wrong_and_1_for_every_other_refusal(self):
         self.holds_rule(REFUSAL_EXIT, REFUSAL_EXIT_WORDS)
         proxy = RecordingProxy(self.board.base)
         self.addCleanup(proxy.close)
@@ -475,23 +476,34 @@ class EveryCommandAndFieldOfTheContractTest(unittest.TestCase):
         for client in CLIENTS:
             agent = f"exit-{client}"
             self.start_plain(agent, client=client)
-            refused_by_the_client = {
+            the_call_is_wrong = {
                 "a must-have left out": ("session-start", "--agent", f"{agent}-unstarted"),
                 "a value outside the list": ("session-state", "--agent", agent,
                                              "--state", "paused"),
-                "a folder that holds no report": ("auto-ingest", "--agent", agent,
-                                                  "--reports", str(empty)),
-                "a folder that is not there": ("auto-ingest", "--agent", agent, "--reports",
-                                               str(self.scratch / "exit-not-there")),
             }
-            for what, (verb, *argv) in refused_by_the_client.items():
+            for what, (verb, *argv) in the_call_is_wrong.items():
                 with self.subTest(client=client, refused=what):
                     call = self.dispatcher.run(client, verb, *argv)
                     self.assertIs(call.axi.get("ok"), False, call.why())
                     self.assertEqual(call.records, [], f"nothing was sent: {call.why()}")
                     self.assertEqual(call.result.returncode, CLIENT_REFUSAL_EXIT,
-                                     f"{CONTRACT_NAME} §5: the client refuses {what} before "
-                                     f"sending, exit {CLIENT_REFUSAL_EXIT}; {call.why()}")
+                                     f"{CONTRACT_NAME} §5: the call itself is wrong ({what}), "
+                                     f"exit {CLIENT_REFUSAL_EXIT}; {call.why()}")
+
+            a_folder_with_no_report = {
+                "a folder that holds no report": ("auto-ingest", "--agent", agent,
+                                                  "--reports", str(empty)),
+                "a folder that is not there": ("auto-ingest", "--agent", agent, "--reports",
+                                               str(self.scratch / "exit-not-there")),
+            }
+            for what, (verb, *argv) in a_folder_with_no_report.items():
+                with self.subTest(client=client, refused=what):
+                    call = self.dispatcher.run(client, verb, *argv)
+                    self.assertIs(call.axi.get("ok"), False, call.why())
+                    self.assertEqual(call.records, [], f"nothing was sent: {call.why()}")
+                    self.assertEqual(call.result.returncode, BOARD_REFUSAL_EXIT,
+                                     f"{CONTRACT_NAME} §5: a folder with no report in it "
+                                     f"({what}), exit {BOARD_REFUSAL_EXIT}; {call.why()}")
 
             with self.subTest(client=client, refused="by the board"):
                 call = self.dispatcher.run(client, "session-state", "--agent",

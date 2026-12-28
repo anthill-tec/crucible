@@ -494,7 +494,7 @@ axi:
 $ <client> auto-ingest --project-dir <project-dir> --agent red-1 --reports <empty-folder> --cycle <cycle-id>
 ```
 
-Answer, exit 2:
+Answer, exit 1:
 
 ```
 axi:
@@ -517,7 +517,7 @@ axi:
 $ <client> auto-ingest --project-dir <project-dir> --agent red-1 --reports <missing-folder> --cycle <cycle-id>
 ```
 
-Answer, exit 2:
+Answer, exit 1:
 
 ```
 axi:

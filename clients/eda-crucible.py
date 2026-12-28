@@ -3142,7 +3142,8 @@ def cmd_auto_ingest(args):
             _emit_axi, warnings=warnings,
             fields={"verdict": _filed_verdict(resp)}),
         names=(_axi().HANDED_ON_REPORT_NAMES if args.reports
-               else (_axi().JUNIT_REPORT_GLOB,)))
+               else (_axi().JUNIT_REPORT_GLOB,)),
+        handed_on=bool(args.reports))
 
 
 #: The next steps after `check`: on a pass, and on a failure.

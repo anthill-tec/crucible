@@ -2354,14 +2354,17 @@ def handed_on_report_paths(reports_dir, names=HANDED_ON_REPORT_NAMES):
 
 def auto_ingest(reports_dir, *, get_fn, project_key, agent_id, cycle_id,
                 run_context, file_reports, emit, emit_run,
-                names=HANDED_ON_REPORT_NAMES, failed_exits=False):
+                names=HANDED_ON_REPORT_NAMES, failed_exits=False,
+                handed_on=True):
     """File the JUnit reports of `reports_dir` (each file `names` matches)
     as ONE run of `agent_id`, under `cycle_id` when given. Nothing is run and
     nothing in the folder is moved or written to.
 
     A folder that is missing or holds no report is refused before the board
     is asked anything: `emit(ok, fields, warnings, line)` gives the refusal's
-    envelope, its `error` the reason, and the verb exits 1. Otherwise the
+    envelope, its `error` the reason, and the verb exits 1. A folder
+    `handed_on` (`--reports`) is refused in words of the folder alone, since
+    no runner ran; a client's usual folder keeps its runner's words. Otherwise the
     attribution pre-flight is read, `file_reports(paths, context)` makes the
     one ingest and `emit_run(resp, warnings)` gives its envelope. The exit is
     0 when the board filed the run, 1 when it did not; `failed_exits` makes
@@ -2372,10 +2375,17 @@ def auto_ingest(reports_dir, *, get_fn, project_key, agent_id, cycle_id,
         reason = (f"no {artifact} in {reports_dir}" if os.path.isdir(reports_dir)
                   else f"the reports folder {reports_dir} does not exist")
         print(f"[crucible] {reason} \u2014 nothing to ingest", file=sys.stderr)
-        emit(False,
-             {"error": f"{reason}; nothing was filed",
-              "help": _core.no_report_help(AUTO_INGEST_VERB, artifact)},
-             [_core.no_report_warning(AUTO_INGEST_VERB, artifact, 1, "")],
+        error = f"{reason}; nothing was filed"
+        if handed_on:
+            fields = {"error": error,
+                      "help": [f"re-run {AUTO_INGEST_VERB} --agent <agentId>",
+                               "status"]}
+            warning = {"code": "no-test-reports", "detail": error}
+        else:
+            fields = {"error": error,
+                      "help": _core.no_report_help(AUTO_INGEST_VERB, artifact)}
+            warning = _core.no_report_warning(AUTO_INGEST_VERB, artifact, 1, "")
+        emit(False, fields, [warning],
              f"{AUTO_INGEST_VERB}: ok=False \u2014 {reason}")
         return 1
     context = _core.cycle_context(run_context, cycle_id)

@@ -1977,7 +1977,8 @@ def cmd_auto_ingest(args):
         emit_run=lambda resp, warnings: _emit_ingest_axi(
             verb, resp, project_dir, args.agent, warnings=warnings),
         names=(_axi().HANDED_ON_REPORT_NAMES if args.reports
-               else (DEFAULT_JUNIT,)))
+               else (DEFAULT_JUNIT,)),
+        handed_on=bool(args.reports))
 
 
 def cmd_check(args):

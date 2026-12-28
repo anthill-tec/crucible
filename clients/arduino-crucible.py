@@ -1377,7 +1377,7 @@ def cmd_auto_ingest(args):
                     verb, _base_url())])),
         names=(_axi().HANDED_ON_REPORT_NAMES if args.reports
                else (_axi().JUNIT_REPORT_GLOB,)),
-        failed_exits=not args.reports)
+        failed_exits=not args.reports, handed_on=bool(args.reports))
 
 
 def _gate_scope_inputs(args):
@@ -2113,8 +2113,14 @@ def main():
         declares=_TIER_DECLARATION_SURFACE,
         parents=[common])
 
-    ai = sub.add_parser("auto-ingest", parents=[common],
+    # Not from `common`, whose `--agent` is optional: this verb's is a
+    # must-have, refused as the other clients refuse it.
+    ai = sub.add_parser("auto-ingest",
                         help="ingest a PRE-EXISTING native reports dir (no toolchain) (§S3)")
+    ai.add_argument("--agent", required=True, help=_axi().AUTO_INGEST_AGENT_HELP)
+    ai.add_argument("--project-dir",
+                    help="subproject dir with .env + tests/native "
+                         "(default: $ARDUINO_CRUCIBLE_PROJECT_DIR or CWD)")
     ai.add_argument("--dir", default="tests/native", help=_DIR_HELP)
     _axi().add_auto_ingest_reports_arg(
         ai, "the TEST-*.xml of <native_dir>/reports; a filed run that holds "
