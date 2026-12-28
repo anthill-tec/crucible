@@ -212,10 +212,21 @@ export function createSqliteTimeline(db: Database, options: SqliteTimelineOption
             .all(...ids, projectKey, since, until, since)
             .map((row) => ({ session: row.session_id, entry: telemetryEntryOf(row) }));
 
+    // A run that names no role takes that of its agent's latest session begun
+    // by its time, the stretch's or not (an orchestrator's gives none: it
+    // stands on no role's lane), sought by `idx_agent_sessions_agent_started`.
     const runs = db
       .query<RunRow, [string, number, number]>(
         `SELECT e.id, e.agent_id, e.kind, e.tier, e.timestamp, e.total, e.passed, e.failed, e.pending,
-                e.duration_ms, e.status, e.role, e.cycle_id, c.error_count
+                e.duration_ms, e.status,
+                COALESCE(e.role,
+                  (SELECT MAX(CASE WHEN s.role = 'ORCHESTRATOR' OR s.actor = 'orchestrator' THEN NULL ELSE s.role END)
+                     FROM agent_sessions s
+                    WHERE s.project_key = e.project_key AND s.agent_id = e.agent_id
+                      AND s.started_at = (SELECT MAX(u.started_at) FROM agent_sessions u
+                                           WHERE u.project_key = e.project_key AND u.agent_id = e.agent_id
+                                             AND u.started_at <= e.timestamp))) AS role,
+                e.cycle_id, c.error_count
            FROM events e LEFT JOIN run_compiles c ON c.event_id = e.id
           WHERE e.project_key = ? AND e.${RUN_KINDS} AND e.timestamp >= ? AND e.timestamp < ?
           ORDER BY e.timestamp, e.id`,
