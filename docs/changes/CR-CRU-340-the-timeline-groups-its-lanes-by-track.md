@@ -21,6 +21,8 @@ one lane, and the reader can't tell the tracks apart. The board already holds ea
 - **SCRUM, a swim lane at the top** (F45 *SCRUM, a swim lane for design and control*; approved by the user, 2026-12-28): it holds the orchestrators, Mainline first and then a track's own, with the lanes of the other projects they write to. Their
   design and planning, sessions counted against no CR or against a CR before it has a plan, are drawn in slate; their control, sessions of a CR's cycle, in green. It opens and closes as a track does, and summed up it is one line with one shape for
   each wave. The SCRUM chore, its tasks, the person's lane and the waits by kind come in 1.2.0.
+  - **For one CR** (F45 *The SCRUM lane when one CR is on show*; approved by the user, 2026-12-28) it is narrowed to that CR: what its orchestrators did for it is filled, and its cost and messages are that CR's alone. A time in which one was busy with
+    something else is a dotted box that says *other work* and names it, so that it is not taken for idleness; a click goes there.
 - **Mainline** stands in it, above the groups. Work on a CR of no track stands in a last group that says so.
 - **For one CR** there are no groups: its track's orchestrator stands beside Mainline.
 - **Links** end at the lane they name, or at the summed-up lane of a closed group.
@@ -37,7 +39,7 @@ one lane, and the reader can't tell the tracks apart. The board already holds ea
 - **AC4:** CR-CRU-329's bar holds for a busy release of several tracks;
 - **AC5:** a project of one orchestrator reads and looks as it did before this CR, but for CRs worked at once;
 - **AC6:** every CR is found by its own name or in a joined shape, whose figures are the sums of the CRs it joins, and which parts when clicked or zoomed into;
-- **AC7:** the SCRUM lane holds every orchestrator's work of the stretch once, design and control apart, and their sums agree with the indices.
+- **AC7:** the SCRUM lane holds every orchestrator's work of the stretch once, design and control apart, and their sums agree with the indices; for one CR, only that CR's work is filled, and other work is named as such.
 
 ## Non-goals
 
