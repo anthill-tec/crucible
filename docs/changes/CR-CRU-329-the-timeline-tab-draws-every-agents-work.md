@@ -5,45 +5,56 @@
 **Depends on:** CR-CRU-323, CR-CRU-324, CR-CRU-328
 **Release:** 1.1.0, wave 13
 **Points:** 8
-**Design reference:** storyboard F32 (APPROVED 2026-12-19), as the DN's "Rulings of 2026-12-28" revise it; Model B #1876
+**Design reference:** storyboard F45 (APPROVED 2026-12-28), points 1 to 4, 6 to 12, 16, 17, 20, 22 and 23; F44, option A (APPROVED 2026-12-28); Model B #1876
 
 ## Context
 
 Model B #1876 asks for a timeline to navigate by. The user wants to see what the agents did across time, not only test runs, and to scroll back
-through it without end. The curves between the lanes and a moment's detail are CR-CRU-338; replay is CR-CRU-339.
+through it without end. The links between the lanes and a moment's detail are CR-CRU-338, a group of lanes for each track is CR-CRU-340, and replay is
+CR-CRU-339.
 
 ## Scope
 
-- **One read answers a stretch of time** of the project, from what the board holds: its sessions, runs, cycles, merges, orchestrator events and
-  messages, each with its time, its CR where it has one, and its lane. It looks them up by time, and answers no stretch longer than 31 days. No new
+- **One read answers a stretch of time** of the project, from what the board holds: its sessions, runs, cycles, merges, gates' outcomes,
+  orchestrator events and messages, each with its time, its CR where it has one, and its lane. It looks them up by time, and answers no stretch longer than 31 days. No new
   table is added.
 - **The read sits behind a small data layer** (the user, 2026-12-28), so that another database can stand in for SQLite later without a change to the
   route or the page. The layer is an interface whose answers are awaited; it takes and gives the board's own types, with no database handle, row or SQL
   crossing it. SQLite is its one implementation. Its queries are standard SQL: nothing only SQLite has, and a test refuses what isn't.
 - **A workspace tab, Timeline,** beside Roadmap and Workflow. The project's tabs stand in two labelled groups (storyboard F44, A, APPROVED 2026-12-28):
   *work* (Roadmap, Workflow, Timeline) and *tests* (Runs, Coverage, Compile, BDD). Every tab keeps its address and stays one click away.
-- **Lanes.** One lane per role, and one per orchestrator. Its sessions stand end to end, and those that overlap on rows of their own. A run whose
-  agent reported no session stands on its role's lane when the board knows the role, and otherwise on one lane for the unknown.
-- **On a lane:**
-  - each session from start to end, saying whether it is running, done, abandoned or of unknown end, and the idle spells between them;
-  - every kind of run, by its outcome; reported state changes; orchestrator events; messages;
-  - the session's spend as a rising area against its cap, red once over, never stopped. Where the reports are no longer kept it is one straight
-    rise. A session of unknown cost draws no area and says so.
-- **The lane's label,** pinned, gives its role and the spend and caps of the sessions shown, by CR-CRU-328's one cost rule.
-- **Across the lanes:** where each cycle starts and ends, and where each CR merged.
-- **Endless scroll, bounded zoom.** The view scrolls sideways to any time, past any CR's edges, loading what it comes to. It zooms from minutes to 31
-  days. It says where the records begin, and where a kind of record no longer reaches.
-- **Shortcuts** fit the view to a CR, a wave or a release, by the chips the Indices tab has. It opens on the CR in progress, or on the latest wave
-  when nothing runs.
-- **Live.** While the view reaches now it follows now, and new records appear without a reload; scrolled away, it stays put and offers the way back.
-- **Dense stretches.** Marks that would lie on top of each other are drawn as one that says how many it holds and shows the worst outcome among them.
+- **Lanes.** One lane per role, and one per orchestrator, open on a dashed line each, with a last lane for runs by an unknown agent when there are some. A
+  run whose agent reported no session stands on its role's lane when the board knows the role. A message or an event stands on the lane of the
+  orchestrator it names, a track's own included, never on another's.
+- **The label,** pinned, gives the role, its model (two are named, more are counted), and its spend against its caps by CR-CRU-328's one cost rule, red with
+  the word *over* past them. A line above the lanes sums up what is on show, the kinds of cost apart.
+- **On a lane, a session is its rising spend,** green up to its cap and red above it, never stopped; one straight rise where its reports are no longer
+  kept; a flat dashed box that says *cost unknown* when it has none. Sessions of one role that overlap stand on lines of their own.
+- **Between sessions the lane says** *idle*, *not started* before the role's first or when it never worked, and *done* or *abandoned* after its last, within
+  the CR, wave or release picked. Past its edges and before the records begin nothing is claimed.
+- **Under the line,** each run is a tick where it finished, green or red, and each reported state change a diamond. A key names the marks on show.
+- **Across the lanes:** each cycle's start, named by its number and kind, and each CR's merge.
+- **Switches** for spend, runs, cycles and events, the first three on at first; the choice is kept on this browser. An event is a flag with its words: what an
+  orchestrator reported, or a gate that passed or failed. With spend off a session is a flat bar.
+- **One zoom, from 31 days to five minutes.**
+  - Far out, where sessions can't be told apart, each role's work on a CR is one rising shape with its cost, its runs and how many failed in words beneath
+    it, the CRs named above. A CR's name opens it.
+  - Where one CR fills the view, it is drawn agent by agent, as above.
+  - Close in, a run is a bar as long as it took, with its result in words, and each spend report a point with its amount.
+- **Endless scroll,** past any CR's edges, loading what it comes to: by pulling the chart, by trackpad, by wheel, and by a strip under it that runs from the
+  first day on record to now, its handle the part on show. It says where the records begin, and where a kind of record no longer reaches.
+- **The axis** gives the minutes since the CR began with the clock under them, and otherwise the clock and the dates, in the project's time zone.
+- **It opens fitted** to the CR in progress, or to the current wave when several are, or to the latest wave when none is. The chips the Indices tab has pick a
+  CR, a wave or a release, and *fit*, lit while it holds, returns to it.
+- **Live.** While the view reaches now it follows now, and new records appear without a reload; scrolled away, it stays put and offers *now*.
 - **By keyboard and to a screen reader** the view scrolls, zooms and reaches every mark, and each mark says what it is and when.
 
 ## Acceptance criteria
 
-- **AC1:** for any stretch, the read and the tab give every session, run, state change, cycle, merge, orchestrator event and message the board holds
-  of it, at its own time and on its own lane, matching the records;
-- **AC2:** the view scrolls past a CR's edges in both directions, zooms, and fits a CR, a wave or a release, with the labels pinned;
+- **AC1:** for any stretch, the read gives every session, run, state change, cycle, merge, gate, orchestrator event and message the board holds of it, and
+  the tab draws all but the messages, each at its own time and on its own lane, matching the records;
+- **AC2:** the view looks as F45 draws it at each of its zooms, scrolls past a CR's edges in both directions, and fits a CR, a wave or a release, with the
+  labels pinned;
 - **AC3:** a lane's spend reads as the card and the indices read it, against its caps, and what is unknown reads unknown;
 - **AC4:** while it reaches now the view follows it live; scrolled away, it stays where the reader left it;
 - **AC5:** with a busy release's records on show, opening, scrolling and zooming hold no main-thread task over 250 ms (CR-CRU-235's bar);
@@ -52,6 +63,7 @@ through it without end. The curves between the lanes and a moment's detail are C
 
 ## Non-goals
 
-- the curves between lanes, the scrub, and what a click opens (CR-CRU-338); replay (CR-CRU-339);
+- the links between lanes, the messages' marks, the time indicator, the cards, and what a click on a run opens (CR-CRU-338); replay (CR-CRU-339); a group for
+  each track (CR-CRU-340);
 - moving the board's other storage behind the layer, or adding another database;
 - the phone and tablet bands, which don't offer the tab; work nobody reports, tool calls included; a summary by day or week.
