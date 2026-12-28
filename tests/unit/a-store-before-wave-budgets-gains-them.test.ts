@@ -25,6 +25,7 @@ import { bootInProcess, postJson } from "../helpers/run-stream-harness.ts";
 import { restoreServerLimitsFixture, serverConfigDir, writeRaw } from "../helpers/server-limits-fixture.ts";
 import {
   FLAT_PRICES,
+  boardUsd,
   ORCH,
   entryOf,
   readEntries,
@@ -180,7 +181,7 @@ describe("a store from the build before wave budgets", () => {
     const b = { h: boot(dbPath), key: AGED_KEY };
 
     const spend = spendOf(await readEntries(b), "AGED-BUD-1");
-    expect(spend.usd).toBeCloseTo(3, 9);
+    expect(boardUsd(spend)).toBeCloseTo(3, 9);
     expect(spend.capUsd).toBeCloseTo(2, 9);
     expect(spend.sessions).toBe(2);
     expect(spend.unpriced).toBe(1);
@@ -195,7 +196,7 @@ describe("a store from the build before wave budgets", () => {
     const read = waveOf(budgeted, "1.1.0", "13");
     expect(read.budget?.usd).toBe(4);
     expect(read.budget?.author).toBe(ORCH);
-    expect(read.spend?.usd).toBeCloseTo(3, 9);
+    expect(boardUsd(read.spend)).toBeCloseTo(3, 9);
     expect(read.spend?.over).toBe(false);
     expect(entryOf(budgeted, "AGED-BUD-2").seq).toBeLessThan(entryOf(budgeted, "AGED-BUD-1").seq);
   });

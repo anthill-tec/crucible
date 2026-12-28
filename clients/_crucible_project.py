@@ -8,11 +8,23 @@ one writer of a project's `.env` key line. The flags a CR's declared facts
 are given by (`cr-plan --goal`, `--corrects`, `--acs`, `--withdraw` and
 `cr-close --late-spec-edits`) are declared here too, once for the fleet.
 
+The `activity` verb reads back what those facts, the plans, the sessions and
+the orchestrator events add up to: the indices of one scope (a CR, a wave of a
+release, or a release) and the scope's spend, whole, by part and, with `--by`,
+grouped by role, harness, provider or model, from the board's
+`GET …/analytics/activity`. The envelope carries the board's read under the
+board's own names, every figure as the board gave it; a figure the board
+leaves out because it is unknown is written as null under its own name, never
+as 0, and a cost whose billing nobody said keeps `notional` null, never false.
+The per-CR lists are cut at the project's `roadmap_list_rows` unless `--full`,
+and `totalCount` always states how many CRs the scope holds.
+
 No client loads this module. The core, `_crucible_axi.py`, loads it by file
 path from its own directory, eagerly, under a name derived from its own
 (`f"{__name__}_project"`), so each client's core instance gets a project
 module of its own, and re-exports every name it defines: a client reaches
-`_axi().cmd_project_meta` and `_axi().add_project_meta_args`. Once loaded,
+`_axi().cmd_project_meta`, `_axi().add_project_meta_args`,
+`_axi().cmd_activity` and `_axi().add_activity_verb`. Once loaded,
 the core binds `_core` to a live view of its own namespace, and every core
 name this module uses (the status emitter, the server-failure readers, the
 `--format` flag) is read through that view at call time, so a test that
@@ -27,6 +39,7 @@ import pathlib
 import re
 import shlex
 import typing
+import urllib.parse
 import uuid
 
 #: The core this module is bound to: a live view of `_crucible_axi.py`'s
@@ -640,3 +653,221 @@ def carry_late_spec_edits(steps, args):
         return steps
     return [f"{s} --late-spec-edits {count}" if "cr-close --" in s else s
             for s in steps]
+
+
+# ── `activity`: the indices of one scope, and its spend, read back ──────────
+
+ACTIVITY_VERB = "activity"
+
+#: The four groupings `--by` takes, exactly as the board names them.
+ACTIVITY_GROUPINGS = ("role", "harness", "provider", "model")
+
+#: The form a usage refusal names.
+ACTIVITY_USAGE = ("activity --cr <cr> | --release <r> [--wave <w>] "
+                  "[--by role|harness|provider|model] [--full] [--format toon|json]")
+
+ACTIVITY_HELP = (
+    "The indices of one scope, read as a judgement's inputs, never a score "
+    "(GET …/analytics/activity): ACs delivered, first-pass yield, repair "
+    "rate, spend per accepted AC, events per CR, points against ACs and work "
+    "by goal, each with how many of the scope's CRs it rests on, and the "
+    "scope's spend whole and by build, check, rework and outside any cycle. "
+    "Give --cr <cr>, or --release <r> with or without --wave <w>; --by groups "
+    "the spend by role, harness, provider or model. Read-only: no --agent.")
+
+#: The names the board's read is carried under; `ok` is the envelope's own.
+_ACTIVITY_READ_SKIPPED = ("ok", "help", "warnings")
+
+#: Where the CRs, releases and waves the board holds are listed.
+_ACTIVITY_HELD_HELP = "queue --fields release — lists every CR the board holds, by release and wave"
+
+
+def add_activity_verb(sub, func, *, parents=(), add_args=()):
+    """Register the `activity` subparser on `sub`, once for the fleet.
+
+    The `add_cr_depends_verb` shape: one delegator, a client's shared parent
+    parsers, and its read-verb arg adders (its project-dir argument). A read
+    verb, so it takes no --agent.
+
+    `--cr`, `--release` and `--wave` are plain strings here: a missing scope,
+    two scopes at once, a wave without its release and an empty value are
+    refused by the verb's own envelope (exit 2), before anything is sent."""
+    av = sub.add_parser(ACTIVITY_VERB, parents=list(parents), help=ACTIVITY_HELP)
+    av.add_argument("--cr", help="The scope is this one CR. Never beside --release or --wave.")
+    av.add_argument("--release",
+                    help="The scope is this release, or with --wave one wave of it.")
+    av.add_argument("--wave", help="The scope is this wave of --release (needs --release).")
+    av.add_argument("--by", choices=ACTIVITY_GROUPINGS,
+                    help="Group the scope's spend by role, harness, provider or model: "
+                         "the sessions, tokens, costs and unpriced sessions of all the "
+                         "scope's work, and beside them the tokens and costs per accepted "
+                         "AC of the merged CRs' work alone, with its unpriced sessions "
+                         "(perAcUnpriced).")
+    av.add_argument("--full", action="store_true",
+                    help="Keep every CR of the per-CR lists; by default each is cut at the "
+                         "project's roadmap_list_rows limit (totalCount always states the "
+                         "scope's CRs).")
+    _core.add_status_format_arg(av)
+    for adder in add_args:
+        adder(av)
+    av.set_defaults(func=func)
+
+
+def activity_scope(args):
+    """(PURE) The one scope `activity` was given, as `(query, label)`, the
+    query in the order `cr`, `release`, `wave`, `by` — or `(None, error)`
+    naming the flag when a value is empty, `--cr` is beside `--release` or
+    `--wave`, `--wave` has no `--release`, or no scope is given."""
+    given = {name: getattr(args, name, None) for name in ("cr", "release", "wave", "by")}
+    for name, value in given.items():
+        if value is not None and not str(value).strip():
+            return None, f"--{name} is empty: {ACTIVITY_USAGE}"
+    cr, release, wave = given["cr"], given["release"], given["wave"]
+    if cr is not None and (release is not None or wave is not None):
+        return None, (f"--cr is one scope on its own, never beside --release or --wave: "
+                      f"{ACTIVITY_USAGE}")
+    if wave is not None and release is None:
+        return None, f"--wave needs --release: a wave is named within its release: {ACTIVITY_USAGE}"
+    if cr is None and release is None:
+        return None, f"a scope is required, --cr or --release: {ACTIVITY_USAGE}"
+    query = {name: value for name, value in given.items() if value is not None}
+    if cr is not None:
+        label = f"CR {cr}"
+    elif wave is not None:
+        label = f"wave {wave} of release {release}"
+    else:
+        label = f"release {release}"
+    return query, label
+
+
+def _null_where_absent(holder, names):
+    """Write each of `names` that `holder` lacks as null: unknown, said so."""
+    if isinstance(holder, dict):
+        for name in names:
+            holder.setdefault(name, None)
+
+
+def _null_unsaid_billing(costs):
+    """Each cost of `costs` that does not say whether it is notional says
+    null: its billing is unknown, never billed."""
+    for cost in costs if isinstance(costs, list) else []:
+        _null_where_absent(cost, ("notional",))
+
+
+def _null_unknown_sum(spend):
+    """A spend's unknown tokens and unsaid billings, written as null."""
+    _null_where_absent(spend, ("tokens",))
+    if isinstance(spend, dict):
+        _null_unsaid_billing(spend.get("costs"))
+
+
+def _null_unknown_per_ac(per_ac):
+    """A figure per accepted AC: its unknown tokens and unsaid billings, as null."""
+    _null_where_absent(per_ac, ("tokensPerAc",))
+    if isinstance(per_ac, dict):
+        _null_unsaid_billing(per_ac.get("costsPerAc"))
+
+
+def null_unknown_figures(read):
+    """Write every figure the board's `read` leaves out as unknown as null,
+    under its own name, in place: the ACs met and approved, the first-pass
+    count, the repaired CRs, the events by type and the CRs with no goal (each
+    left out over no CR), the accepted ACs and the tokens per AC, a row's
+    points and ACs, a spend's tokens, and each cost's `notional`. A figure the
+    board gave, 0 included, is kept as it is. Returns `read`."""
+    indices = read.get("indices") if isinstance(read.get("indices"), dict) else {}
+    _null_where_absent(indices.get("acsDelivered"), ("met", "approved"))
+    _null_where_absent(indices.get("firstPassYield"), ("firstPass",))
+    _null_where_absent(indices.get("repairRate"), ("repaired",))
+    _null_where_absent(indices.get("eventsPerCr"), ("byType",))
+    _null_where_absent(indices.get("workByGoal"), ("noGoal",))
+    per_ac = indices.get("spendPerAcceptedAc")
+    if isinstance(per_ac, dict):
+        _null_where_absent(per_ac, ("acceptedAcs",))
+        _null_unknown_per_ac(per_ac)
+        _null_unsaid_billing(per_ac.get("costsPerPoint"))
+        for part in (per_ac.get("parts") or {}).values():
+            _null_unknown_per_ac(part)
+    for row in (indices.get("pointsAgainstAcs") or {}).get("rows") or []:
+        _null_where_absent(row, ("points", "acs"))
+    spend = read.get("spend")
+    _null_unknown_sum(spend)
+    for part in ((spend or {}).get("parts") or {}).values() if isinstance(spend, dict) else ():
+        _null_unknown_sum(part)
+    for group in read.get("groups") or []:
+        _null_unknown_sum(group)
+        _null_unknown_per_ac(group)
+    return read
+
+
+def cut_per_cr_lists(read, full=False):
+    """Cut the per-CR lists of `read` in place — `crs`, `merged`, each index's
+    `leftOut`, `pointsLeftOut` and the rows of `pointsAgainstAcs` — to their first
+    `roadmap_list_rows` entries, unless `full`. The scalars, `restsOn`, `of`
+    and the spend are never cut. Returns `read`."""
+    for key in ("crs", "merged"):
+        if isinstance(read.get(key), list):
+            read[key] = _core.truncate_rows(read[key], full=full)
+    for index in (read.get("indices") or {}).values():
+        if not isinstance(index, dict):
+            continue
+        for key in ("leftOut", "pointsLeftOut"):
+            if isinstance(index.get(key), list):
+                index[key] = _core.truncate_rows(index[key], full=full)
+        if isinstance(index.get("rows"), list):
+            index["rows"] = _core.truncate_rows(index["rows"], full=full)
+    return read
+
+
+def _activity_refusal_help(resp, base_url):
+    """What helps after the board refused or never answered the read: the
+    board's own help when it sent one; when it answered without one, where
+    the CRs it holds are listed; when no board answered, reaching it."""
+    steps = _core.server_failure_help(resp)
+    if steps:
+        return steps
+    if _core.server_failure_body(resp) is not None:
+        return [_ACTIVITY_HELD_HELP]
+    return _core._board_unreachable_read_help(ACTIVITY_VERB, base_url)
+
+
+def cmd_activity(args, project_dir, ops):
+    """The indices of one scope, and its spend (read-only, no --agent): ONE
+    read, `GET /api/v2/projects/<key>/analytics/activity?<scope>[&by=]`,
+    answered as one envelope carrying the board's read under its own names,
+    unknown figures null, the per-CR lists cut unless `--full`, and
+    `totalCount` the scope's CRs.
+
+    A bad or empty scope or grouping is refused before any request, exit 2.
+    What the board refuses, and a board that never answers, is a refusal with
+    the board's error and a help, exit 1."""
+    emit = _core._status_emitter(args, ops)
+    query, label = activity_scope(args)
+    if query is None:
+        emit(ACTIVITY_VERB, False,
+             {"error": label,
+              "help": ["activity --cr <cr>", "activity --release <r> --wave <w>",
+                       "activity --release <r> --by model"]},
+             ops.context(project_dir), [], f"{ACTIVITY_VERB}: ok=False error={label}")
+        return _core.EXIT_USAGE
+    path = (f"/api/v2/projects/{ops.project_key(project_dir)}/analytics/activity?"
+            f"{urllib.parse.urlencode(query)}")
+    resp = ops.get(path) or {}
+    if not resp.get("ok"):
+        error = f"could not read the indices of {label}: {resp.get('error')}"
+        emit(ACTIVITY_VERB, False,
+             {"error": error, "help": _activity_refusal_help(resp, ops.base_url)},
+             ops.context(project_dir), [], f"{ACTIVITY_VERB}: ok=False error={error}")
+        return 1
+    read = {key: value for key, value in resp.items() if key not in _ACTIVITY_READ_SKIPPED}
+    total = len(read.get("crs") or [])
+    cut_per_cr_lists(null_unknown_figures(read), full=bool(getattr(args, "full", False)))
+    scope_flags = " ".join(f"--{name} {value}" for name, value in query.items() if name != "by")
+    help_steps = [f"activity {scope_flags} --by role|harness|provider|model",
+                  f"activity {scope_flags} --full — every CR of the per-CR lists"]
+    emit(ACTIVITY_VERB, True,
+         {**read, "totalCount": total, "help": help_steps},
+         ops.context(project_dir), [],
+         f"{ACTIVITY_VERB}: ok=True {label} crs={total}")
+    return 0
+

@@ -19,9 +19,11 @@
 import type { Database } from "bun:sqlite";
 import { got, isCount, optionalInstant, optionalInteger, optionalText, optionalWords, present, unknownField } from "./report-fields.ts";
 import type { Parsed } from "./report-fields.ts";
-import type { DerivedCost, PricedSession } from "./prices.ts";
+import type { DerivedCost } from "./prices.ts";
+import type { CostedSession } from "./session-cost.ts";
+import type { ActivitySession } from "./activity.ts";
 import { AGENT_ROLES } from "./types.ts";
-import type { AgentRole } from "./types.ts";
+import type { AgentRole, CycleKind } from "./types.ts";
 
 export type { Parsed } from "./report-fields.ts";
 
@@ -322,6 +324,17 @@ export function createSessionSelectionIndexes(db: Database): void {
   `);
 }
 
+/** A CR's sessions, every one of them, found by a seek, whatever else the project holds. */
+export function createSessionCrIndex(db: Database): void {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_agent_sessions_project_cr
+      ON agent_sessions (project_key, cr);
+  `);
+}
+
+/** The index `createSessionCrIndex` makes. */
+export const SESSION_CR_INDEX = "idx_agent_sessions_project_cr";
+
 /** The indexes `createSessionSelectionIndexes` makes. */
 export const SESSION_SELECTION_INDEXES = ["idx_agent_sessions_agent_started", "idx_agent_sessions_attribution"] as const;
 
@@ -381,6 +394,7 @@ export function createAgentSessionsTable(db: Database): void {
   createVerifyCountsIndex(db);
   createSpendMovedIndex(db);
   createSessionSelectionIndexes(db);
+  createSessionCrIndex(db);
 }
 
 // ── Parsing ─────────────────────────────────────────────────────────────
@@ -908,7 +922,7 @@ function selectedSessions(
 }
 
 /** What a session's cost and cap are read from, with the CR it belongs to. */
-export interface SessionCostFacts extends PricedSession {
+export interface SessionCostFacts extends CostedSession {
   cr: string;
   /** Its dollar cap; absent when it has none. */
   capUsd?: number;
@@ -916,12 +930,15 @@ export interface SessionCostFacts extends PricedSession {
 
 /** Every session of the project that names a CR, as what its cost and cap are read from: one statement. */
 export function sessionCostFacts(db: Database, projectKey: string): SessionCostFacts[] {
-  type Row = Pick<SessionRow, "provider" | "model" | "billing" | "cap_cost_usd" | (typeof TOKEN_CATEGORIES)[number]["column"]> & {
+  type Row = Pick<
+    SessionRow,
+    "provider" | "model" | "billing" | "cap_cost_usd" | "cost_usd" | (typeof TOKEN_CATEGORIES)[number]["column"]
+  > & {
     cr: string;
   };
   return db
     .query<Row, [string]>(
-      `SELECT cr, provider, model, billing, cap_cost_usd, tokens_input, tokens_output, tokens_cache_read,
+      `SELECT cr, provider, model, billing, cap_cost_usd, cost_usd, tokens_input, tokens_output, tokens_cache_read,
               tokens_cache_creation, tokens_thinking
          FROM agent_sessions
         WHERE project_key = ? AND cr IS NOT NULL`,
@@ -938,8 +955,61 @@ export function sessionCostFacts(db: Database, projectKey: string): SessionCostF
         ...present("provider", row.provider),
         ...present("model", row.model),
         ...present("billing", row.billing as SessionBilling | null),
-        ...(Object.keys(tokens).length > 0 ? { spend: { tokens } } : {}),
+        ...(Object.keys(tokens).length > 0 || row.cost_usd !== null
+          ? { spend: { ...(Object.keys(tokens).length > 0 ? { tokens } : {}), ...present("costUsd", row.cost_usd) } }
+          : {}),
         ...present("capUsd", row.cap_cost_usd),
+      };
+    });
+}
+
+/**
+ * Every session of the CRs named, as what its spend, cost and attribution are
+ * read from, with its cycle's kind (absent outside any cycle): one statement,
+ * seeking each CR's sessions alone.
+ */
+export function sessionActivityFacts(db: Database, projectKey: string, crs: readonly string[]): ActivitySession[] {
+  type Row = Pick<
+    SessionRow,
+    | "role"
+    | "harness"
+    | "provider"
+    | "model"
+    | "billing"
+    | "context_tokens"
+    | "cost_usd"
+    | (typeof TOKEN_CATEGORIES)[number]["column"]
+  > & { cr: string; cycle_kind: string | null };
+  return db
+    .query<Row, [string, string]>(
+      `SELECT s.cr, s.role, s.harness, s.provider, s.model, s.billing, s.context_tokens, s.cost_usd,
+              s.tokens_input, s.tokens_output, s.tokens_cache_read, s.tokens_cache_creation, s.tokens_thinking,
+              c.kind AS cycle_kind
+         FROM agent_sessions s
+         LEFT JOIN plan_cycles c ON c.project_key = s.project_key AND c.cycle_id = s.cycle_id
+        WHERE s.project_key = ? AND s.cr IN (SELECT value FROM json_each(?))`,
+    )
+    .all(projectKey, JSON.stringify(crs))
+    .map((row) => {
+      const tokens: SessionTokens = {};
+      for (const { name, column } of TOKEN_CATEGORIES) {
+        const value = row[column];
+        if (value !== null) tokens[name] = value;
+      }
+      const spend = {
+        ...(Object.keys(tokens).length > 0 ? { tokens } : {}),
+        ...present("contextTokens", row.context_tokens),
+        ...present("costUsd", row.cost_usd),
+      };
+      return {
+        cr: row.cr,
+        role: row.role,
+        ...present("harness", row.harness),
+        ...present("provider", row.provider),
+        ...present("model", row.model),
+        ...present("billing", row.billing as SessionBilling | null),
+        ...(Object.keys(spend).length > 0 ? { spend } : {}),
+        ...present("cycleKind", row.cycle_kind as CycleKind | null),
       };
     });
 }

@@ -11,6 +11,8 @@ import type { CompileReport } from "./codecs/compile.ts";
 import { resolveLimit } from "./limits.ts";
 import { resolveTimeZone } from "./time-zone.ts";
 import { burndown, forecast, planChanges, seededRandom, velocity } from "./analytics.ts";
+import { ACTIVITY_GROUPINGS, activityRead, scopeCrs } from "./activity.ts";
+import type { ActivityEntry, ActivityGrouping, ActivityScope } from "./activity.ts";
 import { IN_FLIGHT, resolveNext } from "./next.ts";
 import { releaseGateRecord, releaseGateRuns } from "./release-gate.ts";
 import type { ReleaseGateRun } from "./release-gate.ts";
@@ -7406,6 +7408,7 @@ export function handleV2(
       if (segments[2] === "burndown") return handleAnalyticsBurndown(store, segments[0]!, req, url);
       if (segments[2] === "forecast") return handleAnalyticsForecast(store, segments[0]!, req, url);
       if (segments[2] === "changes") return handleAnalyticsChanges(store, segments[0]!, req, url);
+      if (segments[2] === "activity") return handleAnalyticsActivity(store, segments[0]!, req, url);
     }
     // CR-CRU-098 §S2 — the plan pointer: GET-only, derived, stores nothing.
     if (req.method === "GET" && segments.length === 2 && segments[1] === "next") {
@@ -7711,4 +7714,52 @@ function handleAnalyticsChanges(store: Store, key: string, req: Request, url: UR
     return fail(404, `no CR is planned into release ${release}`);
   }
   return reply(req, url, { ok: true, ...payload });
+}
+
+/**
+ * GET …/analytics/activity?cr= | ?release=&wave= | ?release=[&by=]: the
+ * indices of one scope, and its spend, whole, by part and, with `by`, grouped
+ * by role, harness, provider or model (`activityRead`, src/activity.ts). Only
+ * the scope's CRs' plans, sessions and events are read; nothing is stored.
+ */
+function handleAnalyticsActivity(store: Store, key: string, req: Request, url: URL): Response {
+  const missing = requireLiveAnalyticsProject(store, key);
+  if (missing !== null) return missing;
+  const param = (name: string): string | undefined => {
+    const value = url.searchParams.get(name);
+    return value === null || value.length === 0 ? undefined : value;
+  };
+  const cr = param("cr");
+  const release = param("release");
+  const wave = param("wave");
+  const byParam = param("by");
+  if (wave !== undefined && release === undefined) {
+    return fail(400, "`wave` needs `release` — a wave's name says no release's, e.g. ?release=1.1.0&wave=13");
+  }
+  if (cr !== undefined && release !== undefined) {
+    return fail(400, "one scope at a time — `cr`, or `release` with or without `wave`, never both");
+  }
+  if (cr === undefined && release === undefined) {
+    return fail(400, "a scope is required — `cr`, or `release` with or without `wave`");
+  }
+  if (byParam !== undefined && !(ACTIVITY_GROUPINGS as readonly string[]).includes(byParam)) {
+    return fail(400, `\`by\` must be one of ${ACTIVITY_GROUPINGS.join(" | ")} (got ${JSON.stringify(byParam)})`);
+  }
+  const by = byParam as ActivityGrouping | undefined;
+  const scope: ActivityScope =
+    cr !== undefined ? { cr } : wave !== undefined ? { release: release!, wave } : { release: release! };
+  const held = scopeCrs(store.listQueue(key) as ActivityEntry[], scope);
+  if ("missing" in held) return fail(404, held.missing);
+  const rows = store.listActivityRows(
+    key,
+    held.crs.map((entry) => entry.cr),
+  );
+  const read = activityRead({
+    scope,
+    crs: held.crs,
+    ...rows,
+    prices: resolvePrices(),
+    ...(by !== undefined ? { by } : {}),
+  });
+  return reply(req, url, { ok: true, ...read });
 }

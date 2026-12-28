@@ -29,6 +29,7 @@ import {
   countHeldTelemetry,
   createAgentSessionsTable,
   createOpenSessionsIndex,
+  createSessionCrIndex,
   createSessionSelectionIndexes,
   createSessionTelemetryTable,
   createSpendMovedIndex,
@@ -36,8 +37,10 @@ import {
   SESSION_DISPATCHER_DDL,
   SESSION_PLAN_DDL,
   SESSION_QUOTA_COLUMNS,
+  SESSION_CR_INDEX,
   SESSION_SELECTION_INDEXES,
   createTelemetryCountsTable,
+  sessionActivityFacts,
   deleteProjectSessions,
   insertSession,
   listSessions,
@@ -58,6 +61,7 @@ import {
   createOrchestratorEventsTable,
   createSandeshMessagesTables,
   deleteProjectInteractions,
+  eventCountsByCr,
   insertOrchestratorEvent,
   insertSandeshMessage,
   orchestratorEventsPage,
@@ -90,6 +94,7 @@ import type {
   TelemetryPage,
 } from "./agent-sessions.ts";
 import { DEFAULT_LIVENESS, isDeadCr } from "./types.ts";
+import type { ActivityEventCount, ActivityPlan, ActivitySession } from "./activity.ts";
 import type {
   Agent,
   AgentIdentity,
@@ -3710,7 +3715,26 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
       );
     },
   },
+  {
+    description:
+      "idx_agent_sessions_project_cr + idx_plan_cycles_project_plan: the indices' read seeks only its scope's CRs, each CR's sessions by the CR and each plan's cycles by the plan (CREATE INDEXes only, no row changes)",
+    apply(db) {
+      // A store with no session table gains it later, in its CURRENT shape.
+      if (tableExists(db, "agent_sessions")) createSessionCrIndex(db);
+      if (tableExists(db, "plan_cycles")) db.exec(PLAN_CYCLES_PLAN_INDEX_DDL);
+    },
+    satisfiedBy(db) {
+      return (
+        (!tableExists(db, "agent_sessions") || indexExists(db, SESSION_CR_INDEX)) &&
+        (!tableExists(db, "plan_cycles") || indexExists(db, "idx_plan_cycles_project_plan"))
+      );
+    },
+  },
 ];
+
+/** A plan's cycles, found by the plan. */
+const PLAN_CYCLES_PLAN_INDEX_DDL = `CREATE INDEX IF NOT EXISTS idx_plan_cycles_project_plan
+  ON plan_cycles (project_key, plan_id)`;
 
 /** The tables a binding to a finished cycle is read across. */
 const FINISHED_BINDING_TABLES = ["agents", "plan_cycles", "plans"] as const;
@@ -4517,6 +4541,8 @@ export class Store {
     // base pass as the migration step's.
     createWaveBudgetsTable(this.db);
     createQuotaTables(this.db);
+    // A plan's cycles by the plan, by the same base pass as the migration step's.
+    this.db.exec(PLAN_CYCLES_PLAN_INDEX_DDL);
   }
 
   /**
@@ -4951,6 +4977,35 @@ export class Store {
   /** Every session of the project that names a CR, as what its cost and cap are read from: one statement. */
   listSessionCostFacts(projectKey: string): SessionCostFacts[] {
     return sessionCostFacts(this.db, projectKey);
+  }
+
+  /**
+   * What the indices of the CRs named are read from, each part seeking those
+   * CRs alone: their plans (whether each merged, and the fix cycles worked on
+   * it, an aborted plan's included, a skipped one not), their sessions, and
+   * their orchestrator events counted by type. Three statements.
+   */
+  listActivityRows(
+    projectKey: string,
+    crs: readonly string[],
+  ): { plans: ActivityPlan[]; sessions: ActivitySession[]; events: ActivityEventCount[] } {
+    const plans = this.db
+      .query<{ cr: string; merged: number; fixes: number }, [string, string]>(
+        `SELECT p.cr,
+                (p.status = 'closed' AND p.merge_commit IS NOT NULL) AS merged,
+                (SELECT COUNT(*) FROM plan_cycles c
+                  WHERE c.project_key = p.project_key AND c.plan_id = p.plan_id
+                    AND c.kind = 'fix' AND c.status IN ('active', 'done', 'failed')) AS fixes
+           FROM plans p
+          WHERE p.project_key = ? AND p.cr IN (SELECT value FROM json_each(?))`,
+      )
+      .all(projectKey, JSON.stringify(crs))
+      .map((row) => ({ cr: row.cr, merged: row.merged === 1, fixCyclesWorked: row.fixes }));
+    return {
+      plans,
+      sessions: sessionActivityFacts(this.db, projectKey, crs),
+      events: eventCountsByCr(this.db, projectKey, crs),
+    };
   }
 
   /** Every wave budget row of the project, declarations and withdrawals, oldest first: one statement. */

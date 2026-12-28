@@ -6,17 +6,19 @@
 //   release, and of every withdrawal (a row whose `usd` is NULL). A row is
 //   never updated; only the project's deletion removes its rows. The budget
 //   that stands is the wave's latest row, when that row is a declaration.
-// - No sum is stored. A CR's spend is the sum of its sessions' costs, derived
-//   when it is read through the price table; the sessions that have a dollar
-//   cap are read against the sum of those caps, and a session without one
-//   counts in the spend, never in whether it is over. A wave's is the sum
-//   over the CRs it holds now, against its budget.
+// - No sum is stored. A CR's spend is the sum of its sessions' costs, each by
+//   the one rule (`sessionCost`, src/session-cost.ts) when it is read, one sum
+//   per kind of cost; the sessions that have a dollar cap are read against the
+//   sum of those caps, every capped dollar of whatever kind, and a session
+//   without one counts in the spend, never in whether it is over. A wave's is
+//   the sum over the CRs it holds now, every dollar against its budget.
 // - A budget is shown, never enforced: spend past it reads `over`, and nothing
 //   is refused or stopped.
 import type { Database } from "bun:sqlite";
 import type { SessionCostFacts } from "./agent-sessions.ts";
-import { deriveCost } from "./prices.ts";
 import type { PriceTable } from "./prices.ts";
+import { addCost, addCosts, dollarsOf, sessionCost } from "./session-cost.ts";
+import type { Cost } from "./session-cost.ts";
 import type { QueueEntry } from "./types.ts";
 
 /** A wave's budget as it stands. */
@@ -31,16 +33,16 @@ export type BudgetJournalRow = WaveBudget | { withdrawn: true; author: string; a
 
 /** A CR's or a wave's spend. Unknown is absent, never 0. */
 export interface Spend {
-  /** The sum of its priced sessions' derived costs; absent when none is priced. */
-  usd?: number;
+  /** Its priced sessions' costs, one sum per kind; `[]` when none is priced. */
+  costs: Cost[];
   /** A CR's: the sum of its sessions' dollar caps; absent when none has one. */
   capUsd?: number;
-  /** A CR's: the sum of its priced capped sessions' costs; absent when none is both. */
-  cappedUsd?: number;
+  /** A CR's: its priced capped sessions' costs, one sum per kind; `[]` when none is both. */
+  capped?: Cost[];
   sessions: number;
   unpriced: number;
   uncapped: number;
-  /** True when `cappedUsd` exceeds `capUsd` (a CR), or `usd` the budget (a wave). */
+  /** True when every capped dollar exceeds `capUsd` (a CR), or every dollar the budget (a wave). */
   over: boolean;
 }
 
@@ -128,22 +130,22 @@ export function deleteProjectWaveBudgets(db: Database, projectKey: string): void
 
 /** A running sum of sessions' costs and caps. */
 interface Tally {
-  usd?: number;
+  costs: Cost[];
   capUsd?: number;
-  cappedUsd?: number;
+  capped: Cost[];
   sessions: number;
   unpriced: number;
   uncapped: number;
 }
 
 function emptyTally(): Tally {
-  return { sessions: 0, unpriced: 0, uncapped: 0 };
+  return { costs: [], capped: [], sessions: 0, unpriced: 0, uncapped: 0 };
 }
 
 function addTally(into: Tally, from: Tally): void {
-  if (from.usd !== undefined) into.usd = (into.usd ?? 0) + from.usd;
+  addCosts(into.costs, from.costs);
   if (from.capUsd !== undefined) into.capUsd = (into.capUsd ?? 0) + from.capUsd;
-  if (from.cappedUsd !== undefined) into.cappedUsd = (into.cappedUsd ?? 0) + from.cappedUsd;
+  addCosts(into.capped, from.capped);
   into.sessions += from.sessions;
   into.unpriced += from.unpriced;
   into.uncapped += from.uncapped;
@@ -152,24 +154,24 @@ function addTally(into: Tally, from: Tally): void {
 /** A CR's spend: its capped sessions' cost read against their caps. */
 function crSpendOf(tally: Tally): Spend {
   return {
-    ...(tally.usd !== undefined ? { usd: tally.usd } : {}),
+    costs: tally.costs,
     ...(tally.capUsd !== undefined ? { capUsd: tally.capUsd } : {}),
-    ...(tally.cappedUsd !== undefined ? { cappedUsd: tally.cappedUsd } : {}),
+    capped: tally.capped,
     sessions: tally.sessions,
     unpriced: tally.unpriced,
     uncapped: tally.uncapped,
-    over: tally.cappedUsd !== undefined && tally.capUsd !== undefined && tally.cappedUsd > tally.capUsd,
+    over: tally.capped.length > 0 && tally.capUsd !== undefined && dollarsOf(tally.capped) > tally.capUsd,
   };
 }
 
 /** A wave's spend: its whole cost read against its budget. */
 function waveSpendOf(tally: Tally, budget: number | undefined): Spend {
   return {
-    ...(tally.usd !== undefined ? { usd: tally.usd } : {}),
+    costs: tally.costs,
     sessions: tally.sessions,
     unpriced: tally.unpriced,
     uncapped: tally.uncapped,
-    over: tally.usd !== undefined && budget !== undefined && tally.usd > budget,
+    over: tally.costs.length > 0 && budget !== undefined && dollarsOf(tally.costs) > budget,
   };
 }
 
@@ -192,13 +194,13 @@ export function queueSpend<E extends QueueEntry>(
   for (const session of sessions) {
     const tally = byCr.get(session.cr) ?? emptyTally();
     tally.sessions += 1;
-    const cost = deriveCost(session, prices);
+    const cost = sessionCost(session, prices);
     if (cost === undefined) tally.unpriced += 1;
-    else tally.usd = (tally.usd ?? 0) + cost.usd;
+    else addCost(tally.costs, cost);
     if (session.capUsd === undefined) tally.uncapped += 1;
     else {
       tally.capUsd = (tally.capUsd ?? 0) + session.capUsd;
-      if (cost !== undefined) tally.cappedUsd = (tally.cappedUsd ?? 0) + cost.usd;
+      if (cost !== undefined) addCost(tally.capped, cost);
     }
     byCr.set(session.cr, tally);
   }

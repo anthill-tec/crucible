@@ -1,6 +1,6 @@
 # CR-CRU-328 — the indices are rolled up for the SCRUM
 
-**Status:** FILED 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19)
+**Status:** COMPLETED 2026-12-28 · filed 2026-12-19 · from `docs/research/DN-crucible-agent-activity.md` (approved 2026-12-19)
 **Type:** feature
 **Depends on:** CR-CRU-323, CR-CRU-325, CR-CRU-327
 **Release:** 1.1.0, wave 13
@@ -23,11 +23,13 @@ Model B #1878 and #1895 ask for indices read at the SCRUM as a judgement, never 
   - **Events per CR:** the orchestrator's events, counted by the type they were reported with.
   - **Points against ACs,** CR by CR.
   - **Work by goal,** the CRs without one counted as such.
-- **Spend by role, harness, provider or model:** sessions, tokens and cost, each per accepted AC of the scope.
+- **Spend by role, harness, provider or model:** sessions, tokens and cost of all the scope's work; each per accepted AC counts, as the headline
+  does, only the work of the merged CRs whose accepted ACs it divides by. A cost says how many of its sessions are unpriced.
 - **What work costs is one rule on every read,** the queue's included: the board's own price; without one, the figure the harness reported,
   said to be the harness's; notional and billed never added together; what has neither is counted as unknown.
 - **`activity`, a client verb,** returns them for `--cr`, `--wave` with `--release`, or `--release`, and `--by role|harness|provider|model`.
-- **The Indices tab (F33)** beside Velocity and Burndown, with scope chips for a CR, a wave or a release, opening on the release in focus. This
+- **The Indices tab (F33)** beside Velocity and Burndown, with scope chips for a CR, a wave or a release, opening on the release in focus. The CR
+  chip offers the CRs neither voided nor superseded, filtered by number or title. This
   CR leaves velocity, burndown and forecast as CR-CRU-337 defines them.
 - **The Roadmap's CR table (F31)** gains ACs (met of approved), goal and repairs both ways. On a narrow page it scrolls in its own box.
 

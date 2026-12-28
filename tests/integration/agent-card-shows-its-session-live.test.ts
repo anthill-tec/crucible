@@ -569,6 +569,47 @@ describe("the card's cost is the board's own, the harness's beside it", () => {
   });
 });
 
+// The four kinds of cost read alike on the card, its cycle and the indices:
+// `session-spend` carries `data-notional` "false" (billed, and the harness's
+// own figure), "true" (notional) or "unknown" (the board priced work whose
+// billing nobody said), and the last says unknown beside its dollars.
+describe("a cost whose billing nobody said reads unknown on the card, never as billed", () => {
+  test("the board's price for an unsaid billing reads its dollars and unknown, beside a billed and a notional one that say theirs", async () => {
+    setSystemTime(T0);
+    const unsaidSession = liveGreen("unsaid-agent", {
+      billing: undefined,
+      spend: { tokens: { input: 90_000, output: 10_000 } },
+      derivedCost: { usd: 1 },
+    });
+    const billedSession = liveGreen("billed-agent", {
+      spend: { tokens: { input: 90_000, output: 10_000 } },
+      derivedCost: { usd: 2, notional: false },
+    });
+    const planSession = liveGreen("plan-agent", {
+      billing: "plan",
+      spend: { tokens: { input: 90_000, output: 10_000 } },
+      derivedCost: { usd: 3, notional: true },
+    });
+    await mount(
+      boardOf([agent("unsaid-agent"), agent("billed-agent"), agent("plan-agent")], [unsaidSession, billedSession, planSession]),
+    );
+
+    const spendEl = (id: string): HTMLElement =>
+      Array.from(cardOf(id).querySelectorAll<HTMLElement>('[data-testid="session-spend"]')).find((el) => !insideDetail(el))!;
+    const unsaidSpend = spendEl("unsaid-agent");
+    expect(unsaidSpend.getAttribute("data-cost-source")).toBe("board");
+    expect(unsaidSpend.getAttribute("data-notional"), "a billing nobody said is unknown").toBe("unknown");
+    expect(compact(cardOf("unsaid-agent"), "spend")).toContain("$1.00");
+    expect(compact(cardOf("unsaid-agent"), "spend")).toContain("unknown");
+    expect(compact(cardOf("unsaid-agent"), "spend")).not.toContain("notional");
+
+    expect(spendEl("billed-agent").getAttribute("data-notional")).toBe("false");
+    expect(compact(cardOf("billed-agent"), "spend")).not.toContain("unknown");
+    expect(spendEl("plan-agent").getAttribute("data-notional")).toBe("true");
+    expect(compact(cardOf("plan-agent"), "spend")).not.toContain("unknown");
+  });
+});
+
 describe("a crashed agent's session stays as abandoned", () => {
   test("a tombstoned agent's card reads its session abandoned, with its last spend and when that was reported", async () => {
     setSystemTime(T0);

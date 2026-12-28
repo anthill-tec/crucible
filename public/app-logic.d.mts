@@ -209,7 +209,8 @@ export interface SessionCost {
   usd: number;
   /** Whose figure it is: the board's own derived cost, or the harness's reported one. */
   source: "board" | "harness";
-  notional: boolean;
+  /** Absent when the session never said how it is billed: neither billed nor notional. */
+  notional?: boolean;
   /** True when `usd` exceeds the session's cap in dollars. */
   over: boolean;
 }
@@ -233,7 +234,7 @@ export interface SessionSpendSum {
   /** Every session's tokens, work and context, summed; `null` when none reported any. */
   tokens: number | null;
   /** One sum per kind of cost: whose figure, and whether it is notional. */
-  costs: { source: "board" | "harness"; notional: boolean; usd: number }[];
+  costs: { source: "board" | "harness"; notional?: boolean; usd: number }[];
   /** How many sessions had no cost at all. */
   unpriced: number;
 }

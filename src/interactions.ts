@@ -111,6 +111,21 @@ export function createOrchestratorEventsTable(db: Database): void {
   `);
 }
 
+/** How many events of each type each of the CRs named has: one statement, seeking each CR's events alone. */
+export function eventCountsByCr(
+  db: Database,
+  projectKey: string,
+  crs: readonly string[],
+): Array<{ cr: string; type: string; count: number }> {
+  return db
+    .query<{ cr: string; type: string; count: number }, [string, string]>(
+      `SELECT cr, type, COUNT(*) AS count FROM orchestrator_events
+        WHERE project_key = ? AND cr IN (SELECT value FROM json_each(?))
+        GROUP BY cr, type`,
+    )
+    .all(projectKey, JSON.stringify(crs));
+}
+
 /** An event's body, every given fact checked before anything is stored. */
 export function parseOrchestratorEvent(body: Record<string, unknown>): Parsed<OrchestratorEventReport> {
   const extra = unknownField(body, EVENT_FIELDS, "", "an orchestrator event");
