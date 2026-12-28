@@ -38,6 +38,8 @@ the messages with other projects to be what is most worth looking at.
 - **A click on a run** opens it in Runs with its cycle, and one on a cycle's name opens it in Workflow. *← timeline*, and the browser's Back, return to
   the same time, zoom, switches and open groups. A click on a message of a project this board holds offers that project's Timeline.
 - **Text from outside,** a subject or an address, is drawn as text, however odd or long.
+- **The project panel folds by itself** when the Timeline opens (F45 *The whole screen*; approved by the user, 2026-12-28), and stands on every other tab as the reader left it there. Opened while on the Timeline, it stays open there, the next time
+  too. The two choices are kept apart on this browser. The phone's foot strip is as it was.
 - **Completeness.** Sandesh reports without retry, so the view never claims to show every message.
 
 ## Acceptance criteria
@@ -47,7 +49,8 @@ the messages with other projects to be what is most worth looking at.
 - **AC3:** at every level the time indicator's label agrees with the records at that moment; by its handle, by the keys and by its row it lands on the moment asked for, and the row and the line never disagree, during a drag included;
 - **AC4:** each mark and link gives its card, and a run and a cycle open and return to the very spot left;
 - **AC5:** CR-CRU-329's bar for a busy release still holds;
-- **AC6:** with several other projects, each has its lane; the name of one on this board opens its Timeline at the same time, and one known only through Sandesh is no link and says why.
+- **AC6:** with several other projects, each has its lane; the name of one on this board opens its Timeline at the same time, and one known only through Sandesh is no link and says why;
+- **AC7:** the project panel is folded on the Timeline and as the reader left it on every other tab, and a choice made on one never changes the other.
 
 ## Non-goals
 
