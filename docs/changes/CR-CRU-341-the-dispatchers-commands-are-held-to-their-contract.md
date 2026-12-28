@@ -1,19 +1,26 @@
 # CR-CRU-341 — the dispatcher's commands are held to their contract
 
-**Status:** FILED 2026-12-28 · the release ruled by the user, 2026-12-28
-**Type:** test
+**Status:** APPROVED by the user, 2026-12-28 (gap analysis)
+**Type:** fix and test
 **Depends on:** CR-CRU-323, CR-CRU-324, CR-CRU-327
 **Release:** 1.1.0, wave 13
-**Points:** 2
-**Design reference:** the contract between the dispatcher and Crucible, §5, §6 and §9
+**Points:** 5 (2 when filed; `auto-ingest` was found to differ between the clients)
+**Design reference:** [the contract between the dispatcher and Crucible](../CONTRACT-dispatcher-and-crucible.md), §5, §6 and §9
 
 ## Context
 
 Model B builds a dispatcher that starts agents and reports for them, and it will rely on the client's commands as they are in 1.1.0. Each side tests alone against the
 contract, so Crucible needs a stand-in for the dispatcher that fails when a change breaks what was promised.
 
+The contract hands on a test run with `auto-ingest --agent <id> --reports <folder>`. Tried on 2026-12-28, that differs by client: Bun reads only `junit.xml`; Python, EDA and
+Arduino only `TEST-*.xml`; Rust has no `--reports` and wants `--crate`; Maven has no `--reports`; Go has no `auto-ingest`. Arduino also exits 1 for a run it has filed, when that
+run holds a failed test, where the others exit 0.
+
 ## Scope
 
+- **`auto-ingest --agent <id> --reports <folder>` means the same on all seven clients.** It files the JUnit reports of the folder, named `junit.xml` or `TEST-*.xml`, as one run of that
+  agent. It needs no tool of the stack, no `--crate` or module, and no registration. `--cycle` is taken as today. It exits 0 when the run is filed, whatever its tests' results, and
+  non-zero when it isn't, saying why. Without `--reports` each client does what it does today; Go, which has no such verb, asks for it.
 - **A stand-in dispatcher** in the test suite runs the client's own commands, as the contract asks, against a scratch board. It never calls the server itself, and none of the
   agents it reports has registered.
 - **The contract's six cases of today:** two agents of one role on different tools with one of another role, at once; an agent blocked and working again; one killed half-way; a test
@@ -25,10 +32,12 @@ contract, so Crucible needs a stand-in for the dispatcher that fails when a chan
 
 ## Acceptance criteria
 
-- **AC1:** the six cases pass through the commands alone, and the board shows what the contract says for each;
-- **AC2:** every command and field of the contract's table is tried, and a change to one fails a test that names the contract;
-- **AC3:** the file of examples is made from real calls, and holds no project's own data.
+- **AC1:** on all seven clients, a folder of either form of report is filed as one run with the same totals, under the agent and cycle named, and an empty folder is refused with a
+  reason;
+- **AC2:** the six cases pass through the commands alone, and the board shows what the contract says for each;
+- **AC3:** every command and field of the contract's table is tried, and a change to one fails a test that names the contract;
+- **AC4:** the file of examples is made from real calls, and holds no project's own data.
 
 ## Non-goals
 
-- a change to the clients or the server: a fault found is brought to the user; the topology, groups and exchanges between agents (1.2.0); the dispatcher itself.
+- a change to the server, or to the clients beyond `auto-ingest`: a fault found is brought to the user; the topology, groups and exchanges between agents (1.2.0); the dispatcher itself.
