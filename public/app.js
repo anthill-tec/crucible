@@ -9156,7 +9156,7 @@
             }
           }
           if (lane.kind === "role" && extent !== null) {
-            for (const w of L.timelineLaneWords(heldOnLane(lane.id), extent, now)) if (spanIn(w.start, w.end)) words.push(w);
+            for (const w of L.timelineLaneWords(heldOnLane(lane.id), extent, now, onLane(heldRuns, lane.id))) if (spanIn(w.start, w.end)) words.push(w);
           }
         }
         const laneEl = div(

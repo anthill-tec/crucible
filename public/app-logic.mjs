@@ -2591,17 +2591,20 @@ export function timelineLaneOrder(lanes, began = new Map()) {
 
 /**
  * What a role's lane says within a scope `[first, last]` beyond its idle
- * spells: not started from the scope's start to its first session (the whole
- * scope with none), and after its last session (the one that ended latest),
- * done, abandoned or end unknown as that session ended, to the scope's end.
- * A session still running claims nothing after it.
+ * spells: not started from the scope's start to its first session or its
+ * first run there, whichever came first (the whole scope with neither), and
+ * after its last session (the one that ended latest), done, abandoned or end
+ * unknown as that session ended, to the scope's end. A session still running
+ * claims nothing after it.
  */
-export function timelineLaneWords(sessions, scope, now) {
+export function timelineLaneWords(sessions, scope, now, runs = []) {
   const inScope = sessions.filter((s) => s.startedAt < scope.last && (s.endedAt ?? now) > scope.first);
-  if (inScope.length === 0) return [{ word: "not-started", start: scope.first, end: scope.last }];
+  const runsIn = runs.filter((r) => r.at >= scope.first && r.at <= scope.last);
+  const began = Math.min(...inScope.map((s) => s.startedAt), ...runsIn.map((r) => r.at));
+  if (!Number.isFinite(began)) return [{ word: "not-started", start: scope.first, end: scope.last }];
   const words = [];
-  const firstStart = Math.min(...inScope.map((s) => s.startedAt));
-  if (firstStart > scope.first) words.push({ word: "not-started", start: scope.first, end: firstStart });
+  if (began > scope.first) words.push({ word: "not-started", start: scope.first, end: began });
+  if (inScope.length === 0) return words;
   const last = inScope.reduce((a, b) => ((b.endedAt ?? now) > (a.endedAt ?? now) ? b : a));
   const ENDS = { done: "done", abandoned: "abandoned", unknown: "end-unknown" };
   const word = ENDS[last.status];
