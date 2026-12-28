@@ -5,7 +5,7 @@
 **Depends on:** CR-CRU-323, CR-CRU-324, CR-CRU-328
 **Release:** 1.1.0, wave 13
 **Points:** 13
-**Design reference:** storyboard F45 (APPROVED 2026-12-28), points 1 to 4, 6 to 12, 16, 17, 20, 22 and 23; F44, option A (APPROVED 2026-12-28); Model B #1876
+**Design reference:** storyboard F45 (APPROVED 2026-12-28), points 1 to 4, 6 to 12, 16, 17, 20 and 22 to 25; F44, option A (APPROVED 2026-12-28); Model B #1876
 
 ## Context
 
@@ -24,15 +24,15 @@ CR-CRU-339.
 - **A workspace tab, Timeline,** beside Roadmap and Workflow. The project's tabs stand in two labelled groups (storyboard F44, A, APPROVED 2026-12-28):
   *work* (Roadmap, Workflow, Timeline) and *tests* (Runs, Coverage, Compile, BDD). Every tab keeps its address and stays one click away.
 - **Lanes.** One lane per role, and one per orchestrator, open on a dashed line each, with a last lane for runs by an unknown agent when there are some. A
-  run whose agent reported no session stands on its role's lane when the board knows the role. A message or an event stands on the lane of the
-  orchestrator it names, a track's own included, never on another's.
-- **The label,** pinned, gives the role, its model (two are named, more are counted), and its spend against its caps by CR-CRU-328's one cost rule, red with
+  run whose agent reported no session stands on its role's lane when the board knows the role. An event stands on the lane of the orchestrator that
+  reported it, a track's own included. The roles stand in the order they began work, and the page knows no role by its name.
+- **The label,** pinned, gives the role, its model (two are named, more are counted, and one no one gave reads *model unknown*), and its spend against its caps by CR-CRU-328's one cost rule, red with
   the word *over* past them. A line above the lanes sums up what is on show, the kinds of cost apart.
 - **On a lane, a session is its rising spend,** green up to its cap and red above it, never stopped; one straight rise where its reports are no longer
   kept; a flat dashed box that says *cost unknown* when it has none. Sessions of one role that overlap stand on lines of their own.
-- **Between sessions the lane says** *idle*, *not started* before the role's first or when it never worked, and *done* or *abandoned* after its last, within
-  the CR, wave or release picked. Past its edges and before the records begin nothing is claimed.
-- **Under the line,** each run is a tick where it finished, green or red, and each reported state change a diamond. A key names the marks on show.
+- **Between sessions the lane says** *idle*, *not started* before the role's first or when it never worked, and *done*, *abandoned* or *end unknown* after its last,
+  within the CR, wave or release picked. Past its edges and before the records begin nothing is claimed.
+- **Under the line,** each run is a tick where it finished, green, red, or grey when it was cancelled, and each reported state change a diamond. A key names the marks on show.
 - **Across the lanes:** each cycle's start, named by its number and kind, and each CR's merge.
 - **Switches** for spend, runs, cycles and events, the first three on at first; the choice is kept on this browser. An event is a flag with its words: what an
   orchestrator reported, or a gate that passed or failed. With spend off a session is a flat bar.
