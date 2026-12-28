@@ -32,6 +32,7 @@ import {
   RELEASE,
   TIMELINE_PATH,
   all,
+  choose,
   defaultBoard,
   extentReads,
   frame,
@@ -107,10 +108,11 @@ interface Scene {
  * The board: its orchestrator's session open since m0 and silent since; a
  * reviewer on CR-A from m5, last heard at m12; a coder from m10 on `greenCr`,
  * last heard at m19. With `old`, the release also holds CR-OLD, a RED
- * session's hour of work nine days before, so it can be seen from far out. The clock
- * left at m19.
+ * session's hour of work nine days before, so it can be seen from far out. With
+ * `orchCr`, the orchestrator's session is on that CR, as it is while it runs
+ * one. The clock left at m19.
  */
-async function scene(name: string, greenCr: string, old = false): Promise<Scene> {
+async function scene(name: string, greenCr: string, old = false, orchCr?: string): Promise<Scene> {
   const board = await timelineBoard(name, [RELEASE]);
   await setLiveness(board.h, board.key, { t1_ms: 2 * MINUTE, t2_ms: LOST_AFTER, t3_ms: 12 * HOUR });
   await planned(board, "CR-A", { release: RELEASE, wave: "12" });
@@ -123,7 +125,7 @@ async function scene(name: string, greenCr: string, old = false): Promise<Scene>
     clock(at);
     return startedSession(board.h, { projectKey: board.key, ...body });
   };
-  const orch = await start(m(0), { agentId: ORCH, role: "ORCHESTRATOR", actor: "orchestrator" });
+  const orch = await start(m(0), { agentId: ORCH, role: "ORCHESTRATOR", actor: "orchestrator", ...(orchCr !== undefined ? { cr: orchCr } : {}) });
   const verify = await start(m(5), { agentId: "verify-1", role: "VERIFY", cr: "CR-A" });
   await report(board, verify, VERIFY_LAST, 0.2);
   const green = await start(m(10), { agentId: "green-1", role: "GREEN", cr: greenCr });
@@ -182,9 +184,22 @@ function onLane(testid: string, lane: string): HTMLElement[] {
 
 /** The reviewer ended at its last report, abandoned, with abandoned written after it on its lane. */
 function expectEndedAtItsLastReport(s: Scene): void {
+  expectDrawnToItsLastReport(s);
+  expectAbandonedAfterIt();
+}
+
+/** The reviewer drawn abandoned, to its last report and no further. */
+function expectDrawnToItsLastReport(s: Scene): void {
   const verify = sessionMark(s.verify);
   expect(verify.getAttribute("data-state"), "the reviewer is drawn abandoned").toBe("abandoned");
   expect(numberAttr(verify, "data-end"), "drawn to its last report, m12, and no further").toBe(VERIFY_LAST);
+}
+
+/**
+ * Abandoned written after the reviewer on its lane, from its last report on:
+ * where the scope picked runs on past it.
+ */
+function expectAbandonedAfterIt(): void {
   const after = onLane("timeline-abandoned", "role:VERIFY");
   expect(after, "abandoned is written after it, once").toHaveLength(1);
   expect(numberAttr(after[0]!, "data-start"), "from its last report on").toBe(VERIFY_LAST);
@@ -214,22 +229,32 @@ describe("on a tab that follows now, an agent the board takes for lost after the
     const before = sessionMark(s.verify);
     expect(before.getAttribute("data-state"), "silent eight minutes at the read, the reviewer is at work").toBe("running");
     expect(before.hasAttribute("data-end")).toBe(false);
+    // The wave, where the coder works on to now, has room after the reviewer.
+    await choose("wave", "12");
+    expect(onLane("timeline-abandoned", "role:VERIFY"), "at work at the read: nothing of the kind").toHaveLength(0);
+    await choose("cr", "CR-A");
 
     clock(m(23));
     const reads = readsNow();
     await tick();
 
     expect(readsSince(reads), "the tick reads nothing of the timeline").toEqual({ stretches: 0, extents: 0 });
-    expectEndedAtItsLastReport(s);
+    expectDrawnToItsLastReport(s);
     const green = sessionMark(s.green);
     expect(green.getAttribute("data-state"), "the coder, silent four minutes, is still at work").toBe("running");
     expect(green.hasAttribute("data-end")).toBe(false);
     expectOrchestratorAtWork(s);
+    await choose("wave", "12");
+    expectAbandonedAfterIt();
   });
 
   test("when only another agent's report comes in, the one read it costs ends the lost one at its last report", async () => {
     const s = await scene("timeline-open-lost-report", "CR-B");
     await open(s, m(20));
+    // The wave, where the coder works on to now, has room after the reviewer.
+    await choose("wave", "12");
+    expect(onLane("timeline-abandoned", "role:VERIFY"), "at work at the read: nothing of the kind").toHaveLength(0);
+    await choose("cr", "CR-A");
 
     await report(s.board, s.green, m(23), 0.4);
     const reads = readsNow();
@@ -237,13 +262,17 @@ describe("on a tab that follows now, an agent the board takes for lost after the
     await settleTwice();
 
     expect(readsSince(reads), "the report costs its one read of the newest stretch, and no extent").toEqual({ stretches: 1, extents: 0 });
-    expectEndedAtItsLastReport(s);
+    expectDrawnToItsLastReport(s);
     expect(sessionMark(s.green).getAttribute("data-state"), "the coder who reported is at work").toBe("running");
     expectOrchestratorAtWork(s);
+    await choose("wave", "12");
+    expectAbandonedAfterIt();
   });
 
   test("an orchestrator silent three times as long as the time for lost stays at work through the tick and a report", async () => {
-    const s = await scene("timeline-open-orch-silent", "CR-B");
+    // The orchestrator runs CR-A, still open, its session on it: CR-A runs
+    // on to now, with room after the reviewer.
+    const s = await scene("timeline-open-orch-silent", "CR-B", false, "CR-A");
     await open(s, m(20));
 
     await report(s.board, s.green, m(30), 0.4);
@@ -251,6 +280,9 @@ describe("on a tab that follows now, an agent the board takes for lost after the
     await settleTwice();
     clock(m(31));
     await tick();
+    // Following now has moved on; zoomed out to the whole release, the
+    // reviewer's work is in view again.
+    for (let i = 0; i < 40 && !isDisabled(zoomButton("out")); i++) await actThenSettle(() => zoomButton("out").click());
 
     expectOrchestratorAtWork(s);
     expectEndedAtItsLastReport(s);
