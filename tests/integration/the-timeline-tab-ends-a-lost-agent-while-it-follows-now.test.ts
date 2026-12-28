@@ -6,9 +6,13 @@
 // summary, the far-out shape and a fit no longer count it at work; so too when
 // only another agent's report comes in. An orchestrator silent as long stays
 // at work. A lost agent that reports again is at work again, its old end
-// gone, and so is any session whose end the board's read takes back.
-// Following now asks the board no more often for it: the clock's tick reads
-// nothing, a report costs its one read.
+// gone, and so is any session whose end the board's read takes back. An agent
+// that reports while the tab is open and is then lost is ended at that report
+// and abandoned from there, the first time and again after it came back, and
+// the open tab says of it what a tab opened fresh says. Following now asks
+// the board for it only as a report comes: the clock's tick reads nothing, a
+// report costs one read of the newest stretch and one of the extent of the
+// scope on show.
 //
 // The page is the real one under happy-dom (tests/helpers/timeline-tab-board.ts
 // has the parts it reads). The timeline's two reads are answered by a real
@@ -261,7 +265,8 @@ describe("on a tab that follows now, an agent the board takes for lost after the
     await frame("sessions");
     await settleTwice();
 
-    expect(readsSince(reads), "the report costs its one read of the newest stretch, and no extent").toEqual({ stretches: 1, extents: 0 });
+    expect(readsSince(reads), "the report costs one read of the newest stretch and one of the scope's extent").toEqual({ stretches: 1, extents: 1 });
+    expect(extentReads().at(-1), "the extent read again is that of the scope on show").toEqual({ cr: "CR-A" });
     expectDrawnToItsLastReport(s);
     expect(sessionMark(s.green).getAttribute("data-state"), "the coder who reported is at work").toBe("running");
     expectOrchestratorAtWork(s);
@@ -350,6 +355,142 @@ describe("on a tab that follows now, an agent the board takes for lost after the
     const pad = Math.round((VERIFY_LAST - m(5)) / 10);
     expect(view(), "fitted to m5..m12").toEqual({ since: m(5) - pad, until: VERIFY_LAST + pad });
     expect(all("timeline-fit", timelinePane())[0]!.getAttribute("aria-pressed"), "and lit as fitted").toBe("true");
+  });
+});
+
+/** `session` reports at `at`, and the page takes the frame that brings it in. */
+async function reportAndFrame(s: Scene, session: string, at: number, costUsd: number): Promise<void> {
+  await report(s.board, session, at, costUsd);
+  await frame("sessions");
+  await settleTwice();
+}
+
+/** The lane's words a lane may say beyond its marks. */
+const LANE_WORDS = ["timeline-not-started", "timeline-idle", "timeline-done", "timeline-abandoned", "timeline-end-unknown"];
+
+/** What the page says of the reviewer: its mark, and every word on its lane with its span. */
+function saysOfTheReviewer(s: Scene): { mark: { state: string | null; end: number | null }; words: string[] } {
+  const verify = sessionMark(s.verify);
+  const words = LANE_WORDS.flatMap((testid) =>
+    onLane(testid, "role:VERIFY").map((w) => `${testid} ${w.getAttribute("data-start")}..${w.getAttribute("data-end")}`),
+  ).sort();
+  return { mark: { state: verify.getAttribute("data-state"), end: numberAttr(verify, "data-end") }, words };
+}
+
+/** The summary's figures and states, each part by its own name. */
+function summaryParts(): string[] {
+  const summary = all("timeline-summary", timelinePane());
+  expect(summary, "the Timeline shows one summary").toHaveLength(1);
+  return [...summary[0]!.querySelectorAll<HTMLElement>('[data-testid^="timeline-summary-"]')].map((p) => {
+    const figure = p.getAttribute("data-ms") ?? p.getAttribute("data-count");
+    return `${p.getAttribute("data-testid")}=${figure ?? (p.textContent ?? "").trim()}`;
+  });
+}
+
+/** The fit, as the page holds it: the view and whether *fit* is lit. */
+function fitted(): { view: { since: number; until: number }; lit: string | null } {
+  return { view: view(), lit: all("timeline-fit", timelinePane())[0]!.getAttribute("aria-pressed") };
+}
+
+/** Open a fresh tab at `at` on the same board, the open one gone. */
+async function reopen(s: Scene, at: number): Promise<void> {
+  restoreTimers?.();
+  restoreTimers = null;
+  held = [];
+  await open(s, at);
+}
+
+// The reviewer reports at m21, the tab open since m20 on CR-A, its
+// orchestrator's session open on it: CR-A runs on to the newest read. The
+// coder, on CR-B, goes on reporting; the reviewer's time for lost passes at
+// m31.
+describe("on a tab that follows now, an agent that reports while the tab is open and is then lost", () => {
+  test("at the tick after the time for lost, its mark ends at the report the tab read, and its lane says abandoned from there", async () => {
+    const s = await scene("timeline-open-reported-lost", "CR-B", false, "CR-A");
+    await open(s, m(20));
+    await reportAndFrame(s, s.verify, m(21), 0.25);
+    await reportAndFrame(s, s.green, m(26), 0.35);
+    const atWork = sessionMark(s.verify);
+    expect(atWork.getAttribute("data-state"), "heard at m21, the reviewer is at work at m26").toBe("running");
+    expect(onLane("timeline-abandoned", "role:VERIFY"), "at work: nothing of the kind").toHaveLength(0);
+
+    clock(m(32));
+    const reads = readsNow();
+    await tick();
+
+    expect(readsSince(reads), "the tick reads nothing of the timeline").toEqual({ stretches: 0, extents: 0 });
+    const lost = sessionMark(s.verify);
+    expect(lost.getAttribute("data-state"), "silent past the time for lost: abandoned").toBe("abandoned");
+    expect(numberAttr(lost, "data-end"), "drawn to the report the tab read, m21, and no further").toBe(m(21));
+    const after = onLane("timeline-abandoned", "role:VERIFY");
+    expect(after, "abandoned is written after it on its lane, once").toHaveLength(1);
+    expect(numberAttr(after[0]!, "data-start"), "from its last report on").toBe(m(21));
+    expectOrchestratorAtWork(s);
+  });
+
+  test("after it came back and was lost a second time, its mark ends at its second report, and its lane says abandoned from there", async () => {
+    const s = await scene("timeline-open-reported-lost-twice", "CR-B", false, "CR-A");
+    await open(s, m(20));
+    await reportAndFrame(s, s.verify, m(21), 0.25);
+    await reportAndFrame(s, s.green, m(26), 0.35);
+    clock(m(32));
+    await tick();
+    expect(sessionMark(s.verify).getAttribute("data-state"), "lost the first time").toBe("abandoned");
+
+    await reportAndFrame(s, s.verify, m(33), 0.3);
+    const back = sessionMark(s.verify);
+    expect(back.getAttribute("data-state"), "it reported again: at work").toBe("running");
+    expect(back.hasAttribute("data-end"), "its first end, m21, is gone").toBe(false);
+    expect(onLane("timeline-abandoned", "role:VERIFY"), "at work again: no abandoned after it").toHaveLength(0);
+
+    await reportAndFrame(s, s.green, m(38), 0.45);
+    clock(m(44));
+    const reads = readsNow();
+    await tick();
+
+    expect(readsSince(reads), "the tick reads nothing of the timeline").toEqual({ stretches: 0, extents: 0 });
+    const lost = sessionMark(s.verify);
+    expect(lost.getAttribute("data-state"), "silent past the time for lost again: abandoned").toBe("abandoned");
+    expect(numberAttr(lost, "data-end"), "drawn to its second report, m33, and no further").toBe(m(33));
+    const after = onLane("timeline-abandoned", "role:VERIFY");
+    expect(after, "abandoned is written after it on its lane, once").toHaveLength(1);
+    expect(numberAttr(after[0]!, "data-start"), "from its second report on").toBe(m(33));
+    expectOrchestratorAtWork(s);
+  });
+
+  test("the open tab and a tab opened fresh at that moment say the same of it: its mark, its lane's words, the summary and fit", async () => {
+    const s = await scene("timeline-open-reported-lost-fresh", "CR-B", false, "CR-A");
+    await open(s, m(20));
+    await reportAndFrame(s, s.verify, m(21), 0.25);
+    await reportAndFrame(s, s.green, m(26), 0.35);
+    clock(m(32));
+    await tick();
+    await reportAndFrame(s, s.green, m(33), 0.45);
+    const following = saysOfTheReviewer(s);
+    expect(following.mark, "the open tab ends the reviewer at the report it read").toEqual({ state: "abandoned", end: m(21) });
+    await actThenSettle(() => all("timeline-fit", timelinePane())[0]!.click());
+    await settleTwice();
+    const openTab = { reviewer: saysOfTheReviewer(s), summary: summaryParts(), fit: fitted() };
+
+    await reopen(s, m(33));
+    const fresh = { reviewer: saysOfTheReviewer(s), summary: summaryParts(), fit: fitted() };
+    expect(fresh.reviewer.mark, "the fresh tab ends the reviewer at its last report").toEqual({ state: "abandoned", end: m(21) });
+    // CR-A's records run from the orchestrator's start, m0, to the read, m33:
+    // fitted, a tenth of that either side.
+    const pad = Math.round((m(33) - m(0)) / 10);
+    expect(fresh.fit, "a fresh tab opens fitted to the CR in progress, m0..m33, and lit").toEqual({
+      view: { since: m(0) - pad, until: m(33) + pad },
+      lit: "true",
+    });
+    const abandoned = (words: string[]) => words.filter((w) => w.startsWith("timeline-abandoned "));
+    expect(abandoned(fresh.reviewer.words), "the fresh tab: abandoned from its last report to the read").toEqual([
+      `timeline-abandoned ${m(21)}..${m(33)}`,
+    ]);
+
+    expect(abandoned(following.words), "following now, before a fit: abandoned as the fresh tab has it").toEqual(abandoned(fresh.reviewer.words));
+    expect(openTab.reviewer, "fitted: the reviewer's mark and its lane's words").toEqual(fresh.reviewer);
+    expect(openTab.summary, "fitted: the summary").toEqual(fresh.summary);
+    expect(openTab.fit, "fit: the same view, and lit").toEqual(fresh.fit);
   });
 });
 
