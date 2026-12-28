@@ -7856,6 +7856,12 @@ async function handleTimelineExtent(timeline: TimelineData, key: string, req: Re
     cr !== undefined ? { cr } : wave !== undefined ? { release: release!, wave } : { release: release! };
   const crs = scopedCrs(await timeline.queue(key), scope);
   if ("missing" in crs) return fail(404, crs.missing);
-  const extent = await timeline.extent(key, crs.crs, Date.now());
-  return reply(req, url, { ok: true, scope, extent });
+  const now = Date.now();
+  const read = await timeline.extent(key, crs.crs, now);
+  if (read === null || read.atWork === undefined) return reply(req, url, { ok: true, scope, extent: read });
+  // Sessions the board may yet take for lost reach now: said apart, with the
+  // project's own time for lost, so a page holding the extent ends them in time.
+  const { atWork, ...extent } = read;
+  const lostAfterMs = statusReadingOf(held.project, now).tombstoneAfterMs;
+  return reply(req, url, { ok: true, scope, extent, atWork: { lostAfterMs, ...atWork } });
 }

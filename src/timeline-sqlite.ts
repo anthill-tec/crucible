@@ -405,31 +405,41 @@ export function createSqliteTimeline(db: Database, options: SqliteTimelineOption
     const held = project(projectKey);
     if (held === null) return null;
     // A session ends at its end; never ended, it reaches now unless the board
-    // takes it for lost, when it ends at its last report.
+    // takes it for lost, when it ends at its last report. One the board may
+    // yet take for lost (`seen`, its last sign of life) is told apart from the
+    // other records, so a page holding the extent can end it there in time.
     const lost = lostBy(statusReadingOf(held, now));
     const list = marks(crs.length);
     const cyclesOfCrs = `SELECT c.cycle_id FROM plans p JOIN plan_cycles c ON c.plan_id = p.plan_id
                           WHERE p.project_key = ? AND p.cr IN (${list}) AND c.project_key = ?`;
     const row = db
-      .query<{ first_at: number | null; last_at: number | null }, Array<string | number>>(
-        `SELECT MIN(r.lo) AS first_at, MAX(r.hi) AS last_at FROM (
-           SELECT c.activated_at AS lo, COALESCE(c.done_at, ?) AS hi
+      .query<
+        { first_at: number | null; last_at: number | null; seen_at: number | null; rest_at: number | null },
+        Array<string | number>
+      >(
+        `SELECT MIN(r.lo) AS first_at, MAX(r.hi) AS last_at,
+                MAX(r.seen) AS seen_at, MAX(CASE WHEN r.seen IS NULL THEN r.hi END) AS rest_at FROM (
+           SELECT c.activated_at AS lo, COALESCE(c.done_at, ?) AS hi, NULL AS seen
              FROM plans p JOIN plan_cycles c ON c.plan_id = p.plan_id
             WHERE p.project_key = ? AND p.cr IN (${list}) AND c.project_key = ? AND c.activated_at IS NOT NULL
            UNION ALL
            SELECT started_at AS lo,
                   CASE WHEN ended_at IS NOT NULL THEN ended_at
                        WHEN ${ORCHESTRATORS} OR ${LAST_SEEN} > ? THEN ?
-                       ELSE ${LAST_SEEN} END AS hi
+                       ELSE ${LAST_SEEN} END AS hi,
+                  CASE WHEN ended_at IS NOT NULL THEN NULL
+                       WHEN ${ORCHESTRATORS} THEN NULL
+                       WHEN ${LAST_SEEN} > ? THEN ${LAST_SEEN}
+                       ELSE NULL END AS seen
              FROM agent_sessions
             WHERE project_key = ? AND cr IN (${list})
            UNION ALL
-           SELECT timestamp AS lo, timestamp AS hi FROM events
+           SELECT timestamp AS lo, timestamp AS hi, NULL AS seen FROM events
             WHERE project_key = ? AND ${RUN_KINDS} AND cycle_id IN (${cyclesOfCrs})
            UNION ALL
-           SELECT at AS lo, at AS hi FROM orchestrator_events WHERE project_key = ? AND cr IN (${list})
+           SELECT at AS lo, at AS hi, NULL AS seen FROM orchestrator_events WHERE project_key = ? AND cr IN (${list})
            UNION ALL
-           SELECT closed_at AS lo, closed_at AS hi FROM plans
+           SELECT closed_at AS lo, closed_at AS hi, NULL AS seen FROM plans
             WHERE project_key = ? AND cr IN (${list}) AND status = 'closed' AND merge_commit IS NOT NULL
          ) AS r`,
       )
@@ -440,6 +450,7 @@ export function createSqliteTimeline(db: Database, options: SqliteTimelineOption
         projectKey,
         lost,
         now,
+        lost,
         projectKey,
         ...crs,
         projectKey,
@@ -452,7 +463,11 @@ export function createSqliteTimeline(db: Database, options: SqliteTimelineOption
         ...crs,
       );
     if (row === null || row.first_at === null || row.last_at === null) return null;
-    return { first: row.first_at, last: row.last_at };
+    const atWork =
+      row.seen_at === null
+        ? undefined
+        : { lastSeen: row.seen_at, ...(row.rest_at !== null ? { restLast: row.rest_at } : {}) };
+    return { first: row.first_at, last: row.last_at, ...(atWork !== undefined ? { atWork } : {}) };
   }
 
   function queue(projectKey: string): TimelineCr[] {

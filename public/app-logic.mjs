@@ -2344,6 +2344,33 @@ export function timelineFitView(extent) {
 }
 
 /**
+ * A held session the board now takes for lost: never ended, said at work,
+ * not an orchestrator's (`orchestrators`), and silent since its last sign of
+ * life for the read's own `lostAfterMs`. Without both facts, never.
+ */
+export function timelineSessionLost(session, orchestrators, lostAfterMs, now) {
+  if (orchestrators || session.endedAt !== undefined || session.status !== "running") return false;
+  if (!Number.isFinite(session.lastSeen) || !Number.isFinite(lostAfterMs)) return false;
+  return now - session.lastSeen >= lostAfterMs;
+}
+
+/**
+ * A scope's extent as it stands at `now`: as read; or, once the sessions
+ * that made it reach now are all lost (the latest of them heard from
+ * `lostAfterMs` ago), ending at the last of their signs of life and of the
+ * other records.
+ */
+export function timelineExtentAt(extent, now) {
+  const atWork = extent.atWork;
+  if (atWork === undefined || !Number.isFinite(atWork.lastSeen) || !Number.isFinite(atWork.lostAfterMs)) {
+    return { first: extent.first, last: extent.last };
+  }
+  if (now - atWork.lastSeen < atWork.lostAfterMs) return { first: extent.first, last: extent.last };
+  const rest = Number.isFinite(atWork.restLast) ? atWork.restLast : atWork.lastSeen;
+  return { first: extent.first, last: Math.max(rest, atWork.lastSeen) };
+}
+
+/**
  * The view zoomed one step `in` or `out` about `about` (its middle when not
  * given), never narrower than five minutes nor wider than `most`.
  */
@@ -2712,6 +2739,8 @@ if (typeof window !== "undefined") {
     TIMELINE_MOST_MS,
     TIMELINE_LEAST_MS,
     timelineFitView,
+    timelineSessionLost,
+    timelineExtentAt,
     timelineZoomView,
     timelineCanZoom,
     timelineReadsToMake,

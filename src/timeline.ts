@@ -103,6 +103,12 @@ export interface TimelineReach {
 export interface TimelineExtent {
   first: number;
   last: number;
+  /**
+   * Where sessions the board may yet take for lost make `last` reach now:
+   * the latest last sign of life among them, and the last instant of the
+   * other records (absent when they have none).
+   */
+  atWork?: { lastSeen: number; restLast?: number };
 }
 
 /** A CR as the queue holds it, with what a scope is read from. */
@@ -139,6 +145,8 @@ export interface TimelineSessionMark {
   lane: string;
   startedAt: number;
   endedAt?: number;
+  /** When a session never ended was last heard from: a page holding it ends it there once the read's `lostAfterMs` has passed. */
+  lastSeen?: number;
   status: "running" | "done" | "abandoned" | "unknown";
   cr?: string;
   cycleId?: number;
@@ -171,6 +179,8 @@ export interface TimelineRunMark {
 export interface TimelineRead {
   since: number;
   until: number;
+  /** The project's own time of silence after which the board takes a session for lost. */
+  lostAfterMs: number;
   reach: TimelineReach;
   lanes: TimelineLane[];
   sessions: TimelineSessionMark[];
@@ -341,6 +351,7 @@ export function timelineRead(input: {
       lane: sessionLane.get(session.id)!,
       startedAt: session.startedAt,
       ...(end !== undefined ? { endedAt: end } : {}),
+      ...(session.endedAt === undefined ? { lastSeen: session.lastSeen } : {}),
       status: statusOf(session),
       ...(cr !== undefined ? { cr } : {}),
       ...(session.attribution.scope === "cycle" ? { cycleId: session.attribution.cycleId } : {}),
@@ -467,7 +478,8 @@ export function timelineRead(input: {
     })
     .sort((a, b) => LANE_ORDER[a.kind] - LANE_ORDER[b.kind] || a.id.localeCompare(b.id));
 
-  return { since, until, reach, lanes, sessions: sessionMarks, runs, states, cycles, merges, events, gates, messages };
+  const lostAfterMs = statusReadingOf(project, since).tombstoneAfterMs;
+  return { since, until, lostAfterMs, reach, lanes, sessions: sessionMarks, runs, states, cycles, merges, events, gates, messages };
 }
 
 // ── Scopes ──────────────────────────────────────────────────────────────────

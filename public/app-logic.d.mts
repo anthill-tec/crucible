@@ -872,6 +872,16 @@ export interface TimelineSessionLike {
 export declare const TIMELINE_MOST_MS: number;
 export declare const TIMELINE_LEAST_MS: number;
 export declare function timelineFitView(extent: { first: number; last: number }): TimelineStretch;
+export declare function timelineSessionLost(
+  session: { endedAt?: number; status?: string; lastSeen?: number },
+  orchestrators: boolean,
+  lostAfterMs: number | null,
+  now: number,
+): boolean;
+export declare function timelineExtentAt(
+  extent: { first: number; last: number; atWork?: { lastSeen: number; lostAfterMs: number; restLast?: number } },
+  now: number,
+): { first: number; last: number };
 export declare function timelineZoomView(view: TimelineStretch, which: "in" | "out"): TimelineStretch;
 export declare function timelineCanZoom(view: TimelineStretch, which: "in" | "out"): boolean;
 export declare function timelineReadsToMake(asked: readonly TimelineStretch[], view: TimelineStretch): TimelineStretch[];

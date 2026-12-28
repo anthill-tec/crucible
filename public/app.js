@@ -7989,6 +7989,9 @@
       messages: new Map(),
       lanes: new Map(),
       reach: null,
+      // The project's own time of silence after which the board takes a
+      // session for lost, as the read gives it; null until one does.
+      lostAfterMs: null,
       // Live: up to when the records are known, whether the view follows
       // now, whether a frame came while it didn't, and the newest stretch's
       // read, one at a time.
@@ -8054,7 +8057,7 @@
     // A release's extent once it has been read; null while it hasn't, or holds none.
     const tlReleaseExtent = (release) => {
       const extent = tl.extents.get(tlScopeQuery({ kind: "release", release }));
-      return extent !== null && typeof extent === "object" && extent.error === undefined ? extent : null;
+      return extent !== null && typeof extent === "object" && extent.error === undefined ? L.timelineExtentAt(extent, Date.now()) : null;
     };
     // The widest view where the view stands: the whole release its middle is
     // in, fitted, however long; null where it is in no release read, whose
@@ -8163,9 +8166,13 @@
         if (!res.ok) return { error: `the board answered ${res.status}` };
         const body = await res.json();
         const extent = body?.extent;
-        return extent !== null && typeof extent === "object" && Number.isFinite(extent.first) && Number.isFinite(extent.last)
-          ? { first: extent.first, last: extent.last }
-          : null;
+        if (extent === null || typeof extent !== "object" || !Number.isFinite(extent.first) || !Number.isFinite(extent.last)) return null;
+        const atWork = body.atWork;
+        const working =
+          atWork !== null && typeof atWork === "object" && Number.isFinite(atWork.lastSeen) && Number.isFinite(atWork.lostAfterMs)
+            ? { atWork: { lastSeen: atWork.lastSeen, lostAfterMs: atWork.lostAfterMs, ...(Number.isFinite(atWork.restLast) ? { restLast: atWork.restLast } : {}) } }
+            : {};
+        return { first: extent.first, last: extent.last, ...working };
       } catch (err) {
         return { error: err instanceof Error ? err.message : String(err) };
       }
@@ -8191,7 +8198,7 @@
       }
       if (tlScope.val === null || tlScopeQuery(tlScope.val) !== query) return;
       if (extent === null || extent.error !== undefined) return;
-      tlView.val = L.timelineFitView(extent);
+      tlView.val = L.timelineFitView(L.timelineExtentAt(extent, Date.now()));
       timelineReadView();
     }
 
@@ -8280,6 +8287,7 @@
     // As time passes, a view that follows now keeps it in view, with no
     // read: what comes is brought by the stream's frames.
     function timelineFollowClock() {
+      if (tl.projectKey !== null && timelineSettleLost(tl, Date.now())) tlRev.val += 1;
       const view = tlView.val;
       if (!timelineShown() || view === null || !tl.following) return;
       const now = Date.now();
@@ -8333,6 +8341,7 @@
         for (const p of s.spend ?? []) if (!spend.some((q) => q.at === p.at)) spend.push(p);
         store.sessions.set(s.id, { ...held, ...s, spend });
       }
+      if (Number.isFinite(body.lostAfterMs)) store.lostAfterMs = body.lostAfterMs;
       for (const r of body.runs ?? []) store.runs.set(r.id, r);
       for (const x of body.states ?? []) store.states.set(`${x.session}@${x.at}@${x.state}`, x);
       for (const c of body.cycles ?? []) store.cycles.set(c.cycleId, c);
@@ -8342,6 +8351,27 @@
       for (const m of body.messages ?? []) store.messages.set(`${m.store}:${m.id}`, m);
       for (const lane of body.lanes ?? []) store.lanes.set(lane.id, lane);
       if (body.reach !== null && typeof body.reach === "object") store.reach = body.reach;
+      timelineSettleLost(store, Date.now());
+    }
+
+    // What the board takes for lost by `now`, by the facts its reads gave: a
+    // held session never ended ends at its last sign of life, abandoned (an
+    // orchestrator's never), and an extent its at-work sessions made reach
+    // now ends at their last too. Whether anything changed.
+    function timelineSettleLost(store, now) {
+      let changed = false;
+      for (const [id, s] of store.sessions) {
+        if (!L.timelineSessionLost(s, tlLaneOf(s.lane).kind === "orchestrator", store.lostAfterMs, now)) continue;
+        store.sessions.set(id, { ...s, endedAt: s.lastSeen, status: "abandoned" });
+        changed = true;
+      }
+      for (const [query, extent] of store.extents) {
+        if (extent === null || typeof extent !== "object" || extent.atWork === undefined) continue;
+        if (now - extent.atWork.lastSeen < extent.atWork.lostAfterMs) continue;
+        store.extents.set(query, L.timelineExtentAt(extent, now));
+        changed = true;
+      }
+      return changed;
     }
 
     const tlLaneOf = (id) =>
@@ -8397,7 +8427,7 @@
       const scope = tlScope.val;
       if (scope === null) return null;
       const extent = tl.extents.get(tlScopeQuery(scope));
-      return extent !== null && typeof extent === "object" && extent.error === undefined ? extent : null;
+      return extent !== null && typeof extent === "object" && extent.error === undefined ? L.timelineExtentAt(extent, Date.now()) : null;
     };
 
     // What the view shows of what is held.
