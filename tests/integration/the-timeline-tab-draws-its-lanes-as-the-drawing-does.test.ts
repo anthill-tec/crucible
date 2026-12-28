@@ -54,6 +54,7 @@ import {
   numberAttr,
   says,
   squash,
+  stripPart,
   timelinePane,
   view,
   zoomButton,
@@ -100,7 +101,7 @@ function modelBoard(): TimelineBoard {
 function docsNeverWorkedBoard(): TimelineBoard {
   const board = defaultBoard();
   board.records.sessions = board.records.sessions.filter((s) => s.id !== "s-docs-1");
-  board.records.runs.push({ id: "r-docs-1", agentId: "docs-9", kind: "test", at: T + 125 * MINUTE, outcome: "passed", lane: "role:DOCS" });
+  board.records.runs.push({ id: "r-docs-1", agentId: "docs-9", kind: "test", at: T + 125 * MINUTE, outcome: "passed", lane: "role:DOCS", cr: "CR-C", cycleId: 1312 });
   return board;
 }
 
@@ -209,15 +210,26 @@ describe("a lane says in words what it did within the scope picked", () => {
     expect(inLane("timeline-not-started", "role:GREEN").map(span)).toEqual([[SCOPE.first, T + 40 * MINUTE]]);
   });
 
-  test("DOCS, with no session in the CR, is not started across the whole scope, and neither done nor idle", async () => {
+  test("DOCS, with no session in the CR but a run of it at 125m, is not started from the scope's start to that run and never after it, and neither done nor idle", async () => {
     await mountTimeline(docsNeverWorkedBoard(), TIMELINE_PATH);
 
     const notStarted = inLane("timeline-not-started", "role:DOCS");
-    expect(notStarted.map(span), "the whole scope, edge to edge").toEqual([[SCOPE.first, SCOPE.last]]);
+    expect(notStarted.map(span), "from the scope's start to the run the lane holds").toEqual([[SCOPE.first, T + 125 * MINUTE]]);
     expect(says(notStarted[0]!)).toContain("not started");
     expect(inLane("timeline-done", "role:DOCS")).toHaveLength(0);
     expect(inLane("timeline-abandoned", "role:DOCS")).toHaveLength(0);
     expect(inLane("timeline-idle", "role:DOCS")).toHaveLength(0);
+  });
+
+  test("FIX, holding a run of the CR at 100m before its first session at 110m, is not started only up to that run", async () => {
+    const board = defaultBoard();
+    board.records.runs.push({ id: "r-fix-0", agentId: "fix-0", kind: "test", at: T + 100 * MINUTE, outcome: "failed", lane: "role:FIX", cr: "CR-C", cycleId: 1311 });
+    board.records.runs.sort((a, b) => a.at - b.at);
+    await mountTimeline(board, TIMELINE_PATH);
+
+    const notStarted = inLane("timeline-not-started", "role:FIX");
+    expect(notStarted.map(span), "from the scope's start to the run, not to the first session").toEqual([[SCOPE.first, T + 100 * MINUTE]]);
+    expect(inLane("timeline-done", "role:FIX").map(span), "its session still ends in done").toEqual([[T + 160 * MINUTE, SCOPE.last]]);
   });
 });
 
@@ -449,6 +461,32 @@ describe("one line above the lanes sums up what is on show", () => {
     const state = says(onePart("timeline-summary-state", summaryLine()));
     expect(state).toMatch(/\bdone\b/);
     expect(state).not.toMatch(/\brunning\b/);
+  });
+});
+
+describe("away from the CR picked, the summary's length is that of what is on show", () => {
+  const lengthOnShow = (): number => numberAttr(onePart("timeline-summary-length", summaryLine()), "data-ms")!;
+
+  test("zoomed in on the CR picked so that it is no longer whole on show, the length is no longer than the view", async () => {
+    await mountTimeline(defaultBoard(), TIMELINE_PATH);
+    expect(lengthOnShow(), "fitted, the CR's own length").toBe(SCOPE.last - SCOPE.first);
+
+    await actThenSettle(() => zoomButton("in").click());
+    const shown = view();
+    expect(shown.until - shown.since, "zoomed in, the view is shorter than the CR").toBeLessThan(SCOPE.last - SCOPE.first);
+    expect(lengthOnShow(), "the length of what is on show, never the whole CR's").toBeLessThanOrEqual(shown.until - shown.since);
+    expect(lengthOnShow()).toBeGreaterThan(0);
+  });
+
+  test("scrolled back by the strip so that the CR picked is only partly on show, the length is no longer the whole CR's, nor longer than the view", async () => {
+    await mountTimeline(defaultBoard(), TIMELINE_PATH);
+
+    await actThenSettle(() => stripPart("timeline-strip-back").click());
+    const shown = view();
+    expect(shown.until, "the CR's end is no longer on show").toBeLessThan(SCOPE.last);
+    expect(shown.until, "but part of it is").toBeGreaterThan(SCOPE.first);
+    expect(lengthOnShow(), "what is on show, not the CR picked").not.toBe(SCOPE.last - SCOPE.first);
+    expect(lengthOnShow()).toBeLessThanOrEqual(shown.until - shown.since);
   });
 });
 

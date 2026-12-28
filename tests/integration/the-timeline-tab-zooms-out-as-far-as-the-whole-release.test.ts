@@ -109,6 +109,17 @@ function twoReleases(): TimelineBoard {
   };
 }
 
+/** The figure the summary's one `testid` part carries: its length's `data-ms`, else its `data-count`. */
+function summaryPart(testid: string): number {
+  const lines = all("timeline-summary", timelinePane());
+  expect(lines, "one summary line").toHaveLength(1);
+  const parts = all(testid, lines[0]!);
+  expect(parts, `exactly one ${testid}`).toHaveLength(1);
+  const figure = numberAttr(parts[0]!, "data-ms") ?? numberAttr(parts[0]!, "data-count");
+  expect(figure, `${testid} carries its figure`).not.toBeNull();
+  return figure!;
+}
+
 function fitButton(): HTMLElement {
   const fit = all("timeline-fit", timelinePane());
   expect(fit, "one fit button").toHaveLength(1);
@@ -161,6 +172,22 @@ describe("the widest view is the whole release, however long", () => {
     expect(widest.until - widest.since, "no wider than the release fitted").toBeLessThanOrEqual(fitted.until - fitted.since);
     expect(widest.until - widest.since, "the release, not 31 days").toBeLessThan(MOST);
     expectReadsWithin31Days();
+  });
+
+  test("zoomed out from one of its CRs to the whole release, the summary gives the release's length and CRs, as fitted to the release, never the CR's", async () => {
+    await mountTimeline(twoReleases(), TIMELINE_PATH);
+    await choose("release", RELEASE);
+    const releaseLength = summaryPart("timeline-summary-length");
+    const releaseCrs = summaryPart("timeline-summary-crs");
+    expect(releaseLength, "fitted to the release, its own length").toBe(LATER_EXTENT.last - LATER_EXTENT.first);
+
+    await choose("cr", "CR-Q");
+    const crLength = summaryPart("timeline-summary-length");
+    expect(crLength, "fitted to CR-Q, its own length").toBeLessThan(releaseLength);
+    await zoomAllTheWayOut();
+
+    expect(summaryPart("timeline-summary-length"), "the release on show, not CR-Q").toBe(releaseLength);
+    expect(summaryPart("timeline-summary-crs"), "the release's CRs on show").toBe(releaseCrs);
   });
 
   test("scrolled into the release before, − is on again and the widest view is that release whole", async () => {
