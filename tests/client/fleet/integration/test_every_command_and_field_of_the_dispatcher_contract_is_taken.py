@@ -47,6 +47,7 @@ from tests.client.dispatcher_contract import (
     clock_skew_minutes,
     commands,
     common_flags,
+    given_value,
     roles,
     row,
     rule,
@@ -253,9 +254,10 @@ class EveryCommandAndFieldOfTheContractTest(unittest.TestCase):
 
     def run_ok(self, client, verb, *argv, stdin=None):
         call = self.dispatcher.run(client, verb, *argv, stdin=stdin)
-        self.assertEqual(call.result.returncode, 0, call.why())
-        self.assertIs(call.axi.get("ok"), True, call.why())
-        self.assertEqual(call.axi.get("verb"), verb, call.why())
+        called = f"{CONTRACT_NAME} §5's `{verb}` row, called through {client}: {call.why()}"
+        self.assertEqual(call.result.returncode, 0, called)
+        self.assertIs(call.axi.get("ok"), True, called)
+        self.assertEqual(call.axi.get("verb"), verb, called)
         return call
 
     def start_plain(self, agent, client="python"):
@@ -623,7 +625,8 @@ class EveryCommandAndFieldOfTheContractTest(unittest.TestCase):
             "attribution": {"scope": "cycle", "cycleId": self.cycle_id, "cr": self.cr},
             "dispatchedBy": "dispatcher-one", "spend": _read_spend(FIRST_SPEND), "status": "open",
         }
-        self.assertEqual({k: held.get(k) for k in expected}, expected, f"{held!r}")
+        self.assertEqual({k: held.get(k) for k in expected}, expected,
+                         f"{CONTRACT_NAME} §5's `session-start` row: {held!r}")
 
         self.run_ok("python", "session-state",
                     *self.full_argv("session-state", agent))
@@ -637,11 +640,15 @@ class EveryCommandAndFieldOfTheContractTest(unittest.TestCase):
         self.assertEqual({k: held.get(k) for k in ("endState", "verdict", "acsMet", "spend",
                                                    "status")},
                          {"endState": "done", "verdict": "PASS with two notes", "acsMet": 5,
-                          "spend": _read_spend(LAST_SPEND), "status": "ended"}, f"{held!r}")
-        self.assertEqual((held["latestState"]["state"], held["latestState"].get("message")),
-                         ("blocked", "waits on a ruling"))
+                          "spend": _read_spend(LAST_SPEND), "status": "ended"},
+                         f"{CONTRACT_NAME} §5's `session-end` row: {held!r}")
+        latest = held.get("latestState") or {}
+        self.assertEqual((latest.get("state"), latest.get("message")),
+                         ("blocked", "waits on a ruling"),
+                         f"{CONTRACT_NAME} §5's `session-state` row: {held!r}")
         self.assertIn(("spend", _read_spend(SPEND)),
-                      [(e["kind"], e.get("spend")) for e in telemetry(self.board, session_id)])
+                      [(e["kind"], e.get("spend")) for e in telemetry(self.board, session_id)],
+                      f"{CONTRACT_NAME} §5's `session-spend` row")
 
     def test_every_session_command_and_quota_takes_its_report_whole_as_json(self):
         schema_version = read_schema(self)["version"]
@@ -683,22 +690,23 @@ class EveryCommandAndFieldOfTheContractTest(unittest.TestCase):
         self.run_ok("bun", "quota", *quota_argv)
         plans = [p for p in read(self.board, "/api/v2/quota").get("plans") or []
                  if (p.get("provider"), p.get("plan")) == ("anthropic", "max")]
-        self.assertEqual(len(plans), 1, f"{plans!r}")
-        given = dict(zip(quota_argv[::2], quota_argv[1::2], strict=True))
+        self.assertEqual(len(plans), 1, f"{CONTRACT_NAME} §5's `quota` row: {plans!r}")
         self.assertEqual([{k: w.get(k) for k in ("name", "usedPercent", "resetsAt")}
                           for w in plans[0]["windows"]],
                          [{"name": "5h", "usedPercent": 42.5,
-                           "resetsAt": int(given["--resets-at"])}])
+                           "resetsAt": int(given_value("quota", quota_argv, "--resets-at"))}],
+                         f"{CONTRACT_NAME} §5's `quota` row, called as {quota_argv!r}")
 
         event_argv = self.full_argv("orchestrator-event", "dispatcher-one")
         recorded = self.run_ok("arduino", "orchestrator-event", *event_argv)
-        given = dict(zip(event_argv[::2], event_argv[1::2], strict=True))
         events = read(self.board, f"/api/v2/projects/{self.board.key}/orchestrator-events")
         mine = [e for e in events.get("events") or [] if e.get("id") == recorded.axi.get("id")]
         self.assertEqual(mine, [{"id": recorded.axi.get("id"), "type": "ruling",
                                  "reporter": "dispatcher-one", "text": "the spec wins",
-                                 "at": int(given["--at"]), "cycleId": self.cycle_id,
-                                 "cr": self.cr}], f"{events!r}")
+                                 "at": int(given_value("orchestrator-event", event_argv, "--at")),
+                                 "cycleId": self.cycle_id, "cr": self.cr}],
+                         f"{CONTRACT_NAME} §5's `orchestrator-event` row, called as "
+                         f"{event_argv!r}: {events!r}")
 
         agent = "every-field-hands-on"
         self.start_plain(agent, client="eda")
@@ -707,7 +715,9 @@ class EveryCommandAndFieldOfTheContractTest(unittest.TestCase):
         filed = runs(self.board, agent)
         self.assertEqual([(r.get("agentId"), r.get("cycleId"),
                            {k: (r.get("summary") or {}).get(k) for k in TOTALS}) for r in filed],
-                         [(agent, self.cycle_id, TOTALS)], f"{filed!r}")
+                         [(agent, self.cycle_id, TOTALS)],
+                         f"{CONTRACT_NAME} §5's `auto-ingest` row, called as {ingest_argv!r}: "
+                         f"{filed!r}")
 
 
 if __name__ == "__main__":

@@ -26,6 +26,9 @@ What is read:
 - `case(number)`: the row of §9's table numbered `number`.
 - `row(table, verb)`: the row of `verb` in `commands()`, failing in words that
   name the contract when the table has none.
+- `given_value(verb, argv, flag)`: the value a call made from `verb`'s row
+  gives `flag`, failing in words that name the contract when the row no
+  longer lists it.
 - `row_flags(command)`: every flag a row stands for, its phrases in words
   read as flags (`PHRASES`), with the flags §5's prose says it takes too
   (`--project-dir`, and `--report` for `REPORT_VERBS`).
@@ -177,6 +180,19 @@ def row(table, verb):
     return table[verb]
 
 
+def given_value(verb, argv, flag):
+    """The value `argv`, a call made from `verb`'s row as `--flag value`
+    pairs, gives `flag`. A flag the row no longer lists fails in words that
+    name the contract, never a bare `KeyError`."""
+    given = dict(zip(argv[::2], argv[1::2], strict=True))
+    if flag not in given:
+        raise ContractUnreadable(
+            f"{CONTRACT_NAME} §5's row for `<client> {verb}` no longer lists `{flag}`: the "
+            f"call made from it gives {', '.join(given) or 'no flag'}; the test that holds "
+            "it changes with the contract")
+    return given[flag]
+
+
 def row_flags(command):
     """Every flag `command`'s row stands for, in its order: the flags it
     names, the flags its phrases stand for, `--project-dir`, which §5's prose
@@ -259,4 +275,5 @@ def case(number):
 
 __all__ = ["CONTRACT", "CONTRACT_NAME", "Command", "ContractUnreadable", "Item", "PHRASES",
            "REPORT_VERBS", "TOKEN_FLAGS", "case", "clock_skew_minutes", "commands",
-           "common_flags", "roles", "row", "row_flags", "rule", "section", "text", "warning"]
+           "common_flags", "given_value", "roles", "row", "row_flags", "rule", "section",
+           "text", "warning"]

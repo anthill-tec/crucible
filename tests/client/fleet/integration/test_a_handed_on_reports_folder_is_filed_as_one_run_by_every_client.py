@@ -23,6 +23,16 @@ same call files one run with the full totals. A report of no tests is filed,
 as a run of 0. A full path to the folder is read from anywhere, a relative
 one from `--project-dir`, never from where the dispatcher runs.
 
+The folder is refused exactly for a report the board can't read, and for
+nothing else. A report is judged as it is sent, as UTF-8 text, and as the
+board's own reader takes it: a UTF-16 report, or one whose root is under a
+prefix, refuses the folder; a raw ESC byte, `&#27;`, an undefined entity, a
+UTF-8 byte-order mark, a default namespace or a DTD named (and never fetched)
+is filed whole. For each of those reports, and for the committed reports of
+real runners, the client refuses if and only if the board, given the same
+text, skips it: the board is asked, through the scratch board, rather than a
+second copy of its rules.
+
 No fake can prove the totals and the cycle: the board's own JUnit decoding
 and storage of the run are what a dispatcher relies on, so they are read back
 from a real scratch board (`tests/client/real_board.py`, `bun run
@@ -52,7 +62,7 @@ import urllib.request
 from pathlib import Path
 
 from tests.client.project_create_harness import CLIENT_SCRIPTS, ScratchFleet
-from tests.client.real_board import RealBoard
+from tests.client.real_board import REPO_ROOT, RealBoard
 from tests.client.session_verbs_harness import (
     STRIPPED_ENV,
     USAGE_EXIT,
@@ -160,6 +170,92 @@ NO_TESTS = _testsuites('  <testsuite name="widget" tests="0" failures="0" errors
                        'skipped="0" time="0.000">\n  </testsuite>\n')
 NO_TESTS_TOTALS = {"total": 0, "passed": 0, "failed": 0, "pending": 0}
 
+#: What becomes of a folder holding one report of the table below beside
+#: `GOOD_BESIDE`.
+REFUSED = "refused whole"
+FILED = "filed whole"
+
+#: The path the table's DTD names, on the scratch board's recording proxy:
+#: neither a client nor the board may ever fetch it.
+NEVER_FETCHED = "/never-fetched.dtd"
+
+#: The agent the board's own judgement of a report is asked under: a
+#: fixture of the board's state, registered over HTTP, never a client's.
+BOARD_READER = "board-reader"
+
+#: The board's warning for a report its reader can't take.
+REPORT_SKIPPED = "report-skipped"
+
+#: The totals of a folder filed whole: `GOOD_BESIDE` and a gamma report of
+#: one passed and one failed test.
+JUDGED_TOTALS = {"total": 7, "passed": 4, "failed": 2, "pending": 1}
+
+
+def _gamma(*, prolog=_XML_HEAD, root_attrs="", message="expected 2, got 3",
+           text="AssertionError: expected 2, got 3"):
+    """A gamma `<testsuite>` of one passed and one failed test, with the
+    failure's `message` and `text` as given."""
+    return (f'{prolog}<testsuite{root_attrs} name="gamma" tests="2" failures="1" '
+            f'errors="0" skipped="0" time="0.020">\n'
+            '    <testcase classname="gamma" name="starts" time="0.010"/>\n'
+            '    <testcase classname="gamma" name="halts" time="0.010">'
+            f'<failure message="{message}" type="AssertionError">{text}</failure>'
+            '</testcase>\n'
+            '</testsuite>\n')
+
+
+def judged_reports(board_url):
+    """The table: `{case: (fate, the report's bytes)}`, each report to sit as
+    `UNREADABLE_NAME` beside `GOOD_BESIDE`. The DTD named is on `board_url`,
+    where a fetch of it would be seen."""
+    prefixed = (_XML_HEAD + '<j:testsuites xmlns:j="urn:example:junit">\n'
+                + _gamma(prolog="") + "</j:testsuites>\n")
+    return {
+        "UTF-16 with its byte-order mark": (
+            REFUSED, _gamma(prolog='<?xml version="1.0" encoding="UTF-16"?>\n').encode("utf-16")),
+        "a root under a prefix": (REFUSED, prefixed.encode("utf-8")),
+        **{case: (REFUSED, document.encode("utf-8")) for case, document in UNREADABLE.items()},
+        "a raw ESC byte in a failure's text": (
+            FILED, _gamma(text="\x1b[31mAssertionError: expected 2, got 3\x1b[0m").encode("utf-8")),
+        "`&#27;` in a `message`": (
+            FILED, _gamma(message="&#27;[31mexpected 2, got 3&#27;[0m").encode("utf-8")),
+        "an undefined entity such as `&nbsp;`": (
+            FILED, _gamma(text="AssertionError: expected&nbsp;2, got&nbsp;3").encode("utf-8")),
+        "a UTF-8 byte-order mark": (FILED, b"\xef\xbb\xbf" + _gamma().encode("utf-8")),
+        "a default namespace on the root": (
+            FILED, _gamma(root_attrs=' xmlns="urn:example:junit"').encode("utf-8")),
+        "a DTD named and not fetched": (
+            FILED, _gamma(prolog=_XML_HEAD + f'<!DOCTYPE testsuite SYSTEM '
+                                             f'"{board_url}{NEVER_FETCHED}">\n').encode("utf-8")),
+    }
+
+
+#: The committed reports of real runners (pytest, xmlrunner, bun, nextest,
+#: surefire, failsafe, arduino), relative to the repository.
+RUNNER_FIXTURE_GLOBS = ("tests/fixtures/reports/**/*.xml",
+                        "tests/fixtures/nextest/runs/*/junit.xml",
+                        "tests/fixtures/surefire-console/*/*.junit.xml")
+
+
+def runner_fixtures():
+    """`{name in the folder: the report's bytes}` of every committed report
+    of a real runner, each named `TEST-<its path>.xml`."""
+    found = {}
+    for pattern in RUNNER_FIXTURE_GLOBS:
+        for path in sorted(REPO_ROOT.glob(pattern)):
+            if path.name == "pom.xml":
+                continue
+            relative = path.relative_to(REPO_ROOT / "tests" / "fixtures").with_suffix("")
+            found[f"TEST-{_slug(str(relative))}.xml"] = path.read_bytes()
+    return found
+
+
+def _as_sent(raw):
+    """A report as a client sends it (§5: judged as it is sent, UTF-8 text):
+    its bytes read as UTF-8, a byte that is no UTF-8 replaced, as a JSON body
+    must carry it."""
+    return raw.decode("utf-8", errors="replace")
+
 #: An all-green report, for the drives without `--reports`.
 _GREEN = (("turns", "pass"), ("stops", "pass"))
 GREEN_TOTALS = {"total": 2, "passed": 2, "failed": 0, "pending": 0}
@@ -189,6 +285,12 @@ def _write_files(folder, files):
     folder.mkdir(parents=True, exist_ok=True)
     for name, text in files.items():
         (folder / name).write_text(text, encoding="utf-8")
+
+
+def _write_bytes(folder, files):
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, raw in files.items():
+        (folder / name).write_bytes(raw)
 
 
 def _snapshot(folder):
@@ -625,6 +727,167 @@ class AFolderIsTakenWholeOrNotAtAllTest(_HandedOnReportsCase):
                 summary = stored[0].get("summary") or {}
                 self.assertEqual({k: summary.get(k) for k in NO_TESTS_TOTALS},
                                  NO_TESTS_TOTALS, run.diag())
+
+
+class EachReportIsJudgedAsTheBoardReadsItTest(_HandedOnReportsCase):
+    """Each client is handed, for each report of `judged_reports`, a folder
+    of that report beside `GOOD_BESIDE`; a folder of `GOOD_BESIDE` alone,
+    whose run shows how the client sends; and a folder of every committed
+    report of a real runner. The board's own judgement of each report is
+    asked with the same text, under the codec the client sends."""
+
+    @classmethod
+    def drive_all(cls):
+        # The board's judgement is asked in a project of its own, so that its
+        # runs never crowd the drives' runs out of the project's events.
+        status, project = _request(cls.board.base, "POST", "/api/v2/projects",
+                                   {"name": BOARD_READER})
+        if not project.get("ok"):
+            raise RuntimeError(f"fixture: {BOARD_READER} project refused {status} {project!r}")
+        cls.reader_key = project["project"]["key"]
+        status, registered = _request(cls.board.base, "POST", "/api/v2/agents/register", {
+            "projectKey": cls.reader_key, "agentId": BOARD_READER, "role": "report"})
+        if not registered.get("ok"):
+            raise RuntimeError(f"fixture: {BOARD_READER} register refused {status} {registered!r}")
+        cls.table = judged_reports(cls.board.url)
+        cls.fixtures = runner_fixtures()
+        cls.agents = {}
+        cls.judged = {}
+        good = {name: text.encode("utf-8") for name, text in GOOD_BESIDE.items()}
+        for client in CLIENTS:
+            folders = {"good": good, "runner fixtures": cls.fixtures,
+                       **{case: {**good, UNREADABLE_NAME: raw}
+                          for case, (_fate, raw) in cls.table.items()}}
+            for case, files in folders.items():
+                agent = f"judged-{client}-{_slug(case)}"
+                root = cls.project()
+                reports = cls.scratch / f"{client}-{_slug(case)}"
+                _write_bytes(reports, files)
+                cls.start_session(client, root, agent)
+                cls.agents[(client, case)] = agent
+                cls.drives[(client, case)] = cls.ingest(
+                    client, root, "--agent", agent, "--reports", str(reports),
+                    "--cycle", str(cls.cycle_id))
+
+    def rows(self, fate=None):
+        """`(client, case, drive)` for every client and row of the table (of
+        `fate`, when given)."""
+        return [(client, case, self.drives[(client, case)])
+                for client in CLIENTS for case, (row_fate, _raw) in self.table.items()
+                if fate in (None, row_fate)]
+
+    def board_skips(self, client, raw):
+        """What the board's reader says of `raw` sent as `client` sends it,
+        beside a good report: the `report-skipped` details it answers for it
+        (none when it takes it)."""
+        if (client, raw) in self.judged:
+            return self.judged[(client, raw)]
+        good = self.drives[(client, "good")]
+        posts = good.posted(RUN_ROUTE)
+        if len(posts) != 1 or not isinstance(posts[0].get("body"), dict):
+            self.fail(f"{client} sent no one run of a folder of good reports: {good.diag()}")
+        sent = posts[0]["body"]
+        payload = {"projectKey": self.reader_key, "agentId": BOARD_READER,
+                   "codec": sent.get("codec"), "data": [sent["data"][0], _as_sent(raw)]}
+        payload.update({key: sent[key] for key in ("framework", "stack") if key in sent})
+        status, answer = _request(self.board.base, "POST", RUN_ROUTE, payload)
+        if answer.get("ok") is not True:
+            self.fail(f"the board took no run of a good report beside the one judged: "
+                      f"{status} {answer!r}")
+        skipped = [w.get("detail") for w in answer.get("warnings") or []
+                   if isinstance(w, dict) and w.get("code") == REPORT_SKIPPED]
+        self.judged[(client, raw)] = skipped
+        return skipped
+
+    def test_a_report_the_board_cannot_read_refuses_the_folder_with_exit_one_naming_it(self):
+        for client, case, run in self.rows(REFUSED):
+            with self.subTest(client=client, case=case):
+                self.assertEqual(run.result.returncode, 1, run.diag())
+                self.assertEqual(run.axi.get("verb"), VERB, run.diag())
+                self.assertIs(run.axi.get("ok"), False, run.diag())
+                error = str(run.axi.get("error") or "")
+                self.assertIn(UNREADABLE_NAME, error, run.diag())
+                for good in GOOD_BESIDE:
+                    self.assertNotIn(good, error, f"only the bad report is named: {run.diag()}")
+
+    def test_a_report_the_board_cannot_read_has_nothing_of_the_folder_sent_or_filed(self):
+        for client, case, run in self.rows(REFUSED):
+            with self.subTest(client=client, case=case):
+                self.assertEqual(run.run_posts(), [], run.diag())
+                self.assertEqual(run.tools_run, [], run.diag())
+                self.assertEqual(self.stored_runs(self.agents[(client, case)]), [], run.diag())
+
+    def test_a_report_the_board_can_read_is_filed_whole_with_the_full_totals(self):
+        for client, case, run in self.rows(FILED):
+            with self.subTest(client=client, case=case):
+                self.assertEqual(run.result.returncode, 0, run.diag())
+                self.assertIs(run.axi.get("ok"), True, run.diag())
+                self.assertEqual(len(run.posted(RUN_ROUTE)), 1, run.diag())
+                stored = self.stored_runs(self.agents[(client, case)])
+                self.assertEqual(len(stored), 1, f"{stored!r} {run.diag()}")
+                summary = stored[0].get("summary") or {}
+                self.assertEqual({k: summary.get(k) for k in JUDGED_TOTALS}, JUDGED_TOTALS,
+                                 run.diag())
+                self.assertEqual(stored[0].get("cycleId"), self.cycle_id, run.diag())
+
+    def test_a_report_the_board_can_read_is_skipped_by_no_one(self):
+        for client, case, run in self.rows(FILED):
+            with self.subTest(client=client, case=case):
+                posts = run.posted(RUN_ROUTE)
+                self.assertEqual(len(posts), 1, run.diag())
+                answered = (posts[0].get("answer") or {}).get("warnings") or []
+                self.assertEqual([w for w in answered if w.get("code") == REPORT_SKIPPED], [],
+                                 f"the board skipped a report: {run.diag()}")
+                relayed = run.axi.get("warnings") or []
+                self.assertEqual([w for w in relayed if isinstance(w, dict)
+                                  and w.get("code") == REPORT_SKIPPED], [], run.diag())
+
+    def test_the_dtd_a_report_names_is_never_fetched(self):
+        case = "a DTD named and not fetched"
+        for client in CLIENTS:
+            self.board_skips(client, self.table[case][1])
+        fetched = [record for record in self.board.proxy.since(0)
+                   if _route(record) == NEVER_FETCHED]
+        self.assertEqual(fetched, [], "a client or the board fetched the DTD a report names")
+        for client in CLIENTS:
+            run = self.drives[(client, case)]
+            with self.subTest(client=client):
+                self.assertEqual(run.result.returncode, 0, run.diag())
+                self.assertEqual(len(self.stored_runs(self.agents[(client, case)])), 1,
+                                 run.diag())
+
+    def test_the_client_refuses_a_report_exactly_when_the_board_skips_it(self):
+        for client, case, run in self.rows():
+            with self.subTest(client=client, case=case):
+                skipped = self.board_skips(client, self.table[case][1])
+                refused = (run.result.returncode == 1 and run.axi.get("ok") is False
+                           and run.run_posts() == [])
+                self.assertEqual(
+                    refused, bool(skipped),
+                    f"the client and the board part over {case!r}: the board "
+                    f"{'skips it ' + repr(skipped) if skipped else 'reads it'}, the client "
+                    f"{'refuses the folder' if refused else 'does not refuse it'}: {run.diag()}")
+
+    def test_the_committed_reports_of_real_runners_are_refused_exactly_when_the_board_skips_them(
+            self):
+        self.assertNotEqual(self.fixtures, {}, f"no report found under {RUNNER_FIXTURE_GLOBS!r}")
+        for client in CLIENTS:
+            run = self.drives[(client, "runner fixtures")]
+            with self.subTest(client=client):
+                skipped = sorted(name for name, raw in self.fixtures.items()
+                                 if self.board_skips(client, raw))
+                error = str(run.axi.get("error") or "")
+                named = sorted(name for name in self.fixtures if f"/{name}" in error)
+                if skipped:
+                    self.assertEqual(run.result.returncode, 1, run.diag())
+                    self.assertEqual(run.run_posts(), [], run.diag())
+                    self.assertEqual(named, skipped, run.diag())
+                else:
+                    self.assertEqual(run.result.returncode, 0, run.diag())
+                    self.assertIs(run.axi.get("ok"), True, run.diag())
+                    self.assertEqual(named, [], run.diag())
+                    self.assertEqual(len(self.stored_runs(self.agents[(client, "runner fixtures")])),
+                                     1, run.diag())
 
 
 class TheFoldersPathIsReadAsTheContractSaysTest(_HandedOnReportsCase):
