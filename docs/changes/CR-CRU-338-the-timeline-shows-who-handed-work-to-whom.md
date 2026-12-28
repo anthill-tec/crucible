@@ -14,6 +14,8 @@ the messages with other projects to be what is most worth looking at.
 
 ## Scope
 
+- **First, a gap left by CR-CRU-329** (its AC4; the user, 2026-12-28, chose to merge it and to mend it here). On a tab that stays open and follows now, an agent that is lost ends at its last report by itself, but the scope's end stays at that report, so the word *abandoned* has no room and the
+  summary's length stops growing until the next report of any agent. When the page ends a lost session, the scope's end goes on to now while a session of it is open. It costs one read for each loss at most, and none at a tick. The review: `cr329-1323-verify3-report.md`, S1c.
 - **Two more switches,** *agent links*, off at first, and *other projects*, on at first. Neither is offered, nor is any link drawn, at the release's
   level.
 - **Every link is an arrow that points at who received it.** Its colour and line say its kind: an agent started, solid; its report back to whoever
@@ -50,7 +52,8 @@ the messages with other projects to be what is most worth looking at.
 - **AC4:** each mark and link gives its card, and a run and a cycle open and return to the very spot left;
 - **AC5:** CR-CRU-329's bar for a busy release still holds;
 - **AC6:** with several other projects, each has its lane; the name of one on this board opens its Timeline at the same time, and one known only through Sandesh is no link and says why;
-- **AC7:** the project panel is folded on the Timeline and as the reader left it on every other tab, and a choice made on one never changes the other.
+- **AC7:** the project panel is folded on the Timeline and as the reader left it on every other tab, and a choice made on one never changes the other;
+- **AC8:** on a tab left open with nothing else reported, a lost agent's lane reads *abandoned* from its last report to now, as wide as on a tab opened fresh at that moment, and the summary says the same length.
 
 ## Non-goals
 
