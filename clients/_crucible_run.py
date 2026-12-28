@@ -34,6 +34,7 @@ import threading
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
+import xml.parsers.expat
 from collections.abc import Callable
 from typing import Any
 
@@ -2341,6 +2342,12 @@ def add_auto_ingest_reports_arg(p, default):
     p.add_argument("--reports", help=auto_ingest_reports_help(default))
 
 
+def _handed_on_help():
+    """The help of a refused folder handed on: the call again, whole."""
+    return [f"re-run {AUTO_INGEST_VERB} --agent <agentId> --reports <folder>",
+            "status"]
+
+
 def handed_on_report_paths(reports_dir, names=HANDED_ON_REPORT_NAMES):
     """Every file of `reports_dir` whose name matches one of `names`, in
     sorted path order; none for a missing folder."""
@@ -2350,6 +2357,73 @@ def handed_on_report_paths(reports_dir, names=HANDED_ON_REPORT_NAMES):
         os.path.join(reports_dir, entry) for entry in os.listdir(reports_dir)
         if any(fnmatch.fnmatchcase(entry, name) for name in names)
         and os.path.isfile(os.path.join(reports_dir, entry)))
+
+
+#: The root elements a JUnit report is written under: bun's `<testsuites>`
+#: and the surefire form's one `<testsuite>`.
+JUNIT_REPORT_ROOTS = ("testsuites", "testsuite")
+
+#: How much of a report is read at a time while it is checked, so a large
+#: report is never held whole by the check.
+_REPORT_CHECK_CHUNK = 1 << 16
+
+
+class _ReportEntityDeclared(Exception):
+    """A report declares an entity, which the check never expands."""
+
+
+def _refuse_entity_declaration(*_declaration):
+    raise _ReportEntityDeclared()
+
+
+def unreadable_report_reason(path):
+    """What is wrong with the report at `path`, or `None` when it is a whole
+    JUnit report: well-formed XML rooted at `<testsuites>` or `<testsuite>`.
+
+    The file is read a chunk at a time and parsed as it goes, so the check
+    never holds it whole. A report that declares an entity is refused, so no
+    entity is expanded, and no outside reference (a DTD, an external entity)
+    is ever fetched."""
+    parser = xml.parsers.expat.ParserCreate()
+    parser.SetParamEntityParsing(xml.parsers.expat.XML_PARAM_ENTITY_PARSING_NEVER)
+    parser.EntityDeclHandler = _refuse_entity_declaration
+    parser.UnparsedEntityDeclHandler = _refuse_entity_declaration
+    roots = []
+
+    def start(name, _attributes):
+        if not roots:
+            roots.append(name.rpartition(":")[2])
+
+    parser.StartElementHandler = start
+    at_end = False
+    try:
+        with open(path, "rb") as handle:
+            while chunk := handle.read(_REPORT_CHECK_CHUNK):
+                parser.Parse(chunk, False)
+            at_end = True
+            parser.Parse(b"", True)
+    except OSError as exc:
+        return f"it could not be opened ({exc.strerror or type(exc).__name__})"
+    except _ReportEntityDeclared:
+        return "it declares an entity, which is never expanded"
+    except xml.parsers.expat.ExpatError as exc:
+        if not roots:
+            return f"it is not XML ({exc})"
+        if at_end:
+            return f"it is cut short ({exc})"
+        return f"it is not well-formed XML ({exc})"
+    if roots[0] not in JUNIT_REPORT_ROOTS:
+        return (f"it is XML but no JUnit report: its root is <{roots[0]}>, "
+                f"not <testsuites> or <testsuite>")
+    return None
+
+
+def unreadable_reports_refusal(paths):
+    """The refusal naming each report of `paths` that is no whole JUnit
+    report and what is wrong with it, or `None` when every one is whole."""
+    faults = [(path, unreadable_report_reason(path)) for path in paths]
+    named = [f"{path} can't be read: {reason}" for path, reason in faults if reason]
+    return f"{'; '.join(named)}; nothing was filed" if named else None
 
 
 def auto_ingest(reports_dir, *, get_fn, project_key, agent_id, cycle_id,
@@ -2364,7 +2438,10 @@ def auto_ingest(reports_dir, *, get_fn, project_key, agent_id, cycle_id,
     is asked anything: `emit(ok, fields, warnings, line)` gives the refusal's
     envelope, its `error` the reason, and the verb exits 1. A folder
     `handed_on` (`--reports`) is refused in words of the folder alone, since
-    no runner ran; a client's usual folder keeps its runner's words. Otherwise the
+    no runner ran; a client's usual folder keeps its runner's words. A folder
+    handed on is taken whole or not at all: every report is read first, and
+    when one is no whole JUnit report nothing is sent, the verb exits 1 and
+    its `error` names that report and what is wrong with it. Otherwise the
     attribution pre-flight is read, `file_reports(paths, context)` makes the
     one ingest and `emit_run(resp, warnings)` gives its envelope. The exit is
     0 when the board filed the run, 1 when it did not; `failed_exits` makes
@@ -2377,9 +2454,7 @@ def auto_ingest(reports_dir, *, get_fn, project_key, agent_id, cycle_id,
         print(f"[crucible] {reason} \u2014 nothing to ingest", file=sys.stderr)
         error = f"{reason}; nothing was filed"
         if handed_on:
-            fields = {"error": error,
-                      "help": [f"re-run {AUTO_INGEST_VERB} --agent <agentId>",
-                               "status"]}
+            fields = {"error": error, "help": _handed_on_help()}
             warning = {"code": "no-test-reports", "detail": error}
         else:
             fields = {"error": error,
@@ -2387,6 +2462,12 @@ def auto_ingest(reports_dir, *, get_fn, project_key, agent_id, cycle_id,
             warning = _core.no_report_warning(AUTO_INGEST_VERB, artifact, 1, "")
         emit(False, fields, [warning],
              f"{AUTO_INGEST_VERB}: ok=False \u2014 {reason}")
+        return 1
+    refusal = unreadable_reports_refusal(paths) if handed_on else None
+    if refusal is not None:
+        print(f"[crucible] {refusal}", file=sys.stderr)
+        emit(False, {"error": refusal, "help": _handed_on_help()}, [],
+             f"{AUTO_INGEST_VERB}: ok=False \u2014 {refusal}")
         return 1
     context = _core.cycle_context(run_context, cycle_id)
     warnings = _core.preflight_cycle_warnings(
