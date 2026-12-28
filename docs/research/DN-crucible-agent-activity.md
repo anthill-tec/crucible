@@ -258,7 +258,7 @@ needed (the user).
 4. CR-CRU-327, spend, budgets and quota (8);
 5. CR-CRU-326, the live card and session history (5);
 6. CR-CRU-328, the indices (8);
-7. CR-CRU-329, the Timeline tab (8);
+7. CR-CRU-329, the Timeline tab (13);
 8. CR-CRU-338, the links between its lanes and each moment's detail (5);
 9. CR-CRU-340, a group of lanes for each track (5).
 
