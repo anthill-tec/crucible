@@ -2331,16 +2331,11 @@ const TIMELINE_ZOOM_STEP = 1.5;
 
 /**
  * The view fitted to a scope's records `[first, last]`: the whole of it with a
- * tenth either side, at least the narrowest view; a scope longer than the
- * widest view shows its latest 31 days.
+ * tenth either side, however long it is, and at least the narrowest view.
  */
 export function timelineFitView(extent) {
   const len = Math.max(0, extent.last - extent.first);
-  if (len >= TIMELINE_MOST_MS) {
-    const until = extent.last + Math.round(TIMELINE_MOST_MS / 50);
-    return { since: until - TIMELINE_MOST_MS, until };
-  }
-  const pad = Math.min(Math.round(len / 10), Math.floor((TIMELINE_MOST_MS - len) / 2));
+  const pad = Math.round(len / 10);
   if (len + 2 * pad < TIMELINE_LEAST_MS) {
     const since = Math.round((extent.first + extent.last - TIMELINE_LEAST_MS) / 2);
     return { since, until: since + TIMELINE_LEAST_MS };
@@ -2348,21 +2343,25 @@ export function timelineFitView(extent) {
   return { since: extent.first - pad, until: extent.last + pad };
 }
 
-/** The view zoomed one step `in` or `out` about its middle, within its bounds. */
-export function timelineZoomView(view, which) {
+/**
+ * The view zoomed one step `in` or `out` about `about` (its middle when not
+ * given), never narrower than five minutes nor wider than `most`.
+ */
+export function timelineZoomView(view, which, most = TIMELINE_MOST_MS, about = (view.since + view.until) / 2) {
   const span = view.until - view.since;
   const next =
     which === "in"
       ? Math.max(TIMELINE_LEAST_MS, Math.round(span / TIMELINE_ZOOM_STEP))
-      : Math.min(TIMELINE_MOST_MS, Math.round(span * TIMELINE_ZOOM_STEP));
-  const since = Math.round((view.since + view.until - next) / 2);
+      : Math.max(span, Math.min(most, Math.round(span * TIMELINE_ZOOM_STEP)));
+  const share = span > 0 ? (about - view.since) / span : 0.5;
+  const since = Math.round(about - share * next);
   return { since, until: since + next };
 }
 
-/** Whether the view can zoom one step further `in` or `out`. */
-export function timelineCanZoom(view, which) {
+/** Whether the view can zoom one step further `in` or `out`, `most` its widest. */
+export function timelineCanZoom(view, which, most = TIMELINE_MOST_MS) {
   const span = view.until - view.since;
-  return which === "in" ? span > TIMELINE_LEAST_MS : span < TIMELINE_MOST_MS;
+  return which === "in" ? span > TIMELINE_LEAST_MS : span < most;
 }
 
 /**
@@ -2724,6 +2723,13 @@ if (typeof window !== "undefined") {
     timelineLaneSpend,
     timelineLaneOrder,
     timelineSpendRise,
+    timelineNameLines,
+    timelineDurationWords,
+    timelineRunResultWords,
+    timelineFarCrs,
+    timelineCrWork,
+    timelineDays,
+    timelineWorkedStretches,
     // The shell's timer intervals (ms), built fresh on every evaluation so a
     // mount can replace them without touching any exported constant.
     intervals: {
@@ -2735,4 +2741,133 @@ if (typeof window !== "undefined") {
       reconnectMs: 5000,
     },
   };
+}
+
+/**
+ * Names laid out along a band, in order of where they start: each stands on
+ * the first line where it lies over no other name, so none is left out and
+ * none lies on another. `items` are `{ left, right }`, sorted by `left`;
+ * answers each one's line, 0 the top.
+ */
+export function timelineNameLines(items, gap = 8) {
+  const ends = [];
+  return items.map((item) => {
+    let line = ends.findIndex((end) => item.left >= end + gap);
+    if (line === -1) {
+      line = ends.length;
+      ends.push(item.right);
+    } else ends[line] = item.right;
+    return line;
+  });
+}
+
+/** How long a run took, spelled out: 41 seconds, 1 minute 30 seconds. */
+export function timelineDurationWords(ms) {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  const unit = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  if (seconds < 60) return unit(seconds, "second");
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return rest === 0 ? unit(minutes, "minute") : `${unit(minutes, "minute")} ${unit(rest, "second")}`;
+}
+
+/** A test run's suite and result in words (unit: 2 of 37 failed, unit: all 12 passed); null without a result. */
+export function timelineRunResultWords(run) {
+  if (!Number.isFinite(run.total)) return null;
+  const suite = run.tier ?? run.kind;
+  const failed = Number.isFinite(run.failed) ? run.failed : 0;
+  if (failed > 0) return `${suite}: ${failed} of ${run.total} failed`;
+  return run.total === 1 ? `${suite}: 1 passed` : `${suite}: all ${run.total} passed`;
+}
+
+/**
+ * The CRs drawn far out, where their sessions can't be told apart: once the
+ * view is a week or more, or holds more than `crowd` sessions, those whose
+ * work, from their first session's start to their last one's end, spans less
+ * than half of it. Each is drawn as one shape per role, in place of its
+ * sessions and runs.
+ */
+const TIMELINE_FAR_MS = 7 * DAY_MS;
+export function timelineFarCrs(sessions, viewMs, now, onShow = 0, crowd = 150) {
+  const far = new Set();
+  if (viewMs < TIMELINE_FAR_MS && onShow <= crowd) return far;
+  const spans = new Map();
+  for (const s of sessions) {
+    if (typeof s.cr !== "string") continue;
+    const end = s.endedAt ?? now;
+    const held = spans.get(s.cr);
+    spans.set(s.cr, held === undefined ? { first: s.startedAt, last: end } : { first: Math.min(held.first, s.startedAt), last: Math.max(held.last, end) });
+  }
+  for (const [cr, span] of spans) if ((span.last - span.first) * 2 < viewMs) far.add(cr);
+  return far;
+}
+
+/**
+ * Each role's work on each far CR, one per lane and CR: from the role's first
+ * session on it to its last one's end, with those sessions and its runs on
+ * that CR, and how many of them failed.
+ */
+export function timelineCrWork(sessions, runs, far, now) {
+  const groups = new Map();
+  for (const s of sessions) {
+    if (!far.has(s.cr)) continue;
+    const key = `${s.lane}|${s.cr}`;
+    const end = s.endedAt ?? now;
+    const held = groups.get(key);
+    if (held === undefined) groups.set(key, { id: key, lane: s.lane, cr: s.cr, startedAt: s.startedAt, endedAt: end, sessions: [s], runs: 0, failed: 0 });
+    else {
+      held.startedAt = Math.min(held.startedAt, s.startedAt);
+      held.endedAt = Math.max(held.endedAt, end);
+      held.sessions.push(s);
+    }
+  }
+  for (const r of runs) {
+    const g = groups.get(`${r.lane}|${r.cr}`);
+    if (g === undefined) continue;
+    g.runs += 1;
+    if (r.outcome === "failed") g.failed += 1;
+  }
+  return [...groups.values()].sort((a, b) => a.startedAt - b.startedAt);
+}
+
+/**
+ * Each day of the board's zone from the one `since` falls in to the one
+ * `until` falls in, oldest first: its first instant and its day (MM-DD).
+ */
+export function timelineDays(since, until, timeZone) {
+  const startOf = (ms) => {
+    const offset = zoneOffset(ms, timeZone);
+    return Math.floor((ms + offset) / DAY_MS) * DAY_MS - offset;
+  };
+  const days = [];
+  for (let at = startOf(since); at <= until; at = startOf(at + DAY_MS + HOUR_MS)) {
+    days.push({ at, day: zonedReading(at, timeZone).day.slice(5) });
+  }
+  return days;
+}
+
+/**
+ * The stretches a role was at work on a CR: its sessions, those that overlap
+ * or touch made one, oldest first, each with its share of their cost (by
+ * their dollars, or by their time when none is priced), the shares summing to 1.
+ */
+export function timelineWorkedStretches(sessions, now) {
+  const sorted = [...sessions].sort((a, b) => a.startedAt - b.startedAt);
+  const usdOf = (s) => (s.cost !== undefined && Number.isFinite(s.cost.usd) ? s.cost.usd : 0);
+  const out = [];
+  for (const s of sorted) {
+    const end = s.endedAt ?? now;
+    const held = out.at(-1);
+    if (held !== undefined && s.startedAt <= held.until) {
+      held.until = Math.max(held.until, end);
+      held.usd += usdOf(s);
+    } else out.push({ since: s.startedAt, until: end, usd: usdOf(s) });
+  }
+  const usd = out.reduce((sum, w) => sum + w.usd, 0);
+  const ms = out.reduce((sum, w) => sum + Math.max(0, w.until - w.since), 0);
+  return out.map((w) => ({
+    since: w.since,
+    until: w.until,
+    share: usd > 0 ? w.usd / usd : ms > 0 ? Math.max(0, w.until - w.since) / ms : 1 / out.length,
+  }));
 }

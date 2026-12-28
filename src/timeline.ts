@@ -160,6 +160,12 @@ export interface TimelineRunMark {
   session?: string;
   cr?: string;
   cycleId?: number;
+  /** A test run's suite, how many tests it ran and how many failed. */
+  tier?: string;
+  total?: number;
+  failed?: number;
+  /** How long it took, as its runner reported it; absent when nobody did. */
+  durationMs?: number;
 }
 
 export interface TimelineRead {
@@ -180,7 +186,7 @@ export interface TimelineRead {
     endedAt?: number;
   }>;
   merges: Array<{ cr: string; planId: number; commit: string; at: number }>;
-  events: Array<{ id: number; type: string; reporter: string; lane: string; at: number; cr?: string; cycleId?: number }>;
+  events: Array<{ id: number; type: string; reporter: string; text: string; lane: string; at: number; cr?: string; cycleId?: number }>;
   gates: Array<{ id: string; at: number; outcome: "passed" | "failed"; cr?: string; lane: string }>;
   messages: Array<{
     store: string;
@@ -223,6 +229,13 @@ function crOf(session: AgentSession): string | undefined {
 /** What a project's sessions' status is read against now. */
 export function statusReadingOf(project: Project, now: number): StatusReading {
   return { now, tombstoneAfterMs: { ...DEFAULT_LIVENESS, ...project.liveness }.tombstoneAfterMs };
+}
+
+/** A test run's suite, its result and, when its runner reported it, how long it took. */
+function suiteResultOf(run: RunEvent): Pick<TimelineRunMark, "tier" | "total" | "failed" | "durationMs"> {
+  if (run.kind !== "test" || run.summary === undefined) return {};
+  const { total, failed, duration_ms: durationMs } = run.summary;
+  return { tier: run.tier, total, failed, ...(durationMs > 0 ? { durationMs } : {}) };
 }
 
 /** A run's outcome: an aborted run aborted, a compile with errors or a run with failures failed. */
@@ -350,6 +363,7 @@ export function timelineRead(input: {
         ...(standing !== undefined ? { session: standing.id } : {}),
         ...(cr !== undefined ? { cr } : {}),
         ...(run.cycleId !== undefined ? { cycleId: run.cycleId } : {}),
+        ...suiteResultOf(run),
       };
     });
 
@@ -383,6 +397,7 @@ export function timelineRead(input: {
       id: event.id,
       type: event.type,
       reporter: event.reporter,
+      text: event.text,
       lane: orchestratorLane(event.reporter),
       at: event.at,
       ...(event.cr !== undefined ? { cr: event.cr } : {}),
