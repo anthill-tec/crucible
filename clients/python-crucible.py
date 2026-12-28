@@ -1520,37 +1520,23 @@ def cmd_auto_ingest(args):
     # refused, before anything reaches the board. This verb runs nothing, so
     # it takes no `--runner` and never probes for pytest.
     runner = _resolve_runner(args, project_dir, probe=False)
-    reports_dir = _reports_dir(project_dir, args.reports)
-    junit_glob = _axi().JUNIT_REPORT_GLOB
-    if not _axi().produced_junit(reports_dir):
-        print(f"[crucible] no {junit_glob} in {reports_dir} — nothing to ingest",
-              file=sys.stderr)
-        # CR-CRU-064 §S2 — this verb runs NO runner of its own (it ingests a
-        # pre-existing reports dir), so there is no capture to carry: the
-        # helper's blank-capture form is the honest detail here.
-        _emit_axi("auto-ingest", False,
-                  {"help": _axi().no_report_help("auto-ingest", junit_glob)},
-                  _axi_context(project_dir, agent_id=args.agent),
-                  [_axi().no_report_warning("auto-ingest", junit_glob, 1, "")],
-                  f"auto-ingest: ok=False — no {junit_glob} in {reports_dir}")
-        return 1
-    # CR-CRU-094 §S3 — this verb runs no runner and offers no `--cycle`, so its
-    # ingest is the furthest from the run that produced the reports and an
-    # unattributed store here is the hardest to notice; checked before the POST.
-    preflight_warnings = _axi().preflight_cycle_warnings(
-        _get, _project_key(project_dir), args.agent,
-        cycle_id=getattr(args, "cycle", None),
-        context=_run_context())
-    # CR-CRU-111 §S2/AC3 — this verb runs NO tests: it ingests reports it merely
-    # found, so it cannot know their tier by construction and states none.
-    # It ran no runner either, so it sends neither `raw` nor `runnerExit`.
-    resp = _file_reports(project_dir, args.agent,
-                         _axi().junit_report_paths(reports_dir),
-                         runner=runner, context=_axi().cycle_context(
-                             _run_context(), getattr(args, "cycle", None)))
-    _emit_ingest_axi("auto-ingest", resp, project_dir, args.agent,
-                     warnings=preflight_warnings)
-    return 0 if resp.get("ok") else 1
+    verb = _axi().AUTO_INGEST_VERB
+    # The shared verb: a folder handed on is filed from both forms of report;
+    # the default place keeps its one form. No tier, `raw` or `runnerExit`:
+    # this verb ran nothing.
+    return _axi().auto_ingest(
+        _reports_dir(project_dir, args.reports), get_fn=_get,
+        project_key=_project_key(project_dir), agent_id=args.agent,
+        cycle_id=getattr(args, "cycle", None), run_context=_run_context(),
+        file_reports=lambda paths, context: _file_reports(
+            project_dir, args.agent, paths, runner=runner, context=context),
+        emit=lambda ok, fields, warnings, line: _emit_axi(
+            verb, ok, fields, _axi_context(project_dir, agent_id=args.agent),
+            warnings, line),
+        emit_run=lambda resp, warnings: _emit_ingest_axi(
+            verb, resp, project_dir, args.agent, warnings=warnings),
+        names=(_axi().HANDED_ON_REPORT_NAMES if args.reports
+               else (_axi().JUNIT_REPORT_GLOB,)))
 
 
 def cmd_check(args):
@@ -2616,12 +2602,9 @@ def main():
 
     a = sub.add_parser("auto-ingest",
                        help="Ingest an already-produced reports dir (parsed).")
-    a.add_argument("--agent", required=True,
-                   help="Agent id to ingest under — REQUIRED. A free-form identifier that "
-                        "must already be registered (`register --agent <id> --role <role>`); "
-                        "a cycle-bound agent's ingests are server-stamped with its registered "
-                        "cycle.")
-    a.add_argument("--reports", help=f"Reports dir (default: {DEFAULT_REPORTS})")
+    a.add_argument("--agent", required=True, help=_axi().AUTO_INGEST_AGENT_HELP)
+    _axi().add_auto_ingest_reports_arg(
+        a, f"the TEST-*.xml of {DEFAULT_REPORTS}.")
     _axi().add_filing_cycle_arg(a)
     _add_project_dir_arg(a)
     a.set_defaults(func=cmd_auto_ingest)

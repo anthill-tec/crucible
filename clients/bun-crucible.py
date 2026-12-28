@@ -1960,37 +1960,24 @@ def _stream_compile_errors(script, framework, result):
 def cmd_auto_ingest(args):
     project_dir = _resolve_project_dir(args.project_dir)
     package_dir = _resolve_package_dir(args.package_dir, project_dir)
-    reports_dir = _reports_dir(package_dir, args.reports)
-    junit_path = _junit_path(reports_dir)
-    if not os.path.exists(junit_path):
-        print(f"[crucible] no {junit_path} — nothing to ingest", file=sys.stderr)
-        # This verb runs no runner of its own (it ingests a pre-existing
-        # report), so there is no capture to carry: the blank-capture form
-        # is the honest detail, as in the python and arduino twins.
-        _emit_axi("auto-ingest", False,
-                  {"help": _axi().no_report_help("auto-ingest", DEFAULT_JUNIT)},
-                  _axi_context(project_dir, agent_id=args.agent),
-                  [_axi().no_report_warning("auto-ingest", DEFAULT_JUNIT, 1, "")],
-                  f"auto-ingest: ok=False — no {DEFAULT_JUNIT} in {reports_dir}")
-        return 1
-    # CR-CRU-094 §S3 — this verb offers no `--cycle` at all and its ingest is
-    # the furthest of any from the run that produced the report, so an
-    # unattributed store here is the hardest to notice; the check runs before
-    # the POST, on the same best-effort terms as the wrapped verbs.
-    preflight_warnings = _axi().preflight_cycle_warnings(
-        _get, _project_key(project_dir), args.agent,
-        cycle_id=getattr(args, "cycle", None),
-        context=_run_context())
-    # CR-CRU-111 §S2/AC3 — this verb runs NO tests: it ingests a report it merely
-    # found, so it cannot know its tier by construction and states none, and
-    # it ran no runner, so it sends neither `raw` nor `runnerExit`.
-    resp = _file_reports(project_dir, args.agent, codec=JUNIT_CODEC,
-                         report_paths=[junit_path],
-                         context=_axi().cycle_context(
-                             _run_context(), getattr(args, "cycle", None)))
-    _emit_ingest_axi("auto-ingest", resp, project_dir, args.agent,
-                     warnings=preflight_warnings)
-    return 0 if resp.get("ok") else 1
+    verb = _axi().AUTO_INGEST_VERB
+    # The shared verb: a folder handed on is filed from both forms of report;
+    # the default place keeps its one `junit.xml`. No tier, `raw` or
+    # `runnerExit`: this verb ran nothing.
+    return _axi().auto_ingest(
+        _reports_dir(package_dir, args.reports), get_fn=_get,
+        project_key=_project_key(project_dir), agent_id=args.agent,
+        cycle_id=getattr(args, "cycle", None), run_context=_run_context(),
+        file_reports=lambda paths, context: _file_reports(
+            project_dir, args.agent, codec=JUNIT_CODEC, report_paths=paths,
+            context=context),
+        emit=lambda ok, fields, warnings, line: _emit_axi(
+            verb, ok, fields, _axi_context(project_dir, agent_id=args.agent),
+            warnings, line),
+        emit_run=lambda resp, warnings: _emit_ingest_axi(
+            verb, resp, project_dir, args.agent, warnings=warnings),
+        names=(_axi().HANDED_ON_REPORT_NAMES if args.reports
+               else (DEFAULT_JUNIT,)))
 
 
 def cmd_check(args):
@@ -3151,12 +3138,9 @@ def main():
         add_args=(_add_project_dir_arg,))
 
     a = sub.add_parser("auto-ingest", help="Ingest an already-produced junit file.")
-    a.add_argument("--agent", required=True,
-                   help="Agent id to ingest under — REQUIRED. A free-form identifier that "
-                        "must already be registered (`register --agent <id> --role <role>`); "
-                        "a cycle-bound agent's ingests are server-stamped with its registered "
-                        "cycle.")
-    _add_reports_arg(a)
+    a.add_argument("--agent", required=True, help=_axi().AUTO_INGEST_AGENT_HELP)
+    _axi().add_auto_ingest_reports_arg(
+        a, f"the {DEFAULT_JUNIT} of the package's reports dir.")
     _axi().add_filing_cycle_arg(a)
     _add_package_dir_arg(a)
     _add_project_dir_arg(a)

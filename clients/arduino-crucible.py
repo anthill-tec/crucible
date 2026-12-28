@@ -1358,40 +1358,26 @@ def cmd_auto_ingest(args):
     reports_dir = args.reports or os.path.join(native_dir, "reports")
     if not os.path.isabs(reports_dir):
         reports_dir = os.path.join(pd, reports_dir)
-    reports = sorted(glob.glob(os.path.join(reports_dir, "TEST-*.xml")))
-    if not reports:
-        # CR-CRU-064 §S4 — same `sys.exit(<message>)` → emit + return 1 swap.
-        # This verb invokes NO toolchain, so there is no capture to carry and
-        # the helper's blank-capture detail is the honest one.
-        message = (f"[crucible] no JUnit (TEST-*.xml) under {reports_dir} "
-                   f"— nothing to ingest")
-        sys.stderr.write(message + "\n")
-        _emit_axi("auto-ingest", False,
-                  {"help": _axi().no_report_help("auto-ingest", "TEST-*.xml")},
-                  _axi_context(pd, agent_id=agent_id),
-                  [_axi().no_report_warning("auto-ingest", "TEST-*.xml", 1, "")],
-                  message)
-        return 1
-    # CR-CRU-111 §S2/AC3 — NO tier: this verb runs no tests at all. It ingests
-    # TEST-*.xml files it merely FOUND under `--reports`, so it cannot know
-    # what dependency that run took — the DICT-KEY spelling of the unearned
-    # stamp, and AC3's own named worse case. AC13's "every test ingest carries
-    # a tier" governs the runs this client RUNS, never the reports it finds.
-    # It ran no runner either, so it sends neither `raw` nor `runnerExit`.
-    context = _axi().cycle_context(_run_context(), getattr(args, "cycle", None))
-    # CR-CRU-094 §S3 — this verb invokes no toolchain and offers no `--cycle`,
-    # so its ingest is the furthest from the run that produced the reports and
-    # an unattributed store here is the hardest to notice; before the POST.
-    preflight_warnings = _axi().preflight_cycle_warnings(
-        _get, key, agent_id, cycle_id=getattr(args, "cycle", None),
-        context=context)
-    resp = _file_reports(pd, agent_id, reports, context=context or None)
-    _emit_run_axi("auto-ingest", resp, pd, agent_id,
-                  warnings=preflight_warnings + (
-                      [] if resp.get("ok") else [_axi().ingest_failed_warning(
-                          "auto-ingest", _base_url())]))
-    failed = _axi().filed_run(resp).get("failed")
-    return 0 if (resp.get("ok") and not failed) else 1
+    verb = _axi().AUTO_INGEST_VERB
+    # The shared verb: a folder handed on is filed from both forms of report
+    # and exits 0 once filed; the default place keeps its `TEST-*.xml` and
+    # its exit 1 for a filed run that holds a failed test. NO tier, `raw` or
+    # `runnerExit`: this verb ran nothing.
+    return _axi().auto_ingest(
+        reports_dir, get_fn=_get, project_key=key, agent_id=agent_id,
+        cycle_id=getattr(args, "cycle", None), run_context=_run_context(),
+        file_reports=lambda paths, context: _file_reports(
+            pd, agent_id, paths, context=context),
+        emit=lambda ok, fields, warnings, line: _emit_axi(
+            verb, ok, fields, _axi_context(pd, agent_id=agent_id), warnings,
+            line),
+        emit_run=lambda resp, warnings: _emit_run_axi(
+            verb, resp, pd, agent_id, warnings=warnings + (
+                [] if resp.get("ok") else [_axi().ingest_failed_warning(
+                    verb, _base_url())])),
+        names=(_axi().HANDED_ON_REPORT_NAMES if args.reports
+               else (_axi().JUNIT_REPORT_GLOB,)),
+        failed_exits=not args.reports)
 
 
 def _gate_scope_inputs(args):
@@ -2130,8 +2116,9 @@ def main():
     ai = sub.add_parser("auto-ingest", parents=[common],
                         help="ingest a PRE-EXISTING native reports dir (no toolchain) (§S3)")
     ai.add_argument("--dir", default="tests/native", help=_DIR_HELP)
-    ai.add_argument("--reports",
-                    help="reports dir holding TEST-*.xml (default <native_dir>/reports)")
+    _axi().add_auto_ingest_reports_arg(
+        ai, "the TEST-*.xml of <native_dir>/reports; a filed run that holds "
+            "a failed test exits 1.")
     _axi().add_filing_cycle_arg(ai)
     ai.set_defaults(func=cmd_auto_ingest)
 

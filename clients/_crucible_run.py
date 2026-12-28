@@ -2310,6 +2310,83 @@ def produced_junit(reports_dir):
         _is_junit_report(e) for e in os.listdir(reports_dir))
 
 
+# ── a handed-on folder of reports: `auto-ingest` ────────────────────────────
+
+#: The verb that files a folder of JUnit reports another tool wrote.
+AUTO_INGEST_VERB = "auto-ingest"
+
+#: The names of the JUnit reports a folder handed on to `auto-ingest` is
+#: filed from: bun's one report and the surefire form, alike.
+HANDED_ON_REPORT_NAMES = ("junit.xml", JUNIT_REPORT_GLOB)
+
+#: `auto-ingest --agent`'s help, the same on every client.
+AUTO_INGEST_AGENT_HELP = (
+    "Agent id the run is filed under \u2014 REQUIRED. No registration is "
+    "needed: an agent whose session was started is enough.")
+
+
+def auto_ingest_reports_help(default):
+    """`auto-ingest --reports`'s help: the folder is filed as one run from
+    its `junit.xml` and every `TEST-*.xml`, with no tool of the stack, and is
+    left as it was; `default` says what the client does without it."""
+    return ("The folder of JUnit reports to file as ONE run of the agent: its "
+            "junit.xml and every TEST-*.xml. No tool of the stack is run, no "
+            "registration is needed, and the reports are left as they are. "
+            "Exits 0 once the run is filed, whatever its tests' results. "
+            f"Without --reports: {default}")
+
+
+def add_auto_ingest_reports_arg(p, default):
+    """Declare `auto-ingest --reports` on `p`, its help naming `default`."""
+    p.add_argument("--reports", help=auto_ingest_reports_help(default))
+
+
+def handed_on_report_paths(reports_dir, names=HANDED_ON_REPORT_NAMES):
+    """Every file of `reports_dir` whose name matches one of `names`, in
+    sorted path order; none for a missing folder."""
+    if not os.path.isdir(reports_dir):
+        return []
+    return sorted(
+        os.path.join(reports_dir, entry) for entry in os.listdir(reports_dir)
+        if any(fnmatch.fnmatchcase(entry, name) for name in names)
+        and os.path.isfile(os.path.join(reports_dir, entry)))
+
+
+def auto_ingest(reports_dir, *, get_fn, project_key, agent_id, cycle_id,
+                run_context, file_reports, emit, emit_run,
+                names=HANDED_ON_REPORT_NAMES, failed_exits=False):
+    """File the JUnit reports of `reports_dir` (each file `names` matches)
+    as ONE run of `agent_id`, under `cycle_id` when given. Nothing is run and
+    nothing in the folder is moved or written to.
+
+    A folder that is missing or holds no report is refused before the board
+    is asked anything: `emit(ok, fields, warnings, line)` gives the refusal's
+    envelope, its `error` the reason, and the verb exits 1. Otherwise the
+    attribution pre-flight is read, `file_reports(paths, context)` makes the
+    one ingest and `emit_run(resp, warnings)` gives its envelope. The exit is
+    0 when the board filed the run, 1 when it did not; `failed_exits` makes
+    a filed run that holds a failed test exit 1 too."""
+    artifact = " or ".join(names)
+    paths = handed_on_report_paths(reports_dir, names)
+    if not paths:
+        reason = (f"no {artifact} in {reports_dir}" if os.path.isdir(reports_dir)
+                  else f"the reports folder {reports_dir} does not exist")
+        print(f"[crucible] {reason} \u2014 nothing to ingest", file=sys.stderr)
+        emit(False,
+             {"error": f"{reason}; nothing was filed",
+              "help": _core.no_report_help(AUTO_INGEST_VERB, artifact)},
+             [_core.no_report_warning(AUTO_INGEST_VERB, artifact, 1, "")],
+             f"{AUTO_INGEST_VERB}: ok=False \u2014 {reason}")
+        return 1
+    context = _core.cycle_context(run_context, cycle_id)
+    warnings = _core.preflight_cycle_warnings(
+        get_fn, project_key, agent_id, cycle_id=cycle_id, context=context)
+    resp = file_reports(paths, context or None)
+    emit_run(resp, warnings)
+    failed = failed_exits and _core.filed_run(resp).get("failed")
+    return 0 if resp.get("ok") and not failed else 1
+
+
 #: The outcomes of a finished pytest run (`pytest_run_outcome`): its JUnit is
 #: filed, it ran nothing, or it left no result to file.
 PYTEST_OUTCOME_FILE = "file"
