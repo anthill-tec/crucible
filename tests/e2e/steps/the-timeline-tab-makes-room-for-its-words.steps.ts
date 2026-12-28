@@ -11,10 +11,11 @@
 // draws no text and has none. A box on a lane is the part's own box. What the
 // cursor on a box says is the browser's own tooltip: the `title` of the box,
 // or of the nearest part around it that has one.
-import { expect, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { Step } from "./world.ts";
-import { overlap, textBoxes, viewOf, xOf, type Box } from "./timeline-tab-page.ts";
-import { DAY, NOW, defaultRecords } from "../../helpers/timeline-tab-records.ts";
+import { answerTimeline, fileQueue, overlap, textBoxes, viewOf, xOf, type Box } from "./timeline-tab-page.ts";
+import { DAY, MINUTE, NOW, ORCH, ORCH_LANE, T, defaultExtents, defaultRecords, type Records } from "../../helpers/timeline-tab-records.ts";
+import { closeRecords } from "../../helpers/timeline-close-records.ts";
 
 /** The boxes on a lane, and the word each says. */
 const LANE_BOXES: Record<string, string> = {
@@ -316,4 +317,182 @@ Step("each flag's words stand above the orchestrator's spend, never over it", as
   }
   expect(flags.length, "the flags say their words").toBeGreaterThan(0);
   for (const f of flags) expect(f.box.bottom, `${f.what}'s words stand above the orchestrator's spend`).toBeLessThanOrEqual(top + 1);
+});
+
+// ── records of their own, answered on the reused fit steps' names ───────────────────
+
+/** The release, wave and CRs the reused fit steps name: the CR in progress draws CR-C's records, the other CR-B's. */
+const RELEASE = "0.7.0";
+const WAVE = "1";
+const IN_PROGRESS = "CR-TLS-2";
+const EARLIER = "CR-TLS-1";
+
+async function answerOnQueue(page: Page, request: APIRequestContext, world: Record<string, unknown>, records: Records): Promise<void> {
+  const extents = defaultExtents();
+  world.timeline = await answerTimeline(page, records, {
+    [`cr:${IN_PROGRESS}`]: extents["cr:CR-C"]!,
+    [`cr:${EARLIER}`]: extents["cr:CR-B"]!,
+    [`release:${RELEASE}/wave:${WAVE}`]: { first: extents["cr:CR-B"]!.first, last: extents["cr:CR-C"]!.last },
+    [`release:${RELEASE}`]: extents["release:1.1.0"]!,
+  });
+  await fileQueue(request, world.projectKey as string, RELEASE, WAVE, [
+    [EARLIER, "the earlier work"],
+    [IN_PROGRESS, "the work in progress"],
+  ]);
+}
+
+// ── no line through a word on a lane, at every zoom ───────────────────────────────
+
+/**
+ * The close-in records (tests/helpers/timeline-close-records.ts) with two more
+ * cycles of the CR in progress, each begun where a lane's words stand: 1310 at
+ * T + 57:30, the middle of the not started that FIX, DOCS and VERIFY say from
+ * T + 5 on; and 1313 at T + 85:15, the middle of GREEN's run of 90 seconds
+ * (T + 84:30 to T + 86:00), whose words close in say its result.
+ */
+function laneWordsRecords(): Records {
+  const r = closeRecords();
+  r.cycles.push(
+    { cycleId: 1310, planId: 130, cr: "CR-C", kind: "red-green", label: "the C rework", startedAt: T + 57.5 * MINUTE, endedAt: T + 59 * MINUTE },
+    { cycleId: 1313, planId: 130, cr: "CR-C", kind: "fix", label: "fix C again", startedAt: T + 85.25 * MINUTE, endedAt: T + 86 * MINUTE },
+  );
+  r.cycles.sort((a, b) => a.startedAt - b.startedAt);
+  return r;
+}
+
+Step(
+  "its release holds the CRs whose work the timeline draws, with cycles begun in the middle of lanes' words",
+  async ({ page, request, world }) => {
+    await answerOnQueue(page, request, world, laneWordsRecords());
+  },
+);
+
+/** Every part that says words on a lane, and the parts across it whose words no line may cross. */
+const LANE_AND_CHART_WORDS = [
+  ...Object.keys(LANE_BOXES),
+  "timeline-run",
+  "timeline-spend-point",
+  "timeline-cr-work",
+  "timeline-cr-name",
+  "timeline-event",
+  "timeline-gate",
+];
+
+Step("no cycle's line nor merge's line runs through any word on a lane, a run's words or a spend point's", async ({ page }) => {
+  await expect(page.getByTestId("timeline-view")).toBeVisible();
+  await expect(page.getByTestId("timeline-cycle").first(), "cycles are drawn").toBeVisible();
+  const lines = await page.evaluate(readLines);
+  const drawn = await page.locator('[data-testid="timeline-cycle"], [data-testid="timeline-merge"]').count();
+  expect(new Set(lines.map((l) => l.what)).size, "each cycle and merge draws its line as a box of its own").toBe(drawn);
+  const words: Array<{ what: string; box: Box }> = [];
+  for (const testid of LANE_AND_CHART_WORDS) {
+    const found = await page.evaluate(textBoxes, { testid, attr: "data-testid" });
+    found.forEach((w, i) => {
+      if (w.box !== null) words.push({ what: `${testid} #${String(i)}`, box: w.box });
+    });
+  }
+  expect(words.length, "words are drawn on the lanes").toBeGreaterThan(0);
+  for (const l of lines) for (const w of words) expect(overlap(l.box, w.box), `${l.what}'s line runs through ${w.what}'s words`).toBe(false);
+});
+
+// ── names and flags near the view's edges ──────────────────────────────────────────
+
+/** The fit to CR-C runs from T − 11 min to T + 181 min; these stand a few minutes inside its edges. */
+const MERGE_LEFT_AT = T - 9 * MINUTE;
+const FLAG_LEFT = { id: 61, at: T - 8 * MINUTE };
+const FLAG_RIGHT = { id: 62, at: T + 179 * MINUTE };
+const FLAG_LONG = { id: 63, at: T + 128 * MINUTE };
+const LONG_TEXT = `a ruling on ${"which cap holds for which role and why ".repeat(14).trim()}`;
+
+/**
+ * The default records with CR-B merged a few minutes before the fit to CR-C
+ * begins, an event a few minutes inside each of the fit's edges, and one whose
+ * words are longer than the whole view.
+ */
+function edgeRecords(): Records {
+  const r = defaultRecords();
+  r.merges.find((m) => m.cr === "CR-B")!.at = MERGE_LEFT_AT;
+  r.events.push(
+    { id: FLAG_LEFT.id, type: "ruling-asked", reporter: ORCH, lane: ORCH_LANE, at: FLAG_LEFT.at, cr: "CR-C", text: "which cap holds for the docs" },
+    { id: FLAG_RIGHT.id, type: "routing-changed", reporter: ORCH, lane: ORCH_LANE, at: FLAG_RIGHT.at, cr: "CR-C", text: "the docs go to Mainline next" },
+    { id: FLAG_LONG.id, type: "ruling-asked", reporter: ORCH, lane: ORCH_LANE, at: FLAG_LONG.at, cr: "CR-C", text: LONG_TEXT },
+  );
+  r.events.sort((a, b) => a.at - b.at);
+  return r;
+}
+
+Step(
+  "its release holds the CRs whose work the timeline draws, with a merge and flags near the edges of the CR in progress's fit and a flag too long for either side",
+  async ({ page, request, world }) => {
+    await answerOnQueue(page, request, world, edgeRecords());
+  },
+);
+
+/** The text box of the one element of `selector`, or null when it draws no text, and what the cursor on it says. Self-contained: it runs in the page. */
+function wordsOfOne(selector: string): { found: number; box: Box | null; cursorSays: string } {
+  const els = Array.from(document.querySelectorAll(selector));
+  const el = els[0];
+  if (el === undefined) return { found: 0, box: null, cursorSays: "" };
+  let box: Box | null = null;
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    if ((node.textContent ?? "").trim() === "") continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    for (const r of Array.from(range.getClientRects())) {
+      if (r.width === 0 && r.height === 0) continue;
+      box =
+        box === null
+          ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+          : { left: Math.min(box.left, r.left), right: Math.max(box.right, r.right), top: Math.min(box.top, r.top), bottom: Math.max(box.bottom, r.bottom) };
+    }
+  }
+  return { found: els.length, box, cursorSays: el.closest("[title]")?.getAttribute("title") ?? "" };
+}
+
+Step("the merge near the view's left edge is named to the right of its line, whole, inside the view", async ({ page }) => {
+  await expect(page.locator('[data-testid="timeline-merge"][data-cr="CR-B"]')).toHaveCount(1);
+  const v = await viewOf(page);
+  const line = xOf(v, MERGE_LEFT_AT);
+  expect(line - v.x, "the merge stands a few pixels inside the view's left edge").toBeLessThan(40);
+  const name = await page.evaluate(wordsOfOne, '[data-testid="timeline-merge"][data-cr="CR-B"]');
+  expect(name.box, "the merge is named").not.toBeNull();
+  expect(name.box!.left, "its name stands to the right of its line").toBeGreaterThanOrEqual(line - 1);
+  expect(name.box!.left, "its name is inside the view").toBeGreaterThanOrEqual(v.x - 1);
+  expect(name.box!.right, "its name is inside the view").toBeLessThanOrEqual(v.right + 1);
+});
+
+Step("each flag near an edge says its words whole inside the view, on the side of its line away from that edge", async ({ page }) => {
+  const v = await viewOf(page);
+  for (const [flag, side] of [
+    [FLAG_LEFT, "left"],
+    [FLAG_RIGHT, "right"],
+  ] as const) {
+    const selector = `[data-testid="timeline-event"][data-event-id="${String(flag.id)}"]`;
+    await expect(page.locator(selector), `the flag near the ${side} edge is drawn`).toHaveCount(1);
+    const line = xOf(v, flag.at);
+    const words = await page.evaluate(wordsOfOne, selector);
+    expect(words.box, `the flag near the ${side} edge says its words`).not.toBeNull();
+    expect(words.box!.left, `the flag near the ${side} edge says its words inside the view`).toBeGreaterThanOrEqual(v.x - 1);
+    expect(words.box!.right, `the flag near the ${side} edge says its words inside the view`).toBeLessThanOrEqual(v.right + 1);
+    if (side === "left") expect(words.box!.left, "near the left edge, its words stand to the right of its line").toBeGreaterThanOrEqual(line - 2);
+    else expect(words.box!.right, "near the right edge, its words stand to the left of its line").toBeLessThanOrEqual(line + 2);
+  }
+  // No merge's name nor flag's words drawn anywhere runs out of the view.
+  for (const testid of ["timeline-merge", "timeline-event", "timeline-gate"]) {
+    const found = await page.evaluate(textBoxes, { testid, attr: testid === "timeline-merge" ? "data-cr" : testid === "timeline-event" ? "data-event-id" : "data-gate-id" });
+    for (const f of found) {
+      if (f.box === null) continue;
+      expect(f.box.left, `${testid} ${f.id}'s words are inside the view`).toBeGreaterThanOrEqual(v.x - 1);
+      expect(f.box.right, `${testid} ${f.id}'s words are inside the view`).toBeLessThanOrEqual(v.right + 1);
+    }
+  }
+});
+
+Step("the flag too long for either side draws no words, and the cursor on it says them", async ({ page }) => {
+  const selector = `[data-testid="timeline-event"][data-event-id="${String(FLAG_LONG.id)}"]`;
+  await expect(page.locator(selector), "the long flag is drawn").toHaveCount(1);
+  const words = await page.evaluate(wordsOfOne, selector);
+  expect(words.box, "a flag too long for either side of its line draws no words").toBeNull();
+  expect(words.cursorSays, "the cursor on it says its words").toContain(LONG_TEXT);
 });

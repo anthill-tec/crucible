@@ -7,8 +7,12 @@ Feature: the Timeline tab makes room for its words
   its row wraps by itself: the chips and the zoom buttons keep their places;
   fitted to a release, only the summary wraps, the chips and now →, −, + and
   fit keeping the first row. No line is drawn through words: a merge's line and
-  a cycle's cross no shape's words, no CR's name and no flag's. A flag stands
-  above its orchestrator's spend, never over it.
+  a cycle's cross no shape's words, no CR's name and no flag's, and no word on
+  a lane (not started, idle, done, a run's words, a spend point's), at every
+  zoom. A flag stands above its orchestrator's spend, never over it. A merge's
+  name or a flag that would leave the view at its left stands to the right of
+  its line, and at its right to the left; one too long for both is left out,
+  and the cursor on it says it.
 
   The project, its release, its CRs, the page and the board are the real ones.
   The timeline's two reads are answered in the board's own shape from fixed
@@ -71,3 +75,44 @@ Feature: the Timeline tab makes room for its words
     And I fit the timeline to the CR in progress
     And I turn the Timeline's events on
     Then each flag's words stand above the orchestrator's spend, never over it
+
+  Scenario: fitted to a CR, no cycle's line runs through a word on a lane
+    Given a project named "Timeline Lane Words Fit Project" is registered
+    And its release holds the CRs whose work the timeline draws, with cycles begun in the middle of lanes' words
+    And the viewport is 1440x900
+    When I open the Timeline's address for that project
+    And I fit the timeline to the CR in progress
+    Then no cycle's line nor merge's line runs through any word on a lane, a run's words or a spend point's
+
+  Scenario: close in, no cycle's line runs through a run's words or a spend point's
+    Given a project named "Timeline Lane Words Close Project" is registered
+    And its release holds the CRs whose work the timeline draws, with cycles begun in the middle of lanes' words
+    And the viewport is 1440x900
+    When I open the Timeline's address for that project
+    And I fit the timeline to the CR in progress
+    And I zoom the timeline in as far as it goes
+    Then no cycle's line nor merge's line runs through any word on a lane, a run's words or a spend point's
+
+  Scenario: at the release, no cycle's line nor merge's line runs through a word on a lane
+    Given a project named "Timeline Lane Words Release Project" is registered
+    And its release holds the CRs whose work the timeline draws, with cycles begun in the middle of lanes' words
+    And the viewport is 1440x900
+    When I open the Timeline's address for that project
+    And I fit the timeline to the release
+    Then no cycle's line nor merge's line runs through any word on a lane, a run's words or a spend point's
+
+  Scenario Outline: at <width> wide, a merge's name and a flag near the view's edges stay inside the view, or are left out and said under the cursor
+    Given a project named "Timeline Edge Names <width> Project" is registered
+    And its release holds the CRs whose work the timeline draws, with a merge and flags near the edges of the CR in progress's fit and a flag too long for either side
+    And the viewport is <width>x900
+    When I open the Timeline's address for that project
+    And I fit the timeline to the CR in progress
+    And I turn the Timeline's events on
+    Then the merge near the view's left edge is named to the right of its line, whole, inside the view
+    And each flag near an edge says its words whole inside the view, on the side of its line away from that edge
+    And the flag too long for either side draws no words, and the cursor on it says them
+
+    Examples:
+      | width |
+      | 1280  |
+      | 1440  |
