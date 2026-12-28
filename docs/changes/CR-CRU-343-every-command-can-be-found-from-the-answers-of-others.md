@@ -2,7 +2,7 @@
 
 **Status:** FILED 2026-12-28 · a deviation from the agreed contract, found by the user, 2026-12-28
 **Type:** fix
-**Depends on:** CR-CRU-323, CR-CRU-324, CR-CRU-327, CR-CRU-328
+**Depends on:** CR-CRU-323, CR-CRU-324, CR-CRU-327, CR-CRU-328, CR-CRU-341
 **Release:** 1.1.0, wave 13
 **Points:** 5
 **Design reference:** `docs/research/PRD-crucible-v2.md` §2 (the clients speak AXI: each answer's `help[]` says what to do next); `clients/STATUS-CONTRACT.md`
@@ -28,6 +28,9 @@ So agents that work for an hour report nothing, and the board shows them as lost
 - **An agent that has gone quiet is told so** by the next answer it gets: a warning with how long, when the board will take it for lost, and the command that says it is at work.
 - **An answer to a client names commands, not the server's addresses.** The server's own answers keep theirs for those who call it.
 - **Help stays short:** no answer grows by more than two lines, and none repeats what the caller has just done.
+
+- **Two hints that mislead,** found in CR-CRU-341: when the board is busy the client says to check that it is running, though it was reached; and a run refused for want of its cycle is told to `register`,
+  which an agent reported by a dispatcher doesn't need. Each says what helps.
 
 ## Acceptance criteria
 
