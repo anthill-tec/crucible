@@ -16,6 +16,7 @@ import type {
   TimelineCr,
   TimelineData,
   TimelineExtent,
+  TimelineGate,
   TimelineReach,
   TimelineRecords,
   TimelineWindow,
@@ -55,6 +56,14 @@ interface RunRow {
   role: string | null;
   cycle_id: number | null;
   error_count: number | null;
+}
+
+interface GateRow {
+  id: string;
+  agent_id: string;
+  timestamp: number;
+  label: string | null;
+  payload: string | null;
 }
 
 interface CycleRow {
@@ -235,7 +244,30 @@ export function createSqliteTimeline(db: Database, options: SqliteTimelineOption
       .all(projectKey, since, until)
       .map(eventOf);
 
-    return { sessions, telemetry, runs, cycles, merges, events, messages: messages(projectKey, window) };
+    // A gate's verdict rides its record's payload, read here rather than by a
+    // JSON function.
+    const gates = db
+      .query<GateRow, [string, number, number]>(
+        `SELECT id, agent_id, timestamp, label, payload FROM milestones
+          WHERE project_key = ? AND type = 'pre-merge-gate' AND timestamp >= ? AND timestamp < ?
+          ORDER BY timestamp, id`,
+      )
+      .all(projectKey, since, until)
+      .flatMap((row): TimelineGate[] => {
+        const outcome = row.payload !== null ? (JSON.parse(row.payload) as { outcome?: unknown }).outcome : undefined;
+        if (outcome !== "pass" && outcome !== "fail") return [];
+        return [
+          {
+            id: row.id,
+            agentId: row.agent_id,
+            at: row.timestamp,
+            outcome,
+            ...(row.label !== null ? { cr: row.label } : {}),
+          },
+        ];
+      });
+
+    return { sessions, telemetry, runs, cycles, merges, events, gates, messages: messages(projectKey, window) };
   }
 
   /** The messages naming the project's Sandesh name sent in the stretch, each party mapped as the messages read maps it. */

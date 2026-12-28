@@ -570,6 +570,9 @@ export declare function routeParse(pathname: string): RouteState;
 
 export declare function workspaceTabs(project: WorkspaceProjectLike): WorkspaceTab[];
 
+/** The project's tabs in their two labelled groups, in band order. */
+export declare const TAB_GROUPS: ReadonlyArray<{ readonly name: string; readonly tabs: readonly string[] }>;
+
 export declare function projectStatus(project: ProjectRollupLike): ProjectStatus;
 
 export declare function projectRollupLabel(project: ProjectRollupLike): string;
@@ -884,6 +887,12 @@ export declare function timelineSessionRows(
 export declare function timelineIdleSpells(
   sessions: readonly TimelineSessionLike[],
   now: number,
+): Array<{ start: number; end: number }>;
+export declare function timelineOrchestratorIdle(
+  sessions: readonly TimelineSessionLike[],
+  started: readonly TimelineSessionLike[],
+  now: number,
+  telemetryWholeSince?: number,
 ): Array<{ start: number; end: number }>;
 export declare function timelineLaneSpend(sessions: readonly TimelineSessionLike[]): {
   sessions: number;

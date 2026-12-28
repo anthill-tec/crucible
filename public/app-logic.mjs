@@ -429,8 +429,14 @@ export function routeParse(pathname) {
 // CR-CRU-021 §S1 AC2 (the workspace LANDS on the Workflow pane) is
 // untouched — the landing is hard-coded, never TAB_NAMES[0]. Workflow is
 // still NEVER gated — enabled for both project types, same as Runs/Compile.
-// The Timeline tab stands beside Runs; it is never gated.
-const TAB_NAMES = ["Roadmap", "Workflow", "Runs", "Timeline", "Coverage", "Compile", "BDD"];
+// The tabs stand in two labelled groups (storyboard F44, A): *work*, the
+// work as planned, under way and as it happened, and *tests*, what the tests
+// found. The Timeline stands in the work group; it is never gated.
+export const TAB_GROUPS = [
+  { name: "work", tabs: ["Roadmap", "Workflow", "Timeline"] },
+  { name: "tests", tabs: ["Runs", "Coverage", "Compile", "BDD"] },
+];
+const TAB_NAMES = TAB_GROUPS.flatMap((g) => g.tabs);
 
 /**
  * §S4 workspace tabs — fixed order; BDD disabled unless frontend project.
@@ -2411,25 +2417,55 @@ function zoneOffset(ms, timeZone) {
 
 /**
  * The axis's ticks across `[since, until]`, on round times of the board's
- * zone: `HH:MM` within a day, the day (`MM-DD`) named on the first tick and
+ * zone, or, given an `anchor` and ticks under a day apart, on whole steps from
+ * it: `HH:MM` within a day, the day (`MM-DD`) named on the first tick and
  * wherever it changes; `MM-DD` alone once the ticks are a day or more apart.
+ * Each tick has its `clock` (null when ticks are days apart) and `day` apart.
  */
-export function timelineAxisTicks(since, until, timeZone) {
+export function timelineAxisTicks(since, until, timeZone, anchor) {
   const span = until - since;
   const step = TICK_STEPS.find((s) => span / s <= 8) ?? TICK_STEPS[TICK_STEPS.length - 1];
   const offset = zoneOffset(since, timeZone);
   const unit = step >= DAY_MS ? DAY_MS : step;
-  let at = Math.ceil((since + offset) / unit) * unit - offset;
+  let at =
+    anchor !== undefined && step < DAY_MS
+      ? anchor + Math.ceil((since - anchor) / step) * step
+      : Math.ceil((since + offset) / unit) * unit - offset;
   const ticks = [];
   let lastDay = null;
   for (; at <= until; at += step) {
     const { day, clock } = zonedReading(at, timeZone);
     const md = day.slice(5);
     const dayNamed = step >= DAY_MS || day !== lastDay;
-    ticks.push({ at, label: step >= DAY_MS ? md : dayNamed ? `${md} ${clock}` : clock, dayNamed });
+    ticks.push({
+      at,
+      label: step >= DAY_MS ? md : dayNamed ? `${md} ${clock}` : clock,
+      dayNamed,
+      clock: step >= DAY_MS ? null : clock,
+      day: md,
+    });
     lastDay = day;
   }
   return ticks;
+}
+
+/** `ms` as the axis says the time since a CR began: `H:MM`. */
+export function timelineElapsed(ms) {
+  const minutes = Math.floor(Math.max(0, ms) / MINUTE_MS);
+  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
+/** How long a scope has run, in the words the line above the lanes uses: 37m, 2h 40m, 5h, 9 days. */
+export function timelineLengthWords(ms) {
+  const minutes = Math.round(Math.max(0, ms) / MINUTE_MS);
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 24 * 60) {
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    return m === 0 ? `${h}h` : `${h}h ${m}m`;
+  }
+  const days = Math.round(minutes / (24 * 60));
+  return days === 1 ? "1 day" : `${days} days`;
 }
 
 /**
@@ -2460,6 +2496,40 @@ export function timelineIdleSpells(sessions, now) {
     reached = Math.max(reached ?? s.startedAt, s.endedAt ?? now);
   }
   return spells;
+}
+
+/**
+ * An orchestrator's idle spells: within each of its sessions, wherever its
+ * spend, as reported, stands still between two of its reports while agents it
+ * started (`started`, their sessions) are at work. Before its reports are whole
+ * (`telemetryWholeSince`), and where it reported nothing along the way,
+ * nothing is said.
+ */
+export function timelineOrchestratorIdle(sessions, started, now, telemetryWholeSince) {
+  const work = [];
+  for (const s of [...started].sort((a, b) => a.startedAt - b.startedAt)) {
+    const end = s.endedAt ?? now;
+    const last = work.at(-1);
+    if (last !== undefined && s.startedAt <= last.end) last.end = Math.max(last.end, end);
+    else work.push({ start: s.startedAt, end });
+  }
+  const spells = [];
+  for (const s of sessions) {
+    const reports = [...(s.spend ?? [])].sort((a, b) => a.at - b.at);
+    const end = s.endedAt ?? now;
+    for (let i = 1; i < reports.length; i++) {
+      if (reports[i].cost.usd !== reports[i - 1].cost.usd) continue;
+      if (telemetryWholeSince !== undefined && reports[i - 1].at < telemetryWholeSince) continue;
+      const from = Math.max(reports[i - 1].at, s.startedAt);
+      const to = Math.min(reports[i].at, end);
+      for (const w of work) {
+        const start = Math.max(from, w.start);
+        const stop = Math.min(to, w.end);
+        if (stop > start) spells.push({ start, end: stop });
+      }
+    }
+  }
+  return spells.sort((a, b) => a.start - b.start);
 }
 
 const costRank = (c) => (c.source === "harness" ? 3 : c.notional === undefined ? 2 : c.notional ? 1 : 0);
@@ -2502,21 +2572,52 @@ export function timelineLaneSpend(sessions) {
   return out;
 }
 
-const ROLE_ORDER = ["RED", "GREEN", "VERIFY", "FIX", "DOCS"];
-
-/** The lanes top to bottom: the orchestrators, the roles in the order work flows, then the unknown. */
-export function timelineLaneOrder(lanes) {
-  const weight = (lane) => {
-    if (lane.kind === "orchestrator") return [0, 0];
-    if (lane.kind === "unknown") return [3, 0];
-    const at = ROLE_ORDER.indexOf(lane.role ?? "");
-    return at >= 0 ? [1, at] : [2, 0];
-  };
+/**
+ * The lanes top to bottom: the orchestrators, then the roles in the order
+ * each began work (`began`, a lane's id to the instant; a lane it lacks after
+ * those it has), then the unknown. No role is known by its name.
+ */
+export function timelineLaneOrder(lanes, began = new Map()) {
+  const weight = (lane) => (lane.kind === "orchestrator" ? 0 : lane.kind === "unknown" ? 2 : 1);
+  const when = (lane) => began.get(lane.id) ?? Number.POSITIVE_INFINITY;
   return [...lanes].sort((a, b) => {
-    const [ka, ia] = weight(a);
-    const [kb, ib] = weight(b);
-    return ka - kb || ia - ib || String(a.id).localeCompare(String(b.id));
+    const byKind = weight(a) - weight(b);
+    if (byKind !== 0) return byKind;
+    const wa = when(a);
+    const wb = when(b);
+    if (wa !== wb) return wa < wb ? -1 : 1;
+    return String(a.id).localeCompare(String(b.id));
   });
+}
+
+/**
+ * What a role's lane says within a scope `[first, last]` beyond its idle
+ * spells: not started from the scope's start to its first session (the whole
+ * scope with none), and after its last session (the one that ended latest),
+ * done, abandoned or end unknown as that session ended, to the scope's end.
+ * A session still running claims nothing after it.
+ */
+export function timelineLaneWords(sessions, scope, now) {
+  const inScope = sessions.filter((s) => s.startedAt < scope.last && (s.endedAt ?? now) > scope.first);
+  if (inScope.length === 0) return [{ word: "not-started", start: scope.first, end: scope.last }];
+  const words = [];
+  const firstStart = Math.min(...inScope.map((s) => s.startedAt));
+  if (firstStart > scope.first) words.push({ word: "not-started", start: scope.first, end: firstStart });
+  const last = inScope.reduce((a, b) => ((b.endedAt ?? now) > (a.endedAt ?? now) ? b : a));
+  const ENDS = { done: "done", abandoned: "abandoned", unknown: "end-unknown" };
+  const word = ENDS[last.status];
+  if (last.endedAt !== undefined && last.endedAt < scope.last && word !== undefined) {
+    words.push({ word, start: last.endedAt, end: scope.last });
+  }
+  return words;
+}
+
+/** A lane's models in words: two named, three or more counted, model unknown when none was given. */
+export function timelineModelWords(sessions) {
+  const models = [...new Set(sessions.map((s) => s.model).filter((m) => typeof m === "string" && m !== ""))];
+  if (models.length === 0) return "model unknown";
+  if (models.length >= 3) return `${models.length} models`;
+  return models.join(", ");
 }
 
 /**
@@ -2568,6 +2669,7 @@ if (typeof window !== "undefined") {
     livenessGlyph,
     routeParse,
     workspaceTabs,
+    TAB_GROUPS,
     bddIndexRows,
     focusedReleaseView,
     isDeadCr,
@@ -2612,8 +2714,13 @@ if (typeof window !== "undefined") {
     timelineCanZoom,
     timelineReadsToMake,
     timelineAxisTicks,
+    timelineElapsed,
+    timelineLengthWords,
+    timelineLaneWords,
+    timelineModelWords,
     timelineSessionRows,
     timelineIdleSpells,
+    timelineOrchestratorIdle,
     timelineLaneSpend,
     timelineLaneOrder,
     timelineSpendRise,

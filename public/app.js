@@ -1242,6 +1242,7 @@
       sse.onmessage = (event) => {
         lastFrameAt = Date.now();
         const type = streamFrameType(event);
+        timelineOnFrame(type, streamFrameProject(event));
         if (type === "quota") {
           void refetchQuota();
           return;
@@ -1263,9 +1264,19 @@
     // The `type` of a stream frame's `data: {"type":…}` line, or undefined when
     // the frame carries no parseable type.
     function streamFrameType(event) {
+      return streamFrameOf(event)?.type;
+    }
+
+    // The project a stream frame names, or undefined when it names none.
+    function streamFrameProject(event) {
+      const key = streamFrameOf(event)?.projectKey;
+      return typeof key === "string" ? key : undefined;
+    }
+
+    function streamFrameOf(event) {
       try {
         const frame = JSON.parse(event.data);
-        return frame !== null && typeof frame === "object" ? frame.type : undefined;
+        return frame !== null && typeof frame === "object" ? frame : undefined;
       } catch {
         return undefined; // Not a typed frame: it names nothing to refresh.
       }
@@ -1909,6 +1920,7 @@
     let tickDay = isoDay(tickNow.val);
     setInterval(() => {
       tickNow.val = Date.now();
+      timelineFollowClock();
       const day = isoDay(tickNow.val);
       if (day !== tickDay) {
         tickDay = day;
@@ -3547,8 +3559,9 @@
           type: project?.type ?? "backend",
           latestCoverageEventId: project?.latestCoverageEventId,
         }).filter((t) => t.name !== "Timeline" || isDesktopBand());
-        return div(
-          tabs.map((t) =>
+        // The tabs stand in two labelled groups (storyboard F44, A), each
+        // named to the eye by its label and to a screen reader as a group.
+        const tabButton = (t) =>
             button(
               {
                 "data-testid": "workspace-tab",
@@ -3568,6 +3581,20 @@
                 },
               },
               t.name,
+            );
+        return div(
+          { class: "app-tab-groups" },
+          L.TAB_GROUPS.map((g) =>
+            div(
+              {
+                "data-testid": "workspace-tab-group",
+                "data-group": g.name,
+                role: "group",
+                "aria-label": g.name,
+                class: "app-tab-group",
+              },
+              span({ class: "app-tab-group-label", "aria-hidden": "true" }, g.name),
+              tabs.filter((t) => g.tabs.includes(t.name)).map(tabButton),
             ),
           ),
         );
@@ -7802,7 +7829,7 @@
     // `shown` the scope on show, and `choose` takes a choice. The chips are
     // drawn once, their state bound, so a chip keeps the focus as it opens and
     // closes.
-    const ScopeChips = ({ prefix, picker, shown, choose }) => {
+    const ScopeChips = ({ prefix, picker, shown, choose, look }) => {
       const id = (part) => `${prefix}-scope-${part}`;
       // Up and down the open chip's choices by keyboard: ArrowDown from the
       // filter reaches the first, ArrowUp from the first returns to the filter.
@@ -7866,11 +7893,23 @@
         { class: "app-indices-scope" },
         div(
           { class: "app-indices-chips" },
-          span({ class: "app-card-meta" }, "scope"),
+          look === "timeline" ? "" : span({ class: "app-card-meta" }, "scope"),
           SCOPE_KINDS.map(({ kind, label, value }) => {
             const on = () => {
               const scope = shown();
               return scope !== null && scope.kind === kind;
+            };
+            // The Timeline's chips: the one picked reads its value and opens
+            // with ▾; with a CR picked, the others read its wave and release.
+            const timelineWords = () => {
+              const scope = shown();
+              if (on()) return `${kind === "cr" ? scope.cr : `${label} ${value(scope)}`} ▾`;
+              if (scope !== null && scope.kind === "cr" && kind !== "cr") {
+                const row = Array.from(state.queue).find((r) => r.cr === scope.cr);
+                const held = row === undefined ? undefined : row[kind];
+                if (typeof held === "string" && held !== "") return `${label} ${held}`;
+              }
+              return label;
             };
             return button(
               {
@@ -7883,7 +7922,7 @@
                   picker.val = picker.val === kind ? null : kind;
                 },
               },
-              () => (on() ? `${label} ${value(shown())}` : label),
+              () => (look === "timeline" ? timelineWords() : on() ? `${label} ${value(shown())}` : label),
             );
           }),
         ),
@@ -7923,7 +7962,7 @@
         () => IndicesBody(),
       );
 
-    // ── The Timeline tab (storyboard F32) ─────────────────────────────────────
+    // ── The Timeline tab (storyboard F45) ─────────────────────────────────────
     // Every agent's work along one timeline: a lane per role and per
     // orchestrator, each with its sessions, idle spells, runs, state changes,
     // events and messages, its spend rising against its caps, and its label
@@ -7932,11 +7971,6 @@
     // to 31 days, and the scope chips (the Indices tab's) fit it to a CR, a
     // wave or a release. It reads only while shown, each stretch once, and
     // draws only what the view shows.
-    const TL_AXIS_PX = 40;
-    const TL_ROW_PX = 26;
-    const TL_POINTS_PX = 22;
-    const TL_LANE_PAD_PX = 6;
-    const TL_LANE_MIN_PX = 64;
 
     // What the Timeline holds of the project it was opened on: each scope's
     // extent by its query (null: no record; "reading"; {error}), every stretch
@@ -7954,6 +7988,20 @@
       messages: new Map(),
       lanes: new Map(),
       reach: null,
+      // Live: up to when the records are known, whether the view follows
+      // now, whether a frame came while it didn't, and the newest stretch's
+      // read, one at a time.
+      knownUntil: null,
+      following: false,
+      missed: false,
+      liveScheduled: false,
+      liveReading: false,
+      liveAgain: false,
+      // What lies ahead of the newest read while the view follows now: no
+      // record yet, until a frame says one came.
+      ahead: null,
+      // The mark the keyboard is on, by its key.
+      focusKey: null,
     });
     let tl = freshTimeline(null);
     const tlView = van.state(null);
@@ -7980,12 +8028,20 @@
     const tlScopeWords = (scope) =>
       scope.kind === "cr" ? scope.cr : scope.kind === "wave" ? `wave ${scope.wave} of ${scope.release}` : `release ${scope.release}`;
 
-    // Where the Timeline opens: the CR in progress; with none, the latest
-    // wave of the release in focus; null when the board holds neither.
+    // Where the Timeline opens: the CR in progress; with several, the current
+    // wave, theirs (the earliest of theirs when they span more than one);
+    // with none, the latest wave of the release in focus; null when the board
+    // holds neither.
     function timelineOpeningScope() {
       const queue = Array.from(state.queue);
-      const running = queue.find((r) => r.status === "IN_PROGRESS" && !L.isDeadCr(r));
-      if (running !== undefined) return { kind: "cr", cr: running.cr };
+      const running = queue.filter((r) => r.status === "IN_PROGRESS" && !L.isDeadCr(r));
+      if (running.length === 1) return { kind: "cr", cr: running[0].cr };
+      if (running.length > 1) {
+        const waved = running.filter((r) => typeof r.release === "string" && typeof r.wave === "string" && r.wave !== "");
+        if (waved.length === 0) return { kind: "cr", cr: running[0].cr };
+        const current = waved.reduce((a, b) => (b.wave.localeCompare(a.wave, undefined, { numeric: true }) < 0 ? b : a));
+        return { kind: "wave", release: current.release, wave: current.wave };
+      }
       const release = focusedReleaseLabel() ?? queue.at(-1)?.release;
       const waves = queue
         .filter((r) => r.release === release && typeof r.wave === "string" && r.wave !== "")
@@ -8063,11 +8119,103 @@
     function timelineReadView() {
       const view = tlView.val;
       if (!timelineShown() || view === null) return;
+      const now = Date.now();
       for (const s of L.timelineReadsToMake(tl.asked, view)) {
         const stretch = { since: s.since, until: s.until, status: "reading" };
         tl.asked.push(stretch);
+        if (s.since <= now && s.until >= now) tl.knownUntil = Math.max(tl.knownUntil ?? now, now);
         void timelineReadStretch(tl, stretch);
       }
+      // A view that reaches now follows it; one that comes back to now reads
+      // what was reported while it was away.
+      tl.following = tlReachesNow(view, now);
+      if (!tl.following) tl.ahead = null;
+      if (tl.following && tl.missed) {
+        tl.missed = false;
+        timelineLiveSoon();
+      }
+    }
+
+    const tlReachesNow = (view, now) => view !== null && view.since <= now && now <= view.until;
+
+    // How far back a live read reaches before what is known, for a report
+    // stamped a little before the board said so.
+    const TL_LIVE_SLACK_MS = 5 * 60_000;
+    const TL_LIVE_FRAMES = new Set(["events", "sessions"]);
+
+    // A stream frame: one that can have changed the timeline's records is
+    // read while the view follows now, and noted while it doesn't.
+    function timelineOnFrame(type, projectKey) {
+      if (!TL_LIVE_FRAMES.has(type) || tl.projectKey === null) return;
+      if (projectKey !== undefined && projectKey !== tl.projectKey) return;
+      if (!timelineShown() || !tl.following) {
+        tl.missed = true;
+        return;
+      }
+      timelineLiveSoon();
+    }
+
+    // Frames close together cost one read: those of one turn are read once,
+    // and those that come while it is read cost one read after it.
+    function timelineLiveSoon() {
+      if (tl.liveScheduled) return;
+      tl.liveScheduled = true;
+      const store = tl;
+      queueMicrotask(() => {
+        store.liveScheduled = false;
+        if (tl === store) void timelineLiveRead(store);
+      });
+    }
+
+    // The newest stretch alone: from a little before what is known to now.
+    async function timelineLiveRead(store) {
+      if (store.liveReading) {
+        store.liveAgain = true;
+        return;
+      }
+      store.liveReading = true;
+      const now = Date.now();
+      const from = (store.knownUntil ?? now) - TL_LIVE_SLACK_MS;
+      const until = now + 60_000;
+      for (let since = from; since < until; since += L.TIMELINE_MOST_MS) {
+        const stretch = { since, until: Math.min(until, since + L.TIMELINE_MOST_MS), status: "reading" };
+        await timelineReadStretch(store, stretch);
+        if (tl !== store) return;
+        // A read that failed stands with the others, its retry beside it.
+        if (stretch.status === "failed") {
+          store.asked.push(stretch);
+          store.missed = true;
+          tlRev.val += 1;
+        }
+      }
+      if (!store.missed) store.knownUntil = now;
+      store.liveReading = false;
+      if (store.liveAgain) {
+        store.liveAgain = false;
+        void timelineLiveRead(store);
+      }
+    }
+
+    // As time passes, a view that follows now keeps it in view, with no
+    // read: what comes is brought by the stream's frames.
+    function timelineFollowClock() {
+      const view = tlView.val;
+      if (!timelineShown() || view === null || !tl.following) return;
+      const now = Date.now();
+      // No frame since means nothing came: what is known reaches now.
+      if (!tl.missed && !tl.liveReading && !tl.liveScheduled) tl.knownUntil = now;
+      const width = view.until - view.since;
+      const edge = view.until - Math.floor(width / 10);
+      if (now <= edge) return;
+      const shift = now - edge;
+      const next = { since: view.since + shift, until: view.until + shift };
+      const reach = next.until + Math.floor(width / 2);
+      if (tl.ahead === null) {
+        tl.ahead = { since: tl.knownUntil ?? now, until: reach, status: "read" };
+        tl.asked.push(tl.ahead);
+      } else tl.ahead.until = Math.max(tl.ahead.until, reach);
+      tlView.val = next;
+      timelineReadView();
     }
 
     async function timelineReadStretch(store, stretch) {
@@ -8120,79 +8268,157 @@
         : id.startsWith("orchestrator:")
           ? { id, kind: "orchestrator", orchestrator: id.slice("orchestrator:".length) }
           : { id, kind: "role", role: id.replace(/^role:/, "") };
-    const tlLaneName = (lane) =>
-      lane.kind === "unknown" ? "unknown agent" : lane.kind === "orchestrator" ? `orchestrator ${lane.orchestrator}` : lane.role;
 
-    const TL_OUTCOME_GLYPH = { passed: "✓", failed: "✗", aborted: "⊘" };
+    // An orchestrator's place: the address the project's metadata gives the
+    // orchestrator it names, less its " - <project>"; null for any other.
+    const tlPlaceOf = (orchestrator) => {
+      const md = currentProject()?.metadata;
+      if (md === null || typeof md !== "object" || md.WORKFLOW_ORCHESTRATOR !== orchestrator) return null;
+      const address = md.SANDESH_ADDRESS;
+      if (typeof address !== "string" || address === "") return null;
+      const suffix = typeof md.SANDESH_PROJECT === "string" && md.SANDESH_PROJECT !== "" ? ` - ${md.SANDESH_PROJECT}` : null;
+      return suffix !== null && address.endsWith(suffix) ? address.slice(0, -suffix.length) : address;
+    };
+    const tlLaneName = (lane) => {
+      if (lane.kind === "unknown") return "unknown agent";
+      if (lane.kind === "role") return lane.role;
+      const place = tlPlaceOf(lane.orchestrator);
+      return place === null ? lane.orchestrator : `${lane.orchestrator} · ${place}`;
+    };
+
+    const TL_OUTCOME_WORDS = { passed: "passed", failed: "failed", aborted: "cancelled" };
     const TL_STATE_WORDS = { running: "running", done: "done", abandoned: "abandoned", unknown: "end unknown" };
+    const TL_LANE_WORDS = { "not-started": "not started", done: "done", abandoned: "abandoned", "end-unknown": "end unknown" };
 
-    const TimelineLegend = () =>
-      div(
-        { class: "app-tl-legend", "aria-label": "What the marks are" },
-        [
-          ["app-tl-key-session", " ", "session"],
-          ["app-tl-key-idle", " ", "idle"],
-          ["app-tl-key-spend", " ", "spend, against its cap"],
-          ["app-tl-passed", "✓", "passed"],
-          ["app-tl-failed", "✗", "failed"],
-          ["app-tl-aborted", "⊘", "aborted"],
-          ["", "◆", "state"],
-          ["", "⚑", "event"],
-          ["", "✉", "message"],
-          ["app-tl-key-cycle", "┃", "cycle"],
-          ["app-tl-key-merge", "⇥", "merged"],
-        ].map(([cls, glyph, words]) => span({ class: "app-tl-key" }, span({ class: `app-tl-key-glyph ${cls}` }, glyph), ` ${words}`)),
-      );
+    // A lane's geometry: the names of the cycles and merges stand in a band
+    // above the lanes; each lane has a dashed line per row of its sessions,
+    // its words and spend above a line and its runs just under it; the axis
+    // stands beneath the lanes.
+    const TL_TOP_PX = 26;
+    const TL_AXIS_PX = 40;
+    const TL_LINE_TOP_PX = 36;
+    const TL_LINE_GAP_PX = 46;
+    const TL_LINE_FOOT_PX = 40;
 
-    const TimelineLaneLabel = (lane, spend, height) => {
+    // Whether the view is fitted to an extent: exactly the fit it makes.
+    const tlIsFitted = (view, extent) => {
+      if (view === null || extent === null) return false;
+      const fitted = L.timelineFitView(extent);
+      return fitted.since === view.since && fitted.until === view.until;
+    };
+
+    // The extent of the scope on show, when it has been read.
+    const tlScopeExtent = () => {
+      const scope = tlScope.val;
+      if (scope === null) return null;
+      const extent = tl.extents.get(tlScopeQuery(scope));
+      return extent !== null && typeof extent === "object" && extent.error === undefined ? extent : null;
+    };
+
+    // What the view shows of what is held.
+    const tlOnShow = (view, now) => {
+      const { since, until } = view;
+      const spanIn = (start, end) => start < until && (end ?? now) > since;
+      const pointIn = (at) => at >= since && at < until;
+      return {
+        sessions: [...tl.sessions.values()].filter((s) => spanIn(s.startedAt, s.endedAt)),
+        runs: [...tl.runs.values()].filter((r) => pointIn(r.at)),
+        states: [...tl.states.values()].filter((r) => pointIn(r.at)).sort((a, b) => a.at - b.at),
+        events: [...tl.events.values()].filter((r) => pointIn(r.at)),
+        cycles: [...tl.cycles.values()].filter((c) => spanIn(c.startedAt, c.endedAt)),
+        merges: [...tl.merges.values()].filter((m) => pointIn(m.at)),
+      };
+    };
+
+    // When each lane began work: its first session within the scope picked,
+    // else its first run there; a lane with neither after them all, by its
+    // first record held. Read from all that is held, so no lane moves as the
+    // view does.
+    const tlLaneBegan = (extent, now) => {
+      const began = new Map();
+      const note = (lane, at) => {
+        if (typeof lane === "string" && (!began.has(lane) || at < began.get(lane))) began.set(lane, at);
+      };
+      const later = new Map();
+      const noteLater = (lane, at) => {
+        if (typeof lane === "string" && (!later.has(lane) || at < later.get(lane))) later.set(lane, at);
+      };
+      for (const s of tl.sessions.values()) {
+        if (extent !== null && s.startedAt < extent.last && (s.endedAt ?? now) > extent.first) note(s.lane, Math.max(s.startedAt, extent.first));
+        else noteLater(s.lane, s.startedAt);
+      }
+      const withSession = new Set(began.keys());
+      for (const r of tl.runs.values()) {
+        if (extent !== null && r.at >= extent.first && r.at <= extent.last && !withSession.has(r.lane)) note(r.lane, r.at);
+        else noteLater(r.lane, r.at);
+      }
+      const after = Math.max(0, ...began.values()) + 1;
+      for (const [lane, at] of later) if (!began.has(lane)) began.set(lane, after + (at - Math.min(...later.values())));
+      return began;
+    };
+
+    // The lane's label: its role (an orchestrator's id and place), then its
+    // models and its spend against its caps with a slash, red and over past
+    // them.
+    const TimelineLaneLabel = (lane, sessions, height) => {
+      const spend = L.timelineLaneSpend(sessions);
       const parts = [];
-      if (spend.sessions === 0) parts.push(span({ class: "app-session-faint" }, "no session shown"));
-      else if (spend.costs.length === 0) parts.push(span({}, "cost unknown"));
+      if (lane.kind === "unknown") parts.push("runs only");
+      else if (sessions.length === 0) parts.push(span({ class: "app-session-faint" }, "no session shown"));
       else {
-        spend.costs.forEach((c, i) =>
-          parts.push(
-            i > 0 ? " + " : "",
-            span(
-              {
-                "data-testid": "timeline-lane-cost",
-                "data-cost-source": c.source,
-                "data-notional": costBilling(c),
-                title: costTitle(c),
-              },
-              span({ class: "app-figure" }, fmtUsd(c.usd)),
-              costWords(c),
+        parts.push(L.timelineModelWords(sessions), " · ");
+        if (spend.costs.length === 0) parts.push("cost unknown");
+        else {
+          spend.costs.forEach((c, i) =>
+            parts.push(
+              i > 0 ? " · " : "",
+              span(
+                {
+                  "data-testid": "timeline-lane-cost",
+                  "data-cost-source": c.source,
+                  "data-notional": costBilling(c),
+                  title: costTitle(c),
+                },
+                span({ class: "app-figure" }, fmtUsd(c.usd)),
+                costBillingWords(c),
+              ),
             ),
-          ),
-        );
-      }
-      if (spend.capUsd !== undefined) {
-        parts.push(span({ "data-testid": "timeline-lane-cap", class: "app-session-faint" }, ` of ${fmtUsd(spend.capUsd)} cap`));
-      }
-      if (spend.over) parts.push(span({ "data-testid": "timeline-lane-over", class: "app-tl-over" }, " over"));
-      if (spend.unpriced > 0) {
-        parts.push(span({ "data-testid": "timeline-lane-unpriced", class: "app-session-faint" }, ` · ${spend.unpriced} unpriced`));
+          );
+          parts.push(
+            " / ",
+            spend.capUsd === undefined ? "—" : span({ "data-testid": "timeline-lane-cap" }, fmtUsd(spend.capUsd)),
+          );
+          if (spend.over) parts.push(span({ "data-testid": "timeline-lane-over", class: "app-tl-over" }, " over"));
+          if (spend.unpriced > 0) parts.push(span({ "data-testid": "timeline-lane-unpriced" }, ` · ${spend.unpriced} unpriced`));
+        }
       }
       return div(
-        { "data-testid": "timeline-lane-label", "data-lane": lane.id, class: "app-tl-label", style: `height:${height}px` },
+        {
+          "data-testid": "timeline-lane-label",
+          "data-lane": lane.id,
+          class: `app-tl-label${spend.over ? " app-tl-label-over" : ""}`,
+          style: `height:${height}px`,
+        },
         div({ class: "app-tl-label-name" }, tlLaneName(lane)),
+        " ",
         div({ class: "app-tl-label-spend" }, parts),
       );
     };
 
-    // A priced session's spend as a rising area over its span, its cap a
-    // dashed line, red above it once over.
+    // A priced session's spend as a rising area over its span: green up to
+    // its cap and red above it, its cap a dashed line once passed.
     let tlGradientSeq = 0;
-    const TimelineSpend = (s, now, x, clip) => {
+    const TimelineSpend = (s, now, x, clip, top, scaleFloor) => {
       const rise = L.timelineSpendRise(s, now, tl.reach?.wholeSince?.telemetry);
       const end = s.endedAt ?? now;
       const c0 = clip(s.startedAt);
       const c1 = Math.max(clip(end), c0 + 1);
-      const scale = Math.max(rise.capUsd ?? 0, s.cost.usd, 0.01);
+      const scale = Math.max(rise.capUsd ?? scaleFloor, s.cost.usd, 0.01);
       const px = (t) => (((t - c0) / (c1 - c0)) * 1000).toFixed(1);
       const py = (usd) => (100 - (usd / scale) * 90).toFixed(1);
       const line = rise.points.map((p) => `L${px(p.at)} ${py(p.usd)}`).join(" ");
       const d = `M${px(rise.points[0].at)} 100 ${line} L${px(rise.points.at(-1).at)} 100 Z`;
-      const capY = rise.capUsd === undefined ? null : py(rise.capUsd);
+      const capY = rise.over ? py(rise.capUsd) : null;
       const gradient = `tl-spend-${(tlGradientSeq += 1)}`;
       const words = `spend ${fmtUsd(s.cost.usd)}${rise.capUsd === undefined ? "" : ` of ${fmtUsd(rise.capUsd)} cap`}${rise.over ? ", over" : ""}`;
       return div(
@@ -8203,22 +8429,39 @@
           ...(s.endedAt !== undefined ? { "data-end": s.endedAt } : {}),
           "data-over": String(rise.over),
           "data-rise": rise.rise,
-          class: "app-tl-spend",
+          class: `app-tl-spend${rise.over ? " app-tl-spend-over" : ""}`,
           title: words,
-          style: `left:${x(c0)}%;width:${x(c1) - x(c0)}%`,
+          style: `left:${x(c0)}%;width:${x(c1) - x(c0)}%;top:${top}px`,
         },
         svg.svg(
           { viewBox: "0 0 1000 100", preserveAspectRatio: "none", "aria-hidden": "true" },
-          capY === null
-            ? ""
-            : svg.defs(
-                svg.linearGradient(
+          svg.defs(
+            capY === null
+              ? svg.linearGradient(
+                  { id: gradient, x1: "0", y1: "0", x2: "0", y2: "1" },
+                  svg.stop({ offset: "0", class: "app-tl-spend-stop-top" }),
+                  svg.stop({ offset: "1", class: "app-tl-spend-stop-foot" }),
+                )
+              : svg.linearGradient(
                   { id: gradient, gradientUnits: "userSpaceOnUse", x1: "0", y1: "0", x2: "0", y2: "100" },
                   svg.stop({ offset: `${capY}%`, class: "app-tl-spend-over-stop" }),
                   svg.stop({ offset: `${capY}%`, class: "app-tl-spend-stop" }),
                 ),
-              ),
-          svg.path({ d, class: "app-tl-spend-area", ...(capY === null ? {} : { fill: `url(#${gradient})` }) }),
+            capY === null
+              ? ""
+              : svg.linearGradient(
+                  { id: `${gradient}-edge`, gradientUnits: "userSpaceOnUse", x1: "0", y1: "0", x2: "0", y2: "100" },
+                  svg.stop({ offset: `${capY}%`, class: "app-tl-spend-over-edge" }),
+                  svg.stop({ offset: `${capY}%`, class: "app-tl-spend-edge" }),
+                ),
+          ),
+          svg.path({
+            d,
+            class: "app-tl-spend-area",
+            fill: `url(#${gradient})`,
+            // The class gives the edge its colour; over its cap, the edge follows the fill.
+            ...(capY === null ? {} : { style: `stroke:url(#${gradient}-edge)` }),
+          }),
           capY === null ? "" : svg.line({ x1: "0", x2: "1000", y1: capY, y2: capY, class: "app-tl-spend-cap" }),
         ),
       );
@@ -8226,12 +8469,173 @@
 
     const tlAt = (ms, now) => L.clockTime(ms, now, boardZone());
 
-    // A point on a lane's strip of marks, centred on its time.
-    const TimelinePoint = (attrs, cls, glyph, words, left) =>
-      span({ ...attrs, class: `app-tl-point ${cls}`, style: `left:${left}%`, title: words, "aria-label": words, role: "img" }, glyph);
+    // A run: a tick under its session's line where it finished, its outcome
+    // in words.
+    const TimelineRunTick = (r, now, left, top) => {
+      const words = `${r.kind} run ${TL_OUTCOME_WORDS[r.outcome] ?? r.outcome} at ${tlAt(r.at, now)}, ${r.agentId}`;
+      return span({
+        "data-testid": "timeline-run",
+        "data-run-id": r.id,
+        "data-at": r.at,
+        "data-kind": r.kind,
+        "data-outcome": r.outcome,
+        class: `app-tl-run app-tl-${r.outcome}`,
+        style: `left:${left}%;top:${top}px`,
+        title: words,
+        "aria-label": words,
+        role: "img",
+      });
+    };
+
+    // A point on a lane's line, centred on its time.
+    const TimelinePoint = (attrs, cls, glyph, words, left, top) =>
+      span({ ...attrs, class: `app-tl-point ${cls}`, style: `left:${left}%;top:${top}px`, title: words, "aria-label": words, role: "img" }, glyph);
+
+    // By keyboard the view is one stop, a mark; the arrows walk the marks a
+    // lane holds, in time order, and from lane to lane; a mark reached off
+    // the view brings the view to it. A mark is known by its key, which
+    // survives a redraw.
+    const TL_MARK_SELECTOR = ["timeline-session", "timeline-run", "timeline-state", "timeline-event"]
+      .map((t) => `[data-testid="${t}"]`)
+      .join(",");
+    const tlStateKey = (session, at, st) => `${session}@${at}@${st}`;
+    const tlMarkKeyOf = (el) => {
+      const testid = el.getAttribute("data-testid");
+      if (testid === "timeline-state") {
+        return `${testid}|${tlStateKey(el.getAttribute("data-session-id"), el.getAttribute("data-at"), el.getAttribute("data-state"))}`;
+      }
+      const id = el.getAttribute("data-session-id") ?? el.getAttribute("data-run-id") ?? el.getAttribute("data-event-id");
+      return `${testid}|${id}`;
+    };
+    // The marks a lane holds, drawn or not, in time order.
+    const tlLaneMarks = (laneId, now) => {
+      const out = [];
+      for (const s of tl.sessions.values()) {
+        if (s.lane === laneId) out.push({ key: `timeline-session|${s.id}`, at: s.startedAt, end: s.endedAt ?? now });
+      }
+      for (const r of tl.runs.values()) if (r.lane === laneId) out.push({ key: `timeline-run|${r.id}`, at: r.at, end: r.at });
+      for (const x of tl.states.values()) {
+        if (x.lane === laneId) out.push({ key: `timeline-state|${tlStateKey(x.session, x.at, x.state)}`, at: x.at, end: x.at });
+      }
+      for (const e of tl.events.values()) if (e.lane === laneId) out.push({ key: `timeline-event|${e.id}`, at: e.at, end: e.at });
+      return out.sort((a, b) => a.at - b.at || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    };
+    // The mark with `key` takes the focus: in place when the view shows it,
+    // else once the view is brought to it.
+    const tlFocusMark = (viewEl, mark) => {
+      tl.focusKey = mark.key;
+      const view = tlView.val;
+      if (view === null) return;
+      const shown = mark.end > mark.at ? mark.at < view.until && mark.end > view.since : mark.at >= view.since && mark.at <= view.until;
+      if (shown) {
+        const el = Array.from(viewEl.querySelectorAll(TL_MARK_SELECTOR)).find((m) => tlMarkKeyOf(m) === mark.key);
+        if (el !== undefined) {
+          for (const m of viewEl.querySelectorAll('[tabindex="0"]')) m.setAttribute("tabindex", "-1");
+          el.setAttribute("tabindex", "0");
+          el.focus();
+          return;
+        }
+      }
+      const width = view.until - view.since;
+      const centre = mark.at > view.until ? mark.at : mark.end < view.since ? mark.end : mark.at;
+      const since = centre - Math.floor(width / 2);
+      tlView.val = { since, until: since + width };
+      timelineReadView();
+    };
+    const tlOnKeydown = (e) => {
+      const viewEl = e.currentTarget;
+      const target = e.target instanceof Element ? e.target.closest(TL_MARK_SELECTOR) : null;
+      const view = tlView.val;
+      if (view === null) return;
+      const width = view.until - view.since;
+      const scroll = (by) => {
+        tlView.val = { since: view.since + by, until: view.until + by };
+        timelineReadView();
+      };
+      if (e.key === "PageDown") scroll(Math.round(width * 0.8));
+      else if (e.key === "PageUp") scroll(-Math.round(width * 0.8));
+      else if (e.key === "+" || e.key === "=") timelineZoom("in");
+      else if (e.key === "-" || e.key === "_" || e.key === "−") timelineZoom("out");
+      else if (target !== null && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+        const now = Date.now();
+        const laneEl = target.closest('[data-testid="timeline-lane"]');
+        if (laneEl === null) return;
+        const key = tlMarkKeyOf(target);
+        const lane = laneEl.getAttribute("data-lane");
+        const marks = tlLaneMarks(lane, now);
+        const here = marks.findIndex((m) => m.key === key);
+        const at = here >= 0 ? marks[here].at : Number(target.getAttribute("data-at") ?? target.getAttribute("data-start"));
+        let next = null;
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          const i = here + (e.key === "ArrowLeft" ? -1 : 1);
+          if (here >= 0 && i >= 0 && i < marks.length) next = marks[i];
+        } else {
+          const lanes = Array.from(viewEl.querySelectorAll('[data-testid="timeline-lane"]')).map((l) => l.getAttribute("data-lane"));
+          const step = e.key === "ArrowUp" ? -1 : 1;
+          for (let i = lanes.indexOf(lane) + step; i >= 0 && i < lanes.length && next === null; i += step) {
+            for (const m of tlLaneMarks(lanes[i], now)) if (next === null || Math.abs(m.at - at) < Math.abs(next.at - at)) next = m;
+          }
+        }
+        e.preventDefault();
+        if (next !== null) tlFocusMark(viewEl, next);
+        return;
+      } else return;
+      e.preventDefault();
+    };
+    // The view's one stop: the mark the keyboard was on when drawn, else the
+    // first drawn; when the focus was in the view, it is kept there.
+    const tlSetStop = (viewEl, hadFocus, final) => {
+      const marks = Array.from(viewEl.querySelectorAll(TL_MARK_SELECTOR));
+      for (const m of marks) m.setAttribute("tabindex", "-1");
+      const kept = marks.find((m) => tlMarkKeyOf(m) === tl.focusKey);
+      const stop = kept ?? marks[0];
+      if (stop === undefined) return;
+      stop.setAttribute("tabindex", "0");
+      // Until the last slice is drawn, the mark the keyboard was on may be
+      // still to come.
+      if (!hadFocus || (kept === undefined && !final)) return;
+      tl.focusKey = tlMarkKeyOf(stop);
+      const refocus = (again) => {
+        if (stop.isConnected) stop.focus();
+        else if (again) setTimeout(() => refocus(false), 0);
+      };
+      queueMicrotask(() => refocus(true));
+    };
+
+    // The nodes one task draws: a view that holds more is drawn in slices,
+    // one task each, so the page never stops for long; a slice of a view
+    // drawn again since is dropped.
+    const TL_DRAW_SLICE = 2000;
+    let tlDrawGen = 0;
+    const tlDrawMarks = (viewEl, draws, hadFocus) => {
+      const gen = (tlDrawGen += 1);
+      const slice = (from) => {
+        if (gen !== tlDrawGen) return;
+        // Each slice stands in a box of its own on each lane it draws on, so
+        // what a lane already holds is not styled again.
+        const boxes = new Map();
+        let to = from;
+        for (let drawn = 0; to < draws.length && drawn < TL_DRAW_SLICE; to++) {
+          const { laneEl, make, weight } = draws[to];
+          if (!boxes.has(laneEl)) boxes.set(laneEl, div({ class: "app-tl-slice" }));
+          boxes.get(laneEl).append(make());
+          drawn += weight;
+        }
+        for (const [laneEl, box] of boxes) laneEl.append(box);
+        const final = to >= draws.length;
+        tlSetStop(viewEl, hadFocus, final);
+        // Each slice is styled and laid out in its own task, read here,
+        // so a frame is left only its paint.
+        if (viewEl.isConnected) void viewEl.offsetHeight;
+        if (!final) setTimeout(() => slice(to), 0);
+      };
+      slice(0);
+    };
 
     const TimelineChart = (view) => {
       const now = Date.now();
+      const active = typeof document === "undefined" ? null : document.activeElement;
+      const hadFocus = active !== null && active.closest?.('[data-testid="timeline-view"]') != null;
       const { since, until } = view;
       const stretchMs = until - since;
       const x = (t) => ((t - since) / stretchMs) * 100;
@@ -8239,49 +8643,82 @@
       const clip = (t) => Math.min(Math.max(t, since - stretchMs), until + stretchMs);
       const spanIn = (start, end) => start < until && (end ?? now) > since;
       const pointIn = (at) => at >= since && at < until;
-      const sessions = [...tl.sessions.values()].filter((s) => spanIn(s.startedAt, s.endedAt));
-      const runs = [...tl.runs.values()].filter((r) => pointIn(r.at));
-      const states = [...tl.states.values()].filter((r) => pointIn(r.at)).sort((a, b) => a.at - b.at);
-      const events = [...tl.events.values()].filter((r) => pointIn(r.at));
-      const messages = [...tl.messages.values()].filter((r) => pointIn(r.at));
-      const cycles = [...tl.cycles.values()].filter((c) => spanIn(c.startedAt, c.endedAt));
-      const merges = [...tl.merges.values()].filter((m) => pointIn(m.at));
+      const { sessions, runs, states, events, cycles, merges } = tlOnShow(view, now);
+      const scope = tlScope.val;
+      const extent = tlScopeExtent();
       const lanes = new Map(tl.lanes);
-      for (const r of [...sessions, ...runs, ...states, ...events, ...messages]) {
+      for (const r of [...sessions, ...runs, ...states, ...events]) {
         if (typeof r.lane === "string" && !lanes.has(r.lane)) lanes.set(r.lane, tlLaneOf(r.lane));
       }
+      // The unknown agent's lane stands only while runs stand on it: any held,
+      // so it keeps its place as the view moves.
+      if (![...tl.runs.values()].some((r) => r.lane === "unknown")) lanes.delete("unknown");
       const onLane = (list, id) => list.filter((r) => r.lane === id);
+      const heldOnLane = (id) => [...tl.sessions.values()].filter((s) => s.lane === id);
+      const scaleFloor = Math.max(0, ...sessions.map((s) => s.cap?.costUsd).filter((c) => Number.isFinite(c)));
 
       const labels = [];
       const rows = [];
-      for (const lane of L.timelineLaneOrder([...lanes.values()])) {
+      const draws = [];
+      for (const lane of L.timelineLaneOrder([...lanes.values()], tlLaneBegan(extent, now))) {
         const laneSessions = onLane(sessions, lane.id);
         const laid = L.timelineSessionRows(laneSessions, now);
-        const pointsTop = TL_LANE_PAD_PX + laid.count * TL_ROW_PX;
-        const height = Math.max(TL_LANE_MIN_PX, pointsTop + TL_POINTS_PX + TL_LANE_PAD_PX);
-        labels.push(TimelineLaneLabel(lane, L.timelineLaneSpend(laneSessions), height));
-        const idle = L.timelineIdleSpells(laneSessions, now).filter((i) => spanIn(i.start, i.end));
-        rows.push(
-          div(
+        const baseOf = (row) => TL_LINE_TOP_PX + row * TL_LINE_GAP_PX;
+        const height = TL_LINE_TOP_PX + (laid.count - 1) * TL_LINE_GAP_PX + TL_LINE_FOOT_PX;
+        const rowOf = (sessionId) => (sessionId === undefined ? 0 : (laid.rows.get(sessionId) ?? 0));
+        labels.push(TimelineLaneLabel(lane, laneSessions, height));
+        const words = L.timelineIdleSpells(laneSessions, now)
+          .filter((i) => spanIn(i.start, i.end))
+          .map((i) => ({ word: "idle", start: i.start, end: i.end }));
+        if (lane.kind === "orchestrator") {
+          const started = [...tl.sessions.values()].filter((s) => s.dispatchedBy === lane.orchestrator);
+          for (const i of L.timelineOrchestratorIdle(laneSessions, started, now, tl.reach?.wholeSince?.telemetry)) {
+            if (spanIn(i.start, i.end)) words.push({ word: "idle", start: i.start, end: i.end });
+          }
+        }
+        if (lane.kind === "role" && extent !== null) {
+          for (const w of L.timelineLaneWords(heldOnLane(lane.id), extent, now)) if (spanIn(w.start, w.end)) words.push(w);
+        }
+        const laneEl = div(
             { "data-testid": "timeline-lane", "data-lane": lane.id, class: "app-tl-lane", style: `height:${height}px` },
-            idle.map((i) =>
-              div({
-                "data-testid": "timeline-idle",
-                "data-start": i.start,
-                "data-end": i.end,
-                class: "app-tl-idle",
-                title: `idle ${tlAt(i.start, now)} – ${tlAt(i.end, now)}`,
-                style: `left:${x(clip(i.start))}%;width:${x(clip(i.end)) - x(clip(i.start))}%;top:${TL_LANE_PAD_PX}px;height:${laid.count * TL_ROW_PX - 4}px`,
-              }),
-            ),
-            laneSessions.filter((s) => s.cost !== undefined && s.cost !== null).map((s) => TimelineSpend(s, now, x, clip)),
-            laneSessions.map((s) => {
+            Array.from({ length: laid.count }, (_, row) => div({ class: "app-tl-line", style: `top:${baseOf(row)}px` })),
+        );
+        rows.push(laneEl);
+        // The lane's words and marks, each drawn by its own maker: at once,
+        // or in slices when the view holds more than one task can draw.
+        const mark = (make, weight = 1) => draws.push({ laneEl, make, weight });
+        for (const w of words) {
+            mark(() => {
+              const left = Math.max(0, x(w.start));
+              const right = Math.min(100, x(w.end));
+              const said = w.word === "idle" ? "idle" : TL_LANE_WORDS[w.word];
+              return div(
+                {
+                  "data-testid": `timeline-${w.word}`,
+                  "data-start": w.start,
+                  "data-end": w.end,
+                  class: `app-tl-word${w.word === "not-started" ? " app-tl-word-faint" : ""}${
+                    ["done", "abandoned", "end-unknown"].includes(w.word) ? " app-tl-word-after" : ""
+                  }`,
+                  title: `${said} ${tlAt(w.start, now)} – ${tlAt(w.end, now)}`,
+                  style: `left:${left}%;width:${Math.max(0, right - left)}%;top:${baseOf(0) - 26}px`,
+                },
+                span({ class: "app-tl-word-text" }, said),
+              );
+            }, 2);
+        }
+        for (const s of laneSessions) {
+          // A spend is drawn as some seven nodes.
+          if (s.cost !== undefined && s.cost !== null) mark(() => TimelineSpend(s, now, x, clip, baseOf(rowOf(s.id)) - 24, scaleFloor), 7);
+        }
+        for (const s of laneSessions) {
+          mark(() => {
               const end = s.endedAt ?? now;
               const stateWords = TL_STATE_WORDS[s.status] ?? s.status;
               const priced = s.cost !== undefined && s.cost !== null;
               const words = `${s.role} session ${s.agentId}: ${stateWords}, ${tlAt(s.startedAt, now)} – ${
                 s.endedAt === undefined ? "now" : tlAt(s.endedAt, now)
-              }${s.cr === undefined ? "" : `, ${s.cr}`}`;
+              }${s.cr === undefined ? "" : `, ${s.cr}`}${priced ? "" : ", cost unknown"}`;
               return div(
                 {
                   "data-testid": "timeline-session",
@@ -8292,84 +8729,74 @@
                   class: `app-tl-session app-tl-session-${s.status}`,
                   title: words,
                   "aria-label": words,
-                  style: `left:${x(clip(s.startedAt))}%;width:${x(clip(end)) - x(clip(s.startedAt))}%;top:${
-                    TL_LANE_PAD_PX + (laid.rows.get(s.id) ?? 0) * TL_ROW_PX
-                  }px`,
+                  style: `left:${x(clip(s.startedAt))}%;width:${x(clip(end)) - x(clip(s.startedAt))}%;top:${baseOf(rowOf(s.id)) - 24}px`,
                 },
-                span({ class: "app-tl-session-text" }, `${s.agentId} · ${stateWords}`),
                 priced
                   ? ""
-                  : span({ "data-testid": "timeline-spend-unknown", "data-session-id": s.id, class: "app-tl-spend-unknown" }, " · cost unknown"),
+                  : span({ "data-testid": "timeline-spend-unknown", "data-session-id": s.id, class: "app-tl-spend-unknown" }, "cost unknown"),
               );
-            }),
-            div(
-              { class: "app-tl-points", style: `top:${pointsTop}px;height:${TL_POINTS_PX}px` },
-              onLane(runs, lane.id).map((r) =>
-                TimelinePoint(
-                  { "data-testid": "timeline-run", "data-run-id": r.id, "data-at": r.at, "data-kind": r.kind, "data-outcome": r.outcome },
-                  `app-tl-run app-tl-${r.outcome} app-tl-run-${r.kind === "compile" ? "compile" : "test"}`,
-                  TL_OUTCOME_GLYPH[r.outcome] ?? "?",
-                  `${r.kind} run ${r.outcome} at ${tlAt(r.at, now)}, ${r.agentId}`,
-                  x(r.at),
-                ),
-              ),
-              onLane(states, lane.id).map((st) =>
-                TimelinePoint(
-                  { "data-testid": "timeline-state", "data-session-id": st.session, "data-at": st.at, "data-state": st.state },
-                  "app-tl-state",
-                  "◆",
-                  `state ${st.state} at ${tlAt(st.at, now)}`,
-                  x(st.at),
-                ),
-              ),
-              onLane(events, lane.id).map((e) =>
-                TimelinePoint(
-                  { "data-testid": "timeline-event", "data-event-id": e.id, "data-at": e.at },
-                  "app-tl-event",
-                  "⚑",
-                  `event ${e.type} at ${tlAt(e.at, now)}${e.cr === undefined ? "" : `, ${e.cr}`}`,
-                  x(e.at),
-                ),
-              ),
-              onLane(messages, lane.id).map((m) =>
-                TimelinePoint(
-                  { "data-testid": "timeline-message", "data-message-id": m.id, "data-at": m.at },
-                  "app-tl-message",
-                  "✉",
-                  `message “${m.subject}” at ${tlAt(m.at, now)}, from ${m.from?.address ?? UNKNOWN}`,
-                  x(m.at),
-                ),
-              ),
+          });
+        }
+        for (const r of onLane(runs, lane.id)) mark(() => TimelineRunTick(r, now, x(r.at), baseOf(rowOf(r.session)) + 11));
+        for (const st of onLane(states, lane.id)) {
+          mark(() =>
+            TimelinePoint(
+              { "data-testid": "timeline-state", "data-session-id": st.session, "data-at": st.at, "data-state": st.state },
+              "app-tl-state",
+              "",
+              `state ${st.state} at ${tlAt(st.at, now)}`,
+              x(st.at),
+              baseOf(rowOf(st.session)) + 10,
             ),
-          ),
-        );
+          );
+        }
+        for (const e of onLane(events, lane.id)) {
+          mark(() =>
+            TimelinePoint(
+              { "data-testid": "timeline-event", "data-event-id": e.id, "data-at": e.at },
+              "app-tl-event",
+              "⚑",
+              `event ${e.type} at ${tlAt(e.at, now)}${e.cr === undefined ? "" : `, ${e.cr}`}`,
+              x(e.at),
+              baseOf(0) + 8,
+            ),
+          );
+        }
       }
 
       const reach = tl.reach;
       const overlays = [];
+      // The cycles' and merges' names, drawn with the marks.
+      const named = [];
       for (const c of cycles) {
-        const end = c.endedAt ?? now;
-        overlays.push(
+        if (!pointIn(c.startedAt)) continue;
+        named.push(
           div(
             {
               "data-testid": "timeline-cycle",
               "data-cycle-id": c.cycleId,
               "data-start": c.startedAt,
               ...(c.endedAt !== undefined ? { "data-end": c.endedAt } : {}),
-              class: `app-tl-cycle${c.endedAt === undefined ? " app-tl-cycle-open" : ""}`,
+              class: "app-tl-cycle",
               title: `cycle ${c.cycleId} (${c.kind}) of ${c.cr}: ${tlAt(c.startedAt, now)} – ${c.endedAt === undefined ? "now" : tlAt(c.endedAt, now)}`,
-              style: `left:${x(clip(c.startedAt))}%;width:${x(clip(end)) - x(clip(c.startedAt))}%`,
+              style: `left:${x(c.startedAt)}%`,
             },
-            // A cycle too narrow to hold its tag says itself by its title alone.
-            x(clip(end)) - x(clip(c.startedAt)) >= 8 ? span({ class: "app-tl-cycle-tag" }, `${c.kind} ${c.cycleId} · ${c.cr}`) : "",
+            span({ class: "app-tl-cycle-tag" }, `${c.cycleId} ${c.kind}`),
           ),
         );
       }
       for (const m of merges) {
-        overlays.push(
+        named.push(
           div(
-            { "data-testid": "timeline-merge", "data-cr": m.cr, "data-at": m.at, class: "app-tl-merge", style: `left:${x(m.at)}%` },
-            span({ class: "app-tl-edge-tag" }, `⇥ ${m.cr} merged ${tlAt(m.at, now)}`),
+            {
+              "data-testid": "timeline-merge",
+              "data-cr": m.cr,
+              "data-at": m.at,
+              class: "app-tl-merge",
+              title: `${m.cr} merged ${tlAt(m.at, now)}`,
+              style: `left:${x(m.at)}%`,
+            },
+            span({ class: "app-tl-merge-tag" }, `✓ ${m.cr} merged`),
           ),
         );
       }
@@ -8411,7 +8838,26 @@
         );
       }
 
-      const ticks = L.timelineAxisTicks(since, until, boardZone());
+      // Within the CR picked, a tick says the time since it began over its
+      // clock; past its edges, and for a wave or a release, the clock and the
+      // day.
+      // While one CR is fitted, the minutes run all the way across.
+      const crExtent = scope !== null && scope.kind === "cr" ? extent : null;
+      const crFitted = crExtent !== null && tlIsFitted(view, crExtent);
+      const ticks = L.timelineAxisTicks(since, until, boardZone(), crExtent?.first);
+      const Tick = (t) => {
+        const within = crExtent !== null && t.at >= crExtent.first && (crFitted || t.at <= crExtent.last);
+        const pos = x(t.at);
+        const align = pos < 4 ? " app-tl-tick-start" : pos > 96 ? " app-tl-tick-end" : "";
+        let top = "";
+        if (within) top = span({ "data-testid": "timeline-axis-elapsed", class: "app-tl-tick-elapsed" }, L.timelineElapsed(t.at - crExtent.first));
+        else if (t.clock !== null && (crExtent !== null || t.dayNamed)) top = span({ class: "app-tl-tick-day" }, t.day);
+        return span(
+          { "data-testid": "timeline-axis-tick", "data-at": t.at, class: `app-tl-tick${align}`, style: `left:${pos}%` },
+          top,
+          span({ class: "app-tl-tick-clock" }, t.clock ?? t.day),
+        );
+      };
       const onWheel = (e) => {
         const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
         if (!sideways && !e.shiftKey) return;
@@ -8424,23 +8870,27 @@
         tlView.val = { since: v.since + shift, until: v.until + shift };
         timelineReadView();
       };
+      const overlaysEl = div({ class: "app-tl-overlays", style: `bottom:${TL_AXIS_PX}px` }, overlays);
+      const viewEl = div(
+        {
+          "data-testid": "timeline-view",
+          "data-since": since,
+          "data-until": until,
+          class: "app-tl-view",
+          onwheel: onWheel,
+          onkeydown: tlOnKeydown,
+          "aria-label": "The timeline: the arrows walk its marks, Page Up and Page Down scroll, + and − zoom",
+        },
+        div({ class: "app-tl-lanes", style: `margin-top:${TL_TOP_PX}px` }, rows),
+        div({ class: "app-tl-axis", style: `height:${TL_AXIS_PX}px` }, ticks.map(Tick)),
+        overlaysEl,
+      );
+      for (const n of named) draws.push({ laneEl: overlaysEl, make: () => n, weight: 2 });
+      tlDrawMarks(viewEl, draws, hadFocus);
       return div(
         { class: "app-tl-chart" },
-        div({ class: "app-tl-labels" }, div({ class: "app-tl-axis-gap", style: `height:${TL_AXIS_PX}px` }), labels),
-        div(
-          { "data-testid": "timeline-view", "data-since": since, "data-until": until, class: "app-tl-view", onwheel: onWheel },
-          div(
-            { class: "app-tl-axis", style: `height:${TL_AXIS_PX}px` },
-            ticks.map((t) =>
-              span(
-                { "data-testid": "timeline-axis-tick", "data-at": t.at, class: `app-tl-tick${t.dayNamed ? " app-tl-tick-day" : ""}`, style: `left:${x(t.at)}%` },
-                t.label,
-              ),
-            ),
-          ),
-          div({ class: "app-tl-lanes" }, rows),
-          div({ class: "app-tl-overlays" }, overlays),
-        ),
+        div({ class: "app-tl-labels" }, div({ class: "app-tl-top-gap", style: `height:${TL_TOP_PX}px` }), labels),
+        viewEl,
       );
     };
 
@@ -8461,6 +8911,86 @@
       const view = tlView.val;
       if (view === null) return div({ class: "app-empty" }, "reading the timeline…");
       return TimelineChart(view);
+    };
+
+    // The scope's state: done once its CRs have merged, running until then.
+    const tlScopeDone = (scope) => {
+      const queue = Array.from(state.queue);
+      const merged = (cr) => [...tl.merges.values()].some((m) => m.cr === cr) || ["COMPLETED", "COMPLETED_UNTRACKED"].includes(queue.find((r) => r.cr === cr)?.status);
+      if (scope.kind === "cr") return merged(scope.cr);
+      const rows = queue.filter((r) => r.release === scope.release && (scope.kind === "release" || r.wave === scope.wave) && !L.isDeadCr(r));
+      return rows.length > 0 && rows.every((r) => merged(r.cr));
+    };
+
+    // One line above the lanes: the scope's state, how long it has run, the
+    // actors on show, their spend against their caps, each kind apart, and
+    // how many of their costs are unknown.
+    const TimelineSummary = () => {
+      void tlRev.val;
+      const view = tlView.val;
+      const scope = tlScope.val;
+      const extent = tlScopeExtent();
+      if (view === null || scope === null || extent === null) return span();
+      const { sessions } = tlOnShow(view, Date.now());
+      const spend = L.timelineLaneSpend(sessions);
+      const actors = new Set(sessions.map((s) => s.agentId)).size;
+      const done = tlScopeDone(scope);
+      const parts = [
+        span({ "data-testid": "timeline-summary-state" }, done ? "done" : "running"),
+        " · ",
+        span({ "data-testid": "timeline-summary-length", "data-ms": extent.last - extent.first }, L.timelineLengthWords(extent.last - extent.first)),
+        " · ",
+        span({ "data-testid": "timeline-summary-actors", "data-count": actors }, `${actors} ${actors === 1 ? "actor" : "actors"}`),
+      ];
+      if (spend.costs.length > 0) {
+        parts.push(" · ");
+        spend.costs.forEach((c, i) =>
+          parts.push(
+            i > 0 ? " · " : "",
+            span(
+              { "data-testid": "timeline-summary-cost", "data-cost-source": c.source, "data-notional": costBilling(c), title: costTitle(c) },
+              fmtUsd(c.usd),
+              costWords(c),
+            ),
+          ),
+        );
+        if (spend.capUsd !== undefined) parts.push(" of ", span({ "data-testid": "timeline-summary-cap" }, fmtUsd(spend.capUsd)));
+      }
+      if (spend.unpriced > 0) {
+        parts.push(
+          " · ",
+          span(
+            { "data-testid": "timeline-summary-unpriced", "data-count": spend.unpriced },
+            `${spend.unpriced} ${spend.unpriced === 1 ? "cost" : "costs"} unknown`,
+          ),
+        );
+      }
+      return span({ "data-testid": "timeline-summary", class: "app-tl-summary" }, parts);
+    };
+
+    // The key: one item per kind of mark on show, each only while one is drawn.
+    const TL_KEY = [
+      { mark: "run-passed", words: "run passed", shows: (o) => o.runs.some((r) => r.outcome === "passed") },
+      { mark: "run-failed", words: "run failed", shows: (o) => o.runs.some((r) => r.outcome === "failed") },
+      { mark: "run-cancelled", words: "run cancelled", shows: (o) => o.runs.some((r) => r.outcome === "aborted") },
+      { mark: "state", words: "blocked, or working again", shows: (o) => o.states.length > 0 },
+    ];
+    const TimelineKey = () => {
+      void tlRev.val;
+      const view = tlView.val;
+      const onShow = view === null ? null : tlOnShow(view, Date.now());
+      return div(
+        { "data-testid": "timeline-key", class: "app-tl-key", "aria-label": "What the marks are" },
+        onShow === null
+          ? ""
+          : TL_KEY.filter((k) => k.shows(onShow)).map((k) =>
+              span(
+                { "data-testid": "timeline-key-item", "data-mark": k.mark, class: "app-tl-key-item" },
+                span({ class: `app-tl-key-glyph app-tl-key-${k.mark}`, "aria-hidden": "true" }),
+                k.words,
+              ),
+            ),
+      );
     };
 
     const timelineZoom = (which) => {
@@ -8484,20 +9014,68 @@
         glyph,
       );
     };
+    // fit: lit while the view is fitted to the scope picked; a click fits it again.
+    const TimelineFitButton = () => {
+      const lit = () => {
+        void tlRev.val;
+        return tlIsFitted(tlView.val, tlScopeExtent());
+      };
+      return button(
+        {
+          "data-testid": "timeline-fit",
+          class: () => (lit() ? "app-chip on" : "app-chip"),
+          "aria-pressed": () => String(lit()),
+          title: "Fit the view to what is picked",
+          onclick: () => {
+            if (tlScope.val !== null) void timelineFit(tlScope.val);
+          },
+        },
+        "fit",
+      );
+    };
+
+    // now: offered only while the view does not reach now; it brings now
+    // back into the view, at the zoom it has, and the view follows it again.
+    const timelineToNow = () => {
+      const view = tlView.val;
+      if (view === null) return;
+      const width = view.until - view.since;
+      const until = Date.now() + Math.floor(width / 10);
+      tlView.val = { since: until - width, until };
+      timelineReadView();
+    };
+    const TimelineNowButton = () => {
+      void tickNow.val;
+      const view = tlView.val;
+      if (view === null || tlReachesNow(view, Date.now())) return span();
+      return button(
+        { "data-testid": "timeline-now", class: "app-chip", title: "Bring now into the view, and follow it", onclick: timelineToNow },
+        "now",
+      );
+    };
 
     const TimelinePane = () =>
       div(
         { "data-testid": "timeline-pane", class: "app-tl" },
         div(
-          { class: "app-tl-head" },
-          ScopeChips({ prefix: "timeline", picker: tlPicker, shown: () => tlScope.val, choose: (c) => void timelineFit(scopeOfChoice(c)) }),
+          { class: "app-tl-bar" },
+          ScopeChips({
+            prefix: "timeline",
+            picker: tlPicker,
+            shown: () => tlScope.val,
+            choose: (c) => void timelineFit(scopeOfChoice(c)),
+            look: "timeline",
+          }),
           div(
-            { class: "app-tl-zoom" },
+            { class: "app-tl-bar-end" },
+            () => TimelineSummary(),
             TimelineZoomButton("out", "−", "Zoom out: show more time"),
             TimelineZoomButton("in", "+", "Zoom in: show less time"),
+            TimelineFitButton(),
+            () => TimelineNowButton(),
           ),
-          TimelineLegend(),
         ),
+        div({ class: "app-tl-bar app-tl-bar-key" }, () => TimelineKey()),
         () => TimelineBody(),
       );
 

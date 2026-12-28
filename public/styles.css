@@ -87,6 +87,27 @@ body {
   background: var(--bg-1);
   flex-wrap: wrap;
 }
+/* The project's tabs in two labelled groups (storyboard F44, A). */
+.app-tab-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+}
+.app-tab-group {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 6px;
+}
+.app-tab-group-label {
+  align-self: center;
+  padding: 0 4px 0 2px;
+  color: var(--ink-faint);
+  font: 9.5px var(--mono);
+}
 .app-logo {
   font: 700 14px var(--mono);
   color: var(--ink);
@@ -3400,68 +3421,67 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-session-value { color: var(--ink); }
 .app-session-actions { display: flex; flex-direction: column; gap: 1px; }
 
-/* The Timeline tab (storyboard F32): the lane labels pinned in a column of
-   their own at the left, and the view beside them, whose box spans exactly
-   the stretch of time it shows. Marks are placed by percentage of that box.
-   Every state and outcome is said in words or by glyph as well as colour. */
+/* The Timeline tab (storyboard F45): two bars above the chart (the scope's
+   chips, its summary and the zoom; then the key), the lane labels pinned in a
+   column of their own at the left, and the view beside them, whose box spans
+   exactly the stretch of time it shows. Marks are placed by percentage of
+   that box. Every state and outcome is said in words as well as colour. */
 .app-tl {
   display: flex;
   flex-direction: column;
-  gap: 8px;
   min-width: 0;
 }
-.app-tl-head {
+.app-tl-bar {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 8px 16px;
+  align-items: center;
+  gap: 6px 8px;
   min-width: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font: 10.5px var(--mono);
 }
-.app-tl-head > .app-indices-scope { flex: 1 1 320px; }
-.app-tl-zoom { display: flex; gap: 4px; }
-.app-tl-zoom .app-chip { min-width: 28px; justify-content: center; }
-.app-tl-zoom .app-chip[disabled] { opacity: 0.4; cursor: default; }
-.app-tl-legend {
-  flex: 1 1 100%;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-  font: 11px var(--mono);
-  color: var(--ink-faint);
-}
-.app-tl-key { white-space: nowrap; }
-.app-tl-key-glyph { display: inline-block; min-width: 1.2em; text-align: center; color: var(--ink-dim); }
-.app-tl-key-session { background: rgba(255, 179, 71, 0.18); border: 1px solid var(--ember-dim); border-radius: 3px; min-width: 1.6em; }
-.app-tl-key-idle { background: repeating-linear-gradient(135deg, transparent 0 3px, var(--line) 3px 4px); min-width: 1.6em; }
-.app-tl-key-spend { background: linear-gradient(to top, rgba(255, 122, 26, 0.35), transparent); min-width: 1.6em; }
-.app-tl-key-cycle { color: var(--ink-faint); }
-.app-tl-key-merge { color: var(--pass); }
+.app-tl-bar-key { justify-content: flex-end; padding: 6px 12px; }
+.app-tl-bar > .app-indices-scope { flex: 0 1 auto; min-width: 0; }
+.app-tl-bar > .app-indices-scope > span:empty { display: none; }
+.app-tl-bar-end { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.app-tl-bar-end .app-chip { min-width: 28px; justify-content: center; }
+.app-tl-bar-end .app-chip[disabled] { opacity: 0.4; cursor: default; }
+.app-tl-summary { color: var(--ink-faint); font: 11px var(--mono); }
+.app-tl-summary .app-session-faint { color: inherit; }
+.app-tl-key { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--ink-faint); font: 11px var(--mono); }
+.app-tl-key-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.app-tl-key-glyph { display: inline-block; }
+.app-tl-key-run-passed,
+.app-tl-key-run-failed,
+.app-tl-key-run-cancelled { width: 3px; height: 12px; border-radius: 1px; }
+.app-tl-key-run-passed { background: var(--pass); }
+.app-tl-key-run-failed { background: var(--fail); }
+.app-tl-key-run-cancelled { background: var(--ink-dim); }
+.app-tl-key-state { width: 8px; height: 8px; background: var(--heat); transform: rotate(45deg); margin: 0 2px; }
 
 .app-tl-chart {
   display: flex;
   min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--bg);
+  padding: 4px 0 6px;
 }
 .app-tl-labels {
-  flex: 0 0 200px;
-  width: 200px;
-  border-right: 1px solid var(--line);
+  flex: 0 0 216px;
+  width: 216px;
   min-width: 0;
 }
 .app-tl-label {
   box-sizing: border-box;
-  padding: 6px 8px;
-  border-top: 1px solid var(--line);
+  padding: 11px 8px 0 14px;
   overflow: hidden;
-  font: 11px var(--mono);
+  font: 11.5px/15px var(--mono);
   color: var(--ink-dim);
   overflow-wrap: anywhere;
 }
-.app-tl-label-name { font: 600 12px var(--mono); color: var(--ink); margin-bottom: 2px; }
-.app-tl-label-spend { line-height: 1.4; }
-.app-tl-over { color: var(--fail); font-weight: 600; }
+.app-tl-label-name { font: 13px/16px var(--mono); color: var(--ink); margin-bottom: 4px; }
+.app-tl-label-spend .app-session-faint { color: inherit; }
+.app-tl-label-over .app-tl-label-spend { color: var(--fail); }
+.app-tl-over { color: var(--fail); }
 
 .app-tl-view {
   position: relative;
@@ -3470,95 +3490,130 @@ button.app-run-coverage:hover { color: var(--ink); }
   overflow: hidden;
   overscroll-behavior-x: contain;
 }
-.app-tl-axis { position: relative; font: 10px var(--mono); color: var(--ink-faint); }
-.app-tl-tick {
+.app-tl-lane { position: relative; box-sizing: border-box; }
+/* A slice of a lane's marks, drawn in one task: no box of its own. */
+.app-tl-slice { display: contents; }
+.app-tl-line { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--line); }
+.app-tl-word {
   position: absolute;
-  top: 4px;
-  padding-left: 3px;
-  border-left: 1px solid var(--line);
-  white-space: nowrap;
-}
-.app-tl-tick-day { color: var(--ink-dim); }
-.app-tl-lane {
-  position: relative;
   box-sizing: border-box;
-  border-top: 1px solid var(--line);
+  height: 32px;
+  border: 1px solid rgba(150, 160, 230, 0.55);
+  border-radius: 6px;
+  background: rgba(120, 130, 200, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 12px var(--mono);
+  color: var(--ink-dim);
+  white-space: nowrap;
+  z-index: 1;
 }
+.app-tl-word-faint { opacity: 0.55; }
+/* After a lane's last session: a word wider than its stretch runs on past the
+   scope's end, never back over the session's spend. */
+.app-tl-word-after { justify-content: safe center; }
+.app-tl-spend { position: absolute; height: 30px; z-index: 0; pointer-events: none; }
+.app-tl-spend svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.app-tl-spend-area { stroke: var(--pass); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.app-tl-spend-stop-top { stop-color: rgba(74, 222, 128, 0.35); }
+.app-tl-spend-stop-foot { stop-color: rgba(74, 222, 128, 0.05); }
+.app-tl-spend-stop { stop-color: rgba(74, 222, 128, 0.22); }
+.app-tl-spend-over-stop { stop-color: rgba(248, 113, 113, 0.3); }
+.app-tl-spend-edge { stop-color: var(--pass); }
+.app-tl-spend-over-edge { stop-color: var(--fail); }
+.app-tl-spend-cap { stroke: var(--ink-dim); stroke-dasharray: 3 3; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .app-tl-session {
   position: absolute;
   box-sizing: border-box;
-  height: 20px;
+  height: 30px;
   min-width: 2px;
-  padding: 0 4px;
-  border: 1px solid var(--ember-dim);
-  border-radius: 3px;
-  background: rgba(255, 179, 71, 0.14);
-  font: 10px/18px var(--mono);
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
   z-index: 2;
 }
-.app-tl-session-running { border-color: var(--ember); border-right-style: dashed; }
-.app-tl-session-abandoned { border-style: dotted; color: var(--ink-dim); background: transparent; }
-.app-tl-session-unknown { border-right-style: dashed; color: var(--ink-dim); }
-.app-tl-spend-unknown { color: var(--ink-faint); }
-.app-tl-idle {
+.app-tl-spend-unknown {
   position: absolute;
-  background: repeating-linear-gradient(135deg, transparent 0 5px, rgba(42, 47, 56, 0.7) 5px 6px);
-  z-index: 1;
-}
-.app-tl-spend { position: absolute; top: 0; bottom: 0; z-index: 0; pointer-events: none; }
-.app-tl-spend svg { display: block; width: 100%; height: 100%; }
-.app-tl-spend-area { fill: rgba(255, 122, 26, 0.16); stroke: rgba(255, 122, 26, 0.5); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.app-tl-spend-stop { stop-color: rgba(255, 122, 26, 0.16); }
-.app-tl-spend-over-stop { stop-color: rgba(248, 113, 113, 0.55); }
-.app-tl-spend-cap { stroke: var(--ink-faint); stroke-dasharray: 4 3; stroke-width: 1; vector-effect: non-scaling-stroke; }
-.app-tl-points { position: absolute; left: 0; right: 0; z-index: 3; }
-.app-tl-point {
-  position: absolute;
-  top: 2px;
-  transform: translateX(-50%);
-  min-width: 14px;
-  height: 16px;
-  font: 11px/16px var(--mono);
-  text-align: center;
+  left: 0;
+  right: 0;
+  top: 6px;
+  height: 23px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 1px dashed var(--ink-faint);
+  border-radius: 4px;
+  background: rgba(154, 149, 139, 0.08);
+  font: 11.5px/21px var(--mono);
   color: var(--ink-dim);
-  cursor: default;
+  white-space: nowrap;
 }
-.app-tl-run { border: 1px solid currentColor; border-radius: 8px; background: var(--bg); }
-.app-tl-run-compile { border-radius: 2px; }
+.app-tl-run {
+  position: absolute;
+  width: 3px;
+  height: 8px;
+  margin-left: -1.5px;
+  border-radius: 1px;
+  background: currentColor;
+  z-index: 3;
+}
 .app-tl-passed { color: var(--pass); }
 .app-tl-failed { color: var(--fail); }
-.app-tl-aborted { color: var(--pend); }
-.app-tl-state { color: var(--heat); }
-.app-tl-event { color: var(--ember); }
-.app-tl-message { color: var(--ink); }
-
-.app-tl-overlays { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
-.app-tl-cycle {
+.app-tl-aborted { color: var(--ink-dim); }
+.app-tl-point {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  box-sizing: border-box;
-  border-left: 1px dashed var(--ink-faint);
-  border-right: 1px dashed var(--ink-faint);
+  transform: translateX(-50%);
+  font: 11px/12px var(--mono);
+  color: var(--ink-dim);
+  z-index: 3;
+  cursor: default;
 }
-.app-tl-cycle-open { border-right: none; }
-/* A cycle's tag sits in the axis's second row; an edge's at the foot. */
+.app-tl-state { width: 9px; height: 9px; background: var(--heat); transform: translateX(-50%) rotate(45deg); }
+.app-tl-event { color: var(--ember); }
+
+.app-tl-axis { position: relative; font: 12px var(--mono); }
+.app-tl-tick {
+  position: absolute;
+  top: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  line-height: 16px;
+}
+.app-tl-tick-start { transform: none; align-items: flex-start; }
+.app-tl-tick-end { transform: translateX(-100%); align-items: flex-end; }
+.app-tl-tick-elapsed,
+.app-tl-tick-day { color: var(--ink-faint); }
+.app-tl-tick-clock { color: var(--ink-dim); }
+
+.app-tl-overlays { position: absolute; left: 0; right: 0; top: 0; pointer-events: none; z-index: 4; }
+.app-tl-cycle,
+.app-tl-merge {
+  position: absolute;
+  top: 22px;
+  bottom: 0;
+  width: 0;
+  border-left: 1px dotted var(--ink-faint);
+}
+.app-tl-merge { border-left: 1.5px dotted var(--pass); }
 .app-tl-cycle-tag,
+.app-tl-merge-tag {
+  position: absolute;
+  top: -20px;
+  font: 10.5px/16px var(--mono);
+  white-space: nowrap;
+}
+.app-tl-cycle-tag { left: 4px; color: var(--ink-faint); }
+.app-tl-merge-tag { right: -4px; color: var(--pass); }
 .app-tl-edge-tag {
   position: absolute;
   left: 3px;
+  bottom: 2px;
   padding: 0 3px;
   font: 10px var(--mono);
   color: var(--ink-faint);
   white-space: nowrap;
+  background: var(--bg);
 }
-.app-tl-cycle-tag { top: 21px; }
-.app-tl-edge-tag { bottom: 2px; background: var(--bg); }
-.app-tl-merge { position: absolute; top: 0; bottom: 0; border-left: 2px solid var(--pass); }
-.app-tl-merge .app-tl-edge-tag { color: var(--pass); bottom: 16px; }
 .app-tl-edge { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--ink-dim); }
 .app-tl-reach { border-left-style: dotted; }
 .app-tl-reach .app-tl-edge-tag { bottom: 30px; }

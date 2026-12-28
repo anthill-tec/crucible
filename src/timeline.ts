@@ -56,6 +56,15 @@ export interface TimelineMerge {
   closedAt: number;
 }
 
+/** A pre-merge gate's outcome, posted by an orchestrator on a CR. */
+export interface TimelineGate {
+  id: string;
+  agentId: string;
+  at: number;
+  outcome: "pass" | "fail";
+  cr?: string;
+}
+
 /**
  * The records of a stretch, as the layer gives them:
  *
@@ -66,7 +75,8 @@ export interface TimelineMerge {
  *   `compile` carries its `errorCount` alone);
  * - `cycles`: every cycle any part of which falls in the stretch, and every
  *   cycle a run of the stretch is bound to;
- * - `merges`, `events`, `messages`: those of the stretch.
+ * - `merges`, `events`, `gates`, `messages`: those of the stretch; a layer
+ *   that holds no gates may give none.
  */
 export interface TimelineRecords {
   sessions: AgentSession[];
@@ -75,6 +85,7 @@ export interface TimelineRecords {
   cycles: TimelineCycle[];
   merges: TimelineMerge[];
   events: OrchestratorEvent[];
+  gates?: TimelineGate[];
   messages: SandeshMessage[];
 }
 
@@ -132,6 +143,8 @@ export interface TimelineSessionMark {
   cr?: string;
   cycleId?: number;
   dispatchedBy?: string;
+  /** The model the session was started on; absent when nobody said. */
+  model?: string;
   cap?: { costUsd?: number; tokens?: number };
   cost?: Cost;
   spend: Array<{ at: number; cost: Cost }>;
@@ -168,6 +181,7 @@ export interface TimelineRead {
   }>;
   merges: Array<{ cr: string; planId: number; commit: string; at: number }>;
   events: Array<{ id: number; type: string; reporter: string; lane: string; at: number; cr?: string; cycleId?: number }>;
+  gates: Array<{ id: string; at: number; outcome: "passed" | "failed"; cr?: string; lane: string }>;
   messages: Array<{
     store: string;
     id: number;
@@ -307,6 +321,7 @@ export function timelineRead(input: {
       ...(cr !== undefined ? { cr } : {}),
       ...(session.attribution.scope === "cycle" ? { cycleId: session.attribution.cycleId } : {}),
       ...(session.dispatchedBy !== undefined ? { dispatchedBy: session.dispatchedBy } : {}),
+      ...(session.model !== undefined ? { model: session.model } : {}),
       ...(session.cap !== undefined ? { cap: session.cap } : {}),
       ...(cost !== undefined ? { cost } : {}),
       spend,
@@ -374,6 +389,17 @@ export function timelineRead(input: {
       ...(event.cycleId !== undefined ? { cycleId: event.cycleId } : {}),
     }));
 
+  const gates = (records.gates ?? [])
+    .filter((gate) => gate.at >= since && gate.at < until)
+    .sort((a, b) => a.at - b.at)
+    .map((gate) => ({
+      id: gate.id,
+      at: gate.at,
+      outcome: gate.outcome === "pass" ? ("passed" as const) : ("failed" as const),
+      ...(gate.cr !== undefined ? { cr: gate.cr } : {}),
+      lane: orchestratorLane(gate.agentId),
+    }));
+
   const orchestrator = project.metadata?.WORKFLOW_ORCHESTRATOR;
   const messageLane = orchestrator !== undefined ? orchestratorLane(orchestrator) : UNKNOWN_LANE;
   const messages = records.messages
@@ -396,6 +422,7 @@ export function timelineRead(input: {
     ...runs.map((mark) => mark.lane),
     ...states.map((mark) => mark.lane),
     ...events.map((mark) => mark.lane),
+    ...gates.map((mark) => mark.lane),
     ...messages.map((mark) => mark.lane),
   ]);
   const lanes = [...laneIds]
@@ -414,7 +441,7 @@ export function timelineRead(input: {
     })
     .sort((a, b) => LANE_ORDER[a.kind] - LANE_ORDER[b.kind] || a.id.localeCompare(b.id));
 
-  return { since, until, reach, lanes, sessions: sessionMarks, runs, states, cycles, merges, events, messages };
+  return { since, until, reach, lanes, sessions: sessionMarks, runs, states, cycles, merges, events, gates, messages };
 }
 
 // ── Scopes ──────────────────────────────────────────────────────────────────
