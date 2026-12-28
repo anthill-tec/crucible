@@ -335,6 +335,21 @@ export function createSessionCrIndex(db: Database): void {
 /** The index `createSessionCrIndex` makes. */
 export const SESSION_CR_INDEX = "idx_agent_sessions_project_cr";
 
+/**
+ * The sessions that ended after an instant, and those still open (a NULL
+ * `ended_at`), found by a seek: a stretch of time reads the sessions that
+ * reach into it from before it by this, whatever the project held earlier.
+ */
+export function createSessionEndedIndex(db: Database): void {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_agent_sessions_project_ended
+      ON agent_sessions (project_key, ended_at);
+  `);
+}
+
+/** The index `createSessionEndedIndex` makes. */
+export const SESSION_ENDED_INDEX = "idx_agent_sessions_project_ended";
+
 /** The indexes `createSessionSelectionIndexes` makes. */
 export const SESSION_SELECTION_INDEXES = ["idx_agent_sessions_agent_started", "idx_agent_sessions_attribution"] as const;
 
@@ -395,6 +410,7 @@ export function createAgentSessionsTable(db: Database): void {
   createSpendMovedIndex(db);
   createSessionSelectionIndexes(db);
   createSessionCrIndex(db);
+  createSessionEndedIndex(db);
 }
 
 // ── Parsing ─────────────────────────────────────────────────────────────
@@ -620,7 +636,8 @@ export function parseSessionState(body: Record<string, unknown>): Parsed<Session
 
 // ── SQL ─────────────────────────────────────────────────────────────────
 
-interface SessionRow {
+/** One session's row as stored. */
+export interface SessionRow {
   id: string;
   project_key: string;
   agent_id: string;
@@ -655,7 +672,8 @@ interface SessionRow {
   provider_plan: string | null;
 }
 
-interface TelemetryRow {
+/** One state or spend report's row as stored. */
+export interface TelemetryRow {
   id: number;
   kind: string;
   state: string | null;
@@ -705,7 +723,44 @@ function latestStateOf(row: SessionRow): LatestState | null {
   };
 }
 
-function sessionOf(row: SessionRow, reading: StatusReading): AgentSession {
+/** Every column of a `SessionRow`, as a select list names them. */
+export const SESSION_ROW_COLUMNS = [
+  "id",
+  "project_key",
+  "agent_id",
+  "role",
+  "actor",
+  "harness",
+  "provider",
+  "model",
+  "effort",
+  "billing",
+  "cap_cost_usd",
+  "cap_tokens",
+  "started_at",
+  "cycle_id",
+  "cr",
+  "ended_at",
+  "end_state",
+  "verdict",
+  "acs_met",
+  "tokens_input",
+  "tokens_output",
+  "tokens_cache_read",
+  "tokens_cache_creation",
+  "tokens_thinking",
+  "context_tokens",
+  "cost_usd",
+  "latest_state",
+  "latest_message",
+  "latest_state_at",
+  "last_seen",
+  "dispatched_by",
+  "provider_plan",
+] as const satisfies ReadonlyArray<keyof SessionRow>;
+
+/** A stored session as the reads answer it, its status read against `reading`. */
+export function sessionOf(row: SessionRow, reading: StatusReading): AgentSession {
   const tokens: SessionTokens = {};
   for (const { name, column } of TOKEN_CATEGORIES) {
     const value = row[column];
@@ -743,7 +798,8 @@ function sessionOf(row: SessionRow, reading: StatusReading): AgentSession {
   };
 }
 
-function telemetryEntryOf(row: TelemetryRow): TelemetryEntry {
+/** A stored report as the reads answer it. */
+export function telemetryEntryOf(row: TelemetryRow): TelemetryEntry {
   if (row.kind === "spend") {
     return { kind: "spend", spend: JSON.parse(row.spend_json ?? "{}") as SessionSpend, at: row.at };
   }

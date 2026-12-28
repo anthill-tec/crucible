@@ -76,7 +76,8 @@ export interface OrchestratorEventsPage {
   next?: string;
 }
 
-interface EventRow {
+/** One orchestrator event's row as stored. */
+export interface EventRow {
   id: number;
   type: string;
   reporter: string;
@@ -164,7 +165,8 @@ export function insertOrchestratorEvent(
     .id;
 }
 
-function eventOf(row: EventRow): OrchestratorEvent {
+/** A stored orchestrator event as the reads answer it. */
+export function eventOf(row: EventRow): OrchestratorEvent {
   return {
     id: row.id,
     type: row.type,
@@ -560,7 +562,7 @@ export function insertSandeshMessage(db: Database, message: SandeshMessageReport
 }
 
 /** A board project a Sandesh project maps to, by its metadata. */
-interface MappedProject {
+export interface MappedProject {
   key: string;
   address: string | null;
   orchestrator: string | null;
@@ -597,7 +599,7 @@ export function sandeshMapping(db: Database, names: string[]): Map<string, Mappe
  * name, it is the reader's own when the reader is one of them, else the one
  * added first; its orchestrator shows at that project's own address.
  */
-function partyRead(
+export function partyRead(
   party: SandeshParty & { role?: string },
   mapping: Map<string, MappedProject[]>,
   readerKey: string,

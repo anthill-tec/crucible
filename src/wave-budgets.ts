@@ -175,6 +175,29 @@ function waveSpendOf(tally: Tally, budget: number | undefined): Spend {
   };
 }
 
+/** What a session's cost and cap are read from, whatever it is counted towards. */
+type CappedSession = Omit<SessionCostFacts, "cr">;
+
+/** Counts one session into `tally`: its cost by the one rule, and its dollar cap. */
+function addSession(tally: Tally, session: CappedSession, prices: PriceTable): void {
+  tally.sessions += 1;
+  const cost = sessionCost(session, prices);
+  if (cost === undefined) tally.unpriced += 1;
+  else addCost(tally.costs, cost);
+  if (session.capUsd === undefined) tally.uncapped += 1;
+  else {
+    tally.capUsd = (tally.capUsd ?? 0) + session.capUsd;
+    if (cost !== undefined) addCost(tally.capped, cost);
+  }
+}
+
+/** The spend of any set of sessions, read as a CR's is: their capped sessions' cost against their caps. */
+export function sessionsSpend(sessions: readonly CappedSession[], prices: PriceTable): Spend {
+  const tally = emptyTally();
+  for (const session of sessions) addSession(tally, session, prices);
+  return crSpendOf(tally);
+}
+
 function waveKey(release: string, wave: string): string {
   return JSON.stringify([release, wave]);
 }
@@ -193,15 +216,7 @@ export function queueSpend<E extends QueueEntry>(
   const byCr = new Map<string, Tally>();
   for (const session of sessions) {
     const tally = byCr.get(session.cr) ?? emptyTally();
-    tally.sessions += 1;
-    const cost = sessionCost(session, prices);
-    if (cost === undefined) tally.unpriced += 1;
-    else addCost(tally.costs, cost);
-    if (session.capUsd === undefined) tally.uncapped += 1;
-    else {
-      tally.capUsd = (tally.capUsd ?? 0) + session.capUsd;
-      if (cost !== undefined) addCost(tally.capped, cost);
-    }
+    addSession(tally, session, prices);
     byCr.set(session.cr, tally);
   }
 
