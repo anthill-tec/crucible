@@ -26,7 +26,7 @@ A project that watches others has to ask the board route by route, in each proje
 
 - **AC1:** every answer names its board's address, version, schema and the time it was read, and a board that can't be reached says so and nothing else;
 - **AC2:** no call registers, writes a heartbeat, or changes an agent's liveness, a project or a workflow: the store is the same before and after;
-- **AC3:** a project with nothing running and release CRs pending reads as idle with work pending, never as inactive or as done;
+- **AC3:** a project with nothing running and release CRs pending reads as idle, or as inactive once its time has passed, and says how much is pending; it never reads as done;
 - **AC4:** unknown, zero, empty, not supported and unreachable are five different answers;
 - **AC5:** a target that has passed on an open release reads *overdue*, with how long;
 - **AC6:** the help of `status`, `plans` and `queue` leads to it;
