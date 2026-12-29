@@ -1,7 +1,7 @@
 # DN — the event layer: one entry, one record, every view
 
-**Status:** PROPOSED 2026-12-28. The user approved these parts the same day: the three swarm topologies, the dispatcher within each harness, and waits recorded with what they wait for. The rest, the event form of §4 to §7 and
-the work of §11, waits for approval before any CR is filed from it.
+**Status:** APPROVED for planning, 2026-12-29: whole, in 1.2.0, with today's limits on what is kept (the user, by Genesis's register Q10 and Q11, #3523); the technical rulings are Genesis's (#3511). Filed as CR-CRU-351 to 356. Each step still has its gap analysis
+and its approval before it is built. Proposed 2026-12-28; the three swarm topologies and waits by what they wait for were approved that day.
 **Origin:** the user, 2026-12-28, on storyboard F28: it was meant as the architecture of a new event layer, with the Timeline as its view, and the
 dispatcher as a proxy that reports on behalf of all agents.
 **Amends:** DN-crucible-agent-activity §2 principle 3 and §5. The dispatcher reports everything its agents do, their runs included, and all reports take one
@@ -172,8 +172,7 @@ load of §8; any role name may come after step 1, once every path takes it; no c
 **Reading what changed** (the user: as it is now, not every change). Each object carries the number of its last commit. A cursor names its board and a number. It can't be used once a removal it should tell of has been cleared, after a backup was restored, or on
 another board: the answer then says why, gives no changes, and gives the number to begin from. A reader takes that number first, reads the overview, and then asks from the number.
 
-**Open with the user: the cut.** All six steps at the front of 1.2.0, as he said on 2026-12-28 (with all else asked for: 92 points), or steps 1 to 3 with the client's part in 1.2.0 (74) and the rest in 1.3.0 (18), with which cases 7 and 8 of the contract
-would move too.
+**The cut is decided** (the user, 2026-12-29): all six steps in 1.2.0, and with them cases 7 and 8 of the contract.
 
 ## 12 To be settled with others
 
