@@ -141,6 +141,17 @@ ADDRESS_PROBES = (
 CYCLE_REFUSED_RUNS = (("test", "--agent", UNBOUND),
                       ("auto-ingest", "--agent", UNBOUND, "--reports", REPORTS))
 
+#: What a stack's own `test` needs to get as far as the cycle check: rust's
+#: requires a crate, eda's the tests it runs.
+TEST_NEEDS = {"rust": ("--crate", "walk"), "eda": ("--tests", "walk_test")}
+
+
+def cycle_refused_runs(stack):
+    """`CYCLE_REFUSED_RUNS` as `stack`'s client is given them: its `test`
+    with what it needs (`TEST_NEEDS`)."""
+    return tuple((*words, *TEST_NEEDS.get(stack, ())) if words[0] == "test" else words
+                 for words in CYCLE_REFUSED_RUNS)
+
 #: The commands read from a board that answers every request busy.
 BUSY_LABEL = "a busy board"
 BUSY_PROBES = (
@@ -189,8 +200,11 @@ ENVELOPE_KEYS = ("verb", "ok", "tier", "events", "context", "warnings")
 
 def _probe_all(prober, proxy_url):
     """Every probe of one client: the address probes, then the busy ones."""
+    runs: dict[tuple, tuple] = dict(zip(CYCLE_REFUSED_RUNS, cycle_refused_runs(prober.stack),
+                                        strict=True))
     for label, steps, key, commands in ADDRESS_PROBES:
-        prober.probe(label, commands, steps=steps, project_key=key)
+        prober.probe(label, tuple(runs.get(words, words) for words in commands),
+                     steps=steps, project_key=key)
     prober.probe(BUSY_LABEL, BUSY_PROBES, board_url=proxy_url)
     return prober
 
@@ -375,7 +389,7 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
     def test_a_run_refused_for_want_of_its_cycle_names_the_active_cycle(self):
         for stack in CLIENT_SCRIPTS:
             verbs = self.walks[stack].verbs
-            for words in CYCLE_REFUSED_RUNS:
+            for words in cycle_refused_runs(stack):
                 with self.subTest(client=stack, command=" ".join(words)):
                     answer = self.probe_answer(stack, "a cycle active", words)
                     cycle = self.probers[stack].contexts["a cycle active"]["cycle"]
