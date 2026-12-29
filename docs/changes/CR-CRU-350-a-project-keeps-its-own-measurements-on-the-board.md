@@ -15,7 +15,8 @@ Some of what a project measures only it can count: duplicated code, the largest 
 
 - **A measurement** is a name in the project's own words, a number, its unit, and what it was measured at: a commit, a run or a release. It hangs on a CR or a release, and names who reported it and when.
 - **One command** reports one or a list of them, on all seven clients. The same measurement sent again changes nothing; a new value for the same name and place is a new measurement, and the older one stays.
-- **Read back** for a CR, a wave and a release, by name: each value with its unit and where it was measured. Values of different units are never put together.
+- **Read back** for a CR, a wave and a release, by name: each value with its unit and where it was measured. Only values of the same name, unit and definition are put together (Genesis, #3518); the rest stand side by side.
+- **A correction names the measurement it corrects,** and stands beside it with its reason, its reporter and its time. The one corrected stays readable; a reader takes the correction.
 - **The board gives a name no meaning.** It doesn't say whether more is better, compares with no target, and works out no average that wasn't asked for.
 - **Open to a CR's class later:** each hangs on its CR, so it can be read by class without being stored anew.
 
@@ -28,7 +29,8 @@ Whether a wave has measurements of its own or only those of its CRs; what a wave
 - **AC1:** a measurement reported by any of the seven clients reads back the same, on its CR, its wave and its release;
 - **AC2:** sent twice it is there once; a second value stands beside the first, and both are told apart by time and place;
 - **AC3:** one without a number, a unit or a place is refused with its reason, and nothing of its list is kept;
-- **AC4:** an upgrade keeps them, and clearing old runs removes none.
+- **AC4:** an upgrade keeps them, and clearing old runs removes none;
+- **AC5:** a correction is taken only for a measurement that is there, of the same name and place; a sum or a median over values that can't be compared is refused, saying which.
 
 ## Non-goals
 
