@@ -15,6 +15,11 @@ Releases before 0.3.0 are described only on GitHub Releases.
 - **The dashboard no longer loads the daisyUI stylesheet** (CR-CRU-346). The page used none of its components, and took
   only its text colour and its scrollbar colour from it, which the dashboard's own stylesheet now sets. The board looks
   exactly as before and loads two fewer stylesheets, and the package no longer ships them.
+- **A quiet orchestrator is no longer reported as lost, and a message is no longer called a run** (CR-CRU-342). An
+  orchestrator with an open session reads `stale` however long it is silent, and still counts among the agents online;
+  its unfinished runs are closed for silence as before. An agent's idle line now names its last run by that run's own
+  outcome and age, never by whatever the agent said since. The store moves to schema version 36 on its first start, by
+  itself.
 
 ## [1.0.1] - 2026-12-19
 

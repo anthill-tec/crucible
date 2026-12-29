@@ -904,6 +904,27 @@ export function openSessionIdOf(db: Database, projectKey: string, agentId: strin
   );
 }
 
+/**
+ * Every agent holding an open session, in the project or across all, read in
+ * one query: each as `<projectKey>\u0000<agentId>`.
+ */
+export function openSessionHolders(db: Database, projectKey?: string): Set<string> {
+  const rows =
+    projectKey === undefined
+      ? db
+          .query<{ project_key: string; agent_id: string }, []>(
+            `SELECT DISTINCT project_key, agent_id FROM agent_sessions WHERE end_state IS NULL`,
+          )
+          .all()
+      : db
+          .query<{ project_key: string; agent_id: string }, [string]>(
+            `SELECT DISTINCT project_key, agent_id FROM agent_sessions
+              WHERE project_key = ? AND end_state IS NULL`,
+          )
+          .all(projectKey);
+  return new Set(rows.map((row) => `${row.project_key}\u0000${row.agent_id}`));
+}
+
 /** The project's sessions under `filter`, newest start first. */
 export function listSessions(
   db: Database,
