@@ -3356,6 +3356,9 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-session-row > * { min-width: 0; overflow-wrap: break-word; }
 .app-session-label { color: var(--ink-faint); }
 .app-session-value { color: var(--ink); }
+/* A part of an opened card's row is one box: the row breaks between parts,
+   never inside one, unless the part alone is wider than the row. */
+.app-session-piece { display: inline-block; max-width: 100%; }
 .app-session-actions { display: flex; flex-direction: column; gap: 1px; }
 
 /* The Timeline tab (storyboard F45): two bars above the chart (the scope's

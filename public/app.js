@@ -1771,7 +1771,6 @@
       // the line wraps only between parts and a part that gives way takes its
       // dot with it (`fitAgentCard`).
       const part = (cls, ...children) => span({ class: `app-session-part ${cls}` }, ...children);
-      const time = van.tags.time;
       return div(
         { "data-testid": "agent-session", "data-session-id": s.id, class: "app-session" },
         div(
@@ -1820,20 +1819,6 @@
               ? span({ "data-testid": "session-over-cap", class: "app-session-over" }, " over cap")
               : "",
           ),
-          s.status === "abandoned"
-            ? time(
-                {
-                  "data-testid": "session-last-report",
-                  class: "app-session-faint",
-                  datetime: new Date(s.lastSeen).toISOString(),
-                },
-                "last report ",
-                span({ class: "app-figure" }, () => {
-                  void tickNow.val;
-                  return rel(s.lastSeen);
-                }),
-              )
-            : "",
           button(
             {
               type: "button",
@@ -1869,16 +1854,27 @@
     }
 
     const SessionDetail = (s, cost, tokens, agent) => {
+      // A part of a row is one box: a row that goes on to a second line
+      // breaks between its parts, never inside one (`effort unknown` stays
+      // whole). A part wider than the whole row still wraps inside it.
+      const piece = (...children) => span({ class: "app-session-piece" }, ...children);
       const field = (name, value) =>
-        span({ "data-testid": `session-${name}`, class: "app-session-value" }, value ?? unknownOf(name));
+        span({ "data-testid": `session-${name}`, class: "app-session-value app-session-piece" }, value ?? unknownOf(name));
       const row = (label, ...parts) =>
         div({ class: "app-session-row" }, span({ class: "app-session-label" }, label), span(...parts));
-      // Spaced, so a line of the expanded session wraps between its parts.
-      const sep = () => [" ", span({ class: "app-session-sep" }, "·"), " "];
+      // The dot goes with the part after it, so no line starts with a dot.
+      const sepd = (...children) => [" ", piece(span({ class: "app-session-sep" }, "·"), " ", ...children)];
       const capUsd = s.cap?.costUsd;
+      scheduleCardFit();
       return div(
         { "data-testid": "session-detail", class: "app-session-detail" },
-        row("session", field("harness", s.harness), sep(), field("provider", s.provider), sep(), field("model", s.model), sep(), field("effort", s.effort)),
+        row(
+          "session",
+          field("harness", s.harness),
+          sepd(field("provider", s.provider)),
+          sepd(field("model", s.model)),
+          sepd(field("effort", s.effort)),
+        ),
         row("plan", field("plan", s.plan)),
         // What the session's last report said, and how long ago.
         row(
@@ -1887,7 +1883,7 @@
             void tickNow.val;
             const said = s.latestState;
             return typeof said?.message === "string" && said.message !== ""
-              ? `${said.message}, ${rel(said.at)}`
+              ? span(`${said.message}, `, piece(rel(said.at)))
               : "nothing yet";
           }),
         ),
@@ -1904,7 +1900,8 @@
               div(
                 { "data-testid": "session-action", "data-kind": String(e.kind), class: "app-session-action" },
                 sessionActionText(e),
-                span({ class: "app-session-faint" }, ` · ${rel(e.at)}`),
+                " ",
+                span({ class: "app-session-faint app-session-piece" }, `· ${rel(e.at)}`),
               ),
             ),
           );
@@ -1915,23 +1912,31 @@
           const run = agentLiveRun(agent);
           if (run === null) return "";
           const file = liveRunFile(run.live);
-          return row("run", `${liveOfWords(run.live)}${file === null ? "" : ` · ${file}`}`);
+          scheduleCardFit();
+          return row("run", piece(liveOfWords(run.live)), file === null ? "" : sepd(file));
         },
         row(
           "spend",
-          tokens === null && cost === null ? unknownOf("spend") : "",
-          tokens !== null ? `${fmtTokens(tokens.total)} tok` : "",
-          tokens !== null ? sep() : "",
-          tokens !== null && cost === null ? unknownOf("spend") : "",
-          cost !== null ? fmtUsd(cost.usd) : "",
-          cost !== null ? costWords(cost) : "",
-          cost !== null && Number.isFinite(capUsd) ? ` of ${fmtUsd(capUsd)}` : "",
-          cost?.over === true ? span({ class: "app-session-over" }, " over cap") : "",
-          cost?.source === "board" && Number.isFinite(s.spend?.costUsd)
-            ? span(
-                { "data-testid": "session-harness-cost", class: "app-session-faint" },
-                ` · harness's own ${fmtUsd(s.spend.costUsd)}`,
+          tokens === null && cost === null ? piece(unknownOf("spend")) : "",
+          tokens !== null ? piece(`${fmtTokens(tokens.total)} tok`) : "",
+          tokens !== null && cost === null ? sepd(unknownOf("spend")) : "",
+          // The cost, its billing words, its cap and over cap are one part.
+          cost !== null
+            ? (tokens !== null ? sepd : piece)(
+                fmtUsd(cost.usd),
+                costWords(cost),
+                Number.isFinite(capUsd) ? ` of ${fmtUsd(capUsd)}` : "",
+                cost.over === true ? span({ class: "app-session-over" }, " over cap") : "",
               )
+            : "",
+          cost?.source === "board" && Number.isFinite(s.spend?.costUsd)
+            ? [
+                " ",
+                span(
+                  { "data-testid": "session-harness-cost", class: "app-session-faint app-session-piece" },
+                  `· harness's own ${fmtUsd(s.spend.costUsd)}`,
+                ),
+              ]
             : "",
         ),
         row(
@@ -1939,8 +1944,8 @@
           span(
             { "data-testid": "session-context" },
             tokens !== null
-              ? `start ${fmtTokens(tokens.context)} · work ${fmtTokens(tokens.work)}`
-              : unknownOf("context"),
+              ? [piece(`start ${fmtTokens(tokens.context)}`), sepd(`work ${fmtTokens(tokens.work)}`)]
+              : piece(unknownOf("context")),
           ),
         ),
         // The agent's total running time since it registered.
@@ -1949,7 +1954,7 @@
           span({ "data-testid": "session-running" }, () => {
             void agentsReplaced.val;
             return typeof agent.runtime_ms === "number"
-              ? `${fmtLength(agent.runtime_ms)} in all, since it registered`
+              ? span(piece(`${fmtLength(agent.runtime_ms)} in all`), ", ", piece("since it registered"))
               : "not reported yet";
           }),
         ),
@@ -2016,6 +2021,19 @@
         const spendParts = Array.from(spend.children);
         for (const p of spendParts) p.classList.remove("app-session-part-lead");
         markLeads(spendParts.filter((p) => p.offsetWidth > 0));
+      }
+      // In the opened card, a part that goes on to a new line of its row
+      // draws no dot before it.
+      const detail = card.querySelector('[data-testid="session-detail"]');
+      if (detail !== null) {
+        const dotted = Array.from(detail.querySelectorAll(".app-session-piece")).filter((p) =>
+          p.firstElementChild?.classList.contains("app-session-sep"),
+        );
+        for (const p of dotted) p.classList.remove("app-session-part-lead");
+        for (const p of dotted) {
+          const before = p.previousElementSibling;
+          if (before !== null && before.offsetTop !== p.offsetTop) p.classList.add("app-session-part-lead");
+        }
       }
     }
     function markLeads(drawn) {
