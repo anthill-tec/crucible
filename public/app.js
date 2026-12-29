@@ -596,21 +596,71 @@
         const projects = await getJson("/api/v2/projects");
         vanX.replace(state.projects, () => projects.projects ?? []);
         markSynced();
+        planThresholdRead();
       } catch {
         // Keep the last-known projects visible.
       }
     }
 
     async function refetchAgents() {
+      const askedAt = Date.now();
       try {
         const agents = await getJson("/api/v2/agents");
         vanX.replace(state.agents, () => agents.agents ?? []);
         agentsReplaced.val += 1;
         markSynced();
+        thresholdsSpentTo = Math.max(thresholdsSpentTo, askedAt);
+        planThresholdRead();
       } catch {
         // Keep the last-known agents visible.
       }
     }
+
+    // A page left open asks the board again when the next of its projects'
+    // thresholds passes for an agent (quiet, not heard, removed) or for its
+    // session (abandoned). The board says what each then is; the page works
+    // out only when to ask. That moment is worked out as the agents, their
+    // sessions or the projects' thresholds arrive, and the tick only looks
+    // whether it has come. An agents read spends every moment up to when it
+    // was asked. A threshold read asks the agents with their projects and
+    // sessions, once for every agent then due; the next comes no sooner than
+    // five seconds later, so a read that fails, or one a clock ahead of the
+    // board's asked too soon, makes no loop. A hidden tab asks nothing.
+    const THRESHOLD_READ_GAP_MS = 5_000;
+    let thresholdsSpentTo = -Infinity;
+    let thresholdReadNotBefore = -Infinity;
+    let nextThresholdRead = Infinity;
+    function planThresholdRead() {
+      const windows = new Map(
+        state.projects.map((p) => [p.key, { ...MANAGER_LIVENESS_DEFAULTS, ...(p.liveness ?? {}) }]),
+      );
+      const windowOf = (projectKey) => windows.get(projectKey) ?? MANAGER_LIVENESS_DEFAULTS;
+      let next = Infinity;
+      const consider = (at) => {
+        if (at > thresholdsSpentTo && at < next) next = at;
+      };
+      for (const agent of state.agents) {
+        if (!Number.isFinite(agent.lastSeen)) continue;
+        const w = windowOf(agent.projectKey);
+        consider(agent.lastSeen + w.staleAfterMs);
+        consider(agent.lastSeen + w.tombstoneAfterMs);
+        consider(agent.lastSeen + w.pruneAfterMs);
+      }
+      for (const [key, session] of agentSessions.val) {
+        if (session.status !== "open" || !Number.isFinite(session.lastSeen)) continue;
+        consider(session.lastSeen + windowOf(key.split("\u0000")[0]).tombstoneAfterMs);
+      }
+      nextThresholdRead = Math.max(next, thresholdReadNotBefore);
+    }
+    function readAtThreshold() {
+      const now = Date.now();
+      if (now < nextThresholdRead || document.visibilityState === "hidden") return;
+      thresholdReadNotBefore = now + THRESHOLD_READ_GAP_MS;
+      // Asked again then if this read fails; the read that lands plans anew.
+      nextThresholdRead = thresholdReadNotBefore;
+      refetch(FRAME_SLICES.agents);
+    }
+    document.addEventListener("visibilitychange", readAtThreshold);
 
     // The newest session of each agent a workspace shows, in one read naming
     // them all; no agent shown, or no workspace, reads nothing. A read that
@@ -649,6 +699,7 @@
       }
       agentSessions.val = next;
       markSynced();
+      planThresholdRead();
       const shown = new Set([...next.values()].map((s) => s.id));
       await Promise.all(
         [...expandedSessions.val].filter((id) => shown.has(id)).map((id) => readSessionTelemetry(projectKey, id)),
@@ -2174,6 +2225,7 @@
     const runTickNow = van.state(Date.now());
     setInterval(() => {
       runTickNow.val = Date.now();
+      readAtThreshold();
     }, L.intervals.runTickMs);
 
     // §S3 — active-cycle timer: an ACTIVE cycle ticks `now − activatedAt`
