@@ -209,37 +209,50 @@ Step(
   async ({ page }, pace: string, needed: string) => {
     const band = page.getByTestId("roadmap-progress");
     await expect(band).toBeVisible();
-    const bandBox = await band.evaluate((el) => {
-      const b = el.getBoundingClientRect();
-      return { left: b.left, right: b.right, top: b.top, bottom: b.bottom };
-    });
-    for (const [testid, figure] of [
+    const parts = [
       ["roadmap-progress-pace", pace],
       ["roadmap-progress-needed", needed],
-    ] as const) {
+    ] as const;
+    for (const [testid, figure] of parts) {
       const part = band.getByTestId(testid);
       await expect(part, `the band draws no ${testid}`).toBeVisible();
       await expect(part).toHaveText(figure, { useInnerText: true });
-      const fit = await part.evaluate((el) => {
-        const b = el.getBoundingClientRect();
-        return {
-          left: b.left,
-          right: b.right,
-          top: b.top,
-          bottom: b.bottom,
-          width: b.width,
-          scrollWidth: el.scrollWidth,
-          clientWidth: el.clientWidth,
-        };
-      });
-      expect(fit.width, `${testid} is drawn with no width`).toBeGreaterThan(0);
-      expect(fit.left, `${testid} starts outside the band`).toBeGreaterThanOrEqual(bandBox.left - 0.5);
-      expect(fit.right, `${testid} ends outside the band`).toBeLessThanOrEqual(bandBox.right + 0.5);
-      expect(fit.top, `${testid} sits above the band`).toBeGreaterThanOrEqual(bandBox.top - 0.5);
-      expect(fit.bottom, `${testid} sits below the band`).toBeLessThanOrEqual(bandBox.bottom + 0.5);
-      expect(fit.right, `${testid} ends past the 360 px screen`).toBeLessThanOrEqual(360);
-      expect(fit.scrollWidth, `${testid} is cut off: its text overflows its box`).toBeLessThanOrEqual(fit.clientWidth + 1);
     }
+    // A read that lands draws the band anew, and a node taken hold of before
+    // then is off the page and measures nothing: the band and its part are
+    // measured on the page in one evaluation, again until they hold.
+    await expect(async () => {
+      for (const [testid] of parts) {
+        const measured = await page.evaluate((id) => {
+          const el = document.querySelector('[data-testid="roadmap-progress"]');
+          const node = el === null ? null : el.querySelector(`[data-testid="${id}"]`);
+          if (el === null || node === null) return null;
+          const a = el.getBoundingClientRect();
+          const b = node.getBoundingClientRect();
+          return {
+            bandBox: { left: a.left, right: a.right, top: a.top, bottom: a.bottom },
+            fit: {
+              left: b.left,
+              right: b.right,
+              top: b.top,
+              bottom: b.bottom,
+              width: b.width,
+              scrollWidth: node.scrollWidth,
+              clientWidth: node.clientWidth,
+            },
+          };
+        }, testid);
+        if (measured === null) throw new Error(`the page draws no release band holding ${testid}`);
+        const { bandBox, fit } = measured;
+        expect(fit.width, `${testid} is drawn with no width`).toBeGreaterThan(0);
+        expect(fit.left, `${testid} starts outside the band`).toBeGreaterThanOrEqual(bandBox.left - 0.5);
+        expect(fit.right, `${testid} ends outside the band`).toBeLessThanOrEqual(bandBox.right + 0.5);
+        expect(fit.top, `${testid} sits above the band`).toBeGreaterThanOrEqual(bandBox.top - 0.5);
+        expect(fit.bottom, `${testid} sits below the band`).toBeLessThanOrEqual(bandBox.bottom + 0.5);
+        expect(fit.right, `${testid} ends past the 360 px screen`).toBeLessThanOrEqual(360);
+        expect(fit.scrollWidth, `${testid} is cut off: its text overflows its box`).toBeLessThanOrEqual(fit.clientWidth + 1);
+      }
+    }).toPass({ timeout: 10_000 });
   },
 );
 

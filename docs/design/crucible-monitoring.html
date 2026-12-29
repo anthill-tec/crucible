@@ -1,0 +1,244 @@
+<!doctype html>
+<!-- A copy of .lavish/crucible-monitoring.html, saved 2026-12-29. The page is worked on there, in the Lavish editor; copy it here again when what it holds has been approved. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crucible — watching a whole board, read only</title>
+<style>
+  /* The board's own colours and type. */
+  :root {
+    --bg: #0e1013; --bg-1: #15181d; --bg-2: #1c2027; --line: #2a2f38;
+    --ink: #e6e2da; --ink-dim: #9a958b; --ink-faint: #635f57;
+    --ember: #ff7a1a; --ember-dim: #b35415; --heat: #ffb347;
+    --pass: #4ade80; --fail: #f87171; --pend: #facc15;
+    --stale: #eab308; --offline: #6b7280; --info: #60a5fa;
+    --mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    color-scheme: dark;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  :where(.grid, .flex, .cols, .row, .frame, .evt, .m-top, .frame-head) > * { min-width: 0; }
+  :where([style*="display:flex"], [style*="display: flex"]) > * { min-width: 0; }
+  :where([style*="display:flex"], [style*="display: flex"]) { flex-wrap: wrap; }
+  :where(p, h1, h2, h3, h4, li, td, th, dd, figcaption, .badge) { overflow-wrap: anywhere; }
+  :where(img, svg, video, canvas) { max-width: 100%; height: auto; }
+
+  html { background: var(--bg); }
+  body {
+    margin: 0; color: var(--ink); font-family: var(--sans); font-size: 15px; line-height: 1.55;
+    background: radial-gradient(1200px 500px at 70% -10%, rgba(255,122,26,.07), transparent 60%), var(--bg);
+  }
+  main { max-width: 1080px; margin: 0 auto; padding: 40px 24px 120px; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 8px 0 4px; letter-spacing: -.02em; }
+  h2 { font-size: 21px; margin: 0 0 4px; letter-spacing: -.01em; }
+  h3 { font-size: 16px; margin: 0 0 6px; }
+  section { margin-top: 56px; }
+  p { margin: 8px 0; }
+  .dim { color: var(--ink-dim); }
+  .kicker {
+    font: 600 11px/1.3 var(--mono); letter-spacing: .18em; text-transform: uppercase;
+    color: var(--ember); margin-bottom: 10px; padding-right: .2em;
+  }
+  .lede { font-size: 16.5px; color: var(--ink-dim); max-width: 70ch; }
+  .panel { background: var(--bg-1); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; }
+  .cols { display: grid; gap: 14px; }
+  .cols-2 { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .cols-3 { grid-template-columns: repeat(3, minmax(0,1fr)); }
+  @media (max-width: 860px) { .cols-2, .cols-3 { grid-template-columns: minmax(0,1fr); } }
+  .badge {
+    display: inline-block; font: 600 11px/1.8 var(--mono); padding: 2px 10px 2px 9px; border-radius: 999px;
+    border: 1px solid var(--line); color: var(--ink-dim); white-space: normal; overflow-wrap: anywhere;
+  }
+  .badge.ember { color: var(--ember); border-color: rgba(255,122,26,.45); background: rgba(255,122,26,.08); }
+  .badge.pass { color: var(--pass); border-color: rgba(74,222,128,.4); background: rgba(74,222,128,.08); }
+  .badge.fail { color: var(--fail); border-color: rgba(248,113,113,.4); background: rgba(248,113,113,.08); }
+  .badge.info { color: var(--info); border-color: rgba(96,165,250,.4); background: rgba(96,165,250,.08); }
+  code, pre { font-family: var(--mono); }
+  code { font-size: .88em; background: var(--bg-2); border: 1px solid var(--line); padding: 1px 5px; border-radius: 5px; }
+  pre { background: #101318; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; font-size: 12.5px; line-height: 1.6; overflow-x: auto; margin: 10px 0; }
+  pre code { background: none; border: 0; padding: 0; }
+  pre .c { color: var(--ink-faint); } pre .k { color: var(--heat); } pre .hl { color: var(--ember); font-weight: 600; }
+  table.data { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  table.data th { text-align: left; font: 600 11px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .08em; color: var(--ink-faint); padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(42,47,56,.6); vertical-align: top; }
+  table.data td.dep { font: 10.5px var(--mono); color: var(--ink-dim); white-space: nowrap; }
+  .mermaid { background: var(--bg-1); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 12px 0; }
+  .mermaid:not([data-processed]) { color: var(--ink-faint); font: 12px var(--mono); white-space: pre; overflow-x: auto; }
+  a { color: var(--heat); }
+
+  /* ── mock components (the decided design system, in miniature) ── */
+  .mock { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); overflow: hidden; font-size: 12px; }
+  .m-top { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--bg-1); flex-wrap: wrap; }
+  .m-top .chip, .evt .ico, .evt .ratio { flex-shrink: 0; }
+  .m-logo { font: 700 12.5px var(--sans); color: var(--ember); }
+  .m-logo span { color: var(--ink-dim); font-weight: 500; }
+  .chip { font: 600 10.5px/1.7 var(--mono); border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; color: var(--ink-dim); white-space: nowrap; }
+  .chip.on { color: var(--ember); border-color: rgba(255,122,26,.5); background: rgba(255,122,26,.09); }
+  .dot-live { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+  .dot-live.g { background: var(--pass); box-shadow: 0 0 6px rgba(74,222,128,.7); }
+  .dot-live.y { background: var(--stale); }
+  .dot-live.o { background: var(--offline); }
+  .dot-live.r { background: var(--fail); box-shadow: 0 0 6px rgba(248,113,113,.7); }
+  .m-body { display: grid; }
+  .m-rail { border-right: 1px solid var(--line); background: var(--bg-1); padding: 10px; }
+  .m-rail-r { border-left: 1px solid var(--line); border-right: 0; }
+  .m-main { padding: 10px 12px; }
+  .m-h { font: 600 10px/1.4 var(--mono); text-transform: uppercase; letter-spacing: .14em; color: var(--ink-faint); margin: 4px 0 8px; padding-right: .2em; }
+  .agent-row { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border-radius: 8px; }
+  .agent-id { font: 600 11px var(--mono); color: var(--ink); }
+  .agent-msg { color: var(--ink-dim); font-size: 10.5px; }
+  .agent-ts { color: var(--ink-faint); font: 9.5px var(--mono); }
+  .evt { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-1); margin-bottom: 7px; }
+  .evt .ico { font-size: 14px; line-height: 1.2; padding-right: 2px; }
+  .evt .who { font: 600 11px var(--mono); }
+  .evt .meta { color: var(--ink-faint); font: 9.5px var(--mono); }
+  .ratio { font: 700 11px var(--mono); padding: 1px 8px; border-radius: 6px; margin-left: auto; white-space: nowrap; }
+  .ratio.p { color: var(--pass); background: rgba(74,222,128,.1); }
+  .ratio.f { color: var(--fail); background: rgba(248,113,113,.1); }
+  .ratio.c { color: var(--pend); background: rgba(250,204,21,.1); }
+  .redgreen { display: flex; align-items: center; gap: 8px; font: 600 10px var(--mono); color: var(--pass); padding: 4px 10px; margin: 2px 0 9px; border-left: 3px solid var(--pass); background: rgba(74,222,128,.05); border-radius: 0 8px 8px 0; }
+  .redgreen b.r { color: var(--fail); }
+  .cycmark { font: 600 10.5px var(--mono); color: var(--heat); border: 1px dashed var(--line); border-radius: 10px; padding: 4px 10px; margin: 2px 0 9px; background: var(--bg); cursor: pointer; display: flex; align-items: center; gap: 8px; }
+  .cycmark .aff { margin-left: auto; color: var(--ink-faint); font-size: 9px; white-space: nowrap; flex-shrink: 0; }
+  .cycmark .badge { white-space: nowrap; flex-shrink: 0; }
+  .cycmark b, .cycmark { min-width: 0; } .cycmark { overflow: hidden; text-overflow: ellipsis; }
+  .meter { height: 6px; border-radius: 999px; background: var(--bg-2); overflow: hidden; margin-top: 4px; }
+  .meter > i { display: block; height: 100%; background: linear-gradient(90deg, var(--ember), var(--pass)); }
+  .pcard { border: 1px solid var(--line); border-radius: 10px; background: var(--bg-1); padding: 10px 12px; }
+  .pcard .nm { font-weight: 600; font-size: 12.5px; }
+  .m-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); padding: 0 12px; background: var(--bg-1); }
+  .m-tab { font: 600 10.5px var(--mono); padding: 7px 10px; color: var(--ink-faint); border-bottom: 2px solid transparent; }
+  .m-tab.on { color: var(--ember); border-bottom-color: var(--ember); }
+  .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 30px 20px; color: var(--ink-faint); gap: 8px; text-align: center; }
+  .btn-mock { font: 600 11px var(--mono); padding: 6px 14px; border-radius: 8px; border: 1px solid rgba(255,122,26,.5); background: rgba(255,122,26,.1); color: var(--ember); display: inline-block; }
+  .slideover { border-left: 2px solid var(--ember); background: var(--bg-1); padding: 10px 12px; }
+  .failbox { border: 1px solid rgba(248,113,113,.4); border-radius: 8px; background: rgba(248,113,113,.05); padding: 8px 10px; margin-top: 6px; font: 10.5px var(--mono); color: var(--fail); white-space: pre-wrap; }
+  .greyed { filter: grayscale(.9) brightness(.75); }
+
+  /* ── storyboard frames ── */
+  .frame { border: 1px solid var(--line); border-radius: 14px; background: var(--bg-1); margin-top: 22px; overflow: hidden; }
+  .frame-head { display: flex; gap: 12px; align-items: baseline; padding: 12px 18px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .fnum { font: 700 12px var(--mono); color: var(--ember); background: rgba(255,122,26,.1); border: 1px solid rgba(255,122,26,.4); border-radius: 8px; padding: 2px 10px; }
+  .frame-head h3 { margin: 0; font-size: 15px; }
+  .frame-head .who { margin-left: auto; font: 600 10px var(--mono); color: var(--ink-faint); text-transform: uppercase; letter-spacing: .1em; padding-right: .2em; }
+  .frame-body { padding: 14px 18px 18px; }
+  .frame .cap { font-size: 13px; color: var(--ink-dim); margin-top: 10px; }
+  .frame .cap b { color: var(--heat); }
+  @media (max-width: 720px) {
+    .m-body:not(.keep-cols) { grid-template-columns: minmax(0,1fr) !important; }
+    .m-body:not(.keep-cols) > .m-rail, .m-body:not(.keep-cols) > .m-rail-r { border-left: 0; border-right: 0; border-top: 1px solid var(--line); }
+  }
+  /* board mirrors the product's CR-023 policy: below the 1024×640 floor,
+     mocks SCROLL inside their frames (mono-art is never reflowed for phones —
+     responsive guidelines land with CR-018 in 0.2.0) */
+  .mock { overflow-x: auto; }
+  .mock > * { min-width: fit-content; }
+  /* below ~620px even keep-cols mocks collapse — fixed rails starve the main column */
+  @media (max-width: 620px) {
+    .m-body { grid-template-columns: minmax(0,1fr) !important; }
+    .m-body > .m-rail, .m-body > .m-rail-r { border-left: 0; border-right: 0; border-top: 1px solid var(--line); }
+    .ratio { margin-left: 0; }
+  }
+
+  .ask { margin: 14px 0; } .opt { display:flex; gap:10px; align-items:flex-start; padding:9px 11px; border:1px solid var(--line); border-radius:9px; margin:7px 0; }
+  .opt > span { min-width:0; } .opt.on { border-color: rgba(255,122,26,.6); background: rgba(255,122,26,.06); } 
+  .note { display:flex; gap:10px; align-items:center; font-size:13px; color:var(--ink-dim); margin:10px 0; } .note input { flex:1; min-width:0; background:var(--bg-2); border:1px solid var(--line); border-radius:7px; color:var(--ink); padding:7px 9px; font:13px var(--sans); }
+  .ask button { background:var(--ember); color:#14161a; border:0; border-radius:8px; padding:8px 14px; font:600 13px var(--sans); cursor:pointer; } .said { margin-left:12px; color:var(--pass); font-size:13px; }
+  .two { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; } @media (max-width:860px) { .two { grid-template-columns:minmax(0,1fr); } }
+  .panel > pre { font-size:12px; }
+</style></head><body><main>
+  <div class="kicker">Crucible · for your review · 2026-12-29</div>
+  <h1>Watching a whole board, read only</h1>
+  <p class="lede">Genesis wants to see, from the command line, how every project on a board stands, without touching anything. This page shows what it will look like. <b>Antony approved it and made its six decisions on 2026-12-29.</b></p>
+  <div class="two" style="margin-top:18px">
+    <div class="panel"><h3>What it is</h3><p>One command reads the board it is asked at. It lists the projects, says how each stands, and leads down to the run that proves it. <b>Which boards there are, and which to ask, is Genesis&rsquo;s to know</b> (your ruling, 2026-12-29).</p></div>
+    <div class="panel"><h3>What it never does <span class="badge pass">design approved 2026-12-29 · not built</span></h3><p>It registers nobody, sends no sign of life, changes no project and no workflow. The board&rsquo;s store is the same before and after.</p></div>
+  </div>
+  <p class="dim">Nothing on this page is built. Two parts are filed for 1.2.0: <b>CR-CRU-347</b>, the overview, and <b>CR-CRU-348</b>, the way down. The figures in the examples are made up.</p>
+
+  <section><div class="kicker">1 · today and proposed</div><h2>What you can already ask, and what is missing</h2>
+  <div style="overflow-x:auto"><table class="data"><thead><tr><th>You want to know</th><th>Today</th><th>Proposed</th></tr></thead><tbody>
+    <tr><td>Is the board up, which version</td><td><span class="badge pass">today</span> the health address, not a command</td><td><span class="badge ember">proposed</span> in every answer (347)</td></tr>
+    <tr><td>How does one project stand</td><td><span class="badge pass">today</span> <code>status</code>, <code>queue</code>, <code>next</code>, from inside its folder</td><td>as today</td></tr>
+    <tr><td>How do all projects stand</td><td><span class="badge pass">today</span> only on the board&rsquo;s home page</td><td><span class="badge ember">proposed</span> <code>monitor</code> (347)</td></tr>
+    <tr><td>Which board answered me</td><td><span class="badge pass">today</span> the address stands in the folder&rsquo;s <code>crucible.toml</code>; an answer doesn&rsquo;t repeat it</td><td><span class="badge ember">proposed</span> every answer names its board&rsquo;s address, version and schema (347)</td></tr>
+    <tr><td>What did it cost, did the work hold</td><td><span class="badge info">1.1.0, built</span> <code>activity</code></td><td>as in 1.1.0</td></tr>
+    <tr><td>Is this failed gate still true</td><td>a failed gate stays failed in the list</td><td><span class="badge ember">proposed</span> standing, or passed later by which (348)</td></tr>
+    <tr><td>From a release down to the proof</td><td><span class="badge pass">today</span> by hand, some steps only by address</td><td><span class="badge ember">proposed</span> each answer names the next step (348)</td></tr>
+    <tr><td>What changed since I last looked</td><td>not possible: read everything again</td><td>with the event record; no CR yet</td></tr>
+  </tbody></table></div></section>
+
+  <section><div class="kicker">2 · what it looks like</div><h2>One question, one answer</h2>
+  <p class="dim">The way down, from the board through project, release, wave, CR and cycle to the run, is approved too.</p>
+  <div class="mermaid">flowchart LR
+  subgraph GG["Genesis asks each"]
+    A["asks Production"]
+    B["asks Dev"]
+  end
+  A -- "monitor" --> P[("Production board<br/>answers for itself")]
+  B -- "monitor" --> D[("Dev board<br/>answers for itself")]
+  P --> R["release"] --> W["wave"] --> C["CR"] --> Y["cycle"] --> X["run"]</div>
+  <div class="panel" style="padding:12px 14px"><div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><b style="font-size:13.5px">All projects of one board</b><span class="badge pass">design approved 2026-12-29 · not built</span></div><pre style="margin:0"><span class="hl">$ crucible monitor</span>
+board: http://127.0.0.1:3849   version 1.1.0   schema 35
+readAt: 2027-01-05T10:15:02+05:30
+projects[3]{name,state,heard,work,release,done,target,failedGates}:
+  Hover,working,40s ago,CR-HOV-014 · GREEN,0.3.0,6/9,2027-01-12,0
+  Model B,idle,3h ago,next CR-MDB-097,1.1.0,0/8,none,0
+  Genesis,blocked,6m ago,CR-GEN-004,0.1.0,2/5,overdue by 2d,1
+help[1]: monitor --project Genesis</pre><p class=dim style=font-size:13px;margin-bottom:0><b>crucible</b> stands for the client. It asks the board its folder names, so Genesis keeps one folder for each board, as it can today. Compact on purpose: one row for each project. Longer lists come in pages, and <code>--fields</code> chooses the columns.</p></div>
+  <div class="two" style="margin-top:14px">
+  <div class="panel" style="padding:12px 14px"><div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><b style="font-size:13.5px">One project, closer</b><span class="badge pass">design approved 2026-12-29 · not built</span></div><pre style="margin:0"><span class="hl">$ crucible monitor --project Genesis</span>
+state: blocked      since 10:02
+owner: vidushi-GEN, at work: CR-GEN-004-GREEN
+says: &quot;waiting for two rulings&quot; (vidushi-GEN)
+release 0.1.0: 2 of 5 done, 3 pending
+target: 2027-01-03, overdue by 2 days
+forecast: 2027-01-08 (even), 2027-01-11 (4 in 5)
+agents: 1 open session, heard 6m ago
+cost: 12.40 USD notional; 1 session unknown
+gates: 1 failed, standing (CR-GEN-003)
+help[1]: run evt-1799-22</pre></div>
+  <div class="panel" style="padding:12px 14px"><div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><b style="font-size:13.5px">When it can&rsquo;t say</b><span class="badge ember">proposed</span></div><pre style="margin:0"><span class="hl">$ crucible monitor</span>
+board: http://127.0.0.1:3850
+state: unreachable
+error: &quot;connection failed: refused&quot;
+
+<span class="c"># four other answers that are not zero:</span>
+cost: unknown         # nobody reported it
+cost: 0               # reported, and nothing
+activity: not supported by 1.0.1
+projects[0]:          # reached, and empty</pre></div>
+  </div></section>
+
+  <section><div class="kicker">3 · what the words mean</div><h2>Idle, inactive, blocked, complete</h2>
+  <p class="dim">The first line that is true gives the word. Server, agents, work and release are four different things, so a healthy server never makes a project look alive.</p>
+  <div style="overflow-x:auto"><table class="data"><thead><tr><th>Word</th><th>When</th><th>Known today?</th></tr></thead><tbody>
+    <tr><td><b>working</b></td><td>an agent&rsquo;s session or a test run is open and was heard of within five minutes</td><td><span class="badge info">1.1.0, built</span></td></tr>
+    <tr><td><b>blocked</b></td><td>agents are open, and every one of them says it is blocked. If others work on, it is <i>working, 1 blocked</i></td><td><span class="badge info">1.1.0, built</span> that it is blocked, in the agent&rsquo;s own words. <i>Whom it waits for</i>, as a fact to sort by, comes with the event record</td></tr>
+    <tr><td><b>complete</b></td><td>every CR of the release is done, and the release has shipped</td><td><span class="badge pass">today</span></td></tr>
+    <tr><td><b>idle</b></td><td>nobody works, work is waiting, and something was heard lately</td><td><span class="badge pass">today</span></td></tr>
+    <tr><td><b>inactive</b></td><td>nobody works, work is waiting, and nothing was heard for long (set by each project; 24 hours where nothing is set)</td><td><span class="badge pass">today</span></td></tr>
+    <tr><td><b>nothing planned</b></td><td>no release is open and no CR waits</td><td><span class="badge pass">today</span></td></tr>
+    <tr><td><b>unknown</b></td><td>the project has never reported a session, so nobody can say who works</td><td><span class="badge pass">today</span></td></tr>
+  </tbody></table></div></section>
+
+  <section><div class="kicker">4 · the decisions</div><h2>Six choices, made</h2>
+  <div class="panel ask" id="q1"><div class="kicker" style="margin-bottom:4px">Decision 1 of 6</div><h3>Reading only what changed: when?</h3><p class="dim" style="margin-top:0">A watcher that comes back should not read everything again. This is the largest missing part, and has no CR.</p><div class="opt on"><span><b>With the event record</b> <span class=badge style=color:var(--pass)>decided 2026-12-29</span><br><span class="dim">It is designed once, on the new record, and may cost little then. Until it comes, the watcher reads the overview again, which is one short call. Its release depends on that design.</span></span></div><div class="opt"><span><b>On its own, in 1.2.0</b><br><span class="dim">Sooner, about 8 points. Part of it would be built again when the event record comes.</span></span></div><div class="opt"><span><b>Not at all</b><br><span class="dim">The overview is enough. Nothing is built, and a change that comes and goes between two looks is missed.</span></span></div></div>
+  <div class="panel ask" id="q2"><div class="kicker" style="margin-bottom:4px">Decision 2 of 6</div><h3>What should a returning watcher get?</h3><p class="dim" style="margin-top:0">In both, nothing is lost and nothing comes twice. If the watcher was away longer than changes are kept, it is told so and starts from the overview.</p><div class="opt on"><span><b>What changed, as it is now</b> <span class=badge style=color:var(--pass)>decided 2026-12-29</span><br><span class="dim">Ten changes to one CR give one line, its present state. Short, and enough for watching.</span></span></div><div class="opt"><span><b>Every change, in order</b><br><span class="dim">All ten lines. Needed for a history or an audit. Longer, and more to keep.</span></span></div></div>
+  <div class="panel ask" id="q3"><div class="kicker" style="margin-bottom:4px">Decision 3 of 6</div><h3>How fresh must an answer be?</h3><p class="dim" style="margin-top:0">Every answer says when it was read, and when each project was last heard of.</p><div class="opt on"><span><b>Read at that moment</b> <span class=badge style=color:var(--pass)>decided 2026-12-29</span><br><span class="dim">Always true to the board. A watcher that asks every few seconds loads the board; once a minute is no burden.</span></span></div><div class="opt"><span><b>Up to a minute old</b><br><span class="dim">Kept ready for quick, frequent asking. It can miss that something has just stopped.</span></span></div></div>
+  <div class="panel ask" id="q4"><div class="kicker" style="margin-bottom:4px">Decision 4 of 6</div><h3>After how long is a waiting project &ldquo;inactive&rdquo;?</h3><p class="dim" style="margin-top:0">Below that it is idle. This changes only the word, never what a project does.</p><div class="opt"><span><b>24 hours</b><br><span class="dim">A day without a sign, with work waiting, is worth a look.</span></span></div><div class="opt"><span><b>7 days</b><br><span class="dim">Quieter. Weekends and pauses don&rsquo;t show.</span></span></div><div class="opt on"><span><b>Set by each project</b> <span class=badge style=color:var(--pass)>decided 2026-12-29</span><br><span class="dim">The most exact, and one more thing to set up. 24 hours where nothing is set.</span></span></div></div>
+  <div class="panel ask" id="q5"><div class="kicker" style="margin-bottom:4px">Decision 5 of 6</div><h3>Who is shown as the owner?</h3><p class="dim" style="margin-top:0">The board knows orchestrators and agents. It knows no people.</p><div class="opt on"><span><b>The orchestrator, and who is at work</b> <span class=badge style=color:var(--pass)>decided 2026-12-29</span><br><span class="dim">Both are on record today: Mainline or the track that holds the CR, and the agent working now.</span></span></div><div class="opt"><span><b>Also a person</b><br><span class="dim">You would name a person once for each project. Useful when several people share a board. New work.</span></span></div><div class="opt"><span><b>No owner</b><br><span class="dim">Only the agent at work is shown.</span></span></div></div>
+  <div class="panel ask" id="q6"><div class="kicker" style="margin-bottom:4px">Decision 6 of 6</div><h3>Are the subjects of messages private?</h3><p class="dim" style="margin-top:0">The board never holds a message&rsquo;s text. It does hold its subject. No page shows it yet; the Timeline is to show it in 1.1.0 (CR-CRU-338). The question here is only about this command.</p><div class="opt"><span><b>Leave them out</b><br><span class="dim">The watcher sees that messages went, when and between whom. A subject can say more than was meant.</span></span></div><div class="opt on"><span><b>Show them</b> <span class=badge style=color:var(--pass)>decided 2026-12-29</span><br><span class="dim">Helps to see why two projects talk. Anyone who can reach the board&rsquo;s address can read them there already.</span></span></div><div class="opt"><span><b>Set by each project</b><br><span class="dim">Left out unless a project allows it. One more thing to set up.</span></span></div></div>
+  </section>
+
+  <section><div class="kicker">5 · good to know</div><h2>Limits, whatever you choose</h2>
+  <ul>
+    <li><b>It shows what was reported.</b> A project whose agents report no sessions reads <i>unknown</i>, not <i>idle</i>.</li>
+    <li><b>Production must run 1.1.0</b> for cost, sessions and <i>blocked</i>. On 1.0.1 these read <i>not supported</i>.</li>
+    <li><b>It is not an alarm.</b> It answers when asked, and tells nobody by itself.</li>
+    <li><b>No lock.</b> The board has no login: whoever can reach its address can read it, with or without this command.</li>
+  </ul>
+  <p class="dim">Sources: CR-CRU-347 and CR-CRU-348 in <code>docs/changes/</code>; the event record in <code>docs/research/DN-crucible-event-layer.md</code>; Genesis&rsquo;s request, Sandesh #3378 and #3485.</p></section>
+</main>
+<script type="module">
+  try { const m = (await import("https://cdn.jsdelivr.net/npm/mermaid@11.15.0/dist/mermaid.esm.min.mjs")).default; m.initialize({ startOnLoad: false, theme: "dark" }); await m.run(); } catch { /* the drawing's text stays readable */ }
+</script>
+</body></html>
