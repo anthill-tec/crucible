@@ -22,9 +22,13 @@ once for the seven clients:
   or pending cycle, its session, CR, release, plan and run. What it does not
   hold stays a placeholder. An option the verb requires is added; a line the
   verb or the board wrote keeps its words otherwise.
-- A refusal says first what puts it right, and the chain follows, never naming
-  a run it did not file or a cycle or session it does not hold. A call refused
-  as wrong (by the parser, or with the verb's `--help` alone) gains nothing.
+- A refusal (`ok` false, nothing filed) gains no line of the chain: it says
+  what puts it right, in its own words and the board's, said as commands.
+  Left with none, it names one line that is true: the project created when
+  the board does not know it, else the read that shows the state it was
+  refused on (`REFUSAL_READS`), else the verb's own `--help`. A run filed
+  that failed its tests is no refusal: its chain stays, less what holds only
+  once a gate passed. A filled-in value that is not one plain word is quoted.
 - No line tells its caller to call a server address (`GET /api/...`): a line
   of the board's own help that does is said as the command that does it
   (`ADDRESS_COMMANDS`), or left out. An `error` that carries the board's
@@ -48,6 +52,7 @@ It imports only the standard library.
 
 import json
 import re
+import shlex
 import sys
 import typing
 
@@ -143,12 +148,12 @@ NEXT_STEPS = {
     "cycle-activate": ("register --agent <agentId> --role <role> --cycle <id> — "
                        "an agent bound to the cycle",
                        "checkpoint --cr <cr> — a pause, the plan kept"),
-    "cycle-done": ("cycle-add <label> --plan <plan> — one more cycle",
+    "cycle-done": ("cycle-add <label> --plan <plan> --kind fix — one more cycle, a fix",
                    "pre-merge-gate --agent <agentId> — the gate before the merge"),
     "cycle-add": ("cycle-skip <id> --reason <reason> — when the cycle is not needed",
                   "plan-backfill --wave <n> — only for a plan filed before the board "
                   "held plans"),
-    "cycle-skip": ("cycle-add <label> --plan <plan> — one more cycle",),
+    "cycle-skip": ("cycle-add <label> --plan <plan> --kind fix — one more cycle, a fix",),
     "checkpoint": ("stop --agent <agentId> — stop for now, the plan kept",
                    "abort --user-approved --reason <reason> — only when the user "
                    "ends the CR"),
@@ -176,10 +181,34 @@ NEXT_STEPS = {
     "release-remove": ("history — the releases and what each shipped",),
 }
 
-#: The placeholders a refusal's chain line is offered with only when the
-#: answer holds their value.
-_REFUSAL_NEEDS = (("<event>", "run"), (" --cycle <id>", "active-cycle"),
-                  ("--session <session>", "session"))
+#: The line a refused answer names when nothing else is left to it: the read
+#: that shows the state it was refused on. A verb not here names its own
+#: `--help`.
+REFUSAL_READS = {
+    **dict.fromkeys(("cycle-activate", "cycle-done", "cycle-add", "cycle-skip",
+                     "plan-file", "plan-backfill", "checkpoint", "stop", "abort",
+                     "orchestrator-event", "cr-close"),
+                    "plans — the open plans"),
+    **dict.fromkeys(("cr-plan", "cr-depends", "cr-supersede", "cr-void",
+                     "wave-sequence", "next"),
+                    "queue — the CRs filed and their order"),
+}
+
+#: What a board refused for want of the project names: the project, created.
+#: Any other read or write of the same board is refused for the same reason.
+UNKNOWN_PROJECT_LINE = ("project-create --project-dir <dir> — the project on "
+                        "the board, by its token")
+
+_UNKNOWN_PROJECT = re.compile(r"\bunknown project\b", re.I)
+
+#: The chain lines that hold only once a gate passed: left out of the answer
+#: of a gate that ran and failed.
+_AFTER_A_PASS = frozenset({"cr-close"})
+
+#: The chain lines whose `--agent` is the caller's own, filled from the call
+#: when the answer does not hold it: `{verb answering: {verb of the line}}`.
+#: The caller is the one who runs them.
+_CALLERS_OWN_AGENT = {"cycle-done": frozenset({"pre-merge-gate"})}
 
 #: How many lines the chain adds to one answer, at most.
 MAX_ADDED = 2
@@ -246,10 +275,6 @@ def home_steps(axi):
             "release-propose --label <label> --target <date> — a release to plan")
 
 
-#: A verb whose refusal is another's, its error and help the same: `scope`
-#: refuses as the gate it answers for does.
-_REFUSES_AS = {"scope": "pre-merge-gate"}
-
 #: The verbs whose answer adds nothing: their help is the contract's whole.
 _NO_CHAIN = frozenset({"project-create"})
 
@@ -274,6 +299,10 @@ def _first(values):
         if value is not None:
             return value
     return None
+
+
+#: What an envelope says in a field it has no value for: never filled in.
+_NO_VALUE = frozenset({"unstated", "none"})
 
 
 def held_values(axi):
@@ -313,7 +342,8 @@ def held_values(axi):
                         axi.get("plan") if verb.startswith("cycle-") else None]),
         "run": _first(e for e in events if isinstance(e, str)),
     }
-    return {kind: value for kind, value in found.items() if value}
+    return {kind: value for kind, value in found.items()
+            if value and value not in _NO_VALUE}
 
 
 def slot_kind(verb, flag_or_dest):
@@ -408,6 +438,10 @@ def _positionals(subparser):
 _FROM_THE_CALL = ("--role",)
 
 
+#: A value that runs as it stands in a command without quotes.
+_PLAIN_WORD = re.compile(r"[\w.:/@+,=%-]+")
+
+
 def _fill(word, kind, held, given):
     """`word` with its placeholder replaced by the held value of `kind`, or
     by `given` (what the call itself was given for that slot, `_FROM_THE_CALL`
@@ -416,7 +450,14 @@ def _fill(word, kind, held, given):
         return word
     value = held.get(kind) if kind else None
     value = value or given
-    return _PLACEHOLDER.sub(lambda _m: str(value), word, count=1) if value else word
+    if not value:
+        return word
+    value = str(value)
+    if _PLACEHOLDER.fullmatch(word) and not _PLAIN_WORD.fullmatch(value):
+        # A value that is not one plain word is quoted, so the line runs as
+        # it stands.
+        value = shlex.quote(value)
+    return _PLACEHOLDER.sub(lambda _m: value, word, count=1)
 
 
 def fix_command(text, verbs, held, call_options, own=True):
@@ -606,12 +647,23 @@ def _told(axi):
 _WIRE_TALK = re.compile(r"\bin the body\b")
 
 
-def _translated(lines, verbs):
+#: The verbs only an orchestrator calls: the registration a refusal of one
+#: asks for first is the orchestrator's.
+_ORCHESTRATOR_CALLS = frozenset({
+    "release-propose", "release-start", "release-gate", "release-remove",
+    "cr-plan", "cr-depends", "cr-supersede", "cr-void", "wave-sequence",
+    "plan-file", "plan-backfill", "cycle-activate", "cycle-done", "cycle-add",
+    "cycle-skip", "checkpoint", "stop", "abort", "cr-close", "milestone",
+    "orchestrator-event"})
+
+
+def _translated(lines, verbs, verb=""):
     """`lines` with each line that names a server address said as the
     command that does it, or left out; each command once. Answers
     `(lines, own)`, `own` the lines this module wrote. Once an address is
     said as a command, the board's lines around it that name no command
-    (what the address was for) go with it."""
+    (what the address was for) go with it. The registration a refusal of an
+    orchestrator's `verb` asks for is under the role ORCHESTRATOR."""
     out, own = [], set()
     for line in lines:
         if _WIRE_TALK.search(line):
@@ -620,6 +672,8 @@ def _translated(lines, verbs):
             line = _address_command(line)
             if line is None:
                 continue
+            if verb in _ORCHESTRATOR_CALLS and line.startswith("register "):
+                line = line.replace("--role <role>", "--role ORCHESTRATOR", 1)
             own.add(line)
         if line not in out:
             out.append(line)
@@ -640,57 +694,72 @@ def _named_verbs(lines, verbs):
             if words and words[0] in verbs}
 
 
-#: How many lines a refusal carrying the board's own help holds at most once
-#: the chain is added: the board's repair comes first, the chain fills what
-#: is left.
-MAX_BOARD_REFUSAL_LINES = 3
+def filed(axi):
+    """True when the answer filed something: a run (its events, or the run
+    itself), whatever its tests said."""
+    events = axi.get("events")
+    return bool(isinstance(events, list) and events) or isinstance(axi.get("run"), dict)
 
 
-def chain_lines(verb, axi, verbs, present, called, relayed=False):
+def refused(axi):
+    """True when the answer is a refusal: `ok` false and nothing filed. A run
+    filed that failed its tests, or a gate that ran and failed, is none."""
+    return axi.get("ok") is False and not filed(axi)
+
+
+def chain_lines(verb, axi, verbs, present, called):
     """The lines the chain adds to `verb`'s answer: the client's own, then
     the fleet's, each naming a command the client has that the answer does
     not name yet and that is not the call just made; `MAX_ADDED` at most.
-    A refusal carries them too: its own repair comes first, and what its
-    caller needs after it follows; a refusal that relays the board's help
-    (`relayed`) holds `MAX_BOARD_REFUSAL_LINES` at most."""
-    if verb in _NO_CHAIN:
+    A refusal gains none (`refused`); an answer that filed and failed keeps
+    them, less those that hold only once a gate passed (`_AFTER_A_PASS`).
+    `cycle-done` with a later cycle still to run gains none: what follows it
+    is that cycle."""
+    if verb in _NO_CHAIN or refused(axi):
         return []
-    room = MAX_ADDED
-    if relayed and axi.get("ok") is False:
-        room = max(0, min(room, MAX_BOARD_REFUSAL_LINES - len(present)))
-    if room == 0:
+    held = held_values(axi)
+    if verb == "cycle-done" and ("pending-cycle" in held or any(
+            _head_words(line)[:1] == ["cycle-activate"] for line in present)):
         return []
     offered = (home_steps(axi) if verb == "status" and called == ["status"] else
                tuple(_CLIENT_STEPS.get(verb, ())) + tuple(NEXT_STEPS.get(verb, ())))
     named = _named_verbs(present, verbs)
-    held = held_values(axi)
     added = []
     for line in offered:
-        # A refusal names no step on what it did not make or does not know:
-        # a run it did not file, a cycle or a session it does not hold.
-        if axi.get("ok") is False and any(
-                mark in line and kind not in held for mark, kind in _REFUSAL_NEEDS):
-            continue
         words = _head_words(line)
         if not words or words[0] not in verbs or words[0] in named or words[0] == verb:
             continue
+        if axi.get("ok") is False and words[0] in _AFTER_A_PASS:
+            continue
         added.append(line)
         named.add(words[0])
-        if len(added) >= room:
+        if len(added) >= MAX_ADDED:
             break
-    return added[:room]
+    return added
 
 
-def _chains(axi, verbs, told, called, lines):
+def refusal_read(axi, verbs, called):
+    """The one line a refusal left with no help names: the project created
+    when the board does not know it, else the read that shows the state the
+    call was refused on (`REFUSAL_READS`), else the verb's own `--help`.
+    None when the client has neither."""
+    verb = called[0] if called[0] in verbs else str(axi.get("verb") or "")
+    if _UNKNOWN_PROJECT.search(str(axi.get("error") or "")) and "project-create" in verbs:
+        return UNKNOWN_PROJECT_LINE
+    line = REFUSAL_READS.get(verb)
+    if line and _head_words(line)[0] in verbs:
+        return line
+    return f"{verb} --help" if verbs.get(verb) is not None else None
+
+
+def _chains(axi, verbs, told, called):
     """True when the chain is added to this answer: the client's verbs are
     known, the board was reached, `--fields` did not narrow `help` away, and
-    the call was not refused as wrong (by the parser, or by the verb with its
-    `--help` alone, which is put right first)."""
+    the command line was not refused as wrong by the parser."""
     narrowed = "help" not in axi and any(
         word == "--fields" or word.startswith("--fields=") for word in called)
-    wrong_call = axi.get("ok") is False and lines == [f"{called[0]} --help"]
     return bool(verbs) and not any(word in told for word in _UNREACHED) and not (
-        narrowed or wrong_call or _USAGE_REFUSED)
+        narrowed or _USAGE_REFUSED)
 
 
 def completed_lines(axi, verbs, called):
@@ -698,25 +767,39 @@ def completed_lines(axi, verbs, called):
     told = _told(axi)
     if _BUSY.search(told):
         return [BUSY_LINE]
-    lines, own = _translated([str(line) for line in axi.get("help") or []], verbs)
+    # The verb called, not the verb answering: `plans` answers as `status`
+    # does, and is followed by what follows `plans`.
+    verb = called[0] if called[0] in verbs else str(axi.get("verb") or "")
+    lines, own = _translated([str(line) for line in axi.get("help") or []], verbs,
+                             verb)
     lines = [line for line in lines if line in own or not repeats_call(line, called, True)]
-    if _chains(axi, verbs, told, called, lines):
-        # The verb called, not the verb answering: `plans` answers as
-        # `status` does, and is followed by what follows `plans`.
-        verb = called[0] if called[0] in verbs else str(axi.get("verb") or "")
-        verb = _REFUSES_AS.get(verb, verb) if axi.get("ok") is False else verb
-        chain = chain_lines(verb, axi, verbs, lines, called, relayed=bool(own))
+    if _chains(axi, verbs, told, called):
+        chain = chain_lines(verb, axi, verbs, lines, called)
+        if not lines and not chain and refused(axi):
+            chain = [line for line in [refusal_read(axi, verbs, called)] if line]
         lines += chain
         own.update(chain)
     if not verbs:
         return lines
-    held, options = held_values(axi), call_options(called)
-    fixed = [(fix_line(line, verbs, held, options, line in own), line in own)
-             for line in lines]
+    fixed = _filled(lines, own, verb, axi, verbs, called)
     lines = [line for line, mine in fixed if not (mine and repeats_call(line, called))]
     if not lines and "help" in axi and verbs.get(str(axi.get("verb"))) is not None:
         lines = [f"{axi.get('verb')} --help"]
     return lines
+
+
+def _filled(lines, own, verb, axi, verbs, called):
+    """`[(line filled in, line is the module's own)]` for `lines`. A line
+    of `_CALLERS_OWN_AGENT` takes the call's `--agent` when the answer holds
+    none."""
+    held, options = held_values(axi), call_options(called)
+    callers = {**held, "agent": held.get("agent") or options.get("--agent")}
+    mine = _CALLERS_OWN_AGENT.get(verb, frozenset())
+    return [(fix_line(line, verbs,
+                      callers if line in own and _head_words(line)[:1]
+                      and _head_words(line)[0] in mine else held,
+                      options, line in own), line in own)
+            for line in lines]
 
 
 def complete_help(axi, argv=None):

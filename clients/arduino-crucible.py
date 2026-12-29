@@ -2076,7 +2076,7 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=False)
     # The commands only this client has, where their caller is (`_crucible_next.py`).
     _axi().add_next_steps({
-        "bdd": ("compile — the sketch compiled",),
+        "check": ("compile — the sketch compiled",),
     })
 
     t = sub.add_parser("test", parents=[common],

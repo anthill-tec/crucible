@@ -3070,9 +3070,10 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=False)
     # The commands only this client has, where their caller is (`_crucible_next.py`).
     _axi().add_next_steps({
-        "bdd": ("docker-up — the e2e services up",),
-        "docker-up": ("docker-down — the services down",
-                      "compile — the test sources compiled"),
+        "check": ("compile — the test sources compiled",),
+        "e2e": ("docker-up — the e2e services up",),
+        "docker-up": ("e2e --agent <agentId> — the end-to-end tier, the services up",
+                      "docker-down — the services down"),
     })
 
     r = sub.add_parser("register",

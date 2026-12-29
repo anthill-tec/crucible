@@ -141,19 +141,31 @@ command the client has. One module decides it for the seven clients,
   reader to the runs, the history, the landings and the indices. Rare commands
   (`cr-void`, `plan-backfill`, `release-remove`, `abort`) stand where someone who
   may need them is, with the words that say when; never on the home view. A
-  client adds only the commands it alone has (`add_next_steps`).
+  client adds only the commands it alone has (`add_next_steps`), each after a
+  success where it is likely next, never after a verb the scratch of a project
+  without its toolchain always refuses: mvn's `compile`, rust's `clippy` and
+  arduino's `compile` after `check`; rust's `workspace-clippy` after `lint`;
+  eda's `drc` after `check`; the containers up after `e2e`; rust's workspace
+  runs after `test` and `regression`, and `regression-ingest` after them.
+  `cycle-done` with a later cycle still to run adds none: what follows it is
+  that cycle. The last one names the gate, with the call's own `--agent`.
 - **What the answer holds is filled in**: its agent, its active or pending cycle,
   session, CR, release, plan and run. What it does not hold stays a placeholder
-  (`<id>`). An option the command requires is named.
+  (`<id>`). An option the command requires is named. A value that is not one
+  plain word is quoted, so the line runs as it stands.
 - **No address.** No `help[]` line and no `error` tells its caller to call a server
   address (`GET /api/v2/…`). A line of the board's own help that does is said as
   the client command that does it (`POST /api/v2/sessions/start` becomes
   `session-start --agent <id> --role <role>`), or left out; an `error` that
   carries the board's whole answer (`HTTP 409: {…}`) carries its words. The
   server's own answers keep their addresses for those who call it.
-- **A refusal** says first what puts it right; the chain follows it, never naming a
-  run it did not file or a cycle or session it does not hold. A call refused as
-  wrong (its help is `<verb> --help`) is put right first, and gains nothing.
+- **A refusal** (`ok` false, nothing filed) gains no line of the chain: it says
+  what puts it right, in its own help and the board's, said as commands. Left
+  with none, it names one line that is true: `project-create …` when the board
+  does not know the project, else the read that shows the state it was refused
+  on (`plans — the open plans`, or `queue — …` for a filed CR's verbs), else the
+  verb's own `--help`. A run that was filed and failed its tests is no refusal:
+  its chain stays, and a gate that ran and failed keeps it less `cr-close`.
 - **A busy board** kept nothing: "the board was busy and kept nothing: send this
   again in a moment", and no command. A board that was not reached gains no chain.
 - **A run refused for want of its cycle** names the call again with

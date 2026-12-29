@@ -23,7 +23,12 @@ Releases before 0.3.0 are described only on GitHub Releases.
     (a client called with nothing) and following them reaches every command of every client. The home view opens a
     few doors by the state it finds, and each of them opens the next.
   - What an answer holds is filled in: its agent, cycle, session, CR, release, plan and run. An option the command
-    requires is named.
+    requires is named, and a value that is not one plain word is quoted, so every line runs as it stands.
+  - A refused answer (nothing filed) gains none of those lines: it names what puts it right, in its own words and
+    the board's. Left with nothing, it names `project-create` for a project the board does not know, else the read
+    that shows the state it was refused on (`plans`, `queue`), else its own `--help`. A run filed that failed its
+    tests keeps its next steps; a gate that failed offers no `cr-close`. `cycle-done` with a cycle still to run
+    offers no gate; the last one does, with the caller's own `--agent`. A cycle added is a fix (`--kind fix`).
   - No `help[]` line or `error` a client prints tells its caller to call a server address. A board line that does is
     said as the client command that does it (`session-start`, `register`, `cycle-activate`, `cycle-add`,
     `cr-close`, `project-create`), or left out. The server's own answers keep their addresses.

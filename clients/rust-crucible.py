@@ -3315,16 +3315,21 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=False)
     # The commands only this client has, where their caller is (`_crucible_next.py`).
     _axi().add_next_steps({
-        "bdd": ("docker-up — the e2e services up",),
+        "check": ("clippy --crate <crate> — one crate's clippy",),
+        "lint": ("workspace-clippy — the workspace's clippy, as the gate runs it",),
+        "e2e": ("docker-up — the e2e services up",),
         "docker-up": ("docker-e2e-gate --agent <agentId> — the docker-infra tier, "
                       "for a CR that touches it",
                       "docker-down — the services down"),
-        "docker-e2e-gate": ("smoke-test --agent <agentId> — the workspace, without coverage",
-                            "workspace-regression --agent <agentId> — the workspace, "
-                            "with coverage"),
+        "docker-e2e-gate": ("docker-down — the services down",),
+        "test": ("smoke-test --agent <agentId> — the workspace, without coverage",),
+        "regression": ("workspace-regression --agent <agentId> — the workspace, "
+                       "with coverage",),
         "smoke-test": ("regression-ingest --agent <agentId> --crates <crates> — "
                        "per-crate coverage",
                        "clippy --crate <crate> — one crate's clippy"),
+        "workspace-regression": ("regression-ingest --agent <agentId> --crates <crates> — "
+                                 "per-crate coverage",),
         "regression-ingest": ("workspace-clippy — the workspace's clippy, as the "
                               "gate runs it",),
     })

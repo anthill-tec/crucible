@@ -4345,8 +4345,8 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=False)
     # The commands only this client has, where their caller is (`_crucible_next.py`).
     _axi().add_next_steps({
-        "e2e": ("drc — KiCad's design and electrical rule checks",
-                "scope — what the scoped gate would run"),
+        "check": ("drc — KiCad's design and electrical rule checks",
+                  "scope — what the scoped gate would run"),
     })
     _add_lifecycle_verbs(sub)
     _add_plan_verbs(sub)
