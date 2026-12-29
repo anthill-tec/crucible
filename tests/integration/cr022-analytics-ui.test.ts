@@ -8,7 +8,7 @@
 // for `roadmap-progress` / `analytics-pane` / `burndown-chart` returns ZERO
 // hits (also grep-confirmed against the live source in this pass), and no
 // `public/vendor/uplot*` file exists (`ls public/vendor` lists only
-// daisyui/tailwind/van/van-x). Every assertion below is expected to FAIL.
+// tailwind/van/van-x). Every assertion below is expected to FAIL.
 //
 // SCOPE OF THIS FILE, honestly bounded. The full §S5 AC list has five
 // items; this file covers the first three (the Velocity card, the

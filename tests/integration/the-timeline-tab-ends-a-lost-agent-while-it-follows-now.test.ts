@@ -64,12 +64,15 @@ type Held = { fn: () => unknown; ms: number };
 let held: Held[] = [];
 let restoreTimers: (() => void) | null = null;
 
+// The spy goes on while the page's window stands in for the process's own
+// timers, so it comes off before that window goes: restored after the unmount,
+// it would put the dead window's `setInterval` back over the process's own.
 afterEach(async () => {
-  await unmountUi();
-  restoreEventSource();
   restoreTimers?.();
   restoreTimers = null;
   held = [];
+  await unmountUi();
+  restoreEventSource();
   stopTimelineBoards();
   setSystemTime();
 });

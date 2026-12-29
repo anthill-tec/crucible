@@ -1,6 +1,6 @@
 # CR-CRU-346 — the dashboard drops the stylesheet it does not use
 
-**Status:** APPROVED 2026-12-29 (the user) · from the red CI on `develop` · a small CR of its own in 1.1.0
+**Status:** COMPLETED 2026-12-29 · approved by the user the same day · from the red CI on `develop` · 4 of 4 criteria met; that `develop`'s CI is green (AC3) shows at the push after the merge
 **Type:** fix
 **Depends on:** CR-CRU-329
 **Release:** 1.1.0, wave 13

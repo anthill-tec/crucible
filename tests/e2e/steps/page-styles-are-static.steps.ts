@@ -13,7 +13,30 @@
 //
 // Recording: with RECORD_PAGE_STYLE_BASELINE=1 the comparison step writes the
 // element's computed styles into the fixture instead of comparing, and then
-// FAILS on purpose, so a recording run can never be read as a pass.
+// FAILS on purpose, so a recording run can never be read as a pass. A
+// recording never writes over an element the baseline already holds: what it
+// holds was taken under the stylesheets of its day, and is compared, never
+// taken again (delete an entry by hand to record it anew).
+//
+// The banded elements (named "<band> <kind>", e.g. "phone root") were
+// recorded while the page still linked daisyUI's two stylesheets, at the
+// viewport, theme and density the baseline's `bands` entry names. They share
+// one property list, the baseline's `bandedProperties`: the first one with
+// `scrollbar-color` added. daisyUI set the root's text colour and the
+// scrollbar's colour, which follows each box's own text colour, so the root
+// and boxes that really scroll, whose text colours differ, are among them.
+//
+// `scrollbar-color` is compared by the colours it names, not by how the
+// browser writes them: the recorded and the read value are each resolved in
+// the page at hand to sRGB with alpha, and two colours are the same when no
+// channel differs by half an 8-bit step (0.5/255) or more. A screen with 8
+// bits a channel cannot show a smaller difference, while the precision a
+// browser writes `color-mix()` with (6 significant digits today) moves a
+// channel by far less; a box whose scrollbar took another text colour moves
+// one by tens of steps.
+//
+// Also here: the page links no daisyUI stylesheet, has asked the board for
+// none, and every stylesheet it links is served and loads.
 //
 // Reuses seeding.steps.ts (project, agents, runs), navigation.steps.ts,
 // workflow.steps.ts (the tab click), run-lifecycle.steps.ts (the run start),
@@ -21,7 +44,13 @@
 // count, the close), runs-tab-stays-responsive-while-a-run-streams.steps.ts
 // (the five-batch stream), roadmap.steps.ts (the CR queue), manager.steps.ts
 // (the drawer), drillin.steps.ts (the run detail) and pane-scroll.steps.ts
-// (the viewport).
+// (the viewport); for the bands, bdd-gherkin-section.steps.ts (the frontend
+// project, the BDD run), cycle-run-navigation.steps.ts (the filler runs),
+// roadmap-graph.steps.ts (the orchestrator, the release),
+// workflow-two-panes.steps.ts (the long History, the sub-tab),
+// compile-card-keeps-its-diagnostic-line-inside-it.steps.ts (the compile
+// report), coverage-file-table.steps.ts (the coverage run) and
+// mobile-viewport.steps.ts (the release band's tap).
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -95,9 +124,59 @@ const RECORDED_ELEMENTS: Record<string, string> = {
   "roadmap end terminal": '[data-terminal="end"] >> nth=0',
 };
 
+/** The bands a banded element is recorded at. */
+const BANDS: readonly string[] = ["desktop", "tablet", "phone"];
+
+/** The properties a banded element is compared on: the first set, and the scrollbar's colour. */
+const BANDED_PROPERTIES: readonly string[] = [...PROPERTIES, "scrollbar-color"];
+
+/** The properties compared by the colours they name rather than by their spelling. */
+const COLOUR_PAIRS: ReadonlySet<string> = new Set(["scrollbar-color"]);
+
+/** How far apart, on a 0–1 sRGB or alpha scale, two colours may be and still be the same: half an 8-bit step. */
+const COLOUR_TOLERANCE = 0.5 / 255;
+
+const BANDED_RECORDED_UNDER =
+  "daisyui 5.5.19 and daisyui-themes 5.5.19 still linked before /styles.css, the static tailwindcss 4.2.4 sheet after it";
+
+/** What a band's recording takes, by kind: the selector a "<band> <kind>" element is found by. */
+const BANDED_KINDS: Record<string, string> = {
+  root: "html",
+  "home feed": '[data-testid="timeline"] [data-testid="pane-scroll"]',
+  "project pane": '[data-testid="project-pane"]',
+  "workflow history": '[data-testid="workflow-history"]',
+  "roadmap pane": '[data-testid="workspace-body"] .app-center > [data-testid="pane-scroll"]',
+  "analytics pane": '[data-testid="analytics-pane"]',
+  "timeline box": '[data-testid="workspace-timeline"] [data-testid="pane-scroll"]',
+  "runs pane": '[data-testid="workspace-runs"] [data-testid="pane-scroll"]',
+  "coverage files": '[data-testid="coverage-files"]',
+  "compile group": '[data-testid="compile-group"] >> nth=0',
+  "bdd index": '[data-testid="bdd-index"]',
+  "run detail header": '[data-testid="run-overlay"] .app-drillin-head',
+};
+
+/** The band and selector a recording takes "<band> <kind>" at, or undefined for another name. */
+function bandedElement(name: string): { band: string; selector: string } | undefined {
+  const band = BANDS.find((b) => name.startsWith(`${b} `));
+  if (band === undefined) return undefined;
+  const selector = BANDED_KINDS[name.slice(band.length + 1)];
+  return selector === undefined ? undefined : { band, selector };
+}
+
 interface BaselineElement {
   selector: string;
+  /** The band the element was recorded at; absent for the first, single-viewport set. */
+  band?: string;
+  /** The properties compared on this element; absent, the baseline's own list for its kind. */
+  properties?: string[];
   styles: Record<string, string>;
+}
+
+interface BandConditions {
+  recordedUnder: string;
+  viewport: { width: number; height: number };
+  dataTheme: string;
+  density: string;
 }
 
 interface Baseline {
@@ -107,7 +186,14 @@ interface Baseline {
   dataTheme: string;
   density: string;
   properties: string[];
+  /** The properties every banded element is compared on. */
+  bandedProperties?: string[];
+  bands?: Record<string, BandConditions>;
   elements: Record<string, BaselineElement>;
+}
+
+function writeBaseline(baseline: Baseline): void {
+  writeFileSync(FIXTURE, `${JSON.stringify(baseline, null, 2)}\n`);
 }
 
 function readBaseline(): Baseline {
@@ -167,34 +253,184 @@ Step("the board is drawn at the baseline's viewport, theme and density", async (
       dataTheme: now.dataTheme,
       density: now.density,
       properties: [...PROPERTIES],
+      bandedProperties: [...BANDED_PROPERTIES],
+      ...(prior?.bands !== undefined ? { bands: prior.bands } : {}),
       elements: prior?.elements ?? {},
     };
-    writeFileSync(FIXTURE, `${JSON.stringify(baseline, null, 2)}\n`);
+    writeBaseline(baseline);
     return;
   }
   const baseline = readBaseline();
   expect(now).toEqual({ viewport: baseline.viewport, dataTheme: baseline.dataTheme, density: baseline.density });
 });
 
+Step("the board is drawn at the baseline's {string} band", async ({ page }, band: string) => {
+  expect(BANDS, `"${band}" is a band the baseline is recorded at`).toContain(band);
+  const now = await pageConditions(page);
+  const baseline = readBaseline();
+  if (RECORDING) {
+    if (baseline.bands?.[band] !== undefined) return;
+    baseline.bands = { ...baseline.bands, [band]: { recordedUnder: BANDED_RECORDED_UNDER, ...now } };
+    writeBaseline(baseline);
+    return;
+  }
+  const recorded = baseline.bands?.[band];
+  expect(recorded, `the baseline records the ${band} band`).toBeDefined();
+  const { viewport, dataTheme, density } = recorded as BandConditions;
+  expect(now).toEqual({ viewport, dataTheme, density });
+});
+
 Step("the baseline's {string} keeps its recorded computed styles", async ({ page }, name: string) => {
   if (RECORDING) {
-    const selector = RECORDED_ELEMENTS[name];
-    expect(selector, `the recording names a selector for "${name}"`).toBeDefined();
-    const styles = await computedStyles(page, selector as string, PROPERTIES);
     const baseline = readBaseline();
-    baseline.elements[name] = { selector: selector as string, styles };
-    writeFileSync(FIXTURE, `${JSON.stringify(baseline, null, 2)}\n`);
+    if (baseline.elements[name] !== undefined) return;
+    const banded = bandedElement(name);
+    const selector = banded?.selector ?? RECORDED_ELEMENTS[name];
+    expect(selector, `the recording names a selector for "${name}"`).toBeDefined();
+    if (banded === undefined) {
+      const styles = await computedStyles(page, selector as string, PROPERTIES);
+      baseline.elements[name] = { selector: selector as string, styles };
+    } else {
+      baseline.bandedProperties ??= [...BANDED_PROPERTIES];
+      const styles = await computedStyles(page, banded.selector, baseline.bandedProperties);
+      baseline.elements[name] = { selector: banded.selector, band: banded.band, styles };
+    }
+    writeBaseline(baseline);
     return;
   }
   const baseline = readBaseline();
   const recorded = baseline.elements[name];
   expect(recorded, `the baseline records "${name}"`).toBeDefined();
-  const { selector, styles: expected } = recorded as BaselineElement;
-  const actual = await computedStyles(page, selector, baseline.properties);
-  const differences = baseline.properties
-    .filter((p) => actual[p] !== expected[p])
-    .map((p) => `${p}: recorded "${String(expected[p])}", now "${String(actual[p])}"`);
+  const { selector, band, styles: expected } = recorded as BaselineElement;
+  const properties =
+    (recorded as BaselineElement).properties ?? (band === undefined ? baseline.properties : baseline.bandedProperties);
+  expect(properties, `the baseline names the properties "${name}" is compared on`).toBeDefined();
+  if (band !== undefined) {
+    const conditions = baseline.bands?.[band];
+    expect(conditions, `the baseline records the ${band} band "${name}" was taken at`).toBeDefined();
+    expect(page.viewportSize(), `"${name}" is compared at the ${band} band's viewport`).toEqual(
+      (conditions as BandConditions).viewport,
+    );
+  }
+  const actual = await computedStyles(page, selector, properties as string[]);
+  const differences: string[] = [];
+  for (const p of properties as string[]) {
+    if (actual[p] === expected[p]) continue;
+    if (COLOUR_PAIRS.has(p) && (await sameColours(page, String(expected[p]), String(actual[p])))) continue;
+    differences.push(`${p}: recorded "${String(expected[p])}", now "${String(actual[p])}"`);
+  }
   expect(differences, `${name} (${selector})`).toEqual([]);
+});
+
+/** The colours a value such as `scrollbar-color` lists, split at the spaces outside parentheses. */
+function colourList(value: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (const ch of value.trim()) {
+    if (ch === "(") depth += 1;
+    if (ch === ")") depth -= 1;
+    if (/\s/.test(ch) && depth === 0) {
+      if (current !== "") parts.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current !== "") parts.push(current);
+  return parts;
+}
+
+/**
+ * True when two values list the same colours, each resolved in the page to sRGB and alpha and
+ * no channel apart by COLOUR_TOLERANCE or more. A list the page cannot resolve (`auto`, say)
+ * is the same only as the very same text.
+ */
+async function sameColours(page: Page, recorded: string, now: string): Promise<boolean> {
+  const a = colourList(recorded);
+  const b = colourList(now);
+  if (a.length !== b.length || a.length === 0) return false;
+  const resolved = await page.evaluate((colours) => {
+    const probe = document.createElement("span");
+    document.body.append(probe);
+    try {
+      return colours.map((c) => {
+        probe.style.color = "";
+        probe.style.color = `color(from ${c} srgb r g b / alpha)`;
+        if (probe.style.color === "") return null;
+        const m = /^color\(srgb ([-\d.e]+) ([-\d.e]+) ([-\d.e]+)(?: \/ ([-\d.e]+))?\)$/.exec(getComputedStyle(probe).color);
+        return m === null ? null : [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+      });
+    } finally {
+      probe.remove();
+    }
+  }, [...a, ...b]);
+  return a.every((_, i) => {
+    const x = resolved[i];
+    const y = resolved[i + a.length];
+    if (x === null || x === undefined || y === null || y === undefined) return false;
+    return x.every((channel, k) => Math.abs(channel - (y[k] as number)) < COLOUR_TOLERANCE);
+  });
+}
+
+Step("the baseline's {string} is a box that scrolls", async ({ page }, name: string) => {
+  const selector = readBaseline().elements[name]?.selector ?? bandedElement(name)?.selector;
+  expect(selector, `the baseline or the recording names a selector for "${name}"`).toBeDefined();
+  const element = page.locator(selector as string);
+  await expect(element, `the page draws exactly one element for ${String(selector)}`).toHaveCount(1, { timeout: 10_000 });
+  await expect
+    .poll(
+      () =>
+        element.evaluate((el) => {
+          const cs = getComputedStyle(el);
+          return {
+            overflowY: cs.overflowY,
+            overflows: el.scrollHeight > el.clientHeight,
+          };
+        }),
+      { message: `${name} (${String(selector)}) scrolls its own content vertically`, timeout: 10_000 },
+    )
+    .toEqual({ overflowY: expect.stringMatching(/^(auto|scroll)$/) as unknown as string, overflows: true });
+});
+
+Step("the page links no daisyUI stylesheet and has asked the board for none", async ({ page }) => {
+  const seen = await page.evaluate(() => ({
+    links: Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')).map(
+      (l) => l.getAttribute("href") ?? "",
+    ),
+    sheets: Array.from(document.styleSheets).map((s) => s.href ?? ""),
+    fetched: performance.getEntriesByType("resource").map((r) => new URL(r.name).pathname),
+  }));
+  // Non-vacuity: the page links its own stylesheet, and the resource log saw it.
+  expect(seen.links, "the page links its own stylesheet").toContain("/styles.css");
+  expect(seen.fetched, "the page's resource log names what it fetched").toContain("/styles.css");
+  const daisy = (refs: string[]): string[] => refs.filter((ref) => /daisyui/i.test(ref));
+  expect(daisy(seen.links), "daisyUI stylesheets the page links").toEqual([]);
+  expect(daisy(seen.sheets), "daisyUI stylesheets in the document").toEqual([]);
+  expect(daisy(seen.fetched), "daisyUI files the page asked the board for").toEqual([]);
+});
+
+Step("every stylesheet the page links is served as CSS and loads its rules", async ({ page }) => {
+  const links = await page.evaluate(async () => {
+    const out: { href: string; status: number; type: string; rules: number }[] = [];
+    for (const link of Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'))) {
+      const href = link.getAttribute("href") ?? "";
+      const res = await fetch(href);
+      let rules = -1;
+      try {
+        rules = link.sheet?.cssRules.length ?? 0;
+      } catch {
+        rules = -1;
+      }
+      out.push({ href, status: res.status, type: res.headers.get("content-type") ?? "", rules });
+    }
+    return out;
+  });
+  expect(links.map((l) => l.href), "the page links its own stylesheet").toContain("/styles.css");
+  const broken = links
+    .filter((l) => l.status !== 200 || !l.type.includes("text/css") || l.rules <= 0)
+    .map((l) => `${l.href} → ${String(l.status)} ${l.type}, ${String(l.rules)} rules`);
+  expect(broken).toEqual([]);
 });
 
 Step("the baseline recording is complete", () => {
