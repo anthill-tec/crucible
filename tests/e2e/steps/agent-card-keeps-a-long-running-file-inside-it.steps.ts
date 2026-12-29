@@ -31,7 +31,7 @@
 // agent row's text).
 import { expect, type Locator, type Page } from "@playwright/test";
 import { Step } from "./world.ts";
-import { registerAgent } from "./harness.ts";
+import { filePlan, registerAgent, transitionCycle } from "./harness.ts";
 
 const STREAM_CODEC = "crucible-events";
 
@@ -312,6 +312,32 @@ Step(
   },
 );
 
+// The idle line holds no message: its one long token is the bound cycle's CR.
+Step("an active cycle is filed for a CR whose id is one {int}-character token", async ({ request, world }, length: number) => {
+  const token = longToken(length);
+  const projectKey = world.projectKey as string;
+  const plan = await filePlan(request, projectKey, token, ["red"]);
+  await transitionCycle(request, projectKey, plan.planId, plan.cycles[0]!.id, "active");
+  world.cycleId = plan.cycles[0]!.id;
+  world.longToken = token;
+});
+
+Step(
+  "an online GREEN agent {string} is registered on that project bound to that cycle",
+  async ({ request, world }, agentId: string) => {
+    const res = await request.post("/api/v2/agents/register", {
+      data: {
+        projectKey: world.projectKey as string,
+        agentId,
+        status: "online",
+        role: "GREEN",
+        cycleId: world.cycleId as number,
+      },
+    });
+    expect(res.ok(), await res.text()).toBe(true);
+  },
+);
+
 Step(
   "an online agent whose id is one {int}-character token is registered on that project",
   async ({ request, world }, length: number) => {
@@ -359,7 +385,7 @@ Step(
   async ({ page, world }, agentId: string, seconds: number) => {
     const msg = runningLine(page, agentId);
     await expect(msg).toHaveText(/^idle · /, { timeout: secondsToMs(seconds) });
-    await expect(msg).toContainText(`last run ${world.longToken as string}`);
+    await expect(msg).toContainText(`· ${world.longToken as string} · cycle 1/1 · last run 1 ✓ 0 ✗`);
   },
 );
 

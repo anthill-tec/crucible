@@ -33,8 +33,6 @@
 //                       (src/wave-budgets.ts)
 //   session-cap         the cap's cost ($)
 //   session-over-cap    present only while the spend is over the cap
-//   session-last-report a <time> whose `datetime` is when the last spend was
-//                       reported (an abandoned session)
 //   session-toggle      ▾, the control that expands and collapses the card,
 //                       its `aria-expanded` "true" or "false"
 //   session-detail      the expanded session, inside the same card; absent or
@@ -614,7 +612,7 @@ describe("a cost whose billing nobody said reads unknown on the card, never as b
 });
 
 describe("a crashed agent's session stays as abandoned", () => {
-  test("a tombstoned agent's card reads its session abandoned, with its last spend and when that was reported", async () => {
+  test("a tombstoned agent's card reads its session abandoned, with its last spend, and says how long it has not been heard for", async () => {
     setSystemTime(T0);
     const startedAt = T0 - 1_200_000;
     const lastReport = startedAt + 700_000; // 11m 40s in
@@ -647,9 +645,11 @@ describe("a crashed agent's session stays as abandoned", () => {
     expect(session.getAttribute("data-session-id")).toBe("ses-crashed");
     expect(compact(card, "state")).toBe("abandoned");
     expect(squash(session)).toContain("96k");
-    const reported = card.querySelectorAll('[data-testid="session-last-report"]');
-    expect(reported).toHaveLength(1);
-    expect(reported[0]!.getAttribute("datetime")).toBe(new Date(lastReport).toISOString());
+    // Beside abandoned, the card says how long it has not been heard: its last
+    // sign of life was 8m 40s ago. No `last report` on its compact lines.
+    expect(squash(card.querySelector('[data-testid="agent-heard"]'))).toBe("not heard for 8m");
+    expect(compactCount(card, "last-report"), "no last report on the compact card").toBe(0);
+    expect(squash(session)).not.toContain("last report");
     // Its time stops at its last sign of life.
     expect(compact(card, "elapsed")).toMatch(/^11m\b/);
   });
