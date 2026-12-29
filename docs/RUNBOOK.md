@@ -902,6 +902,28 @@ echo '{"version": 1, "endState": "done", "verdict": "PASS", "acsMet": 5}' |
 The board receives the same body either way. A field given both in the JSON
 and by a flag is refused.
 
+**An agent that reports its own session is told when.** Each answer to a call
+naming `--agent` reads the agent's newest session first, and offers the
+report that is due as its first added `help[]` line, with the ids filled in:
+`session-start` after `register`, a run, a check or a gate when the board holds
+no open session, `session-state … --state working` when it holds one, and
+`session-end` after `unregister` with one open. The session commands name the
+next report: working leads to the spend and blocked, blocked to working, the
+spend to the state and the end, the end to `unregister`. An agent silent for
+half the time after which the board takes its session for lost (300 s unless
+the project set its own) is warned by its next answer:
+
+```text
+warnings[1]{code,detail}:
+  session-silent,"silent for 170 s; the board takes the session for lost after 300 s: session-state --session ses-… --state working"
+```
+
+`<client> --agent <id>` with no command shows the home view with `caller`: the
+session, its state and message, its spend and how long it has been silent. An
+agent a dispatcher starts runs with `CRUCIBLE_SESSION_WRITER=dispatcher`: its
+answers then offer no session command and warn of no silence. See the
+clients' contract, "The caller's session".
+
 **Spend.** The spend is given as tokens by category (`--input-tokens`,
 `--output-tokens`, `--cache-read-tokens`, `--cache-creation-tokens`,
 `--thinking-tokens`), the context loaded at the start apart from the work's own

@@ -46,6 +46,8 @@ Not final until the dispatcher's own design is made (CR-MDB-147, CR-MDB-149).
 
 **One writer for each session: whoever starts it.** The dispatcher puts the agent's id into the environment of the program it starts. A listener that finds one there says nothing.
 
+**The dispatcher says so to the agent's client:** it sets `CRUCIBLE_SESSION_WRITER=dispatcher` in the environment of the program it starts. A client that finds it there offers no session command in any answer and warns of no silence; the session is the dispatcher's to report. It is advice to the agent's answers, never authority: the board takes a report from whoever sends it, and runs, their ingest, `orchestrator-event` and `quota` go on as without it. Any other value, or none, and the agent's answers offer the report that is due ([the clients' contract](../clients/STATUS-CONTRACT.md), "The caller's session").
+
 **An orchestrator is metered as any agent is** (Genesis, 2026-12-29). One that a dispatcher starts is reported by it. One that is started directly, as today, may have **one reader of its usage: a proposal, not built.** It ships with Crucible, is set up for the project and bound to the
 exact id of its session, never to the newest file; it reads figures only, no text; it reports through the same commands; and it stays out of any session a dispatcher owns. It counts a session's own use once, from a baseline at each resume or change of CR, and keeps apart what was
 observed, billed, estimated and unknown. Before it is taken up, each harness is checked for its session's id, its totals with and without children, repeated entries and resuming. Waits for a person would need a listener inside the harness, a later proposal. The dispatcher needs neither,
@@ -167,6 +169,7 @@ refused. The session commands and `quota` also take their report whole as JSON w
 | a provider reports its quota | `<client> quota` | `--agent` (who read it), `--provider`, `--plan`, `--window`, `--used-percent`, `--resets-at` | several windows as JSON |
 
 - **Roles today:** RED, GREEN, FIX, VERIFY, ORCHESTRATOR, report.
+- **The variable:** the dispatcher starts each agent with `CRUCIBLE_SESSION_WRITER=dispatcher` (§2). Its agents' answers then name none of these four commands, and warn of no silence.
 - **An audit** is sent as *report* until any role name is taken (§7). The dispatcher keeps its true role; what audits cost can't be read apart on the board.
 - `session-start` answers the session's id. It is enough to make the agent known: **`register` isn't needed** for an agent the dispatcher reports.
 - Times are epoch milliseconds, no more than five minutes ahead of the board's clock.

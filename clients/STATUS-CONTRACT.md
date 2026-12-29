@@ -145,8 +145,9 @@ command the client has. One module decides it for the seven clients,
   success where it is likely next, never after a verb the scratch of a project
   without its toolchain always refuses: mvn's `compile`, rust's `clippy` and
   arduino's `compile` after `check`; rust's `workspace-clippy` after `lint`;
-  eda's `drc` after `check`; the containers up after `e2e`; rust's workspace
-  runs after `test` and `regression`, and `regression-ingest` after them.
+  eda's `drc` after `check` and `scope` after `integration`; the containers up
+  after `e2e`; rust's `smoke-test` after `clippy`, `workspace-regression` after
+  `regression`, and `regression-ingest` after both.
   `cycle-done` with a later cycle still to run adds none: what follows it is
   that cycle. The last one names the gate, with the call's own `--agent`.
 - **What the answer holds is filled in**: its agent, its active or pending cycle,
@@ -173,6 +174,79 @@ command the client has. One module decides it for the seven clients,
   <the active cycle>`.
 - **Short:** no answer names the command just called with the same arguments, and
   `--fields` that narrowed `help` away gains none.
+
+### The caller's session: the report that is due, and silence
+
+A call that names an agent (`--agent`) reads what the board holds of that
+agent's session, before the verb's own first request: a report or a run is a
+sign of life to the board, and would hide the silence before it. One module
+does it for the seven clients, `_crucible_caller.py`.
+
+- **What is read, and when.** All the reads of one call wait 5 s at most.
+  - `GET /api/v2/projects/<key>/sessions?newestOf=<agentId>`: the agent's newest
+    session (its status, `lastSeen`, latest state and spend), 2.5 s at most.
+  - `GET /api/v2/projects`: the project's `liveness.tombstoneAfterMs`, only for an
+    open session that is no orchestrator's and has been silent a second or more.
+  - `GET /api/v2/agents?project=<key>`: the agent's registered role, only when
+    the board confirmed no open session, `session-start` will be printed, and the
+    call gave no `--role`. Failing, or holding no role, the line keeps
+    `--role <role>` and is still offered.
+
+  No read for the session verbs, `quota`, `orchestrator-event`, an
+  orchestrator's own calls, `--fields` that leave out `help` and `warnings`, or
+  a call the parser refused. `--format json` prints the same. **A read that
+  fails, is slow or can't be parsed changes nothing:** not the outcome, the exit
+  code, the `error` or any other line, and nothing is said about it.
+- **The report that is due** is offered as the first of the two lines a chain
+  adds, with the caller's ids:
+  - after `register`, `test`, `check` and `pre-merge-gate`: `session-start
+    --agent <id> --role <role>` when the board confirms no open session (none,
+    or the newest one ended); `session-state --session <id> --agent <id> --state
+    working` when one is open, or taken for lost (the report brings it back);
+  - after `unregister`: `session-end --session <id> --agent <id> --end-state done`
+    for an open session only;
+  - when the board can't say: neither. `session-start` is never offered to an
+    agent whose session is open.
+
+  The session commands name the next report: `session-start` the state and the
+  spend; `session-state --state working` the spend and `blocked`; `blocked`
+  `working`; `session-spend` the state and the end; `session-end` `unregister`.
+  The session's lines carry its `--agent` while the answer holds it, so the end
+  names `unregister` with its id.
+- **The warning of silence.** An open session that is no orchestrator's (by its
+  role or its actor: the board never takes one for lost), silent for at least
+  half the project's `tombstoneAfterMs` (300 s unless the project set its own),
+  adds one entry to `warnings[]`:
+
+  ```text
+  {code: session-silent, detail: "silent for 170 s; the board takes the session
+   for lost after 300 s: session-state --session <id> --state working"}
+  ```
+
+  Past the whole time: `silent for 420 s, so the board took the session for lost;
+  session-state --session <id> --state working brings it back`. A refusal warns
+  too, when the read was made. Never on the answers of `session-state`,
+  `session-spend` and `session-end`: they have just reported.
+- **The dispatcher's variable.** `CRUCIBLE_SESSION_WRITER=dispatcher` says a
+  dispatcher reports the session: no answer of any verb, the home view and
+  refusals included, names `session-start`, `session-state`, `session-spend` or
+  `session-end`, and none warns of silence; no read is made for a hint. Any
+  other value, or none, is as without it. Runs, their ingest,
+  `orchestrator-event` and `quota` are untouched.
+- **The home view given an id**, `<client> --agent <id>`, answers the home view
+  with one object more, `caller`, and its `help[]` begins with the report that
+  is due:
+
+  | Key | Holds |
+  |---|---|
+  | `agentId` | the id given |
+  | `session` | `{id, status, role}` of the newest session; `null` when the board holds none; `"unknown"` when it can't say |
+  | `state`, `message` | the state last reported, and its message |
+  | `spend` | `{tokens, costUsd}`: the board's tokens object as it is, and the cost |
+  | `silentFor` | the seconds since the session's last sign of life |
+
+  Under the variable it still reads, for `caller`. The home view without an id
+  is as it was.
 
 ## `--format {toon,json}` — JSON for programs
 

@@ -12,8 +12,8 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Upgrading
 
-- **Re-run the install after upgrading:** the clients load a new shared module, `_crucible_next.py`, which only the
-  install lays down beside them.
+- **Re-run the install after upgrading:** the clients load two new shared modules, `_crucible_next.py` and
+  `_crucible_caller.py`, which only the install lays down beside them.
 
 ### Fixed
 
@@ -37,6 +37,22 @@ Releases before 0.3.0 are described only on GitHub Releases.
     active cycle's `--cycle`, then `register` with its role and that cycle.
   - The rules and the table live in one module for the seven clients, `clients/_crucible_next.py`; a client adds only
     the commands it alone has.
+- **An agent is told which session report is due, and when it has gone quiet** (CR-CRU-343). A call that names
+  an agent first reads the agent's newest session from the board (5 s at most in all; a read that fails changes
+  nothing).
+  - After `register`, `test`, `check` and `pre-merge-gate`, the first added `help[]` line is the report that is due:
+    `session-start` when the board confirms no open session, `session-state … --state working` when one is open.
+    `unregister` names `session-end` only for an open session. `session-start` is never offered to an agent whose
+    session is open, nor when the board can't say. The session commands name the next report in turn.
+  - An open session silent for half the project's `tombstoneAfterMs` (300 s by default), and no orchestrator's,
+    gains one `session-silent` warning naming the `session-state` command that puts it right; past the whole time,
+    that the board took it for lost and the same command brings it back.
+  - `<client> --agent <id>` with no command answers the home view with `caller`: the session (or `null`, or
+    `unknown`), its state and message, its spend and `silentFor`.
+  - With `CRUCIBLE_SESSION_WRITER=dispatcher`, no answer names a session command or warns of silence: the
+    dispatcher reports the session.
+  - The read lives in `clients/_crucible_caller.py`. Rust's `smoke-test` now follows `clippy`, and eda's `scope`
+    follows `integration`, so every command is still reached.
 
 ### Changed
 
