@@ -71,8 +71,9 @@ and runs, and a message sent twice was counted once. But:
 - **The source names its sessions.** The dispatcher gives a session its id before the start is sent, so that a run or a state never waits for the board's reply.
 - **Late and out of order is normal.** Events are placed by `at`. One that reaches the board before its session's start is kept, and joined when the start comes.
 - **A role is any word.** Its lane stands where the project's topology puts it; with none sent, or for a role not in it, in the order roles began work.
-- **A kind the board doesn't know** is kept and counted, and no view claims to understand it.
-- **A bad event is refused with its reason,** and refuses its whole list, so that nothing is half told.
+- **A kind the board doesn't support is refused,** with a clear reason, and nothing unvalidated is stored (Genesis, 2026-12-29).
+- **A list is taken whole or not at all,** and each error names its place in the list.
+- **Two times and one number:** when it happened, for the views; when it arrived; and the board's own commit number, which never goes back and is what a reader resumes by.
 
 ## 5 The kinds
 
@@ -160,6 +161,19 @@ worked on it; a comparison needs matched work and one fixed reviewer.
 | 6 | every client's commands speak it, keeping their names and meanings, and a stand-in dispatcher tests the contract | 5 |
 
 Each is scored again at its gap analysis. With what 1.2.0 holds now, 24 points, that makes 66.
+
+### Ruled by Genesis for the user, 2026-12-29 (Sandesh #3511)
+
+Beside what §4 says now: the clients' commands keep their form; no event is made up for older records; one authoritative write, and every view is proven to read the same before and after; SQLite stays, measured for writes, delay and contention at the
+load of §8; any role name may come after step 1, once every path takes it; no change index of its own, and no replay.
+
+**Resending is safe only with an id the caller gives,** so a part of step 6 goes with steps 1 to 3: an optional id for a report, the time it happened, and a session's id, on the session commands and on `auto-ingest`.
+
+**Reading what changed** (the user: as it is now, not every change). Each object carries the number of its last commit. A cursor names its board and a number. It can't be used once a removal it should tell of has been cleared, after a backup was restored, or on
+another board: the answer then says why, gives no changes, and gives the number to begin from. A reader takes that number first, reads the overview, and then asks from the number.
+
+**Open with the user: the cut.** All six steps at the front of 1.2.0, as he said on 2026-12-28 (with all else asked for: 92 points), or steps 1 to 3 with the client's part in 1.2.0 (74) and the rest in 1.3.0 (18), with which cases 7 and 8 of the contract
+would move too.
 
 ## 12 To be settled with others
 
