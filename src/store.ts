@@ -49,6 +49,8 @@ import {
   insertSession,
   listSessions,
   openSessionHolders,
+  holdsAsOrchestrator,
+  isOrchestrators,
   openSessionIdOf,
   recordTelemetry,
   seeOpenSessions,
@@ -90,6 +92,7 @@ import type {
   AgentSession,
   SessionCostFacts,
   EndOutcome,
+  OpenSessionHolding,
   SessionEnd,
   SessionFilter,
   SessionSpend,
@@ -5404,7 +5407,11 @@ export class Store {
       .get(projectKey, agentId);
     if (row === null) return null;
     const agent = Store.toAgent(row);
-    if (this.livenessOf(agent, now) === "pruned") {
+    // Its open sessions are read only for a row silent past its prune window:
+    // an orchestrator's open session keeps it.
+    const holding = (): OpenSessionHolding | undefined =>
+      openSessionHolders(this.db, projectKey, agentId).get(`${projectKey}\u0000${agentId}`);
+    if (this.livenessOf(agent, now) === "pruned" && this.livenessOf(agent, now, holding()) === "pruned") {
       this.removeAgent(projectKey, agentId);
       return null;
     }
@@ -5441,7 +5448,7 @@ export class Store {
     const live: LiveAgent[] = [];
     for (const row of rows) {
       const agent = Store.toAgent(row);
-      const liveness = this.livenessOf(agent, now, holders.has(`${agent.projectKey}\u0000${agent.agentId}`));
+      const liveness = this.livenessOf(agent, now, holders.get(`${agent.projectKey}\u0000${agent.agentId}`));
       if (liveness === "pruned") {
         // §S3 lazy prune — physically delete the row, exclude from results.
         this.removeAgent(agent.projectKey, agent.agentId);
@@ -6592,7 +6599,7 @@ export class Store {
       // A pruned/deleted agent row is a dead agent too — CR-011 already
       // reports it as gone, and a run cannot outlive its runner.
       const reason =
-        agent === null || this.livenessOf(agent, now) === "tombstoned"
+        agent === null || ["tombstoned", "pruned"].includes(this.livenessOf(agent, now))
           ? "agent died"
           : now - run.startedAt >= abandonAfterMs
             ? "abandoned"
@@ -10237,23 +10244,27 @@ export class Store {
   }
 
   /**
-   * The agent's liveness by its silence. `sessionOpen` says it holds an open
-   * session: an orchestrator that does, as its session is never abandoned for
-   * silence, reads `stale` however long it is silent, never `tombstoned`.
-   * Read without it (the sweep of open runs), it goes by silence alone.
+   * The agent's liveness by its silence. `holding` is its entry in
+   * `openSessionHolders`, absent when it holds no open session. An agent that
+   * is an orchestrator holding an open session (`holdsAsOrchestrator`: by its
+   * role or by that session's), as its session is never abandoned for silence,
+   * reads `stale` however long it is silent, never `tombstoned`, and is never
+   * pruned. Read without it (the sweep of open runs), it goes by silence alone.
    */
-  livenessOf(agent: Agent, now: number = Date.now(), sessionOpen = false): Liveness {
+  livenessOf(agent: Agent, now: number = Date.now(), holding?: OpenSessionHolding): Liveness {
     const { staleAfterMs, tombstoneAfterMs, pruneAfterMs } = this.livenessConfig(
       agent.projectKey,
     );
     const silence = now - agent.lastSeen;
-    // An orchestrator is never pruned for silence: it stays registered until
-    // it unregisters, and past the prune window it reads tombstoned. Both lazy
-    // prune sites (getAgent, listAgents) delete only on "pruned".
-    if (silence >= pruneAfterMs && agent.role !== "ORCHESTRATOR") return "pruned";
-    if (silence >= tombstoneAfterMs) {
-      return sessionOpen && agent.role === "ORCHESTRATOR" ? "stale" : "tombstoned";
+    const quietOrchestrator = holdsAsOrchestrator(agent.role, holding);
+    // An orchestrator by its role is never pruned for silence: it stays
+    // registered until it unregisters, and past the prune window it reads
+    // tombstoned. Both lazy prune sites (getAgent, listAgents) delete only on
+    // "pruned".
+    if (silence >= pruneAfterMs && !isOrchestrators({ role: agent.role }) && !quietOrchestrator) {
+      return "pruned";
     }
+    if (silence >= tombstoneAfterMs) return quietOrchestrator ? "stale" : "tombstoned";
     if (silence >= staleAfterMs) return "stale";
     return "online";
   }
