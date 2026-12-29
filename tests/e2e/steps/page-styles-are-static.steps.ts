@@ -20,11 +20,20 @@
 //
 // The banded elements (named "<band> <kind>", e.g. "phone root") were
 // recorded while the page still linked daisyUI's two stylesheets, at the
-// viewport, theme and density the baseline's `bands` entry names. Each also
-// carries its own property list, the first one with `scrollbar-color` added:
-// daisyUI set the root's text colour and the scrollbar's colour, which follows
-// each box's own text colour, so the root and boxes that really scroll, whose
-// text colours differ, are among them.
+// viewport, theme and density the baseline's `bands` entry names. They share
+// one property list, the baseline's `bandedProperties`: the first one with
+// `scrollbar-color` added. daisyUI set the root's text colour and the
+// scrollbar's colour, which follows each box's own text colour, so the root
+// and boxes that really scroll, whose text colours differ, are among them.
+//
+// `scrollbar-color` is compared by the colours it names, not by how the
+// browser writes them: the recorded and the read value are each resolved in
+// the page at hand to sRGB with alpha, and two colours are the same when no
+// channel differs by half an 8-bit step (0.5/255) or more. A screen with 8
+// bits a channel cannot show a smaller difference, while the precision a
+// browser writes `color-mix()` with (6 significant digits today) moves a
+// channel by far less; a box whose scrollbar took another text colour moves
+// one by tens of steps.
 //
 // Also here: the page links no daisyUI stylesheet, has asked the board for
 // none, and every stylesheet it links is served and loads.
@@ -121,6 +130,12 @@ const BANDS: readonly string[] = ["desktop", "tablet", "phone"];
 /** The properties a banded element is compared on: the first set, and the scrollbar's colour. */
 const BANDED_PROPERTIES: readonly string[] = [...PROPERTIES, "scrollbar-color"];
 
+/** The properties compared by the colours they name rather than by their spelling. */
+const COLOUR_PAIRS: ReadonlySet<string> = new Set(["scrollbar-color"]);
+
+/** How far apart, on a 0–1 sRGB or alpha scale, two colours may be and still be the same: half an 8-bit step. */
+const COLOUR_TOLERANCE = 0.5 / 255;
+
 const BANDED_RECORDED_UNDER =
   "daisyui 5.5.19 and daisyui-themes 5.5.19 still linked before /styles.css, the static tailwindcss 4.2.4 sheet after it";
 
@@ -152,7 +167,7 @@ interface BaselineElement {
   selector: string;
   /** The band the element was recorded at; absent for the first, single-viewport set. */
   band?: string;
-  /** The properties compared on this element; absent, the baseline's own list. */
+  /** The properties compared on this element; absent, the baseline's own list for its kind. */
   properties?: string[];
   styles: Record<string, string>;
 }
@@ -171,6 +186,8 @@ interface Baseline {
   dataTheme: string;
   density: string;
   properties: string[];
+  /** The properties every banded element is compared on. */
+  bandedProperties?: string[];
   bands?: Record<string, BandConditions>;
   elements: Record<string, BaselineElement>;
 }
@@ -236,6 +253,7 @@ Step("the board is drawn at the baseline's viewport, theme and density", async (
       dataTheme: now.dataTheme,
       density: now.density,
       properties: [...PROPERTIES],
+      bandedProperties: [...BANDED_PROPERTIES],
       ...(prior?.bands !== undefined ? { bands: prior.bands } : {}),
       elements: prior?.elements ?? {},
     };
@@ -273,8 +291,9 @@ Step("the baseline's {string} keeps its recorded computed styles", async ({ page
       const styles = await computedStyles(page, selector as string, PROPERTIES);
       baseline.elements[name] = { selector: selector as string, styles };
     } else {
-      const styles = await computedStyles(page, banded.selector, BANDED_PROPERTIES);
-      baseline.elements[name] = { selector: banded.selector, band: banded.band, properties: [...BANDED_PROPERTIES], styles };
+      baseline.bandedProperties ??= [...BANDED_PROPERTIES];
+      const styles = await computedStyles(page, banded.selector, baseline.bandedProperties);
+      baseline.elements[name] = { selector: banded.selector, band: banded.band, styles };
     }
     writeBaseline(baseline);
     return;
@@ -282,7 +301,10 @@ Step("the baseline's {string} keeps its recorded computed styles", async ({ page
   const baseline = readBaseline();
   const recorded = baseline.elements[name];
   expect(recorded, `the baseline records "${name}"`).toBeDefined();
-  const { selector, band, properties = baseline.properties, styles: expected } = recorded as BaselineElement;
+  const { selector, band, styles: expected } = recorded as BaselineElement;
+  const properties =
+    (recorded as BaselineElement).properties ?? (band === undefined ? baseline.properties : baseline.bandedProperties);
+  expect(properties, `the baseline names the properties "${name}" is compared on`).toBeDefined();
   if (band !== undefined) {
     const conditions = baseline.bands?.[band];
     expect(conditions, `the baseline records the ${band} band "${name}" was taken at`).toBeDefined();
@@ -290,12 +312,66 @@ Step("the baseline's {string} keeps its recorded computed styles", async ({ page
       (conditions as BandConditions).viewport,
     );
   }
-  const actual = await computedStyles(page, selector, properties);
-  const differences = properties
-    .filter((p) => actual[p] !== expected[p])
-    .map((p) => `${p}: recorded "${String(expected[p])}", now "${String(actual[p])}"`);
+  const actual = await computedStyles(page, selector, properties as string[]);
+  const differences: string[] = [];
+  for (const p of properties as string[]) {
+    if (actual[p] === expected[p]) continue;
+    if (COLOUR_PAIRS.has(p) && (await sameColours(page, String(expected[p]), String(actual[p])))) continue;
+    differences.push(`${p}: recorded "${String(expected[p])}", now "${String(actual[p])}"`);
+  }
   expect(differences, `${name} (${selector})`).toEqual([]);
 });
+
+/** The colours a value such as `scrollbar-color` lists, split at the spaces outside parentheses. */
+function colourList(value: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (const ch of value.trim()) {
+    if (ch === "(") depth += 1;
+    if (ch === ")") depth -= 1;
+    if (/\s/.test(ch) && depth === 0) {
+      if (current !== "") parts.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current !== "") parts.push(current);
+  return parts;
+}
+
+/**
+ * True when two values list the same colours, each resolved in the page to sRGB and alpha and
+ * no channel apart by COLOUR_TOLERANCE or more. A list the page cannot resolve (`auto`, say)
+ * is the same only as the very same text.
+ */
+async function sameColours(page: Page, recorded: string, now: string): Promise<boolean> {
+  const a = colourList(recorded);
+  const b = colourList(now);
+  if (a.length !== b.length || a.length === 0) return false;
+  const resolved = await page.evaluate((colours) => {
+    const probe = document.createElement("span");
+    document.body.append(probe);
+    try {
+      return colours.map((c) => {
+        probe.style.color = "";
+        probe.style.color = `color(from ${c} srgb r g b / alpha)`;
+        if (probe.style.color === "") return null;
+        const m = /^color\(srgb ([-\d.e]+) ([-\d.e]+) ([-\d.e]+)(?: \/ ([-\d.e]+))?\)$/.exec(getComputedStyle(probe).color);
+        return m === null ? null : [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+      });
+    } finally {
+      probe.remove();
+    }
+  }, [...a, ...b]);
+  return a.every((_, i) => {
+    const x = resolved[i];
+    const y = resolved[i + a.length];
+    if (x === null || x === undefined || y === null || y === undefined) return false;
+    return x.every((channel, k) => Math.abs(channel - (y[k] as number)) < COLOUR_TOLERANCE);
+  });
+}
 
 Step("the baseline's {string} is a box that scrolls", async ({ page }, name: string) => {
   const selector = readBaseline().elements[name]?.selector ?? bandedElement(name)?.selector;

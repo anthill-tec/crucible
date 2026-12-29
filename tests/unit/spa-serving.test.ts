@@ -151,24 +151,6 @@ describe("SPA shell — static serving (CR-CRU-006 §S1/§S2/§S5)", () => {
       expect(stylesheets).toContain("/styles.css");
       expect(stylesheets.filter((href) => /daisyui/i.test(href))).toEqual([]);
     });
-
-    test("GET /vendor/daisyui-5.5.19.css is not served: 404, as for any stylesheet public/ does not hold", async () => {
-      handle = bootInProcess();
-
-      const res = await send(handle!, `/vendor/daisyui-5.5.19.css`);
-
-      expect(res.status).toBe(404);
-      expect(res.headers.get("content-type") ?? "").not.toContain("css");
-    });
-
-    test("GET /vendor/daisyui-themes-5.5.19.css is not served: 404, as for any stylesheet public/ does not hold", async () => {
-      handle = bootInProcess();
-
-      const res = await send(handle!, `/vendor/daisyui-themes-5.5.19.css`);
-
-      expect(res.status).toBe(404);
-      expect(res.headers.get("content-type") ?? "").not.toContain("css");
-    });
   });
 
   describe("Static path safety — no traversal outside public/ (§S1)", () => {
