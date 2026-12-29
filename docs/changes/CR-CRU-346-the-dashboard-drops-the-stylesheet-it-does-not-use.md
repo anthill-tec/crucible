@@ -1,10 +1,10 @@
 # CR-CRU-346 — the dashboard drops the stylesheet it does not use
 
-**Status:** FILED 2026-12-29 · from the red CI on `develop` · a small CR of its own in 1.1.0, by the user, 2026-12-29 · its spec awaits the user's approval
+**Status:** APPROVED 2026-12-29 (the user) · from the red CI on `develop` · a small CR of its own in 1.1.0
 **Type:** fix
 **Depends on:** CR-CRU-329
 **Release:** 1.1.0, wave 13
-**Points:** 2 (proposed)
+**Points:** 2
 
 ## Context
 
@@ -26,7 +26,7 @@ workspace, the Timeline, the Roadmap and its analytics.
 
 - `public/index.html` links neither daisyUI sheet, and both files leave `public/vendor/`.
 - `public/styles.css` declares the root's text colour and the scrollbar's colour as they were. Its `[data-theme="forge"]` block keeps what something reads; the rest of it goes.
-- The PRD's line on the UI stack says what the page is styled with. **It names DaisyUI as decided on 2026-07-14, so this CR needs the user's approval of that change.**
+- The PRD's line on the UI stack says what the page is styled with. It names DaisyUI as decided on 2026-07-14; the user approved the change on 2026-12-29.
 - The changelog names it.
 
 ## Acceptance criteria
