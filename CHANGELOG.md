@@ -20,6 +20,11 @@ Releases before 0.3.0 are described only on GitHub Releases.
   its unfinished runs are closed for silence as before. An agent's idle line now names its last run by that run's own
   outcome and age, never by whatever the agent said since. The store moves to schema version 36 on its first start, by
   itself.
+- **An agent's card says what it does not know, and cuts no word** (CR-CRU-342). Each fact the board lacks is named,
+  such as `model unknown` or `spend unknown`, never a bare "unknown". Beside the name the card says when the agent was
+  last heard, or how long it has been quiet or not heard. While a run streams it reads `running 212 of 415`. Opened, the
+  card also shows what the session said last and the agent's whole running time. Lengths of time read `40s`, `12m` or
+  `9h 59m`. When the card is narrow, the model goes first, then the time, and a line breaks only between its parts.
 
 ## [1.0.1] - 2026-12-19
 
