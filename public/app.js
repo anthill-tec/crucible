@@ -1541,8 +1541,8 @@
           // The name, the runtime and the last-seen line each re-read on every
           // replacement of the agents, so a key the agent's record did not
           // hold when the card was built is shown once a read serves it.
-          // The name sits in its own box so a card with a session can cut it
-          // at its start; its characters stay in their own order.
+          // On a card with a session the name is drawn whole: too long for its
+          // line, it goes on to the next at a hyphen (`fitAgentCard`).
           span(
             { class: "app-agent-name" },
             span({ class: "app-agent-name-text" }, () => {
@@ -1551,15 +1551,20 @@
             }),
           ),
         ),
+        // Storyboard F27 — a card with a session says, beside the name, when
+        // its agent was last heard; its message and running time move into
+        // the opened card.
+        // Spaces keep the card's words apart in its text; a grid draws none.
+        " ",
+        () => (shownSession(agent.agentId) === null ? "" : AgentHeard(agent)),
+        " ",
         // Between runs the server serves the agent's composed idle line (role,
         // binding, last run and its age); while a run is open it serves none,
         // and the row reads the agent's own message. CR-CRU-200 §S4 — while
         // the agent's newest live-carrying open run streams, the row reads its
         // `running …` line instead, re-read as `events` frames move the slice.
-        // The message and the runtime share one box, so on a card with a
-        // session the message gives way first, then the runtime, and the name
-        // last; on a card without one the box draws nothing of its own.
-        span(
+        // A card with a session draws none of it (storyboard F27).
+        () => shownSession(agent.agentId) !== null ? "" : span(
           { class: "app-agent-rest" },
           span(
             { class: "app-agent-msg" },
@@ -1590,9 +1595,11 @@
               : "";
           },
         ),
-        // Small last-seen / died-ago line (card-meta family).
+        // Small last-seen / died-ago line (card-meta family), on a card
+        // without a session; a card with one says when it was heard instead.
         () => {
           void agentsReplaced.val;
+          if (shownSession(agent.agentId) !== null) return "";
           return glyph.tombstone
             ? span({ class: "app-card-meta" }, `died ${glyph.diedAgo}`)
             : agent.lastSeen !== undefined
@@ -1615,8 +1622,9 @@
             focused !== null &&
             dom.contains(focused) &&
             focused.matches('[data-testid="session-toggle"]');
-          const block = SessionBlock(session);
+          const block = SessionBlock(session, agent);
           sessionBlockKeys.set(block, key);
+          scheduleCardFit();
           if (toggleHadFocus) {
             // The old block leaves the page once this binding returns.
             queueMicrotask(() => {
@@ -1633,9 +1641,39 @@
     // ── An agent's session on its card ─────────────────────────────────────
     // Compact: its state, role, cycle, model and time so far; then its tokens
     // and cost against its cap. ▾ expands it in place to the whole session.
-    // What nobody reported reads unknown. Reported text is drawn as text.
+    // What nobody reported is named: `state unknown`, `model unknown`, …
+    // (storyboard F27). Reported text is drawn as text.
     const sessionBlockKeys = new WeakMap();
     const UNKNOWN = "unknown";
+    const unknownOf = (fact) => `${fact} unknown`;
+
+    // Storyboard F27 — when the agent of a card with a session was last
+    // heard: `heard just now`, `heard 12s ago` (`12s ago` where the longer
+    // form has no room); `quiet for 7m` for an agent the board reads stale,
+    // in full ink; `not heard for 7m` for one it has lost.
+    const AgentHeard = (agent) => {
+      const kind = () => (agent.liveness === "tombstoned" ? "lost" : agent.liveness === "stale" ? "quiet" : "heard");
+      return span(
+        { "data-testid": "agent-heard", class: () => {
+          void agentsReplaced.val;
+          return `app-agent-heard app-agent-heard-${kind()}`;
+        } },
+        () => {
+          void agentsReplaced.val;
+          void runTickNow.val;
+          const k = kind();
+          if (agent.lastSeen === undefined) return "";
+          const words =
+            k === "lost"
+              ? `not heard for ${fmtLength(Date.now() - agent.lastSeen)}`
+              : k === "quiet"
+                ? `quiet for ${fmtLength(Date.now() - agent.lastSeen)}`
+                : rel(agent.lastSeen);
+          scheduleCardFit();
+          return k === "heard" ? span(span({ class: "app-agent-heard-word" }, "heard "), words) : words;
+        },
+      );
+    };
     const fmtUsd = (usd) => `$${usd.toFixed(2)}`;
 
     // How a cost is billed, by one rule on the agent's card, its cycle and the
@@ -1666,7 +1704,7 @@
     function sessionStateText(s) {
       if (s.status === "abandoned") return "abandoned";
       if (s.status === "ended") return s.endState ?? "ended";
-      return s.latestState?.state ?? UNKNOWN;
+      return s.latestState?.state ?? unknownOf("state");
     }
 
     function sessionCycleText(s) {
@@ -1680,20 +1718,22 @@
     // sign of life once abandoned.
     function sessionElapsed(s) {
       if (s.status === "open") {
+        let last = "";
         return span({ "data-testid": "session-elapsed" }, () => {
           void runTickNow.val;
-          return fmtDuration(Date.now() - s.startedAt);
+          const words = fmtLength(Date.now() - s.startedAt);
+          if (words !== last) scheduleCardFit();
+          last = words;
+          return words;
         });
       }
       const end = s.status === "ended" ? (s.endedAt ?? s.lastSeen) : s.lastSeen;
-      return span({ "data-testid": "session-elapsed" }, fmtDuration(end - s.startedAt));
+      return span({ "data-testid": "session-elapsed" }, fmtLength(end - s.startedAt));
     }
 
-    // The cost, whose figure it is, and whether it is notional. Each figure on
-    // the compact card is its own box, so a part that gives way loses its
-    // words first and its figure only whole.
+    // The cost, whose figure it is, and whether it is notional.
     function sessionSpend(cost) {
-      if (cost === null) return span({ "data-testid": "session-spend" }, UNKNOWN);
+      if (cost === null) return span({ "data-testid": "session-spend" }, unknownOf("spend"));
       return span(
         {
           "data-testid": "session-spend",
@@ -1707,39 +1747,79 @@
       );
     }
 
-    const SessionBlock = (s) => {
+    // The newest streaming run of an agent, while one goes; else null.
+    function agentLiveRun(agent) {
+      let newest = null;
+      for (const run of state.openRuns) {
+        if (run.projectKey !== state.route.projectKey || run.agentId !== agent.agentId) continue;
+        if (run.live === undefined || run.live === null) continue;
+        if (newest === null || run.startedAt > newest.startedAt) newest = run;
+      }
+      return newest;
+    }
+    const liveRunFile = (live) =>
+      typeof live.currentFile === "string" && live.currentFile !== "" ? live.currentFile : null;
+    const liveOfWords = (live) =>
+      liveHasTotal(live) ? `${live.completed} of ${live.total}` : `${live.completed} done`;
+
+    const SessionBlock = (s, agent) => {
       const cost = L.sessionCost(s);
       const tokens = L.sessionTokens(s);
       const capUsd = s.cap?.costUsd;
       const sep = () => span({ class: "app-session-sep" }, "·");
+      // Each part of the session's line is one box with the dot before it, so
+      // the line wraps only between parts and a part that gives way takes its
+      // dot with it (`fitAgentCard`).
+      const part = (cls, ...children) => span({ class: `app-session-part ${cls}` }, ...children);
       const time = van.tags.time;
       return div(
         { "data-testid": "agent-session", "data-session-id": s.id, class: "app-session" },
         div(
-          { class: "app-session-line" },
-          span({ "data-testid": "session-state", class: "app-session-state app-session-yield" }, sessionStateText(s)),
-          sep(),
-          span({ "data-testid": "session-role", class: "app-session-yield" }, s.role ?? UNKNOWN),
-          sep(),
-          span({ "data-testid": "session-cycle", class: "app-session-yield" }, sessionCycleText(s)),
-          sep(),
-          span({ "data-testid": "session-model", class: "app-session-model", title: s.model ?? UNKNOWN }, s.model ?? UNKNOWN),
-          sep(),
-          sessionElapsed(s),
+          { class: "app-session-line app-session-who" },
+          part("", span({ "data-testid": "session-state", class: "app-session-state" }, sessionStateText(s))),
+          part("", sep(), span({ "data-testid": "session-role" }, s.role ?? unknownOf("role"))),
+          part("", sep(), span({ "data-testid": "session-cycle" }, sessionCycleText(s))),
+          part(
+            "app-session-part-model",
+            sep(),
+            span({ "data-testid": "session-model", title: s.model ?? unknownOf("model") }, s.model ?? unknownOf("model")),
+          ),
+          part("app-session-part-time", sep(), sessionElapsed(s)),
         ),
+        // Only while a run of its agent streams: its count, on a line of its
+        // own; the file it is at is in its title and in the opened card.
+        () => {
+          void openRunsReplaced.val;
+          const run = agentLiveRun(agent);
+          if (run === null) return "";
+          const file = liveRunFile(run.live);
+          return div(
+            {
+              "data-testid": "session-run",
+              class: "app-session-line app-session-run",
+              ...(file === null ? {} : { title: file }),
+            },
+            `running ${liveOfWords(run.live)}`,
+          );
+        },
         div(
           { class: "app-session-line app-session-spend-line" },
           tokens !== null
             ? span({ class: "app-session-tokens" }, span({ class: "app-figure" }, fmtTokens(tokens.total)), " tok")
             : "",
-          tokens !== null ? sep() : "",
-          sessionSpend(cost),
-          Number.isFinite(capUsd)
-            ? span(span({ class: "app-session-faint" }, " / "), span({ "data-testid": "session-cap" }, fmtUsd(capUsd)))
-            : "",
-          cost?.over === true
-            ? span({ "data-testid": "session-over-cap", class: "app-session-over" }, "over cap")
-            : "",
+          // The cost, its cap and over cap are one part: it goes on to the
+          // next line whole, with its figure.
+          span(
+            { class: "app-session-part app-session-cost-part" },
+            tokens !== null ? sep() : "",
+            sessionSpend(cost),
+            Number.isFinite(capUsd)
+              ? span(span({ class: "app-session-faint" }, " / "), span({ "data-testid": "session-cap" }, fmtUsd(capUsd)))
+              : "",
+            cost?.over === true
+              ? span({ "data-testid": "session-over-cap", class: "app-session-over" }, " over cap")
+              : "",
+          ),
           s.status === "abandoned"
             ? time(
                 {
@@ -1759,7 +1839,8 @@
               type: "button",
               "data-testid": "session-toggle",
               class: "app-session-toggle",
-              "aria-label": "the whole session",
+              "aria-label": () => (expandedSessions.val.has(s.id) ? "hide the session" : "show the whole session"),
+              title: () => (expandedSessions.val.has(s.id) ? "hide the session" : "show the whole session"),
               "aria-expanded": () => (expandedSessions.val.has(s.id) ? "true" : "false"),
               onclick: (e) => {
                 // ▾ opens the session, never selects the agent.
@@ -1770,7 +1851,7 @@
             () => (expandedSessions.val.has(s.id) ? "▴" : "▾"),
           ),
         ),
-        () => (expandedSessions.val.has(s.id) ? SessionDetail(s, cost, tokens) : ""),
+        () => (expandedSessions.val.has(s.id) ? SessionDetail(s, cost, tokens, agent) : ""),
       );
     };
 
@@ -1778,16 +1859,18 @@
     function sessionActionText(entry) {
       if (entry.kind === "start") return "started";
       if (entry.kind === "end") return `ended ${entry.endState ?? ""}`.trim();
-      if (entry.kind === "state") return `state: ${entry.state ?? UNKNOWN}${entry.message ? ` — ${entry.message}` : ""}`;
+      if (entry.kind === "state") {
+        return `${entry.state ? `state: ${entry.state}` : unknownOf("state")}${entry.message ? ` — ${entry.message}` : ""}`;
+      }
       // A spend report is the running total so far, shown once in the spend
       // row, so the action says only that one arrived.
       if (entry.kind === "spend") return "spend reported";
       return String(entry.kind);
     }
 
-    const SessionDetail = (s, cost, tokens) => {
+    const SessionDetail = (s, cost, tokens, agent) => {
       const field = (name, value) =>
-        span({ "data-testid": `session-${name}`, class: "app-session-value" }, value ?? UNKNOWN);
+        span({ "data-testid": `session-${name}`, class: "app-session-value" }, value ?? unknownOf(name));
       const row = (label, ...parts) =>
         div({ class: "app-session-row" }, span({ class: "app-session-label" }, label), span(...parts));
       // Spaced, so a line of the expanded session wraps between its parts.
@@ -1797,6 +1880,17 @@
         { "data-testid": "session-detail", class: "app-session-detail" },
         row("session", field("harness", s.harness), sep(), field("provider", s.provider), sep(), field("model", s.model), sep(), field("effort", s.effort)),
         row("plan", field("plan", s.plan)),
+        // What the session's last report said, and how long ago.
+        row(
+          "said last",
+          span({ "data-testid": "session-said-last" }, () => {
+            void tickNow.val;
+            const said = s.latestState;
+            return typeof said?.message === "string" && said.message !== ""
+              ? `${said.message}, ${rel(said.at)}`
+              : "nothing yet";
+          }),
+        ),
         row("recent", () => {
           const reported = sessionTelemetry.val.get(s.id) ?? [];
           const actions = [
@@ -1815,13 +1909,23 @@
             ),
           );
         }),
+        // The run going, while one streams: its count and the file it is at.
+        () => {
+          void openRunsReplaced.val;
+          const run = agentLiveRun(agent);
+          if (run === null) return "";
+          const file = liveRunFile(run.live);
+          return row("run", `${liveOfWords(run.live)}${file === null ? "" : ` · ${file}`}`);
+        },
         row(
           "spend",
-          tokens !== null ? `${fmtTokens(tokens.total)} tok` : `${UNKNOWN} tok`,
-          sep(),
-          cost !== null ? fmtUsd(cost.usd) : UNKNOWN,
+          tokens === null && cost === null ? unknownOf("spend") : "",
+          tokens !== null ? `${fmtTokens(tokens.total)} tok` : "",
+          tokens !== null ? sep() : "",
+          tokens !== null && cost === null ? unknownOf("spend") : "",
+          cost !== null ? fmtUsd(cost.usd) : "",
           cost !== null ? costWords(cost) : "",
-          Number.isFinite(capUsd) ? ` of ${fmtUsd(capUsd)}` : "",
+          cost !== null && Number.isFinite(capUsd) ? ` of ${fmtUsd(capUsd)}` : "",
           cost?.over === true ? span({ class: "app-session-over" }, " over cap") : "",
           cost?.source === "board" && Number.isFinite(s.spend?.costUsd)
             ? span(
@@ -1830,17 +1934,123 @@
               )
             : "",
         ),
-        tokens !== null
-          ? row(
-              "context",
-              span(
-                { "data-testid": "session-context" },
-                `start ${fmtTokens(tokens.context)} · work ${fmtTokens(tokens.work)}`,
-              ),
-            )
-          : "",
+        row(
+          "context",
+          span(
+            { "data-testid": "session-context" },
+            tokens !== null
+              ? `start ${fmtTokens(tokens.context)} · work ${fmtTokens(tokens.work)}`
+              : unknownOf("context"),
+          ),
+        ),
+        // The agent's total running time since it registered.
+        row(
+          "running",
+          span({ "data-testid": "session-running" }, () => {
+            void agentsReplaced.val;
+            return typeof agent.runtime_ms === "number"
+              ? `${fmtLength(agent.runtime_ms)} in all, since it registered`
+              : "not reported yet";
+          }),
+        ),
       );
     };
+
+    // Storyboard F27 — a card with a session cuts no word. What gives way is
+    // decided by the room the card has, measured once for each change of its
+    // width or of its words, never while it is hidden:
+    //  - when it was heard drops its "heard" where the longer form has no
+    //    room beside the name, and goes on to a line of its own where even the
+    //    shorter one has none, so the name breaks only at a hyphen;
+    //  - the session's line gives up its model, then its time so far, and
+    //    its state, role and cycle or CR go on to a second line, between two
+    //    parts, where the three can't share one.
+    function fitAgentCard(card) {
+      if (!card.isConnected || card.offsetWidth === 0) return;
+      const id = card.querySelector(":scope > .app-agent-id");
+      const heard = card.querySelector(':scope > [data-testid="agent-heard"]');
+      const name = id?.querySelector(".app-agent-name-text") ?? null;
+      if (id !== null && heard !== null && name !== null) {
+        // The forms in their order: beside the name, beside it without its
+        // "heard", and, for a lost agent, on a line of its own below the
+        // session's line. The first that keeps the name on one line, else
+        // the first in which no piece of the name is wider than its line,
+        // else a line of its own.
+        const forms = heard.classList.contains("app-agent-heard-heard")
+          ? [[], ["app-heard-short"]]
+          : heard.classList.contains("app-agent-heard-lost")
+            ? [[], ["app-heard-own-line"]]
+            : [[]];
+        if (forms[forms.length - 1][0] !== "app-heard-own-line") forms.push(["app-heard-own-line"]);
+        const set = (form) => {
+          card.classList.remove("app-heard-short", "app-heard-own-line");
+          card.classList.add(...form);
+        };
+        card.classList.add("app-name-measure");
+        const read = forms.map((form) => {
+          set(form);
+          return { form, fits: id.scrollWidth <= id.clientWidth + 0.5, oneLine: name.getClientRects().length === 1 };
+        });
+        card.classList.remove("app-name-measure");
+        // A line of its own is a last resort for an agent that is heard or
+        // quiet: only when no piece of the name fits beside it.
+        const lost = heard.classList.contains("app-agent-heard-lost");
+        const beside = lost ? read : read.slice(0, -1);
+        const chosen =
+          beside.find((r) => r.fits && r.oneLine) ?? read.find((r) => r.fits) ?? read[read.length - 1];
+        set(chosen.form);
+      }
+      const line = card.querySelector(".app-session-who");
+      if (line === null) return;
+      line.classList.remove("app-session-no-model", "app-session-no-time");
+      const parts = Array.from(line.children);
+      for (const p of parts) p.classList.remove("app-session-part-lead");
+      const shown = () => parts.filter((p) => p.offsetWidth > 0);
+      const oneRow = () => shown().every((p, _i, all) => p.offsetTop === all[0].offsetTop);
+      if (!oneRow()) line.classList.add("app-session-no-model");
+      if (!oneRow()) line.classList.add("app-session-no-time");
+      // A part that starts a row of its own draws no dot before it.
+      markLeads(shown());
+      const spend = card.querySelector(".app-session-spend-line");
+      if (spend !== null) {
+        const spendParts = Array.from(spend.children);
+        for (const p of spendParts) p.classList.remove("app-session-part-lead");
+        markLeads(spendParts.filter((p) => p.offsetWidth > 0));
+      }
+    }
+    function markLeads(drawn) {
+      for (let i = 1; i < drawn.length; i++) {
+        if (drawn[i].offsetTop !== drawn[i - 1].offsetTop) drawn[i].classList.add("app-session-part-lead");
+      }
+    }
+
+    // Every card with a session is fitted once its width changes, and once
+    // after its words change or a font loads, in the next frame.
+    const cardWidths = new WeakMap();
+    const cardResize =
+      typeof ResizeObserver === "function"
+        ? new ResizeObserver((entries) => {
+            for (const e of entries) {
+              const width = e.contentRect.width;
+              if (width === 0 || cardWidths.get(e.target) === width) continue;
+              cardWidths.set(e.target, width);
+              fitAgentCard(e.target);
+            }
+          })
+        : null;
+    let cardFitPending = false;
+    function scheduleCardFit() {
+      if (cardFitPending || typeof requestAnimationFrame !== "function") return;
+      cardFitPending = true;
+      requestAnimationFrame(() => {
+        cardFitPending = false;
+        for (const card of Array.from(document.querySelectorAll(".app-agent-row.app-agent-has-session"))) {
+          cardResize?.observe(card);
+          fitAgentCard(card);
+        }
+      });
+    }
+    document.fonts?.addEventListener?.("loadingdone", scheduleCardFit);
 
     // The card's line as its binding returns it: the node it already shows
     // when the new line reads the same — the same running line, or the same
@@ -1857,6 +2067,15 @@
     }
 
     // ── §S1 (CR-CRU-007) — run card anatomy ─────────────────────────────
+    // Storyboard F27 — a length of time on an agent's card: `40s`, from a
+    // minute `12m`, from an hour `9h 59m`.
+    function fmtLength(ms) {
+      const s = Math.max(0, Math.floor(ms / 1000));
+      if (s < 60) return `${s}s`;
+      const m = Math.floor(s / 60);
+      return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
+    }
+
     function fmtDuration(ms) {
       const n = Math.max(0, Math.floor(ms));
       if (n < 1000) return `${n}ms`;
@@ -2360,15 +2579,10 @@
     // view); the file part carries the whole path as its hover title, and its
     // text stays the whole path, so the line still reads the full file.
     function agentLiveLine(agent) {
-      let newest = null;
-      for (const run of state.openRuns) {
-        if (run.projectKey !== state.route.projectKey || run.agentId !== agent.agentId) continue;
-        if (run.live === undefined || run.live === null) continue;
-        if (newest === null || run.startedAt > newest.startedAt) newest = run;
-      }
+      const newest = agentLiveRun(agent);
       if (newest === null) return null;
       const live = newest.live;
-      const file = typeof live.currentFile === "string" && live.currentFile !== "" ? live.currentFile : null;
+      const file = liveRunFile(live);
       return span(
         { class: "app-agent-live" },
         span({ class: "app-agent-live-count" }, `running ${liveCountText(live)}`),
@@ -10590,11 +10804,11 @@
     };
 
     // F30 — how a listed session ended: running while it is open, abandoned
-    // once its agent went silent, else its reported end (unknown when none).
+    // once its agent went silent, else its reported end (end unknown when none).
     function sessionEndText(s) {
       if (s.status === "open") return "running";
       if (s.status === "abandoned") return "abandoned";
-      return s.endState === "done" || s.endState === "abandoned" ? s.endState : UNKNOWN;
+      return s.endState === "done" || s.endState === "abandoned" ? s.endState : "end unknown";
     }
 
     // F30 — one session's line, under its cycle or its CR: role · model · how
@@ -10606,9 +10820,9 @@
       const verdict = typeof s.verdict === "string" && s.verdict !== "" ? s.verdict : null;
       return div(
         { "data-testid": "session-line", "data-session-id": s.id, class: "app-session-entry" },
-        span({ "data-testid": "session-line-role" }, s.role ?? UNKNOWN),
+        span({ "data-testid": "session-line-role" }, s.role ?? "role unknown"),
         sep(),
-        span({ "data-testid": "session-line-model" }, s.model ?? UNKNOWN),
+        span({ "data-testid": "session-line-model" }, s.model ?? "model unknown"),
         sep(),
         span({ "data-testid": "session-line-end" }, sessionEndText(s)),
         ...(verdict !== null ? [sep(), span({ "data-testid": "session-line-verdict" }, verdict)] : []),
