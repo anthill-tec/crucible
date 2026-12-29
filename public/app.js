@@ -1675,7 +1675,7 @@
             focused.matches('[data-testid="session-toggle"]');
           const block = SessionBlock(session, agent);
           sessionBlockKeys.set(block, key);
-          scheduleCardFit();
+          scheduleCardFit(block);
           if (toggleHadFocus) {
             // The old block leaves the page once this binding returns.
             queueMicrotask(() => {
@@ -1704,7 +1704,10 @@
     // in full ink; `not heard for 7m` for one it has lost.
     const AgentHeard = (agent) => {
       const kind = () => (agent.liveness === "tombstoned" ? "lost" : agent.liveness === "stale" ? "quiet" : "heard");
-      return span(
+      // Its card is fitted again only when the words change in kind or length.
+      let shape = null;
+      let heard = null;
+      heard = span(
         { "data-testid": "agent-heard", class: () => {
           void agentsReplaced.val;
           return `app-agent-heard app-agent-heard-${kind()}`;
@@ -1720,10 +1723,14 @@
               : k === "quiet"
                 ? `quiet for ${fmtLength(Date.now() - agent.lastSeen)}`
                 : rel(agent.lastSeen);
-          scheduleCardFit();
+          if (`${k} ${words.length}` !== shape) {
+            shape = `${k} ${words.length}`;
+            scheduleCardFit(() => heard);
+          }
           return k === "heard" ? span(span({ class: "app-agent-heard-word" }, "heard "), words) : words;
         },
       );
+      return heard;
     };
     const fmtUsd = (usd) => `$${usd.toFixed(2)}`;
 
@@ -1769,14 +1776,17 @@
     // sign of life once abandoned.
     function sessionElapsed(s) {
       if (s.status === "open") {
-        let last = "";
-        return span({ "data-testid": "session-elapsed" }, () => {
+        let last = null;
+        let elapsed = null;
+        elapsed = span({ "data-testid": "session-elapsed" }, () => {
           void runTickNow.val;
           const words = fmtLength(Date.now() - s.startedAt);
-          if (words !== last) scheduleCardFit();
-          last = words;
+          // Its card is fitted again only when the words change in length.
+          if (words.length !== last) scheduleCardFit(() => elapsed);
+          last = words.length;
           return words;
         });
+        return elapsed;
       }
       const end = s.status === "ended" ? (s.endedAt ?? s.lastSeen) : s.lastSeen;
       return span({ "data-testid": "session-elapsed" }, fmtLength(end - s.startedAt));
@@ -1916,8 +1926,9 @@
       // The dot goes with the part after it, so no line starts with a dot.
       const sepd = (...children) => [" ", piece(span({ class: "app-session-sep" }, "·"), " ", ...children)];
       const capUsd = s.cap?.costUsd;
-      scheduleCardFit();
-      return div(
+      let detail = null;
+      scheduleCardFit(() => detail);
+      detail = div(
         { "data-testid": "session-detail", class: "app-session-detail" },
         row(
           "session",
@@ -1963,8 +1974,10 @@
           const run = agentLiveRun(agent);
           if (run === null) return "";
           const file = liveRunFile(run.live);
-          scheduleCardFit();
-          return row("run", piece(liveOfWords(run.live)), file === null ? "" : sepd(file));
+          // Drawn anew: its card is fitted again, and no other.
+          const line = row("run", piece(liveOfWords(run.live)), file === null ? "" : sepd(file));
+          scheduleCardFit(line);
+          return line;
         },
         row(
           "spend",
@@ -2010,6 +2023,7 @@
           }),
         ),
       );
+      return detail;
     };
 
     // Storyboard F27 — a card with a session cuts no word. What gives way is
@@ -2022,7 +2036,12 @@
     //    its state, role and cycle or CR go on to a second line, between two
     //    parts, where the three can't share one.
     function fitAgentCard(card) {
-      if (!card.isConnected || card.offsetWidth === 0) return;
+      if (!card.isConnected) return;
+      if (card.offsetWidth === 0) {
+        // Hidden (a folded pane): fitted once it is shown again, whatever its width then.
+        cardWidths.delete(card);
+        return;
+      }
       const id = card.querySelector(":scope > .app-agent-id");
       const heard = card.querySelector(':scope > [data-testid="agent-heard"]');
       const name = id?.querySelector(".app-agent-name-text") ?? null;
@@ -2093,8 +2112,9 @@
       }
     }
 
-    // Every card with a session is fitted once its width changes, and once
-    // after its words change or a font loads, in the next frame.
+    // A card with a session is fitted once its width changes, and once after
+    // its own words change, in the next frame; a font that loads fits them
+    // all. A card shown again at the width it had stands as it was fitted.
     const cardWidths = new WeakMap();
     const cardResize =
       typeof ResizeObserver === "function"
@@ -2107,19 +2127,38 @@
             }
           })
         : null;
+    // What the next frame fits: the cards holding these nodes (each a node,
+    // or a function answering one once it is drawn), or every card.
+    const cardFitTargets = new Set();
+    let cardFitAll = false;
     let cardFitPending = false;
-    function scheduleCardFit() {
-      if (cardFitPending || typeof requestAnimationFrame !== "function") return;
+    function scheduleCardFit(target) {
+      if (typeof requestAnimationFrame !== "function") return;
+      if (target === undefined) cardFitAll = true;
+      else cardFitTargets.add(target);
+      if (cardFitPending) return;
       cardFitPending = true;
       requestAnimationFrame(() => {
         cardFitPending = false;
-        for (const card of Array.from(document.querySelectorAll(".app-agent-row.app-agent-has-session"))) {
-          cardResize?.observe(card);
-          fitAgentCard(card);
-        }
+        const all = cardFitAll;
+        const targets = [...cardFitTargets];
+        cardFitAll = false;
+        cardFitTargets.clear();
+        const cards = Array.from(document.querySelectorAll(".app-agent-row.app-agent-has-session"));
+        // A card not watched yet is fitted by the watch's first answer.
+        for (const card of cards) cardResize?.observe(card);
+        const fit = all
+          ? cards
+          : new Set(
+              targets
+                .map((t) => (typeof t === "function" ? t() : t))
+                .map((node) => (node?.isConnected ? node.closest(".app-agent-row.app-agent-has-session") : null))
+                .filter((card) => card !== null),
+            );
+        for (const card of fit) fitAgentCard(card);
       });
     }
-    document.fonts?.addEventListener?.("loadingdone", scheduleCardFit);
+    document.fonts?.addEventListener?.("loadingdone", () => scheduleCardFit());
 
     // The card's line as its binding returns it: the node it already shows
     // when the new line reads the same — the same running line, or the same
