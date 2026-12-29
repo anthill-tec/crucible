@@ -24,7 +24,7 @@
 - **AC2:** ten changes to one CR come back as one, as it is now;
 - **AC3:** each case in which a cursor can't be used is told apart;
 - **AC4:** a wait names what it waits for, or reads unknown;
-- **AC5:** no message's text and no word of a prompt or an answer is stored..
+- **AC5:** no message's text and no word of a prompt or an answer is stored.
 
 ## Non-goals
 

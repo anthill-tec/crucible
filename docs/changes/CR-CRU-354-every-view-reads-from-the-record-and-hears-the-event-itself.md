@@ -23,7 +23,7 @@
 - **AC2:** an event on the board is on every open page with no full read;
 - **AC3:** a page that was away for a minute, an hour and a day shows what one opened fresh shows;
 - **AC4:** the busy release holds the 250 ms;
-- **AC5:** each figure has one source, and none is worked out in two places..
+- **AC5:** each figure has one source, and none is worked out in two places.
 
 ## Non-goals
 

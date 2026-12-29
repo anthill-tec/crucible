@@ -25,7 +25,7 @@
 - **AC2:** a state or a spend reported late stands at the time it happened, and an older spend never lowers a newer total;
 - **AC3:** every view and read of sessions gives the same as before, on a copy of a real board;
 - **AC4:** a list with one bad event stores nothing and names it;
-- **AC5:** older sessions read as they did, and no event is made up for them..
+- **AC5:** older sessions read as they did, and no event is made up for them.
 
 ## Non-goals
 

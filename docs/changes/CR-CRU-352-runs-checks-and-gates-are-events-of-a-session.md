@@ -24,7 +24,7 @@
 - **AC2:** a run names its session, and its lane and cost follow it;
 - **AC3:** a run that comes before its session joins it;
 - **AC4:** every read of runs, checks and gates gives the same as before, on a copy of a real board;
-- **AC5:** the largest report a project has filed takes no longer than before..
+- **AC5:** the largest report a project has filed takes no longer than before.
 
 ## Non-goals
 

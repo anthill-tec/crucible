@@ -22,7 +22,7 @@
 - **AC1:** case 8 of the contract: a coder asks its reviewer and is answered, and two links stand, one each way, between the right agents;
 - **AC2:** the contract's eight cases pass on all seven clients;
 - **AC3:** a dispatcher written to the contract of 1.1.0 works without a change;
-- **AC4:** the examples are made from real calls..
+- **AC4:** the examples are made from real calls.
 
 ## Non-goals
 

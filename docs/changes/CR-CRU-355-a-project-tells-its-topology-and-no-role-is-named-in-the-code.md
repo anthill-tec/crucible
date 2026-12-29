@@ -24,7 +24,7 @@
 - **AC2:** a role no one has heard of can be reported by every client, and has its cost read apart;
 - **AC3:** no role but the orchestrator has a meaning by its name anywhere in the code;
 - **AC4:** a change of topology is journalled, and older work stays where it was;
-- **AC5:** a project without a topology looks the same as before..
+- **AC5:** a project without a topology looks the same as before.
 
 ## Non-goals
 
