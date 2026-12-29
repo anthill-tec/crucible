@@ -40,6 +40,7 @@ the messages with other projects to be what is most worth looking at.
 - **A click on a run** opens it in Runs with its cycle, and one on a cycle's name opens it in Workflow. *← timeline*, and the browser's Back, return to
   the same time, zoom, switches and open groups. A click on a message of a project this board holds offers that project's Timeline.
 - **Text from outside,** a subject or an address, is drawn as text, however odd or long.
+- **A message's subject** (the user, Genesis's register Q12, 2026-12-29): the one Sandesh delivered is stored and is what is shown; nothing is looked up by a message's id, and its text is never kept.
 - **The project panel folds by itself** when the Timeline opens (F45 *The whole screen*; approved by the user, 2026-12-28), and stands on every other tab as the reader left it there. Opened while on the Timeline, it stays open there, the next time
   too. The two choices are kept apart on this browser. The phone's foot strip is as it was.
 - **Completeness.** Sandesh reports without retry, so the view never claims to show every message.
@@ -53,7 +54,8 @@ the messages with other projects to be what is most worth looking at.
 - **AC5:** CR-CRU-329's bar for a busy release still holds;
 - **AC6:** with several other projects, each has its lane; the name of one on this board opens its Timeline at the same time, and one known only through Sandesh is no link and says why;
 - **AC7:** the project panel is folded on the Timeline and as the reader left it on every other tab, and a choice made on one never changes the other;
-- **AC8:** on a tab left open with nothing else reported, a lost agent's lane reads *abandoned* from its last report to now, as wide as on a tab opened fresh at that moment, and the summary says the same length.
+- **AC8:** on a tab left open with nothing else reported, a lost agent's lane reads *abandoned* from its last report to now, as wide as on a tab opened fresh at that moment, and the summary says the same length;
+- **AC9:** with the mouse or the keyboard's focus on a message, its card gives the subject as Sandesh delivered it and as the board stored it, whole, however odd or long. The board asks Sandesh for nothing. A message without a subject says so. No read and no page holds a message's text.
 
 ## Non-goals
 
