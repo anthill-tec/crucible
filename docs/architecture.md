@@ -103,6 +103,7 @@ flowchart LR
 | Each answer names the next command; a dispatcher tells the client that it reports | CR-CRU-343, 1.1.0, approved | [spec](changes/CR-CRU-343-every-command-can-be-found-from-the-answers-of-others.md) |
 | A board read whole, a release followed to its evidence; which boards there are is Genesis's to know | CR-CRU-347, CR-CRU-348, 1.2.0; [the design](design/crucible-monitoring.html) approved | [347](changes/CR-CRU-347-one-command-reads-how-a-whole-instance-stands.md), [348](changes/CR-CRU-348-a-release-is-followed-down-to-the-run-that-proves-it.md) |
 | Any role name, the topology as data, what passes between two agents | proposed for 1.2.0 | the event layer |
-| Build and design time, a CR's class, named numbers, quality by model | asked for by Model B; no CR, no release | |
+| How long a CR took to design and to build; a project's own measurements | CR-CRU-349, CR-CRU-350, 1.2.0, approved | [349](changes/CR-CRU-349-the-indices-say-how-long-a-cr-took-to-design-and-to-build.md), [350](changes/CR-CRU-350-a-project-keeps-its-own-measurements-on-the-board.md) |
+| A CR's class in the store, quality by model and effort | put off until there is evidence | |
 
 **This part is kept with the code:** a CR that changes an interface here, or adds a module, changes this section in the same CR.
