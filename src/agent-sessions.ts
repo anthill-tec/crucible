@@ -703,9 +703,25 @@ function lastSeenOf(row: SessionRow): number {
   return row.last_seen ?? row.started_at;
 }
 
-/** An orchestrator's session, by its role or its actor kind, is never abandoned for silence. */
-function isOrchestrators(row: SessionRow): boolean {
-  return row.role === "ORCHESTRATOR" || row.actor === "orchestrator";
+/**
+ * Who is an orchestrator: one by its role or by its actor kind. The one rule
+ * for both a session (never abandoned for silence) and an agent's row (quiet,
+ * never lost, while it holds an open orchestrator's session).
+ */
+export function isOrchestrators(of: { role?: string | null; actor?: string | null }): boolean {
+  return of.role === "ORCHESTRATOR" || of.actor === "orchestrator";
+}
+
+/**
+ * Whether an agent is an orchestrator holding an open session: it holds one,
+ * and its row's role or one of those sessions makes it an orchestrator.
+ * `holding` is its entry in `openSessionHolders`, absent when it holds none.
+ */
+export function holdsAsOrchestrator(
+  agentRole: string | null | undefined,
+  holding: OpenSessionHolding | undefined,
+): boolean {
+  return holding !== undefined && (isOrchestrators({ role: agentRole }) || holding.orchestrators);
 }
 
 function statusOf(row: SessionRow, reading: StatusReading): SessionStatus {
@@ -902,6 +918,39 @@ export function openSessionIdOf(db: Database, projectKey: string, agentId: strin
       )
       .get(projectKey, agentId)?.id ?? null
   );
+}
+
+/** What an agent's open sessions say of it: whether one of them is an orchestrator's. */
+export interface OpenSessionHolding {
+  orchestrators: boolean;
+}
+
+type HolderRow = { project_key: string; agent_id: string; role: string; actor: string | null };
+
+/**
+ * Every agent holding an open session, in the project or across all, or the
+ * one agent named, read in one query: each keyed `<projectKey>\u0000<agentId>`.
+ */
+export function openSessionHolders(
+  db: Database,
+  projectKey?: string,
+  agentId?: string,
+): Map<string, OpenSessionHolding> {
+  const select = `SELECT DISTINCT project_key, agent_id, role, actor FROM agent_sessions WHERE end_state IS NULL`;
+  const rows =
+    projectKey === undefined
+      ? db.query<HolderRow, []>(select).all()
+      : agentId === undefined
+        ? db.query<HolderRow, [string]>(`${select} AND project_key = ?`).all(projectKey)
+        : db
+            .query<HolderRow, [string, string]>(`${select} AND project_key = ? AND agent_id = ?`)
+            .all(projectKey, agentId);
+  const holders = new Map<string, OpenSessionHolding>();
+  for (const row of rows) {
+    const key = `${row.project_key}\u0000${row.agent_id}`;
+    holders.set(key, { orchestrators: isOrchestrators(row) || holders.get(key)?.orchestrators === true });
+  }
+  return holders;
 }
 
 /** The project's sessions under `filter`, newest start first. */

@@ -48,6 +48,9 @@ import {
   deleteProjectSessions,
   insertSession,
   listSessions,
+  openSessionHolders,
+  holdsAsOrchestrator,
+  isOrchestrators,
   openSessionIdOf,
   recordTelemetry,
   seeOpenSessions,
@@ -89,6 +92,7 @@ import type {
   AgentSession,
   SessionCostFacts,
   EndOutcome,
+  OpenSessionHolding,
   SessionEnd,
   SessionFilter,
   SessionSpend,
@@ -213,6 +217,10 @@ interface AgentRow {
   role: string | null;
   // CR-CRU-056 §S1 — NULL for unbound / pre-CR-056 rows (retrofitted column).
   bound_cycle_id: number | null;
+  // The last run's outcome and its time, written by the ingest routes only;
+  // NULL on a row that has had none (retrofitted columns, schema 36).
+  last_outcome?: string | null;
+  last_outcome_at?: number | null;
 }
 
 export interface TouchAgentOpts {
@@ -233,6 +241,12 @@ export interface TouchAgentOpts {
    * contract, applied to bindings).
    */
   boundCycleId?: number;
+  /**
+   * The outcome of a run an ingest route recorded or refused: written as the
+   * agent's `message` AND kept, with this touch's time, as its last outcome.
+   * Only the ingest routes pass it; no heartbeat, state or message does.
+   */
+  outcome?: string;
 }
 
 interface EventRow {
@@ -3745,6 +3759,23 @@ const MIGRATION_BODIES: readonly MigrationBody[] = [
       return !tableExists(db, "agent_sessions") || indexExists(db, SESSION_ENDED_INDEX);
     },
   },
+  {
+    description:
+      "agents: an agent's row keeps its last run's outcome and that outcome's time apart from what it says (nullable `last_outcome` and `last_outcome_at`, additive ALTERs only where missing; every agent held reads none until its next run)",
+    apply(db) {
+      // A store with no agent table gains it later, in its CURRENT shape.
+      if (!tableExists(db, "agents")) return;
+      const present = columnsOf(db, "agents");
+      for (const { column, ddl } of AGENT_OUTCOME_COLUMNS) {
+        if (!present.has(column)) db.exec(ddl);
+      }
+    },
+    satisfiedBy(db) {
+      if (!tableExists(db, "agents")) return true;
+      const present = columnsOf(db, "agents");
+      return AGENT_OUTCOME_COLUMNS.every(({ column }) => present.has(column));
+    },
+  },
 ];
 
 /** A plan's cycles, found by the plan. */
@@ -3975,6 +4006,12 @@ const RELEASE_COLUMN_TABLES = ["events", "runs"] as const;
  */
 const EVENTS_RELEASE_INDEX_DDL = `CREATE INDEX IF NOT EXISTS idx_events_project_release
   ON events (project_key, release, timestamp)`;
+
+/** The agent row's last-outcome columns, each with its literal additive DDL. */
+const AGENT_OUTCOME_COLUMNS: ReadonlyArray<{ column: string; ddl: string }> = [
+  { column: "last_outcome", ddl: "ALTER TABLE agents ADD COLUMN last_outcome TEXT" },
+  { column: "last_outcome_at", ddl: "ALTER TABLE agents ADD COLUMN last_outcome_at INTEGER" },
+];
 
 /** CR-CRU-071 §S1 — the ordered chain; positions ARE the version numbers. */
 export const MIGRATIONS: readonly MigrationStep[] = MIGRATION_BODIES.map((body, index) => ({
@@ -4275,6 +4312,8 @@ export class Store {
         last_seen INTEGER NOT NULL,
         role TEXT,
         bound_cycle_id INTEGER,
+        last_outcome TEXT,
+        last_outcome_at INTEGER,
         PRIMARY KEY (project_key, agent_id)
       );
 
@@ -5254,7 +5293,7 @@ export class Store {
         agentId,
         projectKey,
         status: opts?.status ?? "online",
-        message: opts?.message ?? "",
+        message: opts?.outcome ?? opts?.message ?? "",
         identity: opts?.identity ?? {},
         firstSeen: now,
         lastSeen: now,
@@ -5264,11 +5303,13 @@ export class Store {
         // CR-CRU-056 §S1 — same contract for the cycle binding: ABSENT when
         // the creating touch declared none.
         ...(opts?.boundCycleId !== undefined ? { boundCycleId: opts.boundCycleId } : {}),
+        ...(opts?.outcome !== undefined ? { lastOutcome: opts.outcome, lastOutcomeAt: now } : {}),
       };
       this.db
         .query(
-          `INSERT INTO agents (project_key, agent_id, status, message, identity, first_seen, last_seen, role, bound_cycle_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO agents (project_key, agent_id, status, message, identity, first_seen, last_seen, role, bound_cycle_id,
+             last_outcome, last_outcome_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           agent.projectKey,
@@ -5280,6 +5321,8 @@ export class Store {
           agent.lastSeen,
           agent.role ?? null,
           agent.boundCycleId ?? null,
+          agent.lastOutcome ?? null,
+          agent.lastOutcomeAt ?? null,
         );
       this.emit("agents", projectKey);
       return agent;
@@ -5290,7 +5333,7 @@ export class Store {
       agentId,
       projectKey,
       status: opts?.status ?? (existing.status === "busy" ? "busy" : "online"),
-      message: opts?.message ?? existing.message,
+      message: opts?.outcome ?? opts?.message ?? existing.message,
       identity: opts?.identity !== undefined ? { ...storedIdentity, ...opts.identity } : storedIdentity,
       firstSeen: existing.first_seen,
       lastSeen: now,
@@ -5310,10 +5353,15 @@ export class Store {
         : existing.bound_cycle_id !== null && existing.bound_cycle_id !== undefined
           ? { boundCycleId: existing.bound_cycle_id }
           : {}),
+      // Only an ingest route's outcome moves the last outcome; any other touch keeps it.
+      ...(opts?.outcome !== undefined
+        ? { lastOutcome: opts.outcome, lastOutcomeAt: now }
+        : Store.outcomeOf(existing)),
     };
     this.db
       .query(
-        `UPDATE agents SET status = ?, message = ?, identity = ?, last_seen = ?, role = ?, bound_cycle_id = ?
+        `UPDATE agents SET status = ?, message = ?, identity = ?, last_seen = ?, role = ?, bound_cycle_id = ?,
+           last_outcome = ?, last_outcome_at = ?
          WHERE project_key = ? AND agent_id = ?`,
       )
       .run(
@@ -5323,6 +5371,8 @@ export class Store {
         agent.lastSeen,
         agent.role ?? null,
         agent.boundCycleId ?? null,
+        agent.lastOutcome ?? null,
+        agent.lastOutcomeAt ?? null,
         projectKey,
         agentId,
       );
@@ -5357,7 +5407,11 @@ export class Store {
       .get(projectKey, agentId);
     if (row === null) return null;
     const agent = Store.toAgent(row);
-    if (this.livenessOf(agent, now) === "pruned") {
+    // Its open sessions are read only for a row silent past its prune window:
+    // an orchestrator's open session keeps it.
+    const holding = (): OpenSessionHolding | undefined =>
+      openSessionHolders(this.db, projectKey, agentId).get(`${projectKey}\u0000${agentId}`);
+    if (this.livenessOf(agent, now) === "pruned" && this.livenessOf(agent, now, holding()) === "pruned") {
       this.removeAgent(projectKey, agentId);
       return null;
     }
@@ -5389,10 +5443,12 @@ export class Store {
             )
             .all(projectKey);
 
+    // Every open session's holder, read once for the whole list.
+    const holders = openSessionHolders(this.db, projectKey);
     const live: LiveAgent[] = [];
     for (const row of rows) {
       const agent = Store.toAgent(row);
-      const liveness = this.livenessOf(agent, now);
+      const liveness = this.livenessOf(agent, now, holders.get(`${agent.projectKey}\u0000${agent.agentId}`));
       if (liveness === "pruned") {
         // §S3 lazy prune — physically delete the row, exclude from results.
         this.removeAgent(agent.projectKey, agent.agentId);
@@ -5419,7 +5475,7 @@ export class Store {
     // §S2/G4 — and the SERVER, which recorded the ingest, writes its outcome
     // onto the agent: the client's last heartbeat (`ingesting…`) never
     // outlives the run it narrated.
-    this.touchAgent(projectKey, agentId, { message: ingestOutcome(run.summary) });
+    this.touchAgent(projectKey, agentId, { outcome: ingestOutcome(run.summary) });
     // Discard-on-fail: coverage from a failing run is meaningless, and its
     // files go with it.
     const keepsCoverage = run.coverage !== undefined && run.summary.failed === 0;
@@ -5475,7 +5531,7 @@ export class Store {
     // and, as a test ingest does, the server writes the compile outcome onto
     // the agent, so a run that ended in a compile ingest never reads
     // `ingesting…`.
-    this.touchAgent(projectKey, agentId, { message: compileOutcome(compile, meta?.lint) });
+    this.touchAgent(projectKey, agentId, { outcome: compileOutcome(compile, meta?.lint) });
     const event: RunEvent = {
       id: this.nextEventId(),
       projectKey,
@@ -6543,7 +6599,7 @@ export class Store {
       // A pruned/deleted agent row is a dead agent too — CR-011 already
       // reports it as gone, and a run cannot outlive its runner.
       const reason =
-        agent === null || this.livenessOf(agent, now) === "tombstoned"
+        agent === null || ["tombstoned", "pruned"].includes(this.livenessOf(agent, now))
           ? "agent died"
           : now - run.startedAt >= abandonAfterMs
             ? "abandoned"
@@ -10187,16 +10243,28 @@ export class Store {
     return { ...DEFAULT_LIVENESS, ...project?.liveness };
   }
 
-  livenessOf(agent: Agent, now: number = Date.now()): Liveness {
+  /**
+   * The agent's liveness by its silence. `holding` is its entry in
+   * `openSessionHolders`, absent when it holds no open session. An agent that
+   * is an orchestrator holding an open session (`holdsAsOrchestrator`: by its
+   * role or by that session's), as its session is never abandoned for silence,
+   * reads `stale` however long it is silent, never `tombstoned`, and is never
+   * pruned. Read without it (the sweep of open runs), it goes by silence alone.
+   */
+  livenessOf(agent: Agent, now: number = Date.now(), holding?: OpenSessionHolding): Liveness {
     const { staleAfterMs, tombstoneAfterMs, pruneAfterMs } = this.livenessConfig(
       agent.projectKey,
     );
     const silence = now - agent.lastSeen;
-    // An orchestrator is never pruned for silence: it stays registered until
-    // it unregisters, and past the prune window it reads tombstoned. Both lazy
-    // prune sites (getAgent, listAgents) delete only on "pruned".
-    if (silence >= pruneAfterMs && agent.role !== "ORCHESTRATOR") return "pruned";
-    if (silence >= tombstoneAfterMs) return "tombstoned";
+    const quietOrchestrator = holdsAsOrchestrator(agent.role, holding);
+    // An orchestrator by its role is never pruned for silence: it stays
+    // registered until it unregisters, and past the prune window it reads
+    // tombstoned. Both lazy prune sites (getAgent, listAgents) delete only on
+    // "pruned".
+    if (silence >= pruneAfterMs && !isOrchestrators({ role: agent.role }) && !quietOrchestrator) {
+      return "pruned";
+    }
+    if (silence >= tombstoneAfterMs) return quietOrchestrator ? "stale" : "tombstoned";
     if (silence >= staleAfterMs) return "stale";
     return "online";
   }
@@ -10219,7 +10287,18 @@ export class Store {
       ...(row.bound_cycle_id !== null && row.bound_cycle_id !== undefined
         ? { boundCycleId: row.bound_cycle_id }
         : {}),
+      ...Store.outcomeOf(row),
     };
+  }
+
+  /** The row's last outcome and its time, both or neither. */
+  private static outcomeOf(row: AgentRow): Pick<Agent, "lastOutcome" | "lastOutcomeAt"> {
+    return row.last_outcome !== null &&
+      row.last_outcome !== undefined &&
+      row.last_outcome_at !== null &&
+      row.last_outcome_at !== undefined
+      ? { lastOutcome: row.last_outcome, lastOutcomeAt: row.last_outcome_at }
+      : {};
   }
 
   // ── CR-CRU-022 §S2–§S4 — the analytics reads ────────────────────────────

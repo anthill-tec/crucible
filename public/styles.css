@@ -3277,75 +3277,34 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-diag-preview { contain: inline-size; }
 .app-pane-content { overflow-anchor: none; }
 
-/* An agent's card with a session is three lines while collapsed: who (the
-   name, its message cut to the line, its time), then the session's state,
-   role, cycle, model and time so far, then its spend against its cap and ▾.
-   Expanded, the session opens below them inside the card. Nothing on it turns
-   red: over its cap reads in the card's own ink. */
+/* Storyboard F27: an agent's card with a session reads, from the top, the
+   name and when its agent was last heard; its state, role, cycle or CR,
+   model and time so far; a line of its own while a run is going; and its
+   spend with ▾. It cuts no word: a part is drawn whole or not at all, and
+   what gives way is decided by the card's room (`fitAgentCard`, app.js).
+   Expanded, the session opens below them inside the card. Nothing on it
+   turns red: over its cap reads in the card's own ink. */
 .app-agent-row.app-agent-has-session {
   display: grid;
-  grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto;
-  column-gap: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 8px;
   align-items: baseline;
 }
-/* The first line is the name, then the message and the runtime in one box,
-   then when the agent was last seen. The name's track fills first, so when
-   the line runs out of room the message gives way to it, down to nothing,
-   then the runtime; last seen stays. The 6px between the parts is held
-   inside that box, so a box given way to nothing leaves its room to the
-   name. Without a session the box draws nothing of its own. */
-.app-agent-rest { display: contents; }
-.app-agent-row.app-agent-has-session > .app-agent-rest {
-  display: flex;
-  align-items: baseline;
-  min-width: 0;
-  overflow: hidden;
-}
-/* The message takes only the room the runtime leaves; the runtime shrinks
-   only once the message has none. */
-.app-agent-row.app-agent-has-session > .app-agent-rest > .app-agent-msg {
-  flex: 1 1 0;
-  min-width: 0;
-  box-sizing: border-box;
-  padding-left: 6px;
-}
-/* The runtime is drawn whole or not at all: its figure gives way as one box,
-   and the ellipsis that stands for it is drawn in no colour. */
-.app-agent-row.app-agent-has-session > .app-agent-rest > .app-card-meta {
-  flex: 0 1 auto;
-  min-width: 0;
-  margin-left: 6px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: transparent;
-}
-.app-agent-row.app-agent-has-session > .app-agent-rest > .app-card-meta > .app-figure { color: var(--ink-faint); }
-.app-agent-row.app-agent-has-session > .app-card-meta { margin-left: 6px; }
-.app-agent-row.app-agent-has-session > .app-agent-id,
-.app-agent-row.app-agent-has-session > .app-agent-rest > .app-agent-msg {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  overflow-wrap: normal;
-}
-/* Its name, too long for the line, is cut at its start behind a `…`, so the
-   end of the id (its cycle and role) still shows: the name's box runs right
-   to left, while the name inside is isolated left to right so its characters
-   keep their order. The glyph and the liveness dot never shrink. */
-.app-agent-row.app-agent-has-session > .app-agent-id { display: flex; align-items: baseline; }
-.app-agent-row.app-agent-has-session > .app-agent-id > * { flex: 0 0 auto; white-space: pre; }
-.app-agent-row.app-agent-has-session > .app-agent-id > .app-dot { align-self: center; }
-.app-agent-row.app-agent-has-session > .app-agent-id > .app-agent-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  direction: rtl;
-  text-align: left;
-}
-.app-agent-row.app-agent-has-session .app-agent-name-text { direction: ltr; unicode-bidi: isolate; }
+/* The name is drawn whole: too long for its line, it goes on to the next at
+   a hyphen, and breaks elsewhere only inside a piece wider than the line.
+   While the card is measured no piece breaks, so a piece the line can't hold
+   shows as overflow. */
+.app-agent-row.app-agent-has-session > .app-agent-id { white-space: normal; overflow-wrap: break-word; }
+.app-agent-row.app-agent-has-session.app-name-measure > .app-agent-id { overflow-wrap: normal; }
+.app-agent-heard { font: 10.5px var(--mono); color: var(--ink-faint); white-space: nowrap; justify-self: end; }
+.app-agent-heard-quiet { color: var(--ink); }
+.app-heard-short .app-agent-heard-word { display: none; }
+/* On a line of its own it stands below the session's line: the session's
+   lines join the card's grid, in their order, with it after the first. */
+.app-agent-row.app-heard-own-line > .app-session { display: contents; }
+.app-agent-row.app-heard-own-line > .app-session > * { grid-column: 1 / -1; order: 3; }
+.app-agent-row.app-heard-own-line > .app-session > .app-session-who { order: 1; }
+.app-agent-row.app-heard-own-line > .app-agent-heard { grid-column: 1 / -1; justify-self: start; order: 2; }
 .app-session {
   grid-column: 1 / -1;
   min-width: 0;
@@ -3355,29 +3314,19 @@ button.app-run-coverage:hover { color: var(--ink); }
   color: var(--ink-dim);
   font: 10.5px var(--mono);
 }
-.app-session-line { display: flex; align-items: baseline; gap: 5px; min-width: 0; white-space: nowrap; }
-.app-session-line > * { flex: 0 0 auto; }
-/* In a narrow pane the state, role and cycle give way first: their shrink
-   outweighs the model's so far that the model gives up nothing while they
-   still have room to give. The model then keeps room for its first four
-   letters, and ▾ never shrinks. */
-.app-session-line > .app-session-yield { flex: 0 1000000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.app-session-line > .app-session-model { flex: 0 1 auto; min-width: 4ch; overflow: hidden; text-overflow: ellipsis; }
+/* Each line wraps only between its parts; no part is ever cut. */
+.app-session-line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 5px; min-width: 0; }
+.app-session-line > * { flex: 0 0 auto; white-space: nowrap; }
+.app-session-part > .app-session-sep { margin-right: 5px; }
+.app-session-part-lead > .app-session-sep { display: none; }
+.app-session-no-model > .app-session-part-model,
+.app-session-no-time > .app-session-part-time { display: none; }
 .app-session-state { color: var(--ink); }
 .app-session-sep, .app-session-faint { color: var(--ink-faint); }
-.app-session-spend-line > .app-session-faint,
-.app-session-spend-line > .app-session-tokens,
-.app-session-spend-line > .app-session-cost { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .app-session-over { color: var(--ink); font-weight: 600; }
-/* A figure (a runtime, a count of tokens, a cost, a time) is one box: a part
-   cut short behind an ellipsis loses its words, and its figure only whole,
-   so no figure is ever drawn with some of its digits. The first thing on a
-   line is clipped rather than ellipsed, so a part that starts with its figure
-   starts with an invisible joiner instead. */
+/* A figure (a runtime, a count of tokens, a cost, a time) is one box, so no
+   figure is ever drawn with some of its digits. */
 .app-figure { display: inline-block; }
-.app-agent-row.app-agent-has-session > .app-agent-rest > .app-card-meta::before,
-.app-session-tokens::before,
-.app-session-cost::before { content: "\2060"; }
 .app-session-toggle {
   margin-left: auto;
   padding: 0 4px;
@@ -3401,10 +3350,15 @@ button.app-run-coverage:hover { color: var(--ink); }
   min-width: 0;
   cursor: default;
 }
-.app-session-row { display: grid; grid-template-columns: 7ch minmax(0, 1fr); column-gap: 6px; min-width: 0; }
+/* The label column holds its longest label, "said last", on one line. */
+.app-session-row { display: grid; grid-template-columns: 9ch minmax(0, 1fr); column-gap: 6px; min-width: 0; }
+.app-session-label { white-space: nowrap; }
 .app-session-row > * { min-width: 0; overflow-wrap: break-word; }
 .app-session-label { color: var(--ink-faint); }
 .app-session-value { color: var(--ink); }
+/* A part of an opened card's row is one box: the row breaks between parts,
+   never inside one, unless the part alone is wider than the row. */
+.app-session-piece { display: inline-block; max-width: 100%; }
 .app-session-actions { display: flex; flex-direction: column; gap: 1px; }
 
 /* The Timeline tab (storyboard F45): two bars above the chart (the scope's

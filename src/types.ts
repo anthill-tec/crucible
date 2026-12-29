@@ -99,6 +99,14 @@ export interface Agent {
    * registered unbound: no back-fill, never fabricated.
    */
   boundCycleId?: number;
+  /**
+   * The outcome of the agent's last run, as an ingest route wrote it (a test
+   * run's tally, a compile or lint record, a refusal), and when. Kept apart
+   * from `message`: nothing the agent says touches them. ABSENT on a row that
+   * has had no outcome since it was made.
+   */
+  lastOutcome?: string;
+  lastOutcomeAt?: number;
 }
 
 export interface RunSummary {
