@@ -309,3 +309,152 @@ describe("an orchestrator with an open session, its open runs", () => {
     expect(aborted[0]!.timestamp).toBe(T0 + WINDOW.t2_ms);
   });
 });
+
+// An orchestrator is one by its role or by the actor of its open session, by
+// the one rule the sessions already have: a session whose role is
+// ORCHESTRATOR or whose actor is `orchestrator` is an orchestrator's
+// (`isOrchestrators`, src/agent-sessions.ts). An agent registered under
+// another role whose open session runs as the orchestrator actor reads as an
+// orchestrator with an open session does, while that session is open; once it
+// ends, its row goes by its own role again.
+
+/** Registers the agent as `report` and starts its session as the orchestrator actor. */
+async function withOrchestratorActorSession(h: BoardHandle, key: string, agentId: string): Promise<string> {
+  await register(h, key, agentId, "report");
+  return startedSession(h, {
+    projectKey: key,
+    agentId,
+    role: "report",
+    actor: "orchestrator",
+    startedAt: Date.now(),
+  });
+}
+
+describe("an agent whose open session runs as the orchestrator, in the agents' read", () => {
+  test("silent past its project's tombstone time it reads stale, its role still report, its idle line kept and its running time going on", async () => {
+    const h = boot();
+    const key = await project(h, WINDOW);
+    await withOrchestratorActorSession(h, key, "by-actor");
+
+    at(WINDOW.t2_ms + 1_000);
+    const quiet = await agentOf(h, key, "by-actor");
+    expect(quiet.role).toBe("report");
+    expect(quiet.liveness).toBe("stale");
+    expect(quiet.runtime_ms).toBe(WINDOW.t2_ms + 1_000);
+    expect(quiet.idleLine).toBe("idle · report · no cycle bound · seen 1m ago");
+  });
+
+  test("past the prune time, and ten days on, it stays listed and reads stale", async () => {
+    const h = boot();
+    const key = await project(h, WINDOW);
+    await withOrchestratorActorSession(h, key, "by-actor");
+
+    at(WINDOW.t3_ms + 1_000);
+    expect((await agentOf(h, key, "by-actor")).liveness).toBe("stale");
+
+    at(10 * DAY);
+    const tenDaysOn = await agentOf(h, key, "by-actor");
+    expect(tenDaysOn.liveness).toBe("stale");
+    expect(tenDaysOn.lastSeen).toBe(T0);
+    expect(tenDaysOn.runtime_ms).toBe(10 * DAY);
+  });
+
+  test("its session ended, it goes by its own role again: tombstoned past the tombstone time and gone past the prune time", async () => {
+    const h = boot();
+    const key = await project(h, WINDOW);
+    const session = await withOrchestratorActorSession(h, key, "by-actor");
+    const endedAt = at(5_000);
+    const ended = await endSession(h, { projectKey: key, session, endedAt, endState: "done" });
+    expect(ended.status, JSON.stringify(ended.body)).toBe(200);
+
+    // Its end is its last sign of life: the silence counts from it.
+    at(5_000 + WINDOW.t2_ms);
+    const lost = await agentOf(h, key, "by-actor");
+    expect(lost.liveness).toBe("tombstoned");
+    expect(lost).not.toHaveProperty("idleLine");
+
+    at(5_000 + WINDOW.t3_ms);
+    expect((await agentsOf(h, key)).map((a) => a.agentId)).not.toContain("by-actor");
+  });
+
+  test("an agent of the same role whose open session runs as an agent goes by its silence, as today: tombstoned past the tombstone time, gone past the prune time", async () => {
+    const h = boot();
+    const key = await project(h, WINDOW);
+    await withOrchestratorActorSession(h, key, "by-actor");
+    await register(h, key, "plain", "report");
+    await startedSession(h, { projectKey: key, agentId: "plain", role: "report", actor: "agent", startedAt: Date.now() });
+
+    at(WINDOW.t2_ms + 1_000);
+    expect((await agentOf(h, key, "plain")).liveness).toBe("tombstoned");
+
+    at(WINDOW.t3_ms + 1_000);
+    const listed = (await agentsOf(h, key)).map((a) => a.agentId);
+    expect(listed).not.toContain("plain");
+    expect(listed).toContain("by-actor");
+  });
+});
+
+describe("an agent whose open session runs as the orchestrator, in the single read of its row", () => {
+  test("past the prune time the store's read of its row answers it, and the agents' read still lists it after", async () => {
+    const h = boot();
+    const key = await project(h, WINDOW);
+    await withOrchestratorActorSession(h, key, "by-actor");
+
+    at(WINDOW.t3_ms + 1_000);
+    const row = h.store.getAgent(key, "by-actor");
+    expect(row?.agentId).toBe("by-actor");
+    expect(row?.lastSeen).toBe(T0);
+    expect((await agentOf(h, key, "by-actor")).liveness).toBe("stale");
+  });
+
+  test("the control: an agent of the same role with no session is pruned by the store's read of its row past the prune time", async () => {
+    const h = boot();
+    const key = await project(h, WINDOW);
+    await register(h, key, "sessionless", "report");
+
+    at(WINDOW.t3_ms + 1_000);
+    expect(h.store.getAgent(key, "sessionless")).toBeNull();
+    expect((await agentsOf(h, key)).map((a) => a.agentId)).not.toContain("sessionless");
+  });
+});
+
+describe("an agent whose open session runs as the orchestrator, in the projects' read", () => {
+  test("silent past the tombstone time it counts among the agents online, where an agent of the same role whose session runs as an agent does not", async () => {
+    const h = boot();
+    const key = await project(h, WINDOW);
+    await withOrchestratorActorSession(h, key, "by-actor");
+    await register(h, key, "plain", "report");
+    await startedSession(h, { projectKey: key, agentId: "plain", role: "report", startedAt: Date.now() });
+
+    at(WINDOW.t2_ms + 1_000);
+    const rollup = await rollupOf(h, key);
+    expect(rollup.agentsTotal).toBe(2);
+    expect(rollup.agentsOnline).toBe(1);
+  });
+});
+
+describe("an agent whose open session runs as the orchestrator, its open runs", () => {
+  test("a run it left open is aborted `agent died` once it is silent past the tombstone time, and not a moment sooner", async () => {
+    const h = boot();
+    const key = await project(h, WINDOW);
+    await withOrchestratorActorSession(h, key, "by-actor");
+    const started = await postJson(h, "/api/v2/runs/start", { projectKey: key, agentId: "by-actor" });
+    expect(started.status, JSON.stringify(started.body)).toBe(202);
+    const runId = started.body.runId as string;
+
+    at(WINDOW.t2_ms - 1);
+    await agentsOf(h, key);
+    const before = await getJson(h, `/api/v2/events?project=${key}`);
+    expect((before.openRuns as Array<{ runId: string }>).map((r) => r.runId)).toEqual([runId]);
+
+    at(WINDOW.t2_ms);
+    await agentsOf(h, key);
+    const after = await getJson(h, `/api/v2/events?project=${key}`);
+    expect(after.openRuns).toEqual([]);
+    const aborted = (after.events as Array<Record<string, unknown>>).filter((e) => e.status === "aborted");
+    expect(aborted.length).toBe(1);
+    expect(aborted[0]!.agentId).toBe("by-actor");
+    expect(aborted[0]!.abortReason).toBe("agent died");
+    expect(aborted[0]!.timestamp).toBe(T0 + WINDOW.t2_ms);
+  });
+});
