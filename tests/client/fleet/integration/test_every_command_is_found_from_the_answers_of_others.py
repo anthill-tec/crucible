@@ -64,6 +64,7 @@ from tests.client.command_walk import (
     help_lines,
     missing_required,
     named_commands,
+    probe_words,
     repeats_the_call,
     server_addresses,
     unfilled_held,
@@ -263,6 +264,7 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
         return [a for a in read if busy or a.state != BUSY_LABEL]
 
     def probe_answer(self, stack, label, words):
+        words = probe_words(words, self.probers[stack].contexts[label])
         found = [a for a in self.probers[stack].answers
                  if a.state == label and a.called == tuple(words)]
         self.assertEqual(len(found), 1, f"{stack}: the probe `{' '.join(words)}` in [{label}]")

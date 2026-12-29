@@ -504,6 +504,13 @@ WALK_STATES = (
 REPORTS = "{reports}"
 ACTIVE_CYCLE = "{active-cycle}"
 
+
+def probe_words(words, ctx):
+    """`words` as a probe in the project `ctx` runs them: `REPORTS` and
+    `ACTIVE_CYCLE` replaced by its reports folder and its active cycle."""
+    return tuple(ctx["reports"] if w == REPORTS else ctx.get("cycle", "1")
+                 if w == ACTIVE_CYCLE else w for w in words)
+
 #: The setting-up steps of the states a probe may start from.
 PLAN_OPEN_STEPS = _PLAN_OPEN
 CYCLE_ACTIVE_STEPS = _CYCLE_ACTIVE
@@ -753,8 +760,7 @@ class ClientWalk:
                                                   [("probe_passes", "pass")])))
         answers = []
         for words in commands:
-            words = tuple(ctx["reports"] if w == REPORTS else ctx.get("cycle", "1")
-                          if w == ACTIVE_CYCLE else w for w in words)
+            words = probe_words(words, ctx)
             argv = [] if not words else self.with_project_dir(words[0], list(words), ctx)
             answers.append(self.read(state, identity, ctx, words, argv, followed=False))
         return ctx, answers
@@ -803,6 +809,7 @@ __all__ = [
     "HOME_VERB", "NamedCommand", "ORCHESTRATOR", "RELEASE", "SetupRefused",
     "WALK_STATES", "WalkState", "added_verb_environment", "client_verbs",
     "command_words", "error_text", "held_kinds", "help_lines", "missing_required",
-    "named_commands", "read_envelope", "repeats_the_call", "server_addresses",
+    "named_commands", "probe_words", "read_envelope", "repeats_the_call",
+    "server_addresses",
     "slot_kind", "unfilled_held", "unknown_flags", "unreached_message", "walk_all",
 ]
