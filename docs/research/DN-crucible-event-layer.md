@@ -179,3 +179,5 @@ Each is scored again at its gap analysis. With what 1.2.0 holds now, 24 points, 
   gain against the lost cache. It leaves it be, hands over to a fresh agent with a short account, changes when the cache is lost anyway, moves when a quota ends, or stops and asks. Each change is an event with its reason. Nai's queue is partitioned, so that each agent's events stay in order while many are taken side by side.
 
 - building the dispatcher; choosing a tool or a model; stopping an agent; reading a message's text; another database.
+
+**To weigh here, asked for by Genesis (2026-12-29, Sandesh #3378):** a reader that stops and resumes gets every change once, from a cursor that outlives a restart and an upgrade of the board. If one entry is one record, such a feed may come with it for little. It is not a CR yet; the draft is worked out once this note is approved.
