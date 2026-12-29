@@ -2672,9 +2672,56 @@ export function timelineSpendRise(session, now, telemetryWholeSince) {
   return { rise: kept ? "reported" : "straight", points, capUsd, over: capUsd !== undefined && usd > capUsd };
 }
 
+/** The first wait before a threshold the board did not yet agree with is asked again; it doubles each time. */
+const THRESHOLD_ASK_AGAIN_MS = 5_000;
+
+/** Who is an orchestrator: one by its role or by its session's actor, as the board takes it. */
+function isOrchestrator(of) {
+  return of?.role === "ORCHESTRATOR" || of?.actor === "orchestrator";
+}
+
+/**
+ * The thresholds a page left open still asks the board about, each with when
+ * it is next asked. A threshold is spent once the board's answer agrees with
+ * it: past quiet the agent is `stale` or `tombstoned`; past lost `tombstoned`,
+ * its open session no longer open; past removed it is gone, and so is not
+ * among `agents`. An orchestrator by its row's role or by its held open
+ * session has no lost, removed or abandoned threshold while that session is
+ * open. One never asked is asked at its time; one asked `tries` times, last
+ * at `last`, is asked again 5 s after that, then 10, 20, 40 s, doubling.
+ * `asked` holds the asks by threshold key; a report gives new thresholds, so
+ * new keys. Answers `{ thresholds: [{ key, askAt }], next }`.
+ */
+export function thresholdAsks(agents, sessionOf, windowOf, asked) {
+  const thresholds = [];
+  let next = Infinity;
+  const add = (agent, kind, at) => {
+    if (!Number.isFinite(at)) return;
+    const key = `${agent.projectKey}\u0000${agent.agentId}\u0000${kind}\u0000${at}`;
+    const ask = asked.get(key);
+    const askAt = ask === undefined ? at : ask.last + THRESHOLD_ASK_AGAIN_MS * 2 ** (ask.tries - 1);
+    thresholds.push({ key, askAt });
+    if (askAt < next) next = askAt;
+  };
+  for (const agent of agents) {
+    if (!Number.isFinite(agent.lastSeen)) continue;
+    const w = windowOf(agent.projectKey);
+    const session = sessionOf(agent);
+    const open = session?.status === "open";
+    const orchestrator = open && (isOrchestrator({ role: agent.role }) || isOrchestrator(session));
+    if (agent.liveness === "online") add(agent, "quiet", agent.lastSeen + w.staleAfterMs);
+    if (orchestrator) continue;
+    if (agent.liveness !== "tombstoned") add(agent, "lost", agent.lastSeen + w.tombstoneAfterMs);
+    add(agent, "removed", agent.lastSeen + w.pruneAfterMs);
+    if (open) add(agent, "abandoned", session.lastSeen + w.tombstoneAfterMs);
+  }
+  return { thresholds, next };
+}
+
 // Bridge for the nomodule app shell (app.js consumes window.CrucibleLogic).
 if (typeof window !== "undefined") {
   window.CrucibleLogic = {
+    thresholdAsks,
     filterEvents,
     diagnosticLine,
     quotaResetText,

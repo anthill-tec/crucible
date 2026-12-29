@@ -603,13 +603,11 @@
     }
 
     async function refetchAgents() {
-      const askedAt = Date.now();
       try {
         const agents = await getJson("/api/v2/agents");
         vanX.replace(state.agents, () => agents.agents ?? []);
         agentsReplaced.val += 1;
         markSynced();
-        thresholdsSpentTo = Math.max(thresholdsSpentTo, askedAt);
         planThresholdRead();
       } catch {
         // Keep the last-known agents visible.
@@ -621,43 +619,37 @@
     // session (abandoned). The board says what each then is; the page works
     // out only when to ask. That moment is worked out as the agents, their
     // sessions or the projects' thresholds arrive, and the tick only looks
-    // whether it has come. An agents read spends every moment up to when it
-    // was asked. A threshold read asks the agents with their projects and
-    // sessions, once for every agent then due; the next comes no sooner than
-    // five seconds later, so a read that fails, or one a clock ahead of the
-    // board's asked too soon, makes no loop. A hidden tab asks nothing.
-    const THRESHOLD_READ_GAP_MS = 5_000;
-    let thresholdsSpentTo = -Infinity;
-    let thresholdReadNotBefore = -Infinity;
+    // whether it has come. A threshold stays due until the board's answer
+    // agrees with it (`L.thresholdAsks`); one it does not yet agree with is
+    // asked again 5 s later, then 10, 20, 40 s, doubling, so a read that
+    // fails, or a clock ahead of the board's, makes no loop. A threshold
+    // read asks the agents with their projects and sessions, once for every
+    // agent then due. What is kept of the asks goes with the threshold: a
+    // report, an agreeing answer or the agent gone. A hidden tab asks nothing.
+    let thresholdAsked = new Map();
+    let plannedThresholds = [];
     let nextThresholdRead = Infinity;
     function planThresholdRead() {
       const windows = new Map(
         state.projects.map((p) => [p.key, { ...MANAGER_LIVENESS_DEFAULTS, ...(p.liveness ?? {}) }]),
       );
       const windowOf = (projectKey) => windows.get(projectKey) ?? MANAGER_LIVENESS_DEFAULTS;
-      let next = Infinity;
-      const consider = (at) => {
-        if (at > thresholdsSpentTo && at < next) next = at;
-      };
-      for (const agent of state.agents) {
-        if (!Number.isFinite(agent.lastSeen)) continue;
-        const w = windowOf(agent.projectKey);
-        consider(agent.lastSeen + w.staleAfterMs);
-        consider(agent.lastSeen + w.tombstoneAfterMs);
-        consider(agent.lastSeen + w.pruneAfterMs);
-      }
-      for (const [key, session] of agentSessions.val) {
-        if (session.status !== "open" || !Number.isFinite(session.lastSeen)) continue;
-        consider(session.lastSeen + windowOf(key.split("\u0000")[0]).tombstoneAfterMs);
-      }
-      nextThresholdRead = Math.max(next, thresholdReadNotBefore);
+      const sessionOf = (agent) => agentSessions.val.get(sessionKey(agent.projectKey, agent.agentId));
+      const { thresholds, next } = L.thresholdAsks(state.agents, sessionOf, windowOf, thresholdAsked);
+      const kept = new Map();
+      for (const { key } of thresholds) if (thresholdAsked.has(key)) kept.set(key, thresholdAsked.get(key));
+      thresholdAsked = kept;
+      plannedThresholds = thresholds;
+      nextThresholdRead = next;
     }
     function readAtThreshold() {
       const now = Date.now();
       if (now < nextThresholdRead || document.visibilityState === "hidden") return;
-      thresholdReadNotBefore = now + THRESHOLD_READ_GAP_MS;
-      // Asked again then if this read fails; the read that lands plans anew.
-      nextThresholdRead = thresholdReadNotBefore;
+      for (const { key, askAt } of plannedThresholds) {
+        if (askAt <= now) thresholdAsked.set(key, { tries: (thresholdAsked.get(key)?.tries ?? 0) + 1, last: now });
+      }
+      // Asked again by the doubling if this read fails; the read that lands plans anew.
+      planThresholdRead();
       refetch(FRAME_SLICES.agents);
     }
     document.addEventListener("visibilitychange", readAtThreshold);
