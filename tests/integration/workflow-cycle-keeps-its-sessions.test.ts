@@ -24,9 +24,9 @@
 //                         `cycle-row`, History's `lens-cycle-row`) or inside
 //                         its CR's `cr-sessions`; `data-session-id` is the
 //                         session's id. Inside it:
-//     session-line-role     its role
-//     session-line-model    its model, or unknown
-//     session-line-end      how it ended (done | abandoned | unknown), or
+//     session-line-role     its role, or role unknown
+//     session-line-model    its model, or model unknown
+//     session-line-end      how it ended (done | abandoned | end unknown), or
 //                           running while it is open
 //     session-line-verdict  its verdict, only when it has one
 //     session-line-time     its time: to its end, to its last sign of life
@@ -581,7 +581,9 @@ describe("a cycle lists its sessions, one line each", () => {
     expect(partCount(running, "verdict")).toBe(0);
   });
 
-  test("what nobody reported reads unknown: a session with no model, whose end is unknown", async () => {
+  // Storyboard F27, *The card says what is unknown, and cuts no word*: what
+  // is unknown is named, never a bare "unknown", here as on the agent's card.
+  test("what nobody reported is named: a session with no model, whose end is unknown, reads model unknown and end unknown", async () => {
     setSystemTime(T0);
     const { model: _model, ...bare } = endedSession("ses-bare", "alpha-red", "RED", onCycle(1309, CR), 5, {
       endState: "unknown",
@@ -590,9 +592,43 @@ describe("a cycle lists its sessions, one line each", () => {
 
     const line = lineOf(rowOf(1309), "ses-bare");
     expect(part(line, "role")).toBe("RED");
-    expect(part(line, "model")).toBe("unknown");
-    expect(part(line, "end")).toBe("unknown");
+    expect(part(line, "model")).toBe("model unknown");
+    expect(part(line, "end")).toBe("end unknown");
     expect(part(line, "time")).toMatch(/^5m\b/);
+    expect(squash(line).split(" · "), "no part of the line is a bare unknown").not.toContain("unknown");
+  });
+
+  test("a session with nothing reported but its start names each unknown fact, in Now and in History alike", async () => {
+    setSystemTime(T0);
+    const { model: _m, role: _r, ...nowBare } = endedSession("ses-now-bare", "alpha-red", "RED", onCycle(1309, CR), 5, {
+      endState: "unknown",
+    });
+    const closed = plan(51, "GAMMA-4", "closed", "12", [cycle(701, "the first cycle", "red-green", "done")]);
+    const { model: _m2, role: _r2, ...pastBare } = endedSession(
+      "ses-past-bare",
+      "gamma-red",
+      "RED",
+      onCycle(701, "GAMMA-4"),
+      8,
+      { endState: "unknown" },
+    );
+    await mountWorkflow(
+      boardOf({ plans: [f30Plan(), closed], sessions: [nowBare, pastBare] as SessionRecord[] }),
+    );
+
+    const now = lineOf(rowOf(1309), "ses-now-bare");
+    expect(part(now, "role")).toBe("role unknown");
+    expect(part(now, "model")).toBe("model unknown");
+    expect(part(now, "end")).toBe("end unknown");
+    expect(squash(now).split(" · ")).not.toContain("unknown");
+
+    await openGroup("GAMMA-4");
+    const past = lineOf(rowOf(701), "ses-past-bare");
+    expect(part(past, "role")).toBe("role unknown");
+    expect(part(past, "model")).toBe("model unknown");
+    expect(part(past, "end")).toBe("end unknown");
+    expect(part(past, "time")).toMatch(/^8m\b/);
+    expect(squash(past).split(" · ")).not.toContain("unknown");
   });
 
   test("an abandoned session stays visible under its cycle after its agent is pruned from the rail", async () => {

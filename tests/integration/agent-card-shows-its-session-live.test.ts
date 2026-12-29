@@ -19,12 +19,12 @@
 // builds to; figures and states are pinned, never whole sentences):
 //   agent-session       inside the agent's `agent-row`, only when the agent
 //                       has a session; `data-session-id` is the session's id
-//   session-state       working | blocked | abandoned | … | unknown
+//   session-state       working | blocked | abandoned | … | state unknown
 //   session-role        the session's role
 //   session-cycle       the cycle it is attributed to
-//   session-model       its model, or unknown
+//   session-model       its model, or model unknown
 //   session-elapsed     time so far
-//   session-spend       its cost ($), notional on a plan, or unknown; the
+//   session-spend       its cost ($), notional on a plan, or spend unknown; the
 //                       board's own derived cost (`derivedCost`) when there is
 //                       one, else the harness's reported one (`spend.costUsd`);
 //                       `data-cost-source` "board" or "harness" says whose,
@@ -394,7 +394,9 @@ describe("an agent's card shows its newest session, compact by default", () => {
     expect(detailOf(card)).toBeNull();
   });
 
-  test("what nobody reported reads unknown: a session started with no state, no model and no spend", async () => {
+  // Storyboard F27, *The card says what is unknown, and cuts no word*: each
+  // unknown fact is named, never a bare "unknown".
+  test("what nobody reported is named: a session started with no state, no model and no spend reads state unknown, model unknown and spend unknown", async () => {
     setSystemTime(T0);
     const bare: SessionRecord = {
       id: "ses-bare",
@@ -409,9 +411,9 @@ describe("an agent's card shows its newest session, compact by default", () => {
 
     const card = cardOf("bare-agent");
     expect(sessionOf(card).getAttribute("data-session-id")).toBe("ses-bare");
-    expect(compact(card, "state")).toBe("unknown");
-    expect(compact(card, "model")).toBe("unknown");
-    expect(compact(card, "spend")).toBe("unknown");
+    expect(compact(card, "state")).toBe("state unknown");
+    expect(compact(card, "model")).toBe("model unknown");
+    expect(compact(card, "spend")).toBe("spend unknown");
     // What was reported is still shown.
     expect(compact(card, "role")).toBe("VERIFY");
     expect(compact(card, "cycle")).toContain("1311");
@@ -548,7 +550,7 @@ describe("the card's cost is the board's own, the harness's beside it", () => {
     expect(card.querySelector('[data-testid="session-spend"]')!.getAttribute("data-cost-source")).toBe("harness");
   });
 
-  test("neither cost reads unknown, says no one's, and is never over its cap", async () => {
+  test("neither cost reads spend unknown, says no one's, and is never over its cap", async () => {
     setSystemTime(T0);
     const session = liveGreen("no-cost", {
       spend: { tokens: { input: 300_000, output: 60_000 } },
@@ -557,7 +559,8 @@ describe("the card's cost is the board's own, the harness's beside it", () => {
 
     const card = cardOf("no-cost");
     expect(sessionOf(card).getAttribute("data-session-id")).toBe("ses-no-cost-1");
-    expect(compact(card, "spend")).toBe("unknown");
+    // Storyboard F27: the unknown fact is named.
+    expect(compact(card, "spend")).toBe("spend unknown");
     expect(card.querySelector('[data-testid="session-spend"]')!.hasAttribute("data-cost-source")).toBe(false);
     expect(compact(card, "cap")).toContain("$4.00");
     expect(compactCount(card, "over-cap")).toBe(0);
@@ -780,11 +783,16 @@ describe("a live session's card updates as its reports arrive, without a reload"
     await expand(cardOf("stays-open"));
     expect(detailOf(cardOf("stays-open"))).not.toBeNull();
 
-    board.agents = [agent("stays-open", { lastSeen: T0 - 1_000, message: "still going" })];
+    // Storyboard F27: a card with a session says when its agent was last
+    // heard beside the name, where the message stood before.
+    expect(squash(cardOf("stays-open").querySelector('[data-testid="agent-heard"]'))).toBe("heard just now");
+    board.agents = [agent("stays-open", { lastSeen: T0 - 30_000, message: "still going" })];
     await frame("agents");
 
     const card = cardOf("stays-open");
-    expect(squash(card.querySelector(".app-agent-msg")), "the agents were read again").toContain("still going");
+    expect(squash(card.querySelector('[data-testid="agent-heard"]')), "the agents were read again").toBe(
+      "heard 30s ago",
+    );
     expect(toggleOf(card).getAttribute("aria-expanded")).toBe("true");
     expect(detailOf(card)).not.toBeNull();
   });
@@ -819,8 +827,8 @@ describe("a live session's card updates as its reports arrive, without a reload"
     const card = cardOf("reused-id");
     expect(sessionOf(card).getAttribute("data-session-id")).toBe("ses-reused-second");
     expect(compact(card, "role")).toBe("VERIFY");
-    expect(compact(card, "spend")).toBe("unknown");
-    expect(compact(card, "state")).toBe("unknown");
+    expect(compact(card, "spend")).toBe("spend unknown");
+    expect(compact(card, "state")).toBe("state unknown");
     expect(squash(card)).not.toContain("$1.84");
   });
 });
