@@ -40,7 +40,7 @@ axi:
   events: []
   session: <session-id-1>
   changed: true
-  help[2]: session-state --session <session-id-1> --state <state> — working or blocked,session-spend --session <session-id-1> --cost-usd <usd> — the spend so far
+  help[2]: session-state --session <session-id-1> --state working — or blocked,session-spend --session <session-id-1> --cost-usd <usd> — the spend so far
   context:
     projectKey: <project-key>
     agentId: red-1
@@ -71,7 +71,7 @@ axi:
   events: []
   session: <session-id-2>
   changed: true
-  help[2]: session-state --session <session-id-2> --state <state> — working or blocked,session-spend --session <session-id-2> --cost-usd <usd> — the spend so far
+  help[2]: session-state --session <session-id-2> --state working — or blocked,session-spend --session <session-id-2> --cost-usd <usd> — the spend so far
   context:
     projectKey: <project-key>
     agentId: green-1
@@ -93,7 +93,7 @@ axi:
   tier: none
   events: []
   error: "role must be one of RED | GREEN | FIX | VERIFY | ORCHESTRATOR | report (got \"PLANNER\")"
-  help[3]: session-start --help,session-state --session <session> --state <state> — working or blocked,session-spend --session <session> --cost-usd <usd> — the spend so far
+  help[1]: session-start --help
   context:
   warnings: []
 ```
@@ -113,7 +113,7 @@ axi:
   tier: none
   events: []
   error: "session-start needs --agent <id>: the agent the session is started for (sent as agentId)"
-  help[3]: session-start --help,session-state --session <session> --state <state> — working or blocked,session-spend --session <session> --cost-usd <usd> — the spend so far
+  help[1]: session-start --help
   context:
   warnings: []
 ```
@@ -133,7 +133,7 @@ axi:
   tier: none
   events: []
   error: "startedAt <time-ms> is more than 5 minutes ahead of the board's clock (<time-ms>); report it on a clock within that of the board's, or leave it out for the board's own"
-  help[3]: session-start --agent red-2 --role RED — start the agent's session,session-state --session <session> --state <state> — working or blocked,session-spend --session <session> --cost-usd <usd> — the spend so far
+  help[1]: session-start --agent red-2 --role RED — start the agent's session
   context:
     projectKey: <project-key>
     agentId: red-2
@@ -155,7 +155,7 @@ axi:
   tier: none
   events: []
   error: "cr OTHER-1 is not the CR of cycle <cycle-id>, which is EXAMPLES-1"
-  help[3]: "cycle <cycle-id> belongs to EXAMPLES-1: name that CR, or leave cr out and the cycle's CR is taken",session-state --session <session> --state <state> — working or blocked,session-spend --session <session> --cost-usd <usd> — the spend so far
+  help[1]: "cycle <cycle-id> belongs to EXAMPLES-1: name that CR, or leave cr out and the cycle's CR is taken"
   context:
     projectKey: <project-key>
     agentId: red-3
@@ -178,7 +178,7 @@ axi:
   events: []
   session: <session-id-3>
   changed: true
-  help[2]: session-state --session <session-id-3> --state <state> — working or blocked,session-spend --session <session-id-3> --cost-usd <usd> — the spend so far
+  help[2]: session-state --session <session-id-3> --state working — or blocked,session-spend --session <session-id-3> --cost-usd <usd> — the spend so far
   context:
     projectKey: <project-key>
     agentId: report-1
@@ -203,7 +203,7 @@ axi:
   events: []
   session: <session-id-1>
   changed: true
-  help[2]: session-spend --session <session-id-1> --cost-usd <usd> — the spend so far,session-end --session <session-id-1> --end-state <state> — the session's end
+  help[2]: "session-end --session <session-id-1> --end-state done — the session's end, or abandoned",session-spend --session <session-id-1> --cost-usd <usd> — the spend so far
   context:
     projectKey: <project-key>
     agentId: red-1
@@ -226,7 +226,7 @@ axi:
   events: []
   session: <session-id-1>
   changed: true
-  help[2]: session-spend --session <session-id-1> --cost-usd <usd> — the spend so far,session-end --session <session-id-1> --end-state <state> — the session's end
+  help[2]: "session-end --session <session-id-1> --end-state done — the session's end, or abandoned",session-spend --session <session-id-1> --cost-usd <usd> — the spend so far
   context:
     projectKey: <project-key>
   warnings: []
@@ -247,7 +247,7 @@ axi:
   tier: none
   events: []
   error: "state must be one of working | blocked | done (got \"paused\")"
-  help[3]: session-state --help,session-spend --session <session> --cost-usd <usd> — the spend so far,session-end --session <session> --end-state <state> — the session's end
+  help[1]: session-state --help
   context:
   warnings: []
 ```
@@ -267,7 +267,7 @@ axi:
   tier: none
   events: []
   error: agent never-started has no open session in this project
-  help[3]: session-start --agent never-started --role <role> — start the agent's session,session-spend --session <session> --cost-usd <usd> — the spend so far,session-end --session <session> --end-state <state> — the session's end
+  help[1]: session-start --agent never-started --role <role> — start the agent's session
   context:
     projectKey: <project-key>
     agentId: never-started
@@ -338,7 +338,7 @@ axi:
   events: []
   session: <session-id-1>
   changed: true
-  help[1]: session-end --session <session-id-1> --end-state <state> — the session's end
+  help[1]: "session-end --session <session-id-1> --end-state done — the session's end, or abandoned"
   context:
     projectKey: <project-key>
     agentId: red-1
@@ -360,7 +360,7 @@ axi:
   tier: none
   events: []
   error: spend is required
-  help[2]: session-spend --help,session-end --session <session> --end-state <state> — the session's end
+  help[1]: session-spend --help
   context:
   warnings: []
 ```
@@ -405,7 +405,7 @@ axi:
   tier: none
   events: []
   error: "endState must be one of done | abandoned | unknown (got \"finished\")"
-  help[2]: session-end --help,unregister --agent <agentId> — the end of the agent's work
+  help[1]: session-end --help
   context:
   warnings: []
 ```
@@ -594,7 +594,7 @@ axi:
   tier: none
   events: []
   error: "unrecognized arguments: --session <session-id-1>"
-  help[1]: auto-ingest --help --agent <agent>
+  help[1]: auto-ingest --help
   context:
   warnings: []
 ```
@@ -638,7 +638,7 @@ axi:
   tier: none
   events: []
   error: "the following arguments are required: --text"
-  help[1]: orchestrator-event --help --agent <event-reporter> --type <event-type> --text <event-text>
+  help[1]: orchestrator-event --help
   context:
   warnings: []
 ```
@@ -722,7 +722,7 @@ axi:
   tier: none
   events: []
   error: plan is required
-  help[2]: quota --help,orchestrator-event --agent <agentId> --type <type> --text <text> — a decision or an event to record
+  help[1]: quota --help
   context:
   warnings: []
 ```
