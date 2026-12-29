@@ -1,6 +1,6 @@
 # CR-CRU-342 — the agent card says what is unknown, and cuts no word
 
-**Status:** FILED 2026-12-28 · from the user's reading of the board, 2026-12-28 · the release ruled by the user, 2026-12-28
+**Status:** APPROVED 2026-12-29 (the user) · filed 2026-12-28 from his reading of the board · gap analysis 2026-12-29
 **Type:** fix
 **Depends on:** CR-CRU-326
 **Release:** 1.1.0, wave 13

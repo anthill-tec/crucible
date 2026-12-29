@@ -31,7 +31,7 @@ Not final until the dispatcher's own design is made (CR-MDB-147, CR-MDB-149).
 | How the dispatcher listens to an agent, and what it is written in | Model B |
 | Stopping an agent, or holding it to a cap | Model B |
 | Reporting an agent the dispatcher started | the dispatcher, and no one else |
-| Reporting what no dispatcher starts: an orchestrator, an agent begun by a harness's own tool, a wait for a person | proposed: a small listener of Crucible's (below). Until then, whoever runs it, by hand |
+| Reporting what no dispatcher starts: an orchestrator, an agent begun by a harness's own tool, a wait for a person | proposed: one reader of its usage (below). Until then, whoever runs it, by hand |
 | Which model an agent gets, and why | Model B, in the project's configuration. Crucible gives the figures; nothing switches by itself |
 | How an orchestrator talks to the dispatcher | Model B |
 | The words an orchestrator's event is named by (*ruling*, *override*, …) | Model B |
@@ -46,7 +46,10 @@ Not final until the dispatcher's own design is made (CR-MDB-147, CR-MDB-149).
 
 **One writer for each session: whoever starts it.** The dispatcher puts the agent's id into the environment of the program it starts. A listener that finds one there says nothing.
 
-**The listener is a proposal, not built.** It would only listen, inside an orchestrator's harness, report through the same commands, and ship with Crucible. The dispatcher doesn't need it, and an agent's work goes on if it fails.
+**An orchestrator is metered as any agent is** (Genesis, 2026-12-29). One that a dispatcher starts is reported by it. One that is started directly, as today, may have **one reader of its usage: a proposal, not built.** It ships with Crucible, is set up for the project and bound to the
+exact id of its session, never to the newest file; it reads figures only, no text; it reports through the same commands; and it stays out of any session a dispatcher owns. It counts a session's own use once, from a baseline at each resume or change of CR, and keeps apart what was
+observed, billed, estimated and unknown. Before it is taken up, each harness is checked for its session's id, its totals with and without children, repeated entries and resuming. Waits for a person would need a listener inside the harness, a later proposal. The dispatcher needs neither,
+and an agent's work goes on if they fail.
 
 **An orchestrator's cost** is counted for the CR it works on (`--cr`, or its cycle). One that works on many stands apart, for the wave or the release, and is never spread over the CRs.
 

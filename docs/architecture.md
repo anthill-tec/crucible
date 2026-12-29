@@ -36,7 +36,7 @@ flowchart LR
     RUN["_crucible_run<br/>runs and their reports<br/><i>shipped</i>"]
     SES["_crucible_session<br/>sessions, events, quota<br/><i>1.1.0</i>"]
     PRJ["_crucible_project<br/>a CR's facts, activity<br/><i>1.1.0</i>"]
-    LIS["listener<br/><i>proposed</i>"]
+    LIS["reader of a session's usage<br/><i>proposed</i>"]
   end
   subgraph CS["Crucible: the server"]
     V2["v2: the routes"]
@@ -83,7 +83,7 @@ flowchart LR
 | `src/activity.ts` | the indices of a CR, a wave or a release, and spend by role, harness, provider or model | `session-cost` | 1.1.0 | agent activity §6; [RUNBOOK: reading the indices](RUNBOOK.md#reading-the-indices) |
 | `src/timeline.ts`, `src/timeline-sqlite.ts` | one read of a stretch of time, behind a data layer that no SQL crosses | `agent-sessions`, `interactions`, `session-cost`, `wave-budgets` | 1.1.0 | [the Timeline](research/DN-crucible-timeline.md) |
 | `src/analytics.ts` | velocity, burndown, forecast | the queue and the plans | shipped, corrected in 1.1.0 | [analytics](research/DN-crucible-analytics.md) |
-| the listener | sessions and waits no dispatcher sees | the session commands | **proposed** | the dispatcher's contract §2 |
+| the usage reader | the sessions no dispatcher starts, an orchestrator's above all; bound to one session's id | the session commands, a harness's own usage | **proposed** | the dispatcher's contract §2 |
 | the event record | one entry and one record behind every view | | **proposed**, 1.2.0 | [the event layer](research/DN-crucible-event-layer.md) |
 
 `src/store.ts` holds the connection and every transaction. The modules above hold their own tables, shapes and SQL, and are called by it.
@@ -100,7 +100,7 @@ flowchart LR
 
 | What | State | Where |
 |---|---|---|
-| Each answer names the next command; a dispatcher tells the client that it reports | CR-CRU-343, 1.1.0, not started | [spec](changes/CR-CRU-343-every-command-can-be-found-from-the-answers-of-others.md) |
+| Each answer names the next command; a dispatcher tells the client that it reports | CR-CRU-343, 1.1.0, approved | [spec](changes/CR-CRU-343-every-command-can-be-found-from-the-answers-of-others.md) |
 | An instance read whole, a release followed to its evidence | CR-CRU-347, CR-CRU-348, 1.2.0 | [347](changes/CR-CRU-347-one-command-reads-how-a-whole-instance-stands.md), [348](changes/CR-CRU-348-a-release-is-followed-down-to-the-run-that-proves-it.md) |
 | Any role name, the topology as data, what passes between two agents | proposed for 1.2.0 | the event layer |
 | Build and design time, a CR's class, named numbers, quality by model | asked for by Model B; no CR, no release | |
