@@ -16,10 +16,11 @@ Releases before 0.3.0 are described only on GitHub Releases.
   only its text colour and its scrollbar colour from it, which the dashboard's own stylesheet now sets. The board looks
   exactly as before and loads two fewer stylesheets, and the package no longer ships them.
 - **A quiet orchestrator is no longer reported as lost, and a message is no longer called a run** (CR-CRU-342). An
-  orchestrator with an open session reads `stale` however long it is silent, and still counts among the agents online;
-  its unfinished runs are closed for silence as before. An agent's idle line now names its last run by that run's own
-  outcome and age, never by whatever the agent said since. The store moves to schema version 36 on its first start, by
-  itself.
+  orchestrator with an open session, whether its role or its session's actor makes it one, reads `stale` however long it
+  is silent, and still counts among the agents online; its unfinished runs are closed for silence as before. An agent's
+  idle line now names its last run by that run's own outcome and age, never by whatever the agent said since. The store
+  moves to schema version 36 on its first start, by itself. After the upgrade an agent's `last run …` stays empty until
+  its next run.
 - **An agent's card says what it does not know, and cuts no word** (CR-CRU-342). Each fact the board lacks is named,
   such as `model unknown` or `spend unknown`, never a bare "unknown". Beside the name the card says when the agent was
   last heard, or how long it has been quiet or not heard. While a run streams it reads `running 212 of 415`. Opened, the
