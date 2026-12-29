@@ -938,7 +938,9 @@ def axi_object(verb, ok, result_fields, context, warnings):
     _SCOPE.carry_gate_scope(axi)
     axi["context"] = context
     axi["warnings"] = list(warnings) + limit_disclosure_warnings()
-    return _LINT.carry_gate_lint(axi)
+    # What the answer names next, filled from what it holds, and no server
+    # address (`_crucible_next.py`).
+    return _NEXT.complete_help(_LINT.carry_gate_lint(axi))
 
 
 def emit_axi(verb, ok, result_fields, context, warnings, legacy_line=None,
@@ -1016,6 +1018,9 @@ class UsageParser(argparse.ArgumentParser):
     def add_subparsers(self, **kwargs):
         action = super().add_subparsers(**kwargs)
         self._verbs = action.choices
+        if kwargs.get("dest") == "cmd":
+            # The client's verb list, for what its answers name next.
+            _NEXT.note_client_verbs(action.choices)
         return action
 
     def error(self, message):
@@ -1036,6 +1041,7 @@ class UsageParser(argparse.ArgumentParser):
         # verb's when the top level reports its arguments; none when the
         # word in the verb's place is no verb.
         verb_parser = self if self._verbs is None else self._verbs.get(verb)
+        _NEXT.note_usage_refusal()
         emit_axi(verb, False, {"error": message, "help": [step]}, context, [],
                  fmt=_asked_format(verb_parser, sys.argv[1:]))
         super().error(message)
@@ -2659,20 +2665,22 @@ class UnattributedRunRefused(Exception):
                        f"would carry none: agent {agent_id} is bound to no "
                        f"cycle and neither --cycle nor --release was given; "
                        f"{outcome}")
-        if len(self.active_cycle_ids) == 1:
-            lever = (f"re-run with --cycle {self.active_cycle_ids[0]} — the "
-                     f"project's active cycle")
-        else:
-            lever = (f"re-run with --cycle <id> naming the cycle this run "
-                     f"belongs to — active cycles: {named}")
+        # The call itself again with the cycle it lacks, then the
+        # registration that binds the agent to it: both run as they stand
+        # when one cycle is active.
+        cycle = (str(self.active_cycle_ids[0]) if len(self.active_cycle_ids) == 1
+                 else "<id>")
+        call = shlex.join(sys.argv[1:]) if sys.argv[1:] else "<the run>"
+        lever = (f"{call} --cycle {cycle} — the run again, in the project's "
+                 f"active cycle" + ("" if cycle != "<id>" else f"s: {named}"))
         # The release lever is offered only by a verb that accepts --release
         # (`help_for`); every verb this refusal covers accepts --cycle.
         self.release_help = ("or file a release's verification run with "
                              "--release <label>, which carries no cycle by design")
         self.help = [
             lever,
-            "or register the agent bound to that cycle first "
-            "(register --agent <agentId> --cycle <id>), then re-run",
+            f"register --agent {agent_id} --role <role> --cycle {cycle} — or "
+            f"register the agent bound to that cycle first, then re-run",
             self.release_help]
         super().__init__(self.detail)
 
@@ -2824,7 +2832,9 @@ class DeclarationRefused(Exception):
 def emit_declaration_refused_hard_stop(verb, refusal, context=None):
     """Emit the `ok:false` envelope (stdout) plus the human error line
     (stderr) for a refused declaration, and return the non-zero exit code.
-    Nothing is run, nothing is posted from this path."""
+    Nothing is run, nothing is posted from this path. The declaration is put
+    right first, so the answer names no step beyond its own help."""
+    _NEXT.note_usage_refusal()
     emit_axi(verb or "unknown", False,
              {"error": refusal.detail, "help": refusal.help},
              context or {}, refusal.warnings,
@@ -5366,7 +5376,7 @@ def cmd_plan_file(args, project_dir, ops):
         # surviving in the legacy stderr line alone, which is the one channel
         # a machine caller does not read. `code` rides only when the server
         # declared one — see `server_failure_code`.
-        fields = {"cr": args.cr,
+        fields = {"cr": args.cr, "error": resp.get("error"),
                   "help": (server_failure_help(resp)
                            or server_unreachable_help("plan-file", ops.base_url))}
         refusal_code = server_failure_code(resp)
@@ -5991,7 +6001,7 @@ def cr_plan_ask_help(candidates, cr, title, declared=""):
         for wave in waves:
             steps.append(f'cr-plan --cr {cr} --release {candidate["label"]} '
                          f'--wave {wave} --title "{title}"{declared}')
-    steps.append("release-propose --label <v>")
+    steps.append("release-propose --label <v> --target <date>")
     return steps
 
 
@@ -7300,6 +7310,10 @@ cr_declaration_flags = _PROJECT.cr_declaration_flags
 carry_late_spec_edits = _PROJECT.carry_late_spec_edits
 _reexport_module(_PROJECT)
 _reexport_module(_load_sibling_module("_crucible_session.py", "_session"))
+# What every answer names next: the chain, its filling, and no server address.
+# A client reaches `_axi().add_next_steps` for the commands it alone has.
+_NEXT = _load_sibling_module("_crucible_next.py", "_next")
+add_next_steps = _NEXT.add_next_steps
 # The shared lint runner, loaded the same way; `runs` and `run` read it.
 _reexport_module(_LINT := _load_sibling_module("_crucible_lint.py", "_lint"))
 # A gate's scope map, read and validated, and what a change selects from it.

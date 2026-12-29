@@ -4343,6 +4343,11 @@ def main():
     # The subcommand is OPTIONAL: a bare invocation falls through to the live
     # dashboard, never argparse's required-subcommand error.
     sub = p.add_subparsers(dest="cmd", required=False)
+    # The commands only this client has, where their caller is (`_crucible_next.py`).
+    _axi().add_next_steps({
+        "e2e": ("drc — KiCad's design and electrical rule checks",
+                "scope — what the scoped gate would run"),
+    })
     _add_lifecycle_verbs(sub)
     _add_plan_verbs(sub)
     _add_tier_verbs(sub)

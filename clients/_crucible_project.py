@@ -458,8 +458,8 @@ def _create_by_token(args, root, key, ops, fields):
         raise _Stopped(
             PROJECT_ARCHIVED_CODE,
             f"the token's project, key {key}, is archived on the board",
-            [(f"POST /api/v2/projects/{key}/unarchive — restore the project, "
-              f"then re-run {PROJECT_CREATE_VERB}")])
+            [(f"unarchive the project {key} on the board, which no client "
+              f"command does, then re-run {PROJECT_CREATE_VERB}")])
     resp = ops.post("/api/v2/projects", {
         "key": key, "name": args.name, "type": args.project_type,
         "sutRoot": root}) or {}

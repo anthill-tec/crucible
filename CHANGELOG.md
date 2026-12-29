@@ -10,6 +10,29 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ## [Unreleased]
 
+### Upgrading
+
+- **Re-run the install after upgrading:** the clients load a new shared module, `_crucible_next.py`, which only the
+  install lays down beside them.
+
+### Fixed
+
+- **Every command can be found from the answers of others** (CR-CRU-343). An agent learns what to do next from each
+  answer's `help[]` alone, but 17 of a client's 55 commands were named by no answer, and `register` named only `test`.
+  - Every answer now adds at most two lines naming what its caller likely needs next. Starting from the home view
+    (a client called with nothing) and following them reaches every command of every client. The home view opens a
+    few doors by the state it finds, and each of them opens the next.
+  - What an answer holds is filled in: its agent, cycle, session, CR, release, plan and run. An option the command
+    requires is named.
+  - No `help[]` line or `error` a client prints tells its caller to call a server address. A board line that does is
+    said as the client command that does it (`session-start`, `register`, `cycle-activate`, `cycle-add`,
+    `cr-close`, `project-create`), or left out. The server's own answers keep their addresses.
+  - A board that answered busy is no longer said to be checked for whether it runs: "the board was busy and kept
+    nothing: send this again in a moment". A run refused for want of its cycle names the call again with the
+    active cycle's `--cycle`, then `register` with its role and that cycle.
+  - The rules and the table live in one module for the seven clients, `clients/_crucible_next.py`; a client adds only
+    the commands it alone has.
+
 ### Changed
 
 - **The dashboard no longer loads the daisyUI stylesheet** (CR-CRU-346). The page used none of its components, and took

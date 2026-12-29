@@ -47,7 +47,7 @@ axi:
 | `lastClosedCr` | The `cr` of the plan with the latest `closedAt` (the last CR to close), or `null` when none has closed — never a fabricated guess. Aborted plans have no `closedAt` and never count. Published by the server over all of the project's plans; `null` in the unavailable degrade. | 5 |
 | `count`     | The number of `plans[]` rows — the open plans (unaffected by the `--fields` column projection); `0` on an empty or unavailable board. | 5 |
 | `filed`     | The number of plans the project has ever filed, whatever their status (open, closed or aborted). Published by the server over all of the project's plans; `null` in the unavailable degrade, where the number is unknown, not zero. | 5 |
-| `help`      | A block of CONCRETE next-step command templates for the terminal state reached (see Terminal states). | 9 (next-steps) |
+| `help`      | A block of CONCRETE next-step commands for the terminal state reached (see Terminal states), and the doors the home view opens (see "What every answer names next"). | 9 (next-steps) |
 
 `lastClosedCr` and `filed` are project facts the SERVER publishes on every
 `GET …/plans` response, computed over all of the project's plans whatever `status`,
@@ -81,9 +81,9 @@ blank), all `ok:true`, `warnings:[]`, exit 0, told apart by `count` and `filed`:
 
 | State | `plans` | `count` | `filed` | `lastClosedCr` | `help[]` |
 |---|---|---|---|---|---|
-| **Work in flight** | the open plans | > 0 | > 0 | as published | `cycle-activate <id>` |
-| **None open** | `[]` | 0 | > 0 | as published (`null` on an aborted-only board) | `next`, then `plan-file --cr <cr> --cycle <label>` |
-| **Never filed** | `[]` | 0 | 0 | `null` | `plan-file --cr <cr> --cycle <label>` |
+| **Work in flight** | the open plans | > 0 | > 0 | as published | `cycle-activate <id>`, then with a cycle active `register … --cycle <its id>` and `cycle-done <its id>`; with none, `plans` and `register … --role ORCHESTRATOR` |
+| **None open** | `[]` | 0 | > 0 | as published (`null` on an aborted-only board) | `next`, then `plan-file --cr <cr> --cycle <label>`, then `queue` and `release-propose` |
+| **Never filed** | `[]` | 0 | 0 | `null` | `plan-file --cr <cr> --cycle <label>`, then `queue` and `release-propose` |
 
 1. **Work in flight** — at least one plan is open: its rows are `plans[]`.
 2. **None open** — plans have been filed, but none is open (every one closed or
@@ -115,12 +115,52 @@ unavailable" and continue, never fail (CR-CRU-035 §S1):
   never fabricated or stale rows. `filed` is `null`, not `0`: the board could not be
   read, so the number of plans is unknown.
 - `help[]` carries a CONCRETE next-step naming the Crucible server (e.g. "check the
-  Crucible server is running / reachable at <base>") — AXI principle 9.
+  Crucible server is running / reachable at <base>") — AXI principle 9. A board that
+  answered busy was reached, so it is never said to be checked: the one line is
+  "the board was busy and kept nothing: send this again in a moment".
 - exit code `0`. No traceback, no hang: the underlying fetch is bounded by a short
   `timeout=` (never the default unbounded socket wait).
 
 A hook that receives `ok:true` together with a `status-unavailable` warning renders
 "board unavailable" and moves on — it never fails on it.
+
+## What every answer names next
+
+Every answer of every client says in `help[]` what its caller is likely to need
+next, as commands of that client that run as they stand. Starting from the home
+view (a client called with nothing) and following them, a caller reaches every
+command the client has. One module decides it for the seven clients,
+`_crucible_next.py`, on every envelope as it is assembled:
+
+- **The chain.** Each command's answer adds at most two lines beyond its own
+  help: the next thing likely to be needed, then the next. The home view opens a
+  few doors by the state it finds (above); an agent is led from `register` to its
+  checks and tiers, its run read back and the end of its work; an orchestrator to
+  the queue, the release, a CR and its plan, and with a cycle active to the
+  cycle's end, a cycle added or skipped, a pause, the gate and the CR's close; a
+  reader to the runs, the history, the landings and the indices. Rare commands
+  (`cr-void`, `plan-backfill`, `release-remove`, `abort`) stand where someone who
+  may need them is, with the words that say when; never on the home view. A
+  client adds only the commands it alone has (`add_next_steps`).
+- **What the answer holds is filled in**: its agent, its active or pending cycle,
+  session, CR, release, plan and run. What it does not hold stays a placeholder
+  (`<id>`). An option the command requires is named.
+- **No address.** No `help[]` line and no `error` tells its caller to call a server
+  address (`GET /api/v2/…`). A line of the board's own help that does is said as
+  the client command that does it (`POST /api/v2/sessions/start` becomes
+  `session-start --agent <id> --role <role>`), or left out; an `error` that
+  carries the board's whole answer (`HTTP 409: {…}`) carries its words. The
+  server's own answers keep their addresses for those who call it.
+- **A refusal** says first what puts it right; the chain follows it, never naming a
+  run it did not file or a cycle or session it does not hold. A call refused as
+  wrong (its help is `<verb> --help`) is put right first, and gains nothing.
+- **A busy board** kept nothing: "the board was busy and kept nothing: send this
+  again in a moment", and no command. A board that was not reached gains no chain.
+- **A run refused for want of its cycle** names the call again with
+  `--cycle <the active cycle>`, then `register --agent <id> --role <role> --cycle
+  <the active cycle>`.
+- **Short:** no answer names the command just called with the same arguments, and
+  `--fields` that narrowed `help` away gains none.
 
 ## `--format {toon,json}` — JSON for programs
 
@@ -171,7 +211,9 @@ A work-in-flight read with `--format json`:
   "lastClosedCr": "CR-ABC-011",
   "count": 1,
   "filed": 12,
-  "help": ["cycle-activate <id>"],
+  "help": ["cycle-activate <id>",
+           "register --agent <agentId> --role <role> --cycle 42 — an agent bound to the active cycle",
+           "cycle-done 42 — the orchestrator, when its work is done"],
   "context": {"projectKey": "00000000-0000-7000-8000-000000000000"},
   "warnings": []
 }
@@ -285,7 +327,9 @@ axi:
   sends nothing: `ok:false`, an `error` naming the field, `help[]` naming
   `<verb> --help`, exit 2.
 - A report the board refuses, or never answers, is `ok:false` with the board's `error`
-  and `help[]`, exit 1.
+  and a `help[]` naming client commands: a board line that names its address is said
+  as the command that does it, or left out (see "What every answer names next"),
+  exit 1.
 - `session-start --dispatched-by <id>` sends `dispatchedBy`, who dispatched the
   session, by its agent id on the board (such as `mainline`): the id a message's
   orchestrator reads as, `WORKFLOW_ORCHESTRATOR`. The board takes any text and
@@ -327,7 +371,8 @@ axi:
   an `error` naming the flag or the field, `help[]` naming `quota --help`, exit 2.
   A share used above 100 is sent as given.
 - A report the board refuses, or never answers, is `ok:false` with the board's
-  `error` and `help[]`, exit 1.
+  `error` and a `help[]` naming client commands, never the board's address,
+  exit 1.
 
 ## The orchestrator-event envelope
 
@@ -358,7 +403,8 @@ axi:
   `--cycle` or `--at` that is not a whole number sends nothing: `ok:false`, an `error`
   naming the flag, `help[]` naming `orchestrator-event --help`, exit 2.
 - An event the board refuses, or never answers, is `ok:false` with the board's
-  `error` and `help[]`, exit 1.
+  `error` and a `help[]` naming client commands, never the board's address,
+  exit 1.
 
 ## The activity envelope
 

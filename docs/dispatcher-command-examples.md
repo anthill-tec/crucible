@@ -40,7 +40,7 @@ axi:
   events: []
   session: <session-id-1>
   changed: true
-  help[1]: GET /api/v2/projects/<key>/sessions/<session-id-1> — the session as it stands
+  help[2]: session-state --session <session-id-1> --state <state> — working or blocked,session-spend --session <session-id-1> --cost-usd <usd> — the spend so far
   context:
     projectKey: <project-key>
     agentId: red-1
@@ -71,7 +71,7 @@ axi:
   events: []
   session: <session-id-2>
   changed: true
-  help[1]: GET /api/v2/projects/<key>/sessions/<session-id-2> — the session as it stands
+  help[2]: session-state --session <session-id-2> --state <state> — working or blocked,session-spend --session <session-id-2> --cost-usd <usd> — the spend so far
   context:
     projectKey: <project-key>
     agentId: green-1
@@ -93,7 +93,7 @@ axi:
   tier: none
   events: []
   error: "role must be one of RED | GREEN | FIX | VERIFY | ORCHESTRATOR | report (got \"PLANNER\")"
-  help[1]: session-start --help
+  help[3]: session-start --help,session-state --session <session> --state <state> — working or blocked,session-spend --session <session> --cost-usd <usd> — the spend so far
   context:
   warnings: []
 ```
@@ -113,7 +113,7 @@ axi:
   tier: none
   events: []
   error: "session-start needs --agent <id>: the agent the session is started for (sent as agentId)"
-  help[1]: session-start --help
+  help[3]: session-start --help,session-state --session <session> --state <state> — working or blocked,session-spend --session <session> --cost-usd <usd> — the spend so far
   context:
   warnings: []
 ```
@@ -133,7 +133,7 @@ axi:
   tier: none
   events: []
   error: "startedAt <time-ms> is more than 5 minutes ahead of the board's clock (<time-ms>); report it on a clock within that of the board's, or leave it out for the board's own"
-  help[2]: "POST /api/v2/sessions/start {projectKey, agentId, role, actor?, harness?, provider?, model?, effort?, billing?, cap?:{costUsd?, tokens?}, startedAt?, cycleId?, cr?, spend?, dispatchedBy?}","role is one of RED | GREEN | FIX | VERIFY | ORCHESTRATOR | report; actor is agent | orchestrator; billing is plan | pay-per-token; startedAt is epoch milliseconds; dispatchedBy names who dispatched the session by its agent id on the board, such as mainline, the id a message's orchestrator reads as (WORKFLOW_ORCHESTRATOR)"
+  help[3]: session-start --agent red-2 --role RED — start the agent's session,session-state --session <session> --state <state> — working or blocked,session-spend --session <session> --cost-usd <usd> — the spend so far
   context:
     projectKey: <project-key>
     agentId: red-2
@@ -155,7 +155,7 @@ axi:
   tier: none
   events: []
   error: "cr OTHER-1 is not the CR of cycle <cycle-id>, which is EXAMPLES-1"
-  help[1]: "cycle <cycle-id> belongs to EXAMPLES-1: name that CR, or leave cr out and the cycle's CR is taken"
+  help[3]: "cycle <cycle-id> belongs to EXAMPLES-1: name that CR, or leave cr out and the cycle's CR is taken",session-state --session <session> --state <state> — working or blocked,session-spend --session <session> --cost-usd <usd> — the spend so far
   context:
     projectKey: <project-key>
     agentId: red-3
@@ -178,7 +178,7 @@ axi:
   events: []
   session: <session-id-3>
   changed: true
-  help[1]: GET /api/v2/projects/<key>/sessions/<session-id-3> — the session as it stands
+  help[2]: session-state --session <session-id-3> --state <state> — working or blocked,session-spend --session <session-id-3> --cost-usd <usd> — the spend so far
   context:
     projectKey: <project-key>
     agentId: report-1
@@ -203,7 +203,7 @@ axi:
   events: []
   session: <session-id-1>
   changed: true
-  help[1]: GET /api/v2/projects/<key>/sessions/<session-id-1> — the session as it stands
+  help[2]: session-spend --session <session-id-1> --cost-usd <usd> — the spend so far,session-end --session <session-id-1> --end-state <state> — the session's end
   context:
     projectKey: <project-key>
     agentId: red-1
@@ -226,7 +226,7 @@ axi:
   events: []
   session: <session-id-1>
   changed: true
-  help[1]: GET /api/v2/projects/<key>/sessions/<session-id-1> — the session as it stands
+  help[2]: session-spend --session <session-id-1> --cost-usd <usd> — the spend so far,session-end --session <session-id-1> --end-state <state> — the session's end
   context:
     projectKey: <project-key>
   warnings: []
@@ -247,7 +247,7 @@ axi:
   tier: none
   events: []
   error: "state must be one of working | blocked | done (got \"paused\")"
-  help[1]: session-state --help
+  help[3]: session-state --help,session-spend --session <session> --cost-usd <usd> — the spend so far,session-end --session <session> --end-state <state> — the session's end
   context:
   warnings: []
 ```
@@ -267,7 +267,7 @@ axi:
   tier: none
   events: []
   error: agent never-started has no open session in this project
-  help[2]: "never-started has no open session — name the session by its id (an ended session still takes spend), or start one: POST /api/v2/sessions/start {projectKey, agentId: \"never-started\", role}",GET /api/v2/projects/<key>/sessions?agentId=never-started lists its sessions
+  help[3]: session-start --agent never-started --role <role> — start the agent's session,session-spend --session <session> --cost-usd <usd> — the spend so far,session-end --session <session> --end-state <state> — the session's end
   context:
     projectKey: <project-key>
     agentId: never-started
@@ -312,7 +312,7 @@ axi:
   tier: none
   events: []
   error: "the board was busy: another process held its store; nothing was stored, send it again"
-  help[2]: "check the Crucible server is running / reachable at <board>",session-state --help
+  help[1]: "the board was busy and kept nothing: send this again in a moment"
   context:
     projectKey: <project-key>
     board: "<board>"
@@ -338,7 +338,7 @@ axi:
   events: []
   session: <session-id-1>
   changed: true
-  help[1]: GET /api/v2/projects/<key>/sessions/<session-id-1> — the session as it stands
+  help[1]: session-end --session <session-id-1> --end-state <state> — the session's end
   context:
     projectKey: <project-key>
     agentId: red-1
@@ -360,7 +360,7 @@ axi:
   tier: none
   events: []
   error: spend is required
-  help[1]: session-spend --help
+  help[2]: session-spend --help,session-end --session <session> --end-state <state> — the session's end
   context:
   warnings: []
 ```
@@ -383,7 +383,7 @@ axi:
   events: []
   session: <session-id-1>
   changed: true
-  help[1]: GET /api/v2/projects/<key>/sessions/<session-id-1> — the session as it stands
+  help[1]: unregister --agent red-1 — the end of the agent's work
   context:
     projectKey: <project-key>
     agentId: red-1
@@ -405,7 +405,7 @@ axi:
   tier: none
   events: []
   error: "endState must be one of done | abandoned | unknown (got \"finished\")"
-  help[1]: session-end --help
+  help[2]: session-end --help,unregister --agent <agentId> — the end of the agent's work
   context:
   warnings: []
 ```
@@ -425,7 +425,7 @@ axi:
   tier: none
   events: []
   error: session <session-id-1> has ended already; this end differs in endState
-  help[2]: "session <session-id-1> has ended already, and an end is final; this end differs in endState",GET /api/v2/projects/<key>/sessions/<session-id-1> — the end it holds
+  help[2]: "session <session-id-1> has ended already, and an end is final; this end differs in endState",unregister --agent <agentId> — the end of the agent's work
   context:
     projectKey: <project-key>
   warnings: []
@@ -453,7 +453,7 @@ axi:
     pending: 1
     total: 3
     files: 1
-  help[2]: cycle-done <id>,status
+  help[4]: cycle-done 1,status,run <run-id-1> — the run as the board filed it,runs --cycle <cycle-id> — the runs filed
   context:
     projectKey: <project-key>
     agentId: red-1
@@ -481,7 +481,7 @@ axi:
     pending: 1
     total: 3
     files: 1
-  help[2]: cycle-done <id>,status
+  help[4]: cycle-done 1,status,run <run-id-2> — the run as the board filed it,runs --cycle <cycle-id> — the runs filed
   context:
     projectKey: <project-key>
     agentId: red-1
@@ -572,7 +572,7 @@ axi:
   tier: none
   events: []
   error: "the project has an active cycle (<cycle-id>) and this run would carry none: agent report-1 is bound to no cycle and neither --cycle nor --release was given; nothing was filed"
-  help[2]: re-run with --cycle <cycle-id> — the project's active cycle,"or register the agent bound to that cycle first (register --agent <agentId> --cycle <id>), then re-run"
+  help[2]: "auto-ingest --project-dir <project-dir> --agent report-1 --reports <reports-folder> --cycle <cycle-id> — the run again, in the project's active cycle","register --agent report-1 --role <role> --cycle <cycle-id> — or register the agent bound to that cycle first, then re-run"
   context:
     projectKey: <project-key>
     agentId: report-1
@@ -594,7 +594,7 @@ axi:
   tier: none
   events: []
   error: "unrecognized arguments: --session <session-id-1>"
-  help[1]: auto-ingest --help
+  help[1]: auto-ingest --help --agent <agent>
   context:
   warnings: []
 ```
@@ -617,7 +617,7 @@ axi:
   events: []
   changed: true
   id: <event-id>
-  help[1]: "GET /api/v2/projects/<key>/orchestrator-events — the project's events, newest first"
+  help[1]: "quota — a provider plan's windows, as reported"
   context:
     projectKey: <project-key>
   warnings: []
@@ -638,7 +638,7 @@ axi:
   tier: none
   events: []
   error: "the following arguments are required: --text"
-  help[1]: orchestrator-event --help
+  help[1]: orchestrator-event --help --agent <event-reporter> --type <event-type> --text <event-text>
   context:
   warnings: []
 ```
@@ -660,7 +660,7 @@ axi:
   tier: none
   events: []
   changed: true
-  help[1]: quota --help
+  help[2]: quota --help,orchestrator-event --agent dispatcher-one --type <type> --text <text> — a decision or an event to record
   context:
     projectKey: <project-key>
     agentId: dispatcher-one
@@ -700,7 +700,7 @@ axi:
   tier: none
   events: []
   changed: true
-  help[1]: quota --help
+  help[2]: quota --help,orchestrator-event --agent dispatcher-one --type <type> --text <text> — a decision or an event to record
   context:
     projectKey: <project-key>
     agentId: dispatcher-one
@@ -722,7 +722,7 @@ axi:
   tier: none
   events: []
   error: plan is required
-  help[1]: quota --help
+  help[2]: quota --help,orchestrator-event --agent <agentId> --type <type> --text <text> — a decision or an event to record
   context:
   warnings: []
 ```

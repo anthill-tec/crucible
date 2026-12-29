@@ -2074,6 +2074,10 @@ def main():
     # §S14 — subcommand is OPTIONAL: a bare invocation falls through to the
     # no-arg live dashboard, never argparse's required-subcommand error.
     sub = p.add_subparsers(dest="cmd", required=False)
+    # The commands only this client has, where their caller is (`_crucible_next.py`).
+    _axi().add_next_steps({
+        "bdd": ("compile — the sketch compiled",),
+    })
 
     t = sub.add_parser("test", parents=[common],
                        help="run native host tests (make junit) -> /api/v2/runs (§S2)")

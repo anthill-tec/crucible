@@ -813,7 +813,8 @@ binding, unless it gives `--cycle` or its run context carries
 that the agent is bound to no cycle (or does not hold it), the run gives no
 `--release`, and the project has an active cycle, the run is refused:
 `ok:false`, `error: unattributed-run-refused`, a non-zero exit, nothing run
-and nothing filed, and `help[]` naming `--cycle` with the active cycle's id.
+and nothing filed, and `help[]` naming the call again with `--cycle` and the
+active cycle's id, then `register --agent <id> --role <role> --cycle <that id>`.
 There are four ways through: run as an agent registered bound to the cycle
 (`register --cycle <id>`), give `--cycle <id>`, carry `context.cycleId`, or
 give `--release <label>` for a release's verification run (a verb that files
@@ -1401,13 +1402,15 @@ and one on neither a cycle nor a CR:
   --text 'moved the work to Track 2'
 ```
 
-The verb answers `verb`, `ok`, `changed`, the event's `id` and the board's
-`help`, as TOON, or as one JSON object with `--format json`. An event missing a
+The verb answers `verb`, `ok`, `changed`, the event's `id` and a `help` naming
+the next commands (the board's own address for reading the events back is not
+passed on), as TOON, or as one JSON object with `--format json`. An event missing a
 required flag, with a blank one, or with a `--cycle` or `--at` that is not a
 whole number is refused before anything is sent: exit 2, `ok:false`, an error
 naming the flag. A cycle the project does not hold is refused by the board
 (400), and so is a CR that is not the cycle's (409): the client answers the
-board's error and help, with exit 1, and nothing is recorded.
+board's error and its help, a line naming the board's address left out, with
+exit 1, and nothing is recorded.
 
 **Reading events back.**
 

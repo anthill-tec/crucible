@@ -1365,7 +1365,7 @@ def cmd_module(args):
     if not getattr(args, "module", None):
         raise _undeclared_tier(
             args, "module",
-            "run `module --module <m>` to run one reactor module's surefire "
+            "`module --module <m>` runs one reactor module's surefire "
             "tests (`mvn clean test -pl <m>`), or declare a `module` profile "
             "in pom.xml")
     refused = _refuse_profile_flag(args, "module", None)
@@ -3068,6 +3068,12 @@ def main():
     # §S14 — subcommand is OPTIONAL: a bare invocation falls through to the
     # no-arg live dashboard, never argparse's required-subcommand error.
     sub = p.add_subparsers(dest="cmd", required=False)
+    # The commands only this client has, where their caller is (`_crucible_next.py`).
+    _axi().add_next_steps({
+        "bdd": ("docker-up — the e2e services up",),
+        "docker-up": ("docker-down — the services down",
+                      "compile — the test sources compiled"),
+    })
 
     r = sub.add_parser("register",
                        help="Register / heartbeat an agent. TDD roles must bind a "
