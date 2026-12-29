@@ -210,12 +210,9 @@ class PlanFileWaveRefusalTest(unittest.TestCase):
         _code, out, _err = self._file_a_plan()
 
         axi = self._envelope(out)
-        self.assertEqual(axi.get("help"),
-                         [*REFUSAL_BODY["help"],
-                          f"cr-depends --cr {TARGET_CR} — what it waits on",
-                          "plans — the open plans"],
-                         f"the server's help[] must arrive intact, then the client's "
-                         f"next steps; got {axi!r}")
+        self.assertEqual(axi.get("help"), REFUSAL_BODY["help"],
+                         f"the server's help[] must arrive intact, and a refusal "
+                         f"gains no next step; got {axi!r}")
 
     def test_the_error_sentence_names_the_active_wave_and_its_open_cr(self):
         """The refusal's own content is the server's, and the legacy stderr line

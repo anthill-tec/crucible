@@ -238,8 +238,8 @@ class _StateDerivedHelpBehaviorMixin(_MixinBase):
         help_list = axi.get("help") or []
         self.assertEqual(
             help_list, ["cr-close --commit <sha>", "status",
-                        "cycle-add <label> --plan plan-open-2 — one more cycle",
-                        "pre-merge-gate --agent <agentId> — the gate before the merge"],
+                        "cycle-add <label> --plan plan-open-2 --kind fix — one more cycle, a fix",
+                        "pre-merge-gate --agent test-agent — the gate before the merge"],
             f"§S1: cycle-done closing the LAST cycle (no cycle remains "
             f"pending/active) must name `cr-close --commit <sha>`; "
             f"got help={help_list!r}. (May already pass today -- the static "

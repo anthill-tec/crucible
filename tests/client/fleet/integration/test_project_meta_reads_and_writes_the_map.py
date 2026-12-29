@@ -291,12 +291,9 @@ class ProjectMetaContractTests:
             f"{axi!r}")
         self.assertEqual(
             axi.get("help"),
-            ["project-meta --set A=v1 --agent fixture-agent-four",
-             "project-create --project-dir <dir> — the project on the board, "
-             "found or created by its token",
-             "plans — the open plans"],
+            ["project-meta --set A=v1 --agent fixture-agent-four"],
             f"{self.CLIENT}: the refusal's `help[]` is the server's own, with "
-            f"the caller's agent filled in, then the client's next steps; "
+            f"the caller's agent filled in, and no next step; "
             f"got {axi.get('help')!r}")
 
     def test_a_server_refusal_on_read_is_ok_false_with_help_and_nonzero_exit(self):

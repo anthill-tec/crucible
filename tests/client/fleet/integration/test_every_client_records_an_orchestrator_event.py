@@ -311,7 +311,9 @@ class TheBoardsAnswerIsPassedThroughTest(_EventDriveCase):
                     self.assertEqual(axi.get("error"), refusal["error"], context)
                     for line in refusal["help"]:
                         self.assertNotIn(line, axi.get("help") or [], context)
-                    self.assertEqual(axi.get("help"), RECORDED_HELP, context)
+                    # A refusal gains no next step: left with no line, it
+                    # names the read that shows its cycle and its CR.
+                    self.assertEqual(axi.get("help"), ["plans — the open plans"], context)
 
     def test_an_unreachable_board_answers_as_it_does_for_session_start(self):
         dead = make_session_project(closed_port_url())

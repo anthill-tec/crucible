@@ -361,7 +361,11 @@ class TheBoardsRefusalReachesTheEnvelopeTest(_QuotaCase):
                 self.assertEqual(axi.get("verb"), QUOTA_VERB, context)
                 self.assertIs(axi.get("ok"), False, context)
                 self.assertEqual(axi.get("error"), refusal["error"], context)
-                self.assertIn(refusal["help"][0], axi.get("help") or [], context)
+                # The board's address said as the command that does it, and
+                # nothing more: a refusal gains no next step.
+                self.assertEqual(axi.get("help"),
+                                 ["project-create --project-dir <dir> — the project on "
+                                  "the board, by its token"], context)
 
     def test_a_board_that_does_not_answer_is_exit_one_with_an_error(self):
         dead = make_session_project("http://127.0.0.1:9")

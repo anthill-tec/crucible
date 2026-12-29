@@ -212,11 +212,9 @@ class PlanFileNamesTheCrHoldingTheLaneTest(unittest.TestCase):
             [f"close {OPEN_CR}'s plan: cr-close --cr {OPEN_CR} --commit <sha> "
              f"--agent test-agent",
              f"or abort it: abort --cr {OPEN_CR} --user-approved --agent test-agent",
-             "run next to see what the board holds",
-             f"cr-depends --cr {TARGET_CR} — what it waits on",
-             "plans — the open plans"],
+             "run next to see what the board holds"],
             f"the server's help[] arrives with the caller's agent filled in, "
-            f"then the client's next steps; got {axi!r}")
+            f"and a refusal gains no next step; got {axi!r}")
         self.assertEqual(axi.get("cr"), TARGET_CR,
                          f"`cr` stays the CR the caller asked to file, never the "
                          f"holder; got {axi!r}")
