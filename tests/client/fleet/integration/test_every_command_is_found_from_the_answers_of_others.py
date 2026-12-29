@@ -1,0 +1,440 @@
+"""Every command of every client can be found from the answers of the others,
+and no answer a client prints tells its caller to call a server address.
+
+The feature: an agent learns what it can do next from each answer's `help[]`
+alone. Starting from the home view (a client called with nothing) and
+following the commands the answers name, it reaches every command the client
+has. A command named is one the client takes, its ids filled in where the
+answer holds them; no answer names a server address instead of a command;
+help stays short.
+
+No fake can prove it: what a client names depends on the state of the board
+it reads (nothing filed, a plan open, a cycle active, a run filed, a gate, a
+release under way), so the answers are a real board's, read through every
+client in each of those states (`tests/client/command_walk.py`, which says how
+the walk goes and what it costs). One scratch board serves every client; the
+seven walks run at once, each in a project of its own per state.
+
+- The walk reaches every command, on all seven clients; one more command,
+  added to a client and named by no answer, fails it, naming the command and
+  the client.
+- Every command an answer names is one its client takes; a placeholder is
+  never left where the answer holds the value.
+- No `help[]` line and no `error` tells its caller to call a server address,
+  in the walk's answers and in the session commands' answers, their
+  refusals, `register`'s, the runs', the plans', the releases' and the
+  gates', and in a project the board does not hold.
+- A board that answered busy is never said to be checked for whether it
+  runs; a run refused for want of its cycle names `--cycle` with the active
+  cycle's id.
+- No answer names more than two lines beyond what it names today, nor the
+  command just called with the same arguments; every answer keeps the
+  envelope's form.
+
+Invocation:
+    .venv/bin/python clients/python-crucible.py test --agent <id> --tests \
+        tests.client.fleet.integration.test_every_command_is_found_from_the_answers_of_others
+"""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+
+from tests.client import client_fleet_envelope_census_helpers as census
+from tests.client.command_walk import (
+    CLIENT_SCRIPTS,
+    COMMIT,
+    CR,
+    CYCLE_ACTIVE_STEPS,
+    HOME_VERB,
+    ORCHESTRATOR,
+    RELEASE,
+    RELEASE_TARGET,
+    REPORTS,
+    ClientWalk,
+    added_verb_environment,
+    client_verbs,
+    error_text,
+    help_lines,
+    missing_required,
+    named_commands,
+    repeats_the_call,
+    server_addresses,
+    unfilled_held,
+    unknown_flags,
+    unreached_message,
+)
+from tests.client.project_create_harness import ScratchFleet
+from tests.client.real_board import RealBoard, RecordingProxy
+from tests.client.stand_in_dispatcher import answer_busy
+
+#: The command a client is given after the walk was written: no answer names it.
+ADDED_VERB = "widget-sweep"
+ADDED_ON = "python"
+
+#: A project key the scratch board does not hold.
+UNKNOWN_PROJECT = "00000000-0000-7000-8000-00000000beef"
+
+#: An agent that is registered to no cycle, and one that reports a session.
+UNBOUND = "walk-probe-unbound"
+REPORTER = "walk-probe"
+
+QUOTA = ("quota", "--agent", ORCHESTRATOR, "--provider", "anthropic", "--plan", "max",
+         "--window", "week", "--used-percent", "37.5", "--resets-at", "1798761600000")
+
+#: The answers read besides the walk's, for what a client must never print:
+#: `(label, setting-up steps, project key or None, commands)`. The session
+#: commands and their refusals, `register`'s refusals, runs, plans,
+#: releases and gates.
+ADDRESS_PROBES = (
+    ("nothing filed", (), None, (
+        ("register", "--agent", "walk-probe-red", "--role", "RED"),
+        ("session-state", "--agent", REPORTER, "--state", "working"),
+        ("session-spend", "--agent", REPORTER, "--cost-usd", "0.1"),
+        ("session-end", "--agent", REPORTER, "--end-state", "done"),
+        ("session-state", "--session", "ses-walk-unknown", "--state", "working"),
+        ("release-start", "--label", "0.0.0", "--commit", COMMIT, "--agent", ORCHESTRATOR),
+        ("history", "--release", "0.0.0"),
+        ("run", "evt-walk-unknown"),
+        ("unregister", "--agent", "walk-never-registered"),
+        ("gate-respond", "--action", "approve", "--agent", ORCHESTRATOR),
+    )),
+    ("a cycle active", CYCLE_ACTIVE_STEPS, None, (
+        ("register", "--agent", "walk-probe-red", "--role", "RED"),
+        ("session-start", "--agent", REPORTER, "--role", "RED"),
+        ("session-state", "--agent", REPORTER, "--state", "working"),
+        ("session-spend", "--agent", REPORTER, "--cost-usd", "0.1"),
+        ("session-start", "--agent", REPORTER, "--role", "RED"),
+        ("session-end", "--agent", REPORTER, "--end-state", "done"),
+        ("session-end", "--agent", REPORTER, "--end-state", "done"),
+        ("test", "--agent", UNBOUND),
+        ("auto-ingest", "--agent", UNBOUND, "--reports", REPORTS),
+        ("plan-file", "--cr", CR, "--cycle", "b", "--cycle-kind", "red-green",
+         "--agent", ORCHESTRATOR),
+        ("cycle-activate", "999999", "--agent", ORCHESTRATOR),
+        ("cycle-done", "999999", "--agent", ORCHESTRATOR),
+        ("release-propose", "--label", RELEASE, "--target", RELEASE_TARGET,
+         "--agent", ORCHESTRATOR),
+        ("release-remove", "--label", "0.0.0", "--agent", ORCHESTRATOR),
+        ("gate-report", "--outcome", "failed", "--commit", COMMIT, "--agent", ORCHESTRATOR),
+        ("cr-close", "--commit", COMMIT, "--agent", ORCHESTRATOR),
+        ("orchestrator-event", "--agent", ORCHESTRATOR, "--type", "note", "--text", "walk"),
+        QUOTA,
+    )),
+    ("a project the board does not hold", (), UNKNOWN_PROJECT, (
+        (),
+        ("register", "--agent", ORCHESTRATOR, "--role", "ORCHESTRATOR"),
+        ("session-start", "--agent", REPORTER, "--role", "RED"),
+        ("plan-file", "--cr", CR, "--cycle", "a", "--cycle-kind", "red-green",
+         "--agent", ORCHESTRATOR),
+    )),
+)
+
+#: The runs refused for want of their cycle, read in the cycle-active probe.
+CYCLE_REFUSED_RUNS = (("test", "--agent", UNBOUND),
+                      ("auto-ingest", "--agent", UNBOUND, "--reports", REPORTS))
+
+#: The commands read from a board that answers every request busy.
+BUSY_LABEL = "a busy board"
+BUSY_PROBES = (
+    (),
+    ("register", "--agent", ORCHESTRATOR, "--role", "ORCHESTRATOR"),
+    ("status",),
+    ("next",),
+    ("plan-file", "--cr", CR, "--cycle", "a", "--cycle-kind", "red-green",
+     "--agent", ORCHESTRATOR),
+    ("cycle-activate", "1", "--agent", ORCHESTRATOR),
+    ("session-start", "--agent", REPORTER, "--role", "RED"),
+    ("session-state", "--agent", REPORTER, "--state", "working"),
+    ("release-propose", "--label", RELEASE, "--target", RELEASE_TARGET, "--agent", ORCHESTRATOR),
+    ("gate-report", "--outcome", "passed", "--commit", COMMIT, "--agent", ORCHESTRATOR),
+    ("auto-ingest", "--agent", REPORTER, "--reports", REPORTS),
+)
+
+#: What says to check whether the board runs: "is running", "is reachable", "is up".
+_SAYS_CHECK_IT_RUNS = re.compile(r"(?i)\b(is|it's|be)\s+(running|reachable|up)\b")
+
+#: The most help lines each command's answer names today, read through all
+#: seven clients in every state the walk visits: an answer may name at most
+#: two more.
+TODAY_HELP_LINES = {
+    "abort": 1, "activity": 3, "auto-ingest": 3, "bdd": 3, "check": 2,
+    "checkpoint": 1, "clippy": 2, "compile": 2, "cr-close": 3, "cr-depends": 3,
+    "cr-plan": 2, "cr-supersede": 3, "cr-void": 3, "cycle-activate": 2,
+    "cycle-add": 1, "cycle-done": 2, "cycle-skip": 2, "docker-down": 1,
+    "docker-e2e-gate": 3, "docker-up": 2, "drc": 2, "e2e": 4, "gate-report": 0,
+    "gate-respond": 0, "gate-run": 0, "history": 1, "integration": 4,
+    "landings": 1, "lint": 2, "milestone": 2, "module": 4, "next": 3,
+    "orchestrator-event": 1, "plan-backfill": 0, "plan-file": 1, "plans": 2,
+    "pre-merge-gate": 3, "project-create": 1, "project-meta": 1, "queue": 1,
+    "quota": 1, "register": 2, "regression": 3, "regression-ingest": 3,
+    "release-gate": 1, "release-notes": 1, "release-propose": 3,
+    "release-remove": 1, "release-start": 1, "run": 1, "runs": 2, "scope": 2,
+    "session-end": 2, "session-spend": 2, "session-start": 2,
+    "session-state": 2, "smoke-test": 3, "status": 2, "stop": 1, "test": 3,
+    "unit": 3, "unregister": 1, "wave-sequence": 2, "workspace-clippy": 2,
+    "workspace-regression": 3,
+}
+
+#: The keys every answer's envelope carries.
+ENVELOPE_KEYS = ("verb", "ok", "tier", "events", "context", "warnings")
+
+
+def _probe_all(prober, proxy_url):
+    """Every probe of one client: the address probes, then the busy ones."""
+    for label, steps, key, commands in ADDRESS_PROBES:
+        prober.probe(label, commands, steps=steps, project_key=key)
+    prober.probe(BUSY_LABEL, BUSY_PROBES, board_url=proxy_url)
+    return prober
+
+
+class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        bun = shutil.which("bun")
+        if bun is None:
+            raise RuntimeError("bun is required to boot the real board")
+        cls.board = RealBoard(bun, "command-walk")
+        cls.cleanups = [cls.board.close]
+        try:
+            cls._walk()
+        except BaseException:
+            cls._clean()
+            raise
+
+    @classmethod
+    def _walk(cls):
+        started = time.monotonic()
+        cls.fleet = ScratchFleet(cls.board.base)
+        cls.cleanups.append(cls.fleet.close)
+        cls.busy = RecordingProxy(cls.board.base, intercept=answer_busy)
+        cls.cleanups.append(cls.busy.close)
+        fake_bin = census._build_fake_bin_dir()
+        cls.cleanups.append(lambda: shutil.rmtree(fake_bin, ignore_errors=True))
+        site = tempfile.mkdtemp(prefix="command-walk-added-verb-")
+        cls.cleanups.append(lambda: shutil.rmtree(site, ignore_errors=True))
+        cls.added_env = added_verb_environment(site, ADDED_VERB)
+
+        cls.walks, cls.probers = {}, {}
+        for stack in CLIENT_SCRIPTS:
+            script = cls.fleet.script(stack)
+            verbs = client_verbs(stack, script)
+            cls.walks[stack] = ClientWalk(stack, script, verbs, cls.board, fake_bin)
+            cls.probers[stack] = ClientWalk(stack, script, verbs, cls.board, fake_bin)
+        script = cls.fleet.script(ADDED_ON)
+        cls.added = ClientWalk(ADDED_ON, script,
+                               client_verbs(ADDED_ON, script, added_verb=ADDED_VERB),
+                               cls.board, fake_bin, extra_env=cls.added_env)
+        everyone = [*cls.walks.values(), *cls.probers.values(), cls.added]
+        cls.cleanups += [w.close for w in everyone]
+
+        jobs = [w.run for w in [*cls.walks.values(), cls.added]]
+        jobs += [lambda p=p: _probe_all(p, cls.busy.url) for p in cls.probers.values()]
+        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+            for future in [pool.submit(job) for job in jobs]:
+                future.result()
+        cls.seconds = time.monotonic() - started
+        refused = [r for w in [*cls.walks.values(), cls.added] for r in w.refused_setups]
+        if refused:
+            raise RuntimeError("fixture: a state could not be set up:\n" + "\n".join(refused))
+
+    @classmethod
+    def _clean(cls):
+        for cleanup in reversed(cls.cleanups):
+            cleanup()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._clean()
+
+    # -- the answers --------------------------------------------------------
+
+    def answers(self, stack, busy=True):
+        """Every answer read through `stack`'s client: the walk's and the
+        probes' (the busy board's only when `busy`)."""
+        read = self.walks[stack].answers + self.probers[stack].answers
+        return [a for a in read if busy or a.state != BUSY_LABEL]
+
+    def probe_answer(self, stack, label, words):
+        found = [a for a in self.probers[stack].answers
+                 if a.state == label and a.called == tuple(words)]
+        self.assertEqual(len(found), 1, f"{stack}: the probe `{' '.join(words)}` in [{label}]")
+        return found[0]
+
+    # -- AC1: the walk ------------------------------------------------------
+
+    def test_every_command_of_every_client_is_reached_from_the_home_view(self):
+        for stack, walk in self.walks.items():
+            with self.subTest(client=stack):
+                self.assertGreater(len(walk.verbs), 0, stack)
+                self.assertEqual(walk.unreached(), [],
+                                 f"{unreached_message(walk)} (walk {walk.seconds:.1f} s, "
+                                 f"{len(walk.answers)} calls; all clients {self.seconds:.1f} s)")
+
+    def test_a_command_added_later_that_no_answer_names_fails_the_walk(self):
+        script = self.fleet.script(ADDED_ON)
+        taken = subprocess.run(
+            [sys.executable, str(script), ADDED_VERB, "--help"],
+            env={**os.environ, **self.added_env}, capture_output=True, text=True,
+            timeout=60, stdin=subprocess.DEVNULL)
+        self.assertEqual(taken.returncode, 0,
+                         f"fixture: the client takes `{ADDED_VERB}`: {taken.stderr[-400:]}")
+        self.assertIn(ADDED_VERB, self.added.verbs)
+        self.assertNotIn(ADDED_VERB, self.walks[ADDED_ON].verbs)
+
+        self.assertEqual(self.added.unreached(), [ADDED_VERB], unreached_message(self.added))
+        message = unreached_message(self.added)
+        self.assertTrue(message.startswith(f"{ADDED_ON}: "), message)
+        self.assertIn(ADDED_VERB, message)
+
+    def test_every_command_an_answer_names_is_one_its_client_takes(self):
+        for stack in CLIENT_SCRIPTS:
+            with self.subTest(client=stack):
+                verbs = self.walks[stack].verbs
+                wrong = []
+                for answer in self.answers(stack):
+                    for command in answer.named:
+                        unknown = unknown_flags(command, verbs)
+                        missing = missing_required(command, verbs)
+                        if unknown or missing:
+                            wrong.append(f"`{command.text()}` (unknown {unknown}, "
+                                         f"missing {missing}) in {answer.where()}")
+                self.assertEqual(wrong, [], "\n".join(wrong))
+
+    def test_an_answer_fills_in_the_ids_it_holds(self):
+        for stack in CLIENT_SCRIPTS:
+            with self.subTest(client=stack):
+                verbs = self.walks[stack].verbs
+                left = []
+                for answer in self.answers(stack):
+                    for command in answer.named:
+                        unfilled = unfilled_held(command, verbs, answer.axi)
+                        if unfilled:
+                            left.append(f"`{command.text()}` leaves {unfilled} in {answer.where()}")
+                self.assertEqual(left, [], "\n".join(left))
+
+    # -- AC4: no address ----------------------------------------------------
+
+    def test_no_help_line_or_error_tells_its_caller_to_call_a_server_address(self):
+        for stack in CLIENT_SCRIPTS:
+            with self.subTest(client=stack):
+                found = []
+                for answer in self.answers(stack):
+                    for text in [*help_lines(answer.axi), error_text(answer.axi)]:
+                        addresses = server_addresses(text)
+                        if addresses:
+                            found.append(f"{addresses} in {text!r}: {answer.where()}")
+                self.assertEqual(found, [], "\n".join(found))
+
+    def test_the_session_commands_and_their_refusals_answer_with_commands(self):
+        for stack in CLIENT_SCRIPTS:
+            verbs = self.walks[stack].verbs
+            session_answers = [a for a in self.probers[stack].answers
+                               if a.state != BUSY_LABEL and a.called
+                               and a.called[0].startswith("session-")]
+            probed = [words for _label, _steps, _key, commands in ADDRESS_PROBES
+                      for words in commands if words and words[0].startswith("session-")]
+            self.assertEqual([a.called for a in session_answers], probed,
+                             f"{stack}: every session probe was read")
+            for n, answer in enumerate(session_answers):
+                with self.subTest(client=stack, state=answer.state, n=n,
+                                  command=" ".join(answer.called)):
+                    lines = help_lines(answer.axi)
+                    self.assertTrue(lines, answer.where())
+                    self.assertEqual(
+                        [line for line in lines if server_addresses(line)], [],
+                        answer.where())
+                    self.assertTrue(named_commands(lines, verbs), answer.where())
+
+    # -- the two hints that mislead ----------------------------------------
+
+    def test_a_busy_board_is_never_said_to_be_checked_for_whether_it_runs(self):
+        for stack in CLIENT_SCRIPTS:
+            for words in BUSY_PROBES:
+                with self.subTest(client=stack, command=" ".join(words) or "(home view)"):
+                    answer = self.probe_answer(stack, BUSY_LABEL, words)
+                    self.assertTrue(answer.axi, answer.where())
+                    said = [line for line in help_lines(answer.axi)
+                            if _SAYS_CHECK_IT_RUNS.search(line)]
+                    self.assertEqual(said, [], answer.where())
+                    told = error_text(answer.axi) + " ".join(
+                        str(w.get("detail")) for w in answer.axi.get("warnings") or []
+                        if isinstance(w, dict))
+                    self.assertIn("busy", told, f"the board's own words reach the caller: "
+                                                f"{answer.where()}")
+
+    def test_a_run_refused_for_want_of_its_cycle_names_the_active_cycle(self):
+        for stack in CLIENT_SCRIPTS:
+            verbs = self.walks[stack].verbs
+            for words in CYCLE_REFUSED_RUNS:
+                with self.subTest(client=stack, command=" ".join(words)):
+                    answer = self.probe_answer(stack, "a cycle active", words)
+                    cycle = self.probers[stack].contexts["a cycle active"]["cycle"]
+                    where = answer.where()
+                    self.assertEqual(answer.exit, 1, where)
+                    self.assertIs(answer.axi.get("ok"), False, where)
+                    self.assertIn(f"({cycle})", error_text(answer.axi), where)
+                    lines = help_lines(answer.axi)
+                    self.assertTrue(any(re.search(rf"--cycle {cycle}\b", line) for line in lines),
+                                    f"a help line names --cycle {cycle}: {where}")
+                    placeholders = [line for line in lines
+                                    if re.search(r"--cycle <[^<>]+>", line)]
+                    self.assertEqual(placeholders, [], where)
+                    for command in named_commands(lines, verbs):
+                        if command.verb == "register":
+                            self.assertIn("--cycle", command.words, where)
+                            self.assertEqual(
+                                command.words[command.words.index("--cycle") + 1], cycle, where)
+                            self.assertIn(UNBOUND, command.words, where)
+
+    # -- help stays short, and the envelope keeps its form ------------------
+
+    def test_no_answer_names_more_than_two_lines_beyond_what_it_names_today(self):
+        for stack in CLIENT_SCRIPTS:
+            with self.subTest(client=stack):
+                long = []
+                for answer in self.answers(stack, busy=False):
+                    verb = answer.axi.get("verb")
+                    if verb not in TODAY_HELP_LINES:
+                        continue
+                    count = len(help_lines(answer.axi))
+                    if count > TODAY_HELP_LINES[verb] + 2:
+                        long.append(f"{count} lines, today {TODAY_HELP_LINES[verb]}: "
+                                    f"{answer.where()}")
+                self.assertEqual(long, [], "\n".join(long))
+
+    def test_no_answer_names_the_command_just_called_with_the_same_arguments(self):
+        for stack in CLIENT_SCRIPTS:
+            with self.subTest(client=stack):
+                again = []
+                for answer in self.answers(stack, busy=False):
+                    called = answer.called or (HOME_VERB,)
+                    for command in answer.named:
+                        if repeats_the_call(command, called):
+                            again.append(f"`{command.text()}` in {answer.where()}")
+                self.assertEqual(again, [], "\n".join(again))
+
+    def test_every_answer_keeps_the_envelopes_form(self):
+        for stack in CLIENT_SCRIPTS:
+            with self.subTest(client=stack):
+                broken = []
+                for answer in self.answers(stack):
+                    axi = answer.axi
+                    missing = [k for k in ENVELOPE_KEYS if k not in axi]
+                    if (missing or not isinstance(axi.get("ok"), bool)
+                            or not isinstance(axi.get("context"), dict)
+                            or not isinstance(axi.get("warnings"), list)
+                            or ("help" in axi and not isinstance(axi["help"], list))):
+                        broken.append(f"missing {missing}: {answer.where()}")
+                self.assertEqual(broken, [], "\n".join(broken))
+
+
+if __name__ == "__main__":
+    unittest.main()

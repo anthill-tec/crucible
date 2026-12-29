@@ -396,18 +396,13 @@ class ContentFirstNoArgsTest(_BaseAxiConventionsTest):
 class HelpNextStepTemplatesTest(_BaseAxiConventionsTest):
     PROJECT_KEY = "test-key-help"
 
-    def test_plan_file_help_suggests_the_cycle_activate_placeholder_template(self):
-        """CR-CRU-127 §S6 names this as a REGRESSION pin: a mandate that broke
-        the verb's forward guidance would trade one context loss for another.
-        The ASSERTION below is untouched.
+    def test_plan_file_help_names_the_cycle_activate_of_its_first_filed_cycle(self):
+        """A successful filing hands back the next step, `cycle-activate`,
+        with the id of the first cycle it filed: an answer fills in the ids
+        it holds rather than leaving `<id>`.
 
-        The INVOCATION is migrated, and the contradiction is recorded rather
-        than papered over: §S6's AC says this test passes "byte-unchanged",
-        but it filed with `--cycles "a,b"` — the exact form the SAME amendment's
-        §S4a refuses. Both ACs cannot hold. §S5's rule decides it — an
-        inverting invocation is REWRITTEN to the new contract — which keeps
-        what the criterion is actually about: a SUCCESSFUL filing still hands
-        back `cycle-activate <id>`."""
+        The invocation files two cycles with their kinds, the form a filing
+        takes (`--cycles "a,b"` is refused)."""
         resp = {
             "ok": True, "planId": "plan-9", "cr": "CR-HELP",
             "cycles": [{"label": "a", "id": 101}, {"label": "b", "id": 102}],
@@ -425,10 +420,12 @@ class HelpNextStepTemplatesTest(_BaseAxiConventionsTest):
         axi = self._decode_axi(out)
         help_list = axi.get("help") or []
         self.assertIn(
-            "cycle-activate <id>", help_list,
-            f"§S15: plan-file's help[] must suggest the literal `cycle-activate <id>` "
-            f"template (the CR's own verbatim example); got help={help_list!r}"
+            "cycle-activate 101", help_list,
+            f"plan-file's help[] names `cycle-activate` with its first cycle's "
+            f"id; got help={help_list!r}"
         )
+        self.assertNotIn("cycle-activate <id>", help_list,
+                         f"the id it holds is filled in; got help={help_list!r}")
 
     def test_cycle_done_help_suggests_the_cr_close_commit_placeholder_template(self):
         open_plans = _plans_response([
@@ -740,7 +737,7 @@ class HelpArrayCoverageTest(_BaseAxiConventionsTest):
         axi = self._decode_axi(out)
         return axi, (axi.get("help") or [])
 
-    def test_register_help_suggests_the_test_agent_placeholder_template(self):
+    def test_register_help_names_the_test_of_the_agent_it_registered(self):
         os.environ["WORKFLOW_CYCLE_ID"] = "77"
         with mock.patch.object(self.module, "_post", return_value={"ok": True}):
             code, out, err = _run_main(self.module, [
@@ -750,10 +747,12 @@ class HelpArrayCoverageTest(_BaseAxiConventionsTest):
         self.assertEqual(code, 0, f"stdout={out!r} stderr={err!r}")
         _axi, help_list = self._help_list(out)
         self.assertIn(
-            "test --agent <agentId>", help_list,
-            f"§S15: register's help[] must suggest the next-step "
-            f"`test --agent <agentId>` template; got help={help_list!r}"
+            "test --agent CR-HELP-1", help_list,
+            f"register's help[] names the next step, `test`, with the agent it "
+            f"registered; got help={help_list!r}"
         )
+        self.assertNotIn("test --agent <agentId>", help_list,
+                         f"the id it holds is filled in; got help={help_list!r}")
 
     def test_unregister_help_is_present_and_nonempty(self):
         with mock.patch.object(self.module, "_post", return_value={"ok": True}):
@@ -768,7 +767,7 @@ class HelpArrayCoverageTest(_BaseAxiConventionsTest):
             f"§S15: unregister's envelope must carry a non-empty help[]; got axi={axi!r}"
         )
 
-    def test_cycle_add_help_suggests_the_cycle_activate_placeholder_template(self):
+    def test_cycle_add_help_names_the_cycle_activate_of_the_cycle_it_added(self):
         plans = self._open_plan(cycles=[])
         resp = {"ok": True, "id": 42, "label": "newlabel", "kind": "red-green",
                 "status": "pending"}
@@ -781,10 +780,12 @@ class HelpArrayCoverageTest(_BaseAxiConventionsTest):
         self.assertEqual(code, 0, f"stdout={out!r} stderr={err!r}")
         _axi, help_list = self._help_list(out)
         self.assertIn(
-            "cycle-activate <id>", help_list,
-            f"§S15: cycle-add's help[] must suggest the `cycle-activate <id>` "
-            f"template (the CR's own example); got help={help_list!r}"
+            "cycle-activate 42", help_list,
+            f"cycle-add's help[] names `cycle-activate` with the id of the cycle "
+            f"it added; got help={help_list!r}"
         )
+        self.assertNotIn("cycle-activate <id>", help_list,
+                         f"the id it holds is filled in; got help={help_list!r}")
 
     def test_checkpoint_help_is_present_and_nonempty(self):
         plans = self._open_plan()

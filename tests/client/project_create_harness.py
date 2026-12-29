@@ -82,8 +82,12 @@ VERB = "project-create"
 PROJECT_CREATE_HELP = ("Create this project on the board, or find it, by its "
                        "token; print its key (`--write-env` writes it to .env).")
 
-#: The envelope's `help` on every outcome the spec states it for.
-ENVELOPE_HELP = ["register --agent <id> --role ORCHESTRATOR", "project-meta"]
+#: The agent a drive names by default.
+DRIVE_AGENT = "orch-1"
+
+#: The envelope's `help` on every outcome the spec states it for, for a drive
+#: by `DRIVE_AGENT`: the agent's id is filled in, since the answer holds it.
+ENVELOPE_HELP = [f"register --agent {DRIVE_AGENT} --role ORCHESTRATOR", "project-meta"]
 
 #: The fields every `project-create` envelope carries beside the fleet's own.
 ENVELOPE_FIELDS = ("projectKey", "created", "source", "name", "metadata",
@@ -492,7 +496,7 @@ def make_project_dir(board_url, env_bytes=None):
     return root
 
 
-def drive(fleet, project_dir, *extra, client="python", agent="orch-1",
+def drive(fleet, project_dir, *extra, client="python", agent=DRIVE_AGENT,
           name="Widget Works", token="widget-works",  # noqa: S107 -- a project token, not a secret
           project_dir_arg=None,
           cwd=None, with_project_dir=True):

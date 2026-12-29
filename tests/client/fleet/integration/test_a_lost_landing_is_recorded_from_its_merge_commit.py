@@ -8,8 +8,9 @@ The client resolves `<sha>` in the PROJECT's git repository and posts the
 commit's committer date (`git log -1 --format=%ct <sha>`, epoch seconds) as
 `mergedAt`, so the board places the landing at the merge rather than at the
 moment it was recorded. A commit git cannot resolve is refused before
-anything is posted, and a board refusal is relayed whole: `ok: false`, the
-board's own error and help, a non-zero exit.
+anything is posted, and a board refusal is relayed: `ok: false`, the board's
+own error and help, a non-zero exit; a help line that names the board's
+address is not relayed, since an answer to a client names commands.
 
 INTEGRATION: the project directory is a throwaway git-flow repository built
 by a real local `git` (no global or system configuration, no hooks, no
@@ -50,6 +51,7 @@ from tests.client.a_release_start_is_recorded_through_the_client_helpers import 
     ScriptedBoard,
 )
 from tests.client.client_fleet_envelope_census_helpers import declare_and_require_board
+from tests.client.command_walk import server_addresses
 from tests.client.live_run_harness import load_toon
 
 RECORDED = (201, {"ok": True, "changed": True, "event": "evt-lost-landing"})
@@ -184,7 +186,7 @@ class ACommitGitCannotResolveIsRefusedBeforeAnythingIsPostedTest(LostLandingCase
 
 class ABoardRefusalIsRelayedWholeTest(LostLandingCase):
 
-    def test_each_refusal_is_relayed_with_the_boards_error_and_help(self):
+    def test_each_refusal_is_relayed_with_the_boards_error_and_its_help_but_no_address(self):
         for status, error, help_lines in BOARD_REFUSALS:
             for client in self.clients:
                 with self.subTest(client=client, status=status):
@@ -201,8 +203,16 @@ class ABoardRefusalIsRelayedWholeTest(LostLandingCase):
                                   f"[{client}] the board's error is relayed; {axi!r}")
                     relayed = [str(line) for line in axi.get("help") or []]
                     for line in help_lines:
-                        self.assertIn(line, relayed,
-                                      f"[{client}] the board's help is relayed; {axi!r}")
+                        if server_addresses(line):
+                            self.assertNotIn(
+                                line, relayed,
+                                f"[{client}] a line naming the board's address is not "
+                                f"relayed; {axi!r}")
+                        else:
+                            self.assertIn(line, relayed,
+                                          f"[{client}] the board's help is relayed; {axi!r}")
+                    self.assertEqual([line for line in relayed if server_addresses(line)], [],
+                                     f"[{client}] no help line names a server address; {axi!r}")
 
 
 if __name__ == "__main__":

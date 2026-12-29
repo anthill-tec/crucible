@@ -1,0 +1,808 @@
+"""The walk over the clients' answers: from the home view (a client called with
+nothing), follow every command an answer's `help[]` names, and see which of the
+client's commands are reached.
+
+Not a test module: it holds no `TestCase`.
+
+What the walk reads are REAL answers: every client runs as a subprocess, from
+a scratch copy of the fleet, against a real scratch board (`RealBoard`), in a
+scratch project put into each of the states where a command is due. A hint
+nobody prints never counts.
+
+THE STATES (`WALK_STATES`), each in a project of its own on the one board, so
+what the walk does in one state never disturbs another: nothing filed; a
+release proposed; a CR planned for it; its plan filed and open; its cycle
+active, read by the orchestrator and by an agent bound to it; a run filed; a
+gate passed; a gate failed; the CR closed; the release under way. Each state is set up
+through the client itself, and every setting-up call must be accepted.
+
+THE WALK, in each state in that order: call the home view, then follow each
+command its `help[]` names, breadth first; a command whose verb the walk has
+already followed (in this state or an earlier one) is not followed again, so
+each client costs about one call per command plus one home view per state.
+
+- A help line names a command when its first word is one of the client's
+  verbs (the text after ` — ` is prose), and so does a part of it in
+  parentheses or backquotes that begins with a verb.
+- To follow a command the walk runs it as named, filling a placeholder
+  (`<id>`, `<agentId>`, ...) with what the state holds for its slot, and
+  adding what the verb requires and the line left out (a required option,
+  `--agent`, `--project-dir`): a caller reading `--help` would do the same.
+- A refusal is an answer: what it names is followed like any other.
+
+A command is REACHED when an answer the walk read names it. What the walk
+records (`ClientWalk.answers`) is every answer it read, with the command it
+ran, so the checks below can run over all of them:
+
+- `unknown_flags`, `missing_required`: a named command is one the client
+  takes, its flags known to the verb and its required options given;
+- `unfilled_held`: a placeholder left in a slot whose value the answer holds;
+- `server_addresses`: a server address an answer tells its caller to call;
+- `repeats_the_call`: a named command that is the call just made.
+
+THE COST: about one call per command and one home view per state, each a
+subprocess of ~0.1 s (a test run or a gate longer). The seven clients walk at
+once, each in a thread of its own against the same board, so the walk takes
+about as long as its slowest client rather than seven times one.
+"""
+
+import argparse
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from unittest import mock
+
+from tests.client import client_fleet_envelope_census_helpers as census
+from tests.client.project_create_harness import CLIENT_SCRIPTS, decode_envelope
+from tests.client.session_verbs_harness import STRIPPED_ENV
+from tests.client.stand_in_dispatcher import write_junit
+
+#: The walk's caller in an orchestrator's states, and the agent in its own.
+ORCHESTRATOR = "walk-orchestrator"
+AGENT = "walk-red"
+
+#: What the states are made of.
+CR = "WALK-1"
+RELEASE = "9.1.0"
+RELEASE_TARGET = "2027-03-01"
+CYCLE_LABEL = "a"
+COMMIT = "deadbeef0000"
+
+#: The name the home view is recorded under: the call with no verb at all.
+HOME = "(home view)"
+
+#: How long one call may take before the walk records it as unanswered.
+CALL_TIMEOUT = 120
+
+#: The verb whose answer the home view is, for `repeats_the_call`.
+HOME_VERB = "status"
+
+
+# ── reading an answer ─────────────────────────────────────────────────────────
+
+def read_envelope(stdout_text):
+    """The `axi` object a call printed: the whole stdout as an envelope, else
+    the envelope that begins at its last `axi:` line (a run prints its
+    runner's lines before it). `{}` when there is none."""
+    axi = decode_envelope(stdout_text)
+    if axi is not None:
+        return axi
+    text = stdout_text or ""
+    at = text.rfind("\naxi:")
+    if at >= 0:
+        axi = decode_envelope(text[at + 1:])
+    elif text.startswith("axi:"):
+        axi = decode_envelope(text)
+    return axi or {}
+
+
+def help_lines(axi):
+    return [str(line) for line in (axi.get("help") or [])]
+
+
+def error_text(axi):
+    error = axi.get("error")
+    return "" if error is None else str(error)
+
+
+# ── the commands a help line names ────────────────────────────────────────────
+
+_PLACEHOLDER = re.compile(r"<[^<>]+>")
+
+
+@dataclass(frozen=True)
+class NamedCommand:
+    """One command a help line names: the line, and the command's words, the
+    verb first, cut where the line turns to prose."""
+
+    line: str
+    words: tuple
+
+    @property
+    def verb(self):
+        return self.words[0]
+
+    def text(self):
+        return " ".join(self.words)
+
+
+def _split(text):
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return text.split()
+
+
+def _option(subparser, word):
+    """The option action `word` (a `--flag` or `--flag=value`) names on
+    `subparser`, or None."""
+    if subparser is None:
+        return None
+    return subparser._option_string_actions.get(word.split("=", 1)[0])
+
+
+def _takes_value(action):
+    return action is not None and action.nargs != 0 and not isinstance(
+        action, (argparse._StoreTrueAction, argparse._StoreFalseAction,
+                 argparse._StoreConstAction, argparse._CountAction,
+                 argparse._HelpAction))
+
+
+def _positionals(subparser):
+    if subparser is None:
+        return []
+    return [a for a in subparser._actions
+            if not a.option_strings and a.nargs != argparse.REMAINDER]
+
+
+def command_words(words, subparser):
+    """`words` (the verb first) cut where the command ends: a flag and, when
+    it takes one, its value; a positional while the verb has a slot for it;
+    the first word that is neither ends the command."""
+    kept = [words[0]]
+    slots = len(_positionals(subparser))
+    i = 1
+    while i < len(words):
+        word = words[i]
+        if word.startswith("--"):
+            kept.append(word)
+            action = _option(subparser, word)
+            if "=" not in word and _takes_value(action) and i + 1 < len(words) \
+                    and not words[i + 1].startswith("--"):
+                kept.append(words[i + 1])
+                i += 1
+        elif slots > 0:
+            kept.append(word)
+            slots -= 1
+        else:
+            break
+        i += 1
+    return tuple(kept)
+
+
+def _command_shaped(kept, words):
+    """A part names a command when nothing is left of it after the command
+    (`status`, `cycle-done <id>`), or when the command carries a flag or a
+    placeholder and prose follows it (`pre-merge-gate --agent a1 for X`).
+    `run the gate …` is prose that happens to begin with a verb."""
+    if len(kept) == len(words):
+        return True
+    return any(w.startswith("--") or _PLACEHOLDER.search(w) for w in kept[1:])
+
+
+def named_commands(lines, verbs):
+    """Every command the help `lines` name, in order. A part of a line names
+    one when it begins with a verb of `verbs` (`{verb: subparser}`) and is
+    command-shaped (`_command_shaped`): the line up to its ` — `, what
+    follows a `: ` or a `; ` in it, and a part in parentheses or
+    backquotes."""
+    found = []
+    for line in lines:
+        head = line.split(" — ", 1)[0]
+        parts = [head]
+        parts += [m.group(1) for m in re.finditer(r"[:;] (.+)$", head)]
+        parts += re.findall(r"\(([^()]*)\)", line)
+        parts += re.findall(r"`([^`]*)`", line)
+        seen = set()
+        for part in parts:
+            words = _split(part.strip().rstrip(",.;"))
+            if not words or words[0] not in verbs:
+                continue
+            kept = command_words(words, verbs[words[0]])
+            if kept in seen or not _command_shaped(kept, words):
+                continue
+            seen.add(kept)
+            found.append(NamedCommand(line, kept))
+    return found
+
+
+# ── the checks over a named command ───────────────────────────────────────────
+
+def unknown_flags(command, verbs):
+    """The flags of `command` its verb does not take."""
+    subparser = verbs[command.verb]
+    return [w for w in command.words[1:]
+            if w.startswith("--") and _option(subparser, w) is None]
+
+
+def missing_required(command, verbs):
+    """The options its verb requires that `command` does not give."""
+    subparser = verbs[command.verb]
+    given = {w.split("=", 1)[0] for w in command.words[1:] if w.startswith("--")}
+    return [a.option_strings[0] for a in subparser._actions
+            if a.option_strings and a.required
+            and not given.intersection(a.option_strings)]
+
+
+def _slots(command, verbs):
+    """`(slot kind, word)` for each word of `command` that fills a slot."""
+    subparser = verbs[command.verb]
+    positionals = _positionals(subparser)
+    words = command.words
+    slots = []
+    i, p = 1, 0
+    while i < len(words):
+        word = words[i]
+        if word.startswith("--"):
+            flag, eq, value = word.partition("=")
+            if eq:
+                slots.append((slot_kind(command.verb, flag), value))
+            elif _takes_value(_option(subparser, word)) and i + 1 < len(words):
+                slots.append((slot_kind(command.verb, flag), words[i + 1]))
+                i += 1
+        else:
+            if p < len(positionals):
+                slots.append((slot_kind(command.verb, positionals[p].dest), word))
+            p += 1
+        i += 1
+    return slots
+
+
+#: A flag's slot kind, by the verb it is on where that decides it.
+def slot_kind(verb, flag_or_dest):
+    """What a slot holds: the caller's agent, the active cycle, a pending
+    cycle, a session, a CR, a release, a plan, a stored run, or something
+    only the caller knows (`None`)."""
+    if flag_or_dest in ("--agent",):
+        return "agent"
+    if flag_or_dest == "--session":
+        return "session"
+    if flag_or_dest == "--cr":
+        return "cr"
+    if flag_or_dest == "--release":
+        return "release"
+    if flag_or_dest == "--label":
+        return "release" if verb.startswith("release-") else None
+    if flag_or_dest == "--cycle":
+        return None if verb == "plan-file" else "active-cycle"
+    if flag_or_dest == "--plan":
+        return "plan" if verb == "cycle-add" else None
+    if flag_or_dest == "cycle_id":
+        return "pending-cycle" if verb == "cycle-activate" else "active-cycle"
+    if flag_or_dest == "event_id":
+        return "run"
+    return None
+
+
+def _given(value):
+    return value not in (None, "", [], {})
+
+
+def _rows(value):
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def held_kinds(axi):
+    """The slot kinds whose value `axi`, an answer, holds."""
+    held = set()
+    ctx = axi.get("context") if isinstance(axi.get("context"), dict) else {}
+    verb = str(axi.get("verb") or "")
+    if (isinstance(axi.get("agent"), str) and axi.get("agent")) or _given(ctx.get("agentId")):
+        held.add("agent")
+    active = [ctx.get("cycleId"), axi.get("cycleId")]
+    active += [row.get("activeCycleId") for row in _rows(axi.get("plans"))]
+    active += [row.get("id") for row in _rows(axi.get("cycles"))
+               if row.get("status") == "active"]
+    if verb == "cycle-activate" and axi.get("ok") is True:
+        active.append(axi.get("cycle"))
+    if any(_given(v) for v in active):
+        held.add("active-cycle")
+    pending = [row.get("id") for row in _rows(axi.get("cycles"))
+               if row.get("status") == "pending"]
+    if verb == "cycle-add" and axi.get("ok") is True:
+        pending.append(axi.get("id"))
+    if any(_given(v) for v in pending):
+        held.add("pending-cycle")
+    if isinstance(axi.get("session"), str) and axi.get("session"):
+        held.add("session")
+    if (isinstance(axi.get("cr"), str) and axi.get("cr")) or _given(ctx.get("cr")):
+        held.add("cr")
+    releases = [ctx.get("release")]
+    release = axi.get("release")
+    releases.append(release.get("label") if isinstance(release, dict) else release)
+    proposal = axi.get("proposal")
+    if isinstance(proposal, dict):
+        releases.append(proposal.get("label"))
+    if verb.startswith("release-"):
+        releases.append(axi.get("label"))
+    if any(_given(v) for v in releases):
+        held.add("release")
+    if _given(axi.get("planId")) or (verb.startswith("cycle-") and _given(axi.get("plan"))):
+        held.add("plan")
+    events = axi.get("events")
+    if isinstance(events, list) and any(isinstance(e, str) and e for e in events):
+        held.add("run")
+    return held
+
+
+def unfilled_held(command, verbs, axi):
+    """The placeholders `command` leaves in a slot whose value `axi` holds,
+    as `(slot kind, word)`."""
+    held = held_kinds(axi)
+    return [(kind, word) for kind, word in _slots(command, verbs)
+            if kind in held and _PLACEHOLDER.search(word)]
+
+
+# A method and a path, or an `/api/v2/` path that no `http(s)://host` carries.
+_METHOD_AND_PATH = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE|HEAD)\s+\S*/")
+_BARE_API_PATH = re.compile(r"(?<![\w.:\]\-])/api/v2/")
+
+
+def server_addresses(text):
+    """What in `text` tells its reader to call a server address: a method
+    with a path (`POST /api/v2/…`, `PATCH …/plans/…`), or a bare
+    `/api/v2/…` path. A whole URL (`http://host:port/…`) said as a fact is
+    not one."""
+    found = [m.group(0) for m in _METHOD_AND_PATH.finditer(text)]
+    found += [m.group(0) for m in _BARE_API_PATH.finditer(text)]
+    return found
+
+
+def assert_help_names_a_command_and_no_address(test, axi, verbs, context=""):
+    """`test` fails unless `axi`'s help names at least one command of
+    `verbs` and no line of it, nor its error, names a server address."""
+    lines = help_lines(axi)
+    test.assertTrue(named_commands(lines, verbs),
+                    f"the help names a command of the client: {lines!r} {context}")
+    test.assertEqual([line for line in lines if server_addresses(line)], [],
+                     f"no help line names a server address {context}")
+    test.assertEqual(server_addresses(error_text(axi)), [],
+                     f"the error names no server address {context}")
+
+
+def repeats_the_call(command, called):
+    """True when `command` names `called` (the words of the command just
+    run, the verb first) again with the same arguments."""
+    if not called or command.verb != called[0]:
+        return False
+    return sorted(command.words[1:]) == sorted(called[1:])
+
+
+# ── one answer and one client's walk ─────────────────────────────────────────
+
+@dataclass
+class Answer:
+    """One call the walk made and what it answered. `named` is the commands
+    the help names; `followed` whether the walk followed them (a probe's
+    are not); `called` the command as named, before the walk completed it;
+    `argv` the call as run."""
+
+    stack: str
+    state: str
+    identity: str
+    called: tuple
+    argv: list
+    exit: object
+    axi: dict
+    named: list = field(default_factory=list)
+    followed: bool = True
+    seconds: float = 0.0
+
+    def where(self):
+        shown = " ".join(self.called) if self.called else HOME
+        return (f"{self.stack} [{self.state}, as {self.identity}] `{shown}` "
+                f"(exit {self.exit}) answered help={help_lines(self.axi)!r} "
+                f"error={error_text(self.axi)!r}")
+
+
+@dataclass
+class WalkState:
+    """A state of the project: its name, who calls in it, and the setting-up
+    steps that put a fresh project there."""
+
+    name: str
+    identity: str
+    steps: tuple
+
+
+def _register_orchestrator(walk, ctx):
+    walk.setup(ctx, "register", "--agent", ORCHESTRATOR, "--role", "ORCHESTRATOR")
+
+
+def _propose(walk, ctx):
+    walk.setup(ctx, "release-propose", "--label", RELEASE, "--target", RELEASE_TARGET,
+               "--agent", ORCHESTRATOR)
+
+
+def _plan_cr(walk, ctx):
+    walk.setup(ctx, "cr-plan", "--cr", CR, "--release", RELEASE, "--wave", "1",
+               "--title", "the walk", "--agent", ORCHESTRATOR)
+
+
+def _file_plan(walk, ctx):
+    axi = walk.setup(ctx, "plan-file", "--cr", CR, "--cycle", CYCLE_LABEL,
+                     "--cycle-kind", "red-green", "--release", RELEASE, "--wave", "1",
+                     "--title", "the walk", "--agent", ORCHESTRATOR)
+    ctx["plan"] = str(axi.get("planId"))
+    ctx["cycle"] = str(_rows(axi.get("cycles"))[0]["id"])
+
+
+def _activate(walk, ctx):
+    walk.setup(ctx, "cycle-activate", ctx["cycle"], "--agent", ORCHESTRATOR)
+
+
+def _register_agent(walk, ctx):
+    walk.setup(ctx, "register", "--agent", AGENT, "--role", "RED", "--cycle", ctx["cycle"])
+
+
+def _file_run(walk, ctx):
+    folder = write_junit(Path(ctx["dir"]) / "walk-reports",
+                         [("walk_passes", "pass")])
+    axi = walk.setup(ctx, "auto-ingest", "--agent", AGENT, "--reports", str(folder))
+    events = [e for e in (axi.get("events") or []) if isinstance(e, str)]
+    ctx["run"] = events[0] if events else "evt-none"
+
+
+def _gate(outcome):
+    def step(walk, ctx):
+        walk.setup(ctx, "gate-report", "--outcome", outcome, "--commit", COMMIT,
+                   "--agent", ORCHESTRATOR)
+    step.__name__ = f"_gate_{outcome}"
+    return step
+
+
+def _close_cr(walk, ctx):
+    walk.setup(ctx, "cycle-done", ctx["cycle"], "--agent", ORCHESTRATOR)
+    walk.setup(ctx, "cr-close", "--commit", COMMIT, "--cr", CR,
+               "--accept-failing-gate", "the walk closes it", "--agent", ORCHESTRATOR)
+
+
+def _start_release(walk, ctx):
+    walk.setup(ctx, "release-start", "--label", RELEASE, "--commit", COMMIT,
+               "--agent", ORCHESTRATOR)
+
+
+_PLAN_OPEN = (_register_orchestrator, _propose, _plan_cr, _file_plan)
+_CYCLE_ACTIVE = _PLAN_OPEN + (_activate,)
+_RUN_FILED = _CYCLE_ACTIVE + (_register_agent, _file_run)
+
+WALK_STATES = (
+    WalkState("nothing filed", ORCHESTRATOR, ()),
+    WalkState("a release proposed", ORCHESTRATOR, (_register_orchestrator, _propose)),
+    WalkState("a CR planned", ORCHESTRATOR, (_register_orchestrator, _propose, _plan_cr)),
+    WalkState("a plan open", ORCHESTRATOR, _PLAN_OPEN),
+    WalkState("a cycle active", ORCHESTRATOR, _CYCLE_ACTIVE),
+    WalkState("a cycle active, the agent's own", AGENT, _CYCLE_ACTIVE + (_register_agent,)),
+    WalkState("a run filed", AGENT, _RUN_FILED),
+    WalkState("a gate passed", ORCHESTRATOR, _RUN_FILED + (_gate("passed"),)),
+    WalkState("a gate failed", ORCHESTRATOR, _RUN_FILED + (_gate("failed"),)),
+    WalkState("its CR closed", ORCHESTRATOR, _RUN_FILED + (_gate("passed"), _close_cr)),
+    WalkState("a release under way", ORCHESTRATOR, _RUN_FILED + (_start_release,)),
+)
+
+
+#: Words a probe fills from its project: its reports folder, its active cycle.
+REPORTS = "{reports}"
+ACTIVE_CYCLE = "{active-cycle}"
+
+#: The setting-up steps of the states a probe may start from.
+PLAN_OPEN_STEPS = _PLAN_OPEN
+CYCLE_ACTIVE_STEPS = _CYCLE_ACTIVE
+
+
+class SetupRefused(RuntimeError):
+    """A setting-up call was not accepted: the state was never reached."""
+
+
+def client_verbs(stack, script, added_verb=None):
+    """`{verb: subparser}` from the client's own argparse, with `added_verb`
+    added the way `added_verb_environment` adds it to the running client."""
+    if added_verb is None:
+        return census.enumerate_verbs(stack, Path(script))
+    original = argparse.ArgumentParser.add_subparsers
+
+    def add_subparsers(self, **kwargs):
+        action = original(self, **kwargs)
+        if kwargs.get("dest") == "cmd":
+            action.add_parser(added_verb, help="a command added after the walk")
+        return action
+
+    with mock.patch.object(argparse.ArgumentParser, "add_subparsers", add_subparsers):
+        return census.enumerate_verbs(f"{stack}-added", Path(script))
+
+
+_ADDED_VERB_SITECUSTOMIZE = '''\
+import argparse
+
+_original = argparse.ArgumentParser.add_subparsers
+
+
+def _add_subparsers(self, **kwargs):
+    action = _original(self, **kwargs)
+    if kwargs.get("dest") == "cmd":
+        action.add_parser({verb!r}, help="a command added after the walk")
+    return action
+
+
+argparse.ArgumentParser.add_subparsers = _add_subparsers
+'''
+
+
+def added_verb_environment(directory, verb):
+    """`{PYTHONPATH: directory}` after writing there a `sitecustomize` that
+    gives every client started with it one more command, `verb`, which no
+    answer names: a command added later, with no change to the client."""
+    Path(directory).mkdir(parents=True, exist_ok=True)
+    (Path(directory) / "sitecustomize.py").write_text(
+        _ADDED_VERB_SITECUSTOMIZE.format(verb=verb), encoding="utf-8")
+    return {"PYTHONPATH": str(directory)}
+
+
+class ClientWalk:
+    """The walk of one client: `run()` walks every state and fills
+    `answers`, `reached`, `seconds`; a state that could not be set up is in
+    `refused_setups`."""
+
+    def __init__(self, stack, script, verbs, board, fake_bin, extra_env=None,
+                 states=WALK_STATES):
+        self.stack = stack
+        self.script = Path(script)
+        self.verbs = verbs
+        self.board = board
+        self.fake_bin = Path(fake_bin)
+        self.extra_env = dict(extra_env or {})
+        self.states = states
+        self.answers = []
+        self.followed = set()
+        self.refused_setups = []
+        self.contexts = {}
+        self.scratch = Path(tempfile.mkdtemp(prefix=f"command-walk-{stack}-"))
+        self.seconds = 0.0
+
+    # -- the project and the call ---------------------------------------------
+
+    def environment(self):
+        env = {k: v for k, v in os.environ.items()
+               if k not in STRIPPED_ENV and k not in ("CRUCIBLE_URL", "CRUCIBLE_BASE")}
+        env["PATH"] = str(self.fake_bin) + os.pathsep + env.get("PATH", "")
+        env["ARDUINO_CLI"] = str(self.fake_bin / "arduino-cli")
+        env.update(self.extra_env)
+        return env
+
+    def project(self, label, board_url=None):
+        """A fresh project on the board, and a project directory for it that
+        declares the board (or `board_url`) and holds what the stack's runs
+        need."""
+        created = self.board.http("/api/v2/projects", {"name": f"walk {self.stack} {label}"})
+        if not created.get("ok"):
+            raise SetupRefused(f"{self.stack}: the board created no project: {created!r}")
+        key = created["project"]["key"]
+        directory = census._make_project_dir(self.stack)
+        moved = self.scratch / f"project-{len(list(self.scratch.iterdir()))}"
+        shutil.move(str(directory), moved)
+        lines = [f"CRUCIBLE_PROJECT_KEY={key}\n"]
+        if self.stack == "arduino":
+            lines.append(f"CRUCIBLE_PROJECT_NAME=walk-{label.replace(' ', '-')}\n")
+        (moved / ".env").write_text("".join(lines), encoding="utf-8")
+        census.declare_and_require_board(moved, board_url or self.board.base,
+                                         f"the {self.stack} walk")
+        return {"dir": str(moved), "key": key}
+
+    def call(self, ctx, argv, timeout=CALL_TIMEOUT):
+        """Run the client with `argv` in the project; `(exit, axi, seconds)`."""
+        started = time.monotonic()
+        try:
+            result = subprocess.run(
+                [sys.executable, str(self.script), *argv], cwd=ctx["dir"],
+                env=self.environment(), capture_output=True, text=True,
+                timeout=timeout, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            return None, {}, time.monotonic() - started
+        return result.returncode, read_envelope(result.stdout), time.monotonic() - started
+
+    def with_project_dir(self, verb, argv, ctx):
+        subparser = self.verbs.get(verb)
+        if _option(subparser, "--project-dir") is not None and "--project-dir" not in argv:
+            return [*argv, "--project-dir", ctx["dir"]]
+        return list(argv)
+
+    def setup(self, ctx, verb, *argv):
+        code, axi, _seconds = self.call(ctx, self.with_project_dir(verb, [verb, *argv], ctx))
+        if code != 0 or axi.get("ok") is not True:
+            raise SetupRefused(
+                f"{self.stack}: setting up `{verb} {' '.join(argv)}` was not "
+                f"accepted (exit {code}): {axi!r}")
+        return axi
+
+    # -- following a named command --------------------------------------------
+
+    def value_for(self, kind, action, ctx, identity):
+        if kind == "agent":
+            return identity
+        if kind in ("active-cycle", "pending-cycle"):
+            return ctx.get("cycle", "1")
+        if kind == "cr":
+            return CR
+        if kind == "release":
+            return RELEASE
+        if kind == "plan":
+            return ctx.get("plan", "1")
+        if kind == "run":
+            return ctx.get("run", "evt-none")
+        if kind == "session":
+            return "ses-walk-none"
+        if action is not None and action.dest == "commit":
+            return COMMIT
+        if action is not None and action.dest in ("target",):
+            return RELEASE_TARGET
+        if action is not None and action.dest in ("wave",):
+            return "1"
+        if action is not None and action.choices:
+            return str(list(action.choices)[0])
+        if action is not None and action.type is int:
+            return "1"
+        if action is not None and action.dest in ("cycle", "label") and kind is None:
+            return CYCLE_LABEL
+        if action is not None and action.dest in ("crs",):
+            return CR
+        return "walk"
+
+    def runnable(self, command, ctx, identity):
+        """The argv that follows `command`: its placeholders filled, what the
+        verb requires added, and `--agent` and `--project-dir` given."""
+        verb = command.verb
+        subparser = self.verbs[verb]
+        positionals = _positionals(subparser)
+        argv = [verb]
+        words = command.words
+        i, p = 1, 0
+        while i < len(words):
+            word = words[i]
+            if word.startswith("--"):
+                flag, eq, value = word.partition("=")
+                action = _option(subparser, flag)
+                if eq:
+                    argv.append(word if not _PLACEHOLDER.search(value) else
+                                f"{flag}={self.value_for(slot_kind(verb, flag), action, ctx, identity)}")
+                else:
+                    argv.append(word)
+                    if _takes_value(action) and i + 1 < len(words):
+                        value = words[i + 1]
+                        if _PLACEHOLDER.search(value):
+                            value = self.value_for(slot_kind(verb, flag), action, ctx, identity)
+                        argv.append(value)
+                        i += 1
+            else:
+                action = positionals[p] if p < len(positionals) else None
+                argv.append(self.value_for(slot_kind(verb, action.dest), action, ctx, identity)
+                            if _PLACEHOLDER.search(word) and action is not None else word)
+                p += 1
+            i += 1
+        for action in positionals[p:]:
+            if action.nargs in (None, 1, "+"):
+                argv.append(self.value_for(slot_kind(verb, action.dest), action, ctx, identity))
+        given = {w.split("=", 1)[0] for w in argv if w.startswith("--")}
+        for action in subparser._actions:
+            if not action.option_strings or given.intersection(action.option_strings):
+                continue
+            if action.required or action.option_strings[0] == "--agent":
+                flag = action.option_strings[0]
+                argv += [flag, self.value_for(slot_kind(verb, flag), action, ctx, identity)]
+        return self.with_project_dir(verb, argv, ctx)
+
+    def read(self, state, identity, ctx, called, argv, followed=True):
+        code, axi, seconds = self.call(ctx, argv)
+        named = named_commands(help_lines(axi), self.verbs)
+        answer = Answer(self.stack, state.name, identity, tuple(called), list(argv), code,
+                        axi, named, followed, seconds)
+        self.answers.append(answer)
+        return answer
+
+    def walk_state(self, state):
+        ctx = self.project(state.name)
+        for step in state.steps:
+            step(self, ctx)
+        home = self.read(state, state.identity, ctx, (), [])
+        frontier = deque(home.named)
+        while frontier:
+            command = frontier.popleft()
+            if command.verb in self.followed:
+                continue
+            self.followed.add(command.verb)
+            argv = self.runnable(command, ctx, state.identity)
+            answer = self.read(state, state.identity, ctx, command.words, argv)
+            frontier.extend(answer.named)
+
+    def probe(self, label, commands, steps=(), identity=ORCHESTRATOR, board_url=None,
+              project_key=None):
+        """Call each of `commands` (word tuples, the verb first; `()` is the
+        home view) once, as given and with `--project-dir`, in a fresh
+        project put through `steps`; answers `(ctx, answers)`, the answers
+        not followed. `board_url` points the project at another address (a
+        proxy); `project_key` names a project the board does not hold."""
+        state = WalkState(label, identity, steps)
+        ctx = self.project(label, board_url)
+        if project_key is not None:
+            (Path(ctx["dir"]) / ".env").write_text(
+                f"CRUCIBLE_PROJECT_KEY={project_key}\n"
+                + ("CRUCIBLE_PROJECT_NAME=walk-unknown\n" if self.stack == "arduino" else ""),
+                encoding="utf-8")
+        for step in steps:
+            step(self, ctx)
+        self.contexts[label] = ctx
+        ctx.setdefault("reports", str(write_junit(Path(ctx["dir"]) / "probe-reports",
+                                                  [("probe_passes", "pass")])))
+        answers = []
+        for words in commands:
+            words = tuple(ctx["reports"] if w == REPORTS else ctx.get("cycle", "1")
+                          if w == ACTIVE_CYCLE else w for w in words)
+            argv = [] if not words else self.with_project_dir(words[0], list(words), ctx)
+            answers.append(self.read(state, identity, ctx, words, argv, followed=False))
+        return ctx, answers
+
+    def run(self):
+        started = time.monotonic()
+        try:
+            for state in self.states:
+                try:
+                    self.walk_state(state)
+                except SetupRefused as refused:
+                    self.refused_setups.append(f"[{state.name}] {refused}")
+        finally:
+            self.seconds = time.monotonic() - started
+        return self
+
+    @property
+    def reached(self):
+        return {command.verb for answer in self.answers if answer.followed
+                for command in answer.named}
+
+    def unreached(self):
+        return sorted(set(self.verbs) - self.reached)
+
+    def close(self):
+        shutil.rmtree(self.scratch, ignore_errors=True)
+
+
+def unreached_message(walk):
+    """What a walk that missed commands says: which, and on which client."""
+    return (f"{walk.stack}: {len(walk.unreached())} command(s) no answer names, "
+            f"from the home view through {len(walk.states)} states: "
+            f"{', '.join(walk.unreached())}")
+
+
+def walk_all(walks):
+    """Run `walks` at once, one thread each; answers them."""
+    with ThreadPoolExecutor(max_workers=max(1, len(walks))) as pool:
+        return list(pool.map(lambda w: w.run(), walks))
+
+
+__all__ = [
+    "ACTIVE_CYCLE", "AGENT", "Answer", "assert_help_names_a_command_and_no_address", "CLIENT_SCRIPTS", "COMMIT", "CR",
+    "CYCLE_ACTIVE_STEPS", "ClientWalk", "HOME", "PLAN_OPEN_STEPS", "REPORTS",
+    "RELEASE_TARGET",
+    "HOME_VERB", "NamedCommand", "ORCHESTRATOR", "RELEASE", "SetupRefused",
+    "WALK_STATES", "WalkState", "added_verb_environment", "client_verbs",
+    "command_words", "error_text", "held_kinds", "help_lines", "missing_required",
+    "named_commands", "read_envelope", "repeats_the_call", "server_addresses",
+    "slot_kind", "unfilled_held", "unknown_flags", "unreached_message", "walk_all",
+]
