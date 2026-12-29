@@ -10,6 +10,12 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ## [Unreleased]
 
+### Changed
+
+- **The dashboard no longer loads the daisyUI stylesheet** (CR-CRU-346). The page used none of its components, and took
+  only its text colour and its scrollbar colour from it, which the dashboard's own stylesheet now sets. The board looks
+  exactly as before and loads two fewer stylesheets, and the package no longer ships them.
+
 ## [1.0.1] - 2026-12-19
 
 ### Upgrading

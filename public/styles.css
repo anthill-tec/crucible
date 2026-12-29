@@ -1,32 +1,12 @@
 /* CR-CRU-006 §S1 — forge theme + app-shell layout primitives.
    Token palette from the storyboard (.lavish/crucible-v2-design.html §5). */
 
-/* ── DaisyUI custom theme: forge ────────────────────────────────────────── */
+/* ── Forge theme: its colour scheme and the colours the rules below read ── */
 [data-theme="forge"] {
   color-scheme: dark;
-  --color-base-100: #0e1013;
-  --color-base-200: #15181d;
-  --color-base-300: #1c2027;
-  --color-base-content: #e6e2da;
   --color-primary: #ff7a1a;
-  --color-primary-content: #0e1013;
-  --color-secondary: #ffb347;
-  --color-secondary-content: #0e1013;
-  --color-accent: #b35415;
-  --color-accent-content: #e6e2da;
-  --color-neutral: #1c2027;
   --color-neutral-content: #9a958b;
-  --color-info: #9a958b;
-  --color-info-content: #0e1013;
-  --color-success: #4ade80;
-  --color-success-content: #0e1013;
-  --color-warning: #facc15;
-  --color-warning-content: #0e1013;
   --color-error: #f87171;
-  --color-error-content: #0e1013;
-  --radius-selector: 999px;
-  --radius-field: 8px;
-  --radius-box: 12px;
 }
 
 /* ── App-shell custom properties (forge tokens) ─────────────────────────── */
@@ -48,6 +28,12 @@
   --offline: #635f57;
   --mono: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
   --sans: "Inter", system-ui, sans-serif;
+}
+
+/* The root's text colour, and scrollbars tinted from each box's own text colour, as the page has always shown them. */
+:root {
+  color: var(--ink);
+  scrollbar-color: color-mix(in oklch, currentColor 35%, #0000) #0000;
 }
 
 html { background: var(--bg); height: 100%; }
