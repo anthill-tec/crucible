@@ -109,6 +109,8 @@ UNSTARTED_PROPOSAL = {
 }
 PROPOSALS = {"ok": True, "proposals": [STARTED_PROPOSAL, UNSTARTED_PROPOSAL]}
 NO_PROPOSALS = {"ok": True, "proposals": [], "totalCount": 0}
+#: The line a refused removal ends with: where the releases are read.
+HISTORY_LINE = "history — the releases and what each shipped"
 
 
 def _clients():
@@ -372,9 +374,11 @@ class AnUnapprovedRemovalNamesTheVerbsOwnRetryTest(_ReleaseRemoveBase):
                 lines = self.help_lines(axi)
                 self.assertEqual(lines[:len(refusal_help)], refusal_help,
                                  f"[{client}] the board's help comes first; {lines!r}")
-                self.assertEqual(len(lines), len(refusal_help) + 1,
-                                 f"[{client}] one retry line follows the board's help; {lines!r}")
-                retry = lines[-1].split()
+                self.assertEqual(len(lines), len(refusal_help) + 2,
+                                 f"[{client}] one retry line follows the board's help, "
+                                 f"then the history; {lines!r}")
+                self.assertEqual(lines[-1], HISTORY_LINE, f"[{client}] {lines!r}")
+                retry = lines[len(refusal_help)].split()
                 self.assertEqual(retry[0], VERB, f"[{client}] {lines!r}")
                 self.assertEqual(retry[retry.index("--label") + 1], LABEL, f"[{client}] {lines!r}")
                 self.assertEqual(retry[retry.index("--id") + 1], STRAY["id"], f"[{client}] {lines!r}")
@@ -414,8 +418,9 @@ class ALabelsOnlyShippedRecordIsRefusedWithNoRetryTest(_ReleaseRemoveBase):
                 self.assertIn(refusal_error, str(axi.get("error")), f"[{client}] {axi!r}")
                 self.assertNotIn("removed", axi, f"[{client}] {axi!r}")
                 lines = self.help_lines(axi)
-                self.assertEqual(lines, [*refusal_help, list_command],
-                                 f"[{client}] the board's help, then the verb's list command; {lines!r}")
+                self.assertEqual(lines, [*refusal_help, list_command, HISTORY_LINE],
+                                 f"[{client}] the board's help, then the verb's list command, "
+                                 f"then the history; {lines!r}")
                 retries = [line for line in lines
                            if line.split()[:1] == [VERB] and "--user-approved" in line]
                 self.assertEqual(retries, [],

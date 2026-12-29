@@ -290,9 +290,14 @@ class ProjectMetaContractTests:
             f"ok:false (§S4 — writes do NOT tolerantly degrade); got "
             f"{axi!r}")
         self.assertEqual(
-            axi.get("help"), _REFUSAL_HELP,
-            f"{self.CLIENT}: the refusal's `help[]` must be the server's "
-            f"own, carried verbatim; got {axi.get('help')!r}")
+            axi.get("help"),
+            ["project-meta --set A=v1 --agent fixture-agent-four",
+             "project-create --project-dir <dir> — the project on the board, "
+             "found or created by its token",
+             "plans — the open plans"],
+            f"{self.CLIENT}: the refusal's `help[]` is the server's own, with "
+            f"the caller's agent filled in, then the client's next steps; "
+            f"got {axi.get('help')!r}")
 
     def test_a_server_refusal_on_read_is_ok_false_with_help_and_nonzero_exit(self):
         refusal = {"ok": False, "error": "unknown project",

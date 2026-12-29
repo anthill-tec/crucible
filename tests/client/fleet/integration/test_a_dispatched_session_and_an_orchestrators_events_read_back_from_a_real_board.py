@@ -211,8 +211,12 @@ class ADispatchedSessionAndItsEventsReadBackTest(unittest.TestCase):
                 self.assertEqual(axi.get("verb"), EVENT_VERB, context)
                 self.assertIs(axi.get("ok"), False, context)
                 self.assertEqual(axi.get("error"), refused["error"], context)
-                for line in refused.get("help") or []:
-                    self.assertIn(line, axi.get("help") or [], context)
+                # The board's own lines, less any that names an address, then
+                # the verb that reads beside the events.
+                said = [line for line in refused.get("help") or [] if "/api/" not in line]
+                self.assertEqual(axi.get("help"),
+                                 [*said, "quota — a provider plan's windows, as reported"],
+                                 context)
         self.assertEqual(self.read_events("refused-reporter"), [], "nothing was recorded")
 
     def test_what_the_client_accepts_of_a_dispatcher_the_board_accepts_and_no_more(self):
