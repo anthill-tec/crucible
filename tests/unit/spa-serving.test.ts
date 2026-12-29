@@ -136,6 +136,41 @@ describe("SPA shell — static serving (CR-CRU-006 §S1/§S2/§S5)", () => {
     expect(broken).toEqual([]);
   });
 
+  describe("the page carries no daisyUI stylesheet", () => {
+    test("the served index.html links its own stylesheets and no daisyUI one", async () => {
+      handle = bootInProcess();
+
+      const res = await send(handle!, `/`);
+      expect(res.status).toBe(200);
+      const body = await res.text();
+
+      const stylesheets = [...body.matchAll(/<link\b[^>]*\brel="stylesheet"[^>]*>/g)].map(
+        (m) => /\shref="([^"]+)"/.exec(m[0])?.[1] ?? "",
+      );
+      // Non-vacuity: the shell still links the dashboard's own stylesheet.
+      expect(stylesheets).toContain("/styles.css");
+      expect(stylesheets.filter((href) => /daisyui/i.test(href))).toEqual([]);
+    });
+
+    test("GET /vendor/daisyui-5.5.19.css is not served: 404, as for any stylesheet public/ does not hold", async () => {
+      handle = bootInProcess();
+
+      const res = await send(handle!, `/vendor/daisyui-5.5.19.css`);
+
+      expect(res.status).toBe(404);
+      expect(res.headers.get("content-type") ?? "").not.toContain("css");
+    });
+
+    test("GET /vendor/daisyui-themes-5.5.19.css is not served: 404, as for any stylesheet public/ does not hold", async () => {
+      handle = bootInProcess();
+
+      const res = await send(handle!, `/vendor/daisyui-themes-5.5.19.css`);
+
+      expect(res.status).toBe(404);
+      expect(res.headers.get("content-type") ?? "").not.toContain("css");
+    });
+  });
+
   describe("Static path safety — no traversal outside public/ (§S1)", () => {
     test("GET /%2e%2e/package.json does not leak the repo's package.json", async () => {
       handle = bootInProcess();

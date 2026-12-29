@@ -12,6 +12,16 @@ Feature: The page's utility styles are a static stylesheet
   element's selector, the properties compared, and the viewport, theme and
   density it was taken at).
 
+  The page links no daisyUI stylesheet, and asks the board for none: it used
+  none of daisyUI's classes, and what it took from daisyUI (the root's text
+  colour, and the scrollbar's colour, which follows each box's own text
+  colour) is the page's own. Every stylesheet it links is served and loads.
+  So the baseline also holds, for the desktop, tablet and phone bands, the
+  root, the boxes that scroll, and an element of the home page, of every
+  workspace tab, of the analytics and of a run's drill-in, each with its
+  scrollbar's colour, recorded while daisyUI still loaded (the baseline's
+  `bands` say at what viewport, theme and density each band was taken).
+
   Everything here is the real board: runs are ingested through the parsed
   runs route, the run opens through the run-start route, streams through the
   stream route and closes through the runs route, and the Roadmap's release
@@ -22,6 +32,13 @@ Feature: The page's utility styles are a static stylesheet
     When I open the home page
     Then the page loads no Tailwind runtime script
     And the page links the static Tailwind stylesheet after "/styles.css"
+
+  Scenario: The page links no daisyUI stylesheet, asks the board for none, and every stylesheet it links loads
+    Given a project named "SSD No DaisyUI Project" is registered
+    When I open the home page
+    Then a projects-row badge for "SSD No DaisyUI Project" is visible
+    And the page links no daisyUI stylesheet and has asked the board for none
+    And every stylesheet the page links is served as CSS and loads its rules
 
   Scenario: No stylesheet in the document changes while a run opens, streams and closes on the Runs tab
     Given a project named "SSR Static Styles Run Project" is registered
@@ -97,4 +114,153 @@ Feature: The page's utility styles are a static stylesheet
     And the Roadmap's start and end terminals are drawn within 5 seconds
     And the baseline's "roadmap start terminal" keeps its recorded computed styles
     And the baseline's "roadmap end terminal" keeps its recorded computed styles
+    And the baseline recording is complete
+
+  Scenario: On the desktop band the root, the home page, the Workflow, Roadmap and Timeline tabs and the analytics keep the computed styles recorded under daisyUI
+    Given the viewport is 1280x800
+    And a frontend project named "SSW Desktop Work Styles Project" is registered
+    And 24 filler passing runs are ingested on that project
+    And an orchestrator "ssw-desktop-orch" is registered on that project
+    And a release "0.9.0" is proposed for that project
+    And 32 closed CR plans are filed and merged under wave "1" for a long History
+    And a cycle plan is filed for cr "CR-SSW-101" with 40 cycles
+    And a CR queue registering cr "CR-SSW-100" titled "Desktop work styles" in wave "1" is posted for that project
+    When I open the home page
+    Then the board is drawn at the baseline's "desktop" band
+    And the baseline's "desktop root" keeps its recorded computed styles
+    And the baseline's "desktop home feed" is a box that scrolls
+    And the baseline's "desktop home feed" keeps its recorded computed styles
+    When I open the workspace for that project
+    And I click the "Workflow" workspace tab
+    Then the baseline's "desktop workflow history" is a box that scrolls
+    And the baseline's "desktop workflow history" keeps its recorded computed styles
+    And the baseline's "desktop project pane" is a box that scrolls
+    And the baseline's "desktop project pane" keeps its recorded computed styles
+    When I click the "Roadmap" workspace tab
+    Then the roadmap row for "CR-SSW-100" shows status "PENDING" within 5 seconds
+    And the baseline's "desktop roadmap pane" keeps its recorded computed styles
+    When I tap the roadmap release band
+    Then the baseline's "desktop analytics pane" keeps its recorded computed styles
+    When I click the "Timeline" workspace tab
+    Then the baseline's "desktop timeline box" keeps its recorded computed styles
+    And the baseline recording is complete
+
+  Scenario: On the desktop band the Runs, Coverage, Compile and BDD tabs and a run's drill-in keep the computed styles recorded under daisyUI
+    Given the viewport is 1280x800
+    And a frontend project named "SST Desktop Test Styles Project" is registered
+    And 24 filler passing runs are ingested on that project
+    And a compile report whose first error carries a 120-character message is ingested for agent "sst-desktop-compile"
+    And a playwright BDD run is ingested for agent "sst-desktop-bdd" on that project
+    And a green run whose coverage report names one very long file and two short ones is ingested for agent "sst-desktop-coverage"
+    When I open the workspace for that project
+    And I click the "Runs" workspace tab
+    Then the board is drawn at the baseline's "desktop" band
+    And the baseline's "desktop runs pane" is a box that scrolls
+    And the baseline's "desktop runs pane" keeps its recorded computed styles
+    When I click the "Coverage" workspace tab
+    Then the baseline's "desktop coverage files" keeps its recorded computed styles
+    When I click the "Compile" workspace tab
+    Then the baseline's "desktop compile group" keeps its recorded computed styles
+    When I click the "BDD" workspace tab
+    Then the baseline's "desktop bdd index" keeps its recorded computed styles
+    When I open the run overlay directly at its cold URL under the workspace
+    Then the run overlay is visible
+    And the baseline's "desktop run detail header" keeps its recorded computed styles
+    And the baseline recording is complete
+
+  Scenario: On the tablet band the root, the home page, the Workflow and Roadmap tabs and the analytics keep the computed styles recorded under daisyUI
+    Given the viewport is 820x1180
+    And a frontend project named "SSW Tablet Work Styles Project" is registered
+    And 24 filler passing runs are ingested on that project
+    And an orchestrator "ssw-tablet-orch" is registered on that project
+    And a release "0.9.0" is proposed for that project
+    And 32 closed CR plans are filed and merged under wave "1" for a long History
+    And a CR queue registering cr "CR-SSW-200" titled "Tablet work styles" in wave "1" is posted for that project
+    When I open the home page
+    Then the board is drawn at the baseline's "tablet" band
+    And the baseline's "tablet root" keeps its recorded computed styles
+    And the baseline's "tablet home feed" is a box that scrolls
+    And the baseline's "tablet home feed" keeps its recorded computed styles
+    When I open the workspace for that project
+    And I click the "Workflow" workspace tab
+    Then the baseline's "tablet workflow history" is a box that scrolls
+    And the baseline's "tablet workflow history" keeps its recorded computed styles
+    And the baseline's "tablet project pane" is a box that scrolls
+    And the baseline's "tablet project pane" keeps its recorded computed styles
+    When I click the "Roadmap" workspace tab
+    Then the roadmap row for "CR-SSW-200" shows status "PENDING" within 5 seconds
+    And the baseline's "tablet roadmap pane" keeps its recorded computed styles
+    When I tap the roadmap release band
+    Then the baseline's "tablet analytics pane" keeps its recorded computed styles
+    And the baseline recording is complete
+
+  Scenario: On the tablet band the Runs, Coverage, Compile and BDD tabs and a run's drill-in keep the computed styles recorded under daisyUI
+    Given the viewport is 820x1180
+    And a frontend project named "SST Tablet Test Styles Project" is registered
+    And 24 filler passing runs are ingested on that project
+    And a compile report whose first error carries a 120-character message is ingested for agent "sst-tablet-compile"
+    And a playwright BDD run is ingested for agent "sst-tablet-bdd" on that project
+    And a green run whose coverage report names one very long file and two short ones is ingested for agent "sst-tablet-coverage"
+    When I open the workspace for that project
+    And I click the "Runs" workspace tab
+    Then the board is drawn at the baseline's "tablet" band
+    And the baseline's "tablet runs pane" is a box that scrolls
+    And the baseline's "tablet runs pane" keeps its recorded computed styles
+    When I click the "Coverage" workspace tab
+    Then the baseline's "tablet coverage files" keeps its recorded computed styles
+    When I click the "Compile" workspace tab
+    Then the baseline's "tablet compile group" keeps its recorded computed styles
+    When I click the "BDD" workspace tab
+    Then the baseline's "tablet bdd index" keeps its recorded computed styles
+    When I open the run overlay directly at its cold URL under the workspace
+    Then the run overlay is visible
+    And the baseline's "tablet run detail header" keeps its recorded computed styles
+    And the baseline recording is complete
+
+  Scenario: On the phone band the root, the home page, the Workflow's History and the Roadmap tab and the analytics keep the computed styles recorded under daisyUI
+    Given the viewport is 390x844
+    And a frontend project named "SSW Phone Work Styles Project" is registered
+    And 24 filler passing runs are ingested on that project
+    And an orchestrator "ssw-phone-orch" is registered on that project
+    And a release "0.9.0" is proposed for that project
+    And 32 closed CR plans are filed and merged under wave "1" for a long History
+    And a CR queue registering cr "CR-SSW-300" titled "Phone work styles" in wave "1" is posted for that project
+    When I open the home page
+    Then the board is drawn at the baseline's "phone" band
+    And the baseline's "phone root" keeps its recorded computed styles
+    And the baseline's "phone home feed" is a box that scrolls
+    And the baseline's "phone home feed" keeps its recorded computed styles
+    When I open the workspace for that project
+    And I click the "Workflow" workspace tab
+    And I select the "History" sub-tab
+    Then the baseline's "phone workflow history" is a box that scrolls
+    And the baseline's "phone workflow history" keeps its recorded computed styles
+    When I click the "Roadmap" workspace tab
+    Then the roadmap row for "CR-SSW-300" shows status "PENDING" within 5 seconds
+    And the baseline's "phone roadmap pane" keeps its recorded computed styles
+    When I tap the roadmap release band
+    Then the baseline's "phone analytics pane" keeps its recorded computed styles
+    And the baseline recording is complete
+
+  Scenario: On the phone band the Runs, Coverage, Compile and BDD tabs and a run's drill-in keep the computed styles recorded under daisyUI
+    Given the viewport is 390x844
+    And a frontend project named "SST Phone Test Styles Project" is registered
+    And 24 filler passing runs are ingested on that project
+    And a compile report whose first error carries a 120-character message is ingested for agent "sst-phone-compile"
+    And a playwright BDD run is ingested for agent "sst-phone-bdd" on that project
+    And a green run whose coverage report names one very long file and two short ones is ingested for agent "sst-phone-coverage"
+    When I open the workspace for that project
+    And I click the "Runs" workspace tab
+    Then the board is drawn at the baseline's "phone" band
+    And the baseline's "phone runs pane" is a box that scrolls
+    And the baseline's "phone runs pane" keeps its recorded computed styles
+    When I click the "Coverage" workspace tab
+    Then the baseline's "phone coverage files" keeps its recorded computed styles
+    When I click the "Compile" workspace tab
+    Then the baseline's "phone compile group" keeps its recorded computed styles
+    When I click the "BDD" workspace tab
+    Then the baseline's "phone bdd index" keeps its recorded computed styles
+    When I open the run overlay directly at its cold URL under the workspace
+    Then the run overlay is visible
+    And the baseline's "phone run detail header" keeps its recorded computed styles
     And the baseline recording is complete
