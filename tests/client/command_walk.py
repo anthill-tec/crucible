@@ -28,7 +28,15 @@ each client costs about one call per command plus one home view per state.
   (`<id>`, `<agentId>`, ...) with what the state holds for its slot, and
   adding what the verb requires and the line left out (a required option,
   `--agent`, `--project-dir`): a caller reading `--help` would do the same.
-- A refusal is an answer: what it names is followed like any other.
+- A refusal is an answer: what it names is followed like any other. A
+  repair it names for its own verb is run after it (`MAX_REPAIRS`), and a
+  verb still refused is tried again in each later state.
+- A verb the scratch projects can never bring to success (no toolchain, no
+  target, a state the walk does not build) is on `STOOD_IN`, with why: once
+  the walk has run it for real and been refused, it reads the help of its
+  success too, printed by the client's own `emit_axi` in the client's own
+  process (`_STAND_IN_SITECUSTOMIZE`). The lines so read are held to every
+  check below.
 
 A command is REACHED when an answer the walk read names it. What the walk
 records (`ClientWalk.answers`) is every answer it read, with the command it
@@ -83,6 +91,14 @@ HOME = "(home view)"
 #: How long one call may take before the walk records it as unanswered.
 CALL_TIMEOUT = 120
 
+#: How many of a refusal's own repairs (the same verb, said otherwise) the
+#: walk runs after it, at most.
+MAX_REPAIRS = 3
+
+#: What a placeholder that names its value's kind is filled with, as a
+#: caller reading the verb's `--help` would fill it.
+PLACEHOLDER_VALUES = {"<outcome>": "passed", "<usd>": "0.25"}
+
 #: The verb whose answer the home view is, for `repeats_the_call`.
 HOME_VERB = "status"
 
@@ -112,6 +128,14 @@ def help_lines(axi):
 def error_text(axi):
     error = axi.get("error")
     return "" if error is None else str(error)
+
+
+def refused(axi):
+    """True when `axi` is a refusal: not `ok`, and nothing filed (no run's
+    event, no run). A run filed that failed its tests is none."""
+    events = axi.get("events")
+    filed = bool(isinstance(events, list) and events) or isinstance(axi.get("run"), dict)
+    return axi.get("ok") is not True and not filed
 
 
 # ── the commands a help line names ────────────────────────────────────────────
@@ -238,6 +262,9 @@ def missing_required(command, verbs):
     """The options its verb requires that `command` does not give."""
     subparser = verbs[command.verb]
     given = {w.split("=", 1)[0] for w in command.words[1:] if w.startswith("--")}
+    if "--help" in given:
+        # The verb's own help: it runs as it stands, whatever it requires.
+        return []
     return [a.option_strings[0] for a in subparser._actions
             if a.option_strings and a.required
             and not given.intersection(a.option_strings)]
@@ -406,9 +433,15 @@ class Answer:
     named: list = field(default_factory=list)
     followed: bool = True
     seconds: float = 0.0
+    stood_in: bool = False
+    #: The call was a repair a refusal named, its placeholders filled by
+    #: the walk's guess: the same template named back says the guess was
+    #: wrong, not that the client repeats the call.
+    repair: bool = False
 
     def where(self):
         shown = " ".join(self.called) if self.called else HOME
+        shown += " (its success, stood in)" if self.stood_in else ""
         return (f"{self.stack} [{self.state}, as {self.identity}] `{shown}` "
                 f"(exit {self.exit}) answered help={help_lines(self.axi)!r} "
                 f"error={error_text(self.axi)!r}")
@@ -554,6 +587,100 @@ argparse.ArgumentParser.add_subparsers = _add_subparsers
 '''
 
 
+#: A `sitecustomize` that makes the client answer the verb
+#: `CRUCIBLE_WALK_STAND_IN` with a success of it, printed through its own
+#: `emit_axi` in its own process: its parser built (its verbs, its own next
+#: steps noted) and the command line parsed as for the real call, only the
+#: verb's work left out. `CRUCIBLE_WALK_STAND_IN_FILES` set, the success
+#: filed a run. Any other `sitecustomize` on the path runs after it.
+_STAND_IN_SITECUSTOMIZE = '''\
+import argparse
+import os
+import sys
+
+_VERB = os.environ.get("CRUCIBLE_WALK_STAND_IN")
+
+
+def _stand_in(args):
+    axi = sys.modules["__main__"]._axi()
+    fields = {}
+    if os.environ.get("CRUCIBLE_WALK_STAND_IN_FILES"):
+        fields["events"] = [os.environ["CRUCIBLE_WALK_STAND_IN_FILES"]]
+        fields["run"] = {"passed": 1, "failed": 0, "pending": 0, "total": 1, "files": 1}
+    context = axi.axi_context(os.environ.get("CRUCIBLE_WALK_STAND_IN_KEY"),
+                              agent_id=getattr(args, "agent", None))
+    axi.emit_axi(_VERB, True, fields, context, [])
+    return 0
+
+
+if _VERB:
+    _parse_args = argparse.ArgumentParser.parse_args
+
+    def _parse_stood_in(self, *a, **k):
+        args = _parse_args(self, *a, **k)
+        if getattr(args, "cmd", None) == _VERB and getattr(args, "func", None) is not None:
+            args.func = _stand_in
+        return args
+
+    argparse.ArgumentParser.parse_args = _parse_stood_in
+
+for _entry in os.environ.get("PYTHONPATH", "").split(os.pathsep)[1:]:
+    _other = os.path.join(_entry, "sitecustomize.py")
+    if _entry and os.path.isfile(_other):
+        with open(_other, encoding="utf-8") as _fh:
+            exec(compile(_fh.read(), _other, "exec"))
+        break
+'''
+
+#: The event id a stood-in success that files a run names.
+STAND_IN_EVENT = "evt-walk-stand-in"
+
+
+@dataclass(frozen=True)
+class StandIn:
+    """Why a verb never succeeds in the walk's scratch projects, the words
+    of the refusal it gets there (a pattern its `error` matches), and
+    whether its success files a run."""
+
+    reason: str
+    refusal: str
+    files: bool = False
+
+
+_NO_TARGET = StandIn("the scratch project declares no target for the tier and has no "
+                     "runner to run one", r"no \w+ target is declared for this stack",
+                     files=True)
+_NO_EDA_SUITE = StandIn("the scratch project declares no eda suite, and the walk has no "
+                        "KiCad", r"declares no eda entry", files=True)
+_NO_FIX_YET = StandIn("a fix cycle follows a done VERIFY cycle, and the walk's plans "
+                      "hold none", r"^$|VERIFY cycle is not done")
+
+#: The verbs the walk reads the success of without reaching it, per client,
+#: and why (`StandIn`). A verb that succeeds in the walk is not here, nor is
+#: one its client refuses whatever the project declares
+#: (`REFUSED_WHATEVER_DECLARED`).
+STOOD_IN = {
+    "python": {"cycle-add": _NO_FIX_YET, "unit": _NO_TARGET, "integration": _NO_TARGET,
+               "module": _NO_TARGET},
+    "bun": {"cycle-add": _NO_FIX_YET, "unit": _NO_TARGET, "integration": _NO_TARGET,
+            "module": _NO_TARGET},
+    "rust": {"cycle-add": _NO_FIX_YET, "e2e": _NO_TARGET},
+    "mvn": {"cycle-add": _NO_FIX_YET, "e2e": _NO_TARGET},
+    "arduino": {"cycle-add": _NO_FIX_YET, "integration": _NO_TARGET,
+                "module": _NO_TARGET},
+    "go": {"cycle-add": _NO_FIX_YET, "unit": _NO_TARGET, "integration": _NO_TARGET,
+           "module": _NO_TARGET},
+    "eda": {"cycle-add": _NO_FIX_YET, "unit": _NO_TARGET, "integration": _NO_TARGET,
+            "module": _NO_TARGET,
+            "check": StandIn("the scratch project maps no SKiDL netlist, and the walk "
+                           "has no SKiDL", r"`netlist` .* is not mapped"),
+            "pre-merge-gate": _NO_EDA_SUITE, "regression": _NO_EDA_SUITE},
+}
+
+#: The verbs a client refuses whatever the project declares: never stood in.
+REFUSED_WHATEVER_DECLARED = {"mvn": frozenset({"bdd"}), "rust": frozenset({"bdd"})}
+
+
 def added_verb_environment(directory, verb):
     """`{PYTHONPATH: directory}` after writing there a `sitecustomize` that
     gives every client started with it one more command, `verb`, which no
@@ -570,7 +697,7 @@ class ClientWalk:
     `refused_setups`."""
 
     def __init__(self, stack, script, verbs, board, fake_bin, extra_env=None,
-                 states=WALK_STATES):
+                 states=WALK_STATES, stood_in=None):
         self.stack = stack
         self.script = Path(script)
         self.verbs = verbs
@@ -580,6 +707,9 @@ class ClientWalk:
         self.states = states
         self.answers = []
         self.followed = set()
+        self.pending = {}
+        self.stood_in = dict(stood_in or {})
+        self.stood_in_read = set()
         self.refused_setups = []
         self.contexts = {}
         self.scratch = Path(tempfile.mkdtemp(prefix=f"command-walk-{stack}-"))
@@ -614,13 +744,14 @@ class ClientWalk:
                                          f"the {self.stack} walk")
         return {"dir": str(moved), "key": key}
 
-    def call(self, ctx, argv, timeout=CALL_TIMEOUT):
-        """Run the client with `argv` in the project; `(exit, axi, seconds)`."""
+    def call(self, ctx, argv, timeout=CALL_TIMEOUT, env=None):
+        """Run the client with `argv` in the project, `env` added to its
+        environment; `(exit, axi, seconds)`."""
         started = time.monotonic()
         try:
             result = subprocess.run(
                 [sys.executable, str(self.script), *argv], cwd=ctx["dir"],
-                env=self.environment(), capture_output=True, text=True,
+                env={**self.environment(), **(env or {})}, capture_output=True, text=True,
                 timeout=timeout, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             return None, {}, time.monotonic() - started
@@ -694,7 +825,9 @@ class ClientWalk:
                     argv.append(word)
                     if _takes_value(action) and i + 1 < len(words):
                         value = words[i + 1]
-                        if _PLACEHOLDER.search(value):
+                        if value in PLACEHOLDER_VALUES:
+                            value = PLACEHOLDER_VALUES[value]
+                        elif _PLACEHOLDER.search(value):
                             value = self.value_for(slot_kind(verb, flag), action, ctx, identity)
                         argv.append(value)
                         i += 1
@@ -716,11 +849,29 @@ class ClientWalk:
                 argv += [flag, self.value_for(slot_kind(verb, flag), action, ctx, identity)]
         return self.with_project_dir(verb, argv, ctx)
 
-    def read(self, state, identity, ctx, called, argv, followed=True):
+    def read(self, state, identity, ctx, called, argv, followed=True, repair=False):
         code, axi, seconds = self.call(ctx, argv)
         named = named_commands(help_lines(axi), self.verbs)
         answer = Answer(self.stack, state.name, identity, tuple(called), list(argv), code,
-                        axi, named, followed, seconds)
+                        axi, named, followed, seconds, repair=repair)
+        self.answers.append(answer)
+        return answer
+
+    def read_stood_in(self, state, ctx, command, argv):
+        """The answer the client prints for a success of `command` (run as
+        `argv`), through its own printing (`_STAND_IN_SITECUSTOMIZE`)."""
+        directory = self.scratch / "stand-in"
+        directory.mkdir(exist_ok=True)
+        (directory / "sitecustomize.py").write_text(_STAND_IN_SITECUSTOMIZE, encoding="utf-8")
+        env = {"CRUCIBLE_WALK_STAND_IN": command.verb, "CRUCIBLE_WALK_STAND_IN_KEY": ctx["key"],
+               "PYTHONPATH": os.pathsep.join(
+                   p for p in (str(directory), self.extra_env.get("PYTHONPATH")) if p)}
+        if self.stood_in[command.verb].files:
+            env["CRUCIBLE_WALK_STAND_IN_FILES"] = STAND_IN_EVENT
+        code, axi, seconds = self.call(ctx, argv, env=env)
+        named = named_commands(help_lines(axi), self.verbs)
+        answer = Answer(self.stack, state.name, state.identity, tuple(command.words), list(argv),
+                        code, axi, named, True, seconds, stood_in=True)
         self.answers.append(answer)
         return answer
 
@@ -729,15 +880,47 @@ class ClientWalk:
         for step in state.steps:
             step(self, ctx)
         home = self.read(state, state.identity, ctx, (), [])
-        frontier = deque(home.named)
+        # A command refused in an earlier state is tried again in this one:
+        # its success is what names what follows it.
+        frontier = deque([*home.named, *self.pending.values()])
+        tried = set()
         while frontier:
             command = frontier.popleft()
-            if command.verb in self.followed:
+            if command.verb in self.followed or command.verb in tried:
                 continue
-            self.followed.add(command.verb)
-            argv = self.runnable(command, ctx, state.identity)
-            answer = self.read(state, state.identity, ctx, command.words, argv)
+            tried.add(command.verb)
+            answer = self.follow(state, ctx, command)
             frontier.extend(answer.named)
+
+    def follow(self, state, ctx, command):
+        """Run `command` in `state`, and when it is refused, each repair its
+        refusal names for the same verb, until one is not refused. Answers
+        the last answer read. A verb never accepted stays `pending`."""
+        argv = self.runnable(command, ctx, state.identity)
+        answer = self.read(state, state.identity, ctx, command.words, argv)
+        # A repair says the call otherwise: it gives an option the call as
+        # run did not. `then re-run `unit`` is the same call again, and
+        # `--help` no call.
+        given = {w.split("=", 1)[0] for w in argv if w.startswith("--")}
+        repairs = [c for c in answer.named if c.verb == command.verb and "--help" not in c.words
+                   and {w.split("=", 1)[0] for w in c.words if w.startswith("--")} - given]
+        for repair in repairs[:MAX_REPAIRS]:
+            if not refused(answer.axi):
+                break
+            argv = self.runnable(repair, ctx, state.identity)
+            answer = self.read(state, state.identity, ctx, repair.words, argv, repair=True)
+        if refused(answer.axi) and command.verb in self.stood_in \
+                and command.verb not in self.stood_in_read:
+            # Refused for real first; then the help of its success, which
+            # the scratch project cannot reach.
+            self.stood_in_read.add(command.verb)
+            answer = self.read_stood_in(state, ctx, command, argv)
+        if refused(answer.axi):
+            self.pending.setdefault(command.verb, command)
+        else:
+            self.followed.add(command.verb)
+            self.pending.pop(command.verb, None)
+        return answer
 
     def probe(self, label, commands, steps=(), identity=ORCHESTRATOR, board_url=None,
               project_key=None):
@@ -809,7 +992,7 @@ __all__ = [
     "HOME_VERB", "NamedCommand", "ORCHESTRATOR", "RELEASE", "SetupRefused",
     "WALK_STATES", "WalkState", "added_verb_environment", "client_verbs",
     "command_words", "error_text", "held_kinds", "help_lines", "missing_required",
-    "named_commands", "probe_words", "read_envelope", "repeats_the_call",
-    "server_addresses",
+    "named_commands", "probe_words", "read_envelope", "refused", "repeats_the_call",
+    "REFUSED_WHATEVER_DECLARED", "server_addresses", "STAND_IN_EVENT", "StandIn", "STOOD_IN",
     "slot_kind", "unfilled_held", "unknown_flags", "unreached_message", "walk_all",
 ]

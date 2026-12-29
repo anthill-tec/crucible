@@ -54,9 +54,11 @@ from tests.client.command_walk import (
     CYCLE_ACTIVE_STEPS,
     HOME_VERB,
     ORCHESTRATOR,
+    REFUSED_WHATEVER_DECLARED,
     RELEASE,
     RELEASE_TARGET,
     REPORTS,
+    STOOD_IN,
     ClientWalk,
     added_verb_environment,
     client_verbs,
@@ -65,6 +67,7 @@ from tests.client.command_walk import (
     missing_required,
     named_commands,
     probe_words,
+    refused,
     repeats_the_call,
     server_addresses,
     unfilled_held,
@@ -241,12 +244,14 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
         for stack in CLIENT_SCRIPTS:
             script = cls.fleet.script(stack)
             verbs = client_verbs(stack, script)
-            cls.walks[stack] = ClientWalk(stack, script, verbs, cls.board, fake_bin)
+            cls.walks[stack] = ClientWalk(stack, script, verbs, cls.board, fake_bin,
+                                          stood_in=STOOD_IN[stack])
             cls.probers[stack] = ClientWalk(stack, script, verbs, cls.board, fake_bin)
         script = cls.fleet.script(ADDED_ON)
         cls.added = ClientWalk(ADDED_ON, script,
                                client_verbs(ADDED_ON, script, added_verb=ADDED_VERB),
-                               cls.board, fake_bin, extra_env=cls.added_env)
+                               cls.board, fake_bin, extra_env=cls.added_env,
+                               stood_in=STOOD_IN[ADDED_ON])
         everyone = [*cls.walks.values(), *cls.probers.values(), cls.added]
         cls.cleanups += [w.close for w in everyone]
 
@@ -293,6 +298,39 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
                 self.assertEqual(walk.unreached(), [],
                                  f"{unreached_message(walk)} (walk {walk.seconds:.1f} s, "
                                  f"{len(walk.answers)} calls; all clients {self.seconds:.1f} s)")
+
+    def test_a_verb_stood_in_for_never_succeeds_in_the_walk_and_was_refused_first(self):
+        self.assertEqual(set(STOOD_IN), set(CLIENT_SCRIPTS))
+        for stack, walk in self.walks.items():
+            for verb, stand_in in STOOD_IN[stack].items():
+                with self.subTest(client=stack, verb=verb):
+                    self.assertTrue(stand_in.reason, f"{stack} {verb}: no reason given")
+                    self.assertIn(verb, walk.verbs, f"{stack} has no `{verb}`")
+                    self.assertNotIn(verb, REFUSED_WHATEVER_DECLARED.get(stack, ()),
+                                     f"{stack} refuses `{verb}` whatever the project "
+                                     f"declares: its success is never stood in")
+                    real = [a for a in walk.answers if a.called[:1] == (verb,)
+                            and not a.stood_in]
+                    self.assertTrue(real, f"{stack}: the walk never ran `{verb}`")
+                    succeeded = [a.where() for a in real if not refused(a.axi)]
+                    self.assertEqual(succeeded, [], f"{stack} `{verb}` succeeds in the "
+                                     f"walk: it is not stood in for")
+                    wrong = [a.where() for a in real
+                             if not re.search(stand_in.refusal, error_text(a.axi))]
+                    self.assertEqual(wrong, [], f"{stack} `{verb}` is refused for "
+                                     f"another reason than {stand_in.reason!r}")
+                    stood = [i for i, a in enumerate(walk.answers) if a.stood_in
+                             and a.called[:1] == (verb,)]
+                    first = walk.answers.index(real[0])
+                    self.assertTrue(stood and all(i > first for i in stood),
+                                    f"{stack} `{verb}`: its success is read only "
+                                    f"after its refusal")
+                    self.assertTrue(all(walk.answers[i].axi.get("ok") is True
+                                        for i in stood), f"{stack} `{verb}`")
+            with self.subTest(client=stack):
+                extra = sorted({a.called[0] for a in walk.answers if a.stood_in}
+                               - set(STOOD_IN[stack]))
+                self.assertEqual(extra, [], f"{stack}: stood in, but not on the list")
 
     def test_a_command_added_later_that_no_answer_names_fails_the_walk(self):
         script = self.fleet.script(ADDED_ON)
@@ -431,6 +469,8 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
             with self.subTest(client=stack):
                 again = []
                 for answer in self.answers(stack, busy=False):
+                    if answer.repair:
+                        continue
                     called = answer.called or (HOME_VERB,)
                     for command in answer.named:
                         if repeats_the_call(command, called):
