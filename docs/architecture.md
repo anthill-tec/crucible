@@ -16,3 +16,93 @@
 Crucible records and shows. It never acts, and judges no agent or model. That is a principle that bounds every goal, not a goal.
 
 The user approved these goals on 2026-12-23. A CR declares the goal it serves by its id: `cr-plan --cr <cr> --goal <id>`.
+
+## Reporting and telemetry: what is told, by whom, and what is read back
+
+What this part covers: how an agent's work, its cost and an orchestrator's decisions reach the board, and what the board makes of them. Definitions stand in one place only, and are linked here.
+
+**How to read the marks:** *shipped* is in 1.0.1, the published release. *1.1.0* is built on `develop` and not released. *proposed* is not built, and not approved as a whole. *Planned* is another project's own plan.
+
+```mermaid
+flowchart LR
+  subgraph MB["Model B owns"]
+    D["dispatcher: a command,<br/>one process per agent<br/><i>planned, not built</i>"]
+    A["agents and orchestrators"]
+  end
+  subgraph SA["Sandesh owns"]
+    SR["its relay reports<br/>its own messages"]
+  end
+  subgraph CC["Crucible: the clients, seven stacks, one core"]
+    RUN["_crucible_run<br/>runs and their reports<br/><i>shipped</i>"]
+    SES["_crucible_session<br/>sessions, events, quota<br/><i>1.1.0</i>"]
+    PRJ["_crucible_project<br/>a CR's facts, activity<br/><i>1.1.0</i>"]
+    LIS["listener<br/><i>proposed</i>"]
+  end
+  subgraph CS["Crucible: the server"]
+    V2["v2: the routes"]
+    ST[("store<br/>SQLite")]
+    ACT["activity: the indices<br/><i>1.1.0</i>"]
+    TL["timeline<br/><i>1.1.0</i>"]
+    AN["analytics: velocity,<br/>burndown, forecast<br/><i>shipped</i>"]
+  end
+  UI["the board's pages"]
+  D -- "starts, limits" --> A
+  D -- "its agents' sessions" --> SES
+  A -- "test runs" --> RUN
+  A -- "today: their own sessions" --> SES
+  A -- "plans, a CR's facts" --> PRJ
+  LIS -. "what no dispatcher starts" .-> SES
+  RUN --> V2
+  SES --> V2
+  PRJ --> V2
+  SR -- "POST /api/v2/messages" --> V2
+  V2 --> ST
+  ST --> ACT
+  ST --> TL
+  ST --> AN
+  ACT --> UI
+  TL --> UI
+  AN --> UI
+  ACT -- "activity" --> PRJ
+```
+
+### The modules, and what each owns
+
+| Module | Owns | Rests on | Release | Decided in |
+|---|---|---|---|---|
+| `clients/_crucible_axi.py` | the envelope every command answers with, the one request function, the next steps an answer names | `_crucible_board.py`, `toon.py` | shipped | [the clients' contract](../clients/STATUS-CONTRACT.md) |
+| `clients/_crucible_run.py` | running the tests and filing them: one writer for each run | the core | shipped | [RUNBOOK](RUNBOOK.md) |
+| `clients/_crucible_session.py` | the session commands, `orchestrator-event`, `quota` | the core, the report's schema | 1.1.0 | [the dispatcher's contract](CONTRACT-dispatcher-and-crucible.md) §5 |
+| `clients/crucible-session-report.schema.json` | the form of a report, versioned | | 1.1.0 | the same |
+| `clients/_crucible_project.py` | what a CR declares, project metadata, `activity` | the core | 1.1.0 (metadata shipped) | [agent activity](research/DN-crucible-agent-activity.md) |
+| `src/agent-sessions.ts` | sessions and their telemetry, when a silent one reads abandoned | `prices`, `session-cost` | 1.1.0 | agent activity §3, §4 |
+| `src/interactions.ts` | orchestrators' events, Sandesh's messages (never their text) | `report-fields` | 1.1.0 | agent activity §3 |
+| `src/plan-quota.ts` | what is left of a provider's plan, shared out by project | `agent-sessions`, `prices` | 1.1.0 | agent activity |
+| `src/prices.ts`, `src/session-cost.ts` | the price table, and the one rule for what a cost is | the board's `crucible.toml` | 1.1.0 | [RUNBOOK: what work costs](RUNBOOK.md#what-work-costs-prices-budgets-and-plan-quota) |
+| `src/wave-budgets.ts` | a wave's budget and the spend against it | `session-cost` | 1.1.0 | agent activity |
+| `src/activity.ts` | the indices of a CR, a wave or a release, and spend by role, harness, provider or model | `session-cost` | 1.1.0 | agent activity §6; [RUNBOOK: reading the indices](RUNBOOK.md#reading-the-indices) |
+| `src/timeline.ts`, `src/timeline-sqlite.ts` | one read of a stretch of time, behind a data layer that no SQL crosses | `agent-sessions`, `interactions`, `session-cost`, `wave-budgets` | 1.1.0 | [the Timeline](research/DN-crucible-timeline.md) |
+| `src/analytics.ts` | velocity, burndown, forecast | the queue and the plans | shipped, corrected in 1.1.0 | [analytics](research/DN-crucible-analytics.md) |
+| the listener | sessions and waits no dispatcher sees | the session commands | **proposed** | the dispatcher's contract §2 |
+| the event record | one entry and one record behind every view | | **proposed**, 1.2.0 | [the event layer](research/DN-crucible-event-layer.md) |
+
+`src/store.ts` holds the connection and every transaction. The modules above hold their own tables, shapes and SQL, and are called by it.
+
+### The rules that hold them together
+
+- **One writer.** A session is reported by whoever started it. A test run is filed by the agent's client, or handed on by a dispatcher, as the project has set it, never both.
+- **Records are kept, telemetry is not.** Sessions, events, messages, quota reports, plans, gates and milestones are records. Runs and a session's single reports are telemetry, and the oldest go past the project's limits.
+- **Unknown is an answer.** What nobody reported is absent, never 0. Costs of different kinds (billed, notional, unsaid, the harness's own) are never added.
+- **A figure is worked out when it is read,** and says what it rests on. No index, sum or forecast is stored.
+- **Meaning stays with its owner.** Event types, goals and a report's words are the reporter's; Crucible counts them. What the indices are used for, their targets, and a CR's class are [Model B's](https://github.com/anthill-tec/model-b/tree/develop/docs/research).
+
+### Open, and not to be built upon yet
+
+| What | State | Where |
+|---|---|---|
+| Each answer names the next command; a dispatcher tells the client that it reports | CR-CRU-343, 1.1.0, not started | [spec](changes/CR-CRU-343-every-command-can-be-found-from-the-answers-of-others.md) |
+| An instance read whole, a release followed to its evidence | CR-CRU-347, CR-CRU-348, 1.2.0 | [347](changes/CR-CRU-347-one-command-reads-how-a-whole-instance-stands.md), [348](changes/CR-CRU-348-a-release-is-followed-down-to-the-run-that-proves-it.md) |
+| Any role name, the topology as data, what passes between two agents | proposed for 1.2.0 | the event layer |
+| Build and design time, a CR's class, named numbers, quality by model | asked for by Model B; no CR, no release | |
+
+**This part is kept with the code:** a CR that changes an interface here, or adds a module, changes this section in the same CR.
