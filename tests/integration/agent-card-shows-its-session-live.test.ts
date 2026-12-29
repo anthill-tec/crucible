@@ -663,10 +663,12 @@ describe("time so far runs while the session is live, and stops at its end or it
     expect(compact(card, "elapsed")).toMatch(/^6m\b/);
     const reads = uiFetchLog.length;
 
-    setSystemTime(T0 + 120_000);
+    // 50 s on, the agent is 54 s silent: under its project's stale threshold
+    // (60 s), whose passing would rightly read the agents again.
+    setSystemTime(T0 + 50_000);
     await waitUntil(
-      () => /^8m\b/.test(compact(cardOf("ticking"), "elapsed")),
-      "the live session's time so far reads 8m once the clock is two minutes on",
+      () => /^7m\b/.test(compact(cardOf("ticking"), "elapsed")),
+      "the live session's time so far reads 7m once the clock is 50 seconds on",
     );
     expect(uiFetchLog.length, "the time moved with no read").toBe(reads);
   });
