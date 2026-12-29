@@ -248,6 +248,8 @@ STORE_DIR_NAME = "crucible"
 # loaded the same way.
 # And `_crucible_session.py`, the session verbs' module, loaded the same way.
 # And `_crucible_next.py`, what every answer names next, loaded the same way.
+# And `_crucible_caller.py`, the caller's session as the board holds it,
+# loaded the same way.
 # And `reporters/vitest-crucible.ts` and `reporters/playwright-crucible.ts`,
 # the shipped Vitest and Playwright reporters, in the `reporters/` subdirectory the bun client hands a runner as
 # `CRUCIBLE_REPORTERS`; a name may carry a `/`-separated subdirectory, which
@@ -276,6 +278,7 @@ FLEET_FILES = (
     "_crucible_gate.py",
     "_crucible_session.py",
     "_crucible_next.py",
+    "_crucible_caller.py",
     "_crucible_hermetic.py",
     "_crucible_tripwire.py",
     "toon.py",

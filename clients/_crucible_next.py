@@ -67,16 +67,15 @@ _core: typing.Any = None
 #: printed. A line is a command, then ` — ` and the few words that say when.
 NEXT_STEPS = {
     # an agent: its checks and tiers, its run read back, the end of its work
-    "register": (
-        "check --agent <agentId> — check the code before a run",
-        "session-start --agent <agentId> --role <role> — the session's start, "
-        "when a dispatcher does not report it",
-    ),
+    # (`register`, a run, a check and a gate first offer the session report
+    # that is due, by what the board said of the caller's session:
+    # `_crucible_caller.py`.)
+    "register": ("check --agent <agentId> — check the code before a run",),
     "check": ("unit --agent <agentId> — the unit tier",
               "scope — what the scoped gate would run"),
     "lint": ("scope — what the scoped gate would run",),
-    "test": ("run <event> — the run as the board filed it",
-             "unit --agent <agentId> — the unit tier"),
+    "test": ("unit --agent <agentId> — the unit tier",
+             "run <event> — the run as the board filed it"),
     "unit": ("integration --agent <agentId> — the integration tier",
              "module --agent <agentId> — a declared module's suites"),
     "module": ("e2e --agent <agentId> — the end-to-end tier",
@@ -91,19 +90,20 @@ NEXT_STEPS = {
                    "pre-merge-gate --agent <agentId> — the gate before the merge"),
     "auto-ingest": ("run <event> — the run as the board filed it",
                     "runs --cycle <id> — the runs filed"),
-    "unregister": ("session-end --agent <agentId> --end-state done — the "
-                   "session's end, when a dispatcher does not report it",),
     # the session, reported by the agent itself
-    "session-start": ("session-state --session <session> --state working — "
+    "session-start": ("session-state --session <session> --agent <agentId> --state working — "
                       "or blocked",
-                      "session-spend --session <session> --cost-usd <usd> — "
+                      "session-spend --session <session> --agent <agentId> --cost-usd <usd> — "
                       "the spend so far"),
-    "session-state": ("session-end --session <session> --end-state done — the "
+    # (`session-state` follows the state it reported: `SESSION_STATE_STEPS`)
+    "session-state": ("session-end --session <session> --agent <agentId> --end-state done — the "
                       "session's end, or abandoned",
-                      "session-spend --session <session> --cost-usd <usd> — "
+                      "session-spend --session <session> --agent <agentId> --cost-usd <usd> — "
                       "the spend so far"),
-    "session-spend": ("session-end --session <session> --end-state done — the "
-                      "session's end, or abandoned",),
+    "session-spend": ("session-state --session <session> --agent <agentId> --state working — "
+                      "or blocked",
+                      "session-end --session <session> --agent <agentId> --end-state done — the "
+                      "session's end, or abandoned"),
     "session-end": ("unregister --agent <agentId> — the end of the agent's work",),
     # a reader: the runs, the history, the landings, the indices, the facts
     "run": ("runs --cycle <id> — the runs filed",
@@ -179,6 +179,19 @@ NEXT_STEPS = {
     "release-notes": ("history — the releases and what each shipped",),
     "milestone": ("history — the releases and what each shipped",),
     "release-remove": ("history — the releases and what each shipped",),
+}
+
+#: What follows a `session-state` report, by the state it reported; a state
+#: not here is followed by `NEXT_STEPS["session-state"]`.
+SESSION_STATE_STEPS = {
+    "working": ("session-spend --session <session> --agent <agentId> --cost-usd <usd> — the "
+                "spend so far",
+                "session-state --session <session> --agent <agentId> --state blocked — when the "
+                "work waits on something"),
+    "blocked": ("session-state --session <session> --agent <agentId> --state working — when the "
+                "work goes on",
+                "session-spend --session <session> --agent <agentId> --cost-usd <usd> — the "
+                "spend so far"),
 }
 
 #: The line a refused answer names when nothing else is left to it: the read
@@ -494,6 +507,11 @@ def fix_command(text, verbs, held, call_options, own=True):
                 continue
             kind = slot_kind(verb, flag)
             given = call_options.get(flag) if flag in _FROM_THE_CALL else None
+            if own and _unknown_agent(verb, flag, words, i, eq, held):
+                # A session named by its id needs no agent: the agent left
+                # out when the answer does not hold it.
+                i += 1 if eq else 2
+                continue
             if eq:
                 kept.append(f"{flag}={_fill(value, kind, held, given)}")
             else:
@@ -521,6 +539,14 @@ def fix_command(text, verbs, held, call_options, own=True):
                                  call_options.get(flag) if flag in _FROM_THE_CALL
                                  else None)]
     return " ".join(kept + rest)
+
+
+def _unknown_agent(verb, flag, words, i, eq, held):
+    """True for the `--agent <agentId>` of a session command the answer
+    holds no agent for, the session named by its id beside it."""
+    return (verb in _SESSION_COMMANDS and flag == "--agent" and not eq
+            and "--session" in words and not held.get("agent")
+            and i + 1 < len(words) and bool(_PLACEHOLDER.fullmatch(words[i + 1])))
 
 
 def _fix_part(part, verbs, held, call_options, own):
@@ -721,13 +747,13 @@ def chain_lines(verb, axi, verbs, present, called):
     if verb == "cycle-done" and ("pending-cycle" in held or any(
             _head_words(line)[:1] == ["cycle-activate"] for line in present)):
         return []
-    offered = (home_steps(axi) if verb == "status" and called == ["status"] else
-               tuple(_CLIENT_STEPS.get(verb, ())) + tuple(NEXT_STEPS.get(verb, ())))
+    offered, same_verb = _offered(verb, axi, called)
     named = _named_verbs(present, verbs)
     added = []
     for line in offered:
         words = _head_words(line)
-        if not words or words[0] not in verbs or words[0] in named or words[0] == verb:
+        if not words or words[0] not in verbs or words[0] in named or (
+                words[0] == verb and line not in same_verb):
             continue
         if axi.get("ok") is False and words[0] in _AFTER_A_PASS:
             continue
@@ -736,6 +762,27 @@ def chain_lines(verb, axi, verbs, present, called):
         if len(added) >= MAX_ADDED:
             break
     return added
+
+
+def _offered(verb, axi, called):
+    """`(lines offered after verb's answer, in order; those of them that may
+    name the verb itself)`: the session report that is due first, then the
+    home view's by the state it found, a state report's by the state it
+    reported, or the client's and the fleet's for the verb."""
+    state = call_options(called).get("--state", "") if verb == "session-state" else ""
+    same_verb = SESSION_STATE_STEPS.get(state, ())
+    if _is_home(verb, called):
+        return tuple(home_steps(axi)), ()
+    offered = same_verb or (tuple(_CLIENT_STEPS.get(verb, ()))
+                            + tuple(NEXT_STEPS.get(verb, ())))
+    due = _core._CALLER.due_line(verb) if _core is not None else None
+    return ((due,) if due else ()) + tuple(offered), same_verb
+
+
+def _is_home(verb, called):
+    """True for the home view: the client called with no verb, given an id
+    (`--agent <id>`) or nothing."""
+    return verb == "status" and (called == ["status"] or called[0].startswith("-"))
 
 
 def refusal_read(axi, verbs, called):
@@ -779,13 +826,39 @@ def completed_lines(axi, verbs, called):
             chain = [line for line in [refusal_read(axi, verbs, called)] if line]
         lines += chain
         own.update(chain)
+        due = _home_due(verb, axi, called)
+        if due:
+            lines.insert(0, due)
+            own.add(due)
     if not verbs:
         return lines
     fixed = _filled(lines, own, verb, axi, verbs, called)
     lines = [line for line, mine in fixed if not (mine and repeats_call(line, called))]
     if not lines and "help" in axi and verbs.get(str(axi.get("verb"))) is not None:
         lines = [f"{axi.get('verb')} --help"]
-    return lines
+    return _without_session_reports(lines)
+
+
+#: The commands that report a session, which no answer names when a
+#: dispatcher reports it.
+_SESSION_COMMANDS = ("session-start", "session-state", "session-spend", "session-end")
+
+
+def _home_due(verb, axi, called):
+    """The report that is due, which the home view given an id begins with;
+    None for any other answer, or when none is due."""
+    if _core is None or not _is_home(verb, called) or refused(axi):
+        return None
+    return _core._CALLER.due_line(verb)
+
+
+def _without_session_reports(lines):
+    """`lines`, less those naming a session command when a dispatcher
+    reports the session (`CRUCIBLE_SESSION_WRITER=dispatcher`)."""
+    if _core is None or not _core._CALLER.dispatcher_reports():
+        return lines
+    return [line for line in lines
+            if not _head_words(line)[:1] or _head_words(line)[0] not in _SESSION_COMMANDS]
 
 
 def _filled(lines, own, verb, axi, verbs, called):
@@ -810,10 +883,17 @@ def complete_help(axi, argv=None):
     `context`, and only when there is something to say)."""
     argv = sys.argv[1:] if argv is None else list(argv)
     lines = completed_lines(axi, _CLIENT_VERBS or {}, call_words(argv))
+    verb = str(axi.get("verb") or "")
+    caller = _core._CALLER.caller_object() if _core is not None and verb == "status" else None
+    silence = _core._CALLER.silence_warning(verb) if _core is not None else None
     result = {}
     for key, value in axi.items():
+        if key == "context" and caller is not None:
+            result["caller"] = caller
         if key == "context" and "help" not in axi and lines:
             result["help"] = lines
+        if key == "warnings" and silence is not None and isinstance(value, list):
+            value = [*value, silence]
         result[key] = value
     if "help" in axi:
         result["help"] = lines

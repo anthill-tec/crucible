@@ -1002,6 +1002,14 @@ def emit_axi(verb, ok, result_fields, context, warnings, legacy_line=None,
         write_to_pipe("stderr", legacy_line + "\n")
 
 
+class _HomeAgent(argparse.Action):
+    """The top-level `--agent`: the id the home view is told about."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, values)
+        _CALLER.note_home_agent(values)
+
+
 class UsageParser(argparse.ArgumentParser):
     """A client's parser: a usage error answers with one `ok:false` envelope
     on stdout, naming the verb (or what was typed for an unknown verb), with
@@ -1021,6 +1029,12 @@ class UsageParser(argparse.ArgumentParser):
         if kwargs.get("dest") == "cmd":
             # The client's verb list, for what its answers name next.
             _NEXT.note_client_verbs(action.choices)
+            # The home view given its caller's id (`_crucible_caller.py`).
+            _CALLER.note_home_agent(None)
+            self.add_argument(
+                "--agent", dest="home_agent", default=None, action=_HomeAgent,
+                help="With no command: the home view, told about this agent "
+                     "(its session, its state, its spend, its silence).")
         return action
 
     def error(self, message):
@@ -1030,10 +1044,12 @@ class UsageParser(argparse.ArgumentParser):
         else:
             # The top-level parser reports a verb's unrecognized arguments,
             # so the verb is recovered from the command line it was given:
-            # no top-level option takes a value, so the first word that is
-            # not a flag is the one argparse put in the verb's place.
+            # the first word that is not a flag, nor the value of the one
+            # top-level option that takes one (`--agent`), is the one
+            # argparse put in the verb's place.
             typed = sys.argv[1:]
-            words = [t for t in typed if not t.startswith("-")]
+            words = [t for i, t in enumerate(typed) if not t.startswith("-")
+                     and not (i and typed[i - 1] == "--agent")]
             verb = (words or typed or [self.prog])[0]
             step = (f"{verb} --help" if verb in self._verbs else "--help")
         context = {k: v for k, v in axi_context(None).items() if v is not None}
@@ -2880,7 +2896,8 @@ def run_dashboard(cmd_dashboard, project_key_fn=None):
     escaping it is converted exactly as one escaping a verb is. The dashboard
     IS the `status` view, so its envelope names that verb."""
     return run_verb(lambda _args: cmd_dashboard(),
-                    argparse.Namespace(cmd="status", project_dir=None),
+                    argparse.Namespace(cmd="status", project_dir=None,
+                                       agent=_CALLER.home_agent()),
                     project_key_fn)
 
 
@@ -2907,6 +2924,7 @@ def run_verb(func, args, project_key_fn=None, ops_fn=None, project_dir_fn=None):
     the lines it prints once its stages are done (that milestone among them)
     included."""
     forget_ingested_run()
+    _CALLER.forget()
     forget_unknown_project_refusal()
     forget_hermetic_leaks()
     forget_refusal_before_suites()
@@ -2926,6 +2944,9 @@ def _run_verb_body(func, args, project_key_fn, ops_fn, project_dir_fn):
             hermetic_preflight(
                 args, project_dir_fn(args) if project_dir_fn is not None
                 else getattr(args, "project_dir", None))
+        # The caller's session, read before the verb's own first request
+        # (`_crucible_caller.py`).
+        _CALLER.read_caller(args, project_key_fn)
         code = func(args)
     except AgentIdentityRequired:
         return emit_agent_identity_hard_stop(
@@ -7310,6 +7331,9 @@ cr_declaration_flags = _PROJECT.cr_declaration_flags
 carry_late_spec_edits = _PROJECT.carry_late_spec_edits
 _reexport_module(_PROJECT)
 _reexport_module(_load_sibling_module("_crucible_session.py", "_session"))
+# Who the caller is: its newest session as the board holds it, read once a
+# call; what an answer says from it is asked by the next module.
+_CALLER = _load_sibling_module("_crucible_caller.py", "_caller")
 # What every answer names next: the chain, its filling, and no server address.
 # A client reaches `_axi().add_next_steps` for the commands it alone has.
 _NEXT = _load_sibling_module("_crucible_next.py", "_next")

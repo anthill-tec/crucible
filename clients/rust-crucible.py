@@ -3322,7 +3322,7 @@ def main():
                       "for a CR that touches it",
                       "docker-down — the services down"),
         "docker-e2e-gate": ("docker-down — the services down",),
-        "test": ("smoke-test --agent <agentId> — the workspace, without coverage",),
+        "clippy": ("smoke-test --agent <agentId> — the workspace, without coverage",),
         "regression": ("workspace-regression --agent <agentId> — the workspace, "
                        "with coverage",),
         "smoke-test": ("regression-ingest --agent <agentId> --crates <crates> — "
