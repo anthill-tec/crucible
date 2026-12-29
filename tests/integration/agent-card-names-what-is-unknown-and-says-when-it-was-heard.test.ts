@@ -103,7 +103,7 @@ interface Board {
 }
 
 /** What the agent said last, as both its row and its session's last report hold it. */
-const SAID = "gap analysis: the agent card says what is unknown";
+const SAID = "gap analysis: the agent card names its facts";
 
 function agent(agentId: string, extra: Partial<AgentRecord> = {}): AgentRecord {
   return {
