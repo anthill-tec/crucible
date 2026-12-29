@@ -174,7 +174,7 @@ Feature: The page's utility styles are a static stylesheet
     And 24 filler passing runs are ingested on that project
     And an orchestrator "ssw-tablet-orch" is registered on that project
     And a release "0.9.0" is proposed for that project
-    And 32 closed CR plans are filed and merged under wave "1" for a long History
+    And 56 closed CR plans are filed and merged under wave "1" for a long History
     And a CR queue registering cr "CR-SSW-200" titled "Tablet work styles" in wave "1" is posted for that project
     When I open the home page
     Then the board is drawn at the baseline's "tablet" band
@@ -223,7 +223,7 @@ Feature: The page's utility styles are a static stylesheet
     And 24 filler passing runs are ingested on that project
     And an orchestrator "ssw-phone-orch" is registered on that project
     And a release "0.9.0" is proposed for that project
-    And 32 closed CR plans are filed and merged under wave "1" for a long History
+    And 56 closed CR plans are filed and merged under wave "1" for a long History
     And a CR queue registering cr "CR-SSW-300" titled "Phone work styles" in wave "1" is posted for that project
     When I open the home page
     Then the board is drawn at the baseline's "phone" band
