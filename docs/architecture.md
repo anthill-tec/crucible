@@ -101,7 +101,7 @@ flowchart LR
 | What | State | Where |
 |---|---|---|
 | Each answer names the next command; a dispatcher tells the client that it reports | CR-CRU-343, 1.1.0, approved | [spec](changes/CR-CRU-343-every-command-can-be-found-from-the-answers-of-others.md) |
-| An instance read whole, a release followed to its evidence | CR-CRU-347, CR-CRU-348, 1.2.0 | [347](changes/CR-CRU-347-one-command-reads-how-a-whole-instance-stands.md), [348](changes/CR-CRU-348-a-release-is-followed-down-to-the-run-that-proves-it.md) |
+| A board read whole, a release followed to its evidence; which boards there are is Genesis's to know | CR-CRU-347, CR-CRU-348, 1.2.0; [the design](design/crucible-monitoring.html) approved | [347](changes/CR-CRU-347-one-command-reads-how-a-whole-instance-stands.md), [348](changes/CR-CRU-348-a-release-is-followed-down-to-the-run-that-proves-it.md) |
 | Any role name, the topology as data, what passes between two agents | proposed for 1.2.0 | the event layer |
 | Build and design time, a CR's class, named numbers, quality by model | asked for by Model B; no CR, no release | |
 

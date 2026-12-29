@@ -1,10 +1,11 @@
 # CR-CRU-348 — a release is followed down to the run that proves it
 
-**Status:** FILED 2026-12-29 · asked for by Genesis's mainline (Sandesh #3378), for the user · filed by the user's leave, 2026-12-29
+**Status:** FILED 2026-12-29 · its design approved by the user on the monitoring page, 2026-12-29 · asked for by Genesis's mainline (Sandesh #3378), for the user · filed by the user's leave, 2026-12-29
 **Type:** feature
 **Depends on:** CR-CRU-347
 **Release:** 1.2.0, wave 14
 **Points:** 5, to be scored again at its gap analysis
+**Design reference:** `docs/design/crucible-monitoring.html`
 
 ## Context
 
@@ -22,7 +23,7 @@ The board can be followed from release to run, but several steps exist only as H
 - **AC2:** a failed gate with a later pass of the same scope reads *superseded* and names that pass; one without reads *standing*;
 - **AC3:** a timeline stretch answers in time order, in pages, for one release, CR or cycle;
 - **AC4:** none of these reads writes anything (as CR-CRU-347's AC2);
-- **AC5:** no answer holds a message's text.
+- **AC5:** a message is shown with its subject, its parties and its time, and never with its text.
 
 ## Non-goals
 

@@ -186,4 +186,4 @@ Each is scored again at its gap analysis. With what 1.2.0 holds now, 24 points, 
 
 - building the dispatcher; choosing a tool or a model; stopping an agent; reading a message's text; another database.
 
-**To weigh here, asked for by Genesis (2026-12-29, Sandesh #3378):** a reader that stops and resumes gets every change once, from a cursor that outlives a restart and an upgrade of the board. If one entry is one record, such a feed may come with it for little. It is not a CR yet; the draft is worked out once this note is approved.
+**To weigh here, asked for by Genesis (2026-12-29, Sandesh #3378):** a reader that stops and resumes gets every change once, from a cursor that outlives a restart and an upgrade of the board. If one entry is one record, such a feed may come with it for little. It is not a CR yet; the draft is worked out once this note is approved. **Decided by the user the same day:** it comes with this record, not before it, and gives what changed as it is now, not every change.
