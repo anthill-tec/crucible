@@ -1,11 +1,13 @@
 # The dispatcher and Crucible: who does what
 
 **For:** Model B. **From:** Crucible.
-**Status:** APPROVED FOR NOW by the user, 2026-12-28; to be made final with Model B. Not sent to Model B yet.
+**Status:** APPROVED FOR NOW by the user, 2026-12-28. Reviewed by Model B and amended 2026-12-29 (Sandesh #3434, #3436 to #3438), under the user's ruling on who owns what and the rulings of Genesis, his delegate for design.
+Not final until the dispatcher's own design is made (CR-MDB-147, CR-MDB-149).
 
 ## 1 In one minute
 
-- **The dispatcher is Model B's.** It stands between an orchestrator and its agents. It starts each agent, hears it, and reports it.
+- **The dispatcher is Model B's.** It stands between an orchestrator and its agents. It starts each agent, hears it, and reports it. It is a command of Model B's, one process for each agent, which lives as long as that agent.
+  It is no service, and no extension or plugin of a harness.
 - **The server is Crucible's.** It keeps what it is told, and shows it. It starts, stops and routes nothing.
 - **They meet in one place: the Crucible client's commands.** The dispatcher runs those. It never calls the server's API, and never reads its database.
 
@@ -28,6 +30,9 @@
 | The topology: which roles there are, who controls whom, how roles are routed | Model B, in the swarm config it scaffolds and the dispatcher reads |
 | How the dispatcher listens to an agent, and what it is written in | Model B |
 | Stopping an agent, or holding it to a cap | Model B |
+| Reporting an agent the dispatcher started | the dispatcher, and no one else |
+| Reporting what no dispatcher starts: an orchestrator, an agent begun by a harness's own tool, a wait for a person | proposed: a small listener of Crucible's (below). Until then, whoever runs it, by hand |
+| Which model an agent gets, and why | Model B, in the project's configuration. Crucible gives the figures; nothing switches by itself |
 | How an orchestrator talks to the dispatcher | Model B |
 | The words an orchestrator's event is named by (*ruling*, *override*, …) | Model B |
 | The set of topology templates, and the swarm config scaffolded from one: its form and its place | Model B. Crucible never reads either |
@@ -38,6 +43,12 @@
 | Messages between orchestrators, in one project or across projects | Sandesh, which already reports them itself. **The dispatcher never reports those** |
 | What passes between two agents of a swarm | the dispatcher carries it, and reports it |
 | How a group works together | Model B |
+
+**One writer for each session: whoever starts it.** The dispatcher puts the agent's id into the environment of the program it starts. A listener that finds one there says nothing.
+
+**The listener is a proposal, not built.** It would only listen, inside an orchestrator's harness, report through the same commands, and ship with Crucible. The dispatcher doesn't need it, and an agent's work goes on if it fails.
+
+**An orchestrator's cost** is counted for the CR it works on (`--cr`, or its cycle). One that works on many stands apart, for the wave or the release, and is never spread over the CRs.
 
 ## 3 The topology: told once, at setup
 
@@ -120,22 +131,25 @@ and a swarm whose agents work in groups, and with each other:
 Each is needed for the board to be true. How it is done is Model B's.
 
 1. **Send the project's topology when the project is set up,** and again when it changes (§3; from 1.2.0).
-2. **Report every agent it starts, and only those.** The agent itself reports nothing to Crucible, and needs no instruction about it.
+2. **Report every agent it starts, and only those.** The agent itself reports nothing of its session to Crucible, and needs no instruction about it. Its test runs are point 9's.
 3. **Report the start as the agent starts,** before anything else about it, with its role and who started it.
-4. **Give each agent an id of its own** within the project while it runs. Crucible keeps one open session for an id: starting a second ends the first.
+4. **Give each agent an id of its own,** and never use one twice. Crucible keeps one open session for an id: starting a second ends the first.
 5. **Say what the work is for:** its cycle, or its CR when there is no plan yet.
-6. **Report as it happens,** not at the end: when the agent is blocked and when it works again, and its spend as it grows. A report about once a minute is enough.
+6. **Report as it happens,** not at the end: when the agent is blocked and when it works again, and its spend as it grows. A report about once a minute is enough,
+   and at least one in five minutes is needed: a session silent for longer reads *abandoned*. Any report of the session is a sign of life, `session-state --state working` too, so a long test run needs one.
 7. **Give spend as running totals,** never as differences.
 8. **Report every end,** a crash or a kill included: *done* or *abandoned*. Say *unknown* only when it can't tell.
-9. **Hand on each test run's reports,** the folder they were written to, untouched, under that agent's id.
+9. **Each test run has one writer, set once for the project,** and there is no other to fall back on:
+   - **the agent's own client,** which runs the tests and files them under the agent's id and cycle. The dispatcher gives it both, and never files those runs again. This is Model B's way;
+   - **or the dispatcher,** where agents can't run the client: it hands on the folder the reports were written to, untouched, under that agent's id.
 10. **Leave out what it doesn't know.** Never send 0 or a guess: a missing figure reads *unknown*.
-11. **Never wait for Crucible.** If the board is down or answers 503, the agent's work goes on, and the report is sent again later (see §6 on sending twice).
+11. **Never wait for Crucible.** If the board is down or answers 503, the agent's work goes on, and the report is sent again later (see §6 on sending again).
 12. **Report plan quota** when the provider tells it: the plan's windows and the share used.
 13. **Report what passes between two agents:** from whom, to whom, when, and in a few words what for: *asks*, *answers*, *hands over*. Never the text itself (from 1.2.0).
 
 ## 5 The commands, as they are today
 
-Released in Crucible 1.1.0. `<client>` is the project's installed client. Every one takes `--project-dir`, answers with an envelope that says `ok`, and exits non-zero when
+Built, and to be released with Crucible 1.1.0. `<client>` is the project's installed client. Every one takes `--project-dir`, answers with an envelope that says `ok`, and exits non-zero when
 refused. The session commands and `quota` also take their report whole as JSON with `--report -`, in the published form
 `crucible-session-report.schema.json`.
 
@@ -150,6 +164,7 @@ refused. The session commands and `quota` also take their report whole as JSON w
 | a provider reports its quota | `<client> quota` | `--agent` (who read it), `--provider`, `--plan`, `--window`, `--used-percent`, `--resets-at` | several windows as JSON |
 
 - **Roles today:** RED, GREEN, FIX, VERIFY, ORCHESTRATOR, report.
+- **An audit** is sent as *report* until any role name is taken (§7). The dispatcher keeps its true role; what audits cost can't be read apart on the board.
 - `session-start` answers the session's id. It is enough to make the agent known: **`register` isn't needed** for an agent the dispatcher reports.
 - Times are epoch milliseconds, no more than five minutes ahead of the board's clock.
 - **A run needs its cycle while the project has an active one:** named at its agent's start, or with `--cycle` on `auto-ingest`. Without either the run is refused, so that no run is missing from its
@@ -173,6 +188,17 @@ refused. The session commands and `quota` also take their report whole as JSON w
 | gets exit 1 and must know whether to send again | says so only in the words of `error`: *connection failed*, or that it is busy | send again on those two, and on nothing else |
 | wants to know whether an agent has an open session | has no command for it | keep its own record of what it started and ended |
 | says which session a run belongs to | can't take it | rely on `--agent`: the run joins that agent's open session |
+
+**Sending again, when the board was away:**
+
+- **Exit 0** is taken, and **exit 2** is a wrong call: neither is sent again. **Exit 1** is sent again only with *connection failed*, which never arrived, or busy, which was not stored. Anything else may be on the board
+  already.
+- **Send in the order it happened, and of states and spends only the newest.** The board takes the spend that arrives last as the total, and draws a state where it arrives: an old spend would lower the figure, an old
+  *blocked* would draw a wait that is over.
+- **Give a start and an end their true times,** `--started-at` and `--ended-at`.
+- **A start with no answer:** wait until the call can no longer arrive, then send `session-state --agent`. Start again only if it is refused because the agent *has no open session*.
+- **A run with no answer** is not sent again by anyone. The dispatcher notes it as uncertain, so that the loss can be seen.
+- ***Abandoned* is no end.** A session that reports again is at work again, so one whose dispatcher died can still be ended by another that finds its record.
 
 ## 7 What changes in 1.2.0
 
@@ -207,6 +233,8 @@ The contract is the commands of §5 and what they answer. **Neither side needs t
   suite, so that a change which breaks the contract fails there first.
 - **Model B tests its side with a stand-in client:** a small program that takes the same commands, checks them against the published form, and answers as the real one
   does. Crucible gives Model B the material for it: the form, and an example of each command with its answer and of each refusal.
+- **Each tries its own reporting failing,** and the agent's work and exit stay the same every time: no client, a client that hangs, exit 1 for each of its reasons, exit 2. With a listener beside the dispatcher, one agent makes
+  one session, and a listener that dies changes nothing.
 - **Both run the same eight cases,** so that they mean the same thing by them:
 
 | | Case | What the board must show |
@@ -220,17 +248,21 @@ The contract is the commands of §5 and what they answer. **Neither side needs t
 | 7 | another topology sent at setup: a lead, a planner, two pairs of coder and reviewer, and a review panel; and a federation of two equals | each in its own lane, under its own label, grouped as the tree has it |
 | 8 | a coder asks its reviewer, and is answered | two links, one each way, between the right two agents |
 
+Case 4 is the dispatcher's only where it is the writer of test runs (§4, 9); elsewhere the agent's client files the run, and the board must show the same, once. Case 6 then holds for the session and not for the runs.
+
 One try with both real ends comes last, to confirm it, and finds nothing new if both have kept to the contract.
 
-Crucible's server passed cases 1, 2 and 4 when tried by hand (2026-12-28, 1.1.0 in development). That try spoke to the server itself; the tests through the
-commands, all eight, are still to be written, and cases 7 and 8 fail until 1.2.0.
+Crucible's own side passes cases 1 to 6, with a stand-in dispatcher that uses the commands, as part of its test suite. Cases 7 and 8 wait for 1.2.0.
 
-## 10 What we ask of Model B
+## 10 What we asked of Model B, and its answers
 
-1. Is the split in §2 right?
-2. Can the dispatcher meet each point of §3 and §4, and which can't it?
-3. Which facts can it read from each tool while an agent runs: state, spend, the plan's quota?
-4. Can the dispatcher send the tree of §3 from a swarm config? What is missing from its form, or in the way: a role with two directors, groups that form while they work, names that change?
-5. Does everything that passes between two agents pass through the dispatcher, or do some tools let them speak directly?
-6. Which templates will the set begin with? Each becomes a case that both sides test (§9, case 7), so that a new template never needs a change in Crucible.
-7. When is it due?
+Answered in #3434, 2026-12-29, from its rulings; the full answers are there.
+
+1. Is the split in §2 right? **Yes,** as amended above.
+2. Can the dispatcher meet each point of §3 and §4, and which can't it? **All of §4 but 12 in its first stage,** and 1 and 13, which are 1.2.0's. *Blocked* is told only where the program shows it.
+3. Which facts can it read from each tool while an agent runs: state, spend, the plan's quota? **Claude Code:** tokens and a list-price cost. **Codex:** tokens, no cost. **Neither's quota** outside its own screen. The others aren't
+   measured.
+4. Can the dispatcher send the tree of §3 from a swarm config? What is missing from its form, or in the way: a role with two directors, groups that form while they work, names that change? **Yes, once there is a config;** nothing is missing for its own two shapes.
+5. Does everything that passes between two agents pass through the dispatcher, or do some tools let them speak directly? **In Model B none passes.** A program can start agents of its own, which the dispatcher doesn't see.
+6. Which templates will the set begin with? **None is ruled yet:** solo and multi-track are the candidates. Each becomes a case that both sides test (§9, case 7), so that a new template never needs a change in Crucible.
+7. When is it due? **No date.** It follows Crucible 1.1.0 and Model B's own review.

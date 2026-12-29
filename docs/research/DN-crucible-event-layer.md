@@ -118,7 +118,13 @@ with twenty projects of three tracks, and gives the user the figure. A move to a
 
 **A start names the predefined agent it runs,** such as *bun-red-agent*, beside its role (the user, 2026-12-28; F45 *A chore and its tasks*). A lane is named by the role with the agent under it; an agent with no role is named by itself, such as *general-purpose*. It holds for CRs and chores alike. The contract's §7 is to say so before it goes to Model B.
 
-**The dispatcher listens inside each harness too** (approved by the user, 2026-12-28; the architecture page, *The dispatcher*). An orchestrator starts agents within its own harness, which the dispatcher doesn't start. A listener in the harness hears them: in Pi an extension (`agent_settled`, `message_end` with its usage, `ui_prompt_start`, `ui_prompt_end`, and the subagent extension's own events); in Claude Code its hooks (`SubagentStart`, `SubagentStop`, `PermissionRequest`, `Notification`, `Stop`, `UserPromptSubmit`) and its OpenTelemetry feed for tokens and cost, which the hooks don't carry; in Codex its hooks (the same names, and `PostModelRequest` with token counts and no cost). In Antigravity its hooks are fewer: a subagent's start is seen by `PreToolUse` on `invoke_subagent`, its end by `Stop` with `rootConversationId`, a question by `PreToolUse` on `ask_question`; none gives tokens. **The dispatcher lives in the harness** (the user, 2026-12-28): in Pi as an extension with its own tools, in the other three as a plugin that holds an MCP server for the tools and hooks to listen, over one shared core that keeps the topology, starts agents on another harness and queues reports while the board is down. A ruling, a verdict and the criteria met can't be heard: an agent says them in the last lines of its answer. On 2026-12-28 reporting by hand took 5.7% of the agents' spend.
+**Amended 2026-12-29** (the user on who owns what; Genesis, his delegate for design, #3425, #3428, #3438). The dispatcher is a command of Model B's, one process for each agent, and lives in no harness: the paragraph below is overtaken where it says so.
+Of its listening, a proposal is left: a small listener of Crucible's, for what the command can't see (an orchestrator, agents a harness starts by its own tool, waits for a person). It ships with Crucible, uses the same commands, and stays silent for
+an agent that carries a dispatcher's id. Whoever starts a session reports it. Models are chosen in the project's versioned configuration, with the indices read at SCRUM; nothing switches by itself. **The router, when it comes, reads the KPIs** (the user,
+2026-12-29): whether the work held (first-pass yield, criteria met, repairs), what it cost (per criterion and point, rework), how hard it was (role, points, class), and what room is left (caps, quota). A CR's quality belongs to the mix of models that
+worked on it; a comparison needs matched work and one fixed reviewer.
+
+**The dispatcher listens inside each harness too** (approved by the user, 2026-12-28; overtaken in part, see above; the architecture page, *The dispatcher*). An orchestrator starts agents within its own harness, which the dispatcher doesn't start. A listener in the harness hears them: in Pi an extension (`agent_settled`, `message_end` with its usage, `ui_prompt_start`, `ui_prompt_end`, and the subagent extension's own events); in Claude Code its hooks (`SubagentStart`, `SubagentStop`, `PermissionRequest`, `Notification`, `Stop`, `UserPromptSubmit`) and its OpenTelemetry feed for tokens and cost, which the hooks don't carry; in Codex its hooks (the same names, and `PostModelRequest` with token counts and no cost). In Antigravity its hooks are fewer: a subagent's start is seen by `PreToolUse` on `invoke_subagent`, its end by `Stop` with `rootConversationId`, a question by `PreToolUse` on `ask_question`; none gives tokens. **The dispatcher lives in the harness** (the user, 2026-12-28): in Pi as an extension with its own tools, in the other three as a plugin that holds an MCP server for the tools and hooks to listen, over one shared core that keeps the topology, starts agents on another harness and queues reports while the board is down. A ruling, a verdict and the criteria met can't be heard: an agent says them in the last lines of its answer. On 2026-12-28 reporting by hand took 5.7% of the agents' spend.
 
 ## 9 Moving over
 
@@ -157,7 +163,7 @@ Each is scored again at its gap analysis. With what 1.2.0 holds now, 24 points, 
 
 ## 12 To be settled with others
 
-- **Model B:** the contract alone, not this note. Not sent until the user says so.
+- **Model B:** the contract, sent by the user's word on 2026-12-29 and reviewed the same day (#3434).
 - **Sandesh:** nothing changes for it.
 
 ## 13 Not in scope
