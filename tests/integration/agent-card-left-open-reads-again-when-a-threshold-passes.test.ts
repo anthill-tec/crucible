@@ -546,3 +546,136 @@ describe("an agent's card on a page left open, its project's thresholds changed"
     expect(cardView("worker-a").heardKind).toBe("quiet");
   }, 30_000);
 });
+
+// A threshold stays due until the board's answer agrees with it. A page whose
+// clock runs a little ahead of the board's reads at its own threshold while
+// the board still says the agent is heard; it asks again 5 s later, then 10,
+// 20, 40 s and so on, doubling, until the board agrees or the agent reports.
+
+/** Quiet after 30 s, not heard (its session abandoned) after 300 s, removed after an hour. */
+const FAR_WINDOW = { t1_ms: 30 * S, t2_ms: 300 * S, t3_ms: 3600 * S };
+
+/**
+ * Move the page's clock from `fromS` to `toS` seconds past T0, `stepS` at a
+ * time, letting the page's tick run at each; the first page second at which
+ * `seen` holds is returned (or null).
+ */
+async function walkPage(fromS: number, toS: number, stepS: number, seen?: () => boolean): Promise<number | null> {
+  let first: number | null = null;
+  for (let s = fromS; s <= toS; s += stepS) {
+    atPage(T0 + s * S);
+    await Bun.sleep(30);
+    if (first === null && seen !== undefined && seen()) first = s;
+  }
+  await settleReads();
+  if (first === null && seen !== undefined && seen()) first = toS;
+  return first;
+}
+
+describe("an agent's card on a page whose clock runs a little ahead of the board's, thresholds far apart", () => {
+  for (const { aheadS, withinS, readsAtEach } of [
+    // The board agrees at the second read: 30 s, then 5 s later.
+    { aheadS: 2, withinS: 6, readsAtEach: 2 },
+    // The board agrees at the third: 30 s, 35 s, then 10 s later at 45 s.
+    { aheadS: 12, withinS: 21, readsAtEach: 3 },
+  ]) {
+    test(`the page's clock ${aheadS} s ahead: the card goes quiet within ${withinS} s of the board saying so, and not heard and abandoned likewise, in ${readsAtEach} reads each and none more once the board agrees`, async () => {
+      skewMs = aheadS * S;
+      const h = boot();
+      atPage(T0 + skewMs); // the board's T0
+      const key = await project(h, FAR_WINDOW);
+      await withSession(h, key, "worker-a", "report");
+      atPage(T0 + skewMs + 5 * S);
+      await openPage(h, key);
+      expect(cardView("worker-a").heardKind).toBe("heard");
+
+      // The first threshold: the board says quiet from its 30 s, the page's 30 + ahead.
+      const beforeQuiet = agentsReads();
+      const quietAt = await walkPage(aheadS + 6, 80, 1, () => cardView("worker-a").heardKind === "quiet");
+      expect(quietAt, "the card goes quiet").not.toBeNull();
+      expect(quietAt!, "no later than the wait allows after the board says quiet").toBeLessThanOrEqual(30 + aheadS + withinS);
+      expect(agentsReads() - beforeQuiet, "the reads at the first threshold, as the doubling gives them").toBe(readsAtEach);
+
+      // Between the thresholds, once the board agrees, nothing is read.
+      const betweenAt = agentsReads();
+      await walkPage(90, 290, 10);
+      expect(agentsReads(), "no read once the board agrees, before the next threshold").toBe(betweenAt);
+      expect(cardView("worker-a").heardKind).toBe("quiet");
+
+      // The second threshold: not heard and its session abandoned from the board's 300 s.
+      const lostAt = await walkPage(291, 340, 1, () => {
+        const card = cardView("worker-a");
+        return card.heardKind === "lost" && card.sessionState === "abandoned";
+      });
+      expect(lostAt, "the card says not heard, its session abandoned").not.toBeNull();
+      expect(lostAt!, "no later than the wait allows after the board says not heard").toBeLessThanOrEqual(300 + aheadS + withinS);
+      expect(agentsReads() - betweenAt, "the reads at the second threshold, as the doubling gives them").toBe(readsAtEach);
+
+      // And once more, nothing after the board agrees.
+      const afterLost = agentsReads();
+      await walkPage(350, 600, 10);
+      expect(agentsReads(), "no read once the board agrees").toBe(afterLost);
+      const card = cardView("worker-a");
+      expect(card.heardKind).toBe("lost");
+      expect(card.sessionState).toBe("abandoned");
+    }, 60_000);
+  }
+});
+
+/** The agent registers as `report` and starts its session as the orchestrator actor, on the board's clock now. */
+async function withOrchestratorActorSession(h: BoardHandle, key: string, agentId: string): Promise<void> {
+  await post(h, "/api/v2/agents/register", { projectKey: key, agentId, role: "report" });
+  await post(h, "/api/v2/sessions/start", { projectKey: key, agentId, role: "report", actor: "orchestrator", startedAt: Date.now() - skewMs }, 201);
+}
+
+// An orchestrator with an open session is never said to be not heard, nor
+// its session abandoned, by the board: past the time for lost the page's
+// thresholds never come true there. The page makes no steady reads of them.
+describe("an orchestrator's card on a page left open, silent an hour past the time for lost", () => {
+  test("an orchestrator by its role: one read makes it quiet, and none after that in the hour", async () => {
+    const h = boot();
+    atPage(T0);
+    const key = await project(h, WINDOW);
+    await withSession(h, key, "mainline", "ORCHESTRATOR");
+    atPage(T0 + 5 * S);
+    await openPage(h, key);
+    expect(cardView("mainline").heardKind).toBe("heard");
+
+    const beforeQuiet = agentsReads();
+    const quietAt = await walkPage(6, 40, 1, () => cardView("mainline").heardKind === "quiet");
+    expect(quietAt, "the card goes quiet").not.toBeNull();
+    expect(agentsReads() - beforeQuiet, "one read at the time for quiet").toBe(1);
+
+    const afterQuiet = agentsReads();
+    await walkPage(41, 200, 1);
+    await walkPage(205, 3660, 5);
+    expect(agentsReads() - afterQuiet, "no read for it after it is quiet").toBe(0);
+    const card = cardView("mainline");
+    expect(card.heardKind).toBe("quiet");
+    expect(card.sessionState).not.toBe("abandoned");
+  }, 90_000);
+
+  test("an orchestrator by its session's actor alone: no more than ten reads in the hour, and still quiet", async () => {
+    const h = boot();
+    atPage(T0);
+    const key = await project(h, WINDOW);
+    await withOrchestratorActorSession(h, key, "by-actor");
+    atPage(T0 + 5 * S);
+    await openPage(h, key);
+    expect(cardView("by-actor").heardKind).toBe("heard");
+
+    const beforeQuiet = agentsReads();
+    await walkPage(6, 40, 1);
+    expect(cardView("by-actor").heardKind).toBe("quiet");
+    expect(agentsReads() - beforeQuiet, "one read at the time for quiet").toBe(1);
+
+    const afterQuiet = agentsReads();
+    await walkPage(41, 200, 1);
+    await walkPage(205, 3660, 5);
+    const reads = agentsReads() - afterQuiet;
+    expect(reads, "no more than ten reads in the hour").toBeLessThanOrEqual(10);
+    const card = cardView("by-actor");
+    expect(card.heardKind).toBe("quiet");
+    expect(card.sessionState).not.toBe("abandoned");
+  }, 90_000);
+});
