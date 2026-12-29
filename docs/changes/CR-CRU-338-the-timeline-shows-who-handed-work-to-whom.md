@@ -55,7 +55,7 @@ the messages with other projects to be what is most worth looking at.
 - **AC6:** with several other projects, each has its lane; the name of one on this board opens its Timeline at the same time, and one known only through Sandesh is no link and says why;
 - **AC7:** the project panel is folded on the Timeline and as the reader left it on every other tab, and a choice made on one never changes the other;
 - **AC8:** on a tab left open with nothing else reported, a lost agent's lane reads *abandoned* from its last report to now, as wide as on a tab opened fresh at that moment, and the summary says the same length;
-- **AC9:** with the mouse or the keyboard's focus on a message, its card gives the subject as Sandesh delivered it and as the board stored it, whole, however odd or long. The board asks Sandesh for nothing. A message without a subject says so. No read and no page holds a message's text.
+- **AC9:** with the mouse or the keyboard's focus on a message, its card gives the subject as Sandesh delivered it and as the board stored it, whole, however odd or long. The board asks Sandesh for nothing. No read and no page holds a message's text.
 
 ## Non-goals
 
