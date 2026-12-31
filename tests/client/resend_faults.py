@@ -37,6 +37,7 @@ would, so the board's writes wait out `store_lock_wait_ms` and are answered
 503.
 """
 
+import contextlib
 import email.message
 import http.client
 import io
@@ -325,7 +326,8 @@ class FaultProxy:
         else:
             raise RuntimeError("no free proxy port outside the reserved ones")
         self._server = server
-        self.url = f"http://127.0.0.1:{server.server_address[1]}"
+        self._port = int(server.server_address[1])
+        self.url = f"http://127.0.0.1:{self._port}"
         self._thread = threading.Thread(target=server.serve_forever, daemon=True)
         self._thread.start()
 
@@ -455,12 +457,34 @@ class FaultProxy:
             self.stop_listening()
 
     def stop_listening(self):
-        """Close the listener: every later connection is refused."""
+        """Stop listening, for good, before anything more is answered: every
+        later connection is refused, from the first moment to the last.
+
+        The listening socket is shut down, not closed: a close leaves the
+        socket accepting into its backlog while the serving thread still
+        polls it, and a connection taken there is reset, not refused. Shut
+        down, it refuses at once; it stays bound, so no other server can
+        take the port, until `close()`. This returns only once a fresh
+        connection to the port is refused."""
         if self._stopped.is_set():
             return
         self._stopped.set()
+        with contextlib.suppress(OSError):
+            self._server.socket.shutdown(socket.SHUT_RDWR)
         threading.Thread(target=self._server.shutdown, daemon=True).start()
-        self._server.socket.close()
+        if not wait_for(self._refuses, seconds=10):
+            raise RuntimeError(f"the proxy at {self.url} still takes connections")
+
+    def _refuses(self):
+        """True when a connection to the proxy's port is refused."""
+        try:
+            probe = socket.create_connection(("127.0.0.1", self._port), timeout=1)
+        except ConnectionRefusedError:
+            return True
+        except OSError:
+            return False
+        probe.close()
+        return False
 
     def close(self):
         self._release.set()
