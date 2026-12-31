@@ -960,11 +960,18 @@ class ClientWalk:
         tried = set()
         while frontier:
             command = frontier.popleft()
-            if command.verb in self.followed or command.verb in tried:
+            # A verb is followed until one of its lines is accepted; each line
+            # of another shape is one more way to it.
+            if command.verb in self.followed or _shape(command.words) in tried \
+                    or "--help" in command.words:
+                # `--help` reads the verb's help, never an envelope.
                 continue
-            tried.add(command.verb)
-            answer = self.follow(state, ctx, command)
-            frontier.extend(answer.named)
+            tried.add(_shape(command.words))
+            start = len(self.answers)
+            self.follow(state, ctx, command)
+            # What a refusal names counts as a success's does: a command
+            # reached only through another's refusal is reached.
+            frontier.extend(c for a in self.answers[start:] for c in a.named)
         if self.every_line:
             self.try_every_line(state, ctx)
 
@@ -987,6 +994,27 @@ class ClientWalk:
             answer = self.read(state, state.identity, ctx, command.words, argv,
                                followed=False)
             answer.tried = True
+            for repair in self.repairs(answer, command, argv):
+                if not refused(answer.axi):
+                    break
+                ran.add(_shape(repair.words))
+                argv = self.as_printed(repair, ctx, state.identity)
+                answer = self.read(state, state.identity, ctx, repair.words, argv,
+                                   followed=False, repair=True)
+                answer.tried = True
+
+    @staticmethod
+    def repairs(answer, command, argv):
+        """The lines `answer`, a refusal of `command` run as `argv`, names for
+        the same verb said otherwise: with an option the call as run did not
+        give, or without one it gave. `then re-run `unit`` is the same call
+        again, and `--help` no call."""
+        def flags(words):
+            return {w.split("=", 1)[0] for w in words
+                    if w.startswith("--") and w.split("=", 1)[0] != "--project-dir"}
+        given = flags(argv)
+        return [c for c in answer.named if c.verb == command.verb and "--help" not in c.words
+                and flags(c.words) != given][:MAX_REPAIRS]
 
     def follow(self, state, ctx, command):
         """Run `command` in `state`, and when it is refused, each repair its
@@ -994,13 +1022,7 @@ class ClientWalk:
         the last answer read. A verb never accepted stays `pending`."""
         argv = self.as_printed(command, ctx, state.identity)
         answer = self.read(state, state.identity, ctx, command.words, argv)
-        # A repair says the call otherwise: it gives an option the call as
-        # run did not. `then re-run `unit`` is the same call again, and
-        # `--help` no call.
-        given = {w.split("=", 1)[0] for w in argv if w.startswith("--")}
-        repairs = [c for c in answer.named if c.verb == command.verb and "--help" not in c.words
-                   and {w.split("=", 1)[0] for w in c.words if w.startswith("--")} - given]
-        for repair in repairs[:MAX_REPAIRS]:
+        for repair in self.repairs(answer, command, argv):
             if not refused(answer.axi):
                 break
             argv = self.as_printed(repair, ctx, state.identity)

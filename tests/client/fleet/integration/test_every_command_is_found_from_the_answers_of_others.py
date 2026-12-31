@@ -323,6 +323,20 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
                                  f"{unreached_message(walk)} (walk {walk.seconds:.1f} s, "
                                  f"{len(walk.answers)} calls; all clients {self.seconds:.1f} s)")
 
+    @staticmethod
+    def meets_the_stand_in(walk, answer, verb, stand_in):
+        """True when `answer`, a call of the stood-in `verb`, is refused in
+        the stand-in's words, or for another reason that a line its help
+        names for the same verb repairs: that line, run as printed after it
+        in the same state, meets the stand-in's words."""
+        if re.search(stand_in.refusal, error_text(answer.axi)):
+            return True
+        offered = {command.words for command in answer.named if command.verb == verb}
+        later = walk.answers[walk.answers.index(answer) + 1:]
+        return refused(answer.axi) and any(
+            a.repair and a.state == answer.state and a.called in offered
+            and re.search(stand_in.refusal, error_text(a.axi)) for a in later)
+
     def test_a_verb_stood_in_for_never_succeeds_in_the_walk_and_was_refused_first(self):
         self.assertEqual(set(STOOD_IN), set(CLIENT_SCRIPTS))
         for stack, walk in self.walks.items():
@@ -340,7 +354,7 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
                     self.assertEqual(succeeded, [], f"{stack} `{verb}` succeeds in the "
                                      f"walk: it is not stood in for")
                     wrong = [a.where() for a in real
-                             if not re.search(stand_in.refusal, error_text(a.axi))]
+                             if not self.meets_the_stand_in(walk, a, verb, stand_in)]
                     self.assertEqual(wrong, [], f"{stack} `{verb}` is refused for "
                                      f"another reason than {stand_in.reason!r}")
                     stood = [i for i, a in enumerate(walk.answers) if a.stood_in
