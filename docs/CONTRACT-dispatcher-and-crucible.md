@@ -176,8 +176,9 @@ refused. The session commands and `quota` also take their report whole as JSON w
 - **A run needs its cycle while the project has an active one:** named at its agent's start, or with `--cycle` on `auto-ingest`. Without either the run is refused, so that no run is missing from its
   cycle's counts.
 - **A refusal's exit:** 2 when the call itself is wrong, a field missing or not allowed, so that sending the same again never helps; 1 for every other refusal: a folder with no report in it, or with one
-  that can't be read, a run that needs its cycle, a board that refuses, can't be reached or is busy. **Every refused answer also carries `resend`** beside `error`: `yes`, `no` or `check`, whether to send
-  the same call again as it is (§6). An accepted answer carries none, and the words of `error` and the exit stay as they are.
+  that can't be read, a run that needs its cycle, a board that refuses, can't be reached or is busy.
+- **A refusal's `resend`:** every refused answer carries it beside `error`: `yes`, `no` or `check`, whether to send the same call again as it is (§6). An accepted answer carries none, and the
+  words of `error` and the exit stay as they are.
 - **`auto-ingest` takes a folder whole or not at all.** Every `junit.xml` and `TEST-*.xml` in it is read first. If one can't be, because it is cut short or isn't a report, nothing is filed, and the answer names it.
   Mend the folder and send it again: nothing is counted twice. A report of no tests is filed, as a run of 0.
 - **Give the folder's full path.** A relative one is read from `--project-dir`, not from where the dispatcher runs.

@@ -4,7 +4,7 @@ Each command of [the contract between the dispatcher and Crucible](CONTRACT-disp
 
 Made from real calls against a scratch board by `tests/client/fleet/integration/test_the_dispatcher_command_examples_are_made_from_real_calls.py`. Never edit it by hand: when the commands change, the test fails, and the file is written anew with `DISPATCHER_EXAMPLES_WRITE=1` set for that test.
 
-Every answer is an envelope that says `ok`; a command exits non-zero when it is refused. **A refusal's exit:** 2 when the call itself is wrong, a field missing or not allowed, so that sending the same again never helps; 1 for every other refusal: a folder with no report in it, or with one that can't be read, a run that needs its cycle, a board that refuses, can't be reached or is busy. **Every refused answer also carries `resend`** beside `error`: `yes`, `no` or `check`, whether to send the same call again as it is (§6). An accepted answer carries none, and the words of `error` and the exit stay as they are. Send a refused call again only when its `resend` says `yes`; on `check`, look at the board first (the contract's §6).
+Every answer is an envelope that says `ok`; a command exits non-zero when it is refused. **A refusal's exit:** 2 when the call itself is wrong, a field missing or not allowed, so that sending the same again never helps; 1 for every other refusal: a folder with no report in it, or with one that can't be read, a run that needs its cycle, a board that refuses, can't be reached or is busy. Send a refused call again only when its `resend` says `yes`; on `check`, look at the board first (the contract's §6).
 
 **Placeholders:**
 
