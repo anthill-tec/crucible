@@ -8204,6 +8204,20 @@
           },
         );
       };
+      // The Timeline's open list hangs from its own chip: its left edge at the
+      // chip's, or as near as keeps it whole within the window.
+      const hang = (list, kind) => {
+        if (look !== "timeline") return list;
+        queueMicrotask(() => {
+          const chip = document.querySelector(`[data-testid="${id("chip")}"][data-scope-kind="${kind}"]`);
+          const bar = list.offsetParent;
+          if (!list.isConnected || chip === null || bar === null) return;
+          const width = list.getBoundingClientRect().width;
+          const left = Math.max(0, Math.min(chip.getBoundingClientRect().left, window.innerWidth - width));
+          list.style.left = `${left - bar.getBoundingClientRect().left}px`;
+        });
+        return list;
+      };
       return div(
         { class: "app-indices-scope" },
         div(
@@ -8244,8 +8258,7 @@
         () => {
           const open = picker.val;
           if (open === null) return span();
-          if (open === "cr") return CrOptions();
-          return div({ class: "app-indices-chips app-indices-options" }, indicesChoices(open, shown()).map(Option));
+          return hang(open === "cr" ? CrOptions() : div({ class: "app-indices-chips app-indices-options" }, indicesChoices(open, shown()).map(Option)), open);
         },
       );
     };
@@ -9422,7 +9435,10 @@
           ),
           spend.unpriced > 0
             ? div({ "data-testid": "timeline-cr-work-unpriced", "data-count": spend.unpriced, class: "app-tl-cr-work-unpriced" }, "cost unknown")
-            : "",
+            : // A shape of runs alone, no session of it kept: its cost unknown too.
+              g.sessions.length === 0
+              ? div({ "data-testid": "timeline-cr-work-cost-unknown", class: "app-tl-cr-work-unpriced" }, "cost unknown")
+              : "",
           div({ "data-testid": "timeline-cr-work-runs", "data-count": g.runs }, `${g.runs} ${g.runs === 1 ? "run" : "runs"}`),
           g.failed > 0 ? div({ "data-testid": "timeline-cr-work-failed", "data-count": g.failed, class: "app-tl-failed" }, `${g.failed} failed`) : "",
         ),
