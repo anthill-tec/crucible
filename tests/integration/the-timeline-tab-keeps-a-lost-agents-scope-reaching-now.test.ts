@@ -168,6 +168,36 @@ describe("on a tab that follows now with nobody else reporting, a scope with a s
   });
 });
 
+describe("on a tab that follows now with nobody else reporting, a scope with a session at work and nothing lost", () => {
+  test("runs on to now with no read of its own: the summary's length and minutes, and the fit, are a fresh tab's", async () => {
+    const s = await scene("timeline-at-work-runs-on", "CR-B", false, "CR-A");
+    await open(s, m(20));
+    // Heard at m21, the reviewer is at work until m31.
+    await reportAndFrame(s, s.verify, m(21), 0.25);
+    const before = readsNow();
+    await tickAt(m(24));
+    await tickAt(m(28));
+    expect(readsSince(before), "the ticks read nothing of the timeline: the page already holds what the scope's end needs").toEqual({
+      stretches: 0,
+      extents: 0,
+    });
+
+    const openTab = await readTab(s);
+    await reopen(s, m(28));
+    const fresh = await readTab(s);
+    expect(fresh.fitted.says.mark, "the fresh tab: at work, with no end").toEqual({ state: "running", end: null });
+    const pad = Math.round((m(28) - m(0)) / 10);
+    expect(fresh.fitted.fit.view, "the fresh tab's fit: CR-A from m0 to now, a tenth either side").toEqual({ since: m(0) - pad, until: m(28) + pad });
+    expect(fresh.closeIn.length, "close in, the fresh tab: five minutes of CR-A's 28").toBe("5 minutes of 28");
+
+    expect(openTab.following.mark, "the open tab: at work, with no end").toEqual({ state: "running", end: null });
+    expect(openTab.fitted.summary, "the open tab, fitted: the summary, its length included").toEqual(fresh.fitted.summary);
+    expect(openTab.fitted.fit, "the open tab's fit: the same view, and lit").toEqual(fresh.fitted.fit);
+    expect(openTab.closeIn.length, "the open tab close in: the same minutes of the scope's").toBe(fresh.closeIn.length);
+    expect(openTab.closeIn.summary, "the open tab close in: the same summary").toEqual(fresh.closeIn.summary);
+  });
+});
+
 describe("on a tab that follows now, a scope with nothing of it still open once its agent is lost", () => {
   test("ends at the lost agent's last report, with no abandoned after it, as a tab opened fresh then ends it", async () => {
     // The orchestrator works on no CR: CR-A's records are the reviewer's alone.
