@@ -113,7 +113,8 @@ MAX_REPAIRS = 3
 
 #: What a placeholder that names its value's kind is filled with, as a
 #: caller reading the verb's `--help` would fill it.
-PLACEHOLDER_VALUES = {"<outcome>": "passed", "<usd>": "0.25"}
+PLACEHOLDER_VALUES = {"<outcome>": "passed", "<usd>": "0.25", "<percent>": "37.5",
+                      "<ms>": "1798761600000"}
 
 #: The verb whose answer the home view is, for `repeats_the_call`.
 HOME_VERB = "status"
@@ -815,6 +816,10 @@ class ClientWalk:
             # An orchestrator's command offered to another caller: the
             # orchestrator of the state is the walk's.
             return ORCHESTRATOR
+        if word == "<role>" and action is not None and not action.choices:
+            # The caller's own role, which it knows when the board did not say
+            # and the verb names no choice of one.
+            return "ORCHESTRATOR" if identity == ORCHESTRATOR else "RED"
         if action is not None and action.dest == "project_dir":
             return ctx["dir"]
         if action is not None and action.dest == "reports":
