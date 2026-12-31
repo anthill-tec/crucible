@@ -605,7 +605,7 @@ def http_request(base_url, method, path, payload=None, timeout=None):
             seen[2] = SENT_LOST
             return {"ok": False, "error": f"HTTP {e.code}: <body unreadable: "
                                           f"{type(unreadable).__name__}>"}
-        failure = {"ok": False, "error": _NEXT.plain_error(f"HTTP {e.code}: {detail}")}
+        failure = {"ok": False, "error": f"HTTP {e.code}: {detail}"}
         # A client-class status can carry a STRUCTURED answer, not merely a
         # sentence: the release route refuses a repair that matches no release
         # with the commits it holds (`heldCommits`), and a caller that
@@ -1544,6 +1544,7 @@ def truncate_field(value, full=False):
     ever made could reach it."""
     if full or not isinstance(value, str):
         return value
+    value = _NEXT.plain_error(value)  # the board's words, before any cut
     limit = resolve_limit("truncate_field_chars")
     if len(value) <= limit:
         return value
