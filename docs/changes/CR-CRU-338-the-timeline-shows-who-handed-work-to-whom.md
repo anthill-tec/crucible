@@ -47,8 +47,8 @@ the messages with other projects to be what is most worth looking at.
 - **A card under the cursor,** and under the keyboard's focus, on a message (its subject, who it went to, when, when it was answered), a run, an event, a
   session and a link (what it was, whose, when, how it ended). It never claims a message's text, which the board isn't given. Under the pointer the card shows and the line's label gives way.
   The timeline's read gives with each message the one it answers and when it was first answered, whether or not that lies in the stretch.
-- **Events are icons on one line** (the user, 2027-01-01, from the live page, where the rulings' words stood some 40 lines high). Above an orchestrator's lane its rulings, gates and other events stand on a single line, each as its flag alone, in its colour, with no words beside it. Those too close to tell apart are one
-  flag with their number, red when a gate among them failed, else orange when a ruling is among them, else green. A click on a flag, or Enter, opens its card with the words whole, and it stays until Escape, a click elsewhere or another flag; the pointer and the focus show the same card for as long as they are there. This replaces the words beside the
+- **Events are icons on one line** (the user, 2027-01-01, from the live page, where the rulings' words stood some 40 lines high). Above an orchestrator's lane its rulings, gates and other events stand on a single line, each as an icon alone, with no words beside it. **Each kind has its own icon** (the user, 2027-01-01, storyboard F45 *links as built*): gate failed, question asked, ruling, decision, gate passed, note, and one for any other word, since a type is the reporter's own; its shape tells it
+  without its colour, and the key names those on show. Those too close to tell apart are one icon with their number, the first among them in that order. A click on an icon, or Enter, opens its card with the words whole, and it stays until Escape, a click elsewhere or another icon; the pointer and the focus show the same card for as long as they are there. This replaces the words beside the
   flags in F45's picture.
 - **Every card looks as the orange line's label does** (the user, 2027-01-01): dark ground, a thin orange border, the first line orange, the rest dim.
 - **A click on a run** opens it in Runs with its cycle, and one on a cycle's name opens it in Workflow. *← timeline*, and the browser's Back, return to
@@ -72,7 +72,7 @@ the messages with other projects to be what is most worth looking at.
 - **AC8:** on a tab left open with nothing else reported, a lost agent's lane reads *abandoned* from its last report to now, as wide as on a tab opened fresh at that moment, and the summary says the same length;
 - **AC9:** with the mouse or the keyboard's focus on a message, its card gives the subject as Sandesh delivered it and as the board stored it, whole, however odd or long. The board asks Sandesh for nothing. No read and no page holds a message's text;
 - **AC10:** far out, a CR without sessions is drawn by its extent like its neighbours, no lane stands for nothing, the open release list leaves the summary as it was, and no state's mark covers a word at any zoom;
-- **AC11:** with events on, at every zoom and however many there are, each orchestrator's lane is one line of flags higher than with them off and no more; no event is lost from the count; and a click or Enter on a flag gives each event's words whole.
+- **AC11:** with events on, at every zoom and however many there are, each orchestrator's lane is one line of icons higher than with them off and no more; no event is lost from the count; and a click or Enter on an icon gives each event's kind and words whole.
 
 ## Non-goals
 
