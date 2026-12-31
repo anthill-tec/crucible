@@ -853,7 +853,10 @@ class ClientWalk:
             return CR
         if action is not None and action.dest == "token":
             # One project per scratch folder: a token of its own.
-            return f"walk-token-{self.stack}-{Path(ctx['dir']).name}"
+            # The walk's scratch folder in it too: two walks of one client
+            # run at once on one board, and a token names one project.
+            folder = re.sub(r"[^a-z0-9-]", "-", Path(ctx["dir"]).parent.name.lower())
+            return f"walk-token-{folder}-{Path(ctx['dir']).name}"
         return "walk"
 
     def as_printed(self, command, ctx, identity):
