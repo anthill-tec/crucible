@@ -464,7 +464,7 @@ axi:
     pending: 1
     total: 3
     files: 1
-  help[4]: cycle-done 1,status,run <run-id-1> — the run as the board filed it,runs --cycle <cycle-id> — the runs filed
+  help[4]: cycle-done 1 --agent <orchestrator> — the orchestrator's,status,run <run-id-1> — the run as the board filed it,runs --cycle <cycle-id> — the runs filed
   context:
     projectKey: <project-key>
     agentId: red-1
@@ -492,7 +492,7 @@ axi:
     pending: 1
     total: 3
     files: 1
-  help[4]: cycle-done 1,status,run <run-id-2> — the run as the board filed it,runs --cycle <cycle-id> — the runs filed
+  help[4]: cycle-done 1 --agent <orchestrator> — the orchestrator's,status,run <run-id-2> — the run as the board filed it,runs --cycle <cycle-id> — the runs filed
   context:
     projectKey: <project-key>
     agentId: red-1
@@ -633,7 +633,7 @@ axi:
   events: []
   changed: true
   id: <event-id>
-  help[1]: "quota — a provider plan's windows, as reported"
+  help[1]: "quota --provider <provider> --plan <plan> --window <window> --used-percent <percent> --resets-at <ms> --agent mainline — a provider plan's window, as read"
   context:
     projectKey: <project-key>
   warnings: []
