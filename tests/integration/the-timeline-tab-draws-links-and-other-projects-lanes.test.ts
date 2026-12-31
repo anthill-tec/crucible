@@ -31,6 +31,19 @@
 //                            A click or Enter on a joined one fits the view to
 //                            its span, room at both sides, never under five
 //                            minutes; one of the same second changes nothing.
+//                            Arrows of the same kind between the same two
+//                            lanes join WHICHEVER WAY THEY POINT: `data-from`,
+//                            `data-to` and `data-at` are the group's first's,
+//                            `data-count` all it stands for.
+//     timeline-link-head     each head, `data-lane` the lane it points at:
+//                            one at `data-to`'s for an arrow all one way; one
+//                            at each end for one both ways.
+//     timeline-link-foot     the foot at the sender's end: one for an arrow
+//                            all one way, none for one both ways.
+//     timeline-link-count    beside a head, `data-lane` that head's lane,
+//                            saying how many arrive there: one, at `data-to`,
+//                            for a joined arrow all one way (none alone); one
+//                            beside each head, 1 included, for one both ways.
 //   lanes of other projects  `timeline-lane` / `timeline-lane-label` with
 //                            `data-lane` "project:<address>", named by the
 //                            address, "another project" beneath; folded, one
@@ -563,6 +576,196 @@ describe("arrows too close to tell apart are one arrow with their number on it",
 });
 
 // ── text from outside, and the keyboard ────────────────────────────────────
+
+// ── arrows both ways ────────────────────────────────────────────────────────
+
+const WAYS_ASK_A = "genesis asks alpha";
+const WAYS_ANSWER_B = "we answer bravo";
+const WAYS_ASK_C = "genesis asks charlie";
+const chat = (i: number): string => `chat item ${String(i).padStart(2, "0")}`;
+
+/**
+ * Two other projects, so a lane each and no fold. CR-C fitted, 14 px stand
+ * for about two and a half minutes.
+ *   20m         ModelB → us, alone: one way, one head, a foot, no number
+ *   40m         Genesis → us, us → Genesis at +20 s, Genesis → us at +40 s:
+ *               one arrow both ways, 2 arriving at ours, 1 at Genesis's
+ *   100m        us → ModelB, ModelB → us at +30 s: one each way
+ *   120m        us → ModelB, alone, the next mark on ModelB's lane
+ *   130m        twelve with Genesis, 5 s apart, Genesis's first, then ours,
+ *               turn about: 6 arriving at each end
+ *   150m        ModelB → us three times within 40 s: joined, all one way
+ */
+function bothWaysScene(): LinkMessageRec[] {
+  const at = (m: number, s = 0) => m * MINUTE + s * SECOND;
+  const chatting = Array.from({ length: 12 }, (_, i) =>
+    i % 2 === 0
+      ? linkMessage(430 + i, at(130, 5 * i), p.genesis(), [p.us("to")], chat(i + 1))
+      : linkMessage(430 + i, at(130, 5 * i), p.us(), [p.genesis("to")], chat(i + 1)),
+  );
+  return [
+    linkMessage(401, at(20), p.modelB(), [p.us("to")], "ModelB writes alone"),
+    linkMessage(410, at(40), p.genesis(), [p.us("to")], WAYS_ASK_A),
+    linkMessage(411, at(40, 20), p.us(), [p.genesis("to")], WAYS_ANSWER_B),
+    linkMessage(412, at(40, 40), p.genesis(), [p.us("to")], WAYS_ASK_C),
+    linkMessage(420, at(100), p.us(), [p.modelB("to")], "we ask ModelB"),
+    linkMessage(421, at(100, 30), p.modelB(), [p.us("to")], "ModelB answers"),
+    linkMessage(425, at(120), p.us(), [p.modelB("to")], "we write ModelB again"),
+    ...chatting,
+    ...[0, 20, 40].map((s, i) => linkMessage(460 + i, at(150, s), p.modelB(), [p.us("to")], `ModelB thrice ${i + 1}`)),
+  ];
+}
+
+const between = (a: string, b: string) => (d: Drawn) => [d.from, d.to].sort().join("|") === [a, b].sort().join("|");
+const byLane = (a: string[], b: string[]): number => a[0]!.localeCompare(b[0]!);
+
+/** The heads' lanes, sorted; the feet; and beside which lane each number stands and what it says, by lane. */
+function endsOf(link: HTMLElement): { heads: string[]; feet: number; counts: string[][] } {
+  return {
+    heads: all("timeline-link-head", link)
+      .map((h) => h.getAttribute("data-lane") ?? "none")
+      .sort(),
+    feet: all("timeline-link-foot", link).length,
+    counts: all("timeline-link-count", link)
+      .map((c) => [c.getAttribute("data-lane") ?? "none", squash(c)])
+      .sort(byLane),
+  };
+}
+
+/**
+ * Whether the title says each subject with its own direction, in whatever
+ * words: the words that stand between one subject and the next go with one
+ * of the two, so those words are the same for two subjects exactly when they
+ * went the same way, read either before each subject or after it.
+ */
+function saysEachDirection(title: string, subjects: readonly string[], ways: readonly string[]): boolean {
+  const starts = subjects.map((s) => title.indexOf(s));
+  if (starts.some((s) => s < 0)) return false;
+  const ends = starts.map((s, i) => s + subjects[i]!.length);
+  const before = starts.map((s, i) => (i === 0 ? null : title.slice(ends[i - 1], s)));
+  const after = ends.map((e, i) => (i === subjects.length - 1 ? null : title.slice(e, starts[i + 1])));
+  const agree = (words: Array<string | null>): boolean => {
+    const at = words.flatMap((w, i) => (w === null ? [] : [i]));
+    return at.every((i) => at.every((j) => (ways[i] === ways[j]) === (words[i] === words[j])));
+  };
+  return agree(before) || agree(after);
+}
+
+describe("arrows both ways between the same two lanes are one arrow with a head at each end and a number beside each", () => {
+  test("an exchange with Genesis within 14 px is one arrow at the first's place: a head at each lane, no foot, beside each head the number that arrive there", async () => {
+    await openCrC(board(bothWaysScene()));
+    expect(drawn((d) => between(lane(GENESIS.address), ORCH_LANE)(d) && d.at < 60 * MINUTE)).toEqual([
+      arrow("message", "projects", lane(GENESIS.address), ORCH_LANE, 40 * MINUTE, 3),
+    ]);
+    expect(endsOf(linkAt(lane(GENESIS.address), 40 * MINUTE))).toEqual({
+      heads: [lane(GENESIS.address), ORCH_LANE].sort(),
+      feet: 0,
+      counts: [
+        [lane(GENESIS.address), "1"],
+        [ORCH_LANE, "2"],
+      ].sort(byLane),
+    });
+  });
+
+  test("one each way is one arrow of two, keyed by its first, with 1 beside each head", async () => {
+    await openCrC(board(bothWaysScene()));
+    expect(drawn((d) => between(lane(MODELB.address), ORCH_LANE)(d) && d.at >= 90 * MINUTE && d.at < 110 * MINUTE)).toEqual([
+      arrow("message", "projects", ORCH_LANE, lane(MODELB.address), 100 * MINUTE, 2),
+    ]);
+    expect(endsOf(linkAt(ORCH_LANE, 100 * MINUTE))).toEqual({
+      heads: [lane(MODELB.address), ORCH_LANE].sort(),
+      feet: 0,
+      counts: [
+        [lane(MODELB.address), "1"],
+        [ORCH_LANE, "1"],
+      ].sort(byLane),
+    });
+  });
+
+  test("all one way, as built: one head at its receiver and a foot, a number of 3 beside the head when joined, none alone", async () => {
+    await openCrC(board(bothWaysScene()));
+    expect(endsOf(linkAt(lane(MODELB.address), 150 * MINUTE))).toEqual({ heads: [ORCH_LANE], feet: 1, counts: [[ORCH_LANE, "3"]] });
+    expect(endsOf(linkAt(lane(MODELB.address), 20 * MINUTE))).toEqual({ heads: [ORCH_LANE], feet: 1, counts: [] });
+  });
+
+  test("its title says both numbers and names the lanes, then the first's time to the last's, then the subjects in time order, each with its direction", async () => {
+    await openCrC(board(bothWaysScene()));
+    const title = linkAt(lane(GENESIS.address), 40 * MINUTE).getAttribute("title") ?? "";
+    const first = title.indexOf(WAYS_ASK_A);
+    expect(first, `the first subject is said: "${title}"`).toBeGreaterThan(0);
+    const head = title.slice(0, first);
+    expect(head, "2 arrive at our orchestrator's lane").toContain("2 to orch-1");
+    expect(head, "1 at Genesis's").toContain(`1 to ${GENESIS.address}`);
+    const from = head.indexOf(clockIn(T + 40 * MINUTE));
+    expect(from, "the first's time").toBeGreaterThanOrEqual(0);
+    expect(head.lastIndexOf(clockIn(T + 40 * MINUTE + 40 * SECOND)), "to the last's").toBeGreaterThan(head.indexOf(" to ", from));
+    const subjects = [WAYS_ASK_A, WAYS_ANSWER_B, WAYS_ASK_C];
+    const at = subjects.map((s) => title.indexOf(s));
+    expect(at, "the subjects in time order").toEqual([...at].sort((a, b) => a - b));
+    expect(saysEachDirection(title, subjects, ["in", "out", "in"]), `each subject says its own direction: "${title}"`).toBe(true);
+  });
+
+  test("a long exchange of twelve both ways says 6 and 6, then names ten subjects in time order, each with its direction, then how many more", async () => {
+    await openCrC(board(bothWaysScene()));
+    const group = linkAt(lane(GENESIS.address), 130 * MINUTE);
+    expect(group.getAttribute("data-count")).toBe("12");
+    expect(endsOf(group).counts).toEqual(
+      [
+        [lane(GENESIS.address), "6"],
+        [ORCH_LANE, "6"],
+      ].sort(byLane),
+    );
+    const title = group.getAttribute("title") ?? "";
+    expect(title).toContain("6 to orch-1");
+    expect(title).toContain(`6 to ${GENESIS.address}`);
+    const named = Array.from({ length: 10 }, (_, i) => chat(i + 1));
+    const at = named.map((s) => title.indexOf(s));
+    expect(at.every((x, i) => x >= 0 && (i === 0 || x > at[i - 1]!)), `ten subjects, in time order: "${title}"`).toBe(true);
+    expect(title).not.toContain(chat(11));
+    expect(title).not.toContain(chat(12));
+    expect(title).toContain("and 2 more");
+    const ways = named.map((_, i) => (i % 2 === 0 ? "in" : "out"));
+    expect(saysEachDirection(title, named, ways), `each subject says its own direction: "${title}"`).toBe(true);
+  });
+
+  test("a click on it zooms until its arrows part, each one way with its own single head", async () => {
+    await openCrC(board(bothWaysScene()));
+    await actThenSettle(() => linkAt(lane(GENESIS.address), 40 * MINUTE).click());
+    const v = view();
+    expect(v.since).toBeLessThan(T + 40 * MINUTE);
+    expect(v.until).toBeGreaterThan(T + 40 * MINUTE + 40 * SECOND);
+    expect(drawn(between(lane(GENESIS.address), ORCH_LANE))).toEqual([
+      arrow("message", "projects", lane(GENESIS.address), ORCH_LANE, 40 * MINUTE),
+      arrow("message", "projects", ORCH_LANE, lane(GENESIS.address), 40 * MINUTE + 20 * SECOND),
+      arrow("message", "projects", lane(GENESIS.address), ORCH_LANE, 40 * MINUTE + 40 * SECOND),
+    ]);
+    expect(endsOf(linkAt(ORCH_LANE, 40 * MINUTE + 20 * SECOND))).toEqual({ heads: [lane(GENESIS.address)], feet: 1, counts: [] });
+  });
+
+  test("it is one stop of the keyboard, on its first's receiver's lane: the walk goes on along that lane and back to it, and Enter zooms as a click does", async () => {
+    await openCrC(board(bothWaysScene()));
+    const group = linkAt(ORCH_LANE, 100 * MINUTE);
+    expect(group.getAttribute("data-count"), "one arrow for the exchange with ModelB").toBe("2");
+    group.focus();
+    await press("ArrowRight");
+    const next = document.activeElement as HTMLElement | null;
+    expect(next?.getAttribute("data-testid"), "the next mark of ModelB's lane").toBe("timeline-link");
+    expect([next?.getAttribute("data-to"), Number(next?.getAttribute("data-at")) - T]).toEqual([lane(MODELB.address), 120 * MINUTE]);
+    await press("ArrowLeft");
+    expect(Number(document.activeElement?.getAttribute("data-at")) - T, "back to the exchange, one stop").toBe(100 * MINUTE);
+    expect(document.activeElement?.getAttribute("data-count")).toBe("2");
+    await press("Enter");
+    const v = view();
+    expect(v.since).toBeLessThan(T + 100 * MINUTE);
+    expect(v.until).toBeGreaterThan(T + 100 * MINUTE + 30 * SECOND);
+    expect(drawn(between(lane(MODELB.address), ORCH_LANE)).filter((d) => d.at >= 100 * MINUTE && d.at <= 100 * MINUTE + 30 * SECOND)).toEqual([
+      arrow("message", "projects", ORCH_LANE, lane(MODELB.address), 100 * MINUTE),
+      arrow("message", "projects", lane(MODELB.address), ORCH_LANE, 100 * MINUTE + 30 * SECOND),
+    ]);
+  });
+});
+
+// ── text from outside ───────────────────────────────────────────────────────
 
 const ODD = `<img src=x onerror="globalThis.__timelinePwned=1"> & "quoted" <b>bold</b>`;
 const RTL = "\u202Egnp.exe\u202C the right-to-left mark";
