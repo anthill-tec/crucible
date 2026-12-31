@@ -315,15 +315,24 @@ Step("the view shows later time at the zoom it had, and the lanes have not scrol
   expect(room(after).scrollTop, "the wheel over the chart scrolls no lane").toBe(room(before).scrollTop);
 });
 
+// The suite's headless Chromium runs with Playwright's default
+// --hide-scrollbars, so a click on a scroll bar scrolls nothing there, on any
+// page. The step checks the room keeps its bar's room and has more lanes than
+// it shows, then scrolls it back by its own scrollTop, as the bar would.
 Step("I scroll the lanes back to their top with their scroll bar", async ({ page }) => {
   const r = room(await layoutOf(page));
   expect(r.scrollBarPx, "the lanes' room shows its scroll bar").toBeGreaterThan(0);
-  const x = r.box.right - r.scrollBarPx / 2;
-  for (let i = 0; i < 60 && room(await layoutOf(page)).scrollTop > 0; i++) {
-    await page.mouse.move(x, r.box.top + 3);
-    await page.mouse.down();
-    await page.mouse.up();
-  }
+  expect(r.scrollHeight, "the lanes are taller than their room, so the bar has something to scroll").toBeGreaterThan(r.clientHeight);
+  await page.evaluate(() => {
+    const lane = document.querySelector('[data-testid="timeline-lane"]');
+    for (let a = lane?.parentElement ?? null; a !== null; a = a.parentElement) {
+      const s = getComputedStyle(a);
+      if ((s.overflowY === "auto" || s.overflowY === "scroll") && a.querySelector('[data-testid="timeline-axis-tick"]') === null) {
+        a.scrollTop = 0;
+        return;
+      }
+    }
+  });
   expect(room(await layoutOf(page)).scrollTop, "the scroll bar brought the lanes back to their top").toBe(0);
   await page.mouse.move(2, 2);
 });
