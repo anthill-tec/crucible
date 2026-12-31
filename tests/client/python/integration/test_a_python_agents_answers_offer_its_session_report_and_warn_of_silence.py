@@ -306,6 +306,31 @@ class APythonAgentsAnswersOfferItsSessionReportAndWarnOfSilenceTest(unittest.Tes
         # The run was a sign of life: the board reads the session live again.
         self.assertEqual(self.session_status(key, session), "open")
 
+    def test_a_gate_over_several_suites_warns_of_the_silence_before_it_once(self):
+        # The gate runs each declared suite and takes in each one's warnings;
+        # its answer still warns of the silence once, whatever seconds each
+        # suite's own answer counted (the first suite takes over a second).
+        key, root = self.new_project()
+        for tier, body in (("unit", "import time\n        time.sleep(1.5)\n"), ("integration", "")):
+            folder = root / "tests" / tier
+            folder.mkdir()
+            (folder / "__init__.py").write_text("", encoding="utf-8")
+            (folder / f"test_{tier}.py").write_text(
+                "import unittest\n\n\nclass SuiteTest(unittest.TestCase):\n"
+                f"    def test_passes(self):\n        {body}        self.assertTrue(True)\n",
+                encoding="utf-8")
+        with (root / "crucible.toml").open("a", encoding="utf-8") as toml:
+            for tier in ("unit", "integration"):
+                toml.write(f'\n[targets."{tier}"]\nframework = "unittest"\n'
+                           f'start_dir = "tests/{tier}"\n')
+        agent = "silent-gate"
+        session = self.start_session(key, agent, silent_s=HALF_S + 30)
+        result, axi = self.call(root, "pre-merge-gate", "--agent", agent)
+        self.assertEqual(result.returncode, 0, why(result, axi))
+        silent = [w for w in axi.get("warnings") or []
+                  if isinstance(w, dict) and w.get("code") == "session-silent"]
+        self.assertEqual(len(silent), 1, why(result, axi))
+        self.assertEqual(len(silence_warnings(axi, session)), 1, why(result, axi))
 
     # -- the board's clock, never the client's ------------------------------
 
