@@ -8995,6 +8995,9 @@
     const TL_PROJECT_LANE_PX = 46;
     const TL_PROJECT_LINE_PX = 30;
     const TL_FOLD_PX = 20;
+    // The folded lane stands lower, at least 90 px from the line above it to
+    // its own, so the numbers at both ends of its arrows have air.
+    const TL_FOLDED_ROOM_PX = 34;
     const TimelineProjectName = (p) => {
       if (p.projectKey !== undefined) {
         const said = `${p.address}: open ${p.project}'s Timeline`;
@@ -9050,7 +9053,7 @@
           "data-testid": "timeline-lane-label",
           "data-lane": lane.id,
           class: `app-tl-label app-tl-label-project${lane.head > 0 ? " app-tl-label-project-head" : ""}`,
-          style: `height:${height}px`,
+          style: `height:${height}px${lane.kind === "projects" ? `;padding-top:${11 + lane.head}px` : ""}`,
         },
         lane.kind === "projects"
           ? [
@@ -9493,30 +9496,50 @@
     // sender's moment to the receiver's; a message purple and dotted,
     // straight. Arrows too close to tell apart are one, at the first's place,
     // their number beside its head; a click or Enter fits the view to them.
-    // Only the line and the head take the pointer.
+    // Joined both ways, it has a head at each end and no foot, beside each
+    // head the number that arrive there. Only the line and the heads take
+    // the pointer.
     const TL_LINK_BEND_PX = 10;
     const TL_LINK_PAD_PX = 8;
     const TL_LINK_HEAD_PX = 7;
     const TL_LINK_KINDS_WORDS = { start: "starts", report: "reports back", message: "messages" };
     const TL_LINK_SUBJECTS = 10;
     const tlLinkKey = (kind, from, to, at) => `timeline-link|${kind}|${from}|${to}|${at}`;
-    const tlLinkLaneName = (id) => (id === "projects" ? "other projects" : tlLaneName(tlLaneOf(id)));
-    const tlLinkWords = (g, now) => {
+    // A lane as the page names it: the folded lane of other projects by its
+    // number, as its fold says.
+    const tlLinkLaneName = (id, folded) => (id === "projects" ? `${folded} other projects` : tlLaneName(tlLaneOf(id)));
+    // How many of a group arrive at its first's receiver, and how many at
+    // its sender: a group both ways has some at each.
+    const tlLinkArrivals = (g) => {
+      const atTo = g.links.filter((l) => l.to === g.to).length;
+      return { atTo, atFrom: g.links.length - atTo };
+    };
+    const tlLinkWords = (g, now, folded) => {
       const first = g.links[0].link;
       const n = g.links.length;
+      const name = (id) => tlLinkLaneName(id, folded);
       if (n === 1) {
-        const from = tlLinkLaneName(first.from);
-        const to = tlLinkLaneName(first.to);
+        const from = name(first.from);
+        const to = name(first.to);
         const at = tlAt(first.at, now);
         if (first.kind === "start") return `start: ${from} starts an agent on ${to} at ${at}`;
         if (first.kind === "report") return `report back from ${from} to ${to} at ${at}`;
         return `message from ${from} to ${to}${first.cc === true ? ", in copy," : ""} at ${at}: ${first.subject ?? ""}`;
       }
+      const { atTo, atFrom } = tlLinkArrivals(g);
+      const more = (count) => (count > TL_LINK_SUBJECTS ? `; and ${count - TL_LINK_SUBJECTS} more` : "");
+      if (atFrom > 0) {
+        // Both ways: how many arrive at each end, then each subject with the
+        // lane it went to.
+        const subjects = g.kind === "message" ? g.links.map((l) => `→ ${name(l.to)}: ${l.link.subject ?? ""}`) : [];
+        return `${atTo} to ${name(g.to)}, ${atFrom} to ${name(g.from)}, ${TL_LINK_KINDS_WORDS[g.kind]} both ways, ${tlAt(g.at, now)} to ${tlAt(g.last, now)}${
+          subjects.length > 0 ? `: ${subjects.slice(0, TL_LINK_SUBJECTS).join("; ")}${more(subjects.length)}` : ""
+        }; open to part them`;
+      }
       const subjects = g.kind === "message" ? g.links.map((l) => l.link.subject ?? "") : [];
       const named = subjects.slice(0, TL_LINK_SUBJECTS).join("; ");
-      const more = subjects.length > TL_LINK_SUBJECTS ? `; and ${subjects.length - TL_LINK_SUBJECTS} more` : "";
-      return `${n} ${TL_LINK_KINDS_WORDS[g.kind]} from ${tlLinkLaneName(g.from)} to ${tlLinkLaneName(g.to)}, ${tlAt(g.at, now)} – ${tlAt(g.last, now)}${
-        subjects.length > 0 ? `: ${named}${more}` : ""
+      return `${n} ${TL_LINK_KINDS_WORDS[g.kind]} from ${name(g.from)} to ${name(g.to)}, ${tlAt(g.at, now)} – ${tlAt(g.last, now)}${
+        subjects.length > 0 ? `: ${named}${more(subjects.length)}` : ""
       }; open to part them`;
     };
     // The view fitted to a joined arrow's own span, with room at both sides,
@@ -9528,9 +9551,11 @@
       tlView.val = { since, until: since + width };
       timelineReadView();
     };
-    const TimelineLink = (g, fromGeom, toGeom, now, pxOf) => {
+    const TimelineLink = (g, fromGeom, toGeom, now, pxOf, folded) => {
       const first = g.links[0].link;
       const count = g.links.length;
+      const { atTo, atFrom } = tlLinkArrivals(g);
+      const both = atFrom > 0;
       const session = first.kind === "message" ? undefined : first.session;
       const fromLine = fromGeom.top + fromGeom.lineOf(first.kind === "report" ? session : undefined, g.at);
       const toLine = toGeom.top + toGeom.lineOf(first.kind === "start" ? session : undefined, g.at);
@@ -9550,10 +9575,26 @@
       const dir = down ? 1 : -1;
       const tip = by;
       const neck = tip - dir * TL_LINK_HEAD_PX;
-      const midY = (ay + neck) / 2;
-      const d = first.kind === "message" ? `M${ax} ${ay} L${bx} ${neck}` : `M${ax} ${ay} C${ax} ${midY} ${bx} ${midY} ${bx} ${neck}`;
-      const words = tlLinkWords(g, now);
+      // Both ways, the sender's end is a head too, pointing back at it.
+      const tail = both ? ay + dir * TL_LINK_HEAD_PX : ay;
+      const midY = (tail + neck) / 2;
+      const d = first.kind === "message" ? `M${ax} ${tail} L${bx} ${neck}` : `M${ax} ${tail} C${ax} ${midY} ${bx} ${midY} ${bx} ${neck}`;
+      const words = tlLinkWords(g, now, folded);
       const joined = count > 1;
+      const reach = Math.abs(by - ay);
+      // A number beside a head, saying how many arrive there.
+      const countAt = (lane, x, y, towards, n) =>
+        span(
+          {
+            "data-testid": "timeline-link-count",
+            "data-lane": lane,
+            class: "app-tl-link-count",
+            "data-dir": towards,
+            "data-reach": reach,
+            style: `left:${x + 6}px;top:${y - towards * 4 - 8}px`,
+          },
+          String(n),
+        );
       return div(
         {
           "data-testid": "timeline-link",
@@ -9582,27 +9623,23 @@
           { class: "app-tl-link-svg", width, height, viewBox: `0 0 ${width} ${height}`, "aria-hidden": "true" },
           svg.path({ class: "app-tl-link-hit", d }),
           svg.path({ class: "app-tl-link-line", d }),
-          svg.circle({ class: "app-tl-link-foot", cx: ax, cy: ay, r: 2 }),
+          both
+            ? svg.polygon({
+                "data-testid": "timeline-link-head",
+                "data-lane": g.from,
+                class: "app-tl-link-head",
+                points: `${ax},${ay} ${ax - 4.5},${tail} ${ax + 4.5},${tail}`,
+              })
+            : svg.circle({ "data-testid": "timeline-link-foot", class: "app-tl-link-foot", cx: ax, cy: ay, r: 2 }),
           svg.polygon({
             "data-testid": "timeline-link-head",
+            "data-lane": g.to,
             class: "app-tl-link-head",
             points: `${bx},${tip} ${bx - 4.5},${neck} ${bx + 4.5},${neck}`,
           }),
         ),
-        joined
-          ? span(
-              {
-                "data-testid": "timeline-link-count",
-                class: "app-tl-link-count",
-                "data-x": bx + 6,
-                "data-y": neck - dir * 4,
-                "data-dir": dir,
-                "data-reach": Math.abs(by - ay),
-                style: `left:${bx + 6}px;top:${neck - dir * 4 - 8}px`,
-              },
-              String(count),
-            )
-          : "",
+        joined ? countAt(g.to, bx, neck, dir, atTo) : "",
+        both ? countAt(g.from, ax, tail, -dir, atFrom) : "",
       );
     };
 
@@ -9741,7 +9778,11 @@
       const counts = Array.from(viewEl.querySelectorAll('[data-testid="timeline-link-count"]'));
       if (counts.length === 0) return;
       const words = Array.from(viewEl.querySelectorAll(TL_WORDS), (w) => w.getBoundingClientRect()).filter((b) => b.width > 0 && b.height > 0);
-      const heads = Array.from(viewEl.querySelectorAll('[data-testid="timeline-link-head"]'), (h) => ({ link: h.closest('[data-testid="timeline-link"]'), box: h.getBoundingClientRect() }));
+      const heads = Array.from(viewEl.querySelectorAll('[data-testid="timeline-link-head"]'), (h) => ({
+        link: h.closest('[data-testid="timeline-link"]'),
+        lane: h.getAttribute("data-lane"),
+        box: h.getBoundingClientRect(),
+      }));
       const read = counts.map((c) => {
         c.style.translate = "";
         return { c, link: c.closest('[data-testid="timeline-link"]'), box: c.getBoundingClientRect() };
@@ -9752,7 +9793,9 @@
         const dir = Number(c.dataset.dir) || 1;
         const reach = Math.max(0, Number(c.dataset.reach) - box.height);
         const free = (b) =>
-          !words.some((w) => tlTouches(b, w)) && !placed.some((p) => tlTouches(b, p)) && !heads.some((h) => h.link !== link && tlTouches(b, h.box));
+          !words.some((w) => tlTouches(b, w)) &&
+          !placed.some((p) => tlTouches(b, p)) &&
+          !heads.some((h) => (h.link !== link || h.lane !== c.dataset.lane) && tlTouches(b, h.box));
         let by = 0;
         for (let step = 0; step <= reach; step += TL_COUNT_STEP_PX) {
           const at = { left: box.left, right: box.right, top: box.top - dir * step, bottom: box.bottom - dir * step };
@@ -9963,7 +10006,7 @@
         }
       }
       const projectLanes = linkState.folded
-        ? [{ id: "projects", kind: "projects", parties: linkState.parties, head: 0 }]
+        ? [{ id: "projects", kind: "projects", parties: linkState.parties, head: TL_FOLDED_ROOM_PX }]
         : linkState.parties.map((p, i) => ({
             id: p.lane,
             kind: "project",
@@ -10176,7 +10219,7 @@
           const to = laneGeom.get(g.to);
           if (from === undefined || to === undefined || g.from === g.to) continue;
           tl.linkMarks.push({ key: tlLinkKey(g.kind, g.from, g.to, g.at), lane: g.to, at: g.at, end: g.at });
-          draws.push({ laneEl: linksEl, make: () => TimelineLink(g, from, to, now, pxOf), weight: 3 });
+          draws.push({ laneEl: linksEl, make: () => TimelineLink(g, from, to, now, pxOf, linkState.parties.length), weight: 3 });
         }
       }
 
