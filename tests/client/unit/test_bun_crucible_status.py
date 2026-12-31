@@ -125,7 +125,7 @@ def _plans_response(plans, *, last_closed_cr=None, filed=0):
 #: What the home view adds on a board with nothing open: the queue, then a
 #: release to plan.
 EMPTY_BOARD_STEPS = ["queue — the CRs filed and their order",
-                     "release-propose --label <label> --target <date> — a release to plan"]
+                     "release-propose --label <label> --target <date> --agent <agentId> — a release to plan"]
 
 
 class _BaseStatusTest(unittest.TestCase):
@@ -333,7 +333,7 @@ class StatusQueueTableTest(_BaseStatusTest):
             "filed:0 is what makes this the 'never filed' state, distinct "
             "from a board with closed/aborted history and zero open plans")
         self.assertEqual(
-            axi.get("help"), ["plan-file --cr <cr> --cycle <label>", *EMPTY_BOARD_STEPS],
+            axi.get("help"), ["plan-file --cr <cr> --cycle <label> --cycle-kind red-green --agent <agentId>", *EMPTY_BOARD_STEPS],
             f"the 'never filed' help is plan-file ONLY; got {axi!r}")
         self.assertNotIn(
             "lastRunCr", axi,
@@ -370,7 +370,7 @@ class StatusQueueTableTest(_BaseStatusTest):
             "both report an empty plans[]")
         self.assertEqual(axi.get("lastClosedCr"), "CR-DONE")
         self.assertEqual(
-            axi.get("help"), ["next", "plan-file --cr <cr> --cycle <label>",
+            axi.get("help"), ["next", "plan-file --cr <cr> --cycle <label> --cycle-kind red-green --agent <agentId>",
              *EMPTY_BOARD_STEPS],
             f"'none open' help names next then plan-file, NOT "
             f"cycle-activate; got {axi!r}")
@@ -396,7 +396,7 @@ class StatusQueueTableTest(_BaseStatusTest):
             "an aborted-only board must still report lastClosedCr null even "
             "though filed>0 -- filed alone tells it apart from never-filed")
         self.assertEqual(
-            axi.get("help"), ["next", "plan-file --cr <cr> --cycle <label>",
+            axi.get("help"), ["next", "plan-file --cr <cr> --cycle <label> --cycle-kind red-green --agent <agentId>",
              *EMPTY_BOARD_STEPS])
         self.assertEqual(axi.get("warnings"), [])
 

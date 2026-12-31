@@ -420,11 +420,11 @@ class HelpNextStepTemplatesTest(_BaseAxiConventionsTest):
         axi = self._decode_axi(out)
         help_list = axi.get("help") or []
         self.assertIn(
-            "cycle-activate 101", help_list,
+            "cycle-activate 101 --agent test-agent", help_list,
             f"plan-file's help[] names `cycle-activate` with its first cycle's "
             f"id; got help={help_list!r}"
         )
-        self.assertNotIn("cycle-activate <id>", help_list,
+        self.assertNotIn("cycle-activate <id> --agent test-agent", help_list,
                          f"the id it holds is filled in; got help={help_list!r}")
 
     def test_cycle_done_help_suggests_the_cr_close_commit_placeholder_template(self):
@@ -443,7 +443,7 @@ class HelpNextStepTemplatesTest(_BaseAxiConventionsTest):
         axi = self._decode_axi(out)
         help_list = axi.get("help") or []
         self.assertIn(
-            "cr-close --commit <sha>", help_list,
+            "cr-close --commit <sha> --agent test-agent", help_list,
             f"§S15: cycle-done's help[] must suggest the literal "
             f"`cr-close --commit <sha>` template (the CR's own verbatim example); "
             f"got help={help_list!r}"
@@ -780,11 +780,11 @@ class HelpArrayCoverageTest(_BaseAxiConventionsTest):
         self.assertEqual(code, 0, f"stdout={out!r} stderr={err!r}")
         _axi, help_list = self._help_list(out)
         self.assertIn(
-            "cycle-activate 42", help_list,
+            "cycle-activate 42 --agent test-agent", help_list,
             f"cycle-add's help[] names `cycle-activate` with the id of the cycle "
             f"it added; got help={help_list!r}"
         )
-        self.assertNotIn("cycle-activate <id>", help_list,
+        self.assertNotIn("cycle-activate <id> --agent test-agent", help_list,
                          f"the id it holds is filled in; got help={help_list!r}")
 
     def test_checkpoint_help_is_present_and_nonempty(self):
