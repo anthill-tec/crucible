@@ -976,3 +976,56 @@ export declare function timelineSpendRise(
   now: number,
   telemetryWholeSince?: number,
 ): { rise: "reported" | "straight"; points: Array<{ at: number; usd: number }>; capUsd?: number; over: boolean };
+export declare const TIMELINE_JOIN_PX: number;
+export interface TimelinePartyLike {
+  address: string;
+  project: string;
+  role?: string;
+  external?: boolean;
+  projectKey?: string;
+  orchestrator?: string;
+}
+export interface TimelineMessageLike {
+  store: string;
+  id: number;
+  at: number;
+  subject: string;
+  from: TimelinePartyLike;
+  recipients: readonly TimelinePartyLike[];
+}
+export interface TimelineLink {
+  kind: "start" | "report" | "message";
+  among: "agents" | "projects";
+  from: string;
+  to: string;
+  at: number;
+  session?: string;
+  message?: { store: string; id: number };
+  subject?: string;
+  cc?: boolean;
+}
+export interface TimelineLinkGroup<L extends { kind: string; among: string; from: string; to: string; at: number }> {
+  kind: L["kind"];
+  among: L["among"];
+  from: string;
+  to: string;
+  at: number;
+  last: number;
+  links: L[];
+}
+export declare function timelineLinks(
+  records: {
+    sessions?: ReadonlyArray<{ id: string; lane: string; startedAt: number; endedAt?: number; status: string; dispatchedBy?: string }>;
+    messages?: readonly TimelineMessageLike[];
+  },
+  projectKey: string,
+): TimelineLink[];
+export declare function timelineOtherProjects(
+  messages: readonly TimelineMessageLike[],
+  projectKey: string,
+): Array<{ lane: string; address: string; project: string; projectKey?: string }>;
+export declare function timelineJoinLinks<L extends { kind: string; among: string; from: string; to: string; at: number }>(
+  links: readonly L[],
+  view: { since: number; until: number },
+  widthPx: number,
+): Array<TimelineLinkGroup<L>>;

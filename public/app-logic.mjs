@@ -2984,3 +2984,120 @@ export function timelineWorkedStretches(sessions, now) {
     share: usd > 0 ? w.usd / usd : ms > 0 ? Math.max(0, w.until - w.since) / ms : 1 / out.length,
   }));
 }
+
+/**
+ * The joining's one constant: arrows of the same two lanes, kind and
+ * direction standing less than this many pixels after their group's first are
+ * drawn as one.
+ */
+export const TIMELINE_JOIN_PX = 14;
+
+/**
+ * A party's lane, as a link reaches it: this project's registered address
+ * (whose party carries its `orchestrator`) its orchestrator's lane, another
+ * address of this project a lane of its own, any other project's party its
+ * project's lane; with whether the party is this project's.
+ */
+function timelinePartyLane(party, projectKey) {
+  const ours = party.projectKey === projectKey && party.external !== true;
+  if (!ours) return { lane: `project:${party.address}`, ours };
+  if (typeof party.orchestrator === "string" && party.orchestrator !== "") return { lane: `orchestrator:${party.orchestrator}`, ours };
+  return { lane: `address:${party.address}`, ours };
+}
+
+/**
+ * Every link of the records, in order of time (a tie in the records' order):
+ * a start from a session's dispatcher's lane to its own at its start; a
+ * report back from a session that ended by itself to its dispatcher's lane
+ * at its end; and a message, one arrow for each party at the other end from
+ * this project: sent by us, to each recipient that isn't the sender; sent to
+ * us or to us in copy, from the sender; none between two other projects.
+ * Between this project's own addresses a link is among `agents`, with
+ * another project among `projects`.
+ */
+export function timelineLinks(records, projectKey) {
+  const links = [];
+  for (const s of records.sessions ?? []) {
+    if (typeof s.dispatchedBy !== "string" || s.dispatchedBy === "") continue;
+    const dispatcher = `orchestrator:${s.dispatchedBy}`;
+    links.push({ kind: "start", among: "agents", from: dispatcher, to: s.lane, at: s.startedAt, session: s.id });
+    if (s.status === "done" && Number.isFinite(s.endedAt)) {
+      links.push({ kind: "report", among: "agents", from: s.lane, to: dispatcher, at: s.endedAt, session: s.id });
+    }
+  }
+  for (const m of records.messages ?? []) {
+    const from = timelinePartyLane(m.from, projectKey);
+    const seen = new Set();
+    for (const r of m.recipients ?? []) {
+      if (r.address === m.from.address) continue;
+      const to = timelinePartyLane(r, projectKey);
+      if (!from.ours && !to.ours) continue;
+      if (seen.has(to.lane)) continue;
+      seen.add(to.lane);
+      links.push({
+        kind: "message",
+        among: from.ours && to.ours ? "agents" : "projects",
+        from: from.lane,
+        to: to.lane,
+        at: m.at,
+        message: { store: m.store, id: m.id },
+        subject: m.subject,
+        cc: r.role === "cc",
+      });
+    }
+  }
+  // A stable sort keeps a tie in the records' order.
+  return links.sort((a, b) => a.at - b.at);
+}
+
+/**
+ * The other projects' parties a link reaches, once each by address, in order
+ * of their first message: `projectKey` only for a project of this board.
+ */
+export function timelineOtherProjects(messages, projectKey) {
+  const found = new Map();
+  for (const m of [...messages].sort((a, b) => a.at - b.at)) {
+    const parties = [m.from, ...(m.recipients ?? [])];
+    for (const link of timelineLinks({ messages: [m] }, projectKey)) {
+      for (const lane of [link.from, link.to]) {
+        if (!lane.startsWith("project:") || found.has(lane)) continue;
+        const party = parties.find((p) => `project:${p.address}` === lane);
+        found.set(lane, {
+          lane,
+          address: party.address,
+          project: party.project,
+          ...(party.external !== true && typeof party.projectKey === "string" ? { projectKey: party.projectKey } : {}),
+        });
+      }
+    }
+  }
+  return [...found.values()];
+}
+
+/**
+ * The arrows as drawn over `view` `widthPx` wide, in order of time: links of
+ * the same two lanes, kind and direction, taken in order of time, join from
+ * a group's first while they stand less than `TIMELINE_JOIN_PX` after it.
+ * One walk over the links; each group `{ kind, among, from, to, at, last,
+ * links }`, `at` its first's time and `last` its last's.
+ */
+export function timelineJoinLinks(links, view, widthPx) {
+  const msPerPx = (view.until - view.since) / Math.max(1, widthPx);
+  const reach = TIMELINE_JOIN_PX * msPerPx;
+  const sorted = [...links].sort((a, b) => a.at - b.at);
+  const open = new Map();
+  const groups = [];
+  for (const link of sorted) {
+    const key = `${link.kind}\u0000${link.from}\u0000${link.to}`;
+    const held = open.get(key);
+    if (held !== undefined && link.at - held.at < reach) {
+      held.links.push(link);
+      held.last = link.at;
+      continue;
+    }
+    const group = { kind: link.kind, among: link.among, from: link.from, to: link.to, at: link.at, last: link.at, links: [link] };
+    open.set(key, group);
+    groups.push(group);
+  }
+  return groups;
+}
