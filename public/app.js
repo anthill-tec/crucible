@@ -8324,6 +8324,8 @@
       ahead: null,
       // The mark the keyboard is on, by its key.
       focusKey: null,
+      // The links drawn, as marks of the keyboard's walk on their receivers' lanes.
+      linkMarks: [],
     });
     let tl = freshTimeline(null);
     const tlView = van.state(null);
@@ -8333,10 +8335,14 @@
     const tlRev = van.state(0);
 
     // The layers, each on its own switch: spend, runs and cycles on at first,
-    // events off. The choice is kept on this browser, for every project; a
-    // storage that can't be read or holds no choice gives the first one.
-    const TL_LAYERS = ["spend", "runs", "cycles", "events"];
-    const TL_LAYERS_FIRST = { spend: true, runs: true, cycles: true, events: false };
+    // events off; then the links, agent links off and other projects on. The
+    // choice is kept on this browser, for every project; a storage that can't
+    // be read or holds no choice gives the first one, and a kept choice that
+    // names a layer not reads it as at first.
+    const TL_LAYERS = ["spend", "runs", "cycles", "events", "agent links", "other projects"];
+    const TL_LAYERS_FIRST = { spend: true, runs: true, cycles: true, events: false, "agent links": false, "other projects": true };
+    // The two switches of the links, offered only while no CR on show is one shape.
+    const TL_LINK_LAYERS = new Set(["agent links", "other projects"]);
     const TL_LAYERS_KEY = "crucible.timeline.layers";
     const tlLayersKept = () => {
       let kept = null;
@@ -8354,6 +8360,25 @@
       return layers;
     };
     const tlLayers = van.state(tlLayersKept());
+    // The lanes of more than two other projects: folded into one at first;
+    // opened or folded again, this browser remembers it.
+    const TL_PROJECTS_KEY = "crucible.timeline.projects";
+    const tlProjectsKept = () => {
+      try {
+        return window.localStorage.getItem(TL_PROJECTS_KEY) === "open";
+      } catch {
+        return false;
+      }
+    };
+    const tlProjectsOpen = van.state(tlProjectsKept());
+    const tlProjectsToggle = () => {
+      tlProjectsOpen.val = !tlProjectsOpen.val;
+      try {
+        window.localStorage.setItem(TL_PROJECTS_KEY, tlProjectsOpen.val ? "open" : "folded");
+      } catch {
+        // A storage that can't be written costs the choice on the next load, never this one.
+      }
+    };
     const tlLayerToggle = (name) => {
       const next = { ...tlLayers.val, [name]: !tlLayers.val[name] };
       tlLayers.val = next;
@@ -8731,7 +8756,11 @@
         ? { id, kind: "unknown" }
         : id.startsWith("orchestrator:")
           ? { id, kind: "orchestrator", orchestrator: id.slice("orchestrator:".length) }
-          : { id, kind: "role", role: id.replace(/^role:/, "") };
+          : id.startsWith("address:")
+            ? { id, kind: "address", address: id.slice("address:".length) }
+            : id.startsWith("project:")
+              ? { id, kind: "project", address: id.slice("project:".length) }
+              : { id, kind: "role", role: id.replace(/^role:/, "") };
 
     // An orchestrator's place: the address the project's metadata gives the
     // orchestrator it names, less its " - <project>"; null for any other.
@@ -8746,6 +8775,8 @@
     const tlLaneName = (lane) => {
       if (lane.kind === "unknown") return "unknown agent";
       if (lane.kind === "role") return lane.role;
+      if (lane.kind === "address" || lane.kind === "project") return lane.address;
+      if (lane.kind === "projects") return "other projects";
       const place = tlPlaceOf(lane.orchestrator);
       return place === null ? lane.orchestrator : `${lane.orchestrator} · ${place}`;
     };
@@ -8796,6 +8827,50 @@
         cycles: [...tl.cycles.values()].filter((c) => spanIn(c.startedAt, c.endedAt)),
         merges: [...tl.merges.values()].filter((m) => pointIn(m.at)),
       };
+    };
+
+    // Far out, the CRs whose work is short beside the view, each drawn one
+    // shape per role, and those shapes in view; the same for the chart, the
+    // switches and the key while the records and the view stay as they are.
+    let tlFarMemo = null;
+    const tlFarOf = (view, now) => {
+      const key = `${Math.floor(now / 60_000)}|${view.since}|${view.until}|${tl.sessions.size}|${tl.runs.size}|${tl.cycles.size}|${tl.states.size}`;
+      if (tlFarMemo !== null && tlFarMemo.store === tl && tlFarMemo.rev === tlRev.rawVal && tlFarMemo.key === key) return tlFarMemo.value;
+      const stretchMs = view.until - view.since;
+      const spanIn = (start, end) => start < view.until && (end ?? now) > view.since;
+      const heldSessions = [...tl.sessions.values()];
+      const heldRuns = [...tl.runs.values()];
+      const heldStates = [...tl.states.values()];
+      const onShow = heldSessions.filter((s) => spanIn(s.startedAt, s.endedAt)).length;
+      const far = L.timelineFarCrs({ sessions: heldSessions, runs: heldRuns, cycles: [...tl.cycles.values()], states: heldStates }, stretchMs, now, onShow);
+      const works = L.timelineCrWork(heldSessions, heldRuns, far, now, heldStates).filter((g) => spanIn(g.startedAt, g.endedAt));
+      const value = { far, works };
+      tlFarMemo = { store: tl, rev: tlRev.rawVal, key, value };
+      return value;
+    };
+
+    // The links the switches let on show, and what stands for them: every
+    // start, report back and message of the records held, in time order;
+    // those of the scope picked (of the view while none is read), which say
+    // which lanes stand for them so none comes and goes as the reader
+    // scrolls; the other projects a message of the scope reaches, in order
+    // of their first; and whether more than two are folded into one lane.
+    // Far out, while any CR on show is one shape, none.
+    const tlLinksOf = (view, now) => {
+      const layers = tlLayers.val;
+      const folded = tlProjectsOpen.val === false;
+      if (tlFarOf(view, now).works.length > 0 || (!layers["agent links"] && !layers["other projects"])) {
+        return { far: true, all: [], scopeLinks: [], parties: [], folded: false };
+      }
+      const messages = [...tl.messages.values()];
+      const all = L.timelineLinks({ sessions: [...tl.sessions.values()], messages }, tl.projectKey).filter((l) =>
+        l.among === "agents" ? layers["agent links"] : layers["other projects"],
+      );
+      const extent = tlScopeExtent();
+      const within = extent === null ? (at) => at >= view.since && at < view.until : (at) => at >= extent.first && at <= extent.last;
+      const scopeLinks = all.filter((l) => within(l.at));
+      const parties = layers["other projects"] ? L.timelineOtherProjects(messages.filter((m) => within(m.at)), tl.projectKey) : [];
+      return { far: false, all, scopeLinks, parties, folded: folded && parties.length > 2 };
     };
 
     // When each lane began work: its first session within the scope picked,
@@ -8855,6 +8930,8 @@
       const spend = L.timelineLaneSpend(sessions);
       const parts = [];
       if (lane.kind === "unknown") parts.push("runs only");
+      // An address of this project that isn't its registered one: its links alone.
+      else if (lane.kind === "address") parts.push(span({ class: "app-session-faint" }, "an address of this project"));
       // A lane standing for records without a session: their cost unknown.
       else if (sessions.length === 0) parts.push(span({ class: "app-session-faint" }, "cost unknown"));
       else {
@@ -8891,11 +8968,88 @@
           class: `app-tl-label${spend.over ? " app-tl-label-over" : ""}`,
           style: `height:${height}px`,
         },
-        div({ class: "app-tl-label-name" }, tlLaneName(lane)),
+        div({ class: "app-tl-label-name", title: tlLaneName(lane) }, tlLaneName(lane)),
         " ",
         div({ class: "app-tl-label-spend" }, parts),
       );
     };
+
+    // The lanes of other projects: one each, named by the address, its
+    // project of this board a link to that project's Timeline (↗), one known
+    // only through Sandesh no link (⊘) whose title says why; more than two
+    // fold into one lane, whose name, or the first lane's while they are
+    // open, folds and opens them.
+    const TL_PROJECT_LANE_PX = 46;
+    const TL_PROJECT_LINE_PX = 30;
+    const TL_FOLD_PX = 20;
+    const TimelineProjectName = (p) => {
+      if (p.projectKey !== undefined) {
+        const said = `${p.address}: open ${p.project}'s Timeline`;
+        const href = `/p/${encodeURIComponent(p.projectKey)}/timeline`;
+        return a(
+          {
+            "data-testid": "timeline-project-name",
+            class: "app-tl-project-name app-tl-project-link",
+            href,
+            title: said,
+            "aria-label": said,
+            onclick: (e) => {
+              if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+              e.preventDefault();
+              navigate(href);
+            },
+          },
+          span({ class: "app-tl-project-mark", "aria-hidden": "true" }, "↗"),
+          span({ class: "app-tl-project-address" }, p.address),
+        );
+      }
+      const said = `${p.address} (${p.project}): known only through Sandesh: no project on this board has this address`;
+      return span(
+        { "data-testid": "timeline-project-name", class: "app-tl-project-name app-tl-project-far", tabindex: "0", title: said, "aria-label": said },
+        span({ class: "app-tl-project-mark", "aria-hidden": "true" }, "⊘"),
+        span({ class: "app-tl-project-address" }, p.address),
+      );
+    };
+    const TimelineProjectsFold = (count) => {
+      const open = tlProjectsOpen.val;
+      const said = `${count} other projects: ${open ? "fold their lanes into one" : "open a lane for each"}`;
+      return button(
+        {
+          "data-testid": "timeline-projects-fold",
+          class: "app-tl-fold",
+          "aria-expanded": String(open),
+          title: said,
+          "aria-label": said,
+          onclick: tlProjectsToggle,
+          onkeydown: (e) => {
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            tlProjectsToggle();
+          },
+        },
+        span({ class: "app-tl-fold-mark", "aria-hidden": "true" }, open ? "▾" : "▸"),
+        `${count} other projects`,
+      );
+    };
+    const TimelineProjectLabel = (lane, height) =>
+      div(
+        {
+          "data-testid": "timeline-lane-label",
+          "data-lane": lane.id,
+          class: `app-tl-label app-tl-label-project${lane.head > 0 ? " app-tl-label-project-head" : ""}`,
+          style: `height:${height}px`,
+        },
+        lane.kind === "projects"
+          ? [
+              div({ class: "app-tl-label-name" }, TimelineProjectsFold(lane.parties.length)),
+              div({ class: "app-tl-label-spend app-tl-project-names", title: lane.parties.map((p) => p.address).join(", ") }, lane.parties.map((p) => p.address).join(", ")),
+            ]
+          : [
+              lane.head > 0 ? div({ class: "app-tl-project-head" }, TimelineProjectsFold(lane.of)) : "",
+              div({ class: "app-tl-label-name" }, TimelineProjectName(lane.party)),
+              div({ class: "app-tl-label-spend" }, "another project"),
+            ],
+      );
 
     // A priced session's spend as a rising area over its span: green up to
     // its cap and red above it, its cap a dashed line once passed.
@@ -9042,12 +9196,15 @@
     // lane holds, in time order, and from lane to lane; a mark reached off
     // the view brings the view to it. A mark is known by its key, which
     // survives a redraw.
-    const TL_MARK_SELECTOR = ["timeline-session", "timeline-run", "timeline-state", "timeline-event"]
+    const TL_MARK_SELECTOR = ["timeline-session", "timeline-run", "timeline-state", "timeline-event", "timeline-link"]
       .map((t) => `[data-testid="${t}"]`)
       .join(",");
     const tlStateKey = (session, at, st) => `${session}@${at}@${st}`;
     const tlMarkKeyOf = (el) => {
       const testid = el.getAttribute("data-testid");
+      if (testid === "timeline-link") {
+        return tlLinkKey(el.getAttribute("data-kind"), el.getAttribute("data-from"), el.getAttribute("data-to"), el.getAttribute("data-at"));
+      }
       if (testid === "timeline-state") {
         return `${testid}|${tlStateKey(el.getAttribute("data-session-id"), el.getAttribute("data-at"), el.getAttribute("data-state"))}`;
       }
@@ -9065,6 +9222,7 @@
         if (x.lane === laneId) out.push({ key: `timeline-state|${tlStateKey(x.session, x.at, x.state)}`, at: x.at, end: x.at });
       }
       for (const e of tl.events.values()) if (e.lane === laneId) out.push({ key: `timeline-event|${e.id}`, at: e.at, end: e.at });
+      for (const l of tl.linkMarks) if (l.lane === laneId) out.push({ key: l.key, at: l.at, end: l.end });
       return out.sort((a, b) => a.at - b.at || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     };
     // The mark with `key` takes the focus: in place when the view shows it,
@@ -9105,10 +9263,11 @@
       else if (e.key === "-" || e.key === "_" || e.key === "−") void timelineZoom("out");
       else if (target !== null && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
         const now = Date.now();
+        // A link is walked on its receiver's lane.
         const laneEl = target.closest('[data-testid="timeline-lane"]');
-        if (laneEl === null) return;
+        const lane = laneEl !== null ? laneEl.getAttribute("data-lane") : target.getAttribute("data-testid") === "timeline-link" ? target.getAttribute("data-to") : null;
+        if (lane === null) return;
         const key = tlMarkKeyOf(target);
-        const lane = laneEl.getAttribute("data-lane");
         const marks = tlLaneMarks(lane, now);
         const here = marks.findIndex((m) => m.key === key);
         const at = here >= 0 ? marks[here].at : Number(target.getAttribute("data-at") ?? target.getAttribute("data-start"));
@@ -9311,6 +9470,125 @@
         span({ class: "app-tl-flag-glyph", "aria-hidden": "true" }),
         said === "" ? "" : span({ class: "app-tl-flag-words" }, said),
       );
+
+    // A link: an arrow from its sender's row to its receiver's, its head at
+    // who received it and its foot at who sent it. A start is orange and
+    // solid, a report back blue and dashed, both bending gently from the
+    // sender's moment to the receiver's; a message purple and dotted,
+    // straight. Arrows too close to tell apart are one, at the first's place,
+    // their number beside its head; a click or Enter fits the view to them.
+    // Only the line and the head take the pointer.
+    const TL_LINK_BEND_PX = 10;
+    const TL_LINK_PAD_PX = 8;
+    const TL_LINK_HEAD_PX = 7;
+    const TL_LINK_KINDS_WORDS = { start: "starts", report: "reports back", message: "messages" };
+    const TL_LINK_SUBJECTS = 10;
+    const tlLinkKey = (kind, from, to, at) => `timeline-link|${kind}|${from}|${to}|${at}`;
+    const tlLinkLaneName = (id) => (id === "projects" ? "other projects" : tlLaneName(tlLaneOf(id)));
+    const tlLinkWords = (g, now) => {
+      const first = g.links[0].link;
+      const n = g.links.length;
+      if (n === 1) {
+        const from = tlLinkLaneName(first.from);
+        const to = tlLinkLaneName(first.to);
+        const at = tlAt(first.at, now);
+        if (first.kind === "start") return `start: ${from} starts an agent on ${to} at ${at}`;
+        if (first.kind === "report") return `report back from ${from} to ${to} at ${at}`;
+        return `message from ${from} to ${to}${first.cc === true ? ", in copy," : ""} at ${at}: ${first.subject ?? ""}`;
+      }
+      const subjects = g.kind === "message" ? g.links.map((l) => l.link.subject ?? "") : [];
+      const named = subjects.slice(0, TL_LINK_SUBJECTS).join("; ");
+      const more = subjects.length > TL_LINK_SUBJECTS ? `; and ${subjects.length - TL_LINK_SUBJECTS} more` : "";
+      return `${n} ${TL_LINK_KINDS_WORDS[g.kind]} from ${tlLinkLaneName(g.from)} to ${tlLinkLaneName(g.to)}, ${tlAt(g.at, now)} – ${tlAt(g.last, now)}${
+        subjects.length > 0 ? `: ${named}${more}` : ""
+      }; open to part them`;
+    };
+    // The view fitted to a joined arrow's own span, with room at both sides,
+    // never under the closest zoom; one no zoom parts stays as it is.
+    const tlFitLinks = (g) => {
+      if (g.links.length < 2 || g.last <= g.at) return;
+      const width = Math.max(L.TIMELINE_LEAST_MS, Math.round((g.last - g.at) * 2));
+      const since = Math.round((g.at + g.last) / 2 - width / 2);
+      tlView.val = { since, until: since + width };
+      timelineReadView();
+    };
+    const TimelineLink = (g, fromGeom, toGeom, now, pxOf) => {
+      const first = g.links[0].link;
+      const count = g.links.length;
+      const session = first.kind === "message" ? undefined : first.session;
+      const fromLine = fromGeom.top + fromGeom.lineOf(first.kind === "report" ? session : undefined, g.at);
+      const toLine = toGeom.top + toGeom.lineOf(first.kind === "start" ? session : undefined, g.at);
+      const down = toLine > fromLine;
+      // A session's box stands from 24 px above its line to 6 px below it:
+      // the foot leaves its edge, the head reaches the other's.
+      const edge = (geom, line, leaving) => (!geom.boxed ? line : leaving === down ? line + 6 : line - 24);
+      const y0 = edge(fromGeom, fromLine, true);
+      const y1 = edge(toGeom, toLine, false);
+      const headX = pxOf(g.at) + (first.kind === "report" ? TL_LINK_BEND_PX : 0);
+      const tailX = first.kind === "message" ? headX : headX - TL_LINK_BEND_PX;
+      const left = Math.min(headX, tailX) - TL_LINK_PAD_PX;
+      const top = Math.min(y0, y1) - TL_LINK_PAD_PX;
+      const width = Math.abs(headX - tailX) + 2 * TL_LINK_PAD_PX;
+      const height = Math.abs(y1 - y0) + 2 * TL_LINK_PAD_PX;
+      const [ax, ay, bx, by] = [tailX - left, y0 - top, headX - left, y1 - top];
+      const dir = down ? 1 : -1;
+      const tip = by;
+      const neck = tip - dir * TL_LINK_HEAD_PX;
+      const midY = (ay + neck) / 2;
+      const d = first.kind === "message" ? `M${ax} ${ay} L${bx} ${neck}` : `M${ax} ${ay} C${ax} ${midY} ${bx} ${midY} ${bx} ${neck}`;
+      const words = tlLinkWords(g, now);
+      const joined = count > 1;
+      return div(
+        {
+          "data-testid": "timeline-link",
+          "data-kind": g.kind,
+          "data-among": g.among,
+          "data-from": g.from,
+          "data-to": g.to,
+          "data-at": g.at,
+          "data-count": count,
+          ...(session !== undefined ? { "data-link-session": session } : {}),
+          ...(first.message !== undefined ? { "data-message": `${first.message.store}:${first.message.id}`, "data-cc": String(first.cc === true) } : {}),
+          class: `app-tl-link app-tl-link-${g.kind}${joined ? " app-tl-link-joined" : ""}`,
+          style: `left:${left}px;top:${top}px;width:${width}px;height:${height}px`,
+          title: words,
+          "aria-label": words,
+          role: joined ? "button" : "img",
+          tabindex: "-1",
+          onclick: () => tlFitLinks(g),
+          onkeydown: (e) => {
+            if (e.key !== "Enter" || !joined) return;
+            e.preventDefault();
+            tlFitLinks(g);
+          },
+        },
+        svg.svg(
+          { class: "app-tl-link-svg", width, height, viewBox: `0 0 ${width} ${height}`, "aria-hidden": "true" },
+          svg.path({ class: "app-tl-link-hit", d }),
+          svg.path({ class: "app-tl-link-line", d }),
+          svg.circle({ class: "app-tl-link-foot", cx: ax, cy: ay, r: 2 }),
+          svg.polygon({
+            "data-testid": "timeline-link-head",
+            class: "app-tl-link-head",
+            points: `${bx},${tip} ${bx - 4.5},${neck} ${bx + 4.5},${neck}`,
+          }),
+        ),
+        joined
+          ? span(
+              {
+                "data-testid": "timeline-link-count",
+                class: "app-tl-link-count",
+                "data-x": bx + 6,
+                "data-y": neck - dir * 4,
+                "data-dir": dir,
+                "data-reach": Math.abs(by - ay),
+                style: `left:${bx + 6}px;top:${neck - dir * 4 - 8}px`,
+              },
+              String(count),
+            )
+          : "",
+      );
+    };
 
     // The width the view was last drawn at, so the names above the lanes can
     // be set on lines before they are drawn; and a word that doesn't fit its
@@ -9566,9 +9844,7 @@
       // shape per role, in place of their sessions and runs.
       const heldSessions = [...tl.sessions.values()];
       const heldRuns = [...tl.runs.values()];
-      const heldStates = [...tl.states.values()];
-      const far = L.timelineFarCrs({ sessions: heldSessions, runs: heldRuns, cycles: [...tl.cycles.values()], states: heldStates }, stretchMs, now, sessions.length);
-      const works = L.timelineCrWork(heldSessions, heldRuns, far, now, heldStates).filter((g) => spanIn(g.startedAt, g.endedAt));
+      const { far, works } = tlFarOf(view, now);
       // A far CR's states are summed in its shapes' cards, never marked.
       const crOfSession = new Map(heldSessions.map((s) => [s.id, s.cr]));
       const nearStates = states.filter((st) => !far.has(crOfSession.get(st.session)));
@@ -9622,10 +9898,49 @@
       // say, or while it has a session in the scope picked; its words alone
       // keep it up never. The unknown agent's keeps its own rule above.
       const shownLanes = new Set([...sessions, ...runs, ...nearStates, ...events, ...gates, ...works].map((r) => r.lane));
+      // The links' lanes stand by the links of the scope picked: a
+      // dispatcher's own, an address of this project's, and under the
+      // orchestrators the other projects', one each or, more than two
+      // folded, one for them all.
+      const linkState = tlLinksOf(view, now);
+      const linkLanes = new Set();
+      for (const l of linkState.scopeLinks) {
+        for (const id of [l.from, l.to]) {
+          if (id.startsWith("project:")) continue;
+          linkLanes.add(id);
+          if (!lanes.has(id)) lanes.set(id, tlLaneOf(id));
+        }
+      }
+      const projectLanes = linkState.folded
+        ? [{ id: "projects", kind: "projects", parties: linkState.parties, head: 0 }]
+        : linkState.parties.map((p, i) => ({
+            id: p.lane,
+            kind: "project",
+            party: p,
+            of: linkState.parties.length,
+            head: i === 0 && linkState.parties.length > 2 ? TL_FOLD_PX : 0,
+          }));
       const standing = [...lanes.values()].filter(
-        (lane) => lane.id === "unknown" || shownLanes.has(lane.id) || tlOfScope(heldOnLane(lane.id), scope, extent).length > 0,
+        (lane) => lane.id === "unknown" || shownLanes.has(lane.id) || linkLanes.has(lane.id) || tlOfScope(heldOnLane(lane.id), scope, extent).length > 0,
       );
-      for (const lane of L.timelineLaneOrder(standing, tlLaneBegan(extent, now))) {
+      const ordered = L.timelineLaneOrder(standing, tlLaneBegan(extent, now));
+      const atTop = (lane) => lane.kind === "orchestrator" || lane.kind === "address";
+      // Where each lane stands, for the links drawn between them: its top in
+      // the lanes, and the line of a row, by the session on it.
+      const laneGeom = new Map();
+      let laneTop = 0;
+      for (const lane of [...ordered.filter(atTop), ...projectLanes, ...ordered.filter((l) => !atTop(l))]) {
+        if (lane.kind === "project" || lane.kind === "projects") {
+          const height = lane.head + TL_PROJECT_LANE_PX;
+          const line = lane.head + TL_PROJECT_LINE_PX;
+          labels.push(TimelineProjectLabel(lane, height));
+          rows.push(
+            div({ "data-testid": "timeline-lane", "data-lane": lane.id, class: "app-tl-lane app-tl-lane-project", style: `height:${height}px` }, div({ class: "app-tl-line", style: `top:${line}px` })),
+          );
+          laneGeom.set(lane.id, { top: laneTop, lineOf: () => line, boxed: false });
+          laneTop += height;
+          continue;
+        }
         const laneSessions = onLane(sessions, lane.id);
         const nearSessions = laneSessions.filter((s) => !far.has(s.cr));
         const laneWorks = onLane(works, lane.id);
@@ -9661,6 +9976,15 @@
         const flagTop = (f) => baseOf(0) - spendAbove - 2 - ((flagLines.get(f)?.line ?? 0) + 1) * TL_FLAG_LINE_PX;
         const flagClass = (f) => (flagLines.get(f)?.flip ? " app-tl-flag-flip" : "");
         const rowOf = (sessionId) => (sessionId === undefined ? 0 : (laid.rows.get(sessionId) ?? 0));
+        // A link reaches its session's row; with none named, the row of the
+        // lane's session at its time, else the first.
+        const linkRowOf = (sessionId, at) => {
+          if (sessionId !== undefined) return rowOf(sessionId);
+          const at_ = laneSessions.find((s) => s.startedAt <= at && at <= (s.endedAt ?? now));
+          return rowOf(at_?.id);
+        };
+        laneGeom.set(lane.id, { top: laneTop, lineOf: (sessionId, at) => baseOf(linkRowOf(sessionId, at)), boxed: true });
+        laneTop += height;
         labels.push(TimelineLaneLabel(lane, tlScopeSessions(heldOnLane(lane.id), scope, extent, laneSessions), height));
         const words = [];
         // Far out, a lane says no idle spell nor its words: its shapes say it.
@@ -9789,6 +10113,22 @@
         }
       }
 
+      // The links on show, each between its two lanes, those too close to
+      // tell apart one arrow: over the lanes' boxes, under every word.
+      const linksEl = div({ class: "app-tl-links" });
+      tl.linkMarks = [];
+      if (!linkState.far) {
+        const fold = (id) => (linkState.folded && id.startsWith("project:") ? "projects" : id);
+        const onShowLinks = linkState.all.filter((l) => pointIn(l.at)).map((l) => ({ ...l, from: fold(l.from), to: fold(l.to), link: l }));
+        for (const g of L.timelineJoinLinks(onShowLinks, view, tlViewPx)) {
+          const from = laneGeom.get(g.from);
+          const to = laneGeom.get(g.to);
+          if (from === undefined || to === undefined || g.from === g.to) continue;
+          tl.linkMarks.push({ key: tlLinkKey(g.kind, g.from, g.to, g.at), lane: g.to, at: g.at, end: g.at });
+          draws.push({ laneEl: linksEl, make: () => TimelineLink(g, from, to, now, pxOf), weight: 3 });
+        }
+      }
+
       const reach = tl.reach;
       const overlays = [];
       // The cycles', merges' and CRs' names, drawn with the marks.
@@ -9913,7 +10253,7 @@
           onkeydown: tlOnKeydown,
           "aria-label": "The timeline: the arrows walk its marks, Page Up and Page Down scroll, + and − zoom",
         },
-        div({ class: "app-tl-lanes", style: `margin-top:${topPx}px` }, rows),
+        div({ class: "app-tl-lanes", style: `margin-top:${topPx}px` }, rows, linksEl),
         div({ class: "app-tl-axis", style: `height:${TL_AXIS_PX}px` }, ticks.map(Tick)),
         overlaysEl,
       );
@@ -10056,14 +10396,20 @@
       { mark: "run-failed", words: "run failed", shows: (o) => o.runs.some((r) => r.outcome === "failed") },
       { mark: "run-cancelled", words: "run cancelled", shows: (o) => o.runs.some((r) => r.outcome === "aborted") },
       { mark: "state", words: "blocked, or working again", shows: (o) => o.states.length > 0 },
+      { mark: "link-start", words: "starts an agent", shows: (o) => o.links.some((l) => l.kind === "start") },
+      { mark: "link-report", words: "reports back", shows: (o) => o.links.some((l) => l.kind === "report") },
+      { mark: "link-message", words: "message", shows: (o) => o.links.some((l) => l.kind === "message") },
     ];
     const TimelineKey = () => {
       void tlRev.val;
       const view = tlView.val;
       const layers = tlLayers.val;
-      const held = view === null ? null : tlOnShow(view, Date.now());
-      // A mark whose layer is off is not on show, and the key names it not.
-      const onShow = held === null ? null : { ...held, runs: layers.runs ? held.runs : [] };
+      const now = Date.now();
+      const held = view === null ? null : tlOnShow(view, now);
+      // A mark whose layer is off is not on show, and the key names it not;
+      // nor a link the switches leave off, or one far out.
+      const links = view === null ? [] : tlLinksOf(view, now).all.filter((l) => l.at >= view.since && l.at < view.until);
+      const onShow = held === null ? null : { ...held, runs: layers.runs ? held.runs : [], links };
       return div(
         { "data-testid": "timeline-key", class: "app-tl-key", "aria-label": "What the marks are" },
         onShow === null
@@ -10273,18 +10619,28 @@
       div(
         { class: "app-tl-switches", role: "group", "aria-label": "What the timeline shows" },
         span({ class: "app-tl-switches-word" }, "show"),
-        TL_LAYERS.map((name) =>
-          button(
-            {
-              "data-testid": "timeline-switch",
-              "data-switch": name,
-              class: () => (tlLayers.val[name] ? "app-chip on" : "app-chip"),
-              "aria-pressed": () => String(tlLayers.val[name]),
-              onclick: () => tlLayerToggle(name),
-            },
-            name,
-          ),
-        ),
+        // Far out, while any CR on show is one shape, the links' switches are
+        // not offered; they come back as they were set.
+        () => {
+          void tlRev.val;
+          const view = tlView.val;
+          const far = view !== null && tlFarOf(view, Date.now()).works.length > 0;
+          return span(
+            { class: "app-tl-switches-set" },
+            TL_LAYERS.filter((name) => !far || !TL_LINK_LAYERS.has(name)).map((name) =>
+              button(
+                {
+                  "data-testid": "timeline-switch",
+                  "data-switch": name,
+                  class: () => (tlLayers.val[name] ? "app-chip on" : "app-chip"),
+                  "aria-pressed": () => String(tlLayers.val[name]),
+                  onclick: () => tlLayerToggle(name),
+                },
+                name,
+              ),
+            ),
+          );
+        },
       );
 
     const TimelinePanel = () =>

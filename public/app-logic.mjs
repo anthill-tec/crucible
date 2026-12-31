@@ -2814,6 +2814,9 @@ if (typeof window !== "undefined") {
     timelineCrWork,
     timelineDays,
     timelineWorkedStretches,
+    timelineLinks,
+    timelineOtherProjects,
+    timelineJoinLinks,
     // The shell's timer intervals (ms), built fresh on every evaluation so a
     // mount can replace them without touching any exported constant.
     intervals: {
