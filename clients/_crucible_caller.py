@@ -202,7 +202,9 @@ def _get(base, path, bound):
     """The board's answer to a bounded GET, or None when it gave none that
     parses."""
     try:
-        answer = _core.http_request(base, "GET", path, timeout=bound)
+        # No part of the command: its outcome never decides `resend`.
+        with _core.unrecorded_requests():
+            answer = _core.http_request(base, "GET", path, timeout=bound)
     except (OSError, ValueError):
         return None
     return answer if isinstance(answer, dict) and answer.get("ok") is True else None

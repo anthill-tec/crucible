@@ -2006,8 +2006,11 @@ def cmd_auto_ingest(args):
     dirs = su + fs
     if not dirs:
         print("[auto-ingest] no reports found", file=sys.stderr)
-        rc, _, _ = _compile_fallback(maven_dir, project_dir, args.agent,
-                                  _common_mvn_flags(args), context=ctx)
+        rc, build_output, echoed = _compile_fallback(
+            maven_dir, project_dir, args.agent, _common_mvn_flags(args), context=ctx)
+        # The verb's answer, as every other no-report exit gives one.
+        _emit_compile_fallback_axi("auto-ingest", rc, build_output, project_dir,
+                                   args.agent, preflight_warnings, cycle_id=echoed)
         return rc
     _warn_if_stale(dirs)
     # CR-CRU-111 §S2/AC3 — this verb runs NO maven: it ingests surefire/failsafe

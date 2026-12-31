@@ -150,15 +150,17 @@ NEXT_STEPS = {
                        "checkpoint --cr <cr> — a pause, the plan kept"),
     "cycle-done": ("cycle-add <label> --plan <plan> --kind fix — one more cycle, a fix",
                    "pre-merge-gate --agent <agentId> — the gate before the merge"),
-    "cycle-add": ("cycle-skip <id> --reason <reason> — when the cycle is not needed",
+    "cycle-add": ("cycle-skip <id> --reason <reason> --cause <spec-design|gap-analysis> "
+                  "--spec-ref <ref> — when the cycle is not needed",
                   "plan-backfill --wave <n> — only for a plan filed before the board "
                   "held plans"),
     "cycle-skip": ("cycle-add <label> --plan <plan> --kind fix — one more cycle, a fix",),
     "checkpoint": ("stop --agent <agentId> — stop for now, the plan kept",
-                   "abort --user-approved --reason <reason> — only when the user "
+                   "abort --user-approved --reason <reason> --cause "
+                   "<spec-design|gap-analysis> --spec-ref <ref> — only when the user "
                    "ends the CR"),
-    "stop": ("abort --user-approved --reason <reason> — only when the user ends "
-             "the CR",),
+    "stop": ("abort --user-approved --reason <reason> --cause <spec-design|gap-analysis> "
+             "--spec-ref <ref> — only when the user ends the CR",),
     "pre-merge-gate": ("gate-report --outcome <outcome> --commit <sha> — the gate's "
                        "outcome, run elsewhere",
                        "cr-close --commit <sha> — the CR's close, once the gate passed"),
@@ -400,7 +402,7 @@ ADDRESS_COMMANDS = (
     (re.compile(r"cycles/<id>.*active|active.*cycles/<id>"),
      "cycle-activate <id> — activate the cycle first"),
     (re.compile(r"plans/<planId>/cycles\b"),
-     "cycle-add <label> --plan <plan> — one more cycle on the plan"),
+     "cycle-add <label> --plan <plan> --kind fix — one more cycle on the plan"),
     (re.compile(r"plans/<planId>\s*\{\s*status\s*:\s*\"?closed"),
      "cr-close --commit <sha> — close the open plan first"),
     (re.compile(r"POST\s+/api/v2/projects\s*\{"),

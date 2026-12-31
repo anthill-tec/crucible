@@ -1862,7 +1862,8 @@ def _file_compile(setting, run_id, result, silent=None):
     """File a run that left no result as a compile record carrying its
     captured output (pytest's error line among it), closing `run_id`;
     `silent` is what the record says when the run printed nothing (pytest's
-    no-report text when not given)."""
+    no-report text when not given). Returns the board's answer when it
+    refused the record, else None."""
     payload = {"projectKey": setting.project_key, "format": "python",
                "errors": ((result.stdout or "").strip()
                           or silent or _axi().PYTEST_NO_REPORT_TEXT),
@@ -1876,6 +1877,7 @@ def _file_compile(setting, run_id, result, silent=None):
     print(f"ingest compile ({_STACK}): ok={resp.get('ok')}"
           + (f" error={resp['error']}" if resp.get("error") else ""),
           file=sys.stderr)
+    return None if resp.get("ok") else resp
 
 
 def _run_pytest(verb, setting, key, selection, tier):
@@ -1973,8 +1975,10 @@ def _file_pytest_run(verb, setting, key, tier, run_id, result, narrator,
         return _PytestRun(key, VERDICT_FAIL, _figures(leaked), leaked,
                           warnings + _board_warnings(leaked)
                           + [_no_report_warning(verb, result)], skipped, False)
-    _file_compile(setting, run_id, result)
-    return _PytestRun(key, VERDICT_FAIL, None, None,
+    # A refused record's answer rides the run, so the envelope carries the
+    # board's words.
+    refused = _file_compile(setting, run_id, result)
+    return _PytestRun(key, VERDICT_FAIL, None, refused,
                       warnings + [_no_report_warning(verb, result)], skipped,
                       False)
 
@@ -2255,7 +2259,7 @@ def _file_gate_run(verb, setting, entry, launch, tier, run_id, result, held,
         ingest_compile=lambda ran: _file_compile(
             setting, run_id, ran,
             f"{launch.reporter} exited {ran.returncode} having written no "
-            f"event and printed nothing"),
+            f"event and printed nothing") and None,
         no_report_warning=lambda ran: _axi().no_report_warning(
             _gate_subject(verb, launch), _GATE_STREAM_FILE, ran.returncode,
             ran.stdout or ""),

@@ -732,6 +732,9 @@ def ingest_reports(post_fn, get_fn, *, stack, project_key, agent_id, codec,
             resp = {**resp, "error": (
                 f"{error} \u2014 the body was larger than the board's "
                 f"{INGEST_BODY_LIMIT_KEY} limit")}
+    if not (isinstance(resp, dict) and resp.get("ok")):
+        # The reports stay where they are, to be filed again (`resend`).
+        _core.note_unfiled_reports(agent_id, report_paths)
     _print_ingest_line(resp, codec)
     return resp
 
