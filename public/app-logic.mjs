@@ -3180,10 +3180,11 @@ export function timelineLineStep(at, unit, by, timeZone) {
 }
 
 /**
- * A session's spend by `at`, `{ usd, approx }`: nothing before or at its
- * start; its cost from its end (now while open) on; between, its last report
- * at or before `at`, or, where its reports are gone, its share of the straight
- * rise, approximate. Null once a session of unknown cost has begun.
+ * A session's spend by `at`, `{ usd, approx }`: the height of the rise the
+ * page draws there (timelineSpendRise). Nothing before or at its start; at one
+ * of the rise's points, its figure; between two points the rise's height,
+ * approximate unless the rise is flat there; its cost from its end (now while
+ * open) on. Null once a session of unknown cost has begun.
  */
 export function timelineSpendAt(session, at, now, telemetryWholeSince) {
   if (at < session.startedAt) return { usd: 0, approx: false };
@@ -3191,12 +3192,14 @@ export function timelineSpendAt(session, at, now, telemetryWholeSince) {
   if (at === session.startedAt) return { usd: 0, approx: false };
   const end = session.endedAt ?? now;
   if (at >= end) return { usd: session.cost.usd, approx: false };
-  const { rise, points } = timelineSpendRise(session, now, telemetryWholeSince);
-  if (rise === "reported") {
-    const last = points.slice(0, -1).filter((p) => p.at <= at).at(-1);
-    return { usd: last?.usd ?? 0, approx: false };
-  }
-  return { usd: (session.cost.usd * (at - session.startedAt)) / (end - session.startedAt), approx: true };
+  const { points } = timelineSpendRise(session, now, telemetryWholeSince);
+  const exact = points.filter((p) => p.at === at).at(-1);
+  if (exact !== undefined) return { usd: exact.usd, approx: false };
+  const after = points.findIndex((p) => p.at > at);
+  const from = points[after - 1];
+  const to = points[after];
+  if (from.usd === to.usd) return { usd: from.usd, approx: false };
+  return { usd: from.usd + ((to.usd - from.usd) * (at - from.at)) / (to.at - from.at), approx: true };
 }
 
 /**
