@@ -9770,8 +9770,9 @@
       for (const { el, dx, dy } of moves) el.style.translate = `${dx}px ${dy}px`;
     };
     // A joined arrow's number never covers a word, another number or another
-    // arrow's head: it moves back along its arrow, towards its foot, until it
-    // is free, and stays beside its head where nothing is free. Every box is
+    // arrow's head: it moves back along its arrow, towards its other end,
+    // until it is free, then on its arrow's left side the same way, and stays
+    // beside its head where nothing is free. Every box is
     // read before any number moves.
     const TL_COUNT_STEP_PX = 4;
     const tlPlaceCounts = (viewEl) => {
@@ -9796,16 +9797,21 @@
           !words.some((w) => tlTouches(b, w)) &&
           !placed.some((p) => tlTouches(b, p)) &&
           !heads.some((h) => (h.link !== link || h.lane !== c.dataset.lane) && tlTouches(b, h.box));
+        // Right of its arrow first; where nothing there is free, left of it.
         let by = 0;
-        for (let step = 0; step <= reach; step += TL_COUNT_STEP_PX) {
-          const at = { left: box.left, right: box.right, top: box.top - dir * step, bottom: box.bottom - dir * step };
-          if (free(at)) {
-            by = step;
-            break;
+        let side = 0;
+        search: for (const dx of [0, -(box.width + 12)]) {
+          for (let step = 0; step <= reach; step += TL_COUNT_STEP_PX) {
+            const at = { left: box.left + dx, right: box.right + dx, top: box.top - dir * step, bottom: box.bottom - dir * step };
+            if (free(at)) {
+              by = step;
+              side = dx;
+              break search;
+            }
           }
         }
-        placed.push({ left: box.left, right: box.right, top: box.top - dir * by, bottom: box.bottom - dir * by });
-        moved.push([c, by === 0 ? "" : `0 ${-dir * by}px`]);
+        placed.push({ left: box.left + side, right: box.right + side, top: box.top - dir * by, bottom: box.bottom - dir * by });
+        moved.push([c, by === 0 && side === 0 ? "" : `${side}px ${-dir * by}px`]);
       }
       for (const [c, translate] of moved) c.style.translate = translate;
     };
