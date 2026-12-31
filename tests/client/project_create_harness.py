@@ -43,6 +43,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -87,7 +88,16 @@ DRIVE_AGENT = "orch-1"
 
 #: The envelope's `help` on every outcome the spec states it for, for a drive
 #: by `DRIVE_AGENT`: the agent's id is filled in, since the answer holds it.
-ENVELOPE_HELP = [f"register --agent {DRIVE_AGENT} --role ORCHESTRATOR", "project-meta"]
+ENVELOPE_HELP = [f"register --agent {DRIVE_AGENT} --role ORCHESTRATOR",
+                 f"project-meta --agent {DRIVE_AGENT}"]
+
+
+def envelope_help_without_env(root, token, name="Widget Works"):
+    """The envelope's `help` after a drive that asked for no `.env`: the same
+    call with `--write-env` first, its values as given, then `ENVELOPE_HELP`."""
+    return [f"{VERB} --project-dir {shlex.quote(str(root))} --name {shlex.quote(name)} "
+            f"--token {shlex.quote(token)} --agent {DRIVE_AGENT} --write-env "
+            f"— the same call, its key written to .env", *ENVELOPE_HELP]
 
 #: The fields every `project-create` envelope carries beside the fleet's own.
 ENVELOPE_FIELDS = ("projectKey", "created", "source", "name", "metadata",

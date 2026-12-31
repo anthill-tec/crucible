@@ -25,13 +25,13 @@ import unittest
 from tests.client.command_walk import server_addresses
 from tests.client.project_create_harness import (
     ARCHIVED_PROJECT_HELP,
-    ENVELOPE_HELP,
     BoardDouble,
     BoardDoubleMixin,
     ScratchFleet,
     closed_port_url,
     drive,
     empty_or_malformed_keys,
+    envelope_help_without_env,
     key_for_token,
     make_project_dir,
     names_code,
@@ -67,7 +67,8 @@ class ProjectCreateCreatesTheTokensProjectTest(BoardDoubleMixin, unittest.TestCa
         self.assertIs(axi.get("created"), True)
         self.assertEqual(axi.get("source"), "token")
         self.assertEqual(axi.get("name"), "Widget Works")
-        self.assertEqual(axi.get("help"), ENVELOPE_HELP)
+        self.assertEqual(axi.get("help"),
+                         envelope_help_without_env(os.path.abspath(root), TOKEN))
 
     def test_the_requests_run_in_the_specified_order_archived_check_create_agents_register_patch(self):
         root = self.project_root()

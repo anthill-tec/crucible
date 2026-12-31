@@ -21,9 +21,9 @@ from tests.client.project_create_harness import (
     CLIENT_SCRIPTS,
     CLIENTS_DIR,
     ENVELOPE_FIELDS,
-    ENVELOPE_HELP,
     VERB,
     BoardDoubleMixin,
+    envelope_help_without_env,
     key_for_token,
 )
 from tests.client.client_fleet_envelope_census_helpers import enumerate_verbs
@@ -73,7 +73,7 @@ class ProjectCreateEnvelopeIsTheSameOnEveryClientTest(BoardDoubleMixin, unittest
                 self.assertEqual(axi.get("name"), "Widget Works")
                 self.assertEqual(axi.get("metadata"), {"PROJECT_TOKEN": token})
                 self.assertEqual(axi.get("envWritten"), "not-asked")
-                self.assertEqual(axi.get("help"), ENVELOPE_HELP)
+                self.assertEqual(axi.get("help"), envelope_help_without_env(root, token))
                 for field in ENVELOPE_FIELDS:
                     self.assertIn(field, axi, f"{client}: {field}")
             envelopes[client] = set(axi)

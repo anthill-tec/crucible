@@ -24,6 +24,7 @@ Invocation:
 
 import json
 import re
+import shlex
 import shutil
 import unittest
 
@@ -364,8 +365,9 @@ class TheBoardsRefusalReachesTheEnvelopeTest(_QuotaCase):
                 # The board's address said as the command that does it, and
                 # nothing more: a refusal gains no next step.
                 self.assertEqual(axi.get("help"),
-                                 ["project-create --project-dir <dir> — the project on "
-                                  "the board, by its token"], context)
+                                 [f"project-create --project-dir <dir> --name <name> "
+                                  f"--token <token> --agent {shlex.quote(AGENT)} --write-env "
+                                  "— the project on the board, by its token"], context)
 
     def test_a_board_that_does_not_answer_is_exit_one_with_an_error(self):
         dead = make_session_project("http://127.0.0.1:9")
