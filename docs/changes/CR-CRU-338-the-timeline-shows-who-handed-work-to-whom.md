@@ -47,6 +47,10 @@ the messages with other projects to be what is most worth looking at.
 - **A card under the cursor,** and under the keyboard's focus, on a message (its subject, who it went to, when, when it was answered), a run, an event, a
   session and a link (what it was, whose, when, how it ended). It never claims a message's text, which the board isn't given. Under the pointer the card shows and the line's label gives way.
   The timeline's read gives with each message the one it answers and when it was first answered, whether or not that lies in the stretch.
+- **Events are icons on one line** (the user, 2027-01-01, from the live page, where the rulings' words stood some 40 lines high). Above an orchestrator's lane its rulings, gates and other events stand on a single line, each as its flag alone, in its colour, with no words beside it. Those too close to tell apart are one
+  flag with their number, red when a gate among them failed, else orange when a ruling is among them, else green. A click on a flag, or Enter, opens its card with the words whole, and it stays until Escape, a click elsewhere or another flag; the pointer and the focus show the same card for as long as they are there. This replaces the words beside the
+  flags in F45's picture.
+- **Every card looks as the orange line's label does** (the user, 2027-01-01): dark ground, a thin orange border, the first line orange, the rest dim.
 - **A click on a run** opens it in Runs with its cycle, and one on a cycle's name opens it in Workflow. *← timeline*, and the browser's Back, return to
   the same time, zoom, switches and open groups. A click on a message of a project this board holds offers that project's Timeline.
   Such an address holds the stretch on show, so it opens at the same time there, with no scope lit, and can be kept or sent on.
@@ -67,7 +71,8 @@ the messages with other projects to be what is most worth looking at.
 - **AC7:** the project panel is folded on the Timeline and as the reader left it on every other tab, and a choice made on one never changes the other;
 - **AC8:** on a tab left open with nothing else reported, a lost agent's lane reads *abandoned* from its last report to now, as wide as on a tab opened fresh at that moment, and the summary says the same length;
 - **AC9:** with the mouse or the keyboard's focus on a message, its card gives the subject as Sandesh delivered it and as the board stored it, whole, however odd or long. The board asks Sandesh for nothing. No read and no page holds a message's text;
-- **AC10:** far out, a CR without sessions is drawn by its extent like its neighbours, no lane stands for nothing, the open release list leaves the summary as it was, and no state's mark covers a word at any zoom.
+- **AC10:** far out, a CR without sessions is drawn by its extent like its neighbours, no lane stands for nothing, the open release list leaves the summary as it was, and no state's mark covers a word at any zoom;
+- **AC11:** with events on, at every zoom and however many there are, each orchestrator's lane is one line of flags higher than with them off and no more; no event is lost from the count; and a click or Enter on a flag gives each event's words whole.
 
 ## Non-goals
 
