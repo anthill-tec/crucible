@@ -3737,6 +3737,101 @@ button.app-run-coverage:hover { color: var(--ink); }
 .app-tl-before > .app-tl-word-text { white-space: nowrap; }
 .app-tl-view { cursor: grab; }
 
+/* The orange line: over the lanes, taking no pointer; its label at the
+   chart's upper part beside it; its handle over the axis at its foot. */
+.app-tl-chart-wrap { position: relative; }
+.app-tl-orange {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--heat);
+  pointer-events: none;
+  z-index: 6;
+}
+.app-tl-orange-label {
+  position: absolute;
+  top: 40px;
+  box-sizing: border-box;
+  width: max-content;
+  padding: 4px 8px;
+  border: 1px solid var(--ember-dim);
+  border-radius: 4px;
+  background: rgba(21, 24, 29, 0.94);
+  color: var(--ink-dim);
+  font: 11px/16px var(--mono);
+  pointer-events: none;
+  z-index: 7;
+  overflow: hidden;
+}
+.app-tl-orange-head { color: var(--heat); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app-tl-orange-head .app-session-faint { color: inherit; }
+.app-tl-orange-body { overflow: hidden; max-height: 32px; }
+.app-tl-orange-handle {
+  position: absolute;
+  z-index: 8;
+  width: 22px;
+  height: 14px;
+  margin-left: -11px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  background: var(--heat);
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+.app-tl-orange-handle:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.app-tl-orange-grip {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  gap: 2px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.app-tl-orange-grip > span { width: 1px; height: 6px; background: var(--bg); }
+.app-tl-dragging, .app-tl-dragging * { user-select: none; -webkit-user-select: none; cursor: ew-resize; }
+.app-tl-orange-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--line);
+  font: 11px var(--mono);
+}
+.app-tl-orange-row-word { flex: 0 0 auto; color: var(--heat); margin-right: 4px; }
+.app-tl-orange-group {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.app-tl-orange-arrow {
+  border: 0;
+  padding: 0 6px;
+  background: none;
+  color: var(--ink-dim);
+  font: 10px var(--mono);
+  cursor: pointer;
+}
+.app-tl-orange-arrow[disabled] { opacity: 0.35; cursor: default; }
+.app-tl-orange-box {
+  box-sizing: border-box;
+  height: 22px;
+  padding: 0 4px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  background: var(--bg-1);
+  color: var(--ink);
+  font: 11px var(--mono);
+  text-align: center;
+  color-scheme: dark;
+}
+.app-tl-orange-hour, .app-tl-orange-minute { width: 34px; }
+
 /* The strip under the chart: the first day on record to now. */
 .app-tl-strip {
   display: flex;

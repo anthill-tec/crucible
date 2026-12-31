@@ -976,6 +976,33 @@ export declare function timelineSpendRise(
   now: number,
   telemetryWholeSince?: number,
 ): { rise: "reported" | "straight"; points: Array<{ at: number; usd: number }>; capUsd?: number; over: boolean };
+export interface TimelineLineParts {
+  day: string;
+  hour: number;
+  minute: number;
+}
+export declare function timelineLineTick(viewMs: number, widthPx: number): number;
+export declare function timelineLineSnap(at: number, tickMs: number, timeZone?: string): number;
+export declare function timelineLineClamp(at: number, first: number, now: number): number;
+export declare function timelineLineParts(at: number, timeZone?: string): TimelineLineParts;
+export declare function timelineLineFromParts(parts: TimelineLineParts, timeZone?: string): number;
+export declare function timelineLineStep(at: number, unit: "day" | "hour" | "minute", by: 1 | -1, timeZone?: string): number;
+export declare function timelineSpendAt(session: TimelineSessionLike, at: number, now: number, telemetryWholeSince?: number): { usd: number; approx: boolean } | null;
+export declare function timelineSpendSumAt(
+  sessions: TimelineSessionLike[],
+  at: number,
+  now: number,
+  telemetryWholeSince?: number,
+): { costs: Array<TimelineCostLike & { approx: boolean }>; unpriced: number };
+export declare function timelineAtWork<S extends TimelineSessionLike>(sessions: S[], at: number, now: number): S[];
+export declare function timelineCrsAtWork(sessions: Array<TimelineSessionLike & { cr?: string; role: string }>, at: number, now: number): Array<{ cr: string; roles: string[] }>;
+export declare function timelineLaneWordAt(
+  sessions: Array<TimelineSessionLike & { status?: string }>,
+  scope: { first: number; last: number },
+  at: number,
+  now: number,
+  runs?: Array<{ at: number }>,
+): "not-started" | "idle" | "done" | "abandoned" | "end-unknown" | null;
 export declare const TIMELINE_JOIN_PX: number;
 export interface TimelinePartyLike {
   address: string;

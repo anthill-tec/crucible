@@ -2817,6 +2817,17 @@ if (typeof window !== "undefined") {
     timelineLinks,
     timelineOtherProjects,
     timelineJoinLinks,
+    timelineLineTick,
+    timelineLineSnap,
+    timelineLineClamp,
+    timelineLineParts,
+    timelineLineFromParts,
+    timelineLineStep,
+    timelineSpendAt,
+    timelineSpendSumAt,
+    timelineAtWork,
+    timelineCrsAtWork,
+    timelineLaneWordAt,
     // The shell's timer intervals (ms), built fresh on every evaluation so a
     // mount can replace them without touching any exported constant.
     intervals: {

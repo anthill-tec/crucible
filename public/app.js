@@ -8346,6 +8346,14 @@
     const tlPicker = van.state(null);
     const tlNothing = van.state(false);
     const tlRev = van.state(0);
+    // The orange line: put at a moment (by its handle, its keys, its row), of
+    // the records it was put on; else under the pointer over the chart, the
+    // moment to a whole second; else at now.
+    const tlLinePut = van.state(null);
+    const tlLineHover = van.state(null);
+    let tlLineDragging = false;
+    // The lanes as the chart last drew them, top to bottom.
+    let tlLanesDrawn = [];
 
     // The layers, each on its own switch: spend, runs and cycles on at first,
     // events off; then the links, agent links off and other projects on. The
@@ -9913,6 +9921,178 @@
     // A flag that says no words: its glyph alone.
     const TL_FLAG_GLYPH_PX = 14;
 
+    // ── The orange line ──────────────────────────────────────────────────
+    const TL_LABELS_PX = 216;
+    const TL_LINE_LABEL_MOST_PX = 420;
+    const TL_LINE_LABEL_CHAR_PX = 6.7;
+    const TL_LINE_LABEL_LINES = 2;
+    const tlPad2 = (n) => String(n).padStart(2, "0");
+    const tlSecondsOf = (at) => ((at % 60_000) + 60_000) % 60_000;
+    const tlLineFirst = (now) => Math.min(now, Number.isFinite(tl.reach?.first) ? tl.reach.first : Number.NEGATIVE_INFINITY);
+    // Where it was put, while it is put on these records.
+    const tlLinePutAt = () => {
+      const put = tlLinePut.val;
+      return put !== null && put.store === tl ? put.at : null;
+    };
+    // The line's moment: where it was put, else under the pointer, else now.
+    const tlLineAt = () => {
+      const put = tlLinePutAt();
+      if (put !== null) return put;
+      void tickNow.val;
+      const now = Date.now();
+      return L.timelineLineClamp(tlLineHover.val ?? now, tlLineFirst(now), now);
+    };
+    const tlLinePutTo = (at) => {
+      const now = Date.now();
+      const next = L.timelineLineClamp(at, tlLineFirst(now), now);
+      tlLinePut.val = { store: tl, at: next };
+      return next;
+    };
+    const tlLineFree = () => {
+      tlLinePut.val = null;
+    };
+    const tlViewEl = () => document.querySelector('[data-testid="timeline-pane"] [data-testid="timeline-view"]');
+    const tlViewWidth = () => {
+      const width = tlViewEl()?.getBoundingClientRect().width ?? 0;
+      return width > 0 ? width : tlViewPx;
+    };
+    // Where the line stands across the view, 0 to 1; outside it, off the screen.
+    const tlLinePlace = (view, at) => (at - view.since) / (view.until - view.since);
+    // The line's time: HH:MM, with the day once the view is over a day long.
+    const tlLineTimeWords = (at, stretchMs) => {
+      const p = L.timelineLineParts(at, boardZone());
+      const clock = `${tlPad2(p.hour)}:${tlPad2(p.minute)}`;
+      return stretchMs > 24 * 3_600_000 ? `${p.day.slice(5)} ${clock}` : clock;
+    };
+    const tlLineWords = (at) => {
+      const p = L.timelineLineParts(at, boardZone());
+      return `orange line at ${p.day} ${tlPad2(p.hour)}:${tlPad2(p.minute)}`;
+    };
+
+    // The pointer over the chart brings a line that is not put under it.
+    const tlLineHoverFrom = (e) => {
+      if (tlLineDragging) return;
+      const v = tlView.val;
+      const box = e.currentTarget.getBoundingClientRect();
+      if (v === null || !(box.width > 0)) return;
+      const at = v.since + ((e.clientX - box.left) / box.width) * (v.until - v.since);
+      tlLineHover.val = Math.round(at / 1_000) * 1_000;
+    };
+    const tlLineLeave = (e) => {
+      if (e.relatedTarget?.closest?.('[data-testid="timeline-line-handle"]') != null) return;
+      tlLineHover.val = null;
+    };
+
+    // The line, over the lanes; it takes no pointer.
+    const TimelineLine = (view) =>
+      div({
+        "data-testid": "timeline-line",
+        "data-at": () => tlLineAt(),
+        "data-put": () => String(tlLinePutAt() !== null),
+        class: "app-tl-orange",
+        "aria-hidden": "true",
+        style: () => {
+          const p = tlLinePlace(view, tlLineAt());
+          return p < 0 || p > 1 ? "display:none" : `left:${p * 100}%;bottom:${TL_AXIS_PX}px`;
+        },
+      });
+
+    // Words laid on at most `lines` lines of `chars`; those left over counted.
+    const tlLineFit = (items, chars, lines) => {
+      const SEP = 3;
+      const MORE = 14;
+      let line = 0;
+      let used = 0;
+      let shown = 0;
+      for (const [i, item] of items.entries()) {
+        const room = i < items.length - 1 && line === lines - 1 ? chars - MORE : chars;
+        const len = item.text.length + (used > 0 ? SEP : 0);
+        if (used + len <= room || (used === 0 && line < lines)) {
+          used += len;
+          shown += 1;
+          continue;
+        }
+        line += 1;
+        if (line >= lines) break;
+        used = item.text.length;
+        shown += 1;
+      }
+      return shown;
+    };
+    const tlSpendWords = (spent) => (spent === null ? "cost unknown" : `${spent.approx ? "~" : ""}${fmtUsd(spent.usd)}`);
+
+    // The line's label: the time and the spend by then of the scope on show;
+    // for a CR, each lane then; for a wave or a release, the CRs at work.
+    const TimelineLineLabel = (view) => {
+      void tlRev.val;
+      const at = tlLineAt();
+      const place = tlLinePlace(view, at);
+      const scope = tlScope.val;
+      const extent = tlScopeExtent();
+      if (place < 0 || place > 1 || scope === null) return span();
+      const now = Date.now();
+      const whole = tl.reach?.wholeSince?.telemetry;
+      const held = [...tl.sessions.values()];
+      const ofScope = tlOfScope(held, scope, extent);
+      const sum = L.timelineSpendSumAt(ofScope, at, now, whole);
+      const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+      const head = [span({ "data-testid": "timeline-line-time", class: "app-tl-orange-time" }, tlLineTimeWords(at, view.until - view.since))];
+      const items = [];
+      if (scope.kind === "cr") {
+        const words = extent === null ? null : { first: extent.first, last: Math.max(extent.last, at) };
+        for (const lane of tlLanesDrawn) {
+          const laneHeld = held.filter((s) => s.lane === lane.id);
+          const working = L.timelineAtWork(tlOfScope(laneHeld, scope, extent), at, now);
+          let text;
+          if (working.length > 0) {
+            const each = working.map((s) => [s.cycleId !== undefined ? `on ${s.cycleId}` : "", tlSpendWords(L.timelineSpendAt(s, at, now, whole))].filter((w) => w !== "").join(" "));
+            text = `${tlLaneName(lane)} ${each.join(", ")}`;
+          } else {
+            const runs = [...tl.runs.values()].filter((r) => r.lane === lane.id);
+            const word = words === null ? null : L.timelineLaneWordAt(laneHeld, words, at, now, runs);
+            text = `${tlLaneName(lane)} ${word === "idle" ? "idle" : (TL_LANE_WORDS[word] ?? "—")}`;
+          }
+          items.push({ text, el: () => span({ "data-testid": "timeline-line-lane", "data-lane": lane.id }, text) });
+        }
+      } else {
+        const crs = L.timelineCrsAtWork(ofScope, at, now);
+        head.push(" · ", span({ "data-testid": "timeline-line-crs", "data-count": crs.length }, `${plural(crs.length, "CR", "CRs")} at work`));
+        for (const c of crs) {
+          const text = `${c.roles.join(", ")} on ${c.cr}`;
+          items.push({ text, el: () => span({ "data-testid": "timeline-line-cr", "data-cr": c.cr }, text) });
+        }
+      }
+      for (const c of sum.costs) {
+        head.push(
+          " · ",
+          span(
+            { "data-testid": "timeline-line-cost", "data-cost-source": c.source, "data-approx": String(c.approx), title: costTitle(c) },
+            `${c.approx ? "~" : ""}${fmtUsd(c.usd)}`,
+            costWords(c),
+          ),
+        );
+      }
+      if (sum.costs.length > 0) head.push(" so far");
+      if (sum.unpriced > 0) {
+        head.push(" · ", span({ "data-testid": "timeline-line-unpriced", "data-count": sum.unpriced }, `${plural(sum.unpriced, "cost", "costs")} unknown`));
+      }
+      // No wider than 420 px or half the chart, on the side with room.
+      const widthPx = tlViewPx;
+      const most = Math.max(120, Math.min(TL_LINE_LABEL_MOST_PX, widthPx / 2 - 12));
+      const shown = tlLineFit(items, Math.floor((most - 18) / TL_LINE_LABEL_CHAR_PX), TL_LINE_LABEL_LINES);
+      const rest = items.length - shown;
+      const right = place * widthPx + 10 + most <= widthPx;
+      const side = right ? `left:calc(${place * 100}% + 10px)` : `right:calc(${(1 - place) * 100}% + 10px)`;
+      const body = [];
+      items.slice(0, shown).forEach((item, i) => body.push(i > 0 ? " · " : "", item.el()));
+      if (rest > 0) body.push(" · ", span({ "data-testid": "timeline-line-more", "data-count": rest }, `and ${rest} more`));
+      return div(
+        { "data-testid": "timeline-line-label", class: "app-tl-orange-label", "data-side": right ? "right" : "left", style: `${side};max-width:${most}px` },
+        div({ class: "app-tl-orange-head" }, head),
+        body.length > 0 ? div({ class: "app-tl-orange-body" }, body) : "",
+      );
+    };
+
     const TimelineChart = (view) => {
       const now = Date.now();
       const active = typeof document === "undefined" ? null : document.activeElement;
@@ -10029,7 +10209,8 @@
       // the lanes, and the line of a row, by the session on it.
       const laneGeom = new Map();
       let laneTop = 0;
-      for (const lane of [...ordered.filter(atTop), ...projectLanes, ...ordered.filter((l) => !atTop(l))]) {
+      tlLanesDrawn = [...ordered.filter(atTop), ...projectLanes, ...ordered.filter((l) => !atTop(l))];
+      for (const lane of tlLanesDrawn) {
         if (lane.kind === "project" || lane.kind === "projects") {
           const height = lane.head + TL_PROJECT_LANE_PX;
           const line = lane.head + TL_PROJECT_LINE_PX;
@@ -10350,12 +10531,16 @@
           class: "app-tl-view",
           onwheel: tlOnWheel,
           onpointerdown: tlPullFrom,
+          onpointermove: tlLineHoverFrom,
+          onpointerleave: tlLineLeave,
           onkeydown: tlOnKeydown,
           "aria-label": "The timeline: the arrows walk its marks, Page Up and Page Down scroll, + and − zoom",
         },
         div({ class: "app-tl-lanes", style: `margin-top:${topPx}px` }, rows, linksEl),
         div({ class: "app-tl-axis", style: `height:${TL_AXIS_PX}px` }, ticks.map(Tick)),
         overlaysEl,
+        TimelineLine(view),
+        () => TimelineLineLabel(view),
       );
       for (const n of named) draws.push({ laneEl: overlaysEl, make: () => n, weight: 2 });
       tlDrawMarks(viewEl, draws, hadFocus);
@@ -10594,6 +10779,191 @@
       );
     };
 
+    // Escape lets a put line go, from its handle, the chart's marks or its row,
+    // once anything nearer has had it.
+    const tlLineEscape = (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented || tlLinePutAt() === null) return;
+      e.preventDefault();
+      e.stopPropagation();
+      tlLineFree();
+    };
+
+    // The handle, dragged, puts the line on whole ticks of the project's clock;
+    // a press with no move lets a put line go. Either gives it the focus.
+    const TL_LINE_DRAG_PX = 2;
+    const tlLineGrab = (e) => {
+      if (e.button !== 0) return;
+      const v = tlView.val;
+      const box = tlViewEl()?.getBoundingClientRect();
+      if (v === null || box === undefined || !(box.width > 0)) return;
+      e.preventDefault();
+      const handle = e.currentTarget;
+      handle.focus();
+      const tick = L.timelineLineTick(v.until - v.since, box.width);
+      const startX = e.clientX;
+      let moved = false;
+      tlLineDragging = true;
+      document.body.classList.add("app-tl-dragging");
+      const move = (m) => {
+        if (!moved && Math.abs(m.clientX - startX) < TL_LINE_DRAG_PX) return;
+        moved = true;
+        const at = v.since + ((m.clientX - box.left) / box.width) * (v.until - v.since);
+        tlLinePutTo(L.timelineLineSnap(at, tick, boardZone()));
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", up);
+        tlLineDragging = false;
+        document.body.classList.remove("app-tl-dragging");
+        if (!moved && tlLinePutAt() !== null) tlLineFree();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", up);
+    };
+    // With the focus: the left and right keys move it a tick, Home and End to
+    // the view's edges, each putting it.
+    const tlLineKey = (e) => {
+      const v = tlView.val;
+      if (v === null) return;
+      const at = tlLineAt();
+      const tick = L.timelineLineTick(v.until - v.since, tlViewWidth());
+      const to = { ArrowRight: at + tick, ArrowLeft: at - tick, Home: v.since, End: v.until }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      tlLinePutTo(to);
+    };
+    // It stands outside the chart, over the axis at the line's foot.
+    const TimelineLineHandle = () =>
+      div(
+        {
+          "data-testid": "timeline-line-handle",
+          class: "app-tl-orange-handle",
+          role: "slider",
+          tabindex: "0",
+          "aria-label": "The orange line",
+          "aria-valuenow": () => tlLineAt(),
+          "aria-valuetext": () => tlLineWords(tlLineAt()),
+          title: () =>
+            tlLinePutAt() !== null
+              ? "The orange line is put here: Escape, or a click on this handle, lets it follow the pointer again"
+              : "The orange line follows the pointer: drag this handle to put it",
+          style: () => {
+            void tlRev.val;
+            const v = tlView.val;
+            if (v === null) return "display:none";
+            const p = tlLinePlace(v, tlLineAt());
+            if (p < 0 || p > 1) return "visibility:hidden";
+            return `left:calc(${TL_LABELS_PX}px + (100% - ${TL_LABELS_PX}px) * ${p});bottom:${TL_AXIS_PX + 6 - 7}px`;
+          },
+          onpointerdown: tlLineGrab,
+          onkeydown: tlLineKey,
+        },
+        span({ class: "app-tl-orange-grip", "aria-hidden": "true" }, span(), span(), span()),
+      );
+
+    // Under the chart, the row: the line's day, hour and minute, each with a
+    // back and an on arrow. A number typed is taken on Enter or on leaving
+    // its box; a moment off the screen slides the view to it.
+    const TL_LINE_UNITS = ["day", "hour", "minute"];
+    const TL_LINE_UNIT_MOST = { hour: 23, minute: 59 };
+    const TimelineLineRow = () => {
+      const boxes = {};
+      const typed = new Set();
+      const sync = (all) => {
+        const p = L.timelineLineParts(tlLineAt(), boardZone());
+        const values = { day: p.day, hour: tlPad2(p.hour), minute: tlPad2(p.minute) };
+        for (const unit of TL_LINE_UNITS) {
+          if (all || !typed.has(unit)) boxes[unit].value = values[unit];
+        }
+        if (all) typed.clear();
+      };
+      const putTo = (at) => {
+        const put = tlLinePutTo(at);
+        const v = tlView.val;
+        if (v !== null && (put < v.since || put > v.until)) tlMoveTo(put - (v.until - v.since) / 2);
+        sync(true);
+      };
+      const take = (unit) => {
+        const at = tlLineAt();
+        const p = L.timelineLineParts(at, boardZone());
+        const value = boxes[unit].value.trim();
+        let parts = null;
+        if (unit === "day") {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(value)) parts = { ...p, day: value };
+        } else if (/^\d{1,2}$/.test(value) && Number(value) <= TL_LINE_UNIT_MOST[unit]) {
+          parts = { ...p, [unit]: Number(value) };
+        }
+        if (parts === null) {
+          sync(true);
+          return;
+        }
+        putTo(L.timelineLineFromParts(parts, boardZone()) + tlSecondsOf(at));
+      };
+      const offAt = (unit, by) => {
+        void tlRev.val;
+        const now = Date.now();
+        const to = L.timelineLineStep(tlLineAt(), unit, by, boardZone());
+        return to < tlLineFirst(now) || to > now;
+      };
+      const arrow = (unit, which) => {
+        const by = which === "on" ? 1 : -1;
+        const words = `${which === "on" ? "One" : "Back one"} ${unit}${which === "on" ? " on" : ""}`;
+        return button(
+          {
+            "data-testid": `timeline-line-${unit}-${which}`,
+            class: "app-tl-orange-arrow",
+            "aria-label": words,
+            title: words,
+            disabled: () => offAt(unit, by),
+            onclick: () => putTo(L.timelineLineStep(tlLineAt(), unit, by, boardZone())),
+          },
+          which === "on" ? "▸" : "◂",
+        );
+      };
+      for (const unit of TL_LINE_UNITS) {
+        const day = unit === "day";
+        boxes[unit] = input({
+          "data-testid": `timeline-line-${unit}`,
+          class: `app-tl-orange-box app-tl-orange-${unit}`,
+          type: day ? "date" : "text",
+          "aria-label": `The orange line's ${unit}`,
+          ...(day
+            ? {
+                min: () => {
+                  void tlRev.val;
+                  const first = tl.reach?.first;
+                  return Number.isFinite(first) ? L.timelineLineParts(first, boardZone()).day : "";
+                },
+                max: () => {
+                  void tickNow.val;
+                  return L.timelineLineParts(Date.now(), boardZone()).day;
+                },
+              }
+            : { inputmode: "numeric", maxlength: "2" }),
+          oninput: () => {
+            if (!day) typed.add(unit);
+          },
+          onchange: () => take(unit),
+          onkeydown: (e) => {
+            if (e.key === "Enter" && !day) take(unit);
+          },
+        });
+      }
+      van.derive(() => sync(false));
+      return div(
+        {
+          "data-testid": "timeline-line-row",
+          class: "app-tl-orange-row",
+          style: () => (tlView.val === null ? "display:none" : ""),
+          onkeydown: tlLineEscape,
+        },
+        span({ class: "app-tl-orange-row-word" }, "orange line at"),
+        TL_LINE_UNITS.map((unit) => span({ class: "app-tl-orange-group" }, arrow(unit, "back"), boxes[unit], arrow(unit, "on"))),
+      );
+    };
+
     const TimelinePane = () =>
       div(
         { "data-testid": "timeline-pane", class: "app-tl" },
@@ -10616,7 +10986,8 @@
           ),
         ),
         div({ class: "app-tl-bar app-tl-bar-key" }, TimelineSwitches(), () => TimelineKey()),
-        () => TimelineBody(),
+        div({ class: "app-tl-chart-wrap", onkeydown: tlLineEscape }, () => TimelineBody(), TimelineLineHandle()),
+        TimelineLineRow(),
         () => TimelineStrip(),
       );
 
