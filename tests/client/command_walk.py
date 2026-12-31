@@ -652,8 +652,9 @@ _NO_TARGET = StandIn("the scratch project declares no target for the tier and ha
                      files=True)
 _NO_EDA_SUITE = StandIn("the scratch project declares no eda suite, and the walk has no "
                         "KiCad", r"declares no eda entry", files=True)
-_NO_FIX_YET = StandIn("a fix cycle follows a done VERIFY cycle, and the walk's plans "
-                      "hold none", r"^$|VERIFY cycle is not done")
+_NO_FIX_YET = StandIn("a fix cycle follows a done VERIFY cycle, and the walk calls it on "
+                      "a plan that is closed, or that holds no done VERIFY",
+                      r"is closed — cannot append cycles")
 
 #: The verbs the walk reads the success of without reaching it, per client,
 #: and why (`StandIn`). A verb that succeeds in the walk is not here, nor is
