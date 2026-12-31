@@ -9878,11 +9878,16 @@
         window.removeEventListener("pointermove", move);
         window.removeEventListener("pointerup", up);
         if (!pulled) return;
+        // Only the click the pull's own release makes is swallowed; one a
+        // page gives itself meanwhile is not.
         const swallow = (c) => {
+          if (!c.isTrusted) return;
+          window.removeEventListener("click", swallow, { capture: true });
           c.stopPropagation();
           c.preventDefault();
         };
-        window.addEventListener("click", swallow, { capture: true, once: true });
+        window.addEventListener("click", swallow, { capture: true });
+        setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
         setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
       };
       window.addEventListener("pointermove", move);
@@ -9946,10 +9951,12 @@
       const now = Date.now();
       const next = L.timelineLineClamp(at, tlLineFirst(now), now);
       tlLinePut.val = { store: tl, at: next };
+      tlLinePaint();
       return next;
     };
     const tlLineFree = () => {
       tlLinePut.val = null;
+      tlLinePaint();
     };
     const tlViewEl = () => document.querySelector('[data-testid="timeline-pane"] [data-testid="timeline-view"]');
     const tlViewWidth = () => {
@@ -9977,10 +9984,32 @@
       if (v === null || !(box.width > 0)) return;
       const at = v.since + ((e.clientX - box.left) / box.width) * (v.until - v.since);
       tlLineHover.val = Math.round(at / 1_000) * 1_000;
+      tlLinePaint();
     };
     const tlLineLeave = (e) => {
       if (e.relatedTarget?.closest?.('[data-testid="timeline-line-handle"]') != null) return;
       tlLineHover.val = null;
+      tlLinePaint();
+    };
+
+    const tlLineStyle = (p) => (p < 0 || p > 1 ? "display:none" : `left:${p * 100}%;bottom:${TL_AXIS_PX}px`);
+    const tlHandleStyle = (p) =>
+      p < 0 || p > 1 ? "visibility:hidden" : `left:calc(${TL_LABELS_PX}px + (100% - ${TL_LABELS_PX}px) * ${p});bottom:${TL_AXIS_PX + 6 - 7}px`;
+    // The line and its handle painted in the same task that moves them, the
+    // label and the row with the page's next update.
+    const tlLinePaint = () => {
+      const v = tlView.val;
+      const pane = document.querySelector('[data-testid="timeline-pane"]');
+      if (v === null || pane === null) return;
+      const at = tlLineAt();
+      const p = tlLinePlace(v, at);
+      const lineEl = pane.querySelector('[data-testid="timeline-line"]');
+      if (lineEl !== null) {
+        lineEl.setAttribute("data-at", String(at));
+        lineEl.setAttribute("data-put", String(tlLinePutAt() !== null));
+        lineEl.setAttribute("style", tlLineStyle(p));
+      }
+      pane.querySelector('[data-testid="timeline-line-handle"]')?.setAttribute("style", tlHandleStyle(p));
     };
 
     // The line, over the lanes; it takes no pointer.
@@ -9991,10 +10020,7 @@
         "data-put": () => String(tlLinePutAt() !== null),
         class: "app-tl-orange",
         "aria-hidden": "true",
-        style: () => {
-          const p = tlLinePlace(view, tlLineAt());
-          return p < 0 || p > 1 ? "display:none" : `left:${p * 100}%;bottom:${TL_AXIS_PX}px`;
-        },
+        style: () => tlLineStyle(tlLinePlace(view, tlLineAt())),
       });
 
     // Words laid on at most `lines` lines of `chars`; those left over counted.
@@ -10853,9 +10879,7 @@
             void tlRev.val;
             const v = tlView.val;
             if (v === null) return "display:none";
-            const p = tlLinePlace(v, tlLineAt());
-            if (p < 0 || p > 1) return "visibility:hidden";
-            return `left:calc(${TL_LABELS_PX}px + (100% - ${TL_LABELS_PX}px) * ${p});bottom:${TL_AXIS_PX + 6 - 7}px`;
+            return tlHandleStyle(tlLinePlace(v, tlLineAt()));
           },
           onpointerdown: tlLineGrab,
           onkeydown: tlLineKey,
@@ -10986,7 +11010,12 @@
           ),
         ),
         div({ class: "app-tl-bar app-tl-bar-key" }, TimelineSwitches(), () => TimelineKey()),
-        div({ class: "app-tl-chart-wrap", onkeydown: tlLineEscape }, () => TimelineBody(), TimelineLineHandle()),
+        div(
+          { class: "app-tl-chart-wrap", onkeydown: tlLineEscape },
+          () => TimelineBody(),
+          // The handle's foot: at the axis, or at the pane's foot while the axis is below it.
+          div({ class: "app-tl-orange-foot" }, TimelineLineHandle()),
+        ),
         TimelineLineRow(),
         () => TimelineStrip(),
       );

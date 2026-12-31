@@ -3740,6 +3740,9 @@ button.app-run-coverage:hover { color: var(--ink); }
 /* The orange line: over the lanes, taking no pointer; its label at the
    chart's upper part beside it; its handle over the axis at its foot. */
 .app-tl-chart-wrap { position: relative; }
+/* The handle stays in sight: at the axis, or at the pane's foot while the
+   axis is scrolled below it. */
+.app-tl-orange-foot { position: sticky; bottom: 0; height: 0; z-index: 8; }
 .app-tl-orange {
   position: absolute;
   top: 0;
