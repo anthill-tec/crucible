@@ -9947,6 +9947,13 @@
       const now = Date.now();
       return L.timelineLineClamp(tlLineHover.val ?? now, tlLineFirst(now), now);
     };
+    // The same, read without following it: for what is drawn with the chart.
+    const tlLineAtRaw = () => {
+      const put = tlLinePut.rawVal;
+      if (put !== null && put.store === tl) return put.at;
+      const now = Date.now();
+      return L.timelineLineClamp(tlLineHover.rawVal ?? now, tlLineFirst(now), now);
+    };
     const tlLinePutTo = (at) => {
       const now = Date.now();
       const next = L.timelineLineClamp(at, tlLineFirst(now), now);
@@ -9997,31 +10004,40 @@
       p < 0 || p > 1 ? "visibility:hidden" : `left:calc(${TL_LABELS_PX}px + (100% - ${TL_LABELS_PX}px) * ${p});bottom:${TL_AXIS_PX + 6 - 7}px`;
     // The line and its handle painted in the same task that moves them, the
     // label and the row with the page's next update.
+    // Their one writer, so no binding's memory of a place it drew is stale.
+    let tlHandleEl = null;
     const tlLinePaint = () => {
       const v = tlView.val;
-      const pane = document.querySelector('[data-testid="timeline-pane"]');
-      if (v === null || pane === null) return;
       const at = tlLineAt();
+      const put = tlLinePutAt() !== null;
+      if (tlHandleEl === null) return;
+      if (v === null) {
+        tlHandleEl.setAttribute("style", "display:none");
+        return;
+      }
       const p = tlLinePlace(v, at);
-      const lineEl = pane.querySelector('[data-testid="timeline-line"]');
+      tlHandleEl.setAttribute("style", tlHandleStyle(p));
+      const lineEl = tlHandleEl.closest('[data-testid="timeline-pane"]')?.querySelector('[data-testid="timeline-line"]') ?? null;
       if (lineEl !== null) {
         lineEl.setAttribute("data-at", String(at));
-        lineEl.setAttribute("data-put", String(tlLinePutAt() !== null));
+        lineEl.setAttribute("data-put", String(put));
         lineEl.setAttribute("style", tlLineStyle(p));
       }
-      pane.querySelector('[data-testid="timeline-line-handle"]')?.setAttribute("style", tlHandleStyle(p));
     };
 
     // The line, over the lanes; it takes no pointer.
-    const TimelineLine = (view) =>
-      div({
+    // Drawn where it stands; tlLinePaint moves it, its one writer after that.
+    const TimelineLine = (view) => {
+      const at = tlLineAtRaw();
+      return div({
         "data-testid": "timeline-line",
-        "data-at": () => tlLineAt(),
-        "data-put": () => String(tlLinePutAt() !== null),
+        "data-at": String(at),
+        "data-put": String(tlLinePut.rawVal?.store === tl),
         class: "app-tl-orange",
         "aria-hidden": "true",
-        style: () => tlLineStyle(tlLinePlace(view, tlLineAt())),
+        style: tlLineStyle(tlLinePlace(view, at)),
       });
+    };
 
     // Words laid on at most `lines` lines of `chars`; those left over counted.
     const tlLineFit = (items, chars, lines) => {
@@ -10063,6 +10079,8 @@
       const sum = L.timelineSpendSumAt(ofScope, at, now, whole);
       const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
       const head = [span({ "data-testid": "timeline-line-time", class: "app-tl-orange-time" }, tlLineTimeWords(at, view.until - view.since))];
+      // A part of the time's line with the dot before it, so a line never ends on a dot.
+      const headPart = (...el) => head.push(" ", span({ class: "app-tl-orange-item" }, "· ", ...el));
       const items = [];
       if (scope.kind === "cr") {
         const words = extent === null ? null : { first: extent.first, last: Math.max(extent.last, at) };
@@ -10076,42 +10094,46 @@
           } else {
             const runs = [...tl.runs.values()].filter((r) => r.lane === lane.id);
             const word = words === null ? null : L.timelineLaneWordAt(laneHeld, words, at, now, runs);
-            text = `${tlLaneName(lane)} ${word === "idle" ? "idle" : (TL_LANE_WORDS[word] ?? "—")}`;
+            const quiet = lane.kind === "unknown" ? "runs only" : "—";
+            text = `${tlLaneName(lane)} ${word === "idle" ? "idle" : (TL_LANE_WORDS[word] ?? quiet)}`;
           }
           items.push({ text, el: () => span({ "data-testid": "timeline-line-lane", "data-lane": lane.id }, text) });
         }
       } else {
         const crs = L.timelineCrsAtWork(ofScope, at, now);
-        head.push(" · ", span({ "data-testid": "timeline-line-crs", "data-count": crs.length }, `${plural(crs.length, "CR", "CRs")} at work`));
+        headPart(span({ "data-testid": "timeline-line-crs", "data-count": crs.length }, `${plural(crs.length, "CR", "CRs")} at work`));
         for (const c of crs) {
           const text = `${c.roles.join(", ")} on ${c.cr}`;
           items.push({ text, el: () => span({ "data-testid": "timeline-line-cr", "data-cr": c.cr }, text) });
         }
       }
-      for (const c of sum.costs) {
-        head.push(
-          " · ",
+      sum.costs.forEach((c, i) =>
+        headPart(
           span(
             { "data-testid": "timeline-line-cost", "data-cost-source": c.source, "data-approx": String(c.approx), title: costTitle(c) },
             `${c.approx ? "~" : ""}${fmtUsd(c.usd)}`,
             costWords(c),
           ),
-        );
-      }
-      if (sum.costs.length > 0) head.push(" so far");
+          i === sum.costs.length - 1 ? " so far" : "",
+        ),
+      );
       if (sum.unpriced > 0) {
-        head.push(" · ", span({ "data-testid": "timeline-line-unpriced", "data-count": sum.unpriced }, `${plural(sum.unpriced, "cost", "costs")} unknown`));
+        headPart(span({ "data-testid": "timeline-line-unpriced", "data-count": sum.unpriced }, `${plural(sum.unpriced, "cost", "costs")} unknown`));
       }
       // No wider than 420 px or half the chart, on the side with room.
       const widthPx = tlViewPx;
       const most = Math.max(120, Math.min(TL_LINE_LABEL_MOST_PX, widthPx / 2 - 12));
-      const shown = tlLineFit(items, Math.floor((most - 18) / TL_LINE_LABEL_CHAR_PX), TL_LINE_LABEL_LINES);
+      const chars = Math.floor((most - 18) / TL_LINE_LABEL_CHAR_PX);
+      // The time's line wraps between its parts when long, and takes a line of the two.
+      const headChars = head.map((part) => (typeof part === "string" ? part : (part.textContent ?? ""))).join("").length;
+      const shown = tlLineFit(items, chars, headChars > chars ? TL_LINE_LABEL_LINES - 1 : TL_LINE_LABEL_LINES);
       const rest = items.length - shown;
       const right = place * widthPx + 10 + most <= widthPx;
       const side = right ? `left:calc(${place * 100}% + 10px)` : `right:calc(${(1 - place) * 100}% + 10px)`;
       const body = [];
-      items.slice(0, shown).forEach((item, i) => body.push(i > 0 ? " · " : "", item.el()));
-      if (rest > 0) body.push(" · ", span({ "data-testid": "timeline-line-more", "data-count": rest }, `and ${rest} more`));
+      // Each item with the dot before it, so a line never ends on a dot.
+      items.slice(0, shown).forEach((item, i) => body.push(i > 0 ? " " : "", span({ class: "app-tl-orange-item" }, i > 0 ? "· " : "", item.el())));
+      if (rest > 0) body.push(" ", span({ class: "app-tl-orange-item" }, "· ", span({ "data-testid": "timeline-line-more", "data-count": rest }, `and ${rest} more`)));
       return div(
         { "data-testid": "timeline-line-label", class: "app-tl-orange-label", "data-side": right ? "right" : "left", style: `${side};max-width:${most}px` },
         div({ class: "app-tl-orange-head" }, head),
@@ -10861,8 +10883,8 @@
       tlLinePutTo(to);
     };
     // It stands outside the chart, over the axis at the line's foot.
-    const TimelineLineHandle = () =>
-      div(
+    const TimelineLineHandle = () => {
+      tlHandleEl = div(
         {
           "data-testid": "timeline-line-handle",
           class: "app-tl-orange-handle",
@@ -10875,17 +10897,14 @@
             tlLinePutAt() !== null
               ? "The orange line is put here: Escape, or a click on this handle, lets it follow the pointer again"
               : "The orange line follows the pointer: drag this handle to put it",
-          style: () => {
-            void tlRev.val;
-            const v = tlView.val;
-            if (v === null) return "display:none";
-            return tlHandleStyle(tlLinePlace(v, tlLineAt()));
-          },
+          style: "display:none",
           onpointerdown: tlLineGrab,
           onkeydown: tlLineKey,
         },
         span({ class: "app-tl-orange-grip", "aria-hidden": "true" }, span(), span(), span()),
       );
+      return tlHandleEl;
+    };
 
     // Under the chart, the row: the line's day, hour and minute, each with a
     // back and an on arrow. A number typed is taken on Enter or on leaving
@@ -10976,6 +10995,11 @@
         });
       }
       van.derive(() => sync(false));
+      // The line and its handle follow every change of the line, the view or the records.
+      van.derive(() => {
+        void tlRev.val;
+        tlLinePaint();
+      });
       return div(
         {
           "data-testid": "timeline-line-row",

@@ -20,6 +20,14 @@ Releases before 0.3.0 are described only on GitHub Releases.
   project of this board links to its Timeline. Two switches, `agent links` (off at first) and `other projects` (on at
   first), follow `events`. The timeline's answer gives each message what it answers and when it was answered. The store
   moves to schema version 37 on its first start, by itself; the step adds an index and changes no row.
+- **The Timeline tab has an orange line** (CR-CRU-338). It follows the pointer over the chart, and stands at now
+  otherwise. Its handle, under the line on the axis, puts it where it is dragged, on a whole second, ten seconds, minute,
+  quarter hour or hour of the project's clock, whichever is the smallest step the zoom can show. The left and right keys
+  move it one such step, Home and End take it to the view's edges, and Escape or a click on the handle lets it go. Its
+  label says the time and what had been spent by then, each kind of cost apart. For a CR it also says what each lane was
+  doing; for a wave or a release, which CRs were at work and with which roles. A row under the chart shows the line's day,
+  hour and minute, and moves it: an arrow at each, a calendar for the day, an hour or a minute typed. A moment off the
+  screen brings the view to it.
 
 ### Changed
 
@@ -40,6 +48,8 @@ Releases before 0.3.0 are described only on GitHub Releases.
 
 ### Fixed
 
+- **A click the page gives itself right after a pull of the Timeline is no longer lost** (CR-CRU-338). A pull still
+  swallows the click its own release makes.
 - **The Timeline tab keeps up with now, draws older CRs far out, and keeps its lists and marks off its words**
   (CR-CRU-338). A tab left open on a scope with a session still at work now runs on to now as a freshly opened tab does,
   past an agent the page ends as lost, with no extra reads. Far out, a CR is drawn as a whole by all its records (runs,

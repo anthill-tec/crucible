@@ -3767,7 +3767,9 @@ button.app-run-coverage:hover { color: var(--ink); }
   z-index: 7;
   overflow: hidden;
 }
-.app-tl-orange-head { color: var(--heat); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app-tl-orange-head { color: var(--heat); }
+.app-tl-orange-head > span,
+.app-tl-orange-item { white-space: nowrap; }
 .app-tl-orange-head .app-session-faint { color: inherit; }
 .app-tl-orange-body { overflow: hidden; max-height: 32px; }
 .app-tl-orange-handle {
