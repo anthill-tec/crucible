@@ -68,14 +68,29 @@ REFUSAL_BODY = {"ok": False, "error": "a scripted refusal of the board",
                 "help": ["status"]}
 
 
-def is_write(method):
-    return str(method).upper() != "GET"
+#: Writes whose storing never makes the whole command unsafe to send again:
+#: an agent's heartbeat says only that it is alive.
+HARMLESS_WRITES = ("/api/v2/agents/heartbeat",)
+
+
+def is_write(method, path=""):
+    """Whether a request may store something that sending it again would
+    store twice: any method but GET, a heartbeat excepted."""
+    route = str(path).split("?")[0]
+    return str(method).upper() != "GET" and route not in HARMLESS_WRITES
 
 
 def expected_resend(attempts, refused_before_sending=False, filed=False,
                     unseen_failure=False):
     """The word `resend` owes an `ok: false` answer, from `attempts`, the
-    `(method, class)` of each request the command made, in order.
+    `(method, class)` or `(method, class, path)` of each request the command
+    made, in order."""
+    return _expected([(a[0], a[1], a[2] if len(a) > 2 else "") for a in attempts],
+                     refused_before_sending, filed, unseen_failure)
+
+
+def _expected(attempts, refused_before_sending, filed, unseen_failure):
+    """`expected_resend` over `(method, class, path)` triples.
 
     `refused_before_sending`: a wrong call, or a refusal of the client's own.
     `filed`: the run or gate was filed (its tests failed). `unseen_failure`:
@@ -85,19 +100,19 @@ def expected_resend(attempts, refused_before_sending=False, filed=False,
         return "no"
     attempts = list(attempts)
     if unseen_failure:
-        attempts.append(("?", NEVER))
-    failed = [(m, c) for m, c in attempts if c != STORED]
+        attempts.append(("?", NEVER, ""))
+    failed = [cls for _m, cls, _p in attempts if cls != STORED]
     if not failed:
         return "no"
     stored = False
-    for method, cls in attempts:
-        if is_write(method) and cls == LOST:
+    for method, cls, path in attempts:
+        if is_write(method, path) and cls == LOST:
             return "check"
         if cls != STORED and stored:
             return "check"
-        if is_write(method) and cls == STORED:
+        if is_write(method, path) and cls == STORED:
             stored = True
-    return {REFUSED: "no", BUSY: "yes", NEVER: "yes", LOST: "yes"}[failed[-1][1]]
+    return {REFUSED: "no", BUSY: "yes", NEVER: "yes", LOST: "yes"}[failed[-1]]
 
 
 def class_of_status(status):
@@ -232,7 +247,7 @@ class FaultyTransport:
         return self._do(url)
 
     def attempts(self):
-        return [(r["method"], r["cls"]) for r in self.requests]
+        return [(r["method"], r["cls"], r["route"]) for r in self.requests]
 
 
 # ── the fault proxy ──────────────────────────────────────────────────────────
@@ -270,7 +285,8 @@ class FaultProxy:
         self.upstream = urllib.parse.urlsplit(upstream)
         self.plan = plan or (lambda index, method, path: FORWARD)
         self.stop_after_fault = stop_after_fault
-        self.stop_after_index = None
+        #: Stop listening once the request of this index is answered.
+        self.stop_after_index: int | None = None
         self.records = []
         self._lock = threading.Lock()
         self._release = threading.Event()
@@ -295,9 +311,23 @@ class FaultProxy:
 
     # -- what was asked -------------------------------------------------------
 
-    def attempts(self):
+    def attempts(self, since=0):
+        """`(method, class, path)` of each request from index `since` on
+        that was answered or faulted."""
         with self._lock:
-            return [(r["method"], r["cls"]) for r in self.records]
+            return [(r["method"], r["cls"], r["path"]) for r in self.records[since:]
+                    if "cls" in r]
+
+    def mark(self):
+        """The index the next request will have."""
+        with self._lock:
+            return len(self.records)
+
+    def answers(self, since=0):
+        """`(method, path, status, decoded answer)` of each forwarded request."""
+        with self._lock:
+            return [(r["method"], r["path"], r.get("status"), r.get("answer"))
+                    for r in self.records[since:] if "answer" in r]
 
     def routes(self):
         with self._lock:
@@ -359,7 +389,11 @@ class FaultProxy:
         if action == FORWARD:
             status, payload, retry = self._forward(method, path, body)
             cls = class_of_status(status)
-            record.update(action=action, status=status, cls=cls)
+            try:
+                answer = json.loads(payload)
+            except ValueError:
+                answer = None
+            record.update(action=action, status=status, cls=cls, answer=answer)
             if self.stop_after_index is not None and index >= self.stop_after_index:
                 self.stop_listening()
             self._write(handler, status, payload, retry)
