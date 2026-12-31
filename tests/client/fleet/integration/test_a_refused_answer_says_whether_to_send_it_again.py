@@ -44,8 +44,11 @@ Invocation:
         tests.client.fleet.integration.test_a_refused_answer_says_whether_to_send_it_again
 """
 
+import re
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -69,6 +72,7 @@ from tests.client.command_walk import (
     help_lines,
     named_commands,
     read_envelope,
+    server_addresses,
 )
 from tests.client.project_create_harness import (
     CLIENT_SCRIPTS,
@@ -92,7 +96,22 @@ from tests.client.resend_faults import (
     expected_resend,
     fault_everything,
 )
+from tests.client.session_report_board import human_lines
 from tests.client.stand_in_dispatcher import write_junit
+
+#: A refusal of the board's whose `help` names its addresses.
+ADDRESSED_REFUSAL = {
+    "ok": False,
+    "error": "no plan 999 in this project",
+    "help": ["GET /api/v2/projects/<key>/plans?cr=<cr> — the plans of a CR",
+             "check the planId and cycleId in the PATCH path "
+             "/api/v2/plans/<planId>/cycles/<cycleId>"],
+}
+
+#: Words of that help that no channel of a client may print.
+BOARD_HELP_WORDS = ("PATCH path", "/plans?cr=", "the plans of a CR")
+
+_PLAIN_ERROR = re.compile(r" error=(.*)$")
 
 #: An address no resolver knows.
 UNKNOWN_HOST = "http://resend-board.invalid:4999"
@@ -746,6 +765,137 @@ class ARefusedAnswerSaysWhetherToSendItAgainOnARealBoardTest(unittest.TestCase):
                     self.assertIs(outcome.axi.get("ok"), True, outcome.where())
                 else:
                     self.assertNotEqual(outcome.expected, [], outcome.where())
+
+    # -- 6. what a refusal prints, and what helps after a failure ---------------------
+
+    @staticmethod
+    def call_whole(walk, ctx, argv):
+        """`(exit, axi, stderr's own lines)` of `argv` run in `ctx`."""
+        full = walk.with_project_dir(argv[0], list(argv), ctx)
+        result = subprocess.run([sys.executable, str(walk.script), *full], cwd=ctx["dir"],
+                                env=walk.environment(), capture_output=True, text=True,
+                                timeout=180, stdin=subprocess.DEVNULL)
+        return result.returncode, read_envelope(result.stdout), human_lines(result.stderr)
+
+    def test_every_verb_refused_with_the_boards_addresses_prints_none_of_them_on_stderr(self):
+        # The board's words, never its addresses or its help, on stderr as on
+        # stdout: the plain line's `error=` is the envelope's `error`.
+        def job(stack, walk):
+            proxy = self.proxy(plan=fault_everything((STATUS, 404, ADDRESSED_REFUSAL)))
+            ctx = self.state(walk, proxy.url, steps=(), agent=False, label="addressed")
+            outcomes = []
+            for verb in sorted(walk.verbs):
+                argv = walk.runnable(NamedCommand(verb, (verb,)), ctx, ORCHESTRATOR)
+                since = proxy.mark()
+                code, axi, err = self.call_whole(walk, ctx, argv)
+                if axi.get("ok") is True or not proxy.attempts(since):
+                    continue
+                text = "\n".join(err)
+                wrong = server_addresses(text) + [w for w in BOARD_HELP_WORDS if w in text]
+                plain = [m.group(1) for line in err if "ok=False" in line
+                         for m in [_PLAIN_ERROR.search(line)] if m]
+                wrong += [f"error={said!r}" for said in plain
+                          if said != str(axi.get("error"))]
+                outcome = Outcome(stack, "refused with the board's addresses", argv, code, axi)
+                outcomes.append((outcome, wrong, text[-600:]))
+            return outcomes
+
+        outcomes = self.each_client(job)
+        for stack in self.walks:
+            with self.subTest(client=stack):
+                mine = [o for o in outcomes if o[0].stack == stack]
+                self.assertGreater(len(mine), 10, f"{stack}: verbs that reached the board")
+                wrong = [f"{o.where()} — on stderr: {said!r} in {err!r}"
+                         for o, said, err in mine if said]
+                self.assertEqual(wrong, [], f"{len(wrong)} of {len(mine)}:\n" + "\n".join(wrong))
+
+    def test_a_store_another_process_holds_is_said_to_be_busy_and_never_to_be_checked_for_running(self):
+        db = Path(self.board.tmpdir) / "crucible.db"
+        for stack, walk in self.walks.items():
+            proxy = self.proxy()
+            # The orchestrator registered: its writes reach the store.
+            ctx = self.state(walk, proxy.url, steps=PLAN_OPEN_STEPS[:1], agent=False,
+                             label="held")
+            for argv in (["session-start", "--agent", f"held-{stack}", "--role", "RED"],
+                         ["orchestrator-event", "--agent", ORCHESTRATOR, "--type", "note",
+                          "--text", f"held {stack}"],
+                         ["project-meta", "--set", "OWNER=held", "--agent", ORCHESTRATOR],
+                         ["release-propose", "--label", "7.7.7", "--target", "2027-03-01",
+                          "--agent", ORCHESTRATOR]):
+                with self.subTest(client=stack, verb=argv[0]):
+                    since = proxy.mark()
+                    lock = StoreLock(db)
+                    try:
+                        code, axi = self.call(walk, ctx, argv)
+                    finally:
+                        lock.release()
+                    where = describe(stack, "a store held", argv, code, axi,
+                                     proxy.attempts(since))
+                    self.assertIn(503, [s for _m, _p, s, _a in proxy.answers(since)], where)
+                    lines = help_lines(axi)
+                    self.assertEqual([line for line in lines
+                                      if any(w in line for w in SAYS_CHECK_IT_RUNS)], [], where)
+                    self.assertEqual(len([line for line in lines
+                                          if "busy" in line and "again" in line]), 1, where)
+
+    def test_a_write_whose_answer_was_lost_names_first_the_read_that_shows_whether_it_was_stored(self):
+        # Every read forwarded, every write taken by the board and its answer
+        # dropped: the call may have been stored, and the first line is the
+        # read that shows it, its ids filled in, which runs as printed.
+        def lost_writes(_index, method, path):
+            return FORWARD if method == "GET" or "/agents/heartbeat" in path else FORWARD_DROP
+
+        walk = self.walks["python"]
+        planned = PLAN_OPEN_STEPS[:3]
+        cases = (
+            ("session-start", (), lambda c: ["session-start", "--agent", AGENT, "--role", "RED"],
+             ("--agent",)),
+            ("orchestrator-event", (), lambda c: ["orchestrator-event", "--agent", ORCHESTRATOR,
+                                                  "--type", "note", "--text", "lost"],
+             ("activity",)),
+            ("plan-file", planned, lambda c: ["plan-file", "--cr", CR, "--cycle", "a",
+                                              "--cycle-kind", "red-green", "--release", RELEASE,
+                                              "--wave", "1", "--title", "lost",
+                                              "--agent", ORCHESTRATOR], ("plans",)),
+            ("cycle-activate", PLAN_OPEN_STEPS, lambda c: ["cycle-activate", c["cycle"],
+                                                           "--agent", ORCHESTRATOR], ("plans",)),
+            ("cycle-done", CYCLE_ACTIVE_STEPS, lambda c: ["cycle-done", c["cycle"], "--agent",
+                                                          ORCHESTRATOR], ("plans",)),
+            ("release-propose", PLAN_OPEN_STEPS[:1],
+             lambda c: ["release-propose", "--label", "7.7.8", "--target", "2027-03-01",
+                        "--agent", ORCHESTRATOR], ("landings", "history", "release-notes")),
+            ("project-meta", (), lambda c: ["project-meta", "--set", "OWNER=lost", "--agent",
+                                            ORCHESTRATOR], ("project-meta",)),
+            ("gate-report", CYCLE_ACTIVE_STEPS, lambda c: ["gate-report", "--outcome", "passed",
+                                                           "--commit", COMMIT, "--agent",
+                                                           ORCHESTRATOR], ("gate-report",)),
+            ("auto-ingest", CYCLE_ACTIVE_STEPS, lambda c: ["auto-ingest", "--agent", AGENT,
+                                                           "--reports", c["reports"]],
+             ("run", "runs")),
+        )
+        for verb, steps, make, reads in cases:
+            with self.subTest(verb=verb):
+                proxy = self.proxy(plan=lost_writes)
+                ctx = self.state(walk, proxy.url, steps=steps, agent=verb == "auto-ingest",
+                                 label="lost")
+                argv = make(ctx)
+                code, axi = self.call(walk, ctx, argv)
+                where = describe("python", "a write's answer lost", argv, code, axi,
+                                 proxy.attempts())
+                self.assertEqual(axi.get("resend"), "check", where)
+                lines = help_lines(axi)
+                self.assertTrue(lines, where)
+                head = lines[0].partition(" — ")[0].strip()
+                words = shlex.split(head)
+                self.assertIn(words[0], reads, f"the first line is the read: {where}")
+                self.assertNotIn("<", head, f"its ids filled in: {where}")
+                self.point(walk, ctx, self.board.base)
+                if words[0].startswith("-"):
+                    code, read, _seconds = walk.call(ctx, words)  # the home view
+                else:
+                    code, read = self.call(walk, ctx, words)
+                self.assertIs(read.get("ok"), True,
+                              f"the read runs as printed: {describe('python', 'the read', words, code, read)}")
 
 
 if __name__ == "__main__":
