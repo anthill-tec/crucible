@@ -303,8 +303,9 @@ def make_session_project(board_url, project_key=PROJECT_KEY):
 
 
 #: Environment a drive never inherits: the workflow lane, any project or agent
-#: identity, and the project-dir steering.
-STRIPPED_ENV = ("WORKFLOW_WAVE", "WORKFLOW_ROLE", "WORKFLOW_CYCLE_ID",
+#: identity (the orchestrator's too, which an offered line names), and the
+#: project-dir steering.
+STRIPPED_ENV = ("WORKFLOW_WAVE", "WORKFLOW_ROLE", "WORKFLOW_CYCLE_ID", "WORKFLOW_ORCHESTRATOR",
                 "WORKFLOW_CYCLE", "CRUCIBLE_AGENT_ID", "CRUCIBLE_PROJECT_KEY",
                 "CRUCIBLE_URL", "CRUCIBLE_BASE", "AGENT_ID",
                 "PY_CRUCIBLE_PROJECT_DIR", "BUN_CRUCIBLE_PROJECT_DIR",
