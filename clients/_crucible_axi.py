@@ -7995,8 +7995,7 @@ def record_gate_outcome(args, code, project_dir, ops):
     print(f"pre-merge-gate milestone: ok={resp.get('ok', False)} "
           f"outcome={fields['outcome']} cr={cr} cycle={cycle_id} "
           f"passed={passed} failed={failed}"
-          # Its own post's, not the gate's: the envelope's `error` is the gate's.
-          + (f" cause={resp.get('error')}" if resp.get("error") else ""),
+          + (f" error={resp.get('error')}" if resp.get("error") else ""),
           file=sys.stderr)
     return resp
 
