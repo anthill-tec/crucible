@@ -215,6 +215,23 @@ class ARefusalSaysWhatHelpsInTheBoardsWordsTest(unittest.TestCase):
                     said = [text for text in told if SAYS_IT_MAY_NOT_RUN.search(text)]
                     self.assertGreaterEqual(len(said), 1, run.where())
 
+    def test_a_line_of_words_is_never_completed_as_a_command(self):
+        # rust has a `check` verb that needs `--crate`: the words "check the
+        # Crucible server is running" begin with it, and stay words.
+        calls, _verbs = self.calls("rust")
+        checked = 0
+        for verb, argv in calls.items():
+            with self.subTest(client="rust", verb=verb):
+                run = self.run_on("rust", argv, FaultyTransport("a refused connection"))
+                said = [line for line in help_lines(run.axi)
+                        if line.startswith("check ") and "Crucible server" in line]
+                for line in said:
+                    self.assertTrue(line.startswith("check the Crucible server is running"),
+                                    f"the words as written: {run.where()}")
+                    self.assertNotIn("--crate", line, f"words, not a command: {run.where()}")
+                checked += len(said)
+        self.assertGreater(checked, 0, "a board never reached says to check it runs")
+
     def test_a_write_whose_answer_was_lost_names_first_the_read_that_shows_whether_it_was_stored(self):
         for stack in CLIENT_SCRIPTS:
             calls, verbs = self.calls(stack)
