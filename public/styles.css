@@ -3868,10 +3868,10 @@ button.app-run-coverage:hover { color: var(--ink); }
 }
 .app-tl-orange-arrow {
   border: 0;
-  padding: 0 6px;
+  padding: 0 7px;
   background: none;
   color: var(--ink-dim);
-  font: 10px var(--mono);
+  font: 14px/1 var(--mono);
   cursor: pointer;
 }
 .app-tl-orange-arrow[disabled] { opacity: 0.35; cursor: default; }
