@@ -935,6 +935,12 @@ warnings[1]{code,detail}:
   session-silent,"silent for 170 s; the board takes the session for lost after 300 s: session-state --session ses-… --state working"
 ```
 
+The silence is counted on the board's clock: the time in its answer to the
+session read (its `Date`) less the session's `lastSeen`. A client whose clock
+runs ahead or behind is warned no differently, and a board that gives no time
+warns of nothing. Every id put into an offered line is quoted for a shell, and
+one that begins with a dash is given as `--agent=-lead`.
+
 `<client> --agent <id>` with no command shows the home view with `caller`: the
 session, its state and message, its spend and how long it has been silent. An
 agent a dispatcher starts runs with `CRUCIBLE_SESSION_WRITER=dispatcher`: its
@@ -1011,7 +1017,12 @@ axi:
 ```
 
 A start answered `check` is not started again: a second start opens a second
-session. The table and its limits are the dispatcher contract's
+session, and ends the first as `unknown`. Read first: the answer's first
+`help[]` line is the read that shows whether the call was stored, here the
+home view, `--agent <id>`, whose `caller` shows the session. Only an answer
+whose board was never reached says to check that the Crucible server is
+running; a busy board's says it kept nothing and to send the call again. The
+table and its limits are the dispatcher contract's
 (`docs/CONTRACT-dispatcher-and-crucible.md` §6).
 
 **Reading sessions back.**

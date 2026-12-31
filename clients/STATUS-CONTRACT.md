@@ -153,8 +153,31 @@ command the client has. One module decides it for the seven clients,
   that cycle. The last one names the gate, with the call's own `--agent`.
 - **What the answer holds is filled in**: its agent, its active or pending cycle,
   session, CR, release, plan and run. What it does not hold stays a placeholder
-  (`<id>`). An option the command requires is named. A value that is not one
-  plain word is quoted, so the line runs as it stands.
+  (`<id>`). A value that is not one plain word is quoted for a shell, in one way
+  for every line (`shell_word`, `shell_option`), and one that begins with a dash
+  is given as `--agent=-lead`, so the line runs as it stands.
+- **A line names every option its verb needs**: those its parser requires, what
+  the board needs that the parser does not (`plan-file --cycle-kind red-green`,
+  `activity --cr <cr>`), and `--agent` wherever the verb takes one, the call's
+  own (the home view's `status` takes its caller at the top level instead). The
+  home view of a folder with no `.env` names `project-create --project-dir <dir>
+  --name <name> --token <token> --agent <id> --write-env`; a `project-create`
+  that wrote no `.env` offers the same call, its values as given, with
+  `--write-env`, before `register`.
+- **Whose command it is.** An orchestrator's command (`cycle-done`, `cr-close`,
+  `plan-file` and their like) in the answer to an agent of another role names
+  `--agent` with `WORKFLOW_ORCHESTRATOR`, or `<orchestrator>` where it is not
+  set, and says it is the orchestrator's. The role is what the call or its reads
+  already hold: `--role`, the run's own read of its agent, the caller's session.
+  Whoever calls an orchestrator's verb, or reports a plan's `quota`, acts as the
+  orchestrator: its answer names the caller's own id, and no further request is
+  made for it. So does a caller the board holds no role for.
+- **A tier only where it runs.** `unit`, `integration`, `module`, `e2e` and `bdd`
+  are offered only where the project declares a target for them (read as the
+  tier's run reads it, with no request); `scope`'s answer, refused or not, names
+  every tier in one line, so each is still found.
+- **Words stay words.** A line of prose that begins with a verb ("check the
+  Crucible server is running …") is never completed as a command.
 - **No address.** No `help[]` line and no `error` tells its caller to call a server
   address (`GET /api/v2/…`). A line of the board's own help that does is said as
   the client command that does it (`POST /api/v2/sessions/start` becomes
@@ -168,8 +191,22 @@ command the client has. One module decides it for the seven clients,
   on (`plans — the open plans`, or `queue — …` for a filed CR's verbs), else the
   verb's own `--help`. A run that was filed and failed its tests is no refusal:
   its chain stays, and a gate that ran and failed keeps it less `cr-close`.
-- **A busy board** kept nothing: "the board was busy and kept nothing: send this
-  again in a moment", and no command. A board that was not reached gains no chain.
+- **What helps after a failure** is decided in one place (`after_a_failure`),
+  from what the transport saw of the call's requests:
+  - the board was never reached: "check the Crucible server is running /
+    reachable", the only answer that says so;
+  - the board was busy (503): one line, "the board was busy and kept nothing:
+    send this again in a moment";
+  - the board refused (4xx) with no help of its own: a read, or the verb's
+    `--help`;
+  - the call was sent and its answer lost (`resend: check`): first the read that
+    shows whether it was stored, its ids filled in. A session verb names the home
+    view, `--agent <id>`. `plan-file` and the cycle verbs name `plans`;
+    `cr-close` and `milestone` `landings`; `release-start` `history`;
+    `project-meta` itself; a run `runs --cycle <id>`. No command shows an
+    `orchestrator-event`, a `release-propose` or a `gate-report` stored: their
+    first line says so and names the project's page.
+  A board that was not reached gains no chain.
 - **A run refused for want of its cycle** names the call again with
   `--cycle <the active cycle>`, then `register --agent <id> --role <role> --cycle
   <the active cycle>`.
@@ -179,8 +216,10 @@ command the client has. One module decides it for the seven clients,
 ### A refused answer says whether to send again
 
 Every `ok:false` envelope carries `resend` right after `error` (after `events`
-when it has no `error`); `--format json` carries it too, and the plain stderr line
-stays as it is. The word is worked out in one place, `resend_word`
+when it has no `error`); `--format json` carries it too. The plain stderr line
+keeps its form, and its `error=` is the envelope's `error`: the board's words,
+none of its addresses or its help. A refused `stop` and `gate-run` carry `error`
+in their envelope too. The word is worked out in one place, `resend_word`
 (`_crucible_axi.py`), from what the transport saw of each request the command
 made (`http_request`), never from the words of `error`: `no` for a wrong call, a
 refusal of the client's own, a 4xx, or a run or gate filed; `yes` for a board
@@ -243,8 +282,11 @@ does it for the seven clients, `_crucible_caller.py`.
   ```
 
   Past the whole time: `silent for 420 s, so the board took the session for lost;
-  session-state --session <id> --state working brings it back`. A refusal warns
-  too, when the read was made. Never on the answers of `session-state`,
+  session-state --session <id> --state working brings it back`. Silence is
+  counted on the board's clock, never the client's: the `Date` of its answer to
+  the session read against `lastSeen`. A board that gives no time warns of
+  nothing. A refusal warns too, when the read was made. A gate over several
+  suites warns once, itself: it takes no suite's warning of silence. Never on the answers of `session-state`,
   `session-spend` and `session-end`: they have just reported.
 - **The dispatcher's variable.** `CRUCIBLE_SESSION_WRITER=dispatcher` says a
   dispatcher reports the session: no answer of any verb, the home view and
@@ -262,7 +304,7 @@ does it for the seven clients, `_crucible_caller.py`.
   | `session` | `{id, status, role}` of the newest session; `null` when the board holds none; `"unknown"` when it can't say |
   | `state`, `message` | the state last reported, and its message |
   | `spend` | `{tokens, costUsd}`: the board's tokens object as it is, and the cost |
-  | `silentFor` | the seconds since the session's last sign of life |
+  | `silentFor` | the seconds since the session's last sign of life, on the board's clock: the time in its answer (`Date`, whole seconds) less `lastSeen`, never below 0; `null` when the board gave no time |
 
   Under the variable it still reads, for `caller`. The home view without an id
   is as it was.

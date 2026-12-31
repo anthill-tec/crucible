@@ -173,6 +173,8 @@ refused. The session commands and `quota` also take their report whole as JSON w
 - **An audit** is sent as *report* until any role name is taken (§7). The dispatcher keeps its true role; what audits cost can't be read apart on the board.
 - `session-start` answers the session's id. It is enough to make the agent known: **`register` isn't needed** for an agent the dispatcher reports.
 - Times are epoch milliseconds, no more than five minutes ahead of the board's clock.
+- **Silence is counted on the board's clock:** the time in the board's answer to the agent's session read (its `Date`) less the session's `lastSeen`. A client whose clock runs ahead or behind is
+  warned no differently; a board that gives no time warns of nothing.
 - **A run needs its cycle while the project has an active one:** named at its agent's start, or with `--cycle` on `auto-ingest`. Without either the run is refused, so that no run is missing from its
   cycle's counts.
 - **A refusal's exit:** 2 when the call itself is wrong, a field missing or not allowed, so that sending the same again never helps; 1 for every other refusal: a folder with no report in it, or with one
@@ -222,6 +224,10 @@ refused. The session commands and `quota` also take their report whole as JSON w
   *blocked* would draw a wait that is over.
 - **Give a start and an end their true times,** `--started-at` and `--ended-at`.
 - **No blanket replay.** These limits narrow §4's point 11: nothing is sent again because the board was away, only what `resend` says `yes` to.
+- **What a `check` answer names first** is the read that shows whether the call was stored, its ids filled in: for a session command the home view, `<client> --agent <id>`, whose `caller` shows the
+  session; `plans` for `plan-file` and the cycle commands; `landings` for `cr-close` and `milestone`; `runs --cycle <id>` for a run. No command shows an `orchestrator-event`, a `release-propose` or a
+  `gate-report` stored: their first line says so and names the project's page. Only an answer whose board was never reached says to check that the Crucible server is running; a busy board's
+  says it kept nothing and to send the call again.
 - **A start with no answer** (`check`) is noted as uncertain and isn't started again: a start sent again opens a second session. Wait until the call can no longer arrive, then send `session-state --agent`.
   Start again only if it is refused because the agent *has no open session*.
 - **A run with no answer** is not sent again by anyone. The dispatcher notes it as uncertain, so that the loss can be seen.

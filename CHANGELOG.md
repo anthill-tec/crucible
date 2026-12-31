@@ -22,8 +22,20 @@ Releases before 0.3.0 are described only on GitHub Releases.
   - Every answer now adds at most two lines naming what its caller likely needs next. Starting from the home view
     (a client called with nothing) and following them reaches every command of every client. The home view opens a
     few doors by the state it finds, and each of them opens the next.
-  - What an answer holds is filled in: its agent, cycle, session, CR, release, plan and run. An option the command
-    requires is named, and a value that is not one plain word is quoted, so every line runs as it stands.
+  - What an answer holds is filled in: its agent, cycle, session, CR, release, plan and run. A value that is not one
+    plain word is quoted for a shell in one way for every line, and one that begins with a dash is given as
+    `--agent=-lead`.
+  - Every line names every option its verb needs, so it runs as it stands: those its parser requires, what the
+    board needs (`plan-file --cycle-kind red-green`, `activity --cr <cr>`), and `--agent` wherever the verb takes
+    one, the call's own. From a folder with no `.env`, the home view names `project-create --project-dir <dir>
+    --name <name> --token <token> --agent <id> --write-env`; a `project-create` that wrote no `.env` offers the same
+    call with `--write-env` first.
+  - An orchestrator's command (`cycle-done`, `cr-close`, `plan-file` and their like) offered to an agent of another
+    role names `--agent` with `WORKFLOW_ORCHESTRATOR`, or `<orchestrator>`, and says it is the orchestrator's.
+    Whoever calls an orchestrator's verb gets its own id.
+  - `unit`, `integration`, `module`, `e2e` and `bdd` are offered only where the project declares their target;
+    `scope`'s answer names every tier. A line of words that begins with a verb is never completed as a command
+    (rust's `check the Crucible server …`). Maven's `compile` with no agent answers with an envelope.
   - A refused answer (nothing filed) gains none of those lines: it names what puts it right, in its own words and
     the board's. Left with nothing, it names `project-create` for a project the board does not know, else the read
     that shows the state it was refused on (`plans`, `queue`), else its own `--help`. A run filed that failed its
@@ -32,9 +44,15 @@ Releases before 0.3.0 are described only on GitHub Releases.
   - No `help[]` line or `error` a client prints tells its caller to call a server address. A board line that does is
     said as the client command that does it (`session-start`, `register`, `cycle-activate`, `cycle-add`,
     `cr-close`, `project-create`), or left out. The server's own answers keep their addresses.
-  - A board that answered busy is no longer said to be checked for whether it runs: "the board was busy and kept
-    nothing: send this again in a moment". A run refused for want of its cycle names the call again with the
-    active cycle's `--cycle`, then `register` with its role and that cycle.
+  - Only an answer whose board was never reached says to check that the Crucible server is running. A busy board's
+    says "the board was busy and kept nothing: send this again in a moment"; a refusal with no help of the board's
+    names a read or the verb's `--help`; a write whose answer was lost names first the read that shows whether it
+    was stored (the home view for a session, `plans`, `landings`, `history`, `project-meta`, `runs --cycle <id>`),
+    or says that no command shows it (`orchestrator-event`, `release-propose`, `gate-report`) and names the
+    project's page. A run refused for want of its cycle names the call again with the active cycle's `--cycle`,
+    then `register` with its role and that cycle.
+  - The plain stderr line of a refusal holds the board's words, none of its addresses or its help: its `error=` is
+    the envelope's `error`. A refused `stop` and `gate-run` carry `error` in their envelope too.
   - The rules and the table live in one module for the seven clients, `clients/_crucible_next.py`; a client adds only
     the commands it alone has.
 - **An agent is told which session report is due, and when it has gone quiet** (CR-CRU-343). A call that names
@@ -46,7 +64,9 @@ Releases before 0.3.0 are described only on GitHub Releases.
     session is open, nor when the board can't say. The session commands name the next report in turn.
   - An open session silent for half the project's `tombstoneAfterMs` (300 s by default), and no orchestrator's,
     gains one `session-silent` warning naming the `session-state` command that puts it right; past the whole time,
-    that the board took it for lost and the same command brings it back.
+    that the board took it for lost and the same command brings it back. The silence is counted on the board's
+    clock, the `Date` of its answer against `lastSeen`, never the client's; a board that gives no time warns of
+    nothing. A gate over several suites warns once.
   - `<client> --agent <id>` with no command answers the home view with `caller`: the session (or `null`, or
     `unknown`), its state and message, its spend and `silentFor`.
   - With `CRUCIBLE_SESSION_WRITER=dispatcher`, no answer names a session command or warns of silence: the
@@ -55,7 +75,7 @@ Releases before 0.3.0 are described only on GitHub Releases.
     follows `integration`, so every command is still reached.
 - **A refused answer says whether to send it again** (CR-CRU-343). Every `ok:false` envelope of every verb, on all
   seven clients, carries `resend` beside `error`; an accepted one carries none, and `error`, the exit and the plain
-  stderr line are unchanged.
+  stderr line keep their form.
   - `yes` when the board was never reached, answered busy (503), or a read got no answer; `no` for a wrong call, a
     refusal of the client's own, a 4xx, or a run or gate that was filed; `check` when a write was sent and its answer
     lost (timed out, cut, no JSON, another 5xx), or a write was stored and a later call failed. The word comes from
