@@ -80,6 +80,26 @@ def is_write(method, path=""):
     return str(method).upper() != "GET" and route not in HARMLESS_WRITES
 
 
+def is_caller_session_read(method, path):
+    """Whether a request is the caller's session read, a GET of
+    `/api/v2/projects/<key>/sessions` carrying `newestOf`: it is no part of
+    the command, and never counts."""
+    route, _sep, query = str(path).partition("?")
+    return (str(method).upper() == "GET" and route.startswith("/api/v2/projects/")
+            and route.endswith("/sessions")
+            and "newestOf" in urllib.parse.parse_qs(query, keep_blank_values=True))
+
+
+def beyond_the_callers_session_read(requests):
+    """`requests` with the caller's session reads left out, in order; each is
+    a `(method, path)` pair or a record with `method` and `path`."""
+    def method_and_path(request):
+        if isinstance(request, dict):
+            return request.get("method"), request.get("path")
+        return request[0], request[1]
+    return [r for r in requests if not is_caller_session_read(*method_and_path(r))]
+
+
 def expected_resend(attempts, refused_before_sending=False, filed=False,
                     unseen_failure=False):
     """The word `resend` owes an `ok: false` answer, from `attempts`, the
@@ -482,6 +502,6 @@ __all__ = [
     "BUSY", "BUSY_BODY", "CUT", "DROP", "FORWARD", "FORWARD_DROP", "FaultProxy",
     "FaultyTransport", "HANG", "LOST", "NEVER", "NOT_JSON", "REFUSAL_BODY", "REFUSED",
     "RESEND_WORDS", "STATUS", "STORED", "StoreLock", "UNIT_FAULTS", "answered_with",
-    "class_of_status",
+    "beyond_the_callers_session_read", "class_of_status", "is_caller_session_read",
     "expected_resend", "fault_everything", "is_write", "wait_for",
 ]
