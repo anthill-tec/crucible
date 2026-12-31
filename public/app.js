@@ -9732,6 +9732,40 @@
       }
       for (const { el, dx, dy } of moves) el.style.translate = `${dx}px ${dy}px`;
     };
+    // A joined arrow's number never covers a word, another number or another
+    // arrow's head: it moves back along its arrow, towards its foot, until it
+    // is free, and stays beside its head where nothing is free. Every box is
+    // read before any number moves.
+    const TL_COUNT_STEP_PX = 4;
+    const tlPlaceCounts = (viewEl) => {
+      const counts = Array.from(viewEl.querySelectorAll('[data-testid="timeline-link-count"]'));
+      if (counts.length === 0) return;
+      const words = Array.from(viewEl.querySelectorAll(TL_WORDS), (w) => w.getBoundingClientRect()).filter((b) => b.width > 0 && b.height > 0);
+      const heads = Array.from(viewEl.querySelectorAll('[data-testid="timeline-link-head"]'), (h) => ({ link: h.closest('[data-testid="timeline-link"]'), box: h.getBoundingClientRect() }));
+      const read = counts.map((c) => {
+        c.style.translate = "";
+        return { c, link: c.closest('[data-testid="timeline-link"]'), box: c.getBoundingClientRect() };
+      });
+      const placed = [];
+      const moved = [];
+      for (const { c, link, box } of read) {
+        const dir = Number(c.dataset.dir) || 1;
+        const reach = Math.max(0, Number(c.dataset.reach) - box.height);
+        const free = (b) =>
+          !words.some((w) => tlTouches(b, w)) && !placed.some((p) => tlTouches(b, p)) && !heads.some((h) => h.link !== link && tlTouches(b, h.box));
+        let by = 0;
+        for (let step = 0; step <= reach; step += TL_COUNT_STEP_PX) {
+          const at = { left: box.left, right: box.right, top: box.top - dir * step, bottom: box.bottom - dir * step };
+          if (free(at)) {
+            by = step;
+            break;
+          }
+        }
+        placed.push({ left: box.left, right: box.right, top: box.top - dir * by, bottom: box.bottom - dir * by });
+        moved.push([c, by === 0 ? "" : `0 ${-dir * by}px`]);
+      }
+      for (const [c, translate] of moved) c.style.translate = translate;
+    };
     const tlAfterDraw = (viewEl) => {
       if (!viewEl.isConnected) return;
       // A word left out is taken out of its box, its title still saying it;
@@ -9758,6 +9792,7 @@
       });
       tlCutLines(viewEl);
       tlStatesGiveWay(viewEl);
+      tlPlaceCounts(viewEl);
       const width = viewEl.getBoundingClientRect().width;
       if (width > 0 && Math.abs(width - tlViewPx) > 2) {
         tlViewPx = width;

@@ -3839,9 +3839,12 @@ button.app-run-coverage:hover { color: var(--ink); }
   font: 11px/16px var(--mono);
   color: var(--tl-link);
   background: var(--bg);
-  border-radius: 3px;
   white-space: nowrap;
-  pointer-events: none;
+  /* Over every arrow of the links' layer, never under another's line or head. */
+  z-index: 1;
+  /* The number is the joined arrow's own: a click on it opens them too. */
+  pointer-events: auto;
+  cursor: pointer;
 }
 /* The key's lines, one for each kind of link on show. */
 .app-tl-key-link-start,
@@ -3878,4 +3881,4 @@ button.app-run-coverage:hover { color: var(--ink); }
   color: var(--ember);
   cursor: pointer;
 }
-.app-tl-fold-mark { display: inline-block; width: 14px; }
+.app-tl-fold-mark { display: inline-block; width: 16px; font-size: 15px; line-height: 16px; }
