@@ -491,6 +491,27 @@ class EveryCommandIsFoundFromTheAnswersOfOthersTest(unittest.TestCase):
                         broken.append(f"missing {missing}: {answer.where()}")
                 self.assertEqual(broken, [], "\n".join(broken))
 
+    # -- whether to send a refused call again (`resend`) ----------------------
+
+    def test_no_accepted_answer_carries_resend(self):
+        for stack in CLIENT_SCRIPTS:
+            with self.subTest(client=stack):
+                carrying = [a.where() for a in self.answers(stack)
+                            if a.axi.get("ok") is True and "resend" in a.axi]
+                self.assertEqual(carrying, [], "\n".join(carrying))
+
+    def test_every_refusal_on_a_board_that_answers_says_no_and_on_a_busy_one_yes(self):
+        # On the walk's board every call is answered: a refusal is the
+        # client's own, the board's 4xx, or a filed run's (`no`). The busy
+        # board answers every request 503 and stores nothing (`yes`).
+        for stack in CLIENT_SCRIPTS:
+            with self.subTest(client=stack):
+                wrong = [f"resend={a.axi.get('resend')!r}: {a.where()}"
+                         for a in self.answers(stack)
+                         if a.axi and a.axi.get("ok") is not True
+                         and a.axi.get("resend") != ("yes" if a.state == BUSY_LABEL else "no")]
+                self.assertEqual(wrong, [], f"{len(wrong)} refusals:\n" + "\n".join(wrong))
+
 
 if __name__ == "__main__":
     unittest.main()
