@@ -151,6 +151,15 @@ def filed(axi):
     return bool(isinstance(events, list) and events)
 
 
+def is_caller_session_read(attempt):
+    """Whether `attempt` is the caller's session read, a GET of
+    `/api/v2/projects/<key>/sessions` carrying `newestOf`."""
+    method, _cls, path = attempt[0], attempt[1], attempt[2]
+    route, _sep, query = str(path).partition("?")
+    return (method == "GET" and route.startswith("/api/v2/projects/")
+            and route.endswith("/sessions") and "newestOf=" in query)
+
+
 def describe(stack, label, argv, code, axi, attempts=None):
     return (f"{stack} [{label}] `{' '.join(argv)}` exit={code} resend={axi.get('resend')!r} "
             f"ok={axi.get('ok')!r} error={str(axi.get('error'))[:300]!r} "
@@ -536,7 +545,11 @@ class ARefusedAnswerSaysWhetherToSendItAgainOnARealBoardTest(unittest.TestCase):
                     elif proxy is refusing:
                         expected = "no"
                     else:
-                        expected = expected_resend(attempts, filed=filed(axi))
+                        # The caller's session read is no part of the command:
+                        # it never decides the word.
+                        expected = expected_resend(
+                            [a for a in attempts or () if not is_caller_session_read(a)],
+                            filed=filed(axi))
                     outcomes.append(Outcome(stack, label, argv, code, axi, attempts, expected))
             return outcomes
 
